@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WishfulClaw.Contracts\WishfulClaw.Contracts.csproj" />
+    <ProjectReference Include="..\WishfulClaw.Core\WishfulClaw.Core.csproj" />
+    <ProjectReference Include="..\WishfulClaw.Workspace\WishfulClaw.Workspace.csproj" />
+    <ProjectReference Include="..\WishfulClaw.Infrastructure\WishfulClaw.Infrastructure.csproj" />
+  </ItemGroup>
+
+
+  <ItemGroup>
+    <!-- Embedded persona preset markdown files -->
+    <EmbeddedResource Include="Resources\Personas\**\*.md" />
+  </ItemGroup>
+</Project>

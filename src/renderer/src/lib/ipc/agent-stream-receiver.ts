@@ -1,0 +1,188 @@
+/*
+ * Ported from OpenCowork.
+ * Original: Copyright 2026 AIDotNet
+ * Licensed under the Apache License, Version 2.0 (the "License").
+ * Modified by the Wishful 心相 team for Wishful Claw.
+ */
+
+import type {
+  AgentStreamEnvelope,
+  AgentStreamEvent
+} from '../../../../shared/agent-stream-protocol'
+import { AGENT_STREAM_PROTOCOL_VERSION } from '../../../../shared/agent-stream-protocol'
+import {
+  AGENT_STREAM_MSGPACK_CHANNEL,
+  decodeAgentStreamEnvelopes
+} from '../../../../shared/messagepack/agent-stream-codec'
+import { ipcClient } from './ipc-client'
+
+type RunEventCallback = (event: AgentStreamEvent) => void
+type GlobalEventCallback = (runId: string, sessionId: string, event: AgentStreamEvent) => void
+
+export class AgentStreamReceiver {
+  private runHandlers = new Map<string, Set<RunEventCallback>>()
+  private globalHandlers = new Set<GlobalEventCallback>()
+  private lastSeqByRun = new Map<string, number>()
+  private attached = false
+
+  attach(): void {
+    if (this.attached) return
+    this.attached = true
+
+    window.electron.ipcRenderer.on(
+      AGENT_STREAM_MSGPACK_CHANNEL,
+      (_ipcEvent: unknown, bytes: ArrayBuffer | ArrayBufferView) => {
+        const startedAt = performance.now()
+        let envelopes: AgentStreamEnvelope[]
+        try {
+          envelopes = decodeAgentStreamEnvelopes(bytes)
+        } catch (error) {
+          console.warn(
+            '[AgentStream] Failed to decode MessagePack envelope',
+            describeError(error)
+          )
+          return
+        }
+        const metrics = {
+          byteLength: getByteLength(bytes),
+          decodeMs: Math.round((performance.now() - startedAt) * 100) / 100
+        }
+        for (const envelope of envelopes) {
+          try {
+            this.acceptEnvelope(envelope, metrics)
+          } catch (error) {
+            // A handler failure must not swallow the rest of the batch —
+            // dropping envelopes desynchronizes seq tracking and loses events.
+            console.warn(
+              `[AgentStream] Handler failed for run ${envelope.runId} seq ${envelope.seq}`,
+              describeError(error)
+            )
+          }
+        }
+      }
+    )
+  }
+
+  get isAttached(): boolean {
+    return this.attached
+  }
+
+  subscribe(runId: string, callback: RunEventCallback): () => void {
+    let handlers = this.runHandlers.get(runId)
+    if (!handlers) {
+      handlers = new Set()
+      this.runHandlers.set(runId, handlers)
+    }
+    handlers.add(callback)
+
+    return () => {
+      handlers!.delete(callback)
+      if (handlers!.size === 0) {
+        this.runHandlers.delete(runId)
+      }
+    }
+  }
+
+  subscribeAll(callback: GlobalEventCallback): () => void {
+    this.globalHandlers.add(callback)
+    return () => {
+      this.globalHandlers.delete(callback)
+    }
+  }
+
+  notifySessionVisibility(sessionId: string, visible: boolean): void {
+    ipcClient.send('agent:session-visibility', { sessionId, visible })
+  }
+
+  // wishful-claw compatibility bridge
+  // Our code calls start(callback) with an envelope-level callback,
+  // while WishfulClaw API uses attach() + subscribeAll(event-level).
+  private envelopeCallbacks = new Set<(envelope: AgentStreamEnvelope) => void>()
+
+  start(callback: (envelope: AgentStreamEnvelope) => void): void {
+    this.attach()
+    this.envelopeCallbacks.add(callback)
+  }
+
+  stop(): void {
+    this.envelopeCallbacks.clear()
+  }
+
+  private acceptEnvelope(
+    envelope: AgentStreamEnvelope,
+    metrics?: { byteLength: number; decodeMs: number }
+  ): void {
+    if (envelope.v !== AGENT_STREAM_PROTOCOL_VERSION) {
+      console.warn('[AgentStream] Unknown protocol version', envelope.v)
+      return
+    }
+
+    const lastSeq = this.lastSeqByRun.get(envelope.runId)
+    if (lastSeq !== undefined && envelope.seq > lastSeq + 1) {
+      console.warn(
+        `[AgentStream] Gap detected for run ${envelope.runId}: expected ${lastSeq + 1}, got ${envelope.seq}`
+      )
+    }
+    this.lastSeqByRun.set(envelope.runId, envelope.seq)
+
+    if (shouldLogMessagePackTrace()) {
+      console.debug('[AgentStream] MessagePack envelope decoded', {
+        runId: envelope.runId,
+        sessionId: envelope.sessionId,
+        seq: envelope.seq,
+        events: envelope.events.length,
+        ...metrics
+      })
+    }
+
+    for (const event of envelope.events) {
+      this.dispatch(envelope.runId, envelope.sessionId, event)
+    }
+
+    // Notify envelope-level callbacks (wishful-claw compatibility)
+    for (const cb of this.envelopeCallbacks) {
+      cb(envelope)
+    }
+
+    if (envelope.events.some((e) => e.type === 'loop_end' || e.type === 'error')) {
+      this.lastSeqByRun.delete(envelope.runId)
+    }
+  }
+
+  private dispatch(runId: string, sessionId: string, event: AgentStreamEvent): void {
+    const handlers = this.runHandlers.get(runId)
+    if (handlers) {
+      for (const handler of handlers) {
+        handler(event)
+      }
+    }
+
+    for (const handler of this.globalHandlers) {
+      handler(runId, sessionId, event)
+    }
+  }
+}
+
+export const agentStream = new AgentStreamReceiver()
+
+function getByteLength(bytes: ArrayBuffer | ArrayBufferView): number {
+  return bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.byteLength
+}
+
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  return error.stack ?? error.message
+}
+
+function shouldLogMessagePackTrace(): boolean {
+  try {
+    return localStorage.getItem('wishfulClaw.msgpackTrace') === '1'
+  } catch {
+    return false
+  }
+}
+
+// Singleton accessor for wishful-claw compatibility
+export function getAgentStreamReceiver(): AgentStreamReceiver {
+  return agentStream
+}

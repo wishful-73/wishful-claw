@@ -1,23 +1,100 @@
-# 构建产物与依赖
-target/
-node_modules/
-dist/
-dist-renderer/
+# .NET
 bin/
 obj/
-.publish-aot/
-.probe/
+*.dll
+*.exe
+*.pdb
+*.user
+*.suo
+*.cache
+*.log
 
-# Tauri 生成物（可由 `tauri` 重新生成）
-**/gen/schemas/
-
-# 编辑器 / 系统
+# IDE
 .vs/
 .vscode/
 .idea/
-*.user
-Thumbs.db
-desktop.ini
+*.swp
+*.swo
 
-# 本地调试输出（保留历史诊断日志，新增的不入库）
+# Node.js
+node_modules/
+dist/
+*.tsbuildinfo
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Secrets
+.env
+.env.local
+appsettings.Development.json
+appsettings.Local.json
+*.pfx
+*.key
+
+# Build
+publish/
+cache-electron/
+artifacts/
+TestResults/
+resources/worker/
+
+# 内置 Everything 命令行工具 es.exe —— 随安装包分发，必须入库
+!resources/es/
+!resources/es/**
+
+# Logs
+logs/
 *.log
+out/
+.reasonix/
+build_out
+release/
+dist-electron/
+!scripts/
+scripts/*
+!scripts/after-pack-remove-files.cjs
+!scripts/publish-aot-worker.mjs
+!scripts/zip-release.mjs
+!scripts/run-tests.mjs
+!scripts/site-stats.mjs
+!scripts/ci-checks.mjs
+!scripts/install-git-hooks.mjs
+!scripts/pack-codegraph-plugin.mjs
+!scripts/dev-tauri.mjs
+.kb-update/
+
+# Local scratch
+tmp/
+
+# electron-vite 每次启动会在仓库根写一份带时间戳的配置副本
+electron.vite.config.*.mjs
+\"node_out.txt\"  
+\"root_out.txt\"  
+\"stderr.txt\"  
+\"stdout.txt\" 
+.wishful-claw/*
+.wishful-claw-dev/*
+.workbuddy-ai/*
+
+# experiments/ 下的原型：源码入库（不然老大拉不到、数字也复现不了），构建产物不入库
+experiments/**/bin/
+experiments/**/obj/
+experiments/**/publish-aot/
+experiments/**/.probe/
+# 例外：tauri 样张的 .probe 是**证据本身**（截图 + 内存采样 + 屏幕捕获脚本），
+# 六项验收的数字都从这里面出来，不入库等于把数据丢了。
+!experiments/tauri-shell/.probe/
+!experiments/tauri-shell/.probe/*.ps1
+!experiments/tauri-shell/.probe/*.cmd
+!experiments/tauri-shell/.probe/*.png
+!experiments/tauri-shell/.probe/*.txt
+!experiments/tauri-shell/.probe/*.csv
+
+# Rust / Tauri 壳（`shell-tauri/`、`experiments/tauri-shell/`）：
+# `target/` 是 cargo 产物（本机实测 3.6 GB / 单壳），`gen/schemas/` 是 tauri CLI 自动生成的 ACL
+# schema（`cargo build` / `tauri dev` 会重新生成）。两者都不入库。
+**/target/
+**/gen/schemas/

@@ -1,0 +1,120 @@
+{
+  "appName": "Wishful Claw",
+  "appDescription": "AI Agent Programming Assistant",
+  "actions": {
+    "add": "Add",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "reset": "Reset",
+    "close": "Close",
+    "back": "Back",
+    "search": "Search",
+    "refresh": "Refresh",
+    "test": "Test",
+    "enable": "Enable",
+    "disable": "Disable",
+    "enableAll": "Enable All",
+    "disableAll": "Disable All"
+  },
+  "status": {
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "testing": "Testing...",
+    "loading": "Loading...",
+    "success": "Success",
+    "failed": "Failed",
+    "notFound": "Not Found"
+  },
+  "capabilities": {
+    "image": "Image",
+    "speech": "Speech",
+    "embedding": "Embedding",
+    "video": "Video",
+    "vision": "Vision",
+    "functionCall": "Function Call",
+    "computerUse": "Computer Use",
+    "computerUseEnabled": "Computer Use Enabled",
+    "thinking": "Thinking"
+  },
+  "confirmDelete": {
+    "deleteProvider": {
+      "title": "Delete Provider",
+      "description": "Are you sure you want to delete this provider? This action cannot be undone.",
+      "action": "Delete"
+    },
+    "deleteModel": {
+      "title": "Delete Model",
+      "description": "Are you sure you want to delete this model? This action cannot be undone.",
+      "action": "Delete"
+    }
+  },
+  "action": {
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "save": "Save",
+    "confirm": "Confirm",
+    "close": "Close",
+    "copy": "Copy",
+    "copyPath": "Copy Path",
+    "rename": "Rename",
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "send": "Send",
+    "stop": "Stop",
+    "start": "Start",
+    "clear": "Clear",
+    "allow": "Allow",
+    "deny": "Deny",
+    "undo": "Undo",
+    "open": "Open",
+    "export": "Export",
+    "import": "Import",
+    "duplicate": "Duplicate",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "showMore": "Show more",
+    "showLess": "Show less",
+    "more": "More",
+    "edit": "Edit",
+    "generate": "Generate"
+  },
+  "unit": {
+    "folders": "folders",
+    "files": "files",
+    "matches": "matches",
+    "tokens": "Tokens",
+    "reasoning": "Reasoning"
+  },
+  "showMore": "Show more",
+  "showLess": "Show less",
+  "error": {
+    "label": "Error"
+  },
+  "browserSearch": {
+    "engines": {
+      "baidu": "Baidu",
+      "sogou": "Sogou",
+      "so_360": "360 Search",
+      "toutiao": "Toutiao",
+      "bing_intl": "Bing (international)",
+      "github": "GitHub",
+      "sogou_wechat": "WeChat via Sogou",
+      "arxiv": "ArXiv",
+      "wikipedia_zh": "Wikipedia (Chinese)",
+      "wikipedia_en": "Wikipedia (English)"
+    },
+    "intents": {
+      "general": "General",
+      "tech": "Tech",
+      "academic": "Academic",
+      "finance": "Finance",
+      "social": "Social",
+      "knowledge": "Knowledge"
+    }
+  }
+}

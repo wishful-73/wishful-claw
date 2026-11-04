@@ -1,0 +1,2041 @@
+{
+  "title": "Settings",
+  "shortcuts": {
+    "title": "Shortcuts",
+    "desc": "Manage Clipboard Enhancer and Quick Search availability and global shortcuts",
+    "clipboard": "Clipboard Enhancer",
+    "clipboardDesc": "Capture clipboard history and open it with a global shortcut",
+    "launcher": "Quick Search",
+    "launcherDesc": "Search and launch apps from a global shortcut",
+    "wakeShortcut": "Wake shortcut",
+    "multipleHint": "Configure multiple shortcuts; any one can open the window",
+    "recording": "Press keys...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "modify": "Modify",
+    "add": "Add shortcut",
+    "hint": "Enable a feature before configuring or using its shortcuts. Click \"Modify\" and press the desired key combination; press ESC to cancel. Changes take effect immediately.",
+    "clipboardIntroTitle": "About Clipboard Enhancer",
+    "clipboardIntro": {
+      "p1": "Clipboard Enhancer is a ditto-style clipboard history manager. It automatically captures every text you copy, building a searchable history that survives reboots.",
+      "p2": "Press the global shortcut to summon the floating panel. Type to search, arrow keys to navigate, Enter to paste into the app you were using — no window switching, no context loss.",
+      "p3": "History is automatically pruned by configurable expiry (default 7 days) and max item count (default 100). Only plain text is captured — sensitive content is never stored.",
+      "p4": "Once you get used to it, you will never lose a copied snippet again. Just press the shortcut, find what you need, paste, and go."
+    },
+    "launcherIntroTitle": "About Quick Search",
+    "launcherIntro": {
+      "p1": "Quick Search is a spotlight-style application launcher. Press the global shortcut (default Alt+Space) to bring up the search bar, type a few characters, and launch any installed program instantly.",
+      "p2": "It supports searching by app name, English camelCase, Chinese pinyin, and pinyin initials. As long as you remember roughly what the app is called, typing it will find it.",
+      "p3": "Beyond Start Menu apps, you can add custom entries for portable or non-installed programs. Every launched app is recorded to history, so next time you can find it without adding it manually.",
+      "p4": "Once you familiarize yourself with it, you will save a significant amount of time. Instant access, no interruption, no distraction — just press, type, launch, and get back to work."
+    },
+    "mainWindow": "Main Window",
+    "mainWindowDesc": "Set a global shortcut to show / hide this window",
+    "mainWindowToggle": "Show / hide main window",
+    "mainWindowToggleDesc": "Press once to hide to the tray, again to bring it back",
+    "hideOnLaunch": "Start hidden on login",
+    "hideOnLaunchDesc": "Run tray-only at login and post a notification",
+    "mainWindowIntroTitle": "About the main window shortcut",
+    "mainWindowIntro": {
+      "p1": "The main window shortcut hides or recalls Wishful Claw at any time, without reaching for the tray icon.",
+      "p2": "No accelerator is set by default: a global shortcut is exclusive, so any default we shipped would already be taken on some machines. Click \"Add shortcut\" to set your own."
+    }
+  },
+  "tabs": {
+    "shortcuts": {
+      "label": "Shortcuts"
+    },
+    "general": {
+      "label": "Theme & Appearance",
+      "desc": "Theme, appearance and preferences"
+    },
+    "provider": {
+      "label": "AI Providers",
+      "desc": "Configure API keys, base URLs, test connectivity"
+    },
+    "providerAuth": {
+      "label": "Authorized AI Providers",
+      "desc": "Sign in with your own account and use your existing plan quota"
+    },
+    "modelManagement": {
+      "label": "Model Management",
+      "desc": "Manage providers and models for auxiliary requests and image generation"
+    },
+    "runtime": {
+      "label": "Runtime & Performance",
+      "desc": "API request timeout, retry policy and context compression"
+    },
+    "memory": {
+      "label": "Memory",
+      "desc": "Proactive memory, auto organization, tier thresholds and proactive recall"
+    },
+    "about": {
+      "label": "About",
+      "desc": "Product intro, website and app updates"
+    },
+    "groups": {
+      "general": "General",
+      "aiService": "AI Service",
+      "about": "System",
+      "extensions": "Plugins",
+      "channels": "Channels"
+    },
+    "persona": {
+      "label": "Persona",
+      "desc": "Manage persona library, edit identity, soul, ontology and behavior rules"
+    },
+    "webSearch": {
+      "label": "Web Search"
+    },
+    "skills": {
+      "label": "Skills",
+      "desc": "Manage installed skills and browse the online market"
+    },
+    "mcp": {
+      "label": "MCP"
+    },
+    "ssh": {
+      "label": "Terminal & SSH",
+      "desc": "Manage remote server SSH connections"
+    },
+    "appPlugins": {
+      "label": "Plugins"
+    },
+    "extensions": {
+      "label": "Extensions"
+    },
+    "channel": {
+      "label": "Channels",
+      "desc": "Configure message channels (Feishu, WeChat, etc.)"
+    },
+    "logs": {
+      "label": "Logs"
+    },
+    "diagnostics": {
+      "label": "Diagnostics"
+    },
+    "usage": {
+      "label": "Usage",
+      "desc": "Requests, tokens and cost from per-request logs"
+    }
+  },
+  "general": {
+    "title": "Theme & Appearance",
+    "subtitle": "Theme, appearance and preferences",
+    "theme": {
+      "label": "Theme Mode",
+      "desc": "Choose light, dark, or follow system",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
+    "preset": {
+      "label": "Color Scheme",
+      "desc": "Choose a global color preset affecting all UI elements",
+      "current": "Current",
+      "global": "Global",
+      "presets": {
+        "mulberry": {
+          "label": "Obsidian Gray",
+          "desc": "High-contrast black, white, and gray palette with a clean host library and restrained terminal surface."
+        },
+        "studio": {
+          "label": "Harbor Blue",
+          "desc": "A blue-gray workspace palette for long coding sessions, session management, and host maintenance."
+        },
+        "graphite": {
+          "label": "Graphite Tool",
+          "desc": "A neutral graphite palette that lowers distraction while keeping tool hierarchy and borders clear."
+        },
+        "ocean": {
+          "label": "Deep Ocean",
+          "desc": "A teal-blue depth palette that gives terminals, status panes, and file areas stronger spatial layering."
+        },
+        "forest": {
+          "label": "Forest Green",
+          "desc": "A soft green palette for sustained terminal, log, and remote task work."
+        },
+        "dawn": {
+          "label": "Warm Dawn",
+          "desc": "A warm copper-orange palette with more temperature in light mode and a grounded dark mode."
+        }
+      }
+    },
+    "appearance": {
+      "label": "Appearance",
+      "desc": "Font and interface size",
+      "font": {
+        "label": "Font",
+        "desc": "Interface display font"
+      },
+      "fontSize": {
+        "label": "Font Size",
+        "desc": "Interface font size (px)"
+      },
+      "backgroundColor": {
+        "label": "Background Color",
+        "desc": "Custom app background color, leave empty for default"
+      },
+      "fontOptions": {
+        "default": "System Default"
+      }
+    },
+    "renderDensity": {
+      "label": "Timeline Detail",
+      "desc": "Choose how much activity the timeline shows. Messages are always visible.",
+      "options": {
+        "text": {
+          "name": "Minimal",
+          "desc": "Tools, thinking and sub-agents appear only as text lines — no expansion while running, same once finished."
+        },
+        "compact": {
+          "name": "Compact",
+          "desc": "Expand activity while it runs, collapse when done. Tools are grouped, thinking is folded."
+        },
+        "detail": {
+          "name": "Detail",
+          "desc": "Show command output and file edits, list sub-agents separately, and keep everything open when done."
+        }
+      }
+    },
+    "speech": {
+      "label": "Read Aloud",
+      "desc": "System voice used to read messages aloud, plus speed and pitch",
+      "voice": {
+        "label": "Voice",
+        "desc": "System voices available on this machine; pick Auto to match the message language",
+        "auto": "Auto",
+        "empty": "No local voices detected"
+      },
+      "rate": {
+        "label": "Speed",
+        "desc": "Reading speed, 1 is normal"
+      },
+      "pitch": {
+        "label": "Pitch",
+        "desc": "Reading pitch, 1 is default"
+      },
+      "preview": {
+        "label": "Preview",
+        "desc": "Read a sample line with the current voice, speed, and pitch",
+        "play": "Play",
+        "stop": "Stop",
+        "sample": "Hi, this is the WishfulClaw voice preview, for tuning voice, speed, and pitch."
+      }
+    },
+    "language": {
+      "label": "Language",
+      "desc": "Interface display language"
+    },
+    "toolExecution": {
+      "label": "Tool Execution",
+      "desc": "Control how many tools the agent can execute at once; extra calls wait for a slot",
+      "maxParallel": {
+        "label": "Max Parallel Tools",
+        "desc": "Number of tools executed simultaneously; extra calls wait for a slot"
+      },
+      "maxSubAgents": {
+        "label": "Max Concurrent Sub-Agents",
+        "desc": "Maximum number of sub-agents running simultaneously"
+      }
+    },
+    "apiRequestTimeout": "API Request Timeout",
+    "apiRequestTimeoutDesc": "Maximum seconds to wait for response headers. Set 0 to wait indefinitely; an active stream is not cut off.",
+    "apiRequestTimeoutNoLimit": "No limit",
+    "apiRequestTimeoutSeconds": "{{count}} seconds",
+    "apiRequestTimeoutHint": "Default: {{default}} seconds. Applies to all providers.",
+    "sandbox": {
+        "label": "Sandbox mode",
+        "desc": "Restrict tool path arguments to their own working directories",
+        "hint": "Project sessions are limited to that project\u0027s working folder; global and channel sessions to every registered project\u0027s working folder, with out-of-scope calls rejected. Only path arguments are checked — paths referenced inside a command line are not."
+    },
+    "projectsParent": {
+      "label": "Projects parent directory",
+      "desc": "Where the global PM creates projects, and an extra directory global sessions may access",
+      "browse": "Browse",
+      "reset": "Use default",
+      "tooBroad": "That is a drive root: the whole drive would be open to the global PM. Pick a deeper directory.",
+      "hint": "The global PM can only create one level below this directory, and is given no tool to delete or modify projects \u2014 but it can read and write anything under the whole tree, including directories that are not projects yet. Choosing a drive root or your home directory itself raises a warning below: either one hands it a whole region. Projects you create from the UI are not restricted by this directory."
+    },
+    "contextCompression": {
+      "label": "Context Compression",
+      "desc": "Automatically summarize earlier messages when the conversation approaches the context window limit",
+      "enabled": "When enabled, context will be automatically compressed at the threshold",
+      "threshold": {
+        "label": "Compression Threshold",
+        "desc": "Trigger compression at this context window usage ratio. Range: 30% - 90%"
+      },
+      "contextCap": {
+        "label": "Request Context Limit",
+        "desc": "How much context a request may carry. Pick one of the fixed levels below",
+        "hint": "Lower levels carry less context per request and cost less. Applies only to sessions that have not set their own \u2014 a session can override it from the context ring panel."
+      }
+    },
+    "developerMode": {
+      "label": "Developer Mode",
+      "desc": "Show request parameters (URL, headers, body) for each assistant message. Useful for debugging during development.",
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "reset": "Reset",
+    "launchAtLogin": {
+      "label": "Launch at Startup",
+      "desc": "Automatically start WishfulClaw when you log in to your computer",
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "requestMaxRetries": "Provider Max Retries",
+    "requestMaxRetriesDesc": "Automatic retries on rate limits (429) and server errors (5xx). Set 0 to retry indefinitely; retries beyond 10 wait 1 minute each.",
+    "requestMaxRetriesNoLimit": "Unlimited",
+    "requestMaxRetriesCount": "{{count}} attempts",
+    "requestMaxRetriesHint": "Default: 10 attempts. Applies to all providers."
+  },
+  "providerAuth": {
+    "connected": "Connected",
+    "waiting": "Waiting for browser sign-in…",
+    "cancel": "Cancel",
+    "checkin": "Check in",
+    "reauthorize": "Reauthorize",
+    "disconnect": "Disconnect",
+    "signIn": "Sign in",
+    "autoCheckin": "Daily check-in",
+    "autoCheckinHint": "Claims once a day while the app is running. You can still check in manually when it is off.",
+    "enable": "Enabled",
+    "enableHint": "When on, it appears in the model picker and under Enabled on the AI Providers page — it is the same switch in both places.",
+    "signInSuccess": "Connected: {{account}}",
+    "disconnectDone": "Disconnected",
+    "checkinClaimed": "Checked in: +{{credit}} credits, {{streak}}-day streak",
+    "checkinDone": "Already checked in today ({{credit}} credits today, {{streak}}-day streak)",
+    "checkinCaptcha": "The provider requires a human verification. Please check in on their website.",
+    "checkinFailed": "Check-in failed",
+    "description": "Sign in with your own account and use your existing plan quota — no API key needed.",
+    "empty": "No providers support account sign-in yet.",
+    "thirdParty": "Third-party",
+    "riskTitle": "Before you connect",
+    "riskUnofficial": "This is an unofficial integration that uses your own account quota.",
+    "riskRestrict": "Tencent may flag abnormal usage and restrict your account.",
+    "riskAcknowledge": "I understand the risks above and still want to connect.",
+    "riskAccepted": "Acknowledged — you won't be asked again.",
+    "riskRequired": "Confirm the notice above first"
+  },
+  "provider": {
+    "list": {
+      "searchPlaceholder": "Search providers",
+      "addTooltip": "Add custom provider",
+      "enabled": "Enabled",
+      "recommended": "Recommended",
+      "badges": {
+        "paid": "$10/mo",
+        "free": "Limited-time free"
+      },
+      "disabled": "Disabled",
+      "noProviders": "No providers",
+      "models": "models",
+      "deleteProvider": "Delete provider",
+      "selectProvider": "Select a provider from the left to configure",
+      "providerDeleted": "Provider deleted",
+      "deleteProviderConfirm": "Provider deleted"
+    },
+    "add": {
+      "title": "Add Custom Provider",
+      "desc": "Connect a custom OpenAI-compatible API",
+      "name": "Provider Name",
+      "namePlaceholder": "My Provider",
+      "type": "Protocol Type",
+      "baseUrl": "Base URL",
+      "baseUrlPlaceholder": "https://api.example.com/v1",
+      "baseUrlHint": "OpenAI-compatible API endpoint",
+      "homepage": "Official website",
+      "homepagePlaceholder": "https://www.example.com",
+      "optional": "Optional",
+      "apiKey": "API Key",
+      "apiKeyPlaceholder": "Enter API Key",
+      "apiKeyHint": "You can fill it in later in the provider details",
+      "added": "Provider {{name}} added"
+    },
+    "config": {
+      "apiKey": "API Key",
+      "apiKeyPlaceholder": "Enter API Key",
+      "apiKeyNotRequired": "API Key not required",
+      "baseUrl": "Base URL",
+      "officialWebsite": "Official website",
+      "openHomepage": "Visit website",
+      "testSuccess": "Connection test succeeded",
+      "testFailed": "Connection test failed",
+      "protocolType": "Protocol Type",
+      "protocolTypeHint": "After switching protocols, verify the Base URL matches the new protocol",
+      "requestHeaders": {
+        "title": "Custom Request Headers",
+        "add": "Add header",
+        "namePlaceholder": "Header name",
+        "valuePlaceholder": "Value",
+        "empty": "No extra headers yet",
+        "hint": "Values support {{sessionId}} and {{model}} placeholders, resolved per request",
+        "invalidName": "Header names allow only letters, digits and ! # $ % & ' * + . ^ _ ` | ~ -",
+        "reserved": "{{name}} is managed by the client and cannot be overridden",
+        "duplicate": "Duplicate header name"
+      },
+      "cacheTtl": "Cache TTL",
+      "cacheTtlHint": "Anthropic cache time-to-live, model-level config can override",
+      "models": {
+        "label": "Models",
+        "count": "{{total}} models, {{enabled}} enabled",
+        "searchPlaceholder": "Search models...",
+        "noModels": "Please fetch or add a model first",
+        "noModelsNeedApiKey": "Enter your API Key first, then fetch again",
+        "noResults": "No matching results",
+        "fetchModels": "Fetch Models",
+        "fetchSuccess": "Fetched {{count}} models",
+        "fetchEmpty": "No models fetched",
+        "fetchFailed": "Failed to fetch models",
+        "addModel": "Add model",
+        "editModel": "Edit model",
+        "checkConnection": "Check connection",
+        "modelDeleted": "Model deleted",
+        "thinkingConfig": "Thinking config",
+        "editThinking": "Edit thinking config",
+        "configureThinking": "Configure thinking mode"
+      },
+      "resetBuiltin": {
+        "title": "Restore factory defaults",
+        "description": "Clears all your settings for this built-in provider (API key, base URL, model toggles) and restores the built-in defaults. The provider itself stays in the list.",
+        "action": "Restore",
+        "tooltip": "Restore factory defaults",
+        "done": "Restored to factory defaults"
+      }
+    },
+    "modelForm": {
+      "addTitle": "Add Model",
+      "editTitle": "Edit Model",
+      "editDesc": "Modify configuration for {{name}}",
+      "addDesc": "Configure parameters and capabilities for a new model",
+      "id": "Model ID",
+      "idPlaceholder": "gpt-4o-mini",
+      "name": "Display Name",
+      "namePlaceholder": "GPT-4o Mini",
+      "typeOverride": "Protocol Override",
+      "typeOverrideHint": "Leave empty to follow provider protocol ({{type}})",
+      "typeOverridePlaceholder": "Follow provider protocol",
+      "followProvider": "Follow provider protocol",
+      "category": "Model Category",
+      "categoryDesc": "How this model is used",
+      "categoryChat": "Chat",
+      "categorySpeech": "Speech",
+      "categoryEmbedding": "Embedding",
+      "categoryImage": "Image",
+      "categoryVideo": "Video",
+      "contextLength": "Context Length",
+      "maxOutputTokens": "Max Output Tokens",
+      "compressionThreshold": "Context Compression Trigger Ratio",
+      "compressionThresholdDesc": "Trigger compression when context usage reaches this ratio ({{min}}-{{max}}%)",
+      "pricing": "Pricing",
+      "pricingUnit": "USD / Million Tokens",
+      "inputPrice": "Input Price",
+      "outputPrice": "Output Price",
+      "cacheCreationPrice": "Cache Write Price",
+      "cacheHitPrice": "Cache Read Price",
+      "premiumMultiplier": "Premium Request Multiplier",
+      "availablePlans": "Available Plans",
+      "availablePlansPlaceholder": "pro, pro+, business",
+      "icon": "Model Icon",
+      "iconAuto": "auto",
+      "responsesConfig": "Responses Configuration",
+      "responseSummary": "Reasoning Summary",
+      "summaryNone": "Not set",
+      "summaryAuto": "Auto",
+      "summaryConcise": "Concise",
+      "summaryDetailed": "Detailed",
+      "websocket": "WebSocket Transport",
+      "supportsWebsocket": "Supports WebSocket",
+      "supportsWebsocketDesc": "Enable WebSocket transport for Responses API",
+      "supportsImageGeneration": "Supports Image Generation",
+      "supportsImageGenerationDesc": "Inject image_generation server tool",
+      "systemPromptCache": "System Prompt Cache",
+      "cacheTtl": "Cache TTL",
+      "capabilities": "Capabilities",
+      "supportsVision": "Vision",
+      "supportsFunctionCall": "Function Call",
+      "supportsComputerUse": "Computer Use",
+      "enableComputerUse": "Enable Computer Use",
+      "supportsFastMode": "Fast Mode",
+      "supportsFastModeDesc": "Use priority service tier",
+      "supportsBuiltinSearch": "Builtin Search",
+      "supportsBuiltinSearchDesc": "Anthropic web_search / OpenAI Responses web_search",
+      "enableBuiltinSearch": "Enable Builtin Search",
+      "enableBuiltinSearchDesc": "Inject search tool by default",
+      "modelAdded": "Model added",
+      "modelUpdated": "Model updated"
+    },
+    "thinking": {
+      "title": "Thinking Mode Configuration",
+      "desc": "Configure thinking/reasoning parameters for {{name}}",
+      "enable": "Enable Thinking Mode",
+      "bodyParams": "Request Parameters When Enabled",
+      "bodyParamsDesc": "Extra parameters injected into request body when thinking is enabled (JSON object)",
+      "disabledBodyParams": "Request Parameters When Disabled",
+      "disabledBodyParamsDesc": "Parameters injected into request body when thinking is disabled (leave empty to skip)",
+      "disabledBodyParamsPlaceholder": "Leave empty to skip",
+      "jsonMustBeObject": "JSON must be an object",
+      "disabledJsonMustBeObject": "Disabled params JSON must be an object",
+      "jsonFormatError": "JSON format error",
+      "disabledJsonFormatError": "Disabled params JSON format error",
+      "reasoningEffort": "Reasoning Effort Levels",
+      "reasoningEffortDesc": "When selected, the chat bar shows an effort level switcher; otherwise only a Think toggle is shown",
+      "defaultEffort": "Default Reasoning Effort",
+      "forceTemp": "Force Temperature",
+      "forceTempDesc": "Some models require a fixed temperature in thinking mode (e.g. 1), leave empty to skip",
+      "forceTempPlaceholder": "Leave empty to skip",
+      "saved": "Thinking config saved"
+    },
+    "providerTypes": {
+      "anthropic": "Anthropic",
+      "openai-chat": "OpenAI Chat (Compatible)",
+      "openai-responses": "OpenAI Responses",
+      "openai-images": "OpenAI Images",
+      "seedance-video": "Seedance Video (Volcengine)",
+      "xai-video": "xAI Video",
+      "gemini": "Gemini",
+      "vertex-ai": "Vertex AI"
+    },
+    "accounts": {
+      "title": "OAuth Accounts",
+      "addAccount": "Add Account",
+      "importJson": "Paste JSON",
+      "importFile": "Import File",
+      "export": "Export",
+      "empty": "No accounts yet. Add one to enable multi-account failover.",
+      "lastUsed": "used {{time}} ago",
+      "status": {
+        "active": "Active",
+        "idle": "Idle",
+        "expired": "Token expired",
+        "rateLimitedUntil": "Rate-limited until {{time}}"
+      },
+      "actions": {
+        "setActive": "Set as active",
+        "refresh": "Refresh token",
+        "clearLimit": "Clear rate limit",
+        "delete": "Delete"
+      },
+      "confirmRemove": {
+        "title": "Remove account",
+        "description": "Remove {{email}} from this provider? Tokens will be revoked locally.",
+        "confirm": "Remove"
+      },
+      "import": {
+        "title": "Import accounts from JSON",
+        "description": "Paste an array of OAuth records. Each record must include an email field.",
+        "cancel": "Cancel",
+        "confirm": "Import"
+      },
+      "toasts": {
+        "addSuccess": "Account added",
+        "addFailed": "Failed to add account: {{error}}",
+        "importResult": "Imported {{imported}} account(s), skipped {{skipped}}",
+        "importFailed": "Import failed: {{error}}",
+        "fileApiMissing": "File picker API is not available",
+        "exportCopied": "Accounts JSON copied to clipboard",
+        "exportFailed": "Export failed: {{error}}",
+        "refreshSuccess": "Token refreshed",
+        "refreshFailed": "Refresh failed: {{error}}",
+        "removeSuccess": "Account removed"
+      }
+    },
+    "title": "AI Providers",
+    "subtitle": "Configure API keys and models for each provider",
+    "search": "Search providers...",
+    "addCustom": "Add Custom Provider",
+    "addCustomTitle": "Add Custom Provider",
+    "addCustomDesc": "Connect a custom OpenAI-compatible API",
+    "providerName": "Provider Name",
+    "providerNamePlaceholder": "My Provider",
+    "apiType": "API Type",
+    "baseUrl": "Base URL",
+    "baseUrlPlaceholder": "https://api.example.com/v1",
+    "apiKey": "API Key",
+    "getApiKey": "Get API Key",
+    "apiKeyPlaceholder": "sk-...",
+    "showKey": "Show key",
+    "hideKey": "Hide key",
+    "fetchModels": "Fetch Models",
+    "fetchingModels": "Fetching...",
+    "modelsFetched": "{{count}} models loaded",
+    "fetchFailed": "Failed to fetch models",
+    "addModel": "Add Model",
+    "addModelTitle": "Add Model",
+    "modelId": "Model ID",
+    "modelIdPlaceholder": "e.g. gpt-4o",
+    "modelName": "Display Name",
+    "modelNamePlaceholder": "GPT-4o",
+    "contextLength": "Context Length",
+    "contextCompressionThreshold": "Context compression threshold (%)",
+    "contextCompressionThresholdDesc": "Trigger full compression at this context usage ratio. Range: {{min}}% - {{max}}%",
+    "enabledModels": "Enabled Models",
+    "noModels": "No models configured",
+    "noModelsHint": "Fetch from API or add manually",
+    "thinkingBudget": "Thinking Budget",
+    "thinkingBudgetDesc": "Max tokens for extended thinking",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "deleteProvider": "Delete Provider",
+    "deleteProviderConfirm": "Delete provider \"{{name}}\"? This cannot be undone.",
+    "providerDeleted": "Provider deleted",
+    "providerEnabled": "{{name}} enabled",
+    "providerDisabled": "{{name}} disabled",
+    "settingsSaved": "Settings saved",
+    "addCustomProvider": "Add Custom Provider",
+    "addCustomProviderDesc": "Add a custom AI provider compatible with OpenAI or Anthropic protocol",
+    "protocolType": "Protocol Type",
+    "openaiChatCompat": "OpenAI Chat Completions Compatible",
+    "openaiResponses": "OpenAI Responses",
+    "anthropicMessages": "Anthropic Messages",
+    "baseUrlHint": "Base URL for the API endpoint",
+    "addedProvider": "Added provider: {{name}}",
+    "proxyUrl": "API Proxy URL",
+    "proxyUrlHint": "Custom endpoint for proxy or third-party compatible services",
+    "connectionCheck": "Connection Check",
+    "noAvailableModels": "No available models",
+    "checking": "Checking...",
+    "check": "Check",
+    "noApiKey": "API Key not set",
+    "connectionFailed": "Connection failed",
+    "connectionSuccess": "Connection successful!",
+    "invalidApiKey": "Invalid API Key",
+    "abnormalStatus": "Abnormal status code: {{status}}",
+    "noModelsFound": "No models found",
+    "fetchedModels": "Fetched {{count}} models",
+    "fetchModelsFailed": "Failed to fetch model list",
+    "deleteConfirm": "Delete provider \"{{name}}\"?",
+    "modelList": "Model List",
+    "modelCount": "{{total}} models, {{enabled}} enabled",
+    "modelManagement": "Model Management",
+    "tabs": {
+      "label": "Provider settings navigation",
+      "configuration": "Provider configuration",
+      "models": "Model management",
+      "fallback": "Auto switch"
+    },
+    "fallback": {
+      "title": "Quota auto switch",
+      "subtitle": "When a provider hits its quota, continue on the next one in order",
+      "enableTitle": "Enable auto switch",
+      "enableDesc": "Only triggers on quota-class failures (429 / 503 / 5-hour and weekly limits)",
+      "hint": "The provider in use spends its own retries first, so its retry limit still applies — a provider set to \"unlimited\" never hands the request over. Each candidate is tried once per request; the walk never cycles back.",
+      "needsTwo": "Auto switch needs at least two candidate providers to have any effect.",
+      "orderTitle": "Switch order",
+      "orderDesc": "The runtime tries the entries after the provider currently in use; from the top when that provider is not listed.",
+      "empty": "No candidate providers yet — add one below",
+      "availableTitle": "Available providers",
+      "availableDesc": "Use the plus button to add a candidate",
+      "noAvailable": "Every provider is already a candidate",
+      "notReady": "Not ready",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "remove": "Remove from candidates",
+      "add": "Add as candidate",
+      "continuePrompt": "Continue",
+      "autoSwitched": "{{from}} hit its limit — switched to {{to}} and continuing",
+      "chooseModel": "Choose a model",
+      "modelMissing": "No model chosen",
+      "modelGone": "Model unavailable",
+      "modelNoTools": "This model cannot use tools"
+    },
+    "modelManagementDesc": "Manage global model defaults that provider copies inherit from",
+    "modelManagementList": "Global Model Library",
+    "modelManagementCount": "{{total}} models, {{enabled}} enabled by default",
+    "modelManagementSourceSummary": "{{configured}} configured sources, {{preset}} preset sources",
+    "modelManagementStatTotal": "Total Models",
+    "modelManagementStatEnabled": "Enabled By Default",
+    "modelManagementStatProviders": "Provider Sources",
+    "modelManagementStatMatches": "Current Results",
+    "modelManagementShowing": "Showing {{shown}} / {{total}}",
+    "modelManagementTableModel": "Model",
+    "modelManagementTableSources": "Sources",
+    "modelManagementTableSpecs": "Specs",
+    "modelManagementTableControls": "Controls",
+    "modelManagementHint": "Provider-side models inherit defaults from here first; later edits under a provider only affect that local copy.",
+    "modelManagementDuplicate": "Model ID already exists: {{id}}",
+    "modelManagementDeleteConfirm": "Delete global model \"{{name}}\"? It will not be auto-added again later.",
+    "modelManagementRestoreDefaults": "Restore defaults",
+    "modelManagementRestoreDefaultsConfirm": "Restore the default model configuration?",
+    "modelManagementRestoreDefaultsDesc": "This restores the global model library, removes custom global models, and reapplies the defaults to matching models under built-in providers. API keys, sign-in state, model enablement, and provider-only custom models will not change.",
+    "modelManagementRestoreDefaultsDone": "Default model configuration restored",
+    "modelManagementPresetProvider": "Preset",
+    "modelManagementCustomProvider": "Custom",
+    "modelManagementSourceCount": "{{count}} sources",
+    "modelManagementConfiguredCount": "{{count}} configured",
+    "modelManagementPresetCount": "{{count}} preset",
+    "modelManagementNoSource": "No linked source",
+    "modelManagementDefaultsApplied": "Reusing defaults from Model Management: {{name}}",
+    "allModelProviders": "All providers",
+    "providerSummary": "{{total}} providers, {{enabled}} available",
+    "providerModelSummary": "{{enabled}}/{{total}} models",
+    "providerNoSearchResults": "No matching providers",
+    "enableAllModels": "Enable All",
+    "disableAllModels": "Disable All",
+    "searchModels": "Search models...",
+    "searchManagedModels": "Search models/providers...",
+    "searchProviders": "Search providers...",
+    "noManagedModels": "No global models yet",
+    "noMatchResults": "No matching results",
+    "selectToConfig": "Select a provider to configure",
+    "editThinkConfig": "Edit Think config",
+    "configThinkSupport": "Configure Think support",
+    "thinkConfigDesc": "Configure deep thinking parameters for model {{model}}",
+    "enableThink": "Enable Think support",
+    "thinkBodyParams": "Body params when enabled (JSON)",
+    "thinkBodyParamsHint": "Extra parameters merged into request body when Think is enabled",
+    "thinkDisabledBodyParams": "Body params when disabled (JSON, optional)",
+    "thinkDisabledBodyParamsHint": "Parameters merged into request body when Think is disabled, leave empty to skip",
+    "leaveEmpty": "Leave empty",
+    "reasoningEffortLevels": "Reasoning effort levels",
+    "reasoningEffortLevelsHint": "When selected, the chat bar shows effort choices; when empty, it only shows a Think toggle",
+    "defaultReasoningEffort": "Default reasoning effort",
+    "defaultReasoningEffortHint": "The level used the first time Think is enabled",
+    "forceTemperature": "Force Temperature (optional)",
+    "forceTemperatureHint": "Anthropic requires temperature=1, leave empty to not override",
+    "thinkJsonObjError": "Parameters must be a JSON object",
+    "thinkJsonInvalid": "Invalid JSON format",
+    "editModel": "Edit model",
+    "editModelDesc": "Edit configuration for model {{name}}",
+    "addModelDesc": "Manually add a model and configure its parameters",
+    "modelTypeOverride": "Request protocol override",
+    "modelTypeOverrideHint": "Leave unset to use the provider default (current: {{type}})",
+    "modelTypeOverrideGlobalHint": "Optional. Leave empty to let each provider copy keep using its own default protocol.",
+    "modelTypeOverridePlaceholder": "Use provider default",
+    "modelCategory": "Model Category",
+    "modelCategoryHint": "Tag how this model is used (chat, speech, embedding, image)",
+    "modelCategoryChat": "Chat",
+    "modelCategorySpeech": "Speech",
+    "modelCategoryEmbedding": "Embedding",
+    "modelCategoryImage": "Image",
+    "modelCategoryVideo": "Video",
+    "seedanceVideo": "Seedance Video (Volcengine)",
+    "maxOutputTokens": "Max Output Tokens",
+    "pricing": "Pricing",
+    "modelConfig": "Model config",
+    "pricingUnit": "USD / 1M tokens",
+    "inputPrice": "Input price",
+    "outputPrice": "Output price",
+    "cacheCreationPrice": "Cache write price",
+    "cacheHitPrice": "Cache hit price",
+    "modelMetaContext": "{{count}}K context",
+    "modelMetaOutput": "{{count}}K output",
+    "modelMetaPricing": "in ${{input}} / out ${{output}}",
+    "modelMetaCachePair": "cache write ${{write}} / read ${{read}}",
+    "modelMetaCacheWrite": "cache write ${{write}}",
+    "modelMetaCacheRead": "cache read ${{read}}",
+    "modelMetaPremium": "{{multiplier}}x Premium",
+    "modelIcon": "Icon",
+    "modelIconAuto": "Auto-detect",
+    "modelIconSelected": "Selected: {{icon}}",
+    "responsesConfig": "Responses settings",
+    "responsesSummary": "Reasoning summary",
+    "responsesSummaryNone": "None",
+    "responsesSummaryAuto": "Auto",
+    "responsesSummaryConcise": "Concise",
+    "responsesSummaryDetailed": "Detailed",
+    "responsesWebsocket": "Enable WebSocket protocol",
+    "responsesImageGeneration": "Image generation",
+    "responsesImageGenerationDefault": "Default",
+    "responsesImageGenerationAction": "Action",
+    "responsesImageGenerationBackground": "Background",
+    "responsesImageGenerationQuality": "Quality",
+    "responsesImageGenerationSize": "Size",
+    "responsesImageGenerationOutputFormat": "Output format",
+    "responsesImageGenerationModeration": "Moderation",
+    "responsesImageGenerationInputFidelity": "Input fidelity",
+    "responsesImageGenerationOutputCompression": "Output compression",
+    "responsesImageGenerationPartialImages": "Partial images",
+    "responsesImageGenerationOption": {
+      "auto": "Auto",
+      "generate": "Generate",
+      "edit": "Edit",
+      "transparent": "Transparent",
+      "opaque": "Opaque",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "png": "PNG",
+      "webp": "WebP",
+      "jpeg": "JPEG",
+      "1024x1024": "1024 x 1024",
+      "1024x1536": "1024 x 1536",
+      "1536x1024": "1536 x 1024"
+    },
+    "promptCache": "Prompt cache (responses)",
+    "systemPromptCache": "System prompt cache (anthropic)",
+    "cacheTtl": "Cache TTL (anthropic)",
+    "cacheTtlHint": "5m (default) or 1h (2x write cost). Model-level overrides provider-level.",
+    "requestParams": "Request Parameters",
+    "sendMaxOutputTokens": "Send max output tokens",
+    "sendMaxOutputTokensHint": "When off, requests omit max_tokens / max_completion_tokens / max_output_tokens and let the server decide the output limit",
+    "sendTemperature": "Send temperature",
+    "sendTemperatureHint": "When off, requests omit the temperature parameter — for services with fixed sampling settings (e.g. Kimi K3)",
+    "capabilities": "Capabilities",
+    "supportsVision": "Supports vision (image input)",
+    "supportsFunctionCall": "Supports function calling",
+    "supportsComputerUse": "Supports Computer Use",
+    "enableComputerUse": "Enable Computer Use",
+    "computerUseEnabled": "Computer Use enabled",
+    "supportsBuiltinSearch": "Supports built-in web search",
+    "supportsBuiltinSearchDesc": "The endpoint implements the provider's native web search server tool (Claude / OpenAI Responses). Most relay endpoints do not.",
+    "enableBuiltinSearch": "Enable built-in web search",
+    "enableBuiltinSearchDesc": "Use the provider's native web search (Claude / OpenAI Responses) instead of a client tool.",
+    "builtinSearchEnabled": "Built-in search enabled",
+    "supportsFastMode": "Supports Fast mode",
+    "supportsFastModeDesc": "The endpoint accepts the OpenAI priority service tier for faster responses.",
+    "supportsWebsocket": "Supports WebSocket protocol",
+    "supportsWebsocketDesc": "The endpoint offers the OpenAI Responses WebSocket transport.",
+    "supportsImageGeneration": "Supports image generation",
+    "supportsImageGenerationDesc": "The endpoint implements the OpenAI Responses image_generation server tool.",
+    "supportsThinking": "Supports extended thinking",
+    "oauthLogin": "OAuth Login",
+    "oauthConnected": "Connected",
+    "oauthNotConnected": "Not connected",
+    "oauthAccount": "Account: {{account}}",
+    "oauthConnecting": "Connecting...",
+    "oauthConnect": "Connect",
+    "oauthRefreshing": "Refreshing...",
+    "oauthRefresh": "Refresh",
+    "oauthDisconnect": "Disconnect",
+    "oauthConfigMissing": "OAuth config incomplete",
+    "oauthSettings": "OAuth Settings",
+    "oauthClientId": "Client ID",
+    "oauthClientIdPlaceholder": "Enter client ID",
+    "oauthClientIdLocked": "Client ID is preconfigured",
+    "oauthAuthorizeUrl": "Authorize URL",
+    "oauthTokenUrl": "Token URL",
+    "oauthScope": "Scope",
+    "oauthScopePlaceholder": "e.g. openid profile",
+    "oauthRedirectPath": "Redirect Path",
+    "oauthRedirectPort": "Redirect Port",
+    "oauthUsePkce": "Use PKCE",
+    "oauthRequired": "Please sign in with OAuth first",
+    "oauthConnectFailed": "OAuth connection failed",
+    "oauthRefreshed": "OAuth token refreshed",
+    "oauthRefreshFailed": "OAuth refresh failed",
+    "oauthDisconnected": "OAuth disconnected",
+    "oauthManualTitle": "Manual Token JSON",
+    "oauthManualDesc": "Paste JSON containing access_token and refresh_token (optional expires_at / expires_in). Stored locally.",
+    "oauthManualPlaceholder": "{\n  \"access_token\": \"...\",\n  \"refresh_token\": \"...\",\n  \"expires_at\": \"2026-03-14T01:56:24Z\"\n}",
+    "oauthManualApply": "Apply",
+    "oauthManualApplied": "Tokens imported",
+    "oauthManualInvalidJson": "Invalid JSON",
+    "oauthManualInvalidJsonObj": "JSON must be an object",
+    "oauthManualMissingAccessToken": "Missing access_token",
+    "oauthManualApplyFailed": "Failed to import tokens",
+    "oauthTabConnect": "OAuth Connect",
+    "oauthTabManual": "Manual Import",
+    "copyAccountJson": "Copy Account JSON",
+    "copyAccountJsonSuccess": "Copied to clipboard",
+    "copyAccountJsonNoToken": "Please sign in first",
+    "copyAccountJsonFailed": "Copy failed",
+    "openLink": "Open link",
+    "oauthVerificationUrl": "Verification URL",
+    "oauthDeviceCode": "Device code",
+    "oauthHost": "GitHub Host",
+    "oauthApiHost": "GitHub API Host",
+    "oauthDeviceCodeUrl": "Device Code URL",
+    "oauthTokenExchangeUrl": "Copilot Token Exchange URL",
+    "fetchQuota": "Refresh Quota",
+    "fetchingQuota": "Refreshing...",
+    "quotaFetched": "Quota updated",
+    "quotaFetchFailed": "Failed to fetch quota",
+    "codexQuotaTitle": "Account Quota",
+    "codexQuotaPlan": "Plan",
+    "codexQuotaPrimary": "Primary",
+    "codexQuotaSecondary": "Secondary",
+    "codexQuotaCredits": "Credits",
+    "codexQuotaUnlimited": "Unlimited",
+    "codexQuotaBalance": "Balance: {{balance}}",
+    "codexQuotaNone": "No credits",
+    "codexQuotaWindow": "Window {{time}}",
+    "codexQuotaResetIn": "Resets in {{time}}",
+    "codexQuotaResetAt": "Resets at {{time}}",
+    "codexQuotaLimitOver": "Primary over secondary limit {{percent}}",
+    "codexQuotaUnavailable": "No quota data yet",
+    "kimiQuota5h": "5-Hour Limit",
+    "kimiQuotaWeekly": "Weekly Limit",
+    "kimiQuotaWindowLimit": "{{time}} Limit",
+    "kimiQuotaParallel": "Max concurrency {{count}}",
+    "copilotStatusTitle": "Copilot Status",
+    "copilotQuotaSku": "SKU",
+    "copilotQuotaChat": "Chat availability",
+    "copilotQuotaTelemetry": "Telemetry",
+    "copilotQuotaTokenExpires": "Token expires",
+    "copilotQuotaApiBase": "API base",
+    "copilotChatEnabled": "Enabled",
+    "copilotChatDisabled": "Disabled",
+    "premiumRequestMultiplier": "Premium multiplier",
+    "availablePlans": "Available plans",
+    "channelLogin": "Channel Login",
+    "channelConnected": "Connected",
+    "channelNotConnected": "Not connected",
+    "channelAppId": "App ID",
+    "channelAppIdPlaceholder": "Enter App ID",
+    "channelAppIdLocked": "App ID is preconfigured",
+    "channelAppToken": "App Token",
+    "channelAppTokenPlaceholder": "Enter App Token",
+    "channelAppTokenOptional": "Public apps do not require an App Token",
+    "channelType": "Channel Type",
+    "channelSms": "SMS",
+    "channelEmail": "Email",
+    "channelMobile": "Mobile",
+    "channelMobilePlaceholder": "Enter mobile number",
+    "channelEmailAddress": "Email",
+    "channelEmailPlaceholder": "Enter email address",
+    "channelCode": "Verification Code",
+    "channelCodePlaceholder": "Enter code",
+    "channelSendCode": "Send Code",
+    "channelSending": "Sending...",
+    "channelVerify": "Verify",
+    "channelVerifying": "Verifying...",
+    "channelVerifyFailed": "Verification failed",
+    "channelCodeSent": "Code sent",
+    "channelSendFailed": "Failed to send code",
+    "channelVerified": "Channel verified",
+    "channelRefreshUser": "Refresh User",
+    "channelRefreshing": "Refreshing...",
+    "channelUserRefreshed": "User info refreshed",
+    "channelUserRefreshFailed": "Failed to refresh user info",
+    "channelDisconnect": "Disconnect",
+    "channelDisconnected": "Channel disconnected",
+    "channelRequired": "Please complete channel verification first"
+  },
+  "about": {
+    "title": "About Wishful Claw",
+    "description": "Wishful Claw is a desktop AI Agent workbench. It connects large-model reasoning to your computer — one sentence of natural language is enough to drive it to write code, organize information and get things done.",
+    "featuresTitle": "Core capabilities",
+    "features": {
+      "agentCoding": "Agent coding: reads and writes files, searches code and runs commands, iterating over multiple turns to finish development tasks",
+      "multiModel": "Multi-model: works with Anthropic, OpenAI, Gemini, OpenRouter and more — switch and compare freely",
+      "memory": "Long-term memory: tiered storage, proactive recall and daily auto-organization keep your preferences and context across sessions",
+      "persona": "Personas: built-in persona presets with customizable identity, tone and behavior rules",
+      "extensions": "Extensibility: plugins, custom extensions, Skills and MCP bring in external tools on demand",
+      "channels": "Channels: bridge messaging platforms such as Feishu and WeChat to collaborate with your agent anywhere",
+      "productivity": "Productivity tools: global launcher, clipboard enhancements, SSH terminal"
+    },
+    "website": {
+      "label": "Website",
+      "desc": "User guide and release notes live on the site; downloads too",
+      "team": "Developed and maintained by the Wishful team",
+      "open": "Visit website"
+    },
+    "updater": {
+      "label": "App Updates",
+      "desc": "Check for and install new Wishful Claw versions",
+      "autoCheck": "Check for updates at startup",
+      "autoCheckDesc": "Checks once at startup, then every 6 hours in the background; downloading and installing always require your confirmation.",
+      "check": "Check for updates",
+      "latest": "You are using the latest version."
+    }
+  },
+  "plugin": {
+    "title": "Plugins",
+    "subtitle": "Manage built-in plugins and tool registration.",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "enable": "Enable plugin",
+    "enableDesc": "When enabled, the plugin tools are registered for the current Agent.",
+    "start": "Start",
+    "stop": "Stop",
+    "stateReady": "Ready",
+    "stateNotInstalled": "Not installed",
+    "needsModel": "No model selected",
+    "enableDescReady": "The plugin is ready; the agent can call its tools.",
+    "enableDescChecking": "Checking plugin status…",
+    "enableDescNeedsAssets": "Not installed yet. Install it below before starting.",
+    "enableDescNeedsModel": "No model selected yet. Pick one before starting.",
+    "needsDownload": "Not installed",
+    "checking": "Checking…",
+    "selectPlugin": "Select a plugin",
+    "provider": "Image provider",
+    "model": "Image model",
+    "selectProvider": "Select provider",
+    "selectModel": "Select model",
+    "modelSource": "Image model source",
+    "modelSourceDesc": "Use the global image model or select a plugin-specific model for Image.",
+    "useGlobalModel": "Use global image model",
+    "overrideModel": "Select a plugin-specific model",
+    "globalModelMissing": "No usable global image model is configured.",
+    "toolStatus": "Tool status",
+    "toolStatusDesc": "ImageGenerate requires a configured image model.",
+    "toolStatusDescBrowser": "Browser tools run through the built-in Browser/WebView path.",
+    "toolStatusDescCodeGraph": "CodeGraph tools use the built-in runtime and project indexes.",
+    "toolReadyCodeGraph": "Plugin ready. The Agent can call its tools.",
+    "toolConstraintCodeGraph": "Use codegraph_explore first for code-navigation questions. Provide a focused query; projectPath is optional and defaults to the active working folder. The project must be indexed before results are available.",
+    "toolStatusDescDesktop": "Desktop control tools are currently unavailable.",
+    "status": {
+      "ready": "Ready",
+      "not_ready": "Not ready",
+      "checking": "Checking…",
+      "disabled": "Disabled"
+    },
+    "items": {
+      "image": {
+        "title": "Image",
+        "description": "Provides image generation tools to the Agent.",
+        "promptTitle": "Image plugin",
+        "promptDesc": "Configure an image provider and model before the Agent can call ImageGenerate."
+      },
+      "browser": {
+        "title": "Browser",
+        "description": "Browse web pages and read content through the built-in Browser/WebView.",
+        "promptTitle": "Browser plugin",
+        "promptDesc": "Browser tools respect the allowed-domain and blocked-domain rules."
+      },
+      "codegraph": {
+        "title": "CodeGraph",
+        "description": "Understand project structure, symbols, and call paths with a code graph.",
+        "promptTitle": "CodeGraph plugin",
+        "promptDesc": "The CodeGraph runtime ships with the app; each project must be indexed before use."
+      },
+      "desktop-control": {
+        "title": "Desktop Control",
+        "description": "Desktop screenshot and input control tools.",
+        "promptTitle": "Desktop control plugin",
+        "promptDesc": "This plugin is currently hidden and disabled."
+      }
+    },
+    "toolArgsMap": {
+      "ImageGenerate": "prompt, count, reference_images, size, quality",
+      "BrowserNavigate": "url, action",
+      "BrowserGetContent": "selector, type",
+      "BrowserScreenshot": "no arguments",
+      "BrowserSnapshot": "no arguments",
+      "BrowserClick": "selector",
+      "BrowserType": "selector, text, clear, submit",
+      "BrowserScroll": "direction, amount",
+      "BrowserSetDevice": "device, width, height",
+      "codegraph_explore": "query, projectPath",
+      "DesktopScreenshot": "no arguments",
+      "DesktopClick": "x, y, button, action",
+      "DesktopType": "text, key, hotkey",
+      "DesktopScroll": "x, y, scrollX, scrollY",
+      "DesktopWait": "delayMs"
+    },
+    "browser": {
+      "title": "Browser configuration",
+      "desc": "Configure browser emulation, user data, and domain access rules.",
+      "importCookies": "Import Cookies",
+      "importingCookies": "Importing…",
+      "clearCookies": "Clear Cookies",
+      "clearingCookies": "Clearing…",
+      "cookiesCleared": "Cookies cleared",
+      "cookiesClearFailed": "Failed to clear Cookies",
+      "cookiesImported": "Imported {{imported}} Cookies from {{browserName}}; skipped {{skipped}}",
+      "cookiesImportFailed": "Failed to import Cookies",
+      "userDataReuse": "Reuse browser user data",
+      "userDataReuseDesc": "Reuse local browser profiles, Cookies, and sign-in state.",
+      "userDataSource": "User data source",
+      "userDataSourceDesc": "Choose which browser profiles should be detected and reused.",
+      "restartRequired": "Restart the Browser session after changing this setting.",
+      "activeProfile": "Using {{browserName}} profile {{profileName}}: {{path}}",
+      "profileFallback": "No reusable browser profile detected; an isolated session will be used.",
+      "isolatedStorage": "Isolated session directory: {{path}}",
+      "blockedDomains": "Blocked domains",
+      "blockedDomainsDesc": "Browser tools will not access these domains.",
+      "allowedDomains": "Allowed domains",
+      "allowedDomainsDesc": "When set, only these domains can be accessed; one per line.",
+      "domainPlaceholder": "example.com\n*.example.org",
+      "domainRuleHint": "Domains support exact matches and wildcards; one per line.",
+      "sources": {
+        "auto": "Auto detect",
+        "chrome": "Chrome",
+        "edge": "Edge",
+        "firefox": "Firefox"
+      }
+    },
+    "codegraph": {
+      "assetsTitle": "Code graph engine",
+      "recheck": "Recheck",
+      "rechecking": "Checking…",
+      "assetsDesc": "The engine and 18 language grammars ship as one package (about 9.7 MB). It is downloaded on first use into your local data folder, so it does not inflate the installer.",
+      "workerRunning": "Runtime running",
+      "workerStopped": "Runtime stopped",
+      "devMode": "Development grammars ready ({{count}})",
+      "ready": "Language pack ready ({{count}})",
+      "availableLanguages": "Available languages: {{languages}}",
+      "invalidFiles": "Invalid grammar files: {{files}}",
+      "unrecognizedGrammars": "Unrecognized grammars: {{grammars}}",
+      "missingLanguages": "Missing languages: {{languages}}",
+      "engineMissing": "The CodeGraph engine is unavailable. Download the plugin again here.",
+      "coreLibraryMissing": "The built-in tree-sitter runtime is missing or invalid.",
+      "languageGrammarsMissing": "The language pack is not installed.",
+      "invalidGrammarPackage": "The language pack files are invalid.",
+      "bundledUnavailable": "CodeGraph resources are currently unavailable.",
+      "downloadAssets": "Download code graph",
+      "installing": "Installing…",
+      "phaseDownloading": "Downloading…",
+      "phaseExtracting": "Extracting…",
+      "phaseRestarting": "Restarting runtime…",
+      "removeAssets": "Remove code graph",
+      "removing": "Removing…",
+      "installFailed": "Language pack installation failed. Please try again later.",
+      "removeFailed": "Removal failed. Please try again later.",
+      "assetsNotInstalled": "Symbol, reference and impact analysis need it; everything else keeps working."
+    }
+  },
+  "persona": {
+    "title": "Persona Management",
+    "subtitle": "Manage global persona library, edit identity, soul, ontology and behavior rules",
+    "newPersona": "New Persona",
+    "builtin": "Built-in",
+    "newBadge": "New",
+    "empty": "No personas",
+    "selectHint": "Select a persona from the left, or click New Persona",
+    "unsaved": "Unsaved",
+    "unsavedConfirm": "You have unsaved changes. Are you sure you want to switch?",
+    "fieldName": "Name",
+    "fieldTagline": "Tagline",
+    "fieldDescription": "Description",
+    "namePlaceholder": "Persona name",
+    "taglinePlaceholder": "One-line description",
+    "descriptionPlaceholder": "More detailed description",
+    "editorPlaceholder": "Write Markdown content here...",
+    "save": "Save",
+    "reset": "Reset",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "confirmDelete": "Delete",
+    "deleteConfirmTitle": "Delete Persona",
+    "deleteConfirmDesc": "Are you sure you want to delete {{name}}? This action cannot be undone.",
+    "dismiss": "Dismiss",
+    "saved": "Persona saved",
+    "deleted": "Persona deleted",
+    "saveFailed": "Failed to save",
+    "deleteFailed": "Failed to delete",
+    "projectTitle": "Project Persona Management",
+    "projectSubtitle": "Manage project persona library, independent from global library",
+    "copyFromGlobal": "Copy from Global",
+    "noProvider": "No AI provider configured",
+    "noModel": "No model configured",
+    "aiCreate": "AI Create Persona",
+    "aiCreateDesc": "Describe the assistant you want; AI fills in the persona, which you can keep editing in the form.",
+    "promptPlaceholder": "Describe the persona you want, e.g. a patient coding mentor…",
+    "referencePlaceholder": "Optional: reference an existing persona ID",
+    "generating": "Generating…",
+    "generate": "Generate",
+    "generateFailed": "Generation failed",
+    "aiAssist": "AI Assist",
+    "selectProvider": "Provider",
+    "selectModel": "Model",
+    "unsavedConfirmLeave": "Discard changes and switch"
+  },
+  "settings": {
+    "persona": {
+      "aiCreate": "AI Create Persona",
+      "aiCreateDesc": "Describe the persona you want and AI will generate complete persona files",
+      "promptPlaceholder": "e.g. I want a tech buddy like Lao Zheng but more humorous",
+      "referencePlaceholder": "Reference persona ID (optional, e.g. lao-zheng)",
+      "generate": "Generate",
+      "generating": "Generating...",
+      "regenerate": "Regenerate",
+      "confirmSave": "Confirm Save",
+      "saving": "Saving...",
+      "noProvider": "Please configure an AI provider first",
+      "noModel": "Please select a model first"
+    }
+  },
+  "webSearch": {
+    "title": "Web Search",
+    "subtitle": "Configure which engines the agent may query.",
+    "routing": {
+      "title": "Retrieval strategy",
+      "desc": "Decides which engines each query hits."
+    },
+    "autoRoute": {
+      "label": "Pick engines automatically",
+      "desc": "Route by query intent. Turn off to query every enabled engine every time."
+    },
+    "maxResults": {
+      "label": "Result cap",
+      "desc": "Maximum results returned to the model after deduplication (1–30)."
+    },
+    "engines": {
+      "title": "Built-in engines",
+      "desc": "{{enabled}} enabled. A disabled engine is never queried.",
+      "noneEnabled": "No engine is enabled — search falls back to every built-in engine rather than returning nothing."
+    },
+    "types": {
+      "general": "General",
+      "tech": "Tech",
+      "academic": "Academic",
+      "finance": "Finance",
+      "social": "Social",
+      "knowledge": "Knowledge"
+    },
+    "badges": {
+      "http": "Plain HTTP",
+      "rendered": "Needs rendering"
+    },
+    "intents": {
+      "title": "Intent routing",
+      "desc": "Each intent has a default engine set; click an engine name to change it.",
+      "customized": "Customised",
+      "byDefault": "Default",
+      "reset": "Reset",
+      "engineDisabledGlobally": "This engine is disabled above, so selecting it has no effect.",
+      "fallbackHint": "If every engine an intent routes to is disabled, the search widens to all of your enabled engines instead of returning nothing."
+    },
+    "custom": {
+      "title": "Custom engines",
+      "desc": "Add a site-specific or niche engine of your own.",
+      "add": "Add engine",
+      "empty": "No custom engines yet.",
+      "edit": "Edit",
+      "remove": "Remove",
+      "name": "Name",
+      "namePlaceholder": "e.g. Internal wiki",
+      "intent": "Intent",
+      "urlTemplate": "Search URL template",
+      "urlTemplateHint": "Must contain the {query} placeholder; it is replaced with the URL-encoded query.",
+      "tier": "Parsing",
+      "tierBasic": "Basic (URL template + generic parsing)",
+      "tierSelector": "Advanced (custom CSS selectors)",
+      "tierBasicShort": "Basic",
+      "tierSelectorShort": "Advanced",
+      "tierBasicHint": "Parsed with the generic h2/h3 heuristic, so its results are flagged low-confidence.",
+      "renderMode": "Fetch mode",
+      "selectors": {
+        "item": "Result item",
+        "itemPlaceholder": "e.g. .result",
+        "title": "Title",
+        "titlePlaceholder": "e.g. h3 a",
+        "url": "Link",
+        "urlPlaceholder": "e.g. h3 a",
+        "snippet": "Snippet",
+        "snippetPlaceholder": "e.g. .abstract"
+      },
+      "enabled": "Enabled",
+      "save": "Save",
+      "cancel": "Cancel"
+    }
+  },
+  "skills": {
+    "tabs": {
+      "installed": "Installed",
+      "market": "Market"
+    },
+    "installed": {
+      "searchPlaceholder": "Search installed skills...",
+      "loading": "Loading...",
+      "empty": "No skills installed",
+      "emptyHint": "Switch to Market tab to browse and install",
+      "refresh": "Refresh",
+      "installFromFolder": "Install from folder",
+      "files": "Files ({{count}}, {{size}})",
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "back": "Back",
+      "editTitle": "Edit: {{name}}",
+      "deleted": "Deleted \"{{name}}\"",
+      "deleteFailed": "Delete failed",
+      "saved": "Saved",
+      "saveFailed": "Save failed",
+      "installedSuccess": "Skill \"{{name}}\" installed",
+      "installFailed": "Installation failed",
+      "toggleFailed": "Failed to toggle skill"
+    },
+    "market": {
+      "title": "Skill Market — skillhub.cn",
+      "openInstaller": "Open Installer",
+      "closeInstaller": "Close Installer"
+    },
+    "installer": {
+      "title": "Skill Installer",
+      "emptyHint2": "Tell the Agent which skill you want to install, e.g.:\n“Install web-composite-search”\nThe Agent will search the marketplace and install it automatically"
+    }
+  },
+  "mcp": {
+    "title": "MCP Servers",
+    "subtitle": "Manage Model Context Protocol server connections",
+    "searchServers": "Search servers...",
+    "addServerTitle": "Add MCP Server",
+    "addServerDesc": "Configure a new MCP server connection",
+    "addServer": "Add Server",
+    "manualCreate": "Manual",
+    "importJson": "Import JSON",
+    "name": "Name",
+    "namePlaceholder": "My MCP Server",
+    "description": "Description",
+    "descriptionPlaceholder": "Optional description",
+    "transport": "Transport",
+    "command": "Command",
+    "commandPlaceholder": "npx",
+    "arguments": "Arguments",
+    "argumentsPlaceholder": "-y @modelcontextprotocol/server-filesystem",
+    "argumentsHint": "Space-separated arguments",
+    "workingDirectory": "Working Directory",
+    "workingDirectoryPlaceholder": "/path/to/dir",
+    "envVars": "Environment Variables",
+    "envVarsPlaceholder": "KEY=value",
+    "envVarsHint": "One per line: KEY=value",
+    "url": "URL",
+    "urlPlaceholderSse": "https://example.com/sse",
+    "urlPlaceholderHttp": "https://example.com/mcp",
+    "headers": "Headers",
+    "headersPlaceholder": "Authorization: Bearer token",
+    "headersHint": "One per line: Key: Value",
+    "autoFallback": "Auto Fallback",
+    "autoFallbackDesc": "Fall back to SSE if HTTP fails",
+    "connect": "Connect",
+    "connecting": "Connecting...",
+    "disconnect": "Disconnect",
+    "refresh": "Refresh",
+    "connectedTo": "Connected to {{name}}",
+    "disconnectedFrom": "Disconnected from {{name}}",
+    "connectionFailed": "Connection failed",
+    "deleteConfirm": "Delete \"{{name}}\"?",
+    "deleteServer": "Delete",
+    "builtinBadge": "Built-in",
+    "serverRemoved": "Server removed",
+    "serverAdded": "Server \"{{name}}\" added",
+    "refreshed": "Refreshed",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "noServers": "No MCP servers configured",
+    "noTools": "No tools available",
+    "noResources": "No resources available",
+    "noPrompts": "No prompts available",
+    "selectToConfig": "Select a server to configure",
+    "importJsonInvalid": "Invalid JSON format",
+    "importJsonSuccess": "Imported {{count}} servers",
+    "importJsonFailed": "Import failed",
+    "importJsonPlaceholder": "{\n  \"mcpServers\": {\n    \"server-name\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"some-package\"]\n    }\n  }\n}",
+    "importJsonHint": "Paste Claude Code / .mcp.json format",
+    "importJsonAction": "Import",
+    "tabs": {
+      "installed": "Installed",
+      "market": "Market"
+    },
+    "browseMarket": "Browse Market",
+    "market": {
+      "searchPlaceholder": "Search MCP servers...",
+      "searching": "Searching...",
+      "searchFailed": "Search failed",
+      "noResults": "No servers found",
+      "noResultsHint": "Try a different keyword",
+      "searchHint": "Search the official MCP Registry",
+      "searchHintDesc": "registry.modelcontextprotocol.io",
+      "noDescription": "No description",
+      "configRequired": "config required",
+      "install": "Install",
+      "installed": "Installed \"{{name}}\"",
+      "installFailed": "Install failed",
+      "noInstallablePackage": "No installable package",
+      "cannotAutoInstall": "Cannot auto-install this server",
+      "requiresEnvVars": "This server requires configuration",
+      "tagAll": "All",
+      "tagFile": "File",
+      "tagSearch": "Search",
+      "tagDatabase": "Database",
+      "tagBrowser": "Browser",
+      "tagGit": "Git",
+      "tagMemory": "Memory"
+    },
+    "detail": {
+      "repository": "Repository",
+      "website": "Website",
+      "package": "Package",
+      "registry": "Registry",
+      "identifier": "Identifier",
+      "transport": "Transport",
+      "runtime": "Runtime",
+      "remoteEndpoint": "Remote Endpoint",
+      "environmentVariables": "Environment Variables",
+      "previewCommand": "Preview Command",
+      "install": "Install",
+      "installing": "Installing...",
+      "installed": "Installed \"{{name}}\"",
+      "installFailed": "Install failed",
+      "fillRequired": "Please fill required fields",
+      "cannotInstall": "Cannot install this server"
+    },
+    "serverRemoveFailed": "Failed to remove server"
+  },
+  "ssh": {
+    "title": "Terminal & SSH",
+    "description": "Default shell for the built-in terminal, plus SSH connections for remote command execution.",
+    "terminal": {
+      "title": "Terminal",
+      "description": "Shell used when opening a new terminal tab. Already-open tabs are unaffected.",
+      "customPlaceholder": "/path/to/shell",
+      "shellOptions": {
+        "auto": "Auto (PowerShell first)",
+        "powershell": "Windows PowerShell",
+        "pwsh": "PowerShell 7+",
+        "cmd": "Command Prompt (cmd)",
+        "zsh": "zsh",
+        "bash": "bash",
+        "sh": "sh",
+        "custom": "Custom path"
+      }
+    },
+    "connections": {
+      "title": "SSH Connections",
+      "description": "Server connections used for remote command execution."
+    },
+    "add": "Add Connection",
+    "empty": "No SSH connections yet. Click \"Add Connection\" to create one.",
+    "test": "Test connection",
+    "edit": "Edit",
+    "delete": "Delete",
+    "createTitle": "New SSH Connection",
+    "editTitle": "Edit SSH Connection",
+    "cancel": "Cancel",
+    "save": "Save",
+    "create": "Create",
+    "fields": {
+      "name": "Name",
+      "host": "Host",
+      "port": "Port",
+      "username": "Username",
+      "authType": "Authentication",
+      "password": "Password",
+      "privateKey": "Private Key",
+      "agent": "SSH Agent",
+      "keyPath": "Private Key Path",
+      "passphrase": "Passphrase",
+      "leaveBlank": "leave blank to keep",
+      "defaultDir": "Default Directory"
+    },
+    "testSuccess": "Connection test successful",
+    "testFailed": "Connection test failed"
+  },
+  "terminal": {
+    "noSessions": "No terminal sessions",
+    "newTerminal": "New terminal",
+    "closeTerminal": "Close terminal",
+    "exited": "Terminal exited",
+    "exitCode": "Exit code: {code}",
+    "ended": "Terminal ended",
+    "selectToStart": "Select a terminal to get started",
+    "agentSshSession": "Agent SSH Session"
+  },
+  "runtimePage": {
+    "title": "Runtime & Performance",
+    "subtitle": "Agent runtime settings: request timeout, retries, tool execution and context compression",
+    "auxiliaryModels": {
+      "title": "Auxiliary Request Models",
+      "desc": "Pick models for prompt optimization and persona creation. Requests without a route use the fallback model; if the fallback is invalid, the validated global active model is used.",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Saved. Requests without an explicit route resolve through the fallback model, then the global active model.",
+      "saveFailed": "Save failed",
+      "loadFailed": "Load failed",
+      "unconfigured": "Not configured",
+      "selectModel": "Select model",
+      "promptOptimizer": {
+        "label": "Prompt optimizer",
+        "desc": "Affects prompt optimization requests only."
+      },
+      "persona": {
+        "label": "Persona generation",
+        "desc": "Affects AI persona generation requests only."
+      },
+      "fallback": {
+        "label": "Fallback model",
+        "desc": "Used when a request has no dedicated route. The Worker re-validates provider and model on read."
+      },
+      "image": {
+        "label": "Image generation",
+        "desc": "Provider and model used by the ImageGenerate tool. Only models whose usage is \"Image\" are listed."
+      },
+      "hint": "Deleted models and retired providers never resolve to a dangling id silently; the Worker logs a warning and tries the next level. Image generation is the exception — it is an explicit choice and reports an error instead of falling back."
+    },
+    "sessionDefaults": {
+      "title": "Session Defaults",
+      "desc": "Choose the collaboration mode and default permission mode for new sessions",
+      "collaboration": {
+        "label": "Default project session collaboration",
+        "desc": "Chat is read-only collaboration; Cowork can perform project operations",
+        "chat": "Chat",
+        "cowork": "Cowork"
+      },
+      "permission": {
+        "label": "Default permission mode",
+        "desc": "Default follows approval policy; YOLO auto-approves tool calls",
+        "default": "Default",
+        "fullAccess": "YOLO"
+      },
+      "hint": "Applies only to new sessions and never overwrites existing ones. The permission default applies to chat, cowork and global sessions alike; channel sessions always run YOLO."
+    },
+    "residentTurns": {
+      "title": "Chat Window Memory Window",
+      "desc": "Keep only the most recent turns in memory for resident sessions, bounding front-end memory during long runs",
+      "label": "Turns kept in memory",
+      "hint": "A turn = one user message plus its reply. Older messages stay in the database and can be pulled back via “Load older”. Takes effect on the next message send."
+    }
+  },
+  "updater": {
+    "dialog": {
+      "title": "App Update",
+      "description": "Check for the latest Wishful Claw version.",
+      "available": "New version {{version}} available",
+      "downloaded": "Update downloaded. Confirm to restart and install.",
+      "errorTitle": "Update failed",
+      "currentVersion": "Current version",
+      "noNotes": "No release notes provided for this release.",
+      "downloading": "Downloading update…",
+      "backgroundHint": "The download continues in the background. Closing this window will not interrupt it.",
+      "trayHint": "You can reopen the progress at any time from the top bar icon or “Update details” in the tray.",
+      "download": "Start download",
+      "backgroundDownload": "Download in background",
+      "manualDownload": "Manual download",
+      "install": "Restart and install",
+      "installing": "Preparing installation…",
+      "later": "Later",
+      "retry": "Retry",
+      "retryInstall": "Retry install",
+      "checkAgain": "Check again",
+      "openRelease": "Open release page",
+      "fullscreen": "Read fullscreen",
+      "exitFullscreen": "Exit fullscreen"
+    },
+    "indicator": {
+      "available": "Update {{version}} available",
+      "downloading": "Downloading update…",
+      "downloadingPercent": "Downloading update {{percent}}",
+      "downloaded": "Update {{version}} downloaded — click to review",
+      "error": "Update failed — click to review"
+    },
+    "toast": {
+      "downloaded": "Update {{version}} downloaded. Restart to install.",
+      "error": "Update failed. Click the top bar icon for details."
+    },
+    "progress": {
+      "unknown": "Unknown",
+      "stats": "{{bytes}} · {{speed}} · {{elapsed}}",
+      "completed": "{{bytes}} · took {{elapsed}}"
+    }
+  },
+  "anchorNav": {
+    "language": "Language",
+    "theme": "Theme",
+    "presets": "Presets",
+    "appearance": "Appearance",
+    "renderDensity": "Timeline Detail",
+    "speech": "Speech",
+    "timeout": "Timeout",
+    "retries": "Retries",
+    "compression": "Compression",
+    "residentTurns": "Memory Window",
+    "toolExecution": "Tool Execution",
+    "developer": "Developer",
+    "startup": "Startup",
+    "memoryOrganization": "Auto Organization",
+    "memoryTiers": "Tier Thresholds",
+    "memoryRecall": "Proactive Recall",
+    "webSearchRouting": "Retrieval strategy",
+    "webSearchEngines": "Built-in engines",
+    "webSearchIntents": "Intent routing",
+    "webSearchCustom": "Custom engines"
+  },
+  "memoryPage": {
+    "title": "Memory",
+    "subtitle": "Global hot and regular memory, auto organization, tier thresholds and proactive recall parameters",
+    "tabs": {
+      "label": "Memory page sections",
+      "settings": "Settings",
+      "hot": "Global Memory",
+      "entries": "Memory Library",
+      "executionLog": "Execution Log"
+    },
+    "hot": {
+      "title": "Global Memory",
+      "desc": "The MEMORY.md shared by every global session. Saving here overwrites the whole file and takes effect for all global sessions immediately.",
+      "save": "Save",
+      "reset": "Reset",
+      "saved": "Global memory saved",
+      "saveFailed": "Failed to save",
+      "loadFailed": "Failed to load",
+      "loading": "Loading...",
+      "unsavedState": "Unsaved changes",
+      "syncedState": "Content synced",
+      "placeholder": "Edit global memory here..."
+    },
+    "entries": {
+      "title": "Global memory library",
+      "desc": "Memory-library entries shared by every global session. Read-only.",
+      "refresh": "Refresh",
+      "loading": "Loading...",
+      "empty": "No global memory entries yet.",
+      "noResults": "No matching memory entries.",
+      "untitled": "Untitled",
+      "searchPlaceholder": "Search global memory...",
+      "search": "Search",
+      "matches": "{{count}} matches",
+      "sortNewest": "Newest first",
+      "sortOldest": "Oldest first",
+      "prevPage": "Previous",
+      "nextPage": "Next",
+      "pageOf": "Page {{page}} / {{total}}",
+      "rowHint": "Click to expand",
+      "priority": {
+        "permanent": "Permanent",
+        "lasting": "Lasting",
+        "standard": "Standard",
+        "ephemeral": "Ephemeral"
+      },
+      "status": {
+        "active": "Active",
+        "warm": "Warm",
+        "cold": "Cold",
+        "deprecated": "Deprecated"
+      },
+      "ranges": {
+        "all": "All",
+        "today": "Today",
+        "week": "Last 7 days",
+        "month": "Last 30 days"
+      }
+    },
+    "organization": {
+      "title": "Daily Auto Organization",
+      "desc": "Scheduled memory organization: deduplicate/merge MEMORY.md and demote stale entries across tiers (demotion never deletes and is recoverable)",
+      "disabledHint": "Auto organization is off; you can still trigger it manually from the memory panel",
+      "schedule": {
+        "label": "Trigger mode",
+        "desc": "Choose when the organization task is triggered",
+        "nightly": "Nightly",
+        "startup": "After startup"
+      },
+      "time": {
+        "label": "Nightly trigger time",
+        "desc": "Triggers while the app is running near this time; normal startup does not catch up a missed nightly run"
+      },
+      "startupHint": "Triggered with a delay after startup; skipped if the last run was less than 20 hours ago to avoid repeats on frequent restarts",
+      "model": {
+        "label": "Organization model",
+        "desc": "Choose a dedicated provider and model for memory organization; it does not follow the global active model",
+        "providerPlaceholder": "Select provider",
+        "modelPlaceholder": "Select model"
+      },
+      "thinking": {
+        "label": "Thinking mode",
+        "desc": "Applies only to memory organization requests; Default uses the model's own configuration",
+        "default": "Default",
+        "disabled": "Disabled",
+        "enabled": "Enabled",
+        "effortLabel": "Reasoning effort",
+        "effortDesc": "When thinking is enabled, choose a supported reasoning effort; Default uses the model configuration",
+        "effortDefault": "Default",
+        "effort": {
+          "minimal": "Minimal",
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High",
+          "xhigh": "Extra high",
+          "max": "Maximum",
+          "ultra": "Ultra"
+        }
+      }
+    },
+    "tiers": {
+      "title": "Tier Demotion Thresholds",
+      "desc": "Memory entries are demoted automatically by priority x idle days: hot (active) -> warm (still recallable) -> cold (not recalled by default)",
+      "warm": "Demote to warm",
+      "cold": "Demote to cold",
+      "ephemeral": "Ephemeral",
+      "standard": "Standard",
+      "lasting": "Lasting",
+      "days": "days",
+      "hint": "Higher priority lasts longer; permanent entries are never demoted. Recalled memories are automatically re-heated."
+    },
+    "recall": {
+      "title": "Proactive Recall",
+      "desc": "Automatically retrieve relevant memories and inject them into context at conversation start",
+      "maxNotes": {
+        "label": "Max recalled entries",
+        "desc": "Maximum number of memory entries injected each time"
+      },
+      "maxChars": {
+        "label": "Injection budget (chars)",
+        "desc": "Total character cap for injected content"
+      },
+      "minScore": {
+        "label": "Relevance threshold",
+        "desc": "Memories scoring below this are not injected; 0 means no filtering"
+      },
+      "fallback": {
+        "label": "Cross-scope fallback",
+        "desc": "Fall back to searching global memories when project memory has zero hits"
+      },
+      "visibility": {
+        "label": "Recall visibility",
+        "desc": "Show which memories were recalled in the session (or why none were)"
+      }
+    },
+    "executionLog": {
+      "title": "Execution log",
+      "desc": "Recent runs of the memory organization task: whether it ran, how many scopes it handled, and why it skipped or failed",
+      "empty": "No execution records yet",
+      "progress": "{{organized}}/{{total}} scopes organized",
+      "trigger": {
+        "manual": "Manual",
+        "startup": "On startup",
+        "nightly": "Scheduled",
+        "catchup": "Catch-up"
+      }
+    }
+  },
+  "freeChatPage": {
+    "title": "Supported Sites",
+    "description": "Manage the sites this page can switch between. Sign in inside the page.",
+    "add": "Add",
+    "remove": "Remove",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "reset": "Restore defaults",
+    "empty": "The list is empty, so this page has no site to switch to.",
+    "namePlaceholder": "Name",
+    "urlPlaceholder": "https://example.com"
+  },
+  "usage": {
+    "title": "Usage Analytics",
+    "refresh": "Refresh",
+    "empty": "No request records in this time range yet",
+    "footnote": "Statistics come from the model request log (one row per HTTP request, retries and failures included). Cost is computed only from prices explicitly configured on a model and stays blank without one.",
+    "tabs": {
+      "line": "Line",
+      "bar": "Bar",
+      "stats": "Overview",
+      "detail": "Requests"
+    },
+    "ranges": {
+      "h24": "24 hours",
+      "d7": "7 days",
+      "d30": "30 days"
+    },
+    "stats": {
+      "requests": "Requests",
+      "input": "Raw input",
+      "billableInput": "Billable input",
+      "output": "Output",
+      "cacheRead": "Cache read",
+      "cacheCreation": "Cache creation",
+      "reasoning": "Reasoning",
+      "cost": "Cost",
+      "costHint": "Counted only when a price is set",
+      "avgDuration": "Avg duration",
+      "outcomeSummary": "{{success}} succeeded / {{error}} failed",
+      "retries": " · {{retryCount}} retried"
+    },
+    "chart": {
+      "title": "Request trend",
+      "desc": "Bucketed by hour or day; red marks failed requests",
+      "bucketTitle": "{{time}} · {{total}} requests",
+      "bucketErrors": " ({{errors}} failed)"
+    },
+    "byModel": {
+      "title": "By model",
+      "empty": "No data"
+    },
+    "bySource": {
+      "title": "By source",
+      "empty": "No data"
+    },
+    "detail": {
+      "title": "Request detail",
+      "truncated": "Showing the latest {{shown}} of {{total}}",
+      "count": "{{total}} requests in total",
+      "copyError": "Copy error message",
+      "columns": {
+        "time": "Time",
+        "model": "Model",
+        "source": "Source",
+        "input": "Raw input",
+        "billableInput": "Billable input",
+        "output": "Output",
+        "cacheCreation": "Cache creation",
+        "reasoning": "Reasoning",
+        "duration": "Duration",
+        "cost": "Cost",
+        "select": "Columns"
+      },
+      "pagination": {
+        "summary": "Page {{page}} / {{pageCount}} · {{total}} rows",
+        "pageSize": "Per page",
+        "pageSizeHint": "Rows per page ({{min}}-{{max}}), press Enter to apply",
+        "rows": "rows",
+        "previous": "Previous page",
+        "next": "Next page"
+      },
+      "filters": {
+        "model": "Model",
+        "modelCount": "Model · {{count}}",
+        "modelSearch": "Search models…",
+        "modelEmpty": "No matching models",
+        "status": "Status",
+        "statusCount": "Status · {{count}}",
+        "statusSuccess": "Success",
+        "statusError": "Failed",
+        "onlyFailed": "Failed only",
+        "httpStatusPlaceholder": "Codes, e.g. 429,503",
+        "httpStatusHint": "Match HTTP status code exactly; separate multiple with commas"
+      }
+    },
+    "rollup": {
+      "requests": "Requests",
+      "input": "Input",
+      "cost": "Cost",
+      "output": "Output",
+      "cache": "Cache"
+    }
+  },
+  "analytics": {
+    "outputTokens": "Output Tokens",
+    "cacheTokenShare": "Cached Token Share"
+  },
+  "extension": {
+    "saved": "Extension settings saved",
+    "removeConfirm": "Remove this extension?",
+    "removed": "Extension removed",
+    "installed": "Extension installed",
+    "title": "Custom Extensions",
+    "subtitle": "Install and manage local extensions that provide tools and components for the agent.",
+    "assets": {
+      "title": "Runtime files",
+      "hint": "Managed by the app, shared across extensions, and never deleted when an extension is removed.",
+      "stateUnknown": "Unsupported asset (not in this app build)",
+      "stateReady": "Ready",
+      "stateAbsent": "Not downloaded",
+      "stateDownloading": "Downloading",
+      "stateVerifying": "Verifying",
+      "stateFailed": "Download failed",
+      "needDownload": "{{size}} to download",
+      "download": "Download",
+      "cancel": "Cancel",
+      "retry": "Retry",
+      "cancelHint": "Downloaded bytes are kept so the next attempt resumes."
+    },
+    "install": {
+      "title": "Install extension",
+      "providerBy": "Provided by {{id}} · third-party",
+      "canRun": "This extension can access your files, programs and data, and can run programs on your computer.",
+      "canRunTools": "This extension adds tools for the Agent, and can access your files and programs.",
+      "assetsHint": "About {{size}} of runtime files will need a separate download (nothing downloads automatically).",
+      "sourceHint": "Make sure you trust where it came from.",
+      "confirm": "I understand, install anyway",
+      "cancel": "Cancel",
+      "submit": "Install"
+    },
+    "storage": {
+      "title": "Downloaded runtime files",
+      "hint": "These files are managed by the host app and shared across extensions; uninstalling does not remove them.",
+      "loading": "Measuring…",
+      "total": "{{size}} total",
+      "removeAll": "Clear all",
+      "removeConfirm": "Delete this runtime file? Extensions using it will stop working.",
+      "removeAllConfirm": "Delete all downloaded runtime files? Extensions using them will stop working.",
+      "removed": "Deleted"
+    },
+    "removeCleanupPending": "Extension removed. Some cache files were in use and will be cleaned up on next start."
+  },
+  "channel": {
+    "status": {
+      "unconfigured": "Unconfigured",
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "global": {
+      "title": "Global Channel Settings",
+      "autoStart": "Connect on Launch",
+      "autoStartDesc": "Automatically connect enabled channels when the app starts",
+      "loadingSettings": "Loading global channel settings…",
+      "loadFailed": "Failed to load global channel settings",
+      "saveFailed": "Save failed",
+      "retry": "Retry",
+      "persona": "Reply Persona",
+      "personaDesc": "Persona used for auto-replies on all channels",
+      "noPersona": "Default (no persona)",
+      "model": "Reply Model",
+      "modelDesc": "AI model used for auto-replies on all channels",
+      "provider": "Provider",
+      "noProvider": "No enabled provider",
+      "modelPlaceholder": "Select a model",
+      "noModel": "No available model"
+    },
+    "list": {
+      "title": "Channel List",
+      "empty": "No channels configured yet"
+    },
+    "empty": "Select a channel on the left to configure",
+    "actions": {
+      "start": "Start",
+      "stop": "Stop"
+    },
+    "tabs": {
+      "qr": "QR Binding",
+      "credentials": "API Credentials"
+    },
+    "qr": {
+      "title": "QR Binding",
+      "placeholder": "Click the button below to get a QR code",
+      "start": "Get QR code",
+      "waiting": "Scan the QR code with WeChat",
+      "connected": "Binding succeeded!",
+      "expired": "QR code expired, please refresh",
+      "failed": "Failed to fetch QR code",
+      "notSupported": "This channel does not support QR binding, please configure with API credentials",
+      "noAppId": "Fill in the App ID on the API credentials tab first",
+      "feishuHint": "Scan the QR code to open the application in Feishu",
+      "feishuPlaceholder": "Enter an App ID to generate a QR code",
+      "rebind": "Rebind",
+      "retry": "Retry",
+      "refresh": "Refresh QR code",
+      "regenerate": "Regenerate",
+      "weixinInstructions": "1. Click the \"Get QR code\" button\n2. Scan the displayed QR code with WeChat\n3. Confirm authorization on your phone\n4. The channel will start automatically once bound",
+      "feishuInstructions": "1. Scan the QR code with the Feishu app\n2. Confirm creating the application in Feishu\n3. App ID and App Secret are fetched automatically after authorization\n4. The channel will start automatically once bound",
+      "feishuWaiting": "Scan the QR code with Feishu to complete authorization",
+      "feishuConnected": "Binding succeeded, channel started!",
+      "saveFailed": "Failed to save Feishu credentials",
+      "startFailed": "Failed to start Feishu channel",
+      "boundTitle": "Bound",
+      "boundDescription": "Connection credentials are saved. You can start the channel or bind it again.",
+      "connectedStatus": "Connection configured",
+      "channelLabel": "Channel",
+      "accountLabel": "Account identifier",
+      "scopeLabel": "Scope",
+      "credentialLabel": "Credentials",
+      "credentialSaved": "Securely saved",
+      "starting": "Bound successfully, starting the channel…",
+      "weixinChannel": "WeChat",
+      "feishuChannel": "Feishu",
+      "localCredential": "Local WeChat credentials",
+      "credentialReady": "Configured",
+      "projectScope": "Current project",
+      "globalScope": "Global"
+    },
+    "credentials": {
+      "title": "API Credentials",
+      "save": "Save",
+      "saved": "Settings saved",
+      "saveFailed": "Failed to save"
+    },
+    "permissions": {
+      "shellRequiresApproval": "Shell Commands Require Approval",
+      "shellRequiresApprovalDesc": "When on, every shell command in a channel chat asks for your confirmation; when off, it runs directly"
+    },
+    "feishu": {
+      "appId": "App ID",
+      "appSecret": "App Secret"
+    },
+    "dingtalk": {
+      "appKey": "App Key",
+      "appSecret": "App Secret",
+      "cardTemplateId": "Card template ID (optional)",
+      "cardTemplateIdPlaceholder": "AI streaming card template ID (optional)"
+    },
+    "wecom": {
+      "corpId": "Corp ID",
+      "agentId": "Agent ID",
+      "secret": "App Secret",
+      "token": "Token",
+      "encodingAesKey": "EncodingAESKey"
+    },
+    "weixin": {
+      "baseUrl": "API URL",
+      "token": "Bot Token",
+      "routeTag": "Route tag (optional)",
+      "routeTagPlaceholder": "optional",
+      "accountId": "Account ID (optional)",
+      "wsUrl": "WebSocket relay URL (optional)"
+    },
+    "qq": {
+      "appId": "App ID",
+      "appSecret": "App Secret",
+      "botAppId": "Bot App ID"
+    },
+    "telegram": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket relay URL (optional)"
+    },
+    "discord": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket relay URL (optional)"
+    },
+    "whatsapp": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket relay URL (optional)"
+    },
+    "wsUrl": "WebSocket relay URL (optional)",
+    "provider": {
+      "weixin": { "desc": "WeChat channel (QR binding + long polling)" },
+      "feishu": { "desc": "Lark/Feishu channel (built-in WebSocket)" },
+      "qq": { "desc": "QQ bot channel (official Gateway WebSocket)" },
+      "dingtalk": { "desc": "DingTalk channel (built-in WebSocket via Stream API)" },
+      "wecom": { "desc": "WeCom channel" },
+      "telegram": { "desc": "Telegram channel (needs a WebSocket relay)" },
+      "discord": { "desc": "Discord channel (built-in Gateway WebSocket)" },
+      "whatsapp": { "desc": "WhatsApp channel (Cloud API, needs a WebSocket relay)" }
+    }
+  },
+  "logsPage": {
+    "level": {
+      "title": "Log level",
+      "desc": "Minimum level written to log files; errors are always recorded. Applies immediately after saving.",
+      "saved": "Log level saved",
+      "error": "Errors only",
+      "warn": "Warnings and up",
+      "info": "Info and up",
+      "debug": "Everything (debug)",
+      "errorDesc": "Default: record exceptions only, keeping log files small.",
+      "warnDesc": "Record warnings and errors; useful for diagnosing model retries.",
+      "infoDesc": "Record routine runtime info; moderate log volume.",
+      "debugDesc": "Record everything; enable temporarily for diagnosis."
+    },
+    "viewer": {
+      "title": "Log viewer",
+      "refresh": "Refresh list",
+      "refreshFile": "Refresh current file",
+      "empty": "Click a log file on the left to preview it",
+      "noSelection": "No file selected",
+      "listEmpty": "No log files yet",
+      "listError": "Failed to list log files",
+      "readError": "Log file missing or failed to read",
+      "truncated": "File is large; showing only the last 1 MB",
+      "fileEmpty": "(file is empty)"
+    },
+    "cleanup": {
+      "days": "Days",
+      "unit": "days ago",
+      "button": "Delete logs older than {{days}} days",
+      "desc": "Deletes daily log files older than the given number of days. Enter 7 to delete logs from 7 days ago, keeping the last 7 days (including today).",
+      "confirmTitle": "Delete logs older than {{days}} days?",
+      "confirmDesc": "Daily log files older than the given days will be deleted permanently.",
+      "confirm": "Delete",
+      "cancel": "Cancel",
+      "invalidDays": "Enter a number of days between {{min}} and {{max}}",
+      "success": "Deleted {{count}} log file(s)",
+      "none": "No log files to delete",
+      "previewCleared": "The previewed log file has been deleted",
+      "failed": "Cleanup failed: {{error}}"
+    }
+  },
+  "diagnostics": {
+    "title": "Resources & Diagnostics",
+    "subtitle": "Memory used by each process. Refreshes every 5 seconds; the same numbers go to the log every 5 minutes.",
+    "refresh": "Refresh",
+    "total": "Total working set",
+    "capturedAt": "Sampled {{time}}",
+    "loading": "Reading…",
+    "colRole": "Process",
+    "colWorkingSet": "Working set",
+    "colPeak": "Peak",
+    "hint": "Web pages inside the browser view and memory held by the graphics driver are not listed here — those depend on the page and the system. To see when usage started to grow, check the memory lines in the log.",
+    "workerManaged": "Managed {{value}} · Heap {{heap}} · Fragmented {{frag}}",
+    "kind": {
+      "main": "Main",
+      "renderer": "Renderer",
+      "gpu": "GPU",
+      "utility": "Utility",
+      "other": "Other",
+      "worker": "Worker"
+    }
+  }
+}

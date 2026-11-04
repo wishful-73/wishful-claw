@@ -1,0 +1,2041 @@
+{
+  "title": "设置",
+  "shortcuts": {
+    "title": "快捷键",
+    "desc": "管理剪贴板增强和快速搜索的启用状态与全局快捷键",
+    "clipboard": "剪贴板增强",
+    "clipboardDesc": "记录剪贴板历史，并通过全局快捷键唤出窗口",
+    "launcher": "快速搜索",
+    "launcherDesc": "通过全局快捷键搜索并启动应用",
+    "wakeShortcut": "唤起快捷键",
+    "multipleHint": "支持设置多个快捷键，任意一个均可唤起",
+    "recording": "请按下快捷键...",
+    "save": "保存",
+    "cancel": "取消",
+    "modify": "修改",
+    "add": "添加快捷键",
+    "hint": "功能启用后才能设置和使用快捷键。点击“修改”后按下目标快捷键组合，按 ESC 取消录制。修改即时生效。",
+    "clipboardIntroTitle": "关于剪贴板增强",
+    "clipboardIntro": {
+      "p1": "剪贴板增强是一个 ditto 风格的剪贴板历史管理器。它会自动捕获你复制的每一段文本，构建一个可搜索、跨重启不丢失的历史记录。",
+      "p2": "按下全局快捷键唤出浮动面板，输入关键词搜索，方向键选择，回车即可粘贴到你正在使用的应用中——无需切换窗口，不打断当前工作。",
+      "p3": "历史记录按可配置的过期时间（默认 7 天）和最大条数（默认 100 条）自动清理。仅捕获纯文本，不会存储敏感内容。",
+      "p4": "一旦习惯它，你将再也不丢失任何复制过的片段。按下快捷键，找到需要的内容，粘贴，继续工作。"
+    },
+    "launcherIntroTitle": "关于快速搜索",
+    "launcherIntro": {
+      "p1": "快速搜索是一个 Spotlight 风格的应用启动器。按下全局快捷键（默认 Alt+Space）唤出搜索框，输入几个字符即可启动任何已安装的程序。",
+      "p2": "支持按应用名称、英文驼峰、中文拼音、拼音首字母搜索。只要你还记得大概的名字，输入基本都能找到。",
+      "p3": "除了开始菜单中的应用，你还可以添加自定义启动项来收录绿色版或未安装的程序。启动过的应用会自动记录到历史中，下次无需添加即可搜到。",
+      "p4": "一旦熟悉它，能够为你节约大量时间。即用即走、不中断、无干扰，让你可以更加专注地改变世界。"
+    },
+    "mainWindow": "主窗口",
+    "mainWindowDesc": "为该窗口设置显示 / 隐藏的全局快捷键",
+    "mainWindowToggle": "显示 / 隐藏主窗口",
+    "mainWindowToggleDesc": "按一次隐藏到托盘，再按一次唤回",
+    "hideOnLaunch": "开机启动时不显示窗口",
+    "hideOnLaunchDesc": "开机自启时只在托盘运行，并发送一条通知",
+    "mainWindowIntroTitle": "关于主窗口快捷键",
+    "mainWindowIntro": {
+      "p1": "主窗口快捷键让你随时隐藏或唤回 Wishful Claw，不必绕到托盘图标。",
+      "p2": "默认不预设快捷键：全局快捷键是独占的，我们预设的值在你机器上很可能已被别的应用占用。需要时点「添加」自行设置。"
+    }
+  },
+  "tabs": {
+    "shortcuts": {
+      "label": "快捷键"
+    },
+    "general": {
+      "label": "主题外观",
+      "desc": "主题、外观和偏好设置"
+    },
+    "provider": {
+      "label": "AI 服务商",
+      "desc": "配置 API Key、Base URL，测试连通性"
+    },
+    "providerAuth": {
+      "label": "授权 AI 服务商",
+      "desc": "用你自己的账号登录，消耗已有套餐额度"
+    },
+    "modelManagement": {
+      "label": "模型管理",
+      "desc": "管理辅助请求与图片生成使用的服务商和模型"
+    },
+    "runtime": {
+      "label": "运行与性能",
+      "desc": "API 请求超时、重试策略与上下文压缩"
+    },
+    "memory": {
+      "label": "记忆",
+      "desc": "主动记忆、自动整理、分层阈值与主动回忆"
+    },
+    "about": {
+      "label": "关于",
+      "desc": "产品介绍、官网与应用更新"
+    },
+    "groups": {
+      "general": "基础",
+      "aiService": "AI 服务",
+      "about": "系统",
+      "channels": "渠道",
+      "extensions": "插件"
+    },
+    "persona": {
+      "label": "人格管理",
+      "desc": "管理人格库，编辑身份、灵魂、认知和行为准则"
+    },
+    "channel": {
+      "label": "渠道配置",
+      "desc": "配置消息渠道（飞书、微信等）"
+    },
+    "webSearch": {
+      "label": "网络搜索"
+    },
+    "skills": {
+      "label": "Skills",
+      "desc": "管理已安装的 Skill 和浏览在线市场"
+    },
+    "mcp": {
+      "label": "MCP"
+    },
+    "ssh": {
+      "label": "终端与SSH",
+      "desc": "管理远程服务器 SSH 连接"
+    },
+    "appPlugins": {
+      "label": "插件"
+    },
+    "extensions": {
+      "label": "自定义扩展"
+    },
+    "logs": {
+      "label": "日志"
+    },
+    "diagnostics": {
+      "label": "资源与诊断"
+    },
+    "usage": {
+      "label": "用量统计",
+      "desc": "按模型请求记录统计请求次数、token 与成本"
+    }
+  },
+  "general": {
+    "title": "主题外观",
+    "subtitle": "主题、外观和偏好设置",
+    "theme": {
+      "label": "主题模式",
+      "desc": "选择浅色或深色主题，或跟随系统设置",
+      "light": "浅色",
+      "dark": "深色",
+      "system": "跟随系统"
+    },
+    "preset": {
+      "label": "配色方案",
+      "desc": "选择全局配色预设，影响所有界面元素",
+      "current": "当前",
+      "global": "全局",
+      "presets": {
+        "mulberry": {
+          "label": "黑曜灰",
+          "desc": "黑白灰高对比配色，主机库清爽，终端保持克制和清晰。"
+        },
+        "studio": {
+          "label": "远航蓝",
+          "desc": "蓝灰工作台配色，适合长时间编码、会话管理和主机维护。"
+        },
+        "graphite": {
+          "label": "石墨工具",
+          "desc": "中性石墨配色，减少干扰，突出专业工具的层级和边界。"
+        },
+        "ocean": {
+          "label": "深海青",
+          "desc": "青蓝纵深配色，让终端、状态面板和文件区更有空间感。"
+        },
+        "forest": {
+          "label": "松林绿",
+          "desc": "柔和绿色配色，适合持续盯着终端、日志和远端任务。"
+        },
+        "dawn": {
+          "label": "暖曦橙",
+          "desc": "暖铜橙配色，浅色更有温度，深色更沉稳。"
+        }
+      }
+    },
+    "appearance": {
+      "label": "外观",
+      "desc": "字体和界面尺寸",
+      "font": {
+        "label": "字体",
+        "desc": "界面显示字体"
+      },
+      "fontSize": {
+        "label": "字号",
+        "desc": "界面字体大小 (px)"
+      },
+      "backgroundColor": {
+        "label": "背景颜色",
+        "desc": "自定义应用背景色，留空使用默认"
+      },
+      "fontOptions": {
+        "default": "系统默认"
+      }
+    },
+    "renderDensity": {
+      "label": "时间轴详细信息",
+      "desc": "选择时间轴上显示的活动量。消息始终可见。",
+      "options": {
+        "text": {
+          "name": "极简",
+          "desc": "工具、思考和子 Agent 都只显示成文字行 —— 执行中不展开，跑完也不变。"
+        },
+        "compact": {
+          "name": "紧凑",
+          "desc": "执行中展开过程，跑完自动收起；工具分组显示，思考内容折叠。"
+        },
+        "detail": {
+          "name": "详情",
+          "desc": "展开命令输出和文件改动，子 Agent 单独显示，跑完也不收起。"
+        }
+      }
+    },
+    "speech": {
+      "label": "朗读",
+      "desc": "朗读消息时使用的系统语音，以及语速和音调",
+      "voice": {
+        "label": "音色",
+        "desc": "本机可用的系统语音；选「自动」按消息语言挑选",
+        "auto": "自动",
+        "empty": "未检测到本机语音"
+      },
+      "rate": {
+        "label": "语速",
+        "desc": "朗读速度，1 为正常语速"
+      },
+      "pitch": {
+        "label": "音调",
+        "desc": "朗读音调，1 为默认音调"
+      },
+      "preview": {
+        "label": "试听",
+        "desc": "用当前音色、语速和音调念一段示例文本",
+        "play": "试听",
+        "stop": "停止",
+        "sample": "你好，这是 WishfulClaw 的朗读试听，用来调整音色、语速和音调。"
+      }
+    },
+    "language": {
+      "label": "语言 / Language",
+      "desc": "界面显示语言"
+    },
+    "toolExecution": {
+      "label": "工具执行",
+      "desc": "控制 Agent 同时执行的工具数量；超出的调用会等待槽位释放后继续执行",
+      "maxParallel": {
+        "label": "最大并行工具数",
+        "desc": "同时执行的工具数量；超出的调用会等待槽位释放后继续执行"
+      },
+      "maxSubAgents": {
+        "label": "子 Agent 并发上限",
+        "desc": "同时运行的子 Agent 数量上限"
+      }
+    },
+    "apiRequestTimeout": "API 请求超时",
+    "apiRequestTimeoutDesc": "等待模型响应头的最长时间（秒）。设为 0 表示不限时；流式输出开始后不会被此设置中断。",
+    "apiRequestTimeoutNoLimit": "不限时",
+    "apiRequestTimeoutSeconds": "{{count}} 秒",
+    "apiRequestTimeoutHint": "默认：{{default}} 秒，适用于所有服务商。",
+    "sandbox": {
+        "label": "沙箱模式",
+        "desc": "限制工具的路径参数只能落在自己的工作目录内",
+        "hint": "项目会话限该项目的工作目录；全局会话与渠道会话限所有已注册项目的工作目录，越界直接拒绝。只校验工具参数里的路径，命令行内部引用的路径不受此限制。"
+    },
+    "projectsParent": {
+      "label": "工作目录父目录",
+      "desc": "全局 PM 创建项目的落点，同时也是全局会话可额外访问的目录",
+      "browse": "浏览",
+      "reset": "恢复默认",
+      "tooBroad": "这是盘符根：整块盘都会对全局 PM 敞开，建议选个更靠下的目录。",
+      "hint": "全局 PM 只能在这个目录下建一级子目录，不提供删除或修改项目的工具；但它可以读写这棵目录下的任何路径，包括还没建成项目的目录。父目录选成盘符根或用户主目录本身时，下面会给一条提示 —— 那两种都等于把一整片区域交给它。你自己从界面建的项目不受这个目录限制。"
+    },
+    "contextCompression": {
+      "label": "上下文压缩",
+      "desc": "当对话接近上下文窗口上限时，自动总结早期消息以释放空间",
+      "enabled": "启用后将在达到阈值时自动压缩上下文",
+      "threshold": {
+        "label": "压缩阈值",
+        "desc": "达到上下文窗口使用率后触发压缩，范围 30% - 90%"
+      },
+      "contextCap": {
+        "label": "请求上下文上限",
+        "desc": "每次请求最多带多少上下文，只在下面几个档位里选",
+        "hint": "档位越低，单次请求带的上下文越少，越省钱。只作用于没单独设过的会话 —— 会话可以在上下文环面板里覆盖它。"
+      }
+    },
+    "developerMode": {
+      "label": "开发者模式",
+      "desc": "显示每条助手消息的请求参数（URL、请求头、请求体），便于开发调试",
+      "enabled": "已启用",
+      "disabled": "已禁用"
+    },
+    "reset": "重置",
+    "launchAtLogin": {
+      "label": "开机启动",
+      "desc": "登录电脑时自动启动 WishfulClaw",
+      "enabled": "已启用",
+      "disabled": "已禁用"
+    },
+    "requestMaxRetries": "服务商重试次数",
+    "requestMaxRetriesDesc": "遇到限流（429）或服务端错误（5xx）时的自动重试次数。设为 0 表示无限重试；超过 10 次后每次重试间隔 1 分钟。",
+    "requestMaxRetriesNoLimit": "无限",
+    "requestMaxRetriesCount": "{{count}} 次",
+    "requestMaxRetriesHint": "默认：10 次，适用于所有服务商。"
+  },
+  "providerAuth": {
+    "connected": "已连接",
+    "waiting": "等待浏览器登录…",
+    "cancel": "取消",
+    "checkin": "签到",
+    "reauthorize": "重新授权",
+    "disconnect": "断开",
+    "signIn": "登录",
+    "autoCheckin": "自动签到",
+    "autoCheckinHint": "应用运行时每天自动领一次；关掉后仍可手动签到。",
+    "enable": "启用",
+    "enableHint": "启用后出现在模型选择器，并在「AI 服务商」页归入已启用；两处是同一个开关。",
+    "signInSuccess": "已连接：{{account}}",
+    "disconnectDone": "已断开",
+    "checkinClaimed": "签到成功：+{{credit}} 额度，连续 {{streak}} 天",
+    "checkinDone": "今天已经签过了（今日 {{credit}} 额度，连续 {{streak}} 天）",
+    "checkinCaptcha": "服务商要求人机验证，请到官网手动签到。",
+    "checkinFailed": "签到失败",
+    "description": "用你自己的账号登录，消耗你已有的套餐额度，不需要填写 API Key。",
+    "empty": "暂无支持账号登录的服务商。",
+    "thirdParty": "第三方",
+    "riskTitle": "接入前请确认",
+    "riskUnofficial": "这是非官方接入，用的是你自己账号的额度。",
+    "riskRestrict": "腾讯有权判定异常并限制你的账号。",
+    "riskAcknowledge": "我已了解上述风险，仍要连接。",
+    "riskAccepted": "已确认，不再重复询问。",
+    "riskRequired": "请先确认上述风险"
+  },
+  "provider": {
+    "list": {
+      "searchPlaceholder": "搜索服务商",
+      "addTooltip": "添加自定义服务商",
+      "enabled": "已启用",
+      "recommended": "推荐",
+      "badges": {
+        "paid": "$10/月",
+        "free": "限时免费"
+      },
+      "disabled": "已禁用",
+      "noProviders": "暂无服务商",
+      "models": "模型",
+      "deleteProvider": "删除服务商",
+      "selectProvider": "选择左侧的服务商进行配置",
+      "providerDeleted": "服务商已删除",
+      "deleteProviderConfirm": "服务商已删除"
+    },
+    "add": {
+      "title": "添加自定义服务商",
+      "desc": "连接自定义 OpenAI 兼容 API",
+      "name": "服务商名称",
+      "namePlaceholder": "我的服务商",
+      "type": "协议类型",
+      "baseUrl": "Base URL",
+      "baseUrlPlaceholder": "https://api.example.com/v1",
+      "baseUrlHint": "兼容 OpenAI 格式的 API 地址",
+      "homepage": "官网地址",
+      "homepagePlaceholder": "https://www.example.com",
+      "optional": "可选",
+      "apiKey": "API Key",
+      "apiKeyPlaceholder": "输入 API Key",
+      "apiKeyHint": "可稍后在服务商详情页中填写",
+      "added": "服务商 {{name}} 已添加"
+    },
+    "config": {
+      "apiKey": "API Key",
+      "apiKeyPlaceholder": "输入 API Key",
+      "apiKeyNotRequired": "不需要 API Key",
+      "baseUrl": "Base URL",
+      "officialWebsite": "官方网站",
+      "openHomepage": "前往官网",
+      "testSuccess": "连接测试成功",
+      "testFailed": "连接测试失败",
+      "protocolType": "协议类型",
+      "protocolTypeHint": "切换协议后请确认 Base URL 与新协议匹配",
+      "requestHeaders": {
+        "title": "自定义请求头",
+        "add": "添加请求头",
+        "namePlaceholder": "请求头名称",
+        "valuePlaceholder": "值",
+        "empty": "尚未添加额外请求头",
+        "hint": "值支持 {{sessionId}} 与 {{model}} 占位符，发送时自动替换为真实值",
+        "invalidName": "请求头名称只能包含字母、数字与 ! # $ % & ' * + . ^ _ ` | ~ -",
+        "reserved": "{{name}} 由客户端托管，不能覆盖",
+        "duplicate": "请求头名称重复"
+      },
+      "cacheTtl": "缓存 TTL",
+      "cacheTtlHint": "Anthropic 缓存生存时间，模型级配置可覆盖",
+      "models": {
+        "label": "模型列表",
+        "count": "共 {{total}} 个模型，{{enabled}} 个已启用",
+        "searchPlaceholder": "搜索模型...",
+        "noModels": "请先拉取模型或添加模型",
+        "noModelsNeedApiKey": "请先输入 API Key 后尝试重新拉取",
+        "noResults": "无匹配结果",
+        "fetchModels": "拉取模型",
+        "fetchSuccess": "已拉取 {{count}} 个模型",
+        "fetchEmpty": "未拉取到模型",
+        "fetchFailed": "拉取模型失败",
+        "addModel": "添加模型",
+        "editModel": "编辑模型",
+        "checkConnection": "检查连接",
+        "modelDeleted": "模型已删除",
+        "thinkingConfig": "思考配置",
+        "editThinking": "编辑思考配置",
+        "configureThinking": "配置思考模式"
+      },
+      "resetBuiltin": {
+        "title": "恢复出厂设置",
+        "description": "将清除你对该内置服务商的所有配置（API Key、地址、模型开关等），恢复为内置默认设置。该服务商仍会保留在列表中。",
+        "action": "恢复出厂设置",
+        "tooltip": "恢复出厂设置",
+        "done": "已恢复出厂设置"
+      }
+    },
+    "modelForm": {
+      "addTitle": "添加模型",
+      "editTitle": "编辑模型",
+      "editDesc": "修改 {{name}} 的配置",
+      "addDesc": "配置新模型的参数和能力",
+      "id": "模型 ID",
+      "idPlaceholder": "gpt-4o-mini",
+      "name": "显示名称",
+      "namePlaceholder": "GPT-4o Mini",
+      "typeOverride": "协议覆盖",
+      "typeOverrideHint": "不选则跟随服务商协议 ({{type}})",
+      "typeOverridePlaceholder": "跟随服务商协议",
+      "followProvider": "跟随服务商协议",
+      "category": "模型分类",
+      "categoryDesc": "该模型的使用方式",
+      "categoryChat": "对话",
+      "categorySpeech": "语音",
+      "categoryEmbedding": "嵌入",
+      "categoryImage": "图像",
+      "categoryVideo": "视频",
+      "contextLength": "上下文长度",
+      "maxOutputTokens": "最大输出 Token",
+      "compressionThreshold": "上下文压缩触发比例",
+      "compressionThresholdDesc": "当上下文使用量达到此比例时触发压缩（{{min}}-{{max}}%）",
+      "pricing": "定价",
+      "pricingUnit": "USD / 百万 Token",
+      "inputPrice": "输入价格",
+      "outputPrice": "输出价格",
+      "cacheCreationPrice": "缓存写入价格",
+      "cacheHitPrice": "缓存命中价格",
+      "premiumMultiplier": "Premium 请求倍率",
+      "availablePlans": "可用计划",
+      "availablePlansPlaceholder": "pro, pro+, business",
+      "icon": "模型图标",
+      "iconAuto": "auto",
+      "responsesConfig": "Responses 配置",
+      "responseSummary": "推理摘要",
+      "summaryNone": "不设置",
+      "summaryAuto": "自动",
+      "summaryConcise": "简洁",
+      "summaryDetailed": "详细",
+      "websocket": "WebSocket 传输",
+      "supportsWebsocket": "支持 WebSocket",
+      "supportsWebsocketDesc": "启用 Responses API 的 WebSocket 传输",
+      "supportsImageGeneration": "支持图像生成",
+      "supportsImageGenerationDesc": "注入 image_generation 服务端工具",
+      "systemPromptCache": "系统提示词缓存",
+      "cacheTtl": "缓存 TTL",
+      "capabilities": "能力",
+      "supportsVision": "支持视觉",
+      "supportsFunctionCall": "支持函数调用",
+      "supportsComputerUse": "支持 Computer Use",
+      "enableComputerUse": "启用 Computer Use",
+      "supportsFastMode": "支持快速模式",
+      "supportsFastModeDesc": "使用 priority service tier",
+      "supportsBuiltinSearch": "支持内置搜索",
+      "supportsBuiltinSearchDesc": "Anthropic web_search / OpenAI Responses web_search",
+      "enableBuiltinSearch": "启用内置搜索",
+      "enableBuiltinSearchDesc": "默认注入搜索工具",
+      "modelAdded": "模型已添加",
+      "modelUpdated": "模型已更新"
+    },
+    "thinking": {
+      "title": "思考模式配置",
+      "desc": "配置 {{name}} 的思考/推理模式参数",
+      "enable": "启用思考模式",
+      "bodyParams": "启用时的请求参数",
+      "bodyParamsDesc": "启用思考模式时注入到请求 body 的额外参数（JSON 对象）",
+      "disabledBodyParams": "禁用时的请求参数",
+      "disabledBodyParamsDesc": "关闭思考模式时注入到请求 body 的参数（留空则不注入）",
+      "disabledBodyParamsPlaceholder": "留空表示不注入",
+      "jsonMustBeObject": "JSON 必须是一个对象",
+      "disabledJsonMustBeObject": "禁用参数 JSON 必须是一个对象",
+      "jsonFormatError": "JSON 格式错误",
+      "disabledJsonFormatError": "禁用参数 JSON 格式错误",
+      "reasoningEffort": "推理强度级别",
+      "reasoningEffortDesc": "选中后，聊天栏会显示档位切换；不选则仅显示 Think 开关",
+      "defaultEffort": "默认推理强度",
+      "forceTemp": "强制 Temperature",
+      "forceTempDesc": "某些模型在思考模式下要求固定 temperature（如 1），留空则不强制",
+      "forceTempPlaceholder": "留空不强制",
+      "saved": "思考配置已保存"
+    },
+    "providerTypes": {
+      "anthropic": "Anthropic",
+      "openai-chat": "OpenAI Chat (兼容)",
+      "openai-responses": "OpenAI Responses",
+      "openai-images": "OpenAI Images",
+      "seedance-video": "Seedance Video (Volcengine)",
+      "xai-video": "xAI Video",
+      "gemini": "Gemini",
+      "vertex-ai": "Vertex AI"
+    },
+    "accounts": {
+      "title": "OAuth 账户",
+      "addAccount": "新增账户",
+      "importJson": "粘贴 JSON",
+      "importFile": "导入文件",
+      "export": "导出",
+      "empty": "暂无账户。添加多个账户后可在限流时自动切换。",
+      "lastUsed": "{{time}} 前使用",
+      "status": {
+        "active": "活跃",
+        "idle": "空闲",
+        "expired": "令牌已过期",
+        "rateLimitedUntil": "限流中 · {{time}} 恢复"
+      },
+      "actions": {
+        "setActive": "设为活跃",
+        "refresh": "刷新令牌",
+        "clearLimit": "解除限流",
+        "delete": "删除"
+      },
+      "confirmRemove": {
+        "title": "删除账户",
+        "description": "确定要移除 {{email}} 吗？本地保存的令牌将被清除。",
+        "confirm": "删除"
+      },
+      "import": {
+        "title": "导入账户 JSON",
+        "description": "粘贴 OAuth 记录数组，每一条都必须包含 email 字段。",
+        "cancel": "取消",
+        "confirm": "导入"
+      },
+      "toasts": {
+        "addSuccess": "账户已添加",
+        "addFailed": "添加失败：{{error}}",
+        "importResult": "成功导入 {{imported}} 条，跳过 {{skipped}} 条",
+        "importFailed": "导入失败：{{error}}",
+        "fileApiMissing": "文件选择 API 不可用",
+        "exportCopied": "账户 JSON 已复制到剪贴板",
+        "exportFailed": "导出失败：{{error}}",
+        "refreshSuccess": "令牌已刷新",
+        "refreshFailed": "刷新失败：{{error}}",
+        "removeSuccess": "账户已删除"
+      }
+    },
+    "title": "AI 服务商",
+    "subtitle": "为每个服务商配置 API Key 和模型",
+    "search": "搜索服务商...",
+    "addCustom": "添加自定义服务商",
+    "addCustomTitle": "添加自定义服务商",
+    "addCustomDesc": "连接自定义 OpenAI 兼容 API",
+    "providerName": "服务商名称",
+    "providerNamePlaceholder": "我的服务商",
+    "apiType": "API 类型",
+    "baseUrl": "Base URL",
+    "baseUrlPlaceholder": "https://api.example.com/v1",
+    "apiKey": "API Key",
+    "getApiKey": "获取 API Key",
+    "apiKeyPlaceholder": "sk-...",
+    "showKey": "显示密钥",
+    "hideKey": "隐藏密钥",
+    "fetchModels": "获取模型列表",
+    "fetchingModels": "获取中...",
+    "modelsFetched": "已加载 {{count}} 个模型",
+    "fetchFailed": "获取模型列表失败",
+    "addModel": "添加模型",
+    "addModelTitle": "添加模型",
+    "modelId": "模型 ID",
+    "modelIdPlaceholder": "例如 gpt-4o",
+    "modelName": "显示名称",
+    "modelNamePlaceholder": "GPT-4o",
+    "contextLength": "上下文长度",
+    "contextCompressionThreshold": "上下文压缩阈值 (%)",
+    "contextCompressionThresholdDesc": "达到模型上下文窗口使用率后触发正式压缩，范围 {{min}}% - {{max}}%",
+    "enabledModels": "已启用模型",
+    "noModels": "未配置模型",
+    "noModelsHint": "从 API 获取或手动添加",
+    "thinkingBudget": "思考预算",
+    "thinkingBudgetDesc": "扩展思考的最大 token 数",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "deleteProvider": "删除服务商",
+    "deleteProviderConfirm": "删除服务商「{{name}}」？此操作不可撤销。",
+    "providerDeleted": "服务商已删除",
+    "providerEnabled": "{{name}} 已启用",
+    "providerDisabled": "{{name}} 已禁用",
+    "settingsSaved": "设置已保存",
+    "addCustomProvider": "添加自定义服务商",
+    "addCustomProviderDesc": "添加一个 OpenAI 兼容或 Anthropic 协议的自定义 AI 服务商",
+    "protocolType": "协议类型",
+    "openaiChatCompat": "OpenAI Chat Completions 兼容",
+    "openaiResponses": "OpenAI Responses",
+    "anthropicMessages": "Anthropic Messages",
+    "baseUrlHint": "API 接口的基础地址",
+    "addedProvider": "已添加服务商: {{name}}",
+    "proxyUrl": "API 代理地址",
+    "proxyUrlHint": "自定义端点，用于代理或第三方兼容服务",
+    "connectionCheck": "连通性检查",
+    "noAvailableModels": "无可用模型",
+    "checking": "检查中...",
+    "check": "检查",
+    "noApiKey": "未设置 API Key",
+    "connectionFailed": "连接失败",
+    "connectionSuccess": "连接成功！",
+    "invalidApiKey": "API Key 无效",
+    "abnormalStatus": "异常状态码: {{status}}",
+    "noModelsFound": "未获取到模型列表",
+    "fetchedModels": "已获取 {{count}} 个模型",
+    "fetchModelsFailed": "获取模型列表失败",
+    "deleteConfirm": "确定删除服务商 \"{{name}}\"？",
+    "modelList": "模型列表",
+    "modelCount": "共 {{total}} 个模型，已启用 {{enabled}}",
+    "modelManagement": "模型管理",
+    "tabs": {
+      "label": "服务商设置导航",
+      "configuration": "服务商配置",
+      "models": "模型管理",
+      "fallback": "自动切换"
+    },
+    "fallback": {
+      "title": "限额自动切换",
+      "subtitle": "服务商触发限额时，按顺序自动换到下一个服务商继续执行",
+      "enableTitle": "启用自动切换",
+      "enableDesc": "仅在服务商返回限额类错误（429 / 503 / 5h 与周限额）时触发",
+      "hint": "切换前会先耗尽当前服务商自己的重试次数；重试上限设为「不限」的服务商永远不会交出请求。每个候选一次请求内只试一次，不会来回循环。",
+      "needsTwo": "至少需要两个候选服务商，自动切换才会生效。",
+      "orderTitle": "切换顺序",
+      "orderDesc": "从当前服务商在列表中的下一位开始依次尝试；当前服务商不在列表中时从头开始。",
+      "empty": "还没有候选服务商，从下方添加",
+      "availableTitle": "可选服务商",
+      "availableDesc": "点右侧加号加入候选列表",
+      "noAvailable": "所有服务商都已在候选列表中",
+      "notReady": "未就绪",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "remove": "移出候选",
+      "add": "加入候选",
+      "continuePrompt": "继续推进",
+      "autoSwitched": "{{from}} 触发限额，已自动切换到 {{to}}，正在继续推进",
+      "chooseModel": "选择模型",
+      "modelMissing": "未选择模型",
+      "modelGone": "模型已不可用",
+      "modelNoTools": "该模型不支持工具"
+    },
+    "modelManagementDesc": "集中管理全局模型默认配置，供各服务商副本继承",
+    "modelManagementList": "全局模型库",
+    "modelManagementCount": "共 {{total}} 个模型，默认启用 {{enabled}}",
+    "modelManagementSourceSummary": "{{configured}} 个已接入来源，{{preset}} 个预置来源",
+    "modelManagementStatTotal": "模型总数",
+    "modelManagementStatEnabled": "默认启用",
+    "modelManagementStatProviders": "来源服务商",
+    "modelManagementStatMatches": "当前结果",
+    "modelManagementShowing": "显示 {{shown}} / {{total}}",
+    "modelManagementTableModel": "模型",
+    "modelManagementTableSources": "来源",
+    "modelManagementTableSpecs": "参数",
+    "modelManagementTableControls": "操作",
+    "modelManagementHint": "服务商下的模型会优先继承这里的默认参数；服务商内的后续修改只影响当前副本。",
+    "modelManagementDuplicate": "模型 ID 已存在：{{id}}",
+    "modelManagementDeleteConfirm": "删除全局模型「{{name}}」？后续不会再自动补回。",
+    "modelManagementRestoreDefaults": "恢复默认配置",
+    "modelManagementRestoreDefaultsConfirm": "恢复默认模型配置？",
+    "modelManagementRestoreDefaultsDesc": "这会将全局模型库恢复为内置默认值，移除自定义的全局模型，并把默认参数重新应用到内置服务商中的同名模型。服务商 API Key、登录状态、模型启用状态和服务商内的自定义模型不会改变。",
+    "modelManagementRestoreDefaultsDone": "已恢复默认模型配置",
+    "modelManagementPresetProvider": "预置",
+    "modelManagementCustomProvider": "自定义",
+    "modelManagementSourceCount": "{{count}} 个来源",
+    "modelManagementConfiguredCount": "{{count}} 已接入",
+    "modelManagementPresetCount": "{{count}} 预置",
+    "modelManagementNoSource": "未关联来源",
+    "modelManagementDefaultsApplied": "已复用模型管理参数：{{name}}",
+    "allModelProviders": "全部服务商",
+    "providerSummary": "共 {{total}} 个服务商，{{enabled}} 个可用",
+    "providerModelSummary": "{{enabled}}/{{total}} 模型",
+    "providerNoSearchResults": "无匹配服务商",
+    "enableAllModels": "全部启用",
+    "disableAllModels": "全部禁用",
+    "searchModels": "搜索模型...",
+    "searchManagedModels": "搜索模型/服务商...",
+    "searchProviders": "搜索服务商...",
+    "noManagedModels": "暂无全局模型",
+    "noMatchResults": "无匹配结果",
+    "selectToConfig": "选择一个服务商开始配置",
+    "editThinkConfig": "编辑 Think 配置",
+    "configThinkSupport": "配置 Think 支持",
+    "thinkConfigDesc": "为模型 {{model}} 配置深度思考参数",
+    "enableThink": "启用 Think 支持",
+    "thinkBodyParams": "启用时 Body 参数 (JSON)",
+    "thinkBodyParamsHint": "启用 Think 时合并到请求 body 的额外参数",
+    "thinkDisabledBodyParams": "关闭时 Body 参数 (JSON，可选)",
+    "thinkDisabledBodyParamsHint": "关闭 Think 时合并到请求 body 的参数，留空则不发送",
+    "leaveEmpty": "留空",
+    "reasoningEffortLevels": "推理强度档位",
+    "reasoningEffortLevelsHint": "选中后，聊天栏会显示档位切换；不选则仅显示 Think 开关",
+    "defaultReasoningEffort": "默认推理强度",
+    "defaultReasoningEffortHint": "首次开启 Think 时默认使用的档位",
+    "forceTemperature": "强制 Temperature (可选)",
+    "forceTemperatureHint": "Anthropic 要求 temperature=1，留空则不覆盖",
+    "thinkJsonObjError": "参数必须是 JSON 对象",
+    "thinkJsonInvalid": "JSON 格式无效",
+    "editModel": "编辑模型",
+    "editModelDesc": "编辑模型 {{name}} 的配置",
+    "addModelDesc": "手动添加一个模型并配置其参数",
+    "modelTypeOverride": "请求协议覆盖",
+    "modelTypeOverrideHint": "不选则使用提供商默认协议（当前：{{type}}）",
+    "modelTypeOverrideGlobalHint": "可选；留空时由各服务商副本继续使用各自的默认协议",
+    "modelTypeOverridePlaceholder": "使用提供商默认",
+    "modelCategory": "模型类型",
+    "modelCategoryHint": "用于区分对话/语音/嵌入/图像模型",
+    "modelCategoryChat": "对话",
+    "modelCategorySpeech": "语音",
+    "modelCategoryEmbedding": "嵌入",
+    "modelCategoryImage": "图像",
+    "modelCategoryVideo": "视频",
+    "seedanceVideo": "Seedance 视频（火山引擎）",
+    "maxOutputTokens": "最大输出 Token",
+    "pricing": "定价",
+    "modelConfig": "模型配置",
+    "pricingUnit": "USD / 百万 Token",
+    "inputPrice": "输入价格",
+    "outputPrice": "输出价格",
+    "cacheCreationPrice": "缓存写入价格",
+    "cacheHitPrice": "缓存命中价格",
+    "modelMetaContext": "{{count}}K 上下文",
+    "modelMetaOutput": "{{count}}K 输出",
+    "modelMetaPricing": "输入 ${{input}} / 输出 ${{output}}",
+    "modelMetaCachePair": "缓存 写 ${{write}} / 读 ${{read}}",
+    "modelMetaCacheWrite": "缓存写 ${{write}}",
+    "modelMetaCacheRead": "缓存读 ${{read}}",
+    "modelMetaPremium": "{{multiplier}}x Premium",
+    "modelIcon": "图标",
+    "modelIconAuto": "自动检测",
+    "modelIconSelected": "已选：{{icon}}",
+    "responsesConfig": "Responses 配置",
+    "responsesSummary": "推理摘要",
+    "responsesSummaryNone": "不启用",
+    "responsesSummaryAuto": "自动",
+    "responsesSummaryConcise": "简洁",
+    "responsesSummaryDetailed": "详细",
+    "responsesWebsocket": "启用 WebSocket 协议",
+    "responsesImageGeneration": "图片生成",
+    "responsesImageGenerationDefault": "默认",
+    "responsesImageGenerationAction": "动作",
+    "responsesImageGenerationBackground": "背景",
+    "responsesImageGenerationQuality": "质量",
+    "responsesImageGenerationSize": "尺寸",
+    "responsesImageGenerationOutputFormat": "输出格式",
+    "responsesImageGenerationModeration": "审核",
+    "responsesImageGenerationInputFidelity": "输入保真度",
+    "responsesImageGenerationOutputCompression": "输出压缩",
+    "responsesImageGenerationPartialImages": "中间图数量",
+    "responsesImageGenerationOption": {
+      "auto": "自动",
+      "generate": "生成",
+      "edit": "编辑",
+      "transparent": "透明",
+      "opaque": "不透明",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "png": "PNG",
+      "webp": "WebP",
+      "jpeg": "JPEG",
+      "1024x1024": "1024 x 1024",
+      "1024x1536": "1024 x 1536",
+      "1536x1024": "1536 x 1024"
+    },
+    "promptCache": "Prompt 缓存（Responses）",
+    "systemPromptCache": "System 缓存（Anthropic）",
+    "cacheTtl": "缓存有效期（Anthropic）",
+    "cacheTtlHint": "5m（默认）或 1h（写入费用 2 倍）。模型级覆盖提供商级。",
+    "requestParams": "请求参数",
+    "sendMaxOutputTokens": "携带最大输出 Token 参数",
+    "sendMaxOutputTokensHint": "关闭后请求体不携带 max_tokens / max_completion_tokens / max_output_tokens，由服务端决定输出上限",
+    "sendTemperature": "携带 temperature 参数",
+    "sendTemperatureHint": "关闭后请求体不携带 temperature，适用于固定采样参数的服务（如 Kimi K3）",
+    "capabilities": "能力",
+    "supportsVision": "支持视觉（图片输入）",
+    "supportsFunctionCall": "支持函数调用",
+    "supportsComputerUse": "支持 Computer Use",
+    "enableComputerUse": "启用 Computer Use",
+    "computerUseEnabled": "Computer Use 已启用",
+    "supportsBuiltinSearch": "支持内置联网搜索",
+    "supportsBuiltinSearchDesc": "该端点实现了服务商原生联网搜索工具（Claude / OpenAI Responses）。大多数中转端点不支持。",
+    "enableBuiltinSearch": "启用模型内置搜索",
+    "enableBuiltinSearchDesc": "使用模型服务商的原生联网搜索（Claude / OpenAI Responses），而非客户端搜索工具。",
+    "builtinSearchEnabled": "内置搜索已启用",
+    "supportsFastMode": "支持 Fast 模式",
+    "supportsFastModeDesc": "该端点支持 OpenAI priority 服务档位，可加速响应。",
+    "supportsWebsocket": "支持 WebSocket 协议",
+    "supportsWebsocketDesc": "该端点提供 OpenAI Responses WebSocket 传输。",
+    "supportsImageGeneration": "支持图片生成",
+    "supportsImageGenerationDesc": "该端点实现了 OpenAI Responses image_generation 服务端工具。",
+    "supportsThinking": "支持扩展思考",
+    "oauthLogin": "OAuth 登录",
+    "oauthConnected": "已连接",
+    "oauthNotConnected": "未连接",
+    "oauthAccount": "账号：{{account}}",
+    "oauthConnecting": "连接中...",
+    "oauthConnect": "连接",
+    "oauthRefreshing": "刷新中...",
+    "oauthRefresh": "刷新",
+    "oauthDisconnect": "断开",
+    "oauthConfigMissing": "OAuth 配置不完整",
+    "oauthSettings": "OAuth 设置",
+    "oauthClientId": "Client ID",
+    "oauthClientIdPlaceholder": "填写 Client ID",
+    "oauthClientIdLocked": "Client ID 已预置",
+    "oauthAuthorizeUrl": "授权地址",
+    "oauthTokenUrl": "Token 地址",
+    "oauthScope": "Scope",
+    "oauthScopePlaceholder": "例如 openid profile",
+    "oauthRedirectPath": "回调路径",
+    "oauthRedirectPort": "回调端口",
+    "oauthUsePkce": "使用 PKCE",
+    "oauthRequired": "请先完成 OAuth 登录",
+    "oauthConnectFailed": "OAuth 连接失败",
+    "oauthRefreshed": "OAuth 已刷新",
+    "oauthRefreshFailed": "OAuth 刷新失败",
+    "oauthDisconnected": "OAuth 已断开",
+    "oauthManualTitle": "手动导入 Token JSON",
+    "oauthManualDesc": "粘贴包含 access_token 与 refresh_token 的 JSON（可选 expires_at / expires_in），仅保存在本地。",
+    "oauthManualPlaceholder": "{\n  \"access_token\": \"...\",\n  \"refresh_token\": \"...\",\n  \"expires_at\": \"2026-03-14T01:56:24Z\"\n}",
+    "oauthManualApply": "应用",
+    "oauthManualApplied": "Token 已导入",
+    "oauthManualInvalidJson": "JSON 格式无效",
+    "oauthManualInvalidJsonObj": "JSON 必须是对象",
+    "oauthManualMissingAccessToken": "缺少 access_token",
+    "oauthManualApplyFailed": "导入失败",
+    "oauthTabConnect": "OAuth 授权",
+    "oauthTabManual": "手动导入",
+    "copyAccountJson": "复制账户 JSON",
+    "copyAccountJsonSuccess": "已复制到剪贴板",
+    "copyAccountJsonNoToken": "请先完成登录",
+    "copyAccountJsonFailed": "复制失败",
+    "openLink": "打开链接",
+    "oauthVerificationUrl": "验证地址",
+    "oauthDeviceCode": "设备代码",
+    "oauthHost": "GitHub Host",
+    "oauthApiHost": "GitHub API Host",
+    "oauthDeviceCodeUrl": "设备码地址",
+    "oauthTokenExchangeUrl": "Copilot Token 交换地址",
+    "fetchQuota": "刷新配额",
+    "fetchingQuota": "刷新中...",
+    "quotaFetched": "配额已更新",
+    "quotaFetchFailed": "获取配额失败",
+    "codexQuotaTitle": "账户配额",
+    "codexQuotaPlan": "套餐",
+    "codexQuotaPrimary": "主配额",
+    "codexQuotaSecondary": "次级配额",
+    "codexQuotaCredits": "余额",
+    "codexQuotaUnlimited": "不限量",
+    "codexQuotaBalance": "余额：{{balance}}",
+    "codexQuotaNone": "无余额",
+    "codexQuotaWindow": "窗口 {{time}}",
+    "codexQuotaResetIn": "刷新剩余 {{time}}",
+    "codexQuotaResetAt": "刷新于 {{time}}",
+    "codexQuotaLimitOver": "主配额超过次级限制 {{percent}}",
+    "codexQuotaUnavailable": "暂无配额数据",
+    "kimiQuota5h": "5 小时额度",
+    "kimiQuotaWeekly": "周额度",
+    "kimiQuotaWindowLimit": "{{time}} 额度",
+    "kimiQuotaParallel": "最大并发 {{count}}",
+    "copilotStatusTitle": "Copilot 状态",
+    "copilotQuotaSku": "订阅档位",
+    "copilotQuotaChat": "Chat 可用性",
+    "copilotQuotaTelemetry": "Telemetry",
+    "copilotQuotaTokenExpires": "Token 过期时间",
+    "copilotQuotaApiBase": "API 基址",
+    "copilotChatEnabled": "已启用",
+    "copilotChatDisabled": "未启用",
+    "premiumRequestMultiplier": "Premium 倍率",
+    "availablePlans": "可用计划",
+    "channelLogin": "渠道商登录",
+    "channelConnected": "已连接",
+    "channelNotConnected": "未连接",
+    "channelAppId": "App ID",
+    "channelAppIdPlaceholder": "填写 App ID",
+    "channelAppIdLocked": "App ID 已预置",
+    "channelAppToken": "App Token",
+    "channelAppTokenPlaceholder": "填写 App Token",
+    "channelAppTokenOptional": "公开应用无需填写 App Token",
+    "channelType": "渠道类型",
+    "channelSms": "短信",
+    "channelEmail": "邮箱",
+    "channelMobile": "手机号",
+    "channelMobilePlaceholder": "填写手机号",
+    "channelEmailAddress": "邮箱",
+    "channelEmailPlaceholder": "填写邮箱",
+    "channelCode": "验证码",
+    "channelCodePlaceholder": "填写验证码",
+    "channelSendCode": "发送验证码",
+    "channelSending": "发送中...",
+    "channelVerify": "验证",
+    "channelVerifying": "验证中...",
+    "channelVerifyFailed": "验证码验证失败",
+    "channelCodeSent": "验证码已发送",
+    "channelSendFailed": "发送验证码失败",
+    "channelVerified": "已完成验证",
+    "channelRefreshUser": "刷新用户信息",
+    "channelRefreshing": "刷新中...",
+    "channelUserRefreshed": "用户信息已刷新",
+    "channelUserRefreshFailed": "刷新用户信息失败",
+    "channelDisconnect": "断开",
+    "channelDisconnected": "已断开渠道登录",
+    "channelRequired": "请先完成渠道商验证"
+  },
+  "about": {
+    "title": "关于 Wishful Claw",
+    "description": "Wishful Claw 是一款桌面 AI Agent 工作台。它把大模型的推理能力接到你的电脑上，用一句自然语言就能驱动它编写代码、整理信息、执行任务。",
+    "featuresTitle": "核心能力",
+    "features": {
+      "agentCoding": "Agent 编程：自动读写文件、搜索代码、运行命令，多轮迭代完成开发任务",
+      "multiModel": "多模型接入：支持 Anthropic、OpenAI、Gemini、OpenRouter 等，自由切换和对比",
+      "memory": "长期记忆：分层存储、主动回忆、每日自动整理，跨会话记住你的偏好与上下文",
+      "persona": "人格定制：内置多套人格预设，可自定义身份、语气与行为准则",
+      "extensions": "能力扩展：插件、自定义扩展、Skills 与 MCP，按需接入外部工具",
+      "channels": "渠道集成：接入飞书、微信等消息平台，随时随地与 Agent 协作",
+      "productivity": "效率工具：全局启动器、剪贴板增强、SSH 终端"
+    },
+    "website": {
+      "label": "官网",
+      "desc": "使用指引与更新日志都在官网上，安装包也从这里下",
+      "team": "由心相团队开发与维护",
+      "open": "访问官网"
+    },
+    "updater": {
+      "label": "应用更新",
+      "desc": "检查并安装 Wishful Claw 的新版本",
+      "autoCheck": "启动时自动检查更新",
+      "autoCheckDesc": "启动时检查一次，之后每 6 小时在后台巡检；下载和安装始终需要你确认。",
+      "check": "检查更新",
+      "latest": "当前已是最新版本。"
+    }
+  },
+  "plugin": {
+    "title": "插件",
+    "subtitle": "管理内置插件和工具注册状态。",
+    "enabled": "已启用",
+    "disabled": "已停用",
+    "enable": "启用插件",
+    "enableDesc": "启用后，插件提供的工具会注册到当前 Agent。",
+    "start": "启动",
+    "stop": "停用",
+    "stateReady": "已就绪",
+    "stateNotInstalled": "未安装",
+    "needsModel": "未配置模型",
+    "enableDescReady": "插件已就绪，Agent 可以调用它的工具。",
+    "enableDescChecking": "正在检测插件状态…",
+    "enableDescNeedsAssets": "尚未安装，先在下方完成安装，装好之后才能启动。",
+    "enableDescNeedsModel": "尚未选择可用模型，配好之后才能启动。",
+    "needsDownload": "待下载",
+    "checking": "检测中",
+    "selectPlugin": "请选择一个插件",
+    "provider": "图像服务商",
+    "model": "图像模型",
+    "selectProvider": "选择服务商",
+    "selectModel": "选择模型",
+    "modelSource": "图像模型来源",
+    "modelSourceDesc": "使用全局图像模型，或为 Image 插件指定独立模型。",
+    "useGlobalModel": "使用全局图像模型",
+    "overrideModel": "为插件单独指定模型",
+    "globalModelMissing": "尚未配置可用的全局图像模型。",
+    "toolStatus": "工具状态",
+    "toolStatusDesc": "ImageGenerate 依赖已配置的图像模型。",
+    "toolStatusDescBrowser": "Browser 工具通过内置 Browser/WebView 链路执行。",
+    "toolStatusDescCodeGraph": "CodeGraph 工具使用内置运行时和项目索引。",
+    "toolReadyCodeGraph": "插件已就绪，Agent 可以调用其工具。",
+    "toolConstraintCodeGraph": "代码导航问题优先使用 codegraph_explore；请输入聚焦的问题，projectPath 可选，默认使用当前工作目录。项目需要先完成索引，工具才能返回结果。",
+    "toolStatusDescDesktop": "桌面控制工具当前不可用。",
+    "status": {
+      "ready": "就绪",
+      "not_ready": "未就绪",
+      "checking": "检测中",
+      "disabled": "已停用"
+    },
+    "items": {
+      "image": {
+        "title": "Image",
+        "description": "为 Agent 提供图像生成工具。",
+        "promptTitle": "Image 插件说明",
+        "promptDesc": "配置图像服务商和模型后，Agent 才能调用 ImageGenerate。"
+      },
+      "browser": {
+        "title": "Browser",
+        "description": "通过内置 Browser/WebView 浏览网页并读取页面内容。",
+        "promptTitle": "Browser 插件说明",
+        "promptDesc": "Browser 工具会遵守允许域名和阻止域名规则。"
+      },
+      "codegraph": {
+        "title": "CodeGraph",
+        "description": "使用代码图谱理解项目结构、符号关系和调用链。",
+        "promptTitle": "CodeGraph 插件说明",
+        "promptDesc": "CodeGraph 运行时随应用提供；需要先为项目建立索引。"
+      },
+      "desktop-control": {
+        "title": "Desktop Control",
+        "description": "桌面截图和输入控制工具。",
+        "promptTitle": "桌面控制插件说明",
+        "promptDesc": "该插件当前隐藏且未启用。"
+      }
+    },
+    "toolArgsMap": {
+      "ImageGenerate": "prompt、count、reference_images、size、quality",
+      "BrowserNavigate": "url、action",
+      "BrowserGetContent": "selector、type",
+      "BrowserScreenshot": "无参数",
+      "BrowserSnapshot": "无参数",
+      "BrowserClick": "selector",
+      "BrowserType": "selector、text、clear、submit",
+      "BrowserScroll": "direction、amount",
+      "BrowserSetDevice": "device、width、height",
+      "codegraph_explore": "query、projectPath",
+      "DesktopScreenshot": "无参数",
+      "DesktopClick": "x、y、button、action",
+      "DesktopType": "text、key、hotkey",
+      "DesktopScroll": "x、y、scrollX、scrollY",
+      "DesktopWait": "delayMs"
+    },
+    "browser": {
+      "title": "Browser 配置",
+      "desc": "配置浏览器仿真、用户数据和域名访问规则。",
+      "importCookies": "导入 Cookies",
+      "importingCookies": "正在导入…",
+      "clearCookies": "清理 Cookies",
+      "clearingCookies": "正在清理…",
+      "cookiesCleared": "Cookies 已清理",
+      "cookiesClearFailed": "清理 Cookies 失败",
+      "cookiesImported": "已从 {{browserName}} 导入 {{imported}} 个 Cookies，跳过 {{skipped}} 个",
+      "cookiesImportFailed": "导入 Cookies 失败",
+      "userDataReuse": "复用浏览器用户数据",
+      "userDataReuseDesc": "复用本机浏览器配置、Cookies 和登录状态。",
+      "userDataSource": "用户数据来源",
+      "userDataSourceDesc": "选择要检测和复用的浏览器。",
+      "restartRequired": "修改后需要重新启动 Browser 会话。",
+      "activeProfile": "当前使用 {{browserName}} 配置 {{profileName}}：{{path}}",
+      "profileFallback": "当前未检测到可复用的浏览器配置，将使用隔离会话。",
+      "isolatedStorage": "隔离会话目录：{{path}}",
+      "blockedDomains": "阻止域名",
+      "blockedDomainsDesc": "这些域名不会被 Browser 工具访问。",
+      "allowedDomains": "允许域名",
+      "allowedDomainsDesc": "填写后仅允许访问这些域名；每行一个。",
+      "domainPlaceholder": "example.com\n*.example.org",
+      "domainRuleHint": "域名支持精确匹配和通配符；每行一个。",
+      "sources": {
+        "auto": "自动检测",
+        "chrome": "Chrome",
+        "edge": "Edge",
+        "firefox": "Firefox"
+      }
+    },
+    "codegraph": {
+      "assetsTitle": "代码图谱引擎",
+      "recheck": "重新检测",
+      "rechecking": "检测中…",
+      "assetsDesc": "引擎与 18 种语言的语法库合成一个包（约 9.7 MB），按需下载到本机数据目录，不占安装包体积。",
+      "workerRunning": "运行时已启动",
+      "workerStopped": "运行时未启动",
+      "devMode": "开发环境 grammar 已就绪（{{count}} 个）",
+      "ready": "语言包已就绪（{{count}} 个）",
+      "availableLanguages": "可用语言：{{languages}}",
+      "invalidFiles": "无效 grammar 文件：{{files}}",
+      "unrecognizedGrammars": "未识别 grammar：{{grammars}}",
+      "missingLanguages": "缺少语言：{{languages}}",
+      "engineMissing": "代码图谱引擎不可用，请在这里重新下载插件。",
+      "coreLibraryMissing": "内置 tree-sitter runtime 缺失或无效。",
+      "languageGrammarsMissing": "语言包尚未安装。",
+      "invalidGrammarPackage": "语言包文件无效。",
+      "bundledUnavailable": "CodeGraph 资源当前不可用。",
+      "downloadAssets": "下载代码图谱",
+      "installing": "正在安装…",
+      "phaseDownloading": "正在下载…",
+      "phaseExtracting": "正在解压…",
+      "phaseRestarting": "正在重启运行时…",
+      "removeAssets": "移除代码图谱",
+      "removing": "正在移除…",
+      "installFailed": "语言包安装失败，请稍后重试。",
+      "removeFailed": "移除失败，请稍后重试。",
+      "assetsNotInstalled": "装好后 agent 才能做符号、引用与影响分析，其余功能不受影响。"
+    }
+  },
+  "persona": {
+    "title": "人格管理",
+    "subtitle": "管理全局人格库，编辑人格的身份、灵魂、认知和行为准则",
+    "newPersona": "新建人格",
+    "builtin": "内置",
+    "newBadge": "新建",
+    "empty": "暂无人格",
+    "selectHint": "从左侧选择一个人格，或点击「新建人格」",
+    "unsaved": "未保存",
+    "unsavedConfirm": "有未保存的更改，确定切换吗？",
+    "fieldName": "名称",
+    "fieldTagline": "标语",
+    "fieldDescription": "描述",
+    "namePlaceholder": "人格名称",
+    "taglinePlaceholder": "一句话描述",
+    "descriptionPlaceholder": "更详细的描述",
+    "editorPlaceholder": "在此编写 Markdown 内容...",
+    "save": "保存",
+    "reset": "重置",
+    "delete": "删除",
+    "cancel": "取消",
+    "confirmDelete": "删除",
+    "deleteConfirmTitle": "删除人格",
+    "deleteConfirmDesc": "确定要删除「{{name}}」吗？此操作不可撤销。",
+    "dismiss": "关闭",
+    "saved": "人格已保存",
+    "deleted": "人格已删除",
+    "saveFailed": "保存失败",
+    "deleteFailed": "删除失败",
+    "projectTitle": "项目人格管理",
+    "projectSubtitle": "管理项目人格库，独立于全局人格库",
+    "copyFromGlobal": "从全局复制",
+    "noProvider": "尚未配置 AI Provider",
+    "noModel": "尚未配置可用模型",
+    "aiCreate": "AI 创建人格",
+    "aiCreateDesc": "描述你想要的助手形象，AI 将自动生成人格配置，生成后可在表单里继续调整。",
+    "promptPlaceholder": "描述你想要的人格，例如：温柔耐心的编程导师…",
+    "referencePlaceholder": "可选：参考现有人格的 ID",
+    "generating": "生成中…",
+    "generate": "生成",
+    "generateFailed": "生成失败",
+    "aiAssist": "AI 辅助创建",
+    "selectProvider": "服务商",
+    "selectModel": "模型",
+    "unsavedConfirmLeave": "放弃更改并切换"
+  },
+  "settings": {
+    "persona": {
+      "aiCreate": "AI 创建人格",
+      "aiCreateDesc": "输入你想要的人格描述，AI 将为你生成完整的人格文件",
+      "promptPlaceholder": "例如：我要一个像老郑那样但更幽默的技术搭档",
+      "referencePlaceholder": "参考人格 ID（可选，如 lao-zheng）",
+      "generate": "生成",
+      "generating": "生成中...",
+      "regenerate": "重新生成",
+      "confirmSave": "确认保存",
+      "saving": "保存中...",
+      "noProvider": "请先配置 AI 服务商",
+      "noModel": "请先选择模型"
+    }
+  },
+  "channel": {
+    "list": {
+      "title": "渠道列表",
+      "empty": "暂无渠道配置"
+    },
+    "empty": "选择左侧渠道进行配置",
+    "status": {
+      "running": "运行中",
+      "stopped": "已停止",
+      "unconfigured": "未配置"
+    },
+    "actions": {
+      "start": "启动",
+      "stop": "停止"
+    },
+    "tabs": {
+      "qr": "扫码绑定",
+      "credentials": "API 凭据"
+    },
+    "qr": {
+      "title": "扫码绑定",
+      "placeholder": "点击下方按钮获取二维码",
+      "start": "获取二维码",
+      "refresh": "刷新二维码",
+      "regenerate": "重新生成",
+      "waiting": "请使用微信扫描二维码",
+      "connected": "绑定成功!",
+      "expired": "二维码已过期，请刷新",
+      "failed": "获取二维码失败",
+      "notSupported": "此渠道不支持扫码绑定，请使用 API 凭据配置",
+      "noAppId": "请先在 API 凭据页填写 App ID",
+      "feishuHint": "扫描二维码在飞书中打开应用",
+      "feishuPlaceholder": "填写 App ID 后生成二维码",
+      "weixinInstructions": "1. 点击\"获取二维码\"按钮\n2. 使用微信扫描显示的二维码\n3. 在手机上确认授权\n4. 绑定成功后渠道将自动启用",
+      "feishuInstructions": "1. 使用飞书 App 扫描二维码\n2. 在飞书中确认授权创建应用\n3. 授权成功后自动获取 App ID 和 App Secret\n4. 绑定成功后渠道将自动启用",
+      "feishuWaiting": "请使用飞书扫描二维码完成授权",
+      "feishuConnected": "绑定成功，渠道已启动!",
+      "saveFailed": "飞书凭据保存失败",
+      "startFailed": "飞书渠道启动失败",
+      "boundTitle": "已绑定",
+      "boundDescription": "连接凭证已保存，可直接启动渠道或重新绑定。",
+      "connectedStatus": "连接已配置",
+      "channelLabel": "渠道",
+      "accountLabel": "账号标识",
+      "scopeLabel": "作用域",
+      "credentialLabel": "凭证",
+      "credentialSaved": "已安全保存",
+      "starting": "绑定成功，正在启动渠道…",
+      "weixinChannel": "微信",
+      "feishuChannel": "飞书",
+      "localCredential": "本地微信凭证",
+      "credentialReady": "已配置",
+      "projectScope": "当前项目",
+      "globalScope": "全局",
+      "rebind": "重新绑定",
+      "retry": "重试"
+    },
+    "credentials": {
+      "title": "API 凭据",
+      "save": "保存",
+      "saved": "配置已保存",
+      "saveFailed": "保存失败"
+    },
+    "permissions": {
+      "shellRequiresApproval": "Shell 命令需授权",
+      "shellRequiresApprovalDesc": "开启后渠道对话每次执行 shell 命令前需你确认；关闭则直接执行"
+    },
+    "feishu": {
+      "appId": "App ID",
+      "appSecret": "App Secret"
+    },
+    "dingtalk": {
+      "appKey": "App Key",
+      "appSecret": "App Secret",
+      "cardTemplateId": "卡片模板 ID（可选）",
+      "cardTemplateIdPlaceholder": "AI 流式卡片模板 ID（可选）"
+    },
+    "wecom": {
+      "corpId": "企业 ID",
+      "agentId": "应用 Agent ID",
+      "secret": "应用 Secret",
+      "token": "Token",
+      "encodingAesKey": "EncodingAESKey"
+    },
+    "weixin": {
+      "baseUrl": "API 地址",
+      "token": "Bot Token",
+      "routeTag": "路由标签（可选）",
+      "routeTagPlaceholder": "可选",
+      "accountId": "账号 ID（可选）",
+      "wsUrl": "WebSocket 中继地址（可选）"
+    },
+    "qq": {
+      "appId": "App ID",
+      "appSecret": "App Secret",
+      "botAppId": "Bot App ID"
+    },
+    "telegram": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket 中继地址（可选）"
+    },
+    "discord": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket 中继地址（可选）"
+    },
+    "whatsapp": {
+      "botToken": "Bot Token",
+      "wsUrl": "WebSocket 中继地址（可选）"
+    },
+    "wsUrl": "WebSocket 中继地址（可选）",
+    "provider": {
+      "weixin": { "desc": "微信渠道（扫码绑定 + 长轮询）" },
+      "feishu": { "desc": "飞书渠道（内置 WebSocket）" },
+      "qq": { "desc": "QQ 机器人渠道（官方 Gateway WebSocket）" },
+      "dingtalk": { "desc": "钉钉渠道（Stream API 内置 WebSocket）" },
+      "wecom": { "desc": "企业微信渠道" },
+      "telegram": { "desc": "Telegram 渠道（需 WebSocket 中继）" },
+      "discord": { "desc": "Discord 渠道（内置 Gateway WebSocket）" },
+      "whatsapp": { "desc": "WhatsApp 渠道（Cloud API，需 WebSocket 中继）" }
+    },
+    "global": {
+      "title": "全局渠道设置",
+      "autoStart": "启动时自动连接",
+      "autoStartDesc": "应用启动时自动连接已启用的渠道",
+      "loadingSettings": "正在读取全局渠道设置…",
+      "loadFailed": "全局渠道设置读取失败",
+      "saveFailed": "保存失败",
+      "retry": "重试",
+      "persona": "回复人格",
+      "personaDesc": "所有渠道自动回复使用的人格",
+      "noPersona": "默认（无人格）",
+      "model": "回复模型",
+      "modelDesc": "所有渠道自动回复使用的 AI 模型",
+      "provider": "Provider",
+      "noProvider": "无可用服务商",
+      "modelPlaceholder": "选择模型",
+      "noModel": "无可用模型"
+    }
+  },
+  "webSearch": {
+    "title": "网络搜索",
+    "subtitle": "配置 Agent 搜索网页时使用的引擎。",
+    "routing": {
+      "title": "检索策略",
+      "desc": "决定每次查询要打哪些引擎。"
+    },
+    "autoRoute": {
+      "label": "自动选择引擎",
+      "desc": "按查询意图挑选引擎；关闭后每次查询都会用上全部已启用引擎。"
+    },
+    "maxResults": {
+      "label": "结果条数上限",
+      "desc": "去重后返回给模型的最大条数（1–30）。"
+    },
+    "engines": {
+      "title": "内置引擎",
+      "desc": "已启用 {{enabled}} 个。关掉的引擎不会被查询。",
+      "noneEnabled": "一个引擎都没启用——搜索会自动回退到全部内置引擎，不会真的搜不出东西。"
+    },
+    "types": {
+      "general": "通用",
+      "tech": "技术",
+      "academic": "学术",
+      "finance": "财经",
+      "social": "社交",
+      "knowledge": "知识"
+    },
+    "badges": {
+      "http": "裸 HTTP",
+      "rendered": "需浏览器渲染"
+    },
+    "intents": {
+      "title": "意图路由",
+      "desc": "每种意图默认用一组引擎；点引擎名可以改。",
+      "customized": "已自定义",
+      "byDefault": "默认",
+      "reset": "恢复默认",
+      "engineDisabledGlobally": "该引擎已在上面被关掉，勾选它也不会生效。",
+      "fallbackHint": "某类意图的引擎被全部关掉时，会退回到你启用的全部引擎，而不是返回空结果。"
+    },
+    "custom": {
+      "title": "自定义引擎",
+      "desc": "自建站内搜索或小众引擎。",
+      "add": "添加引擎",
+      "empty": "还没有自定义引擎。",
+      "edit": "编辑",
+      "remove": "删除",
+      "name": "名称",
+      "namePlaceholder": "例如：内部 Wiki",
+      "intent": "归属意图",
+      "urlTemplate": "搜索地址模板",
+      "urlTemplateHint": "必须包含 {query} 占位符，会被替换成 URL 编码后的查询词。",
+      "tier": "解析方式",
+      "tierBasic": "基础（URL 模板 + 通用解析）",
+      "tierSelector": "进阶（自定义 CSS 选择器）",
+      "tierBasicShort": "基础",
+      "tierSelectorShort": "进阶",
+      "tierBasicHint": "用通用的 h2/h3 启发式解析页面，结果会标注为低可信度。",
+      "renderMode": "抓取方式",
+      "selectors": {
+        "item": "结果条目",
+        "itemPlaceholder": "例如：.result",
+        "title": "标题",
+        "titlePlaceholder": "例如：h3 a",
+        "url": "链接",
+        "urlPlaceholder": "例如：h3 a",
+        "snippet": "摘要",
+        "snippetPlaceholder": "例如：.abstract"
+      },
+      "enabled": "启用",
+      "save": "保存",
+      "cancel": "取消"
+    }
+  },
+  "skills": {
+    "tabs": {
+      "installed": "已安装",
+      "market": "市场"
+    },
+    "installed": {
+      "searchPlaceholder": "搜索已安装的 Skill...",
+      "loading": "加载中...",
+      "empty": "还未安装任何 Skill",
+      "emptyHint": "切换到市场页签浏览并安装",
+      "refresh": "刷新",
+      "installFromFolder": "从文件夹安装",
+      "files": "文件 ({{count}}, {{size}})",
+      "edit": "编辑",
+      "delete": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "back": "返回",
+      "editTitle": "编辑：{{name}}",
+      "deleted": "已删除 \"{{name}}\"",
+      "deleteFailed": "删除失败",
+      "saved": "已保存",
+      "saveFailed": "保存失败",
+      "installedSuccess": "Skill \"{{name}}\" 安装成功",
+      "installFailed": "安装失败",
+      "toggleFailed": "切换状态失败"
+    },
+    "market": {
+      "title": "Skill 市场 — skillhub.cn",
+      "openInstaller": "打开安装助手",
+      "closeInstaller": "关闭安装助手"
+    },
+    "installer": {
+      "title": "Skill 安装助手",
+      "emptyHint2": "告诉 Agent 你想安装的技能名称，例如：\n“帮我安装 web-composite-search”\nAgent 会自动搜索市场并完成安装"
+    }
+  },
+  "mcp": {
+    "title": "MCP 服务器",
+    "subtitle": "管理 Model Context Protocol 服务器连接",
+    "searchServers": "搜索服务器...",
+    "addServerTitle": "添加 MCP 服务器",
+    "addServerDesc": "配置新的 MCP 服务器连接",
+    "addServer": "添加服务器",
+    "manualCreate": "手动创建",
+    "importJson": "导入 JSON",
+    "name": "名称",
+    "namePlaceholder": "我的 MCP 服务器",
+    "description": "描述",
+    "descriptionPlaceholder": "可选描述",
+    "transport": "传输方式",
+    "command": "命令",
+    "commandPlaceholder": "npx",
+    "arguments": "参数",
+    "argumentsPlaceholder": "-y @modelcontextprotocol/server-filesystem",
+    "argumentsHint": "空格分隔的参数",
+    "workingDirectory": "工作目录",
+    "workingDirectoryPlaceholder": "/path/to/dir",
+    "envVars": "环境变量",
+    "envVarsPlaceholder": "KEY=value",
+    "envVarsHint": "每行一个：KEY=value",
+    "url": "URL",
+    "urlPlaceholderSse": "https://example.com/sse",
+    "urlPlaceholderHttp": "https://example.com/mcp",
+    "headers": "请求头",
+    "headersPlaceholder": "Authorization: Bearer token",
+    "headersHint": "每行一个：Key: Value",
+    "autoFallback": "自动降级",
+    "autoFallbackDesc": "HTTP 失败时降级到 SSE",
+    "connect": "连接",
+    "connecting": "连接中...",
+    "disconnect": "断开",
+    "refresh": "刷新",
+    "connectedTo": "已连接到 {{name}}",
+    "disconnectedFrom": "已断开 {{name}}",
+    "connectionFailed": "连接失败",
+    "deleteConfirm": "删除 \"{{name}}\"？",
+    "deleteServer": "删除",
+    "builtinBadge": "内置",
+    "serverRemoved": "服务器已删除",
+    "serverAdded": "服务器 \"{{name}}\" 已添加",
+    "refreshed": "已刷新",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "noServers": "未配置 MCP 服务器",
+    "noTools": "无可用工具",
+    "noResources": "无可用资源",
+    "noPrompts": "无可用提示",
+    "selectToConfig": "选择服务器进行配置",
+    "importJsonInvalid": "JSON 格式无效",
+    "importJsonSuccess": "已导入 {{count}} 个服务器",
+    "importJsonFailed": "导入失败",
+    "importJsonPlaceholder": "{\n  \"mcpServers\": {\n    \"server-name\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"some-package\"]\n    }\n  }\n}",
+    "importJsonHint": "粘贴 Claude Code / .mcp.json 格式",
+    "importJsonAction": "导入",
+    "tabs": {
+      "installed": "已安装",
+      "market": "市场"
+    },
+    "browseMarket": "浏览市场",
+    "market": {
+      "searchPlaceholder": "搜索 MCP 服务器...",
+      "searching": "搜索中...",
+      "searchFailed": "搜索失败",
+      "noResults": "未找到服务器",
+      "noResultsHint": "试试其他关键词",
+      "searchHint": "搜索官方 MCP Registry",
+      "searchHintDesc": "registry.modelcontextprotocol.io",
+      "noDescription": "暂无描述",
+      "configRequired": "需要配置",
+      "install": "安装",
+      "installed": "已安装 \"{{name}}\"",
+      "installFailed": "安装失败",
+      "noInstallablePackage": "无可安装的包",
+      "cannotAutoInstall": "无法自动安装此服务器",
+      "requiresEnvVars": "此服务器需要配置环境变量",
+      "tagAll": "全部",
+      "tagFile": "文件",
+      "tagSearch": "搜索",
+      "tagDatabase": "数据库",
+      "tagBrowser": "浏览器",
+      "tagGit": "Git",
+      "tagMemory": "记忆"
+    },
+    "detail": {
+      "repository": "代码仓库",
+      "website": "网站",
+      "package": "安装包",
+      "registry": "包管理器",
+      "identifier": "标识符",
+      "transport": "传输方式",
+      "runtime": "运行时",
+      "remoteEndpoint": "远程端点",
+      "environmentVariables": "环境变量",
+      "previewCommand": "预览命令",
+      "install": "安装",
+      "installing": "安装中...",
+      "installed": "已安装 \"{{name}}\"",
+      "installFailed": "安装失败",
+      "fillRequired": "请填写必填字段",
+      "cannotInstall": "无法安装此服务器"
+    },
+    "serverRemoveFailed": "移除服务器失败"
+  },
+  "ssh": {
+    "title": "终端与SSH",
+    "description": "内置终端的默认 shell，以及用于远程命令执行的 SSH 连接",
+    "terminal": {
+      "title": "终端",
+      "description": "新建终端标签页时使用的 shell；已打开的标签页不受影响",
+      "customPlaceholder": "/path/to/shell",
+      "shellOptions": {
+        "auto": "自动（优先 PowerShell）",
+        "powershell": "Windows PowerShell",
+        "pwsh": "PowerShell 7+",
+        "cmd": "命令提示符 (cmd)",
+        "zsh": "zsh",
+        "bash": "bash",
+        "sh": "sh",
+        "custom": "自定义路径"
+      }
+    },
+    "connections": {
+      "title": "SSH 连接",
+      "description": "用于远程命令执行的服务器连接"
+    },
+    "add": "添加连接",
+    "empty": "暂无 SSH 连接，点击「添加连接」创建",
+    "test": "测试连接",
+    "edit": "编辑",
+    "delete": "删除",
+    "createTitle": "新建 SSH 连接",
+    "editTitle": "编辑 SSH 连接",
+    "cancel": "取消",
+    "save": "保存",
+    "create": "创建",
+    "fields": {
+      "name": "名称",
+      "host": "主机地址",
+      "port": "端口",
+      "username": "用户名",
+      "authType": "认证方式",
+      "password": "密码",
+      "privateKey": "密钥",
+      "agent": "SSH Agent",
+      "keyPath": "密钥路径",
+      "passphrase": "密钥口令",
+      "leaveBlank": "留空保持不变",
+      "defaultDir": "默认目录"
+    },
+    "testSuccess": "连接测试成功",
+    "testFailed": "连接测试失败"
+  },
+  "terminal": {
+    "noSessions": "暂无终端会话",
+    "newTerminal": "新建终端",
+    "closeTerminal": "关闭终端",
+    "exited": "终端已退出",
+    "exitCode": "退出码：{code}",
+    "ended": "终端已结束",
+    "selectToStart": "选择一个终端开始",
+    "agentSshSession": "Agent SSH 会话"
+  },
+  "runtimePage": {
+    "title": "运行与性能",
+    "subtitle": "Agent 运行时设置：请求超时、重试、工具执行与上下文压缩",
+    "auxiliaryModels": {
+      "title": "辅助请求模型",
+      "desc": "为提示词优化和新建角色指定模型；未指定时使用补位模型，补位失效则回退到已校验的全局激活模型。",
+      "save": "保存",
+      "saving": "保存中…",
+      "saved": "已保存。无显式配置的请求会先按补位模型、再按全局激活模型解析。",
+      "saveFailed": "保存失败",
+      "loadFailed": "读取失败",
+      "unconfigured": "未配置",
+      "selectModel": "选择模型",
+      "promptOptimizer": {
+        "label": "提示词优化",
+        "desc": "这项配置只影响提示词优化请求。"
+      },
+      "persona": {
+        "label": "新建角色辅助",
+        "desc": "这项配置只影响 AI 生成人格请求。"
+      },
+      "fallback": {
+        "label": "补位模型",
+        "desc": "没有请求专属配置时使用；Worker 读取时会校验服务商与模型是否仍存在。"
+      },
+      "image": {
+        "label": "图片生成",
+        "desc": "ImageGenerate 工具使用的服务商与模型；只列出使用方式为「图像」的模型。"
+      },
+      "hint": "模型删除或服务商下线后不会静默使用悬空 id，Worker 会记录警告并继续尝试下一级；图片生成档除外，它是指定位，失效会直接报错而不回落。"
+    },
+    "sessionDefaults": {
+      "title": "会话默认值",
+      "desc": "设置新建会话的协作模式与默认权限模式",
+      "collaboration": {
+        "label": "项目会话默认协作模式",
+        "desc": "Chat 为只读协作；Cowork 可执行项目操作",
+        "chat": "Chat",
+        "cowork": "Cowork"
+      },
+      "permission": {
+        "label": "默认权限模式",
+        "desc": "Default 按策略审批；YOLO 自动批准工具调用",
+        "default": "Default",
+        "fullAccess": "YOLO"
+      },
+      "hint": "只影响新会话，不覆盖已有会话。权限模式的默认值对聊天、协作与全局会话一律生效；渠道会话固定为 YOLO。"
+    },
+    "residentTurns": {
+      "title": "聊天窗内存窗口",
+      "desc": "会话常驻内存时只保留最近若干轮，控制长时间运行下的前端内存占用",
+      "label": "内存保留轮数",
+      "hint": "轮 = 一条用户消息及其回复；更早的消息仍留在数据库，可经「加载更早」拉回。发送新消息时生效。"
+    }
+  },
+  "updater": {
+    "dialog": {
+      "title": "应用更新",
+      "description": "检查 Wishful Claw 的最新版本。",
+      "available": "发现新版本 {{version}}",
+      "downloaded": "更新已下载，确认后重启安装。",
+      "errorTitle": "更新失败",
+      "currentVersion": "当前版本",
+      "noNotes": "本次发布未提供更新说明。",
+      "downloading": "正在下载更新…",
+      "backgroundHint": "下载会在后台继续，关闭此窗口不会中断。",
+      "trayHint": "可随时从顶栏的更新图标或托盘“更新详情”查看进度。",
+      "download": "开始下载",
+      "backgroundDownload": "后台下载",
+      "manualDownload": "手动下载",
+      "install": "立即重启安装",
+      "installing": "正在准备安装…",
+      "later": "稍后",
+      "retry": "重试",
+      "retryInstall": "重试安装",
+      "checkAgain": "重新检查",
+      "openRelease": "打开发布页",
+      "fullscreen": "全屏阅读",
+      "exitFullscreen": "退出全屏阅读"
+    },
+    "indicator": {
+      "available": "发现新版本 {{version}}",
+      "downloading": "正在下载更新…",
+      "downloadingPercent": "正在下载更新 {{percent}}",
+      "downloaded": "更新 {{version}} 已下载，点击查看",
+      "error": "更新失败，点击查看"
+    },
+    "toast": {
+      "downloaded": "更新 {{version}} 已下载，可以重启安装了。",
+      "error": "更新失败，点击顶栏图标查看详情。"
+    },
+    "progress": {
+      "unknown": "未知",
+      "stats": "{{bytes}} · 速度 {{speed}} · 已用 {{elapsed}}",
+      "completed": "{{bytes}} · 已用 {{elapsed}}"
+    }
+  },
+  "anchorNav": {
+    "language": "语言",
+    "theme": "主题",
+    "presets": "配色预设",
+    "appearance": "外观",
+    "renderDensity": "时间轴详细信息",
+    "speech": "朗读",
+    "timeout": "请求超时",
+    "retries": "重试策略",
+    "compression": "上下文压缩",
+    "residentTurns": "内存窗口",
+    "toolExecution": "工具执行",
+    "developer": "开发者模式",
+    "startup": "开机启动",
+    "memoryOrganization": "自动整理",
+    "memoryTiers": "分层阈值",
+    "memoryRecall": "主动回忆",
+    "webSearchRouting": "检索策略",
+    "webSearchEngines": "内置引擎",
+    "webSearchIntents": "意图路由",
+    "webSearchCustom": "自定义引擎"
+  },
+  "memoryPage": {
+    "title": "记忆",
+    "subtitle": "全局记忆与记忆库、自动整理、分层降级阈值与主动回忆参数",
+    "tabs": {
+      "label": "记忆页分页",
+      "settings": "设置",
+      "hot": "全局记忆",
+      "entries": "记忆库",
+      "executionLog": "执行记录"
+    },
+    "hot": {
+      "title": "全局记忆",
+      "desc": "所有全局会话共享的 MEMORY.md。这里的保存会整份覆盖该文件，对所有全局会话立即生效。",
+      "save": "保存",
+      "reset": "重置",
+      "saved": "已保存全局记忆",
+      "saveFailed": "保存失败",
+      "loadFailed": "读取失败",
+      "loading": "加载中…",
+      "unsavedState": "有未保存的修改",
+      "syncedState": "内容已同步",
+      "placeholder": "在此编辑全局记忆…"
+    },
+    "entries": {
+      "title": "全局记忆库",
+      "desc": "全局会话共享的记忆库条目。只读。",
+      "refresh": "刷新",
+      "loading": "加载中…",
+      "empty": "暂无全局记忆条目。",
+      "noResults": "没有匹配的记忆条目。",
+      "untitled": "未命名",
+      "searchPlaceholder": "搜索全局记忆…",
+      "search": "搜索",
+      "matches": "{{count}} 条匹配",
+      "sortNewest": "最新优先",
+      "sortOldest": "最早优先",
+      "prevPage": "上一页",
+      "nextPage": "下一页",
+      "pageOf": "第 {{page}} / {{total}} 页",
+      "rowHint": "点击展开内容",
+      "priority": {
+        "permanent": "永久",
+        "lasting": "持久",
+        "standard": "标准",
+        "ephemeral": "临时"
+      },
+      "status": {
+        "active": "活跃",
+        "warm": "温",
+        "cold": "冷",
+        "deprecated": "已弃用"
+      },
+      "ranges": {
+        "all": "全部",
+        "today": "今天",
+        "week": "近 7 天",
+        "month": "近 30 天"
+      }
+    },
+    "organization": {
+      "title": "每日自动整理",
+      "desc": "定时整理记忆：MEMORY.md 去重合并、过期条目分层降级（降级不删除，可恢复）",
+      "disabledHint": "已关闭自动整理，可随时在记忆面板手动触发",
+      "schedule": {
+        "label": "触发模式",
+        "desc": "选择整理任务的触发时机",
+        "nightly": "凌晨",
+        "startup": "启动后"
+      },
+      "time": {
+        "label": "凌晨触发时刻",
+        "desc": "应用保持运行并在该时刻附近触发整理；正常启动不会补跑错过的 nightly 任务"
+      },
+      "startupHint": "启动后延迟触发；距上次整理不足 20 小时则跳过，避免频繁重启重复执行",
+      "model": {
+        "label": "整理模型",
+        "desc": "独立选择记忆整理使用的服务商和模型，不跟随全局活动模型",
+        "providerPlaceholder": "选择服务商",
+        "modelPlaceholder": "选择模型"
+      },
+      "thinking": {
+        "label": "思考模式",
+        "desc": "仅影响记忆整理请求；默认模式使用模型自身配置",
+        "default": "默认",
+        "disabled": "关闭",
+        "enabled": "开启",
+        "effortLabel": "推理强度",
+        "effortDesc": "开启思考模式后，可选择模型支持的推理强度；默认使用模型配置",
+        "effortDefault": "默认",
+        "effort": {
+          "minimal": "最小",
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "特高",
+          "max": "最大",
+          "ultra": "极高"
+        }
+      }
+    },
+    "tiers": {
+      "title": "分层降级阈值",
+      "desc": "记忆条目按优先级 × 闲置天数自动降层：热（active）→ 温（warm，仍可召回）→ 冷（cold，默认不召回）",
+      "warm": "降为温层",
+      "cold": "降为冷层",
+      "ephemeral": "临时（ephemeral）",
+      "standard": "标准（standard）",
+      "lasting": "持久（lasting）",
+      "days": "天",
+      "hint": "优先级越高越耐放；permanent 永不降级。被召回使用的记忆会自动复热。"
+    },
+    "recall": {
+      "title": "主动回忆",
+      "desc": "对话开始时自动检索相关记忆并注入上下文",
+      "maxNotes": {
+        "label": "召回条数上限",
+        "desc": "每次最多注入的记忆条数"
+      },
+      "maxChars": {
+        "label": "注入预算（字符）",
+        "desc": "注入内容的总字符上限"
+      },
+      "minScore": {
+        "label": "相关性门槛",
+        "desc": "低于该分数的记忆不注入；0 表示不过滤"
+      },
+      "fallback": {
+        "label": "跨作用域兜底",
+        "desc": "项目记忆零命中时回退搜全局记忆"
+      },
+      "visibility": {
+        "label": "召回可见性",
+        "desc": "在会话中展示本次召回了哪些记忆（或未召回的原因）"
+      }
+    },
+    "executionLog": {
+      "title": "执行记录",
+      "desc": "记忆整理任务的最近执行情况：是否执行、整理了几个作用域、跳过或失败的原因",
+      "empty": "还没有执行记录",
+      "progress": "已整理 {{organized}}/{{total}} 个作用域",
+      "trigger": {
+        "manual": "手动触发",
+        "startup": "启动触发",
+        "nightly": "定时触发",
+        "catchup": "补跑"
+      }
+    }
+  },
+  "freeChatPage": {
+    "title": "支持清单",
+    "description": "管理本页可切换的站点清单，登录请在页面内自行完成。",
+    "add": "添加",
+    "remove": "删除",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "reset": "恢复默认",
+    "empty": "清单为空，本页将没有可切换的站点。",
+    "namePlaceholder": "名称",
+    "urlPlaceholder": "https://example.com"
+  },
+  "usage": {
+    "title": "用量统计",
+    "refresh": "刷新",
+    "empty": "该时间范围内还没有请求记录",
+    "footnote": "统计基于模型请求日志（每次 HTTP 请求一行，含重试与失败）。成本仅按模型显式配置的价格计算，未配置价格时留空。",
+    "tabs": {
+      "line": "曲线图",
+      "bar": "柱状图",
+      "stats": "统计概览",
+      "detail": "请求明细"
+    },
+    "ranges": {
+      "h24": "24 小时",
+      "d7": "7 天",
+      "d30": "30 天"
+    },
+    "stats": {
+      "requests": "请求次数",
+      "input": "原始输入",
+      "billableInput": "计费输入",
+      "output": "输出",
+      "cacheRead": "缓存读取",
+      "cacheCreation": "缓存创建",
+      "reasoning": "推理",
+      "cost": "成本",
+      "costHint": "未配置价格则不计",
+      "avgDuration": "平均耗时",
+      "outcomeSummary": "{{success}} 成功 / {{error}} 失败",
+      "retries": " · {{retryCount}} 次重试"
+    },
+    "chart": {
+      "title": "请求趋势",
+      "desc": "按小时/按天分桶，红色为失败请求",
+      "bucketTitle": "{{time}} · {{total}} 次请求",
+      "bucketErrors": "（{{errors}} 次失败）"
+    },
+    "byModel": {
+      "title": "按模型",
+      "empty": "暂无数据"
+    },
+    "bySource": {
+      "title": "按来源",
+      "empty": "暂无数据"
+    },
+    "detail": {
+      "title": "请求明细",
+      "truncated": "显示最近 {{shown}} 条，共 {{total}} 条",
+      "count": "共 {{total}} 条",
+      "copyError": "复制错误信息",
+      "columns": {
+        "time": "时间",
+        "model": "模型",
+        "source": "来源",
+        "input": "原始输入",
+        "billableInput": "计费输入",
+        "output": "输出",
+        "cacheCreation": "缓存创建",
+        "reasoning": "推理",
+        "duration": "耗时",
+        "cost": "成本",
+        "select": "显示列"
+      },
+      "pagination": {
+        "summary": "第 {{page}} / {{pageCount}} 页 · 共 {{total}} 条",
+        "pageSize": "每页",
+        "pageSizeHint": "每页条数（{{min}}-{{max}}），回车生效",
+        "rows": "条",
+        "previous": "上一页",
+        "next": "下一页"
+      },
+      "filters": {
+        "model": "模型",
+        "modelCount": "模型 · {{count}}",
+        "modelSearch": "搜索模型…",
+        "modelEmpty": "无匹配模型",
+        "status": "状态",
+        "statusCount": "状态 · {{count}}",
+        "statusSuccess": "成功",
+        "statusError": "失败",
+        "onlyFailed": "只看失败",
+        "httpStatusPlaceholder": "状态码，如 429,503",
+        "httpStatusHint": "按 HTTP 状态码精确匹配，多个用逗号分隔"
+      }
+    },
+    "rollup": {
+      "requests": "请求",
+      "input": "输入",
+      "cost": "成本",
+      "output": "输出",
+      "cache": "缓存"
+    }
+  },
+  "analytics": {
+    "outputTokens": "输出 Tokens",
+    "cacheTokenShare": "缓存 Token 占比"
+  },
+  "extension": {
+    "saved": "扩展配置已保存",
+    "removeConfirm": "移除这个扩展？",
+    "removed": "扩展已移除",
+    "installed": "扩展已安装",
+    "title": "自定义扩展",
+    "subtitle": "安装和管理为 Agent 提供工具与组件的本地扩展。",
+    "assets": {
+      "title": "运行文件",
+      "hint": "这些文件由主程序托管，装一次多个插件共用，卸载插件不会删除。",
+      "stateUnknown": "未知资产（主程序不支持）",
+      "stateReady": "已就绪",
+      "stateAbsent": "未就绪",
+      "stateDownloading": "下载中",
+      "stateVerifying": "校验中",
+      "stateFailed": "下载失败",
+      "needDownload": "需下载 {{size}}",
+      "download": "下载",
+      "cancel": "取消",
+      "retry": "重试",
+      "cancelHint": "已下载的部分会保留，下次接着下。"
+    },
+    "install": {
+      "title": "安装插件",
+      "providerBy": "由 {{id}} 提供 · 第三方",
+      "canRun": "此插件可访问你的文件、程序与数据，并可在你电脑上运行程序。",
+      "canRunTools": "此插件会为 Agent 增加工具，可访问你的文件与程序。",
+      "assetsHint": "需额外下载运行文件约 {{size}}（安装后再点下载，不会自动下）。",
+      "sourceHint": "请确认来源可信。",
+      "confirm": "我已了解，仍要安装",
+      "cancel": "取消",
+      "submit": "安装"
+    },
+    "storage": {
+      "title": "已下载的运行文件",
+      "hint": "这些文件由主程序托管，多个插件共用，卸载插件不会删除。",
+      "loading": "正在统计…",
+      "total": "共 {{size}}",
+      "removeAll": "全部清理",
+      "removeConfirm": "确定删除这个运行文件？正在使用它的插件将无法运行。",
+      "removeAllConfirm": "确定删除全部已下载的运行文件？正在使用它们的插件将无法运行。",
+      "removed": "已删除"
+    },
+    "removeCleanupPending": "扩展已移除，部分缓存文件被占用，重启后自动清理。"
+  },
+  "logsPage": {
+    "level": {
+      "title": "日志等级",
+      "desc": "控制写入日志文件的最低等级；错误日志始终记录。保存后立即生效。",
+      "saved": "日志等级已保存",
+      "error": "仅错误",
+      "warn": "警告及以上",
+      "info": "信息及以上",
+      "debug": "全部（调试）",
+      "errorDesc": "默认值：只记录异常，日志文件保持最小。",
+      "warnDesc": "记录警告和错误，可用于排查模型重试等问题。",
+      "infoDesc": "记录常规运行信息，日志量中等。",
+      "debugDesc": "记录全部日志，仅排查问题时临时开启。"
+    },
+    "viewer": {
+      "title": "日志查看",
+      "refresh": "刷新列表",
+      "refreshFile": "刷新当前文件",
+      "empty": "点击左侧日志文件查看内容",
+      "noSelection": "未选择文件",
+      "listEmpty": "暂无日志文件",
+      "listError": "读取日志文件列表失败",
+      "readError": "日志文件不存在或读取失败",
+      "truncated": "文件过大，仅显示末尾 1 MB 内容",
+      "fileEmpty": "（文件为空）"
+    },
+    "cleanup": {
+      "days": "天数",
+      "unit": "天前",
+      "button": "清理 {{days}} 天前的日志",
+      "desc": "删除指定天数之前的每日日志文件：例如填 7 并点击清理，将删除 7 天前的日志，保留最近 7 天（含今天）。",
+      "confirmTitle": "清理 {{days}} 天前的日志？",
+      "confirmDesc": "将删除指定天数之前的每日日志文件，且无法恢复。",
+      "confirm": "删除",
+      "cancel": "取消",
+      "invalidDays": "请输入 {{min}}–{{max}} 之间的天数",
+      "success": "已清理 {{count}} 个日志文件",
+      "none": "没有需要清理的日志文件",
+      "previewCleared": "当前预览的日志文件已被删除",
+      "failed": "清理失败：{{error}}"
+    }
+  },
+  "diagnostics": {
+    "title": "资源与诊断",
+    "subtitle": "当前各进程的内存占用。每 5 秒刷新，同一批数字每 5 分钟写进日志。",
+    "refresh": "刷新",
+    "total": "合计工作集",
+    "capturedAt": "取样 {{time}}",
+    "loading": "正在读取…",
+    "colRole": "进程",
+    "colWorkingSet": "工作集",
+    "colPeak": "峰值",
+    "hint": "浏览器视图里的网页、以及显卡驱动自己占的内存不在这里 —— 那些由页面和系统决定。要复盘「什么时候开始涨」，请看日志里的 memory 行。",
+    "workerManaged": "托管堆 {{value}} · 堆 {{heap}} · 碎片 {{frag}}",
+    "kind": {
+      "main": "主进程",
+      "renderer": "渲染进程",
+      "gpu": "GPU",
+      "utility": "工具进程",
+      "other": "其它",
+      "worker": "Worker"
+    }
+  }
+}

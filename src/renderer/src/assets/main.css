@@ -1,0 +1,829 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-agent-files-panel: var(--agent-files-panel);
+  --color-agent-files-fg: var(--agent-files-fg);
+  --color-agent-files-muted: var(--agent-files-muted);
+  --color-agent-files-border: var(--agent-files-border);
+  --color-agent-files-hover: var(--agent-files-hover);
+  --color-agent-files-icon: var(--agent-files-icon);
+  --color-agent-files-added: var(--agent-files-added);
+  --color-agent-files-deleted: var(--agent-files-deleted);
+  --color-agent-files-conflict: var(--agent-files-conflict);
+  --color-agent-files-modified: var(--agent-files-modified);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --animate-collapsible-down: collapsible-down 0.2s ease-out;
+  --animate-collapsible-up: collapsible-up 0.2s ease-out;
+}
+
+@keyframes collapsible-down {
+  from { height: 0; opacity: 0; }
+  to { height: var(--radix-collapsible-content-height); opacity: 1; }
+}
+
+@keyframes collapsible-up {
+  from { height: var(--radix-collapsible-content-height); opacity: 1; }
+  to { height: 0; opacity: 0; }
+}
+
+:root {
+  --background: #ffffff;
+  --foreground: oklch(0.145 0 0);
+  --card: #ffffff;
+  --card-foreground: oklch(0.145 0 0);
+  --popover: #ffffff;
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: #f4f4f5;
+  --secondary-foreground: oklch(0.235 0.01 260);
+  --muted: #f5f5f6;
+  --muted-foreground: oklch(0.44 0.014 260);
+  --accent: #ececef;
+  --accent-foreground: oklch(0.22 0.012 260);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.577 0.245 27.325);
+  --border: #dedee3;
+  --input: #dedee3;
+  --ring: oklch(0.648 0.03 260);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: #f1f2f4;
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: #e7e8ec;
+  --sidebar-accent-foreground: oklch(0.22 0.012 260);
+  --sidebar-border: #d9dbe2;
+  --sidebar-ring: oklch(0.648 0.03 260);
+  --radius: 0.625rem;
+  --app-font-size: 14px;
+  --app-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+  --app-background: var(--background);
+
+  /* Composer shell variables (light) */
+  --composer-shell-top: #ffffff;
+  --composer-shell-bottom: #ffffff;
+  --composer-shell-border: #dedee3;
+  --composer-shell-border-focus: color-mix(in srgb, var(--ring) 28%, var(--border));
+  --composer-shell-shadow:
+    0 10px 24px -18px color-mix(in srgb, var(--foreground) 18%, transparent),
+    0 1px 2px color-mix(in srgb, var(--foreground) 6%, transparent);
+  --composer-shell-shadow-focus:
+    0 12px 28px -18px color-mix(in srgb, var(--foreground) 16%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--ring) 12%, transparent);
+  --composer-shell-glow: transparent;
+  --composer-editor-surface: transparent;
+  --composer-editor-surface-strong: transparent;
+  --composer-editor-border: transparent;
+  --composer-toolbar-border: #ededf0;
+  --composer-panel-bg: #ffffff;
+  --composer-panel-border: #dedee3;
+  --composer-panel-shadow:
+    0 20px 38px -28px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --composer-control-bg: transparent;
+  --composer-control-bg-hover: #f0f0f2;
+  --composer-control-border: transparent;
+  --composer-control-shadow: none;
+  --composer-control-active-bg: transparent;
+  --composer-control-active-border: transparent;
+  --composer-control-active-text: var(--foreground);
+  --composer-send-start: var(--foreground);
+  --composer-send-end: var(--foreground);
+  --composer-send-shadow: 0 8px 20px -12px color-mix(in srgb, var(--foreground) 20%, transparent);
+  --composer-send-shadow-hover: 0 10px 22px -12px color-mix(in srgb, var(--foreground) 24%, transparent);
+  --composer-send-foreground: var(--background);
+  --composer-chip-bg: transparent;
+  --composer-chip-border: #dedee3;
+  --composer-chip-text: color-mix(in srgb, var(--foreground) 72%, var(--muted-foreground) 28%);
+  --composer-chip-hover: #f0f0f2;
+  --composer-drop-bg: #e8e9ed;
+  --composer-placeholder: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
+  --composer-suggestion: color-mix(in srgb, var(--muted-foreground) 54%, transparent);
+
+  /* File Tree + Agent Files — Reasonix style */
+  --tree-row-height: 30px;
+  --tree-row-radius: 7px;
+  --tree-row-hover-bg: #edf2f7;
+  --tree-row-current-bg: color-mix(in srgb, var(--accent) 18%, transparent);
+  --tree-row-current-fg: var(--foreground);
+  --tree-row-current-icon: var(--muted-foreground);
+  --tree-row-marker: var(--accent);
+  --tree-guide-color: color-mix(in srgb, var(--border) 50%, transparent);
+  --workspace-filetree-bg: var(--background);
+  --workspace-filetree-divider: color-mix(in srgb, var(--border) 60%, transparent);
+  --workspace-filetree-empty-bg: color-mix(in srgb, var(--muted) 30%, transparent);
+  --agent-files-panel: #ffffff;
+  --agent-files-fg: #1f1f1f;
+  --agent-files-muted: #6f6f6f;
+  --agent-files-border: color-mix(in srgb, var(--border) 60%, transparent);
+  --agent-files-hover: #edf2f7;
+  --agent-files-icon: var(--muted-foreground);
+  --agent-files-added: #16a34a;
+  --agent-files-deleted: #dc2626;
+  --agent-files-conflict: #d97706;
+  --agent-files-modified: #2563eb;
+}
+
+.dark {
+  --background: #191919;
+  --foreground: oklch(0.985 0.004 260);
+  --card: #242424;
+  --card-foreground: oklch(0.985 0.004 260);
+  --popover: #2b2b2b;
+  --popover-foreground: oklch(0.985 0.004 260);
+  --primary: oklch(0.72 0.12 255);
+  --primary-foreground: oklch(0.18 0.01 260);
+  --secondary: #2b2b2b;
+  --secondary-foreground: oklch(0.985 0.004 260);
+  --muted: #222222;
+  --muted-foreground: oklch(0.74 0.014 260);
+  --accent: #303030;
+  --accent-foreground: oklch(0.985 0.004 260);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.637 0.237 25.331);
+  --border: #3a3a3a;
+  --input: #3a3a3a;
+  --ring: oklch(0.62 0.09 255);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: #151515;
+  --sidebar-foreground: oklch(0.985 0.004 260);
+  --sidebar-primary: oklch(0.72 0.12 255);
+  --sidebar-primary-foreground: oklch(0.18 0.01 260);
+  --sidebar-accent: #252525;
+  --sidebar-accent-foreground: oklch(0.985 0.004 260);
+  --sidebar-border: #303030;
+  --sidebar-ring: oklch(0.62 0.09 255);
+  --app-background: var(--background);
+
+  /* Composer shell variables (dark) */
+  --composer-shell-top: #303030;
+  --composer-shell-bottom: #303030;
+  --composer-shell-border: color-mix(in srgb, var(--border) 74%, transparent);
+  --composer-shell-border-focus: color-mix(in srgb, var(--ring) 24%, var(--border));
+  --composer-shell-shadow: 0 18px 32px -24px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --composer-shell-shadow-focus:
+    0 20px 36px -24px rgba(0, 0, 0, 0.6), 0 0 0 3px color-mix(in srgb, var(--ring) 10%, transparent);
+  --composer-shell-glow: transparent;
+  --composer-editor-surface: transparent;
+  --composer-editor-surface-strong: transparent;
+  --composer-editor-border: transparent;
+  --composer-toolbar-border: color-mix(in srgb, var(--border) 74%, black 26%);
+  --composer-panel-bg: #303030;
+  --composer-panel-border: color-mix(in srgb, var(--border) 82%, black 18%);
+  --composer-panel-shadow: 0 20px 38px -28px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --composer-control-bg: transparent;
+  --composer-control-bg-hover: color-mix(in srgb, var(--accent) 82%, black 18%);
+  --composer-control-border: transparent;
+  --composer-control-shadow: none;
+  --composer-control-active-bg: transparent;
+  --composer-control-active-border: transparent;
+  --composer-control-active-text: var(--foreground);
+  --composer-send-start: color-mix(in srgb, var(--foreground) 88%, black 12%);
+  --composer-send-end: color-mix(in srgb, var(--foreground) 88%, black 12%);
+  --composer-send-shadow: 0 10px 22px -14px rgba(0, 0, 0, 0.45);
+  --composer-send-shadow-hover: 0 12px 24px -14px rgba(0, 0, 0, 0.52);
+  --composer-send-foreground: var(--background);
+  --composer-chip-bg: transparent;
+  --composer-chip-border: color-mix(in srgb, var(--border) 82%, black 18%);
+  --composer-chip-text: color-mix(in srgb, var(--foreground) 78%, var(--muted-foreground) 22%);
+  --composer-chip-hover: color-mix(in srgb, var(--accent) 82%, black 18%);
+  --composer-drop-bg: color-mix(in srgb, var(--accent) 78%, black 22%);
+  --composer-placeholder: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  --composer-suggestion: color-mix(in srgb, var(--muted-foreground) 46%, transparent);
+
+  /* File Tree + Agent Files (dark) — Reasonix style */
+  --tree-row-height: 30px;
+  --tree-row-radius: 7px;
+  --tree-row-hover-bg: #1c2030;
+  --tree-row-current-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+  --tree-row-current-fg: var(--foreground);
+  --tree-row-current-icon: var(--muted-foreground);
+  --tree-row-marker: var(--accent);
+  --tree-guide-color: color-mix(in srgb, var(--border) 40%, transparent);
+  --workspace-filetree-bg: var(--background);
+  --workspace-filetree-divider: color-mix(in srgb, var(--border) 50%, transparent);
+  --workspace-filetree-empty-bg: color-mix(in srgb, var(--muted) 35%, transparent);
+  --agent-files-panel: #181818;
+  --agent-files-fg: #cccccc;
+  --agent-files-muted: #8f8f8f;
+  --agent-files-border: color-mix(in srgb, var(--border) 50%, transparent);
+  --agent-files-hover: #1c2030;
+  --agent-files-icon: var(--muted-foreground);
+  --agent-files-added: #22c55e;
+  --agent-files-deleted: #ef4444;
+  --agent-files-conflict: #f59e0b;
+  --agent-files-modified: #3b82f6;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    font-size: var(--app-font-size);
+    height: 100%;
+  }
+  body {
+    @apply text-foreground;
+    background: var(--app-background);
+    font-family: var(--app-font-family);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    height: 100%;
+  }
+  #root {
+    height: 100%;
+  }
+
+  /* 全局滚动条与滚动行为。必须待在 @layer base 里 —— 裸写在 layer 外的通配符
+     规则会盖住所有组件样式：iter-30 修聊天窗滚动时，`scroll-behavior: smooth`
+     就只能靠 inline style 硬顶。收进 base 后普通 class 即可按需覆盖（需要
+     程序化跟随的容器给 scroll-auto 就行）。 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.7 0 0 / 0.2) transparent;
+    scroll-behavior: smooth;
+  }
+
+  .dark * {
+    scrollbar-color: oklch(0.5 0 0 / 0.25) transparent;
+  }
+}
+
+/* Custom scrollbars —— 颜色与宽度这些留在 layer 外无妨，通配符规则本身见上面
+   @layer base 里的说明 */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: oklch(0.7 0 0 / 0.15);
+  border-radius: 999px;
+  transition: background 0.2s;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.6 0 0 / 0.4);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: oklch(0.5 0 0 / 0.2);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.6 0 0 / 0.45);
+}
+
+/* xterm 终端。它不是用浏览器原生滚动条，而是自带一套 `SmoothScrollableElement`，
+   宽度由 xterm.js 内联写死 —— `Viewport._getChangeOptions()` 里
+   `verticalScrollbarSize: rawOptions.overviewRuler?.width || 14`，即默认 14px。
+   所以上面那条全局 `::-webkit-scrollbar`（5px）对它完全无效，看着就比别处粗一截。
+   内联样式只能靠 !important 压住；高度一并给上，横向滚动条同理。 */
+.xterm .xterm-scrollable-element > .scrollbar {
+  width: 5px !important;
+  height: 5px !important;
+}
+
+/* 兜底：`.xterm-viewport` 自带 `overflow-y: scroll`（xterm.css），xterm 并没有把它关掉，
+   所以它自己的那条原生滚动条也可能露出来。一并收窄。 */
+.xterm .xterm-viewport {
+  scrollbar-width: auto;
+}
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::selection {
+  background: oklch(0.65 0.15 250 / 0.3);
+}
+
+/* ── Title bar drag region ── */
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ── Composer shell styles ── */
+@layer components {
+/* ── 文档预览的「排版语义」复位 ──
+   这一层只管「元素该 inline 还是 block、空白怎么折叠」，不管颜色 / 字体 / 圆角
+   —— 皮肤继续跟随产品主题，语义回到标准。
+   集中放这里是刻意的：文档预览会渲染 markdown 里的原生 HTML（rehype-raw），而
+   产品的全局规则不该管到它 —— 尤其 Tailwind preflight 的 img/video
+   display:block（那是为「正文插图一张占一段」定的，落到 badge 上就是一排图
+   各占一行）。以后 CSS 或 preflight 再动排版语义，往这里补一条即可，不用翻遍
+   markdown 组件。 */
+.markdown-doc :where(img),
+.markdown-doc :where(video) {
+  /* 并排铺的一排图（README 顶部的 badge）必须留在同一行，放不下才折行。 */
+  display: inline-block;
+}
+
+.composer-shell {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--composer-shell-border);
+  background: linear-gradient(
+    180deg,
+    var(--composer-shell-top) 0%,
+    var(--composer-shell-bottom) 100%
+  );
+  box-shadow: var(--composer-shell-shadow);
+}
+
+.composer-shell::before {
+  display: none;
+}
+
+.composer-shell::after {
+  display: none;
+}
+
+.composer-shell:focus-within {
+  border-color: var(--composer-shell-border-focus);
+  box-shadow: var(--composer-shell-shadow-focus);
+}
+
+.composer-shell[data-composer-variant='project'] {
+  border-radius: 1.375rem;
+}
+
+.composer-shell[data-composer-variant='session'] {
+  border-radius: 1.0625rem;
+}
+
+.composer-shell.composer-shell--attached-footer {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.composer-drag-handle {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.composer-drag-grip {
+  background: color-mix(in srgb, var(--border) 88%, transparent);
+  box-shadow: none;
+}
+
+.composer-editor-region::before {
+  display: none;
+}
+
+.composer-toolbar {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.composer-panel {
+  border: 1px solid var(--composer-panel-border);
+  background: var(--composer-panel-bg);
+  box-shadow: var(--composer-panel-shadow);
+}
+
+.composer-cardlet {
+  border: 1px solid color-mix(in srgb, var(--composer-panel-border) 88%, transparent);
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+  box-shadow: none;
+}
+
+.composer-shell [data-slot='button'].composer-control {
+  border: 0;
+  background: var(--composer-control-bg);
+  color: color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground) 30%);
+  box-shadow: none;
+}
+
+.composer-shell [data-slot='button'].composer-control:hover:not(:disabled) {
+  background: var(--composer-control-bg-hover);
+  color: var(--foreground);
+}
+
+.composer-shell [data-slot='button'].composer-control[data-active='true'] {
+  background: var(--composer-control-active-bg);
+  color: var(--composer-control-active-text);
+}
+
+.composer-shell [data-slot='button'].composer-control[data-tone='warning'] {
+  background: transparent;
+  color: color-mix(in srgb, #b45309 76%, var(--foreground));
+}
+
+.composer-shell [data-slot='button'].composer-control[data-tone='warning']:hover:not(:disabled) {
+  background: color-mix(in srgb, #f59e0b 12%, var(--composer-control-bg-hover));
+  color: color-mix(in srgb, #92400e 82%, var(--foreground));
+}
+
+.dark .composer-shell [data-slot='button'].composer-control[data-tone='warning'] {
+  color: color-mix(in srgb, #fbbf24 78%, var(--foreground));
+}
+
+.dark .composer-shell [data-slot='button'].composer-control[data-tone='warning']:hover:not(:disabled) {
+  color: color-mix(in srgb, #fde68a 82%, var(--foreground));
+}
+
+.composer-shell [data-slot='button'].composer-control[data-tone='danger'] {
+  background: transparent;
+  color: color-mix(in srgb, #b91c1c 74%, var(--foreground));
+}
+
+.composer-shell [data-slot='button'].composer-control[data-tone='danger']:hover:not(:disabled) {
+  background: color-mix(in srgb, #ef4444 12%, var(--composer-control-bg-hover));
+  color: color-mix(in srgb, #991b1b 80%, var(--foreground));
+}
+
+.dark .composer-shell [data-slot='button'].composer-control[data-tone='danger'] {
+  color: color-mix(in srgb, #fca5a5 82%, var(--foreground));
+}
+
+.dark .composer-shell [data-slot='button'].composer-control[data-tone='danger']:hover:not(:disabled) {
+  color: color-mix(in srgb, #fecaca 86%, var(--foreground));
+}
+
+.composer-shell [data-slot='button'].composer-send {
+  border: 0;
+  background: var(--composer-send-start);
+  color: var(--composer-send-foreground);
+  box-shadow: var(--composer-send-shadow);
+}
+
+.composer-shell [data-slot='button'].composer-send:hover:not(:disabled) {
+  box-shadow: var(--composer-send-shadow-hover);
+  filter: brightness(1.04);
+}
+
+.composer-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid var(--composer-chip-border);
+  background: var(--composer-chip-bg);
+  color: var(--composer-chip-text);
+  box-shadow: none;
+}
+
+.composer-skill-tag {
+  border: 1px solid var(--composer-chip-border);
+  background: var(--composer-chip-bg);
+  color: var(--composer-chip-text);
+  box-shadow: none;
+}
+
+.composer-image-thumb {
+  border: 1px solid var(--composer-panel-border);
+  background: transparent;
+  box-shadow: none;
+}
+
+.composer-drop-overlay {
+  background: color-mix(in srgb, var(--composer-drop-bg) 78%, transparent);
+}
+
+.composer-flyout {
+  border: 1px solid var(--composer-panel-border);
+  background: var(--composer-panel-bg);
+  box-shadow: var(--composer-panel-shadow);
+}
+
+.composer-flyout-header {
+  border-bottom: 1px solid var(--composer-toolbar-border);
+  background: transparent;
+}
+
+.composer-editor-placeholder {
+  color: var(--composer-placeholder);
+}
+
+.composer-editor-suggestion {
+  color: var(--composer-suggestion);
+}
+
+.composer-editor-content {
+  position: relative;
+  z-index: 1;
+  color: var(--foreground);
+}
+
+.composer-file-ref {
+  border: 1px solid var(--composer-chip-border);
+  background: color-mix(in srgb, var(--muted) 46%, transparent);
+  color: var(--composer-chip-text);
+  box-shadow: none;
+}
+
+.composer-file-ref:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  color: var(--foreground);
+}
+
+.composer-file-ref--highlighted {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--primary) 26%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.composer-file-ref-action {
+  color: color-mix(in srgb, var(--composer-chip-text) 82%, transparent);
+}
+
+.composer-file-ref-action:hover {
+  background: var(--composer-chip-hover);
+  color: var(--foreground);
+}
+
+textarea.composer-aux-textarea {
+  border-color: var(--composer-chip-border);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ── Pending assistant status (thinking indicator) ── */
+.pending-assistant-status {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0;
+}
+
+.pending-assistant-label {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+
+/* ── Live output shimmer animation ── */
+.ai-live-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 40%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 60%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: ai-shimmer-slide 2s linear infinite;
+}
+
+.ai-live-shimmer-text--elegant {
+  animation-duration: 2.8s;
+}
+
+.ai-live-shimmer-text--agile {
+  animation-duration: 1.4s;
+}
+
+@keyframes ai-shimmer-slide {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ── Live cursor ── */
+.ai-live-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  background: var(--primary);
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  animation: ai-cursor-blink 1s step-end infinite;
+}
+
+.ai-live-cursor--elegant {
+  animation-duration: 1.2s;
+}
+
+.ai-live-cursor--agile {
+  animation-duration: 0.7s;
+}
+
+@keyframes ai-cursor-blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+/* ── Live stream surface ── */
+.ai-live-stream {
+  position: relative;
+}
+
+.ai-live-stream--elegant {
+  transition: opacity 0.3s ease;
+}
+
+.ai-live-stream--agile {
+  transition: opacity 0.15s ease;
+}
+
+/* ── Live component wrapper ── */
+.ai-live-component {
+  position: relative;
+}
+
+.ai-live-component--elegant {
+  transition: all 0.3s ease;
+}
+
+.ai-live-component--agile {
+  transition: all 0.15s ease;
+}
+
+
+  /* ── File Tree — Reasonix style ── */
+
+  .workspace-filetree-surface {
+    background: var(--workspace-filetree-bg);
+    color: var(--foreground);
+  }
+  .workspace-filetree-surface--card { border: none; box-shadow: none; }
+  .workspace-filetree-surface--sheet { background: transparent; box-shadow: none; }
+  .workspace-filetree-surface--agent {
+    background: var(--agent-files-panel);
+    color: var(--agent-files-fg);
+  }
+
+  .workspace-filetree-header {
+    border-bottom: 1px solid var(--workspace-filetree-divider);
+    background: transparent;
+  }
+  .workspace-filetree-footer {
+    border-top: 1px solid var(--workspace-filetree-divider);
+  }
+
+  /* Row — flat, no border, hover/active background only */
+  .workspace-filetree-row {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    height: var(--tree-row-height);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    border-radius: var(--tree-row-radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+    text-align: left;
+    transition: background 0.1s ease, color 0.1s ease;
+  }
+
+  .workspace-filetree-row--interactive {
+    cursor: pointer;
+  }
+  .workspace-filetree-row--interactive:hover {
+    background: var(--tree-row-hover-bg);
+    color: var(--foreground);
+  }
+
+  .workspace-filetree-row--active {
+    background: var(--tree-row-current-bg);
+    color: var(--tree-row-current-fg);
+  }
+  .workspace-filetree-row--active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 5px;
+    bottom: 5px;
+    width: 2px;
+    border-radius: 999px;
+    background: var(--tree-row-marker);
+  }
+
+  .workspace-filetree-row--expanded {
+    background: transparent;
+  }
+
+  /* Agent surface variant — transparent bg, subtle hover */
+  .workspace-filetree-row--agent {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--agent-files-fg);
+    height: var(--tree-row-height);
+  }
+  .workspace-filetree-row--agent:hover {
+    background: var(--agent-files-hover);
+  }
+  .workspace-filetree-row--active.workspace-filetree-row--agent {
+    background: var(--agent-files-hover);
+  }
+  .workspace-filetree-row--active.workspace-filetree-row--agent::before {
+    background: var(--accent);
+  }
+
+  .workspace-filetree-chevron {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    color: var(--agent-files-icon);
+    transition: transform 0.15s ease;
+  }
+
+  .workspace-filetree-action {
+    color: var(--muted-foreground);
+  }
+  .workspace-filetree-action:hover {
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+
+  .workspace-filetree-input {
+    background: var(--background);
+    border-color: var(--workspace-filetree-divider);
+  }
+
+  .workspace-filetree-guide {
+    background: var(--tree-guide-color);
+  }
+
+  .workspace-filetree-empty {
+    border: 1px dashed var(--workspace-filetree-divider);
+    background: var(--workspace-filetree-empty-bg);
+    color: var(--muted-foreground);
+  }
+
+  /* Agent files explorer */
+  .agent-files-explorer {
+    background: var(--agent-files-panel);
+    color: var(--agent-files-fg);
+  }
+  .agent-files-explorer-header {
+    border-bottom-color: var(--agent-files-border);
+  }
+  .agent-files-explorer-title {
+    color: var(--agent-files-muted);
+  }
+
+  .agent-files-change-row--selected {
+    background: var(--agent-files-hover);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+}
+
+ /* end @layer components */

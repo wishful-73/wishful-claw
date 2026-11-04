@@ -1,0 +1,727 @@
+/* 500 行豁免（2026-10-20 实测 699 行）：设计 token（@theme）+ 本站配套组件类，同质样式表；
+   Tailwind v4 的 @import / @plugin 顺序参与 cascade，拆文件会动到顺序。组件级样式已按区块分组。
+   豁免依据：AGENTS.md §大文件拆分 第 5 条第 1 类（同质数据）。 */
+
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+
+/* 设计 token —— 参考 reasonix.io 的视觉语言（2026-09-21 老大指定）：
+   浅色纸面底 + 单一饱和强调色、大留白、13px 圆角卡片、细边框、双语标题排版。
+   强调色保留品牌琥珀（龙虾红橙系），不抄 Reasonix 的蓝。
+   注：token 名沿用 ink-*（历史命名），值已全部翻转为浅色主题。 */
+@theme {
+  --color-ink-950: #1b1e24; /* 正文最深色（原深色主题的文字色翻转复用） */
+  --color-ink-900: #33373f;
+  --color-ink-800: #f6f7f9; /* 浅灰面板底（Reasonix 卡片灰） */
+  --color-ink-700: #e4e7ec; /* 细边框色 */
+  --color-paper: #ffffff;
+  --color-paper-soft: #f7f8fa;
+  --color-accent: #ea580c;
+  --color-accent-soft: #f97316;
+  --color-accent-tint: color-mix(in srgb, var(--color-accent) 9%, white); /* 目录选中项的药丸底 */
+}
+
+html {
+  scroll-behavior: smooth;
+  /* 钉住浅色：不写这条，系统深色模式下 UA 会给浅色页面配一套深灰滚动条 */
+  color-scheme: light;
+}
+
+/* 减少动态效果：全站锚点跳转（含 S-228 的「回到顶部」）一律瞬间完成。
+   ⚠️ 别指望 JS 里传 scrollTo({ behavior: 'auto' }) 能兜住 —— `auto` 的语义是「按元素
+   computed 的 scroll-behavior 走」，等于没写，照样平滑。要瞬间只能从 CSS 这一层把
+   smooth 摘掉。只影响开了该偏好的用户，普通用户行为不变。 */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* 滚动条：系统默认 15px 灰条在纸面底色上很脏。细到 8px、轨道透明，滑块**静置就带品牌色**
+   （淡橙，白底上看得见但不抢内容），hover 才加深。
+   ⚠️ 标准属性 scrollbar-width / scrollbar-color 只能圈给 Firefox：Chromium 121+ 一旦识别它们，
+   就改走原生渲染路径，把下面 ::-webkit-scrollbar 的自定义样式整个屏蔽掉
+   （实测滑块变 10px 原生条且颜色失效）。 */
+:root {
+  --scrollbar-thumb: color-mix(in srgb, var(--color-accent) 26%, white);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--color-accent) 52%, white);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  /* 这两个属性不被继承，只能靠 * 逐个命中 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 目录栏不显示自己的滚动条：滑块静置就带颜色之后，贴着目录那条 8px 竖条看着像多画的设计元素。
+   目录靠滚轮 / 键盘滚动，选中项会被自动带进可视区（见 doc-page.tsx），不需要这条。 */
+.doc-rail {
+  scrollbar-width: none;
+}
+
+.doc-rail::-webkit-scrollbar {
+  display: none;
+}
+
+/* 页面容器撑满视口 + 纵向 flex（S-203，2026-10-16）：sticky footer 布局。
+   高分辨率屏上内容不满一屏时，<footer> 会紧跟在 <main> 之后、悬在视口中间；
+   容器撑满 100vh，三个带页脚的页面各自给 <main> 挂 flex-1 吃掉剩余高度，页脚就被顶到底。
+   内容超过一屏时 flex-1 不起作用，行为与修前完全一致。
+   `/go` 中转页无页脚、自身已 min-h-screen 居中，在 flex column 里会被拉伸填满，居中不变。 */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink-950);
+  font-family:
+    Inter,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+/* 文档页正文（使用指引 / 更新日志）：把 typography 的默认灰阶与链接色接到本站 token。
+   变量覆盖是 typography 官方主题方式，比逐条 !important 覆写样式稳。 */
+.prose {
+  --tw-prose-body: var(--color-ink-900);
+  --tw-prose-headings: var(--color-ink-950);
+  --tw-prose-bold: var(--color-ink-950);
+  --tw-prose-links: var(--color-accent);
+  --tw-prose-quotes: var(--color-ink-900);
+  --tw-prose-quote-borders: var(--color-accent);
+  --tw-prose-bullets: var(--color-accent-soft);
+  --tw-prose-counters: var(--color-ink-900);
+  --tw-prose-code: var(--color-ink-950);
+  --tw-prose-hr: var(--color-ink-700);
+  --tw-prose-th-borders: var(--color-ink-700);
+  --tw-prose-td-borders: var(--color-ink-700);
+  max-width: none;
+}
+
+.prose :where(code):not(:where(pre code)) {
+  background-color: var(--color-paper-soft);
+  border: 1px solid var(--color-ink-700);
+  border-radius: 6px;
+  padding: 0.1em 0.35em;
+  font-size: 0.86em;
+}
+
+/* 文档页正文排版：对齐 reasonix.io/docs 的度量（正文 17/28、h2 25/600 且上方一条 hairline）。
+   全站只有文档页用 .prose，所以代码块只留暗色一份 —— 浅色版与暗色版特异性相同，
+   并存只会让下一个改样式的人猜哪条生效。 */
+.doc-prose {
+  font-size: 17px;
+  line-height: 1.65;
+}
+
+.doc-prose :where(p, li, td, th) {
+  letter-spacing: 0.005em;
+}
+
+.doc-prose :where(h2) {
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-top: 3.4rem;
+  padding-top: 2.1rem;
+  border-top: 1px solid var(--color-ink-700);
+}
+
+/* 第一节紧跟首屏，上面再来一条线就成了两道横杠 */
+.doc-prose > h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.doc-prose :where(h3) {
+  font-size: 18px;
+  font-weight: 600;
+  margin-top: 2.2rem;
+}
+
+.doc-prose :where(pre) {
+  background-color: var(--color-ink-950);
+  border: 0;
+  border-radius: 9px;
+  color: color-mix(in srgb, white 90%, var(--color-ink-700));
+  font-size: 13.5px;
+  line-height: 1.75;
+  padding: 18px 22px;
+}
+
+.doc-prose :where(pre) code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 正文卡片块（见 components/doc-blocks.tsx）：步骤卡 / 特性卡网格 / callout / 表格卡。
+   选择器一律写成 .doc-prose + 元素 + 类，压过 typography 的 `.prose :where(x)`（它靠 :where 归零，
+   但基础样式仍比单类名强），并显式掐掉它给 li / blockquote 加的圆点与引号。 */
+.doc-prose ol.steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 1.4rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.doc-prose ol.steps > li {
+  counter-increment: step;
+  position: relative;
+  margin: 0;
+  padding: 13px 16px 13px 52px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 13px;
+  background-color: var(--color-paper);
+  font-size: 15.5px;
+  line-height: 1.75;
+}
+
+.doc-prose ol.steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 14px;
+  top: 13px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background-color: var(--color-accent-tint);
+  color: var(--color-accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-style: normal;
+}
+
+.doc-prose ul.feature-grid {
+  list-style: none;
+  margin: 1.4rem 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.doc-prose ul.feature-grid > li {
+  margin: 0;
+  padding: 12px 15px;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 13px;
+  background-color: var(--color-paper-soft);
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.doc-prose ul.feature-grid > li::before {
+  content: none;
+}
+
+.doc-prose ul.feature-grid > li > strong:first-child {
+  color: var(--color-ink-950);
+}
+
+.doc-prose blockquote.callout {
+  display: flex;
+  gap: 12px;
+  margin: 1.5rem 0;
+  padding: 15px 18px;
+  border-radius: 11px;
+  border: 1px solid var(--color-ink-700);
+  background-color: var(--color-paper-soft);
+  font-style: normal;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--color-ink-900);
+}
+
+/* typography 的引号加在 blockquote 的首尾 <p> 上（open-quote / close-quote），
+   不是加在 blockquote 本身 —— 只掐 blockquote 那一层会漏，callout 会带着引号显示。 */
+.doc-prose blockquote.callout::before,
+.doc-prose blockquote.callout::after,
+.doc-prose blockquote.callout p::before,
+.doc-prose blockquote.callout p::after {
+  content: none;
+}
+
+.callout-badge {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 3px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background-color: var(--color-ink-900);
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.callout-body {
+  min-width: 0;
+}
+
+.callout-body > p {
+  margin: 0.2em 0;
+}
+
+.callout-label {
+  display: block;
+  margin-bottom: 1px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-accent);
+}
+
+/* 变体必须和基础规则同层级（.doc-prose + 元素 + 类），否则单类名 .callout--tip 的特异性
+   压不过 .doc-prose blockquote.callout，实测三个 callout 会全染成 note 的浅灰底。 */
+.doc-prose blockquote.callout--tip {
+  border-color: color-mix(in srgb, var(--color-accent) 18%, white);
+  background-color: var(--color-accent-tint);
+}
+
+.callout--tip .callout-badge {
+  background-color: var(--color-accent);
+}
+
+.doc-prose blockquote.callout--warning {
+  border-color: color-mix(in srgb, var(--color-accent) 34%, white);
+  border-left-width: 3px;
+  border-left-color: var(--color-accent);
+  background-color: color-mix(in srgb, var(--color-accent) 6%, white);
+}
+
+.callout--warning .callout-badge {
+  background-color: var(--color-accent);
+}
+
+.doc-prose .doc-table {
+  margin: 1.5rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--color-ink-700);
+  border-radius: 13px;
+}
+
+.doc-prose .doc-table table {
+  margin: 0;
+  border: 0;
+  display: table;
+}
+
+.doc-prose .doc-table th {
+  background-color: var(--color-paper-soft);
+}
+
+@media (max-width: 640px) {
+  .doc-prose ul.feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.prose :where(table) {
+  font-size: 0.9em;
+  display: block;
+  overflow-x: auto;
+}
+
+.prose :where(th) {
+  background-color: var(--color-paper-soft);
+}
+
+/* 顶栏是 sticky 的，锚点跳转要给标题留出它的高度，否则跳过去标题被压在顶栏下 */
+.prose :where(h2, h3) {
+  scroll-margin-top: 5rem;
+}
+
+@keyframes reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.reveal {
+  animation: reveal-up 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    animation: none;
+  }
+}
+
+/* ── 背景动画层（S-206，2026-10-16）────────────────────────────────────
+   动机：首屏原本是静态纸面 + 一道文字扫光，观感偏素（老大 2026-10-15 11:38 指定
+   参考 astra-gate.si 的首屏背景动画）。这层就是来接那道扫光的班的。
+
+   现行形态分两层，各管一件事 —— **两层不同轨**，一层整站、一层只首屏：
+     ① .site-mist —— 极淡的琥珀色雾，两团 radial-gradient 缓慢缩放位移（「呼吸」），纯 CSS。
+        **整站**：钉在视口上，首页 / 下载页 / 指引页都挂（老大 2026-10-19：「整个站点都要，
+        不仅仅是首屏，也不仅仅是首页」）。
+     ② .hero-converge —— 一束束拖尾从外沿螺旋收向主 CTA 按钮（「万剑归宗」），一层 canvas，
+        实现在 sections/converge-streams.tsx，挂在 **hero 内部**、`absolute inset-0`：
+        只管**首屏那一块**（老大 2026-10-19 10:30：「这个光束可以就集中在首屏么，不是整个首页」；
+        当天更早的「整页全局背景」口径就此作废，雾那一层不受影响）。
+        它天然只在首页 —— 别的页面没有 hero，也就没有 [data-converge-target]。
+
+   §返工记录（2026-10-19）：初版是「色雾 + 两层平行漂移的线稿（.hero-aurora-lines）」，强度先压得
+   过低（老大「感受不到」），上调数值后老大第二次否 —— 问题不在强度而在形态：平行漂移的线不朝任何
+   点收，静态一帧就是几根淡弧线。老大指定参考站的「都汇集到中心元素上」。读参考站源码后确认它是
+   常驻 rAF 的 canvas 拖尾粒子（极坐标收束 + 逐帧加速 + 14 帧尾迹），纯 CSS/SVG 复刻不出螺旋与尾迹，
+   故撤掉那两层线稿与配套 keyframes（aurora-drift / aurora-drift-rev），改用 canvas 收束层。
+   第三次要求：顶栏要透出动画、且整页都要有 ⇒ 收束层由「hero 内 absolute」改为「视口级 fixed」，
+   同时顶栏底色撤掉（见 components/site-header.tsx）。
+   第四次要求：暖色雾也要全站 ⇒ 同步由「hero 内 absolute」改为「视口级 fixed」，并挂到三张页面
+   （见 components/site-mist.tsx）。
+   第五次要求（10:30，**只针对收束层**）：光束收回首屏 ⇒ 它从「视口级 fixed」搬回 hero 内 absolute。
+   注意这次只回滚了一半 —— 雾继续整站 fixed，第四次的要求仍然有效。
+   ⇒ S-206 §五 裁定 ①「技术走 CSS + SVG，不上 canvas」就地作废：本仓现允许**唯一一处** canvas，
+   就是收束层；其余动画（.reveal / .dl-shine / 色雾）仍是 CSS，不引任何依赖。
+
+   配色：初版锁「自有纸面 + 琥珀 + 深墨」，明确不照搬参考站的冷调蓝紫（那会跟 2026-09-21 定下的
+   reasonix.io 浅色纸面风打架，也违反「单一强调色」约束）。2026-10-19 10:27 老大放开 ——「不需要跟着
+   暖色光谱走，紫色 蓝色 绿色这些都可以要」⇒ 收束层改用整圈色相（13 档，见 converge-streams.tsx 的
+   PALETTE）。⚠️ 放开范围**只限这一层**：页面本体仍是纸面 + 单一强调色。
+
+   层级（同参考站做法）：负 z-index + pointer-events: none，落在「body 纸面之上、页面内容之下」。
+   两层再分先后：雾在下（-11）、收束在上（-10），线条压在暖底上。
+   ⚠️ 负 z 层要生效，从它到根之间不能有会截断/抬升的祖先（transform / filter / opacity < 1 等）；
+   雾挂在页面根（`#root`，只有 flex 布局，不建堆叠上下文）⇒ 沉到纸面之上；收束层挂在 hero 内，
+   靠 hero 自己的 `isolate` 就地建堆叠上下文 ⇒ 沉到 hero 文字之下、仍浮在雾上。
+   雾不再用 mask 做底部渐隐：渐隐是「区块交界」的概念，固定层没有下一条边可收，
+   而页面底部的页脚本身就是不透明底色，自然收口。 */
+.site-mist {
+  position: fixed;
+  inset: 0;
+  z-index: -11;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 收束层：**只盖首屏那一块**（hero 内 absolute；父级 hero 有 isolate，z-index -10 落在 hero
+   文字之下、body 纸面之上）。canvas 量的是**父级**尺寸 + 找 [data-converge-target] 当收敛点，
+   所以它是「随 hero 大小」的，不再量视口。
+   ⚠️ 2026-10-19 10:30 之前它是视口级 fixed（整页背景），按老大要求收回首屏。 */
+.hero-converge {
+  position: absolute;
+  inset: 0;
+  z-index: -10;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 色雾：两团琥珀，各自缓慢缩放 + 位移。初版压在 12% 以下结果「感受不到」，2026-10-19 上调到
+   24% / 18%（见文件头 §返工记录）。现在两团改成一左上一下右：这层从首屏底变成整站底之后，
+   两团都堆在上半屏的话，滚动到中后段就只剩纸白（老大要的是「整个站点都要」）。
+   强度比首屏那时各降 2 个点（22% / 16%）—— 覆盖面从 492px 涨到整屏且常驻，等效浓度更高。
+   ⚠️ 咖啡色系上到 30% 就会显脏（页面是阅读面，不是视觉主角），别再往上推。 */
+.site-mist::before {
+  content: '';
+  position: absolute;
+  inset: -15%;
+  background:
+    radial-gradient(42% 40% at 18% 22%, color-mix(in srgb, var(--color-accent) 22%, transparent) 0%, transparent 70%),
+    radial-gradient(44% 44% at 82% 72%, color-mix(in srgb, var(--color-accent) 16%, transparent) 0%, transparent 72%);
+  animation: aurora-breathe 20s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-breathe {
+  from {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.14) translate3d(2.4%, -1.8%, 0);
+  }
+}
+
+/* 系统开了「减少动态效果」：色雾停住（静态仍保留暖底色，不是一片空白）；
+   收束层是 canvas，在 converge-streams.tsx 里直接判断 matchMedia 后一帧都不画。
+   2026-10-16（S-206 §5.1）：原首屏文字扫光（.shine / .shine-muted / .hero-shine）已随本需求
+   整体撤掉 —— 它的原始动机是「静态页面太素」，背景动画接了这个班。
+   ⚠️ 下载按钮的 .dl-shine / .dl-current 不在此列，照旧保留（见文件后半段）。 */
+@media (prefers-reduced-motion: reduce) {
+  .site-mist::before {
+    animation: none;
+  }
+}
+/* 「不花钱，也能用起来」那三列：三列**自动依次点亮**，不用鼠标去碰
+   （2026-09-23 老大：不要移入触发，要自己播）。
+   一轮 4.8s，三列各错开 1.6s ⇒ 任一刻只有一列亮着，看完一圈循环回来。
+   （2026-09-23 老大：原来错开 2.2s 等得太久，光扫完一列要空等半拍才轮到下一列，
+   整块看着是三次孤立的闪；收窄到 1.6s，能连成一串流动。）
+
+   亮起来两个动作，同步：
+   1. 顶上那条分隔线走一道橙光（::after 铺的渐变，见下）；
+   2. 整列轻轻抬 2px，静默期落回去。
+
+   ⚠️ 橙光只在**列内**走，绝不从列外挤进来（老大点过这个）。
+   做法不是平移光带，而是把 ::after 铺成 3 倍宽的渐变、动 background-position：
+   渐变里两侧是分隔线同色的灰、正中夹一道橙，所以「线本身一直在，只是有道光在上面过」。
+   bgW = 3W 时橙带中心 = p% × (W − 3W) + 1.5W，取
+     p=75% ⇒ 中心 0（列左边缘）   p=25% ⇒ 中心 W（列右边缘）
+   而背景绘制区就是元素自身那 W 宽，超出元素框的部分浏览器不画 ⇒ 列外根本没有光。
+   静默期用 opacity 藏起来，顺便遮掉 position 瞬移回左端那一下。 */
+.tier {
+  position: relative;
+  animation: tier-lift 4.8s ease-in-out infinite;
+  animation-delay: calc(var(--tier-i) * 1.6s);
+}
+
+.tier:nth-child(1) {
+  --tier-i: 0;
+}
+
+.tier:nth-child(2) {
+  --tier-i: 1;
+}
+
+.tier:nth-child(3) {
+  --tier-i: 2;
+}
+
+.tier::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background-image: linear-gradient(
+    90deg,
+    var(--color-ink-700) 0%,
+    var(--color-ink-700) 40%,
+    var(--color-accent) 50%,
+    var(--color-ink-700) 60%,
+    var(--color-ink-700) 100%
+  );
+  background-size: 300% 100%;
+  background-position-x: 75%;
+  opacity: 0;
+  pointer-events: none;
+  animation: tier-sweep 4.8s ease-in-out infinite;
+  animation-delay: calc(var(--tier-i) * 1.6s);
+}
+
+@keyframes tier-sweep {
+  0% {
+    background-position-x: 75%;
+    opacity: 0;
+  }
+  /* 橙光在列左边缘淡入 */
+  5% {
+    background-position-x: 75%;
+    opacity: 1;
+  }
+  /* 走到列右边缘 */
+  27% {
+    background-position-x: 25%;
+    opacity: 1;
+  }
+  31% {
+    background-position-x: 25%;
+    opacity: 0;
+  }
+  100% {
+    background-position-x: 25%;
+    opacity: 0;
+  }
+}
+
+@keyframes tier-lift {
+  0%,
+  4% {
+    transform: none;
+  }
+  7%,
+  25% {
+    transform: translateY(-2px);
+  }
+  30%,
+  100% {
+    transform: none;
+  }
+}
+
+/* 系统开了「减少动态效果」：不播，露出原来那条 1px 灰分隔线（::after 就藏在它上面） */
+@media (prefers-reduced-motion: reduce) {
+  .tier,
+  .tier::after {
+    animation: none;
+  }
+
+  .tier::after {
+    opacity: 0;
+  }
+}
+
+/* ── 下载胶囊按钮的光效（2026-09-24 老大：抄小米的下载按钮，mimo.xiaomimimo.com/desktop）──────
+   只有「当前真能下」的那个平台挂 .dl-current —— 小米也只给 data-current 的按钮加光环，其余是素胶囊。
+   两件事叠在一起：
+     ① .dl-current 的 ::before / ::after：2px 的旋转描边光环（conic-gradient 转圈）；
+     ② .dl-shine 里的两道扫光：星点噪点 + 30% 白斜带，3s 一轮从左穿到右。
+   ⚠️ 光环用负 z-index，靠按钮上的 isolation: isolate 圈住层级：负 z-index 落在「按钮自身背景之上、
+      内容之下」那一层，正是要的位置；少了 isolation 它们会穿到父容器的背景后面，整圈光环看不见。
+   ⚠️ 扫光两层必须待在 .dl-shine 里（inset: 2px + overflow: hidden 的胶囊内壳）：光带靠 transform
+      平移，没有这层遮挡会从胶囊外面挤进来。 */
+.dl-current {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.dl-current::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: -2;
+  width: 110%;
+  aspect-ratio: 1;
+  background: conic-gradient(#0000 0deg, #ffffff73 35deg, #fff 65deg, #ffffffa6 95deg, #0000 140deg 360deg);
+  animation: dl-ring 3s linear infinite;
+}
+
+/* 内层实心（与按钮同色）盖住光环中央，只在边缘留 2px 露出那圈转着的高光 */
+.dl-current::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+
+.dl-shine {
+  position: absolute;
+  inset: 2px;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.dl-shine::before,
+.dl-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* 星点噪点：4px 网格上 0.5px 的白点，只在 110° 的斜带里透出来 */
+.dl-shine::before {
+  background: radial-gradient(circle, #fff 0.5px, #0000 0.6px) 0 0 / 4px 4px;
+  opacity: 0.2;
+  -webkit-mask-image: linear-gradient(110deg, #0000 25%, #000 50%, #0000 75%);
+  mask-image: linear-gradient(110deg, #0000 25%, #000 50%, #0000 75%);
+  animation: dl-sweep 3s ease-in-out infinite;
+}
+
+/* 扫光带本身 */
+.dl-shine::after {
+  background: linear-gradient(110deg, #0000 25%, #ffffff4d 50%, #0000 75%);
+  animation: dl-sweep 3s ease-in-out infinite;
+}
+
+@keyframes dl-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  65%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes dl-ring {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+/* 系统开了「减少动态效果」：环停住（静止的环就是一圈亮描边，留着），扫光整层藏掉 */
+@media (prefers-reduced-motion: reduce) {
+  .dl-current::before,
+  .dl-shine::before,
+  .dl-shine::after {
+    animation: none;
+  }
+
+  .dl-shine::before,
+  .dl-shine::after {
+    opacity: 0;
+  }
+}
+
+/* S-226：反馈提交 Dialog 的定位与遮罩。
+   ⚠️ `margin: auto` 必须显式写回 —— 原生 <dialog> 的居中全靠 UA 样式里的
+   `margin: auto` 配 `inset: 0`，而 Tailwind v4 preflight 的 `*` 规则把 margin 清零
+   （作者样式表压过 UA 样式表），不补这一条弹窗就贴视口左上角。
+   别删，也别改成 flex 居中 —— modal dialog 居中后 UA 的
+   `max-height: calc(100% - 6px - 2em)` + `overflow: auto` 才继续生效，
+   表单在 375px 窄屏上靠它内部滚动。 */
+.fb-dialog {
+  margin: auto;
+}
+
+/* 遮罩。Tailwind 的 `backdrop:` 变体作用于 backdrop-filter，不是 `::backdrop` 伪元素，
+   这一条只能手写。不用 backdrop-filter: blur —— 它会给本来就轻的弹窗加一层合成层，
+   在集显机器上滚背景反而卡。 */
+.fb-dialog::backdrop {
+  background: rgb(27 30 36 / 0.45);
+}

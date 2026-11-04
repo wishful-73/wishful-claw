@@ -1,0 +1,23 @@
+# 构建产物与依赖
+target/
+node_modules/
+dist/
+dist-renderer/
+bin/
+obj/
+.publish-aot/
+.probe/
+
+# Tauri 生成物（可由 `tauri` 重新生成）
+**/gen/schemas/
+
+# 编辑器 / 系统
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+desktop.ini
+
+# 本地调试输出（保留历史诊断日志，新增的不入库）
+*.log

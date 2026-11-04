@@ -1,0 +1,11 @@
+   Compiling tauri-shell-probe v0.1.0 (D:\claw\wishful-claw\experiments\tauri-shell)
+warning: function `force_topmost` is never used
+  --> src\overlay.rs:22:8
+   |
+22 | pub fn force_topmost(overlay: isize) {
+   |        ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tauri-shell-probe` (bin "tauri-shell-probe") generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.02s

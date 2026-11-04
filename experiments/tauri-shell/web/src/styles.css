@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #0b0f14;
+  color: #e6edf3;
+}
+
+.shell {
+  position: relative;
+  height: 100vh;
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 400px at 20% -10%, #16324a 0%, transparent 60%),
+    #0b0f14;
+}
+
+.titlebar {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 24px;
+  border-bottom: 1px solid #1f2a36;
+  background: #0e141b;
+}
+
+.titlebar h1 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: 0.4px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #1f2a36;
+  color: #9fb2c4;
+}
+
+.panels {
+  display: flex;
+  gap: 16px;
+  padding: 24px;
+}
+
+.panel-slot {
+  width: 600px;
+  height: 600px;
+  border: 1px dashed #2b3a4a;
+  border-radius: 10px;
+  background: #0c1219;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #4a5b6c;
+  font-size: 12px;
+}
+
+.status {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  font-size: 12px;
+  color: #8ea3b7;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+
+.ok {
+  color: #4ade80;
+}
+
+.fail {
+  color: #f87171;
+}
+
+/* 关键实验：父 webview 里的 HTML 浮层，故意压在两个子 webview 的位置上 */
+.html-overlay {
+  position: fixed;
+  left: 24px;
+  top: 140px;
+  width: 600px;
+  height: 56px;
+  z-index: 2147483647;
+  border-radius: 10px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}

@@ -1,0 +1,19 @@
+# 默认按文本处理，入库统一 LF
+* text=auto
+
+# Rust / Cargo 生态一律 LF（CRLF 会让部分工具的行号与 diff 对不上）
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+Cargo.lock text eol=lf
+*.json text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.mts text eol=lf
+
+# 图标是二进制
+*.ico binary
+*.png binary

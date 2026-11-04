@@ -1,0 +1,384 @@
+//! worker → 前端 的反向请求路由。
+//!
+//! ## 为什么需要这一层
+//!
+//! C# worker 里的工具执行器（浏览器 / 桌面 / 审批 / 计划确认 / 派活…）自己干不了活，
+//! 它们把活「反向」推给壳，然后 `await` 一个回执 ——
+//! 见 `AgentRuntimeReverseRequests.RequestAsync`：那句 `await` **只受 cancellation
+//! 约束、没有超时**。壳收到事件却不回执，worker 就永远挂在那行上：界面停在「思考中」、
+//! CPU 空闲、日志一行不打，看着像死了，其实在等一个永远不来的回执。
+//!
+//! ## 三路分派（与 Electron `ipc/native-agent-runtime.ts` 对齐）
+//!
+//! | 路 | 处理方 | Tauri 侧现状 |
+//! | --- | --- | --- |
+//! | 桌面控制（截图 / 点击 / 滚动 / 枚举） | 主进程原生能力 | 待补（P0-2） |
+//! | 主进程 method（cron / mcp / ssh / terminal / plugin / image…） | 主进程模块 | 待补（P1） |
+//! | **渲染端 method（本文件）** | 前端 `renderer-tool-bridge.ts` | **本文件负责** |
+//!
+//! ## 一次「渲染端反向请求」的完整链路
+//!
+//! ```text
+//! worker   ──event agent/reverse-request {id, method, params}──▶  Rust
+//! Rust     ──emit  sidecar:renderer-tool-request:msgpack（MessagePack 字节）──▶  前端
+//! 前端     ──invoke sidecar:renderer-tool-response:msgpack {requestId, result|error}──▶  Rust
+//! Rust     ──request agent/reverse-response {id, result|error}──▶  worker
+//! ```
+//!
+//! 线上格式全部是 MessagePack：前端 `renderer-tool-bridge.ts` 拿到字节就
+//! `decodeIpcMessagePack`，所以 emit 的 payload 必须是 `{ __mpBin }`，由
+//! `api-shim.js` 的 `revive` 还原成 `Uint8Array`。
+//!
+//! `requestId` 是壳自己生成的字符串，worker 只认它原来那个 `id` —— 两者靠
+//! [`ReversePending`] 这张表对上。
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use rmpv::Value as MpValue;
+use serde_json::{json, Value as JsonValue};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::bridge::{mp_to_json, AppState};
+use crate::worker::{log_line, Worker};
+
+/// 发给渲染端的事件名。前端订阅的就是这个（`renderer-tool-bridge.ts` 用同名常量）。
+const RENDERER_TOOL_REQUEST_EVENT: &str = "sidecar:renderer-tool-request:msgpack";
+
+/// 渲染端回执走的 channel 是 `sidecar:renderer-tool-response:msgpack`。
+/// `bridge_invoke` 会剥掉 `:msgpack` 后缀，所以 `bridge.rs` 里匹配的是裸名
+/// `sidecar:renderer-tool-response` —— 那张 match 表用的是字面量，改名字时两边一起改。
+
+/// 等渲染端回执的上限。
+///
+/// 比 Electron 的 `SIDECAR_RENDERER_REQUEST_TIMEOUT_MS` 略宽：Tauri 这边中间多一跳
+/// 事件 + 一次 command，且用户交互类（ask-user / 计划评审）本来就要人慢慢点。
+/// 真超时了也要回执 —— 不回执 worker 就永久挂住，那是比「工具失败」严重得多的事故。
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// 回执发给 worker 时的超时。照抄 Electron `sendReverseResponse` 的 30s。
+const RESPONSE_SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 走渲染端的全部 method。
+///
+/// 必须与 `src/main/ipc/native-agent-runtime.ts` 的 `rendererMethods` 集合逐字对齐 ——
+/// 漏一条，那条工具就会掉进「未知 method」分支，表现为「这个功能在 Tauri 版上永远失败」。
+/// 加新工具时两边一起加。
+const RENDERER_METHODS: &[&str] = &[
+    // 浏览器工具：真正的 Navigate/Click/Type 由 `browser-native-ui.ts` 操作 webview
+    "browser/tool-request",
+    // 向用户提问（交互卡片）
+    "ask-user/request",
+    // 计划：实时同步 UI 状态 / 请用户评审计划
+    "plan/ui-update",
+    "plan/review-request",
+    // 目标执行前的确认卡
+    "goal/confirm-request",
+    // 子 agent 工具审批
+    "sub-agent:approve-tool",
+    // MCP 能力代理（list / inspect）
+    "mcp:capability-list",
+    "mcp:capability-inspect",
+    // 技能管理
+    "skill-management:execute",
+    // 全局 PM → 项目会话派活
+    "project/send-session-message",
+    // 全局 PM 对项目会话队列的观测与干预（S-188）
+    "project/session-queue",
+    "project/remove-session-queue-message",
+    "project/clear-session-queue",
+    "project/resume-session-queue",
+    "project/stop-session-run",
+    // 会话跟进项
+    "session-follow-up/update",
+    // 申请临时关闭沙箱（S-207）
+    "sandbox/elevation-request",
+    // C# 侧没有视频解码器，抽帧只能交给渲染端（S-145 §六）
+    "vision/extract-video-frames",
+];
+
+pub fn is_renderer_method(method: &str) -> bool {
+    RENDERER_METHODS.contains(&method)
+}
+
+/// 发出去了、还没等到回执的请求。
+///
+/// 键是壳生成的 `requestId`，值是「回执该发给哪个 worker 的哪个 id」。
+#[derive(Default)]
+pub struct ReversePending {
+    entries: Mutex<HashMap<String, Entry>>,
+}
+
+pub(crate) struct Entry {
+    worker: Arc<Worker>,
+    /// worker 原来那个 `id`（可能是整数也可能是字符串），回执要原样带回。
+    worker_id: MpValue,
+    method: String,
+}
+
+impl ReversePending {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登一个待回执请求，返回壳这一侧的 `requestId`。
+    fn insert(&self, worker: Arc<Worker>, worker_id: MpValue, method: String) -> String {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let request_id = format!(
+            "tauri-renderer-tool-{nanos:x}-{:x}",
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        );
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.insert(
+                request_id.clone(),
+                Entry {
+                    worker,
+                    worker_id,
+                    method,
+                },
+            );
+        }
+        request_id
+    }
+
+    pub fn take(&self, request_id: &str) -> Option<Entry> {
+        self.entries.lock().ok()?.remove(request_id)
+    }
+}
+
+/// 处理 worker 推上来的 `agent/reverse-request`。
+///
+/// 三路里只有「渲染端」这一路通了，其余两类明确回错误 —— 回错误远好过不回：
+/// 前者让 agent 拿到失败结果继续跑，后者让整轮静默挂死。
+pub fn handle_reverse_request(
+    app: &AppHandle,
+    worker_slot: &Arc<OnceLock<Arc<Worker>>>,
+    frame: &MpValue,
+) {
+    let Some(fields) = frame.as_map() else {
+        log_line("反向请求不是 map，丢弃");
+        return;
+    };
+    let params = fields
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("params"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or(MpValue::Nil);
+
+    let Some(inner) = params.as_map() else {
+        log_line("反向请求缺 params，丢弃");
+        return;
+    };
+
+    // worker 的 id 可能是整数也可能是字符串，原样留着回执用
+    let Some(worker_id) = inner
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("id"))
+        .map(|(_, v)| v.clone())
+    else {
+        log_line("反向请求没有 id，丢弃");
+        return;
+    };
+
+    let method = inner
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("method"))
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let request_params = inner
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("params"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or(MpValue::Nil);
+
+    // 参数可能很大（截图之类），只留前 400 字 —— 够看清是哪一种请求就行。
+    let brief: String = mp_to_json(&request_params)
+        .to_string()
+        .chars()
+        .take(400)
+        .collect();
+    log_line(&format!("反向请求 method={method} {brief}"));
+
+    // ── 渲染端这一路 ──
+    if is_renderer_method(&method) {
+        route_to_renderer(app, worker_slot, worker_id, &method, request_params);
+        return;
+    }
+
+    // ── 其余两路（桌面控制 / 主进程 method）尚未实现 ──
+    //
+    // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，
+    // 而不是让模型拿到一句笼统的失败去猜自己哪里错了。
+    log_line(&format!(
+        "反向请求 `{method}` 属于主进程/桌面控制，Tauri 侧尚未实现"
+    ));
+    respond_error(
+        worker_slot,
+        worker_id,
+        &format!("Tauri 壳尚未实现该反向请求：{method}"),
+    );
+}
+
+/// 把请求转给渲染端，并安排一个超时兜底。
+fn route_to_renderer(
+    app: &AppHandle,
+    worker_slot: &Arc<OnceLock<Arc<Worker>>>,
+    worker_id: MpValue,
+    method: &str,
+    request_params: MpValue,
+) {
+    let Some(state) = app.try_state::<AppState>() else {
+        log_line("反向请求到达时 AppState 尚未就绪，丢弃");
+        respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+        return;
+    };
+    let Some(worker) = worker_slot.get().cloned() else {
+        log_line("反向请求到达时 worker 句柄未就绪，丢弃");
+        return;
+    };
+
+    let request_id = state
+        .reverse
+        .insert(Arc::clone(&worker), worker_id.clone(), method.to_string());
+
+    // 前端契约：`{ requestId, method, params }`，整体编成 MessagePack 字节。
+    let payload = MpValue::Map(vec![
+        (MpValue::from("requestId"), MpValue::from(request_id.as_str())),
+        (MpValue::from("method"), MpValue::from(method)),
+        (MpValue::from("params"), request_params),
+    ]);
+    let mut bytes = Vec::new();
+    if let Err(e) = rmpv::encode::write_value(&mut bytes, &payload) {
+        log_line(&format!("反向请求编码失败({method}): {e}"));
+        let _ = state.reverse.take(&request_id);
+        respond_error(worker_slot, worker_id, "反向请求编码失败");
+        return;
+    }
+
+    let event_payload = json!({
+        "__mpBin": base64::engine::general_purpose::STANDARD.encode(&bytes)
+    });
+    if let Err(e) = app.emit(RENDERER_TOOL_REQUEST_EVENT, event_payload) {
+        log_line(&format!("反向请求 emit({method}) 失败: {e}"));
+        let _ = state.reverse.take(&request_id);
+        respond_error(worker_slot, worker_id, "反向请求投递渲染端失败");
+        return;
+    }
+
+    // 超时兜底：前端 `renderer-tool-bridge.ts` 自己也有超时，但它可能整个崩掉、
+    // 或者这个 method 它根本没接。壳这一侧必须独立兜住，否则 worker 那一句
+    // `await` 就是无期徒刑。
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(RESPONSE_TIMEOUT).await;
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        if let Some(entry) = state.reverse.take(&request_id) {
+            log_line(&format!(
+                "反向请求超时未回执：method={} requestId={request_id}",
+                entry.method
+            ));
+            let _ = entry
+                .worker
+                .request(
+                    "agent/reverse-response",
+                    MpValue::Map(vec![
+                        (MpValue::from("id"), entry.worker_id),
+                        (
+                            MpValue::from("error"),
+                            MpValue::from(format!("渲染端超时未回执：{}", entry.method)),
+                        ),
+                    ]),
+                    Some(RESPONSE_SEND_TIMEOUT),
+                )
+                .await;
+        }
+    });
+}
+
+/// 渲染端回执，转给 worker。
+///
+/// `args` 是 `{ requestId, result?, error? }` —— 前端 `renderer-tool-bridge.ts` 的
+/// `sendRendererToolResponse` 原样发过来的。
+pub fn complete(app: &AppHandle, args: &MpValue) -> Result<JsonValue, String> {
+    let inner = args.as_map().ok_or("回执不是 map")?;
+
+    let request_id = inner
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("requestId"))
+        .and_then(|(_, v)| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or("回执缺 requestId")?;
+
+    let state = app.state::<AppState>();
+    let entry = state
+        .reverse
+        .take(&request_id)
+        .ok_or_else(|| format!("回执对应的请求不存在或已超时: {request_id}"))?;
+
+    let mut response = vec![(MpValue::from("id"), entry.worker_id)];
+    let error = inner
+        .iter()
+        .find(|(k, _)| k.as_str() == Some("error"))
+        .and_then(|(_, v)| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(error) = error {
+        response.push((MpValue::from("error"), MpValue::from(error)));
+    } else {
+        let result = inner
+            .iter()
+            .find(|(k, _)| k.as_str() == Some("result"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or(MpValue::Nil);
+        response.push((MpValue::from("result"), result));
+    }
+
+    let worker = Arc::clone(&entry.worker);
+    let method = entry.method.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = worker
+            .request(
+                "agent/reverse-response",
+                MpValue::Map(response),
+                Some(RESPONSE_SEND_TIMEOUT),
+            )
+            .await
+        {
+            log_line(&format!("回执发送失败(method={method}): {e}"));
+        }
+    });
+
+    Ok(json!({ "ok": true }))
+}
+
+/// 回一个明确的错误给 worker —— 让它拿到失败结果继续跑，而不是静默挂死。
+fn respond_error(worker_slot: &Arc<OnceLock<Arc<Worker>>>, worker_id: MpValue, message: &str) {
+    let Some(worker) = worker_slot.get().cloned() else {
+        log_line(&format!("{message}（worker 句柄未就绪，无法回执）"));
+        return;
+    };
+    let response = MpValue::Map(vec![
+        (MpValue::from("id"), worker_id),
+        (MpValue::from("error"), MpValue::from(message)),
+    ]);
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = worker
+            .request("agent/reverse-response", response, Some(RESPONSE_SEND_TIMEOUT))
+            .await
+        {
+            log_line(&format!("错误回执发送失败: {e}"));
+        }
+    });
+}

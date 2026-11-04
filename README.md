@@ -36,6 +36,8 @@ cargo run                 # 首次会拉依赖，很久
 
 `tauri.conf.json` 里 `devUrl` 指向 `http://127.0.0.1:5173`。
 
+> `scripts/dev-tauri.mjs` 是当时的一键启动（worker + 前端 + 壳）。它是**从主仓搬来的原样版本**，脚本里 `REPO` 解析的是「本文件上一级目录」，也就是说它当初假设自己躺在主仓里、`shell-tauri/` 就在旁边。在本仓直接用会因为找不到 `src/runtime` 而失败 —— 要么把它放回主仓的 `scripts/`，要么自己改 `REPO` 那一行。留在这里是为了不丢。
+
 ## 硬约束
 
 1. **不碰主仓**：主仓的 `package.json` 的 `build` / `dist` / `pack`、Electron 生产构建、版本号、生产数据目录，一律不动。

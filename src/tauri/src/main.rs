@@ -418,6 +418,32 @@ fn main() {
 
             let window = window_builder.build()?;
 
+            // ── T-059：剥掉 MINIMIZEBOX / MAXIMIZEBOX，对齐 Electron frame:false 的任务栏行为 ──
+            // 见 brand.rs 的根因注释：Tauri 无边框保留 caption（动画/Snap），但任务栏
+            // 点击会最小化——正式版不会。只剥两个 box 位，其余样式不动。
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::ffi::OsStrExt as _;
+                #[link(name = "user32")]
+                extern "system" {
+                    fn GetWindowLongPtrW(hWnd: isize, nIndex: i32) -> isize;
+                    fn SetWindowLongPtrW(hWnd: isize, nIndex: i32, dwNewLong: isize) -> isize;
+                }
+                const GWL_STYLE: i32 = -16;
+                // window.is_visible() 之外拿 HWND 的正路：Tauri 2 的 Window 有 hwnd()（Windows）。
+                if let Ok(hwnd) = window.hwnd() {
+                    let hwnd = hwnd.0 as isize;
+                    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+                    let next = brand::strip_minmax_box_bits(style as i64) as isize;
+                    if next != style {
+                        unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, next) };
+                        log::log_line(&format!(
+                            "T-059: 窗口 style 0x{style:X} → 0x{next:X}（剥 MINIMIZEBOX/MAXIMIZEBOX）"
+                        ));
+                    }
+                }
+            }
+
             // ── 2.5 托盘（T-054）：点 X 隐藏到托盘，退出走托盘菜单 ──
             match tray::create(app, is_dev) {
                 Ok(_) => log::log_line("托盘已创建"),

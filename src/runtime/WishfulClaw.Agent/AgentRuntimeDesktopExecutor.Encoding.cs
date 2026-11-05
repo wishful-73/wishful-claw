@@ -241,6 +241,29 @@ public static partial class AgentRuntimeDesktopExecutor
             : text + $" Saved to {filePath}.";
     }
 
+    /// <summary>
+    /// 截图/窗口捕获这类「一次性大块内存」操作结束后，安排一次 LOH 压缩。
+    ///
+    /// T-033（2026-11-05）：一张 1680×1120 的 PNG，经 base64 后 670KB~7MB，**直接进 LOH**。
+    /// LOH 默认**不压缩** —— 对象回收了，空洞还在，`GC.GetGCMemoryInfo().FragmentedBytes`
+    /// 只增不减。实测 Tauri 壳上 5 分钟就涨到 `ws=2053MB frag=767MB`，且 5 分钟后纹丝不动。
+    ///
+    /// `CompactOnce` 只对**下一次** GC 生效，跑完自动复位，不会让每次 GC 都付压缩代价。
+    /// 这里不主动 `GC.Collect` —— 让运行时自己决定时机，只把「可以压缩」这个许可交出去。
+    /// </summary>
+    private static void RequestLohCompaction()
+    {
+        try
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode =
+                System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        }
+        catch (Exception)
+        {
+            // 某些受限环境（如被 host 禁用了压缩）会抛，不影响功能，静默跳过。
+        }
+    }
+
     private static RendererToolResult StringResult(string content, bool isError = false)
     {
         return new RendererToolResult(AgentRuntimeProviderSupport.CreateStringElement(content), isError, null);

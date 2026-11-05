@@ -38,12 +38,24 @@ pub struct AppState {
     /// dev 构建 —— 对应 Electron 的 `!app.isPackaged`。
     pub is_dev: bool,
     /// 项目级数据目录名（`.wishful-claw` / `.wishful-claw-dev`）。
+    ///
+    /// 渲染层拿到的是**注入进 shim 的** `__WISHFUL_PROJECT_DIR__`（`main.rs` 里
+    /// `include_str!` 时替换），不是从这儿读的。保留字段是为了诊断时能直接看
+    /// 「这个壳认为自己是哪个项目目录」，避免排查时到处翻环境变量。
     pub project_dir: String,
     /// 数据目录绝对路径（`%USERPROFILE%\.wishful-claw[-dev]`）。
     pub data_dir: PathBuf,
     /// worker 反向请求里「已经发给渲染端、还在等回执」的那些。
     /// 见 `reverse.rs` —— 渲染端回执要靠这张表找回 worker 原来的 id。
     pub reverse: crate::reverse::ReversePending,
+    /// 最近一次内存采样。5 秒一采、5 分钟一落盘，面板读缓存而不是每次现采。
+    /// 用 `Arc` 是因为采样循环 `start_monitor` 也要持有同一份 —— 各拿一份的话
+    /// 面板永远读不到循环写进去的数。
+    pub memory: Arc<crate::memory::Latest>,
+    /// 文件监听表（`fs:watch-dir` / `fs:watch-file`）。
+    /// 放在 AppState 里而不是 fs 模块的 static：监听是「壳级资源」，
+    /// 生命周期必须跟应用一致，static 在测试里无法隔离。
+    pub watchers: crate::fs::Watchers,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -110,16 +122,16 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("goal:confirm", "goal/confirm", ParamShape::AsIs),
     ("shell:abort", "shell/abort", ParamShape::AsIs),
     // ── 以下此前靠 guess_worker_method 兜底猜中（实测全部可用），转正以消掉日志噪音。
-    //    ⚠️ 其中 fs:stat-path / input-draft:* / mcp:list 在 Electron 侧是**主进程本地实现**
-    //    （fs.promises.stat / 草稿文件 / readServers），这里转发到 worker 只是同语义的
+    //    ⚠️ 其中 fs:stat-path / mcp:list 在 Electron 侧是**主进程本地实现**
+    //    （fs.promises.stat / readServers），这里转发到 worker 只是同语义的
     //    等价路径，功能可跑；真要对齐 Electron 应改成本地实现，单独记一笔。
+    //
+    //    `input-draft:*` 已从中移除（T-012）：worker 侧**根本没有** `input-draft/*` 方法，
+    //    那三条映射转发出去必然失败。改成壳的本地文件实现，见 `draft.rs`。
     ("skills:list", "skills/list", ParamShape::AsIs),
     ("mcp:list", "mcp/list", ParamShape::AsIs),
     ("extension:list", "extension/list", ParamShape::AsIs),
     ("session-follow-up:renderer-ready", "session-follow-up/renderer-ready", ParamShape::AsIs),
-    ("input-draft:get", "input-draft/get", ParamShape::AsIs),
-    ("input-draft:set", "input-draft/set", ParamShape::AsIs),
-    ("input-draft:remove", "input-draft/remove", ParamShape::AsIs),
     ("fs:stat-path", "fs/stat-path", ParamShape::AsIs),
     ("agent:changes:list-session", "agent/changes-list-session", ParamShape::AsIs),
     ("agent-runtime:sync", "agent-runtime/sync", ParamShape::AsIs),
@@ -164,6 +176,11 @@ async fn dispatch(
     // ── 1. worker 直通 ──
     match channel {
         "worker/ping" => return call_worker(&state.worker, "worker/ping", json!({})).await,
+        // T-039：会话缓存驻留规模。诊断用，走显式映射而不是靠 guessing ——
+        // 这条通道的用途就是「确认 static 字典有没有无限膨胀」，它自己不能是猜出来的。
+        "worker/session-cache" => {
+            return call_worker(&state.worker, "worker/session-cache", json!({})).await
+        }
         "worker:request" => {
             let method = map_str(&args, "method").ok_or("worker:request 缺 method")?;
             let params = map_get(&args, "params").cloned().unwrap_or_else(empty_map);
@@ -189,12 +206,74 @@ async fn dispatch(
         _ => {}
     }
 
-    // ── 2. 壳自己实现的能力 ──
+    // ── 2. 诊断：必须 await worker（托管堆只有 worker 自己知道），
+    //       所以放在这里而不是 `local_channel`（那个是同步的）。 ──
+    if channel == "diagnostics:memory" {
+        let mut snapshot = state.memory.json_or_capture(&state.worker).await;
+        // 顺带挂上「未登记 channel」统计：内存面板是唯一一个一直在看的诊断入口，
+        // 把壳的健壮性指标放这儿，坏掉一块时不用翻日志就能看出是哪一域。
+        let unhandled: Vec<serde_json::Value> = crate::log::unhandled_summary()
+            .into_iter()
+            .map(|(domain, count)| json!({ "domain": domain, "count": count }))
+            .collect();
+        if let Some(object) = snapshot.as_object_mut() {
+            object.insert("unhandledChannels".to_string(), json!(unhandled));
+        }
+        return Ok(json_to_mp(&snapshot));
+    }
+
+    // ── 3. 壳自己实现的能力 ──
+    // 文件监听走单独入口：要 emit 事件，得拿 AppHandle，签名跟 local_channel 不同。
+    if let Some(result) = crate::fs::handle_watch(app, state, channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 文件读写 / glob / grep 等请求-响应型（T-006）。
+    // 必须排在 local_channel 之前：`shell:openWithApp` 两处都想要，
+    // 由 fs 模块统一收口，避免两个地方各写一份语义。
+    if let Some(result) = crate::fs::handle(channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 目录 / 文件选择对话框（T-006）。会阻塞到用户选完，所以也不能放同步的 local_channel。
+    if let Some(result) = crate::dialog::handle(app, channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // Git（T-008）：32 个 channel 压到 5 个 worker 方法，必须 await，所以放在同步段之后。
+    if let Some(result) = crate::git::handle(&state.worker, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 输入框草稿（T-012）：纯本地文件，**必须早于 THIN_FORWARDERS**。
+    // 那三条 `input-draft*` 映射已经删了，但留这条注释防止有人再"顺手"加回去 ——
+    // worker 侧没有 `input-draft/*` 方法，转发只会失败。
+    if let Some(result) = crate::draft::handle(&state.data_dir, channel, &args) {
+        return result;
+    }
+    // 定时任务（T-013）：只有数据库半边，调度器未实现，详见 `cron.rs` 头注释。
+    // 必须在 THIN_FORWARDERS 之前 —— 否则 `cron:list` 会被猜成 `cron/list`（worker 无此方法）。
+    if let Some(result) = crate::cron::handle(&state.worker, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // Web fetch（T-010）：worker 有 `web/fetch`，但返回可能是**字符串化的 JSON**
+    // （`web-fetch-handlers.ts:26` 的 `normalizeNativeResult`），必须在这里解开。
+    if channel == "web:fetch" {
+        let result = call_worker_mp(&state.worker, "web/fetch", args).await;
+        return Ok(json_to_mp(&normalize_web_fetch(result)));
+    }
+    // 通用 HTTP 转发（T-015）：oauth / copilot / workbuddy 四处登录相关调用全靠它。
+    // worker 的 `web/fetch` 顶不上（GET-only、只认 urls 数组），必须壳自己出网。
+    if let Some(result) = crate::http::handle(channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 应用更新（T-016）：只做状态机外壳，下载/安装未实现（详见 `updater.rs` 头注释）。
+    // 必须早于兜底 —— 否则 `update:status` 会被猜成 `update/status` 发给 worker，
+    // 而 `use-app-updater.ts:68` 的 catch 会把这个错误静默吞掉。
+    if let Some(result) = crate::updater::handle(channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
     if let Some(result) = local_channel(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
 
-    // ── 3. 映射表 ──
+    // ── 4. 映射表 ──
     if let Some((_, method, shape)) = THIN_FORWARDERS.iter().find(|(ch, _, _)| *ch == channel) {
         let params = match shape {
             ParamShape::AsIs => args,
@@ -205,9 +284,17 @@ async fn dispatch(
         return call_worker_mp(&state.worker, method, params).await;
     }
 
-    // ── 4. 兜底：按 worker 命名规律推断 ──
+    // ── 5. 兜底：按 worker 命名规律推断 ──
+    //
+    // ⚠️ 这一层是**已知的债**。实测 338 个 channel 里只有 22 个能靠猜命中
+    //    worker 的真实方法名（见 `docs/tauri-missing-channels.md`）。
+    //
+    // 不改行为、只加可观测性：记 WARN + 按域计数。刻意保持「放行」而不是
+    // 直接报错，理由是渲染层大量调用会在会话早期集中打过来，一刀切成硬错误
+    // 会让界面从「部分功能坏」变成「整页白」，反而更难定位。
+    // 等 §6 的 P0/P1 域补完后再收紧成硬错误。
     let guessed = guess_worker_method(channel);
-    crate::worker::log_line(&format!("未登记 channel `{channel}`，尝试转发为 `{guessed}`"));
+    crate::log::log_unhandled_channel(channel, &guessed);
     call_worker_mp(&state.worker, &guessed, args).await
 }
 
@@ -244,14 +331,30 @@ fn local_channel(
         "agents:list" | "commands:list" | "prompts:list" => Ok(json!([])),
         "log:write" => Ok(json!(null)),
         "log:read" => Ok(json!("")),
+        // ── 日志文件管理（设置 → 日志页，T-004）──
+        // 语义照 `src/main/lib/logger.ts`。不实现的话会落进 `guess_worker_method`
+        // 猜成 `log/list-files` 发给 worker —— worker 没这个方法，**报错但不弹窗**，
+        // 表现就是「日志页一直空白」。
+        "log:list-files" => Ok(json!(crate::log::list_log_files(&state.data_dir))),
+        "log:read-file" => {
+            let name = map_str(args, "name").unwrap_or_default();
+            Ok(match crate::log::read_log_file(&state.data_dir, &name) {
+                Some(value) => value,
+                // 名字不合法 / 文件不在 ⇒ null（前端按「读不到」处理）
+                None => JsonValue::Null,
+            })
+        }
+        "log:cleanup" => {
+            let days = map_get(args, "days")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            Ok(crate::log::cleanup_old_log_files(&state.data_dir, days))
+        }
         "notify:desktop" | "notification:show" => Ok(json!({ "success": true })),
         "update:status" => Ok(update_status_placeholder()),
-        "diagnostics:memory" => Ok(json!({
-            "rss": 0,
-            "heapTotal": 0,
-            "heapUsed": 0,
-            "external": 0
-        })),
+        // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
+        // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位
+        // 会让面板显示「一切正常」，比不实现更糟。
         "browser:emulation-status" => Ok(json!({
             "success": true,
             "status": { "reuseEnabled": false, "userAgent": "" }
@@ -341,6 +444,15 @@ fn open_external(args: &MpValue) -> Result<JsonValue, String> {
 ///
 /// 与 electron 侧同语义：成功返回空串，失败返回错误文案 —— 渲染层拿这个字符串
 /// 决定要不要弹 toast，所以路径不存在不能 `Err`。
+/// 用系统默认程序打开一个本地路径。
+///
+/// 公开给 `fs.rs`（`shell:openWithApp`）复用 —— Electron 侧那两个 channel
+/// 走的是同一个 `shell.openPath`（`misc-handlers.ts:139` 注释写得很直白：
+/// 「appId ignored for now, uses OS default」）。
+pub(crate) fn open_path_value(args: &MpValue) -> Result<JsonValue, String> {
+    open_path(args)
+}
+
 fn open_path(args: &MpValue) -> Result<JsonValue, String> {
     let path = map_str(args, "path").ok_or_else(|| "缺少 path 参数".to_string())?;
     if !Path::new(&path).exists() {
@@ -620,6 +732,29 @@ fn write_provider_store(data_dir: &Path, args: &MpValue) -> Result<JsonValue, St
 
 // ───────────────────────── worker 转发 ─────────────────────────
 
+/// `web:fetch` 的结果归一化。
+///
+/// worker 有时返回**字符串化的 JSON**（历史原因，见 `web-fetch-handlers.ts:26`），
+/// 有时返回真正的对象。渲染层读的是对象，所以这里统一：字符串能 parse 就 parse，
+/// parse 不了当成 `{error: <原文>}` —— 与 Electron 的 `normalizeNativeResult` 一致。
+///
+/// 失败（worker 报错）也走 `{error}`，而不是抛给渲染层：
+/// 调用方（浏览器搜索工具）靠 `result.error` 判断，抛异常会让它整条搜索挂掉。
+fn normalize_web_fetch(result: Result<MpValue, String>) -> JsonValue {
+    match result {
+        Ok(value) => {
+            let json_value = mp_to_json(&value);
+            match json_value {
+                JsonValue::String(text) => {
+                    serde_json::from_str(&text).unwrap_or_else(|_| json!({ "error": text }))
+                }
+                other => other,
+            }
+        }
+        Err(err) => json!({ "error": err }),
+    }
+}
+
 fn guess_worker_method(channel: &str) -> String {
     let base = channel.strip_suffix(":msgpack").unwrap_or(channel);
     let parts: Vec<&str> = base.split(':').collect();
@@ -644,6 +779,20 @@ async fn call_worker(worker: &Worker, method: &str, params: JsonValue) -> Result
     call_worker_mp(worker, method, json_to_mp(&params)).await
 }
 
+/// 给其他模块（`git.rs`）用的 worker 调用入口。
+///
+/// 为什么要开这个口子：`git.rs` 需要在调用前后**加工**结果（拼 `okMutation`
+/// 形状、裁剪字段），不能走 `THIN_FORWARDERS` 那种「原样透传」。
+/// 直接把 `call_worker_mp` 暴露出去比在每个模块里各写一份 `Worker::request`
+/// 更安全 —— 参数编码/错误包装只有一处。
+pub(crate) async fn call_worker_public(
+    worker: &Worker,
+    method: &str,
+    params: MpValue,
+) -> Result<MpValue, String> {
+    call_worker_mp(worker, method, params).await
+}
+
 async fn call_worker_mp(worker: &Worker, method: &str, params: MpValue) -> Result<MpValue, String> {
     let params = match params {
         MpValue::Map(_) => params,
@@ -659,7 +808,7 @@ fn empty_map() -> MpValue {
     MpValue::Map(vec![])
 }
 
-fn map_get<'a>(value: &'a MpValue, key: &str) -> Option<&'a MpValue> {
+pub(crate) fn map_get<'a>(value: &'a MpValue, key: &str) -> Option<&'a MpValue> {
     let MpValue::Map(entries) = value else {
         return None;
     };
@@ -669,7 +818,7 @@ fn map_get<'a>(value: &'a MpValue, key: &str) -> Option<&'a MpValue> {
         .map(|(_, v)| v)
 }
 
-fn map_str(value: &MpValue, key: &str) -> Option<String> {
+pub(crate) fn map_str(value: &MpValue, key: &str) -> Option<String> {
     map_get(value, key)
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())

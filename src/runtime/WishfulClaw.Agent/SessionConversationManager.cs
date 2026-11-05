@@ -1,15 +1,49 @@
 using System.Collections.Concurrent;
+using WishfulClaw.Core.Protocol;
 
 namespace WishfulClaw.Agent;
 
 /// <summary>
 /// Static registry mapping sessionId → <see cref="SessionConversation"/>.
-/// Lives for the process lifetime; entries are removed on session switch or
-/// explicit clear.
+///
+/// **T-040（2026-11-05）修正**：原注释写「entries are removed on session switch」，
+/// 但全仓实测 `Remove` 只在**删会话**和**subagent/goal 结束**两处调用 ——
+/// **普通切换会话不释放**。
+///
+/// 滞留条目的真实来源是「**发过消息**的会话」（会话前后端分离，纯切换不建条目）：
+/// 每个发过消息的会话都留在这儿，带着「解析后对象 + wire JSON」两份；跑完不会自己消失，
+/// 直到会话被删除。压缩只让**单个**会话变小，从不让**别的**会话退出 —— 所以多会话累加
+/// 就是 GB 级，且永远不会自己掉。这就是 worker `ws` 只涨不降的结构性来源。
+///
+/// 现在补上 **闲置淘汰**：超过 <see cref="IdleEvictionMs"/> 没被访问的会话会被丢掉。
+/// 丢掉是安全的 —— `AgentLoop.cs:89` 的逻辑是「`MessageCount == 0` 就从 DB 懒恢复」，
+/// 下次进这个会话会自动重建。唯一会丢的是 status bar 上的 cache hit/miss 累积计数
+/// （`SessionConversation._sessCacheHit`），那是展示指标，不影响功能。
 /// </summary>
 public static class SessionConversationManager
 {
     private static readonly ConcurrentDictionary<string, SessionConversation> _sessions = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// T-040：闲置多久后淘汰。2 小时。
+    ///
+    /// 取值依据（2026-11-05 与作者确认）：
+    /// - **会话是前后端分离的** —— 单纯切换会话不写后端、不建 `SessionConversation`，
+    ///   所以这里滞留的条目只来自「**发过消息**的会话」，不是「切过的会话」；
+    /// - 原设计假设「压缩时只重置单个会话，总量不会太大」—— 该假设在单会话成立，
+    ///   在多会话累加时不成立：压缩让一个会话变小，却从不让别的会话退出；
+    /// - 实际痛点正是「已经空闲 2 小时了，那条会话还在占着」。所以 2 小时对齐痛点，
+    ///   而不是我一开始拍的 30 分钟 —— 太短会把「切回去继续聊」变成一次全量 DB restore。
+    /// </summary>
+    private const double IdleEvictionMs = 2 * 60 * 60 * 1000;
+
+    /// <summary>
+    /// T-040：常驻上限。闲置时间压不住「一天发了十几个会话」的情况，所以再加一条容量闸。
+    ///
+    /// 取 8：桌面 Agent 的活跃上下文基本是「手头这一两个任务」，8 条足够覆盖来回，
+    /// 又能在极端情况下把内存兜住。超额按最久未访问砍。
+    /// </summary>
+    private const int MaxRetainedSessions = 8;
 
     /// <summary>
     /// Gets or creates a SessionConversation for the given sessionId.
@@ -22,7 +56,10 @@ public static class SessionConversationManager
             sessionId = "__default__";
         }
 
-        return _sessions.GetOrAdd(sessionId, _ => new SessionConversation());
+        var session = _sessions.GetOrAdd(sessionId, _ => new SessionConversation());
+        session.Touch();
+        Sweep(sessionId);
+        return session;
     }
 
     /// <summary>
@@ -59,5 +96,160 @@ public static class SessionConversationManager
     public static void ClearAll()
     {
         _sessions.Clear();
+    }
+
+    /// <summary>
+    /// T-039（2026-11-05）：当前驻留在进程里的会话数，以及每个会话的 wire 消息条数。
+    ///
+    /// 这个注册表**没有上限、没有淘汰**：`Remove` 只在「会话被删除」和「subagent/goal
+    /// 结束」两处调用，普通切换会话不释放。滞留的是「**发过消息**的会话」，每个带着
+    /// 「解析后对象 + wire JSON」两份。给运维/诊断一个能直接读的数，
+    /// 避免继续靠 `managed` 猜是哪一块。
+    /// </summary>
+    public static IReadOnlyDictionary<string, long> SnapshotSizes()
+    {
+        var result = new Dictionary<string, long>(_sessions.Count, StringComparer.Ordinal);
+        foreach (var pair in _sessions)
+        {
+            result[pair.Key] = pair.Value.MessageCount;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// T-043（2026-11-05）：每个驻留会话里，wire 消息中**图片 base64 的字符总量**。
+    ///
+    /// 存在的理由：`_wireConversation` 会原样保留每一张历史截图（模型要看图，
+    /// 不能像落库那样剥掉），而 `MessageCount` 只告诉你「几条消息」，看不出
+    /// 「这里面压着几百 MB 的图」。排查时这一项才是能直接对上是哪块内存的数。
+    ///
+    /// 实现刻意廉价：只扫 wire 层、只找 `"image"` 后跟 `"base64"` 的形状，
+    /// 不做 `JsonDocument.Parse`（那会把整条消息再复制一遍，正好是最贵的一步）。
+    /// 扫的是原始 JSON 文本，长度即近似字节量 —— 诊断用途不需要精确到字节。
+    /// </summary>
+    public static IReadOnlyDictionary<string, long> SnapshotImagePayloadChars()
+    {
+        var result = new Dictionary<string, long>(_sessions.Count, StringComparer.Ordinal);
+        foreach (var pair in _sessions)
+        {
+            result[pair.Key] = pair.Value.CountImagePayloadChars();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// T-039：驻留会话数。挖内存时先看这个数有没有随「发过消息的会话数」线性增长。
+    /// </summary>
+    public static int Count => _sessions.Count;
+
+    /// <summary>
+    /// T-040：后台时钟驱动的闲置淘汰。**只按时间，不按容量**。
+    ///
+    /// 为什么和 <see cref="Sweep"/> 分开：容量闸只应在「有新会话进来、要腾地方」时生效，
+    /// 后台定时器不该在没有新请求的时候去砍容量 —— 那会在用户正在读某个老会话时
+    /// 无声地把它清掉，切回去就得重走一次全量 DB restore。
+    /// 而时间闸相反：闲置够久就该释放，不需要「有人在等位置」这个前提。
+    ///
+    /// 由 `Program.cs` 的 `Timer` 每 10 分钟调用一次。
+    /// </summary>
+    public static void SweepIdle()
+    {
+        if (_sessions.Count == 0)
+        {
+            return;
+        }
+
+        // 先收集再删：`ConcurrentDictionary` 遍历时改动虽然是安全的（枚举器是快照语义），
+        // 但那是实现细节，不该靠它。收集一遍不贵 —— 这条路径每 10 分钟才走一次。
+        var doomed = new List<string>();
+        foreach (var pair in _sessions)
+        {
+            if (IsProtectedKey(pair.Key)) continue;
+            if (pair.Value.IdleMilliseconds < IdleEvictionMs) continue;
+            doomed.Add(pair.Key);
+        }
+
+        foreach (var key in doomed)
+        {
+            Evict(key);
+        }
+    }
+
+    /// <summary>
+    /// T-040：闲置淘汰。两档：
+    ///
+    /// 1. **时间**：闲置超过 <see cref="IdleEvictionMs"/> 的直接丢；
+    /// 2. **容量**：仍超过 <see cref="MaxRetainedSessions"/> 时，按最后访问时间从旧到新砍。
+    ///
+    /// 保护项两条，任何一条命中都不淘汰：
+    /// - `keepKey`（当前正在用的这个）；
+    /// - `__subagent__` / `__goal__` 前缀 —— 那些由各自的执行器在结束时显式 `Remove`，
+    ///   提前丢掉会让正在跑的子任务拿不到自己的对话。
+    ///
+    /// 开销：每次 `GetOrCreate` 走一遍，字典通常只有个位数到几十条，可忽略。
+    /// </summary>
+    private static void Sweep(string keepKey)
+    {
+        if (_sessions.Count <= 1)
+        {
+            return;
+        }
+
+        var candidates = new List<KeyValuePair<string, SessionConversation>>(_sessions.Count);
+        foreach (var pair in _sessions)
+        {
+            if (pair.Key == keepKey) continue;
+            if (IsProtectedKey(pair.Key)) continue;
+            candidates.Add(pair);
+        }
+
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        // 第一档：闲置超时
+        var survivors = new List<KeyValuePair<string, SessionConversation>>(candidates.Count);
+        foreach (var pair in candidates)
+        {
+            if (pair.Value.IdleMilliseconds >= IdleEvictionMs)
+            {
+                Evict(pair.Key);
+            }
+            else
+            {
+                survivors.Add(pair);
+            }
+        }
+
+        // 第二档：仍然超出容量，按最久未访问砍
+        var overflow = survivors.Count + 1 - MaxRetainedSessions;
+        if (overflow <= 0)
+        {
+            return;
+        }
+
+        survivors.Sort(static (a, b) => b.Value.IdleMilliseconds.CompareTo(a.Value.IdleMilliseconds));
+        for (var i = 0; i < overflow && i < survivors.Count; i++)
+        {
+            Evict(survivors[i].Key);
+        }
+    }
+
+    private static bool IsProtectedKey(string key)
+    {
+        return key.StartsWith("__subagent__", StringComparison.Ordinal)
+            || key.StartsWith("__goal__", StringComparison.Ordinal)
+            || key == "__default__";
+    }
+
+    private static void Evict(string key)
+    {
+        if (_sessions.TryRemove(key, out _))
+        {
+            WorkerLog.Warn(
+                $"session conversation evicted key={key} resident={_sessions.Count} " +
+                $"reason=idle (T-040)");
+        }
     }
 }

@@ -26,7 +26,7 @@ import {
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import { IMAGE_GENERATE_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import { Button } from '@renderer/components/ui/button'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { cn } from '@renderer/lib/utils'
@@ -342,11 +342,12 @@ export function ImagePluginToolCard({
                       className="grid gap-3 md:grid-cols-2"
                     >
                       {images.map((image, index) => {
-                        const resolved = resolveImageBlockSource(image)
+                        // T-042：走记忆化版本，避免流式重渲染时反复拼几 MB 的 data URL。
+                        const resolved = resolveImageBlockSourceMemoized(image)
                         if (!resolved) return null
                         return (
                           <motion.div
-                            key={`${resolved.filePath ?? resolved.src}-${index}`}
+                            key={resolved.filePath ?? `image-plugin-${index}`}
                             initial={{ opacity: 0, y: 10, scale: 0.98 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             transition={{ ...ITEM_TRANSITION, delay: index * 0.06 }}

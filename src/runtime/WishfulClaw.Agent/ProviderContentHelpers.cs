@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using WishfulClaw.Agent.Tools.FileTools;
@@ -49,6 +50,32 @@ public static class ProviderContentHelpers
     }
 
     /// <summary>
+    /// T-048（2026-11-05）：<see cref="StripDataUrlPrefix(string?)"/> 的**零分配**版本。
+    ///
+    /// 为什么必须有这一版：string 版的 `value?.Trim()` 在无空白时虽返回原引用，但
+    /// `trimmed[(markerIndex + marker.Length)..]` 的切片**必然新建一份 string** ——
+    /// 一张 600 KB 的截图 base64，每剥一次前缀就整段复制 600 KB。
+    ///
+    /// 而这条函数在**组包热路径**上每张图要跑两遍：
+    /// `DetectImageMediaTypeFromBase64`（只看前 64 字符）与
+    /// `ImageFileProbe.HasCompleteContainerInBase64`（只看头部 16 + 尾部一个窗口）。
+    /// 实测两者合计贡献了组包分配放大的主要份额 —— 见
+    /// `tests/WishfulClaw.RequestBuildAllocationRegressionTests` 的 10.26x。
+    ///
+    /// 判据与 string 版**逐字一致**（同 marker、同忽略大小写、同样只在命中时切），
+    /// 差别只是全程走 `ReadOnlySpan<char>`，不产生任何堆分配。
+    /// </summary>
+    public static ReadOnlySpan<char> StripDataUrlPrefixSpan(ReadOnlySpan<char> value)
+    {
+        // span 版 Trim 是切片，零分配；string 版的 Trim 在有空白时返回新串。
+        value = value.Trim();
+        var markerIndex = value.IndexOf(Marker, StringComparison.OrdinalIgnoreCase);
+        return markerIndex >= 0 ? value[(markerIndex + Marker.Length)..] : value;
+    }
+
+    private const string Marker = ";base64,";
+
+    /// <summary>
     /// 按字节嗅探图像格式 —— **只回答「这是什么」，不回答「上游要不要」**（S-246）。
     ///
     /// 与 <see cref="SupportedImageMediaTypes"/> 分工明确：这里认得出的格式越多越好，
@@ -59,7 +86,7 @@ public static class ProviderContentHelpers
     /// 是 S-246 补的 —— 缺了它们，脏块会落进 `?? "image/png"` 的兜底分支，被贴上 png 标签发出去。
     /// </summary>
     public static string? DetectImageMediaTypeFromBase64(string? imageBase64)
-    {        var normalized = StripDataUrlPrefix(imageBase64).Trim();
+    {        var normalized = StripDataUrlPrefixSpan(imageBase64).Trim();
         if (normalized.Length < 8)
         {
             return null;
@@ -68,6 +95,10 @@ public static class ProviderContentHelpers
         // base64 前 4 字符 = 前 3 字节，完全确定。取 64 字符（48 字节）：
         // 既能覆盖 PNG / RIFF-WEBP 这类「签名不在偏移 0」的容器，
         // 也够看清 SVG 前面的 `<?xml version="1.0"?>` 声明（S-246 实测 18 字节不够）。
+        //
+        // T-048：这里全程走 span + stackalloc，不产生堆分配。原写法
+        // `normalized[..take].Replace('-','+').Replace('_','/')` 会连续新建两个 string ——
+        // 虽然只有 64 字符，但这条函数每次组包都会对每张图调用一次，能省就省。
         const int prefixChars = 64;
         var take = Math.Min(normalized.Length, prefixChars);
         take -= take % 4;
@@ -76,19 +107,23 @@ public static class ProviderContentHelpers
             take = 8;
         }
 
-        byte[] head;
-        try
+        Span<char> slice = stackalloc char[take];
+        for (var i = 0; i < take; i++)
         {
             // base64url 变体（`-` / `_`）先归一回标准字母表，否则 Convert 会抛。
-            var slice = normalized[..take].Replace('-', '+').Replace('_', '/');
-            head = Convert.FromBase64String(slice);
+            var c = normalized[i];
+            slice[i] = c switch { '-' => '+', '_' => '/', _ => c };
         }
-        catch (FormatException)
+
+        // `Convert.FromBase64String` 只收 string，用它就还得把 64 字符转回 string。
+        // `TryFromBase64Chars` 直接吃 span，才是真正零分配的那条路。
+        Span<byte> headBuffer = stackalloc byte[prefixChars / 4 * 3];
+        if (!Convert.TryFromBase64Chars(slice, headBuffer, out var headLength))
         {
             return null;
         }
 
-        var span = head.AsSpan();
+        var span = headBuffer[..headLength];
 
         if (span.Length >= 8 && span[..8].SequenceEqual(PngMagic))
         {
@@ -346,7 +381,8 @@ public static class ProviderContentHelpers
             return false;
         }
 
-        var mediaType = ResolveSupportedImageMediaType(data, JsonHelpers.GetString(source, "mediaType"));
+        var declared = JsonHelpers.GetString(source, "mediaType");
+        var mediaType = ResolveSupportedImageMediaType(data, declared);
         if (mediaType is null)
         {
             return false;
@@ -367,6 +403,207 @@ public static class ProviderContentHelpers
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 单块「解析成可发送的 <c>data:</c> URL」的唯一入口（T-045）。
+    ///
+    /// ## 为什么要有这一条
+    ///
+    /// 组包时同一张图要问三次「它能不能出门」：`HasUsableImageBlock` 判工具结果要不要
+    /// 走 parts 分支、`WriteToolImageParts` 决定这一块写不写、`BuildBase64ImageUrl`
+    /// 拼 URL。三处各自 `GetString(source, "data")`，一张 1.2 MB 的截图就是三份
+    /// 一模一样的 string —— 加起来 3.6 MB，**每张图每轮**。
+    ///
+    /// 合并成一次：取一次 data、验一次、拼一次。返回 <c>null</c> 就代表这块该丢，
+    /// 调用方不需要再自己判一遍。
+    ///
+    /// <summary>
+    /// 可出门图像块的最小载体（T-045）：判据通过后只留这两样，URL 由写入侧按需拼。
+    /// </summary>
+    public readonly record struct SendableImage(string Data, string MediaType);
+
+    /// <summary>
+    /// base64 图像块的出门判据，**返回载荷而不是拼好的 URL**（T-045）。
+    ///
+    /// ## 为什么不再返回 `string`
+    ///
+    /// 组包终点的 `Utf8JsonWriter` 收 UTF-8 字节。旧做法先把
+    /// <c>"data:" + mediaType + ";base64," + data</c> 拼成一份 UTF-16 字符串
+    /// （一张截图 ≈ 1.2 MB），写入时 writer 再把它**整串转码**成 UTF-8 ——
+    /// 判据 1 份 + 拼 URL 1 份 + 转码 1 份，每张图 3 份大字符串，其中两份纯属浪费：
+    /// 前缀与 base64 都是纯 ASCII，UTF-8 下逐字节就是 UTF-16 的低半字节。
+    ///
+    /// 现在判据只留下 <see cref="SendableImage"/>，写入侧用
+    /// <see cref="WriteDataUrlUtf8"/> 直接在字节层拼，每张图只剩
+    /// 「取 data（1 份）+ 写入缓冲（1 份）」，中间的 UTF-16 URL 与转码副本全部消失。
+    ///
+    /// 判据顺序与 <see cref="IsSendableImageBlock"/> 完全一致（url 分支 → data 非空
+    /// → 媒体类型白名单 → 容器完整性），只是把结果直接给出来，不再让调用方重复取数。
+    /// </summary>
+    /// <param name="block">content 数组里的单个块。</param>
+    /// <param name="warn">被丢弃时是否写日志。探测调用传 false，避免同一张图重复告警。</param>
+    /// <returns>判据通过时给出载荷与媒体类型；不可发送时返回 <c>null</c>。</returns>
+    public static SendableImage? BuildSendableImage(JsonElement block, bool warn = false)
+    {
+        if (JsonHelpers.GetString(block, "type") != "image")
+        {
+            return null;
+        }
+        if (!block.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (JsonHelpers.GetString(source, "type") == "url")
+        {
+            // url 形态走原路径：上游自己拉取，载荷小，不值得做字节层优化
+            var url = SendableImageUrl(source, warn);
+            return url is null ? null : new SendableImage(url, "url");
+        }
+
+        var data = JsonHelpers.GetString(source, "data");
+        if (string.IsNullOrWhiteSpace(data))
+        {
+            return null;
+        }
+
+        var declared = JsonHelpers.GetString(source, "mediaType");
+        var mediaType = ResolveSupportedImageMediaType(data, declared);
+        if (mediaType is null)
+        {
+            if (warn)
+            {
+                WorkerLog.Warn(
+                    $"image block dropped before provider turn: unsupported media type " +
+                    $"(declared={declared ?? "?"}, detected={DetectImageMediaTypeFromBase64(data) ?? "unknown"})");
+            }
+            return null;
+        }
+
+        if (!ImageFileProbe.HasCompleteContainerInBase64(data, mediaType))
+        {
+            if (warn)
+            {
+                WorkerLog.Warn(
+                    $"image block dropped before provider turn: container incomplete " +
+                    $"(media={mediaType}, base64Chars={data.Length})");
+            }
+            return null;
+        }
+
+        // StripDataUrlPrefix：已是纯 base64 时返回原引用，不复制
+        return new SendableImage(StripDataUrlPrefix(data), mediaType);
+    }
+
+    /// <summary>
+    /// 把 <see cref="SendableImage"/> 以 <c>data:</c> URL 形态写成**一个 JSON 字符串值** ——
+    /// 全程 UTF-8 字节层（T-045）。外层 <c>{"type":"image_url","image_url":{...}}</c>
+    /// 的结构由调用方负责写，这里只写 <c>url</c> 的值。
+    ///
+    /// 前缀（<c>data:</c> / <c>;base64,</c>）与 base64 载荷都是纯 ASCII，所以
+    /// 「UTF-16 string → UTF-8」的转码可以退化为「char → byte」的逐字节截取，
+    /// 手写循环而不是走 <see cref="System.Text.Encoding.UTF8"/>：后者会先量一遍
+    /// 长度再分配中间缓冲，一张 1.2 MB 的图中间又是两份。
+    ///
+    /// 前缀 + 媒体类型最长 30 字节左右，栈上放得下（stackalloc 512 是给未来
+    /// 扩展留的余量）。
+    /// </summary>
+    public static void WriteDataUrlUtf8(Utf8JsonWriter writer, in SendableImage image)
+    {
+        var data = image.Data;
+
+        // 前缀最长 "data:image/svg+xml;base64," = 25 字节，128 足够
+        Span<byte> prefix = stackalloc byte[128];
+        var prefixLen = 0;
+        foreach (var c in "data:")
+        {
+            prefix[prefixLen++] = (byte)c;
+        }
+        foreach (var c in image.MediaType)
+        {
+            prefix[prefixLen++] = (byte)c;
+        }
+        foreach (var c in ";base64,")
+        {
+            prefix[prefixLen++] = (byte)c;
+        }
+
+        var total = prefixLen + data.Length;
+        byte[]? rented = total > 4096 ? ArrayPool<byte>.Shared.Rent(total) : null;
+        try
+        {
+            Span<byte> buffer = rented is not null ? rented.AsSpan(0, total) : stackalloc byte[total];
+            prefix.CopyTo(buffer);
+            for (var i = 0; i < data.Length; i++)
+            {
+                buffer[prefixLen + i] = (byte)data[i];
+            }
+            writer.WriteStringValue(buffer);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把一段 content 数组里**所有能出门**的图像块一次判完（T-045）。
+    ///
+    /// 组包时的典型流程是「先判有没有图（决定走 parts 还是纯文本），再逐块写」。
+    /// 如果两步各自调用判据，同一张图每轮就验两遍、取两遍 data。合并成
+    /// 「先判完，再按结果走分支 + 复用同一份」之后：
+    ///
+    /// - 每张图只 `GetString(source,"data")` 一次；
+    /// - 容器完整性只判一次；
+    /// - 返回的列表直接喂给写入侧，写入时才在字节层拼 URL。
+    ///
+    /// 返回空列表就代表「这段 content 没有可发送的图」，调用方据此走纯文本分支，
+    /// 不会写出空 parts 数组（上游对空 parts 报 400）。
+    /// </summary>
+    /// <param name="content">tool result 或消息的 content 数组。</param>
+    /// <param name="warn">被丢弃时是否写日志。探测调用传 false，避免同一张图重复告警。</param>
+    public static List<SendableImage> BuildSendableImages(JsonElement content, bool warn = false)
+    {
+        var images = new List<SendableImage>();
+        if (content.ValueKind != JsonValueKind.Array)
+        {
+            return images;
+        }
+
+        foreach (var block in content.EnumerateArray())
+        {
+            var image = BuildSendableImage(block, warn);
+            if (image is not null)
+            {
+                images.Add(image.Value);
+            }
+        }
+
+        return images;
+    }
+
+    /// <summary>
+    /// <see cref="BuildSendableImages(JsonElement, bool)"/> 的列表版本 ——
+    /// 消息的 <c>ContentBlocks</c> 已经是 <see cref="IReadOnlyList{JsonElement}"/>，
+    /// 不必再包一层 <c>JsonElement</c> 数组。
+    /// </summary>
+    public static List<SendableImage> BuildSendableImages(IReadOnlyList<JsonElement> content, bool warn = false)
+    {
+        var images = new List<SendableImage>();
+        for (var i = 0; i < content.Count; i++)
+        {
+            var image = BuildSendableImage(content[i], warn);
+            if (image is not null)
+            {
+                images.Add(image.Value);
+            }
+        }
+
+        return images;
     }
 
     public static string ToolResultToString(JsonElement content)
@@ -397,3 +634,4 @@ public static class ProviderContentHelpers
         return text.ToString();
     }
 }
+

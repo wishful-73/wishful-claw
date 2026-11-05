@@ -4,7 +4,7 @@
  * 与 electron-vite 的关系：**共用 5173 同一个前端服务**。
  *   - 5173 上已经有东西在服务 → 直接复用，不再起第二个 vite
  *     （比如 `npm run dev` 的 electron-vite 正开着，或者上一次 dev:tauri 的 vite 还在）
- *   - 5173 空着 → 用 shell-tauri/vite.renderer.config.mts 起一个
+ *   - 5173 空着 → 用 src/tauri/vite.renderer.config.mts 起一个
  * 目的只有一个：任何时刻只有一个前端服务，不会出现两份渲染层各自占内存。
  *
  * 用法：
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
-const SHELL_DIR = join(REPO, 'shell-tauri')
+const SHELL_DIR = join(REPO, 'src', 'tauri')
 const PORT = Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5173)
 const DEV_URL = `http://127.0.0.1:${PORT}`
 
@@ -30,6 +30,47 @@ const DOTNET = [
 ].find((p) => existsSync(p)) ?? 'dotnet'
 
 const noBuild = process.argv.includes('--no-build')
+
+/**
+ * T-051：**清掉宿主进程继承来的生产数据目录**，再交给壳。
+ *
+ * 这是本次加固的核心一环，必须落在启动脚本上而不是壳里：
+ *
+ *   从正在运行的正式版 Wishful Claw 派生出来的终端 ⇒ `process.env` 里带着
+ *   `WISHFULCLAW_DATA_DIR=C:\Users\<user>\.wishful-claw` 和
+ *   `WISHFULCLAW_PROJECT_DIR=.wishful-claw`。这份环境会原样继承给 cargo → 壳 → worker。
+ *   壳侧虽有 T-044 的覆盖 + T-051 的守卫，但**任何一个环节被绕过（比如直接
+ *   `cargo run`、跑单个回归 exe、起一次性探针）就立刻穿**。
+ *
+ *   所以入口统一在这里消毒：凡是「从正式实例派生」的痕迹，一律显式改写成 dev 值。
+ *   壳里那层覆盖留着 —— 纵深防御，但第一道闸必须在这里，因为这里是唯一
+ *   「知道这次是有意的开发启动」的地方。
+ *
+ * 注意不要整个删掉：`WISHFUL_CLAW_DEV_DATA_DIR` 是有意的覆盖口，
+ * 用户设了就等于明确表态，保留。
+ */
+function sanitizeChildEnv(extra = {}) {
+  const env = { ...process.env, ...extra }
+  // 生产数据目录名一旦出现就是继承来的，无条件改写（dev 侧自己有 DEV_DATA_DIR_NAME 兜底）
+  delete env.WISHFULCLAW_DATA_DIR
+  delete env.WISHFULCLAW_PROJECT_DIR
+  delete env.WISHFULCLAW_ALLOW_SHARED_DATA_DIR
+  // 身份显式声明：壳和它派生的 worker 都按 dev 处理
+  env.WISHFULCLAW_INSTANCE_KIND = 'dev'
+  return env
+}
+
+/** 启动前的自检：宿主环境里有没有「指向生产库」的痕迹，有就明说一句。 */
+function warnInheritedProductionEnv() {
+  const inherited = process.env.WISHFULCLAW_DATA_DIR
+  if (!inherited) return
+  const leaf = inherited.replace(/[\\/]+$/, '').split(/[\\/]+/).pop()
+  if (leaf !== '.wishful-claw') return
+  log(
+    `检测到继承自宿主实例的生产数据目录（${inherited}），已丢弃；` +
+      `本次仍用隔离目录 .wishful-claw-tauri-dev`
+  )
+}
 
 let viteProc = null
 
@@ -84,7 +125,8 @@ async function main() {
     const build = spawnSync(
       DOTNET,
       ['build', join(REPO, 'src', 'runtime', 'WishfulClaw.sln'), '-v', 'quiet', '--nologo'],
-      { cwd: REPO, stdio: 'inherit' }
+      // T-051：编译也走消毒后的环境 —— MSBuild 会跑目标、目标会起 C# 进程
+      { cwd: REPO, stdio: 'inherit', env: sanitizeChildEnv() }
     )
     if (build.status !== 0) {
       throw new Error(`worker 构建失败（exit ${build.status}）`)
@@ -102,7 +144,7 @@ async function main() {
       {
         cwd: REPO,
         stdio: 'inherit',
-        env: { ...process.env, WISHFUL_CLAW_DEV_PORT: String(PORT) },
+        env: sanitizeChildEnv({ WISHFUL_CLAW_DEV_PORT: String(PORT) }),
         shell: process.platform === 'win32'
       }
     )
@@ -119,11 +161,11 @@ async function main() {
 
   // ── 3. Rust 壳 ──
   // WISHFUL_CLAW_DEV_URL 让 main.rs 用这个地址，而不依赖 tauri.conf.json 的 devUrl
-  log('启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-claw-dev）')
+  log('启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-claw-tauri-dev）')
   const shell = spawn('cargo', ['run'], {
     cwd: SHELL_DIR,
     stdio: 'inherit',
-    env: { ...process.env, WISHFUL_CLAW_DEV_URL: DEV_URL },
+    env: sanitizeChildEnv({ WISHFUL_CLAW_DEV_URL: DEV_URL }),
     shell: process.platform === 'win32'
   })
 

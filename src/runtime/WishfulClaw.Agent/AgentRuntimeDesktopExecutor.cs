@@ -210,7 +210,12 @@ public static partial class AgentRuntimeDesktopExecutor
                 true);
         }
 
-        return new RendererToolResult(CreateScreenshotContent(response, data), false, null);
+        // T-032/T-033：content 里挂着整张图的 base64（LOH 对象）。先把它建成，再交出
+        // 「下次 GC 可压缩 LOH」的许可，最后返回 —— 中途不要再对 `data` / `response`
+        // 做 GetString 之类的二次取字符串，那会再产一份同尺寸的 string。
+        var content = CreateScreenshotContent(response, data);
+        RequestLohCompaction();
+        return new RendererToolResult(content, false, null);
     }
 
     /// <summary>
@@ -247,7 +252,9 @@ public static partial class AgentRuntimeDesktopExecutor
                 true);
         }
 
-        return new RendererToolResult(CreateAppWindowCaptureContent(response, data), false, null);
+        var content = CreateAppWindowCaptureContent(response, data);
+        RequestLohCompaction();
+        return new RendererToolResult(content, false, null);
     }
 
     /// <summary>

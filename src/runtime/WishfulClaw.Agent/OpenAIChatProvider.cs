@@ -38,24 +38,41 @@ internal static partial class OpenAIChatProvider
             .Trim()
             .TrimEnd('/');
         var url = $"{baseUrl}/chat/completions";
-        var body = BuildRequestBody(parameters, provider, conversation, toolDefs, state);
+
+        // T-045（2026-11-05）：走字节版组包，全程不碰 UTF-16。
+        // 原路径 `string body` + `StringContent(body, UTF8)` 等于
+        // 「UTF-8 → UTF-16 → UTF-8」白来回一趟，会话里带十几张截图时是 12 MB 量级/轮。
+        var bodyBuffer = BuildRequestBodyBuffer(parameters, provider, conversation, toolDefs, state);
 
         var debugHeaders = BuildDebugHeaders(provider, state.SessionId);
 
         // Emit request_debug event
+        //
+        // T-049（2026-11-05）：原来这里传的是完整 `body`。会话里攒了二十张截图后
+        // 它是十几 MB，而这条事件**每轮、每次重试**都发 —— 组包已经 5.13x 放大，
+        // 再经 MessagePack → pipe → 壳重编码 → base64(4/3) → JSON，纯属白付带宽。
+        // 渲染层 `debug-store.ts` 非 dev 模式本来就把 body 整个剥掉，没人需要全量。
+        // 走 `RequestDebugBodyTrimmer`：结构化裁剪，面板拿到的仍是合法 JSON。
+        //
+        // 注意：调试载荷这里才转 string（`Trim` 要解析 JSON）。它与真正发出去的
+        // 字节是同一份内容，只是这里多一次转码 —— 但它只有 2 KB 级别，可忽略。
         await AgentRuntimeTools.EmitAsync(
             state, context,
             new AgentRuntimeStreamEvent(
                 "request_debug",
                 DebugInfo: new AgentRuntimeRequestDebugInfo(
-                    url, "POST", debugHeaders, body,
+                    url, "POST", debugHeaders,
+                    RequestDebugBodyTrimmer.Trim(System.Text.Encoding.UTF8.GetString(bodyBuffer.WrittenSpan)),
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     JsonHelpers.GetString(provider, "providerId"),
                     JsonHelpers.GetString(provider, "providerBuiltinId"),
                     model)));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        // T-045：`ByteArrayContent` 直接吃 writer 里那段已写满的字节，零复制 ——
+        // `StringContent` 内部要 `Encoding.GetBytes(string)`，又是一份全量新数组。
+        request.Content = new ByteArrayContent(bodyBuffer.WrittenMemory.ToArray());
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
         ApplyHeaders(request, provider, JsonHelpers.GetString(provider, "apiKey") ?? string.Empty, state.SessionId);
 
         var startedAt = Stopwatch.GetTimestamp();

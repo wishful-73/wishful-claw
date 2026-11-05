@@ -32,7 +32,7 @@ import { AgentErrorCard } from '../AgentErrorCard'
 import { OrchestrationBlock } from '../OrchestrationBlock'
 import { imageBlockToAttachment } from '@renderer/lib/image-attachments'
 import { filePathToMediaUrl } from '@renderer/lib/local-media-url'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import { getLiveOutputCursorClass } from '@renderer/lib/live-output-animation'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useImageEditStore } from '@renderer/stores/image-edit-store'
@@ -488,7 +488,10 @@ export function ContentRenderer({
         }
         case 'image': {
           const imgBlock = block as Extract<ContentBlock, { type: 'image' }>
-          const imgSrc = resolveImageBlockSource(imgBlock)?.src ?? ''
+          // T-042：`resolveImageBlockSource` 会拼 `data:…;base64,${data}`，一张几 MB 的图
+          // 就是一条几 MB 的新字符串。这个 switch 在流式期间每个 token 都会重跑，
+          // 所以走记忆化版本：同一个 `source` 对象且内容没变就复用同一个 src 字符串。
+          const imgSrc = resolveImageBlockSourceMemoized(imgBlock)?.src ?? ''
           if (!imgSrc && !imgBlock.source.filePath) return null
           const editableImage = imageBlockToAttachment(imgBlock)
           const actions =

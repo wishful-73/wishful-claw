@@ -1,0 +1,146 @@
+//! MessagePack **事件**通道名单 —— 与渲染层
+//! `src/renderer/src/lib/ipc/messagepack-channel-routing.ts` 的
+//! `MESSAGEPACK_EVENT_CHANNELS` 必须**逐字一致**。
+//!
+//! ## 为什么需要这张表
+//!
+//! 渲染端 `ipcClient.on('fs:dir-changed', cb)` 会先经过
+//! `shouldUseMessagePackEvent`，命中名单就往 `fs:dir-changed:msgpack` 订阅，
+//! 并且**无条件**把 payload 当 MessagePack 字节解码：
+//!
+//! ```ts
+//! const handler = (_e, bytes) => callback(decodeMessagePackPayload(bytes))
+//! ipcRenderer.on(toMessagePackChannel(channel), handler)
+//! ```
+//!
+//! 也就是说：**发裸 JSON 它必然解不开**（`decode` 拿到的不是数组，直接抛）。
+//! 而 Tauri 的 event payload 只能是 JSON，所以壳这边必须先把事件体编码成
+//! MessagePack，再包成 `{__mpBin: base64}` —— shim 的 `revive` 见到这个键就还原成
+//! `Uint8Array`，渲染端拿到字节才能继续走它自己的解码。
+//!
+//! ## 旧实现的坑
+//!
+//! `main.rs` 的 sink 只对 `agent/stream` 做了 `__mpBin` 包装，其余事件统一走
+//! `mp_to_json` + `handle.emit(name, payload)`。名单里的 58 个事件因此全部发成
+//! 裸 JSON，**渲染端一个都收不到**：不报错、不弹窗，只是安静地没有更新。
+//!
+//! 这解释了为什么「进程输出 / 终端输出 / cron 进度 / 任务变更」这类实时推送
+//! 在 Tauri 壳下看起来像死了 —— 它们一直在发，只是没人能解。
+
+/// 与 `MESSAGEPACK_EVENT_CHANNELS` 同源的名单。
+///
+/// ⚠️ 改这张表时必须同步改 TS 那边，否则又是一轮「静默失效」。
+pub const MESSAGEPACK_EVENTS: &[&str] = &[
+    "session-runtime:sync",
+    "session-control:sync",
+    "agent-runtime:sync",
+    "window:maximized",
+    "pet-window:changed",
+    "pet:sync-event",
+    "pet:tts-stream-event",
+    "fs:file-changed",
+    "fs:dir-changed",
+    "codegraph:index-progress",
+    "codegraph:download-progress",
+    "shell:started",
+    "shell:output",
+    "process:output",
+    "terminal:created",
+    "terminal:output",
+    "terminal:exit",
+    "ssh:output",
+    "ssh:exec-output",
+    "cron:run-started",
+    "cron:run-progress",
+    "cron:run-log-appended",
+    "cron:run-finished",
+    "cron:job-removed",
+    "sync:status-changed",
+    "sync:run-progress",
+    "sync:run-finished",
+    "sync:conflict-found",
+    "ssh:fs:upload:events",
+    "ssh:fs:transfer:events",
+    "ssh:status",
+    "ssh:connect:log",
+    "ssh:config:changed",
+    "cron:fire",
+    "session-follow-up:fire",
+    "plugin:incoming-message",
+    "plugin:session-task",
+    "plugin:session-cancel",
+    "plugin:session-deleted",
+    "plugin-asset:progress",
+    "notify:session-message",
+    "chat:session-updated",
+    "chat:session-deleted",
+    "goal:updated",
+    "goal:event-added",
+    "goal:run-state",
+    "goal:continue-requested",
+    "api:quota-update",
+    "api:account-rate-limited",
+    "sidecar:lifecycle",
+    "update:available",
+    "update:download-progress",
+    "update:downloaded",
+    "update:error",
+    "memory-organization:run",
+    "global:task-changed",
+    "global:dispatch-changed",
+    "agent:compression-delta",
+];
+
+/// 这个事件名是否要求 MessagePack 编码。
+///
+/// 输入可以是 worker 侧的 `/` 形式（`global/task-changed`），
+/// 内部会先按渲染层口径换成 `:` 再查表。
+pub fn is_messagepack_event(renderer_name: &str) -> bool {
+    MESSAGEPACK_EVENTS.contains(&renderer_name)
+}
+
+/// worker 事件名 → 渲染层事件名（`/` → `:`，再加 `:msgpack` 后缀）。
+///
+/// 与 Electron 主进程转发口径一致：worker 发 `global/task-changed`，
+/// 渲染层订阅 `global:task-changed:msgpack`。
+pub fn to_renderer_event(worker_event: &str) -> String {
+    let base = worker_event.replace('/', ":");
+    if MESSAGEPACK_EVENTS.contains(&base.as_str()) {
+        format!("{base}:msgpack")
+    } else {
+        base
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_messagepack_event_gets_suffix() {
+        assert_eq!(
+            to_renderer_event("global/task-changed"),
+            "global:task-changed:msgpack"
+        );
+    }
+
+    #[test]
+    fn plain_event_keeps_name_without_suffix() {
+        // `notify:desktop` 不在名单里，是普通 JSON 事件
+        assert_eq!(to_renderer_event("notify:desktop"), "notify:desktop");
+    }
+
+    #[test]
+    fn stream_is_handled_separately_but_still_listed_consistently() {
+        // `agent:stream` 单独有一条提前 return 的分支，不在这张表里；
+        // 这张表只管「走通用 sink 的那些」。防止后人误加进来。
+        assert!(!is_messagepack_event("agent:stream"));
+    }
+
+    #[test]
+    fn worker_output_is_messagepack() {
+        assert!(is_messagepack_event("process:output"));
+        assert!(is_messagepack_event("terminal:output"));
+        assert!(is_messagepack_event("shell:output"));
+    }
+}

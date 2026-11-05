@@ -1,5 +1,5 @@
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import type { ImageBlock, ToolResultContent } from '@renderer/lib/api/types'
 import type {
   ToolCallCardProps,
@@ -92,7 +92,9 @@ export function hasImageBlocks(output: ToolResultContent | undefined): boolean {
 export function getImageBlockPreviewSrc(image: ImageBlock): string {
   // S-284：统一走 resolveImageBlockSource —— 落库时 base64 会被剥掉，重开会话
   // 之后只剩 filePath，这里必须能兜底成 oc-media:// ，否则历史截图全是空白。
-  return resolveImageBlockSource(image)?.src ?? ''
+  // T-042：改用记忆化版本 —— 拼接 data URL 是几 MB 级的字符串分配，
+  // 这个函数被 `hasImageBlocks` 之后逐图调用，且落在 render 体内。
+  return resolveImageBlockSourceMemoized(image)?.src ?? ''
 }
 
 // ── Error detection ──

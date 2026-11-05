@@ -146,6 +146,7 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(ProviderTestModelsResult))]
 [JsonSerializable(typeof(ProviderModelInfo))]
 [JsonSerializable(typeof(SystemMemorySnapshot))]
+[JsonSerializable(typeof(SessionCacheSnapshot))]
 public sealed partial class WishfulClawJsonContext : JsonSerializerContext
 {
 }

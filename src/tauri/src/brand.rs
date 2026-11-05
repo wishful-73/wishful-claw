@@ -1,0 +1,116 @@
+//! 品牌与进程标识的**唯一真源**。
+//!
+//! 为什么要有这个文件：改名前 `"心相智能助手"`（窗口标题）和 `"WishfulClaw"`
+//! （productName）各写各的，Windows 任务管理器里显示的是第三个东西——WebView2 那组
+//! 子进程，因为它们由 `msedgewebview2.exe` 宿主，`Get-Process` 拿到的是宿主进程名。
+//!
+//! 三个概念必须分清，混在一起就会得出「壳叫 WebView2 管理器」的错误结论：
+//!
+//! | 概念 | 由谁决定 | 在哪看 |
+//! |---|---|---|
+//! | **窗口标题** | 本文件 `WINDOW_TITLE` → `WebviewWindowBuilder::title()` | Alt-Tab、任务栏、任务管理器「应用」组 |
+//! | **进程名** | 可执行文件名（`Cargo.toml` 的 `[[bin]]` / `[package].name`） | 任务管理器「详细信息」的「名称」列 |
+//! | **WebView2 子进程** | `msedgewebview2.exe --webview-exe-name=<宿主 exe 名>` | 详细信息里那一堆 `msedgewebview2.exe` |
+//!
+//! 第三项改不了——那是 Edge WebView2 运行时的宿主进程，任何用 WebView2 的应用
+//! （含 Electron、Windows 搜索框、微信输入法）都一样。能改的是前两项 + 让任务管理器
+//! 「应用」组显示我们的名字（见 `set_app_user_model_id`）。
+
+/// 窗口标题（T-053，2026-11-05）。
+///
+/// ⚠️ 本仓**有意**不与主仓 Electron 版对齐：这是实验仓，产品名带 `Work`
+/// 就是为了在任务栏 / Alt-Tab / 任务管理器里一眼分清「哪个是正式版、
+/// 哪个是实验壳」。同步主仓代码时**不要**把这个文件改回去。
+pub const WINDOW_TITLE: &str = "Wishful Work";
+
+/// 产品名：exe 的 `FileDescription` / `ProductName`、安装包显示名。
+pub const PRODUCT_NAME: &str = "Wishful Work";
+
+/// 可执行文件名，同时是 WebView2 `--webview-exe-name` 的取值。
+///
+/// ⚠️ 改这里必须同步 `Cargo.toml` 的 `[package].name`（或加 `[[bin]] name`），
+/// 否则 WebView2 报的宿主名与实际进程名不一致，`memory.rs` 的 `classify()` 会认错。
+///
+/// T-053：`wishful-claw-shell` → `wishful-work`，与主仓正式版进程名物理区分 ——
+/// 两个实例同时跑时在任务管理器里不再是一对同名进程。
+pub const EXE_NAME: &str = "wishful-work";
+
+/// Windows AppUserModelID。
+///
+/// 作用：任务管理器「应用」组、任务栏固定图标、Toast 通知都按 AUMID 归组。
+/// 不设的话，Windows 会按 exe 路径推断，出现「同一个应用显示成两个」的情况。
+///
+/// 格式约定 `公司.产品[.子组件]`。
+///
+/// T-053：`com.wishfulclaw.desktop` → `com.wishfulwork.desktop`。主仓那条注释
+/// 说「AUMID 一旦发布就不该再变」——那是针对**已发布的同一产品**；本仓是
+/// 独立实验壳，AUMID 必须与正式版不同，否则两个实例在任务管理器「应用」组
+/// 里归到一起，正是本次要避免的混淆。
+pub const APP_USER_MODEL_ID: &str = "com.wishfulwork.desktop";
+
+/// 设置当前进程的 AppUserModelID。
+///
+/// 只影响 Windows；其它平台是空操作。失败不致命（只是归组不生效），所以返回 `bool`
+/// 让调用方决定要不要记日志，而不是 panic。
+#[cfg(target_os = "windows")]
+pub fn set_app_user_model_id() -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    // 直接声明 FFI，不为这一个函数拉 `windows-sys` 依赖：
+    // 签名见 shell32!SetCurrentProcessExplicitAppUserModelID（Windows 7+）。
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+
+    let wide: Vec<u16> = std::ffi::OsStr::new(APP_USER_MODEL_ID)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // SAFETY: `wide` 以 NUL 结尾且在本调用期间存活，符合 API 对 LPCWSTR 的要求。
+    let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+    hr >= 0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_app_user_model_id() -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 标题与 Electron 版**有意不同**（T-053）：实验壳必须一眼可辨，防混。
+    #[test]
+    fn window_title_matches_electron() {
+        assert_eq!(WINDOW_TITLE, "Wishful Work");
+    }
+
+    /// AUMID 必须带点号（公司.产品），否则 Windows 归组行为不可预期。
+    #[test]
+    fn app_user_model_id_is_dotted() {
+        assert!(APP_USER_MODEL_ID.contains('.'), "AUMID 需要 公司.产品 形式");
+    }
+
+    /// exe 名不能带 `.exe` 后缀——WebView2 会自己拼。
+    #[test]
+    fn exe_name_has_no_extension() {
+        assert!(!EXE_NAME.ends_with(".exe"));
+    }
+
+    /// `tauri.conf.json` 的 `productName` 决定 exe 版本资源里的 `FileDescription`
+    /// 和安装包显示名。两边必须一致，否则任务管理器/安装向导里会出现两个不同的名字
+    /// ——改 `productName` 忘了改这里，是这类不一致最常见的来源。
+    #[test]
+    fn product_name_matches_tauri_conf() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json 应可解析");
+        assert_eq!(
+            conf["productName"].as_str(),
+            Some(PRODUCT_NAME),
+            "tauri.conf.json 的 productName 与 brand::PRODUCT_NAME 不一致"
+        );
+    }
+}

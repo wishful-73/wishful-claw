@@ -1,7 +1,78 @@
 # 开发进度
 
 > 进度总览：每个迭代一行（迭代号 + Tag + 日期 + 简述），明细见 `docs/progress/` 下对应文件。
-> 迭代收尾时：本表新增一行，并在 `docs/progress/` 创建 `v3-iter-{M}.md` 明细（格式见 `docs/dev-workflow.md`）。
+> 迭代收尾时：本表新增一行，并在 `docs/progress/` 创建对应明细（格式见 `docs/dev-workflow.md`）。
+
+> **本仓编号规则与主仓不同**：迭代 `w3-iter-{M}`、需求 `T-{NNN}`（Tauri 的 T，**固定三位补零**，从 `T-001` 起）、分支 `dev/w3-iter-{M}`。
+> 下文 v1 / v2 / v3 三张表是**从主仓带来的历史记录，本仓不再续写**；本仓的新迭代只进 `w3` 表。
+> ⚠️ v2-iter-29 那批 `T-1 ~ T-15` 是主仓的临时需求编号，**不补零**，与本仓的 `T-001` 起不是一套。
+> 权威见 `docs/iteration-naming.md`。
+
+## w3 迭代（本仓）
+
+> 本仓（wishful-work）自有迭代。主线先跑通 Tauri/Rust 壳，跑通前的改动不占迭代。
+
+| 迭代 | 分支 | 日期 | 简述 |
+|---|---|---|---|
+| — | — | — | 暂无（尚未开第一个 `w3-iter-1`） |
+
+> **跑通期的需求登记（2026-11-04）**：这几项属于「壳跑通」范围内，不占迭代号，直接记在本表下方。
+
+| 需求 | 状态 | 内容 |
+|---|---|---|
+| T-001 | ✅ | Electron 内存采样被 logLevel 过滤；Tauri 侧补 `diagnostics:memory` 真实快照 |
+| T-002 | ✅ | Tauri `memory.rs`：进程树采样 + WebView2 角色分类 + 5s/5min 监控 |
+| T-003 | ✅ | 任务板两处宽订阅（`DispatchDialog` / `TaskDetailPane`）改签名订阅 |
+| T-004 | ✅ | Tauri `log:*` 四个接口（`list-files` / `read-file` / `cleanup` / `write`） |
+| T-005 | ✅ | IPC 缺口量化：338 channel，显式 26，猜测命中 22，真缺口 236 → 见 `tauri-missing-channels.md` |
+| T-006 | ✅ | `fs:*` 21 个 + `shell:*` 2 个 + 3 个对话框；单测 8 个 |
+| T-007 | ✅ | **58 个 MessagePack 事件此前全部发裸 JSON**，渲染端一个也解不开；补 `events.rs` + 机械化校验脚本 |
+| T-008 | ✅ | `git:*` 32 个压到 5 个 worker 方法；`okMutation`/`fail` 形状逐字对齐；单测 9 个 |
+| T-009 | ✅ | 兜底猜测层加可观测性：WARN 落盘 + 按域计数 + 诊断面板暴露 `unhandledChannels` |
+| T-010 | ✅ | `web:fetch` 转发 + 字符串化 JSON 归一化（对齐 `normalizeNativeResult`） |
+| T-011 | ✅ | **双壳共写同一个 `index.db`**：数据目录改 `.wishful-claw-tauri`，加 `shell.lock` 单实例锁 |
+| T-012 | ✅ | `input-draft:*` 改本地文件实现；删掉 3 条指向不存在 worker 方法的错误映射 |
+| T-013 | ✅ | `cron:*` 数据库半边（list/add/update/delete/toggle + 行→对象还原）；调度器未做 |
+| T-014 | ✅ | **P0：`git::handle` 缺前缀守卫，吃掉 dispatch 后半段五层**；同时修正覆盖率分母（338 → 403） |
+| T-015 | ✅ | `api:request` 通用 HTTP 转发（reqwest + native-tls）；oauth/copilot/workbuddy 四处登录依赖 |
+| T-016 | ✅ | `update:*` 状态机外壳：拦住兜底猜测 + 明确失败文案；不做下载安装（发布系统独立工程） |
+| T-017 | ✅ | **内存实测定性：无持续泄漏**（强制 GC 后回落至基线以下）；shim 快速路径 + `toBase64` O(n²) 修复；详见 `tauri-memory-report.md` |
+| T-018 | ✅ | **品牌统一**：新增 `brand.rs` 作唯一真源；窗口标题 `心相智能助手` → `Wishful Claw`（与 Electron 对齐）；设 AppUserModelID 修任务栏归组 |
+| T-019 | ✅ | **WebView2 数据目录隔离**：显式 `data_directory(<data_dir>/webview)`，不再落到 `%LOCALAPPDATA%\com.wishfulclaw.desktop` |
+| T-020 | ✅ | **内存读数校准**：真因是采样时机（窗口后 56ms 就采，渲染进程还在解析 JS）而非权限；`FIRST_SAMPLE_DELAY=8s` 后与 PowerShell 逐进程吻合；worker 从进程表摘除去重；补 `PeakWorkingSetSize`；推翻并纠正「sysinfo 权限不足」的假结论 |
+| T-021 | ✅ | **采样节流**：渲染层对 `diagnostics:memory` 零调用，却每 5s 全树枚举一次（实测 39ms/次 = 0.78% 单核常驻）。改为面板读取后 60s 内才快采，否则只在 5 分钟落盘点采。实测 CPU 降到 0%，日志不断 |
+| T-022 | ✅ | **首次生产构建实测**：`vite build` → `dist-renderer` + `cargo build --release`。dev 176.5 MB vs prod 176.2 MB，**证伪「dev server 导致内存高」**；同时暴露 `index` chunk 5.37 MB、`setup` chunk 3.72 MB 的打包问题（应用层，独立需求） |
+| T-023 | ✅ | **编译警告清零**（2 → 0）：`reset_unhandled_summary` 加 `#[cfg(test)]`（生产无调用方）；`project_dir` 原本是死字段，改为在「worker pipe」日志里真实输出，顺手多一条可排查信息 |
+| T-024 | ✅ | **release 壳其实一直在加载 devUrl**（`custom-protocol` feature 从未启用 → `tauri::is_dev()` 恒真 → 永不内嵌前端资产）。`Cargo.toml` 补 `[features] custom-protocol`；`main.rs` 加编译期闸门（漏 feature 的非 debug 构建直接编译失败）；启动日志补打印 `tauri::is_dev()` 与 feature 状态。exe 5.4 MB → 9.49 MB，页面 URL 从 `127.0.0.1:5173` 变 `tauri.localhost` |
+| T-025 | ✅ | **首次拿到真实主界面内存曲线**（此前 176 MB 全是 SplashPage）：生产构建静置 420 s，renderer 232.7 → 228.2 MB、全树 800 → 753 MB，**无泄漏**；再静置后全树 **675.6 MB**。Electron 生产版同机 25 h：全树 ~1962 MB、主窗口 renderer 821 MB。dev 模式比生产多约 60 MB |
+| T-026 | ⬜ | **首屏 chunk 巨型单文件治理**（T-022 遗留）：`index` 5.15 MB 单文件，`MainLayout`（340 KB 源码）与 `SettingsPage`（674 KB）都是**静态 import**却互斥渲染。已用 sourcemap 定量（`gpt-tokenizer` 9.4%、`katex` 10.7%、`lucide-react` 10.5%），**尚未改 vite 配置**。`setup` 3.55 MB Monaco 已证实懒加载，非首屏开销 |
+| T-027 | ✅ | **为了分析塞进 exe 的 sourcemap 忘了拿掉**：诊断时手工用 `--sourcemap` 构建了 `dist-renderer`（67.8 MB，其中 51.4 MB 是 `.map`），Tauri 把它整个 Brotli 压缩嵌进 exe，19.4 MB 里约 10 MB 是 sourcemap。换成 `electron-vite build` 的干净产物（28.56 MB，0 个 map）后 **exe 19.40 → 10.51 MB**。根因是 `dist-renderer` **没有任何脚本负责生成**（`tauri.conf.json` 只声明 `frontendDist`），全靠手工敲命令 |
+| T-028 | ✅ | **`dist-renderer` 归位**（T-027 的根因修复）：新增 `scripts/build-frontend-tauri.mjs`（清旧产物 → vite build → 产物自检），`tauri.conf.json` 加 `beforeBuildCommand` 指向它，`npm run build:frontend:tauri` 可直接调。现在「产物里出现 `.map`」是**构建期断言**（exit 1），不再靠人记。实测：干净 123 文件/16.35 MB/0 map，`--sourcemap` 236 文件/67.80 MB/113 map 且带警告 |
+| T-029 | ✅ | **worker 是真凶，连推翻两个假设**：worker private(252 MB) > WS(161 MB) 的倒挂引出的调查。① **Server GC 假设伪**：default 与 `gcServer=0` 完全相同（空闲 13.9 MB / 10 线程），强制 `gcServer=1` 才 22.8 MB / 30 线程 ⇒ 默认就是 Workstation GC，所以设 `DOTNET_gcServer=0` 无效。② **AOT 假设也伪**：用安装版 AOT worker 做 A/B，`managed` 三次独立启动（Debug×2 + AOT×1）**全是 212.7 MB**，AOT 只省 23 MB 工作集。⇒ 那 212 MB 是**真实数据**，不是 JIT/GC 开销，**别再在构建方式上花时间**。另发现 Tauri 壳跑的是 Debug 托管 worker（`resolve_worker_path()` 找不到 AOT 就回退 `bin/Debug`）。详见 `tauri-memory-report.md` §5.10 |
+| T-030 | ⬜ | **【主仓应用层】Electron worker 托管堆 1060 MB 疑似泄漏**：`memory high role=worker pid=18300 managed=926.7MB`（11-04 10:34）→ `1062.9MB`（15:54），15 小时 +136 MB 且未回落；`heap` 908.9 → 1073.9 MB。**比整个 renderer（158–240 MB）还大，是本仓见到的最大单项**。属主仓范围，不在「跑通壳」内，需回主仓处理 |
+| T-031 | ✅ | **【P0】2–4 GB 暴涨定位到 Worker，不是 renderer**：`~/.wishful-claw-tauri-dev/logs/2026-11-05.log` 实测 `01:39:17 worker ws=158.9MB` → `01:44:34 ws=2053.1MB managed=1313.4 heap=1561.3 frag=767.4 [memory high]`，5 分钟涨 1.9 GB 且 5 分钟后仍是 2050.4 MB **不回落**。同期 renderer `peak=1207.7` 但 `ws=252.8` ⇒ **renderer 是可回收峰值，不是泄漏**。**修复**：`worker.rs:288` 的 `resolve_worker_path` 原来硬编码只找 `bin\Debug`，改为 `["Release","Debug"]` 优先序（保留 Debug 回退，开发流程不受影响）。实测基线 `managed` **212.7 → 177.1 MB**、`ws` 168.9 → 152.5、`frag` 17.5 → 15.5。详见 `project-analysis-2026-11-05.md` §7.1 |
+| T-032 | ⬜ | **【P0】截图 base64 在 Worker 里有 4–5 份并发副本**：`desktop-screenshot.ts:198` 生成 base64 → IPC 传输层一份 → `AgentRuntimeReverseRequests.cs:97` `result.Clone()` 深拷贝整棵树 → `AgentRuntimeDesktopExecutor.cs:205` `GetString` 再产一份新 string → `Encoding.cs:54` 写进 ArrayBufferWriter → `Encoding.cs:68` `RootElement.Clone()` 再深拷贝一次。反复截图 100 次 ≈ 450 MB 全落 LOH |
+| T-033 | ✅ | **【P0】Worker LOH 压缩策略**：`frag=767.4 MB` 说明回收后空洞不归还。**修复**：新增 `AgentRuntimeDesktopExecutor.RequestLohCompaction()`，在 `DesktopScreenshot` / `CaptureAppWindow` 两处返回点设 `GCSettings.LargeObjectHeapCompactionMode = CompactOnce`（**不主动 `GC.Collect`** —— 只交出许可，让运行时决定时机，跑完自动复位） |
+| T-034 | ✅ | **【P0】Worker GC 更积极归还内存**：**修复**：`WishfulClaw.Worker.csproj` 加 `<RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />`，已确认落进 `runtimeconfig.json`。取 5 不取 9（Worker 常驻，9 明显吃 CPU）；**未设 `HeapHardLimit`** —— Worker 与 Electron/WebView2 抢同一台机器内存，硬限会让大任务直接 OOM。⚠️ 踩坑：`RuntimeHostConfigurationOption` 是 **ItemGroup 元素**，放 `PropertyGroup` 里报 `MSB4066`。**另推翻 T-029 的一半结论** —— T-029 的「构建方式无关」针对空闲基线（`managed` 恒 212.7 MB），而 2–4 GB 是运行期峰值，与 LOH 压缩策略强相关；T-031 实测 Release 后 `managed` 212.7 → 177.1 MB |
+| T-035 | ⬜ | **【P1】meta 重复存储**：最大单条 meta 里 `toolCalls` 239 条/2.58 MB 与 `segments` 505 条/2.78 MB 是**同一批工具调用的两遍**。全库 `meta_bytes=450.6 MB` 中约 175 MB 是重复 |
+| T-036 | ⬜ | **【P1】`SessionSummaryPanel` 全量回退带 LIMIT**：全库 124 会话中 18 个有摘要，其中 **13 个摘要落在最近 5 轮内**（走内存路径），**仅 5 个**触发全量 `db/messages-list`（无 LIMIT 的 `SELECT *`），合计 meta 仅 12.3 MB（最大 6.3 MB）⇒ **不是 2–4 GB 主因，已降级**。触发条件不是「没摘要」，而是 `max_turn - last_summary_turn > 5`（压缩后又聊了 5 轮以上） |
+| T-037 | ⬜ | **【P1】`desktop:*` 在 Tauri 壳侧未实现** ⇒ 截图/点按在壳上不工作，「反复截图暴涨」场景只能在 Electron 侧复现 |
+| T-038 | ⬜ | **【P1】4 个 msgpack 通道未映射**：`db:messages:{list-locator,list-page,request-context,window-around}:msgpack`。`bridge.rs:87` 只映射了不带 `:msgpack` 后缀的版本，实测 invoke 返回 `byteLength: 1`（空载荷） |
+| T-039 | ✅ | **会话缓存驻留可观测**：`SystemModule.cs` 新增 `worker/session-cache`（`bridge.rs` 显式映射），返回 `sessionCount` / `totalWireMessages` / `topSessions`（最大 5 个）。配套 `SessionConversationManager.SnapshotSizes()` / `Count`。**实测空载 `sessionCount: 0`** —— 反向证实「纯切换会话不建条目」，滞留只来自**发过消息**的会话。探针：`.wishful-claw/notes/probe-session-cache.mjs` |
+| T-040 | ✅ | **【本轮最重要】`SessionConversationManager` 闲置淘汰**：原来 `Remove` 只在「删会话」和「subagent/goal 结束」两处调用，发过消息的会话**跑完后永远占着**（解析后对象 + wire JSON 两份）。原设计假设「压缩只重置单会话，总量不会太大」—— 单会话成立、**多会话累加不成立**：压缩让 A 变小，从不让 B 退出；空闲 2 小时仍占用就是这个缺口。**修复**：① `IdleEvictionMs = 2 小时`（对齐真实痛点，30 min 会把「切回去继续聊」变成一次全量 DB restore）② `MaxRetainedSessions = 8` 容量闸 ③ 两档分开：`Sweep(keepKey)` 挂 `GetOrCreate`（时间+容量），`SweepIdle()` 由 `Program.cs` 的 `Timer` **每 10 分钟后台独立跑**（**只查时间不查容量** —— 后台不该无声清掉用户正在读的老会话）。丢弃安全：`AgentLoop.cs:89` 的 `MessageCount == 0` 会从 DB 懒恢复，只丢 status bar 的 cache 计数。保护 `__subagent__` / `__goal__` / `__default__` |
+| T-041 | ✅ | **【P0】图片尺寸缓存钉死截图 data URL**：`use-image-display-src.ts` 的模块级 `imageDimensionCache = new Map<string, ImageDimensions>()` 永不淘汰，key 是 `src:${完整 data URL}` —— 一张截图钉住数 MB 直到进程退出，只换来 `{width,height}` 两个数。**修复**：新增 `shrinkCacheKey`（超 256 字符转摘要）+ 容量上限 200 条；`displaySrc` 处裸拼 `display:` 前缀统一走 `buildImageDimensionCacheKey` |
+| T-042 | ✅ | **【P0】图片 data URL 在 render 体内反复拼接**：`resolveImageBlockSource`（`lib/tools/image-block-source.ts`）每次调用都执行 `data:${mediaType};base64,${data}`，一张 2520×1680 截图 ≈ 670 KB 新字符串；`DesktopActionToolCard.tsx` 在 `images.map` 里逐次调用，**流式期间每个 token 都重拼**，且 `key` 直接用了这个巨大字符串。**修复**：新增 `resolveImageBlockSourceMemoized`（WeakMap 按 `source` 对象缓存），调用点全部切换：`DesktopActionToolCard`（`imageSources` 移进 `useMemo`，key 改 `image.source.filePath ?? index`）、`content-renderer.tsx`、`ImagePluginToolCard`、`ToolCallCard/utils.ts`、`BrowserToolCard` |
+| T-043 | ✅ | **会话缓存图片负载可观测**：`SessionConversation` 新增 `CountImagePayloadChars()` 统计 `_wireConversation` 里 image block 的 base64 字符总量；`SessionConversationManager` 加按图片计的入口；`SystemModule.SessionCacheSnapshot` 增 `TotalImagePayloadBytes` / `ImageHeavySessions`；`memory.rs` 的 worker 采样行追加 `sessions= wire= img=`。**实测空载 `sessions=0 wire=0 img=0.0MB`**。⚠️ 踩坑：`emit_log` 是**同步**函数、`capture` 才是 async，直接把 `capture_session_cache(worker).await` 写进 `emit_log` 报 E0425/E0728 —— 正确做法是在 `capture` 里取数存进 `Snapshot.session_cache`，`emit_log` 只读字段 |
+| T-045 | 🟡→✅ | （历史诊断记录，最终实现见下方第二条 T-045）**组包路径每轮把全会话图片重拼 5.13x**（口径已修正，见行尾）：`OpenAIChatRequestBuilder` 每轮把历史里所有 base64 图重新拼成 `data:` URL。逐项归因实测（20 张 × 599,036 字符）：`GetString(data)` 23.96 MB、嗅探 0 B、闸门校验 23.97 MB、拼 URL 23.96 MB，加上 `Utf8JsonWriter` 写入与 `Encoding.UTF8.GetString` 整包回 UTF-16 各一份，合计 122.87 MB / 载荷 23.96 MB = **5.13x**。**这是结构性成本，不是某一处的 bug** —— 每次「UTF8 → UTF16 → UTF8」都要整段复制一遍 1.2 MB。⚠️ **口径纠正**：上一版拿 `payload.Length`（UTF-16 字符数）当字节数去除分配量，把倍数报成 10.26x，**正好虚高了一倍**。`.NET string` 每字符 2 字节，UTF-8 口径 10.26x == UTF-16 口径 5.13x。**修法方向**：让 `BuildRequestBody` 直接产出 UTF-8 字节（它本来就从 `Utf8JsonWriter` 来），配 `ByteArrayContent` 免掉末尾那次整包转换 | 
+| T-046 | ⬜ | **【P1】单会话图片总量无上限**：`SessionConversation._wireConversation` 只增不减，截图结果原样进 wire，`ProviderContentHelpers` 只做格式校验不做历史裁剪。压缩时才占位化（`ContextCompression.ImagePlaceholder.cs`），两次压缩之间可以无限累加 |
+| T-047 | ✅ | **LOH / 累计分配指标接入 Rust 采样行**：`memory.rs` 的 `WorkerRow` 增 `large_object_heap_bytes` / `total_allocated_bytes`（读 `worker/memory` 快照的 `largeObjectHeapBytes` / `totalAllocatedBytes`，老 worker 缺字段时 `num()` 落 0、采样行整段省略不打印无意义的 `loh=0`）。采样行变为 `... frag=... sessions= wire= img= loh= alloc_total=`。**为什么数这两个**：managed/heap 是快照，分不清「老对象赖着」（真泄漏）和「每次操作分配一大块、用完就死」（分配风暴）——后者 GC 后能落回去但 LOH 反复被撑大；`alloc_total` 两次相减就是区间真实分配量，反复截图场景下一旦是「每张图 × 数倍」，分配点当场现形。cargo build + 63 项测试全绿。**注意**：正在跑的 dev 壳还是旧代码，重启后生效 | 
+| T-048 | ✅ | **`StripDataUrlPrefix` 零分配**：新增 `StripDataUrlPrefixSpan`，`DetectImageMediaTypeFromBase64` 改走 span + `stackalloc` + `Convert.TryFromBase64Chars`。**实测嗅探分配 0 B**（原为每张图两份 64 字符 string，量级小但确认归零）。踩坑：`ReadOnlySpan<char>` 没有 `Replace`（CS1929）；`Convert.FromBase64String` 只收 string，必须换 `TryFromBase64Chars` 才能真正零分配 | 
+| T-049 | ✅ | **【P0】`request_debug` 每轮把整份 body（含全部历史截图 base64）经 MessagePack → IPC 发给 renderer**：`OpenAIChatProvider.cs:46` 传 `body`，`AgentStreamMessagePackEmitter.cs:303` `WriteString("body", ...)` 全量序列化。而渲染层 `debug-store.ts` 非 dev 模式本来就把 body 整个剥掉、dev 模式也只留最新一条 —— **这条链路上没有任何消费者需要完整 body**，却每轮都在付全额带宽。**修复**：新增 `RequestDebugBodyTrimmer`（结构化裁剪：解析 → 超 8 KB 的字符串值换占位 → 重新序列化），三个 provider 全部接入。**实测 11,983,135 → 2,695 字符（0.02%），13 项断言全绿**。⚠️ 不能用硬截断 —— 那会把 JSON 截成非法形态，面板 `JSON.parse` 直接失败 |
+| T-050 | ✅ | **【P0】Tauri 壳对 `agent/stream` 做「解 MessagePack → 再编码」往返**：`worker.rs` 的 `dispatch` 先 `read_value` 建完整 `rmpv::Value` 树（每个 base64 字符串再复制一份），`main.rs:269` 又 `write_value` 编码回字节 —— 一整趟解码 + 一整趟编码，**只为拿回本来就在手上的字节**。会话里攒了截图时这帧十几 MB。**修复**：`EventSink` 增加原始字节参数，`dispatch` 对 `agent/stream` 走 `peek_event_name` 快路径（手写 MessagePack 游标，只读 map 头和 `event` 键，不建树），`main.rs` 直接 `base64::encode(raw)`。实测壳内**零重编码**。新增 6 个单测覆盖 map16 / str8 / 截断 / 各容器 skip |
+| T-051 | ✅ | **既有测试并发缺陷**（T-050 顺带发现）：`log.rs` 的 `unhandled_summary_aggregates_by_domain` 与 `unhandled_summary_sorts_by_count_desc` 共用进程级 static 且都调 `reset_unhandled_summary()`，cargo 默认并行跑测试 ⇒ **全量跑必挂一条、`--test-threads=1` 必过**。**修复**：加一把 `SUMMARY_LOCK` 把「reset + 断言」圈成临界区（不关并行，避免拖慢全部测试）。并行连跑 3 次全绿 |
+| T-052 | ✅ | **【P0】数据目录隔离从「靠自觉」改成「靠代码」**：从正在运行的正式版派生的 shell 继承 `WISHFULCLAW_DATA_DIR=C:\Users\<user>\.wishful-claw`，任何从这里起的 worker / 测试 / 探针都写 838 MB 真实库（11-05 一天内踩两次，T-044 只治了壳自身）。**三层固化，不依赖任何人记得**：① C# 侧 `WishfulClawDataDir` 新增实例身份（`WISHFULCLAW_INSTANCE_KIND`，未声明视为 prod）+ 源码树判据（上溯找 `src/runtime/WishfulClaw.sln`，源码树构建强制非 prod——声明 prod 也不信，因为那个声明多半是继承来的）+ 生产库自动改写到同级 `-dev`（stderr 留痕，不报错不阻断）；② 启动入口消毒：`dev-tauri.mjs` / `run-tests.mjs` 统一删掉继承的生产路径并声明 dev 身份；③ Electron 主进程 `native-worker.ts`（按 `app.isPackaged`）与 Rust 壳 `main.rs`（按 `is_dev`）显式喂身份。逃生舱 `WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1`（与 Electron S-293 同名同义）。新增回归 `WishfulClaw.DataDirGuardRegressionTests` 10 项全过（含「未声明身份 + 继承生产路径」这条最贴近真实事故的用例）。实测：继承正式库环境变量直接跑 exe ⇒ 自动落 `.wishful-claw-dev`；`npm run dev:tauri` ⇒ worker `dbPath=...\.wishful-claw-tauri-dev\index.db` |
+| T-045 | ✅ | **【P0】provider 组包路径的 base64 放大收口**：20 张截图（真实量级）每轮组包实测 **5.13x → 2.59x**（UTF-16 口径；早期误报 10.26x 是把 string.Length 当字节数，.NET string 是 UTF-16 每字符 2 字节）。**三层修复**：① 探测与写入合并——原写法 `HasImageBlock`（决定分支）+ `WriteToolImageParts`（写入）各自调判据，同一张图每轮取两遍 1.2 MB 的 data；改为 `BuildSendableImages` 一遍判完、结果列表直接喂写入侧。② 消灭 UTF-16 URL 中间串——`data:` 前缀与 base64 都是纯 ASCII，没必要先拼成 1.2 MB 的 UTF-16 string 再让 writer 整串转码；新增 `SendableImage`（载荷+媒体类型）+ `WriteDataUrlUtf8`（stackalloc 前缀 + ArrayPool 缓冲 + 逐字节截取，直写 `Utf8JsonWriter`）。③ `HasImageContent` 降级为「只判形态」——修前它对 `source.data` 调 `GetString` 只为判非空，白取一份 1.2 MB；现在只看 `ValueKind == String`，空串/脏图由 `BuildSendableImages` 筛（曾评估「降级判据」方案并放弃，见 T-045 旧记录——放弃的是削判据，这次削的是重复调用）。**回归**：RequestBuildAllocation 6 项 + ImageInput 62 + ImageMediaGate 38 + CompactionImagePlaceholder 26 + RequestDebugTrim 13 + SessionHistory 40 + MessageParts 68 + ProviderRejection 43 + ProviderHeader + JsonHelpers 28 + ReadImage 77 全绿 |
+| T-044 | ✅ | **【P0】dev 壳读到正式库**：`~/.wishful-claw-tauri-dev` 隔离失效，dev 壳加载了正式库。**根因两处，均在 `src/tauri/src/main.rs`**：① 宿主正式版注入的 `WISHFULCLAW_DATA_DIR` 被 `Start-Process cmd.exe` 继承到子进程；② `let data_dir = resolve_data_dir(is_dev)`（L172）**在设环境变量之前调用**，而 `resolve_data_dir` 第一件事就是读该变量（L486），后面再 `set_var` 已经晚；且 `if std::env::var(...).is_err()` 的判据是「变量存在就跳过」。**修复**：把 `resolve_data_dir(is_dev)` 移到覆盖之后 + 无条件覆盖 + 在 `resolve_data_dir` 内加运行时断言（dev 模式解析出正式目录直接失败退出）。**验证**：故意保留 `WISHFULCLAW_DATA_DIR=C:\Users\龚翼\.wishful-claw` 启动，壳正确落在 `-tauri-dev` |
 
 ## v1 迭代（MVP）
 

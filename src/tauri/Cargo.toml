@@ -1,0 +1,57 @@
+[package]
+name = "wishful-work"
+version = "1.0.6"
+edition = "2021"
+description = "Wishful Work (experiment) Tauri 2 shell — 真实应用（非样张）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# 生产构建的开关，不是可选项 —— 缺了它 `tauri::is_dev()` 恒为 true，
+# release 二进制照样去连 `tauri.conf.json` 的 `devUrl`（127.0.0.1:5173），
+# 而且 `app.rs` 里 `#[cfg(dev)]` 分支不会把前端资产编进 exe。
+# 症状：不开 dev server 就白屏，开了 dev server 才能用；且测出来的内存是
+# dev server 的代码量，不是真实产物。
+# 官方脚手架由 `tauri build` 自动传 `--features custom-protocol`，本仓是直接
+# 调 `cargo build`，所以必须在这里显式声明。
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rmpv = "1"
+base64 = "0.22"
+# 文件监听（fs:watch-dir / fs:watch-file）：对应 Electron 的 fs.watch + chokidar
+notify = "6"
+# glob / grep 的正则引擎：轻量版够用，比完整 regex 少一半二进制体积
+regex-lite = "0.1"
+# 目录选择 / 保存对话框：对应 Electron 的 dialog.showOpenDialog / showSaveDialog
+tauri-plugin-dialog = "2"
+# 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，
+# 读线程阻塞等数据时写线程的 WriteFile 会被挡死 —— 请求永远发不出去（S-306 踩过）。
+# `rt` + `macros` 只为单测里的 `#[tokio::test]` 提供运行时而加，不额外拉线程池。
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+# `api:request` 通用 HTTP 转发（T-015）：Electron 侧走 Chromium net 栈，
+# 壳侧用 reqwest。worker 的 `web/fetch` 顶不上 —— 它是 GET-only、只认 `urls` 数组、
+# 还会把 HTML 转成 markdown 并截断，而 oauth / copilot / workbuddy 要的是
+# POST + JSON body + 原始 statusCode/headers/body。
+# 默认 TLS 关掉，改用系统证书链：Windows 上 rustls 不读系统根证书，
+# 企业内网代理场景会直接失败。native-tls 对齐 Electron 的行为。
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "native-tls",
+    "gzip",
+    "brotli",
+    "deflate",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true
+panic = "abort"

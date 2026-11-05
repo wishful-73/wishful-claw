@@ -53,10 +53,14 @@ out/
 build_out
 release/
 dist-electron/
+# Tauri 壳的前端产物（scripts/build-frontend-tauri.mjs 生成，T-028）。
+# 注意 `dist/` 那条**不覆盖** `dist-renderer`，glob 认的是完整目录名，所以这里要单列。
+src/tauri/dist-renderer/
 !scripts/
 scripts/*
 !scripts/after-pack-remove-files.cjs
 !scripts/publish-aot-worker.mjs
+!scripts/build-frontend-tauri.mjs
 !scripts/zip-release.mjs
 !scripts/run-tests.mjs
 !scripts/site-stats.mjs
@@ -93,7 +97,7 @@ experiments/**/.probe/
 !experiments/tauri-shell/.probe/*.txt
 !experiments/tauri-shell/.probe/*.csv
 
-# Rust / Tauri 壳（`shell-tauri/`、`experiments/tauri-shell/`）：
+# Rust / Tauri 壳（`src/tauri/`、`experiments/tauri-shell/`）：
 # `target/` 是 cargo 产物（本机实测 3.6 GB / 单壳），`gen/schemas/` 是 tauri CLI 自动生成的 ACL
 # schema（`cargo build` / `tauri dev` 会重新生成）。两者都不入库。
 **/target/

@@ -55,10 +55,88 @@
    * （调用方紧接着 `decodeMessagePackPayload`）。所以这里不能把二进制
    * 当普通 JSON 传 —— JSON 会把 Uint8Array 摊成 `{0:...,1:...}`，
    * Rust 侧解出来是垃圾，前端还盼着解 MessagePack，整条链路必挂。
+   *
+   * ## 为什么要先做一次「有没有二进制」的预扫描（T-017）
+   *
+   * 原实现无条件深拷贝：即使 payload 只是 `{path: '...'}`、返回值只是一个
+   * 纯字符串，也要把整棵对象树重建一遍。实测 3000 次 `fs:read-file` 产生
+   * 约 84 MB 短命垃圾（≈28 KB/次），主因就是这两次无谓的全树重建
+   * （见 `docs/tauri-memory-report.md` §3.1）。
+   *
+   * 现在的做法：先用 `containsBinary` 走一遍只读扫描，
+   * **没有二进制就原样返回，一次分配都不做**。绝大多数 IPC 都走这条路。
+   * 只有真的带 `Uint8Array` / `ArrayBuffer`（MessagePack 载荷）时才进深拷贝分支。
+   *
+   * 为什么不缓存“上次有没有二进制”：payload 形状每次都可能不同，缓存命中率低，
+   * 反而增加状态。扫描是 O(n) 且不分配，够快。
    */
-  function revive(value) {
+  function containsBinary(value, depth) {
+    // 深度保护：IPC 载荷理论上不深，但错误对象可能带循环引用。
+    // 超过 32 层直接认为「可能有二进制」，交给深拷贝分支去处理。
+    if (depth > 32) {
+      return true
+    }
+    if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+      return true
+    }
     if (Array.isArray(value)) {
-      return value.map(revive)
+      for (let i = 0; i < value.length; i += 1) {
+        if (containsBinary(value[i], depth + 1)) {
+          return true
+        }
+      }
+      return false
+    }
+    if (value && typeof value === 'object') {
+      const keys = Object.keys(value)
+      for (let i = 0; i < keys.length; i += 1) {
+        if (containsBinary(value[keys[i]], depth + 1)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  /** 桥上是否有 `{ __mpBin }` 包装（回程方向）。 */
+  function containsMpBin(value, depth) {
+    if (depth > 32) {
+      return true
+    }
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        if (containsMpBin(value[i], depth + 1)) {
+          return true
+        }
+      }
+      return false
+    }
+    if (value && typeof value === 'object') {
+      if (typeof value.__mpBin === 'string') {
+        return true
+      }
+      const keys = Object.keys(value)
+      for (let i = 0; i < keys.length; i += 1) {
+        if (containsMpBin(value[keys[i]], depth + 1)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  function revive(value) {
+    // 快速路径：整棵树里没有 `{ __mpBin }` 就原样返回。
+    // 这一步省掉的是「为每个 IPC 调用重建整棵返回对象树」。
+    if (!containsMpBin(value, 0)) {
+      return value
+    }
+    return reviveDeep(value)
+  }
+
+  function reviveDeep(value) {
+    if (Array.isArray(value)) {
+      return value.map(reviveDeep)
     }
     if (value && typeof value === 'object') {
       if (typeof value.__mpBin === 'string') {
@@ -71,7 +149,7 @@
       }
       const out = {}
       for (const key of Object.keys(value)) {
-        out[key] = revive(value[key])
+        out[key] = reviveDeep(value[key])
       }
       return out
     }
@@ -79,17 +157,31 @@
   }
 
   function toBase64(bytes) {
-    let bin = ''
-    // 0x8000 是 String.fromCharCode.apply 的安全上限，再大就爆栈
+    // 0x8000 是 String.fromCharCode.apply 的安全上限，再大就爆栈。
+    //
+    // 原实现用 `bin += ...` 累加，是 O(n²)：每次 `+=` 都要把已有内容再拷一遍，
+    // 大 payload（`image:persist-chat`、`plugin-audio:append`）上会明显卡顿，
+    // 且中途产生的临时串全是短命垃圾。改成先收集到数组、最后一次 join ——
+    // 只分配一次最终串（T-017）。
     const CHUNK = 0x8000
+    const parts = []
     for (let i = 0; i < bytes.length; i += CHUNK) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK))
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK)))
     }
-    return btoa(bin)
+    return btoa(parts.join(''))
   }
 
   /** revive 的逆操作：Uint8Array / ArrayBuffer → `{ __mpBin }`。 */
   function dehydrate(value) {
+    // 快速路径，同 `revive`：没有二进制就不重建对象树。
+    // 这是 T-017 的主要收益点 —— 绝大多数 IPC 载荷是纯 JSON 对象。
+    if (!containsBinary(value, 0)) {
+      return value
+    }
+    return dehydrateDeep(value)
+  }
+
+  function dehydrateDeep(value) {
     if (value instanceof Uint8Array) {
       return { __mpBin: toBase64(value) }
     }
@@ -97,12 +189,12 @@
       return { __mpBin: toBase64(new Uint8Array(value)) }
     }
     if (Array.isArray(value)) {
-      return value.map(dehydrate)
+      return value.map(dehydrateDeep)
     }
     if (value && typeof value === 'object') {
       const out = {}
       for (const key of Object.keys(value)) {
-        out[key] = dehydrate(value[key])
+        out[key] = dehydrateDeep(value[key])
       }
       return out
     }
@@ -184,17 +276,37 @@
     log: (payload) => call('log:write', payload),
 
     /**
-     * Electron 下这是 preload 里同步取 process.memoryUsage()。
-     * Tauri 没有对等物：WebView2 的进程内存要从壳侧读，先返回 0 占位，
-     * 调用方（内存诊断面板）会自动降级。
+     * Electron 下这是 preload 里同步取 `process.memoryUsage()`。
+     *
+     * ## 为什么不能返回全 0（T-017）
+     *
+     * 原实现返回 `{rss:0, heapTotal:0, ...}` 占位，注释说「调用方会自动降级」。
+     * 实测 `docs/tauri-memory-report.md` §2.4：**renderer 的 RSS 在强制 GC 前后
+     * 能从 328 MB 掉到 198 MB**，这 130 MB 全是未回收垃圾。如果内存面板只看
+     * RSS，就会把一个健康进程报成持续泄漏 —— 我自己第一次就这么误判了。
+     *
+     * `performance.memory` 是 Chromium 提供的渲染侧真实数据（本壳运行在 WebView2
+     * 上，一定有）。它给的是**活对象**，和 `workingSetBytes`（含垃圾）放在一起看，
+     * 才能区分「GC 延迟」和「真泄漏」。
+     *
+     * ## 字段映射
+     *
+     * Electron 的 `process.memoryUsage()` 五个字段里，`rss` / `external` /
+     * `arrayBuffers` 在渲染侧**没有对等物**，保留 0 并在注释里说明，
+     * 而不是编一个数字出来 —— 编数字比缺字段更危险。
      */
-    getProcessMemory: () => ({
-      rss: 0,
-      heapTotal: 0,
-      heapUsed: 0,
-      external: 0,
-      arrayBuffers: 0
-    }),
+    getProcessMemory: () => {
+      const mem = typeof performance !== 'undefined' ? performance.memory : undefined
+      return {
+        // ⚠️ 渲染侧拿不到真实 RSS。要 RSS 请用 `diagnostics:memory`（走壳侧 sysinfo）。
+        rss: 0,
+        heapTotal: mem ? mem.totalJSHeapSize : 0,
+        heapUsed: mem ? mem.usedJSHeapSize : 0,
+        // ⚠️ 同上：external / arrayBuffers 在渲染侧无对等 API。
+        external: 0,
+        arrayBuffers: 0
+      }
+    },
 
     readLogs: (maxLines) => call('log:read', { maxLines: maxLines === undefined ? 500 : maxLines }),
 

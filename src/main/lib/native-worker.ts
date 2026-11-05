@@ -187,7 +187,11 @@ class NativeWorkerManager {
     const workerEnv: NodeJS.ProcessEnv = {
       ...process.env,
       WISHFULCLAW_DATA_DIR: resolvedDataDir,
-      [WISHFULCLAW_PROJECT_DIR_ENV]: resolveProjectDirName()
+      [WISHFULCLAW_PROJECT_DIR_ENV]: resolveProjectDirName(),
+      // T-051：显式声明实例身份。worker 侧据此拒绝「非 prod 却解析到生产库」——
+      // 该守卫必须由启动方喂身份，否则子进程只能靠猜（它只看得见环境变量，
+      // 而环境变量恰恰是从宿主进程原样继承来的，正是污染源）。
+      WISHFULCLAW_INSTANCE_KIND: app.isPackaged ? 'prod' : 'dev'
     }
     console.log('[Worker] data directory', resolvedDataDir)
     // Propagate the main process's log level so the Worker matches dev/prod

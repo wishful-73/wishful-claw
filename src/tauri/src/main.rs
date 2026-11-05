@@ -1,0 +1,544 @@
+// WishfulClaw Tauri 2 壳 —— 真实应用入口。
+//
+// 与 experiments/tauri-shell 的区别：那个是验证样张，只放测试页；
+// 这个加载主仓真实的 React 前端，并把 window.api 桥到同一个 C# worker。
+//
+// 启动顺序：判定 dev → 起 C# worker → 连 named pipe → 建主窗口并注入 shim。
+//
+// dev/生产的分界线与 Electron 侧一致（`app.isPackaged` 的等价物）：
+//   debug 构建，或显式 `WISHFUL_CLAW_SHELL_DEV=1`  ⇒ dev
+//   release 构建                                  ⇒ 生产
+// dev 用的是 `.wishful-claw-dev`，跟 electron-vite dev 那份库是同一条数据链路，
+// 所以两套壳可以交替打开同一个开发库，互不污染生产。
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod bridge;
+mod brand;
+mod cron;
+mod dialog;
+mod draft;
+mod events;
+mod fs;
+mod git;
+mod http;
+mod log;
+mod memory;
+mod reverse;
+mod updater;
+mod worker;
+
+use std::io::Write as _;
+use std::sync::{Arc, OnceLock};
+
+use base64::Engine as _;
+use bridge::AppState;
+use tauri::{Emitter, Manager};
+
+/// 数据目录名。与 `src/shared/data-dir.ts` / `project-dir.ts` 保持字面一致。
+///
+/// ⚠️ **Tauri 壳不能与 Electron 共用同一个目录**（T-011）。实测过：Electron 生产版
+/// 与本壳同时跑，两家各起一个 worker、同时打开同一个 `index.db`（838 MB，WAL），
+/// 日志还写进同一个 `logs/YYYY-MM-DD.log`，按 `[main]` 根本分不清是谁。
+///
+/// 所以这里加 `-tauri` 后缀做**物理隔离**。代价是两套壳各有一份会话库 ——
+/// 这正是想要的：本次是换壳验证，不是让两个壳共享状态。
+const DATA_DIR_NAME: &str = ".wishful-claw-tauri";
+const DEV_DATA_DIR_NAME: &str = ".wishful-claw-tauri-dev";
+
+/// 进程级单实例锁。持有到进程退出（`_guard` 由 `main` 持有）。
+///
+/// 为什么必须有：两个壳实例同时开同一个 `index.db` 时，SQLite 的 WAL 写事务会串行化，
+/// 表现不是立刻报错，而是**偶发卡顿 + 数据竞争**，事后极难归因。宁可启动就拒绝。
+static INSTANCE_GUARD: OnceLock<std::fs::File> = OnceLock::new();
+
+/// 拿数据目录的单实例锁；已被占用则返回占用进程信息。
+///
+/// 用 `create_new` 而不是「先 exists 再创建」：后者在两次系统调用之间有竞态窗口。
+fn acquire_instance_lock(data_dir: &std::path::Path) -> Result<(), String> {
+    if INSTANCE_GUARD.get().is_some() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| format!("无法创建数据目录 {}: {e}", data_dir.display()))?;
+    let lock_path = data_dir.join("shell.lock");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock_path)
+    {
+        Ok(mut file) => {
+            let _ = writeln!(
+                file,
+                "pid={} started={}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            );
+            let _ = INSTANCE_GUARD.set(file);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            // 上次崩溃留下的残锁：没有 owner 进程就是死锁文件，删掉重来。
+            // 判断方式只能是读 pid + 探测存活 —— 不做这一步，崩一次就再也起不来。
+            let stale = std::fs::read_to_string(&lock_path)
+                .ok()
+                .and_then(|content| {
+                    content
+                        .split_whitespace()
+                        .find_map(|kv| kv.strip_prefix("pid="))
+                        .and_then(|v| v.parse::<u32>().ok())
+                })
+                .map(|pid| !process_alive(pid))
+                .unwrap_or(true);
+            if stale {
+                let _ = std::fs::remove_file(&lock_path);
+                return acquire_instance_lock(data_dir);
+            }
+            Err(format!(
+                "数据目录 {} 已被另一个壳实例占用。\n\
+                 同时开两个壳会共写同一个 index.db，请先关掉另一个再启动。\n\
+                 确认没有其他实例时，删除 {} 后重试。",
+                data_dir.display(),
+                lock_path.display()
+            ))
+        }
+        Err(e) => Err(format!("无法创建锁文件 {}: {e}", lock_path.display())),
+    }
+}
+
+/// 探测进程是否存活。
+///
+/// 用 `sysinfo` 而不是 `windows-sys` 的 `OpenProcess`：sysinfo 已经是依赖，
+/// 而判断一个 pid 存活是否真的要为它多引一个 crate —— 多一个直接依赖就多一份
+/// 版本冲突的维护成本，换不来任何行为差异。
+fn process_alive(pid: u32) -> bool {
+    let Ok(mut sys) = sysinfo::System::new() else {
+        // 拿不到系统句柄时保守判定「还活着」：宁可让用户手工删锁文件，
+        // 也不要误判成死的、两个实例同时开同一个库。
+        return true;
+    };
+    let target = sysinfo::Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[target]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    sys.process(target).is_some()
+}
+
+/// 把 MessagePack 值包成 Tauri 能发的事件 payload：`{__mpBin: base64}`。
+///
+/// 渲染端 `api-shim.js` 的 `revive` 见到 `__mpBin` 就还原成 `Uint8Array`，
+/// 而 `ipcClient.on` 对 MessagePack 事件**无条件**走 `decodeMessagePackPayload`，
+/// 所以这里必须是真字节，不能是 JSON 对象。
+fn encode_mp_bin(value: &rmpv::Value) -> Option<serde_json::Value> {
+    let mut bytes = Vec::new();
+    if let Err(e) = rmpv::encode::write_value(&mut bytes, value) {
+        worker::log_line(&format!("事件重编码失败: {e}"));
+        return None;
+    }
+    Some(serde_json::json!({
+        "__mpBin": base64::engine::general_purpose::STANDARD.encode(&bytes)
+    }))
+}
+
+fn main() {
+    // 编译期闸门：release 构建必须带 `custom-protocol`。
+    //
+    // 2026-11-04 实测踩过的坑：`Cargo.toml` 漏声明该 feature 时，`cargo build --release`
+    // 照样成功、日志照样打印「模式: 生产」，但 Tauri 内部 `cfg(dev)` 为真 ——
+    // 窗口去连 `tauri.conf.json` 的 `devUrl`（127.0.0.1:5173），前端资产根本不编进 exe。
+    // 症状是「不开 dev server 就白屏」「测出来的内存是 dev server 的」，而且没有任何报错。
+    // 这种沉默的错必须变成编译失败，不能靠人记得。
+    #[cfg(all(not(debug_assertions), not(feature = "custom-protocol")))]
+    compile_error!(
+        "release 构建缺 custom-protocol feature：请用 `cargo build --release --features custom-protocol`，\
+         否则壳会连 devUrl 而不是加载 dist-renderer"
+    );
+
+    // 必须在建窗口之前设：任务管理器「应用」组、任务栏固定图标、Toast 通知都按
+    // AppUserModelID 归组，晚设会让 Windows 先按 exe 路径推断出一个临时组，
+    // 表现就是「同一个应用在任务管理器里出现两项」。
+    if !brand::set_app_user_model_id() {
+        // 不致命：只是归组不生效，不该挡启动。
+        eprintln!("[brand] SetCurrentProcessExplicitAppUserModelID 失败，任务栏归组可能异常");
+    }
+
+    let is_dev = resolve_is_dev();
+    let project_dir = if is_dev { DEV_DATA_DIR_NAME } else { DATA_DIR_NAME };
+
+    // worker 继承本进程环境（`Command` 默认继承），所以在这里设一次就够 ——
+    // Electron 侧也是把这两个变量塞进 spawn 的 env，C# 一个字都不用改。
+    //
+    // T-044（2026-11-05）：这里**必须是覆盖，不能是「不存在才设」**，
+    // 而且**必须在 `resolve_data_dir` 之前**。两条都是踩出来的：
+    //
+    // 从正在运行的正式版 Wishful Claw 派生出来的终端里跑 `npm run dev:tauri` 时，
+    // 壳会继承宿主进程的 `WISHFULCLAW_DATA_DIR=C:\Users\<user>\.wishful-claw`。
+    // 原来写成 `if var().is_err()` ⇒ 变量存在就跳过 ⇒ **dev 壳直接读正式库**
+    // （838 MB、真实会话、真实 API 配置）。更糟的是 `resolve_data_dir` 排在前面、
+    // 它自己也读这个变量，于是 `data_dir` 早就定成正式目录，后面再 set_var 也来不及
+    // —— 日志、单实例锁、WebView2 数据目录、worker 环境全跟着走正式库。
+    //
+    // dev 模式的隔离目录是**物理隔离**的一部分（见 DATA_DIR_NAME 注释），
+    // 不该被继承来的环境变量旁路掉。要让 worker 指向别处，显式设
+    // `WISHFUL_CLAW_DEV_DATA_DIR`，那是有意的行为。
+    if is_dev {
+        let override_dir = std::env::var("WISHFUL_CLAW_DEV_DATA_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty());
+        let dev_dir = match override_dir {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => match home_dir() {
+                Some(home) => home.join(DEV_DATA_DIR_NAME),
+                None => std::path::PathBuf::from(DEV_DATA_DIR_NAME),
+            },
+        };
+        std::env::set_var("WISHFULCLAW_DATA_DIR", &dev_dir);
+        std::env::set_var("WISHFULCLAW_PROJECT_DIR", DEV_DATA_DIR_NAME);
+    }
+
+    // T-051（2026-11-05）：**由启动方声明实例身份**，worker 侧据此拒绝越界。
+    //
+    // 为什么不能省 —— worker 只看得见环境变量，而环境变量正是从宿主进程继承来的，
+    // 也就是说「污染源」和「判断依据」是同一个东西。只靠 worker 自查永远查不出
+    // 「我本来是 dev，却被塞了 prod 的路径」。身份必须由**知道自己是谁**的一方喂进来：
+    // 这里知道（`is_dev`），Electron 主进程也知道（`app.isPackaged`）。
+    //
+    // 打包版同样显式写 prod：不写就是「未声明」，而未声明在 C# 侧按 prod 处理 ——
+    // 显式写一遍，将来默认值变了也不会静默错位。
+    std::env::set_var(
+        "WISHFULCLAW_INSTANCE_KIND",
+        if is_dev { "dev" } else { "prod" },
+    );
+
+    let data_dir = resolve_data_dir(is_dev);
+
+    // 日志尽早初始化：启动阶段（找 worker、连 pipe、建窗口）恰恰是最需要留痕的一段，
+    // 晚一步就等于把失败现场丢了。
+    log::init(&data_dir);
+
+    if std::env::var("WISHFUL_CLAW_LOG_LEVEL").is_err() {
+        // 与 Electron 一致：dev 用 info，打包版用 warn
+        std::env::set_var("WISHFUL_CLAW_LOG_LEVEL", if is_dev { "info" } else { "warn" });
+    }
+
+    log::log_line(&format!(
+        "{} {} 启动｜模式: {}（tauri::is_dev={}，custom-protocol={}），项目数据目录: {}，全局数据目录: {}",
+        brand::PRODUCT_NAME,
+        env!("CARGO_PKG_VERSION"),
+        if is_dev { "dev" } else { "生产" },
+        // 诊断用：`is_dev` 是本壳自己的判定，`tauri::is_dev()` 才是决定窗口加载
+        // devUrl 还是 dist-renderer 的那个。两者不一致时日志一眼就能看出来。
+        tauri::is_dev(),
+        cfg!(feature = "custom-protocol"),
+        project_dir,
+        std::env::var("WISHFULCLAW_DATA_DIR").unwrap_or_else(|_| "(worker 默认)".into())
+    ));
+
+    let dev_url = std::env::var("WISHFUL_CLAW_DEV_URL").ok().filter(|v| !v.trim().is_empty());
+
+    tauri::Builder::default()
+        // 目录 / 文件选择对话框（`fs:select-*`）。插件必须在 builder 阶段注册，
+        // 漏了它 `app.dialog()` 会 panic —— 不是编译错误，是运行时才炸。
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![bridge::bridge_invoke])
+        .setup(move |app| {
+            // ── 0. 单实例锁：必须在起 worker 之前 ──
+            //
+            // worker 一启动就会打开 `index.db`，那之后再检测「已被占用」已经晚了 ——
+            // 库已经有两个写入者（T-011）。放在 `setup` 里是因为这里才有 `app` 句柄，
+            // 而 release 构建没有控制台，必须弹窗才能让用户看见原因。
+            if let Err(e) = acquire_instance_lock(&data_dir) {
+                log::log_line(&format!("启动中止: {e}"));
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                app.dialog()
+                    .message(e)
+                    .title(&format!("{} 无法启动", brand::WINDOW_TITLE))
+                    .kind(MessageDialogKind::Error)
+                    .blocking_show();
+                std::process::exit(1);
+            }
+
+            // ── 1. 起 worker，把事件转成 Tauri event 推给前端 ──
+            //
+            // 反向请求（browser / 桌面 / 审批 / 渲染端工具…）是 worker 用**事件**发上来的，
+            // 但 worker 会一直 await 回执，而回执只能由壳以 `agent/reverse-response`
+            // **请求**送回。sink 必须在 worker 之前构造，所以先留一个槽、等 worker 起来回填。
+            let worker_slot: Arc<OnceLock<Arc<worker::Worker>>> = Arc::new(OnceLock::new());
+            let slot_for_sink = Arc::clone(&worker_slot);
+
+            let handle = app.handle().clone();
+            let sink: worker::EventSink = Arc::new(move |event: String, frame: rmpv::Value, raw: &[u8]| {
+                // `agent/stream` 必须原样送 MessagePack 字节：渲染层
+                // `agent-stream-receiver.ts` 订阅 `agent:stream:msgpack`，拿到的就是
+                // 原始字节，自己用 decodeMulti 拆 envelope（一次 IPC 可以拼多个）。
+                // Tauri 的 event payload 只能是 JSON，所以包成 `{ __mpBin: base64 }`，
+                // 由 shim 的 revive 在渲染层还原成 Uint8Array。
+                //
+                // T-050（2026-11-05）：直接用 `worker.rs` 递上来的**原始字节**，
+                // 不再把 `frame` 重新 `write_value` 编码一遍。这条帧可以到十几 MB
+                // （会话里攒了截图时），而 `dispatch` 已经为它跳过了解码整棵树 ——
+                // 再编码回去就是纯白做。`frame` 在这条分支上按约定是 `Nil`。
+                if event == "agent/stream" {
+                    let payload = serde_json::json!({
+                        "__mpBin": base64::engine::general_purpose::STANDARD.encode(raw)
+                    });
+                    if let Err(e) = handle.emit("agent:stream:msgpack", payload) {
+                        worker::log_line(&format!("emit agent:stream 失败: {e}"));
+                    }
+                    return;
+                }
+
+                // 反向请求必须回执，否则 worker 永久 await —— 见 reverse.rs。
+                if event == "agent/reverse-request" {
+                    reverse::handle_reverse_request(&handle, &slot_for_sink, &frame);
+                    return;
+                }
+
+                // 事件留痕：Electron 侧靠主进程的分发表分发，壳这边全靠这几行日志判断
+                // 「卡在哪一步」。stream 已经提前 return，这里频率很低，不会刷屏。
+                worker::log_line(&format!("事件 {event}"));
+
+                // 其余事件：worker 侧用 `/`（`global/task-changed`），渲染层订阅用
+                // `:`（`global:task-changed`）—— 与 Electron 主进程的转发口径一致。
+                //
+                // ⚠️ 必须区分「MessagePack 事件」和「普通 JSON 事件」：
+                // 渲染端 `ipcClient.on` 对名单内的 channel 会订阅 `xxx:msgpack` 并
+                // **无条件按 MessagePack 解码**。发裸 JSON 它解不开，而且不报错 ——
+                // 表现就是「实时推送全都不更新」。名单见 `events.rs`。
+                let name = events::to_renderer_event(&event);
+                let params = match &frame {
+                    rmpv::Value::Map(entries) => entries
+                        .iter()
+                        .find(|(k, _)| k.as_str() == Some("params"))
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_else(|| rmpv::Value::Map(vec![])),
+                    _ => rmpv::Value::Nil,
+                };
+                let payload = if events::is_messagepack_event(&event.replace('/', ":")) {
+                    match encode_mp_bin(&params) {
+                        Some(p) => p,
+                        None => return,
+                    }
+                } else {
+                    bridge::mp_to_json(&params)
+                };
+                if let Err(e) = handle.emit(&name, payload) {
+                    worker::log_line(&format!("emit `{name}` 失败: {e}"));
+                }
+            });
+
+            let worker = match worker::Worker::start(sink) {
+                Ok(w) => {
+                    // 回填给 sink：反向请求回执要用它发 `agent/reverse-response`。
+                    let _ = worker_slot.set(Arc::clone(&w));
+                    worker::log_line("worker 就绪");
+                    w
+                }
+                Err(e) => {
+                    // 起不来也要把窗口开出来 —— 前端会显示连接失败，
+                    // 比一个黑屏没有任何信息强。
+                    worker::log_line(&format!("worker 启动失败: {e}"));
+                    return Err(Box::new(std::io::Error::other(e)));
+                }
+            };
+
+            // 内存观测：**不能**在这里起。此刻 WebView2 还没创建（窗口在下面才建），
+            // 采样只能抓到壳 + worker + conhost 三个进程，`memory total` 实测只有
+            // 121 MB —— 比真实值（约 620 MB）少了 80%。首轮数据一旦落盘，
+            // 5 分钟内不会重写，排查时就会拿这个假数字当基线。
+            //
+            // 真正的起点在窗口构建完成之后（`log::log_line("主窗口已创建")` 附近）。
+            let memory = Arc::new(memory::Latest::new());
+
+            // 提前算好：`data_dir` 下面会被 `app.manage` 移走，之后借不到。
+            let webview_data_dir = data_dir.join("webview");
+
+            app.manage(AppState {
+                worker,
+                is_dev,
+                project_dir: project_dir.to_string(),
+                data_dir,
+                reverse: reverse::ReversePending::new(),
+                memory,
+                watchers: fs::Watchers::new(),
+            });
+
+            // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
+            let url = match dev_url.as_deref() {
+                Some(u) => tauri::WebviewUrl::External(
+                    u.parse().map_err(|e| format!("WISHFUL_CLAW_DEV_URL 非法: {e}"))?,
+                ),
+                None => tauri::WebviewUrl::App("index.html".into()),
+            };
+
+            let shim = include_str!("../shim/api-shim.js")
+                .replace("__WISHFUL_PROJECT_DIR__", project_dir)
+                .replace("__WISHFUL_IS_DEV__", if is_dev { "true" } else { "false" });
+
+            let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
+                .title(brand::WINDOW_TITLE)
+                .inner_size(1440.0, 940.0)
+                .min_inner_size(960.0, 640.0)
+                // WebView2 的用户数据目录（Cache / Local Storage / IndexedDB / Cookies）。
+                //
+                // 不显式给的话，Tauri 会回落到 `app_local_data_dir()`，也就是
+                // `%LOCALAPPDATA%\com.wishfulclaw.desktop`——**与 WISHFULCLAW_DATA_DIR
+                // 完全脱钩**（见 tauri 2.12.5 src/manager/webview.rs 的 "in `windows`,
+                // we need to force a data_directory"）。后果是：拿隔离数据目录做测试时，
+                // 浏览器侧的 IndexedDB / localStorage 仍然读写同一个真实目录，测试互相污染。
+                //
+                // 放到 `<data_dir>/webview` 后，隔离目录才真的是「整套隔离」。
+                .data_directory(webview_data_dir)
+                // 调试端口：只在**显式**给了 `WISHFUL_CLAW_CDP_PORT` 时开，
+                // 不按 dev/prod 自动开 —— 默认暴露 CDP 等于把渲染层完全交给本机
+                // 任何进程，生产构建更不能有这个口子。
+                //
+                // 用来验「RSS 高是真泄漏还是惰性 GC」：CDP 能直接
+                // `HeapProfiler.collectGarbage` 拿活对象大小（`--js-flags=--expose-gc`
+                // 是 Wry 默认带的，不用额外配）。
+                // 居中放置：不指定位置时 Windows 会把窗口丢在左上角
+                .center()
+                // 前端自带 TitleBar + WindowControls（Electron 侧是 frame: false），
+                // 留着系统边框就是多一层窗体头。
+                .decorations(false)
+                .initialization_script(&shim);
+
+            // 只有显式要了调试端口才碰 `additional_browser_args` ——
+            // 传空串同样会覆盖 Wry 默认值（`Some("")` 不走 `unwrap_or_else`）。
+            if let Some(args) = cdp_browser_args() {
+                log::log_line(&format!("WebView2 额外参数: {args}"));
+                window_builder = window_builder.additional_browser_args(&args);
+            }
+
+            let window = window_builder.build()?;
+
+            // ── 3. 最大化状态变化推给前端，驱动 WindowControls 的图标切换 ──
+            let emitter = window.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Resized(_)) {
+                    if let Ok(maximized) = emitter.is_maximized() {
+                        let _ = emitter.emit("window:maximized", maximized);
+                    }
+                }
+            });
+
+            log::log_line("主窗口已创建");
+
+            // 到这里 WebView2 的进程才齐（浏览器 / GPU / 网络 / 存储 / 渲染）。
+            // 监控放在窗口之后，首轮采样就是完整画像，不会把 121 MB 当成基线。
+            if let Some(state) = app.try_state::<AppState>() {
+                log::log_line(&format!(
+                    "worker pipe: {}｜当前项目目录: {}",
+                    state.worker.endpoint(),
+                    state.project_dir
+                ));
+                memory::start_monitor(
+                    Arc::clone(&state.memory),
+                    Arc::clone(&state.worker),
+                    state.data_dir.clone(),
+                );
+            } else {
+                log::log_line("内存监控未启动：AppState 不可用");
+            }
+
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Tauri 启动失败");
+}
+
+// ───────────────────────── 反向请求 ─────────────────────────
+//
+// worker → 壳的反向请求分三路（渲染端 / 主进程 method / 桌面控制），全部落在
+// `reverse.rs`；本文件只负责把事件转过去。为什么必须保证回执，见那个文件的模块注释。
+
+/// WebView2 的额外启动参数。
+///
+/// ⚠️ **这是「整体覆盖」，不是「追加」。**
+/// `wry 0.57.1/src/webview2/mod.rs:308` 用的是
+/// `pl_attrs.additional_browser_args.unwrap_or_else(|| 默认值)` —— 只要这里
+/// 返回一个非空字符串，Wry 的默认值就全部作废。所以下面必须先原样抄回它的三段，
+/// 否则会静默丢掉「禁用 mini menu / PDF OOUI / SmartScreen」和 autoplay 策略，
+/// 表现为「菜单突然冒出来 / 自动播放失效」，且不报任何错。
+///
+/// 返回空串时 `unwrap_or_else` 仍会走默认分支吗？不会 —— 空串是 `Some("")`。
+/// 所以**不加参数时不要调用 `additional_browser_args`**，由调用方判空。
+fn cdp_browser_args() -> Option<String> {
+    let port = std::env::var("WISHFUL_CLAW_CDP_PORT").ok()?;
+    let port = port.trim();
+    if port.is_empty() {
+        return None;
+    }
+    // 抄回 Wry 默认值（见函数注释），再挂调试端口。
+    Some(format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --autoplay-policy=no-user-gesture-required \
+         --remote-debugging-port={port}"
+    ))
+}
+
+/// debug 构建即 dev；release 构建可用环境变量强制成 dev（做灰度验证时用）。
+fn resolve_is_dev() -> bool {
+    if cfg!(debug_assertions) {
+        return true;
+    }
+    matches!(
+        std::env::var("WISHFUL_CLAW_SHELL_DEV").as_deref(),
+        Ok("1") | Ok("true")
+    )
+}
+
+/// 数据目录绝对路径。环境变量优先（main 里 dev 模式已经设过一次），
+/// 否则回落 `%USERPROFILE%\.wishful-claw[-dev]`。settings / ai-provider 这些
+/// 落盘能力都挂在这下面，必须与 Electron 侧同一份，否则两套壳读到两套配置。
+fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
+    let dir = match std::env::var_os("WISHFULCLAW_DATA_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => {
+            let name = if is_dev {
+                DEV_DATA_DIR_NAME
+            } else {
+                DATA_DIR_NAME
+            };
+            home_dir()
+                .map(|home| home.join(name))
+                .unwrap_or_else(|| std::path::PathBuf::from(name))
+        }
+    };
+
+    // T-044（2026-11-05）：dev 模式下踩到正式库就直接拒绝启动。
+    //
+    // 前面已经强制把 `WISHFULCLAW_DATA_DIR` 覆盖成隔离目录，理论上走不到这里；
+    // 但这条守卫值得留着 —— 一旦哪天顺序又被调回去，或者有人加了别的分支，
+    // 结果不是「悄悄读写 838 MB 的真实会话」，而是一行明确的错误。
+    // 两个壳同时打开同一个 index.db 的代价（WAL 串行、偶发卡顿、数据竞争）
+    // 比启动失败难查得多。
+    if is_dev {
+        if let Some(home) = home_dir() {
+            let real_dir = home.join(DATA_DIR_NAME);
+            if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&dir), std::fs::canonicalize(&real_dir)) {
+                if a == b {
+                    eprintln!(
+                        "[shell] 拒绝启动：dev 模式解析到正式数据目录 {}。\
+                         这是隔离失效的信号，请检查 WISHFULCLAW_DATA_DIR / WISHFUL_CLAW_DEV_DATA_DIR。",
+                        dir.display()
+                    );
+                    std::process::exit(2);
+                }
+            }
+        }
+    }
+
+    dir
+}
+
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+}

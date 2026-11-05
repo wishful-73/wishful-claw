@@ -130,6 +130,32 @@ public sealed class SessionConversation
     }
 
     /// <summary>
+    /// T-040（2026-11-05）：最后一次被访问的单调时间戳（`Stopwatch.GetTimestamp()`）。
+    ///
+    /// `SessionConversationManager` 是进程级 static 字典，普通切换会话不会释放 ——
+    /// 用户切过的每个会话都留着「解析后对象 + wire JSON」两份。淘汰需要一个
+    /// 「这块多久没用了」的判据，用单调时钟而不是 `DateTime`：不受系统时间调整影响。
+    /// </summary>
+    private long _lastTouched = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    /// <summary>T-040：标记刚刚被访问过（LRU 淘汰用）。</summary>
+    public void Touch()
+    {
+        Interlocked.Exchange(ref _lastTouched, System.Diagnostics.Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>T-040：距上次访问过了多少毫秒。</summary>
+    public double IdleMilliseconds
+    {
+        get
+        {
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+            var then = Interlocked.Read(ref _lastTouched);
+            return (now - then) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+    }
+
+    /// <summary>
     /// Monotonically increasing version, bumped on every mutation.
     /// Useful for detecting whether the conversation changed between two snapshots.
     /// </summary>
@@ -439,6 +465,50 @@ public sealed class SessionConversation
         lock (_lock)
         {
             return _wireConversation;
+        }
+    }
+
+    /// <summary>
+    /// T-043（2026-11-05）：wire 层里图片 base64 的字符总量（近似字节量）。
+    ///
+    /// **为什么要单独数它**：截图工具的结果是 `[{"type":"image","source":
+    /// {"type":"base64","data":"…几百 KB…"}}]`，这段内容必须原样留在对话里给模型看
+    /// （落库时渲染层会剥掉，worker 不能剥）。于是它成了「一个发了很多次消息的会话
+    /// 内部为什么能占到 GB」最直接的嫌疑人，而 `MessageCount` 完全看不出这一点。
+    ///
+    /// **为什么不用 `JsonDocument.Parse`**：那会为每条消息重新建一棵 DOM，
+    /// 局部性极差，一张 3 MB 的图 parse 一次就多一份 3 MB —— 诊断函数不该比被诊断的
+    /// 东西还贵。这里只做 `GetRawText()`（`JsonElement` 在解析输入流时已持有原文切片）
+    /// 加一次 `IndexOf`，命中数量级足够定位。
+    ///
+    /// 判据是 `"base64"` 与 `"data"` 同时出现：只有 image 源才有这个组合，
+    /// 而普通文本几乎不会同时出现这两个词（工具输出里偶尔会有，属可接受的噪声）。
+    /// </summary>
+    public long CountImagePayloadChars()
+    {
+        lock (_lock)
+        {
+            long total = 0;
+            foreach (var message in _wireConversation)
+            {
+                string raw;
+                try
+                {
+                    raw = message.GetRawText();
+                }
+                catch (Exception)
+                {
+                    // 已释放的 JsonElement 等异常不影响诊断，跳过这一条。
+                    continue;
+                }
+
+                // 廉价的预筛：没有 base64 出现的消息立刻跳过，避免对纯文本消息做二次扫描。
+                if (raw.IndexOf("\"base64\"", StringComparison.Ordinal) < 0) continue;
+
+                // 到这里才算真正带图的消息：整条消息的字符数就是它的内存占用上界。
+                total += raw.Length;
+            }
+            return total;
         }
     }
 }

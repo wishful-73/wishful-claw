@@ -18,7 +18,28 @@
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <EventSourceSupport>false</EventSourceSupport>
     <MetricsSupport>false</MetricsSupport>
+
+    <!--
+      T-034（2026-11-05）：GC 策略兜底。
+
+      背景：截图 base64（670KB~7MB）全部直接进 LOH，而 LOH 默认不压缩。实测 Tauri 壳上
+      Worker 5 分钟从 158.9MB 涨到 2053.1MB（frag=767.4MB），且之后完全不回落，
+      整树一度到 3.0GB。
+
+      1. `GCConserveMemory=5`（0~9）：让 GC 更愿意在内存压力下做完整回收/压缩。
+         取 5 是折中 —— 9 会明显吃 CPU，1 基本等于默认。
+      2. `HeapHardLimitPercent` 不设：本仓是桌面 Agent，Worker 与 Electron/WebView2
+         抢同一台机器的内存，硬上限设死会让大任务直接 OOM 崩溃。先在「更积极回收」
+         这一档解决，不行再收紧。
+
+      这两项写进 csproj 的 RuntimeHostConfigurationOption 后，会自动落进
+      `WishfulClaw.Worker.runtimeconfig.json`，对 JIT 与 AOT 两种发布都生效。
+    -->
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WishfulClaw.Contracts\WishfulClaw.Contracts.csproj" />

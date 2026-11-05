@@ -44,6 +44,32 @@ TaskScheduler.UnobservedTaskException += (_, e) =>
 try
 {
     var endpoint = WorkerEndpoint.Parse(args);
+
+    // T-040（2026-11-05）：会话缓存的后台清扫。
+    //
+    // 为什么需要独立定时器：`SessionConversationManager.Sweep` 挂在 `GetOrCreate` 里，
+    // 而没有新消息进来时就永远不会被调用 —— 用户空闲 2 小时，那条会话照样占着几百 MB。
+    // 「挂着不动时把内存还回去」这件事，只能由后台时钟驱动，不能指望下一次请求。
+    //
+    // 用 `System.Threading.Timer` 而不是把 await 塞进主循环：主循环是 IPC 读循环，
+    // 任何阻塞都会拖慢所有工具调用。每 10 分钟扫一次 —— 阈值是 2 小时，粒度 10 分钟
+    // 足够，扫描本身只是遍历一个通常个位数的字典。
+    using var sessionCacheSweeper = new Timer(
+        _ =>
+        {
+            try
+            {
+                SessionConversationManager.SweepIdle();
+            }
+            catch (Exception ex)
+            {
+                WorkerLog.Warn($"session cache sweep failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        },
+        null,
+        TimeSpan.FromMinutes(1),
+        TimeSpan.FromMinutes(10));
+
     await WorkerHost.CreateDefault(endpoint).RunAsync();
     return 0;
 }

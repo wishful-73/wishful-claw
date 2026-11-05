@@ -1,4 +1,4 @@
-﻿// Logs go to ~/.wishful-claw/logs/. The minimum level is driven by the
+// Logs go to ~/.wishful-claw/logs/. The minimum level is driven by the
 // unified settings store (settings/general.json → state.logLevel); error
 // entries are the filtering floor and are always written.
 import { join, resolve as resolvePath, sep } from 'path'
@@ -117,6 +117,44 @@ function writeLog(entry: LogEntry): void {
     fs.appendFileSync(getLogFilePath(), text, 'utf-8')
   } catch {
     // Last resort: if even logging fails, swallow silently
+  }
+}
+
+/**
+ * 绕过 `minLevel` 过滤直接落盘。
+ *
+ * **为什么需要这个**：`logLevel` 是「用户想看到多吵的日志」的偏好，默认 `error`、
+ * 实测配置 `warn`。但诊断采样（内存时间序列）不是噪音，是**遥测数据** —— 它的价值
+ * 完全在于「连续、可比、能回看趋势」。一旦被日志级别吞掉，排查时就是零数据。
+ *
+ * 实际踩过：S-247 的 `memory-monitor` 用 `logInfo` 落采样，用户把 `logLevel` 设成
+ * `warn` 后连续 4 小时一条采样都没写下来，而监控本身在正常跑 —— **不报错、不崩、
+ * 界面完全正常**，属于最难发现的那类失效。
+ *
+ * 约束：调用方必须保证**低频**（当前只有 5 分钟一次的内存采样用它）。高频调用会
+ * 把日志撑爆，那就变成另一个问题。
+ */
+export function writeDiagnosticLog(
+  source: LogEntry['source'],
+  message: string,
+  options?: { extra?: Record<string, unknown> }
+): void {
+  try {
+    ensureLogDir()
+    fs.appendFileSync(
+      getLogFilePath(),
+      formatEntry({
+        timestamp: new Date().toISOString(),
+        // 仍然记成 info：这是它的真实语义级别。区别只在于**不参与过滤**。
+        level: 'info',
+        source,
+        message,
+        extra: options?.extra
+      }),
+      'utf-8'
+    )
+  } catch {
+    // 与 writeLog 同策略：日志失败不能影响主流程
   }
 }
 

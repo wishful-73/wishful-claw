@@ -1,11 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WishfulClaw",
+  "productName": "Wishful Work",
   "version": "1.0.6",
-  "identifier": "com.wishfulclaw.desktop",
+  "identifier": "com.wishfulwork.desktop",
   "build": {
     "devUrl": "http://127.0.0.1:5173",
-    "frontendDist": "dist-renderer"
+    "frontendDist": "dist-renderer",
+    "beforeBuildCommand": "node ../../scripts/build-frontend-tauri.mjs"
   },
   "app": {
     "withGlobalTauri": true,

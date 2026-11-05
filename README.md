@@ -22,7 +22,7 @@
 | `src/runtime/` | C# agent 运行时（`WishfulClaw.Agent` / `Worker` / `Contracts` / `Core` …） |
 | `src/shared/` | 前后端共用类型与常量 |
 | `tests/` | 测试套件（TS 与 C# 两套） |
-| `shell-tauri/` | **完整 Rust 壳（Tauri 2）**：多窗口、反向请求、worker 拉起、renderer 注入 shim |
+| `src/tauri/` | **完整 Rust 壳（Tauri 2）**：多窗口、反向请求、worker 拉起、renderer 注入 shim |
 | `experiments/tauri-shell/` | 最早的样张：多 webview / HMR / 浮层 airspace 六项验证 + `.probe` 诊断脚本 |
 | `experiments/avalonia-shell/` | Avalonia 原型（**已否决**，存档保留，数据见 `docs/plans/`） |
 | `docs/` | 全部需求与迭代文档（S-2xx / S-3xx 编号体系） |
@@ -52,7 +52,7 @@ npm run dev:tauri                 # C# worker + 前端 dev server + Rust 壳，�
 单独跑壳：
 
 ```powershell
-cd shell-tauri
+cd src/tauri
 cargo run                         # tauri.conf.json 里 devUrl = http://127.0.0.1:5173
 ```
 
@@ -101,3 +101,5 @@ npx vite --config electron.vite.config.ts
 | 2026-11-04 13:46 | 老大叫停推进 |
 | 2026-11-04 15:0x | 首次移交（只搬了壳，**不合格**） |
 | 2026-11-04 15:2x | 重建为**完整项目**：主仓全量源码 + 壳，主仓已删 Tauri 目录 |
+| 2026-11-04 17:1x | Rust 壳从仓库根挪到 `src/tauri/`（与 `src/main` `src/renderer` `src/runtime` 平级），`worker.rs` / `vite.renderer.config.mts` 的仓库根改为上溯两级 |
+| 2026-11-04 17:2x | 编号体系与主仓隔离：本仓迭代 `w3-iter-{M}`、需求 `T-{NNN}`（Tauri 的 T，**固定三位补零**，从 `T-001` 起），主仓的 `v3-iter-*` / `S-*` 不再续写。规则见 `docs/iteration-naming.md` |

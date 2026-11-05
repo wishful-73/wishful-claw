@@ -38,11 +38,54 @@ const csTests = readdirSync(join(projectRoot, 'tests'), { withFileTypes: true })
 const failures = []
 let passed = 0
 
+/**
+ * T-051：**测试进程一律不许碰生产库**。
+ *
+ * 为什么必须在这里做 —— 回归测试的 exe 是直接在宿主 shell 里跑的，而宿主 shell
+ * 常常是从正在运行的正式版 Wishful Claw 派生的，`WISHFULCLAW_DATA_DIR` 就指着
+ * `C:\Users\<user>\.wishful-claw`（838 MB 真实会话库）。照搬过去就是拿测试写生产数据。
+ *
+ * C# 侧 `WishfulClawDataDir` 现在也有守卫（源码树构建强制按 dev 处理 + 生产库改写），
+ * 但那是第二道。第一道在这里：入口知道「我现在是在跑测试」，就该把身份钉死，
+ * 而不是靠下游每个进程自己猜。
+ *
+ * ── 用 `dev` 而不是 `test` 作为身份的理由 ──
+ * 需要隔离库的测试本来就会自己设 `WISHFULCLAW_DATA_DIR` 到临时目录（那是显式的、
+ * 局部生效的）；这里要治的是「没设、于是继承到生产路径」那种。把它们统一导到
+ * `.wishful-claw-dev`（与 `npm run dev` 同一条开发链路）既隔离又不会散出一堆孤库。
+ * C# 侧守卫同样把 `test` 当非 prod 处理，两条口径不冲突。
+ */
+function sanitizedTestEnv(extra = {}) {
+  const env = { ...process.env, ...extra }
+  const inherited = env.WISHFULCLAW_DATA_DIR
+  if (inherited) {
+    const leaf = inherited.replace(/[\\/]+$/, '').split(/[\\/]+/).pop()
+    if (leaf === '.wishful-claw') {
+      // 只在第一次提醒，避免 90 个套件刷屏
+      if (!sanitizedTestEnv.warned) {
+        sanitizedTestEnv.warned = true
+        console.log(
+          `  [隔离] 检测到继承自宿主的生产数据目录 ${inherited}，测试一律改用开发库。\n`
+        )
+      }
+      delete env.WISHFULCLAW_DATA_DIR
+    }
+  }
+  delete env.WISHFULCLAW_PROJECT_DIR
+  env.WISHFULCLAW_INSTANCE_KIND = 'dev'
+  return env
+}
+
 // 一律传「整条命令字符串」而不是 argv 数组：数组 + shell:true 会触发 DEP0190
 // （参数不转义），而 Windows 下跑 .cmd / npm 又必须经 shell。
 function runOne(label, command) {
   const t0 = Date.now()
-  const r = spawnSync(command, { cwd: projectRoot, encoding: 'utf8', shell: true })
+  const r = spawnSync(command, {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    shell: true,
+    env: sanitizedTestEnv()
+  })
   const sec = ((Date.now() - t0) / 1000).toFixed(1)
   const out = `${r.stdout || ''}${r.stderr || ''}`
   // 套件自己打的计数行，有就带上
@@ -64,7 +107,8 @@ if (!tsOnly && !skipBuild) {
   const r = spawnSync('dotnet build tests/WishfulClaw.Tests.sln --nologo -v q', {
     cwd: projectRoot,
     encoding: 'utf8',
-    shell: true
+    shell: true,
+    env: sanitizedTestEnv()
   })
   const out = `${r.stdout || ''}${r.stderr || ''}`
   if (r.status !== 0) {

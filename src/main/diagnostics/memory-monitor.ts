@@ -15,7 +15,7 @@
 
 import { app } from 'electron'
 import { getNativeWorker } from '../lib/native-worker'
-import { logInfo, logWarn } from '../lib/logger'
+import { logWarn, writeDiagnosticLog } from '../lib/logger'
 import type {
   MemoryProcessRow,
   MemorySnapshot,
@@ -101,21 +101,24 @@ async function tick(): Promise<void> {
 
 function emitLogLine(snapshot: MemorySnapshot): void {
   const now = Date.now()
+  // 采样一律走 `writeDiagnosticLog`（不过滤），不走 `logInfo`。
+  // 原因见 logger.ts 里那个函数的注释：`logLevel=warn` 时 `logInfo` 全被吞掉，
+  // 结果是「监控在跑、采样在采、日志零条」—— 实测连续 4 小时零数据。
   for (const row of snapshot.processes) {
-    logInfo(
+    writeDiagnosticLog(
       'main',
       `memory role=${row.kind} type=${row.electronType} pid=${row.pid} ws=${toMb(row.workingSetBytes)} peak=${toMb(row.peakWorkingSetBytes)}`
     )
   }
   if (snapshot.worker) {
-    logInfo(
+    writeDiagnosticLog(
       'main',
       `memory role=worker pid=${snapshot.worker.pid} ws=${toMb(snapshot.worker.workingSetBytes)} managed=${toMb(snapshot.worker.managedBytes)} heap=${toMb(snapshot.worker.heapBytes)} frag=${toMb(snapshot.worker.fragmentedBytes)}`
     )
   } else {
     logWarn('main', 'memory role=worker unavailable')
   }
-  logInfo(
+  writeDiagnosticLog(
     'main',
     `memory total ws=${toMb(snapshot.totalWorkingSetBytes)} processes=${snapshot.processes.length}`
   )

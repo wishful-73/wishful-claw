@@ -1,7 +1,9 @@
 export const WISHFUL_CLAW_DATA_DIR_NAME = '.wishful-claw'
 export const WISHFULCLAW_DATA_DIR_ENV = 'WISHFULCLAW_DATA_DIR'
-export const WISHFUL_CLAW_DISPLAY_NAME = 'Wishful Claw'
-export const WISHFUL_CLAW_DEV_DISPLAY_NAME = 'Wishful Claw (开发版)'
+// T-053（2026-11-05）：实验仓显示名带 Work，与主仓正式版在任务栏 / Alt-Tab 区分。
+// **数据目录名不动**（下面那行）—— 改名只影响进程/窗口辨识，不动落盘位置。
+export const WISHFUL_CLAW_DISPLAY_NAME = 'Wishful Work'
+export const WISHFUL_CLAW_DEV_DISPLAY_NAME = 'Wishful Work (开发版)'
 
 /** 默认全局数据目录名：打包版 `.wishful-claw`，dev 实例 `.wishful-claw-dev`。 */
 export function dataDirName(isPackaged: boolean): string {

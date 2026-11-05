@@ -4,14 +4,15 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 // 主仓根。渲染层一行不改，直接复用 src/renderer 的四个入口。
+// 本目录是 src/tauri，往上两级才是仓库根。
 const HERE = import.meta.dirname
-const REPO = resolve(HERE, '..')
+const REPO = resolve(HERE, '../..')
 
 /**
  * 给 Tauri 壳用的渲染层配置。
  *
  * 与 electron.vite.config.ts 的 renderer 段保持一致（alias / 插件 / 入口），
- * 只有一处不同：产物出到 shell-tauri/dist-renderer，不覆盖 electron 的 out/。
+ * 只有一处不同：产物出到 src/tauri/dist-renderer，不覆盖 electron 的 out/。
  *
  * 端口固定 5173 —— 与 electron-vite 的 renderer 同端口。两套壳共用**同一个**前端
  * 开发服务：谁先起谁占着，另一个直接连，所以永远只有一个 vite 在跑。

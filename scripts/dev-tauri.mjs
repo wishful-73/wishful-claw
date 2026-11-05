@@ -75,6 +75,7 @@ function warnInheritedProductionEnv() {
 }
 
 let viteProc = null
+let shellProc = null
 
 function log(msg) {
   process.stdout.write(`[dev:tauri] ${msg}\n`)
@@ -107,10 +108,19 @@ function killTree(pid) {
 }
 
 function shutdown(code) {
+  // T-058：壳也要跟着终端一起走。cargo 经 `shell: true` 启动，Ctrl+C / 终端关闭
+  // 只能打断 node 与 shell 包装层，壳（wishful-work.exe）和它派生的 worker 会成为
+  // 孤儿 —— 而 T-054 之后壳永不自行退出（点 X 藏托盘、退出只在托盘菜单），孤儿
+  // 就永远活着。这里对壳做与 vite 相同的进程树清理。
   if (viteProc && viteProc.pid) {
     log('关闭本次启动的前端服务')
     killTree(viteProc.pid)
     viteProc = null
+  }
+  if (shellProc && shellProc.pid) {
+    log('关闭本次启动的 Tauri 壳（进程树，含 worker）')
+    killTree(shellProc.pid)
+    shellProc = null
   }
   process.exit(code ?? 0)
 }
@@ -170,8 +180,12 @@ async function main() {
     env: sanitizeChildEnv({ WISHFUL_CLAW_DEV_URL: DEV_URL }),
     shell: process.platform === 'win32'
   })
+  shellProc = shell
 
   shell.on('exit', (code) => {
+    // 正常退出（用户从托盘退出 / 壳崩溃）时把引用清掉，避免 shutdown 再去杀一个已死的 PID
+    //（PID 复用风险低但存在；taskkill 对死进程只是报错，无害，这里以清引用为主）。
+    if (shellProc === shell) shellProc = null
     log(`壳退出（${code}）`)
     shutdown(code ?? 0)
   })

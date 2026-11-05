@@ -1,7 +1,7 @@
 # w3-iter-1：清债 + 同步主仓已交付的观感修复
 
 > 分支：`dev/w3-iter-1`（base = `6b1631c`，`main`）
-> 状态：**刀 0 / 刀 1 已交付，刀 2 待开工**
+> 状态：**三刀全部交付（2026-11-05）**
 > 日期：2026-11-05
 > 定位：本仓第一个正式迭代。**不碰 Tauri 壳主线**（壳已跑通，T-061 / T-062 收口），
 > 转而做两件事：① 清掉 T-061 留下的技术债；② 把主仓两个迭代已交付、本仓缺的观感修复同步过来。
@@ -109,3 +109,23 @@ T-061 治本之后，前端补丁「声称回滚、实际没撤」。这些补�
 **既有失败**：`npm test` 的 `Goal` 套件在 `ProviderContentHelpers.cs:537` 报
 `Destination is too short`。已用 `git stash` 对比确认**改动前基线同样失败**（127/128），
 与本轮无关，单独立项。
+
+### 刀 2：T-066 已交付（2026-11-05）
+
+`RequestHeadersEditor.tsx` 173 → 310 行整块重写。`commit()` 拆成「`patchRow` 只改本地行」
+与「`handleSave` 才 `onChange`」，`errors` 改派生计算，默认态改纯文字（`editingIds` 控两态）。
+
+**两处本仓特化（照抄主仓会出问题）**：
+
+1. **hint 文案只写本仓真支持的占位符**。主仓写四个（含 `{{organization}}` / `{{project}}`），
+   本仓 `ProviderRequestOverrides.ResolveHeaderTemplate` 只实现 `{{sessionId}}` 与 `{{model}}`。
+   照抄会让用户以为另两个能用 —— 填进去原样发出去，服务商直接 400。
+2. **补 8 个 i18n key**，中英各一份；`test:i18n-coverage` 通过。
+
+**真机验收（CDP，全程零落库 `dbWritesTotal: 0`）**：默认态 `inputs: 0` / `textRows: 7`；
+双击进编辑态 `inputs: 2` / `textRows: 6`；输入后 `window.api.invoke` **零调用**但 `unsaved: true`；
+非法名 ⇒ `saveDisabled: true` 且错误文案显示；取消后回到 7 行纯文字。
+
+**如实记录未验项**：验收 #6「只填值不填名称」只在代码路径确认（`validate` 第 97-100 行），
+未在真机跑 —— 要触发得先点「添加请求头」在兄弟现役配置面板留一行残留，代价不值得。
+待决 #1（关面板拦不拦）跟随主仓，未实施。

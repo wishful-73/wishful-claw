@@ -29,6 +29,8 @@ notify = "6"
 regex-lite = "0.1"
 # 目录选择 / 保存对话框：对应 Electron 的 dialog.showOpenDialog / showSaveDialog
 tauri-plugin-dialog = "2"
+# T-060v3：直接拿 ICoreWebView2Controller::SetIsVisible（版本对齐 tauri 依赖树）
+webview2-com = "0.39.1"
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，

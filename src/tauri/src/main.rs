@@ -434,6 +434,102 @@ fn main() {
                 }
             }
 
+            // ── T-060v3：SC_MINIMIZE 前置隐藏 WebView2，根治占位视口 ──
+            // 实测（CDP 采样）：监听 tao 的 Resized 事件再 SetIsVisible(false) 无效
+            // —— 事件到达时 DefWindowProc 已把 WebView2 child 缩成 144×18。必须在
+            // SC_MINIMIZE 进 DefWindowProc 之前隐藏。用 SetWindowSubclass 拦
+            // WM_SYSCOMMAND / WM_SIZE(SIZE_MINIMIZED)；controller 装箱后经 ref_data
+            // 传入 subclass proc，生命周期与窗口一致。
+            {
+                use std::sync::atomic::AtomicUsize;
+                static SUBCLASS_ID: AtomicUsize = AtomicUsize::new(0x060_060);
+
+                #[link(name = "comctl32")]
+                unsafe extern "system" {
+                    fn SetWindowSubclass(
+                        hwnd: *mut std::ffi::c_void,
+                        pfn_subclass: unsafe extern "system" fn(
+                            *mut std::ffi::c_void, u32, usize, isize, usize, usize,
+                        ) -> isize,
+                        id_subclass: usize,
+                        ref_data: usize,
+                    ) -> i32;
+                    fn DefSubclassProc(
+                        hwnd: *mut std::ffi::c_void, msg: u32, wparam: usize, lparam: isize,
+                    ) -> isize;
+                }
+
+                unsafe extern "system" fn t060_subclass_proc(
+                    hwnd: *mut std::ffi::c_void,
+                    msg: u32,
+                    wparam: usize,
+                    lparam: isize,
+                    _id: usize,
+                    data: usize,
+                ) -> isize {
+                    const WM_SYSCOMMAND: u32 = 0x0112;
+                    const WM_SIZE: u32 = 0x0005;
+                    const SIZE_MINIMIZED: usize = 1;
+                    const SC_MINIMIZE: usize = 0xF020;
+                    const SC_RESTORE: usize = 0xF120;
+                    const SC_MAXIMIZE: usize = 0xF030;
+                    if data != 0 {
+                        // data 是 Box<ICoreWebView2Controller> 的裸指针
+                        let controller = &*(data
+                            as *const webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller);
+                        if msg == WM_SYSCOMMAND {
+                            let cmd = wparam & 0xFFF0;
+                            match cmd {
+                                // 最小化「之前」隐藏：视口不会缩成占位尺寸
+                                SC_MINIMIZE | SC_MAXIMIZE => {
+                                    let _ = controller.SetIsVisible(false);
+                                }
+                                SC_RESTORE => {
+                                    // 先放行让窗口真正恢复，再显示 webview
+                                    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                                    crate::log::log_line("[T-060v3] SC_RESTORE → show");
+                                    let _ = controller.SetIsVisible(true);
+                                    return r;
+                                }
+                                _ => {}
+                            }
+                        } else if msg == WM_SIZE {
+                            // ShowWindow(SW_MINIMIZE/SW_RESTORE) 不走 WM_SYSCOMMAND：
+                            // SIZE_MINIMIZED 兜底 hide；非最小化尺寸兜底 show（放行后），
+                            // 避免 IsVisible 卡在 false 导致恢复后视口停留在占位尺寸。
+                            if wparam == SIZE_MINIMIZED {
+                                let _ = controller.SetIsVisible(false);
+                            } else {
+                                let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                                let _ = controller.SetIsVisible(true);
+                                return r;
+                            }
+                        }
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+
+                let hwnd_ptr = window.hwnd().map(|h| h.0).unwrap_or(std::ptr::null_mut());
+                if hwnd_ptr.is_null() {
+                    crate::log::log_line("[T-060v3] hwnd 为空，subclass 未安装");
+                } else {
+                    let hwnd_usize = hwnd_ptr as usize;
+                    window.with_webview(move |platform| {
+                        let controller = platform.controller();
+                        let data = Box::into_raw(Box::new(controller)) as usize;
+                        unsafe {
+                            SetWindowSubclass(
+                                hwnd_usize as *mut std::ffi::c_void,
+                                t060_subclass_proc,
+                                SUBCLASS_ID.load(std::sync::atomic::Ordering::Relaxed),
+                                data,
+                            );
+                        }
+                        crate::log::log_line("[T-060v3] subclass 已安装（含 controller）");
+                    })?;
+                }
+            }
+
             // ── 3. 最大化状态变化推给前端，驱动 WindowControls 的图标切换 ──
             let emitter = window.clone();
             window.on_window_event(move |event| {

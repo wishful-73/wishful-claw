@@ -4774,6 +4774,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "webview2-com",
 ]
 
 [[package]]

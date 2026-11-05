@@ -173,11 +173,19 @@ async function main() {
 
   // ── 3. Rust 壳 ──
   // WISHFUL_CLAW_DEV_URL 让 main.rs 用这个地址，而不依赖 tauri.conf.json 的 devUrl
-  log('启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-claw-tauri-dev）')
+  // T-060v4：固定开 CDP（9334，与主仓 9333 区分），验证脚本（curve-scroll.cjs 等）
+  // 依赖它。想关掉显式设 WISHFUL_CLAW_CDP_PORT 为空串。
+  const cdpPort = process.env.WISHFUL_CLAW_CDP_PORT !== undefined
+    ? process.env.WISHFUL_CLAW_CDP_PORT
+    : '9334'
+  log(`启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-claw-tauri-dev，CDP=${cdpPort || 'off'}）`)
   const shell = spawn('cargo', ['run'], {
     cwd: SHELL_DIR,
     stdio: 'inherit',
-    env: sanitizeChildEnv({ WISHFUL_CLAW_DEV_URL: DEV_URL }),
+    env: sanitizeChildEnv({
+      WISHFUL_CLAW_DEV_URL: DEV_URL,
+      WISHFUL_CLAW_CDP_PORT: cdpPort
+    }),
     shell: process.platform === 'win32'
   })
   shellProc = shell

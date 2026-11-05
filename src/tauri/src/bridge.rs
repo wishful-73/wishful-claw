@@ -361,13 +361,18 @@ fn local_channel(
         })),
 
         // ── 窗口控制（无边框窗口的必要配套）──
+        // T-060v2：最小化就是最小化（任务栏图标保留）。T-060 初版的「最小化转隐藏」
+        // 行为错误已回滚：隐藏会让任务栏图标消失，与兄弟定义的预期相反
+        // ——「点缩小任务栏还在，只有点关闭才只有托盘」。
         "window:minimize" => window().map(|w| {
             let _ = w.minimize();
             json!(null)
         }),
         "window:maximize" => window().and_then(|w| {
             let maximized = w.is_maximized().map_err(|e| e.to_string())?;
-            let _ = if maximized { w.unminimize() } else { w.maximize() };
+            // T-060 顺手修 bug：已最大化时应还原（unmaximize），原实现写成
+            // unminimize —— 点最大化按钮收不回来。
+            let _ = if maximized { w.unmaximize() } else { w.maximize() };
             Ok(json!(null))
         }),
         "window:isMaximized" => window()

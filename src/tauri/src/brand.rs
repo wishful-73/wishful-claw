@@ -94,28 +94,29 @@ pub fn set_app_user_model_id() -> bool {
     true
 }
 
-// ── T-059：任务栏点击不对齐的根因 ──────────────────────────────────
+// ── T-059 → T-060：任务栏行为的正确解 ──────────────────────────────
 //
-// Electron `frame: false` 在 Windows 上给的是 WS_POPUP 风格：没有 WS_CAPTION，
-// 自然也没有依附于它的 WS_MINIMIZEBOX —— 「点击活动窗口的任务栏图标」这个
-// 系统默认行为（最小化）以 MINIMIZEBOX 为前提，没有就不缩。
+// 【T-059 结论已废弃】最初判断「剥 MINIMIZEBOX/MAXIMIZEBOX 就能对齐 Electron」
+// 是错的：剥掉位之后任务栏点击确实不再最小化，但也**什么都不发了** ——
+// 正式版「活动窗口点任务栏 → 隐藏到托盘」反而实现不了。
 //
-// Tauri（tao）的无边框窗口**保留** WS_CAPTION（实测本仓 style 0x14CF0000，
-// CAPTION/SYSMENU/MINIMIZEBOX 全 True），换来 Snap Layouts 和最小化动画，
-// 副作用是任务栏点击会触发最小化 —— 兄弟指出的「和正式版行为不一致」。
+// T-060 真相：正式版的隐藏行为不是系统默认，而是「拦截最小化转隐藏」惯用法
+// （Electron 侧靠 `close→hide` + 托盘 toggle 组合）。Tauri 壳在 main.rs 里
+// 子类化 WndProc 拦 `SC_MINIMIZE → SW_HIDE`，任务栏点击 / Win+Down /
+// TitleBar 最小化按钮三条路全部转隐藏，窗口从不进入最小化态。
 //
-// 修法：剥掉 MINIMIZEBOX / MAXIMIZEBOX 两个位，保留 CAPTION（动画不丢）。
-// 剥掉后任务栏点击活动窗口 = 无动作，与 Electron frame:false 一致。
+// 下面这组常量与函数保留：MAXIMIZEBOX 位在未来可能用于 Snap Layouts 调优，
+// strip_minmax_box_bits 及其单测留作位运算参照，**当前无调用方**。
 
 /// WS_MINIMIZEBOX：任务栏点击最小化 / 标题栏最小化按钮的前提。
+#[allow(dead_code)]
 pub const WS_MINIMIZEBOX: i64 = 0x0002_0000;
 /// WS_MAXIMIZEBOX：依附于 caption 的最大化位。
+#[allow(dead_code)]
 pub const WS_MAXIMIZEBOX: i64 = 0x0001_0000;
 
-/// 纯函数：从当前 style 计算应写入的新 style。
-///
-/// 只清两个 box 位，其余（含 CAPTION）原样保留。独立成纯函数是为了单测
-/// —— 位运算写错一位就是另一个 bug。
+/// 【已废弃，无调用方】T-059 方案遗留，见模块头注释。保留只为位运算单测参照。
+#[allow(dead_code)]
 pub fn strip_minmax_box_bits(style: i64) -> i64 {
     style & !WS_MINIMIZEBOX & !WS_MAXIMIZEBOX
 }
@@ -150,7 +151,7 @@ mod tests {
         assert_eq!(display_name(false), PRODUCT_NAME);
     }
 
-    /// T-059：只剥 MINIMIZEBOX / MAXIMIZEBOX，其余位原样保留。
+    /// T-059 遗留（方案被 T-060 取代）：位运算本身仍须只碰两个 box 位。
     #[test]
     fn strip_minmax_box_bits_only_touches_box_bits() {
         // 实测本仓壳的 style：0x14CF0000，含 CAPTION|SYSMENU|MINIMIZEBOX|MAXIMIZEBOX 等

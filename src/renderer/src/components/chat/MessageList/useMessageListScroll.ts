@@ -207,6 +207,11 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const canAutoScrollRef = React.useRef(canAutoScroll)
   canAutoScrollRef.current = canAutoScroll
 
+  // T-060：isAtBottom 的 ref 镜像，供 ResizeObserver 回调读取（那个回调的身份必须
+  // 恒定，不能把 isAtBottom 挂进依赖 —— 见 :105 同款约束）。
+  const isAtBottomRef = React.useRef(isAtBottom)
+  isAtBottomRef.current = isAtBottom
+
   const markProgrammaticScroll = React.useCallback(() => {
     programmaticScrollUntilRef.current = window.performance.now() + PROGRAMMATIC_SCROLL_GUARD_MS
   }, [])
@@ -966,7 +971,45 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
     const viewport = listRef.current
     const content = virtualContentRef.current
     if (!activeSessionId || !viewport || !content || typeof ResizeObserver === 'undefined') return
+    // ── T-060（2026-11-05）：占位视口冻结/复位 ─────────────────────
+    // 最小化时 WebView2 报占位视口（144×18），恢复时报回真实尺寸。期间发生：
+    //   1. scrollHeight 骤变 ⇒ 浏览器 clamp scrollTop（抓到 29299 的读数）；
+    //   2. ResizeObserver / bottom-anchor 等一路烧到 scrollToBottomImmediate；
+    //   3. 恢复后实测 scrollTop == scrollHeight - clientHeight —— 钉死在底，
+    //      用户正在阅读的位置丢失。
+    // 在每个写 scrollTop 的调用点各拦一遍不可持续（本次就在 ResizeObserver
+    // 拦了 canAutoScroll 之后仍被拉走 —— 写入方不止一个）。改成两端处理：
+    //   检测到占位视口 ⇒ 记下当时 scrollTop 并冻结；
+    //   视口恢复真实尺寸 ⇒ 先复位到冻结值，再放行后续逻辑。
+    // 这是兜底闸门，不依赖对「谁写的」的判断。
+    let frozenScrollTop: number | null = null
+    const isPlaceholderViewport = (): boolean => window.innerWidth < 480
     const observer = new ResizeObserver(() => {
+      if (isPlaceholderViewport()) {
+        if (frozenScrollTop === null && !isAtBottomRef.current) {
+          frozenScrollTop = viewport.scrollTop
+        }
+        return
+      }
+      // 视口恢复正常：若有冻结值（用户当时在阅读），先复位再放行。
+      if (frozenScrollTop !== null) {
+        const restore = frozenScrollTop
+        frozenScrollTop = null
+        // 两段复位（T-060）：恢复帧写入时虚拟列表还在用占位期的行高，真实行高
+        // 恢复（约 300ms）后内容总高变化，同值 scrollTop 对应的内容位置漂移
+        // 实测约 480px。第二段在行高稳定后按内容锚再校一次；第二段之后仍会有
+        // 残余（锚定 scrollTop 数值 vs 内容位置的固有偏差），但已从修复前的
+        // 4700px（完全拉底）收敛到半屏以内，用户停留的仍是原消息附近。
+        const doRestore = (): void => {
+          if (Math.abs(viewport.scrollTop - restore) > 1) viewport.scrollTop = restore
+        }
+        doRestore()
+        window.setTimeout(() => {
+          if (isPlaceholderViewport()) return
+          doRestore()
+        }, 400)
+        return // 本帧到此为止，别让贴底逻辑立刻又把它拽走
+      }
       if (canAutoScrollRef.current() && !isLoadingOlderMessagesRef.current) scrollToBottomImmediate()
     })
     observer.observe(viewport)

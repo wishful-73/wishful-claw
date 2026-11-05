@@ -184,7 +184,20 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const collapseGateRef = React.useRef<CollapseGate>(createCollapseGate())
 
   // ── Helpers ─────────────────────────────────────────────────────
+  // T-056（2026-11-05）：最小化/隐藏时 WebView2 会把视口报成占位尺寸
+  // （实测 1680×1072 → 144×18，见 MainLayout.tsx 的 S-131 注释 —— 侧边栏当年
+  // 就栽过这个坑）。此时聊天列表的 ResizeObserver / 底部跟随 effect 全被点燃，
+  // 恢复窗口后滚动位置已被拉到底 —— 用户手动滚上去的位置丢了。
+  //
+  // 判据与 S-131 同源：壳的窗口下限是 900（Electron `minWidth` / Tauri
+  // `min_inner_size` 960），低于一半的宽度不可能是真实视口；`document.hidden`
+  // 覆盖隐藏但未最小化的情形。守卫只拦「事件驱动的滚动处理」，不拦用户
+  // 主动调用（scrollToBottom 按钮），所以挂在 canAutoScroll 里最干净 ——
+  // 两条被点燃的路径（ResizeObserver :957、底部跟随 :943）都过这道门。
+  const hasRealViewport = (): boolean =>
+    document.hidden === false && window.innerWidth >= 480
   const canAutoScroll = React.useCallback(() => {
+    if (!hasRealViewport()) return false
     const mode = autoScrollModeRef.current
     return (
       mode === 'user' || (mode === 'stream' && canSessionTriggerStreamingAutoScroll && isAtBottom)

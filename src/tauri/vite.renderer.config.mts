@@ -14,8 +14,8 @@ const REPO = resolve(HERE, '../..')
  * 与 electron.vite.config.ts 的 renderer 段保持一致（alias / 插件 / 入口），
  * 只有一处不同：产物出到 src/tauri/dist-renderer，不覆盖 electron 的 out/。
  *
- * 端口固定 5173 —— 与 electron-vite 的 renderer 同端口。两套壳共用**同一个**前端
- * 开发服务：谁先起谁占着，另一个直接连，所以永远只有一个 vite 在跑。
+ * 端口 5273（T-057，2026-11-05）：曾经与 electron-vite 共用 5173，但「复用已有
+ * 服务」分不清对面是本仓还是主仓/正式版的前端——端口分开后只可能复用本仓自己的。
  *
  * 注意本文件必须是 .mts：纯 vite 加载 .ts 配置会用 esbuild 打成 CJS，
  * 而 @tailwindcss/vite 是 ESM-only，会直接报错。
@@ -24,7 +24,7 @@ export default defineConfig({
   root: resolve(REPO, 'src/renderer'),
   server: {
     host: '127.0.0.1',
-    port: Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5173),
+    port: Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5273),
     strictPort: true
   },
   resolve: {

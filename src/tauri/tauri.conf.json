@@ -4,7 +4,7 @@
   "version": "1.0.6",
   "identifier": "com.wishfulwork.desktop",
   "build": {
-    "devUrl": "http://127.0.0.1:5173",
+    "devUrl": "http://127.0.0.1:5273",
     "frontendDist": "dist-renderer",
     "beforeBuildCommand": "node ../../scripts/build-frontend-tauri.mjs"
   },

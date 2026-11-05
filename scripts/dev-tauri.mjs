@@ -1,11 +1,12 @@
 /*
  * Tauri 壳的一键启动：一条命令把「C# worker + 前端 dev server + Rust 壳」全拉起来。
  *
- * 与 electron-vite 的关系：**共用 5173 同一个前端服务**。
- *   - 5173 上已经有东西在服务 → 直接复用，不再起第二个 vite
- *     （比如 `npm run dev` 的 electron-vite 正开着，或者上一次 dev:tauri 的 vite 还在）
- *   - 5173 空着 → 用 src/tauri/vite.renderer.config.mts 起一个
- * 目的只有一个：任何时刻只有一个前端服务，不会出现两份渲染层各自占内存。
+ * 端口：**5273**（T-057，2026-11-05）。曾经与 electron-vite 共用 5173——
+ * 「5173 有服务就复用」的本意是省一份 vite，但实际复用到的可能是**主仓 /
+ * 正式版**的前端服务：同一个 app，别的实例、别的数据目录，加载了它就等于
+ * 渲染层连到了别人的 worker。端口分开后，本仓只复用自己 5273 上的服务。
+ *   - 5273 上已经有东西在服务 → 直接复用（上次 dev:tauri 的 vite 还在）
+ *   - 5273 空着 → 用 src/tauri/vite.renderer.config.mts 起一个
  *
  * 用法：
  *   node scripts/dev-tauri.mjs              构建 worker 后启动
@@ -20,7 +21,8 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const SHELL_DIR = join(REPO, 'src', 'tauri')
-const PORT = Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5173)
+// T-057：与主仓 5173 物理区分。覆盖口 WISHFUL_CLAW_DEV_PORT 保留，但默认不再是 5173。
+const PORT = Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5273)
 const DEV_URL = `http://127.0.0.1:${PORT}`
 
 /** dotnet 不在 PATH 里是常态，先用绝对路径。 */

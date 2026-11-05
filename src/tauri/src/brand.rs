@@ -26,6 +26,22 @@ pub const WINDOW_TITLE: &str = "Wishful Work";
 /// 产品名：exe 的 `FileDescription` / `ProductName`、安装包显示名。
 pub const PRODUCT_NAME: &str = "Wishful Work";
 
+/// 运行时显示名：按 dev/prod 区分，对齐 Electron 侧
+/// `isPackaged ? WISHFUL_CLAW_DISPLAY_NAME : WISHFUL_CLAW_DEV_DISPLAY_NAME`。
+///
+/// 用于窗口标题与托盘 tooltip —— 兄弟指出的问题：托盘里看不出是不是开发版。
+/// dev 与 prod 在托盘里混着时（正式版 + 实验壳同时跑），靠这个区分。
+///
+/// 注意：窗口标题改了之后，前端 TitleBar 组件画的还是自己的文案（那是渲染层
+/// 的事，`brand` 够不着）；这里管的是 OS 级标题（Alt-Tab / 任务栏 / 托盘悬停）。
+pub fn display_name(is_dev: bool) -> &'static str {
+    if is_dev {
+        "Wishful Work (开发版)"
+    } else {
+        PRODUCT_NAME
+    }
+}
+
 /// 可执行文件名，同时是 WebView2 `--webview-exe-name` 的取值。
 ///
 /// ⚠️ 改这里必须同步 `Cargo.toml` 的 `[package].name`（或加 `[[bin]] name`），
@@ -98,6 +114,14 @@ mod tests {
     #[test]
     fn exe_name_has_no_extension() {
         assert!(!EXE_NAME.ends_with(".exe"));
+    }
+
+    /// 运行时显示名必须区分 dev/prod（T-054 追加）：托盘悬停 / Alt-Tab 里
+    /// 一眼认出开发版。dev 名必须含「开发版」三个字，prod 名与 PRODUCT_NAME 一致。
+    #[test]
+    fn display_name_distinguishes_dev() {
+        assert!(display_name(true).contains("开发版"));
+        assert_eq!(display_name(false), PRODUCT_NAME);
     }
 
     /// `tauri.conf.json` 的 `productName` 决定 exe 版本资源里的 `FileDescription`

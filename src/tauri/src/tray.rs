@@ -26,7 +26,10 @@ const ICON_BYTES: &[u8] = include_bytes!("../icons/icon.ico");
 /// 单击行为：窗口可见 → 隐藏；不可见（含最小化到托盘）→ 显示并前置。
 /// 失败只记日志不致命 —— 托盘缺失时点 X 仍会隐藏窗口（`install_close_guard`），
 /// 如果连「退出」也丢了应用就再也关不掉了，所以菜单创建失败才 panic。
-pub fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// `is_dev`：托盘 tooltip 按运行模式带「(开发版)」后缀（T-054 追加），
+/// 正式版与实验壳同时在托盘里时一眼可辨。
+pub fn create(app: &tauri::App, is_dev: bool) -> Result<(), Box<dyn std::error::Error>> {
     let icon = tauri::image::Image::from_bytes(ICON_BYTES)?;
 
     let toggle = MenuItem::with_id(app, "toggle", "显示/隐藏主窗口", true, None::<&str>)?;
@@ -35,7 +38,7 @@ pub fn create(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let _tray = TrayIconBuilder::with_id("main-tray")
         .icon(icon)
-        .tooltip(crate::brand::PRODUCT_NAME)
+        .tooltip(crate::brand::display_name(is_dev))
         .menu(&menu)
         // Windows 托盘左键默认弹菜单；改成与 Electron 一致的单击显示/隐藏，
         // 菜单交给右键。

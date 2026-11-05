@@ -382,7 +382,7 @@ fn main() {
                 .replace("__WISHFUL_IS_DEV__", if is_dev { "true" } else { "false" });
 
             let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
-                .title(brand::WINDOW_TITLE)
+                .title(brand::display_name(is_dev))
                 .inner_size(1440.0, 940.0)
                 .min_inner_size(960.0, 640.0)
                 // WebView2 的用户数据目录（Cache / Local Storage / IndexedDB / Cookies）。
@@ -419,7 +419,7 @@ fn main() {
             let window = window_builder.build()?;
 
             // ── 2.5 托盘（T-054）：点 X 隐藏到托盘，退出走托盘菜单 ──
-            match tray::create(app) {
+            match tray::create(app, is_dev) {
                 Ok(_) => log::log_line("托盘已创建"),
                 Err(e) => {
                     // 托盘失败不致命，但 close-guard 会让应用「关不掉」，必须报错让人看见

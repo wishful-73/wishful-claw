@@ -98,15 +98,20 @@ export function getDensityPolicy(density: ChatRenderDensity): ChatRenderDensityP
  * `ordinaryCount === 0` 的 run 没有可折叠内容（只有 force / attention 项），
  * 本来就不出折叠条，恒返回 false —— 这个判断必须在这里，不然 text 档会把
  * 单独的报错卡也包进一个没有标题的空壳里。
+ *
+ * 第三参 `sealed`（T-065 / 主仓 S-315）：这一段是否已封口 —— 后面不会再有工具
+ * 进来了。**不能用「当前有没有执行中的工具」判断**：连续调用时工具之间必然有
+ * 一个 `activeCount === 0` 的瞬间，用它当判据会导致 `1 → 0 → 1` 跳，
+ * 三个工具就开合三次。
  */
 export function deriveToolRunCollapsed(
   density: ChatRenderDensity,
   ordinaryCount: number,
-  activeCount: number
+  sealed: boolean
 ): boolean {
   if (ordinaryCount <= 0) return false
   const policy = getDensityPolicy(density)
-  return activeCount > 0 ? policy.runCollapseWhileActive : policy.runCollapseWhenDone
+  return sealed ? policy.runCollapseWhenDone : policy.runCollapseWhileActive
 }
 
 /**

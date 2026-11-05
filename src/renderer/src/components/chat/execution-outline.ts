@@ -66,6 +66,11 @@ export interface ToolExecutionRun {
   ordinaryItemCount: number
   /** S-271：run 内失败项数（折叠头据此出红色徽章，替代「把失败卡拎到面板外」）。 */
   failedCount: number
+  /**
+   * T-065（主仓 S-315）：这一段是否已封口 —— 后面不会再有工具进来了。
+   * `defaultCollapsed` 由它推导（不用 activeCount，那个会抖）。
+   */
+  sealed: boolean
   defaultCollapsed: boolean
   showToggle: boolean
   activeSummary: string | null
@@ -342,7 +347,15 @@ export function buildToolExecutionOutline({
     itemIds: string[]
   } | null = null
 
-  const closePendingRun = (): void => {
+  /**
+   * 收掉当前这一段连续工具调用。
+   *
+   * `sealed` 由调用方给出（T-065 / 主仓 S-315）：只有「后面真的出现了其它内容」或
+   * 「整条消息已结束」才算这一段结束。**唯一**不算结束的是「流还没跑完时的兜底收尾」
+   * —— 那时这一段随时可能还有新工具进来。子 agent 卡片的隔离、强制分段都属于
+   * 「后面已经有东西了」，一律算结束（早先这里判反了，含失败项的长段跑完也折不起来）。
+   */
+  const closePendingRun = (sealed: boolean): void => {
     if (!pendingRun) return
 
     const runItems = pendingRun.itemIds
@@ -372,10 +385,11 @@ export function buildToolExecutionOutline({
         totalItemCount: visibleItems.length,
         ordinaryItemCount: ordinaryRunItemIds.length,
         failedCount,
+        sealed,
         defaultCollapsed: deriveToolRunCollapsed(
           density,
           ordinaryRunItemIds.length,
-          activeItems.length
+          sealed
         ),
         showToggle: ordinaryRunItemIds.length > 0,
         activeSummary: activeItem ? buildActiveSummary(activeItem, t) : null
@@ -392,7 +406,8 @@ export function buildToolExecutionOutline({
   for (let blockIndex = 0; blockIndex < (blocks?.length ?? 0); blockIndex += 1) {
     const block = blocks?.[blockIndex]
     if (!block || (block.type !== 'tool_use' && block.type !== 'tool_result')) {
-      closePendingRun()
+      // 这就是「下一段输出或思考来了」—— 唯一真正的封口信号（S-315）。
+      closePendingRun(true)
       continue
     }
     // tool_result blocks are inline results appended after their tool_use;
@@ -404,7 +419,11 @@ export function buildToolExecutionOutline({
     // A Task owns a visible SubAgent card at this exact content position. Isolate it from
     // adjacent ordinary tools so a collapsed Read/Edit run can never hide or move the card.
     const isSubAgentTask = block.name === TASK_TOOL_NAME
-    if (isSubAgentTask) closePendingRun()
+    // T-065 修正（主仓 S-315）：这**是**封口信号，不是「只为摆位置」。
+    // 子 agent 卡本身就是这一段之后渲染出来的东西，前一段到这里已经结束了；
+    // 之前传 false，等于把「后面明明已经有内容」的段落标记成未结束 —— 紧凑档据此
+    // 保持展开，于是含失败项的连续工具段跑完也收不起来。
+    if (isSubAgentTask) closePendingRun(true)
 
     const result = toolResults?.get(block.id)
     const liveToolCall = liveToolCallMap?.get(block.id)
@@ -469,11 +488,14 @@ export function buildToolExecutionOutline({
       boundaryAfterToolUseIds?.has(block.id) ||
       boundaryAfterBlockIndices?.has(blockIndex)
     ) {
-      closePendingRun()
+      // 同上：强制分段是「这个位置之后另起一段」的显式声明，前一段同样已经结束。
+      closePendingRun(true)
     }
   }
 
-  closePendingRun()
+  // 流还没结束时兜底收尾，这一段随时可能有新工具进来 ⇒ 未封口；
+  // 流已结束则这就是最后一段，可以收起（S-315）。
+  closePendingRun(!isStreaming)
 
   const activeItems = items.filter((item) => item.visibility !== 'hidden' && item.isActive)
   const activeItem = activeItems[activeItems.length - 1]
@@ -491,7 +513,7 @@ export function buildToolExecutionOutline({
     activeCount: activeItems.length,
     totalItemCount,
     ordinaryItemCount: ordinaryItemIds.length,
-    defaultCollapsed: deriveToolRunCollapsed(density, ordinaryItemIds.length, activeItems.length),
+    defaultCollapsed: deriveToolRunCollapsed(density, ordinaryItemIds.length, !isStreaming),
     showToggle: ordinaryItemIds.length > 0,
     activeSummary
   }

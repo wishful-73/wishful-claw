@@ -83,21 +83,30 @@ test('三档矩阵逐字段快照', () => {
 
 test('工具 run：没有可折叠的 ordinary 项时恒不折叠', () => {
   for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveToolRunCollapsed(density, 0, 0), false, density)
-    assert.equal(deriveToolRunCollapsed(density, 0, 1), false, density)
+    assert.equal(deriveToolRunCollapsed(density, 0, false), false, density)
+    assert.equal(deriveToolRunCollapsed(density, 0, true), false, density)
   }
 })
 
-test('工具 run：三档 × 执行中/已结束', () => {
-  // 纯文本：执行中也收
-  assert.equal(deriveToolRunCollapsed('text', 2, 1), true)
-  assert.equal(deriveToolRunCollapsed('text', 2, 0), true)
-  // 紧凑：执行中摊开、结束收起
-  assert.equal(deriveToolRunCollapsed('compact', 2, 1), false)
-  assert.equal(deriveToolRunCollapsed('compact', 2, 0), true)
+test('工具 run：三档 × 未封口/已封口', () => {
+  // 纯文本：封不封口都收
+  assert.equal(deriveToolRunCollapsed('text', 2, false), true)
+  assert.equal(deriveToolRunCollapsed('text', 2, true), true)
+  // 紧凑：未封口摊开、封口收起
+  assert.equal(deriveToolRunCollapsed('compact', 2, false), false)
+  assert.equal(deriveToolRunCollapsed('compact', 2, true), true)
   // 详情：全程摊开
-  assert.equal(deriveToolRunCollapsed('detail', 2, 1), false)
-  assert.equal(deriveToolRunCollapsed('detail', 2, 0), false)
+  assert.equal(deriveToolRunCollapsed('detail', 2, false), false)
+  assert.equal(deriveToolRunCollapsed('detail', 2, true), false)
+})
+
+test('T-065：判据必须是 sealed，不是「当前有无执行中工具」', () => {
+  // 连调三个工具时，工具之间必然有一瞬 activeCount === 0，但这一段并未封口。
+  // 旧判据（activeCount > 0）会在这瞬间把 compact 档折叠上，于是 1→0→1 来回跳。
+  // 新判据下：只要没封口，紧凑档就保持展开 —— 全程只有一次开合。
+  assert.equal(deriveToolRunCollapsed('compact', 3, false), false)
+  // 封口后才收
+  assert.equal(deriveToolRunCollapsed('compact', 3, true), true)
 })
 
 test('思考块：三档 × 进行中/已结束/无内容', () => {
@@ -193,14 +202,10 @@ test('折叠态下 force 项提到面板外，ordinary 项不外提', () => {
   assert.equal(shouldPinOutsideCollapsedRun(false, 'ordinary'), false)
 })
 
-test('compact 档必须与 1.0.1 旧行为逐条等价', () => {
-  // 旧：run.defaultCollapsed = ordinary > 0 && active == 0
-  for (const ordinary of [0, 1, 3]) {
-    for (const active of [0, 1, 2]) {
-      const legacy = ordinary > 0 && active === 0
-      assert.equal(deriveToolRunCollapsed('compact', ordinary, active), legacy, `${ordinary}/${active}`)
-    }
-  }
+test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
+  // 注意：工具 run 的折叠判据已在 T-065 换掉（activeCount → sealed），
+  // 不再是 1.0.1 的等价关系 —— 旧行为本身就是抖动 bug，见上方 T-065 用例。
+  // thinking 与 subAgent 两条判据未动，这里继续守住。
   // 旧：thinking defaultCollapsed = !isThinking && hasContent
   for (const isThinking of [true, false]) {
     for (const hasContent of [true, false]) {

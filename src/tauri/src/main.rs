@@ -26,6 +26,7 @@ mod log;
 mod memory;
 mod reverse;
 mod updater;
+mod tray;
 mod worker;
 
 use std::io::Write as _;
@@ -417,6 +418,16 @@ fn main() {
 
             let window = window_builder.build()?;
 
+            // ── 2.5 托盘（T-054）：点 X 隐藏到托盘，退出走托盘菜单 ──
+            match tray::create(app) {
+                Ok(_) => log::log_line("托盘已创建"),
+                Err(e) => {
+                    // 托盘失败不致命，但 close-guard 会让应用「关不掉」，必须报错让人看见
+                    log::log_line(&format!("托盘创建失败: {e}"));
+                    return Err(e.to_string().into());
+                }
+            }
+
             // ── 3. 最大化状态变化推给前端，驱动 WindowControls 的图标切换 ──
             let emitter = window.clone();
             window.on_window_event(move |event| {
@@ -426,6 +437,10 @@ fn main() {
                     }
                 }
             });
+
+            // T-054：关闭拦截要在「最大化事件」注册**之后**再挂 —— 不冲突，但保持
+            // 事件处理器一个来源一条，排错时不用在两个闭包里找。
+            tray::install_close_guard(&window);
 
             log::log_line("主窗口已创建");
 

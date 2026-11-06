@@ -68,6 +68,10 @@ scripts/*
 !scripts/install-git-hooks.mjs
 !scripts/pack-codegraph-plugin.mjs
 !scripts/dev-tauri.mjs
+# 静态守卫（T-100）。注意：这里是**白名单**，新建的守卫脚本不加一行就进不了仓库 ——
+# 本机 `npm test` 绿、别人 clone 下来脚本不存在。check-msgpack-events.mjs 就踩过这个坑。
+!scripts/check-msgpack-events.mjs
+!scripts/check-event-direction.mjs
 .kb-update/
 
 # Local scratch

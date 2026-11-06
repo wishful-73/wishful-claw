@@ -133,6 +133,12 @@ if (!tsOnly && !skipBuild) {
 }
 
 if (!csOnly) {
+  // T-100：静态守卫先行。这类判据坏掉的表现是「功能没反应」，套件全绿也发现不了，
+  // 所以必须在套件之前跑，且不跟着 --filter 跳过（0.6 s，没有一个套件会因此变慢）。
+  console.log('== 静态守卫 ==')
+  runOne('守卫:事件方向', 'node scripts/check-event-direction.mjs')
+  console.log('')
+
   console.log(`== TypeScript（${tsTests.length}）==`)
   for (const name of tsTests) runOne(name, pkg.scripts[name])
   console.log('')

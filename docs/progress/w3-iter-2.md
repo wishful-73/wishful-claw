@@ -2470,14 +2470,83 @@ prefix.CopyTo(buffer);                      // ← 整块 128 字节拷进只有
 
 ---
 
+## T-100【P1 事件方向】扫完没有断点，但扫出「守卫没人跑」和「两种订阅契约」
+
+**要求**：一类缺陷，写错了不报错、不崩溃、日志干净，只表现为「点了没反应」。
+所以先把全树对账做一遍，再把判据钉进测试。
+
+### 扫出来的正面结论
+
+| 方向 | 数字 | 结论 |
+| --- | --- | --- |
+| 渲染层 `on(...)` 订阅 | 31 个订阅点 / 去重 28 个事件名 | **全部**在 `MESSAGEPACK_EVENT_CHANNELS` 内 |
+| 壳侧 worker 转发 | `main.rs` sink | `to_renderer_event` 加后缀、`is_messagepack_event` 选编码，自洽 |
+| 名单一致（TS ↔ Rust） | 58 个 | 一致 |
+
+反方向（名单内 30 个事件渲染层无人订阅）**不是缺陷**：多数属主进程/其它窗口口径，
+壳里没有消费者。
+
+### 问题 ①：`check-msgpack-events.mjs` 存在但没人调用
+
+它挡的是「两边名单跑偏」，跑偏后的症状同样是静默的。全树搜引用只有一个自身命中 ——
+`npm test`、`ci:checks`、`build-frontend-tauri` 都没调它。**写了守卫却不接进流程，等于没有。**
+
+### 问题 ②：`ipcClient.on` 与 `window.api.on` 契约不同
+
+| 入口 | Electron | Tauri shim |
+| --- | --- | --- |
+| `ipcClient.on('x')` | 名单内 → 订阅 `x:msgpack` 并解码 | 同（同一份 TS，无分歧） |
+| `window.api.on('x')` | preload `onMessagePackEvent` → `x:msgpack` 并解码 | 原生 `listen('x')` **裸名、不解码** |
+
+名单内 5 个事件落在第二条上：
+
+- `window:maximized` —— 壳侧就按裸 JSON 发 bool（`main.rs:843`），与 shim 裸收闭环。
+  **但这是唯一一处「名单内却按裸发」的偏离**：谁把它改成 `ipcClient.on`，或把壳侧改成
+  `:msgpack` 发，两边同时断，且不报错。
+- `update:available` / `download-progress` / `downloaded` / `error` —— T-016 只做状态机外壳，
+  壳侧不产出这些事件，订阅空转无害；真做更新时必须同时定编码口径。
+
+**为什么不给 shim 补 MessagePack 解码**：shim 只有一个 13 KB 的 `api-shim.js`，
+补一套私有二进制实现的风险远大于收益。选择把偏离**显式登记**。
+
+### 落点：`scripts/check-event-direction.mjs`（五条判据）
+
+1. 名单一致（内部调 `check-msgpack-events.mjs`，顺手把它救活）；
+2. Rust 侧字面 `.emit("…")`：名单内必须带 `:msgpack`，名单外不许带
+   （例外 `agent:stream:msgpack`：stream 走原始字节独立分支，故意不在名单）；
+3. `ipcClient.on(IPC.X)` 的常量必须能在 `channels.ts` 解析；
+4. `window.api.on(name)` 的名单内事件必须在 `API_ON_ALLOW` 里逐条写理由（当前 5 条）；
+5. 渲染层不许自己写 `:msgpack` —— `ipcClient.on` 已经加过一层，两层就是死订阅。
+
+接进 `scripts/run-tests.mjs` 的「静态守卫」段，`--filter` 也不跳（0.4 s）。
+
+### 守卫自检（证明它会红）
+
+塞一个临时探针 `src/renderer/src/__guard-probe.ts`：
+
+```ts
+export const a = () => window.api.on('cron:run-progress', () => {})
+export const b = () => ipcClient.on('goal:updated:msgpack', () => {})
+```
+
+```
+✗ ⑤ …__guard-probe.ts:3 自己写了 `goal:updated:msgpack` …
+✗ ④ …__guard-probe.ts:2 `window.api.on('cron:run-progress')` —— 它在 msgpack 名单内 …
+EXIT=1
+```
+
+删掉后：`守卫:事件方向 ok 0.4s`，`npm test -- --ts-only` **94/94 通过**（93 套件 + 这道守卫）。
+
+---
+
 ## 遗留
 
 - **T-070 的 `--hidden` 一段挂起**：等 `main-window:*` 通道 + `--hidden` 启动语义落地后，
-  `login_item.rs` 要换成能带参数的写入口（插件参数定死，改不了）。现在自启会正常弹窗。
+  `login_item.rs` 要换成能带参数的写入入口（插件参数定死，改不了）。现在自启会正常弹窗。
 - **分母外 35 条**（`launcher:*` 20 / `clipboard:*` 8 / `file-search:*` 5 / `main-window:*` 2）
   跟着 T-072 / T-073 走，不是本次遗留。
-- **事件方向的同类盲区没人扫**：`events.rs` 的 `MESSAGEPACK_EVENTS` 只决定 payload 编码，
-  渲染层 `on(...)` 订阅名可以随便写；`reverse.rs` 的 worker method 名同样没有机器化对账。
+- **事件方向**：T-100 已扫并固化（`scripts/check-event-direction.mjs`）；
+  `reverse.rs` 的 worker method 名仍无机器化对账。
 - `clipboard:*` 其余 6 条（`get-history` / `get-config` / `copy` / `delete` / `toggle-pin` / `clear` / `update-config` / `hide`）**属于剪贴板窗口**，随 T-072 多窗口一起做 —— 窗口都没有，补了没有消费方。
 - `decode_rgba` 零尺寸守卫无覆盖（见上）。
 - **T-037 的两条遗留**：① `desktop:query:elements` 仍明确失败（元素树要么走 WebView2 CDP，

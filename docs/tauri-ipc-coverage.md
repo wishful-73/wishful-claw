@@ -356,10 +356,74 @@ THIN_FORWARDERS：47
 
 ### 仍然存在的同类盲区（未修）
 
-- 事件方向没扫：`events.rs` 的 `MESSAGEPACK_EVENTS` 名单决定的是 payload 编码，
-  渲染层 `on(...)` 订阅的名字同样可以随便写。至今没有对应脚本。
+- ~~事件方向没扫~~ —— **T-100 已扫并固化**，见下一节。
 - 反向请求（worker → 主进程 method，`reverse.rs`）的 method 名来自 C# 侧字符串，
   与壳侧匹配表之间没有机器化对账（T-084 用过人工核，没固化成脚本）。
+
+## 12. 事件方向对账（T-100，2026-11-06）
+
+### 结论先说：主路径没有现存断点，但守卫是缺的
+
+| 方向 | 判据 | 结果 |
+| --- | --- | --- |
+| 渲染层订阅 → 壳能发 | 31 个订阅点去重 28 个事件名，逐个查 `MESSAGEPACK_EVENT_CHANNELS` | **28/28 全在名单内** |
+| 壳发 → 渲染层能收 | `main.rs` 的 sink 用 `to_renderer_event` 加 `:msgpack`、用 `is_messagepack_event` 选编码 | 口径自洽 |
+| 名单一致 | `events.rs` ↔ `messagepack-event-channels` | 一致，但**校验脚本没人调用** |
+
+也就是说：**这次没找到「订阅了却永远收不到」的现存断点**，但发现两处结构性隐患。
+
+### 隐患 ① ：守卫脚本存在却没人跑
+
+`scripts/check-msgpack-events.mjs` 早在名单建立时就写了，全树却找不到任何调用方
+（`npm test` / `ci:checks` / 构建脚本都没有）。它挡的是「名单两边跑偏」——
+那个症状同样是静默的：加了事件忘了同步另一侧，实时推送就悄悄不更新。
+**T-100 已把它接进 `scripts/run-tests.mjs` 的「静态守卫」段。**
+
+### 隐患 ②：两种订阅入口，契约不同
+
+渲染层能订阅事件的地方有两条，编码规则不一样：
+
+| 入口 | Electron 行为 | Tauri shim 行为 |
+| --- | --- | --- |
+| `ipcClient.on('x')` | 名单内 → 订阅 `x:msgpack` 并解 MessagePack | 同（同一个 TS 模块，没分歧） |
+| `window.api.on('x')` | preload `onMessagePackEvent` → 订阅 `x:msgpack` 并解 MessagePack | 原生 `listen('x')` **裸名、不解码** |
+
+名单内的 5 个事件正落在第二条上：
+
+- `window:maximized`（`WindowControls.tsx:20`）—— 壳侧 `main.rs:843` 就是按**裸 JSON 发 bool** 的，
+  与 shim 裸收正好闭环。**但这是唯一一处「名单内却按裸发」的偏离**：
+  谁把这行改用 `ipcClient.on`，或者谁把壳侧改成 `:msgpack` 发，两边同时断，而且不报错。
+- `update:available` / `update:download-progress` / `update:downloaded` / `update:error`
+  （`use-app-updater.ts:77/94/110/125`）—— T-016 只做了状态机外壳，壳侧**不产出**这些事件，
+  订阅空转无害。真做更新时，编码口径必须和订阅侧同时定。
+
+shim 没有 MessagePack 解码器（就一个 13 KB 的 `api-shim.js`），所以**不给 `window.api.on` 补解码**，
+而是把偏离显式登记 —— 加解码器等于凭空多一套私有的二进制实现，风险大于收益。
+
+### 固化的判据（`scripts/check-event-direction.mjs`）
+
+五条，全部机器化，`npm test` 首段就拦：
+
+1. 名单一致（内部调用 `check-msgpack-events.mjs`）；
+2. Rust 侧字面 `.emit("…")`：在名单内 ⇒ 必须带 `:msgpack`；不在名单内 ⇒ 不许带；
+3. 渲染层 `ipcClient.on(IPC.X)`：常量必须能在 `channels.ts` 解析出来；
+4. 渲染层 `window.api.on(name)`：`name` 在名单内 ⇒ 必须在 `API_ON_ALLOW` 里逐条写理由
+   （当前 5 条）；
+5. 渲染层不许自己拼 `:msgpack` 后缀 —— `ipcClient.on` 已经加了一层，写两层是死订阅。
+
+**守卫自检过**：往 `src/renderer/src` 塞一个含
+`window.api.on('cron:run-progress')` + `ipcClient.on('goal:updated:msgpack')` 的探针文件，
+判据 ④ 和 ⑤ 同时报红；删掉后恢复 1 行绿字，`npm test -- --ts-only` **94/94**。
+
+### 还没做的
+
+- 上表 58 个名单事件里，**30 个渲染层无人订阅**（`cron:run-*`、`sync:*`、`api:quota-update` 等）。
+  逐个核过的结论是：多数属于主进程/其它窗口口径，当前壳里没有消费者也不算缺陷；
+  但「壳还在发、界面根本不听」的事件是纯浪费带宽，真要清理得连 worker 的 emit 一起删，
+  属于另一个方向的需求。
+- 反向 method 的机器化对账仍未做（见上一节）。
+
+---
 
 ### 反向 method 的真源表（T-037 起）
 

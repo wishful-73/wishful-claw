@@ -2249,6 +2249,86 @@ node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收
 
 ---
 
+## T-097【P1】桌面能力只有反向入口：拉一次截图才发现的半截实现
+
+### 怎么发现的
+
+给 T-032 写「反复截图会不会涨内存」的判据时，脚本第一件事就是
+`window.api.invoke('desktop:screenshot:capture', {})` —— 20 次全部失败，错误是
+`Unsupported method: desktop/screenshot-capture`。
+
+这个错误文案极具误导性：它出自**壳的兜底猜名**（`guess_worker_method` 把
+`desktop:screenshot:capture` 猜成 `desktop/screenshot-capture` 再问 worker），所以
+看着像 worker 缺方法，实际是**壳少一个正向分支**。
+
+### 事实
+
+- 四条通道登记在 `MESSAGEPACK_INVOKE_CHANNELS`（`messagepack-channel-routing.ts:127-130`）：
+  `desktop:screenshot:capture`、`desktop:input:{click,type,scroll}`。
+- T-037 接的只有 `reverse.rs` 那条 —— worker 反向请求。Electron 侧这两条是同一个
+  `ipcMain.handle`，两个方向都通。
+- 渲染层当前**没有**调用方（全树 grep 只有 `channels.ts` 的常量声明）。所以这不是
+  「在用功能坏了」，是**契约缺口**：声明了 invoke 面，实际调不通。
+
+### 改法
+
+- `desktop::handle_json(app, method, &JsonValue)` 抽成唯一分派；
+  `handle_reverse` 变成「`mp_to_json` 之后调它」。两个入口共一份行为，避免再出现
+  「反向改了、正向没改」。
+- `bridge.rs` 的 `dispatch` 在 `local_channel` **之前**加 `is_desktop_method` 分支，
+  并丢给 `spawn_blocking`：4K `BitBlt` + PNG 编码几百毫秒，`type` 还能带按键间隔，
+  就地做完会把这条 IPC 的 async 执行器占住。
+- `cargo test` **261 passed / 0 failed / 1 ignored**。
+
+### 教训
+
+**「声明了」和「接上了」是两件事，中间那层兜底猜名会把前者伪装成后者。**
+兜底猜名返回的 `Unsupported method: <猜出来的名字>` 是最容易看错的错误：它指向的是
+worker，而问题在壳。以后看到 `Unsupported method` 里带横线的名字，先去
+`guess_worker_method` 里对一眼是不是猜出来的。
+
+---
+
+## T-032【结案】截图 base64 的多份副本：worker 半边早已收口，壳半边实测不涨
+
+### worker 侧（记录里那 4–5 份的来源）现状
+
+逐条对过代码，现在只剩**一次**深拷贝，而且是必须的：
+
+| 原记录里的副本 | 现状 |
+| --- | --- |
+| `AgentRuntimeReverseRequests.cs:97` `result.Clone()` | **仍在，且必须** —— 入参的 `JsonDocument` 在原请求返回后就被 `using` 释放，不 clone 拿到的是悬空 `JsonElement` |
+| `AgentRuntimeDesktopExecutor.cs:205` `GetString` | 只剩**一次**，`:213-215` 的注释把「二次取字符串」写成禁止项 |
+| `Encoding.cs:54` 写进 `ArrayBufferWriter` | 改成 `Utf8JsonWriter` **直写**，不再产中间 JSON 字符串 |
+| `Encoding.cs:68` `RootElement.Clone()` | 仍在（同 `JsonDocument` 生命周期约束），但源文档是刚写的 buffer，不是大报文 |
+| — | 新增 `RequestLohCompaction()`（`.Encoding.cs:254`）：交出 content 后给「下次 GC 可压缩 LOH」的许可 |
+
+### 壳侧实测（`.wishful-claw/notes/screenshot-churn-check.mjs`）
+
+连拍 20 张 1680×1120 全屏，单张 base64 **993 KB**，累计 **19 MB**：
+
+| 指标 | 基线 | 20 次后 | 后半段斜率 |
+| --- | --- | --- | --- |
+| 壳进程 `PrivateMemorySize64` | 22 MB | **22 MB** | 0.000 MB/次 |
+| renderer JS 堆（`Runtime.getHeapUsage` + 强制 GC） | 43 MB | **43 MB** | 0.000 MB/次 |
+| 落盘 | — | **0 新增**（内容哈希去重生效） | — |
+
+**结论**：这条链现在是「分配即释放」，没有堆积。反复截图把机器推到 2–4 G 的主因已由
+T-089（React dev `performance.measure` 无界累积）+ T-093（图片缓存否证）解释，不在这里。
+
+### 判据写错两次（都钉进脚本注释了）
+
+1. **`performance.memory` 在 WebView2 里是 `undefined`** —— 第一版量出来恒为 null，
+   脚本还照样打印「堆 超 15MB」。换 `Runtime.getHeapUsage`（CDP 自己的口径）才拿得到数。
+2. **按 `--remote-debugging-port=9334` 认壳进程永远是 null** —— 那个参数是壳传给
+   **WebView2** 的（启动日志里 `WebView2 额外参数: … --remote-debugging-port=9334`），
+   壳自己的命令行里没有。改按 `target\debug\wishful-work.exe` 匹配。
+
+两个错都会让判据**静默失效却打印结论**，这类比报错更危险：指标是 null 时脚本必须
+`FAIL`，不能因为「两次都是 null，差值是 0」就判通过。
+
+---
+
 ## 编号纠错记录
 
 `clipboard.rs` 初版写的 `T-070` 是错的 —— **T-070 已被「登录自启」占用**。全仓编号 T-001 ~ T-073 已占满，本轮实际用的是 **T-074**。

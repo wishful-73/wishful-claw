@@ -65,14 +65,22 @@ pub fn is_desktop_method(method: &str) -> bool {
 /// worker 侧（`AgentRuntimeDesktopExecutor`）读的是 `response.success`，包成错误通道
 /// 会让它少一层可读的上下文；而 `Ok` 里带 `error` 才是这条链路原本的契约。
 pub fn handle_reverse(app: &AppHandle, method: &str, params: &MpValue) -> JsonValue {
-    let args = crate::bridge::mp_to_json(params);
+    handle_json(app, method, &crate::bridge::mp_to_json(params))
+}
+
+/// 同 [`handle_reverse`]，入参已经是 JSON。
+///
+/// 两个入口（worker 反向请求、渲染层正向 invoke）共用这一份分派 —— 否则
+/// 「反向通、正向不通」这类半截实现，只有在渲染层真去调的时候才会暴露，
+/// 而那时表现只是一句 `Unsupported method`（兜底猜名猜出来的），看着像 worker 缺方法。
+pub fn handle_json(app: &AppHandle, method: &str, args: &JsonValue) -> JsonValue {
     match method {
-        "desktop:screenshot:capture" | "desktop:screenshot" => capture::screen(app, &args),
-        "window:capture-self" => capture::window_self(app, &args),
-        "desktop:input:click" => input::click(&args),
-        "desktop:input:type" => input::type_text(&args),
-        "desktop:input:scroll" => input::scroll(&args),
-        "desktop:query:elements" => capture::query_elements(&args),
+        "desktop:screenshot:capture" | "desktop:screenshot" => capture::screen(app, args),
+        "window:capture-self" => capture::window_self(app, args),
+        "desktop:input:click" => input::click(args),
+        "desktop:input:type" => input::type_text(args),
+        "desktop:input:scroll" => input::scroll(args),
+        "desktop:query:elements" => capture::query_elements(args),
         other => json!({
             "success": false,
             "error": format!("Tauri 壳未接这条桌面 method：{other}"),

@@ -369,6 +369,25 @@ async fn dispatch(
     if let Some(result) = crate::updater::handle(channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
+    // 桌面控制（T-037 的正向入口）：`reverse.rs` 那条是 worker 反向请求，这里补渲染层
+    // 直接 invoke 的那条。四条通道都登记在 `MESSAGEPACK_INVOKE_CHANNELS` 里
+    //（`messagepack-channel-routing.ts:127-130`），是正经的 invoke 面 —— 不接的话会落到
+    // 兜底猜成 `desktop/screenshot-capture`，worker 零注册，报 `Unsupported method`，
+    // 看着像 worker 缺方法，实际是壳少一个分支。
+    //
+    // 必须 `spawn_blocking`：4K 全屏 `BitBlt` + PNG 编码几百毫秒，`type` 还能带上
+    // 按键间隔，就地做完会把这条 IPC 的 async 执行器占住。
+    if crate::desktop::is_desktop_method(channel) {
+        let app = app.clone();
+        let method = channel.to_string();
+        let args = args.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            crate::desktop::handle_reverse(&app, &method, &args)
+        })
+        .await
+        .map_err(|error| format!("桌面操作执行失败：{error}"))?;
+        return Ok(json_to_mp(&result));
+    }
     if let Some(result) = local_channel(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }

@@ -2758,3 +2758,73 @@ SQL 将来改写法时这几条仍然有效。
   （壳自己 spawn worker，割不开）。目前证据到「分派表被判据钉死 + 真跑 GDI + 真跑 SendInput」，
   中间那层 socket 与 `respond_result` 是既有代码，不在本次改动面内。
 - `docs/PROGRESS.md` 已登记 T-074。
+
+---
+
+## T-103【P1 内存】切走不释放消息窗口：逛一圈侧边栏就是 N 份常驻数组
+
+### 现象与定位
+
+「用久了只涨不降」到 T-102 时已经堵掉两处（React 19 dev 的 `performance.measure` 无界累积、
+时间线条目守卫），剩下的主力嫌疑在渲染层自己的会话缓存：`Session.messages` 是**每会话一份
+常驻数组**，切走不清、切回也不重建 —— `loadRecentSessionMessages` 开头就是
+
+```ts
+if (session.messagesLoaded && session.messages.length > 0) return
+```
+
+所以**单会话内部有界**（`maxResidentTurns` 默认 15，超出收缩），但**会话数完全无界**：
+点过多少个会话，堆上就留多少份窗口。而这些窗口里躺的是完整消息对象，包含 base64 图片 ——
+单会话几 MB 量级，几十个会话就是几百 MB，且只要不重启就永不归还。
+
+### 修复
+
+新增 `src/renderer/src/stores/chat-store/message-window-eviction.ts`，两个纯函数：
+
+- `nextRecentlyViewed(queue, id, keep)` —— MRU 队列置顶去重 + 封顶。
+- `releaseStaleMessageWindows(sessions, set, activeId)` —— 按 MRU 判定，把落在保留窗口之外的
+  会话窗口清空（`messages` / `messagesLoaded` / `loadedTurnRange`）。
+
+`session-slice.ts` 的 `setActiveSession` 里，`set({ activeSessionId })` 之后依次
+`rememberViewedSession(id)` → `releaseStaleMessageWindows(...)` → `ui.syncSessionScopedState(...)`。
+顺序不能反：先记 MRU 再回收，否则当前会话会被自己算进淘汰候选。
+
+**保留上限 3 个会话窗口**（含当前）。**三条豁免**：
+
+| 豁免 | 原因 |
+|---|---|
+| 当前会话 | 切回来立刻要显示 |
+| `isRuntimeResident` | 标记后消息只存在于内存（流式追加），清掉不会自愈 |
+| 本来就空的会话 | 清了也是空的，白触发一次 re-render |
+
+**连带改动**：`duplicateSession` 由同步改异步。被回收过的会话 `messages` 是空的，
+若不先 `dbLoadMessages` 取全量，复制出来的就是空壳 —— 这类「清理换来的隐性坏行为」必须
+在同一处堵掉，否则过几天才炸。
+
+### 判据
+
+1. `npm run test:message-window-eviction` —— 8 条纯函数判据，重点全在**谁不能回收**：
+   MRU 置顶去重封顶、`keep` 非法兜到 1、窗口内不回收、切第 4 个回收最久未访问、当前会话不在
+   队列也不回收、`isRuntimeResident` 永不回收、本来就为空的不动。
+2. **CDP 现场**（`.wishful-claw/notes/session-switch-probe.mjs`）：4 个会话轮切一遍，
+   每次数渲染出来的 `[data-message-id]`，最后回到第一个 —— 它此时必然已被回收。
+   实测：中间打出 3 次 `[chat-store] released message windows: <id>`，切回后仍渲染 10 条
+   （`已加载 5/9 轮`），即回收后走的是正常重载路径，不是空白页。
+3. `mem:check`（24 次切换）：JS 堆 ~70 MB 全程持平（斜率 −0.019 MB/次，R²=0.002），
+   renderer Private 220→234 MB 锯齿、后半段 Δ+4.3 MB，时间线条目未顶上限（5 次 trim）→ 通过。
+4. `npm run typecheck:web` 0 错误。
+
+### 留档
+
+淘汰是静默的，出问题唯一能对上的线索是日志，所以在回收处留了一行
+`console.debug('[chat-store] released message windows:', ...)`。上面第 2 条判据就是靠它证明
+「代码确实生效了」，而不是靠猜。
+
+### 没做的事（写清楚，别当成已完成）
+
+- **不回收 `fetchOlderMessages` 加载的老轮次**：同一会话往上翻更多轮仍会长，但那是用户显式
+  要求的，且 `maxResidentTurns` 已经在收缩。要不要给窗口总量加硬上限是另一个决策。
+- **后端会话缓存空闲释放**（`db/messages-list` 缓存在后端、2 小时不用仍占着）没动 ——
+  这是兄弟已知的另一条线，按「只在压缩时重置单会话」的现有设计，量级不失控。
+- 淘汰阈值 3 是保守取值（切 4 个会话才开始还钱），没有做成可配置项：等真有大工作流的会话数
+  压力再说，先不上配置。

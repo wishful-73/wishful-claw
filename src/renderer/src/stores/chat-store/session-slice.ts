@@ -6,13 +6,18 @@ import { nanoid } from 'nanoid'
 import type { StateCreator } from 'zustand'
 import type { Session, CreateSessionOptions, ChatMessage } from './types'
 import type { TokenUsage } from '@renderer/lib/api/types'
-import { dbCreateSession, dbDeleteSession, dbUpdateSession, dbGetMessageCount, dbUpdateProject, dbListMessagesByTurns, dbGetSessionUsageStats, dbResetSessionUsageStats, dbUpsertMessage, dbClearMessages } from './db-helpers'
+import { dbCreateSession, dbDeleteSession, dbUpdateSession, dbGetMessageCount, dbUpdateProject, dbListMessagesByTurns, dbGetSessionUsageStats, dbResetSessionUsageStats, dbUpsertMessage, dbClearMessages, dbLoadMessages } from './db-helpers'
 import type { SessionUsageStatsRow } from './db-helpers'
 import { removeSessionInputDraft } from '@renderer/lib/input-drafts'
 import { normalizeSessionContext, resolveSessionProjectId } from '@renderer/lib/session-context'
 import { clampSessionCompressionThreshold } from '@renderer/lib/agent/context-compression-config'
 // S-276：轮次窗口收缩的纯函数实现（轮次只数真实用户消息，压缩摘要卡不吃名额）。
 import { trimMessagesToRecentTurns } from '@renderer/lib/agent/turn-window'
+import {
+  MAX_RESIDENT_SESSION_WINDOWS,
+  nextRecentlyViewed,
+  selectSessionsToEvict
+} from './message-window-eviction'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 
 // S-204：会话「清空」的 in-flight guard。
@@ -115,7 +120,8 @@ export interface SessionSlice {
   clearSessionPromptSnapshot: (sessionId: string) => void
   applyBackgroundSnapshot?: (sessionId: string, snapshot: { patchedMessagesById: Record<string, unknown>; addedMessagesById: Record<string, unknown>; addedMessageIds: string[] }) => void
   togglePinSession: (sessionId: string) => void
-  duplicateSession: (sessionId: string) => string | null
+  /** T-103：缺消息窗口时要先从库里取全量，因此改成异步。 */
+  duplicateSession: (sessionId: string) => Promise<string | null>
   restoreSession: (session: Session) => void
   clearAllSessions: () => void
 
@@ -163,6 +169,64 @@ function findSessionIndex(sessions: Session[], id: string): number {
 }
 
 let pendingSessionSwitch: { id: string | null; promise: Promise<boolean> } | null = null
+
+/**
+ * T-103：最近访问过的会话（MRU 在前）。
+ *
+ * 模块级而不是放进 store 状态：它只服务于淘汰，没有任何组件需要订阅它 ——
+ * 放进状态会让每次切会话都触发一轮与界面无关的 re-render。
+ * 上限就是常驻窗口上限，所以长度恒定很小。
+ */
+const recentlyViewedSessions: string[] = []
+
+/** 把 `sessionId` 记入最近访问队列（MRU 在前，长度封顶）。 */
+function rememberViewedSession(sessionId: string | null): void {
+  const next = nextRecentlyViewed(recentlyViewedSessions, sessionId)
+  recentlyViewedSessions.length = 0
+  recentlyViewedSessions.push(...next)
+}
+
+type SessionSliceSet = (
+  partial:
+    | Partial<SessionSlice>
+    | ((state: { sessions: Session[] } & Record<string, unknown>) => void)
+) => void
+
+/**
+ * T-103：切走之后把「不在最近访问窗口里」的会话消息窗口清掉。
+ *
+ * 清的是三样：消息数组、`messagesLoaded`、已加载区间。保留 `messageCount` /
+ * `totalTurns` / 用量基线 —— 那些是廉价的汇总数字，侧边栏与状态栏都在读，
+ * 清掉会让界面闪一下「0 条消息」。
+ *
+ * 清完之后切回来会走 `loadRecentSessionMessages` 的 DB 路径（最近 5 轮），
+ * 与冷启动完全同一条路：不会出现「有的会话有历史、有的没有」。
+ */
+function releaseStaleMessageWindows(
+  sessions: readonly Session[],
+  set: SessionSliceSet,
+  activeSessionId: string | null
+): void {
+  const victims = selectSessionsToEvict(
+    sessions,
+    recentlyViewedSessions,
+    activeSessionId,
+    MAX_RESIDENT_SESSION_WINDOWS
+  )
+  if (victims.length === 0) return
+  const victimIds = new Set(victims)
+  // 留一行 debug：这套淘汰是静默的，出问题时唯一能对上的线索是「哪几个会话被清过」。
+  console.debug('[chat-store] released message windows:', victims.join(','))
+  set((state) => {
+    for (const session of state.sessions) {
+      if (!victimIds.has(session.id)) continue
+      session.messages = []
+      session.messagesLoaded = false
+      session.loadedRangeStart = 0
+      session.loadedRangeEnd = 0
+    }
+  })
+}
 
 export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', never]], [], SessionSlice> = (set, get) => ({
   sessions: [],
@@ -311,6 +375,10 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
       if (!prepared) return false
 
       set({ activeSessionId: id })
+      // T-103：记入最近访问队列，并回收「窗口体量」之外会话的消息数组。
+      // 顺序不能反：先记再淘汰，否则刚切到的这个会话自己也进不了保留名单。
+      rememberViewedSession(id)
+      releaseStaleMessageWindows(get().sessions, set, id)
       ui.syncSessionScopedState(id, resolveSessionProjectId(get().sessions, id))
 
       // Keep the session-scoped task store in sync with the visible session.
@@ -566,16 +634,20 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
     })
   },
 
-  duplicateSession: (sessionId) => {
+  duplicateSession: async (sessionId) => {
     const session = get().sessions.find((s) => s.id === sessionId)
     if (!session) return null
+    // T-103：切走的会话消息窗口可能已被回收（messages 为空）。复制必须以完整历史为准，
+    // 否则复制出来的是个空壳，而且用户看不出是复制失败还是原本就没有内容 —— 缺窗口时从库里取。
+    const sourceMessages =
+      session.messages.length > 0 ? session.messages : await dbLoadMessages(sessionId)
     const newId = nanoid()
     const now = Date.now()
     const copy: Session = {
       ...session,
       id: newId,
       title: `${session.title} (copy)`,
-      messages: session.messages.map((m) => ({ ...m, id: `${m.id}_copy_${nanoid(6)}` })),
+      messages: sourceMessages.map((m) => ({ ...m, id: `${m.id}_copy_${nanoid(6)}` })),
       createdAt: now,
       updatedAt: now,
       pinned: false

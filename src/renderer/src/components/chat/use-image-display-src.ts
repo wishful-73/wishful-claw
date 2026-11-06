@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { filePathToMediaUrl } from '@renderer/lib/local-media-url'
+import { filePathToMediaUrl, isLocalMediaUrl } from '@renderer/lib/local-media-url'
 
 export interface ImageDimensions {
   width: number
@@ -81,7 +81,16 @@ function evictDimensionCacheOverflow(): void {
   }
 }
 
+/**
+ * 判断是否「真的远程图片」。
+ *
+ * T-087：Tauri 下本地媒体地址是 `http://oc-media.localhost/...` 形态（为了让请求
+ * 进得了 WebView2 的拦截器），它**长得像 http 但实际是本地文件**。这里必须排掉，
+ * 否则会走下面的 `fetchImageBase64` 把整张图读成 base64 塞进 state —— 那正是
+ * 「反复读图内存涨到 2-4G」那条路径，本地图不该再走一遍。
+ */
 function isHttpUrl(value: string): boolean {
+  if (isLocalMediaUrl(value)) return false
   return /^https?:\/\//i.test(value)
 }
 

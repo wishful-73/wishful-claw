@@ -20,7 +20,7 @@ import {
   isAllowedMediaPath,
   parseMediaUrlPath
 } from '../../src/main/lib/local-media-url'
-import { filePathToMediaUrl } from '../../src/renderer/src/lib/local-media-url'
+import { filePathToMediaUrl, isLocalMediaUrl } from '../../src/renderer/src/lib/local-media-url'
 
 let checks = 0
 
@@ -119,5 +119,38 @@ checkEqual(
   '未知扩展名按二进制流'
 )
 checkEqual(guessMediaTypeFromPath('/tmp/a'), 'application/octet-stream', '无扩展名按二进制流')
+
+// ─── 6. T-087：Tauri 壳里的地址形态 ───
+
+/*
+ * Tauri 的 WebView2 只拦得住 `http://oc-media.*` 形式的请求（wry 的
+ * workaround），所以渲染端在 Tauri 下必须换发 http 形态；而 wry 交给壳
+ * handler 之前又会把前缀还原成 `oc-media://localhost/local/...`。
+ *
+ * 下面两条钉的就是「两端对得上」：
+ *   a) 渲染端能识别自己生成的两种形态（判据集中在一处）；
+ *   b) 壳能解析还原后的形态，且**解出同一条路径** —— 只要有一端单边改动，
+ *      图片就会全裂，而这类回归在 Electron 下完全看不出来。
+ */
+checkEqual(isLocalMediaUrl('oc-media://local/x.png'), true, 'Electron 形态被识别为本地媒体')
+checkEqual(
+  isLocalMediaUrl('http://oc-media.localhost/local/x.png'),
+  true,
+  'Tauri 形态也被识别为本地媒体'
+)
+checkEqual(isLocalMediaUrl('https://example.com/a.png'), false, '真正的外部 URL 不算本地媒体')
+checkEqual(isLocalMediaUrl('data:image/png;base64,AAA'), false, 'data URL 不算本地媒体')
+
+// wry 还原后的形态：host 变 `localhost`、路径多一段 `/local`。这是**壳侧**要认的形态。
+//
+// 注意这里断言的是「Electron 主进程解析器**不**认它」—— 这是有意的：
+// 解析规则里「host 必须是 local」是一条安全判据（见上面第 2 组），为了让 Tauri
+// 工作去放宽它，等于把白名单拆了。两种形态的兼容只放在壳的 `media.rs` 里，
+// 由那边的 Rust 单测覆盖（`wry_workaround_form_parses_to_same_path`）。
+checkEqual(
+  parseMediaUrlPath('oc-media://localhost/local/C%3A%5Cdir%5Ca.png'),
+  null,
+  'Electron 解析器不放宽 host 校验（wry 形态归壳侧处理）'
+)
 
 console.log(`oc-media 解析与白名单检查通过（${checks} 项断言）。`)

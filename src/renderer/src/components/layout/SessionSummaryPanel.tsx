@@ -23,7 +23,7 @@ import type { UnifiedMessage } from '@renderer/lib/api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import {
   dbLoadContextManifest,
-  dbLoadMessages,
+  dbLoadLatestSummary,
   type SessionContextManifest
 } from '@renderer/stores/chat-store/db-helpers'
 import { SessionContextManifestSection } from './SessionContextManifestSection'
@@ -168,9 +168,12 @@ export function SessionSummaryPanel({
         if (!cancelled) setSummary(found)
         return
       }
-      // The summary may predate the loaded turn window — scan full history.
+      // The summary may predate the loaded turn window — ask the DB for the latest one.
+      // T-036：这里以前调 dbLoadMessages（db/messages-list，无 LIMIT 的全量 SELECT *），
+      // 为了拿一张卡把整段会话（含 base64 图片）搬进渲染层。判据已经下沉到 SQL，
+      // 新通道最多返回一行。
       try {
-        const rows = await dbLoadMessages(sessionId)
+        const rows = await dbLoadLatestSummary(sessionId)
         if (cancelled) return
         setSummary(findLatestSummary(convertChatMessagesToUnified(rows)))
       } catch (err) {

@@ -36,6 +36,21 @@ public static partial class DbMessageTools
     private const string RealUserTurnPredicate =
         "role = 'user' AND (meta IS NULL OR meta NOT LIKE '%compactSummary%')";
 
+    /// <summary>
+    /// T-036：压缩摘要卡的 SQL 判据，与渲染层 <c>isCompactSummaryLikeMessage</c> 同口径。
+    ///
+    /// <para>新格式认 <c>meta.compactSummary</c>（<c>isCompactSummaryMessage</c>）；
+    /// 老会话没有这个键，只有正文前缀 <c>[Context Memory Compressed Summary…</c>
+    /// （<c>LEGACY_SUMMARY_PREFIXES</c> 的三个变体共用这个更短的前缀）。</para>
+    ///
+    /// <para><b>为什么前缀写成常量而不是拼接 3 个 OR</b>：SQLite 的 LIKE 里只有
+    /// <c>%</c> 和 <c>_</c> 是通配符，<c>[</c> 是字面量，所以短前缀能同时覆盖
+    /// <c>]</c> 结尾和无 <c>]</c> 的老变体，少两次全表扫描。</para>
+    /// </summary>
+    private const string SummaryMessagePredicate =
+        "role = 'user' AND (meta LIKE '%\"compactSummary\"%' " +
+        "OR content LIKE '[Context Memory Compressed Summary%')";
+
     // ─── Query ───
 
     public static WorkerResponse List(JsonElement parameters)
@@ -46,6 +61,48 @@ public static partial class DbMessageTools
     public static WorkerResponse ListPage(JsonElement parameters)
     {
         return ReadRows(parameters, role: null, paged: true);
+    }
+
+    /// <summary>
+    /// T-036：会话里**最新的一张压缩摘要卡**，最多一行。
+    ///
+    /// <para>存在的理由：<c>SessionSummaryPanel</c>（右侧上下文面板）在「摘要不在已加载的
+    /// 轮次窗口内」时会回退去库里找摘要，原来调的是 <c>db/messages-list</c> ——
+    /// 那是 <c>SELECT *</c> 无 LIMIT 的全量扫描，本仓 dev 库里最老的一个会话
+    /// 单次就要搬 6.3 MB（含 base64 图片与内嵌 segments）到渲染层，只为拿其中一行。
+    /// 压缩过又聊了 5 轮以上的会话每次打开面板都会走这条路。</para>
+    ///
+    /// <para><b>为什么在 SQL 里判而不是取回再判</b>：判据要的是 <c>meta</c> 里的一个键，
+    /// 而 <c>meta</c> 是全表最宽的列（本仓 99.8 MB / 1275 行）。<c>LIKE</c> 让 SQLite
+    /// 自己扫，命中一行才把该行带回来，渲染层载荷从 MB 级降到 KB 级。</para>
+    ///
+    /// <para>返回形状与 <c>db/messages-list</c> 一致（<c>MessageRow[]</c>，0 或 1 行），
+    /// 前端可以直接复用同一套反序列化与 <c>meta</c> 合并逻辑。</para>
+    /// </summary>
+    public static WorkerResponse LatestSummary(JsonElement parameters)
+    {
+        try
+        {
+            var sessionId = RequireString(parameters, "sessionId");
+            DbClient.EnsureInitialized(parameters);
+            var db = DbClient.GetClient(parameters);
+
+            var entities = db.Query(
+                "SELECT * FROM messages WHERE session_id = @sid AND " + SummaryMessagePredicate +
+                " ORDER BY sort_order DESC, created_at DESC LIMIT 1",
+                EntityMappers.MapMessage,
+                new SqliteParameter("@sid", sessionId));
+
+            // S-285：块结构合并回 meta —— 摘要正文在 content 里，但渲染层判「这是摘要卡」
+            // 靠 meta.compactSummary，不能省这一步。
+            var rows = ToRowsWithParts(db, entities);
+            return WorkerResponse.Json(rows, InfrastructureJsonContext.Default.ListMessageRow);
+        }
+        catch (Exception)
+        {
+            // 与 List/ReadRows 同口径：读不到就当没有摘要，面板显示「无摘要」而不是报错。
+            return WorkerResponse.Json(new List<MessageRow>(), InfrastructureJsonContext.Default.ListMessageRow);
+        }
     }
 
     /// <summary>

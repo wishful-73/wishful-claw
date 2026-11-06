@@ -2661,6 +2661,84 @@ Win32 对照（`EnumChildWindows` 主窗口）：`WRY_WEBVIEW` 子窗口矩形�
 
 ---
 
+## T-036【P1 内存/载荷】右侧上下文面板回退查询：从「整段会话 SELECT *」改成「只取最新一张摘要卡」
+
+### 问题
+
+`SessionSummaryPanel`（右侧上下文面板的摘要段）在**已加载的轮次窗口里找不到摘要**时，会回退去库里翻：
+
+```ts
+// 改之前
+const rows = await dbLoadMessages(sessionId)   // → worker: db/messages-list
+```
+
+`db/messages-list` 是 `SELECT * FROM messages WHERE session_id = ?` —— **没有 LIMIT**。
+为了拿其中一张卡，把整段会话搬进渲染层：`content`（正文 + 内嵌 base64 图片）+ `meta`
+（`toolCalls` / `segments` 双份存储，见 T-035）+ `usage`。上一轮实测最老的会话单次 **6.3 MB**。
+
+触发条件不是「这个会话没摘要」——**有摘要的会话照样会触发**，只要
+
+```
+max_turn - last_summary_turn > 5
+```
+
+也就是「压缩过，然后又聊了 5 轮以上」。全库 124 会话里 18 个有摘要，其中 13 个摘要还落在最近
+5 轮内（走内存路径），**5 个**踩全量回退。所以这条**不是 2–4 GB 的主因**（上一轮已降级），
+但它是个明确的「为了 1 行搬 N 兆」的浪费，而且会话越聊越长、代价线性上涨。
+
+### 改动
+
+**判据下沉到 SQL**（worker 侧新通道，`DbMessageToolsQueries.cs`）：
+
+```sql
+SELECT * FROM messages
+ WHERE session_id = @sid
+   AND role = 'user'
+   AND (meta LIKE '%"compactSummary"%'
+        OR content LIKE '[Context Memory Compressed Summary%')
+ ORDER BY sort_order DESC, created_at DESC
+ LIMIT 1
+```
+
+三个细节：
+
+1. **判据与渲染层同口径**。`isCompactSummaryLikeMessage` 认两样东西：新格式的
+   `meta.compactSummary`，和老格式的正文前缀（`LEGACY_SUMMARY_PREFIXES` 三个变体）。
+2. **老格式只用一个短前缀**，不是三个 `OR`。SQLite 的 `LIKE` 里只有 `%` 和 `_` 是通配符，
+   `[` 是字面量 —— 短前缀 `[Context Memory Compressed Summary%` 同时覆盖
+   `…Summary]`、`…Summary] `、`…Summary`（不带 `]`）三种老写法，少两次全表扫描。
+3. **`LIMIT 1` + 排序**取「最新」而不是「最早」：面板要显示的是当前生效的那张卡。
+
+前端：`db-helpers.ts` 新增 `dbLoadLatestSummary(sessionId)`（返回形状与 `dbLoadMessages`
+一致，0 或 1 行，复用同一套 `reconcileLoadedMessages`），`SessionSummaryPanel` 改调它。
+`dbLoadMessages` 保留 —— 它是通用的全量加载入口，只是不该出现在这个面板里。
+
+### 判据（`tests/WishfulClaw.GoalRegressionTests/Program.LatestSummary.cs`）
+
+走**真实 handler** 再读协议 JSON（`{"id":null,"result":[…]}`），不是直接跑 SQL ——
+SQL 将来改写法时这几条仍然有效。
+
+| 判据 | 钉的是什么 |
+|---|---|
+| 只返回 1 行 | 这条通道**不能**退化成全量查询 |
+| 返回 `msg-summary-new` 而不是最新的真实用户消息 | `ORDER BY` 取的是最新**摘要**，不是最新行 |
+| 老前缀（`meta` 为 NULL）仍命中 | 老库没有结构化字段，只靠正文前缀 |
+| 全是同字眼的真实消息 → 空数组 | 面板要回落到「无摘要」，不是把用户消息当摘要显示 |
+| assistant 行带前缀不算 | `role='user'` 守卫 |
+| 跨会话不串号 | `session_id` 过滤 |
+
+`dotnet run --project tests\WishfulClaw.GoalRegressionTests -c Release` → **350 passed / EXIT=0**
+（新增 7 条）。`npm run typecheck:web` 0 错误；`dotnet build WishfulClaw.Infrastructure -c Release` 0 错误。
+
+### 遗留
+
+- 这条通道**只解决「读」**。会话在 worker 侧的内存缓存仍然不随空闲释放（兄弟已知，
+  只要压缩时按会话重置就不至于失控）—— 那是另一条线，没在这次动。
+- 全量 `db/messages-list` 的**其它调用方**没审：本次只改了 `SessionSummaryPanel` 这一处
+  已确认的触发点。
+
+---
+
 ## 遗留
 
 

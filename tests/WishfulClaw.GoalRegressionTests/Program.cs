@@ -46,6 +46,7 @@ internal static partial class Program
             RunSubAgentConcurrencySuiteAsync().GetAwaiter().GetResult();
             RunSpillRegressionSuite();
             RunSpillPruneRegressionSuite();
+            RunLatestSummarySuite();
             RunSubAgentReportStoreSuite();
             RunSessionTodoInjectionSuite();
             RunSubAgentReminderSuite();

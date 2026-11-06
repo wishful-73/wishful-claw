@@ -2107,6 +2107,106 @@ node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收
 
 ---
 
+## T-037【P1 功能】桌面能力：截图 / 点击 / 输入 —— 用 GDI + SendInput 替掉 desktopCapturer + robotjs
+
+### 起因
+
+`reverse.rs` 里那三分支从第一版就只剩一行「Tauri 侧尚未实现」，于是 `DesktopScreenshot` /
+`DesktopClick` / `DesktopType` / `DesktopScroll` 在壳上一个都跑不了 —— 「反复截图暴涨」这种
+场景连复现的入口都没有。Electron 的两个依赖（`desktopCapturer`、`@jitsi/robotjs`）在 Tauri
+都没有对等物，但 Windows 有：**GDI 截屏、`SendInput` 注入**。这条路还少一个原生依赖。
+
+### 先把三侧契约读全，再动手
+
+这类「照着另一个壳重写」的活，最容易出的不是技术问题而是**字段名/语义漂移**：模型拿到的
+报文少一个 `originX`，它就会拿窗口内坐标当屏幕坐标去点，点歪了还理直气壮。所以先把三侧
+的契约逐条抄下来：
+
+| 侧 | 文件 | 抄到的关键点 |
+| --- | --- | --- |
+| 主进程 | `ipc/desktop-screenshot.ts` | 返回 `width/height/originX/originY/scaleFactor/imageScale/gridApplied/windowRect/displays[]`；`lastCaptureFrame` 的算法 |
+| 主进程 | `ipc/desktop-control.ts` | `button`/`action` 白名单；`resolveCoordinatePair` 先于边界校验；滚轮按「格」 |
+| 主进程 | `lib/desktop-coordinate.ts` | 相对坐标判据：**两个值都 0~1 且至少一个不是整数** |
+| 主进程 | `lib/desktop-screen.ts` | 物理像素与 DIP 的换算、`intersectRects` 的 `right <= x` 判空 |
+| 主进程 | `lib/screenshot-grid.ts` | 网格 200px 一格、45% 灰、5×7 点阵刻度 |
+| worker | `AgentRuntimeDesktopExecutor.cs:159/290/346/420` | 它读的是 `success` / `error` / `x` / `y` / `relative` / `mode` / `textLength` / `scrollX` … |
+
+最后一行尤其重要：**worker 认的是 `response.success`，不是「有没有回错误」**。所以桌面这条路
+在壳侧**永远返回 `Ok`**，失败包成 `{success:false, error}` 的结果 —— 走错误通道反而让
+`InvokeMainAsync` 少一层上下文。
+
+### 实现
+
+新增 `src/tauri/src/desktop/`（`mod` 分派 + 几何、`capture`、`input`、`grid`、`tests`），
+`reverse.rs` 里那三个分支换成真分派。
+
+**① 必须丢到阻塞线程池。** 4K 全屏 `BitBlt` + PNG 编码是几百毫秒量级，`window:capture-self`
+的 `delayMs` 还能再等 5 秒（`clamp(0, 5000)`）。反向请求的 sink 跑在 worker 的事件线程上，
+就地做完会把后续事件全堵住 —— 用 `spawn_blocking`，做完再回执。
+
+**② 坐标系照 S-272 那套，不自己发明。** `resolve_coordinate_pair` 是逐行搬的，包括那个
+最反直觉的判据：`{x: 0, y: 0.5}` 是「左边缘中点」（`x` 是整数也照样按相对解释），而
+`{x:0,y:0}` / `{x:1,y:1}` 是绝对像素。这条如果按「整数就绝对」实现，模型写「左边中点」
+就会点去屏幕左上角 —— 而且它不会报错，只会一直点不中。
+
+**③ `imageScale` 恒为 1，并且这是有意的。** Electron 那边要用它兜 `desktopCapturer` 在
+4K 上把缩略图压到 `thumbnailSize` 上限的情况；`BitBlt` 出来本来就是物理像素。字段保留是
+为了报文形状一致，值不许造假。
+
+**④ 一处有意放宽。** Electron 的 `windowRect` 先与**主屏**求交，窗口在副屏上直接报错
+（原文案：「only covers the primary display for now」）。壳侧与**桌面并集**求交 —— 少一个
+失败面。报错文案里那句限制不再成立，所以没抄。
+
+**⑤ 落盘按内容哈希**：`{dataRoot}/screenshots/{yyyy-MM}/{sha256 前 16 位}.png`，与
+`screenshot-dir.ts` 同规则。同一帧重复捕获落同一个文件，不涨盘；月初月末按**本地**时间分
+目录（用 UTC 会分错月）。落盘失败**不算失败** —— base64 还在报文里，模型照样看得见图，
+只是历史里回读不到那个文件，所以降级成 `filePath: null` + 一行日志。
+
+**⑥ 网格是移植，不是「画几条线」**：45% 灰混合 + 5×7 点阵数字刻度（深色底 + 亮字，亮背景
+上也读得出来）。`gridApplied` 只有在真画上去时才 true。
+
+### 判据
+
+`cargo test` **261 passed / 0 failed / 1 ignored**（新增 28 条）。其中两条是**真跑 GDI**，不是走查：
+
+- `screenshot_round_trip_writes_a_real_png`：截全屏 → PNG 头里的尺寸 **必须等于**回执里的
+  `width/height` → **把落盘文件解码回来断言「不是一片黑」**。后半句是关键：`BitBlt` 少了
+  `CAPTUREBLT` 会截出一片黑，而 PNG 头、文件大小、`success:true` 全都正常。
+- `screenshot_honours_target_path_and_grid`：`panel` → `panel.png`（沿用 `plan_path` 的
+  扩展名规则）、`gridApplied: true`。
+
+为了让这两条能跑，把截图主体拆成 `capture::screen_with_dir(&Path, &args)` —— `AppHandle`
+在单测里造不出来，而 `BitBlt` / `GetDIBits` / BGRA→RGBA / PNG 编码这一串恰恰最该被真跑。
+
+**输入侧拆成两层**：能在副作用之前挡住的一律默认跑 —— `click_outside_desktop_is_refused_before_injection`
+（越界坐标必须报越界）、`click_needs_both_coordinates`、`type_rejects_unsupported_key_without_sending`、
+`scroll_rejects_half_an_anchor`、`query_elements_returns_a_directive_error`。这几条的共同点是
+**在 `SendInput` 之前返回**，而「参数错却动了用户的鼠标」这种失败在日志里根本看不出来。
+
+真注入那条固化成可脚本化入口：`send_input_is_accepted_by_the_os` 标 `#[ignore]`，跑法
+`cargo test -- --ignored send_input`。它只把光标挪到**它现在所在的位置**，不点击不按键 ——
+要证的是「系统接受这批事件」（UIPI / 锁屏 / 安全桌面会静默少返回事件数），不是点击逻辑。
+本机实测 PASS。
+
+人眼复核：实测截出 1680×1120，颜色通道正确（BGRA→RGBA 换错会整屏红蓝颠倒，肉眼一眼能
+看出来，断言里查不到）。
+
+### 没做的（明确挂起）
+
+`desktop:query:elements` 只回 `success:false` + 替代路径，**不返回空表**。Electron 是挂 CDP
+拿 Accessibility 树；壳侧要等价实现得走 WebView2 的 CDP 或在页面里跑一段 DOM 遍历再把结果
+回传，两条都还没做。返回空表会让模型以为「窗口里根本没有那个按钮」，然后去截屏数像素 ——
+比报错糟得多。
+
+### 教训
+
+- **「照着另一个壳重写」的活，先把三侧契约列成表再写代码。** 这次抄出来的字段名，一个都
+  没在实现阶段返工；真正花了时间的是 `windows` crate 的 API 形状（`GetLocalTime` 无参返回、
+  `PrintWindow` 藏在 `Win32_Storage_Xps`、`PW_RENDERFULLCONTENT` 没导出）。
+- **能真跑的判据不要退化成走查。** 「截出来一片黑」这种 bug 只有解码回来才看得见。
+
+---
+
 ## 编号纠错记录
 
 `clipboard.rs` 初版写的 `T-070` 是错的 —— **T-070 已被「登录自启」占用**。全仓编号 T-001 ~ T-073 已占满，本轮实际用的是 **T-074**。
@@ -2146,4 +2246,11 @@ Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-
   渲染层 `on(...)` 订阅名可以随便写；`reverse.rs` 的 worker method 名同样没有机器化对账。
 - `clipboard:*` 其余 6 条（`get-history` / `get-config` / `copy` / `delete` / `toggle-pin` / `clear` / `update-config` / `hide`）**属于剪贴板窗口**，随 T-072 多窗口一起做 —— 窗口都没有，补了没有消费方。
 - `decode_rgba` 零尺寸守卫无覆盖（见上）。
+- **T-037 的两条遗留**：① `desktop:query:elements` 仍明确失败（元素树要么走 WebView2 CDP，
+  要么在页面里跑 DOM 遍历再回传）；② 桌面输入（`SendInput`）有「系统接受这批事件」的判据
+  （`cargo test -- --ignored send_input`，本机 PASS），但**没有真正点中一个控件的端到端判据**：
+  那必须真的抢焦点、真的点用户的界面，自动化里跑就是干扰用户。另外**反向链路的端到端也没验**
+  —— `worker → 壳 → 桌面` 这一跳要么起一次真实 agent 工具调用，要么造一个假 worker
+  （壳自己 spawn worker，割不开）。目前证据到「分派表被判据钉死 + 真跑 GDI + 真跑 SendInput」，
+  中间那层 socket 与 `respond_result` 是既有代码，不在本次改动面内。
 - `docs/PROGRESS.md` 已登记 T-074。

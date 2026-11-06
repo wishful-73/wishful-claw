@@ -32,7 +32,20 @@ tauri-plugin-dialog = "2"
 # T-060v3：直接拿 ICoreWebView2Controller::SetIsVisible（版本对齐 tauri 依赖树）
 webview2-com = "0.39.1"
 # T-060v4：恢复后补 put_Bounds 需要 RECT（Win32_Foundation），版本对齐依赖树的 0.62
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+#
+# T-037 桌面能力（截图 / 输入）用的是同一份 Windows 绑定，别为它再引一个 crate：
+#   - `Win32_Graphics_Gdi`             截屏（BitBlt / GetDIBits）、屏幕枚举（EnumDisplayMonitors）
+#   - `Win32_UI_Input_KeyboardAndMouse` 输入注入（SendInput）、键码映射（MapVirtualKeyW）
+#   - `Win32_UI_WindowsAndMessaging`    窗口矩形 / 前台窗口 / 系统度量
+#   - `Win32_UI_HiDpi`                  每屏缩放比（GetDpiForMonitor）
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，
@@ -59,6 +72,9 @@ tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+# T-037：截图按**内容哈希**取名（对齐 `screenshot-dir.ts`），同一帧重复捕获落同一个文件。
+# 已在依赖树里（tauri-plugin-* 间接引入），加进来不多一个下载。
+sha2 = "0.10"
 
 [profile.release]
 lto = true

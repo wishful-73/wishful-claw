@@ -361,4 +361,21 @@ THIN_FORWARDERS：47
 - 反向请求（worker → 主进程 method，`reverse.rs`）的 method 名来自 C# 侧字符串，
   与壳侧匹配表之间没有机器化对账（T-084 用过人工核，没固化成脚本）。
 
+### 反向 method 的真源表（T-037 起）
+
+`desktop` 那一组不再散在 `reverse.rs` 的 if 链里，而是 `desktop::METHODS`
+（`src/tauri/src/desktop/mod.rs`）一张表 + 一个分派函数：
+
+| method | 处理 | 备注 |
+| --- | --- | --- |
+| `desktop:screenshot:capture` / `desktop:screenshot` | `desktop::capture::screen` | 后缀不带 `:capture` 的是老调用面，两个名字都得认 |
+| `window:capture-self` | `desktop::capture::window_self` | 只拍自家窗口，回 `bounds`(DIP) + `scaleFactor` |
+| `desktop:input:click` / `type` / `scroll` | `desktop::input` | 绝对物理像素优先，0~1 小数走「上一张图的比例」 |
+| `desktop:query:elements` | 明确失败 | 元素树未实现，见 PROGRESS T-037 |
+
+单测 `every_advertised_method_is_dispatched_somewhere` 把「表里有、分派里没有」挡在
+测试期 —— 这类漏项的运行时症状是模型拿到一句「未接」再自己瞎试，日志里看不出来。
+**仍然缺的是机器化对账**：C# 侧 `AgentRuntimeDesktopExecutor` 里那串 method 字面量
+与这张表之间还没有脚本比对，加新方法时靠人记得两边一起改。
+
 ---

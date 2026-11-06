@@ -12,7 +12,7 @@
 //!
 //! | 路 | 处理方 | Tauri 侧现状 |
 //! | --- | --- | --- |
-//! | 桌面控制（截图 / 点击 / 滚动 / 枚举） | 主进程原生能力 | 待补（P0-2） |
+//! | 桌面控制（截图 / 点击 / 滚动 / 枚举） | 主进程原生能力 | 已接 T-037（`desktop` 模块） |
 //! | 主进程 method（cron / mcp / ssh / terminal / plugin / image…） | 主进程模块 | 待补（P1） |
 //! | **渲染端 method（本文件）** | 前端 `renderer-tool-bridge.ts` | **本文件负责** |
 //!
@@ -225,12 +225,40 @@ pub fn handle_reverse_request(
         return;
     }
 
-    // ── 其余两路（桌面控制 / 主进程 method）尚未实现 ──
+    // ── 桌面控制：截图 / 输入（T-037）──
+    //
+    // 这些活会**阻塞**：截一张 4K 图 + PNG 编码要几百毫秒，`delayMs` 还可能再等 5 秒。
+    // 反向请求的 sink 跑在 worker 的事件线程上，就地做完会把后续事件全堵住 ——
+    // 所以丢到阻塞线程池，做完再回执。
+    if crate::desktop::is_desktop_method(&method) {
+        let app = app.clone();
+        let slot = Arc::clone(worker_slot);
+        let method_for_log = method.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let result = crate::desktop::handle_reverse(&app, &method_for_log, &request_params);
+            let success = result
+                .get("success")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            log_line(&format!(
+                "桌面操作 {method_for_log} ⇒ success={success}{}",
+                result
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(|e| format!(" error={e}"))
+                    .unwrap_or_default()
+            ));
+            respond_result(&slot, worker_id, result);
+        });
+        return;
+    }
+
+    // ── 其余两路（主进程 method）尚未实现 ──
     //
     // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，
     // 而不是让模型拿到一句笼统的失败去猜自己哪里错了。
     log_line(&format!(
-        "反向请求 `{method}` 属于主进程/桌面控制，Tauri 侧尚未实现"
+        "反向请求 `{method}` 属于主进程 method，Tauri 侧尚未实现"
     ));
     respond_error(
         worker_slot,

@@ -91,6 +91,34 @@ fn persist_generated(state: &AppState, args: &MpValue) -> JsonValue {
     })
 }
 
+/// 把一段**已经解码好的字节**按 §「语义照抄主仓」那三条规则落盘。
+///
+/// 给截图那条线用（`desktop::capture`）：那边手里是 PNG 字节，没有也不会先 base64
+/// 再解码 —— 桌面截图动辄几 MB，绕一圈纯属白做。文件名由调用方按内容哈希给，
+/// 所以同一帧重复捕获落同一个文件。
+pub(crate) fn persist_image_bytes(
+    bytes: &[u8],
+    media_type: &str,
+    target_path: &str,
+    base_dir: &str,
+    default_dir: &Path,
+    generated_name: &str,
+) -> Result<PathBuf, String> {
+    let plan = plan_path(
+        target_path,
+        base_dir,
+        default_dir,
+        media_type,
+        generated_name,
+    )?;
+    if let Some(parent) = plan.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建目录 `{}` 失败: {e}", parent.display()))?;
+    }
+    std::fs::write(&plan, bytes).map_err(|e| format!("写入 `{}` 失败: {e}", plan.display()))?;
+    Ok(plan)
+}
+
 /// 算出最终写哪个文件。
 ///
 /// 抽成纯函数是为了让单测**直接打生产实现** —— 上一轮 `skills.rs` 踩过

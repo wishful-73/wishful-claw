@@ -18,6 +18,7 @@ mod bridge;
 mod brand;
 mod clipboard;
 mod cron;
+mod desktop;
 mod dialog;
 mod draft;
 mod events;

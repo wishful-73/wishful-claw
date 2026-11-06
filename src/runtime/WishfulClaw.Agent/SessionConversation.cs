@@ -186,6 +186,9 @@ public sealed class SessionConversation
             _injectedMemoryFingerprints.Clear();
             _compactionWatermark = 0;
             _version++;
+            // T-046：从 DB 恢复的老会话也可能带一堆内联图（S-224 之前落库的），
+            // 进门先按预算收一次，别等压缩。
+            InlineImageBudget.Trim(_wireConversation);
             // T-7.2: validate once on first load (including DB restore) — historical
             // data may contain unpaired tool_use (e.g. an interruption from before the
             // fix shipped). Messages that arrive afterwards are kept paired at write
@@ -215,6 +218,7 @@ public sealed class SessionConversation
             _injectedMemoryFingerprints.Clear();
             _compactionWatermark = 0;
             _version++;
+            InlineImageBudget.Trim(_wireConversation);   // T-046
             RepairToolPairing();   // T-7.2: first-load validation, see Initialize
             return true;
         }
@@ -234,6 +238,8 @@ public sealed class SessionConversation
             // allow the next oversized request to compact the newly grown context.
             _compactionWatermark = 0;
             _version++;
+            // T-046：用户又发了一条 —— 贴图 / 重发历史都从这里进来，是图片预算最容易失守的入口。
+            InlineImageBudget.Trim(_wireConversation);
         }
     }
 
@@ -248,6 +254,8 @@ public sealed class SessionConversation
             _conversation.Add(message);
             _wireConversation.Add(wireMessage);
             _version++;
+            // T-046：工具结果（截图 / Read 图）走这条，是循环里唯一高频长大的入口。
+            InlineImageBudget.Trim(_wireConversation);
         }
     }
 
@@ -263,6 +271,7 @@ public sealed class SessionConversation
             _wireConversation = wireConversation;
             _injectedMemoryFingerprints.Clear();
             _version++;
+            InlineImageBudget.Trim(_wireConversation);   // T-046
         }
     }
 
@@ -481,34 +490,17 @@ public sealed class SessionConversation
     /// 东西还贵。这里只做 `GetRawText()`（`JsonElement` 在解析输入流时已持有原文切片）
     /// 加一次 `IndexOf`，命中数量级足够定位。
     ///
-    /// 判据是 `"base64"` 与 `"data"` 同时出现：只有 image 源才有这个组合，
-    /// 而普通文本几乎不会同时出现这两个词（工具输出里偶尔会有，属可接受的噪声）。
+    /// **T-046 起改口径**：原来这里数的是「带图那条消息的**整条文本**长度」，
+    /// 与它自己的说明「图片 base64 的字符总量」并不一致（工具结果的文字说明、
+    /// 路径、JSON 结构全被算进去了）。现在统一走 `InlineImageBudget.Measure`：
+    /// 只数 `source.data` 的字符数，且用 `ValueSpan` **零分配**——原来的
+    /// `GetRawText()` 会给每条带图消息再复制一份 1~3 MB 的字符串，诊断一次就多一份大对象。
     /// </summary>
     public long CountImagePayloadChars()
     {
         lock (_lock)
         {
-            long total = 0;
-            foreach (var message in _wireConversation)
-            {
-                string raw;
-                try
-                {
-                    raw = message.GetRawText();
-                }
-                catch (Exception)
-                {
-                    // 已释放的 JsonElement 等异常不影响诊断，跳过这一条。
-                    continue;
-                }
-
-                // 廉价的预筛：没有 base64 出现的消息立刻跳过，避免对纯文本消息做二次扫描。
-                if (raw.IndexOf("\"base64\"", StringComparison.Ordinal) < 0) continue;
-
-                // 到这里才算真正带图的消息：整条消息的字符数就是它的内存占用上界。
-                total += raw.Length;
-            }
-            return total;
+            return InlineImageBudget.Measure(_wireConversation);
         }
     }
 }

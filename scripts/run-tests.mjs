@@ -10,7 +10,7 @@
 //   npm test -- --filter <子串> 只跑名字含该子串的
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { resolve, join, dirname } from 'node:path'
+import { resolve, join, dirname, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -73,6 +73,17 @@ function sanitizedTestEnv(extra = {}) {
   }
   delete env.WISHFULCLAW_PROJECT_DIR
   env.WISHFULCLAW_INSTANCE_KIND = 'dev'
+
+  // node_modules/.bin 必须进 PATH。
+  // 套件脚本里直接调 esbuild（`esbuild tests/x/main.ts --bundle ...`），走 `npm run` 时
+  // npm 会替我们把 .bin 塞进 PATH；直接 `node scripts/run-tests.mjs` 不会，于是 93 个
+  // TS 套件全部报 `'esbuild' is not recognized` —— 假红，跟代码无关。
+  // 这类「换个入口跑就全红」的问题只能在这里堵死，不能靠记得用哪个入口。
+  const binDir = join(projectRoot, 'node_modules', '.bin')
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'PATH') delete env[key]
+  }
+  env.PATH = `${binDir}${delimiter}${process.env.PATH || process.env.Path || ''}`
   return env
 }
 

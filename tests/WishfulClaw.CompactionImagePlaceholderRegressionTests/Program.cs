@@ -201,5 +201,81 @@ Check(ContextCompression.TailBudgetTokens(Json("""{"contextLength":0}""")) == 16
 Check(ContextCompression.TailBudgetTokens(Json("""{"model":"x"}""")) == 16_384,
     "S-275 budget: a provider without contextLength uses the default window");
 
+// ── 七、T-046：单会话内联图片预算（两次压缩之间的那段空白） ──
+//
+// 压缩只在「上游 usage 超阈值」时发生，触发时请求已经很大了。这组判据管的是
+// 另外半边：还没到压缩阈值、但 wire 里已经压着几十张截图的时候，按预算把**最老的**占位。
+// 两条铁律：最近两条带图消息一个字都不许动；预算没超时同样一个字都不许动。
+
+// 注意：这里刻意**不用插值**。JSON 里 `]}` 这类连续右大括号会和原始字符串的
+// 插值结束符打架（CS9007），所以 id / data 全部走 `Replace` 手工替换。
+JsonElement WireWithToolImage(string id, string toolUseId, string data) => Json(WithData("""
+    {"id":"__ID__","role":"user","content":[
+      {"type":"tool_result","tool_use_id":"__TUID__","content":[
+        {"type":"text","text":"Saved to C:\\shots\\__ID__.png."},
+        {"type":"image","source":{"type":"base64","mediaType":"image/png","data":"__DATA__"}}
+      ]}
+    ],"createdAt":1}
+    """, data)
+    .Replace("__ID__", id, StringComparison.Ordinal)
+    .Replace("__TUID__", toolUseId, StringComparison.Ordinal));
+
+var budgetChars = 10_000L;
+
+// 每条 4000 字符，5 条 = 20000：超预算一倍，按「砍到预算以内」应当占掉最老的两三条。
+var chunk = new string('B', 4_000);
+var wires = new List<JsonElement>
+{
+    WireWithToolImage("a", "t1", chunk),
+    WireWithToolImage("b", "t2", chunk),
+    WireWithToolImage("c", "t3", chunk),
+    WireWithToolImage("d", "t4", chunk),
+    WireWithToolImage("e", "t5", chunk),
+};
+
+Check(InlineImageBudget.Measure(wires) == 20_000,
+    "T-046: five 4000-char tool images measure 20000 chars (only source.data counts)");
+
+var before = wires.Select(w => w.GetRawText()).ToList();
+var used = InlineImageBudget.Trim(wires, budgetChars, keepRecent: 2);
+
+Check(used <= budgetChars,
+    "T-046: after trimming the wire is back under the budget");
+
+Check(wires[3].GetRawText() == before[3] && wires[4].GetRawText() == before[4],
+    "T-046: the two newest wire messages are left byte-identical (model still sees the fresh shots)");
+
+Check(wires[0].GetRawText() != before[0],
+    "T-046: the oldest over-budget image is placeholded");
+
+Check(wires[0].GetRawText().Contains("C:\\\\shots\\\\a.png", StringComparison.Ordinal),
+    "T-046: the placeholder keeps the tool_result text block, so the file path is still readable");
+
+Check(wires[0].GetRawText().Contains("tool_use_id", StringComparison.Ordinal),
+    "T-046: the tool_use/tool_result pairing survives the rewrite (upstream 400s otherwise)");
+
+// 预算之内：一个字节都不许动。用原始文本比对 —— `JsonElement` 是 struct，
+// `ReferenceEquals` 比的是装箱后的引用，永远 false，拿它做判据等于没判。
+var smallWires = new List<JsonElement> { WireWithToolImage("x", "t9", new string('C', 500)) };
+var smallBefore = smallWires[0].GetRawText();
+InlineImageBudget.Trim(smallWires, budgetChars, keepRecent: 2);
+Check(smallWires[0].GetRawText() == smallBefore,
+    "T-046: under budget nothing is touched");
+
+// 顶层用户贴图（不在 tool_result 里）：算进诊断量，但压缩那套占位不覆盖它 ——
+// 明确钉住这个不对称，免得以后有人以为「预算管住了所有图」。
+var topLevel = Json(WithData("""
+    {"id":"u-1","role":"user","content":[
+      {"type":"text","text":"看看这个"},
+      {"type":"image","source":{"type":"base64","mediaType":"image/png","data":"__DATA__"}}
+    ],"createdAt":1}
+    """, new string('D', 3_000)));
+Check(InlineImageBudget.Chars(topLevel) == 3_000,
+    "T-046: a top-level user image is counted by the diagnostic measure");
+var topLevelWires = new List<JsonElement> { topLevel, topLevel, topLevel, topLevel };
+InlineImageBudget.Trim(topLevelWires, budgetChars, keepRecent: 2);
+Check(InlineImageBudget.Measure(topLevelWires) == 12_000,
+    "T-046: user-uploaded top-level images are counted but never placeholded (budget stays exceeded, by design)");
+
 Console.WriteLine($"passed: {passed}, failed: {failed}");
 return failed == 0 ? 0 : 1;

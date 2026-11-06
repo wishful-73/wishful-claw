@@ -534,7 +534,10 @@ public static class ProviderContentHelpers
         try
         {
             Span<byte> buffer = rented is not null ? rented.AsSpan(0, total) : stackalloc byte[total];
-            prefix.CopyTo(buffer);
+            // 只能拷 prefixLen 个字节：prefix 是 128 字节的 stackalloc，整块 CopyTo 到
+            // 只有 total 字节的目标上，会在小图（base64+前缀 < 128 字节）抛
+            // ArgumentException: Destination is too short。
+            prefix[..prefixLen].CopyTo(buffer);
             for (var i = 0; i < data.Length; i++)
             {
                 buffer[prefixLen + i] = (byte)data[i];

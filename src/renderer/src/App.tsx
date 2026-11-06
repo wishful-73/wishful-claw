@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, Suspense } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { Toaster } from '@renderer/components/ui/sonner'
@@ -13,7 +13,8 @@ import { initProviderStore } from '@renderer/stores/provider-store'
 import { initializeI18n, changeI18nLanguage } from '@renderer/locales'
 import { SplashPage } from '@renderer/components/SplashPage'
 import { MainLayout } from '@renderer/components/layout/MainLayout'
-import { SettingsPage } from '@renderer/components/settings/SettingsPage'
+// T-026：设置页按需加载（两个入口共用同一个 lazy 实例，见 settings-page-lazy.tsx）
+import { LazySettingsPage as SettingsPage } from '@renderer/components/settings/settings-page-lazy'
 import { attachRendererToolBridge } from '@renderer/lib/ipc/renderer-tool-bridge'
 import { registerAllTools, refreshDynamicToolCatalog } from '@renderer/lib/tools'
 import { initAppPluginStore, useAppPluginStore } from '@renderer/stores/app-plugin-store'
@@ -243,7 +244,12 @@ function App(): React.JSX.Element | null {
           <UpdateProvider value={updateContextValue}>
             {view === 'splash' && <SplashPage />}
             {view === 'main' && <MainLayout />}
-            {view === 'settings' && <SettingsPage />}
+            {view === 'settings' && (
+              // 无 fallback 闪一下比转圈更不刺眼：chunk 走本地自定义协议，解码是毫秒级。
+              <Suspense fallback={null}>
+                <SettingsPage />
+              </Suspense>
+            )}
             {/* 浮块没了，toast 重新独占左下角 —— 那个给它让位的 offset 随浮块一起撤掉。 */}
             <Toaster position="bottom-left" theme="system" richColors />
             <UpdateDialog

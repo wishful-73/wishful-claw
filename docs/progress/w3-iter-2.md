@@ -2358,6 +2358,118 @@ Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-
 
 ---
 
+## T-026【P1 首屏】首屏静态闭包 5.388 → 5.050 MB：只掉 6%，但把「量法」和守卫一起立住了
+
+**原来的判断对了一半。** 「`SettingsPage` 是静态 import 却与主界面互斥渲染」是真的，
+但**只改一处没用**，而且**入口 chunk 字节数根本不是判据**。
+
+### 走过的弯路（两次量错）
+
+1. 只把 `App.tsx` 的 `import { SettingsPage }` 改成 `React.lazy`。
+   构建结果：入口 `5,371.76 → 5,372.02 kB`（反而多了 0.26 kB），文件数、总体积一模一样。
+   **差点当成「改了没用」放弃。** 真相是 `components/layout/MainLayout.tsx:22` 还静态引着它，
+   而 `MainLayout` 是首屏组件。
+2. 顺手确认了另一件事：Rollup **本来就会**把这个模块提到独立 chunk（既被静态引用又有别的
+   动态入口时），静态 import 只是把它**拉进启动路径**。所以「入口 chunk 大小」看不出这类改动，
+   真正的口径是**静态闭包**（从入口沿静态 `import`/`from` 走到的全部 chunk 字节；
+   `import("./x.js")` 这种动态的不算）。
+
+写了个 20 行的量具：`.wishful-claw/notes/static-closure.mjs`（另有 `closure-detail.mjs`
+打印闭包内 chunk 明细 + 追踪某个 chunk 的引用方）。
+
+### 改法
+
+`components/settings/settings-page-lazy.tsx` 导出**一个** `LazySettingsPage`，两个入口共用：
+
+- `App.tsx` 的 `view === 'settings'` 分支（含 `<Suspense fallback={null}>`）
+- `MainLayout` 内 `settingsPageOpen` 覆盖层
+
+**为什么共用一个 lazy 实例**：两处各写一份 `React.lazy` 虽然指向同一个 chunk，但 React 会当成
+两个组件类型，从「主界面内联打开设置」切到「顶层 settings 视图」时整块重新挂载 ——
+设置页里的滚动位置、已填表单全丢。
+
+### 数字
+
+| 口径 | 改前 | 改后 |
+|---|---|---|
+| 入口 chunk | 5,280.4 kB | 4,934.0 kB |
+| 首屏静态闭包 | **5.388 MB**（8 chunk） | **5.050 MB**（8 chunk，−338 kB / −6.3%） |
+| 新增懒加载 chunk | — | `SettingsPage-*.js` 349.1 kB |
+
+### 固化成构建期断言（`scripts/build-frontend-tauri.mjs` 第 4 段）
+
+```
+首屏静态闭包 5.050 MB / 8 个 chunk（设置页已按需加载）
+```
+
+**两条判据必须同时成立**：
+
+1. `SettingsPage-*` **不许**出现在启动路径；
+2. `SettingsPage-*` **必须存在**。
+
+只查 1 会被「改回静态 import」骗过去 —— 那时 Rollup 把模块折进入口 chunk，
+`SettingsPage-*.js` 根本不会生成，判据 1 永远不会成立。第 2 条才是这条守卫的牙齿。
+
+**验证过它会红**：把 `MainLayout` 的 import 改回静态、重新构建，产物里确实没有
+`SettingsPage-*` chunk，`.wishful-claw/notes/t026-guard-selftest.mjs` 对这个产物判「守卫失败」。
+（踩坑记录：用 PowerShell `-replace` 改 `MainLayout.tsx` 时 `Set-Content -Encoding utf8`
+加了 BOM（`EF BB BF`）—— 又犯一次，已用 node 去掉 BOM，以后改源码只用 Edit 工具。）
+
+### 真机验证
+
+dev 壳（`npm run dev:tauri`，CDP 9334）里点侧栏「设置」：`#root` 96,564 → 208,147 字符、
+设置页 20 个分区全部渲染、`window.__wishfulErrors` 为 0。`npm test` 128/128 通过。
+
+### 还没动的（不是这条需求的范围）
+
+剩余 5.05 MB 的大头在首屏本身：`components/chat` 1.77 MB 源码、`stores` 0.98 MB、
+`lucide-react` 1.19 MB、`gpt-tokenizer` 1.06 MB。**互斥页这一层已经清完**，
+再往下要拆聊天窗内部（虚拟化/分片渲染），风险与收益都不是一个量级，另立需求。
+
+## T-098【P0 崩溃】小图组包直接抛 `ArgumentException` —— 被规模掩盖的越界
+
+**症状**：`npm test` 里 `Goal` 一条红，`System.ArgumentException: Destination is too short.
+(Parameter 'destination')` at `ProviderContentHelpers.WriteDataUrlUtf8`。
+
+**根因**（T-045 引入的零分配路径）：
+
+```csharp
+Span<byte> prefix = stackalloc byte[128];   // 长度 128
+...
+var total = prefixLen + data.Length;        // 前缀 + base64
+Span<byte> buffer = total > 4096 ? rented.AsSpan(0, total) : stackalloc byte[total];
+prefix.CopyTo(buffer);                      // ← 整块 128 字节拷进只有 total 的目标
+```
+
+`Span.CopyTo` 要求目标长度 ≥ 源长度。base64 + 前缀一旦 **< 128 字节**（1×1 PNG、图标、
+缩略图），立刻抛异常 —— 整个请求组包失败，不是降级是崩。
+
+**为什么线上没炸**：真实截图 1.2 MB，`total` 远大于 128，错误被规模掩盖。只有小图才炸。
+
+**修**：`prefix[..prefixLen].CopyTo(buffer)`。
+
+**教训**：这条 bug 只在小样本上显形 —— 回归套件里那张 1×1 PNG 是唯一能抓到它的输入。
+「大图跑得通」不能证明缓冲逻辑对。
+
+## T-099【P1 工具链】换个入口跑测试，93 个套件全假红
+
+`node scripts/run-tests.mjs` 直跑时，93 个 TS 套件全报
+`'esbuild' is not recognized as an internal or external command`。
+
+**假红，跟代码无关**：套件脚本里直接调 `esbuild`，走 `npm run` 时 npm 会把
+`node_modules/.bin` 塞进 PATH，直接 `node` 跑不会。
+
+**修**：`sanitizedTestEnv()` 里显式把 `node_modules/.bin` 前置进 PATH，
+覆盖前先按**大小写不敏感**删掉宿主的 `Path`/`PATH`（Windows 下两份键并存会互相覆盖，
+行为取决于遍历顺序）。
+
+修后 `node scripts/run-tests.mjs` = **128/128 通过，EXIT=0**。
+
+**教训**：这类「换个入口就全红」的问题只能靠代码堵，不能靠记得用哪个入口 ——
+和 T-051（测试进程一律不许碰生产库）是同一个思路。
+
+---
+
 ## 遗留
 
 - **T-070 的 `--hidden` 一段挂起**：等 `main-window:*` 通道 + `--hidden` 启动语义落地后，

@@ -14,6 +14,7 @@
  * 1. 清掉旧产物（避免上一轮的残留 map 混进去）
  * 2. 调 vite build，**默认不带 sourcemap**
  * 3. 产物自检：有 `.map` 就报错退出（把「记漏」变成「构建失败」）
+ * 4. 首屏静态闭包自检：设置页 chunk 不许回到启动路径（T-026）
  *
  * 用法
  * ----
@@ -22,7 +23,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -105,4 +106,62 @@ if (wantSourcemap) {
   log('注意：本次产物含 sourcemap，仅用于诊断；发布前请不带 --sourcemap 重新构建')
 } else {
   log('干净产物就绪：src/tauri/dist-renderer')
+}
+
+// ── 4. 首屏静态闭包自检（T-026）──
+//
+// 为什么盯结构而不是字节数：入口 chunk 的体积会因为无关改动上下浮动，卡一个 MB 数字
+// 两天就得调一次；而「设置页不该在启动路径上」是一条**语义**判据，今天成立、以后也成立。
+// 首屏要下载/解析什么 = 从入口沿**静态** import 走到的全部 chunk；动态 import 的不算。
+const assetDir = join(OUT_DIR, 'assets')
+if (existsSync(assetDir)) {
+  const jsFiles = readdirSync(assetDir).filter((f) => f.endsWith('.js'))
+  const entry = jsFiles
+    .filter((f) => /^index-.*\.js$/.test(f))
+    .sort((a, b) => statSync(join(assetDir, b)).size - statSync(join(assetDir, a)).size)[0]
+
+  if (entry) {
+    const STATIC_RE = /(?:from\s*|import\s+)["']\.\/([\w.@-]+\.js)["']/g
+    const reached = new Set()
+    const queue = [entry]
+    while (queue.length) {
+      const name = queue.pop()
+      if (reached.has(name)) continue
+      reached.add(name)
+      const code = readFileSync(join(assetDir, name), 'utf8')
+      let m
+      STATIC_RE.lastIndex = 0
+      while ((m = STATIC_RE.exec(code))) {
+        // `import("./x.js")` 是动态的，不在首屏
+        if (code.slice(m.index, m.index + 7) === 'import(') continue
+        if (!reached.has(m[1]) && jsFiles.includes(m[1])) queue.push(m[1])
+      }
+    }
+
+    const violation = [...reached].filter((f) => /^SettingsPage-/.test(f))
+    // 两条判据同时成立才算过：
+    //   ① 启动路径里**不许**有 SettingsPage chunk
+    //   ② 这个 chunk **必须存在**
+    // 只查 ① 会被「改回静态 import」骗过去 —— 那时 Rollup 把模块折进入口 chunk，
+    // 根本不会生成 SettingsPage-*.js，① 就永远不成立。② 才是这条守卫的牙齿。
+    const chunkExists = jsFiles.some((f) => /^SettingsPage-/.test(f))
+    if (violation.length > 0 || !chunkExists) {
+      process.stderr.write(
+        `[frontend:tauri] 首屏静态闭包自检失败：${
+          violation.length > 0
+            ? `${violation.join(', ')} 又在启动路径上`
+            : '找不到 SettingsPage 独立 chunk（多半被改回静态 import 并折进入口 chunk 了）'
+        }。\n` +
+          `  设置页与主界面互斥渲染，首屏不该下载它（T-026）。\n` +
+          `  检查是否有人把 settings-page-lazy 改回静态 import。\n`
+      )
+      process.exit(1)
+    }
+
+    let closureBytes = 0
+    for (const f of reached) closureBytes += statSync(join(assetDir, f)).size
+    log(
+      `首屏静态闭包 ${(closureBytes / 1048576).toFixed(3)} MB / ${reached.size} 个 chunk（设置页已按需加载）`
+    )
+  }
 }

@@ -56,6 +56,10 @@ pub struct AppState {
     /// 放在 AppState 里而不是 fs 模块的 static：监听是「壳级资源」，
     /// 生命周期必须跟应用一致，static 在测试里无法隔离。
     pub watchers: crate::fs::Watchers,
+    /// 插件视图窗口注册表（T-084）。同样放 AppState：窗口是壳级资源，
+    /// 而 `plugin-view:open` 判「已开着就提到前面」必须读到同一份表。
+    /// `Arc` 是因为关窗回调（`'static`）也要持有它去摘条目。
+    pub plugin_views: Arc<crate::plugin_view::PluginViews>,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -122,19 +126,35 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("goal:confirm", "goal/confirm", ParamShape::AsIs),
     ("shell:abort", "shell/abort", ParamShape::AsIs),
     // ── 以下此前靠 guess_worker_method 兜底猜中（实测全部可用），转正以消掉日志噪音。
-    //    ⚠️ 其中 fs:stat-path / mcp:list 在 Electron 侧是**主进程本地实现**
-    //    （fs.promises.stat / readServers），这里转发到 worker 只是同语义的
-    //    等价路径，功能可跑；真要对齐 Electron 应改成本地实现，单独记一笔。
+    //    ⚠️ 其中 `fs:stat-path` 在 Electron 侧是**主进程本地实现**（fs.promises.stat），
+    //    这里转发到 worker 是等价路径，功能可跑。`mcp:list` 当年也被写在这段里，
+    //    但那是**错的** —— worker 零注册 `mcp/list`，已改成本地实现（T-076）。
+    //    **教训**：写「实测全部可用」之前必须逐个核 worker 注册表，不能因为「看着有映射」就算过。
     //
     //    `input-draft:*` 已从中移除（T-012）：worker 侧**根本没有** `input-draft/*` 方法，
     //    那三条映射转发出去必然失败。改成壳的本地文件实现，见 `draft.rs`。
     ("skills:list", "skills/list", ParamShape::AsIs),
-    ("mcp:list", "mcp/list", ParamShape::AsIs),
+    // `mcp:list` 原来映射到 `mcp/list` —— worker 零注册，转发出去必失败。
+    // 主仓是**主进程本地读** `{dataDir}/mcp-servers.json`，改为壳本地实现（T-076）。
     ("extension:list", "extension/list", ParamShape::AsIs),
-    ("session-follow-up:renderer-ready", "session-follow-up/renderer-ready", ParamShape::AsIs),
-    ("fs:stat-path", "fs/stat-path", ParamShape::AsIs),
-    ("agent:changes:list-session", "agent/changes-list-session", ParamShape::AsIs),
-    ("agent-runtime:sync", "agent-runtime/sync", ParamShape::AsIs),
+    // `session-follow-up:renderer-ready` 原来映射到 `session-follow-up/renderer-ready`
+    // —— worker 零注册（真实方法是 `db/session-follow-ups-*`，差两层名字，
+    // 渲染层还 `catch` 得很干净，失败完全不可见）。
+    // 七条 `session-follow-up:*` 现已全部由 `follow_up.rs` 接管（T-088）。
+    //
+    // `fs:stat-path` 原来也在这张表里 —— 它**从来没走到过这里**：
+    // `fs.rs:114` 的 `fs:stat-path => Ok(stat_path(args))` 排在 `THIN_FORWARDERS`
+    // 之前的本地段，永远是前者先命中。这条映射是纯死代码，删掉以免误导
+    // （"既然表里有，就一定有人在用"是错的）。见 `fs.rs` 头注释的功能约定。
+    // `agent:changes:list-session` 原来映射到这里写的 `agent/changes-list-session`，
+    // 那个方法 worker 压根没有（真实名是 `agent-changes/list-session-hydrated`）。
+    // 四条 `agent:changes:*` 全部由 `agent_changes.rs` 接管（T-075）。
+    // `agent-runtime:sync` 原来映射到 `agent-runtime/sync` —— worker 零注册。
+    // 进一步核实：Electron 侧**也没有接收方**（主仓 `src/main` 全树 `ipcMain.on`
+    // 命中数为 0，本仓同理），它是 `MESSAGEPACK_SEND_CHANNELS` 里的 fire-and-forget，
+    // 渲染层 `agent-runtime-sync.ts:67` 发出去之后就没人接。
+    // 换句话说这条映射转发给 worker 只是在制造一个注定失败的 RPC 和一条噪音日志，
+    // 删掉即可 —— 壳**不需要**为它补任何实现，不要当回归去救。
 ];
 
 /// 前端 → Rust 的唯一入口。
@@ -252,6 +272,13 @@ async fn dispatch(
     if let Some(result) = crate::cron::handle(&state.worker, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
+    // 会话跟进（T-088）：七条通道要在壳里做「写库 + claim + 推事件」三件事，
+    // 不是纯透传 —— `renderer-ready` 还要立刻扫一轮。必须在 THIN_FORWARDERS 之前，
+    // 否则会被兜底猜成 `session-follow-up/create`（worker 真实名是
+    // `db/session-follow-ups-create`，差两层，必失败）。
+    if let Some(result) = crate::follow_up::handle(app, &state.worker, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     // Web fetch（T-010）：worker 有 `web/fetch`，但返回可能是**字符串化的 JSON**
     // （`web-fetch-handlers.ts:26` 的 `normalizeNativeResult`），必须在这里解开。
     if channel == "web:fetch" {
@@ -261,6 +288,52 @@ async fn dispatch(
     // 通用 HTTP 转发（T-015）：oauth / copilot / workbuddy 四处登录相关调用全靠它。
     // worker 的 `web/fetch` 顶不上（GET-only、只认 urls 数组），必须壳自己出网。
     if let Some(result) = crate::http::handle(channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 插件管理里壳要动手的两条（T-068）：open-folder 要先问 worker 路径再开目录，
+    // aggregate-info 要读 manifest 与同步状态。早于兜底 ——
+    // 否则会被猜成 `extension/open-folder`、`extension/aggregate-info`，worker 都没有。
+    if let Some(result) = crate::extension::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 生成图片落盘（T-068）：截图没给 targetPath 时由壳决定落点，
+    // 必须落在会话沙箱内，否则 agent 读不回自己刚产出的文件。
+    // 早于兜底 —— 否则会被猜成 `image/persist-generated`，worker 没这个方法。
+    if let Some(result) = crate::image::handle(state, channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 剪贴板图片（T-074）：read 读本目录文件转 data URL，write 解码后写系统剪贴板。
+    // 两条都**永远返回 Ok + { error }**，跟主仓一致 —— 抛 Err 会让 msgpack 线上的
+    // `result?.error` 拿到 undefined，错误被彻底吞掉。
+    // 早于兜底 —— 否则会被猜成 `clipboard/read-image`，worker 没这个方法，
+    // 表现是剪贴板窗口图片全成占位图标、复制图片静默失败。
+    if let Some(result) = crate::clipboard::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // MCP 服务器清单（T-076）：**壳本地读** `{dataDir}/mcp-servers.json`。
+    // 主仓就是主进程直接读文件，不经 worker。早于兜底 —— 否则会猜成 `mcp/list`，
+    // worker 零注册，表现是 MCP 面板永远「一个 server 都没配」，内置代码图谱也消失。
+    if let Some(result) = crate::mcp::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 文件变更集（T-075）：四条 `agent:changes:*`。前两条转发到 worker 的
+    // `agent-changes/*`（真实方法名带横线，旧映射全错），后两条要**多步编排**
+    // （先 get-hydrated 拿整棵，再逐个 rollback），不能走透传。
+    // 早于兜底 —— 否则会被猜成 `agent/changes-diff-content` 之类，worker 全没有，
+    // 表现是变更卡片 diff 打不开、「撤销这个文件 / 撤销整轮」点了没反应且不报错。
+    if let Some(result) = crate::agent_changes::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 技能目录（T-068）：`skills:open-folder` 要**先 await worker 拿路径、再开文件夹**，
+    // 所以不能放同步的 `local_channel`。必须早于兜底 —— 否则会被猜成
+    // `skills/open-folder`，worker 没这个方法，表现是「点开文件夹没反应」。
+    if let Some(result) = crate::skills::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 插件视图窗口（T-084）：点侧边栏里插件声明的 views[] 要真开一个窗口。
+    // 必须早于兜底 —— 否则会被猜成 `plugin/open`，worker 零注册，
+    // 表现是点了毫无反应（渲染层 `result` 是 undefined，连 toast 都不弹）。
+    if let Some(result) = crate::plugin_view::handle(app, state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     // 应用更新（T-016）：只做状态机外壳，下载/安装未实现（详见 `updater.rs` 头注释）。
@@ -317,10 +390,38 @@ fn local_channel(
         "app:is-development" => Ok(json!(state.is_dev)),
         "app:homedir" => Ok(json!(home_dir_string())),
         "app:global-memory-home" => Ok(json!(path_string(&state.data_dir))),
+        // T-079：Kimi（Moonshot）OAuth 的设备指纹请求头靠它取值。
+        // 之前没有本地实现，会落进 `guess_worker_method` 发给 worker（worker 无此方法），
+        // 前端 catch 后只兜出 `{ platform }` —— `X-Msh-Device-Name` 变 `unknown`、
+        // `X-Msh-Os-Version` 全空、`X-Msh-Device-Model` 退化成 `Windows 10 Unknown`。
+        // 服务端不校验这些，所以「能登录」会把这条缺口永久藏起来。
+        "app:system-info" => Ok(crate::sysinfo_channel::system_info()),
 
         // ── 渲染层设置持久化（Zustand persist 的落盘端）──
         "settings:get" | "config:get" => Ok(read_settings_key(&state.data_dir, args)),
         "settings:set" | "config:set" => write_settings(&state.data_dir, args),
+
+        // ── 每日记忆整理的「设置已变更」通知（T-082）──
+        //
+        // 调用方是 `App.tsx:182` ← `notifyMemoryOrganizationSettingsChanged`，
+        // 用户在设置页改了整理时间/开关时发一次。
+        //
+        // 主仓这里是「重算一次性定时器 + 日志打印」，真正的重算逻辑在
+        // `memory-organization-scheduler.ts:171`。壳侧的调度器是 30 秒轮询、
+        // **每轮都重读设置**，所以这里不需要重算任何东西 —— 但必须回 `{ ok: true }`
+        // 并且**不能落进兜底**：猜成 `memory-organization/settings-changed`
+        // 发给 worker 会失败，前端 `catch(() => {})` 把它静默吞掉。
+        "memory-organization:settings-changed" => {
+            let (settings, watermark) = crate::memory_organization::read_org_settings(&state.data_dir);
+            crate::log::log_from(
+                "memory-organization",
+                &format!(
+                    "设置已变更，下一轮轮询生效: enabled={} schedule={:?} nightlyMinute={} watermark={}",
+                    settings.enabled, settings.schedule, settings.nightly_minute, watermark
+                ),
+            );
+            Ok(json!({ "ok": true }))
+        }
 
         // ── 服务商配置（拆分成 index.json + provider-*.json）──
         "ai-provider:get" => Ok(read_provider_store(&state.data_dir)),
@@ -350,7 +451,10 @@ fn local_channel(
                 .unwrap_or(0);
             Ok(crate::log::cleanup_old_log_files(&state.data_dir, days))
         }
-        "notify:desktop" | "notification:show" => Ok(json!({ "success": true })),
+        // ── 桌面通知（T-069）──
+        // 此前这里固定返回 `{success:true}`，界面以为弹出去了、实际什么都没发生。
+        // 通知是窗口不在前台时唯一能把用户拉回来的通道，静默假成功比报错更恶劣。
+        "notify:desktop" | "notification:show" => crate::notify::show_from_args(app, args),
         "update:status" => Ok(update_status_placeholder()),
         // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
         // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位
@@ -433,6 +537,16 @@ fn open_external(args: &MpValue) -> Result<JsonValue, String> {
     }
     .ok_or_else(|| "缺少 url 参数".to_string())?;
 
+    open_external_str(&url)?;
+    Ok(json!(null))
+}
+
+/// 协议白名单 + 拉起系统浏览器的本体。
+///
+/// 单独拆出来是因为 **T-067 的导航守卫也要走同一套判据**：`on_navigation` 拿到的是
+/// `&tauri::Url` 而不是 MessagePack 值，但它拦下的外链归宿必须和 `shell:openExternal`
+/// 完全一致 —— 两份各自维护的白名单，迟早一份加了 `mailto:` 另一份没加。
+pub(crate) fn open_external_str(url: &str) -> Result<(), String> {
     let lowered = url.to_ascii_lowercase();
     if !ALLOWED_EXTERNAL_PROTOCOLS
         .iter()
@@ -441,8 +555,7 @@ fn open_external(args: &MpValue) -> Result<JsonValue, String> {
         return Err(format!("已拦截非安全协议的外部链接: {url}"));
     }
 
-    spawn_detached("rundll32", &["url.dll,FileProtocolHandler", url.as_str()])?;
-    Ok(json!(null))
+    spawn_detached("rundll32", &["url.dll,FileProtocolHandler", url])
 }
 
 /// 用系统默认关联程序打开本地路径。
@@ -485,24 +598,99 @@ fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SETTINGS_DIRECTORY_NAME).join(SETTINGS_FILE_NAME)
 }
 
-fn read_settings_map(data_dir: &Path) -> JsonMap<String, JsonValue> {
+/// 剥掉 UTF-8 BOM。
+///
+/// **这是 T-083 的根因，不是洁癖。** `serde_json` 不认 BOM，字节流以
+/// `EF BB BF` 开头时 `from_str` 直接报 `expected value at line 1 column 1`。
+/// 而 Windows 上一堆工具会“顺手”加上 BOM —— PowerShell 5.1 的
+/// `Set-Content -Encoding UTF8`、记事本另存为 UTF-8、部分编辑器默认配置。
+///
+/// 2026-11-05 实测踩穿：我用 PowerShell 改了 `settings/general.json` 里一个字段，
+/// 文件被加上 BOM → 壳解析失败 → 当成空表 → 下一次 `config:set` 把整份设置
+/// （`wishfulclaw-settings` / `wishfulclaw-agent` / 水位线全在内）写成只剩 2 个键。
+fn strip_bom(raw: &str) -> &str {
+    raw.strip_prefix('\u{feff}').unwrap_or(raw)
+}
+
+/// `read_settings_map` 的结果。
+///
+/// 三种状态必须分开，**不能都塌成「空表」**（T-083 的教训）：
+///
+/// | 变体 | 含义 | 写回时该怎么做 |
+/// |---|---|---|
+/// | `Missing` | 文件不存在（首次启动） | 正常写新文件 |
+/// | `Ok(map)` | 解析成功 | 正常合并写回 |
+/// | `Corrupt` | 文件存在但解析失败 | **拒绝写回** —— 否则等于拿空表覆盖用户全部设置 |
+pub enum SettingsRead {
+    Missing,
+    Ok(JsonMap<String, JsonValue>),
+    Corrupt(String),
+}
+
+impl SettingsRead {
+    /// 拿到表就返回，拿不到（缺失 / 损坏）都给空表。
+    ///
+    /// 只给**只读**调用方用（`settings:get` / 调度器读配置）。
+    /// 写路径必须用 `into_map_for_write` —— 它会把 `Corrupt` 变成错误。
+    pub fn map_or_empty(self) -> JsonMap<String, JsonValue> {
+        match self {
+            SettingsRead::Ok(map) => map,
+            _ => JsonMap::new(),
+        }
+    }
+
+    /// 写路径专用：损坏时返回错误，**绝不返回空表**。
+    ///
+    /// 拿空表去 `write_settings` 就是整份设置清零 —— 这正是 T-083 丢掉
+    /// 5 个键里 3 个的机制。
+    pub fn into_map_for_write(self) -> Result<JsonMap<String, JsonValue>, String> {
+        match self {
+            SettingsRead::Ok(map) => Ok(map),
+            SettingsRead::Missing => Ok(JsonMap::new()),
+            // ⚠️ 这里**必须**是 Err。改成 `Ok(JsonMap::new())` 就是 T-083 丢数据的
+            // 机制本身：损坏文件被当成空表，随后一次 config:set 把整份设置写没。
+            // 反向验证跑过：改回去 `corrupt_file_refuses_overwrite` 与
+            // `config_set_refuses_to_touch_corrupt_file` 立刻变红。
+            SettingsRead::Corrupt(why) => Err(format!(
+                "设置文件解析失败，拒绝覆盖以免清空已有配置：{why}"
+            )),
+        }
+    }
+}
+
+/// 读整个设置表（带状态）。
+///
+/// `pub` 是给 `memory_organization.rs` 用的（T-082）：记忆整理调度器要读渲染层
+/// persist 的 `wishfulclaw-settings`，必须跟 `settings:get` 走**同一个文件解析器**，
+/// 否则两处对 legacy 格式的处理会分叉，表现是「设置页能改、调度器读不到」。
+pub fn read_settings(data_dir: &Path) -> SettingsRead {
     let raw = match std::fs::read_to_string(settings_path(data_dir)) {
         Ok(raw) => raw,
-        Err(_) => return JsonMap::new(),
+        // 文件不存在是正常状态（首次启动），其它 IO 错误按损坏处理 ——
+        // 权限不足 / 被独占锁住时也不该拿空表去覆盖。
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SettingsRead::Missing,
+        Err(e) => return SettingsRead::Corrupt(format!("读取失败: {e}")),
     };
-    match serde_json::from_str::<JsonValue>(&raw) {
+
+    match serde_json::from_str::<JsonValue>(strip_bom(&raw)) {
         Ok(JsonValue::Object(map)) => {
             // legacy：整个文件就是单个 `{ state, version }`，按 Electron 侧的做法搬到默认键下
             if map.contains_key("state") && !map.keys().any(|k| k == "providers") {
                 let mut wrapped = JsonMap::new();
                 wrapped.insert("__legacy__".to_string(), JsonValue::Object(map));
-                wrapped
+                SettingsRead::Ok(wrapped)
             } else {
-                map
+                SettingsRead::Ok(map)
             }
         }
-        _ => JsonMap::new(),
+        Ok(_) => SettingsRead::Corrupt("顶层不是 JSON 对象".to_string()),
+        Err(e) => SettingsRead::Corrupt(e.to_string()),
     }
+}
+
+/// 读整个设置表，拿不到给空表。**只读用途**，写路径见 `read_settings`。
+pub fn read_settings_map(data_dir: &Path) -> JsonMap<String, JsonValue> {
+    read_settings(data_dir).map_or_empty()
 }
 
 fn write_settings_map(data_dir: &Path, map: &JsonMap<String, JsonValue>) -> Result<(), String> {
@@ -533,10 +721,14 @@ fn read_settings_key(data_dir: &Path, args: &MpValue) -> JsonValue {
 }
 
 /// `settings:set` / `config:set`：参数是 `{ key, value }`，value 为 null 即删除该键。
+///
+/// ⚠️ 读用 `read_settings().into_map_for_write()`，**不能用 `read_settings_map()`**：
+/// 后者把「文件损坏」塌成空表，而下一步就是拿这张空表覆盖整个文件 ——
+/// 用户的全部设置会在一次 `config:set` 里消失（T-083 实测丢过 3 个键）。
 fn write_settings(data_dir: &Path, args: &MpValue) -> Result<JsonValue, String> {
     let key = map_str(args, "key").ok_or("settings:set 缺 key")?;
     let value = map_get(args, "value").cloned().unwrap_or(MpValue::Nil);
-    let mut map = read_settings_map(data_dir);
+    let mut map = read_settings(data_dir).into_map_for_write()?;
     if value.is_nil() {
         map.remove(&key);
     } else {
@@ -950,3 +1142,6 @@ pub fn mp_to_json(value: &MpValue) -> JsonValue {
         _ => JsonValue::Null,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -214,6 +214,17 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── 主进程 method：目前只接了通知这一条 ──
+    //
+    // `notify:desktop` 在 Electron 侧是走 `native-agent-runtime.ts:204` 的**内联**
+    // 分支（不进 `dispatchReverseRequest`），所以这里也单列，不塞进大表。
+    // 与渲染端正向调用的 `notification:show` 共用 `crate::notify`，两个入口行为一致。
+    if method == "notify:desktop" {
+        let result = crate::notify::show_from_json(app, &mp_to_json(&request_params));
+        respond_result(worker_slot, worker_id, result);
+        return;
+    }
+
     // ── 其余两路（桌面控制 / 主进程 method）尚未实现 ──
     //
     // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，
@@ -379,6 +390,27 @@ fn respond_error(worker_slot: &Arc<OnceLock<Arc<Worker>>>, worker_id: MpValue, m
             .await
         {
             log_line(&format!("错误回执发送失败: {e}"));
+        }
+    });
+}
+
+/// 回一个成功结果给 worker。与 [`respond_error`] 对称 —— 两条路都存在，
+/// 才不会有人为了「总得回点东西」而把成功也塞进 error 通道。
+fn respond_result(worker_slot: &Arc<OnceLock<Arc<Worker>>>, worker_id: MpValue, result: JsonValue) {
+    let Some(worker) = worker_slot.get().cloned() else {
+        log_line("worker 句柄未就绪，成功回执发不出去");
+        return;
+    };
+    let response = MpValue::Map(vec![
+        (MpValue::from("id"), worker_id),
+        (MpValue::from("result"), crate::bridge::json_to_mp(&result)),
+    ]);
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = worker
+            .request("agent/reverse-response", response, Some(RESPONSE_SEND_TIMEOUT))
+            .await
+        {
+            log_line(&format!("成功回执发送失败: {e}"));
         }
     });
 }

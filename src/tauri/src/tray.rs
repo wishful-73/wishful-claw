@@ -61,20 +61,63 @@ pub fn create(app: &tauri::App, is_dev: bool) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+/// 托盘单击的判定结果。
+///
+/// T-081：抽成纯函数是为了**可测**。这个判据以前内联在 `toggle_main_window` 里，
+/// 只能靠「手动点托盘看着像不像」来验 —— 而它恰恰有一个看不错、只有最小化时
+/// 才暴露的错判（见 `decide_toggle` 注释）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayToggle {
+    /// 窗口正显示着（可见且未最小化）⇒ 藏进托盘。
+    Hide,
+    /// 其余一切情况 ⇒ 显示并前置。
+    Restore,
+}
+
+/// 托盘单击该做什么。
+///
+/// **判据的关键在 `minimized`，不在 `visible`。**
+///
+/// Windows 上窗口最小化后 `IsWindowVisible` 仍返回 **true**（窗口没被隐藏，只是
+/// 缩成了任务栏按钮）。所以「visible ⇒ hide」的写法在最小化时会去 `hide()` 一个
+/// 已经看不见的窗口 —— 用户点托盘图标，屏幕毫无变化，窗口反而彻底消失了。
+///
+/// 实测（2026-11-05，PID 6528，Tauri 2.12.5）：
+///
+/// | 状态 | IsWindowVisible | IsIconic |
+/// |---|---|---|
+/// | 正常 | false（隐藏中）| false |
+/// | 最小化 | **true** | true |
+/// | 恢复 | true | false |
+///
+/// 所以只有「可见 **且** 未最小化」才该 Hide，其余一律 Restore。
+pub fn decide_toggle(visible: bool, minimized: bool) -> TrayToggle {
+    if visible && !minimized {
+        TrayToggle::Hide
+    } else {
+        TrayToggle::Restore
+    }
+}
+
 /// 显示/隐藏切换：与 Electron `toggleMainWindow()` 同语义。
 ///
-/// 用 `unminimize + set_focus` 保证从托盘唤回时窗口一定前置
-/// （仅 `show` 不抢焦点，用户会以为点了没反应）。
+/// 恢复时用 `unminimize + set_focus`：仅 `show` 不抢焦点，用户会以为点了没反应。
 fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
     match app.get_webview_window("main") {
         Some(window) => {
+            // 取不到就按「未可见」处理 —— 宁可多恢复一次，也不要误把一个
+            // 正在用的窗口藏掉。
+            let minimized = window.is_minimized().unwrap_or(false);
             let visible = window.is_visible().unwrap_or(false);
-            if visible {
-                let _ = window.hide();
-            } else {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            match decide_toggle(visible, minimized) {
+                TrayToggle::Hide => {
+                    let _ = window.hide();
+                }
+                TrayToggle::Restore => {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
             }
         }
         None => log::log_line("托盘 toggle：主窗口不存在"),
@@ -93,4 +136,49 @@ pub fn install_close_guard<R: Runtime>(window: &tauri::WebviewWindow<R>) {
             let _ = w.hide();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 正常显示中（可见、未最小化）⇒ 藏起来。这是唯一该 Hide 的组合。
+    #[test]
+    fn visible_and_restored_hides() {
+        assert_eq!(decide_toggle(true, false), TrayToggle::Hide);
+    }
+
+    /// **最小化时必须恢复，不能隐藏。**
+    ///
+    /// 这是 T-081 的核心判据。Windows 上最小化窗口 `IsWindowVisible` 仍为 true，
+    /// 所以只按 visible 判就会去 hide 一个已经看不见的窗口 —— 用户点托盘毫无反应。
+    /// 把这条写死，以后谁改回「只看 visible」立刻红。
+    #[test]
+    fn minimized_restores_even_though_visible() {
+        assert_eq!(decide_toggle(true, true), TrayToggle::Restore);
+    }
+
+    /// 已隐藏（点过 X 藏进托盘）⇒ 恢复。
+    #[test]
+    fn hidden_restores() {
+        assert_eq!(decide_toggle(false, false), TrayToggle::Restore);
+    }
+
+    /// 隐藏且最小化（先最小化再藏）⇒ 也要恢复，不能因为 minimized 就退化成隐藏。
+    #[test]
+    fn hidden_and_minimized_restores() {
+        assert_eq!(decide_toggle(false, true), TrayToggle::Restore);
+    }
+
+    /// 四种组合全覆盖，且只有一种 Hide —— 防止以后新增状态时漏判。
+    #[test]
+    fn only_one_combination_hides() {
+        let all = [
+            decide_toggle(true, false),
+            decide_toggle(true, true),
+            decide_toggle(false, false),
+            decide_toggle(false, true),
+        ];
+        assert_eq!(all.iter().filter(|d| **d == TrayToggle::Hide).count(), 1);
+    }
 }

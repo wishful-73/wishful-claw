@@ -32,7 +32,7 @@ tauri-plugin-dialog = "2"
 # T-060v3：直接拿 ICoreWebView2Controller::SetIsVisible（版本对齐 tauri 依赖树）
 webview2-com = "0.39.1"
 # T-060v4：恢复后补 put_Bounds 需要 RECT（Win32_Foundation），版本对齐依赖树的 0.62
-windows = { version = "0.62", features = ["Win32_Foundation"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，
@@ -52,6 +52,9 @@ reqwest = { version = "0.12", default-features = false, features = [
     "brotli",
     "deflate",
 ] }
+tauri-plugin-notification = "2"
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 
 [profile.release]
 lto = true

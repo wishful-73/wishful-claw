@@ -13,18 +13,32 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_changes;
 mod bridge;
 mod brand;
+mod clipboard;
 mod cron;
 mod dialog;
 mod draft;
 mod events;
+mod extension;
+mod follow_up;
 mod fs;
 mod git;
 mod http;
+mod image;
 mod log;
+mod mcp;
+mod media;
 mod memory;
+mod memory_organization;
+mod nav;
+mod notify;
+mod plugin_view;
 mod reverse;
+mod single_instance;
+mod skills;
+mod sysinfo_channel;
 mod updater;
 mod tray;
 mod worker;
@@ -241,11 +255,33 @@ fn main() {
     ));
 
     let dev_url = std::env::var("WISHFUL_CLAW_DEV_URL").ok().filter(|v| !v.trim().is_empty());
-
     tauri::Builder::default()
         // 目录 / 文件选择对话框（`fs:select-*`）。插件必须在 builder 阶段注册，
         // 漏了它 `app.dialog()` 会 panic —— 不是编译错误，是运行时才炸。
         .plugin(tauri_plugin_dialog::init())
+        // 桌面通知（`notify:desktop` / `notification:show`，T-069）。
+        // 之前这两个 channel 在 `bridge.rs` 里固定返回 `{success:true}` —— 界面以为
+        // 弹出去了，实际什么都没发生。插件同样必须在 builder 阶段注册，漏了它
+        // `app.notification()` 会 panic。
+        .plugin(tauri_plugin_notification::init())
+        // ── T-087：本地媒体协议（`oc-media://`）──
+        //
+        // 渲染端 `local-media-url.ts` 生成的地址，S-224 之后落库只存 `filePath`，
+        // 显示侧**只能**靠这条协议读盘。壳里此前一次都没注册过，实测本地图片
+        // `<img>` 全部 `onerror`（CDP 9334 实测，2026-11-05）。
+        //
+        // 必须注册在 builder 阶段：WebView2 的拦截器在建 webview 时装配，
+        // 放到 `setup` 里注册对已经建出来的窗口不生效。
+        .register_uri_scheme_protocol(media::SCHEME, |_ctx, request| {
+            // `Origin` 只在跨源请求里带（`<img>` 不带，`fetch` 带）。
+            // 拿它决定要不要回 CORS 头 —— 不给 `*`，只对自家 origin 放行，
+            // 否则内置浏览器里的任意站点都能按路径读本机媒体文件。
+            let origin = request
+                .headers()
+                .get("origin")
+                .and_then(|value| value.to_str().ok());
+            media::serve(&request.uri().to_string(), origin)
+        })
         .invoke_handler(tauri::generate_handler![bridge::bridge_invoke])
         .setup(move |app| {
             // ── 0. 单实例锁：必须在起 worker 之前 ──
@@ -254,6 +290,23 @@ fn main() {
             // 库已经有两个写入者（T-011）。放在 `setup` 里是因为这里才有 `app` 句柄，
             // 而 release 构建没有控制台，必须弹窗才能让用户看见原因。
             if let Err(e) = acquire_instance_lock(&data_dir) {
+                // ── T-086：能唤醒就唤醒，别弹错误框 ──
+                //
+                // 兄弟的实测路径：点 X → 窗口藏进托盘 → Win11 把图标收进溢出区
+                // → 用户找不着 → 再双击 exe。原来这里直接弹「已被另一个壳实例占用」
+                // 然后 exit(1)，观感就是「关了就再也打不开」。
+                //
+                // 锁失败有两种完全不同的原因，必须分开处理：
+                //   ① 真有个活着的实例在跑 ⇒ 敲事件让它把窗口亮出来，然后自己安静退出；
+                //   ② 事件敲不中 ⇒ 锁是崩溃残留（`process_alive` 那一套判定有盲区，
+                //      比如 pid 被系统复用），仍然弹原来的错误框，让人能看见原因。
+                // 判据用的是「事件在不在」，不是「锁文件在不在」—— 后者正好是被怀疑的对象。
+                let event = single_instance::event_name(&data_dir);
+                if single_instance::signal_existing(&event) {
+                    log::log_line(&format!("检测到已有实例，已请求其显示窗口（{event}），本进程退出"));
+                    std::process::exit(0);
+                }
+
                 log::log_line(&format!("启动中止: {e}"));
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 app.dialog()
@@ -262,6 +315,16 @@ fn main() {
                     .kind(MessageDialogKind::Error)
                     .blocking_show();
                 std::process::exit(1);
+            }
+
+            // 拿到锁 ⇒ 本进程是唯一实例 ⇒ 起监听线程，等后续「双击 exe」的唤醒请求。
+            // 顺序不能反：先建事件再拿锁的话，两个实例会互相把对方的事件覆盖掉。
+            {
+                let handle = app.handle().clone();
+                single_instance::install_listener(single_instance::event_name(&data_dir), move || {
+                    log::log_line("收到二次启动唤醒请求");
+                    reveal_main_window(&handle);
+                });
             }
 
             // ── 1. 起 worker，把事件转成 Tauri event 推给前端 ──
@@ -367,15 +430,29 @@ fn main() {
                 reverse: reverse::ReversePending::new(),
                 memory,
                 watchers: fs::Watchers::new(),
+                plugin_views: Arc::new(plugin_view::PluginViews::new()),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
-            let url = match dev_url.as_deref() {
-                Some(u) => tauri::WebviewUrl::External(
-                    u.parse().map_err(|e| format!("WISHFUL_CLAW_DEV_URL 非法: {e}"))?,
+            //
+            // T-067：dev 地址解析成 `Url` 后**两个地方要用** —— 建窗口的 WebviewUrl，
+            // 以及导航守卫判断「这算不算自家页面」。解析失败直接报错，不要静默降级
+            // 成生产模式：那会让 dev 壳去加载内嵌产物，排查时误导性极强。
+            let dev_origin: Option<tauri::Url> = match dev_url.as_deref() {
+                Some(u) => Some(
+                    u.parse::<tauri::Url>()
+                        .map_err(|e| format!("WISHFUL_CLAW_DEV_URL 非法: {e}"))?,
                 ),
+                None => None,
+            };
+
+            let url = match dev_origin.as_ref() {
+                Some(parsed) => tauri::WebviewUrl::External(parsed.clone()),
                 None => tauri::WebviewUrl::App("index.html".into()),
             };
+
+            // 导航守卫是 `'static` 闭包，拿不到上面的借用，必须自己持有一份。
+            let dev_origin_for_nav = dev_origin.clone();
 
             let shim = include_str!("../shim/api-shim.js")
                 .replace("__WISHFUL_PROJECT_DIR__", project_dir)
@@ -407,7 +484,55 @@ fn main() {
                 // 前端自带 TitleBar + WindowControls（Electron 侧是 frame: false），
                 // 留着系统边框就是多一层窗体头。
                 .decorations(false)
-                .initialization_script(&shim);
+                .initialization_script(&shim)
+                // ── T-067：顶层导航守卫（主仓 `index.ts:189` 的 will-navigate 对应物）──
+                //
+                // ⚠️ 这个回调**初始加载也会触发**。`decide()` 里必须放行 dev origin 与
+                // `tauri.localhost`，否则壳直接白屏 —— 这是最容易写错的一处。
+                //
+                // 为什么返回 false 而不是「先放行再跳转」：`on_navigation` 的语义是
+                // 「允许/取消」，取消之后页面停在原处，正好是要的效果。
+                .on_navigation(move |nav_url| {
+                    let decision = nav::decide(nav_url, dev_origin_for_nav.as_ref());
+                    match decision {
+                        nav::Decision::Allow => true,
+                        nav::Decision::External => {
+                            // 与 `shell:openExternal` 走同一份协议白名单
+                            // （`bridge::ALLOWED_EXTERNAL_PROTOCOLS`），不另起一套。
+                            match bridge::open_external_str(nav_url.as_str()) {
+                                Ok(()) => log::log_line(&format!(
+                                    "导航守卫：外链交系统浏览器 {nav_url}"
+                                )),
+                                Err(e) => log::log_line(&format!(
+                                    "导航守卫：外链拦截失败 {nav_url} — {e}"
+                                )),
+                            }
+                            false
+                        }
+                        nav::Decision::Drop => {
+                            log::log_line(&format!("导航守卫：丢弃顶层导航 {nav_url}"));
+                            false
+                        }
+                    }
+                })
+                // ── T-067 第二层：`window.open` / target=_blank ──
+                //
+                // 主仓 `index.ts:176` 的 `setWindowOpenHandler` 对应物。wry 在**没有**
+                // 这个 handler 时会走 WebView2 默认逻辑，也就是真弹一个新窗口 ——
+                // 那个窗口没有 shim 也没有能力面，纯粹是泄漏。
+                //
+                // 一律 `Deny` 后交系统浏览器，与主仓 `return { action: 'deny' }` 同语义。
+                .on_new_window(|new_url, _features| {
+                    match bridge::open_external_str(new_url.as_str()) {
+                        Ok(()) => log::log_line(&format!(
+                            "导航守卫：window.open 交系统浏览器 {new_url}"
+                        )),
+                        Err(e) => log::log_line(&format!(
+                            "导航守卫：window.open 丢弃 {new_url} — {e}"
+                        )),
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                });
 
             // 只有显式要了调试端口才碰 `additional_browser_args` ——
             // 传空串同样会覆盖 Wry 默认值（`Some("")` 不走 `unwrap_or_else`）。
@@ -728,6 +853,14 @@ fn main() {
                     Arc::clone(&state.worker),
                     state.data_dir.clone(),
                 );
+                // T-082：每日记忆整理的调度器。**必须在这里起**，不能在
+                // `AppState` 之前 —— 它要靠 `state.data_dir` 读渲染层持久化的设置。
+                // 早起的唯一后果是首轮读到空目录、按默认值（每日 00:00）算，
+                // 但那时设置页可能还没写盘，属于假阴性。
+                memory_organization::install(app.handle().clone(), state.data_dir.clone());
+                // T-088：会话跟进调度器。它只依赖 worker（表在 worker 那边），
+                // 不读渲染层设置，所以放这里纯粹是「跟其它后台循环摆一起」。
+                follow_up::install(app.handle().clone(), Arc::clone(&state.worker));
             } else {
                 log::log_line("内存监控未启动：AppState 不可用");
             }
@@ -742,6 +875,29 @@ fn main() {
 //
 // worker → 壳的反向请求分三路（渲染端 / 主进程 method / 桌面控制），全部落在
 // `reverse.rs`；本文件只负责把事件转过去。为什么必须保证回执，见那个文件的模块注释。
+
+/// 把主窗口亮出来并抢到前台（T-086）。
+///
+/// 语义对齐主仓 `src/main/main-window-visibility.ts` 的 `revealMainWindow`：
+/// `show → unminimize → focus`，三步缺一不可。
+///
+/// - 只 `show()` 不 `set_focus()`：窗口会出现在任务栏但**不在最前**，用户以为
+///   双击没反应（老程序最常见的那种"要再点一下"）。
+/// - 只 `unminimize()` 不 `show()`：窗口确实从最小化恢复，但如果它是被
+///   `hide()` 藏起来的（点 X 走的就是这条），仍然是全屏空白 —— 那是两条独立的状态。
+///
+/// 失败只记日志：这几个操作在窗口已销毁时会返回 Err，而窗口销毁本就意味着
+/// 不该再有人来叫它。
+fn reveal_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(window) = app.get_webview_window("main") else {
+        log::log_line("唤醒请求到达，但主窗口不存在");
+        return;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    log::log_line("主窗口已恢复到前台");
+}
 
 /// WebView2 的额外启动参数。
 ///

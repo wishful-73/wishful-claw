@@ -2207,6 +2207,48 @@ node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收
 
 ---
 
+## T-038【P1 结案】`db:messages:*:msgpack` 四条通道：老结论失效，全部穿得过去
+
+### 原判据
+
+`docs/PROGRESS.md` 里 T-038 一直开着 ⬜，写的是：`bridge.rs:87` 只映射了不带 `:msgpack`
+后缀的版本，`invoke` 返回 `byteLength: 1`（空载荷）。这个判断**在当时是对的** ——
+那时确实没有剥后缀。
+
+### 复测（`.wishful-claw/notes/db-msgpack-route-check.mjs`，4/4 PASS）
+
+| 通道 | 结果 | 消费方 |
+| --- | --- | --- |
+| `db:messages:list-locator:msgpack` | **18 行 / 17016 字节** | `useMessageListData.ts:294`（活的，侧栏回合索引） |
+| `db:messages:list-page:msgpack` | **18 行 / 82106 字节** | 渲染层零调用方，但壳的猜名路径通 |
+| `db:messages:request-context:msgpack` | `error: Unsupported method: db/messages-request-context` | 两侧都没有 |
+| `db:messages:window-around:msgpack` | `error: Unsupported method: db/messages-window-around` | 两侧都没有 |
+
+原因很简单：后来 `bridge_invoke` 补了 `strip_suffix(":msgpack")`，`guess_worker_method`
+又有 `db:实体:动作 → db/实体-动作-…` 的兜底。两条加起来，四条通道全部落到真实的 worker 方法上。
+
+后两条**报错是对的**：worker 侧确实没注册 `db/messages-request-context` /
+`db/messages-window-around`，全仓也没有调用方。明确报错 > 空载荷假成功，**不需要补实现**。
+
+### 复测时踩的两个坑（都写进了脚本注释）
+
+1. **`:msgpack` 通道返回的是字节，不是解析后的对象。** 消费方必须自己 `decode`
+   （`invokeMessagePackBinary` / `decodeMessagePackPayload`）。第一版判据直接对返回值
+   `.length` ⇒ 数出 0，**差点把一条活通道判成死的**。第二版改成「base64 带回 Node →
+   `@msgpack/msgpack` 解码 → 数行」才看清里面真有 18 行。
+   **固化判据：判 `db:*:msgpack` 通不通，必须解码后看内容，不能看返回值形状。**
+2. **`ParamShape::Wrap("sessionId")` 的入参是那个标量本身**，照抄 electron 的
+   `ipcMain.handle(..., (e, sessionId))`。传 `{ sessionId }` 会被再包一层，worker 报
+   `Missing required field: sessionId` —— 报文形状对不上时，报错长得像「通道没实现」。
+
+### 教训
+
+**文档里留一条过期的失败判据，比没有判据更糟。** 这条通道 2026-10 就修好了，
+登记表却一直写着「返回空载荷」，中间几轮审计都绕开它走。今后凡「某通道返回空/失败」
+的结论，结案前必须带一条可复跑的脚本，脚本里写清跑起来是什么样。
+
+---
+
 ## 编号纠错记录
 
 `clipboard.rs` 初版写的 `T-070` 是错的 —— **T-070 已被「登录自启」占用**。全仓编号 T-001 ~ T-073 已占满，本轮实际用的是 **T-074**。

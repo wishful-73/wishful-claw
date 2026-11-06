@@ -6,12 +6,21 @@
 
 ## 0. 一句话结论
 
-壳已经能跑起来，但只跑了「主窗口 + 托盘」这一条主线。对照 Electron 主仓的宿主能力，**还剩 6 处真缺口，其中 2 处是 P0**：
+> **2026-11-06 复核：本文写于 11-05，其中 2 个 P0 与 1 个 P1 已落地，结论段已更新。**
+> 逐项落地状态以 `docs/progress/w3-iter-2.md` 为准；本表只保留能力面判定。
 
-1. **导航守卫完全缺失** —— 渲染端漏接一个 `<a href>` 就能把整个应用导航走，而壳的 webview 挂 `initialization_script` 注入 `window.api` 垫片（P0 安全）。
-2. **`notify:desktop` / `notification:show` 是假实现** —— 返回 `{success:true}` 但不弹任何东西，上层以为通知发出去了（P0 隐性失败）。
+壳已经能跑起来，原来「只剩主窗口 + 托盘」的判定**已不成立**——`T-067`（导航守卫）与
+`T-069`（真实通知）都已交付并带单测，`T-086`（单实例唤起）也已对齐。当前真缺口缩减为 3 处，
+**无一为 P0**：
 
-剩下四处：自启（P1）、二次启动不唤起窗口（P1）、三套辅助窗口（P2）、全局快捷键（P3）。
+| 缺口 | 优先级 | 现状 |
+|---|---|---|
+| ~~导航守卫完全缺失~~ | ~~P0~~ | ✅ **T-067 已修**：`nav.rs` 纯函数 `decide()` + `on_navigation` / `on_new_window`，8 条单测覆盖 dev/prod origin、仿冒 origin、危险 scheme、`about:blank` |
+| ~~`notify:desktop` / `notification:show` 假实现~~ | ~~P0~~ | ✅ **T-069 已修**：`notify.rs` 走 `tauri-plugin-notification`，缺标题拒绝、失败返回 `success:false + error`，不再撒谎 |
+| ~~二次启动不唤起已有窗口~~ | ~~P1~~ | ✅ **T-086 已修**：单实例锁 + 唤起已有窗口 |
+| 登录自启 | P1 | 未做（`plugin:autostart` 可承载） |
+| 三套辅助窗口（快速启动器 / 文件搜索 / 剪贴板历史） | P2 | 未做 |
+| 全局快捷键 | P3 | 未做 |
 
 ---
 
@@ -39,9 +48,9 @@
 | 最小化 → 恢复不重排 | 系统默认行为 | `main.rs:363` `SetWindowSubclass` 拦 `WM_SIZE` | ✅ 对齐（T-061） |
 | 残留 hover 清理 | — | `main.rs:433` `clear_stale_hover` | ✅ 额外增益（T-062） |
 | AppUserModelID | `index.ts:306` | `brand.rs:45` / `main.rs:164` | ✅ 对齐（`com.wishfulwork.desktop`） |
-| 单实例 | `index.ts:290` 加锁 + `second-instance` 唤起 | `main.rs:46` 文件锁 `shell.lock` | ⚠️ **语义不符**，见 §3.4 |
-| **导航守卫** | `index.ts:176` + `index.ts:189` 双保险 | **无** | ❌ **P0** |
-| **桌面通知** | `misc-handlers.ts:31`、`native-agent-runtime.ts:203` | `bridge.rs:353` 返回成功但不弹 | ❌ **P0** |
+| 单实例 | `index.ts:290` 加锁 + `second-instance` 唤起 | `single_instance.rs` + `main.rs` 文件锁 | ✅ 对齐（T-086） |
+| **导航守卫** | `index.ts:176` + `index.ts:189` 双保险 | `nav.rs` `decide()` + `on_navigation`/`on_new_window` | ✅ 对齐（T-067） |
+| **桌面通知** | `misc-handlers.ts:31`、`native-agent-runtime.ts:203` | `notify.rs` → `tauri-plugin-notification` | ✅ 对齐（T-069，失败不再假成功） |
 | **登录自启** | `window-handlers.ts:11/16`、`main-window-config.ts:137` | **无** | ❌ **P1** |
 | 快速启动器窗口 | `quick-launcher/window.ts:143` | **无** | ❌ P2 |
 | 文件搜索窗口 | `quick-launcher/file-search.ts:228` | **无** | ❌ P2 |

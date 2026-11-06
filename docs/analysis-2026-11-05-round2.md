@@ -1,4 +1,4 @@
-# Wishful Work 全面分析（2026-11-05 第二轮）
+﻿# Wishful Work 全面分析（2026-11-05 第二轮）
 
 > 承接 `project-analysis-2026-11-05.md`。上一轮把 2–4 GB 定位到 Worker 并修了
 > Release 构建 / LOH 压缩 / GC 策略 / 会话淘汰四刀；本轮继续往下挖**「为什么反复截图
@@ -244,11 +244,11 @@ cargo build --manifest-path src\tauri\Cargo.toml
 
 # 启动 dev 壳（必须显式给 CDP 端口）
 $env:WISHFUL_CLAW_CDP_PORT="9445"
-Start-Process cmd.exe -ArgumentList "/c","npm run dev:tauri -- --no-build > .wishful-claw\notes\dev-tauri.log 2>&1" `
+Start-Process cmd.exe -ArgumentList "/c","npm run dev:tauri -- --no-build > scripts/probes/dev-tauri.log 2>&1" `
   -WorkingDirectory "D:\claw\wishful-work" -WindowStyle Hidden
 
 # 确认数据目录隔离
-Get-Content .wishful-claw\notes\dev-tauri.log -Encoding UTF8 | Select-String '全局数据目录'
+Get-Content scripts/probes/dev-tauri.log -Encoding UTF8 | Select-String '全局数据目录'
 
 # 看 worker 采样行（注意日志时间戳是 UTC）
 Get-Content "$env:USERPROFILE\.wishful-claw-tauri-dev\logs\2026-11-05.log" -Encoding UTF8 |
@@ -267,7 +267,7 @@ tests\WishfulClaw.SessionCacheAccountingRegressionTests\bin\Debug\net11.0\Wishfu
 - 读日志/配置一律 `-Encoding UTF8`。
 - `api-shim.js` 经 `main.rs:311 include_str!` 嵌入，改完必须重建。
 - **日志时间戳是 UTC**，本地 10:xx 对应日志 02:xx。
-- 诊断脚本放 `.wishful-claw\notes\`，必须是纯 ASCII。
+- 可复跑的诊断脚本放 `scripts/probes/`（进仓库）；一次性探针放 `.wishful-claw\notes\`，用完即删。任何脚本必须是纯 ASCII。
 
 ## 7. 第三段（同日续）：分配口径纠正 + 两条 P0 链路
 

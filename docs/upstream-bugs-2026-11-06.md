@@ -1,0 +1,275 @@
+# 主仓缺陷同步评估（2026-11-06）
+
+> 评估对象：主仓 `D:\claw\wishful-claw`（HEAD `43b4e656`，v3-iter-8 收尾）→ 本仓 `D:\claw\wishful-work`（HEAD `3e5b0e7`）
+> 范围：**只评估缺陷（bug），不评估重构 / 死代码清理 / 文档订正**
+> 上一份评估：`docs/upstream-sync-2026-11-05.md`（覆盖到 S-319 + v3-iter-7）
+
+## 零、结论
+
+本仓是从主仓 **v3-iter-7 发版点之后** 拉出来的（证：renderer `console.log` 8 处、main 59 处，与主仓 S-332 / S-344 的登记数**逐字吻合**）。所以 v3-iter-8 修的缺陷，本仓**一条都没有**。
+
+主仓 v3-iter-8 共 29 条需求（S-321~S-349），其中**性质确实是缺陷的 6 条**：
+
+| 主仓 | 标题 | 本仓复现 | 建议编号 | 优先级 |
+|---|---|---|:---:|---|
+| **S-345** | `isBrowserToolName` 恒假桩，三处下游全失效 | ✅ 实测复现 | **T-104** | **P0** |
+| **S-342** | `selectSessionScopedAgentState` 空实现 + `clearSessionPromptSnapshot` 空实现 | ✅ 实测复现 | **T-105** | **P0** |
+| **S-346** | 图片生成「重试」按钮是死 UI（后端无通道） | ✅ 实测复现 | **T-106** | P1 |
+| **S-348** | `BrowserSetDevice` 卡片主行显示裸英文 | ✅ 实测复现 | **T-107** | P1 |
+| **S-341** | `ProjectTerminalDock` 恒 `return null` 空壳 | ✅ 实测复现 | **T-108** | P2 |
+| **S-339** | 大小写重名文件（`error-boundary.tsx` / `ErrorBoundary.tsx`） | ✅ 实测复现 | **T-109** | P2 |
+
+**不纳入**的 23 条（重构 / 清理 / 文档 / 分层收口）见 §六，明确说明为什么不做。
+
+**先说最要紧的一条**：S-345 的 `isBrowserToolName` 恒 `false`，意味着**一整套浏览器工具专属卡片、六个图标、七种中文摘要，从移植进本仓起一次都没渲染过**。这不是「某个功能不好用」，是整类工具的渲染通道是断的。
+
+---
+
+## 一、评估方法与判据
+
+### 1.1 只认「性质 = 缺陷」
+
+主仓每条需求开头都有 `**性质**：` 一行。逐条扫过 29 条，`性质` 里出现「缺陷」的只有 6 条（S-345/346/348 明确写「缺陷」，S-342/341/339 写在状态行里）。
+
+其余是：
+- `refactor` / 死代码清理（S-330/340/347/321/329）
+- 架构收口（S-328 系列七条、S-327 十五刀）
+- 文档订正（S-325/326/331/343/349）
+- 日志规范（S-332/344）
+- 功能新增（S-322/323/324 三条是 perf，且**本仓早就做完了**，见下）
+
+### 1.2 S-322 / S-323 / S-324 是本仓 → 主仓，不要反向同步
+
+这三条上次评估（`upstream-sync-2026-11-05.md` §四）就写明了：**本仓已经实现，主仓在追**。
+
+| 主仓 | 本仓 | 状态 |
+|---|---|---|
+| S-322 会话驻留补两条闸 | **T-040** | ✅ 本仓已实现（`SweepIdle` / `MaxRetainedSessions`） |
+| S-323 `request_debug` 结构化裁剪 | **T-049** | ✅ 本仓已实现（`RequestDebugBodyTrimmer.cs`） |
+| S-324 `StripDataUrlPrefix` span 化 | **T-048** | ✅ 本仓已实现（`StripDataUrlPrefixSpan`） |
+
+**方向搞反会白干一轮。** 主仓现在（`11994318` / `48223ea5` / `ebfdad75`）已经补上了，两边一致，后续不用动。
+
+### 1.3 复现判据：读源码，不猜
+
+每条都在本仓跑了实际搜索，命中的文件路径 + 行号写在各节里。**没跑过的结论不写。**
+
+---
+
+## 二、P0：S-345 → T-104 浏览器工具判据恒假
+
+### 2.1 现象
+
+`src/renderer/src/lib/app-plugin/browser-tool-names.ts` 全文 **3 行**：
+
+```ts
+export function isBrowserToolName(_name: string): boolean {
+  return false
+}
+```
+
+**恒返回 `false`**。参数名下划线前缀是「本函数不用这个参数」的标准写法 —— 写的人知道它没实现。
+
+### 2.2 三处下游全部死（本仓实测行号）
+
+| # | 位置 | 后果 |
+|---|---|---|
+| ① | `components/chat/AssistantMessage/tool-block-renderer.tsx:124-129` | `hasVisualResult` 里那段永不成立 ⇒ **浏览器截图不进图片卡片** |
+| ② | `components/chat/AssistantMessage/tool-block-renderer.tsx:279` | `if (isBrowserToolName(...))` 永不进入 ⇒ **`BrowserToolCard` 是死代码** |
+| ③ | `components/chat/execution-outline.ts:269` | `return 'browser'` 永不命中 ⇒ 浏览器工具掉进 `attention` / `unknown`，**不参与折叠** |
+
+第 ③ 条跟本仓已修过的 **T-065（工具折叠抖动）** 直接相关：折叠规则对一整类工具不生效。
+
+### 2.3 修法（照主仓 `6da8fe02` 的形状）
+
+**第一层**：`browser-tool-names.ts` 写成 `Set` + `has`，与同目录 `desktop-routing.ts` 完全同形。八个常量**本仓全都有**（`lib/app-plugin/types.ts`，实测已确认）:
+
+`BROWSER_NAVIGATE_TOOL_NAME` / `GET_CONTENT` / `SCREENSHOT` / `SNAPSHOT` / `CLICK` / `TYPE` / `SCROLL` / `SET_DEVICE`
+
+**第二层**：`tool-block-renderer.tsx:127-128` 那个判据本身还有第二个错 —— 它判 `(block.input as { action?: string }).action === 'screenshot'`，但真实工具名是 `BrowserScreenshot`（名字里就写着截图），**根本没有 `action` 字段**。改成 `block.name === BROWSER_SCREENSHOT_TOOL_NAME`。
+
+**不做**：不改 `BrowserToolCard` 内部（它没坏，是完整的）；不动 `visual-context.ts` 的小写归一化（另一套语义）。
+
+### 2.4 验收
+
+| # | 场景 | 期望 |
+|---|---|---|
+| 1 | 让 agent 用 `BrowserScreenshot` 截一张 | 聊天窗出**浏览器专属卡片**（不是通用卡片），卡片里有图 |
+| 2 | 连做 `BrowserNavigate` → `BrowserClick` → `BrowserSnapshot` | 时间轴**折成一个折叠块**，分类是 `browser` 不是「需要关注」 |
+| 3 | 时间轴分类函数单测 | `classify(name)` 对八个浏览器工具名都返回 `'browser'` |
+
+### 2.5 关联：T-107（S-348）在同一个卡片里
+
+修 T-104 之后 `BrowserToolCard` 才会真的渲染 —— **`BrowserSetDevice` 的裸英文问题（T-107）会跟着一起暴露出来**。两条要连着做，否则修完 T-104 用户立刻看到一个新毛病。
+
+---
+
+## 三、P0：S-342 → T-105 两个空实现
+
+这条是「接口在 / 调用方在 / 实现是空的」，本仓两处都在。
+
+### 3.1 `selectSessionScopedAgentState` 恒返回空选择
+
+`src/renderer/src/lib/agent/session-scoped-agent-state.ts`：
+
+```ts
+// Stub implementation — returns a cached empty selection.
+export function selectSessionScopedAgentState(...) {
+  ...
+  return EMPTY_SESSION_AGENT_SELECTION   // 所有会话共享同一个空对象
+}
+
+export function findSubAgentInSelection(...): SubAgentState | null {
+  return null
+}
+```
+
+注释自己写着 `TODO: Replace with full implementation when agent orchestration is built`。
+
+**下游**：`SubAgentCard.tsx:240` 用 `findSubAgentInSelection` 找子 agent ⇒ 恒 `null`；`SubAgentsPanel.tsx` / `SubAgentExecutionDetail.tsx` 等多个面板拿不到实时子 agent 状态。
+
+**注意**：主仓 S-349 登记了「这两处下游注释还写着『选择器是桩』」—— 说明**本仓在修完 T-105 之后，同样要改那两处注释**，否则注释与实现再次脱节。这条并进 T-105 一起做，不单开编号。
+
+### 3.2 `clearSessionPromptSnapshot` 空实现，16 处真实调用
+
+`src/renderer/src/stores/chat-store/session-slice.ts:623-625`：
+
+```ts
+clearSessionPromptSnapshot: (_sessionId: string) => {
+  // TODO: stub - clear session prompt snapshot
+},
+```
+
+**16 处调用方**（实测）：`project-send-message.ts`(2) / `session-follow-up-runtime.ts`(1) / `plan-store.ts`(8) / `task-store.ts`(4) / `chat-store/index.ts`(1)。
+
+语义：任务 / 计划 / 消息状态变更后，该会话的 prompt 快照应失效重建。现在是空函数 ⇒ **快照永远不失效**，导致系统提示词里带的任务/计划状态是**旧的**。
+
+### 3.3 修法与验收
+
+照主仓 `6b501efb` 的做法：
+- `selectSessionScopedAgentState`：按 `sessionId` 过滤 agent-store 三张表（activeSubAgents / completedSubAgents / subAgentHistory），**按源引用做缓存**（zustand 选择器要求引用稳定，否则无限重渲染 —— 这是主仓踩过的坑），限 32 个会话
+- `clearSessionPromptSnapshot`：真的删掉该会话的快照缓存条目
+
+| # | 场景 | 期望 |
+|---|---|---|
+| 1 | 子 agent 运行时打开 `SubAgentsPanel` | 能看到实时状态（现在恒空） |
+| 2 | 同一会话反复选 100 次 | 选择器返回引用稳定，**组件不重渲染循环** |
+| 3 | 建任务 / 改任务后发一条消息 | 系统提示词里的任务状态是**新的** |
+| 4 | 32 个以上会话各选一次 | 缓存不无限增长 |
+
+---
+
+## 四、P1 / P2：三条较小的
+
+### 4.1 S-346 → T-106 图片生成重试按钮（建议直接删）
+
+本仓 `src/renderer/src/lib/app-plugin/image-tool-retry.ts`：
+
+```ts
+export function resolveImageGenerateRetry(_error: string): ImageGenerateRetryState | null {
+  return null
+}
+```
+
+唯一调用点 `components/chat/ImagePluginToolCard.tsx:201`，在一个 `confirm()` 之后调用它。
+
+**主仓定案是「全删」，理由是三层证据**（都已在本仓核对）：
+1. `parseRetryState` 读的是 `input._retryState` —— `input` 是**模型入参**，不是后端结果，这个字段永远不存在 ⇒ `retryState` 恒 `null`
+2. 全仓 `awaiting_retry` 零命中
+3. `AgentRuntimeImageGenerateExecutor.cs` 是一次性 reverse-request，**没有「分批 + 第 N 张失败 + 停下等确认」这个概念**
+
+⇒ 整个重试提示块 + 按钮**永远不渲染**。登记时说的「点了没反应」，实际是「根本点不到」。这套 UI 是抄卡片时带过来的，后端没接。
+
+**处置**：删文件 + 删 `parseRetryState` / `handleRetry` / 提示与按钮块 + 7 个 i18n 键 × 2 语言 + 随之失效的 import。**零可观察变化**。保留 `requestedCount`（卡头「共 N 张」是活的）和 `TriangleAlert`。
+
+> ⚠️ 本仓 `image-tool-retry.ts` 与主仓删前版本一致，但**删之前必须自己再确认一遍 `_retryState` 在本仓也没人写**（主仓结论不能直接套）。已核对：`_retryState` 只在 `ImagePluginToolCard.tsx` 自己解析，没有产出方。
+
+### 4.2 S-348 → T-107 `BrowserSetDevice` 主行裸英文
+
+本仓 `components/chat/BrowserToolCard/summary.ts:77-152` 的 `buildSummary` 有 **7 个分支，缺 `BROWSER_SET_DEVICE_TOOL_NAME`**，落到末行 `:151 return name`。
+
+`BrowserToolCard.tsx` 是 `primary: summary || title` ⇒ `summary` 拿到非空的 `"BrowserSetDevice"` ⇒ 短路，中文标题被挤到副行。
+
+**这跟本仓已修过的 S-270 是同一个末行、同一个病根**（当时修的是 `fallbackTitle`，漏了 `buildSummary`）。
+
+**修法治本不只补分支**：末行 `return name` → `return ''`（空串让 `primary` 回落到 `title`，而 `title` 自带「工具 · 原名」兜底，永远不会露裸英文）。下次加第 9 个浏览器工具也不会再漏。
+
+### 4.3 S-341 → T-108 `ProjectTerminalDock` 空壳
+
+`src/renderer/src/components/terminal/ProjectTerminalDock.tsx`：
+
+```tsx
+export function ProjectTerminalDock(_props: ProjectTerminalDockProps): React.JSX.Element | null {
+  // TODO: implement terminal dock
+  return null
+}
+```
+
+恒 `null`。主仓同时删的还有 `terminalDockOpen` 硬编码 `false` 的死分支 + 零引用的 `project-terminal-context.ts` 桩。**修前先查本仓这两处是否同样存在**，存在就一起删。
+
+### 4.4 S-339 → T-109 大小写重名文件
+
+本仓实测两份都在：
+
+```
+src/renderer/src/components/error-boundary.tsx    1466 B
+src/renderer/src/components/ErrorBoundary.tsx     1035 B
+```
+
+只有 `ErrorBoundary.tsx` 被引用（`App.tsx:9`）；`error-boundary.tsx` **零 import**，导出名仅自用。
+
+**为什么必须清**：两份同名文件同在 git 索引，在 **ext4 / APFS（大小写敏感）** 上检出会直接冲突。本仓虽然在 Windows 上跑，但只要有人 clone 到 Linux/Mac 就炸。删零引用那份。
+
+---
+
+## 五、执行顺序建议
+
+```
+T-104（浏览器判据）──┬─→ T-107（SetDevice 裸英文）   同一条链路，必须连着做
+                     └─→ T-105（两个空实现）          独立
+T-106（死 UI 全删）      独立，最快，纯删代码
+T-108（终端空壳）        独立
+T-109（同名文件）        独立，一行 git rm
+```
+
+**T-104 → T-107 是硬依赖**：T-104 没修，`BrowserToolCard` 根本不渲染，T-107 那个裸英文永远看不到；T-104 修了，裸英文立刻暴露。两条要是一个提交里的前后两刀，或者连着两个提交。
+
+**T-105 风险最高**（zustand 选择器缓存引用，弄错就是无限重渲染），放最后做，且必须有「反复选 100 次不重渲染」的判据。
+
+---
+
+## 六、明确不纳入的 23 条（附理由）
+
+| 主仓 | 内容 | 为什么不纳入 |
+|---|---|---|
+| S-321 | 删宠物 1250 行 + 翻译 746 行 | 死代码清理，零功能变化。本仓若也不用手动删 |
+| S-325 / S-326 / S-327 | 分层章程 / Agent 目录 140 → 24 | **架构重构**，30+ 刀。本仓主线是跑通壳 + 内存，不是整理主仓结构 |
+| S-328 系列（S-333~S-338） | 手写 SQL 收口到 `Db*Store`，7 张表 | **架构重构**。零功能变化，动一大片 C# |
+| S-329 / S-330 / S-340 / S-347 | 行数标记 / 遗骸 / 26 文件 2460 行 | 死代码清理，零功能变化 |
+| S-331 / S-343 | 文档路径失效 / GBK 混杂 | 修文档 |
+| S-332 / S-344 | renderer 8 处 + main 59 处 `console.log` | **日志规范**，不是缺陷。但本仓数字与主仓逐字一致（8 / 59），哪天要清可以照搬 |
+| S-349 | 两处注释还写着「选择器是桩」 | **并进 T-105**，修完实现同步改注释，不单开编号 |
+| S-322 / S-323 / S-324 | 会话驻留闸 / 请求体裁剪 / span 化 | **本仓已实现**（T-040 / T-049 / T-048），方向是反的，别同步 |
+
+---
+
+## 七、下次评估怎么查（可复跑）
+
+```powershell
+# 1) 主仓新增了哪些需求
+cd D:\claw\wishful-claw
+Get-ChildItem docs\plans\iter-v3-*\requirements -Filter "S-*.md" | Sort-Object Name | Select-Object -Last 30
+
+# 2) 只看性质是缺陷的（本文件的筛法）
+foreach ($f in Get-ChildItem docs\plans\iter-v3-8\requirements -Filter "S-*.md") {
+  $c = Get-Content $f -Raw -Encoding UTF8
+  if ($c -match '\*\*性质\*\*[：:]\s*([^\r\n|]+)') { "$($f.BaseName)`t$($matches[1].Trim())" }
+}
+# 没写「性质」行的，读状态行里有没有「缺陷」
+
+# 3) 到本仓核复现（判据：搜真实符号，不搜注释）
+cd D:\claw\wishful-work
+Select-String -Path (Get-ChildItem src -Recurse -Include *.ts,*.tsx) -Pattern "<符号名>"
+```
+
+**判据纪律**：主仓的「已修复」不等于本仓「需要修」，也不等于本仓「不需要修」。每一条都要在本仓跑一次搜索，看真实符号的当前状态。上面六条都是这么核实出来的 —— 六个全部复现。

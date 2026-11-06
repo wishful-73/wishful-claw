@@ -940,7 +940,7 @@ if (conversation.Count - i > minKeep && acc + tok > budgetTokens)
 
 ### 只改文档，未动代码
 
-本轮是**登记**：新建 `requirements/S-275.md`、`S-276.md`、`S-277.md`；`raw-requirements.md` 增三行（§1.2 两条、§1.3 一条，标题计数一并修准：八条→十二条、三条→五条）；`plan.md` 增头注 + §2.4 两行 + §2.5 一行，并把「19 条承接」补正为 **20 条**（原口径漏了已交付的 S-274）。工作量在取证：两个只读脚本 `.wishful-claw/notes/dev-db-wire.js`（既有）与 `dev-db-window2.js`（新建）。
+本轮是**登记**：新建 `requirements/S-275.md`、`S-276.md`、`S-277.md`；`raw-requirements.md` 增三行（§1.2 两条、§1.3 一条，标题计数一并修准：八条→十二条、三条→五条）；`plan.md` 增头注 + §2.4 两行 + §2.5 一行，并把「19 条承接」补正为 **20 条**（原口径漏了已交付的 S-274）。工作量在取证：两个只读脚本 `scripts/probes/dev-db-wire.js`（既有）与 `dev-db-window2.js`（新建）。
 
 ## 2026-10-30 08:30 · 登记 S-278 / S-279 / S-280 —— 全局会话 ↔ 项目会话通信三连（全部移交 v3-iter-5）
 

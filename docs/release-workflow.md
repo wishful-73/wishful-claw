@@ -303,11 +303,11 @@ node scripts/site-stats.mjs --json     # 原样打印 summary.json
 gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝对路径**调用）。
 
 ```bash
-# 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v1.0.{N}.md（按下面模板写）
+# 先把 notes 写到固定路径：scripts/probes/release-notes-v1.0.{N}.md（按下面模板写）
 /d/claw/tools/gh/bin/gh.exe release create v1.0.{N} \
   --repo wishful-73/wishful-claw \
   --title "v1.0.{N}" \
-  --notes-file ".wishful-claw/notes/release-notes-v1.0.{N}.md"
+  --notes-file "scripts/probes/release-notes-v1.0.{N}.md"
 ```
 
 - 直连失败加代理前缀：`HTTPS_PROXY=http://127.0.0.1:7897 /d/claw/tools/gh/bin/gh.exe ...`
@@ -350,7 +350,7 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 #### 一份真源喂两个发布面
 
-收尾时写的**那一份** `.wishful-claw/notes/release-notes-v1.0.{N}.md` 同时喂两个面，不另写第二份、不靠人工对齐：
+收尾时写的**那一份** `scripts/probes/release-notes-v1.0.{N}.md` 同时喂两个面，不另写第二份、不靠人工对齐：
 
 | 面 | 喂法 | 谁读 |
 |---|---|---|
@@ -479,7 +479,8 @@ Get-ChildItem release -Directory | Where-Object { $_.Name -match '^v\d+\.\d+\.\d
 ### 7.2 顺带清掉临时验证产物
 
 - **临时编译输出目录** —— 为绕开运行实例锁 dll（`MSB3021` / `MSB3027`）而用 `-p:BaseOutputPath=` 指到工程外的目录（如 `D:\claw\wc-verify*`），**跑完门禁当次就删**，不要跨会话攒着。删前确认没有进程在用那批 dll（dev 实例跑的是 `src/runtime/**/bin/Debug/`，与这些外置目录无关，删了安全）。
-- **`.wishful-claw/notes/` 草稿区** —— 一次性探针（`probe-*` / `check-*` / `inspect-*`）**定位完即删**，只留仍有复用价值的（当前版 release notes、审查报告）。**这是草稿区，不是存档区**。
+- **`.wishful-claw/` 整个目录** —— 软件自己的工作区，**不属于项目内容，随时可整目录删除**。里面只放当次会话的草稿：临时文档、探针数据目录、一次性脚本。**不往里放可复用工具，也不让任何文档引用它** —— 一旦被引用，就变成删不掉的东西，性质就错了。
+- **可复跑的诊断脚本放 `scripts/probes/`**（进仓库）。一次性探针用完即删，不进 `scripts/probes/`。
 
 ## 八、收尾之后
 

@@ -1,0 +1,101 @@
+# scripts/probes —— 诊断与探针脚本
+
+本目录收录**可复跑的诊断脚本**。它们不是产品代码的一部分，但产出的是文档里的结论，所以必须留在仓库里、路径不能变。
+
+## 有一条硬规矩
+
+**文档里引用的脚本路径必须指向这里，不能指向 `.wishful-claw/`。**
+
+`.wishful-claw/` 是软件自己的工作区（相当于草稿纸），整个目录随时可能被清空重建。任何被文档引用、被需求依赖的东西放进去，就变成删不掉又靠不住的东西 —— 之前吃过这个亏：`docs/` 里有 44 处引用指向 `.wishful-claw/notes/`，清理时全都成了断链。
+
+| 放哪 | 什么 |
+|---|---|
+| **`scripts/probes/`**（本目录） | 能复跑、结论被文档引用的诊断脚本、量具、探针程序 |
+| `.wishful-claw/notes/` | 一次性草稿：当次会话的临时笔记、随手写的探针、探针数据目录 |
+
+一次性探针用完就删，不要因为"以后可能有用"而搬进本目录。
+
+## 目录内容
+
+### CDP / 渲染层
+| 脚本 | 用途 |
+|---|---|
+| `cdp-eval.mjs` / `.cjs` / `.ps1` | 对运行中的壳执行任意 JS 表达式，是绝大多数探针的基础 |
+| `cdp-mem.mjs` | `HeapProfiler.collectGarbage` + 堆用量，GC 前后对比 |
+| `cdp-probe.mjs` / `cdp-heap.mjs` / `cdp-free-test.mjs` | 通用 CDP 探针 |
+| `pane-*.js` | 原生子 webview（pane）的生命周期、可见性、遮挡、卸载验证 |
+| `probe-arm.js` / `probe-scrollables.js` | T-085 最小化恢复判据：打标记 + 列可滚动容器 |
+| `session-switch-probe.mjs` | 会话切换的现场采样 |
+
+### 内存
+| 脚本 | 用途 |
+|---|---|
+| `attribute-process.mjs` | 按进程归因内存占用 |
+| `gpu-attribution.mjs` | GPU 进程归因（只改操作、同进程同窗口） |
+| `stress-screenshot.mjs` / `screenshot-churn-check.mjs` | 反复截图的内存行为 |
+| `stress-{cycle,longrun,switch-session}.mjs` | 压力循环 |
+| `heap-{census,breakdown,strings,snapshot-diff,split-test}.mjs` | 堆快照分析 |
+| `native-{heap-profile,bucket-attribution,churn-pairing,handle-test}.mjs` | 原生内存归因 |
+| `dom-{probe,churn-attribution,leak-discriminator}.mjs` | DOM 侧增长判别 |
+| `trend-test.mjs` / `plateau-test.mjs` / `watermark-test.mjs` | 趋势与水位判据（判据是趋势，不是首末相减） |
+| `live-vs-arena.mjs` | 工作集 vs 真实存活（`EmptyWorkingSet` 对照） |
+| `post-fix-{longrun,settle}.mjs` | 修复后稳定性复验 |
+| `perf-measure-probe.mjs` / `measure-*.mjs` | React `performance.measure` 累积（T-089） |
+| `rss-truth.mjs` / `proc-tree.mjs` / `proc-tree.ps1` | 进程树与真实 RSS |
+
+### IPC / 通道
+| 脚本 | 用途 |
+|---|---|
+| `ipc-gap-scan.mjs` | **权威覆盖口径**：壳侧已实现 vs `MESSAGEPACK_INVOKE_CHANNELS` 分母 |
+| `audit-forwarders.cjs` | 转发器审计（带 5 条自检样本，不符即非零退出） |
+| `db-msgpack-route-check.mjs` | `:msgpack` 通道是否真穿到 worker |
+| `ipc-{payload,bigpayload,percall,only}-test.mjs` | 载荷放大与单次调用成本 |
+| `big-payload-test.mjs` / `payload-correlation-test.mjs` | 大载荷相关性 |
+
+### 功能面验证
+| 脚本 | 用途 |
+|---|---|
+| `login-item-check.mjs` / `login-item-reconcile-check.mjs` | 登录自启（T-070），7/7 断言 + 启动自愈 |
+| `skills-channel-check.mjs` | 技能通道（只读通道，不碰会改数据的四条） |
+| `render-fetch-check.mjs` | 渲染抓取 —— 判据是返回 HTML 里有没有结果块，不是"没报错" |
+| `locator-test.mjs` / `locator-verify.mjs` | 消息定位器 |
+| `image-cache-test.mjs` / `image-scan.mjs` | 图片缓存与库内图片体积 |
+| `worker-cache-test.mjs` / `probe-session-cache.mjs` | worker 会话缓存条目数 |
+| `worker-method-probe.mjs` | worker 方法探测 |
+
+### 构建产物
+| 脚本 | 用途 |
+|---|---|
+| `static-closure.mjs` / `closure-detail.mjs` | 静态闭包分析（chunk 引入面） |
+| `t026-guard-selftest.mjs` | 首屏 chunk 守卫自检 |
+| `bisect-render.mjs` / `isolate-{css,leak}.mjs` / `layer-count-test.mjs` | 渲染层二分与隔离 |
+
+### 代码统计
+| 脚本 | 用途 |
+|---|---|
+| `count-rust.mjs` / `count-rust-lines.mjs` / `count-all-lines.mjs` / `count-channels.mjs` | 行数与通道计数 |
+| `check-doc-ids.mjs` | 文档引用的需求编号是否真实存在 |
+
+### 子工程
+| 目录 | 用途 |
+|---|---|
+| `dbprobe/` | 直读 `index.db` 的 C# 探针（`dotnet run --project dbprobe.csproj -- <db 路径>`） |
+| `probe-build-alloc/` | T-045 组包放大测量 |
+| `ws-probe/` | 工作集采样 |
+
+## 已知的历史悬空引用
+
+以下脚本名出现在历史文档里，但文件本身在更早的轮次已被删除。**不要去新建同名文件** —— 那些结论早就不影响了，路径只是当时的记录：
+
+`dev-db-window2.js`、`dev-db-wire.js`、`probe-s210-display.js`、`s297-ab.mjs`、`s297-reverse-verify.mjs`、`wide-sub-ab.mjs`
+
+## 运行前提
+
+脚本几乎都需要一个**带 CDP 端口跑起来的 dev 壳**：
+
+```powershell
+npm run dev:tauri            # 带 --remote-debugging-port=9334
+node scripts/probes/cdp-eval.mjs --port 9334 --expr "location.href"
+```
+
+数据一律读 **dev 库**（`~/.wishful-claw-tauri-dev/`），不要指向正式库。数据目录隔离的三层防护见 `docs/project-baseline-2026-11-06.md` §6。

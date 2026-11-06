@@ -264,7 +264,7 @@ THIN_FORWARDERS：47
 
 **结论：假覆盖已清零。** 之前两处（`agent:changes:list-session`、`mcp:list`）都是「映射存在但目标名错」，已分别在 T-075 / T-076 修掉。
 
-审计脚本：`.wishful-claw/notes/audit-forwarders.cjs`（带 5 条自检样本，任一不符直接非零退出）。
+审计脚本：`scripts/probes/audit-forwarders.cjs`（带 5 条自检样本，任一不符直接非零退出）。
 
 > ⚠️ **这个脚本的自检样本差点写错**：第一版把 `session/list` 当正向样本，自检立刻红 —— 因为 worker 根本没有 `session/list`，真实名是 `db/sessions-list`。**样本本身也必须先核实**，否则会用「以为存在」去校准「是否存在」，越校越偏。
 
@@ -287,7 +287,7 @@ THIN_FORWARDERS：47
 ```
 
 分母从本文 §1 的 368 变成 376 —— 主仓在这期间加了 8 条通道（本文表格未逐条更新，
-**以脚本输出为准**）。脚本：`.wishful-claw/notes/ipc-gap-scan.mjs`。
+**以脚本输出为准**）。脚本：`scripts/probes/ipc-gap-scan.mjs`。
 
 ### 剩下的 4 条「有真实调用方」缺口
 

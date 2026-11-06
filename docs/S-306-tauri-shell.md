@@ -404,7 +404,7 @@ Tauri 在 Windows 上的内存账 **优于 A′**（壳更小 + UI 零重写）�
 ## 九、实施现状账（2026-11-04 13:41）
 
 > §八 之前是"只盘不改"的探索账。从 2026-11-03 21:09 起本条线进入实施，本节记**代码现状**，取代盘点推测。
-> 盘点原始数据仍以 `.wishful-claw/notes/S-306-tauri-gap-audit.md` 为准（Electron 222 channel / 渲染层 87 / Tauri 已实现 74 / worker 246 method）。
+> 盘点原始数据仍以 `scripts/probes/S-306-tauri-gap-audit.md` 为准（Electron 222 channel / 渲染层 87 / Tauri 已实现 74 / worker 246 method）。
 
 ### 9.1 P0 四项
 

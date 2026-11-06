@@ -60,7 +60,7 @@ clearMeasures() + GC        Private 365.4 MB   ← 一次释放 418.1 MB
 
 ```powershell
 $exe = '.\.wishful-claw\build-check\debug\wishful-claw-shell.exe'
-$dataDir = '.\.wishful-claw\notes\mem-test'
+$dataDir = '.\scripts/probes/mem-test'
 Remove-Item $dataDir -Recurse -Force -ErrorAction SilentlyContinue
 $env:WISHFUL_CLAW_SHELL_DEV        = '1'
 $env:WISHFULCLAW_DATA_DIR          = $dataDir          # 隔离数据目录，绝不碰 .wishful-claw
@@ -712,7 +712,7 @@ WISHFUL_CLAW_WORKER_PATH=<AOT 版>         worker WS=138.6 MB  private=249.5 MB 
 
 ### 5.11 本轮复测：renderer 没有 JS 堆泄漏，RSS 高是 WebView2 进程结构（2026-11-05 18:3x）
 
-在 dev 壳（PID 19860，`npm run dev:tauri` 启动，视口 1680×1072，已开一个插件窗）上做了一次「GC 前后对比」+ 进程树清点。脚本 `.wishful-claw/notes/cdp-mem.mjs`（Node 原生 WebSocket，走 `HeapProfiler.collectGarbage`）。
+在 dev 壳（PID 19860，`npm run dev:tauri` 启动，视口 1680×1072，已开一个插件窗）上做了一次「GC 前后对比」+ 进程树清点。脚本 `scripts/probes/cdp-mem.mjs`（Node 原生 WebSocket，走 `HeapProfiler.collectGarbage`）。
 
 **GC 三轮，数字纹丝不动：**
 
@@ -756,7 +756,7 @@ WISHFUL_CLAW_WORKER_PATH=<AOT 版>         worker WS=138.6 MB  private=249.5 MB 
 
 #### 5.12.1 先修采样口径（这是本轮最重要的方法修正）
 
-`.wishful-claw/notes/attribute-process.mjs` 做全员归因，20 次切换、三轮采样取中位数：
+`scripts/probes/attribute-process.mjs` 做全员归因，20 次切换、三轮采样取中位数：
 
 | 角色 | pid | 起点 | 终点 | Δ | Δ/次 |
 |---|---|---|---|---|---|
@@ -773,7 +773,7 @@ WISHFUL_CLAW_WORKER_PATH=<AOT 版>         worker WS=138.6 MB  private=249.5 MB 
 
 #### 5.12.2 三组对照：只有「真的换会话」才涨
 
-`.wishful-claw/notes/gpu-attribution.mjs`，同进程、同窗口、只改操作：
+`scripts/probes/gpu-attribution.mjs`，同进程、同窗口、只改操作：
 
 | 模式 | 操作 | GPU 斜率 | renderer 斜率 | 判定 |
 |---|---|---|---|---|
@@ -938,7 +938,7 @@ renderer 有一次 −63 MB 的回落（317→252），GPU 有一次 −42 MB（
 
 ##### 重做：60 次切换 + 三条独立判据
 
-`.wishful-claw/notes/trend-test.mjs`（新建）。判据不是首末相减，而是：
+`scripts/probes/trend-test.mjs`（新建）。判据不是首末相减，而是：
 
 1. **线性回归**看 R²（真泄漏 R² 高；锯齿 R² 接近 0）
 2. **同相位分组**——按 `i % 会话数` 把样本分 4 组，组内首末对比（消掉锯齿）
@@ -957,7 +957,7 @@ GPU 那个「+2.60/周期」全部来自**第一个周期**（110.2 是冷启动
 
 ##### worker 侧正式排除
 
-`.wishful-claw/notes/worker-cache-test.mjs`（新建），切 20 次、每轮读 `worker/memory` 与 `worker/session-cache`：
+`scripts/probes/worker-cache-test.mjs`（新建），切 20 次、每轮读 `worker/memory` 与 `worker/session-cache`：
 
 | 指标 | 首 | 末 | 结论 |
 |---|---|---|---|
@@ -1015,7 +1015,7 @@ T-091 之后观察到的「worker 0.47 MB/次」是**短样本噪声**，不是�
 
 #### 5.12.11 工作集实验 + 一次自我纠错（2026-11-05 深夜）
 
-`.wishful-claw/notes/live-vs-arena.mjs`（新建）：切 40 次把水位顶上去 → 对 renderer PID 调 `EmptyWorkingSet` → 空置 30 秒 → 再切 20 次。
+`scripts/probes/live-vs-arena.mjs`（新建）：切 40 次把水位顶上去 → 对 renderer PID 调 `EmptyWorkingSet` → 空置 30 秒 → 再切 20 次。
 
 | 阶段 | Private | Working Set |
 |---|---|---|

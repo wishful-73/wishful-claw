@@ -47,6 +47,7 @@ internal static partial class Program
             RunSpillRegressionSuite();
             RunSpillPruneRegressionSuite();
             RunLatestSummarySuite();
+            RunMessagePartsContractSuite();
             RunSubAgentReportStoreSuite();
             RunSessionTodoInjectionSuite();
             RunSubAgentReminderSuite();

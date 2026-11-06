@@ -1073,8 +1073,8 @@ window:minimize → 恢复
 
 ### 复验脚本（留档，别重写）
 
-- `.wishful-claw/notes/probe-arm.js` —— 打标记（设 `scrollTop=3000`，装监听器，返回基线）
-- `.wishful-claw/notes/probe-scrollables.js` —— 列出页面可滚动容器（找聊天窗真实滚动元素）
+- `scripts/probes/probe-arm.js` —— 打标记（设 `scrollTop=3000`，装监听器，返回基线）
+- `scripts/probes/probe-scrollables.js` —— 列出页面可滚动容器（找聊天窗真实滚动元素）
 - 读回：`cdp-eval.mjs --expr "JSON.stringify({mark: window.__probeMark||null, scrollTop: window.__probeEl?Math.round(window.__probeEl.scrollTop):null, events:(window.__probeEvents||[]).length})"`
 
 **判据**：`mark` 非 null 且 `scrollTop === 3000` 且 `events === 1` ⇒ 通过。任何一项不对，先看 `events` 里有没有非初始时间戳的 `el:resize`，那才是真重排。
@@ -1892,7 +1892,7 @@ SkillCatalog.cs:449              技能目录其实是用户全局的 ~/.agents/
 
 ### 验证（dev 壳，CDP 9334，隔离库）
 
-`.wishful-claw/notes/skills-channel-check.mjs`（只读通道，不碰会改用户数据的四条）：
+`scripts/probes/skills-channel-check.mjs`（只读通道，不碰会改用户数据的四条）：
 
 ```
 skills:list                        → 41 条
@@ -1982,7 +1982,7 @@ CDP 实测：`file:///C:/Windows/win.ini` → `{"error":"Only http(s) URLs can b
 ### 验证
 
 单测 229 → **231 passed / 0 failed / 0 warning**；
-`.wishful-claw/notes/render-fetch-check.mjs` 判据不是「没报错」，而是**返回的 HTML 里有没有结果块**
+`scripts/probes/render-fetch-check.mjs` 判据不是「没报错」，而是**返回的 HTML 里有没有结果块**
 （拿不到结果块的 200 页面算失败）。
 
 ### 遗留（等兄弟定）
@@ -2085,10 +2085,10 @@ verify  : reg query 确认值已改回 D:\...\target\debug\wishful-work.exe → 
 ### 判据（可复跑）
 
 ```powershell
-node .wishful-claw/notes/login-item-check.mjs                     # 7/7 PASS
-node .wishful-claw/notes/login-item-reconcile-check.mjs arm       # 篡改条目
+node scripts/probes/login-item-check.mjs                     # 7/7 PASS
+node scripts/probes/login-item-reconcile-check.mjs arm       # 篡改条目
 # 重启 dev 壳
-node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收尾
+node scripts/probes/login-item-reconcile-check.mjs verify    # 自愈 + 收尾
 ```
 
 `login-item-check.mjs` 七项：裸布尔 / 与注册表一致 / `set(true)` 回读 true /
@@ -2215,7 +2215,7 @@ node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收
 后缀的版本，`invoke` 返回 `byteLength: 1`（空载荷）。这个判断**在当时是对的** ——
 那时确实没有剥后缀。
 
-### 复测（`.wishful-claw/notes/db-msgpack-route-check.mjs`，4/4 PASS）
+### 复测（`scripts/probes/db-msgpack-route-check.mjs`，4/4 PASS）
 
 | 通道 | 结果 | 消费方 |
 | --- | --- | --- |
@@ -2303,7 +2303,7 @@ worker，而问题在壳。以后看到 `Unsupported method` 里带横线的名�
 | `Encoding.cs:68` `RootElement.Clone()` | 仍在（同 `JsonDocument` 生命周期约束），但源文档是刚写的 buffer，不是大报文 |
 | — | 新增 `RequestLohCompaction()`（`.Encoding.cs:254`）：交出 content 后给「下次 GC 可压缩 LOH」的许可 |
 
-### 壳侧实测（`.wishful-claw/notes/screenshot-churn-check.mjs`）
+### 壳侧实测（`scripts/probes/screenshot-churn-check.mjs`）
 
 连拍 20 张 1680×1120 全屏，单张 base64 **993 KB**，累计 **19 MB**：
 
@@ -2374,7 +2374,7 @@ Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-
    真正的口径是**静态闭包**（从入口沿静态 `import`/`from` 走到的全部 chunk 字节；
    `import("./x.js")` 这种动态的不算）。
 
-写了个 20 行的量具：`.wishful-claw/notes/static-closure.mjs`（另有 `closure-detail.mjs`
+写了个 20 行的量具：`scripts/probes/static-closure.mjs`（另有 `closure-detail.mjs`
 打印闭包内 chunk 明细 + 追踪某个 chunk 的引用方）。
 
 ### 改法
@@ -2411,7 +2411,7 @@ Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-
 `SettingsPage-*.js` 根本不会生成，判据 1 永远不会成立。第 2 条才是这条守卫的牙齿。
 
 **验证过它会红**：把 `MainLayout` 的 import 改回静态、重新构建，产物里确实没有
-`SettingsPage-*` chunk，`.wishful-claw/notes/t026-guard-selftest.mjs` 对这个产物判「守卫失败」。
+`SettingsPage-*` chunk，`scripts/probes/t026-guard-selftest.mjs` 对这个产物判「守卫失败」。
 （踩坑记录：用 PowerShell `-replace` 改 `MainLayout.tsx` 时 `Set-Content -Encoding utf8`
 加了 BOM（`EF BB BF`）—— 又犯一次，已用 node 去掉 BOM，以后改源码只用 Edit 工具。）
 
@@ -2806,7 +2806,7 @@ if (session.messagesLoaded && session.messages.length > 0) return
 1. `npm run test:message-window-eviction` —— 8 条纯函数判据，重点全在**谁不能回收**：
    MRU 置顶去重封顶、`keep` 非法兜到 1、窗口内不回收、切第 4 个回收最久未访问、当前会话不在
    队列也不回收、`isRuntimeResident` 永不回收、本来就为空的不动。
-2. **CDP 现场**（`.wishful-claw/notes/session-switch-probe.mjs`）：4 个会话轮切一遍，
+2. **CDP 现场**（`scripts/probes/session-switch-probe.mjs`）：4 个会话轮切一遍，
    每次数渲染出来的 `[data-message-id]`，最后回到第一个 —— 它此时必然已被回收。
    实测：中间打出 3 次 `[chat-store] released message windows: <id>`，切回后仍渲染 10 条
    （`已加载 5/9 轮`），即回收后走的是正常重载路径，不是空白页。
@@ -2828,3 +2828,100 @@ if (session.messagesLoaded && session.messages.length > 0) return
   这是兄弟已知的另一条线，按「只在压缩时重置单会话」的现有设计，量级不失控。
 - 淘汰阈值 3 是保守取值（切 4 个会话才开始还钱），没有做成可配置项：等真有大工作流的会话数
   压力再说，先不上配置。
+
+
+---
+
+## T-035【P1 载荷】meta 重复存储：四条方案实测三条否决，收窄为实现约束
+
+### 结论先行
+
+**不做批量迁移。** T-035 从「清掉 175 MB 重复数据」降级为「**把去重做成写入侧约束 +
+一次性降级判据**」。原因：三条看似可行的迁移方案在真实数据上全部不可行，逐条实测如下。
+
+### 存量事实（dev 库 2026-11-06 实测）
+
+| 分类 | 行数 | meta 字节 |
+|---|---:|---:|
+| 只有 `segments` | 148 | 0.60 MB |
+| `segments` + `toolCalls` 两份都在 | 354 | 98.40 MB |
+| 只有 `toolCalls` | 0 | — |
+| 有 parts 行**且** meta 仍带块结构 | **0** | — |
+
+全库 `messages` 1275 行、meta 合计 99.86 MB、content 仅 1.18 MB。最大单条 meta **14.8 MB**。
+
+> **关键事实：全部 502 行带块结构的老消息，`message_parts` 里一行都没有。**
+> 这一条直接否决了后面两个方案 —— 它们都假设「读侧会用 parts 重建」。
+
+逐字段对比 354 行里全部 4553 个工具调用：`id / name / input / status / output / error /
+completedAt` 全等；唯一差异是 16 处「`segments` 有 `startedAt`、`toolCalls` 缺」——
+**`segments` 是严格超集**。
+
+### 方案一：只删 meta 里的 `toolCalls`（留 segments） ❌ 实测否决
+
+看起来最省事，实际会**静默丢数据**：
+
+`ReadRows` / `LatestSummary` / `SessionRestoreTools` 走 `ToRowsWithParts` →
+`MergePartsIntoMeta(meta, parts)`，而 `MergePartsIntoMeta` 在 **`parts.Count == 0` 时直接
+`return metaJson`**。老行没有 parts 行 ⇒ toolCalls 不会被重建 ⇒ 渲染层与 wire 侧都拿不到。
+
+实测（迁移后读路径等价性）：**354/354 行 toolCalls 条数 4→0、3→0、1→0**，全部归零。
+
+`SessionRestoreTools.Wire.cs:102/189` 就是靠 `meta.toolCalls` 合成 `tool_result` 的，
+删掉等于让历史会话的每次工具调用都变成「无结果」，压缩恢复时会重复执行工具。
+
+### 方案二：把老行真正迁进 `message_parts` ❌ 实测否决
+
+`SplitMeta` 造 seq、`WriteParts` 落库、读侧 `MergePartsIntoMeta` 重建 —— 理论上完整。
+但 `EncodeSeq` 的编码前提在真实数据上不成立：
+
+```
+seq = iteration * 1000 + kindOrder * 100 + ordinal
+```
+
+它假设**同一轮内 thinking / text 各最多一个段、tool_use 只追加**。真实数据里
+**一轮内可以有多个 text 段与 tool_use 交错**（LLM 边说话边调工具，再说话再调工具）。
+kindOrder 把 text 全排在 tool_use 前面，于是按 seq 排序就重排了原文。
+
+实测（513 行带 segments 的消息）：**128 行顺序被打乱**。样例：
+
+```
+原始    [1] tool_use/iter1  →  seq 排序后  [1] text/iter1
+        [3] text/iter1     →              [3] tool_use/iter1
+```
+
+同轮 tool_use 最大 15 个、缺 iteration 的段为 0，所以 **clamp 不是问题，阶次才是**。
+要修就得改 seq 编码为「数组下标」或「同 kind 内单调全局序号」，那是
+`DbMessageParts.EncodeSeq` 与渲染侧 `stream-segments.ts` 的共同契约，牵动面远超本仓范围。
+
+### 方案三：扩大 clamp 到 799 让 tool_use 占满区间 ❌ 不解决根本问题
+
+clamp 99 只在「单轮 >99 个 tool_use」时吞段，实测最大 15，**不是当前风险**。
+真正的错序来自 kindOrder 把同类段聚拢，与 clamp 无关。
+
+### 落地方案（本轮实际做的）
+
+1. **写入侧去重约束**（`DbMessageParts.SplitMeta` 已有行为，补注释与回归）：
+   新写入一律只保留 `segments`，`toolCalls` 不落 meta。这是 S-285 已实现的，本轮只把它
+   从「顺带效果」提升为**明确契约**，防止将来有人为兼容老读侧又把 toolCalls 写回去。
+2. **不碰存量**。老行保持「meta 内嵌两份」的形态，读写路径逐字节不变。
+3. **把上两条写进判据**：新增回归钉住「写入侧只产出 segments 一种块结构」，
+   以及「`MergePartsIntoMeta` 在 parts 为空时原样返回 meta」——后者是方案一否决的依据，
+   一旦有人改成「无条件重建」就会静默丢老行数据。
+
+### 为什么接受这个结果
+
+- 那 175 MB 是**磁盘**，不是内存。T-035 最初挂在内存专项下，但 meta 大小只影响
+  DB 读放大与 IPC 载荷，而 T-036（摘要卡）、T-049（`request_debug` 截断）、
+  T-101（spill 清理）已经把真正吃内存的三条路堵了。
+- 收益（省磁盘）与风险（丢历史工具输出）**不在一个量级**。354 行里 4553 次工具调用，
+  错一条就是一次历史执行的证据没了。
+- 真正的长期解在 seq 编码重构，那属于主仓 S-285 的下一次迭代，需要渲染侧同步改
+  `stream-segments.ts`，不该在本仓单边推进。
+
+### 遗留
+
+- `EncodeSeq` 的 kindOrder 聚拢问题**登记为已知缺陷**，不改代码。若将来重做
+  message_parts 迁移，第一步必须先证明「一轮内多 text 段交错」能被无损编码。
+- 迁移需 `PRAGMA user_version` 做一次性门（本仓目前全库没有这个机制，
+  review-13 的 R7 就是指这个），本轮已试通写法但未落地 —— 留给真正需要迁移的那次。

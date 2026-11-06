@@ -210,7 +210,7 @@
 - **真凶**：`components/chat/AssistantMessage/process-summary.ts:144-182` 的切分口径 —— 从尾部跳过 text/image，遇到第一个过程项就切，于是**只有「最后一个过程项之后的文字」算最终答复**。消息以 `tool_use` / `thinking` / `tool_result` 结尾时切点落在末尾，**整条消息的所有文字被归进 `processItems` 折进过程块**，外面没正文，`content-renderer.tsx:499-505` 用固定灰字兜底。
 - **为什么「中止 / 压缩」时最明显**：中止时最后一步几乎总是工具调用（没有收尾文字）⇒ 必然命中。**与结束原因无因果** —— 结束原因只是另一个可改进点。
 - **为什么刷新也不好**：落库消息 `meta.content` 为数组的 **0 条**，全靠 `meta.segments`；`buildChatMessageContent:43-53` 在每个 `tool_use` 段后补一个内联 `tool_result` 块，它天然成为切点 ⇒ 重新加载照样命中。
-- **修法拆两半**：①情况 A（83/83）= `finalItems` 空但过程里有 text ⇒ 回填最后一段连续 text 当正文，**不再显示任何「暂告一段落」**；②情况 B（真·一个字没说）⇒ 才显示结束原因，按 `runEnd.reason` 分文案（`MessageMeta` 加字段，零 DB schema 改动）。探针留在 `.wishful-claw/notes/probe-s210-display.js`（已被 gitignore）。
+- **修法拆两半**：①情况 A（83/83）= `finalItems` 空但过程里有 text ⇒ 回填最后一段连续 text 当正文，**不再显示任何「暂告一段落」**；②情况 B（真·一个字没说）⇒ 才显示结束原因，按 `runEnd.reason` 分文案（`MessageMeta` 加字段，零 DB schema 改动）。探针留在 `scripts/probes/probe-s210-display.js`（已被 gitignore）。
 
 
 ### 10:10 渠道拆分：S-211 收敛为共用断点，另立 S-212（QQ）/ S-213（钉钉）

@@ -1,4 +1,4 @@
-# Wishful Work 项目全面分析
+﻿# Wishful Work 项目全面分析
 
 > **本文档回答什么**：本仓现在是什么状态、Tauri 壳跑到哪一步、内存问题（2–4 GB 暴涨）的真实成因是什么、哪些结论有实测支撑、哪些仍是待验证的假设。
 >
@@ -505,7 +505,7 @@ Get-Content "$env:USERPROFILE\.wishful-claw-tauri-dev\logs\2026-11-05.log" -Enco
 ### 8.4 摸数据库
 
 ```powershell
-cd .wishful-claw\notes\dbprobe
+cd scripts/probes/dbprobe
 & 'C:\Program Files\dotnet\dotnet.exe' run --project dbprobe.csproj -- `
   "$env:USERPROFILE\.wishful-claw-tauri-dev\index.db"
 ```
@@ -516,5 +516,5 @@ cd .wishful-claw\notes\dbprobe
 
 - **绝不批量 `Stop-Process -Name wishful-claw-shell`** —— 曾误杀用户正在跑的壳。只按 PID。
 - **绝不碰 Electron 实例**（用户正在用）。
-- 诊断脚本放 `.wishful-claw\notes\`，**必须是纯 ASCII**（PowerShell 5.1 按 ANSI 读 `.ps1`）。
+- 可复跑的诊断脚本放 `scripts/probes/`（进仓库）；一次性探针放 `.wishful-claw\notes\`，用完即删。**必须是纯 ASCII**（PowerShell 5.1 按 ANSI 读 `.ps1`）。
 - 读日志/配置一律 `-Encoding UTF8`。

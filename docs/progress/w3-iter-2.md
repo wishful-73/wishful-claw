@@ -1,0 +1,1749 @@
+# w3-iter-2：IPC 缺口补齐（P0/P1）
+
+- 状态：**进行中**
+- 分支：`dev/w3-iter-2`（base `dev/w3-iter-1`）
+- Plan: `docs/plans/iter-w3-2/plan.md`
+- 日期：2026-11-05
+- 依据：`docs/tauri-ipc-coverage.md`（T-068 重算的 55 个真缺口）
+- 迭代定位：**只补有真实调用方的缺口**。156 个零调用方死通道不碰。
+
+## 范围与状态
+
+| 需求 | 通道 | 状态 | 模块 |
+|---|---|---|---|
+| T-067 | 顶层导航守卫（`on_navigation` / `on_new_window`） | ✅ | `nav.rs` |
+| T-069 | `notify:desktop` / `notification:show` 去假成功 | ✅ | `notify.rs` |
+| T-068a | `skills:open-folder` | ✅ | `skills.rs` |
+| T-068b | `image:persist-generated` | ✅ | `image.rs` |
+| T-068c | `extension:open-folder` / `extension:aggregate-info` | ✅ | `extension.rs` |
+| T-074 | `clipboard:read-image` / `clipboard:write-image` | ✅ | `clipboard.rs` |
+| T-075 | `agent:changes:` 四条（list-session / diff-content / undo-file / undo-run） | ✅ | `agent_changes.rs` |
+| T-076 | `mcp:list`（壳本地读 `mcp-servers.json`） | ✅ | `mcp.rs` |
+| T-077 | `mcp:add` / `update` / `remove` | ✅ | `mcp.rs` |
+| T-078 | `fs:download-file-copy` | ✅ | `dialog.rs` |
+| T-079 | `app:system-info`（Moonshot OAuth 设备指纹） | ✅ | `sysinfo_channel.rs` |
+| T-080 | 会话淘汰决策内核可测化 + `reason` 记实因 | ✅ | `SessionConversationManager.cs` |
+| T-081 | 托盘 toggle 在最小化时误隐藏（按钮“点了没反应”） | ✅ | `tray.rs` |
+| T-082 | 记忆整理调度器整块迁入（`memory-organization:run` 从未发出） | ✅ | `memory_organization.rs` |
+| T-083 | **【P0】**设置文件带 BOM 时 `config:set` 清空整份配置 | ✅ | `bridge.rs` |
+| T-084 | `plugin-view:open`（插件视图窗口，含复用/摘表） | ✅ | `plugin_view.rs` |
+| T-085 | 窗口最小化/隐藏/恢复的页面状态保持：四条路径真机验证 | ✅ | `main.rs`（T-061/T-062 已有实现） |
+| T-086 | **【P0】**二次启动被单实例锁弹框顶回，改为唤起已有窗口 | ✅ | `single_instance.rs` |
+| T-087 | **【P0】聊天里本地图片/视频全部加载失败**：`oc-media://` 协议壳侧从未注册 | ✅ | `media.rs`（新建）+ `local-media-url.ts` |
+| T-088 | **【P0】`session-follow-up:*` 七条通道壳侧零实现**，派发到别的会话再等结果整条链路不可用 | ✅ | `follow_up.rs`（新建） |
+| T-089 | **【P0 内存】**切换会话线性泄漏 3.17 MB/次（GPU 1.63 + renderer 1.54）：定性完成，根因未定位 | 🟡 定性完成 | 未改代码，见 §T-089 |
+| T-090 | **【P0 功能】**`db/messages-list-locator` 对所有会话恒返回 0 行（右侧回合栏自始为空） | ✅ | `DbMessageToolsQueries.cs` |
+| T-091 | **【P0 工作流】**`dev:tauri` 只构建 Debug，壳却优先加载 Release ⇒ **开发期 C# 改动从未生效** | ✅ | `dev-tauri.mjs` |
+
+---
+
+## T-075 `agent:changes:*` 四条
+
+### 为什么是 P0
+
+四条全部有真实调用方（`run-changes-slice.ts:35/61`、`change-summary-utils.ts:69`、`file-change-diff.tsx:182`），壳侧**四条全错**：
+
+| 通道 | 壳原来的落点 | worker 真实方法 |
+|---|---|---|
+| `agent:changes:list-session` | `agent/changes-list-session` ❌ | `agent-changes/list-session-hydrated` |
+| `agent:changes:diff-content` | 无 → 兜底猜 ❌ | `agent-changes/diff-local` |
+| `agent:changes:undo-file` | 无 → 兜底猜 ❌ | 壳编排（get + rollback） |
+| `agent:changes:undo-run` | 无 → 兜底猜 ❌ | 壳编排（get + 逐个 rollback） |
+
+第一条的错法是**最阴的一种**：名字只差一个分隔符（`agent/` vs `agent-changes/`），`THIN_FORWARDERS` 里明明有这条映射，看起来「已实现」，实际转发出去 worker 查无此法。
+
+后果：变更卡片 diff 打不开，「撤销这一个文件 / 撤销整轮」点了没反应，**而且不弹错** —— 三个调用方都是 catch 后静默。
+
+### 语义（照 `src/main/ipc/agent-change-handlers.ts`）
+
+- `list-session` / `diff-content`：**原样透传** worker 返回，不做任何形状加工。
+- `undo-file`：先 `get-hydrated` 拿变更集，按 `changeId` 找那一条，再把**整个 change 对象**交给 `rollback-local-change`。worker 从 change 里读 `filePath`/`op`/`status`/`beforeExists`/`runId`/`id`，少一个字段都会出问题 —— 所以不能只传 id。
+- `undo-run`：拿到变更集后**倒序**遍历，只处理 `status == "open"` 的（已回滚的跳过），逐个 rollback 并汇总。
+- 失败一律 `{ error }` 字段，不抛 `Err`（调用方 `isAgentChangeError` 就是按这个判的）。
+
+### 三个核实过的事实（不是推测）
+
+worker 源码 `AgentChangeTools.cs` 实测：
+
+1. `RollbackResult(success, handled, revertedAt, reason)` 写出的是 `{success, handled, reverted, revertedAt?, reason?}`，**`reverted` 恒等于 `success`**。所以判据 `success && reverted` 与只看 `success` 等价，但写上两个更稳 —— 万一以后 worker 把两者拆开（比如「撤销了但文件已被外部改动」），只看 `success` 就会误报成功。
+2. `get-hydrated` 在没有该 run 时返回 **`{ success: true, changeSet: null }`**，不是报错。所以「没有变更集」和「RPC 失败」必须是两条分支，不能合并。
+3. `list-session-hydrated` 返回 `{ changeSets: [...] }`，而渲染层 `run-changes-slice.ts:38` 判的是 `!Array.isArray(result)` → **永远 return，一行都不缓存**。
+
+### 第 3 点为什么不修
+
+去主仓核对过：`src/renderer/src/stores/agent-store/slices/run-changes-slice.ts` **是同一份代码，同样 `Array.isArray`**。也就是说主仓一直是这个状态，不是 Tauri 壳引入的。
+
+本仓的原则是「壳侧照主仓语义原样传」，**不借机改行为** —— 真要修是主仓的独立需求（渲染层拿 `result.changeSets`），归到主仓编号，不占 T-xxx。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo check` | 0 错 0 警告 |
+| `cargo test agent_changes` | 9/9 |
+| `cargo test`（全量） | **116 passed, 0 failed**（原 107 + 新 9） |
+| 行数 | `agent_changes.rs` 约 400 行（硬线 520） |
+
+### 反向验证（2 次，2 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `open_changes_reversed` 去掉 `.rev()` | ✅ 2 项变红 |
+| 2 | `summarize_undo` 的 `success` 从 `failures.is_empty()` 改成 `reverted > 0` | ✅ 1 项变红 |
+
+变异 2 是重点：主仓判据是 `failureCount === 0`，改成「至少成功一个」的话，10 个文件撤了 9 个也报「已全部撤销」，用户以为干净了其实没干净。
+
+### 踩到的坑
+
+`bridge.rs` 里那个 `("agent:changes:list-session", "agent/changes-list-session")` 元组删掉时，我顺手把 `main.rs` 的 `mod clipboard;` 一起删了 —— 编辑时 old_string 跨了行。**教训**：`main.rs` 的 mod 列表是密集单行，编辑必须只匹配单行，不能带上下文。
+
+---
+
+## T-076 `mcp:list`
+
+### 为什么是 P0 —— 又是一处「注释说有、实际没有」
+
+`bridge.rs:125` 那段注释原文：
+
+> ⚠️ 其中 fs:stat-path / mcp:list 在 Electron 侧是**主进程本地实现**，这里转发到 worker 只是同语义的**等价路径，功能可跑**
+
+实证：`src/runtime` 全树 `mcp/list` **零命中**，`*Mcp*.cs` 只有 `AgentRuntimeMcpExecutor.cs:47` 的 `mcp:read-resource` / `mcp:call-tool`（反向通道，方向相反）。**那句话是错的**，注释已就地改正并留了教训。
+
+失败后果比「面板空着」重：`mcp-store.ts:139` 拿到非数组后 `serversLoaded` 仍置真，于是**整场会话都认为用户一个 MCP server 都没配**，内置代码图谱一并消失。
+
+### 为什么不能靠补 worker 方法解决
+
+主仓 `mcp-handlers.ts` 的 `mcp:list` 就是 `registerMessagePackHandler('mcp:list', async () => readServers())` —— **完全在主进程本地读 JSON 文件**，worker 从来不管这事。往 worker 加一个方法等于新造一套语义，以后和主仓对不上。所以只能在壳里读文件。
+
+### 三个必须照抄的细节
+
+**1. legacy id 迁移要写回。** `builtin:codegraph` → `builtin-codegraph`（冒号在 capability_id 里会变成双冒号怪串，且以后直注册成 function 就是确定的 400）。迁移后**必须写盘**，否则每次读都迁一遍，且那条记录会以「用户自建 server」的样子在面板上多出一个可删的重复项。
+
+**2. 过滤内置 id 要两条条件，不能一条。** 主仓注释点名的坑：
+
+```ts
+persisted.filter((s) => s.id !== BUILTIN_ID && !builtinIds.has(s.id))
+```
+
+引擎**没装**时 `builtins` 是空数组、`builtinIds` 是空集合 —— **只靠集合过滤挡不住**，那条 `{ id: 'builtin-codegraph', command: '' }` 的开关记录会漏成普通条目：没有内置徽章、可删、点连接发空 command。
+
+**3. `command` 必须是绝对路径。** 主仓给的是 `resolveCodeGraphEnginePath()`。写空或相对路径，面板上看着正常，点连接起不来，报错还埋在 MCP 客户端内部。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo test mcp` | 12/12 |
+| `cargo test`（全量） | **126 passed, 0 failed**（原 116 + 新 10） |
+| 行数 | `mcp.rs` 约 370 行（含测试；硬线 520） |
+
+### 反向验证（2 次，2 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | 过滤只留 `!builtin_ids.contains(id)`，删掉 `id != BUILTIN_ID` | ✅ 1 项变红（`engine_missing_still_filters_override_record`） |
+| 2 | `enabled` 默认值 `true` → `false` | ✅ 1 项变红 |
+
+变异 1 正好证明了「两条条件缺一不可」不是空话 —— 单条就能让测试红。
+
+### 踩到的坑
+
+`merge_servers` 里 `builtin_ids` 先写成 `Vec<&str>` 借用了 `builtins`，紧接着又要 `builtins` move 进 `out` → `E0505: cannot move out of builtins because it is borrowed`。改成 `Vec<String>` 即可。
+
+---
+
+## T-077 `mcp:add` / `mcp:update` / `mcp:remove`
+
+### 调用方与签名
+
+三条都在 `mcp-store.ts` 里真实调用，**参数形状各不相同**，这是最容易抄错的地方：
+
+| 通道 | 渲染层调用 | 入参形状 |
+|---|---|---|
+| `mcp:add` | `invoke(IPC.MCP_ADD, config)`（:196） | **整个 payload 就是配置对象**，不是 `{ config }` |
+| `mcp:update` | `invoke(IPC.MCP_UPDATE, { id, patch })`（:202） | `{ id, patch }` |
+| `mcp:remove` | `invoke(IPC.MCP_REMOVE, id)`（:210） | **裸字符串**，不是 `{ id }` |
+
+`mcp:remove` 收裸字符串这点特别容易漏 —— 照 `{ id }` 解析的话拿到的 id 是空串，删不动任何东西，而且返回 `success: true`（因为「删一个不存在的 id」在主仓逻辑里也算成功），用户看到「已删除」但条目还在。
+
+### 三个照抄的语义
+
+**1. `mcp:add` 的重复判据用「合并后」的清单。** 主仓 `readServers()` 含内置项，所以往配置里塞一条内置 id 也会被拒。只用持久化那份判断就能绕过。
+
+**2. `mcp:update` 内置项走独立分支，不进通用合并。** 主仓 `mcp-handlers.ts:210`：内置项**只持久化 `enabled` 一个开关**，`command` 故意写空留给插件资产。这条路必须单独写 —— 走通用 `{...existing, ...patch}` 的话，用户改个名字就会把引擎路径写死进配置文件，插件换位置就失联；或者反过来把 command 改成空。
+
+**3. `id` 必须**在 patch 之后**写。** 顺序反了的话 patch 里带个 `id` 就能把主键改掉，指向另一条记录。
+
+### 一处做不到的（如实标注）
+
+主仓 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)` 再删配置。**壳里没有 MCP 客户端** —— Electron 的 `McpManager` 在主进程，而 worker 侧 `mcp/*` 全部零注册（`mcp/list`、`mcp/connect` 等无一存在）。所以这里只能删配置、没法主动断开连接。
+
+这不是本模块漏写，是**连接能力整体缺失**（`mcp:connect` / `disconnect` / `server-info` / `all-servers-info` 四条仍在缺口里）。要补得先把 MCP 客户端搬进壳或 worker，量级另算。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo test mcp` | 21/21 |
+| `cargo test`（全量） | **135 passed, 0 failed** |
+| 行数 | ⚠️ **`mcp.rs` 558 行，超 520 硬线**（见下） |
+
+### 反向验证（2 次，2 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `merge_patch` 改成先写 id 再合并 patch | ✅ 1 项变红（`patch 不能改掉 id`） |
+| 2 | 内置项分支加 `&& persisted.len() > 9999` 使其永不进入 | ✅ 1 项变红（`内置项名字不能被 patch 改`） |
+
+### ⚠️ 行数超标（如实记）
+
+`mcp.rs` 558 行，**超过 520 硬线 38 行**。里面约 180 行是单测。本轮先记为债：
+
+- 拆分方案：`mcp.rs` 只留 `handle` + 四个通道入口，把 `read_servers` / `apply_*` 纯函数挪到 `mcp/config.rs`，测试跟着走。
+- **没在本轮拆**，因为改完还要重跑全部变异验证，而当时的重点是继续清缺口。**不能因为「反正它已经超了」就当没这回事** —— 仓库里 main.rs(903) / bridge.rs(876) / fs.rs(864) / memory.rs(802) / worker.rs(604) 也超，但那是存量，不是新代码可以超的理由。
+
+---
+
+## T-078 `fs:download-file-copy`
+
+### 和 T-074 / T-077 不一样：这条**主仓也没有**
+
+前面几条都是「主仓有实现、被 Tauri 漏迁」。这条不同 —— `src/main` 全树零命中，只有渲染层三个地方写着它：
+
+| 位置 | 内容 |
+|---|---|
+| `channels.ts:21` | `FS_DOWNLOAD_FILE_COPY: 'fs:download-file-copy'` |
+| `messagepack-channel-routing.ts:30` | 路由白名单 |
+| `ImagePreview.tsx:83` | `invoke(IPC.FS_DOWNLOAD_FILE_COPY, { sourcePath, defaultName, filters })` |
+
+`docs/tauri-ipc-coverage.md` §4.2 早就把它归进「主仓也没有 —— 不是 Tauri 的锅」。**但「主仓没有」不等于「不该有」**：渲染层在真实调用，拿不到就回落 base64。
+
+### 它解决的是什么问题
+
+`ImagePreview.tsx:75` 注释写得很清楚：
+
+> Save a local file by copying it inside the main process — works for files **beyond the `fs:read-file-binary` size limit**.
+
+大图（比如 20 MB 的 PNG）走 base64 要**先读进渲染进程、编码成字符串、再过 IPC**，峰值内存是文件体积的好几倍。直接在主进程/壳里 `fs::copy` 一个字节都不进渲染层。用户保存大图时那条卡顿和内存尖峰就是这条路断着导致的。
+
+### 三种返回值，渲染层三个分支
+
+`ImagePreview.tsx:88-90`：
+
+```ts
+if (result.canceled) return { canceled: true }
+if (result.success) return { canceled: false }
+return null          // ← 其它一律当失败，回落 base64
+```
+
+所以：
+
+| 情况 | 返回 |
+|---|---|
+| 用户取消 | `{ canceled: true }` |
+| 复制成功 | `{ success: true, path }` |
+| 源文件不存在 | `{ success: false, error: "Source file not found" }` |
+| 参数缺失 | `{ success: false, error: "sourcePath is required" }` |
+
+**源文件不存在时不弹框** —— 用户辛苦选完位置才失败，比直接回落 base64 糟得多。
+
+### 一个会毁数据的地方（重点）
+
+`std::fs::copy` 会以写模式打开目标，**先截断**。所以「源 = 目标」时必须提前返回：
+
+```rust
+if same_file(source, target) { return Ok(()) }
+```
+
+这不是理论风险。用户点「另存为」、在对话框里直接选中原文件，是很自然的动作 —— 不挡这一下，他本想备份一张图，结果把它清空成 0 字节。`same_file` 先比 `canonicalize`（吃掉 `./`、大小写、短路径），拿不到才退回字面比较。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo test dialog` | 5/5 |
+| `cargo test`（全量） | **140 passed, 0 failed** |
+| 行数 | `dialog.rs` 246 行（硬线 520，合规） |
+
+### 反向验证（1 次，1 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `copy_into` 的 `same_file` 守卫改成永不成立 | ✅ `copy_into_leaves_source_intact_when_target_is_itself` 变红（源文件被清空） |
+
+### 没做到的
+
+`filters` 传给了对话框（`add_filter`），但**没有做后缀补全** —— 主仓没有实现可参照，我不自己发明行为。用户手敲 `.png` 或从下拉里选都一样能存。
+
+---
+
+## T-074 `clipboard:read-image` / `clipboard:write-image`
+
+### 为什么是 P0
+
+这两条在 `MESSAGEPACK_INVOKE_CHANNELS` 里是 **INVOKE**（要返回值），壳侧 `Select-String src\*.rs "clipboard:"` **零命中**。
+
+兜底会把它们猜成 `clipboard/read-image` 发给 worker —— worker 没有这个方法。后果：
+
+1. **剪贴板历史窗所有图片条目只剩占位图标**（`clipboard/main.tsx:32` 拿不到 `dataUrl` 就一直显示 `<ImageIcon>`）。
+2. **聊天窗「复制图片」静默失败**（`image-clipboard.ts:16` 只在拿到 `result.error` 时才抛）。
+
+### 语义（照 `clipboard-enhancer.ts:426/444`）
+
+| 通道 | 入参 | 成功 | 失败 |
+|---|---|---|---|
+| `clipboard:read-image` | `{ file }` | `{ dataUrl: 'data:image/png;base64,...' }` | `{ error }` |
+| `clipboard:write-image` | `{ data }`（可裹 data URL） | `{}` | `{ error }` |
+
+read 的守卫：**只接受纯文件名**。主仓用 `file !== basename(file)`，等价判据是拒绝 `/` `\` `:` `\0` 与 `.` / `..` / 空串。
+
+write 的三个错误文案必须逐字一致：
+- 空数据 → `Missing image data`
+- 解不出图 → `Unsupported image data`
+- 成功 → `{}`（不是 `{ success: true }`）
+
+### 两个容易写错的点
+
+**1. 必须永远返回 `Ok` + `{ error }` 字段，不能抛 `Err`。**
+
+`bridge_invoke` 对 msgpack 线把 `Err` 编码成 `{ error }` 载荷，但调用方 `result?.error` 在解出来的对象上取不到（拿到的是解包前的错误上下文），错误被彻底吞掉。主仓就是这么写的，照抄。
+
+**2. `set_image` 是阻塞调用。**
+
+Windows 上要抢剪贴板锁，可能等到别的进程释放。必须 `spawn_blocking`，否则堵住消息泵 —— 表现是整个界面卡住不动。
+
+### 依赖
+
+| crate | 版本 | 用途 |
+|---|---|---|
+| `arboard` | 3.7.0 | 写系统剪贴板（纯 Rust，Win/mac/Linux） |
+| `image` | 0.25.10 | 解码 PNG/JPEG/BMP/GIF/WebP → RGBA8 |
+
+`arboard` 的 `ImageData` **只收 RGBA 原始像素**，没有 PNG 解码能力（它的 `image` feature 只给 macOS/Linux 用）。所以要自己解一遍。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo check` | 0 错 0 警告 |
+| `cargo test clipboard` | 6/6 |
+| `cargo test`（全量） | **107 passed, 0 failed** |
+| 行数 | `clipboard.rs` 210 行（硬线 520） |
+
+### 反向验证（4 次，3 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `is_plain_file_name` 去掉 `:` 与 `..` 守卫 | ✅ 1 项变红 |
+| 2 | `extract_base64` 改取**最后一个**逗号 | ✅ 1 项变红 |
+| 3 | `read_image` 空文件当成功 | ✅ 1 项变红 |
+| 4 | `decode_rgba` 删掉零尺寸守卫 | ❌ **6 测全绿 —— 没覆盖** |
+
+变异 4 如实记一笔：`image` crate 解不出 0 宽/0 高的图，构造不出触发样本。那段守卫是**纯防御代码，无测试覆盖**，已在 `clipboard.rs` 源码注释里标注，**不假装它被测到**。
+
+### 教训
+
+`Copy-Item` 还原会保留源文件 mtime，cargo 会复用变异版二进制 → 还原后仍然红。必须 `(Get-Item f).LastWriteTime = Get-Date` 强制重编。
+
+---
+
+## T-079 `app:system-info`
+
+### 先说结论上的一个反转
+
+`docs/tauri-ipc-coverage.md` §4.2 把 `app:system-info` 归在「**主仓也没有 —— 死通道**」。**这个判定在本仓是错的**，本轮核实后已改口：
+
+| 位置 | 事实 |
+|---|---|
+| `src/renderer/src/lib/auth/oauth-utils.ts:106` | `ipcClient.invoke('app:system-info')` —— 真实调用方 |
+| `oauth-utils.ts:142` → `oauth.ts:103` → `oauth.ts:105` | `buildMoonshotCommonHeaders` 只在 `isMoonshotOAuthConfig` 为真时被调 |
+| `provider-auth-accounts.ts:6` | `import { refreshOAuthFlow } from './oauth'` |
+| `components/settings/SettingsPage.tsx:201` | `<ProviderAuthPanel />` —— UI 入口存在 |
+
+也就是说链路是活的：设置页 → ProviderAuthPanel → provider-auth-accounts → oauth.ts → oauth-utils.ts → 本通道。
+
+### 为什么主仓"没有"却在本仓"有" —— 版本差，不是抄错
+
+主仓 `e5e3dfa3`（S-318 刀 2，2026-11-05 16:08）**主动删除**了整个 `src/renderer/src/lib/auth` 目录（6 个文件，含 `oauth-utils.ts` 的 156 行），理由写在提交信息里：
+
+> 公开面移除订阅额度 OAuth 三家（codex / copilot / moonshot 套餐）
+> 删 preset：codex-oauth、copilot-oauth、moonshot-coding（含 kimi-cli UA 与 device_code 契约）
+> 删 renderer lib/auth 整目录（6 文件）与主进程 api:request 转发通道（含白名单条目）
+
+本仓 `bbd99db` 是那次删除**之前**的快照，所以这条链在本仓仍然是活的。
+
+**这意味着两件事，必须同时记住：**
+
+1. **本仓现在补它不是白干** —— 本仓的 UI 里这个面板还在，用户点它就会走到这条通道。
+2. **但它是一条注定要被删的线** —— 主仓已经整体移除该功能。等哪天从主仓同步这一批（S-318），本模块会跟着 `lib/auth` 一起变成无人调用的死代码，届时应当**连同 `bridge.rs` 那行一起删掉**，不要当成"回归"去救。
+
+**同步时的判据**：如果 `src/renderer/src/lib/auth` 目录不存在了 ⇒ `sysinfo_channel.rs` 整个模块和 `"app:system-info"` 分支一起删。
+
+### 缺口造成的实际后果（不是理论推测）
+
+壳此前没有本地实现，调用会落进 `bridge::guess_worker_method` 猜一个 worker 方法名，而 worker 侧 `system-info` / `machineName` 全树零命中 ⇒ RPC 失败 ⇒ `oauth-utils.ts:110` 的 `catch` 兜底只返回 `{ platform }`。
+
+于是三个请求头全部退化：
+
+| 头 | 兜底后的值 | 本该是 |
+|---|---|---|
+| `X-Msh-Device-Name` | `unknown` | 主机名 |
+| `X-Msh-Os-Version` | `unknown`（`release` 为 undefined） | `10.0.26100` |
+| `X-Msh-Device-Model` | `Windows 10 Unknown` | `Windows 11 X64` |
+
+**这条缺口不会自己暴露**：服务端不校验这几个头，登录照样成功。只有翻抓包才看得见 —— 属于典型的"静默降级"。
+
+### 为什么不能直接把 `sysinfo` 的原始值透传（本模块最容易写错的地方）
+
+渲染层是按 **Node 语义**消费的（主仓 Electron 曾经原样返回 `os.hostname()` / `process.platform` / `process.arch` / `os.release()`）。`sysinfo` 的返回值有两个形状对不上：
+
+**① `arch`：`sysinfo` 给 `x86_64`，Node 给 `x64`。**
+
+`normalizeMoonshotArch`（`oauth-utils.ts:74`）只特判 `x64` / `arm64` / `x86` / `ia32`，其余走 `charAt(0).toUpperCase() + slice(1)`。透传 `x86_64` 会得到 `X86_64` ⇒ 请求头写成 `Windows 11 X86_64`。
+
+**② `release`：`sysinfo::os_version()` 给 `"11 (26100)"`，Node 给 `"10.0.26100"`。**
+
+`sysinfo` 在 Windows 上把 `is_windows_eleven()` 的结果直接写进 major，拼成 `format!("{major} ({build_number})")`。而 `buildMoonshotDeviceModel`（`oauth-utils.ts:89`）用：
+
+```ts
+const build = Number(release?.split('.').pop() ?? '')
+const version = Number.isFinite(build) && build >= 22000 ? '11' : '10'
+```
+
+喂 `"11 (26100)"` ⇒ `split('.')` 只有一段 ⇒ `Number("11 (26100)")` 是 `NaN` ⇒ **Win11 被判成 Win10**。
+
+所以 `release` 用 `kernel_version()`（Windows 上是裸 build 号 `"26100"`）加 `10.0.` 前缀构造。**这个前缀是判据的一部分，不是装饰** —— 去掉它测试立刻红（见下）。
+
+### 实现
+
+`src/tauri/src/sysinfo_channel.rs`，约 230 行（含测试）。不新增任何依赖，全部走已有的 `sysinfo 0.40`。
+
+| 字段 | 来源 | 变换 |
+|---|---|---|
+| `machineName` | `System::host_name()` | 空串转 `None`（不输出该键） |
+| `platform` | `std::env::consts::OS` | `windows` → `win32`、`macos` → `darwin` |
+| `arch` | `System::cpu_arch()` | `x86_64`/`amd64` → `x64`、`aarch64` → `arm64`、`x86` → `ia32` |
+| `release` | `System::kernel_version()` | Windows 补 `10.0.` 前缀；已有两段以上不重复补 |
+
+三个设计决定：
+
+1. **读不到的字段不输出，而不是给 `null`。** 渲染层用 `?.` / `||` 判存在，`null` 会让 `toAsciiHeaderValue(null)` 走 `if (!value) return fallback` —— 结果一样，但 `{release: null}` 和 `{}` 在日志里含义不同，前者像是"读到了但为空"。
+2. **任何一项失败都不整体失败。** 拿不到主机名不该让整条 OAuth 请求发不出去。
+3. **不做平台特判之外的猜测。** 不认识的架构原样小写透传（`riscv64` 就是 `riscv64`），让渲染层走通用分支，比在这里硬编一个值诚实。
+
+### 验证
+
+```
+cargo test  →  146 passed; 0 failed（T-079 新增 6 项）
+cargo build →  exit 0，零警告
+```
+
+6 个单测覆盖：架构映射、release 前缀与 build 提取、前缀幂等、平台命名、`None` 字段省略、真机四字段齐全。
+
+### 反向验证（2 次，2 次变红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `node_arch` 删掉 `"x86_64" \| "amd64" => "x64"` 分支 | ✅ 2 项变红（`arch_is_mapped_to_node_naming`、`real_machine_has_all_fields` 报 `arch=x86_64 不是 Node process.arch 的口径`） |
+| 2 | `node_release` 去掉 `10.0.` 前缀 | ✅ 1 项变红（`release_carries_windows_build`：`left: "26100"` vs `right: "10.0.26100"`） |
+
+第 2 条是必须做的：如果只断言"release 非空"，这两种实现都能过，**变异不会红** —— 那就等于没测到真正会错的地方。
+
+### 一条给自己留的判据
+
+以后凡是补这种"渲染层按 Node 语义消费"的通道，**先去看消费端的用法规**（这里是 `split('.').pop()` 和 `normalizeMoonshotArch` 的白名单），再决定壳侧怎么取值。直接透传系统 API 的原始串，字段名对齐了、语义没对齐，比不实现更难查 —— 因为它**不报错**。
+
+---
+
+## T-080 会话淘汰决策内核可测化 + `reason` 记实因
+
+### 为什么在这条线里做
+
+兄弟给的方向是「会话前后端分离，切会话不涨，只有发消息才涨；但**没有空闲清空的硬手段**」。翻 `SessionConversationManager.cs` 发现：淘汰机制其实**早就在**（`MaxRetainedSessions = 8`、`IdleEvictionMs = 2 h`、`Program.cs:57` 的 10 分钟后台时钟调 `SweepIdle`），问题是——
+
+**它零测试覆盖。** 一个专门治「内存只涨不降」的机制，判据从没被验证过，等于挂在那儿自证。
+
+所以这轮不新造轮子，只做两件事：把判定抽成纯函数让它可测、把写死的日志原因改成实参。
+
+### 抽出来的东西
+
+`SelectEvictions(candidates, idleEvictionMs, maxRetained) -> List<EvictionDecision>`
+
+纯函数：不碰 static 字典、不读时钟、不写日志。`Sweep` 和 `SweepIdle` 现在都只负责「取快照 → 按决定执行」。
+
+语义与 T-040 原实现**逐条等价**，没有借机改行为：
+
+| 档位 | 条件 | reason |
+|---|---|---|
+| 时间闸 | `idle >= idleEvictionMs` | `idle` |
+| 容量闸 | 仅 `maxRetained > 0`；`retained = 幸存者 + 1(keepKey)`，超出按 idle 降序砍 | `capacity` |
+
+`SweepIdle` 传 `maxRetained: 0` ⇒ **后台时钟只走时间闸，绝不按容量砍**。这条是刻意的：后台时钟不知道用户此刻在看哪个会话，按容量砍会在用户读老会话时把它无声清掉。
+
+### 修掉的真实缺陷
+
+`Evict` 的日志原来写死 `reason=idle`。用户一天开十几个会话触发容量淘汰时，日志也会说「闲置超时」——排查会被直接引到错误方向上去。现在 `reason` 是实参。
+
+### 测试（26 passed / 0 failed）
+
+新增 9 条，全部按边界设计，不是凑覆盖：
+
+| # | 判据 | 挡的是什么 |
+|---|---|---|
+| 7.1 | 空候选不淘汰 | 后台时钟空转成本 |
+| 7.2 | idle **恰好等于**阈值也淘汰 | 判据是 `>=` 不是 `>` |
+| 7.3 | 差 1 ms 保留 | 判据被写成「总是淘汰」 |
+| 7.4 | `maxRetained: 0` 时 9 个候选全留 | 把容量闸误接进 `SweepIdle` |
+| 7.5 | 9 候选 + keepKey 砍 2 条，从 idle 大的砍 | 排序方向 |
+| 7.6 | 8 候选 + keepKey 砍 1 条 | `overflow` 的 `+1` |
+| 7.7 | 7 候选 + keepKey 不砍 | 边界另一侧 |
+| 7.8 | 两档叠加：3 idle + 1 capacity | 两档串味 |
+| 7.9 | 无重复 key | 决策列表虚多一条 |
+
+**7.5 第一次是红的，错的是我的期望。** 我写的期望是砍 1 条，实际 9+1=10 超上限 8 该砍 2 条。实现是对的。这正好说明抽纯函数的价值——边界口径当面摊开，不用起进程跑两小时去猜。
+
+### 反向验证（2 次，2 次变红）
+
+| 变异 | 变红的测试 |
+|---|---|
+| ① `overflow` 去掉 `+1` | 7.5 / 7.6 / 7.8 / 7.8-reason 共 4 条 |
+| ② 容量淘汰 reason 写回 `"idle"` | 7.5 / 7.6 / 7.8-idle / 7.8-capacity 共 4 条 |
+
+### 没做的（如实记）
+
+- **受保护前缀（`__subagent__` / `__goal__`）不占容量预算** —— 这是 T-040 既有口径，本轮只做可测化，不趁机改行为。它们本来就由各自执行器结束时显式 `Remove`。
+- `Evict` 没有回写 `SessionConversation` 的释放钩子 —— 淘汰只从字典摘除，会话对象靠 GC。**没有验证过**淘汰后 worker 的 `usedJSHeapSize` 是否真回落，不宣称有效。
+
+---
+
+## T-081 托盘「点了没反应」：toggle 判据错判最小化状态
+
+### 先说结论上的两个反转
+
+兄弟报的是两件事：「托盘图标里没看到 wishful-work」+「点窗体关闭就直��关了，应该只有托盘才能退出」。
+
+**实测下来两条都不是字面那样。**
+
+| 报的现象 | 实测结论 |
+|---|---|
+| 托盘里没有图标 | 图标**存在**，被 Windows 11 收进了 `^` 折叠区 |
+| 点 X 就直接退出 | **没有退出**。`WM_CLOSE` 后进程存活，窗口 `visible=False` |
+
+但查证过程中撞见一个**真 bug**，而且正好能解释「托盘点了没反应」。
+
+### 证据一：托盘图标确实在
+
+用 `Shell_NotifyIconGetRect` 直接问 Explorer 要图标的屏幕矩形：
+
+```text
+pid=6528 tray_hwnd=113838598
+miss uid=0 hr=0x80004005
+miss uid=1 hr=0x80004005
+FOUND uid=2 rect=(1961,1608)-(2009,1680)
+```
+
+能拿到 rect 就说明图标已经注册进系统托盘。该矩形换算到逻辑坐标是 `(1307,1072)-(1339,1120)`，落在屏幕右下角任务栏内 —— 但**不在常显区**，在 `^` 折叠弹窗里。DPI 感知截图只看到 `^ | 微信 | 中 | ● | WiFi | 音量 | 电池`，没有橙色图标。
+
+这是 Windows 11 对**新注册托盘图标**的默认收纳策略，不是壳的 bug。主仓 WishfulClaw 之所以常显，是因为它在托盘里存续很久、被用户/系统提升过。
+
+### 证据二：点 X 是隐藏，不是退出
+
+对主窗口发 `WM_CLOSE` 后枚举该进程的所有顶层窗口：
+
+```text
+hwnd=5050040 visible=False class=[Tauri Window] title=[Wishful Work (开发版)]
+hwnd=113838598 visible=False class=[tray_icon_app]
+```
+
+进程还在，主窗口只是 `visible=False`。`install_close_guard` 的 `prevent_close + hide` **是生效的**。
+
+那「看起来像关了」怎么解释：图标在折叠区里，用户不知道去哪儿找，主观上就是「没了」。
+
+### 真 bug：最小化时 visible 仍为 true
+
+这是本轮唯一实打实的代码缺陷。实测（PID 6528，Tauri 2.12.5）：
+
+| 窗口状态 | `IsWindowVisible` | `IsIconic` |
+|---|---|---|
+| 正常 | false（此时已隐藏）| false |
+| **最小化** | **true** | true |
+| 恢复 | true | false |
+
+`toggle_main_window` 原来写的是：
+
+```rust
+let visible = window.is_visible().unwrap_or(false);
+if visible { window.hide(); } else { /* 恢复 */ }
+```
+
+窗口最小化时 `visible` 是 **true**，于是走 `hide()` —— 去隐藏一个已经看不见的窗口。用户点托盘图标，屏幕上毫无变化，窗口反而彻底消失。**「点了没反应」「再点又消失」这一串症状都是它。**
+
+注意 `IsWindowVisible` 的语义本来就是「窗口及其父窗口都带 WS_VISIBLE」，跟「是否缩成任务栏按钮」无关。这不是 Tauri 的问题，是判据选错了。
+
+### 修法
+
+判据加上 `minimized`，抽成纯函数以便测试：
+
+```rust
+pub fn decide_toggle(visible: bool, minimized: bool) -> TrayToggle {
+    if visible && !minimized { TrayToggle::Hide } else { TrayToggle::Restore }
+}
+```
+
+取不到状态时按「未可见」处理 —— 宁可多恢复一次，也不要把正在用的窗口藏掉。
+
+### 测试（5 条，全过）
+
+| 判据 | 挡的是什么 |
+|---|---|
+| `visible_and_restored_hides` | 唯一该隐藏的组合 |
+| `minimized_restores_even_though_visible` | **核心**：最小化时必须恢复 |
+| `hidden_restores` | 点过 X 藏起来后能唤回 |
+| `hidden_and_minimized_restores` | 先最小化再藏，也要恢复 |
+| `only_one_combination_hides` | 四种组合只有一种 Hide |
+
+**反向验证**：把判据改回「只看 visible」，`minimized_restores_even_though_visible` 与 `only_one_combination_hides` 立刻变红（3 passed / 2 failed）。恢复后全量 `cargo test` **151 passed / 0 failed**。
+
+### 没做到的（如实记）
+
+- **运行时点击复核没跑通**：我用 `mouse_event` 点折叠区的 `^` 再点图标，窗口状态仍是 `iconic=true`。原因是我点的是折叠弹窗坐标，弹窗展开/收起时序没控住 —— **这条没验成**，判据只有单测支撑。
+- **图标收纳状态没改**：要不要学 Electron 那样主动「提升」到常显区，涉及写注册表 `NotifyIconSettings`，副作用比收益大，**不做**。用户可从 `^` 里拖出来，系统会记住。
+- `install_close_guard` 只在 `CloseRequested` 上 `prevent_close`，没处理 `RunEvent::ExitRequested`。当前实测关闭不会退出，**没复现出缺口，不加防御**。
+
+---
+
+## T-082 记忆整理调度器整条链路在壳里不存在
+
+### 症状：一个不报错的死功能
+
+`events.rs:88` 把 `memory-organization:run` 列进了 `MESSAGEPACK_EVENTS`，看起来「这条通道已经支持了」。**名单只决定 payload 用什么编码，它不产生事件。**
+
+全仓搜索 `memory-organization:run` 的结果：
+
+```text
+events.rs:88  "memory-organization:run",     ← 只有这一处
+```
+
+没有调度器、没有计时器、没有 emit。所以：
+
+| 现象 | 真实原因 |
+|---|---|
+| 到了设定时间什么也不发生 | 没有任何代码发 `memory-organization:run`，渲染层收不到事件 |
+| 设置页改整理时间，没有任何反馈 | `memory-organization:settings-changed` 未接，落进 `guess_worker_method` 猜成 `memory-organization/settings-changed` → worker 零注册 → 前端 `catch` 吞掉 |
+| 没有任何报错 | 两条链路都是「发不出去 / 收不到」型失败，不抛异常 |
+
+主仓是「主进程算时间、渲染层干活」的两段式：`memory-organization-scheduler.ts` 只负责决定何时该跑，到点往渲染层推事件；渲染层 `memory-organization.ts` 收事件后跑引擎（选 provider、整理 MEMORY.md、写报告与水位线）。壳把第二段完整搬过来了（渲染层代码是同一份），**第一段整个没搬**。
+
+### 一个抄错就静默失效的坑：两个同名常量
+
+| 位置 | 常量名 | 值 |
+|---|---|---|
+| `src/main/lib/settings-store.ts:8` | `SETTINGS_STORAGE_KEY` | `'wishful-claw-settings'`（带连字符） |
+| `src/main/ipc/memory-organization-scheduler.ts:18` | `SETTINGS_STORAGE_KEY` | `'wishfulclaw-settings'`（不带） |
+| 渲染层 `settings-store.ts:458` 的 persist `name` | — | `'wishfulclaw-settings'` |
+
+**调度器读的是渲染层 persist 的 name，不是那个导出的常量。** 抄成带连字符的那个，结果就是「永远读到 `null` → 走默认值」：设置在界面上怎么改，调度器都按「每日 00:00」跑，而且**不报错、不打日志**。
+
+### 实现（`memory_organization.rs`，337 行 + 测试 214 行）
+
+语义照抄主仓，全部决策抽成纯函数：
+
+| 函数 | 职责 | 判据 |
+|---|---|---|
+| `parse_settings` | `{state, version}` → `OrgSettings` | `enabled` 用 `!== false`（缺字段 ≠ 关） |
+| `parse_hhmm` | `"HH:MM"` → 当天第几分钟 | 形状 + 范围双校验 |
+| `should_fire_startup` | 启动模式该不该跑 | 20 h 节流，`>=` |
+| `crossed_target` | 两次采样是否跨过目标时刻 | 左开右闭 `(prev, now]`，显式处理跨午夜 |
+
+比主仓多做的两件事：
+
+1. **只有一条 poll 路径（30 s）**。主仓是「一次性定时器 + 5 分钟 tick 兜底」双路径，tick 那条跨午夜时 `target <= now` 判不出来 —— `now` 只有个位数时对 `target = 0` 成立，对 `target = 1439` 不成立。所以 23:59 那类时刻跨午夜后**永远触发不了**。这里用 `crossed_target` 显式处理。
+2. **`parse_hhmm` 加范围校验**。主仓正则 `^\d{2}:\d{2}$` 放过 `"99:99"`，然后 `setHours(99, 99)` 滚到四天后。这里当无效值回落 `00:00`。
+
+接入点三处：`main.rs` 注册 `mod`、`bridge.rs` 的 `local_channel` 收 `memory-organization:settings-changed`、`main.rs` 窗口创建后 `install()`（必须在那之后 —— 它要读 `state.data_dir`）。
+
+### 一个测试自己抓出来的真 bug
+
+`should_fire_startup` 初版：
+
+```rust
+let elapsed = now_ms.saturating_sub(last_run_ms);   // ❌
+elapsed as u64 >= STARTUP_THROTTLE.as_millis() as u64
+```
+
+`i64::saturating_sub` **只在 i64 边界饱和**。`now - last = -3_600_000` 是合法 i64，`as u64` 变成 `18446744073309551616`，判据直接反转 —— 用户把系统时间往回调，反而「该跑」。
+
+`startup_ignores_clock_rollback` 当场红了。修法：`.max(0)` 夹住再转。
+
+```rust
+let elapsed = now_ms.saturating_sub(last_run_ms).max(0) as u64;   // ✅
+```
+
+这类 bug 靠 review 很难看出来 —— `saturating_sub` 这个名字太有欺骗性。
+
+### 反向验证（3 次，全部变红）
+
+| 变异 | 变红的用例 |
+|---|---|
+| 去掉 `crossed_target` 里 `prev == now` 的短路 | `same_minute_never_crosses`、`same_minute_does_not_double_fire_on_target`（2 红） |
+| 跨午夜 `||` 改成 `&&` | `crossed_target_handles_midnight`（1 红，`crossed_target(1438, 3, 0)` 失败） |
+| 时钟回拨（实现 bug，非刻意变异） | `startup_ignores_clock_rollback`（1 红） |
+
+恢复后全量 `cargo test`：**167 passed / 0 failed / 0 warning**。
+
+### 行数踩线
+
+初版单文件 548 行，超 520 硬线。把测试拆到 `memory_organization/tests.rs` 后：主文件 **337**，测试 **214**。
+
+拆的时候踩了个坑：用 PowerShell `Set-Content -Encoding UTF8` 截断文件，把中文注释全变成乱码（`姣忔棩璁板繂`）。**结论：改含中文的源文件一律用 Write/Edit 工具，不要用 PowerShell 做文本改写。**
+
+### 运行时端到端验证（2026-11-05 18:13~18:15，T-083 修好之后补做）
+
+第一次验证被 T-083 搅了：配置被清空，调度器读到 `nightlyMinute=0 watermark=0`，等于没验。T-083 修好后重做，这次是完整闭环。
+
+**准备**：把 dev 库 `state.memoryOrganizationNightlyTime` 设为 `18:15`（当时 18:12），用无 BOM 方式写回。壳 18:13:25 启动。
+
+**第一跳 —— 壳读对了配置**：
+
+```text
+[10:13:27.362Z] [memory-organization] 调度器已安装: enabled=true schedule=Nightly nightlyMinute=1095 watermark=1793289600538 pollMs=30000
+```
+
+`1095 = 18×60 + 15`，正是目标时刻的分钟数。对比 T-083 现场那条 `nightlyMinute=0 watermark=0`，这一行同时证明了两件事：设置解析生效了，BOM 修复也生效了。
+
+**第二跳 —— 到点发出事件**：
+
+```text
+[10:15:27.371Z] [memory-organization] 已触发记忆整理: trigger=nightly
+```
+
+18:15:27，比目标晚 27 秒 —— 正好是 30 秒轮询周期的正常延迟，不是问题。
+
+**第三跳（关键）—— 渲染层真的接住了**。只看到壳打日志是不够的，壳说「我发了」跟渲染层「我收到了」是两回事。这里用一个不会被巧合伪造的判据：
+
+`memoryOrganizationLastRunAt` 水位线在配置文件里变了：
+
+| | 值 | 本地时间 |
+|---|---|---|
+| 触发前 | `1793289600538` | 2026-10-30 00:00:00 |
+| 触发后 | `1793873727389` | **2026-11-05 18:15:27** |
+
+**与壳发出事件同一个 27 秒**。
+
+这条水位线全仓只有一处写入：`memory-organization/state.ts:44` 的 `writeOrganizationWatermark`，唯一调用方是 `memory-organization.ts:95`，位置在 `runMemoryOrganization` 的 `finally` 里。而 `runMemoryOrganization` 在这个场景下**只可能由事件监听 `handleOrganizationRunEvent` 触发**（另一条入口 `notifyMemoryOrganizationSettingsChanged` 只发设置变更通知，不跑整理，也不写水位线）。
+
+⇒ 水位线变了 = `emit_run` 编码对了 + `:msgpack` 后缀对了 + 渲染层解码成功 + `runMemoryOrganization` 真执行了。**四跳全通。**
+
+**这个验证证明了什么、没证明什么**（不夸大）：
+
+- ✅ 证明了：调度器时序、`crossed_target` 判据、`{__mpBin}` 编码、`to_renderer_event` 后缀、渲染层 msgpack 解码、`handleOrganizationRunEvent` 分发 —— 整条链路通。
+- ⚠️ 没证明：整理**内容**是否有效。因为 dev 库没配 provider，`runMemoryOrganization` 会走 `report.error = 'missing_provider'` 分支；而 `finally` 里 `if (!report.error || report.error === 'missing_provider')` 仍然写水位线 —— 也就是说**「跑了但没 provider」也会推进水位线**。真正「几个 scope 被整理、多少条降级」需要配好 provider 才能看。
+
+### 顺带确认的两件事
+
+- `memory-organization:settings-changed` 也实打实通了：启动 1 秒后日志出现 `设置已变更，下一轮轮询生效: enabled=true schedule=Nightly nightlyMinute=1095 watermark=1793289600538`，说明 `bridge.rs` 的 `local_channel` 分支确实在处理，不是摆设。
+- 轮询间隔实测符合设计：18:13:27 安装 → 18:15:27 触发，30 秒一轮没有漂移。
+
+### 还没做的
+
+- **`cron` 调度器同样缺失**（`cron.rs:5-6` 头注释自己写明了）。同一类问题，不同域，未立项。
+- 启动模式（`schedule='startup'`）那条分支没跑真机：需要等满 60 秒启动窗口 + 20 小时节流判据，本次只验了 nightly 路径。单测覆盖了，运行时没跑。
+
+---
+
+## T-083【P0 数据丢失】配置文件一带 BOM，下一次 `config:set` 就把整份设置写没
+
+### 现场：7164 字节 → 1078 字节
+
+本来在做 T-082 的真机验证。为了把「每日整理」的目标时刻调到几分钟后，我用 PowerShell 改了 dev 库 `settings/general.json` 里的一个字段。
+
+改完启动壳，日志却是：
+
+```text
+[memory-organization] 调度器已安装: enabled=true schedule=Nightly nightlyMinute=0 watermark=0
+```
+
+`nightlyMinute=0` 而不是我刚设的 `18:10`，`watermark=0` 而不是库里的 `1793289600538`。**两个值都读成了默认值。**
+
+回头查文件：
+
+| 时间 | 大小 | 键 |
+|---|---|---|
+| 18:06:24（我改完） | 7164 字节 | 5 个，含 `wishfulclaw-settings` / `wishfulclaw-agent` / 水位线 |
+| 18:07:00（壳启动后 3 秒） | **1078 字节** | **2 个**，只剩 `wishfulclaw-app-plugins` / `wishfulclaw-extension-activation` |
+
+壳启动 3 秒后写的。我改文件时没删任何东西。
+
+### 根因链（三段，每段单独看都没错）
+
+**第一段：BOM。** PowerShell 5.1 的 `Set-Content -Encoding UTF8` **强制写 BOM**。实测复刻：
+
+```text
+probe 前 3 字节: EF BB BF
+probe 有 BOM: True
+PowerShell 版本: 5.1.26100.9711
+```
+
+这不是我的工具用错 —— **Windows 上一堆正常操作都会加 BOM**：PowerShell 5.1 的 `Set-Content`、记事本「UTF-8」另存、若干编辑器默认配置。
+
+**第二段：`serde_json` 不认 BOM。** 字节流以 `EF BB BF` 开头时 `from_str` 直接报 `expected value at line 1 column 1`。
+
+**第三段（致命）：把「解析失败」当成「文件不存在」。**
+
+```rust
+let raw = match std::fs::read_to_string(settings_path(data_dir)) {
+    Ok(raw) => raw,
+    Err(_) => return JsonMap::new(),        // ← IO 错误 → 空表
+};
+match serde_json::from_str::<JsonValue>(&raw) {
+    Ok(JsonValue::Object(map)) => { /* ... */ }
+    _ => JsonMap::new(),                    // ← 解析失败 → 也是空表
+}
+```
+
+只读用途下返回空表是**宽容**（界面按默认值渲染，不算坏）。但同一个函数也被 `config:set` 用来「读-改-写」：拿到空表 → 插入一个键 → 写回。**整份文件就此清零。**
+
+壳启动时渲染层会写水位线等配置，于是 3 秒内就触发了。
+
+### 这是不是主仓也有的问题
+
+不是。主仓 `settings-store.ts` 读的是：
+
+```ts
+JSON.parse(fs.readFileSync(filePath, 'utf8'))
+```
+
+Node 的 `JSON.parse` **同样不认 BOM**，但它 `catch` 之后返回 `{}` —— 行为一样会丢。差别在于主仓实际用 Node 写文件，Electron 侧没有任何环节会加 BOM，所以从没暴露。**本仓是 PowerShell 环境 + Rust `serde_json`，这条路径才被踩穿。**
+
+### 修法：两条独立防线
+
+**防线一：剥 BOM。**
+
+```rust
+fn strip_bom(raw: &str) -> &str {
+    raw.strip_prefix('\u{feff}').unwrap_or(raw)
+}
+```
+
+只剥一个、只在开头剥。正文里出现 U+FEFF 不动（那是零宽不换行空格，合法内容）。
+
+**防线二：把三态分开，写路径拒绝覆盖。**
+
+```rust
+pub enum SettingsRead {
+    Missing,                          // 文件不存在 —— 首次启动，正常写
+    Ok(JsonMap<String, JsonValue>),   // 解析成功 —— 正常合并
+    Corrupt(String),                  // 存在但坏了 —— 写路径必须 Err
+}
+```
+
+- 只读方（`settings:get`、调度器）走 `map_or_empty()`，坏文件给空表，界面按默认值渲染；
+- 写方（`config:set`）走 `into_map_for_write()`，坏文件**返回 Err**，原文件一个字节不动。
+
+顺带把 IO 错误也归进 `Corrupt`（只放过 `NotFound`）—— 权限不足、被独占锁住时同样不该拿空表去覆盖。
+
+### 回归测试（11 条，全过）
+
+| 用例 | 挡的是 |
+|---|---|
+| `bom_prefixed_file_is_parsed_completely` | **正面回归**：带 BOM 的合法文件必须读出 3 个键 |
+| `config_set_on_bom_file_keeps_every_key` | **端到端**：复刻现场，`config:set` 后键数必须是 3 |
+| `config_set_refuses_to_touch_corrupt_file` | 坏文件下写必须失败，且原文一字不变 |
+| `corrupt_file_refuses_overwrite` | `Corrupt` → `into_map_for_write()` 必须是 `Err` |
+| `missing_file_is_not_corrupt` | 首次启动不能因为“文件不在”就写不了 |
+| `plain_file_still_parses` | 剥 BOM 不能把无 BOM 文件砍首字节 |
+| `strip_bom_is_exact` | 只剥开头一个，正文 BOM 不动 |
+| `non_object_root_is_corrupt` | 顶层是数组也算坏（不能当空表） |
+| `read_only_path_stays_lenient` | 只读路径仍给空表，界面不白屏 |
+| `legacy_single_store_is_wrapped` | 老的 `{state,version}` 单存储形状 |
+| `legacy_with_bom_is_wrapped` | 两个修复点不能只在新格式上生效 |
+
+### 反向验证（2 次，全红）
+
+| 变异 | 结果 |
+|---|---|
+| `serde_json::from_str(strip_bom(&raw))` → `from_str(&raw)` | **3 红**：`bom_prefixed_file_is_parsed_completely`、`config_set_on_bom_file_keeps_every_key`、`legacy_with_bom_is_wrapped` |
+| `Corrupt(_) => Ok(JsonMap::new())` | **2 红**：`corrupt_file_refuses_overwrite`、`config_set_refuses_to_touch_corrupt_file` |
+
+恢复后全量 `cargo test`：**178 passed / 0 failed / 0 warning**。
+
+### 善后
+
+- dev 库配置已从备份**完整恢复**（7164 字节、5 个键、`nightlyTime=00:00`、水位线 `1793289600538` 全在）。
+- 备份文件 `settings/general.json.t082bak` 保留，未删。
+- **T-082 的真机验证因此没做成** —— 那次启动读到的全是默认值，等于没验。
+
+### 教训（已固化）
+
+1. **「宽容读」和「读-改-写」不能共用一个返回空表的函数。** 解析失败必须是可区分的状态，不然写路径就是在拿空数据覆盖用户数据。这是通用设计错误，不是 Rust 特有。
+2. **Windows 上任何文本配置文件都必须假定对方会带 BOM。** 自己的写路径不加 BOM 只解决一半，读路径必须能剥。
+3. 我一度以为是自己改写坏了文件（7164→1078 看着像覆盖），复刻后否掉了 —— 我的改写输出 7167 字节 5 键全在，只多 3 字节 BOM。**壳启动 3 秒后的那次写才是元凶。** 这类归因必须靠时间戳 + 字节数实证，不能凭“我刚动过所以是我”。
+
+---
+
+## T-084 `plugin-view:open` 插件视图窗口
+
+### 为什么是它 —— 覆盖率算完只剩这一块能低成本落地
+
+重跑审计（`.wishful-claw/audit-coverage3.cjs`）：**173 / 368 = 47.0%**，有真实调用方的缺口 **39** 个。逐个看下去，38 个都压在重资产上：
+
+| 域 | 数量 | 为什么这轮不动 |
+|---|---|---|
+| `plugin:*` | 10 | 渠道服务商体系，要连 IM 协议栈 |
+| `plugin-asset:*` | 6 | 下载器（校验、断点续传、进度事件） |
+| `terminal:*` | 5 | 要 PTY（ConPTY） |
+| `browser:*` | 4 | 要 WebView2 分区管理 API |
+| `ssh:*` | 2 | 要 SSH 会话池 |
+| `mcp:connect` 等 | 4 | 要真 MCP 客户端 |
+| `web:fetch-rendered` | 1 | 要隐藏 WebView2 抓渲染结果 |
+| `process:*` / `pet:*` / `commands:load` | 7 | 判定为两仓共有的残缺功能，补它等于从零造 |
+
+剩下 **1 个**有真实调用方、有现成能力可复用、不引新依赖：`plugin-view:open`（`WorkspaceSidebar.tsx:246`）。
+
+### 语义（照主仓 `plugin-view-handlers.ts` + `plugin-window.ts`）
+
+壳**自己**去问 worker 要清单，不接受渲染端传 `entry` —— 否则等于让渲染端决定壳加载哪个本地文件。三步：
+
+1. `extension/list` → 从 `manifest.views[]` 里挑出目标 view；
+2. `extension/resolve-path` → 拿到插件根目录；
+3. 拼 `file://` → 建窗，每插件一个 `data_directory`。
+
+三个抄错就静默失效的点：
+
+| 坑 | 正确判据 |
+|---|---|
+| `enabled` 缺字段 | **必须 `== Some(true)`**，缺字段当停用（与 worker `ReadState` 的 `false` 默认一致） |
+| `views[]` 的位置 | 在 `manifest` 里面，不在实例顶层 |
+| 窗口尺寸字段名 | `minWidth` / `minHeight`（驼峰），不是 snake |
+
+### 路径穿越：`root_key` 后必须带 `/`
+
+目录前缀比对是这类 bug 的经典写法错误：`D:/ext/demo-panel` 是 `D:/ext/demo-panel-evil` 的前缀，`starts_with` 直接放过。
+
+```rust
+// ❌ 放过同前缀的兄弟目录
+path.starts_with(&root)
+// ✅ 比对带上分隔符
+path.starts_with(&format!("{root}/")) || path.starts_with(&format!("{root}\\"))
+```
+
+单测 `sibling_with_shared_prefix_is_rejected` 专门盯这条。
+
+### 真机验证（2026-11-05 18:29 启动的壳，PID 19860）
+
+**前置坑**：`extensions.json` 在 dev 库里**不存在**。光看「文件不存在」会误以为是零状态 —— 实际 `ListExtensionsCore` 会为每个 `extensions/<id>/` 目录用 `enabled: false` 建默认条目，所以返回的是 `{"error":"Extension is disabled"}` 而不是「未安装」。手写状态文件时**必须无 BOM**（T-083 教训）。
+
+**第一条：开窗**
+
+```text
+window.api.invoke('plugin-view:open',{pluginId:'demo-panel',viewId:'main'})
+→ {"success":true}
+```
+
+只看返回不够（`success:true` 也可能窗口建在屏幕外）。用三路互证：
+
+| 证据 | 值 |
+|---|---|
+| 壳日志 | `[plugin-view] 窗口已打开 demo-panel/main entry=C:\Users\...\.wishful-claw-tauri-dev\extensions\demo-panel\ui/index.html` |
+| 顶层窗口枚举 | `0x7A50F80 vis=True class=Tauri Window title='演示面板'` —— 与主窗口 `title='Wishful Work (开发版)'` **并存**，没顶替 |
+| WebView2 数据目录 | `...\.wishful-claw-tauri-dev\webview-plugins\plugin-demo-panel\EBWebView` **真被建出来** ⇒ file:// 真加载了，不是空壳 |
+
+第三条是关键：只看到窗口标题说明不了页面加载成功，专门 `data_directory` 的 EBWebView 落盘才证明渲染进程真跑起来了。
+
+**第二条：复用**
+
+再调一次同样的 open：
+
+```text
+→ {"reused":true,"success":true}
+```
+
+窗口枚举仍是 `0x7A50F80` + 主窗口两个可见窗口，没有第三个 ⇒ 走的是复用分支，不是重复建窗。
+
+**第三条：关窗摘表**
+
+向 `0x7A50F80` 发 `WM_CLOSE` → 窗口消失。再调 open：
+
+```text
+→ {"success":true}          ← 注意：没有 reused 字段
+```
+
+日志出现**第二条**`窗口已打开 demo-panel/main ...` ⇒ 走的是重新建窗路径，说明 `on_window_event(Destroyed)` 把注册表条目摘干净了。**这一步最容易漏测**：不摘的话第二次 open 会去 `show` 一个已销毁的窗口，`show()` 失败后静默返回 `success:true`，用户点「已打开」没反应。
+
+### 一个 API 事实（查过，不是猜）
+
+Tauri 2.12.5 **没有 `is_destroyed()`**。判活只能靠真调一次 `show()` / `set_focus()` 看返回值：
+
+```rust
+let revived = window.show().is_ok() && window.set_focus().is_ok();
+```
+
+另：`create_window` 内部走 `send_user_message(Message::CreateWindow)` + channel 等结果，所以在 async command 里直接建窗是安全的，不需要 `run_on_main_thread`。
+
+### 反向验证（2 次，2 次变红）
+
+| 变异 | 变红的用例 |
+|---|---|
+| `prefix` 去掉尾部 `/`（改回 `starts_with(&root)`） | `sibling_with_shared_prefix_is_rejected` |
+| `enabled` 判据改成 `== Some(false)` | `missing_enabled_field_is_treated_as_disabled` |
+
+均已恢复。恢复后全量 `cargo test`：**205 passed / 0 failed / 0 warning**。
+
+### 没做到的（如实记）
+
+- **崩溃计数没做**，`crashed` 恒 `false`。字段保留是因为渲染层按它决定要不要标红，缺字段会让类型收窄失效 —— 带一个恒假的布尔，好过漏字段。
+- `plugin-view:close` / `list` / `status` 未实现：渲染层零调用方，补了没有消费方。
+- **一个插件多视图不并存**：注册表键是 `pluginId`，点同插件另一个 view 会复用已有窗口并**留一条日志说明**，不静默。真正做到多视图并存是独立需求。
+- 打包（release）产物未验，只在 dev 壳上验过。
+
+### 教训
+
+**「状态文件不存在」≠「没有任何状态」。** 默认值是在代码里生成的，不是靠文件缺席表达的。查这类问题必须先读 `GetOrCreateState` 的 `enabled` 参数，不能只看磁盘。
+
+---
+
+## T-085 窗口最小化 / 隐藏 / 恢复的页面状态保持（真机四路验证）
+
+### 为什么单独立项 —— 这条被反复打回五次
+
+兄弟的原话：「就是正常的窗体隐藏和显示，不需要去触发滚动条，点击最小化前滚动条在哪里，点击任务栏恢复后还在那里。聊天窗也不用重新加载，数据也不用重刷。不需要做一堆特殊操作。」
+
+T-056 / T-060 / v3 / v4 / v5 一共五轮，每轮都在「症状出现之后」补（冻结 scrollTop / 禁言窗口 / 写回 / SetBounds / 补 mousemove），越补越乱。T-061 才把根因拿掉：**拦 `WM_SIZE`，在 tao 转发给 wry 之前把尺寸变化吃掉**，让 `put_Bounds` 从头到尾拿到最小化前的真实客户区。
+
+**但 T-061 之后一直没做过判据级验证** —— 只有「看起来对了」。这轮补上。
+
+### 判据设计：三个「一旦重载就必丢」的标记
+
+不测「看起来对不对」，测**不可伪造的副作用**：
+
+| 标记 | 含义 | 丢失说明什么 |
+|---|---|---|
+| `window.__probeMark` | 页面内全局变量 | **页面重载** ⇒ `undefined` |
+| `window.__probeEvents` | resize / visibilitychange 记录 | 记录为空 ⇒ 监听器没了＝重载；有 `el:resize` ⇒ 真发生了重排 |
+| `el.scrollTop` | 滚动容器位置（**先设成 3000，不在两端**） | 变了 ⇒ 被钳位或重算 |
+| `innerWidth/Height` | 视口尺寸 | 变成 144×18 之类 ⇒ 占位视口漏进来了 |
+
+`scrollTop` 必须设在中间值。设在底部的话「重载后自动拉到底」和「保住了」读数一样，测不出来 —— 这是之前几轮验证失效的原因之一。
+
+**一个判据写错的坑**（本轮踩到）：找滚动容器不能拿 class 名 `overflow-y-auto` 去 match `getComputedStyle().overflowY`，那个值是 `auto`，永远不成立，直接返回 `NO_SCROLLER`。要判 `/^(auto|scroll)$/`。
+
+### 四条路径，全部实测（壳 PID 19860，视口 1440×940）
+
+| # | 路径 | 怎么触发 | 结果 |
+|---|---|---|---|
+| 1 | `SW_MINIMIZE` → `SW_RESTORE` | `ShowWindow(hwnd, 6)` / `(hwnd, 9)` | ✅ 全保住 |
+| 2 | `SC_MINIMIZE` → `SC_RESTORE` | `SendMessageTimeout(hwnd, WM_SYSCOMMAND, 0xF020/0xF120)` | ✅ 全保住 |
+| 3 | **`window:minimize`** → `SW_RESTORE` | 渲染层 `window.api.invoke('window:minimize')` | ✅ 全保住 |
+| 4 | `SW_HIDE` → `SW_SHOW`（托盘路径） | `ShowWindow(hwnd, 0)` / `(hwnd, 5)` | ✅ 全保住 |
+
+第 3 条是重点：**标题栏那个最小化按钮走的就是 `window:minimize` 通道**，不是系统 `SC_MINIMIZE`。只验系统路径等于没验用户真实操作。
+
+四条路径的读数完全一致：
+
+```json
+{
+  "mark": "alive-1793874827674",
+  "viewport": { "w": 1440, "h": 940 },
+  "scrollTop": 3000,
+  "clientH": 690,
+  "scrollH": 7465,
+  "events": 1,
+  "sample": [{ "kind": "el:resize", "t": 1793874827674, "w": 1440, "h": 940, "st": 3000 }]
+}
+```
+
+`events: 1` 且那一条的时间戳**等于打标记那一刻** —— 是 `ResizeObserver` 订阅时立即回调的初始通知（规范行为），不是最小化引起的。整个最小化→恢复过程**零 resize**。
+
+### 第五种：最大化态 → 最小化 → 恢复（最贴近日常）
+
+```text
+打标记时:      viewport 1680×1072, clientH 822, scrollTop 3000
+window:minimize → 恢复
+读回:          mark 仍在, viewport 1680×1072, clientH 822, scrollTop 3000, events 1
+```
+
+`IsZoomed` 前后都是 true（最大化状态被正确保留），页面状态零变化。
+
+### 结论
+
+**T-061 + T-062 的实现在这五条路径上都是对的。** 之前「还是不对」的反馈，现在有了明确边界：
+
+- 最小化 / 恢复 / 托盘隐藏显示 / 最大化态 —— **这四条都不该再复现「拉到底 / 重刷」**。若复现，说明是另一条路径（如 DPI 切换、显示器插拔、WebView2 自身进程重启），需要按现象重新取证，不要回头再改 T-061。
+- `WM_SIZE` 被吃掉是**有意为之**：页面在整个最小化期间看不到任何尺寸变化，这是「不需要做一堆特殊操作」的实现方式 —— 特殊操作全在壳侧，渲染层零补丁。
+
+### 复验脚本（留档，别重写）
+
+- `.wishful-claw/notes/probe-arm.js` —— 打标记（设 `scrollTop=3000`，装监听器，返回基线）
+- `.wishful-claw/notes/probe-scrollables.js` —— 列出页面可滚动容器（找聊天窗真实滚动元素）
+- 读回：`cdp-eval.mjs --expr "JSON.stringify({mark: window.__probeMark||null, scrollTop: window.__probeEl?Math.round(window.__probeEl.scrollTop):null, events:(window.__probeEvents||[]).length})"`
+
+**判据**：`mark` 非 null 且 `scrollTop === 3000` 且 `events === 1` ⇒ 通过。任何一项不对，先看 `events` 里有没有非初始时间戳的 `el:resize`，那才是真重排。
+
+---
+
+## T-086【P0】二次启动被单实例锁弹框顶回，改为唤起已有窗口
+
+### 兄弟的原话与它真正指的东西
+
+> 「当前 tauri 壳跑起来来的项目，托盘图标里面没看到，点击窗体的关闭就直接关了，这个应该是只有托盘上才可以退出。」
+
+这句话里其实是**两件事**，第一版差点按「托盘坏了」去修。实测下来两件都不是：
+
+| 现象 | 实测结论 | 证据 |
+|---|---|---|
+| 托盘里没看到图标 | 图标**在**，是 Win11 把它收进溢出区 | 见下方三条证据 |
+| 点关闭就直接关了 | 窗口**没关**，是 `hide()`；进程仍在 | `WishfulClaw.Worker`/`wishful-work.exe` PID 19860 存活；主窗 `IsWindowVisible=False` |
+
+### 证据（都跑过，不是推理）
+
+1. **托盘消息窗口存在**：`EnumWindows` 枚举到 PID 19860 的顶层窗口 `256248916 | False | tray_icon_app`。类名 `tray_icon_app` 是 tray-icon crate 的窗口类，`IsWindowVisible=False` 是消息窗口的正常状态（它不显示，只收消息）。
+2. **系统托盘注册表项存在**：
+
+   ```
+   HKCU\Control Panel\NotifyIconSettings\3807779943381898460
+     ExecutablePath = D:\claw\wishful-work\src\tauri\target\debug\wishful-work.exe
+     InitialTooltip = Wishful Work
+     IconSnapshot   = System.Byte[]     ← 图标字节被系统收走了，说明位图有效
+   ```
+   **注意没有 `IsPromoted`** —— 这个值缺失正是「被收在溢出区」的标志（用户手动「固定到任务栏」后系统才会写它）。
+3. **任务栏可见区截图**：截 `Shell_TrayWnd` 右侧 400×72，里面只有微信、网络、音量、电池、时钟，**没有本壳**。
+
+### 真正的 bug 不在托盘，在二次启动
+
+用户找不到托盘图标，唯一能想到的动作是**再双击一次 exe**。而原来的 `acquire_instance_lock` 在锁失败时直接弹：
+
+> 数据目录 … 已被另一个壳实例占用。请先关掉另一个再启动。
+
+然后 `exit(1)`。于是完整观感是「我点了关闭，软件没了，而且再也打不开」。
+
+**根因判定**：托盘图标落溢出区是 **Windows 的行为，改不了也不该改**；能把用户害成这样的，是我们没做「二次启动交接」。所以修这里，不修托盘。
+
+### 实现（`single_instance.rs`，约 190 行含测试）
+
+用 Windows 命名事件做交接，不引 `tauri-plugin-single-instance`（本机 cargo 缓存里没有它，本仓要能离线编）：
+
+| 步骤 | API | 说明 |
+|---|---|---|
+| 第一个实例建事件 | `CreateEventW(…, b_manual_reset=0, b_initial_state=0, name)` | **自动重置**：一次 `SetEvent` 只放行一次 `Wait`。连点三次图标只需醒一次 |
+| 第一个实例等信号 | `WaitForSingleObject(h, INFINITE)` 在独立线程 | 不设退出条件 —— 进程没了句柄自然释放，比手工维护停止标志更难写错 |
+| 第二个实例敲门 | `OpenEventW(EVENT_MODIFY_STATE)` + `SetEvent` | 失败返回 `false`，由调用方回落原错误框 |
+
+事件名 = `Local\WishfulWork.Reveal.<目录哈希>`，三个约束各有原因：
+
+- **`Local\` 前缀**：不跨会话。多用户登录时 A 用户的壳不能去敲 B 用户的门。
+- **目录哈希**：dev 与 prod 数据目录不同 ⇒ 事件名不同 ⇒ **dev 壳不会把正式版叫醒**。这条和 `shell.lock` 是同一个身份边界，两处必须一致，否则会出现「锁说被占用、事件却敲到别人门上」——表现就是双击后毫无反应。
+- **哈希用 `DefaultHasher`**（SipHash，key 固定 0/0）：同一输入在**不同进程**里结果一致，这才是跨进程约定的前提。换成 `RandomState` 就是每进程一个种子，第二次启动永远敲不中。
+
+锁失败分支现在的判定顺序：
+
+```
+锁失败
+ ├─ signal_existing(事件名) == true  ⇒ 已有实例在跑，已叫它亮窗口，本进程 exit(0)  ← 新增
+ └─ == false                        ⇒ 锁是崩溃残留，弹原错误框，exit(1)          ← 保留
+```
+
+判据用的是**「事件在不在」而不是「锁文件在不在」** —— 后者正好是被怀疑的对象。
+
+### 唤醒语义（`reveal_main_window`）
+
+`show → unminimize → set_focus` 三步缺一不可，对齐主仓 `main-window-visibility.ts` 的 `revealMainWindow`：
+
+- 只 `show()` 不 `set_focus()`：窗口出现在任务栏但**不在最前**，用户以为双击没反应。
+- 只 `unminimize()` 不 `show()`：窗口确实从最小化恢复，但如果是被 `hide()` 藏起来的（点 X 走的就是这条），**仍然是空的** —— 这是两个独立状态。
+
+### 测试（3 条，全过）
+
+| 用例 | 判据 |
+|---|---|
+| `event_name_differs_per_directory` | dev / prod 目录必须得到不同事件名 |
+| `event_name_has_session_local_prefix` | 必须 `Local\` 开头，且哈希固定 16 位十六进制 |
+| `event_name_normalizes_dotdot` | 含 `..` 的同一目录必须得到同一事件名 |
+
+### 反向验证：第一版判据是假的，被自己抓出来
+
+**第一版**测的是「同一目录带不带尾分隔符」，去掉 `canonicalize` 后**测试照样绿** —— 因为 `Path` 的 `Hash` 实现自己就会忽略尾分隔符和 `.`，那条判据根本没有鉴别力。
+
+换成 `..`（`Path` 的 `Hash` **不会**折叠它）后重跑反向验证，才真正变红：
+
+```
+assertion `left == right` failed: 含 `..` 的同一目录必须得到同一事件名
+  left: "Local\\WishfulWork.Reveal.b2d6d7e8bb58fac0"
+ right: "Local\\WishfulWork.Reveal.181ef3b0a74837a7"
+```
+
+**教训（固化）**：反向验证不是「改一下看有没有红」，是「改一下确认**这条判据**红」。判据选在被测代码自己会顺手归一化的性质上，等于没测 —— 绿得毫无意义。
+
+### 端到端真机验证（2026-11-05 18:53，第四次启动的壳 PID 8508）
+
+`npm run dev:tauri` 起壳 → CDP `window:close`（真实 X 按钮走的通道）→ 手工起第二个实例（显式喂 dev 数据目录，**不碰正式库**）。三步读数：
+
+| 步骤 | 读数 | 说明 |
+|---|---|---|
+| 点 X 之后 | 主窗 `visible=False`，进程 8508 存活 | 是 `hide()` 不是退出 |
+| 第二个实例 stdout | `检测到已有实例，已请求其显示窗口（Local\WishfulWork.Reveal.0e214b21f7224f17），本进程退出` | 退出码 **0**，走唤醒分支 |
+| 第一个实例 | 主窗 `visible=True minimized=False isForeground=True` | 三步全生效，**抢到了前台** |
+
+日志同时留痕两条：`收到二次启动唤醒请求`、`主窗口已恢复到前台`。
+
+**`isForeground=True` 这条最关键** —— 它区分了「窗口出现了但压在别人后面」和「真的跳到最前」。只 `show()` 不 `set_focus()` 时前者成立，用户会以为双击没反应。
+
+### 补测的两条判据（推翻「逻辑层够了」这个想法）
+
+第一版只测了事件名三条纯函数，后来意识到**唤醒这件事的核心风险根本不在哈希，在「敲得到吗 / 收到吗」**。补两条，都做实了的：
+
+| 用例 | 判的是什么 |
+|---|---|
+| `signal_returns_false_when_nobody_listens` | 事件不存在时必须返回 `false`。若返回 `true`，崩溃残留的锁会让进程**静默退出、连错误框都没有**，比原来更糟 |
+| `listener_receives_signal` | 装了监听器后敲门必须**真的收到**（用 mpsc 等实际回调，5s 超时）。只测「调用没报错」查不出事件名拼错 / `b_manual_reset` 用反 / 线程没起来 —— 这三种都是「成功返回但永远收不到」 |
+
+第二条用**重试敲门**（50 次 × 20ms）而不是固定 sleep：监听线程刚 spawn，事件可能还没建出来，固定 sleep 是赌运气。
+
+**反向验证**：把 `signal_existing` 的 `is_null` 分支改成 `return true`，`signal_returns_false_when_nobody_listens` 立刻变红（`事件不存在时必须返回 false，否则崩溃残留锁会让进程静默退出`），恢复后全量 **210 passed / 0 failed / 0 warning**。
+
+### 没做到的（如实记）
+
+- **托盘落溢出区没解决**（也不该由代码解决）。已手工给 `IsPromoted=1` 试过（并发了 `SHChangeNotify`），注册表写进去了，但**系统是否立即采纳未验证** —— 下次启动若仍看不见，需要兄弟在「任务栏设置 → 其他系统托盘图标」里手动打开一次，之后系统会记住。
+- **`exit(0)` 那条分支没测反向**（没法测：要让 `signal_existing` 在真有实例时返回 false，只能改代码制造假象，那测的是假象不是实现）。
+
+---
+
+## T-087【P0】聊天里本地图片/视频全部加载失败：`oc-media://` 协议壳侧从未注册
+
+### 现象
+
+历史会话里的截图全是空白 / 破图。不是偶发，是**所有**本地图片和视频。
+
+### 根因（三层，逐层实测确认）
+
+**第一层：协议只存在于 Electron 侧。**
+
+渲染端 `local-media-url.ts:15` 一直在生成 `oc-media://local/<encoded>`，而注册端只有 `src/main/lib/local-media-protocol.ts`（Electron）。全壳搜 `register_uri_scheme_protocol` / `oc-media` —— **零命中**。
+
+为什么一直没暴露：图片块带内联 base64 时走不到这条分支。**S-224 之后落库只存 `filePath`**，显示侧只能靠协议读盘，缺口才变成「历史截图全白」。
+
+**第二层：Windows 上直接写 `oc-media://` 连拦截器都进不去。**
+
+读 wry 0.57.1 源码确认（`webview2/mod.rs:1023-1025` + `custom_protocol_workaround.rs`）：WebView2 只认 http/https/file 这些标准 scheme，自定义协议被伪装成 `http://<scheme>.localhost/...`，过滤器按 **http 前缀**装配：
+
+```rust
+let work_around_uri = custom_protocol_workaround::work_around_uri_prefix(http_or_https, name);
+let filter = HSTRING::from(format!("{work_around_uri}*"));  // "http://oc-media.*"
+```
+
+所以页面里直接写 `oc-media://` 的资源请求**根本匹配不上过滤器**。这就解释了为什么「注册了协议」还不够 —— 渲染端必须换发 http 形态。
+
+**第三层：wry 还原后的地址形态与 Electron 不同。**
+
+wry 交给 handler 之前会 `revert_uri_work_around` 把前缀换回去，于是同一个路径有三种写法：
+
+| 阶段 | 形态 |
+|---|---|
+| 渲染端发 | `http://oc-media.localhost/local/<encoded>` |
+| wry 还原后（handler 实际收到） | `oc-media://localhost/local/<encoded>` |
+| Electron 是 | `oc-media://local/<encoded>` |
+
+注意还原后 **host 变成 `localhost`、路径多一段 `/local`**。只按 Electron 那一种写，协议能注册成功但**每张图都是 400**。
+
+### 修复
+
+| 文件 | 改动 |
+|---|---|
+| `src/tauri/src/media.rs`（新建） | 协议实现：解析 / 白名单 / 大小上限 / CORS |
+| `src/tauri/src/main.rs` | `mod media;` + builder 阶段 `register_uri_scheme_protocol` |
+| `src/renderer/src/lib/local-media-url.ts` | Tauri 下生成 http 形态；新增 `isLocalMediaUrl()` 判据 |
+| `src/renderer/src/components/chat/use-image-display-src.ts` | `isHttpUrl()` 排掉本地媒体地址 |
+| `src/renderer/src/components/chat/ImagePreview.tsx` | 复制 / 下载走 `fetch` 取字节，不走 worker 的远程通道 |
+| `src/renderer/src/lib/image-attachments.ts` | `startsWith('oc-media://')` 换成 `isLocalMediaUrl()` |
+
+### 三个不修就会静默出错的地方（都是实测/推演抓出来的）
+
+**① 新地址带 `http://` 前缀 ⇒ 被当成远程图片，撞回内存暴涨那条路。**
+
+`use-image-display-src.ts` 的 `isHttpUrl` 会把 `http://oc-media.localhost/...` 判成远程图，于是走 `fetchImageBase64` 把整张图读成 base64 塞进 state —— 那正是「反复读图 2-4G」的路径。**本地图不该再走一遍**。修法是在 `isHttpUrl` 里先排掉 `isLocalMediaUrl`。
+
+**② `startsWith('oc-media://')` 判据漏判 ⇒ 编辑重发整块丢图。**
+
+`image-attachments.ts:138` 靠这个前缀决定要不要把图读回 base64。Tauri 下地址变了，判据不匹配 ⇒ 图片被当成「已就绪」直接送去构建请求 ⇒ **用户只看到图没了，没有任何报错**。判据统一收进 `isLocalMediaUrl()`，两种形态都认。
+
+**③ 跨源 ⇒ `fetch` 拿不到字节（`<img>` 却正常）。**
+
+实测对比（同一张图）：
+
+```
+origin: http://127.0.0.1:5273
+img:            { ok: true, w: 1, h: 1 }        ← 成功
+fetch:          fail: Failed to fetch           ← 失败
+mode:'no-cors': ok type=opaque                  ← 只拿到 opaque
+```
+
+`<img>` 不受同源策略约束所以能显示，但复制/下载/转 base64 都要 `fetch` 字节。修法是回 `Access-Control-Allow-Origin`。
+
+**不给 `*`**：回 `*` 等于让内置浏览器里任何第三方站点都能按路径读本机媒体文件（白名单只挡扩展名，挡不住路径枚举）。只对自家 origin 放行 —— dev 的本地回环（任意端口，因为端口会变）+ 打包后的 `tauri.localhost`。
+
+### 实测验证（2026-11-05，CDP 9334，四轮启停）
+
+**第一轮（修复前，壳 PID 8508）**：两种形态全失败，坐实缺口。
+
+```
+viaMedia:      { ok: false, err: 'onerror' }
+viaWorkaround: { ok: false, err: 'onerror' }
+fetchErr:      TypeError: Failed to fetch
+```
+
+**第二轮（加上协议注册后）**：workaround 成功，裸 scheme 仍失败 —— 印证 wry 的拦截规则。
+
+```
+bare:       { ok: false, err: 'onerror' }   ← 没进拦截器
+workaround: { ok: true, w: 1, h: 1 }        ← 通了
+```
+
+**第三轮（加 CORS）**：`img` 与 `fetch` 同时成功，`status 200`、读到 70 字节。
+
+**第四轮（错误响应也带 CORS 头后）**：五种状态码全部正确暴露，不再一律 `fetch-fail`。
+
+| 请求 | 状态码 | 含义 |
+|---|---|---|
+| `secret.txt` | **403** | 扩展名不在白名单 |
+| `nope.png`（不存在） | **404** | 读不到 |
+| `a.png`（相对路径） | **400** | 地址不合法 |
+| `C:\a\..\b.png` | **400** | 穿目录 |
+| `probe.png` | **200** | 正常 |
+
+壳日志同步留痕四条拒绝原因（`扩展名不在白名单` / `读不到 ... os error 2` / `地址不合法`）。
+
+### 单测与反向验证
+
+`cargo test`：**219 passed / 0 failed / 0 warning**（原 210 + 新增 9）。
+
+新增判据里最重要的两条：
+
+| 用例 | 判的是什么 |
+|---|---|
+| `wry_workaround_form_parses_to_same_path` | Electron 形态与 wry 还原形态必须解析出**同一条路径** |
+| `cors_rejects_foreign_origins` | 陌生 origin 一个都不能放（含 `http://127.0.0.1.evil.com` 这类前缀伪装） |
+
+**反向验证两次，都真变红**：
+
+1. 把 wry 形态分支改成 `return None`（只认 Electron 形态）→ `wry_workaround_form_parses_to_same_path` 与 `unrewritten_http_form_parses_too` 双双变红，`left: None / right: Some("C:\\dir\\a.png")`。
+2. 把 CORS 改成无条件放行 → `cors_rejects_foreign_origins` 变红，报 `https://evil.com 不该被放行`。
+
+**渲染端判据同步钉进 `tests/local-media-url`**（49 项断言）：`isLocalMediaUrl` 认两种形态、不认外部 URL；并**明确断言 Electron 主进程解析器不放宽 host 校验** —— 兼容只放在壳侧 `media.rs`，不为了 Tauri 把 Electron 的安全判据拆掉。
+
+### 没做到的（如实记）
+
+- **没有流式读取 / Range 支持**。当前是整读进内存，上限 64 MB（对齐 Electron 兜底路径）。大视频会 413。要支持得改成异步 responder 分块写，属于后续项。
+- **只在 dev 壳验证过**，release 包未验证（`tauri.localhost` 那条 origin 分支有单测覆盖，但没有真机跑过）。
+- **`oc-media://` 裸形态在 Windows 上永远不会工作**，这是 wry/WebView2 的限制，不是 bug。渲染端已统一改发 http 形态；Electron 壳不受影响（它自己的 `protocol.handle` 支持裸 scheme）。
+
+---
+
+## T-088【P0】`session-follow-up:*` 七条通道壳侧零实现
+
+### 现象与影响面
+
+渲染层 `session-follow-up-runtime.ts` 用七条通道：
+
+`create` / `reschedule` / `complete` / `fail` / `cancel` / `mark-notified` / `renderer-ready`
+
+壳侧 `Select-String src\tauri\src\*.rs "session-follow-up"` 原本只有两处命中，**都不是实现**：
+`bridge.rs:140` 一条转发映射、`events.rs:68` 一个事件名。
+
+七条全落进 `guess_worker_method` 兜底，被猜成 `session-follow-up/create` —— worker 注册的是
+**`db/session-follow-ups-create`**，名字差两层，必失败。
+
+后果不是「少个提示」：`project-send-message.ts:136` 在派发到目标会话**之前**先建跟进，
+建不上整条派发返回失败 ⇒ **「发消息给另一个会话并等结果」这个能力直接不可用**。
+而且渲染层三层 `catch` 写得很干净，界面上看不出是壳没实现。
+
+### 为什么必须先纠正一个错误判断
+
+我第一轮核查时把 worker 目录写成了 `src\worker`，于是 `session-follow-ups` **零命中**，
+差点得出「worker 也没有，是无处可转的死通道」的结论。真实位置是
+`src\runtime\WishfulClaw.Infrastructure\Db\DbModule.cs:109-117`，**九个方法整整齐齐**：
+
+| worker 方法 | 壳通道 |
+|---|---|
+| `db/session-follow-ups-list-schedulable` | 调度轮询（新增，渲染层无对应通道） |
+| `db/session-follow-ups-claim` | 调度轮询（新增） |
+| `db/session-follow-ups-create` | `session-follow-up:create` |
+| `db/session-follow-ups-reschedule` | `session-follow-up:reschedule` |
+| `db/session-follow-ups-complete` | `session-follow-up:complete` |
+| `db/session-follow-ups-fail` | `session-follow-up:fail` |
+| `db/session-follow-ups-cancel` | `session-follow-up:cancel` |
+| `db/session-follow-ups-mark-notified` | `session-follow-up:mark-notified` |
+| —（立即扫一轮） | `session-follow-up:renderer-ready` |
+
+**固化**：判定「worker 有没有这个方法」不能靠猜目录，必须按 `context.Register("...")`
+在 `src\runtime` **全树**搜。
+
+### 设计：数据库是唯一事实来源，不做内存定时器
+
+Electron 主仓 `session-follow-up-scheduler.ts` 是「内存 `setTimeout` 为主、数据库为备」：
+`timers` / `recoveryTimers` 两张 Map + `restored` / `restorePromise` 两个标志位 +
+`CLAIM_RECOVERY_MS` 5 分钟兜底。两套状态各有各的边界 bug（`restore(force)` 与并发
+调用互相干扰、定时器跨 `MAX_TIMEOUT_MS` 要自我重排）。
+
+**壳反过来做**：`session_follow_ups` 表是唯一事实来源，后台每 10 秒轮询一次
+「哪些到期了」。代价是最多 10 秒延迟（提醒类功能无精度要求）；换来的是：
+
+- 进程被强杀 / 断电 / 用户关机再开，**到期的行第一轮就被扫出来** —— 不需要任何「恢复状态」代码；
+- 不存在「内存里记着但表里已改」的分叉；
+- `renderer-ready` 不再承担「重建定时器」职责，只是让首屏更快对上时间。
+
+**claim 租约不自己维护**：worker 的 `list-schedulable` 进门第一件事就是把
+「`triggered` 且 `claimed_at` 超 5 分钟」的行改回 `waiting`（`DbSessionFollowUpTools.cs:26-30`）。
+壳再写一份只会造出第二个阈值，两边迟早不一致。
+
+### 一条不能省的自查：`list-schedulable` 不按时间过滤
+
+worker 的 SQL 是 `WHERE status = 'waiting' ORDER BY follow_up_at` —— **没有 `follow_up_at <= now`**。
+也就是说**未来还没到的行也一起返回**。「此刻该不该触发」只能壳自己判。
+
+漏掉这道闸的后果极严重且不报错：应用一启动就把未来所有提醒**一次性全部烧光**，
+现象是「刚打开弹一堆提示，之后再也不提醒」。故抽成纯函数 `due_rows` 并单测钉死。
+
+### 实现要点
+
+`src\tauri\src\follow_up.rs`（384 行）：
+
+- `due_rows(rows, now)`：三道过滤 —— 必须有 `id`（没有就 claim 不了，留着每轮白打一次 RPC）、
+  必须有时间戳（缺失时**宁可不动**，不要当成已到期立刻烧掉）、`follow_up_at <= now`。
+- `row_follow_up_at`：同时认 `follow_up_at` 与 `followUpAt`。worker 用
+  `[JsonPropertyName]` 钉死 snake_case，但中间任何一层改写命名策略都会让整条调度**静默停摆**。
+- `new_claim_token()`：时间纳秒 + 进程号 + 进程内自增。用途只有「证明调用方就是当初 claim 的那方」
+  （`WHERE claim_token = @claimToken`），**不需要密码学强度**，也就零新增依赖。
+- **推送失败必须重排**：渲染层没起来时若让行停在 `triggered`，只有 worker 的 5 分钟租约能救回来
+  —— 用户白等 5 分钟。改为显式排 30 秒后重试，对齐主仓 `rescheduleAfterDeliveryFailure`。
+- 前缀守卫在 `handle` 第一行（T-014 的教训：多模块串联 dispatch 里漏守卫会把后续全变死代码）。
+
+`bridge.rs`：
+
+- 删掉 `session-follow-up:renderer-ready` → `session-follow-up/renderer-ready` 那条必失败的映射；
+- 删掉 `fs:stat-path` → `fs/stat-path`（`fs.rs:114` 早已本地实现且排在转发之前，**纯死代码**）；
+- 删掉 `agent-runtime:sync` → `agent-runtime/sync`（worker 零注册，且 Electron 侧
+  **也没有接收方** —— 主仓 `src/main` 全树 `ipcMain.on` 命中数为 0，它是 fire-and-forget，
+  发出去就没人接。**不要当回归去救**）；
+- dispatch 里 `follow_up::handle` 排在 `cron` 之后、`web:fetch` 之前，**必须早于 `THIN_FORWARDERS`**。
+
+### 验证
+
+**单测** 210 → **227 passed / 0 failed / 0 warning**（新增 8 条）。
+
+**反向验证**（改回错误实现必须变红）：把 `due_rows` 的时间闸改成 `|_at| true`
+→ `due_rows_skips_future_rows` **FAILED**（`只该取 follow_up_at <= now 的行`），其余 226 条绿。已恢复。
+
+**真机端到端**（dev 壳，CDP 9334，隔离库 `.wishful-claw-tauri-dev`）：
+
+| 步骤 | 结果 |
+|---|---|
+| 启动日志 | `[follow-up] 调度器已安装: pollMs=10000` |
+| CDP 调 `session-follow-up:renderer-ready` | `{"success":true}` |
+| 插一条已到期行 + 一条 +1h 行 | 15 秒内：已到期 → `triggered` / attempt=1；**+1h 仍 `waiting` / attempt=0** |
+| 日志 | `已触发跟进 t088-e2e-past` / `到期 1 / 领取 1 / 送达 1 / 待重试 0` |
+| **关掉应用**，在**关闭状态下**插一条已到期行，再启动 | 启动 0.05 秒内 `已触发跟进 t088-restart-probe`，attempt=1 |
+
+最后一条是**本需求最关键的判据**：提醒持久化在数据库里，
+**关掉软件再打开、哪怕关机期间早就到点了，继续等、继续触发**。
+第二行（+1h）全程未被烧掉，证明时间闸真的生效。
+
+验证数据已清理（`t088-*` 三条全删）。
+
+### 没做到 / 未验证
+
+- **没有真机验证「渲染层真的收到 `session-follow-up:fire` 并跑了后续 AI 调用」**。
+  已验证的是壳侧：claim 成功、事件 emit 无错、库里状态推进。渲染层 `handleFire` 之后
+  要做「读三个会话的消息 → 组 prompt → 跑一轮」—— 这条链路依赖真实 Todo 与模型额度，
+  本轮没跑。**不宣称端到端业务闭环可用。**
+- **没验证并发 claim**。`scan_once` 可能被 `renderer-ready` 与后台 tick 同时调用，
+  依赖 worker 的 `UPDATE ... WHERE status='waiting'` 天然互斥；这条只有推理，没有并发压测。
+- 轮询周期 10 秒是拍板值，没有按「CPU 占用」实测调过。一次
+  `SELECT ... WHERE status='waiting'` 在本地 SQLite 上是微秒级，判断不值得优化。
+
+---
+
+## T-090【P0 功能】`db/messages-list-locator` 对所有会话恒返回 0 行
+
+### 现象
+
+聊天窗右侧的「回复刻度栏」（`AssistantReplyRail`）**从来没有过任何刻度**。不报错、不提示，表现就像「这个会话消息少」。
+
+实测（`locator-verify.mjs`，dev 壳，修复前）：12 个会话全部 `rows=0`、载荷 0.00 MB。
+
+### 根因：一次「只查 7 列，却用全列映射」
+
+```csharp
+// 修复前 DbMessageToolsQueries.cs:64
+var entities = db.Query(
+    "SELECT id, session_id, role, content, created_at, updated_at, sort_order FROM messages ...",
+    EntityMappers.MapMessage,   // ← 这个 mapper 按列名读 meta 和 usage
+    ...);
+```
+
+`EntityMappers.MapMessage`（`EntityMappers.cs:56-67`）逐列读 9 个字段，其中包括 `meta` 和 `usage`。而 SQL 只 SELECT 了 7 列 —— `DbReaderExtensions.GetNullableString` 的第一步是 `r.GetOrdinal("meta")`，列不存在直接抛 `IndexOutOfRangeException`。
+
+真正致命的是下面这个：
+
+```csharp
+catch
+{
+    return WorkerResponse.Json(new List<MessageRow>(), ...);  // 静默返回空数组
+}
+```
+
+**异常被吞得干干净净**：没有日志、没有错误码，前端拿到的就是一个合法的空列表。所以这不是「偶尔失败」，是**永久性、静默的功能缺失**。
+
+### 第二个坑：SQLite 三值逻辑（第一版修复栽在这）
+
+第一版改成显式构造行 + `instr(meta, '"compactSummary"') > 0`。仍然 0 行。
+
+原因：本仓 dev 库 1275 行消息里 **582 行的 `meta` 是 NULL**（纯文本消息不写 meta）。SQLite 的 `instr(NULL, x)` 返回 `NULL`，`NULL > 0` **仍然是 NULL** —— `GetInt64` 读到 NULL 抛「Data is Null」。
+
+修法是 `COALESCE(instr(meta, '...'), 0) > 0`。
+
+**固化**：SQLite 里任何 `instr` / `LIKE` / 比较都可能吐 NULL。取标量的列必须 `COALESCE`，否则列的 NULL 语义会一路穿到 C# 的强类型读取器上炸掉。
+
+### 为什么不能简单「把 meta 列补进 SELECT」
+
+这是本次最关键的量级判断，实测数据：
+
+| 列 | 合计 |
+|---|---|
+| `messages.content`（1275 行） | **1.18 MB** |
+| `messages.meta`（1275 行） | **99.8 MB** |
+
+S-285 之前块结构（`segments` / `toolCalls`）内嵌在 meta 里，所以老会话的 meta 极大。这条通道的 useEffect 依赖 `[activeSessionId, activeSessionMessageCount]` —— **每次切会话、每次消息数变化都要跑一遍**。原样搬 meta 就是单次几十 MB 的载荷，等于把 T-089 要治的病再加重一层。
+
+右侧栏真正需要的只有三个布尔位，来自 `locator-utils.ts:70-97` 的 `shouldShowAssistantRailMarker` 与 `estimateLocatorRowHeight`：
+
+- `compactSummary` → 摘要卡（显示 + 高度 112）
+- `compactBoundary` → 边界（不显示）
+- `compressionStatus` → 压缩中（不显示 + 高度 64）
+
+所以改成 SQL 里用 `instr` 判存在性，命中才拼一个**只含三个键**的精简 meta。
+
+### 验证（修复后，同一脚本）
+
+| session | rows | KB |
+|---|---|---|
+| 9yXnLPAM00ea | 153 | 311.4 |
+| dEXos_JB0IEf | 205 | 256.3 |
+| 7-agqNb6NkCf | 96 | 95.0 |
+| … | … | … |
+| **合计** | **594** | **0.72 MB** |
+
+样本 meta 实测输出 `{"compactBoundary":true}` —— 精简格式正确，标记位能认出来。
+
+### 改动
+
+`src/runtime/WishfulClaw.Infrastructure/Db/DbMessageToolsQueries.cs`
+
+1. SELECT 补三个 `COALESCE(instr(...), 0) > 0 AS is_*`
+2. 用显式 lambda 构造 `MessageRow`，不再复用全列 `MapMessage`
+3. `Meta` 由 `BuildLocatorMeta` 生成精简 JSON
+4. `catch` 从空块改成 `WorkerLog.Error` + `WorkerResponse.Error` —— **静默失败必须变成可见失败**
+
+### 同时暴露的主仓问题
+
+主仓 `D:\claw\wishful-claw\src\runtime\...\DbMessageToolsQueries.cs:55-75` **是同源同 bug**，连行号都对得上。也就是说正式版的右侧刻度栏也是空的。本仓先修，要不要回主仓由兄弟定。
+
+---
+
+## T-091【P0 工作流】`dev:tauri` 构建 Debug，壳却优先加载 Release —— 开发期 C# 改动从未生效
+
+### 这是怎么被发现的
+
+修完 T-090 第一版、重启壳、再验证 —— 仍然 0 行。第一反应是「修错了」，但代码逻辑是对的。于是去查产物时间戳：
+
+```
+=== Release 输出 ===
+WishfulClaw.Infrastructure.dll   2026/11/5 9:55:22    ← 旧的
+=== Debug 输出 ===
+WishfulClaw.Infrastructure.dll   2026/11/5 21:56:39   ← 刚构建的
+=== 源码 ===
+DbMessageToolsQueries.cs         2026/11/5 21:56:32
+```
+
+而壳日志写的是：
+
+```
+[shell][worker] spawning worker: ...\WishfulClaw.Worker\bin\Release\net11.0\WishfulClaw.Worker.exe
+```
+
+### 两处各自都「对」，合起来就是错的
+
+| 位置 | 行为 |
+|---|---|
+| `scripts/dev-tauri.mjs:139` | `dotnet build <sln> -v quiet --nologo` —— 不带 `-c`，**默认 Debug** |
+| `worker.rs:500` | `for config in ["Release", "Debug"]` —— **Release 优先**（T-031 为绕开 Debug 的 LOH 碎片问题所加） |
+
+只要 `bin/Release` 里存在任何一份历史产物，壳就永远加载它。Debug 里天天是最新代码，Release 里停在几个月前。
+
+### 影响面（必须记住）
+
+**本仓自 T-031 起，所有 C# 侧的改动在 dev 运行中都没生效过。** 包括但不限于：
+
+- T-080 `SessionConversationManager.cs`（会话淘汰决策）—— 写的判据从未在运行时执行过
+- T-090 的前两轮验证（本轮）—— 白验
+- 此前所有围绕 `db/*`、`agent/*` 的 worker 侧结论
+
+Rust 侧（`src/tauri/src/*.rs`）不受影响 —— `cargo run` 每次都真编。所以 T-087 / T-088 这些壳实现的验证是有效的，**只有 C# 侧存疑**。
+
+### 修法
+
+`scripts/dev-tauri.mjs`：
+
+1. 新增 `WORKER_CONFIG`（默认 `Release`，`WISHFUL_CLAW_WORKER_CONFIG` 可覆盖）—— 与壳的优先级对齐
+2. `dotnet build` 带上 `-c ${WORKER_CONFIG}`
+3. 构建后**校验 exe 存在**，不存在就明确报错（不再让壳去猜）
+4. 通过 `WISHFUL_CLAW_WORKER_PATH` 把绝对路径显式传给壳 —— 彻底不依赖 `resolve_worker_path` 的探测顺序
+5. 构建失败时补一句人话：MSB3021/MSB3027 通常是**上一轮 worker 还占着 exe**（Windows 文件锁），先关实例
+
+**为什么不改成「壳优先 Debug」**：T-031 的 Release 优先是有实测支撑的（Debug 是 JIT 托管进程，截图那类 670KB~7MB 的 base64 直接进 LOH，LOH 回收不压缩，实测 `frag=767.4MB`、5 分钟涨到 2GB）。把壳拉回 Debug 等于复活那个问题。**正确做法是让构建跟着壳走，而不是让壳跟着构建走。**
+
+### 固化
+
+> 任何「启动脚本 + 运行时探测路径」的组合，两边必须指向同一份产物。
+> 验证 C# 改动是否真的在跑，**不要看源码时间，要看壳日志里 `spawning worker:` 那行的路径**，再去比对该路径下 dll 的时间戳。
+
+---
+
+## T-089【P0 内存】切换会话导致 renderer 内存线性增长 —— 根因是 React 19 dev 构建的 performance timeline 无界累积
+
+### 这是怎么被找到的
+
+前一轮（§5.12.13）已经把**所有计数器账户**判了无罪：V8 used / backingStorage / embedderHeap / DOM 节点 / 监听器 / LayoutObjects / detached DOM / 样式表 / IPC（含 48.7 MB 载荷）/ 线程句柄 GDI / 容器几何，全部同相位精确循环。剩下的唯一事实是：Private 每切一次 +1.3 MB，200 次不衰减（R²=0.999）。
+
+这一轮换了两台仪器，一台排除、一台点名：
+
+| 实验 | 结论 |
+|---|---|
+| 纯手工 DOM 装卸 40 轮（绕开 React） | **零增长，R²=0.00** ⇒ 不是 Blink 的 DOM 分配固定成本 |
+| 原生资源成对计数（Observer/Image/URL/Worker/canvas） | 全部成对释放，ResizeObserver 只差 1 |
+| `HeapProfiler.takeHeapSnapshot` 前后 diff | **`PerformanceMeasure` +16,313 个**，其他构造器≈0 |
+| 包装 `Performance.prototype.measure` 抓栈 | `logComponentRender` 102 次 / `logComponentTrigger` 18 次 |
+
+### 根因
+
+React 19 的 **development 构建**为了 DevTools 的 "Component Render" 轨道，每次渲染都调 `performance.measure()`（名字带 U+200B 零宽前缀），**且从不清理**。我们的组件树里 Radix 包装层很多（`HoverCard` → `Popper` → `Primitive.div` → `Primitive.div.Slot`），实测**每切一次会话产生 765~1088 条**。
+
+当前实例累积到 **499,372 条**：
+
+```
+performance.getEntriesByType('measure') 按 name 聚合（前 5）
+  31312  ​PopperProvider
+  24972  ​Popper
+  24972  ​ForwardRef(PopperAnchor)
+  23280  ​MenuProvider
+  19015  ​Primitive.div
+```
+
+**为什么前面所有计数器都没抓到**：每条 `PerformanceMeasure` 的 V8 `self_size` 只有 ~128 B（15 次切换才 +1.99 MB），真正的成本是 Blink 侧为每条 entry 分配的 native 结构；而 WebView2 上的 `Memory.getSamplingProfile` 只回一个 `<V8 Heap>` 桶（712 MB 进程里只覆盖 56 MB），也照不到。
+
+生产包核对：`react-dom-client.production.js` 里 `logComponentRender` / `logComponentTrigger` / `performance.measure` **全部不存在** ⇒ 这是 dev-only 泄漏。
+
+### 决定性消融
+
+| 动作 | Private |
+|---|---|
+| 基线（499,667 条 measure） | 783.5 MB |
+| `clearMeasures()` + GC + 静置 1.5 s | **365.4 MB** |
+| 清空后再切 20 次 | +0.471 MB/次（R²=0.23，噪声） |
+
+**一次释放 418.1 MB，斜率同时消失。** 这是整条链上第一个「消掉它、斜率就没了」的因果证据。
+
+### 修复
+
+新增 `src/renderer/src/lib/perf-timeline-guard.ts`，在 `main.tsx` 紧随 error logger 安装：
+
+- 只在 `import.meta.env.DEV` 生效，生产构建直接 return
+- `requestIdleCallback` 轮询，最快每 3 s 采一次 `performance.getEntries().length`
+- 超过 **20,000 条** 就 `clearMarks()` + `clearMeasures()`
+- 暴露 `window.__perfTimelineGuard` 供 CDP 验证
+
+**为什么清空是安全的**：全仓只有这个守卫调 `clearMeasures`；`streaming-perf.ts` 用自己的有界采样（`MAX_SAMPLES=800`），不依赖浏览器时间线。
+
+### 验证
+
+| 口径 | 修复前 | 修复后 |
+|---|---|---|
+| 切 20 次 | +34.4 MB | — |
+| 切 60 次 + GC | — | **+1.4 MB** |
+| 静置 60 s | 只回落 8% | **回到 444.6 MB（基线 445.2，净 −0.6）** |
+| 120 次长序列 | 1.307 MB/次，R²=**0.999**，末段/首段 1.06 | 1.351 MB/次但 R²=**0.472**，末半段 **−1.746**（有界锯齿） |
+| 守卫 | — | `{"cap":20000,"trims":12}` |
+
+页面重载健康检查：标题 `Wishful Work`、正文 6433 字符、4 会话、0 条控制台错误。
+
+### 没做到
+
+- 锯齿振幅仍在（20k entry ≈ 十余 MB native 结构），只是**有上界**。
+- 兄弟反馈的「反复截图/读图冲到 2–4 GB」是另一条链路（图片解码位图），**本轮未处理**。
+- 生产包本来就没这条泄漏，**不需要也不该**为它加任何东西。
+
+**固化**：判「计数器干净但内存涨」时，先把框架/库的 dev-only 埋点证伪，再查业务代码。`HeapProfiler.takeHeapSnapshot` diff 是这类问题唯一能点名的仪器。
+
+---
+
+## T-092【P1 内存】模块级缓存审计：`aggregatedChangeContentCache` 无界持有完整文件内容
+
+### 做法
+
+T-089 修完后，把 renderer 全部 `^(const|let) X = new (Map|Set|WeakMap)` 过了一遍（90 余处），分类：`WeakMap` 安全、常量集合跳过、有上限的跳过、有 `finally/delete` 的核对。
+
+结果只有 **2 处只写不删**：
+
+| 位置 | 内容 | 判定 |
+|---|---|---|
+| `components/chat/change-summary-utils.ts:40` | `Promise<LoadedChangeContent>`，含 `beforeText`/`afterText` **完整文件前后内容** | **真风险，已修** |
+| `stores/chat-store/compression-status-registry.ts:3` | `CompressionStatusMeta`，几个短字符串 | 低风险，记录不动 |
+
+`aggregatedChangeContentCache` 全仓只有 3 处引用（声明 / get / set），**没有任何 delete 或 clear**。改一个 5 MB 源文件就是两条 5 MB 字符串被强引用到进程退出。
+
+**上一轮误判它无罪的理由要纠正**：「同相位 DOM 计数精确回到原值」只证明 DOM 没涨，**推不出模块级 Map 没涨**。
+
+### 修法与安全性前提
+
+加 `AGGREGATED_CHANGE_CACHE_LIMIT = 64` 的 LRU：写入走 `rememberAggregatedChangeContent()` 淘汰最旧，命中时 `delete + set` 刷新顺序。
+
+**改之前先确认淘汰无害**：`useAggregatedChangeSummaries` 拿到结果后只在 state 里留 `{added, deleted}` 两个数字，全量文本用完即弃；`pending` 已按 `token` 过滤，同一改动只请求一次。所以淘汰的唯一代价是「同一改动隔很久再出现」多一次 `agent/changes/diff-content` IPC。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit -p tsconfig.web.json` | exit 0，**0 error** |
+| 页面重载 | 正常渲染（6433 字符 / 4 会话 / 11 消息节点） |
+| 控制台错误 | **0 条** |
+| T-089 守卫 | 仍在生效（`cap=20000`） |
+
+**没做到**：这条缓存的增长依赖「会话里改过多少文件」，没法用切换脚本复现，本轮只有静态审计 + 编译/运行健康验证，**不宣称实测斜率**。要量化得构造反复改大文件的 agent 会话。
+
+---
+
+## 编号纠错记录
+
+`clipboard.rs` 初版写的 `T-070` 是错的 —— **T-070 已被「登录自启」占用**。全仓编号 T-001 ~ T-073 已占满，本轮实际用的是 **T-074**。
+
+**固化**：写需求编号前必须跑一遍去重排序确认最大值，不能顺手写。
+
+```powershell
+Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-(\d{3})" -AllMatches |
+  ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique
+```
+
+---
+
+## 评估过但不做的
+
+| 通道 | 结论 |
+|---|---|
+| ~~`memory-organization:settings-changed`~~ | **⚠️ 已被 T-082 推翻**：原结论是「只补这一个 channel 没意义，要做得整块迁」。整块迁的判断是对的（主仓落点是 7.2 KB 的完整调度器），但「静默失败无害」错了 —— 它不只是设置变更通知，**整套定时触发都没了**，记忆整理永远不会自动跑。T-082 已整块实现，见上方章节 |
+| `plugin-view:open` | 属多窗口体系（T-072 已单独立项），壳只建 `main` 一个窗口 |
+
+---
+
+## 遗留
+
+- `clipboard:*` 其余 6 条（`get-history` / `get-config` / `copy` / `delete` / `toggle-pin` / `clear` / `update-config` / `hide`）**属于剪贴板窗口**，随 T-072 多窗口一起做 —— 窗口都没有，补了没有消费方。
+- `decode_rgba` 零尺寸守卫无覆盖（见上）。
+- `docs/PROGRESS.md` 已登记 T-074。

@@ -30,28 +30,29 @@
 
 ## 0. 结论先行
 
-**没有发现持续泄漏。之前记录的高内存是两回事：启动峰值 + 惰性 GC。**
+**2026-11-06 更新（T-089 收口）：确实存在一条真实的、按次计费的泄漏 —— 根因是 React 19 dev 构建的 performance timeline 无界累积，已修复并验证。见 §5.13。**
 
 | 现象 | 是不是问题 | 依据 |
 |---|---|---|
+| **切换会话 Private +1.3 MB/次，200 次不衰减** | ✅ **真泄漏（已修）** | React 19 dev 的 `logComponentRender` 每次渲染写 `performance.measure` 且永不清理；50 万条累计 418 MB。修复后切 60 次仅 +1.4 MB，静置回落到基线以下。**§5.13** |
 | 启动后 renderer 235 MB | ❌ 不是 | 是 WebView2 加载完整 React 应用的一次性开销 |
 | 静置 110 秒后总量下降 651 → 583 MB | ❌ 不是 | 空闲时浏览器自己回收了 |
 | 3000 次 IPC 后 renderer +84 MB | ❌ **不是泄漏** | 强制 GC 后回落到 **198 MB**，比基线 232 MB 还低 |
 | Rust 壳进程 +0.3 MB / 3000 次 | ✅ 健康 | 壳侧没有按次数累积 |
+| 反复截图/读图冲到 2–4 GB | ⚠️ 另一条链路 | 图片解码位图，**未处理**，与 §5.13 无关 |
 
-**最关键的一条实测**：
+**最关键的一条实测（§5.13）**：
 
 ```
-基线               renderer 232.1 MB   heap 62/78
-3000 次 IPC 后      renderer 328.8 MB   heap 82/128
-强制 GC 后          renderer 198.0 MB   heap 61/63     ← 比基线还低
+基线（499,667 条 measure）   Private 783.5 MB
+clearMeasures() + GC        Private 365.4 MB   ← 一次释放 418.1 MB
+清空后切 20 次               +0.471 MB/次（R²=0.23，噪声）
 ```
 
-如果真泄漏，GC 之后回不去。**回得去，就不是泄漏。**
+修好后再测：切 60 次 **+1.4 MB**，静置 60 秒回到 **−0.6 MB（低于基线）**。修复前同口径是切 20 次 +34.4 MB、静置只回落 8%。
 
-> ⚠️ 但「不是泄漏」≠「没问题」。见 §4：真正的风险是**峰值**和**惰性 GC 导致的 RSS 虚高**，
-> 在低内存机器上会被误判成泄漏，也会触发 Windows 的内存压缩（实测
-> `Memory Compression` 常驻 760 MB）。
+> ⚠️ 「不是泄漏」的旧结论仅适用于 IPC/启动峰值那几项。见 §4，峰值与 RSS 虚高在低内存机器上仍会被误判。
+> 判据始终是：**GC 后回得去就不是泄漏**；但前提是**先确认增长落在哪个账户**——§5.13 的成本几乎全在 V8 账户之外。
 
 ## 1. 测试方法（可复现）
 
@@ -709,7 +710,714 @@ WISHFUL_CLAW_WORKER_PATH=<AOT 版>         worker WS=138.6 MB  private=249.5 MB 
 > 要降它得改**加载策略**（懒加载 / 分页 / 不预载全量索引），那是应用层的事。
 > **不要再花时间在构建方式上** —— 这条路已经测到底了。
 
+### 5.11 本轮复测：renderer 没有 JS 堆泄漏，RSS 高是 WebView2 进程结构（2026-11-05 18:3x）
+
+在 dev 壳（PID 19860，`npm run dev:tauri` 启动，视口 1680×1072，已开一个插件窗）上做了一次「GC 前后对比」+ 进程树清点。脚本 `.wishful-claw/notes/cdp-mem.mjs`（Node 原生 WebSocket，走 `HeapProfiler.collectGarbage`）。
+
+**GC 三轮，数字纹丝不动：**
+
+| 轮 | GC 前 used | GC 后 used | 回收 | DOM 节点 | scrollTop |
+|---|---|---|---|---|---|
+| 1 | 75 MB | 74 MB | 1 MB | 1343 | 3000 |
+| 2 | 74 MB | 74 MB | 0 | 1343 | 3000 |
+| 3 | 74 MB | 74 MB | 0 | 1343 | 3000 |
+
+**判据照旧：GC 后回得去就不是泄漏。** 这里更进一步 —— 强制回收几乎回收不出东西（0~1 MB），说明**连惰性垃圾都没有**，`usedJSHeapSize` 稳定在 74 MB。
+
+**进程树（13 个进程，1012.9 MB）：**
+
+| 角色 | 进程数 | 合计 WS | 说明 |
+|---|---|---|---|
+| 主窗口 renderer | 1 | 225 MB | usedJSHeap 只有 74 MB ⇒ **151 MB 是 V8 引擎 + 纹理 + 未计入 JS 堆的 DOM 内存** |
+| 插件窗 renderer | 1 | 52 MB | 独立 `data_directory`，证明是独立渲染进程 |
+| browser（×2） | 2 | 276 MB | 主窗一个、插件窗一个 |
+| gpu-process（×2） | 2 | 195 MB | 同上，各一份 |
+| utility（×4） | 4 | 114 MB | 网络 / 存储 / 音频等 |
+| crashpad | 2 | 20 MB | |
+| worker | 1 | 80 MB | `managed=22.5MB heap=30.6MB sessions=0 img=0.0MB` |
+
+**这张表最重要的两条：**
+
+1. **`sessions=0` / `img=0.0MB`** —— worker 侧没有残留会话缓存、没有图片字节。兄弟提到的「空闲会话后端仍占着」在这个场景下**没发生**（当前会话没触发过压缩重置）。
+2. **开一个插件窗 = 多 6 个进程 + 约 400 MB**。上表对比 T-017 时代的 9 进程 643 MB，差的正是插件窗那一套（browser + gpu + utility ×2 + renderer + crashpad）。**多窗口的真实成本不是一个窗口，是一整套 WebView2 进程组** —— 这条决定了 T-072 多窗口面该怎么排期。
+
+**为什么 225 MB ≠ 泄漏**：`usedJSHeapSize` 是 V8 的 JS 对象堆，`WorkingSet` 还包含渲染引擎自身的原生内存（布局树、样式、纹理、字体、command buffer）。**差值稳定不涨就不是泄漏** —— 但这条判据只在「同一页面、同一操作序列」下成立，不能拿它解释「反复截图涨到 2-4 GB」。
+
+**关于「反复截图暴涨」在 Tauri 壳上复现不了**（查证结论，不是推测）：
+
+`reverse.rs:228-239` 明确写着「其余两路（桌面控制 / 主进程 method）尚未实现」，走的是 `respond_error`。而截图工具的链路是 `DesktopScreenshot` → worker `InvokeMainAsync(context, "window:capture-self", …)` → 壳 `handle_reverse_request` → **这里直接回错误**。
+
+⇒ **壳上截图功能压根跑不通**，所以「反复截图 → 4-5 份 base64 副本 → LOH 堆积」（T-032）这条路径**在 Tauri 侧无法复现**，只能在 Electron 侧测。补 T-037（`desktop:*`）之前，任何截图相关的内存数字都不适用于本仓。
+
+
+### 5.12 T-089 切换会话的真泄漏：GPU 与 renderer 各一半，与渲染层只有两成关系（2026-11-05）
+
+§5.11 的结论「renderer 没有 JS 堆泄漏」**依然成立**，但当时**漏看了一半的账**：所有采样脚本都只读 `role === 'renderer'` 的 Private，GPU 进程根本没进统计。
+
+#### 5.12.1 先修采样口径（这是本轮最重要的方法修正）
+
+`.wishful-claw/notes/attribute-process.mjs` 做全员归因，20 次切换、三轮采样取中位数：
+
+| 角色 | pid | 起点 | 终点 | Δ | Δ/次 |
+|---|---|---|---|---|---|
+| **gpu** | 14080 | 110.4 | 143.0 | **+32.6** | **1.63** ⚠️ |
+| **renderer** | 21532 | 875.4 | 906.1 | **+30.7** | **1.54** ⚠️ |
+| worker | 27480 | 36.4 | 36.5 | +0.1 | 0.01 |
+| shell | 2820 | 24.9 | 24.9 | 0.0 | 0.00 |
+| webview2-host | 31988 | 52.4 | 52.4 | 0.0 | 0.00 |
+| crashpad / NetworkService / StorageService | — | — | — | 0.0 | 0.00 |
+
+**合计 +63.4 MB / 20 次 = 3.17 MB/次**，其中 **GPU 占 51%、renderer 占 49%**。
+
+> 铁律补充：**判内存必须按进程角色全量归因，不能只看 renderer。** GPU 进程独立承载合成器纹理与瓦片，切会话时它和 renderer 一起涨。
+
+#### 5.12.2 三组对照：只有「真的换会话」才涨
+
+`.wishful-claw/notes/gpu-attribution.mjs`，同进程、同窗口、只改操作：
+
+| 模式 | 操作 | GPU 斜率 | renderer 斜率 | 判定 |
+|---|---|---|---|---|
+| `idle` | 完全不操作 | **0.00** | 0.12 | 本底干净，时间漂移可忽略 |
+| `same` | 反复点**当前**会话 | **0.00** | 0.61 | 有交互、有重绘，但**不换内容 ⇒ 不涨** |
+| `switch` | 轮流点不同会话 | **1.63** | 1.54 | 真实切换 ⇒ 涨 |
+
+⇒ **不是点击、不是重绘、不是时间**，是「换会话」这个动作本身。
+
+#### 5.12.3 三层拆账：数据链路无罪、paint 占 18%、React 组件树重建占 82%
+
+三组独立实验，载荷与渲染两个变量分开测：
+
+| 实验 | 做法 | 载荷 | MB/次 | 结论 |
+|---|---|---|---|---|
+| **`big-payload-test`** | **只拉数据、完全不碰 DOM/store**，拉「消息最多的会话」 | **153 条 / 49.64 MB JSON** | **0.02** | **数据链路 100% 无罪** |
+| `ipc-payload-test small` | 只拉 `db/sessions-list`（36 条） | ~KB | 0.23 | 无罪 |
+| `bisect-render nodisplay` | 真实切换，消息区 `display:none` | 真实 | **0.99** | 剩 React 渲染 |
+| `bisect-render baseline` | 真实切换，原样 | 真实 | **1.21** | 全量 |
+
+**这一条是本轮最硬的判据**：49.64 MB 的 MessagePack 往返 10 次，`renderer` 纹丝不动（1022.7 → 1022.9），`backingStorage` 恒定 27.13 MB，`gpu` 恒定 110.4。
+
+> ⇒ **壳的序列化 / base64 / MessagePack 解码链彻底排除。** 不用再查 `api-shim.js` 的 `toBase64` / `revive` / `dehydrate`。
+
+拆账结果：
+
+| 层 | MB/次 | 占比 |
+|---|---|---|
+| 数据链路（IPC + MessagePack + 反序列化） | 0.02 | 2% |
+| paint / compositing（`nodisplay` 差值） | 0.22 | **18%** |
+| **React 组件树重建（JS + Blink native wrapper）** | **0.99** | **82%** |
+
+#### 5.12.4 一条反直觉的关键现象
+
+**反复回到同一个会话（内容完全一致）仍然每次 +1.2~1.9 MB。** 同一份内容重复渲染也要分配 ⇒ 直接排除「按内容去重」的缓存（字形缓存、图片解码缓存、字体回退缓存）—— 那些第二次就该命中。
+
+#### 5.12.5 与渲染量正相关，但虚拟化已经在工作
+
+`correlate-size` 60 次、节点数 vs 单次增量：**r = 0.38~0.50**，弱到中等正相关。分组看更清楚：
+
+| 会话节点数 | 典型 Δ |
+|---|---|
+| 1835（46 轮大会话） | 稳定 **+3 ~ +5.8** |
+| 771 | +0.4 ~ +5.7 |
+| 459（小会话） | **-2.5 ~ -1.5（多为负）** |
+
+小会话会回落、大会话稳定涨 ⇒ **确实按渲染内容量计费**。
+
+但 `nodisplay` 下 `nodes` 从 1835 掉到 372~385（消息区塌陷），泄漏仍有 0.99 ⇒ 说明成本发生在 **React 创建/销毁组件树的时刻**，而不是最终绘制。虚拟列表已经把滚动区压到视口量级（scrollHeight 5958 / client 690），所以「再虚拟化」已经没有空间。
+
+#### 5.12.6 已排除清单（勿重复测）
+
+| 假设 | 实验 | 结果 |
+|---|---|---|
+| V8 堆泄漏 | `HeapProfiler.collectGarbage` + `usedJSHeapSize` | 恒定 79~83 MB，GC 回收不出东西 |
+| **ArrayBuffer / TypedArray 未释放** | `Runtime.getHeapUsage` 的 `backingStorageSize` | **恒定 27.13 MB，20 次切换纹丝不动** |
+| **MessagePack / base64 / IPC 链路** | `big-payload-test` 拉 49.64 MB × 10 | **0.02 MB/次 ✅** |
+| 纯 DOM 建删 | `repro-v2.mjs` 可见区容器反复建删 | ~0 |
+| `ResizeObserver` 未销毁 | `observer-counter.mjs` 打补丁统计建/销 | 新建 +24，**存活仅 +1** |
+| 事件监听累积 | 同上，add/remove 配对 | `document:pointerdown`、`pointermove` 各 **−192**（净减） |
+| 定时器 / RAF | 同上 | timer −24、raf +169（RAF 是采样器自己的） |
+| Image / Worker / WebSocket | 同上，Proxy 计数 | **全部 +0** |
+| DOM 节点 / 监听器 / 文档数 | `Memory.getDOMCounters` | nodes 986 恒定、listeners 278 恒定、documents 1 恒定 |
+| 与 CDP 调试通道有关 | `cdp-free-test.mjs` 注入定时器后**断开 CDP**，外部 PowerShell 采样 | 3 分钟 117 次 → +222.7 MB，**与 CDP 无关** |
+| 会平台化 | `correlate-size` 60 次分三段 | 1.18 → 1.34 → **1.15**，**60 次后仍在涨，未收敛** |
+| 时间漂移 | `gpu-attribution --mode idle` | GPU 0.00、renderer 0.12 MB/圈 ⇒ 本底可忽略 |
+| 点击/重绘本身 | `gpu-attribution --mode same`（反复点**当前**会话） | GPU 0.00、renderer 0.61 ⇒ **不换内容就不涨** |
+| `backdrop-filter` 合成层 | `isolate-css --mode noblur` | 2.75 → 2.15，只占两成 |
+| 合成层 tiling | `bisect-render --mode notiles` | 1.10，只降 9% |
+| **滚动水位线累积** | `watermark-test.mjs` 切 10 圈读容器 | scrollHeight **10701 → 10701（Δ0）**、容器内元素 1451 恒定、paddingBottom 恒定、spacer 恒定 ⇒ **水位线完全稳定** |
+| **detached DOM 被持有** | `DOM.getDetachedDomNodes` | **16 次切换全程 = 1，Δ0** ⇒ 旧会话 DOM 子树确实被释放了 |
+| **`db/messages-list-locator` 第二份全量** | `locator-test.mjs` 直调该通道 | 返回 **0 行** ⇒ 这条通道根本没跑通（另立 bug，见 §5.12.10） |
+| Chromium 内部缓存不释放 | `Memory.prepareForLeakDetection` + `Memory.forciblyPurgeJavaScriptMemory` + 连续 5 次 GC | **只回收 10%（2.8 / 28.1 MB）** ⇒ 不是缓存 |
+
+#### 5.12.7 当前定性（未修复）
+
+**已收敛到的结论（每条都有实验支撑）：**
+
+| 项 | 值 |
+|---|---|
+| 总量 | **3.17 MB/次切换**（renderer 1.54 + gpu 1.63） |
+| 数据链路 | 0.02 MB/次 → **无罪** |
+| paint / compositing | 0.22 MB/次 → **占 18%** |
+| **React 组件树重建** | **0.99 MB/次 → 占 82%** |
+| 收敛性 | 60 次后仍 1.22 MB/次，**不收敛** |
+| JS 堆 / backing / DOM / listeners / detached | **全部恒定** |
+| Chromium purge | 只回收 10% |
+
+**最符合全部数据的假说（未验证，不当作结论）：Blink 分区分配器（arena）高水位保留。**
+
+它能同时解释所有已观测现象：
+
+- React 卸载旧消息树 → JS 对象被 GC（`usedJSHeapSize` 恒定）✅
+- Blink 原生节点确实被释放（detached = 0）✅
+- 活着的节点数不变（DOM counters 恒定）✅
+- **但 LayoutObject / PaintLayer / 内联样式表所用的 arena 只把内存还给空闲链表，不还给 OS** ⇒ Private 单调涨 ✅
+- 成本与内容量正相关（r=0.38~0.50）：每次重建的节点数越多，arena 越需要扩容 ✅
+- 小会话（459 节点）时表现为负数：arena 有富余，从大会话切过去时释放多于分配 ✅
+- purge / GC 都回收不掉：它不是缓存，是分配器保留 ✅
+
+**与假说冲突的一点（必须记下，不能忽略）**：若只是「分配器涨到够用就停」，60 圈应该已经平台化，但实测仍在涨。所以**假说只解释了一部分**，剩余增长仍可能是真泄漏。
+
+**下一步方向（按性价比）**：
+
+1. **查 TanStack Virtual 的 measurement cache**（`useMessageListScroll.ts` 里的 `rowVirtualizer`）—— 每次切换是否复用同一个实例、是否累积 `measurementsCache`。
+2. **查 `AssistantReplyRail` 的重测节流**（`railMeasureTimerRef` / `scheduledAssistantRailSyncRef`，见 `useMessageListScroll.ts:451-513`）—— 注释里明说在掐「写 scrollTop ⇒ 重测 ⇒ 重渲染 ⇒ 再布局」的自持环，说明这个环真实存在过。
+3. **查 React 组件的 `key`**：若 key 含 `Date.now()` 或随机值，每次切换都会整树重建而不是 diff。
+4. **考虑换判据**：与其继续找「谁没释放」，不如直接做「切换 200 次后 renderer 是否 OOM/变慢」的用户可感知验证。
+
+#### 5.12.8 顺带发现的独立缺陷：`db/messages-list-locator` 恒返回 0 行
+
+`locator-test.mjs` 对侧栏前 12 个会话逐个直调该通道，**全部返回 `rows=0`**。
+
+链路已核实三层都「看起来对」：
+
+- 前端 `binary-ipc.ts:22` `DB_MESSAGES_LIST_LOCATOR_MSGPACK_CHANNEL = 'db:messages:list-locator:msgpack'`
+- 壳 `bridge.rs:91` `("db:messages:list-locator", "db/messages-list-locator", ParamShape::Wrap("sessionId"))`
+- worker `DbModule.cs:47` `context.Register("db/messages-list-locator", DbMessageTools.ListLocator)`
+
+但 `DbMessageToolsQueries.cs:71-74` 的 `catch` **把一切异常吞成空列表**：
+
+```csharp
+catch
+{
+    return WorkerResponse.Json(new List<MessageRow>(), ...);
+}
+```
+
+⇒ 无论 SQL 失败、参数取不到、还是序列化炸掉，前端看到的都是「这个会话没有消息」。`useMessageListData.ts:285-327` 那边也只在 catch 里 `console.error`，界面上完全无感。
+
+**后果**：右侧 `AssistantReplyRail`（对话轮次标记栏）拿不到数据。这是**功能缺陷，不是内存问题**，但它解释了为什么内存实验里这条通道「无罪」—— 它压根没返回数据。
+
+必须单独立项修，且要先**去掉裸 `catch`**，让错误可见。
+
+#### 5.12.9 方法教训（固化）
+
+1. **判内存必须全进程角色归因**。本轮前半程所有脚本只读 `role === 'renderer'`，漏掉 GPU 那 51%，差点得出「只是 renderer 漏 1.5MB」的错误结论。
+2. **对照组的载荷必须和真实场景同量级**。`ipc-payload-test --mode large` 第一次跑出 `msgs=16`（几十 KB），拿它证明「大载荷无罪」是无效对照；换成 153 条 / 49.64 MB 才有意义。
+3. **`performance.memory` 不含 external**。必须用 CDP `Runtime.getHeapUsage` 的 `backingStorageSize` 才能排除 ArrayBuffer。
+4. **CSS `display:none` 只跳过布局和绘制，不跳过 React 渲染**。它是「拆分渲染阶段」的正确工具，但**不能**用来证明「与渲染无关」。
+5. **`catch { return 空 }` 会让功能缺陷伪装成「没数据」**。`ListLocator` 就是活例子。
+6. **实验会污染基线**。本轮 renderer 一度被反复实验推到 1076 MB，之后所有斜率都不可信，只能按 PID 重启重来。
+
+#### 5.12.10 修正：GPU 无罪，只有 renderer 在漏 —— §5.12.1 的「各占一半」是采样相位假象（2026-11-05 深夜）
+
+上一节把 GPU 判成和 renderer 同等的泄漏源（1.63 vs 1.54 MB/次）。**这个结论错了。** 错因不是读数，是**算法**。
+
+##### 错在哪
+
+`attribute-process.mjs` 算斜率的方式是「末值减首值再除以次数」。切换会话的内存曲线**不是单调的，是周期锯齿**——周期恰好等于侧栏会话数。只要起止两点落在不同相位，相减就会造出一个漂亮的斜率。
+
+`layer-count-test.mjs` 的逐轮原始数据把锯齿暴露得很清楚（20 次切换，4 个会话）：
+
+```text
+renderer: 244 256 263 265 277 285 286 295 293 317 315 252 262 276 282 293 298 317 312 263 271
+gpu:      158 188 182 181 192 197 194 173 191 200 187 172 198 214 200 186 189 198 189 178 196
+layers:    19  62  10  18  19  62  10  18  19  62  10  18  19  62  10  18  19  62  10  18  19
+nodes:    957 3657 604 1268 957 ...                                      ... 957（每周期回到 957）
+```
+
+renderer 有一次 −63 MB 的回落（317→252），GPU 有一次 −42 MB（214→172）。**单调上升的曲线不会这样。**
+
+##### 重做：60 次切换 + 三条独立判据
+
+`.wishful-claw/notes/trend-test.mjs`（新建）。判据不是首末相减，而是：
+
+1. **线性回归**看 R²（真泄漏 R² 高；锯齿 R² 接近 0）
+2. **同相位分组**——按 `i % 会话数` 把样本分 4 组，组内首末对比（消掉锯齿）
+3. **周期间峰谷漂移**——首周期 min/max vs 末周期 min/max（有上限缓存会重合，真泄漏会整体抬高）
+
+| 进程 | 回归斜率 | **R²** | 同相位累计 | 折合每周期 | 周期均值走向 | 判定 |
+|---|---|---|---|---|---|---|
+| **renderer** | 1.263 MB/次 | **0.623** | +84.3 MB / 15 周期 | **5.62 MB** | 284→311→317→306→321→316→332→325→343→337→354→348→363→359→373 **单调抬升** | ⚠️ **真泄漏** |
+| **gpu** | 0.276 MB/次 | **0.088** | +38.9 MB / 15 周期 | 2.60 MB | 165→200→198→199→195→204→200→200→204→200→200→204→197→204→206 **平的** | ✅ **非泄漏** |
+
+renderer 的谷值从 269 抬到 344、峰值从 295 抬到 388，**整个窗口整体上移 75~93 MB**，这是硬证据。
+
+GPU 那个「+2.60/周期」全部来自**第一个周期**（110.2 是冷启动未预热值，第二周期起就在 185~207 之间震荡）。它的 `R²=0.088` 说明数据里根本没有单调趋势，斜率是噪声。start 之后 gpu 就稳定在 ~200 MB。
+
+> **固化：判内存斜率必须报 R²，并做同相位对照。** 只报「Δ/N」在周期性负载上会系统性造假。以后不允许再用首末相减的单一数字下泄漏结论。
+
+##### worker 侧正式排除
+
+`.wishful-claw/notes/worker-cache-test.mjs`（新建），切 20 次、每轮读 `worker/memory` 与 `worker/session-cache`：
+
+| 指标 | 首 | 末 | 结论 |
+|---|---|---|---|
+| worker Private | 30.5 MB | **29.2 MB** | 负增长 |
+| managedBytes | 9.0 MB | **2.9 MB** | 被 GC 回收（中途到过 11.5，回到 2.9） |
+| LOH | 0.0 | 0.0 | 无 |
+| `session-cache` 条数 | 0 | **0** | 从未驻留 |
+| `session-cache` 字节 | 0.00 MB | **0.00 MB** | 从未驻留 |
+
+T-091 之后观察到的「worker 0.47 MB/次」是**短样本噪声**，不是泄漏。`worker/session-cache` 恒为 0 说明 worker 侧压根没有会话级缓存驻留——兄弟担心的「空闲会话后端不释放」在 Tauri 壳 + 这个 worker 版本上**当前不成立**。
+
+##### 原生分配器采样：拿到量级，拿不到符号
+
+`native-heap-profile.mjs`（新建），CDP `Memory.startSampling` + `Memory.getSamplingProfile`，做 idle / switch 双窗口对照：
+
+| 窗口 | 操作 | renderer | 采样总量 |
+|---|---|---|---|
+| A | 纯 idle 14 秒 | 348.2 → **348.2**（Δ0.0） | **0.00 MB** |
+| B | 切 30 次 | 348.3 → 397.3（+49.0，1.63 MB/次） | **42.81 MB** |
+
+**idle 窗口 0 分配**——泄漏 100% 由「切换」这个动作触发，与时间无关，与 §5.12.2 一致。
+
+增量最大的分配点（ΔMB / 每次）：
+
+| # | ΔMB | KB/次 | 最内层栈 |
+|---|---|---|---|
+| 1 | 8.53 | **291.2** | `0x7ff802d97fea ← 0x7ff8068c2cbc ← 0x7ff8044cb5dd …` |
+| 2 | 8.48 | **289.6** | `0x7ff802d97fea ← 0x7ff8035e7f8c ← 0x7ff8044cae95 …` |
+| 3 | 4.50 | 153.6 | `0x7ff802d97fea ← 0x7ff802d97c1b ← 0x7ff805c313af …` |
+| 4 | 2.61 | 89.1 | 同 #3 父链 |
+| 5 | 1.98 | 67.7 | 同 #3 父链 |
+
+前两条合计 **581 KB/次，占总增量 40%**。
+
+**限制（必须记下，不要再试）**：WebView2 是 release 构建，`GetSamplingProfile` 只回**裸地址**，没有符号名。想拿函数名需要 Chromium 符号服务器 + `--symbolize`，本机不具备。所以这条路线的产出上限就是「量级 + 相对占比」，**不要指望它直接指到源码行**。
+
+但 291 KB 这个量级本身是信息：它不是 JS 小对象（那会是几十字节级），也不是 PartitionAlloc 的常规 bucket。**一块 300 KB 的连续分配**更像图片/位图缓冲（300×250 RGBA ≈ 300 KB）。
+
+##### 当前结论（取代 §5.12.1 与 §5.12.7 的总量口径）
+
+| 项 | 修正后 |
+|---|---|
+| 泄漏源 | **只有 renderer**，GPU / worker / shell / webview2-host 全部排除 |
+| 斜率 | **1.26 MB/次**（R²=0.623），同相位 **5.62 MB/周期** |
+| 触发条件 | 仅「切换会话」；idle 零分配 |
+| 60 次外推 | +75.8 MB，**仍未收敛** |
+| 最大单点分配 | 291 KB/次 + 290 KB/次（40%），量级指向位图缓冲 |
+
+**下一步方向调整**：既然排除 GPU 与合成层，且分配量级指向位图，优先查**图片/图像相关路径**而不是 React 树：
+
+1. `SessionSummaryPanel.tsx` / 消息渲染里是否每次切换都重新解码图片（`clipboard:read-image`、`image:*` 通道、`ImageBitmap`）。
+2. `css image-set` / `background-image` 在切会话时是否重建解码缓存。
+3. `AssistantReplyRail` 的重测（`useMessageListScroll.ts:451-513`）是否每次都建一个大 buffer。
+4. 若仍无果，接受「分配器高水位 + 内容量正相关」这一定性，转做**用户可感知验证**（切 200 次后是否卡顿/OOM），而不是继续追无限小的斜率。
+
+#### 5.12.11 工作集实验 + 一次自我纠错（2026-11-05 深夜）
+
+`.wishful-claw/notes/live-vs-arena.mjs`（新建）：切 40 次把水位顶上去 → 对 renderer PID 调 `EmptyWorkingSet` → 空置 30 秒 → 再切 20 次。
+
+| 阶段 | Private | Working Set |
+|---|---|---|
+| 起始 | 392.8 | 452.7 |
+| 切 40 次后 | 449.4 | 511.5 |
+| 清空工作集后立即 | **449.2** | **29.9** |
+| 空置 +30 秒 | 447.0 | **30.7** |
+| 再切 20 次 | **577.7** | 356.1 |
+
+**结论行被我自己写错了，先纠正。**
+
+脚本最后打印「WS 刷掉后自己爬回来了 ⇒ 真泄漏」，**这个推理不成立**。任何进程的页被重新触碰都会被重新调入物理内存，和有没有泄漏无关。拿它当泄漏判据等于把「你动了它」当成「它活着」。
+
+真正有信息量的是这一对数字：
+
+> **清空后 Private 449.2 MB 一动不动，WS 只剩 29.9 MB，空置 30 秒仍是 30.7 MB。**
+
+即：**449 MB 的已提交内存里，只有约 30 MB 是常驻物理页**，其余是「已 commit、物理页被 OS trim 掉了」。
+
+**这条证据的方向是反的 —— 它削弱「热活数据」假说，支持「分配器/虚拟提交高水位」。** 因为若是活对象被频繁访问，页会不断被 fault 回来，WS 不可能在 30 秒里稳定在 30 MB。
+
+##### 但有一条比任何斜率都硬的证据：同一 PID 从未回落
+
+`renderer` PID **5240** 贯穿了今晚全部实验（没重启过）：
+
+| 时刻 | Private |
+|---|---|
+| T-091 修复后重测（几小时前） | 158.2 MB |
+| `layer-count-test` 起始 | 244.3 MB |
+| `trend-test` 起始 | 269.2 MB |
+| `live-vs-arena` 起始 | 392.8 MB |
+| `live-vs-arena` 结束 | **577.7 MB** |
+
+**同一个进程、几小时内 +419 MB、从未回落。** 60 次切换的 `trend-test` 已证明它不平台化；这条时间线证明它跨实验持续累积。
+
+⇒ **「分配器高水位会很快封顶」这个安慰性假说不成立。** 要么高水位上限极高（远大于当前工作集峰值），要么确实有真正的持有者。
+
+##### 当前诚实定性
+
+| 已确证 | 未确证 |
+|---|---|
+| 泄漏在 renderer，GPU/worker/shell 全排除 | 具体持有者是谁 |
+| 1.26 MB/次（R²=0.623），同相位 5.62 MB/周期 | 是活对象还是分配器保留 |
+| idle 零分配，只有切换触发 | 上限在哪（577 MB 时仍未封顶） |
+| 同 PID 几小时 +419 MB 不回落 | 是否能被内存压力回收 |
+| 449 MB 里仅 ~30 MB 常驻物理页 | — |
+
+**方法教训（本轮第三次同类错误，必须固化）**：
+
+1. **「指标回来了」不等于「泄漏」**。WS 回升只能说明页被重新触碰。判泄漏看的是「**不主动做任何事**时它退不退回」——本实验里空置 30 秒 WS 稳定在 30 MB、Private 稳定在 447，两个都没退，但 Private 也没涨，这才是干净的对照组。
+2. **别拿会随操作变化的指标当结论**。WS、RSS、`totalJSHeapSize` 全属此类。
+3. **同一 PID 的长时序列比任何短程斜率可信**。今后每轮实验开头必须记一次 `pid` 与 `Private`，收尾再记一次，形成跨实验时间线。
+
+### 5.12.12 四路判别：V8 / DOM / Blink 全干净，978 MB 里的 810 MB 在记账之外（2026-11-05 深夜）
+
+§5.12 留下的矛盾是「点击涨、只取数不涨」。这轮把它拆到底。
+
+**采样对象**：壳 PID 22440（`target\debug\wishful-work.exe`），renderer PID 7916，CDP 9334，dev 库 `.wishful-claw-tauri-dev`。该 renderer 已被前面几轮压力测试推到过 1068 MB 峰值，**这一点后来被证明是本次实验最大的干扰项**。
+
+#### ① V8 记账：只有 165 MB，而且不涨
+
+`Runtime.getHeapUsage` 比 `performance.memory` 多给两个关键字段：`embedderHeapUsedSize` 与 `backingStorageSize`（后者是 ArrayBuffer 后备存储，在 JS 堆**之外**）。
+
+| 指标 | 值 | 12 轮切换后增量 |
+|---|---|---|
+| `usedSize` | 51.7 → 52~88 摆动 | +16.5（摆动，不是趋势） |
+| `backingStorageSize` | 27.1 | **+0.1** ← ArrayBuffer 无罪 |
+| `embedderHeapUsedSize` | 85.5 → 88~106 摆动 | +5.8（摆动） |
+| **RSS** | 953 → 1091.6 | **+137.8** |
+
+结论：**V8 的四个账户加起来只有约 165 MB，而进程是 1000 MB**。也就是说 830 MB 根本不归 V8 管，「JS 堆泄漏」这个方向从一开始就找错了地方。
+
+#### ② 强制 GC 无效（推翻 §4.1 的「惰性 GC」解释）
+
+4 次 `HeapProfiler.collectGarbage`，每次间隔 900 ms：
+
+```
+GC 前 993.4 → 1000.2 → 996 → 1000 → 1000.1
+```
+
+GC 后 `used=53 embedder=88 backing=27`。**GC 之后回不去，就不是惰性 GC。** §4.1 那条判据（「GC 后回得去就不是泄漏」）这次的反面成立：回不去，说明有东西真被保住。但保住的不是 JS 对象。
+
+#### ③ DOM：零漂移（同一相位对比）
+
+关键在**同相位**：4 个会话循环，只有比较「第 1 轮的 k0」和「第 5 轮的 k0」才有意义。跨相位比（k0 对 k3）会被节点数的天然差异（604 vs 3097）骗掉 2500 个节点。
+
+| 轮 | 目标 | nodes | listeners | RSS |
+|---|---|---|---|---|
+| 1 | k0 | 957 | 281 | 1007.5 |
+| 2 | k1 | 3130 | 341 | 1002.5 |
+| 3 | k2 | 604 | 246 | 1005.8 |
+| 4 | k3 | 1094 | 276 | 1001.0 |
+| 5 | k0 | **957** | **281** | 1008.9 |
+| 6 | k1 | **3130** | **341** | 1014.9 |
+| 7 | k2 | **604** | **246** | 1010.5 |
+| 8 | k3 | **1094** | **276** | 1012.9 |
+| 9 | k0 | **957** | **281** | 1013.5 |
+| 10 | k1 | **3130** | **341** | 1011.5 |
+| 11 | k2 | **604** | **246** | 1015.9 |
+| 12 | k3 | **1094** | **276** | 1010.7 |
+
+同相位三次读数**一模一样**。净变化 nodes 0 / listeners 0，RSS +19.4 MB（每轮 GC 的情况下）。
+
+**这一条同时废掉了 `change-summary-utils.ts:40` 的 `aggregatedChangeContentCache` 嫌疑**：它若真在无界累积，同相位的 nodes/listeners 不可能一个不差地回到原值，`backingStorageSize` 也不会纹丝不动。
+
+#### ④ Blink 布局对象：同样零漂移
+
+`Performance.getMetrics` 的 `Nodes` / `LayoutObjects` / `JSEventListeners` 与 DOM counters 完全同步，同相位（k0=953/881/280、k1=3097/2899/342、k2=604/525/246、k3=1094/977/276）三遍一致。
+
+> **坑**：脚本末尾那句「净变化 Nodes +2003」是**假的**——基线取在 k3（1094），终点取在 k1（3097），差值纯粹是相位差。**任何「首尾相减」在循环采样里都必须先对齐相位**，否则必然得出假泄漏。这一坑本轮踩了一次，记录在此。
+
+CSS 侧也干净：`bgImage=1 blur=3 boxShadow=10 willChange=6`，没有会在每轮切换里重新生成离屏 surface 的东西。
+
+#### ⑤ Private 是真提交，不是工作集虚高
+
+`EmptyWorkingSet` 把工作集刷回 standby：
+
+```
+之前  WS=1004.9  Private=978.7  Paged=978.7
+之后  WS=  11.1  Private=978.7  Paged=978.7
+WS -993.8 MB   Private 0.0 MB
+```
+
+**Private 一点没降**。所以这 978 MB 不是「碰过但没占着的页」，是真 committed。§5.12.11 里「449 MB 里仅 ~30 MB 常驻物理页」的观察在这里不适用——那个进程和这个进程的 Private 是两个量级。
+
+#### ⑥ 本轮唯一站得住的斜率：+1.6 MB/轮
+
+| 条件 | 斜率 |
+|---|---|
+| 不强制 GC | **+11.5 MB/轮** |
+| 每轮强制 GC | **+1.6 MB/轮** |
+
+10.6/11.5 ≈ 92% 的增长是**可回收垃圾的积压**，不是泄漏。真泄漏只有约 1.6 MB/轮，比 §5.12 报的 1.26 MB/次同量级——但 §5.12 的 1.26 MB/次是在**没有对齐相位、没有每轮 GC** 的条件下测的，可信度要打折。
+
+#### ⑦ 但「810 MB 记账外内存」必须解释
+
+V8 165 MB、Blink 计数干净、DOM 干净、Private 978 MB。差额 810 MB 在 `PartitionAlloc` / Skia / 字体缓存这一层。**本轮无法直接测量它**（WebView2 是 release 版，`native-heap-profile` 拿不到符号）。
+
+最可能的解释，而且这次有旁证：**renderer 7916 是被前面 `plateau-test` 推到 1068 MB 峰值的那一个**。PartitionAlloc 的三层结构（SuperPage → SlotSpan → Slot）决定了它**几乎不把 SuperPage 还给 OS**——即使所有 slot 都空了，SuperPage 也会留在 `empty` 链表里等复用。这就是分配器的高水位。
+
+**所以 §5.12 的 1.26 MB/次里，很可能有相当一部分是「高水位被后续测量继承下来」，而不是当轮真实分配。**
+
+#### 下一步（必须做，否则前面所有斜率都不可信）
+
+1. **重启一个干净 renderer**，从 ~250 MB 底噪开始重测同一条曲线。若斜率仍是 1.x MB/次，泄漏坐实；若斜率显著变小，则 §5.12 的结论要按「高水位」重写。
+2. 测**封顶行为**：干净实例上连切 300 次，看是否在某个水位平台化。已确认「无上界」的那次也是在污染实例上做的。
+3. 只有在①②都做完之后，才谈具体代码持有者。现在去改 `aggregatedChangeContentCache` 属于瞎改——数据已经表明它无罪。
+
+**方法论沉淀（写进 §6）**：判断 Chromium renderer 的内存，必须同时看五个账户，缺一不可——
+
+| 账户 | 工具 | 管什么 |
+|---|---|---|
+| `usedSize` | `Runtime.getHeapUsage` | V8 活对象 |
+| `backingStorageSize` | 同上 | ArrayBuffer / TypedArray |
+| `embedderHeapUsedSize` | 同上 | Blink 包装的 JS 对象 |
+| `Nodes` / `LayoutObjects` | `Performance.getMetrics` | Blink DOM 与布局树 |
+| `Private` + `EmptyWorkingSet` | PSAPI | 真提交 vs 工作集虚高 |
+
+五者都干净、而 RSS 仍高 ⇒ **去查分配器高水位和进程年龄，别去查业务代码**。
+
+### 5.12.13 T-089 排除矩阵：200 次切换无衰减，锁定「按次计费」的真泄漏（2026-11-06 凌晨）
+
+这一轮把 §5.12 的模糊结论收紧成一张完整的排除表，并给出统计判据。
+
+**采样前提（必须写清，否则数据不可比）**
+
+| 项 | 值 |
+|---|---|
+| 壳 | `target\debug\wishful-work.exe`（干净重启，非压测污染实例） |
+| renderer | 冷启动底噪 WS 225 / Private 175 MB |
+| 数据 | `.wishful-claw-tauri-dev`（dev 库） |
+| 每轮动作 | 点击会话 → 等 800 ms → `HeapProfiler.collectGarbage` |
+| 判据 | 线性回归斜率 + R² + 残差 σ，**不用首尾相减** |
+
+**发现一：切换会话是真的线性泄漏，点同一个会话不收费**
+
+| 模式 | 次数 | 斜率 | R² | 判定 |
+|---|---|---|---|---|
+| 点同一个会话（对照） | 40 | **−0.010 MB/次** | 0.38 | 纯点击免费 |
+| 两会话互切 | 40 | **+1.487 MB/次** | **0.978** | 真泄漏 |
+| 四会话循环 | 40 | +1.334 MB/次 | 0.980 | 真泄漏 |
+
+对照组 σ 只有 0.1 MB，说明测量本身非常干净；信号 1.49 MB/次是噪声的十几倍，不可能是一次性成本。
+
+**发现二：200 次切换，四段斜率不衰减 —— 不是分配器高水位**
+
+这是本轮最关键的一条。分配器高水位与真泄漏在前 40 次里**看起来完全一样**，唯一区别是斜率会不会随轮次衰减：
+
+| 段 | 区间（Private） | 斜率 | R² |
+|---|---|---|---|
+| 1 | 355 → 416 MB | 1.202 MB/次 | 0.965 |
+| 2 | 416 → 488 MB | 1.369 MB/次 | 0.977 |
+| 3 | 488 → 555 MB | 1.304 MB/次 | 0.992 |
+| 4 | 555 → 619 MB | 1.279 MB/次 | 0.994 |
+
+末段/首段 = **1.06**。200 次切换 Private 355 → 618 MB（+263 MB），全段 R² **0.999**。
+
+⇒ **无上界，真泄漏。** 同时也确认了「进程年龄」不是解释项（这是刚重启的干净实例）。
+
+**发现三：与内容量无关（这条推翻了「大数据搬运」的直觉）**
+
+互切的两个会话载荷只有 **0.1 MB**（16 行 / 2 行纯文本），却稳定 +1.3 MB/次。
+而单独测 48.7 MB 的大会话 `db/messages-list`，15 次重复，斜率 **−0.028 MB/次（R²=0.01）**。
+
+⇒ 付费的不是数据量，是**「换一套消息列表」这个动作本身**。
+
+**完整排除矩阵**
+
+| 方向 | 测法 | 结果 | 结论 |
+|---|---|---|---|
+| V8 普通堆 | `Runtime.getHeapUsage.usedSize` | 52~88 摆动，无趋势 | 无罪 |
+| ArrayBuffer | `backingStorageSize` | 恒 27 MB | 无罪 |
+| Blink 包装对象 | `embedderHeapUsedSize` | 85~106 摆动 | 无罪 |
+| DOM 节点 | `Memory.getDOMCounters` + `Performance.getMetrics` | 同相位精确回到 957/3130/604/1094 | 无罪 |
+| 事件监听器 | 同上 `jsEventListeners` | 281/341/246/276 精确循环 | 无罪 |
+| 布局对象 | `Performance.getMetrics.LayoutObjects` | 881/2899/525/977 精确循环 | 无罪 |
+| detached DOM | `DOM.getDetachedDomNodes` | 恒为 1 | 无罪 |
+| 样式表 | `document.styleSheets.length` | 恒为 2 | 无罪 |
+| CSS 特效 | 注入 `filter/backdrop-filter/box-shadow/will-change: none` | 1.640 → 1.520 → 1.350（三段持平） | 无因果 |
+| 布局+绘制 | 消息区 `display:none` | 1.500 → 1.225 → 1.088（只降 18%） | 非主因 |
+| IPC 零载荷 | `worker/ping` × 40 | −0.0028 MB/次（R²=0.04） | 无罪 |
+| IPC 小载荷 | `db/sessions-list` × 40 | +0.0044 MB/次（R²=0.03） | 无罪 |
+| IPC 中载荷 | `db/messages-list` × 40 | −0.0060 MB/次（R²=0.05） | 无罪 |
+| IPC 大载荷 | 48.7 MB 会话 × 15 | −0.028 MB/次（R²=0.01） | 无罪 |
+| 内核对象 | 线程 / 句柄 / GDI | 32→32 / 402→405 / 0→0 | 无罪 |
+| 容器几何 | `scrollHeight` / `minHeight` / 内层 height | 10701↔5958 精确循环，minHeight 恒 none | 无罪 |
+| Oilpan 惰性 GC | 静置 45 秒不碰页面 | 只回落 2.9 MB（占增长 8%） | 不是惰性 |
+| 工作集虚高 | `EmptyWorkingSet` | Private 978.7 一点不降 | 真提交 |
+
+**剩下的是什么**
+
+所有**可测量**的账户都干净，但 Private 每次切换稳定 +1.3 MB、200 次不衰减。
+数据指向的唯一区间是「Blink 为每个新 DOM 子树分配的、不随节点释放归还的原生块」，
+也就是 **PartitionAlloc 里 Blink 分区（DOM/Layout/Style 的 backing）的持续增长**，
+但它的**对象级归属尚未定位**——因为 WebView2 是 release 版，原生栈拿不到符号。
+
+**下一轮唯一该做的事**：用 `Memory.getAllTimeSamplingProfile` / `Memory.getBrowserSamplingProfile`
+拿 Chromium 自带的 memory-infra 采样（带分配栈），它按 Blink 分类给出归属，
+是唯一能把「1.3 MB/次」落到具体 subsystem 的仪器。常规的所有计数器都已用尽。
+
+**本轮抓获的两个方法论错误（已写入 §6）**
+
+1. **点击未命中会静默产出假数据**。`payload-correlation-test` 想测「重会话」，
+   但侧栏只渲染 4 个会话、`db/sessions-list` 返回 10 个，重的那个不在 DOM 里，
+   `clickByTitle` 全部返回 `miss`，脚本没检查返回值，于是打印出「重会话 −0.042 MB/次」。
+   **凡是按文本定位元素的操作，必须校验命中，不中即中止。**
+2. **`Memory.forciblyPurgeJavaScriptMemory` 会打死 WebView2 的执行上下文**，
+   之后连 `1+1` 都返回 undefined，`Page.setWebLifecycleState` / `bringToFront` 都救不回来，
+   只能重启壳。它确实能触发 Oilpan，但**不能用在循环里**；循环里只敢用
+   `HeapProfiler.collectGarbage` + 静置观察。
+
+### 5.13 T-089 收口：根因是 React 19 dev 构建的 performance timeline 无界累积（2026-11-06 上午）
+
+§5.12.13 的排除矩阵把所有**计数器账户**都判了无罪，并预言「下一轮唯一该做的」是拿带符号的分配栈。这一轮换了仪器，结论落在了一个此前完全没被怀疑的地方：**浏览器 performance 时间线**。
+
+#### ① 换仪器：堆快照 diff 直接点名持有者
+
+`HeapProfiler.takeHeapSnapshot` 分片拉全量快照，按 `snapshot.meta.node_fields` 解析 `type/name/self_size`，两次快照相减。
+
+| 项 | 快照 A | 快照 B（切 15 次后） | 差 |
+|---|---|---|---|
+| 对象总数 | 1,394,021 | 1,410,332 | +16,311 |
+| `self_size` 合计 | 145.2 MB | 147.1 MB | +1.9 MB |
+| **`PerformanceMeasure`** | — | — | **+16,313 个（1.99 MB）** |
+| `code` | — | — | +74（0.01 MB） |
+| 其他构造器 | — | — | ≈0 |
+
+**15 次切换 ≈ 1088 个 `PerformanceMeasure`/次**。所有其他构造器几乎纹丝不动。
+
+> 为什么前一轮的计数器看不出来：`PerformanceMeasure` 的 `self_size` 很小（每个 ~128 B），真正的成本在 Blink 侧为每条 entry 分配的 native 结构。V8 账户只看到 +1.9 MB，而进程 Private 同期 +124.6 MB。
+
+#### ② 实测量级：50 万条、418 MB
+
+```
+performance.getEntriesByType('measure').length = 497,372
+performance.getEntriesByType('measure') 按 name 聚合（前 5）：
+  31312  ​PopperProvider
+  24972  ​Popper
+  24972  ​ForwardRef(PopperAnchor)
+  23280  ​MenuProvider
+  19015  ​Primitive.div
+```
+
+名字前那个不可见字符是 **U+200B 零宽空格**，React DevTools/React dev 构建的埋点约定。
+
+消融实验（同一 PID，直接调 API）：
+
+| 动作 | Private | 差 |
+|---|---|---|
+| 基线（499,667 条 measure） | 783.5 MB | — |
+| `performance.clearMeasures()` + GC + 静置 1.5 s | **365.4 MB** | **−418.1 MB** |
+| 清空后再切 20 次 | 365.4 → 366.8 | **+0.471 MB/次，R²=0.23** |
+
+**一次清空释放 418 MB，且斜率从 ~1.2 MB/次掉进噪声。** 这是整条 T-089 链上第一个「消掉它，斜率就消失」的因果证据。
+
+#### ③ 调用栈：`react-dom_client.js` 的 dev-only 分支
+
+包装 `Performance.prototype.measure` 记 `Error().stack`，切一次会话抓 120 条：
+
+| 次数 | 调用方 |
+|---|---|
+| **102** | `logComponentRender` → `commitPassiveMountOnFiber` |
+| 6 | `logComponentTrigger` → `recursivelyTraverseMutationEffects` |
+| 6 | `logComponentTrigger` → `recursivelyTraversePassiveUnmountEffects` |
+| 3 | `logComponentTrigger` → `commitLayoutEffectOnFiber` |
+| 2 | `prepareFreshStack` → `renderRootSync` |
+
+名字样本：`​DropdownMenu / ​HoverCard / ​PopperProvider / Mount / Update / Unmount / Cascading Update`。
+
+生产包核对（`tauri/dist-renderer/assets/theme-presets-mlLK79Tc.js`，即 `react-dom-client.production.js`）：
+
+```
+logComponentRender:    False
+logComponentTrigger:   False
+U+200B prefix:         False
+performance.measure:   False
+```
+
+⇒ **这是 React 19 dev 构建专属行为，生产包不含。** 它不是我们业务代码的泄漏，也不是 Blink 的固定成本。
+
+#### ④ 修复：给时间线加上限
+
+新增 `src/renderer/src/lib/perf-timeline-guard.ts`，在 `main.tsx` 紧随 error logger 安装：
+
+- 只在 `import.meta.env.DEV` 生效，生产构建直接返回
+- `requestIdleCallback` 轮询，最快每 3 s 采样一次 `performance.getEntries().length`
+- 超过 **20,000 条** 就 `clearMarks()` + `clearMeasures()`（全仓无其他代码依赖这些 entry，`streaming-perf.ts` 用自己的有界采样，上限 800 条，不受影响）
+- 暴露 `window.__perfTimelineGuard = { cap, lastLength, trims }` 供 CDP 验证
+
+#### ⑤ 验证：切换不再计费，静置回到基线
+
+`post-fix-settle.mjs`，热机 10 次后测 60 次切换 + 60 秒静置：
+
+| 阶段 | Private | 说明 |
+|---|---|---|
+| 基线（热机后 GC） | 445.2 MB | — |
+| 切 60 次 + GC | **446.6 MB** | **+1.4 MB** |
+| 静置 +60 s（每 10 s GC 一次） | **444.6 MB** | 比基线还低 0.6 MB |
+
+守卫状态：`{"cap":20000,"trims":12}` —— 60 次切换期间触发 12 次裁剪。
+
+对照修复前同口径：切 20 次 **+34.4 MB**，静置 45 秒只回落 2.9 MB（**8%**）。
+
+120 次长序列（`post-fix-longrun.mjs`）：总体 1.351 MB/次但 **R² 只有 0.472**，末半段斜率为 **−1.746 MB/次**，时间线 max 20,974 → 单次跌到 332。曲线从「线性无上界」变成**有界锯齿**。修复前基线是 **1.307 MB/次，R²=0.999，末段/首段 1.06**。
+
+#### ⑥ 保留项与边界
+
+- 22,000 条上限仍有锯齿振幅（20k entry ≈ 十余 MB 的 native 结构），但**有上界**，不再是 200 次不衰减的线性增长。
+- 本修复仅覆盖 dev 构建。**生产包本来就没有这条泄漏**，不需要额外处理。
+- 兄弟反馈的「反复截图/读图冲到 2–4 GB」是另一条链路（图片解码位图），与本条无关，仍未处理。
+- `§5.12` 系列里「1.26 MB/次」的定性现在可以精确化：**其中绝大部分就是这套 measure 累积**，不是 PartitionAlloc 高水位，也不是 Blink 的 DOM 分配。
+
+#### ⑦ 方法论沉淀（新增两条）
+
+1. **「所有计数器都干净」不等于「没有持有者」**。`PerformanceMeasure` 在 V8 账户里几乎不可见（self_size 极小），在 native sampler 里也抓不到（该采样在 WebView2 上只回 `<V8 Heap>` 一个桶，覆盖 712 MB 里的 56 MB）。**堆快照 diff 是这一轮唯一能点名的仪器**，以后查「计数器干净但内存涨」优先上它。
+2. **排查顺序应该是「先证伪框架/库，再查业务代码」**。这轮之前一直在 React 业务组件和 Blink 分配之间来回，实际根因在 React dev 构建的埋点。**纯手工 DOM 装卸 40 轮零增长（R²=0.00）** 这一条早就该把嫌疑从 Blink 引开，但当时没顺着「那还剩什么在每次渲染都跑」继续问。
+
+### 5.14 T-092 模块级缓存审计：`aggregatedChangeContentCache` 无界持有完整文件内容（2026-11-06 上午）
+
+§5.13 修掉 measure 之后，顺手把 renderer 侧所有**模块级 `Map` / `Set`** 过了一遍——这类容器是强引用，GC 碰不到，只要有写无删就是慢性泄漏。
+
+#### 审计口径
+
+`grep` 出 renderer 全部 `^(const|let) X = new (Map|Set|WeakMap)` 共 90 余处，逐个分类：
+
+| 类别 | 处理 |
+|---|---|
+| `WeakMap`（`transcript-utils`、`image-block-source`、`MessageList/utils`） | 天然安全，跳过 |
+| 常量集合（`*_TOOL_NAMES`、`SETTINGS_TABS` …） | 有限枚举，跳过 |
+| 有显式上限（`debug-store.ts` 80、`use-image-display-src.ts` 200） | 已修过，跳过 |
+| 有 finally/delete 清理（`messageUpsertChains`、`sessionCreatePromises`） | 逐个核对确认正常 |
+| **只写不删** | 见下 |
+
+#### 只写不删的两处
+
+**① `change-summary-utils.ts:40` `aggregatedChangeContentCache` —— 真风险，已修**
+
+- 值是 `Promise<LoadedChangeContent>`，里面是 `beforeText` / `afterText` → **完整文件前后内容**。改一个 5 MB 源文件 = 两条 5 MB 字符串。
+- 全仓只有 3 处引用（声明 / get / set），**没有任何 delete 或 clear**。
+- 上一轮判它「无罪」的依据是「同相位 DOM 计数精确回到原值」——那只证明 DOM 没涨，**不能证明这个 Map 没涨**。§5.13 确认 418 MB 来自 measure 后，这条嫌疑反而没被排除过。
+
+修复：加 `AGGREGATED_CHANGE_CACHE_LIMIT = 64` 的 LRU，命中时 `delete + set` 刷新顺序，写入走 `rememberAggregatedChangeContent()` 淘汰最旧。
+
+**为什么淘汰是安全的（这条必须先确认再改）**：`useAggregatedChangeSummaries` 拿到结果后只在 state 里留 `{added, deleted}` 两个数字，全量文本用完即弃；且 `pending` 已按 `token` 过滤，同一份改动只请求一次。淘汰的唯一代价是「同一改动隔很久再次出现」时多一次 `agent/changes/diff-content` IPC。
+
+**② `compression-status-registry.ts:3` `knownCompressionOperations` —— 低风险，暂不动**
+
+无上限、按 `operationId` 累加，但每条只有几个短字符串（`status` / `displayAnchor` 等）。一次压缩一条，几个月也就几千条、几百 KB。**记在这里，等有实证再说，不为了「干净」去改没数据支撑的地方。**
+
+#### 验证
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit -p tsconfig.web.json` | exit 0，0 error |
+| 页面重载健康检查 | 标题 `Wishful Work`、正文 6433 字符、侧栏 4 会话、消息节点 11 |
+| 控制台/未捕获错误 | **0 条** |
+| 时间线守卫 | `{"cap":20000,"trims":0}`，第 5.13 节修复仍在生效 |
+
+> 说明：这条缓存的增长依赖「会话里改过多少文件」，没法用切换会话的脚本直接复现，所以本轮只做静态审计 + 编译/运行健康验证，**不宣称实测斜率**。真要量化，得构造一个反复改大文件的 agent 会话——留作以后。
+
 ## 6. 踩过的坑（勿重复）
+
 | 坑 | 真相 |
 |---|---|
 | `Get-Process msedgewebview2` 加起来 2.6 GB | 混进了 Electron 生产版、微信、Edge，**不是本壳** |
@@ -734,3 +1442,9 @@ WISHFUL_CLAW_WORKER_PATH=<AOT 版>         worker WS=138.6 MB  private=249.5 MB 
 | Tauri 壳跑的是 AOT worker | **不是**。`resolve_worker_path()` 找不到 AOT 产物就回退到 `bin/Debug/net11.0`，那是 **CoreCLR 托管版**（`coreclr.dll` / `clrjit.dll` 都在）。见 §5.10 |
 | 「内存大头在应用层」可以适用于 worker | **不适用于 Electron 的 worker**。它托管堆常年 1060 MB，是 Tauri worker（213 MB）的 **5 倍**。见 §5.10 |
 | 换 AOT worker 能省那 212 MB | **不能**。AOT 只省 23 MB 工作集，`managed` 一字不差还是 212.7 MB —— 那是**数据**，不是 JIT 开销。见 §5.10.4 |
+| 「所有计数器都干净 ⇒ 没有持有者」 | **假的**。`PerformanceMeasure` 的 `self_size` 每个只有 ~128 B，V8 账户看不见，加起来却是 418 MB。堆快照 diff 才能点名。见 §5.13 |
+| native heap sampler 能给符号 | **本机不能**。WebView2 上 `Memory.getSamplingProfile` 只回一个 `<V8 Heap>` 桶（712 MB 里只覆盖 56 MB）。见 §5.13 |
+| 「切换会话涨内存」是业务代码泄漏 | **先怀疑框架 dev 构建**。React 19 dev 每次渲染写 `performance.measure`（`logComponentRender`）且永不清理，生产包没有。先证伪库再查业务。见 §5.13 |
+| 清空 performance 时间线会伤到应用 | **不会**。全仓只有本次新增的守卫调用 `clearMeasures`；`streaming-perf.ts` 自建有界采样（上限 800），不依赖时间线 |
+| 「同相位 DOM 计数回到原值 ⇒ 那个 Map 无罪」 | **推不出来**。DOM 计数只反映 DOM；模块级 `Map` 的强引用与 DOM 无关。`aggregatedChangeContentCache` 就是这么被误判了一轮。见 §5.14 |
+| 模块级 `Map` 只要带「缓存」字样就不用管 | **要看有没有 delete**。`grep` 出 90 余处，只有 2 处是只写不删。有写无删 + 强引用 = 慢性泄漏。见 §5.14 |

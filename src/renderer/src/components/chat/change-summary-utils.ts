@@ -37,10 +37,44 @@ interface LoadedSummaryEntry {
   summary: DiffSummaryStats
 }
 
+/**
+ * T-092：无界 Map 的容量上限。
+ *
+ * 这个缓存存的是**完整文件前后内容**（`beforeText` / `afterText`），
+ * 改一个 5 MB 的源文件就是两条 5 MB 的字符串。原实现只写不淘汰，
+ * 而且 Map 的 key 与 value 都是强引用 —— 会话里被改过的文件越多，
+ * 进程只涨不落，GC 碰不到。
+ *
+ * 为什么可以安全淘汰：`useAggregatedChangeSummaries` 拿到结果后只在 state 里
+ * 保留 `{added, deleted}` 两个数字，全量文本用完即弃；同一个 token 也只会
+ * 请求一次（`pending` 已经按 token 过滤）。所以淘汰只影响「同一份改动隔了
+ * 很久再次出现」，代价是一次 `agent/changes/diff-content` IPC。
+ *
+ * 上限取 64：够覆盖一次折叠摘要里同时可见的改动量，又不会攒成无界。
+ */
+const AGGREGATED_CHANGE_CACHE_LIMIT = 64
+
 const aggregatedChangeContentCache = new Map<
   string,
   Promise<LoadedChangeContent | ErrorResult | null>
 >()
+
+/**
+ * T-092：写入并维持在上限内（按插入顺序淘汰最旧的一条）。
+ *
+ * 命中时也要刷新顺序，否则「长期被反复看的改动」会被「一次性看过的改动」挤掉。
+ */
+function rememberAggregatedChangeContent(
+  cacheKey: string,
+  request: Promise<LoadedChangeContent | ErrorResult | null>
+): void {
+  aggregatedChangeContentCache.set(cacheKey, request)
+  while (aggregatedChangeContentCache.size > AGGREGATED_CHANGE_CACHE_LIMIT) {
+    const oldestKey = aggregatedChangeContentCache.keys().next()
+    if (oldestKey.done) break
+    aggregatedChangeContentCache.delete(oldestKey.value)
+  }
+}
 
 export function isLoadedChangeContent(value: unknown): value is LoadedChangeContent {
   return (
@@ -120,6 +154,9 @@ export async function loadAggregatedChangeContent(
   const cacheKey = aggregatedChangeCacheKey(change)
   const cached = aggregatedChangeContentCache.get(cacheKey)
   if (cached) {
+    // T-092：命中时刷新 LRU 顺序（delete + set 会把 key 挪到队尾）
+    aggregatedChangeContentCache.delete(cacheKey)
+    aggregatedChangeContentCache.set(cacheKey, cached)
     return await cached
   }
 
@@ -150,7 +187,7 @@ export async function loadAggregatedChangeContent(
     }
   })()
 
-  aggregatedChangeContentCache.set(cacheKey, request)
+  rememberAggregatedChangeContent(cacheKey, request)
   return await request
 }
 

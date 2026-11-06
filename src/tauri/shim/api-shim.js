@@ -345,6 +345,517 @@
   }
 
   /**
+   * ── `<webview>` polyfill（T-102）──
+   *
+   * 渲染层的「内置浏览器」和「免费对话」都用 Electron 的 `<webview>` 自定义元素
+   * （`BrowserPanel.tsx:510` / `FreeChatPage.tsx:197`）。WebView2 没有这个元素，
+   * 原样跑出来的就是一个空 `HTMLElement` —— 两个页面都是空白。
+   *
+   * 这里定义同名元素，但内部落到**原生子 WebView**（Rust 侧 `pane.rs`）：
+   * 元素本身只负责一块透明占位 + 把几何/可见性/命令翻译成 IPC，
+   * 真正的网页由壳在同一个位置上画出来，浮在 DOM 之上。
+   *
+   * 为什么不 iframe：DeepSeek / ChatGLM 这类站点带 `X-Frame-Options`，
+   * iframe 会被浏览器直接拦成白屏；而且跨域拿不到 DOM，
+   * 内置浏览器一半的能力（元素树、抓 HTML、点元素）都会废掉。
+   *
+   * 三条必须记住的约束：
+   *   1. 子 WebView 是**独立 HWND**，永远盖在页面之上 —— 被弹窗/浮层盖住时
+   *      必须主动 `set-visible(false)`，否则它会「透」到弹窗上面。
+   *      判据用 `elementFromPoint` 打点，不靠猜。
+   *   2. 它的坐标是**窗口客户区**的 CSS 像素，正好等于 `getBoundingClientRect()`，
+   *      不需要 DPR 换算（`LogicalPosition` 就是 CSS 像素）。
+   *   3. 元素卸载 = 关闭面板。React 换页会真的卸载，别指望它能复用。
+   */
+  const PANE_EVENT_NAMES = [
+    'did-start-loading',
+    'did-finish-load',
+    'did-stop-loading',
+    'did-fail-load',
+    'did-navigate',
+    'did-navigate-in-page',
+    'dom-ready',
+    'new-window',
+    'page-title-updated',
+    'will-navigate',
+    'eval-result'
+  ]
+
+  const panes = new Map()
+  let paneSeq = 0
+
+  const paneCall = (channel, payload) =>
+    core.invoke('bridge_invoke', { channel, payload: payload === undefined ? null : payload })
+
+  // 一次全局订阅，按 id 分发给对应元素。单独每块面板订阅一次的话，
+  // 关掉面板忘了 unlisten 就是一条稳定的小泄漏。
+  eventApi
+    .listen('pane:event', (evt) => {
+      const payload = evt && evt.payload
+      if (!payload || typeof payload.id !== 'string') return
+      const element = panes.get(payload.id)
+      if (element) element.__paneEvent(payload)
+    })
+    .catch((err) => console.error('[shell-shim] pane:event 订阅失败', err))
+
+  class WishfulWebviewElement extends HTMLElement {
+    static get observedAttributes() {
+      return ['src']
+    }
+
+    constructor() {
+      super()
+      this.__paneId = 'wv-' + (paneSeq += 1)
+      this.__url = ''
+      this.__title = ''
+      this.__created = false
+      this.__closed = false
+      this.__visible = true
+      this.__bounds = null
+      this.__raf = 0
+      this.__nav = { canGoBack: false, canGoForward: false }
+      this.__pendingEval = new Map()
+      this.__evalSeq = 0
+      this.__chain = Promise.resolve()
+      this.__lastTick = 0
+      this.__mac = Math.floor(Math.random() * 0x7fff) + 1
+      panes.set(this.__paneId, this)
+    }
+
+    // ── 生命周期 ──
+
+    connectedCallback() {
+      // 断开时已经把原生 WebView 关了，重连必须能重新建一个：
+      // React 换 key 重建、StrictMode 双挂载都会走「断开 → 再连上」。
+      this.__closed = false
+      this.__created = false
+      this.__bounds = null
+      panes.set(this.__paneId, this)
+      // 子 WebView 浮在 DOM 之上，元素本身不能有背景/边框，否则会盖住下层 UI
+      this.style.display = 'block'
+      this.style.background = 'transparent'
+      if (!this.__raf) this.__raf = requestAnimationFrame(this.__tick)
+    }
+
+    disconnectedCallback() {
+      if (this.__raf) cancelAnimationFrame(this.__raf)
+      this.__raf = 0
+      this.__closePane()
+      panes.delete(this.__paneId)
+    }
+
+    attributeChangedCallback(name, _old, value) {
+      if (name !== 'src' || !value) return
+      this.__url = value
+      if (this.isConnected) this.__navigate(value)
+    }
+
+    // ── Electron `webview` 形状 ──
+
+    get src() {
+      return this.__url
+    }
+
+    set src(value) {
+      if (!value) return
+      this.__url = value
+      if (this.isConnected) this.__navigate(value)
+    }
+
+    getURL() {
+      return this.__url
+    }
+
+    loadURL(url) {
+      this.src = url
+      return Promise.resolve()
+    }
+
+    reload() {
+      this.__send('pane:reload', { id: this.__paneId })
+      return Promise.resolve()
+    }
+
+    stop() {
+      this.__send('pane:stop', { id: this.__paneId })
+    }
+
+    focus() {
+      this.__send('pane:focus', { id: this.__paneId })
+    }
+
+    goBack() {
+      this.__send('pane:go-back', { id: this.__paneId }).then(() => this.__refreshNav())
+    }
+
+    goForward() {
+      this.__send('pane:go-forward', { id: this.__paneId }).then(() => this.__refreshNav())
+    }
+
+    canGoBack() {
+      return this.__nav.canGoBack
+    }
+
+    canGoForward() {
+      return this.__nav.canGoForward
+    }
+
+    getTitle() {
+      return this.__title
+    }
+
+    isLoading() {
+      return false
+    }
+
+    /**
+     * 同步形状、异步返回：Electron 里这是 Promise。用 requestId 配对回执，
+     * 超时 10 秒兜底 reject —— 不兜底的话一个丢包就让调用方永远挂着。
+     */
+    executeJavaScript(code) {
+      const requestId = this.__paneId + ':' + (this.__evalSeq += 1)
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.__pendingEval.delete(requestId)
+          reject(new Error('webview.executeJavaScript 超时'))
+        }, 10000)
+        this.__pendingEval.set(requestId, { resolve, reject, timer })
+        this.__send('pane:eval-async', {
+          id: this.__paneId,
+          script: String(code),
+          requestId
+        }).catch((err) => {
+          clearTimeout(timer)
+          this.__pendingEval.delete(requestId)
+          reject(err)
+        })
+      })
+    }
+
+    /**
+     * Electron 的 webContentsId 是个正整数。这里给负的稳定值：
+     * 调用方（`browser:clear-cache` / 设备仿真）只把它当不透明句柄传来传去，
+     * 但负数能让人一眼看出「这不是真的 webContents」。
+     */
+    getWebContentsId() {
+      let hash = 0
+      for (let i = 0; i < this.__paneId.length; i += 1) {
+        hash = (hash * 31 + this.__paneId.charCodeAt(i)) | 0
+      }
+      return -Math.abs(hash || 1)
+    }
+
+    setZoomFactor(factor) {
+      this.__send('pane:zoom', { id: this.__paneId, factor: Number(factor) })
+      return Promise.resolve()
+    }
+
+    getZoomFactor() {
+      return 1
+    }
+
+    openDevTools() {
+      this.__send('pane:devtools', { id: this.__paneId })
+    }
+
+    closeDevTools() {}
+
+    // 以下是「有调用但功能无所谓」的占位：不留空方法会让调用方在
+    // `webview.isAudioMuted is not a function` 上直接崩。
+    setAudioMuted() {}
+
+    isAudioMuted() {
+      return false
+    }
+
+    insertCSS() {
+      return Promise.resolve('')
+    }
+
+    send() {}
+
+    findInPage() {
+      return Promise.resolve(0)
+    }
+
+    stopFindInPage() {}
+
+    clearHistory() {}
+
+    // ── 内部 ──
+
+    /**
+     * 所有 pane 命令串成一条 promise 链，**严格按序**下发。
+     *
+     * 不串行会踩这个坑（T-102 实跑）：`__createPane` 乐观把 `__created` 置真、
+     * 立刻发 `pane:create`；下一帧（30ms 后）几何变了就发 `pane:set-bounds`，
+     * 但此时 Rust 侧还没把 pane 插进表里 ⇒ 回 `pane 不存在: wv-N`，
+     * 而被 `.catch(() => {})` 吞掉。更糟的是 `__bounds` 已经乐观更新，
+     * 于是**正确几何再也不重发** —— 面板宽度永远停在创建瞬间那个窄值。
+     *
+     * 串行之后：create 回执先落地，set-bounds 才发，顺序与语义一致。
+     */
+    __send(channel, payload) {
+      const op = this.__chain.then(() => paneCall(channel, payload))
+      this.__chain = op.catch(() => {})
+      return op
+    }
+
+    __closePane() {
+      if (this.__created && !this.__closed) {
+        void this.__send('pane:close', { id: this.__paneId }).catch(() => {})
+      }
+      this.__created = false
+      this.__closed = true
+      this.__pendingEval.forEach((entry) => {
+        clearTimeout(entry.timer)
+        entry.reject(new Error('webview 已卸载'))
+      })
+      this.__pendingEval.clear()
+    }
+
+    __navigate(url) {
+      if (!this.__created) {
+        // 还没有原生 WebView：交给下一帧的同步循环按当前几何建出来，
+        // 建的时候一并带上 url（`pane:create` 接受 url）。
+        return
+      }
+      void this.__send('pane:navigate', { id: this.__paneId, url }).catch((err) =>
+        console.error('[shell-shim] pane:navigate 失败', err)
+      )
+    }
+
+    __refreshNav() {
+      return this.__send('pane:nav-state', { id: this.__paneId })
+        .then((state) => {
+          if (!state) return
+          this.__nav.canGoBack = !!state.canGoBack
+          this.__nav.canGoForward = !!state.canGoForward
+          if (state.url && state.url !== this.__url) {
+            this.__url = state.url
+            this.__emit('did-navigate-in-page', { url: state.url })
+          }
+        })
+        .catch(() => {})
+    }
+
+    __paneEvent(payload) {
+      const name = payload.name
+      if (name === 'eval-result') {
+        const entry = this.__pendingEval.get(payload.requestId)
+        if (entry) {
+          clearTimeout(entry.timer)
+          this.__pendingEval.delete(payload.requestId)
+          // eval_with_callback 给的是 JSON 字符串；解析失败就当原文返回，
+          // 不要因为一道序列化细节把结果吞掉。
+          try {
+            entry.resolve(JSON.parse(payload.result))
+          } catch {
+            entry.resolve(payload.result)
+          }
+        }
+        return
+      }
+
+      if (payload.url) {
+        this.__url = payload.url
+      }
+      if (payload.title) {
+        this.__title = payload.title
+      }
+
+      switch (name) {
+        case 'did-start-loading':
+          this.__emit('did-start-loading', payload)
+          break
+        case 'did-finish-load':
+          this.__emit('did-finish-load', payload)
+          this.__emit('dom-ready', payload)
+          this.__emit('did-stop-loading', payload)
+          this.__emit('did-navigate', payload)
+          void this.__refreshNav()
+          break
+        case 'page-title-updated':
+          this.__emit('page-title-updated', payload)
+          break
+        case 'will-navigate':
+          this.__emit('will-navigate', payload)
+          break
+        case 'new-window':
+          this.__emit('new-window', payload)
+          // Electron 侧 `new-window` 的处理是「用户点了链接 → 同一个面板里跳」。
+          // 壳在 Rust 侧已经 `Allow` 了默认新窗，这里再显式导航一次，
+          // 保证行为与主仓一致（不弹第二个窗口）。
+          if (payload.url) this.__navigate(payload.url)
+          break
+        default:
+          break
+      }
+    }
+
+    /** 触发一条 Electron 语义的事件：字段直接挂在事件对象上，跟 webview 一致。 */
+    __emit(name, payload) {
+      const event = new CustomEvent(name, { detail: payload, cancelable: true })
+      event.url = payload.url || this.__url
+      event.validatedURL = payload.url || this.__url
+      event.title = payload.title || this.__title
+      event.isMainFrame = true
+      event.errorCode = payload.errorCode === undefined ? 0 : payload.errorCode
+      event.errorDescription = payload.errorDescription || ''
+      event.target = this
+      this.dispatchEvent(event)
+    }
+
+    /** 可见性：CSS 隐了、尺寸太小、滚出视口、被别的元素盖住 —— 一律隐藏。 */
+    __isVisible(rect) {
+      if (rect.width < 8 || rect.height < 8) return false
+      const style = getComputedStyle(this)
+      if (style.display === 'none' || style.visibility === 'hidden') return false
+      if (Number(style.opacity) <= 0.05) return false
+      if (
+        rect.bottom <= 0 ||
+        rect.right <= 0 ||
+        rect.top >= window.innerHeight ||
+        rect.left >= window.innerWidth
+      ) {
+        return false
+      }
+      // 被弹窗/浮层盖住时必须藏起来：子 WebView 是独立 HWND，
+      // 不藏就会「透」到弹窗上面，看起来像弹窗漏了一块。
+      const cx = Math.round(rect.left + rect.width / 2)
+      const cy = Math.round(rect.top + rect.height / 2)
+      const inViewX = cx >= 0 && cx < window.innerWidth
+      const inViewY = cy >= 0 && cy < window.innerHeight
+      if (inViewX && inViewY) {
+        const top = document.elementFromPoint(cx, cy)
+        if (top && top !== this && !this.contains(top)) return false
+      }
+      return true
+    }
+
+    __tick = (now) => {
+      if (!this.isConnected) {
+        this.__raf = 0
+        return
+      }
+      this.__raf = requestAnimationFrame(this.__tick)
+      if (document.hidden) return
+      // 30ms 节流：滚动时 60fps 逐帧换算没必要，肉眼已经跟得上，
+      // 而每帧一次 `elementFromPoint` 在长列表上是白花钱。
+      if (now - this.__lastTick < 30) return
+      this.__lastTick = now
+
+      const rect = this.getBoundingClientRect()
+      const visible = this.__isVisible(rect)
+      const bounds = {
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, Math.round(rect.height))
+      }
+      const previous = this.__bounds
+      const changed =
+        !previous ||
+        previous.x !== bounds.x ||
+        previous.y !== bounds.y ||
+        previous.width !== bounds.width ||
+        previous.height !== bounds.height
+
+      if (!this.__created) {
+        if (visible && bounds.width > 0 && bounds.height > 0 && this.__url) {
+          this.__createPane(bounds)
+        }
+        return
+      }
+
+      if (changed) {
+        this.__bounds = bounds
+        void this.__send('pane:set-bounds', {
+          id: this.__paneId,
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height
+        }).catch(() => {
+          // 失败就把缓存作废，下一帧（30ms 后）自然重试；
+          // 否则一次丢包就让面板永远停在旧尺寸/旧位置。
+          this.__bounds = null
+        })
+      }
+      if (visible !== this.__visible) {
+        this.__visible = visible
+        void this.__send('pane:set-visible', {
+          id: this.__paneId,
+          visible
+        }).catch(() => {
+          // 同 set-bounds：失败就作废缓存，下一帧重试，别把状态卡死。
+          this.__visible = !visible
+        })
+      }
+    }
+
+    __createPane(bounds) {
+      this.__created = true
+      this.__bounds = bounds
+      this.__visible = true
+      void this.__send('pane:create', {
+        id: this.__paneId,
+        url: this.__url,
+        x: bounds.x,
+        y: bounds.y,
+        width: bounds.width,
+        height: bounds.height
+      }).catch((err) => {
+        this.__created = false
+        console.error('[shell-shim] pane:create 失败', err)
+      })
+    }
+  }
+
+  /**
+   * 注册元素 + 把 `document.createElement('webview')` 接到它身上。
+   *
+   * 为什么不能直接 `customElements.define('webview', ...)`：
+   * **`webview` 不是合法的自定义元素名**（自定义元素名必须含 `-`），
+   * 那一句会抛 `SyntaxError: "webview" is not a valid custom element name`，
+   * 整个 shim 从这里往后全部失效（T-102 第一次实跑就是这么挂的，CDP 实测
+   * `customElements.get('webview') === undefined`）。Electron 的 `<webview>`
+   * 是浏览器内建元素，WebView2 没有对应物，只能靠这条「别名注册 + 创建拦截」。
+   *
+   * 拦截在 `Document.prototype` 上而不是 `document` 实例上：渲染层可能用
+   * `ownerDocument.createElement`，只打实例会漏。
+   *
+   * 副作用：元素的 `tagName` 是 `WISHFUL-WEBVIEW` 而不是 `WEBVIEW`。
+   * 渲染层不依赖 tagName（无 `webview` CSS 选择器、无 tagName 判断，
+   * 连接判据是 `webview.isConnected`），所以不影响现状。
+   */
+  const WEBVIEW_TAG = 'wishful-webview'
+  if (!customElements.get(WEBVIEW_TAG)) {
+    customElements.define(WEBVIEW_TAG, WishfulWebviewElement)
+  }
+
+  const createElementAlias = (original) => {
+    return function (tag, options) {
+      const name = typeof tag === 'string' ? tag.toLowerCase() : tag
+      if (name === 'webview') {
+        // 用真正发起调用的那个 document（可能是 iframe 的），
+        // 否则跨文档 insert 时还要额外 adopt。
+        const doc = this instanceof Document ? this : (this && this.ownerDocument) || document
+        return doc.createElementNS('http://www.w3.org/1999/xhtml', WEBVIEW_TAG)
+      }
+      return original.call(this, tag, options)
+    }
+  }
+
+  for (const proto of [Document.prototype, typeof ShadowRoot !== 'undefined' && ShadowRoot.prototype]) {
+    if (!proto || typeof proto.createElement !== 'function') continue
+    if (proto.createElement.__wishfulAlias) continue
+    const aliased = createElementAlias(proto.createElement)
+    aliased.__wishfulAlias = true
+    proto.createElement = aliased
+  }
+
+  /**
    * 标题栏拖动。
    *
    * 前端的做法是 CSS `-webkit-app-region: drag`（`assets/main.css` 的 `.titlebar-drag`），

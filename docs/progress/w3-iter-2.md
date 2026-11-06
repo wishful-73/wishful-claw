@@ -2584,6 +2584,83 @@ worker 编译：`dotnet build … -p:BaseOutputPath=…\.wishful-claw\build-chec
 
 ---
 
+## T-102【P0 功能】`<webview>` 在 Tauri 壳里是空白 —— 三个真 bug 叠在一起
+
+### 现象
+
+内置浏览器（`components/layout/BrowserPanel.tsx:510`）与免费对话
+（`components/free-chat/FreeChatPage.tsx:197`）都以 `<webview>` 承载页面。
+CDP 实测（dev 壳）：`customElements.get('webview') === undefined`、
+`document.createElement('webview')` 只是个普通 `HTMLElement`、`webviewEls: 0` ⇒ **两个页面全白**。
+WebView2 没有 Electron 的 `webviewTag` 对应物，必须自己补一层「JS 元素 → 原生子 WebView」。
+
+### 修法（`src/tauri/src/pane.rs` + `src/tauri/shim/api-shim.js`）
+
+Rust 侧 `Panes`（`HashMap<String, tauri::Webview>`，放 `AppState` 而不是 static）
++ `pane:*` 通道分派；JS 侧定义同名语义的元素，把几何/可见性/导航命令翻译成 IPC，
+原生面用 `Window::add_child`（Windows 上是独立子 HWND，天然浮在页面之上）。
+
+| channel | 作用 |
+|---|---|
+| `pane:create` | `add_child` 建子 WebView（同 id 重复调用 = 复用并改几何） |
+| `pane:set-bounds` / `pane:set-visible` | 几何与显隐同步 |
+| `pane:navigate` / `reload` / `stop` / `focus` / `zoom` / `devtools` / `close` / `state` | 命令面 |
+| `pane:go-back` / `go-forward` / `nav-state` | 走 `with_webview` + `CoreWebView2`（wry 没暴露） |
+| `pane:eval-async` | `eval_with_callback` → 事件回执，配对 `requestId` |
+
+事件统一 `pane:event`（`did-start-loading` / `did-finish-load` / `did-navigate` /
+`page-title-updated` / `new-window` / `eval-result`…），名字沿用 Electron 语义，
+渲染层代码一行不用改。
+
+**为什么不 iframe**：DeepSeek / ChatGLM 带 `X-Frame-Options`，iframe 直接白屏；
+且跨域拿不到 DOM，内置浏览器的元素树 / 抓 HTML / 点元素全废。
+
+### 三个真 bug（都是实跑才暴露的）
+
+1. **`webview` 不是合法自定义元素名。** 自定义元素名必须含 `-`，
+   `customElements.define('webview', …)` 抛
+   `SyntaxError: "webview" is not a valid custom element name` —— 而它在 shim 中段，
+   **从这里往后整段失效**（连标题栏拖动都没装上）。编译、`cargo test` 全绿，只有真跑才看得见。
+   修法：注册成 `wishful-webview`，再把 `Document.prototype.createElement` /
+   `ShadowRoot.prototype.createElement` 拦成别名（`document.createElement('webview')` → 我们的元素）。
+   已确认渲染层不依赖 `tagName`（无 `webview` CSS 选择器、无 tagName 判断，连接判据是 `isConnected`）。
+2. **`pane:set-bounds` 抢在 `pane:create` 前面。** `__createPane` 乐观置 `__created=true` 就发 create；
+   30ms 后几何变了就发 set-bounds，此时 Rust 侧还没插表 ⇒ 回 `pane 不存在: wv-N`，
+   被 `.catch(() => {})` 吞掉；而 `__bounds` 已乐观更新 ⇒ **正确几何永不重发**。
+   实测表现：面板要 383px 宽，原生窗口停在创建瞬间的 **72px**（Win32 `GetWindowRect` 对照）。
+   修法：每个面板的 IPC 串一条 promise 链（`__send` 严格按序），
+   且 `set-bounds` / `set-visible` 失败时作废本地缓存，下一帧自动重试。
+3. **`__closed` 一旦置真就无法复活。** React 换 key 重建 / 断开再连上时，
+   原生 WebView 已关，元素却还记得「我关了」。修法：`connectedCallback` 重置 `__created` / `__closed` / `__bounds`。
+
+### 验证（dev 壳 + CDP，脚本在 `.wishful-claw/notes/`）
+
+```
+# pane-verify.js —— 打开面板、建面板、比对几何与内容
+{"pass":true,"created":true,
+ "elRect":{"x":1057,"y":116,"width":383,"height":824},
+ "paneInner":{"w":384,"h":824},
+ "page":{"title":"Example Domain","ready":"complete"}}
+
+# pane-visibility.js —— 收起面板 = 隐藏（keep-alive），不是销毁
+{"pass":true,"whenClosed":{"visible":false,"connected":true},
+ "whenOpen":{"visible":true,"connected":true},"paneCount":1}
+```
+
+Win32 对照（`EnumChildWindows` 主窗口）：`WRY_WEBVIEW` 子窗口矩形与元素
+`getBoundingClientRect()` 一致，**1:1 无 DPR 换算**（`LogicalPosition` 就是 CSS 像素，
+本机 DPR=1.5 也成立 —— 显式 `set-bounds(300,200,500,400)` → 客户区 (300,200) 500×400，
+面板 `innerWidth/innerHeight` 同步为 500/400）。`diagnostics:memory` 新增 `paneCount` 作为泄漏判据。
+
+### 已知边界
+
+- `pane:stop` 用 `window.stop()` 顶（wry 没暴露 `ICoreWebView2::Stop`）。
+- `getWebContentsId()` 返回负数哈希：只当不透明句柄传，负数一眼看出「不是真的 webContents」。
+- 子 WebView 是**独立 HWND**，永远盖在 DOM 之上：被弹窗/浮层盖住时必须主动隐藏
+  （`__isVisible` 用 `elementFromPoint` 打点判断遮挡，30ms 节流）。
+
+---
+
 ## 遗留
 
 

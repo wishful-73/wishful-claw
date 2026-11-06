@@ -36,6 +36,7 @@ mod memory;
 mod memory_organization;
 mod nav;
 mod notify;
+mod pane;
 mod plugin_view;
 mod reverse;
 mod single_instance;
@@ -442,6 +443,7 @@ fn main() {
                 memory,
                 watchers: fs::Watchers::new(),
                 plugin_views: Arc::new(plugin_view::PluginViews::new()),
+                panes: pane::Panes::new(),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──

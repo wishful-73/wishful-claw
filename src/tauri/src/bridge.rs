@@ -60,6 +60,10 @@ pub struct AppState {
     /// 而 `plugin-view:open` 判「已开着就提到前面」必须读到同一份表。
     /// `Arc` 是因为关窗回调（`'static`）也要持有它去摘条目。
     pub plugin_views: Arc<crate::plugin_view::PluginViews>,
+    /// 内置浏览器 / 免费对话的原生子 WebView 注册表（T-102）。
+    /// 与 `plugin_views` 的差别：那些是独立窗口，这些是**挂在主窗口里的子 WebView**，
+    /// 由 JS 侧 `<webview>` polyfill 驱动位置与可见性。
+    pub panes: crate::pane::Panes,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -259,6 +263,9 @@ async fn dispatch(
             .collect();
         if let Some(object) = snapshot.as_object_mut() {
             object.insert("unhandledChannels".to_string(), json!(unhandled));
+            // 活着的原生子 WebView 数（T-102）。泄漏排查要看得到它：
+            // 每块面板都是一个独立 WebView2，只加不减就是内存曲线持续抬头的原因。
+            object.insert("paneCount".to_string(), json!(state.panes.len()));
         }
         return Ok(json_to_mp(&snapshot));
     }
@@ -387,6 +394,13 @@ async fn dispatch(
         .await
         .map_err(|error| format!("桌面操作执行失败：{error}"))?;
         return Ok(json_to_mp(&result));
+    }
+    // 内置浏览器 / 免费对话的原生子 WebView（T-102）。必须早于兜底 ——
+    // `pane:*` 在 worker 侧没有对应方法，兜底会猜成 `pane/create` 直接失败。
+    // 也必须是**同步段**：`add_child` 自己要跑一次主线程往返，放在 async 里没有好处；
+    // 它内部已经有同步等回执。
+    if let Some(result) = crate::pane::handle(app, state, channel, &args) {
+        return result.map(|value| json_to_mp(&value));
     }
     if let Some(result) = local_channel(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));

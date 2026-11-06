@@ -53,6 +53,10 @@ reqwest = { version = "0.12", default-features = false, features = [
     "deflate",
 ] }
 tauri-plugin-notification = "2"
+# T-070：开机自启（`app:get/set-login-item-settings`）。Windows 上落到
+# `HKCU\...\CurrentVersion\Run`，值是 productName = "Wishful Work"，与正式版
+# "WishfulClaw" 分开。不用手写 RegSetValueExW —— 那是没法单测的 unsafe。
+tauri-plugin-autostart = "2"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 

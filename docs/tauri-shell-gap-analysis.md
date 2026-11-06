@@ -224,14 +224,14 @@ input: {
 |---|---|---|
 | **T-067** | P0 | 导航守卫：`on_navigation` 拦掉一切顶层导航，`http:`/`https:` 交 `open_external`，其余丢弃 |
 | **T-069** | P0 | 通知去假成功：接 `tauri-plugin-notification`，`isSupported` 为假返回 `success:false` |
-| **T-070** | P1 | 登录自启：`app:get/set-login-item-settings` + `--hidden` 语义 + 启动时校准 |
+| ~~**T-070**~~ | P1 | **✅ 已做（2026-11-06）**：`app:get/set-login-item-settings` + 启动校准已通（`login_item.rs`）；`--hidden` 语义挂起，等 `main-window:*` 通道落地。详见 `docs/PROGRESS.md` |
 | **T-071** | P1 | 二次启动唤起已有窗口（先探方案，保住文件锁原有职责） |
 | **T-072** | P2 | 多窗口面第一步：`file-search` 窗口 + capabilities 扩展 |
 | **T-073** | P3 | 全局快捷键（含前台窗口/光标桥接）—— 暂不启动 |
 
 编号占用：T-067、T-069 ~ T-073（T-068 已被 IPC 覆盖率重算占用）。明细见 `docs/PROGRESS.md`。
 
-**开工顺序建议**：T-067 → T-069 → T-070 → T-071 → T-072。前两个都是「小改动、大风险面」，先做收益最高。
+**开工顺序建议**：T-067 → T-069 → ~~T-070~~（已做）→ T-071 → T-072。前两个都是「小改动、大风险面」，先做收益最高。
 
 ---
 

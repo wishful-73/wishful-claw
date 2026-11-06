@@ -275,3 +275,90 @@ THIN_FORWARDERS：47
 - 该文的「403」是 2026-11-04 的并集口径，**数字已过时**。
 - 该文 §11（T-014）记录的「`git::handle` 缺前缀守卫吃掉 dispatch 后半段五层」是**真实 P0 bug**，与本轮无关，仍然有效。
 - 本文不覆盖该文的 channel 逐条清单，只给口径与优先级。
+
+## 10. 2026-11-06 重扫（T-095 / T-096 之后）
+
+### 数字
+
+```
+权威分母 376（MESSAGEPACK_INVOKE_CHANNELS）
+壳侧已覆盖 147  (39.1%)
+缺口 229   其中被真实调用 4、零调用方 225
+```
+
+分母从本文 §1 的 368 变成 376 —— 主仓在这期间加了 8 条通道（本文表格未逐条更新，
+**以脚本输出为准**）。脚本：`.wishful-claw/notes/ipc-gap-scan.mjs`。
+
+### 剩下的 4 条「有真实调用方」缺口
+
+| 通道 | 调用点 | 处置 |
+|---|---|---|
+| `pet:exp-add` | `lib/pet/pet-exp.ts:38` | T-068 已裁断不迁（宠物窗口体系） |
+| `pet:tts-cancel` | `lib/pet/pet-voice-audio.ts:37` | 同上 |
+| `pet:tts-stream` | `lib/pet/pet-voice-audio.ts:246` | 同上 |
+| ~~`web:fetch-rendered`~~ | `lib/tools/browser-search/search.ts:25` | **✅ T-096 已补** |
+
+也就是说：**除了已裁断的宠物三条，渲染层会真正调用的通道已经补齐。**
+剩下 225 条零调用方通道补了也没有消费方。
+
+### 已关闭的缺口
+
+- `skills:read` / `list-files` / `save` / `delete` / `set-enabled` / `add-from-folder` —— T-095，
+  实测 `skills:list` 回 41 条、`skills:read` 回 3042 字符。
+- `web:fetch-rendered` —— T-096，GitHub 实测 222,509 字节完整结果页。
+
+### 新增的静态守卫
+
+`bridge/tests.rs`：
+
+- `thin_forwarders_have_no_duplicate_channels`：重复 channel 会被 `iter().find()` 静默遮蔽。
+- `skills_channels_map_to_registered_worker_methods`：七条技能通道的目标方法名逐个断言 ——
+  这就是 §7 坑 5「映射存在 ≠ 能跑」的机器化版本，专门挡这一族错误。
+
+## 11. 分母本身是错的：`window.api.invoke` 给任意通道拼 `:msgpack`（2026-11-06）
+
+**这不是漏了几条通道，是审计口径漏了一整类通道。**
+
+`window.api.invoke(channel, args)` 的实现链是
+`preload.invokeMessagePackBinary` → `toMessagePackChannel(channel)`（`src/shared/messagepack/binary-ipc.ts:118`）
+→ 给**任意**通道名拼 `:msgpack` → 直接发。它**不查任何表**。
+
+所以「权威分母 `MESSAGEPACK_INVOKE_CHANNELS`」只约束了「谁的 payload 用 msgpack 编码」，
+**不约束「哪些通道会被调用」**。渲染层只要自己写了通道名，就绕过了整份名单。
+壳侧本来也不依赖这张表分派（`bridge_invoke` 先剥 `:msgpack` 后缀再按裸名匹配），
+于是「表里没有 ⇒ 没人调」这个推理链从一开始就是断的。
+
+### 实例：开机自启坏了两个月，报告上零痕迹
+
+`RuntimePanel.tsx:33` 调 `app:get-login-item-settings`、`:48` 调 `app:set-login-item-settings`。
+这两条从来不在 376 里，于是每一轮「缺口里被真实调用 N 条」都把它们算成「零调用方」。
+实际后果：设置页的开关点了没有任何效果，也不报错。**T-070 已补。**
+
+### 重扫结果（`ipc-gap-scan.mjs` 第 5 段）
+
+```
+分母外 invoke 通道   40 条
+其中壳侧未处理       37 条
+```
+
+按归属分：
+
+| 组 | 条数 | 归属 |
+|---|---|---|
+| `launcher:*` | 20 | T-072 多窗口（窗口都没有，补了没消费方） |
+| `clipboard:*` | 8 | T-072 多窗口 |
+| `file-search:*` | 5 | T-072 多窗口 |
+| `main-window:*` | 2 | T-073 全局快捷键（`--hidden` 语义也卡在这） |
+| `app:*login-item*` | **2** | ✅ T-070 已补 |
+
+**判据固化了**：脚本第 5 段会一直扫，任何新增的分母外调用都会出现在输出里，
+不需要人记得「这次要不要查一下」。
+
+### 仍然存在的同类盲区（未修）
+
+- 事件方向没扫：`events.rs` 的 `MESSAGEPACK_EVENTS` 名单决定的是 payload 编码，
+  渲染层 `on(...)` 订阅的名字同样可以随便写。至今没有对应脚本。
+- 反向请求（worker → 主进程 method，`reverse.rs`）的 method 名来自 C# 侧字符串，
+  与壳侧匹配表之间没有机器化对账（T-084 用过人工核，没固化成脚本）。
+
+---

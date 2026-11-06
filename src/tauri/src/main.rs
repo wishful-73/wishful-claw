@@ -28,6 +28,7 @@ mod git;
 mod http;
 mod image;
 mod log;
+mod login_item;
 mod mcp;
 mod media;
 mod memory;
@@ -264,6 +265,15 @@ fn main() {
         // 弹出去了，实际什么都没发生。插件同样必须在 builder 阶段注册，漏了它
         // `app.notification()` 会 panic。
         .plugin(tauri_plugin_notification::init())
+        // 开机自启（`app:get/set-login-item-settings`，T-070）。同样必须在 builder
+        // 阶段注册：漏了它 `app.autolaunch()` 直接 panic。
+        // 第二参（macOS 的 LaunchAgent 方式）在 Windows 上只占位；第三参是写进
+        // 注册表命令行的固定参数，这里不传 —— 本仓还没有 `--hidden` 启动语义，
+        // 详见 `login_item.rs` 顶部「为什么用 tauri-plugin-autostart」。
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         // ── T-087：本地媒体协议（`oc-media://`）──
         //
         // 渲染端 `local-media-url.ts` 生成的地址，S-224 之后落库只存 `filePath`，
@@ -864,6 +874,14 @@ fn main() {
             } else {
                 log::log_line("内存监控未启动：AppState 不可用");
             }
+
+            // T-070 ③：开机自启条目每次启动重写一遍。
+            // 注册表里那条是**一条写死的命令行**，不是对我们配置的引用 ——
+            // exe 换路径（T-053 把 exe 改名为 wishful-work.exe，老条目现在指向
+            // 一个不存在的文件）或者条目建于该功能之前（连 `--hidden` 都没有），
+            // 都只能靠重写纠正，否则用户开机会得到「什么都没启动」而开关显示为开。
+            // 只在已经开启时重写：不能替用户创建他没要求的自启项。
+            login_item::reconcile(app.handle());
 
             Ok(())
         })

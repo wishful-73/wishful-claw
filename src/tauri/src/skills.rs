@@ -27,6 +27,21 @@ use serde_json::{json, Value as JsonValue};
 
 use crate::bridge::{call_worker_public, map_str, mp_to_json, AppState};
 
+// T-095 曾经在这里加过一个 `install()`，启动时 fire-and-forget 打
+// `skills/ensure-builtins`，理由是「Electron 在注册 handler 时就打这一发」。
+// **核实后撤掉了，因为它本身就是空转**：
+//
+//   - `SkillCatalog.EnsureBuiltinsCore` 第一步就要 `bundledDirCandidates`，
+//     拿不到就 `return`（`SkillCatalog.cs:292-298`）；
+//   - 主仓 `skill-handlers.ts:60` 传的是空对象 `{}` ⇒ 主仓这发也是空操作；
+//   - 全仓唯一传该参数的是 `extension-native-bridge.ts:30`（扩展用，不关技能）；
+//   - 仓库与 `electron-builder.yml` 里**没有** `resources/skills` 这个目录，
+//     打包也不会注入。
+//
+// 内置技能的真实来源是用户全局的 `~/.agents/skills`（`SkillCatalog.cs:449`），
+// 本机已有 41 个。所以壳侧什么都不用做，`skills:list` 自己就会读它。
+// 加一个「看起来在初始化」的空调用，只会让下一个人以为这里有初始化逻辑。
+
 /// 处理归本模块管的 channel。返回 `None` 表示不归它管。
 pub async fn handle(
     state: &AppState,

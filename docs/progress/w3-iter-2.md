@@ -1843,13 +1843,284 @@ npm run mem:check -- --switches 36
 
 ---
 
+## T-095【P1 功能】技能面板六条通道全缺 —— 补转发，并当场否证了一个「看着很对」的初始化调用
+
+### 缺口从哪来
+
+重跑 IPC 覆盖扫描（`ipc-gap-scan.mjs`）：有真实调用方却零实现的通道里，**有六条是 `skills:*`**：
+
+| channel | 渲染层调用点 |
+|---|---|
+| `skills:read` | `skills-store.ts` |
+| `skills:list-files` | 同上 |
+| `skills:save` | 同上 |
+| `skills:delete` | 同上 |
+| `skills:set-enabled` | 同上 |
+| `skills:add-from-folder` | 同上 |
+
+症状是「技能面板一片空白，而且不报错」—— 通道落到 `guess_worker_method` 兜底，
+猜成 `skills/list_files` 之类，worker 里没有，静默失败。
+
+### 改动
+
+`bridge.rs` 的 `THIN_FORWARDERS` 补六行，逐条对齐 `src/main/ipc/skill-handlers.ts:75-108`，
+并逐个核对 worker 注册表 `Modules/Skills/SkillModule.cs:27-33` 确有同名方法。
+
+三条**有 worker 实现但零调用方**的没补：`skills:load`、`skills:scan`、`skills:cleanup-temp`
+（`skills/scan` 只在主进程内部用）。补了就是死代码。
+
+### 顺手否证：`skills/ensure-builtins` 在主仓也是空转
+
+一开始我按「Electron 注册 handler 时会打一发 ensure-builtins，壳漏了」加了启动调用。**核实后撤掉**，证据链：
+
+```
+SkillCatalog.EnsureBuiltinsCore   :292-298   第一步就要 bundledDirCandidates，拿不到直接 return
+skill-handlers.ts:60             nativeSkillsRequest('skills/ensure-builtins')   ← 传的是 {}
+extension-native-bridge.ts:30    全仓唯一传 bundledDirCandidates 的地方，是给「扩展」用的
+electron-builder.yml             extraResources 里没有 skills/；仓库里也没有 resources/skills
+SkillCatalog.cs:449              技能目录其实是用户全局的 ~/.agents/skills
+```
+
+也就是说：**内置技能不来自打包目录，来自用户全局目录**（本机 41 个），
+`skills/list` 自己就会读。主仓那发 `ensure-builtins` 是彻底的空操作。
+
+加一个「看起来在初始化」的空调用，比不加更坏 —— 下一个人会以为这里有初始化逻辑。
+所以撤掉，并把证据写进 `skills.rs` 顶部注释，防止有人再补一遍。
+
+**固化**：照抄主仓调用前，先确认那个调用在**主仓自己**是不是真的有效果。
+「主仓有这行」不等于「主仓这行有用」。
+
+### 验证（dev 壳，CDP 9334，隔离库）
+
+`.wishful-claw/notes/skills-channel-check.mjs`（只读通道，不碰会改用户数据的四条）：
+
+```
+skills:list                        → 41 条
+  前 5: create-extension, creative-production-ads-explorer, …
+skills:read(create-extension)      → { content: 3042 字符 }
+skills:list-files(create-extension)→ 3 个: SKILL.md, references/extension-v1.md, scripts/create_extension.py
+```
+
+技能目录是**用户全局共用**的（`~/.agents/skills`），正式版也在用同一份 ——
+所以验证脚本只做只读，不碰 `delete` / `save` / `set-enabled` / `add-from-folder`。
+
+### 加了表级守卫（单测）
+
+`bridge/tests.rs` 两条：
+
+1. `thin_forwarders_have_no_duplicate_channels` —— 分发是 `iter().find()`，**先命中的赢**。
+   同一 channel 写两遍，后一条永远走不到且不报错。
+2. `skills_channels_map_to_registered_worker_methods` —— 七条技能通道的方法名逐个断言，
+   挡「漏加」和「猜名字」两种错法。
+
+单测 227 → **229 passed / 0 failed / 0 warning**。
+
+---
+
+## T-096【P0 功能】`web:fetch-rendered` 缺失 —— 百度 / GitHub 两个引擎的搜索永远 0 结果
+
+### 现象与影响面
+
+`browser-search/search.ts:23-33`：`renderMode === 'rendered'` 的引擎走 `web:fetch-rendered`。
+壳侧零实现 ⇒ 直接抛错 ⇒ 该引擎每次搜索都是 error。
+
+而 `engines.ts` 里两个引擎就是这个模式：
+
+- **百度** `:19-27`（`renderWaitMs: 3000`）
+- **GitHub** `:72-80`（`renderWaitMs: 4000`）
+
+默认启用集是 `[...BUILTIN_ENGINE_IDS]` —— 百度对中文用户基本是默认主力，这条不补等于搜索瘸一条腿。
+
+### 判断过程（结论被自己推翻过一次，如实记）
+
+主仓用隐藏 BrowserWindow 载页再取 `document.documentElement.outerHTML`
+（`web-fetch-handlers.ts:67-112`）。壳要等价实现，得从 WebView2 拿 `ExecuteScriptAsync` 的回调，
+要管 COM 手柄 + 线程编组 + 一个常驻 guest 进程。
+
+先做实验：两家结果页到底要不要 JS？
+
+| 引擎 | 纯 HTTP + Chrome UA 实测（PowerShell） | 结论 |
+|---|---|---|
+| 百度 | 200，1,010,198 字节，`c-container` ×98 | 看起来服务端直出 |
+| GitHub | 200，222,510 字节，结果块 ×21 | 服务端直出 |
+
+于是实现成 **worker `web/fetch` 转发**（worker 出网本来就是「桌面 Chrome UA + zh-CN」，
+`search.ts:35-37` 的注释也是这么写的），把 `{results:[{content}]}` 摊平成 `{content}`。
+
+**真机验证把这个结论推翻了一半**：
+
+```
+baidu   FAIL  len=1438     c-container=0      666ms
+github  PASS  len=222509   search-title=11    1146ms
+```
+
+那 1438 字节是 **「百度安全验证」页**（`<title>百度安全验证</title>`，正文「网络不给力，请稍后重试」）。
+换三个不同查询再试，全是 1438。**百度对纯 HTTP 访问有风控，且是间歇性的**
+（同一 URL 第一次探到过 1 MB 的完整结果页，之后连续被挡）—— 这说明「能过」靠运气，不是稳定行为。
+
+### 最终做法
+
+保留 worker 转发，**并把差异和证据写进代码注释**（`bridge.rs` 的 `fetch_rendered`）：
+
+- GitHub 这类：完全够用，实测 222 KB 完整 HTML、11 个结果块。
+- 百度：可能拿到安全验证页 ⇒ 渲染层按「0 条」处理。**不静默编造结果，也不在这里嗅探百度** ——
+  引擎特定的解析属于 `browser-search/extract`，塞进壳就是把分层搞乱。
+- 真要做「跑 JS」的等价物，只有 WebView2 `ExecuteScriptAsync` 一条路，**本轮不做**，理由：
+  为一条「多数情况跑不跑 JS 结果一样」的通道引入 COM 手柄管理和一个常驻 guest，
+  跟内存主线直接冲突。
+
+### URL 闸门（安全对等，必须有）
+
+主仓 `isRenderableHttpUrl`（`web-fetch-handlers.ts:42-52`）拒绝 `file://` / `javascript:` / 自定义 scheme。
+壳侧新增 `is_renderable_http_url`：只放行带主机名的 http/https，大小写不敏感，容忍前后空白、拒绝内部空白。
+
+两条单测覆盖：`renderable_url_rejects_non_http_schemes`（8 种坏输入）、
+`renderable_url_accepts_real_search_urls`（5 种边界）。
+
+CDP 实测：`file:///C:/Windows/win.ini` → `{"error":"Only http(s) URLs can be fetched"}`。
+
+### 验证
+
+单测 229 → **231 passed / 0 failed / 0 warning**；
+`.wishful-claw/notes/render-fetch-check.mjs` 判据不是「没报错」，而是**返回的 HTML 里有没有结果块**
+（拿不到结果块的 200 页面算失败）。
+
+### 遗留（等兄弟定）
+
+百度要不要真渲染？三条路，各有代价：
+
+| 方案 | 代价 |
+|---|---|
+| 现状（worker 转发） | 百度间歇失败，GitHub 完全可用 |
+| WebView2 `ExecuteScriptAsync` | 要引 `webview2-com` 并与 wry 的版本严格对齐，多一个常驻 guest 进程 |
+| 默认关掉百度引擎 | 一行配置，但中文检索质量下降 |
+
+---
+
+## T-070【P1 功能】登录自启 —— 通道通了，同时发现「审计分母」本身漏了一整类通道
+
+### 起因：一条从没被统计过的通道
+
+从 `docs/tauri-shell-gap-analysis.md` 的登记表里捡起 T-070（P1，当初排的第三顺位）。
+
+`RuntimePanel.tsx:33` / `:48` 一直在调 `app:get-login-item-settings` / `app:set-login-item-settings`，
+壳侧零实现 ⇒ 落进兜底猜测 ⇒ 设置页那个「开机自启」开关点了没有任何效果，也不报错。
+
+**但更值得记的是它为什么一直没被审计发现。**
+
+### 口径错误：`window.api.invoke` 会给任意通道拼 `:msgpack`
+
+权威分母一直是 `MESSAGEPACK_INVOKE_CHANNELS`（376 条）。可渲染层真实调用链是：
+
+```
+window.api.invoke(ch, args)
+  → preload.invokeMessagePackBinary
+  → toMessagePackChannel(ch)          // src/shared/messagepack/binary-ipc.ts:118
+  → 直接拼 `${ch}:msgpack` → 发送     // 不查任何表
+```
+
+名单管的是「payload 用什么编码」，不管「哪些通道会被调用」。壳侧也不靠它分派
+（`bridge_invoke` 先剥 `:msgpack` 再按裸名匹配）。所以「不在表里 ⇒ 没人调」这条推理链
+从头就是断的，而每一轮报告都在用它。
+
+**补扫之后**（`ipc-gap-scan.mjs` 第 5 段，扫 `.invoke('…')` 字面量）：
+
+```
+分母外 invoke 通道   40 条
+其中壳侧未处理       37 条
+  launcher:*        20   ← T-072 多窗口
+  clipboard:*        8   ← T-072
+  file-search:*      5   ← T-072
+  main-window:*      2   ← T-073（--hidden 语义也卡在这）
+  app:*login-item*   2   ← 本次补掉
+```
+
+⇒ 之前那句「除了已裁断的宠物三条，渲染层会真正调用的通道已经补齐」**是错的**，
+少算了 37 条，只是这 37 条里 35 条属于还没做的窗口体系。
+
+### 实现（`login_item.rs` + `tauri-plugin-autostart`）
+
+Windows 上落 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，
+值名取 productName `Wishful Work` —— T-053 改名顺带把两个仓的开机项隔离开了
+（正式版 `WishfulClaw` 那条互不影响）。不手写 `RegSetValueExW`：那是没法单测的 unsafe，
+而插件把「写 / 删 / 查」都做完了。
+
+三个形状不能想当然：
+
+| 点 | 正确做法 | 写错的后果 |
+|---|---|---|
+| `get` 的返回 | **裸布尔** | 返回 `{enabled}` ⇒ 开关永远显示为开 |
+| `set` 的返回 | **应用后回读**的真实状态 | 返回入参 ⇒ 写失败时开关还在撒谎 |
+| 入参非布尔 | 忽略 + 回读 + 记日志 | 回 `Err` ⇒ msgpack 线编码成 `{error}` 值，渲染端拿到 `undefined` |
+
+第三条是实测出来的，不是推的：先写 `Err` 后跑 CDP，`window.api.invoke` 拿到的确实是
+`undefined`（`bridge_invoke` 的 `(MessagePack, Err)` 分支回 `Ok(encode_mp(&error_value(..)))`），
+而 `RuntimePanel` 用 `osEnabled !== checked` 比较，开关会落到一个假值上。
+
+### 启动自愈（③）真验了，不是「代码里写了就算」
+
+注册表那条是**一条写死的命令行快照**，不是对我们配置的引用。所以 exe 换路径
+（T-053 把 exe 改成 `wishful-work.exe`，老条目现在指向不存在的文件）或条目建于该功能之前，
+都只能靠每次启动重写纠正 —— 否则用户开机什么也得不到，而开关显示「开」。
+
+判据刻意做成两段（中间必须真重启）：
+
+```
+arm     : CDP 打开自启 → reg add 把值改成 C:\definitely-not-here\wishful-work.exe
+重启壳
+verify  : reg query 确认值已改回 D:\...\target\debug\wishful-work.exe → 关回自启 → 值消失
+```
+
+两段都 PASS。只在**已开启**时重写，不替用户创建他没要求的自启项。
+
+### 没做到（明确挂起，不算完成）
+
+**`--hidden` 没写进条目。** 主仓 `applyLoginItem(openAtLogin, hideWindow)` 会把
+`--hidden` 拼进注册表命令行（`main-window-config.ts:137`），实现「开机自启但不弹窗」。
+本仓卡在两处：① `hideWindowOnLaunch` 存在 `main-window-config.json`，读它的
+`main-window:*` 整组通道还没迁（T-073 那批）；② 壳没有 `--hidden` 启动语义。
+且 `tauri-plugin-autostart` 的命令行参数在 `init` 时定死、改不了 —— 等 `main-window:*`
+落地时必须换成能带参数的写入口。现在的实际行为是：自启会正常弹窗。
+
+### 判据（可复跑）
+
+```powershell
+node .wishful-claw/notes/login-item-check.mjs                     # 7/7 PASS
+node .wishful-claw/notes/login-item-reconcile-check.mjs arm       # 篡改条目
+# 重启 dev 壳
+node .wishful-claw/notes/login-item-reconcile-check.mjs verify    # 自愈 + 收尾
+```
+
+`login-item-check.mjs` 七项：裸布尔 / 与注册表一致 / `set(true)` 回读 true /
+注册表出现值 / `set(false)` 回读 false / 值删除 / 非布尔回读真实状态。
+**末尾一定关回并回读确认** —— 不能让开发机开机自启一个 debug 壳。
+
+`cargo test`：**233 passed / 0 failed**，新增 `parse_bool_accepts_wire_shapes`、
+`parse_bool_reads_wrapped_object`（裸 bool / 整数 1,0 / `{enabled}` / 无关键不被误读）。
+
+### 踩坑
+
+- `execFileSync('reg', …)` 不吞 `stderr` 时，值不存在那一下的「系统找不到指定的注册表项」
+  会被 PowerShell 当成 `NativeCommandError` —— 脚本两项全 PASS 却以 `1` 退出。
+- 我先把需求写成 **T-097**，写文档时才发现 **T-070 就是这个需求**。
+  见下节「编号纠错记录」的第二条。
+
+---
+
 ## 编号纠错记录
 
 `clipboard.rs` 初版写的 `T-070` 是错的 —— **T-070 已被「登录自启」占用**。全仓编号 T-001 ~ T-073 已占满，本轮实际用的是 **T-074**。
 
 **固化**：写需求编号前必须跑一遍去重排序确认最大值，不能顺手写。
 
+**2026-11-06 又犯了一次**：登录自启我先写成 T-097，写文档时才发现 **T-070 就是这条需求**
+（`docs/PROGRESS.md` 里一直开着 ⬜）。教训不是「再仔细点」，而是：**动手前先查登记表，
+查的是「这件事有没有已经被登记过」，不是「最大编号是多少」** —— 只查最大值必然重复立项。
+
 ```powershell
+# 先按关键词查有没有已登记的同类需求
+Select-String -Path docs\PROGRESS.md,docs\tauri-shell-gap-analysis.md -Pattern "登录自启|login-item"
+# 再确认新编号不撞车
 Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-(\d{3})" -AllMatches |
   ForEach-Object { $_.Matches } | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique
 ```
@@ -1867,6 +2138,12 @@ Select-String -Path docs\*.md,docs\progress\*.md,src\tauri\src\*.rs -Pattern "T-
 
 ## 遗留
 
+- **T-070 的 `--hidden` 一段挂起**：等 `main-window:*` 通道 + `--hidden` 启动语义落地后，
+  `login_item.rs` 要换成能带参数的写入口（插件参数定死，改不了）。现在自启会正常弹窗。
+- **分母外 35 条**（`launcher:*` 20 / `clipboard:*` 8 / `file-search:*` 5 / `main-window:*` 2）
+  跟着 T-072 / T-073 走，不是本次遗留。
+- **事件方向的同类盲区没人扫**：`events.rs` 的 `MESSAGEPACK_EVENTS` 只决定 payload 编码，
+  渲染层 `on(...)` 订阅名可以随便写；`reverse.rs` 的 worker method 名同样没有机器化对账。
 - `clipboard:*` 其余 6 条（`get-history` / `get-config` / `copy` / `delete` / `toggle-pin` / `clear` / `update-config` / `hide`）**属于剪贴板窗口**，随 T-072 多窗口一起做 —— 窗口都没有，补了没有消费方。
 - `decode_rgba` 零尺寸守卫无覆盖（见上）。
 - `docs/PROGRESS.md` 已登记 T-074。

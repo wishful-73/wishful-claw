@@ -224,3 +224,78 @@ fn config_set_refuses_to_touch_corrupt_file() {
     let after = std::fs::read_to_string(dir.join("settings").join("general.json")).unwrap();
     assert_eq!(after, original, "损坏文件被改写了，用户数据没保住");
 }
+
+// ─────────────────────── THIN_FORWARDERS 表级守卫（T-095） ───────────────────────
+
+/// 表里不能有重复的 channel key。
+///
+/// 分发是 `iter().find(...)`，**先命中的赢**。同一 channel 写两遍时后一条永远
+/// 走不到，而且没有任何报错 —— 改完一条语义发现「怎么没生效」，实际是被前面
+/// 那条旧的吃掉了。这张表历史上就因为「同名分支」出过这种问题。
+#[test]
+fn thin_forwarders_have_no_duplicate_channels() {
+    let mut seen = std::collections::HashSet::new();
+    for (channel, _, _) in THIN_FORWARDERS {
+        assert!(
+            seen.insert(*channel),
+            "THIN_FORWARDERS 里 {channel} 出现了不止一次，后一条会被静默遮蔽"
+        );
+    }
+}
+
+/// 技能面板六条必须都在表里，且指向正确的 worker 方法。
+///
+/// 挡的是两种真实发生过的错法：
+/// 1. **漏加** —— channel 一路落到 `guess_worker_method` 兜底，猜错就静默失败；
+/// 2. **猜名字** —— 例如把 `skills:list-files` 映射成 `skills/list_files`，
+///    worker 那边根本没有这个方法。
+#[test]
+fn skills_channels_map_to_registered_worker_methods() {
+    let expected = [
+        ("skills:list", "skills/list"),
+        ("skills:read", "skills/read"),
+        ("skills:list-files", "skills/list-files"),
+        ("skills:delete", "skills/delete"),
+        ("skills:add-from-folder", "skills/add-from-folder"),
+        ("skills:save", "skills/save"),
+        ("skills:set-enabled", "skills/set-enabled"),
+    ];
+    for (channel, method) in expected {
+        let row = THIN_FORWARDERS
+            .iter()
+            .find(|(ch, _, _)| *ch == channel)
+            .unwrap_or_else(|| panic!("{channel} 不在 THIN_FORWARDERS 里，会落到兜底猜测"));
+        assert_eq!(row.1, method, "{channel} 的目标方法名不对");
+    }
+}
+
+
+// ─────────────────── web:fetch-rendered 的 URL 闸门（T-096） ───────────────────
+
+/// 只放行带主机名的 http(s)。挡的是主仓 `isRenderableHttpUrl` 挡掉的那批：
+/// `file://` 能读本机文件、`javascript:` 直接执行、自定义 scheme 能拉起别的应用。
+/// 这条 URL 会被原样取出网，闸门漏一个就等于开后门。
+#[test]
+fn renderable_url_rejects_non_http_schemes() {
+    assert!(!is_renderable_http_url("file:///C:/Windows/win.ini"));
+    assert!(!is_renderable_http_url("javascript:alert(1)"));
+    assert!(!is_renderable_http_url("data:text/html,<h1>x</h1>"));
+    assert!(!is_renderable_http_url("oc-media://local/x.png"));
+    assert!(!is_renderable_http_url(""));
+    assert!(!is_renderable_http_url("   "));
+    // 只有 scheme 没有主机名，取出去也是个错，不如在这里挡掉。
+    assert!(!is_renderable_http_url("http://"));
+    assert!(!is_renderable_http_url("https://"));
+}
+
+#[test]
+fn renderable_url_accepts_real_search_urls() {
+    assert!(is_renderable_http_url("https://www.baidu.com/s?wd=tauri"));
+    assert!(is_renderable_http_url("http://example.com/"));
+    // 大小写不敏感 —— 浏览器把 scheme 规范成小写，渲染层传上来的不一定。
+    assert!(is_renderable_http_url("HTTPS://github.com/search?q=tauri"));
+    // 前后空白要容忍，内部的空白不行（要么是拼错的 URL，要么是想注入 header）。
+    assert!(is_renderable_http_url("  https://a.b/c  "));
+    assert!(!is_renderable_http_url("https://a.b/c d"));
+}
+

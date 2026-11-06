@@ -25,9 +25,21 @@ const SHELL_DIR = join(REPO, 'src', 'tauri')
 const PORT = Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5273)
 const DEV_URL = `http://127.0.0.1:${PORT}`
 
+/**
+ * T-091：worker 构建配置，**必须和壳实际加载的那一份一致**。
+ *
+ * 坑在这里：`worker.rs:resolve_worker_path` 自 T-031 起按 `["Release", "Debug"]` 顺序找，
+ * 而本脚本原来只跑裸 `dotnet build`（默认 Debug）。于是只要 `bin/Release` 里留着一份
+ * 旧产物，壳永远加载 Release，**开发时改的 C# 代码一次都没生效过**——表现为
+ * 「改了没反应」「验证脚本测的是旧逻辑」。T-090 的 locator 修复就因此白验了两轮。
+ *
+ * 现在两边对齐到 Release（与壳的优先级一致），并显式通过 WISHFUL_CLAW_WORKER_PATH
+ * 指定绝对路径，避免壳再去猜。想切 Debug 就 `WISHFUL_CLAW_WORKER_CONFIG=Debug`。
+ */
+const WORKER_CONFIG = process.env.WISHFUL_CLAW_WORKER_CONFIG ?? 'Release'
+
 /** dotnet 不在 PATH 里是常态，先用绝对路径。 */
-const DOTNET = [
-  'C:\\Program Files\\dotnet\\dotnet.exe',
+const DOTNET = [  'C:\\Program Files\\dotnet\\dotnet.exe',
   'C:\\Program Files (x86)\\dotnet\\dotnet.exe'
 ].find((p) => existsSync(p)) ?? 'dotnet'
 
@@ -130,19 +142,29 @@ process.on('SIGTERM', () => shutdown(0))
 
 async function main() {
   // ── 1. worker ──
+  const workerExe = join(
+    REPO, 'src', 'runtime', 'WishfulClaw.Worker', 'bin', WORKER_CONFIG, 'net11.0', 'WishfulClaw.Worker.exe'
+  )
   if (noBuild) {
-    log('跳过 dotnet build（--no-build）')
+    log(`跳过 dotnet build（--no-build），worker 用：${workerExe}`)
   } else {
-    log(`构建 C# worker：${DOTNET} build src/runtime/WishfulClaw.sln`)
+    log(`构建 C# worker（-c ${WORKER_CONFIG}）：${DOTNET} build src/runtime/WishfulClaw.sln`)
     const build = spawnSync(
       DOTNET,
-      ['build', join(REPO, 'src', 'runtime', 'WishfulClaw.sln'), '-v', 'quiet', '--nologo'],
+      ['build', join(REPO, 'src', 'runtime', 'WishfulClaw.sln'), '-c', WORKER_CONFIG, '-v', 'quiet', '--nologo'],
       // T-051：编译也走消毒后的环境 —— MSBuild 会跑目标、目标会起 C# 进程
       { cwd: REPO, stdio: 'inherit', env: sanitizeChildEnv() }
     )
     if (build.status !== 0) {
-      throw new Error(`worker 构建失败（exit ${build.status}）`)
+      // 最常见的原因不是代码错，而是上一轮的 worker 还挂在那个 exe 上（Windows 文件锁）。
+      throw new Error(
+        `worker 构建失败（exit ${build.status}）。若报 MSB3021/MSB3027 之类的文件占用，` +
+          `先关掉还在跑的 wishful-work 实例再重试。`
+      )
     }
+  }
+  if (!existsSync(workerExe)) {
+    throw new Error(`找不到 worker 可执行文件：${workerExe}（构建配置 ${WORKER_CONFIG}）`)
   }
 
   // ── 2. 前端服务：有就复用，没有才起 ──
@@ -184,7 +206,9 @@ async function main() {
     stdio: 'inherit',
     env: sanitizeChildEnv({
       WISHFUL_CLAW_DEV_URL: DEV_URL,
-      WISHFUL_CLAW_CDP_PORT: cdpPort
+      WISHFUL_CLAW_CDP_PORT: cdpPort,
+      // T-091：显式钉死 worker 路径，不再依赖 worker.rs 的 Release/Debug 探测顺序。
+      WISHFUL_CLAW_WORKER_PATH: workerExe
     }),
     shell: process.platform === 'win32'
   })

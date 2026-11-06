@@ -50,8 +50,26 @@ public static partial class DbMessageTools
 
     /// <summary>
     /// Lightweight locator index — returns all messages with only id/role/content/createdAt/sortOrder
-    /// (no meta/usage). Used by the right-side AssistantReplyRail to render conversation turn markers.
+    /// plus three meta flags. Used by the right-side AssistantReplyRail to render conversation turn markers.
     /// </summary>
+    /// <remarks>
+    /// <para><b>T-090 修复了一个静默失效</b>：这里原来用 <see cref="EntityMappers.MapMessage"/> 读一行只
+    /// SELECT 了 7 列的结果集，而它按列名读 <c>meta</c> / <c>usage</c> —— <c>GetOrdinal</c> 直接抛，
+    /// 又被下面的空 <c>catch</c> 吞掉，于是<b>任何会话都恒返回空数组</b>，右侧回合栏一直是空的。
+    /// 主仓同源同 bug。现在改成显式构造 <see cref="MessageRow"/>，不再依赖全列映射。</para>
+    ///
+    /// <para><b>为什么不是「把 meta 列补进 SELECT」</b>：本仓 dev 库里 1275 行消息的 <c>meta</c>
+    /// 合计 99.8 MB（老格式把 <c>segments</c> 内嵌在 meta 里），<c>content</c> 才 1.18 MB。
+    /// 这条通道每次切会话都会跑一次，原样搬 meta 就是单次几十 MB 的载荷。
+    /// 右侧栏真正需要的只有 <c>compactSummary</c> / <c>compactBoundary</c> / <c>compressionStatus</c>
+    /// 三个标记位（见 <c>locator-utils.ts</c> 的 <c>shouldShowAssistantRailMarker</c> 与
+    /// <c>estimateLocatorRowHeight</c>），所以在 SQL 里用 <c>instr</c> 判存在性，
+    /// 命中时才拼一个只含这几个键的精简 meta。</para>
+    ///
+    /// <para>窗口内消息在前端会被 <c>messages</c> 的全量行覆盖（<c>useMessageListData.ts</c> 的
+    /// <c>messageLocatorSources</c> 合并逻辑），所以精简 meta 只影响窗口外的行 —— 这正是
+    /// locator 存在的意义。</para>
+    /// </remarks>
     public static WorkerResponse ListLocator(JsonElement parameters)
     {
         try
@@ -60,18 +78,69 @@ public static partial class DbMessageTools
             DbClient.EnsureInitialized(parameters);
             var db = DbClient.GetClient(parameters);
 
-            var entities = db.Query(
-                "SELECT id, session_id, role, content, created_at, updated_at, sort_order FROM messages WHERE session_id = @sid ORDER BY sort_order ASC",
-                EntityMappers.MapMessage,
+            // 三个标记位用 instr 判原始 JSON 里有没有这个键名，不把 meta 本体取出来。
+            //
+            // ⚠️ 必须包 COALESCE：SQLite 的 `instr(NULL, x)` 返回 NULL，而 `NULL > 0` 仍是 NULL。
+            // 本仓 dev 库 1275 行里 582 行的 meta 是 NULL（纯文本消息不写 meta），
+            // 少了 COALESCE 就会在 GetInt64 上抛「Data is Null」，整条通道又变成空列表 ——
+            // 第一版修复正是栽在这里，实测仍是 0 行。
+            var rows = db.Query(
+                "SELECT id, session_id, role, content, created_at, updated_at, sort_order, " +
+                "  COALESCE(instr(meta, '\"compactSummary\"'), 0) > 0 AS is_summary, " +
+                "  COALESCE(instr(meta, '\"compactBoundary\"'), 0) > 0 AS is_boundary, " +
+                "  COALESCE(instr(meta, '\"compressionStatus\"'), 0) > 0 AS is_compression " +
+                "FROM messages WHERE session_id = @sid ORDER BY sort_order ASC",
+                (r) => new MessageRow
+                {
+                    Id = r.GetString("id"),
+                    SessionId = r.GetString("session_id"),
+                    Role = r.GetString("role"),
+                    Content = r.GetString("content"),
+                    CreatedAt = r.GetInt64("created_at"),
+                    UpdatedAt = r.GetNullableInt64("updated_at"),
+                    SortOrder = r.GetInt32("sort_order"),
+                    Meta = BuildLocatorMeta(
+                        r.GetInt64("is_summary") != 0,
+                        r.GetInt64("is_boundary") != 0,
+                        r.GetInt64("is_compression") != 0)
+                },
                 new SqliteParameter("@sid", sessionId));
 
-            var rows = entities.Select(MessageRow.FromEntity).ToList();
             return WorkerResponse.Json(rows, InfrastructureJsonContext.Default.ListMessageRow);
         }
-        catch
+        catch (Exception ex)
         {
-            return WorkerResponse.Json(new List<MessageRow>(), InfrastructureJsonContext.Default.ListMessageRow);
+            // 不再静默：这条通道坏掉的表现是「右侧回合栏空了」，肉眼看不出来是 bug 还是没数据。
+            WorkerLog.Error($"DbMessageTools.ListLocator failed: {ex.Message}");
+            return WorkerResponse.Error(ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 拼 locator 行的精简 meta（只含三个标记位）。三个都没命中时返回 <c>null</c> ——
+    /// 与「库里这行本来就没 meta」同形，渲染层两侧都按 <c>undefined</c> 处理。
+    /// </summary>
+    private static string? BuildLocatorMeta(bool isSummary, bool isBoundary, bool isCompression)
+    {
+        if (!isSummary && !isBoundary && !isCompression) return null;
+
+        var sb = new System.Text.StringBuilder(64);
+        sb.Append('{');
+        var first = true;
+        if (isSummary) { sb.Append("\"compactSummary\":true"); first = false; }
+        if (isBoundary)
+        {
+            if (!first) sb.Append(',');
+            sb.Append("\"compactBoundary\":true");
+            first = false;
+        }
+        if (isCompression)
+        {
+            if (!first) sb.Append(',');
+            sb.Append("\"compressionStatus\":true");
+        }
+        sb.Append('}');
+        return sb.ToString();
     }
 
     /// <summary>

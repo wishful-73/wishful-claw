@@ -161,18 +161,109 @@ public static class SessionConversationManager
 
         // 先收集再删：`ConcurrentDictionary` 遍历时改动虽然是安全的（枚举器是快照语义），
         // 但那是实现细节，不该靠它。收集一遍不贵 —— 这条路径每 10 分钟才走一次。
-        var doomed = new List<string>();
+        var candidates = new List<EvictionCandidate>(_sessions.Count);
         foreach (var pair in _sessions)
         {
             if (IsProtectedKey(pair.Key)) continue;
-            if (pair.Value.IdleMilliseconds < IdleEvictionMs) continue;
-            doomed.Add(pair.Key);
+            candidates.Add(new EvictionCandidate(pair.Key, pair.Value.IdleMilliseconds));
         }
 
-        foreach (var key in doomed)
+        // T-080：后台时钟**只走时间闸**，不砍容量。理由见方法注释。
+        foreach (var doomed in SelectEvictions(candidates, IdleEvictionMs, maxRetained: 0))
         {
-            Evict(key);
+            Evict(doomed.Key, doomed.Reason);
         }
+    }
+
+    /// <summary>一个待判定是否淘汰的会话。</summary>
+    internal readonly struct EvictionCandidate
+    {
+        public EvictionCandidate(string key, double idleMilliseconds)
+        {
+            Key = key;
+            IdleMilliseconds = idleMilliseconds;
+        }
+
+        public string Key { get; }
+        public double IdleMilliseconds { get; }
+    }
+
+    /// <summary>一条淘汰决定，连同**它为什么被淘汰**。</summary>
+    internal readonly struct EvictionDecision
+    {
+        public EvictionDecision(string key, string reason)
+        {
+            Key = key;
+            Reason = reason;
+        }
+
+        public string Key { get; }
+
+        /// <summary>`idle`（闲置超时）或 `capacity`（容量超出）。</summary>
+        public string Reason { get; }
+    }
+
+    /// <summary>
+    /// T-080：淘汰决策的纯函数内核 —— 不碰 static 字典、不读时钟、不写日志。
+    ///
+    /// 为什么要抽出来：`Sweep` / `SweepIdle` 原先各自内联一套判定，**两套都没有测试**。
+    /// 而这里的判据全是「差一个」型错误的高发区 —— `overflow` 的 `+1`、排序方向、
+    /// 时间闸与容量闸的先后。写进 static 字典里就只能靠起进程跑两小时去验。
+    ///
+    /// 语义（与 T-040 原实现逐条等价）：
+    /// - `candidates` 必须**已排除** keepKey 与受保护前缀，否则会误淘汰正在用的会话；
+    /// - 第一档：`idle >= idleEvictionMs` 一律淘汰，原因 `idle`；
+    /// - 第二档：仅当 `maxRetained > 0` 时生效。`retained = 幸存者 + keepKey(1)`，
+    ///   超出部分按**最久未访问**（idle 大的先）砍，原因 `capacity`。
+    ///
+    /// ⚠️ `+ 1` 是 keepKey 自己，**不含受保护项**（`__subagent__` / `__goal__` /
+    /// `__default__`）。也就是说受保护项不占容量预算 —— 这是 T-040 的既有口径，
+    /// 本轮只做可测化、不趁机改行为。它们本来就由各自执行器在结束时显式 `Remove`。
+    /// </summary>
+    internal static List<EvictionDecision> SelectEvictions(
+        IReadOnlyList<EvictionCandidate> candidates,
+        double idleEvictionMs,
+        int maxRetained
+    )
+    {
+        var decisions = new List<EvictionDecision>();
+        if (candidates.Count == 0)
+        {
+            return decisions;
+        }
+
+        var survivors = new List<EvictionCandidate>(candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            if (candidate.IdleMilliseconds >= idleEvictionMs)
+            {
+                decisions.Add(new EvictionDecision(candidate.Key, "idle"));
+            }
+            else
+            {
+                survivors.Add(candidate);
+            }
+        }
+
+        if (maxRetained <= 0)
+        {
+            return decisions;
+        }
+
+        var overflow = survivors.Count + 1 - maxRetained;
+        if (overflow <= 0)
+        {
+            return decisions;
+        }
+
+        // 最久未访问的先砍：idle 大 = 更久没碰过。
+        survivors.Sort(static (a, b) => b.IdleMilliseconds.CompareTo(a.IdleMilliseconds));
+        for (var i = 0; i < overflow && i < survivors.Count; i++)
+        {
+            decisions.Add(new EvictionDecision(survivors[i].Key, "capacity"));
+        }
+
+        return decisions;
     }
 
     /// <summary>
@@ -195,44 +286,19 @@ public static class SessionConversationManager
             return;
         }
 
-        var candidates = new List<KeyValuePair<string, SessionConversation>>(_sessions.Count);
+        var candidates = new List<EvictionCandidate>(_sessions.Count);
         foreach (var pair in _sessions)
         {
             if (pair.Key == keepKey) continue;
             if (IsProtectedKey(pair.Key)) continue;
-            candidates.Add(pair);
+            candidates.Add(new EvictionCandidate(pair.Key, pair.Value.IdleMilliseconds));
         }
 
-        if (candidates.Count == 0)
+        // T-080：判定逻辑抽到 `SelectEvictions`（纯函数，可单测）。
+        // 这里只负责「取快照 → 按决定执行」，不再内联一套必须靠起进程才能验的判据。
+        foreach (var doomed in SelectEvictions(candidates, IdleEvictionMs, MaxRetainedSessions))
         {
-            return;
-        }
-
-        // 第一档：闲置超时
-        var survivors = new List<KeyValuePair<string, SessionConversation>>(candidates.Count);
-        foreach (var pair in candidates)
-        {
-            if (pair.Value.IdleMilliseconds >= IdleEvictionMs)
-            {
-                Evict(pair.Key);
-            }
-            else
-            {
-                survivors.Add(pair);
-            }
-        }
-
-        // 第二档：仍然超出容量，按最久未访问砍
-        var overflow = survivors.Count + 1 - MaxRetainedSessions;
-        if (overflow <= 0)
-        {
-            return;
-        }
-
-        survivors.Sort(static (a, b) => b.Value.IdleMilliseconds.CompareTo(a.Value.IdleMilliseconds));
-        for (var i = 0; i < overflow && i < survivors.Count; i++)
-        {
-            Evict(survivors[i].Key);
+            Evict(doomed.Key, doomed.Reason);
         }
     }
 
@@ -243,13 +309,16 @@ public static class SessionConversationManager
             || key == "__default__";
     }
 
-    private static void Evict(string key)
+    private static void Evict(string key, string reason)
     {
         if (_sessions.TryRemove(key, out _))
         {
+            // T-080：reason 必须是实参。原来这里写死 `reason=idle`，
+            // 容量淘汰（用户一天开了十几个会话）也记成 idle —— 排查时会被
+            // 引到「闲置了两小时」上去，而那根本不是当时发生的事。
             WorkerLog.Warn(
                 $"session conversation evicted key={key} resident={_sessions.Count} " +
-                $"reason=idle (T-040)");
+                $"reason={reason} (T-040)");
         }
     }
 }

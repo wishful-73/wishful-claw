@@ -31,8 +31,21 @@
  * See docs/tauri-memory-report.md §5.13 for the measurement that led here.
  */
 
-/** Cap on retained timeline entries. ~1000 measures accrue per session switch. */
-const MAX_TIMELINE_ENTRIES = 20_000
+/**
+ * Cap on retained timeline entries.
+ *
+ * Sizing matters, so here is the arithmetic. A retained entry costs ~0.84 KB
+ * (499,372 entries ≈ 418 MB, measured). The guard only trims when the cap is
+ * crossed, so memory is a **sawtooth**: it climbs to `cap × 0.84 KB` and drops
+ * back. Cap 20,000 → a ~17 MB swing, which is enough to make a slope-based
+ * regression gate (scripts/memory-regression.mjs) red when nothing is actually
+ * leaking — a flaky gate trains people to ignore it.
+ *
+ * 8,000 → ~6.7 MB swing, and at ~420 measures per session switch it trims
+ * roughly every 19 switches. Trimming is O(entries) over a small array, so the
+ * cost is irrelevant next to a render pass.
+ */
+const MAX_TIMELINE_ENTRIES = 8_000
 
 /** Safety valve: how often to sample, at most. */
 const SAMPLE_INTERVAL_MS = 3000

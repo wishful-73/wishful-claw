@@ -70,6 +70,24 @@ try
         TimeSpan.FromMinutes(1),
         TimeSpan.FromMinutes(10));
 
+    // T-101：spill 落盘目录的保留期清理。
+    //
+    // SpillStore 只写不删，一次超过内联上限的工具输出就在 spill/session-*/ 留下一个文件，
+    // 全仓没有任何回收入口 —— 实测数据目录里 spill/ 已积到 213 MB（整库 1.75 GB 的 12%）。
+    // 按 mtime 老化而不是按体积淘汰：体积淘汰会误删活跃会话刚写下的取回目标。
+    // 保留期 30 天，放在启动时扫一次：清理只是遍历目录，失败也只记警告，
+    // 绝不能让一次 IO 异常挡住 worker 起来。
+    try
+    {
+        var pruned = SpillMaintenance.Prune(TimeSpan.FromDays(30));
+        if (!pruned.IsEmpty)
+            WorkerLog.Info(pruned.ToString());
+    }
+    catch (Exception ex)
+    {
+        WorkerLog.Warn($"spill prune failed: {ex.GetType().Name}: {ex.Message}");
+    }
+
     await WorkerHost.CreateDefault(endpoint).RunAsync();
     return 0;
 }

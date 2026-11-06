@@ -2539,7 +2539,53 @@ EXIT=1
 
 ---
 
+## T-101【P2 磁盘】spill 落盘只写不删 —— 213 MB 没有任何回收路径
+
+### 事实
+
+`SpillStore.SaveText`（`src/runtime/WishfulClaw.Agent/Spill/SpillStore.cs:24`）每遇到一次超过内联上限的
+工具输出，就在 `spill/session-<sha256>/` 下 `CreateNew` 一个文件。全仓搜 `spill`，只有三种命中：
+写（`SaveText`）、读回提示（`BuildRetrievalHint`）、测试。**没有删除、没有保留期、没有体积上限。**
+
+实测数据目录（1.75 GB）：
+
+| 子目录 | 体积 | 说明 |
+|---|---|---|
+| `index.db` | 925 MB | 会话库，含 base64 图片 |
+| `spill/` | **213 MB** | **只增不减**，占整库 12% |
+| `logs/` | 5.4 MB | 35 个文件 |
+
+### 修法
+
+- 新增 `SpillStore.Prune(TimeSpan retention)`，对外只暴露 `SpillMaintenance.Prune`——
+  落盘路径的口径（会话目录、独占创建、权限收紧）不该被外部绕开。
+- **按 mtime 老化，不按体积淘汰**：体积淘汰会误删活跃会话刚写下的取回目标，
+  模型下一次 `Read(file_path:)` 直接落空，比不清理更糟。
+- 只扫 `spill/session-*`；删空的会话目录一并回收；单文件失败只计入 `Failures`，
+  枚举失败直接返回空结果——清理永远不该让启动失败。
+- 接在 worker 启动（`Program.cs`，`RunAsync` 之前）：保留期 30 天，`IsEmpty` 不打日志，异常只 WARN。
+
+### 验证
+
+```
+PASS: a spill file older than the retention window is removed
+PASS: a spill file inside the retention window is kept
+PASS: the prune result reports the deleted file and its bytes
+PASS: a session dir that still holds fresh files is not removed
+PASS: prune never touches entries outside session-* dirs
+PASS: a session dir emptied by prune is removed
+PASS: the prune result reports the removed session dir
+PASS: a negative retention is rejected instead of deleting everything
+Goal regression tests passed: 343        EXIT=0
+```
+
+worker 编译：`dotnet build … -p:BaseOutputPath=…\.wishful-claw\build-check\workerbin\` → **0 错误**
+（运行中的 worker 锁着默认输出目录，不杀它，换输出路径）。
+
+---
+
 ## 遗留
+
 
 - **T-070 的 `--hidden` 一段挂起**：等 `main-window:*` 通道 + `--hidden` 启动语义落地后，
   `login_item.rs` 要换成能带参数的写入入口（插件参数定死，改不了）。现在自启会正常弹窗。

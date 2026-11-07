@@ -11,6 +11,8 @@
     "dev": "electron-vite dev",
     "dev:full": "dotnet build src/runtime/WishfulClaw.sln && electron-vite dev",
     "dev:tauri": "node scripts/dev-tauri.mjs",
+    "build:tauri": "node scripts/build-tauri.mjs",
+    "build:tauri:bundle": "node scripts/build-tauri.mjs --bundle",
     "mem:check": "node scripts/memory-regression.mjs",
     "build:frontend:tauri": "node scripts/build-frontend-tauri.mjs",
     "build:frontend:tauri:map": "node scripts/build-frontend-tauri.mjs --sourcemap",
@@ -196,6 +198,7 @@
   },
   "devDependencies": {
     "@electron-toolkit/tsconfig": "^1.0.1",
+    "@tauri-apps/cli": "^2.12.4",
     "@types/node": "^22.0.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",

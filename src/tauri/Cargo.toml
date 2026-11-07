@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 # 官方脚手架由 `tauri build` 自动传 `--features custom-protocol`，本仓是直接
 # 调 `cargo build`，所以必须在这里显式声明。
 custom-protocol = ["tauri/custom-protocol"]
+# devtools：让 `pane:devtools` 编得进去。debug 构建默认带，release 默认不带。
+devtools = ["tauri/devtools"]
 
 [dependencies]
 tauri = { version = "2", features = ["unstable", "tray-icon", "image-ico"] }

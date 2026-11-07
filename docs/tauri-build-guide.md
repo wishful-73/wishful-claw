@@ -1,0 +1,213 @@
+# Tauri 壳打包指南（T-140）
+
+> **首次打通时间**：2026-11-07 20:25。
+>
+> **状态**：✅ 已实测产出可安装的 NSIS 安装器，安装后独立启动、worker 正常拉起、前端加载内嵌资产。
+>
+> **本文解决什么**：本仓到 2026-11-07 为止**从来没打出过一次安装包**，所有验证都在 `cargo build` 的 debug exe 上。这份文档记录「第一次真打包」踩到的全部坑，以及唯一正确的入口。
+
+---
+
+## 1. 一句话用法
+
+```powershell
+npm run build:tauri          # 只出 exe，快速验证
+npm run build:tauri:bundle   # 出 NSIS 安装器
+```
+
+产物：
+
+| 产物 | 路径 |
+|---|---|
+| exe | `.wishful-claw/build-check/release/wishful-work.exe`（10.72 MB） |
+| 安装器 | `.wishful-claw/build-check/release/bundle/nsis/Wishful Work_1.0.6_x64-setup.exe`（11.85 MB） |
+| 安装后布局 | `<安装目录>\wishful-work.exe` + `<安装目录>\worker\WishfulClaw.Worker.exe` |
+
+> 安装器 11.85 MB < worker 18.47 MB 是**正常的**：AOT 原生码可压缩性好。别拿体积判断 worker 有没有打进去 —— 要验证就静默安装后看文件（见 §4）。
+
+---
+
+## 2. 三个人为坑（不修就打包失败或打出假包）
+
+### 坑 1：`beforeBuildCommand` 的相对路径基准是 `<repo>/src`，不是仓库根，也不是 `src/tauri`
+
+**实测**：写 `node ../../scripts/build-frontend-tauri.mjs` → 解析成 `D:\claw\scripts\...`（MODULE_NOT_FOUND）。
+写 `node scripts/build-frontend-tauri.mjs` → 解析成 `D:\claw\wishful-work\src\scripts\...`。
+
+**正确**：`node ../scripts/build-frontend-tauri.mjs`
+
+**这个坑为什么危险**：`npm run dev:tauri` 完全不受影响（dev 走 vite dev server，不跑 beforeBuildCommand），所以本地开发一切正常，只有真打包才炸。
+
+### 坑 2：`tauri build` **不会**自动传 `--features custom-protocol`
+
+**实测**：`npx tauri build --no-bundle` 直接编译失败：
+
+```
+error: release 构建缺 custom-protocol feature：请用 `cargo build --release --features custom-protocol`，
+否则壳会连 devUrl 而不是加载 dist-renderer
+   --> src\main.rs:175:5
+```
+
+**正确**：`npx tauri build -- --features custom-protocol`（注意 `--` 分隔）。
+
+**这个 `compile_error!` 是好事**，别删。缺了它，release 二进制会静默去连 `devUrl`（127.0.0.1:5273），不开 dev server 就白屏 —— 而且你测出来的内存/性能全是 dev server 的代码量，不是真实产物。宁可不编，也不能编出假生产包。
+
+### 坑 3：`open_devtools()` 在没有 `devtools` feature 时会编译失败
+
+**实测**：
+
+```
+error[E0599]: no method named `open_devtools` found for reference `&tauri::Webview`
+   --> src\pane.rs:226:16
+```
+
+`debug` 构建默认带 devtools，`release` 不带。而本仓此前只跑 debug，所以从来没暴露。
+
+**修法**（已落地 `src/tauri/src/pane.rs`）：`#[cfg(feature = "devtools")]` 分支调用，另一分支返回可读错误。同时在 `Cargo.toml` 声明可选 feature `devtools = ["tauri/devtools"]`。
+
+---
+
+## 3. worker 必须用 AOT 自包含产物
+
+**这是「能装到别人电脑上」的硬前提。**
+
+| 产物 | 体积 | 依赖 | 能否分发 |
+|---|---:|---|---|
+| `bin/Release/net11.0/` | exe 0.12 MB + 21 个文件 | 本机 .NET 11 运行时 | ❌ 装到没装 .NET 的机器上直接起不来 |
+| `resources/worker/`（AOT） | 单个 exe **18.47 MB** | 无 | ✅ |
+
+`npm run build:worker:prod` 负责 AOT 编译，产物落到 `resources/worker/WishfulClaw.Worker.exe`。
+
+`build-tauri.mjs` 里有体积闸：**小于 5 MB 直接报错退出**，防止有人把 JIT 版误打进安装包。
+
+### bundle.resources 配置
+
+```json
+"bundle": {
+  "resources": {
+    "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe"
+  }
+}
+```
+
+**目标路径必须是 `worker/`**，因为 Rust 侧 `worker.rs::resolve_worker_path()` 生产分支找的是：
+
+```rust
+dir.join("worker").join(exe_name)   // exe同级/worker/
+```
+
+路径对不上，装完启动就是「找不到 worker」，界面能开但一发消息就废。
+
+> `resources` 的 key 是相对 **`tauri.conf.json` 所在目录**（`src/tauri`），所以是 `../../resources/...`。
+
+---
+
+## 4. 验收怎么验（别只看构建成功）
+
+构建成功 ≠ 装得上 ≠ 跑得起来。三步都要过。
+
+### 4.1 静默安装到临时目录
+
+```powershell
+$target = "$PWD\.wishful-claw\notes\install-test"
+& "$PWD\.wishful-claw\build-check\release\bundle\nsis\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
+```
+
+装完**必须亲眼看到这两个文件**：
+
+```
+<target>\wishful-work.exe                      10.72 MB
+<target>\worker\WishfulClaw.Worker.exe         18.47 MB   ← 这一条是 bundle.resources 生效的证据
+```
+
+### 4.2 从安装目录启动，查日志三行
+
+```powershell
+$env:WISHFULCLAW_DATA_DIR = "<临时数据目录>"
+$env:WISHFULCLAW_INSTANCE_KIND = "dev"
+& "<target>\wishful-work.exe"
+```
+
+日志里必须出现：
+
+```
+[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true）
+[worker] spawning worker: <target>\worker\WishfulClaw.Worker.exe --ipc \\.\pipe\...
+[worker] worker 就绪
+```
+
+三个判据对应三件事：
+
+| 日志 | 说明 |
+|---|---|
+| `is_dev=false, custom-protocol=true` | 加载的是**内嵌资产**，不是 dev server |
+| `spawning worker: <target>\worker\...` | 找到**随包** worker，没回退去源码树找 |
+| `worker 就绪` | 管道连上了，不是只启动了个进程 |
+
+### 4.3 2026-11-07 实测读数
+
+```
+[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true）
+[worker] spawning worker: ...\install-test\worker\WishfulClaw.Worker.exe --ipc \\.\pipe\wishful-claw-18e5c29c000c90c435ac
+[worker] worker pipe 已连接
+[worker] worker 就绪
+[main] memory role=worker pid=35748 ws=25.0MB managed=6.2MB sessions=0
+```
+
+worker ws **25.0 MB**（AOT 版），对比 Debug JIT 的 139~162 MB。界面正常渲染，无白屏。
+
+---
+
+## 5. NSIS 下载超时的绕法
+
+**症状**：
+
+```
+Downloading https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip
+failed to bundle project: `timeout: global`
+```
+
+**原因**：Tauri 首次打包要从 GitHub 拉 NSIS 和 `nsis_tauri_utils.dll`，国内网络容易超时。GitHub 本身能连通（HEAD 返回 200），是下载慢。
+
+**绕法**：手动下 zip 塞进 `%LOCALAPPDATA%\tauri\NSIS`。
+
+```powershell
+$zip = "$env:TEMP\nsis-3.13.zip"
+Invoke-WebRequest "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip" -OutFile $zip
+$root = "$env:LOCALAPPDATA\tauri\NSIS"
+Expand-Archive $zip -DestinationPath $root -Force
+# ⚠️ zip 里多一层 nsis-3.13/，要摊平到根，否则 tauri 报 "missing some files"
+Get-ChildItem "$root\nsis-3.13" -Force | Move-Item -Destination $root -Force
+Remove-Item "$root\nsis-3.13" -Recurse -Force
+```
+
+摊平后根目录下应该直接能看到 `makensis.exe`。
+
+> 摊平后第一次跑仍会打印 `Warn NSIS directory is missing some files. Recreating it.` 然后重新下载 —— **这是正常的**，它要补 `nsis_tauri_utils.dll`。补完就过了，不用再管。
+
+---
+
+## 6. 已知未做（诚实记账）
+
+| 项 | 状态 |
+|---|---|
+| 代码签名 | ❌ 未做。安装时 SmartScreen 会警告「未知发布者」 |
+| 自动更新 | ❌ 未做。Rust 壳零 `updater` 代码，`tauri-plugin-updater` 未引入 |
+| 多实例策略 | ⚠️ 单实例锁按 `data_dir` 区分。装出来的版本和 dev 壳用不同数据目录时可以并存 |
+| 4 个辅助窗口 | ❌ T-072 未做。产物早编进 `dist-renderer`，缺宿主（见 `tauri-missing-channels.md`） |
+| 卸载残留 | ⚠️ 卸载器不删 `%USERPROFILE%\.wishful-claw-tauri` 数据目录（设计如此，但要知道） |
+
+---
+
+## 7. 故障速查
+
+| 现象 | 原因 | 解法 |
+|---|---|---|
+| `Cannot find module 'D:\claw\scripts\...'` | `beforeBuildCommand` 路径基准错 | 改成 `node ../scripts/...` |
+| `release 构建缺 custom-protocol feature` | 没传 feature | `tauri build -- --features custom-protocol` |
+| `no method named open_devtools` | release 不带 devtools feature | 用 `#[cfg(feature = "devtools")]` 包起来 |
+| `failed to bundle: timeout: global` | NSIS 下载超时 | 手动塞 `%LOCALAPPDATA%\tauri\NSIS`（§5） |
+| 装完启动能开界面，一发消息就废 | worker 没进包 | 查 `<安装目录>\worker\` 有没有 exe；查 `bundle.resources` 目标路径 |
+| 装完白屏 | 缺 `custom-protocol`，去连 devUrl 了 | 查日志 `is_dev` 是不是 `false` |
+| `cargo build` 报文件占用 | 运行中的 exe 锁住了 | 默认已用 `CARGO_TARGET_DIR` 绕开；或先停 dev 壳 |
+| 构建成功但 exe 只有 19 MB（旧数据） | 前端带了 sourcemap | 用 `build:frontend:tauri` 别用 `:map` |

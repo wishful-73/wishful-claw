@@ -6,7 +6,7 @@
   "build": {
     "devUrl": "http://127.0.0.1:5273",
     "frontendDist": "dist-renderer",
-    "beforeBuildCommand": "node ../../scripts/build-frontend-tauri.mjs"
+    "beforeBuildCommand": "node ../scripts/build-frontend-tauri.mjs"
   },
   "app": {
     "withGlobalTauri": true,
@@ -18,6 +18,9 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico"]
+    "icon": ["icons/icon.ico"],
+    "resources": {
+      "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe"
+    }
   }
 }

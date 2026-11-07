@@ -223,8 +223,22 @@ pub fn handle(
         }),
         "pane:devtools" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
-            wv.open_devtools();
-            Ok(json!({ "id": id }))
+            // `open_devtools` 只在 `devtools` feature 下存在。默认（含 release）没有这个
+            // feature，直接调会 E0599 编译失败 —— 这是本仓第一次真跑 `tauri build`
+            // 才暴露出来的：此前只 debug build，debug 默认带你 devtools。
+            //
+            // 生产包里开 devtools 本来也不该有（用户拿到手没有 F12 的意义），
+            // 所以这里显式返回一个可读的错误，而不是编不进去。
+            #[cfg(feature = "devtools")]
+            {
+                wv.open_devtools();
+                Ok(json!({ "id": id }))
+            }
+            #[cfg(not(feature = "devtools"))]
+            {
+                let _ = wv;
+                Err(format!("pane:devtools 在未启用 devtools feature 的构建中不可用: {id}"))
+            }
         }),
         // ── 导航历史：wry 没有暴露 GoBack/CanGoBack，只能摸 WebView2 的 COM ──
         //

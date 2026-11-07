@@ -263,7 +263,7 @@ public static class ProviderContentHelpers
     /// 为什么需要这一道 —— S-246 的白名单闸只覆盖 base64 形态。`source.type == "url"` 在
     /// <c>OpenAIChatRequestBuilder</c> 与 <c>AnthropicMessagesInputWriter</c> 里都是直接透传：
     /// 同一个语义（「这张图能不能出门」）长了两份判据，base64 那半有闸、url 那半零闸。
-    /// 而渲染端 <c>visual-context.ts:272</c> 确实会把历史里 url 形态的块原样注入。
+    /// 而历史消息从 DB 重放时，url 形态的块会原样进请求。
     /// 一张 <c>file:///</c> / <c>oc-media://</c> 的图送到上游必然换回 400 `unsupported image`，
     /// 块又留在历史里每轮重发 ⇒ 整个会话在清空历史前不可用。
     ///

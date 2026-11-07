@@ -416,8 +416,8 @@ public sealed class FileReadTool : IToolExecutor
             writer.WriteString("type", "base64");
             writer.WriteString("mediaType", mediaType);
             writer.WriteString("data", data);
-            // 路径必须带：渲染端按它重新 hydrate 出图像（visual-context），
-            // DB 侧按它剥掉 base64、只留路径（serializeMessage → stripImagePayloads，S-224）。
+            // 路径必须带：DB 侧按它剥掉 base64、只留路径（serializeMessage → stripImagePayloads，S-224），
+            // 重开会话时渲染端再用它拼 oc-media:// 回读原图（content-renderer.tsx）。
             writer.WriteString("filePath", path);
             writer.WriteEndObject();
             writer.WriteEndObject();

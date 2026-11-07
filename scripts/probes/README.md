@@ -49,6 +49,9 @@
 | 脚本 | 用途 |
 |---|---|
 | `ipc-gap-scan.mjs` | **权威覆盖口径**：壳侧已实现 vs `MESSAGEPACK_INVOKE_CHANNELS` 分母 |
+| `ipc-gap-verify.mjs` | 上一行的**自检**：12 条已知答案 + 算术自洽，量具坏了先报错（已进 `npm test`） |
+| `soft-fail-scan.mjs` | **假成功扫描**：报 `ok:true` 但载荷里藏着 `Unsupported method` 的通道。期望「软失败 0」，有则 exit 1（T-118） |
+| `soft-fail-reverse.mjs` | 反向验证：`false` / `[]` / `null` 这类**合法的空返回值**不得被缺方法判据误伤（T-118） |
 | `audit-forwarders.cjs` | 转发器审计（带 5 条自检样本，不符即非零退出） |
 | `db-msgpack-route-check.mjs` | `:msgpack` 通道是否真穿到 worker |
 | `ipc-{payload,bigpayload,percall,only}-test.mjs` | 载荷放大与单次调用成本 |

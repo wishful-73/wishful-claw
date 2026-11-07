@@ -1,7 +1,7 @@
 # 静默失败清单（T-118）
 
 > 2026-11-07 · 本仓 `wishful-work`
-> 量具：`.wishful-claw` 里的运行时探针（CDP 9334，逐通道 invoke）
+> 量具：`scripts/probes/soft-fail-scan.mjs` + `soft-fail-reverse.mjs`（CDP 9334，逐通道 invoke）
 
 ## 0. 一句话结论
 
@@ -109,12 +109,62 @@ fn unsupported_worker_method(value: &MpValue) -> Option<String> {
 ## 5. 下次怎么复查
 
 ```powershell
-# 静态口径
+# 静态口径（不需要壳在跑）
 node scripts/probes/ipc-gap-scan.mjs
 node scripts/probes/ipc-gap-verify.mjs    # 12/12
 
 # 运行时真伪（要壳在跑、CDP 9334 通）
-node .wishful-claw/probe-rt.mjs
+node scripts/probes/soft-fail-scan.mjs        # 软失败一条都不许有，有则 exit 1
+node scripts/probes/soft-fail-reverse.mjs     # 正常通道 4/4 不得被误伤
 ```
 
+`soft-fail-scan.mjs` 的期望输出是 **`汇总：软失败 0`**。如果哪天又冒出
+`SOFT-FAIL`，说明 `bridge.rs` 的兜底段被改回去了 —— 那是回归，不是新缺口。
+
 **静态报告说「有实现」，不等于运行时真能用**；静态说「缺口」，也不等于用户会看到错误。两者都要看。
+
+---
+
+## 6. 运行时修复验证（2026-11-07 11:0x，CDP 9334 实测）
+
+### 修前（旧 exe，10:07 构建）
+
+```
+launcher:get-config        {"ok":true,"ms":12,"got":{"error":"Unsupported method: launcher/get-config"}}
+clipboard:get-config       {"ok":true,"ms":9, "got":{"error":"Unsupported method: clipboard/get-config"}}
+file-search:query          {"ok":true,"ms":8, "got":{"error":"Unsupported method: file-search/query"}}
+main-window:get-config     {"ok":true,"ms":8, "got":{"error":"Unsupported method: main-window/get-config"}}
+launcher:get-recent        {"ok":true,"ms":8, "got":{"error":"Unsupported method: launcher/get-recent"}}
+clipboard:get-history      {"ok":true,"ms":9, "got":{"error":"Unsupported method: clipboard/get-history"}}
+```
+
+`ok: true` + 业务对象里藏着一句 `error`。这就是「假成功」。
+
+### 修后（重编 exe，11:00 构建）
+
+```
+launcher:get-config        {"ok":false,"ms":12,"threw":"channel `launcher:get-config` 在壳侧没有实现（兜底猜成 `launcher/get-config`，worker 不认识）"}
+clipboard:get-config       {"ok":false,"ms":5, "threw":"channel `clipboard:get-config` 在壳侧没有实现（兜底猜成 `clipboard/get-config`，worker 不认识）"}
+file-search:query          {"ok":false,"ms":5, "threw":"channel `file-search:query` 在壳侧没有实现（兜底猜成 `file-search/query`，worker 不认识）"}
+main-window:get-config     {"ok":false,"ms":6, "threw":"channel `main-window:get-config` 在壳侧没有实现（兜底猜成 `main-window/get-config`，worker 不认识）"}
+launcher:get-recent        {"ok":false,"ms":4, "threw":"channel `launcher:get-recent` 在壳侧没有实现（兜底猜成 `launcher/get-recent`，worker 不认识）"}
+clipboard:get-history      {"ok":false,"ms":5, "threw":"channel `clipboard:get-history` 在壳侧没有实现（兜底猜成 `clipboard/get-history`，worker 不认识）"}
+```
+
+**错误信息里带了猜成的名字** —— 排查时不用再回去翻 `guess_worker_method` 的规则。
+
+### 反向验证：正常通道一个都没误伤
+
+只验证「坏的变坏了」不够，必须同时确认「好的没被改坏」。判据是
+`unsupported_worker_method` 只在**字符串以 `Unsupported method` 开头**时返回 `Some`。
+
+| 通道 | 返回 | 判定 |
+|---|---|---|
+| `app:get-login-item-settings` | `false`（布尔假值！） | ✅ `ok: true` —— 假值没被误判成失败 |
+| `log:list-files` | 2,574 字节真实文件列表 | ✅ `ok: true` |
+| `app:system-info` | 真实机器信息 | ✅ `ok: true` |
+| `cron:list` | `[]`（空数组） | ✅ `ok: true` —— 空集合没被误判 |
+
+> **`false` 和 `[]` 这两条最能说明判据是对的**：它们都是「语义上的空」，如果判据写成
+> 「返回值 falsy / 空对象就报错」就会全中招。现在的判据只认那个前缀，不猜语义。
+

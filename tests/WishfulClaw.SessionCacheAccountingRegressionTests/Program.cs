@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
 using WishfulClaw.Agent;
+using WishfulClaw.Contracts;
 
 var passed = 0;
 var failed = 0;
@@ -275,19 +276,19 @@ Check(
     $"touch resets idle time ({idleWithoutTouch:F1} -> {idleAfterTouch:F1} ms)"
 );
 
-// 8.5 受保护前缀不能被容量闸砍掉：子 agent / goal 由各自执行器显式 Remove，
-//     提前丢掉会让正在跑的子任务拿不到自己的对话。
+// 8.5 受保护前缀不能被容量闸砍掉：子 agent 由 `SubAgentExecutor` 在 `finally` 里显式
+//     Remove，覆盖所有退出路径，提前丢掉会让正在跑的子任务拿不到自己的对话。
+//     T-133 起 `__goal__` 不再属于这一档 —— 见第九节。
 SessionConversationManager.ClearAll();
 SessionConversationManager.GetOrCreate("__subagent__t133");
-SessionConversationManager.GetOrCreate("__goal__t133");
 for (var i = 0; i < 12; i++)
 {
     SessionConversationManager.GetOrCreate($"t133-guard-{i}");
 }
 var guarded = SessionConversationManager.SnapshotSizes();
 Check(
-    guarded.ContainsKey("__subagent__t133") && guarded.ContainsKey("__goal__t133"),
-    "capacity gate never evicts protected __subagent__ / __goal__ entries"
+    guarded.ContainsKey("__subagent__t133"),
+    "capacity gate never evicts protected __subagent__ entries"
 );
 
 // 8.6 `SweepIdle` 在空字典上是零成本空转（后台每 10 分钟跑一次，不能抛异常）。
@@ -321,60 +322,96 @@ Check(
 // 收尾：static 字典是进程级共享状态，不清理会污染后续用例。
 SessionConversationManager.ClearAll();
 
-// ── 九、T-133：受保护前缀是**无上限**的，两条淘汰闸都管不到 ──
+// ── 九、T-133：`__goal__` 的保护范围从「整类」收窄成「仅在跑时」 ──
 //
-// 这是本轮发现的真实缺口，不是假设：`IsProtectedKey` 把 `__subagent__` /
-// `__goal__` 从候选里排除，于是它们
-//   - 不受容量闸约束（maxRetained 只数普通会话）
-//   - 不受时间闸约束（SweepIdle 压根不收集它们）
-// 它们的释放**完全依赖各自执行器显式 Remove**。
+// 原口径（T-040）把 `__subagent__` / `__goal__` 一起划进受保护前缀，理由是
+// 「由各自执行器在结束时显式 Remove」。对 `__subagent__` 成立（清理在 `finally`，
+// 覆盖成功/失败/取消/抛异常）。对 `__goal__` **不成立**：
+// `GoalOrchestratorCompletion.cs:58/75` 只在 `isTerminal` 路径调 `DisposeEventRunState`，
+// 而 failed-but-active 的 Goal 按设计留在 `ActiveGoals` 以便 Resume ——
+// 于是失败的 Goal 既不进终态、那条 `__goal__` 会话也不被两条闸碰，**永久驻留**。
+// 一条 `__goal__` 里压着整个 Goal 的 sub-agent 历史（工具输出、读过的文件、图片）。
 //
-// `__goal__` 尤其危险：`GoalOrchestratorCompletion` 的注释写明
-// 「failed-but-active 的 Goal 留在 ActiveGoals，方便用户 Resume」——
-// 也就是说**失败的 Goal 不会走 `DisposeEventRunState`，那条 `__goal__` 会话就永远留着**。
-// 用户每失败一次 Goal 就多一条，进程活多久留多久。
+// 本轮改成第三态：**保护，但仅在运行中**。安全性已核实 —— `AgentLoop.cs:96` 注释写明
+// `__goal__` 会话不落库，`ResumeFromDb` 从 `GoalRow` 重建，对话本来就是空的。
+// 淘汰它 == 一次进程重启后点 Resume，不丢持久数据。
 //
-// 下面把这个缺口钉成用例：它现在**是绿的**，代表「当前口径如此」。
-// 如果以后改成给受保护项也加时间闸，这条会变红 —— 那时该回来改断言，
-// 而不是删掉它。留着是为了让口径变化必须经过一次有意识的选择。
+// ⚠️ 这组用例是 T-133 的口径钉子。上一轮它们断言的是「永不回收」并因此全绿；
+// 现在改成断言「空闲后可回收、运行中仍受保护」。若哪天又改回整类保护，
+// 这里必须变红 —— 口径变化必须经过一次有意识的选择。
 
 SessionConversationManager.ClearAll();
+GoalOrchestrator.ClearGoalsForTest();
 
-// 9.1 造一批「失败的 Goal」：模拟 ActiveGoals 里长期驻留的条目。
-for (var i = 0; i < 20; i++)
-{
-    SessionConversationManager.GetOrCreate($"__goal__t133-failed-{i}");
-}
+// 9.1 两个 Goal 都注册在 ActiveGoals 里，一个在跑、一个暂停。
+var runningContextId = GoalOrchestrator.RegisterGoalForTest("t133-goal-running", GoalRunStateValues.Running);
+var pausedContextId = GoalOrchestrator.RegisterGoalForTest("t133-goal-paused", GoalRunStateValues.Idle);
+
+SessionConversationManager.GetOrCreate($"__goal__{runningContextId}");
+SessionConversationManager.GetOrCreate($"__goal__{pausedContextId}");
 
 // 9.2 压上远超容量上限的普通会话，逼容量闸全力工作。
 for (var i = 0; i < 30; i++)
 {
     SessionConversationManager.GetOrCreate($"t133-bulk-{i}");
 }
+
 var afterBulk = SessionConversationManager.SnapshotSizes();
-var protectedResident = afterBulk.Keys.Count(k => k.StartsWith("__goal__", StringComparison.Ordinal));
 Check(
-    protectedResident == 20,
-    $"capacity gate never reclaims __goal__ entries even far over the cap (got {protectedResident}/20)"
+    afterBulk.ContainsKey($"__goal__{runningContextId}"),
+    "capacity gate never evicts a __goal__ whose orchestration is running"
+);
+Check(
+    !afterBulk.ContainsKey($"__goal__{pausedContextId}"),
+    "capacity gate reclaims a __goal__ that is registered but not running"
 );
 
-// 9.3 后台时间闸同样管不到它们。
+// 9.3 后台时间闸：跑着的仍然不动。`SweepIdle` 只走时间闸、不砍容量（T-080），
+//     所以这条要在没有新会话涌入的前提下验 —— 直接把仍在跑的那条留在字典里跑一遍。
 SessionConversationManager.SweepIdle();
 var afterSweep = SessionConversationManager.SnapshotSizes();
 Check(
-    afterSweep.Keys.Count(k => k.StartsWith("__goal__", StringComparison.Ordinal)) == 20,
-    "idle sweep never reclaims __goal__ entries"
+    afterSweep.ContainsKey($"__goal__{runningContextId}"),
+    "idle sweep never evicts a __goal__ whose orchestration is running"
 );
 
-// 9.4 普通会话此时必须已经被压到上限以内 —— 证明两条闸本身是工作的，
-//     缺口只在受保护项，不是闸坏了。
+// 9.4 普通会话必须已经被压到上限以内 —— 证明两条闸本身是工作的，
+//     `__goal__` 不是被闸无视，而是真的进了候选。
 var normalResident = afterSweep.Keys.Count(k => !k.StartsWith("__", StringComparison.Ordinal));
 Check(
     normalResident <= 8,
-    $"normal sessions are capped while protected ones are not (got {normalResident} normal)"
+    $"normal sessions are still capped (got {normalResident} normal)"
+);
+
+// 9.5 纯函数层直接验判据：没注册进 ActiveGoals 的 `__goal__` 不算在跑；
+//     未在跑的 Goal 不阻止淘汰；`__subagent__` / 普通 key 一律返回 false。
+SessionConversationManager.ClearAll();
+GoalOrchestrator.ClearGoalsForTest();
+Check(
+    !GoalOrchestrator.IsGoalConversationRunning("__goal__goal-context:nobody"),
+    "unregistered __goal__ conversation is not considered running"
+);
+var idleContextId = GoalOrchestrator.RegisterGoalForTest("t133-goal-idle", GoalRunStateValues.Idle);
+Check(
+    !GoalOrchestrator.IsGoalConversationRunning($"__goal__{idleContextId}"),
+    "registered but idle __goal__ conversation is not considered running"
+);
+var runningContextId2 = GoalOrchestrator.RegisterGoalForTest("t133-goal-running2", GoalRunStateValues.Running);
+Check(
+    GoalOrchestrator.IsGoalConversationRunning($"__goal__{runningContextId2}"),
+    "registered and running __goal__ conversation is considered running"
+);
+Check(
+    !GoalOrchestrator.IsGoalConversationRunning("__subagent__x"),
+    "__subagent__ key is not routed through the goal running check"
+);
+Check(
+    !GoalOrchestrator.IsGoalConversationRunning("plain-session-id"),
+    "plain session key is not routed through the goal running check"
 );
 
 SessionConversationManager.ClearAll();
+GoalOrchestrator.ClearGoalsForTest();
 
 Console.WriteLine($"passed: {passed}, failed: {failed}");
 return failed == 0 ? 0 : 1;

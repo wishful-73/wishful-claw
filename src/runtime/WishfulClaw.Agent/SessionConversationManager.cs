@@ -165,6 +165,8 @@ public static class SessionConversationManager
         foreach (var pair in _sessions)
         {
             if (IsProtectedKey(pair.Key)) continue;
+            // T-133：`__goal__` 仅在跑时保护；不在跑就走时间闸。
+            if (IsRunningGoalKey(pair.Key)) continue;
             candidates.Add(new EvictionCandidate(pair.Key, pair.Value.IdleMilliseconds));
         }
 
@@ -216,9 +218,12 @@ public static class SessionConversationManager
     /// - 第二档：仅当 `maxRetained > 0` 时生效。`retained = 幸存者 + keepKey(1)`，
     ///   超出部分按**最久未访问**（idle 大的先）砍，原因 `capacity`。
     ///
-    /// ⚠️ `+ 1` 是 keepKey 自己，**不含受保护项**（`__subagent__` / `__goal__` /
-    /// `__default__`）。也就是说受保护项不占容量预算 —— 这是 T-040 的既有口径，
-    /// 本轮只做可测化、不趁机改行为。它们本来就由各自执行器在结束时显式 `Remove`。
+    /// ⚠️ `+ 1` 是 keepKey 自己，**不含受保护项**（`__subagent__` / `__default__`）。
+    /// 也就是说受保护项不占容量预算 —— 这是 T-040 的既有口径，本轮只做可测化、
+    /// 不趁机改行为。它们本来就由各自执行器在结束时显式 `Remove`。
+    ///
+    /// T-133（2026-11-07）：`__goal__` **已从受保护项移出**，因此它**计入**容量预算。
+    /// 只在「正在跑」时由调用方过滤掉，见 `IsRunningGoalKey`。
     /// </summary>
     internal static List<EvictionDecision> SelectEvictions(
         IReadOnlyList<EvictionCandidate> candidates,
@@ -272,10 +277,12 @@ public static class SessionConversationManager
     /// 1. **时间**：闲置超过 <see cref="IdleEvictionMs"/> 的直接丢；
     /// 2. **容量**：仍超过 <see cref="MaxRetainedSessions"/> 时，按最后访问时间从旧到新砍。
     ///
-    /// 保护项两条，任何一条命中都不淘汰：
-    /// - `keepKey`（当前正在用的这个）；
-    /// - `__subagent__` / `__goal__` 前缀 —— 那些由各自的执行器在结束时显式 `Remove`，
-    ///   提前丢掉会让正在跑的子任务拿不到自己的对话。
+    /// 保护项：`keepKey`（当前正在用的这个）与 `__default__`；
+    /// `__subagent__` 前缀同样受保护 —— 那些由 `SubAgentExecutor` 在 `finally` 里显式
+    /// `Remove`，覆盖了所有退出路径，提前丢掉会让正在跑的子任务拿不到自己的对话。
+    ///
+    /// T-133（2026-11-07）：`__goal__` 不再整类保护，改由 `IsRunningGoalKey` 按
+    /// 「是否正在跑」放行 —— 理由见该方法注释。
     ///
     /// 开销：每次 `GetOrCreate` 走一遍，字典通常只有个位数到几十条，可忽略。
     /// </summary>
@@ -291,6 +298,8 @@ public static class SessionConversationManager
         {
             if (pair.Key == keepKey) continue;
             if (IsProtectedKey(pair.Key)) continue;
+            // T-133：`__goal__` 仅在跑时保护；不在跑就走两条闸。
+            if (IsRunningGoalKey(pair.Key)) continue;
             candidates.Add(new EvictionCandidate(pair.Key, pair.Value.IdleMilliseconds));
         }
 
@@ -305,8 +314,31 @@ public static class SessionConversationManager
     private static bool IsProtectedKey(string key)
     {
         return key.StartsWith("__subagent__", StringComparison.Ordinal)
-            || key.StartsWith("__goal__", StringComparison.Ordinal)
             || key == "__default__";
+    }
+
+    /// <summary>
+    /// T-133（2026-11-07）：`__goal__` 从「整类永不淘汰」收窄成「**仅在跑时**不淘汰」。
+    ///
+    /// 原口径（T-040）把 `__goal__` 和 `__subagent__` 一起划进受保护前缀，理由是
+    /// 「由各自的执行器在结束时显式 `Remove`」。这对 `__subagent__` 成立 ——
+    /// `SubAgentExecutor.cs:166-174` 的清理写在 `finally` 里，成功/失败/取消/抛异常
+    /// 都会经过。但对 `__goal__` **不成立**：清理点在 `DisposeEventRunState()`，
+    /// 只在 `isTerminal` 路径被调用（`GoalOrchestratorCompletion.cs:58/75`），
+    /// 而 failed-but-active 的 Goal 按设计留在 `ActiveGoals` 以便 Resume。
+    /// 结果：失败的 Goal 既等不到终态清理，也不被两条闸碰，永久驻留。
+    ///
+    /// 现在改走「第三态」—— 保护，但仅在运行中：
+    /// - 正在跑（`RunState == running` 或 `RunTask` 未完成）→ 跳过，绝不淘汰；
+    /// - 没在跑 → 进候选列表，与普通会话同规则（闲置 2 小时 / 容量 8 条）。
+    ///
+    /// 淘汰的代价已核实（见 `GoalOrchestrator.IsGoalConversationRunning` 注释）：
+    /// `__goal__` 会话不落库，淘汰 == 一次进程重启后点 Resume，不丢持久数据。
+    /// </summary>
+    private static bool IsRunningGoalKey(string key)
+    {
+        return key.StartsWith("__goal__", StringComparison.Ordinal)
+            && GoalOrchestrator.IsGoalConversationRunning(key);
     }
 
     private static void Evict(string key, string reason)

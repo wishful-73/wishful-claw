@@ -35,6 +35,13 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..')
 
 const args = process.argv.slice(2)
 const asJson = args.includes('--json')
+/**
+ * `--domain ssh` 只看一个域。
+ *
+ * 为什么要这个：X 类只打印前 25 条，域内缺口全貌就看不见了。
+ * 排期时问「这个域还剩几条」是常事，不能每次都靠肉眼从 top25 里扒。
+ */
+const domainFilter = argValue('--domain')
 
 function argValue(flag) {
   const i = args.indexOf(flag)
@@ -243,8 +250,18 @@ for (const d of domainRows) {
   )
 }
 
-const wRows = rows.filter((r) => r.verdict === 'W')
-const xRows = rows.filter((r) => r.verdict === 'X')
+const wRowsRaw = rows.filter((r) => r.verdict === 'W')
+const xRowsRaw = rows.filter((r) => r.verdict === 'X')
+
+// --domain 过滤：只看一个域的缺口全貌（X 类默认只打前 25 条，排期时要看全）
+const inDomain = (r) => !domainFilter || r.channel.split(':')[0] === domainFilter
+const wRows = wRowsRaw.filter(inDomain)
+const xRows = xRowsRaw.filter(inDomain)
+
+if (domainFilter) {
+  console.log('')
+  console.log(`（--domain ${domainFilter}：只列该域的缺口）`)
+}
 
 console.log('')
 console.log(`── W 类：worker 已注册，只差壳侧接线（${wRows.length} 条）────────`)
@@ -256,9 +273,14 @@ if (wRows.length === 0) {
 
 console.log('')
 console.log(`── X 类：worker 也没这个方法，改名救不了（${xRows.length} 条）──`)
-console.log('  补这些必须「实现能力」，不是「加一行转发」。前 25 条：')
-for (const r of xRows.slice(0, 25)) console.log(`  ${String(r.count).padStart(3)}  ${r.channel}`)
-if (xRows.length > 25) console.log(`  … 另外 ${xRows.length - 25} 条（--json 看全量）`)
+const xLimit = domainFilter ? xRows.length : 25
+console.log(
+  domainFilter
+    ? '  补这些必须「实现能力」，不是「加一行转发」。全部列出：'
+    : '  补这些必须「实现能力」，不是「加一行转发」。前 25 条：'
+)
+for (const r of xRows.slice(0, xLimit)) console.log(`  ${String(r.count).padStart(3)}  ${r.channel}`)
+if (xRows.length > xLimit) console.log(`  … 另外 ${xRows.length - xLimit} 条（--json 看全量）`)
 
 console.log('')
 if (xRows.length > 0) {

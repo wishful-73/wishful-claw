@@ -210,14 +210,100 @@
   }
 
   /**
+   * 需要 `:msgpack` 后缀的事件名（T-131）。
+   *
+   * ## 为什么必须在这里映射
+   *
+   * 壳侧转发 worker 事件时用的是 `events.rs::to_renderer_event()`：
+   * 名单内的事件会**加 `:msgpack` 后缀**（`plugin-asset/progress` →
+   * `plugin-asset:progress:msgpack`）。
+   *
+   * Electron 下渲染端 `ipcClient.on()` 自己会做这层映射
+   * （`shouldUseMessagePackEvent` → `toMessagePackChannel`），所以调用方
+   * 传基础名 `plugin-asset:progress` 就能收到。
+   *
+   * 但 Tauri 下 `ipcClient` 用的是这个 shim 提供的 `window.api.on`，
+   * 而 `subscribe()` 原来**把名字原样丢给 Tauri**。结果：壳去发带后缀的，
+   * 渲染端订的是不带后缀的，**永远收不到**。表现就是「下载进度条不动」。
+   *
+   * 名单必须与 `src/tauri/src/events.rs::MESSAGEPACK_EVENTS` 同源。
+   * 这里只收渲染端真的会订阅的那批，其余不列也能工作（只是不加后缀）。
+   */
+  const MESSAGEPACK_EVENT_NAMES = new Set([
+    'session-runtime:sync',
+    'session-control:sync',
+    'agent-runtime:sync',
+    'window:maximized',
+    'fs:file-changed',
+    'fs:dir-changed',
+    'codegraph:index-progress',
+    'codegraph:download-progress',
+    'shell:started',
+    'shell:output',
+    'process:output',
+    'terminal:created',
+    'terminal:output',
+    'terminal:exit',
+    'ssh:output',
+    'ssh:exec-output',
+    'cron:run-started',
+    'cron:run-progress',
+    'cron:run-log-appended',
+    'cron:run-finished',
+    'cron:job-removed',
+    'sync:status-changed',
+    'sync:run-progress',
+    'sync:run-finished',
+    'sync:conflict-found',
+    'ssh:fs:upload:events',
+    'ssh:fs:transfer:events',
+    'ssh:status',
+    'ssh:connect:log',
+    'ssh:config:changed',
+    'cron:fire',
+    'session-follow-up:fire',
+    'plugin:incoming-message',
+    'plugin:session-task',
+    'plugin:session-cancel',
+    'plugin:session-deleted',
+    'plugin-asset:progress',
+    'notify:session-message',
+    'chat:session-updated',
+    'chat:session-deleted',
+    'goal:updated',
+    'goal:event-added',
+    'goal:run-state',
+    'goal:continue-requested',
+    'api:quota-update',
+    'api:account-rate-limited',
+    'sidecar:lifecycle',
+    'update:available',
+    'update:download-progress',
+    'update:downloaded',
+    'update:error',
+    'memory-organization:run',
+    'global:task-changed',
+    'global:dispatch-changed'
+  ])
+
+  /** 渲染端的基础事件名 → 壳实际发出的名字（需要加 `:msgpack` 的加上）。 */
+  function toShellEventName(name) {
+    if (typeof name !== 'string') return name
+    // 调用方已经自己带了后缀，不要重复加
+    if (name.endsWith(':msgpack')) return name
+    return MESSAGEPACK_EVENT_NAMES.has(name) ? `${name}:msgpack` : name
+  }
+
+  /**
    * 订阅主进程推来的事件。Tauri 的 listen 是异步的，但前端契约要求
    * `on()` 同步返回 unsubscribe —— 所以先记下 dispose 意图，等 listen 落地再决定。
    */
   function subscribe(name, callback) {
     let unlisten = null
     let disposed = false
+    const shellName = toShellEventName(name)
     eventApi
-      .listen(name, (evt) => {
+      .listen(shellName, (evt) => {
         callback(revive(evt.payload))
       })
       .then((fn) => {
@@ -228,7 +314,7 @@
         }
       })
       .catch((err) => {
-        console.error(`[shell-shim] 订阅 ${name} 失败`, err)
+        console.error(`[shell-shim] 订阅 ${shellName} 失败`, err)
       })
 
     return function unsubscribe() {

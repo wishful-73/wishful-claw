@@ -53,8 +53,71 @@ public sealed class PluginAssetModule : IWorkerModule
         {
             lock (InitSync)
             {
-                return _manager ??= new PluginAssetManager(
-                    WishfulClawDataDir.Resolve("plugin-assets"));
+                if (_manager is null)
+                {
+                    _manager = new PluginAssetManager(
+                        WishfulClawDataDir.Resolve("plugin-assets"));
+
+                    // 进度推送（T-131）。事件名 `plugin-asset:progress` 早在壳的
+                    // `MESSAGEPACK_EVENTS` 名单里（`src/tauri/src/events.rs:70`），
+                    // 渲染端也订阅了（`codegraph-asset-section.tsx:71`）——
+                    // 缺的只是 worker 这边**从来没有真发过**。
+                    //
+                    // Emit 的回调是同步的，而事件发送是异步的。这里不阻塞下载线程：
+                    // 把推送丢进队列，由一个后台泵顺序发出去。无序并发推会让渲染端
+                    // 看到百分比来回跳。
+                    _manager.Emit = evt =>
+                    {
+                        lock (EmitSync)
+                        {
+                            _pending.Enqueue(evt);
+                            if (_pumpRunning) return;
+                            _pumpRunning = true;
+                        }
+                        _ = PumpAsync();
+                    };
+                }
+                return _manager;
+            }
+        }
+    }
+
+    private static readonly Lock EmitSync = new();
+    private static readonly Queue<PluginAssetProgressEvent> _pending = new();
+    private static bool _pumpRunning;
+    /// <summary>最近一次 `plugin-asset/download` 的请求上下文，事件从它发出去。</summary>
+    private static IWorkerRequestContext? _emitContext;
+
+    private static async Task PumpAsync()
+    {
+        while (true)
+        {
+            PluginAssetProgressEvent evt;
+            lock (EmitSync)
+            {
+                if (_pending.Count == 0)
+                {
+                    _pumpRunning = false;
+                    return;
+                }
+                evt = _pending.Dequeue();
+            }
+
+            var ctx = _emitContext;
+            if (ctx is null) continue;
+
+            try
+            {
+                // 必须 IgnoringCancellation：用户取消下载后仍要把那条
+                // `state=cancelled` 推出去，否则界面停在最后一帧不动。
+                await ctx.EmitEventIgnoringCancellationAsync(
+                    "plugin-asset/progress",
+                    evt,
+                    AgentRuntimeJsonContext.Default.PluginAssetProgressEvent).ConfigureAwait(false);
+            }
+            catch
+            {
+                // 推送失败不影响下载本身
             }
         }
     }
@@ -119,8 +182,14 @@ public sealed class PluginAssetModule : IWorkerModule
     private static WorkerResponse StatusOf(JsonElement parameters) =>
         WorkerResponse.Json(Manager.StatusOf(ReadIds(parameters)));
 
-    private static Task<WorkerResponse> Download(JsonElement parameters) =>
-        RunAsync(() => Manager.Download(ReadId(parameters)));
+    private static Task<WorkerResponse> Download(JsonElement parameters, IWorkerRequestContext ctx)
+    {
+        // 记下这次请求的上下文：进度事件要从**发起下载的那条连接**推回去。
+        // `ForBackgroundOperation()` 让它在请求返回后仍能发事件 —— 下载本来就是长活，
+        // 原上下文一返回就作废。
+        _emitContext = ctx.ForBackgroundOperation();
+        return RunAsync(() => Manager.Download(ReadId(parameters)));
+    }
 
     private static WorkerResponse Cancel(JsonElement parameters) =>
         WorkerResponse.Json(new PluginAssetCancelResult(Manager.Cancel(ReadId(parameters))));

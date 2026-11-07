@@ -1,9 +1,10 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using WishfulClaw.Contracts;
 using WishfulClaw.Agent.Modules.Git;
 using WishfulClaw.Agent.Modules.Extensions;
 using WishfulClaw.Agent.Modules.Channels;
+using WishfulClaw.Agent.Modules.PluginAssets;
 using WishfulClaw.Infrastructure.Storage;
 
 namespace WishfulClaw.Agent;
@@ -62,6 +63,9 @@ namespace WishfulClaw.Agent;
 [JsonSerializable(typeof(ContextCompressionResult))]
 [JsonSerializable(typeof(GlobalBoardTaskChangedEvent))]
 [JsonSerializable(typeof(GlobalBoardDispatchChangedEvent))]
+// T-131 插件资产进度事件。放在这里而不是 Worker 的 context：
+// 模块在 Agent 工程里，反向引用 Worker 会成环。
+[JsonSerializable(typeof(PluginAssetProgressEvent))]
 [JsonSerializable(typeof(List<JsonElement>))]
 public sealed partial class AgentRuntimeJsonContext : JsonSerializerContext
 {

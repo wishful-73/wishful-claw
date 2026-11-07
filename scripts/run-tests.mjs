@@ -144,6 +144,10 @@ if (!csOnly) {
   // （分母静默截断、调用方扫不到、常量表被跳过，live 一路报 0）。
   // 坏掉的量具比没有量具更糟 —— 它会让人去补不存在的能力、或漏掉真实缺口。
   runOne('守卫:IPC量具自检', 'node scripts/probes/ipc-gap-verify.mjs')
+  // T-132：shim 的 ipcRenderer 必须与 Electron **行为**一致，不只是形状一致。
+  // once 退化成 on、removeListener 变空函数都不会报错，只会让监听器只增不减 ——
+  // 内存缓慢上涨且症状离病因很远，人肉审不出来。
+  runOne('守卫:shim-ipc对齐', 'node scripts/check-shim-ipc-compat.mjs')
   console.log('')
 
   console.log(`== TypeScript（${tsTests.length}）==`)

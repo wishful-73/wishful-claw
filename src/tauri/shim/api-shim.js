@@ -407,7 +407,105 @@
     }
   }
 
-  /** 前端有 6 处直接用 `window.electron.ipcRenderer`，形状要一致。 */
+  /**
+   * Electron 的 `ipcRenderer` 有 6 个方法，前端有 6 处直接用 `window.electron.ipcRenderer`，
+   * 形状要一致 —— **但只有形状一致不够，行为也必须一致**（T-132）。
+   *
+   * ## 修掉的两个行为缺陷
+   *
+   * 1. `once` 原来是 `subscribe(...)`，跟 `on` **完全一样**：回调会一直触发。
+   *    Electron 的 `once` 触发一次就自动摘掉。依赖它的代码会收到重复回调。
+   *
+   * 2. `removeListener` / `removeAllListeners` 原来是 **空函数**。
+   *    渲染端 `ipcClient.on()` 返回的退订函数内部就是调 `removeListener`：
+   *
+   *    ```ts
+   *    return () => { ipcRenderer.removeListener(binaryChannel, handler) }
+   *    ```
+   *
+   *    空实现意味着**退订全部失效**。React 组件卸载时 `useEffect` 的 cleanup 白跑，
+   *    监听器只增不减 —— 这是明确的内存泄漏源，而且不报错。
+   *
+   * ## 实现方式
+   *
+   * Tauri 的 `listen()` 是异步的（返回 Promise<unlisten>），而 `removeListener`
+   * 是同步调用。所以按「channel + handler 引用」建一张表：订阅时登记，
+   * 退订时按键找到真正的 unlisten 并调用。签名必须逐个记，因为
+   * 退订方传的是**原始 handler**，不是我们包过的那个。
+   */
+  const subscriptionsByChannel = new Map()
+
+  function trackSubscription(channel, key, unsubscribe) {
+    let list = subscriptionsByChannel.get(channel)
+    if (!list) {
+      list = []
+      subscriptionsByChannel.set(channel, list)
+    }
+    list.push({ key, unsubscribe })
+    return { channel, key, unsubscribe }
+  }
+
+  function dropSubscription(channel, key) {
+    const list = subscriptionsByChannel.get(channel)
+    if (!list) return
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].key === key) {
+        const { unsubscribe } = list[i]
+        list.splice(i, 1)
+        try {
+          unsubscribe()
+        } catch {
+          /* 退订失败不该抛给调用方 */
+        }
+      }
+    }
+    if (list.length === 0) subscriptionsByChannel.delete(channel)
+  }
+
+  function dropAllSubscriptions(channel) {
+    const list = subscriptionsByChannel.get(channel)
+    if (!list) return
+    subscriptionsByChannel.delete(channel)
+    for (const { unsubscribe } of list) {
+      try {
+        unsubscribe()
+      } catch {
+        /* 同上 */
+      }
+    }
+  }
+
+  /**
+   * 与 `on()` 相同的订阅，但**首个回调之后自动退订**（对齐 Electron `once`）。
+   * 注意：签名仍是 `(event, handler)` 两参，`event` 壳侧没有对等物，传空对象。
+   */
+  function subscribeOnce(name, handler) {
+    let done = false
+    let offRaw = null
+    const wrapped = (payload) => {
+      if (done) return
+      done = true
+      // 先退订再回调：回调里抛异常也不会漏掉退订
+      if (offRaw) {
+        try {
+          offRaw()
+        } catch {
+          /* ignore */
+        }
+      }
+      handler({}, payload)
+    }
+    offRaw = subscribe(name, wrapped)
+    return () => {
+      done = true
+      try {
+        offRaw()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   const ipcRenderer = {
     invoke: (channel, ...args) => call(channel, args.length <= 1 ? args[0] : args),
     send: (channel, ...args) => {
@@ -416,10 +514,37 @@
         console.error(`[shell-shim] send ${channel} 失败`, err)
       })
     },
-    on: (channel, handler) => subscribe(channel, (payload) => handler({}, payload)),
-    once: (channel, handler) => subscribe(channel, (payload) => handler({}, payload)),
-    removeListener: () => {},
-    removeAllListeners: () => {}
+
+    /** 订阅；返回退订函数（与 Electron 一致，可直接调用）。 */
+    on: (channel, handler) => {
+      const wrapped = (payload) => handler({}, payload)
+      const off = subscribe(channel, wrapped)
+      const handle = trackSubscription(channel, handler, off)
+      // 返回的函数要同时清表，否则表会一直涨
+      return () => dropSubscription(handle.channel, handle.key)
+    },
+
+    /** 一次性订阅：首次回调后自动退订。 */
+    once: (channel, handler) => {
+      const off = subscribeOnce(channel, handler)
+      const handle = trackSubscription(channel, handler, off)
+      return () => dropSubscription(handle.channel, handle.key)
+    },
+
+    /**
+     * 按**原始 handler 引用**退订。
+     *
+     * 退订方拿到的是自己传进去的 handler，不是 shim 包过的那个 ——
+     * 所以表里记的 key 就是原始引用。
+     */
+    removeListener: (channel, handler) => {
+      dropSubscription(channel, handler)
+    },
+
+    /** 摘掉该 channel 上的全部监听。 */
+    removeAllListeners: (channel) => {
+      dropAllSubscriptions(channel)
+    }
   }
 
   window.api = api

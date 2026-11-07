@@ -72,6 +72,9 @@ scripts/*
 # 本机 `npm test` 绿、别人 clone 下来脚本不存在。check-msgpack-events.mjs 就踩过这个坑。
 !scripts/check-msgpack-events.mjs
 !scripts/check-event-direction.mjs
+# T-132：shim 的 ipcRenderer 行为守卫。once 退化成 on、removeListener 变空函数
+# 都不会让任何一个测试套件变红，只能静态拦。
+!scripts/check-shim-ipc-compat.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

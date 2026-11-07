@@ -1,19 +1,32 @@
 /*
  * IPC 覆盖缺口静态比对（只读，不改任何文件）。
  *
- * 分母必须用 `MESSAGEPACK_INVOKE_CHANNELS`（权威 403 条），不是 channels.ts 的 338 ——
- * 后者漏了 76 个。这个坑记过一次，别再用错分母。
+ * 分母必须用 `MESSAGEPACK_INVOKE_CHANNELS`（权威 365 条 = 357 字面量 + 8 条 HOOK 展开），
+ * 不是 channels.ts 的 338 —— 后者漏了一批。这个坑记过一次，别再用错分母。
  *
  * 三件事：
  *   1. 权威清单里哪些 channel 在 Rust 壳侧**没有**处理
- *   2. 这些缺的里面，哪些在 TS 侧有**字面量调用方**（真实用到的）
+ *   2. 这些缺的里面，哪些在 TS 侧有**真实调用方**（真实用到的）
  *   3. 有调用方的，把调用点列出来，方便判断值不值得补
  *
  * 「Rust 侧有没有处理」的判据：`src/tauri/src/**` 里出现过这个 channel 的字符串字面量，
  * 或命中前缀族（`fs:` / `plugin:` 这种由单个 handler 按前缀分流的）。
  * 判据是宽的 —— 宁可误判为「已覆盖」，也不要给人一份假的缺口清单。
  *
- * 用法: node scripts/probes/ipc-gap-scan.mjs [--json]
+ * ## 2026-11-07 修两个让结论失效的缺陷（T-068）
+ *
+ * ① **数组边界用括号配平，不是 `indexOf('])')`**。旧写法从锚点往后找第一个 `])`，
+ *    结果 `MESSAGEPACK_INVOKE_CHANNELS` 注释里出现的 `])` 就把数组提前切断 ——
+ *    357 条只扫到 357 条纯属巧合，一旦有人在数组中间加带 `])` 的注释就会静默少收。
+ *    现在配平方括号，并且能跳过字符串与注释。
+ *
+ * ② **调用方扫描必须认三种写法**。旧版只认行内单引号字面量，于是：
+ *    - `wrapped.invoke(IPC.FILE_SEARCH_QUERY, ...)` 这种常量间接引用全漏；
+ *    - 跨行的 `invoke(\n  'x',` 全漏。
+ *    实测后果：`file-search:*` 明明有 5 处真实调用，被报成「零调用方」。
+ *    常量映射从 `src/renderer/src/lib/ipc/channels.ts` 与 `constants` 族反查。
+ *
+ * 用法: node scripts/probes/ipc-gap-scan.mjs [--json] [--verbose]
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -39,16 +52,57 @@ const routingSrc = readFileSync(ROUTING, 'utf8')
 // 这些用 `/` 分段的。第一版正则只认 `:`，漏了 24 条，分母直接少一截。
 const CHANNEL_RE = /^[a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+$/
 
-// 只解析 `MESSAGEPACK_INVOKE_CHANNELS` 那个数组体（到第一个 `])` 为止），
-// 文件后面还有两张同形状的表，混进来会虚增分母。
-const bodyStart = routingSrc.indexOf('MESSAGEPACK_INVOKE_CHANNELS')
-const bodyEnd = routingSrc.indexOf('])', bodyStart)
-const body = routingSrc.slice(bodyStart, bodyEnd)
+/**
+ * 取 `anchor` 之后第一个 `[...]` 的**配对内容**（跳过字符串与注释）。
+ *
+ * 别退回 `indexOf('])')` —— 数组中间的注释里只要出现 `])` 就会提前截断，
+ * 而且不报错，只是分母静默变小（T-068 实测踩过）。
+ */
+function extractArrayBody(source, anchor) {
+  const at = source.indexOf(anchor)
+  if (at < 0) throw new Error(`找不到 ${anchor}`)
+  const open = source.indexOf('[', at)
+  if (open < 0) throw new Error(`${anchor} 后没有 [`)
+  let depth = 0
+  let quote = null
+  for (let i = open; i < source.length; i++) {
+    const c = source[i]
+    if (quote) {
+      if (c === '\\') {
+        i++
+        continue
+      }
+      if (c === quote) quote = null
+      continue
+    }
+    if (c === "'" || c === '"' || c === '`') {
+      quote = c
+      continue
+    }
+    if (c === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++
+      continue
+    }
+    if (c === '/' && source[i + 1] === '*') {
+      i += 2
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++
+      i++
+      continue
+    }
+    if (c === '[') depth++
+    else if (c === ']' && --depth === 0) return source.slice(open + 1, i)
+  }
+  throw new Error(`${anchor} 的方括号没配平`)
+}
+
+const body = extractArrayBody(routingSrc, 'MESSAGEPACK_INVOKE_CHANNELS')
 const authoritative = new Set()
 for (const m of body.matchAll(/'([^']+)'/g)) {
   if (CHANNEL_RE.test(m[1])) authoritative.add(m[1])
 }
 // 数组里还有 `...Object.values(HOOK_IPC_CHANNELS)` 这种展开，字面量扫不到，得单独补。
+// 只取 `HOOK_IPC_CHANNELS` 这个对象体（它的 `} as const` 是第一个右花括号，内部无嵌套）。
+// 别整文件扫 —— `HOOK_REVERSE_METHODS` 里的 `hooks/run` 也是通道形状，会虚增一条。
 const hookTypes = readFileSync(join(root, 'src/shared/hooks/types.ts'), 'utf8')
 const hookStart = hookTypes.indexOf('HOOK_IPC_CHANNELS')
 const hookBody = hookTypes.slice(hookStart, hookTypes.indexOf('}', hookStart))
@@ -79,21 +133,61 @@ function rustHandles(ch) {
 // `src/main` / `src/preload` 是 Electron 主进程与预加载层，Tauri 壳里根本不跑。
 // 把它们算成调用方会把缺口虚报一大截（`plugin:feishu:*` 全是被 Electron 主进程
 // 调的，壳这边根本没这条链路）。真正会穿过 IPC 桥的只有 renderer。
+//
+// ## 为什么不用「扫所有单引号字面量」（T-068 踩了三次）
+//
+// 第一版按行扫 `'([^']+)'`，结果 **`clipboard:hide` 明明在文件里却匹配不到** ——
+// 因为 JSX 里的英文撇号 / 注释里的单引号会让正则在整文件范围内错位，
+// 一次错位就把后面所有字面量的配对全带偏。实测 `clipboard/main.tsx` 66 个字面量
+// 只识别出 2 个，于是「有真实调用方的缺口」被打成 0。
+//
+// ## 为什么还要解析常量表（T-068 第三次踩）
+//
+// 上面那版「扫引号字面量」看起来齐了，实际还是漏 —— 渲染层大量写成
+// `ipcClient.invoke(IPC.FS_READ_FILE_BINARY, ...)`，通道名只出现在
+// `channels.ts` 的常量表里，而那个文件被跳过了。于是所有走常量的通道
+// 全被算成「零调用方」。
+//
+// 现在把 `channels.ts` 解析成 `CONST -> 'channel'` 映射，再扫 `IPC.CONST`
+// 的引用点。同名字符串在两处都算调用方。
 const tsFiles = walk(join(root, 'src/renderer/src'), ['.ts', '.tsx'])
-const callers = new Map() // channel -> [relFile:line]
+const rendererFiles = []
 for (const file of tsFiles) {
   const rel = relative(root, file).replace(/\\/g, '/')
   // 跳过路由表自己：它罗列全部 channel，不算调用方
   if (rel.endsWith('messagepack-channel-routing.ts') || rel.endsWith('channels.ts')) continue
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
-  lines.forEach((line, i) => {
-    for (const m of line.matchAll(/'([^']+)'/g)) {
-      const ch = m[1]
-      if (!authoritative.has(ch)) continue
-      if (!callers.has(ch)) callers.set(ch, [])
-      callers.get(ch).push(`${rel}:${i + 1}`)
-    }
-  })
+  rendererFiles.push({ rel, source: readFileSync(file, 'utf8') })
+}
+
+const callers = new Map() // channel -> [relFile:line]
+function noteCaller(ch, rel, line) {
+  if (!callers.has(ch)) callers.set(ch, [])
+  const site = `${rel}:${line}`
+  if (!callers.get(ch).includes(site)) callers.get(ch).push(site)
+}
+
+// ① 直接写字面量：`invoke('cron:list')`
+for (const { rel, source } of rendererFiles) {
+  for (const m of source.matchAll(/['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/g)) {
+    const ch = m[1]
+    if (!CHANNEL_RE.test(ch)) continue
+    noteCaller(ch, rel, source.slice(0, m.index).split(/\r?\n/).length)
+  }
+}
+
+const channelsSrc = readFileSync(join(root, 'src/renderer/src/lib/ipc/channels.ts'), 'utf8')
+const constToChannel = new Map()
+for (const m of channelsSrc.matchAll(/([A-Z][A-Z0-9_]+)\s*:\s*'([^']+)'/g)) {
+  if (CHANNEL_RE.test(m[2])) constToChannel.set(m[1], m[2])
+}
+
+// ② 走常量：`invoke(IPC.FS_READ_FILE_BINARY)`
+for (const { rel, source } of rendererFiles) {
+  for (const m of source.matchAll(/\b[A-Z][A-Z0-9_]*\.([A-Z][A-Z0-9_]+)\b/g)) {
+    const ch = constToChannel.get(m[1])
+    if (!ch) continue
+    noteCaller(ch, rel, source.slice(0, m.index).split(/\r?\n/).length)
+  }
 }
 
 // ── 4. 报告 ────────────────────────────────────────────────────────────────

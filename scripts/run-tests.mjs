@@ -140,6 +140,10 @@ if (!csOnly) {
   // 版本号四处一致性。坏了的表现是界面显示 v1.0.5、装出来的包是 1.0.6，
   // 功能测试一条都不会因此变红，所以同样必须在套件之前断言。
   runOne('守卫:版本号', 'node scripts/check-version.mjs')
+  // T-068：IPC 覆盖率量具自检。这个脚本前三版全是「看起来对」但结论假的
+  // （分母静默截断、调用方扫不到、常量表被跳过，live 一路报 0）。
+  // 坏掉的量具比没有量具更糟 —— 它会让人去补不存在的能力、或漏掉真实缺口。
+  runOne('守卫:IPC量具自检', 'node scripts/probes/ipc-gap-verify.mjs')
   console.log('')
 
   console.log(`== TypeScript（${tsTests.length}）==`)

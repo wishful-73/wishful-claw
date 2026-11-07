@@ -183,6 +183,8 @@ export function resolveImageGenerateRetry(_error: string): ImageGenerateRetrySta
 **处置**：删文件 + 删 `parseRetryState` / `handleRetry` / 提示与按钮块 + 7 个 i18n 键 × 2 语言 + 随之失效的 import。**零可观察变化**。保留 `requestedCount`（卡头「共 N 张」是活的）和 `TriangleAlert`。
 
 > ⚠️ 本仓 `image-tool-retry.ts` 与主仓删前版本一致，但**删之前必须自己再确认一遍 `_retryState` 在本仓也没人写**（主仓结论不能直接套）。已核对：`_retryState` 只在 `ImagePluginToolCard.tsx` 自己解析，没有产出方。
+>
+> **已执行（2026-11-06）**：确认本仓情况与主仓**完全一致**——`resolveImageGenerateRetry` 就是 `return null` 三行空实现，`_retryState` 全仓只有 `parseRetryState` 在读。删了 `image-tool-retry.ts`、`ImagePluginToolCard` 的 `parseRetryState`(24 行)/`handleRetry`(16 行)/重试提示块(33 行)/`toolUseId` prop 及 `tool-block-renderer.tsx:269` 的传参、7 个 i18n 键 × 2 语言、`Button`/`confirm` 两个失效 import。`typecheck` 0 错，`npm test` 131/131。**零可观察变化**。
 
 ### 4.2 S-348 → T-107 `BrowserSetDevice` 主行裸英文
 
@@ -222,7 +224,7 @@ src/renderer/src/components/ErrorBoundary.tsx     1035 B
 
 ---
 
-## 五、执行顺序建议
+## 五、执行顺序与完成情况
 
 ```
 T-104（浏览器判据）──┬─→ T-107（SetDevice 裸英文）   同一条链路，必须连着做
@@ -230,22 +232,94 @@ T-104（浏览器判据）──┬─→ T-107（SetDevice 裸英文）   同�
 T-106（死 UI 全删）      独立，最快，纯删代码
 T-108（终端空壳）        独立
 T-109（同名文件）        独立，一行 git rm
+T-110~T-114（死代码）   独立，按批次删，每批过 typecheck
 ```
 
 **T-104 → T-107 是硬依赖**：T-104 没修，`BrowserToolCard` 根本不渲染，T-107 那个裸英文永远看不到；T-104 修了，裸英文立刻暴露。两条要是一个提交里的前后两刀，或者连着两个提交。
 
 **T-105 风险最高**（zustand 选择器缓存引用，弄错就是无限重渲染），放最后做，且必须有「反复选 100 次不重渲染」的判据。
 
+### 完成情况（2026-11-06）
+
+| 编号 | 主仓 | 状态 | 门禁 |
+|---|---|:--:|---|
+| T-104 | S-345 | ✅ | typecheck 0 错 |
+| T-105 | S-342 | ✅ | typecheck 0 错 |
+| T-106 | S-346 | ✅ | typecheck 0 错 / test 131 |
+| T-107 | S-348 | ✅ | 专项回归 8/8 |
+| T-108 | S-341 | ✅ | typecheck 0 错 |
+| T-109 | S-339 | ✅ | typecheck 0 错 |
+| T-110 | S-340 | ✅ | 每批 typecheck 0 错 |
+| T-111 | S-340 | ✅ | 每批 typecheck 0 错 |
+| T-112 | S-321 | ✅ | typecheck 0 错 |
+| T-113 | S-347 | ✅ | typecheck 0 错 |
+| T-114 | S-321 | ✅ | typecheck + cargo check 0 错 |
+
+**最终门禁**：`npm run typecheck` 三套配置全绿｜`npm test` **131/131**｜`cargo check` 通过（仅 1 条既有 dead_code warning）｜净减 **4461 行 / 46 文件**。
+
 ---
 
-## 六、明确不纳入的 23 条（附理由）
+## 六、死代码清理类（原判「不纳入」，2026-11-06 21:07 改为纳入）
+
+兄弟追加要求：**死代码清理也要跟随主仓**。本节原先把死代码类全部归到「不纳入」，现在改判为纳入，编号 T-110~T-114。架构重构（S-325/326/327、S-328 系列）仍然不纳入，理由不变。
+
+### 6.1 判据演进（这轮踩的坑，下次直接用）
+
+主仓 S-340 的判据是「basename + 三种引入形态 + `-cmatch`」，扫 26 文件判出 28 个可删、2504 行。照抄到本仓**会误删**：
+
+| 版本 | 修正 | 结果 |
+|---|---|---|
+| `dead-scan.mjs` | 照主仓判据直译 | 28 可删 / 2504 行 |
+| `dead-scan5.mjs` | 加 `path.normalize` 对齐分隔符 | 证明 `lib/pet/` 7 文件 + 4 个 pet store + translate 三件套**完全闭环、零外部引用** |
+| `dead-rescan.mjs` | **补上 `tests/` 根目录** | 扫 1196 文件后暴露 `stores/provider-preset-upgrade.ts` 被 `tests/provider-presets/upgrade-suite.ts:5` 引用 |
+
+**主仓判据漏了 `tests/`。** 上次按主仓判据删 `provider-preset-upgrade.ts`，`npm run typecheck` 立刻 FAIL，`git checkout` 回滚。
+
+**结论：判据必须覆盖 `src/` + `tests/` + 根目录配置，且路径先 `normalize`。** 少任何一条都会误删。
+
+### 6.2 逐条执行结果
+
+每批删完立刻跑 `npm run typecheck`，FAIL 就回滚该批，不嵌套。
+
+| 编号 | 主仓 | 内容 | 行数 | typecheck |
+|---|---|---|---:|---|
+| T-110 | S-340 | `lib/agent/` 遗留 10 文件（batch `agent`） | 981 | ✅ EXIT=0 |
+| T-110 | S-340 | 4 个对话框组件（batch `dialogs`：`change-diff-dialog` / `commit-dialog` / `branch-dialog` / `commit-branch-dialogs`） | 422 | — |
+| T-111 | S-340 | 零引用遗留 9 文件（batch `other`：`changes-panel` / `audio-recorder` / `dev-server-viewer` / `tool-size-budget` / `retry-banner` / `sidecar-approval-registry` / `project-terminal-context` / `settings-route` / `settings-storage`） | — | 首次 FAIL → 回滚 `provider-preset-upgrade` → 通过 |
+| T-111 | S-340 | 5 个杂项（batch `misc`：`chat-route.ts` 25 / `utils/export-chat.ts` 27 / `session-window.ts` 15 / `agent/teams/prompts.ts` 112 / `team-native-control.ts` 25） | 204 | ✅ EXIT=0 |
+| T-111 | S-340 | `src/main/lib/agent-history-store.ts`（batch `main`） | 269 | ✅ EXIT=0 |
+| T-112 | S-321 | 宠物整片（7 个 `lib/pet/*` + 4 个 `stores/pet-*-store.ts`） | 1109 | ✅ EXIT=0 |
+| T-112 | S-321 | 翻译整片（`translate-agent-service` / `translate-service` / `stores/translate-store`） | 711 | ✅ EXIT=0 |
+| T-113 | S-347 | `PluginPanel.tsx` 的 `ChannelPanel` 死导出（恒 `return null`）+ `use-chat-actions.ts` 的 `sendImplementPlanInNewSession` 空函数 | — | ✅ |
+| T-114 | S-321 | 通道白名单 16 条 pet 通道 + 3 条 Rust 事件名 | — | ✅ |
+
+**累计：删除 46 个文件、净减 4461 行（290 插入 / 4751 删除）。**
+
+### 6.3 T-112 的关键发现：两整片死区
+
+`pet` 和 `translate` 不是「几个文件没用」，是**整条功能链从没接进本仓**：
+
+- `lib/pet/` 7 文件 + 4 个 pet store **零外部引用**，靠 `path.normalize` 对齐分隔符后才确认闭环（之前分隔符不一致，`lib/pet\index.ts` 和 `lib/pet/index.ts` 匹配不上，误判成"有引用"）。
+- translate 三件套同理。
+
+### 6.4 T-114：通道白名单的连带清理
+
+删了实现文件还不够，**IPC 白名单还留着 16 条 pet 通道**，会让人以为功能存在：
+
+- `messagepack-channel-routing.ts`：14 条 `pet-*` / `pet:*` invoke 通道 + 3 条 pet 事件名。
+- `session-window:open` / `session-window:focus-if-open`：对应源文件已在 T-113 删除，通道一并清。
+- `ssh-window:open` **有真实功能，保留**。
+- Rust `events.rs` 的 `MESSAGEPACK_EVENTS`：删 3 条 pet 事件名。
+- 主进程 / C# 侧 pet handler 计数：`Select-String '\bpet'` 只命中 1 条，且是 `AgentRunContextPolicy.cs:67` 的英文注释误报 ⇒ **无真实 handler**。
+
+**判据：删实现文件时必须同步清通道白名单，否则「删了代码但通道还在」比留着代码更危险——它让后续排查以为功能是好的。**
+
+### 6.5 仍然不纳入的
 
 | 主仓 | 内容 | 为什么不纳入 |
 |---|---|---|
-| S-321 | 删宠物 1250 行 + 翻译 746 行 | 死代码清理，零功能变化。本仓若也不用手动删 |
 | S-325 / S-326 / S-327 | 分层章程 / Agent 目录 140 → 24 | **架构重构**，30+ 刀。本仓主线是跑通壳 + 内存，不是整理主仓结构 |
 | S-328 系列（S-333~S-338） | 手写 SQL 收口到 `Db*Store`，7 张表 | **架构重构**。零功能变化，动一大片 C# |
-| S-329 / S-330 / S-340 / S-347 | 行数标记 / 遗骸 / 26 文件 2460 行 | 死代码清理，零功能变化 |
 | S-331 / S-343 | 文档路径失效 / GBK 混杂 | 修文档 |
 | S-332 / S-344 | renderer 8 处 + main 59 处 `console.log` | **日志规范**，不是缺陷。但本仓数字与主仓逐字一致（8 / 59），哪天要清可以照搬 |
 | S-349 | 两处注释还写着「选择器是桩」 | **并进 T-105**，修完实现同步改注释，不单开编号 |

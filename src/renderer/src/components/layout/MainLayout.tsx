@@ -7,7 +7,6 @@ import { dbLoadAll } from '@renderer/stores/chat-store/db-helpers'
 import { WorkspaceSidebar } from './WorkspaceSidebar'
 import { TitleBar } from './TitleBar'
 import { RightPanel } from './RightPanel'
-import { RuntimeStatusPanel } from './RuntimeStatusPanel'
 import { CommandPalette } from './CommandPalette'
 import { LocalImagePreviewDialog } from '@renderer/components/chat/LocalImagePreviewDialog'
 import { SessionConversationPane } from './SessionConversationPane'
@@ -79,7 +78,6 @@ function ContentArea(): React.JSX.Element {
 
 export function MainLayout(): React.JSX.Element {
 
-  const runtimeStatusPanelOpen = useUIStore((s) => s.runtimeStatusPanelOpen)
   const ensureDefaultProject = useChatStore((s) => s.ensureDefaultProject)
 
   // 瑙嗗彛鑷繁鍙樼獎鏃朵篃瑕佹敹渚э紙S-131 璺緞浜岋級銆?
@@ -206,9 +204,6 @@ export function MainLayout(): React.JSX.Element {
             <RightPanel />
           </div>
         </div>
-
-        {/* Runtime status panel (bottom or floating) */}
-        {runtimeStatusPanelOpen && <RuntimeStatusPanel />}
 
         {/* Command palette overlay */}
         <CommandPalette />

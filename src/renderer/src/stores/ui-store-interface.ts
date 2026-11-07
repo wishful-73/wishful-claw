@@ -76,9 +76,6 @@ export interface UIStore {
   rightPanelRailWidth: number
 
   // Runtime status panel
-  runtimeStatusPanelOpen: boolean
-  toggleRuntimeStatusPanel: () => void
-  setRuntimeStatusPanelOpen: (open: boolean) => void
 
   /**
    * Quota-failover chain for one session, overriding the global default from
@@ -270,8 +267,6 @@ export interface UIStore {
   // Hovering state
   isHoveringRightPanel: boolean
   setIsHoveringRightPanel: (hovering: boolean) => void
-  runtimeStatusPanelTriggerHovered: boolean
-  setRuntimeStatusPanelTriggerHovered: (hovering: boolean) => void
 
   // Session-scoped state
   activeScopedSessionId: string | null

@@ -1,0 +1,118 @@
+# 内存闭环复核（T-125）
+
+> 2026-11-07 实测。**目的不是"再测一遍"，而是回答一个之前一直没回答的问题：
+> 那几轮修复到底有没有效，用的是壳自己记的日志，不是我的探针。**
+
+## 0. 一句话结论
+
+**worker 峰值 1096.5 MB → 96.4 MB，降 11 倍，修复真实生效。**
+但**这些数据全部来自空载**（`sessions=0`）—— 真实负载（发消息跑 agent、反复截图）从来没在 dev 壳上跑过，
+所以"内存问题已解决"这句话**只对空载成立**，别拿它去关 T-030。
+
+## 1. 三天的峰值对比（同一套 `memory.rs` 采样，可比）
+
+| 日期 | 采样数 | worker ws 峰值 | 状态 |
+|---|---:|---:|---|
+| 2026-11-05 | 241 | **1096.5 MB** | 修复前 |
+| 2026-11-06 | 95 | 92.8 MB | 修复后 |
+| 2026-11-07 | 23 | 96.4 MB | 修复后 |
+
+数据源：`~/.wishful-claw-tauri-dev/logs/{date}.log`，`role=worker` 行。
+
+**11-05 那天峰值长什么样**（这才是要修的东西）：
+
+```
+13:21:13  ws= 974.9  managed=1271.7  frag= 29.3
+15:49:13  ws=1030.5  managed= 832.5  frag=244.8
+16:13:02  ws=1065.4  managed= 333.7  frag=406.7
+16:18:06  ws=1096.5  managed= 373.1  frag=319.4
+```
+
+两个特征直接对上了修复项：
+- `managed=1271.7 MB` → **T-045 的组包放大**（`BuildSendableImages` / `WriteDataUrlUtf8`），已修到 2.59x；
+- `frag=406.7 MB` → **LOH 碎片**，正是 T-033（`LargeObjectHeapCompactionMode = CompactOnce`）要处理的。
+
+修复后 `frag` 上限降到 **11.6 MB**，差 35 倍。
+
+## 2. 今天的完整时间序列（2 小时，23 个采样）
+
+```
+02:08:08  ws=  67.1  managed=   8.7  heap=   0.0  frag=  0.0
+02:23:23  ws=  80.3  managed=  15.4  heap=  19.1  frag=  8.3
+02:43:43  ws=  82.3  managed=  16.7  heap=  23.6  frag=  8.0
+03:00:45  ws=  67.9  managed=   8.9  heap=   0.0  frag=  0.0   ← 回落
+03:21:05  ws=  71.2  managed=   0.1  heap=   4.2  frag=  3.0   ← 回落到 0.1
+03:46:32  ws=  96.4  managed=  21.2  heap=  31.5  frag= 11.6
+03:56:42  ws=  92.5  managed=  21.9  heap=  31.5  frag= 11.6
+```
+
+**判据是"能不能回落"，不是"数值高低"**（这条来自 `docs/tauri-memory-report.md`）：
+- `ws` 61–96 MB 区间**震荡**，不是单调上涨；
+- `managed` 21.5 → 0.1 反复回落 ⇒ GC 正常工作，不是堆只增不减；
+- `frag` 最高 11.6 MB；
+- 全程 `sessions=0`。
+
+## 3. renderer 侧：GC 后纹丝不动
+
+`scripts/probes/mem-gc-truth.mjs`（新写，5 轮强制 GC）：
+
+```
+第 1 轮 GC 后: jsHeap 73.7 MB  nodes 735
+第 5 轮 GC 后: jsHeap 73.7 MB  nodes 735
+jsHeap 累计 0 MB / 每轮 0.00 MB   ✅ 无泄漏
+DOM 节点 735 → 735（Δ+0）          ✅ 稳定
+主 renderer private: 256.9 → 245.1 MB（Δ-11.8）
+```
+
+**renderer 无泄漏**，与 11-05 的结论一致。
+
+### 但 private 245 MB 和 jsHeap 73.7 MB 差着 171 MB，得说清是什么
+
+| 项 | 值 | 性质 |
+|---|---:|---|
+| private | 245.1 MB | 进程私有提交 |
+| JS 堆（GC 后） | 73.7 MB | 活对象 |
+| 差额 | ~171 MB | V8 编译码 / DOM 结构 / WebView2 共享内存 / 图形缓冲 |
+
+这 171 MB **GC 动不了**，也不随会话增长（5 轮 delta=0）。它属于 WebView2 的固有成本，
+不是"泄漏"。想压它只能减少渲染层代码量（T-026 首屏 chunk 那批），不是靠修 bug。
+
+## 4. 顺带澄清一个长期误判
+
+`PID 3008`（vite dev server）WS 210.9 MB / Private 248.5 MB —— 之前被我看成"worker"。
+**它是 `node .../vite.js --config src/tauri/vite.renderer.config.mts`，是开发服务器。**
+`npm run dev:tauri` 起的 vite 会常驻，跑 7 小时占 200 MB 是正常的，**不属于产品内存**。
+真正的 worker 是：
+
+| 进程 | 路径 | WS | Private |
+|---|---|---:|---:|
+| PID 30492（**正式版**） | `C:\Program Files\WishfulClaw\resources\worker` | 454.2 MB | 667.6 MB |
+| PID 35324（**本仓 dev**） | `D:\claw\wishful-work\src\runtime\...\Release\net11.0` | 92.6 MB | **59.3 MB** |
+
+正式版那个 667.6 MB 是兄弟在用的实例，**不是本仓的问题**，也**不能动**（T-030 仍挂着它）。
+
+## 5. 边界：这套结论覆盖不到什么
+
+**`sessions=0` 是硬伤。** 11-06、11-07 两天日志里 `sessions` 从未大于 0 ——
+说明 dev 壳从来没跑过"发消息 → 建会话 → agent 干活"这条路径。
+
+没验证过的场景，一个都不能写进结论：
+- 发消息触发 agent 循环（`SessionConversationManager` 建条目）；
+- 反复截图 / 读图（T-041/T-042 的路径）；
+- 长时间真实负载下 LOH 会不会重新堆积；
+- T-040 的闲置淘汰（2 小时 + 上限 8 条）实际有没有触发过。
+
+**要关 T-030 或宣布内存问题解决，必须先在 dev 壳上跑一轮真实负载并留日志。**
+在那之前，只能说"空载下 worker 与 renderer 都已闭环"。
+
+## 6. 复现方式
+
+```powershell
+# renderer：GC 后能不能回去（判据：累计 <10MB 且每轮 <2MB）
+node scripts/probes/mem-gc-truth.mjs 9334 5
+
+# worker：直接读壳自己的采样（比探针可信，是产品代码记的）
+Select-String -Path "$env:USERPROFILE\.wishful-claw-tauri-dev\logs\$(Get-Date -f yyyy-MM-dd).log" -Pattern "role=worker"
+```
+
+**别用工作集（WS）单指标判泄漏** —— 必须看 `managed` 有没有回落、`frag` 有没有失控、`sessions` 是多少。

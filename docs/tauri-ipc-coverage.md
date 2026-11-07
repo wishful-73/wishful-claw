@@ -106,6 +106,73 @@ window.api.invoke<LogFileInfo[]>('log:list-files', {})   // 旧正则匹配不�
 
 **按族看，SSH 一家占了 30 条**，是最集中的缺口。这是主仓 `ssh:*`（40 条）没迁完的直接后果。
 
+### 4.1 这 68 条里没有一条是「忘了映射」—— 全是功能没落地（T-124 实测）
+
+上一版把 68 条当成一个整数量级去谈「补」。**这个说法会误导人**，因为它暗示「加个映射就行」。
+本轮逐族验证后，结论要改写成下面两句话：
+
+> **`THIN_FORWARDERS` 表里一条 ssh / mcp / terminal / plugin 都没有**（`src/tauri/src/bridge.rs:89-183`），
+> 所以这 68 条全部落到最后的兜底猜测分支。兜底把 `ns:verb` 猜成 `ns/verb` 发给 worker，
+> worker 不认识就回 `Unsupported method`。
+
+**运行时实测**（`soft-fail-scan.mjs --channel`，10 条只读通道）：
+
+| 通道 | 结果 |
+|---|---|
+| `ssh:connection:list` / `ssh:group:list` / `ssh:session:list` | 壳侧未实现（如实报错） |
+| `mcp:all-servers-info` | 壳侧未实现 |
+| `plugin:list` / `plugin:list-providers` / `plugin:status` | 壳侧未实现 |
+| `commands:load` | 壳侧未实现 |
+| `process:list` | 壳侧未实现 |
+| `terminal:get` | 壳侧未实现 |
+
+**10/10 如实报错，没有一条能靠兜底猜中而通过。** T-121 那次「兜底恰好猜对四条」是巧合，不是常态 ——
+`extension:*` 之所以能通，是因为 worker 真有一个同名 method；`ssh:*` / `terminal:*` 在 worker 侧也不存在。
+
+**再按「主仓有没有这个能力」分两类**（判据见 §4.2）：
+
+| 类别 | 条数 | 含义 | 该怎么做 |
+|---|---:|---|---|
+| **功能缺失**（主仓有，Rust 侧没写） | 52 | `ssh:*` 28 + `plugin:*` 14 + `plugin-asset:*` 6 + `mcp:*` 4 | 独立需求，要重写子系统 |
+| **两边都没有**（主仓也没有） | 4 | `process:list/kill/write` + `commands:load` | 渲染层单方面在调，**不是移植缺口**，该删调用方或另议 |
+| **协议不对等** | 3 | `browser:{clear,import}-cookies`、`browser:set-device` | 见 T-121：`<webview>` 在 WebView2 里根本不渲染 |
+| **独立大工程** | 5 | `terminal:*` | 依赖 `node-pty`（主仓 `terminal-handlers.ts` 25KB 全是 PTY 会话管理），Rust 侧要换 `portable-pty` 重写 |
+| **兜底能通的假缺口** | 4 | `extension:{install-from-folder,update,remove,read-asset}` | T-121 已实测：worker 有同名 method，兜底 `域/动作` 恰好猜对。**不要动** |
+
+> **表内合计 68**（52 + 4 + 3 + 5 + 4），按 `scripts/probes/ipc-gap-scan.mjs` 的族分布核对：
+> `ssh` 28 + `plugin` 14 + `plugin-asset` 6 + `terminal` 5 + `mcp` 4 + `extension` 4 + `process` 3 + `browser` 3 + `commands` 1。
+
+**`commands:load` 归到「两边都没有」的依据**（这条单独查过，容易误判）：
+主仓 `src/main` 全部 `.ts` 里搜 `commands:load` / `COMMANDS_LOAD` **零命中** ——
+主仓也只是在 `channels.ts:334` 和 `messagepack-channel-routing.ts:347` 登记了常量，
+从没有 handler。渲染层 `command-loader.ts:32` 单方面在调，主仓那条路同样走不通。
+
+
+
+### 4.2 `terminal:*` 为什么要单列
+
+`BottomTerminalDock` 挂在 `SessionConversationPane` 上，`TitleBar.tsx:144` 有开关按钮 ——
+**主窗口可达，用户点一下就会撞上**，不是「没落地功能」。
+
+但代价不成比例：主仓那 25KB 不是映射层，是 PTY 会话存储（spawn / onData / onExit / 按发起窗口路由 /
+opt-in 的 64KB 回滚缓冲）。**Rust 侧没有等价物**，要引入 `portable-pty` 并重写这一整套。
+判定：**不按「补 IPC」做，按「移植终端子系统」立项**。
+
+### 4.3 分类判据（下次照做，别重新猜）
+
+```powershell
+# ① 先看 THIN_FORWARDERS 和 dispatch 链有没有它
+Select-String -Path src\tauri\src\bridge.rs -Pattern '"(ssh|mcp|terminal|plugin):'
+# ② 再运行时打一发，看是「未实现」还是「软失败」
+node scripts/probes/soft-fail-scan.mjs --channel <ch> --port 9334
+# ③ 再核主仓有没有这个能力（没有 ⇒ 不是移植缺口）
+Get-ChildItem D:\claw\wishful-claw\src\main -Recurse -Include "*ssh*","*terminal*"
+```
+
+**三步缺一不可。** 只看静态扫描会把「功能缺失」误判成「该补映射」，只看运行时会把
+「两边都没有」误判成「本仓欠账」。T-121 和 T-124 各栽在其中一个上。
+
+
 ---
 
 ## 5. 零调用方的 144 个 —— 别再花时间

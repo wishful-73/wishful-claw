@@ -2,7 +2,8 @@
 //!
 //! ## 这两条通道一直不在审计分母里
 //!
-//! 权威分母是 `MESSAGEPACK_INVOKE_CHANNELS`（376 条），但 `window.api.invoke(ch)`
+//! 权威分母是 `MESSAGEPACK_INVOKE_CHANNELS`（357）+ `HOOK_IPC_CHANNELS` 展开（8）= **365 条**
+//! （T-068 重算；早前这里写的 376 是按旧口径算的，已作废），但 `window.api.invoke(ch)`
 //! 走的是 `toMessagePackChannel()`（`src/shared/messagepack/binary-ipc.ts:118`），
 //! 它给**任意**通道拼 `:msgpack` 后直接发，不查任何表。所以只要渲染层自己写了
 //! 通道名，就不需要先在表里登记。

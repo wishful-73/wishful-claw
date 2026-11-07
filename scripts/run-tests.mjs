@@ -137,6 +137,9 @@ if (!csOnly) {
   // 所以必须在套件之前跑，且不跟着 --filter 跳过（0.6 s，没有一个套件会因此变慢）。
   console.log('== 静态守卫 ==')
   runOne('守卫:事件方向', 'node scripts/check-event-direction.mjs')
+  // 版本号四处一致性。坏了的表现是界面显示 v1.0.5、装出来的包是 1.0.6，
+  // 功能测试一条都不会因此变红，所以同样必须在套件之前断言。
+  runOne('守卫:版本号', 'node scripts/check-version.mjs')
   console.log('')
 
   console.log(`== TypeScript（${tsTests.length}）==`)

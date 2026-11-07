@@ -299,3 +299,60 @@ fn renderable_url_accepts_real_search_urls() {
     assert!(!is_renderable_http_url("https://a.b/c d"));
 }
 
+// ── 兜底猜错的识别（T-118）───────────────────────────────────────────────
+//
+// worker 对不存在的方法回的是 `{ error: "Unsupported method: x/y" }`，
+// 但**管道层面是一次成功调用**。之前壳原样把这个对象交给渲染层：
+// `catch` 不触发、`result.ok` 也不是 false，界面把 `{error}` 当成业务对象读，
+// 字段全 undefined。用户看到的是「点了没反应」，日志里也没有异常。
+//
+// CDP 实测 14 条分母外通道里 11 条是这种形态（`launcher:*` / `clipboard:*` /
+// `file-search:*` 全部中招）。这几条用例把判据钉住：只有 worker 明确说
+// 「不认识这个方法」才转成 Err，**业务错误必须原样透传**。
+
+fn mp_error(text: &str) -> MpValue {
+    MpValue::Map(vec![(MpValue::from("error"), MpValue::from(text))])
+}
+
+#[test]
+fn unsupported_method_is_detected() {
+    let got = unsupported_worker_method(&mp_error("Unsupported method: launcher/get-config"));
+    assert_eq!(got.as_deref(), Some("Unsupported method: launcher/get-config"));
+}
+
+#[test]
+fn business_error_is_not_mistaken_for_missing_method() {
+    // 这条最关键：worker 的业务错误也是 `{error: "..."}` 形状。
+    // 误判成「通道不存在」会把真实错误篡改成一句无关的话，比原本的静默更糟。
+    for text in [
+        "Session not found",
+        "permission denied: C:\\Users\\x",
+        "model is not configured",
+        // 关键反例：worker 的业务错误里**提到** unsupported 但不在开头，
+        // 不能因为含这个词就误判成缺方法。
+        "cannot set unsupported method for this provider",
+    ] {
+        assert_eq!(
+            unsupported_worker_method(&mp_error(text)),
+            None,
+            "业务错误被误判成缺方法：{text}"
+        );
+    }
+}
+
+#[test]
+fn non_error_shapes_are_untouched() {
+    // 正常返回（有 error 键之外的内容 / 根本不是 map）一律不归它管
+    let ok_object = MpValue::Map(vec![(MpValue::from("total"), MpValue::from(3))]);
+    assert_eq!(unsupported_worker_method(&ok_object), None);
+
+    let not_map = MpValue::from("Unsupported method: x/y");
+    assert_eq!(unsupported_worker_method(&not_map), None);
+
+    // `error` 不是字符串（worker 偶尔回 true / null）也不能 panic
+    let non_string = MpValue::Map(vec![(MpValue::from("error"), MpValue::Boolean(true))]);
+    assert_eq!(unsupported_worker_method(&non_string), None);
+
+    let empty = MpValue::Map(vec![]);
+    assert_eq!(unsupported_worker_method(&empty), None);
+}

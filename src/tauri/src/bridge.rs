@@ -419,16 +419,58 @@ async fn dispatch(
 
     // ── 5. 兜底：按 worker 命名规律推断 ──
     //
-    // ⚠️ 这一层是**已知的债**。实测 338 个 channel 里只有 22 个能靠猜命中
-    //    worker 的真实方法名（见 `docs/tauri-missing-channels.md`）。
+    // ⚠️ 这一层是**已知的债**。实测 365 个 channel 里只有少数能靠猜命中
+    //    worker 的真实方法名（见 `docs/tauri-ipc-coverage.md`）。
     //
-    // 不改行为、只加可观测性：记 WARN + 按域计数。刻意保持「放行」而不是
-    // 直接报错，理由是渲染层大量调用会在会话早期集中打过来，一刀切成硬错误
-    // 会让界面从「部分功能坏」变成「整页白」，反而更难定位。
-    // 等 §6 的 P0/P1 域补完后再收紧成硬错误。
+    // 行为从「静默假成功」收紧成「显式失败」，理由见下：worker 对不存在的方法
+    // 回的是 `{ error: "Unsupported method: x/y" }`，**HTTP/管道层面是一次成功调用**。
+    // 渲染层拿到一个对象、`catch` 不触发、`result.ok` 也不是 false —— 于是
+    // `window.api.invoke('launcher:get-config')` 会「成功」返回一个 `{error}`，
+    // 界面把它当成配置对象读，字段全是 undefined。用户看到的是点了没反应，
+    // 日志里也没有异常。CDP 实测 14 条分母外通道里 11 条是这种形态。
+    //
+    // 现在把这种「猜错」转成 Err，让渲染层的 catch 能兜住、能 toast、能报日志。
+    // 仍然**不**把未知 channel 一律判死 —— 只有 worker 明确说不认识这个方法才算失败，
+    // 真正的业务错误（worker 回了别的 error）原样透传，不改语义。
     let guessed = guess_worker_method(channel);
     crate::log::log_unhandled_channel(channel, &guessed);
-    call_worker_mp(&state.worker, &guessed, args).await
+    match call_worker_mp(&state.worker, &guessed, args).await {
+        Ok(value) => {
+            if let Some(missing) = unsupported_worker_method(&value) {
+                crate::log::log_from(
+                    "bridge",
+                    &format!("兜底猜错 {channel} → {guessed}：worker 不认识这个方法（{missing}）"),
+                );
+                Err(format!(
+                    "channel `{channel}` 在壳侧没有实现（兜底猜成 `{guessed}`，worker 不认识）"
+                ))
+            } else {
+                Ok(value)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// worker 回 `{ error: "Unsupported method: x/y" }` 时取出那句话。
+///
+/// 判据收紧到前缀 `Unsupported method`：worker 的业务错误也是 `{error: "..."}`，
+/// 那些必须原样透传，不能被这里误判成「通道不存在」。
+fn unsupported_worker_method(value: &MpValue) -> Option<String> {
+    let MpValue::Map(entries) = value else {
+        return None;
+    };
+    for (key, val) in entries {
+        if key.as_str() != Some("error") {
+            continue;
+        }
+        let text = val.as_str()?;
+        if text.starts_with("Unsupported method") {
+            return Some(text.to_string());
+        }
+        return None;
+    }
+    None
 }
 
 /// 由壳自己回答的 channel。返回 `None` 表示不归它管。

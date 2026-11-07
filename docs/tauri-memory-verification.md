@@ -111,8 +111,26 @@ DOM 节点 735 → 735（Δ+0）          ✅ 稳定
 # renderer：GC 后能不能回去（判据：累计 <10MB 且每轮 <2MB）
 node scripts/probes/mem-gc-truth.mjs 9334 5
 
-# worker：直接读壳自己的采样（比探针可信，是产品代码记的）
+# worker：即时问一次完整快照
+node scripts/probes/mem-snapshot.mjs 9334
+
+# worker：读壳自己的采样（比探针可信，是产品代码记的）
 Select-String -Path "$env:USERPROFILE\.wishful-claw-tauri-dev\logs\$(Get-Date -f yyyy-MM-dd).log" -Pattern "role=worker"
 ```
 
 **别用工作集（WS）单指标判泄漏** —— 必须看 `managed` 有没有回落、`frag` 有没有失控、`sessions` 是多少。
+
+## 7. 观测通道本身的缺陷（T-126，已修但未重启生效）
+
+查这条时发现一个很实际的问题：**T-047 加的 LOH 指标，`diagnostics:memory` 根本没返回。**
+
+`memory.rs` 解析了 `largeObjectHeapBytes` / `totalAllocatedBytes` / `sessionCount`，但 `to_json()`
+只吐了 `pid / managedBytes / heapBytes / fragmentedBytes / workingSetBytes` 五个字段 ——
+当时只写进了日志（`memory.rs:535-539`），忘了往 IPC 快照里放。
+
+后果：上面第 6 节里「去翻日志」这个办法之所以必要，**不是因为设计如此，是因为这条通道缺字段**。
+已在 T-126 补上（含 `diagnostics-types.ts` 的类型），但 **正在跑的 dev 壳是旧二进制，重启才生效**。
+
+**一个判据细节**：老 worker 不认这两个端点时两者都是 0，所以新代码输出 `null` 而不是 `0`。
+`0` 会被读成「LOH 很健康」—— 这类「假健康值」正是前面几轮内存结论不可信的原因之一。
+

@@ -255,7 +255,22 @@ T-110~T-114（死代码）   独立，按批次删，每批过 typecheck
 | T-113 | S-347 | ✅ | typecheck 0 错 |
 | T-114 | S-321 | ✅ | typecheck + cargo check 0 错 |
 
-**最终门禁**：`npm run typecheck` 三套配置全绿｜`npm test` **131/131**｜`cargo check` 通过（仅 1 条既有 dead_code warning）｜净减 **4461 行 / 46 文件**。
+**最终门禁**：`npm run typecheck` 三套配置全绿｜`npm test` **132/132**｜`cargo check` 通过（仅 1 条既有 dead_code warning）｜净减 **4461 行 / 46 文件**。
+
+### 5.1 运行时实测（不只是 typecheck 绿）
+
+`typecheck` 通过只证明类型对得上，不证明东西真的能跑。这轮在**运行中的 dev 壳**（CDP 9334）上直接把模块 `import` 进来打了真值：
+
+| 项 | 探针 | 实测结果 |
+|---|---|---|
+| T-104 | `isBrowserToolName` 打 8 个 `BROWSER_*_TOOL_NAME` | `allTrue: true`，逐个 `=true`；`'Bash'` → `false`；`''` → `false` |
+| T-107 | `buildSummary` 打四种入参 | `BrowserSetDevice` + pc → `"Desktop"`（不再是裸名）；custom 375×812 → `"Custom 375 × 812"`；**未知工具 → `""`**；`BrowserNavigate` → `"goto: x.com"` |
+| T-106 | 界面上找「重试/retry」按钮 | **0 个**（它本来就没渲染过，删掉零可观察变化，实测印证） |
+| 全界面 | `document.title` / body | `Wishful Work`，0 报错，正文 6277 字符正常 |
+
+**为什么必须这么验**：T-104 原来那个桩就是「typecheck 永远绿、功能永远死」的典型——`return false` 类型完全合法。只跑 typecheck 会得出「修好了」的错误结论。
+
+**未知工具返回 `""` 是 T-107 的治本判据**：`BrowserToolCard.tsx:105` 是 `primary: summary || title`，空串才让 `primary` 回落到自带兜底的 `title`。这条验过，才敢说「下次加第 9 个浏览器工具也不会露裸英文」。
 
 ---
 

@@ -242,7 +242,8 @@ export function SubAgentExecutionDetail({
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const resolvedSessionId = sessionId ?? activeSessionId
 
-  // Directly look up agent from store (selectSessionScopedAgentState is still a stub)
+  // 按 toolUseId 直查 store：这里是「拿单条 sub-agent 的详情」，
+  // 而 selectSessionScopedAgentState 是「按会话过滤整组」。用它反而要再扫一遍。
   const agentDetail = useAgentStore(
     useShallow((s) => {
       const agent =

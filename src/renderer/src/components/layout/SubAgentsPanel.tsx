@@ -234,7 +234,9 @@ export function SubAgentsPanel({
     activeSessionId ? state.getSessionMessages(activeSessionId) : EMPTY_SESSION_MESSAGES
   )
 
-  // Directly access agent store fields (selectSessionScopedAgentState is still a stub)
+  // 这里刻意直接读 store 的原始 map，不走 selectSessionScopedAgentState：
+  // 下面的 mergeSessionSubAgents 要拿「全量 map + 本会话消息」自己合并，
+  // 选择器已经按会话过滤过一轮，直接用会丢掉合并所需的上下文。
   const activeSubAgents = useAgentStore((state) => state.activeSubAgents)
   const completedSubAgents = useAgentStore((state) => state.completedSubAgents)
   const subAgentHistory = useAgentStore((state) => state.subAgentHistory)

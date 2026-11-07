@@ -221,6 +221,25 @@ async fn dispatch(
     // ── 1. worker 直通 ──
     match channel {
         "worker/ping" => return call_worker(&state.worker, "worker/ping", json!({})).await,
+        // T-135：**渲染进程内的状态广播，壳这里直接接住丢掉**。
+        //
+        // 它由 `agent-store/slices/session-slice.ts` 的 `setRunning` /
+        // `setSessionStatus` 发出（经 `ipcClient.send`，走 MESSAGEPACK_SEND_CHANNELS），
+        // 设计用途是「把一个窗口的状态同步给别处」。
+        //
+        // 但这条链路**在 Electron 侧就是死的**（已核实，不是推测）：
+        //   - `src/main` 全树 `ipcMain.on(` 命中数 **0**，没有任何接收方；
+        //   - 渲染层 `on(IPC.AGENT_RUNTIME_SYNC)` 订阅方 **0**（只有 emit 方）。
+        // 也就是说它发出去之后谁也不接，是纯粹的空转。
+        //
+        // 在壳里不接的后果不是「功能缺失」，而是**每 7 秒刷两条 WARN**：
+        // `未登记 channel` + `兜底猜错 agent-runtime:sync → agent-runtime/sync`。
+        // 因为兜底会把它转发给 worker，而 worker 没有这个方法 —— 一次注定失败的
+        // RPC，还会把 `unhandledChannels` 诊断计数顶起来，让真正没接的域被淹没。
+        //
+        // 所以这里显式接住、返回 null，**语义与 Electron 完全一致**（发了没人接）。
+        // 不删渲染层那条：那样会和主仓分叉，将来同步主仓时又要合回去。
+        "agent-runtime:sync" => return Ok(MpValue::Nil),
         // T-039：会话缓存驻留规模。诊断用，走显式映射而不是靠 guessing ——
         // 这条通道的用途就是「确认 static 字典有没有无限膨胀」，它自己不能是猜出来的。
         "worker/session-cache" => {

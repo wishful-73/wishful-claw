@@ -1489,3 +1489,5 @@ performance.measure:   False
 | 模块级 `Map` 只要带「缓存」字样就不用管 | **要看有没有 delete**。`grep` 出 90 余处，只有 2 处是只写不删。有写无删 + 强引用 = 慢性泄漏。见 §5.14 |
 | 在 `~/.wishful-claw-tauri-dev/logs/*.log` 里搜 worker 的 WARN，搜不到 ⇒ 功能没生效 | **读错文件了**。`WorkerLog.Write` 是 `Console.Error.WriteLine`（`Core/Protocol/WorkerLog.cs`），worker 日志走 **stderr**，被 `npm run dev:tauri` 重定向到 `.wishful-claw/notes/dev-tauri.log`。`logs/` 里只有**壳自己**的内存采样行（`role=worker`）。就因为这个，T-040 被误判成「从未触发」一轮。见 `tauri-memory-verification.md` §5.1.1 |
 | 造负载时 `sessionCount` 恒为 0 ⇒ 探针失效或壳建不了会话 | **先看 provider 有没有 429**。会话条目在发消息那一刻建立，但 agent 循环可能因上游不可用跑不完。2026-11-07 那次是 `opencode-go` 返回 `HTTP 429 upstream overloaded`、重试到 16/20。换可用 provider 后 4 秒就建成。 |
+| 「`reason=idle` 零条 ⇒ 时间闸没生效」 | **是阈值 2 小时太长了，不是没生效**。T-138 给了覆盖口 `WISHFUL_CLAW_SESSION_IDLE_MS`，用 5 秒一跑就命中。另注意：验时间闸必须同时把 `WISHFUL_CLAW_SESSION_MAX_RETAINED` 顶大（如 100），否则容量闸会先砍掉同一个 key，日志里分不清是谁干的。见 `requirements/T-138.md` |
+| 把阈值调小就够了，扫描周期不用管 | **不够**。`Program.cs` 的 Timer 原写死 10 分钟，阈值调到 5 秒后「阈值过了、扫描没到」，读数说明不了问题。T-138 把周期改成 `min(10 分钟, 阈值/4)`。见 `requirements/T-138.md` §2.1 |

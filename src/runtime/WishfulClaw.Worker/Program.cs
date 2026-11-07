@@ -54,6 +54,12 @@ try
     // 用 `System.Threading.Timer` 而不是把 await 塞进主循环：主循环是 IPC 读循环，
     // 任何阻塞都会拖慢所有工具调用。每 10 分钟扫一次 —— 阈值是 2 小时，粒度 10 分钟
     // 足够，扫描本身只是遍历一个通常个位数的字典。
+    //
+    // T-138（2026-11-07）：扫描周期跟着阈值走。原先写死 10 分钟，把阈值调到 5 秒后
+    // 仍然要等 10 分钟才扫一次 —— 那样就算验出 `reason=idle` 也说明不了阈值本身对不对。
+    // 取 `min(10 分钟, 阈值/4)`：默认 2 小时时仍是 10 分钟（行为不变）；
+    // 阈值调小时扫描跟着变密，保证一次扫描周期内一定能命中。
+    var sweepPeriod = SessionConversationManager.SweepPeriod;
     using var sessionCacheSweeper = new Timer(
         _ =>
         {
@@ -67,8 +73,8 @@ try
             }
         },
         null,
-        TimeSpan.FromMinutes(1),
-        TimeSpan.FromMinutes(10));
+        sweepPeriod,
+        sweepPeriod);
 
     // T-101：spill 落盘目录的保留期清理。
     //

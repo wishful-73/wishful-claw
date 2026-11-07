@@ -34,16 +34,79 @@ public static class SessionConversationManager
     ///   在多会话累加时不成立：压缩让一个会话变小，却从不让别的会话退出；
     /// - 实际痛点正是「已经空闲 2 小时了，那条会话还在占着」。所以 2 小时对齐痛点，
     ///   而不是我一开始拍的 30 分钟 —— 太短会把「切回去继续聊」变成一次全量 DB restore。
+    ///
+    /// T-138（2026-11-07）：改成可被 `WISHFUL_CLAW_SESSION_IDLE_MS` 覆盖，**默认值不变**。
+    /// 理由：这条闸从上线至今 `reason=idle` 零条命中，因为验它必须让 worker 连续活过
+    /// 2 小时且带着已建立的会话条目 —— 靠等没法学。同族先例：`WISHFUL_CLAW_SLOW_MS`、
+    /// `WISHFUL_CLAW_MAX_CONCURRENT_REQUESTS` 都是可调参数。
+    /// 生产环境不设这个变量，行为与 2 小时常量逐字节等价。
     /// </summary>
-    private const double IdleEvictionMs = 2 * 60 * 60 * 1000;
+    private const double DefaultIdleEvictionMs = 2 * 60 * 60 * 1000;
+
+    /// <summary>T-138：实际生效的闲置阈值（env 可覆盖，默认 2 小时）。见 <see cref="DefaultIdleEvictionMs"/>。</summary>
+    private static readonly double IdleEvictionMs = ResolveIdleEvictionMs();
+
+    private static double ResolveIdleEvictionMs()
+    {
+        var raw = Environment.GetEnvironmentVariable("WISHFUL_CLAW_SESSION_IDLE_MS");
+        if (!string.IsNullOrWhiteSpace(raw)
+            && double.TryParse(raw, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var ms)
+            && ms > 0)
+        {
+            WorkerLog.Warn(
+                $"session idle eviction threshold overridden by WISHFUL_CLAW_SESSION_IDLE_MS={raw}ms " +
+                $"(default {DefaultIdleEvictionMs}ms) (T-138)");
+            return ms;
+        }
+        return DefaultIdleEvictionMs;
+    }
 
     /// <summary>
     /// T-040：常驻上限。闲置时间压不住「一天发了十几个会话」的情况，所以再加一条容量闸。
     ///
     /// 取 8：桌面 Agent 的活跃上下文基本是「手头这一两个任务」，8 条足够覆盖来回，
     /// 又能在极端情况下把内存兜住。超额按最久未访问砍。
+    ///
+    /// T-138：同样允许 `WISHFUL_CLAW_SESSION_MAX_RETAINED` 覆盖，默认仍是 8。
     /// </summary>
-    private const int MaxRetainedSessions = 8;
+    private const int DefaultMaxRetainedSessions = 8;
+
+    private static readonly int MaxRetainedSessions = ResolveMaxRetainedSessions();
+
+    private static int ResolveMaxRetainedSessions()
+    {
+        var raw = Environment.GetEnvironmentVariable("WISHFUL_CLAW_SESSION_MAX_RETAINED");
+        if (!string.IsNullOrWhiteSpace(raw)
+            && int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var n)
+            && n > 0)
+        {
+            WorkerLog.Warn(
+                $"session cache capacity overridden by WISHFUL_CLAW_SESSION_MAX_RETAINED={raw} " +
+                $"(default {DefaultMaxRetainedSessions}) (T-138)");
+            return n;
+        }
+        return DefaultMaxRetainedSessions;
+    }
+
+    /// <summary>
+    /// T-138：后台清扫周期。默认 `min(10 分钟, 阈值/4)`。
+    ///
+    /// 为什么要跟着阈值走：阈值写死 2 小时时，10 分钟粒度完全够用；但阈值一旦被
+    /// `WISHFUL_CLAW_SESSION_IDLE_MS` 调到秒级，写死 10 分钟就意味着「阈值生效了，
+    /// 扫描还没到」—— 那时看到的内存和日志都说明不了阈值本身对不对。
+    /// 除以 4 是为了在一个阈值窗口内至少扫到一次，不会因为恰好错过而漏判。
+    /// </summary>
+    public static TimeSpan SweepPeriod
+    {
+        get
+        {
+            var byThreshold = TimeSpan.FromMilliseconds(IdleEvictionMs / 4.0);
+            var cap = TimeSpan.FromMinutes(10);
+            return byThreshold < cap ? byThreshold : cap;
+        }
+    }
 
     /// <summary>
     /// Gets or creates a SessionConversation for the given sessionId.

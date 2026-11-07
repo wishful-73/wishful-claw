@@ -412,7 +412,7 @@ export function selectSessionScopedAgentState(
 ### 7.1 筛法
 
 ```powershell
-node .wishful-claw/notes/s-index.mjs D:/claw/wishful-claw/docs   # 243 条 -> s-index.tsv
+node scripts/probes/s-index.mjs D:/claw/wishful-claw/docs   # 243 条 -> s-index.tsv
 ```
 
 243 条里按「状态行 / 性质行出现 缺陷 | bug | 修复」筛出 **27 条**。再逐条到本仓搜真实符号。

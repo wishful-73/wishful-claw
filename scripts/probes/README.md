@@ -86,6 +86,31 @@
 | `count-rust.mjs` / `count-rust-lines.mjs` / `count-all-lines.mjs` / `count-channels.mjs` | 行数与通道计数 |
 | `check-doc-ids.mjs` | 文档引用的需求编号是否真实存在 |
 
+### 主仓同步审计
+
+本仓基线落后主仓，迭代只跟「缺陷类」需求。这套脚本用来回答「主仓修了什么、本仓还缺什么」，
+避免靠翻目录和凭印象。
+
+| 脚本 | 用途 |
+|---|---|
+| `s-index.mjs` | 把主仓 `docs` 下所有 `S-*` 需求抽成 TSV（编号 / 标题 / 文件 / 行号）。**先跑这个**，其余都吃它的输出 |
+| `bug-audit.mjs` | 逐条核实主仓 bug 需求在本仓的落地状态（人工判据版） |
+| `commit-audit.mjs` | 批量核对主仓某区间的提交，其关键符号在本仓是否存在 |
+| `sync-diff.mjs` | 本仓 vs 主仓：主仓已修 bug 涉及的标记文件，在本仓是什么状态 |
+| `shared-diff.mjs` | 共享面（renderer / runtime）文件级差异，`--renderer` / `--runtime` 可缩小范围 |
+| `sync-check.mjs` | 单条需求的精确比对（改脚本里的目标编号再跑） |
+| `sync-audit.mjs` | 某时间点之后的 fix 提交逐个判断是否已同步 |
+| `stub-scan.mjs` | 扫「接口在 / 调用方在 / 实现是空的」，判据是函数体只剩 `return false/null/{}/undefined` 或 TODO |
+| `residual-scan.mjs` | 在主仓已修过的文件里，扫本仓独有的残留 |
+| `console-residual.mjs` | 主仓已清掉、本仓仍残留的裸 `console.log/debug` |
+
+```powershell
+node scripts/probes/s-index.mjs D:/claw/wishful-claw/docs   # -> scripts/probes/s-index.tsv
+node scripts/probes/bug-audit.mjs
+```
+
+`s-index.tsv` 是生成物，可随时重建，不进版本控制。
+
 ### 子工程
 | 目录 | 用途 |
 |---|---|

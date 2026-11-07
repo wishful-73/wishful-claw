@@ -118,3 +118,6 @@ experiments/**/.probe/
 
 # T-130 回归测试的下载临时文件（跑在 cwd 下，别入库）
 .part
+
+# 主仓同步审计的中间产物（scripts/probes/s-index.mjs 生成，可随时重建）
+scripts/probes/*.tsv

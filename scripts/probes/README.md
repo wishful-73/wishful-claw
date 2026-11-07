@@ -25,6 +25,9 @@
 | `cdp-probe.mjs` / `cdp-heap.mjs` / `cdp-free-test.mjs` | 通用 CDP 探针 |
 | `pane-*.js` | 原生子 webview（pane）的生命周期、可见性、遮挡、卸载验证 |
 | `probe-arm.js` / `probe-scrollables.js` | T-085 最小化恢复判据：打标记 + 列可滚动容器 |
+| `scroll-chain.js` | **找滚动容器的正确方法**：从 `elementFromPoint(视口中心)` 往上走祖先链。别用 class 名 match `overflowY`，会误判「没有可滚动容器」 |
+| `scroll-state.js` | 消息区容器状态（`clientHeight` / `scrollHeight` / `scrollTop` / `atBottom`） |
+| `plant-mark.js` + `check-mark.js` | **T-085 / T-137 判据对**：打全局标记 + `scrollTop=3000`，最小化恢复后校验。`scrollTop` 必须设中间值，设底部则「重载拉到底」和「保住了」读数相同 |
 | `session-switch-probe.mjs` | 会话切换的现场采样 |
 
 ### 内存
@@ -67,6 +70,8 @@
 | `image-cache-test.mjs` / `image-scan.mjs` | 图片缓存与库内图片体积 |
 | `worker-cache-test.mjs` / `probe-session-cache.mjs` | worker 会话缓存条目数 |
 | `worker-method-probe.mjs` | worker 方法探测 |
+| `db-tables.mjs` / `db-top-sessions.mjs` | 只读查 dev 库（`node:sqlite`）：表清单 / 消息最多的会话排名，用于挑负载测试目标 |
+| `eviction-capacity.mjs` | 会话淘汰实测（T-040 / T-138）：`--report` 只读汇总，也可造负载看 `reason=idle\|capacity` |
 
 ### 构建产物
 | 脚本 | 用途 |

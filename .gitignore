@@ -112,3 +112,6 @@ experiments/**/.probe/
 # schema（`cargo build` / `tauri dev` 会重新生成）。两者都不入库。
 **/target/
 **/gen/schemas/
+
+# T-130 回归测试的下载临时文件（跑在 cwd 下，别入库）
+.part

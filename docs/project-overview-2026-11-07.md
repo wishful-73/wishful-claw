@@ -125,11 +125,11 @@ worker 走的是 `bin/Release/net11.0/`（T-031 之后 Release 优先），不�
 | `plugin_view.rs` / `pane.rs` | 792 | 插件视图窗口 / 子 WebView 面板 |
 | 其余 25 个模块 | — | 剪贴板 / cron / git / http / log / mcp / 通知 / 托盘 / 自启 / 反向上游请求 / 记忆整理调度器 … |
 
-### 2.2 IPC 覆盖（当场跑出来的，不是抄的）
+### 2.2 IPC 覆盖：静态口径 vs 运行时真相
+
+**静态扫描**（`scripts/probes/ipc-gap-scan.mjs`，只认代码里的字面量）：
 
 ```
-node scripts/probes/ipc-gap-scan.mjs
-──────────────────────────────────────
 权威分母 365（messagepack-channel-routing.ts）
 壳侧已覆盖 153  (41.9%)
 缺口 212   其中被真实调用 68、零调用方 144
@@ -138,21 +138,55 @@ Rust 字面量 469 条 / 前缀族 4 个：session-follow-up: git: pane: update:
 
 自检 `ipc-gap-verify.mjs` **12/12 通过**，已挂进 `npm test` 的静态守卫段。
 
-**68 条真缺口的分布**（按通道数）：
+**但这个口径把问题说小了。** 壳运行时日志里有两条独立信号。用新探针 `scripts/probes/ipc-runtime-gap.mjs` 复算（**全量 36 个日志文件**）：
 
-| 家族 | 通道数 | 说明 |
+```
+node scripts/probes/ipc-runtime-gap.mjs
+──────────────────────────────────────
+worker 已注册方法   249 个（src/runtime 全树 Register("...")）
+未登记 channel       878 次 / 121 条通道   （走兜底转发）
+兜底猜错             445 次 / 106 条通道   （用户点了没反应）
+兜底救回             433 次              （worker 认识，只是壳没登记分支）
+```
+
+| 信号 | 含义 | 实测 |
 |---|---:|---|
-| `ssh:*` | **28** | 最大一块，46 处调用点。壳侧只有 `events.rs` 里 7 个事件名，**命令实现一个都没有**。要做需整套连接池 + SFTP，不是补 bug 级别 |
-| `plugin:*` | 14 | 插件运行时（exec / start / stop / 状态 / 设置 / 微信飞书登录） |
-| `plugin-asset:*` | 6 | 插件资产下载器（download / verify / status-of / catalog / remove / cancel） |
-| `terminal:*` | 5 | create / get / kill / input / resize |
-| `mcp:*` | 4 | connect / disconnect / server-info / all-servers-info |
-| `extension:*` | 4 | install-from-folder / read-asset / remove / update |
-| `process:*` | 3 | list / write / kill |
-| `browser:*` | 3 | clear-cookies / import-cookies / set-device |
-| 其它 | 1 | `commands:load` |
+| `未登记 channel` | 壳侧没有专门分支，走兜底转发 | **878 次 / 121 条 / 13 域** |
+| `兜底猜错 … worker 不认识` | 兜底也救不回来，**用户点了没反应** | **445 次 / 106 条** |
+| 兜底救回（差值） | worker 认识，只是壳没登记分支 | **433 次** |
 
-**关键判断**：T-124 已经重分类过一次，结论是「**没有一条是忘了映射**」——全是功能没落地。所以补缺口的正确姿势是「实现能力」而不是「加一行转发」。
+**`兜底救回 433 次` 这个数很关键**：它证明「未登记 = 坏掉」不成立 —— 近一半未登记通道靠兜底转发正常工作。判据只能是「兜底猜错」，不能是「未登记」。
+
+也就是说：**静态说 68 条，运行时实际有 106 条在报错**。差的那批不是静态扫描漏了调用点，而是**调用方藏在动态拼接里**（`IPC[someVar]`、store 里的循环注册），静态匹配字符串抓不到。
+
+失败按域的分布（全量日志累计，同一条通道可能被多次重试）：
+
+| 域 | 失败次数 | 通道数 | Electron 侧实现文件 | 迁到 Rust/worker 的可行性 |
+|---|---:|---:|---|---|
+| `ssh` | **180** | 42 | `ssh-handlers.ts`(198) + `ssh-fs-handlers.ts`(393) | ❌ 依赖 `ssh2` 原生库，需整套 SSH/SFTP 连接池 |
+| `plugin` | 83 | 23 | `channel-feishu-handlers.ts` + `index.ts` | 🟡 需评估 |
+| `plugin-asset` | 36 | 11 | `plugin-asset-handlers.ts`(89) | 🟡 纯文件 + HTTP，可迁 |
+| `terminal` | 32 | 7 | `terminal-handlers.ts`(613) | ❌ 依赖 `node-pty` 原生模块 |
+| `mcp` | 25 | 4 | `mcp-handlers.ts`(350) | ✅ **零 Electron 导入、零原生依赖，最该先搬** |
+| `process` | 20 | 3 | 散在 `misc-handlers.ts` | 🟡 纯 `child_process` |
+| `browser` | 19 | 3 | `misc-handlers.ts` | ❌ 绑 WebView2 / BrowserView |
+| `launcher` | 14 | 5 | `ipc.ts` | 🟡 |
+| `agent-runtime` | 13 | 1 | `native-agent-runtime.ts`(346) | 🟡 |
+| `commands` / `file-search` | 7 / 7 | 1 / 3 | `ipc.ts`、`file-search.ts` | 🟡 |
+| `clipboard` | 6 | 2 | `clipboard-enhancer.ts` | 🟡 壳已有 `clipboard.rs`，可能只是没接 |
+| `main-window` | 3 | 1 | `main-window-config.ts` | ✅ 壳内 `window.rs` 已有，纯接线缺失 |
+
+**为什么会大面积兜底失败——根因不是「通道名猜错」**
+
+我把 106 条失败通道的兜底目标逐个拿去比对 worker 实际注册的方法（`src/runtime/**/ *Module.cs` 里的 `Register("...")`，全树共 **249 个**）：
+
+> **106 条全部不在 worker 的方法表里。W 类命中数 = 0。**
+
+`bridge.rs` 的 `guess_worker_method` 只是做 `域:实体:动作 → 域/实体-动作` 的字符串改写（`db` 特例）。但这个改写只有在 **worker 真的实现了那个方法** 时才有意义。而 ssh / terminal / browser / launcher 这些域的能力 **从来只存在于 Electron 主进程**（Node 侧的 `ssh2`、`node-pty`、`webContents`），worker 里连一个 `ssh/` 前缀的方法都没注册过。
+
+对照 `bridge.rs` 自己的注释——它明确写了拒绝「静默假成功」的理由，这个改造是对的：以前 `launcher:get-config` 会「成功」返回 `{error: ...}`，界面当配置对象读，**字段全是 undefined，用户看到点了没反应、日志里也没异常**。现在至少会抛 Err、能 toast、能进日志。**兜底猜错从隐性 bug 变成显性报错，这是进步，不是退步。**
+
+**关键判断**：补缺口没有捷径，正确姿势是「**实现能力**」不是「加一行转发」。T-124 已重分类过一次，T-129 用运行时数据再次证实，并量化了 W 类为 0。
 
 **分母外 41 条，壳侧未处理 36 条**，对应 4 个还没做的辅助窗口：
 

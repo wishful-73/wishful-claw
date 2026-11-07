@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\runtime\WishfulClaw.Agent\WishfulClaw.Agent.csproj" />
+    <!-- ⑪ 段要校验 source-gen 序列化，得拿到 Worker 的 WishfulClawJsonContext。 -->
+    <ProjectReference Include="..\..\src\runtime\WishfulClaw.Worker\WishfulClaw.Worker.csproj" />
+  </ItemGroup>
+
+</Project>

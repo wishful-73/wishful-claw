@@ -132,6 +132,39 @@ DOM 节点 735 → 735（Δ+0）          ✅ 稳定
 **仍未验证的**：反复截图/读图（T-041/T-042 路径）、长时间挂机下 LOH 是否重新堆积、
 T-040 闲置淘汰（2 小时 + 上限 8 条）有没有真触发。这三项要单独造场景。
 
+## 5.2 截图链路：40 次往返，堆零变化（2026-11-07 复测）
+
+这是历史上把内存推到 2-4 GB 的**主嫌**，单独压一遍：
+
+```
+#0 基线  heap=69.0MB nodes=868 renderer=208MB worker=82MB(managed 2) total=698MB
+#5       heap=69.0MB nodes=868 renderer=218MB worker=82MB(managed 2) total=741MB
+#20      heap=68.9MB nodes=868 renderer=215MB worker=82MB(managed 2) total=744MB
+#40      heap=68.9MB nodes=868 renderer=212MB worker=82MB(managed 3) total=734MB
+#final   heap=68.9MB nodes=868 renderer=212MB worker=82MB(managed 3) total=734MB
+
+净变化 -0.1MB，峰值 +0.0MB，失败 0/40
+```
+
+**判据级结论**：`heap` 从头到尾没动过；`renderer` 一度涨到 218 MB 又**自己回落到 212 MB**；
+worker `managed` 只从 2 涨到 3 MB。
+
+截图后紧接着查完整快照（T-126 补的字段这时才有用）：
+
+```
+workingSet 81.9 MB  managed 2.6 MB  loh 1.8 MB  frag 3.9 MB  totalAllocated 16.7 MB  sessions 1
+```
+
+**`loh=1.8 MB` / `frag=3.9 MB`** —— 对照 11-05 那天的 `frag=406.7 MB`，差两个数量级。
+
+**所以「反复截图推 2-4G」这条，在今天这套代码上复现不出来。**
+原因是四条链式修复都到位了：T-041/T-042（渲染层反复分配）、T-045（worker 组包放大 5.13x→2.59x）、
+T-049（`request_debug` 全量 body 推 renderer），以及 T-033 的 LOH 压缩。
+
+> **别只看 total 那个数**：上面 total 在 698–744 MB 之间跳，但它是**工作集之和**，包含 GPU 进程
+> 的固有开销。判泄漏看 `heap` 和 `managed` 能不能回落，不看 total。
+
+
 
 ## 6. 复现方式
 

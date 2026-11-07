@@ -283,7 +283,8 @@
     'update:error',
     'memory-organization:run',
     'global:task-changed',
-    'global:dispatch-changed'
+    'global:dispatch-changed',
+    'agent:compression-delta'
   ])
 
   /** 渲染端的基础事件名 → 壳实际发出的名字（需要加 `:msgpack` 的加上）。 */

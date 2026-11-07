@@ -83,6 +83,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.RequestDebugTri
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.DataDirGuardRegressionTests", "WishfulClaw.DataDirGuardRegressionTests\WishfulClaw.DataDirGuardRegressionTests.csproj", "{1996213E-B94D-4F8D-99A1-BB1522409C1B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.AgentChangesRegressionTests", "WishfulClaw.AgentChangesRegressionTests\WishfulClaw.AgentChangesRegressionTests.csproj", "{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -573,6 +575,18 @@ Global
 		{1996213E-B94D-4F8D-99A1-BB1522409C1B}.Release|x64.Build.0 = Release|Any CPU
 		{1996213E-B94D-4F8D-99A1-BB1522409C1B}.Release|x86.ActiveCfg = Release|Any CPU
 		{1996213E-B94D-4F8D-99A1-BB1522409C1B}.Release|x86.Build.0 = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|x64.Build.0 = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Debug|x86.Build.0 = Debug|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|x64.ActiveCfg = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|x64.Build.0 = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|x86.ActiveCfg = Release|Any CPU
+		{5042A653-FAF4-4E8F-9CAC-CCEA06437C0F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

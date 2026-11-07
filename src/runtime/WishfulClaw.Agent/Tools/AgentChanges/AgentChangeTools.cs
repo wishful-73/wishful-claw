@@ -16,6 +16,30 @@ public static class AgentChangeTools
     private const int InlineTextSnapshotLimitBytes = 64 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    /// <summary>
+    /// T-134：变更记录的保留期。2 小时，与 <c>SessionConversationManager</c> 的闲置淘汰同口径
+    /// （T-040）—— 一个用户不太可能隔 2 小时还回去撤销某个 run 的文件改动。
+    ///
+    /// 为什么要老化：`_changeSets` 是纯内存表，**原先零清理路径**。而它每条存的是
+    /// `Before` + `After` 两份文件全文（单份上限 64 KB，UTF-16 再翻倍）。agent 改文件
+    /// 是高频操作，一次重构几十上百条，进程活多久涨多久 —— 这是 worker 内存只涨不降的
+    /// 又一条结构性来源。
+    ///
+    /// 但不能一刀切删：`RollbackLocalChange` 依赖这些快照把文件写回去，删早了用户点
+    /// 「撤销」就没数据了。所以判据是**多久没被动过**（`ChangeSet.UpdatedAt` 每次写入
+    /// 与撤销都会刷新），而不是创建时间 —— 还在改的 run 会一直续期。
+    /// </summary>
+    private const long ChangeSetRetentionMs = 2 * 60 * 60 * 1000;
+
+    /// <summary>
+    /// T-134：单个 run 的变更条数上限。时间闸压不住「一个超长 run 里改了一万次文件」，
+    /// 再加一条容量兜底。
+    ///
+    /// ⚠️ 口径：**超限砍掉最旧的，意味着那些改动不能再被撤销**。500 条对正常使用足够。
+    /// id 是 `{runId}:{序号}`，砍旧的不影响新条目编号，不会出现「撤销 A 回滚到 B」。
+    /// </summary>
+    private const int MaxChangesPerRun = 500;
+
     // In-memory storage: runId → change set
     private static readonly ConcurrentDictionary<string, ChangeSet> _changeSets = new();
 
@@ -49,7 +73,11 @@ public static class AgentChangeTools
 
         var change = new FileChange
         {
-            Id = $"{runId}:{set.Changes.Count + 1}",
+            // T-134：用**单调递增**的序号，不用 `Changes.Count + 1`。
+            // 容量闸会从头部砍最旧的，`Count` 随之回退 —— 若仍按 Count 生成，
+            // 「砍掉 id=1 后 Count=499 ⇒ 下条生成 id=500」，而 id=500 已经存在，
+            // 撤销时会命中错误的变更。序号只增不减，id 永不复用。
+            Id = $"{runId}:{Interlocked.Increment(ref set.NextChangeSeq)}",
             RunId = runId,
             SessionId = sessionId,
             FilePath = filePath,
@@ -63,6 +91,92 @@ public static class AgentChangeTools
 
         set.Changes.Add(change);
         set.UpdatedAt = now;
+
+        // T-134：容量兜底 —— 单个 run 攒太多就砍最旧的。
+        if (set.Changes.Count > MaxChangesPerRun)
+        {
+            set.Changes.RemoveRange(0, set.Changes.Count - MaxChangesPerRun);
+        }
+
+        PruneStale();
+    }
+
+    /// <summary>
+    /// T-134：回收「早就没人动过」的变更集。
+    ///
+    /// 挂在 <see cref="RecordChange"/> 尾部而不是新起定时器：写文件本来就是唯一写入点，
+    /// 顺手扫一遍没有额外空转成本（不写文件时压根不扫）。表通常个位数到几十条，
+    /// 一次全遍历可忽略。
+    /// </summary>
+    private static void PruneStale()
+    {
+        if (_changeSets.IsEmpty) return;
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var live = new List<(string RunId, long UpdatedAt)>(_changeSets.Count);
+        foreach (var pair in _changeSets)
+        {
+            live.Add((pair.Key, pair.Value.UpdatedAt));
+        }
+
+        foreach (var stale in SelectStaleRunIds(live, now, ChangeSetRetentionMs))
+        {
+            _changeSets.TryRemove(stale, out _);
+        }
+    }
+
+    /// <summary>
+    /// T-134：把某个 run 的 `UpdatedAt` 往前拨，模拟「这条早就没人动过」。
+    ///
+    /// **仅供回归测试**：老化判据是「多久没被动过」，而真实场景要等 2 小时。
+    /// 没有这个钩子，TTL 就只能靠推理断言 —— 而「推理正确、代码漏调用」是这类
+    /// 缺陷的典型形态（`PruneStale` 写了但没在 `RecordChange` 里调，测试照样全绿）。
+    ///
+    /// 返回是否命中该 run。
+    /// </summary>
+    internal static bool BackdateForTest(string runId, long updatedAtMs)
+    {
+        if (!_changeSets.TryGetValue(runId, out var set)) return false;
+        set.UpdatedAt = updatedAtMs;
+        return true;
+    }
+
+    /// <summary>
+    /// T-134：当前驻留的变更集条目数与总变更条数。给探针/诊断一个能直接读的数，
+    /// 避免继续靠 managed 猜是哪一块（与 `SessionConversationManager.SnapshotSizes` 同思路）。
+    /// </summary>
+    internal static (int ChangeSets, int Changes) SnapshotCounts()
+    {
+        var changes = 0;
+        foreach (var pair in _changeSets) changes += pair.Value.Changes.Count;
+        return (_changeSets.Count, changes);
+    }
+
+    /// <summary>
+    /// T-134：老化判定的纯函数内核。抽出来是为了能单测 —— 塞进 static 字典里
+    /// 就只能靠等 2 小时去验。
+    ///
+    /// 参数用 `(runId, updatedAt)` 元组而不是 `ChangeSet`：`ChangeSet` 是 private 嵌套类，
+    /// 让它出现在 internal 签名里会把可见性也一起放开，不值当。
+    ///
+    /// 语义：`updatedAt` 不晚于 `now - retentionMs` 的回收（`<=`，达到保留期即回收），
+    /// 与 T-080 时间闸口径一致（`>=`，见 `SessionConversationManager.SelectEvictions`）。
+    /// </summary>
+    internal static List<string> SelectStaleRunIds(
+        IReadOnlyList<(string RunId, long UpdatedAt)> sets,
+        long nowMs,
+        long retentionMs)
+    {
+        var stale = new List<string>();
+        var cutoff = nowMs - retentionMs;
+        foreach (var entry in sets)
+        {
+            // updatedAt 缺失（<= 0）的条目一律不动：宁可多留，也不要在时钟异常时
+            // 把所有还能撤销的记录一次性清掉。
+            if (entry.UpdatedAt <= 0) continue;
+            if (entry.UpdatedAt <= cutoff) stale.Add(entry.RunId);
+        }
+        return stale;
     }
 
     // ── IPC Handlers ──
@@ -445,6 +559,12 @@ public static class AgentChangeTools
         public List<FileChange> Changes { get; } = new();
         public long CreatedAt { get; set; }
         public long UpdatedAt { get; set; }
+
+        /// <summary>
+        /// T-134：变更序号的单调计数器。**不能**用 `Changes.Count` —— 容量闸会从
+        /// 头部砍最旧的，`Count` 回退会让下一条 id 撞上已存在的编号。
+        /// </summary>
+        public int NextChangeSeq;
     }
 
     private sealed class FileChange

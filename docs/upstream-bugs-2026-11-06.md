@@ -342,6 +342,63 @@ T-110~T-114（死代码）   独立，按批次删，每批过 typecheck
 
 ---
 
+## 六之二、第二轮同步（2026-11-07，主仓 S-345~S-350）
+
+主仓又推进了 6 个提交。逐条核对本仓现状，**只有 1 条 + 1 条补充要跟** ——
+其余要么本仓早就是修好的版本，要么是架构重构（按 §6.5 判据不纳入）。
+
+### 逐条核对结果
+
+| 主仓 | 内容 | 本仓现状 | 处置 |
+|---|---|---|---|
+| S-345 | `isBrowserToolName` 恒 `return false` 桩 | **已是真实现**（`browser-tool-names.ts` 8 条工具的 `Set`） | 不用跟（早前同步过） |
+| S-346 | 图片生成重试按钮（后端从没产出过该状态） | `image-tool-retry.ts` **已删**；`ImagePluginToolCard` 305 行 vs 主仓 304，搜 `retry` **零命中** | 不用跟 |
+| S-347 | 三处死代码 | `ChannelPanel` 已删 ✓ / `team-native-control.ts` 已删 ✓ / **`createPlanModeInlineToolHandlers` 还在** | ← **T-113 漏网** |
+| S-348 | 浏览器卡片兜底回显工具名 | **已同步**（`summary.ts:159` 是 `return ''`，`buildDeviceSummary` 在 162 行） | 不用跟 |
+| S-349 | 两处注释还写「选择器是桩」 | 并进 T-105 | 不用单开 |
+| S-350 | `selectSessionScopedAgentState` 假参数 + 216 行测试 | `_options` 还在，4 处调用传 `{ mode: 'coarse' }` | ← **T-119** |
+
+### T-113 的账要认
+
+T-113 当时写的是「S-347 漏网的三处」，表格里列了 2 处（`ChannelPanel` +
+`sendImplementPlanInNewSession`），**`createPlanModeInlineToolHandlers` 从头到尾没做**。
+这是登记和实际不符 —— 比漏记更糟，因为它让人以为清完了。
+
+`plan-tool.ts:11` 那个空函数返回 `{}`，全仓命中 1 处即定义处，零调用方。现已删。
+
+### T-119 为什么值得跟（不只是清死代码）
+
+```ts
+// 删掉的假参数
+export function selectSessionScopedAgentState(
+  state: AgentStore,
+  sessionId: string | null | undefined,
+  _options?: { mode?: string }   // ← 从来没实现过两档粒度
+)
+```
+
+真正的价值不在这 3 行，在**它旁边的缓存契约**：这个选择器的返回值直接进
+`useAgentStore(selector)`，zustand 用 `Object.is` 比对。**缓存里 6 个 `===` 任何一个
+写错，订阅方就无限重渲染** —— 正是兄弟反复骂的「聊几轮内存上 G、列表卡死」的机理。
+
+本仓此前对这块**零测试覆盖**。移植主仓那份 216 行 `tests/session-scoped-agent-state/`，
+12 条用例：
+
+| 用例 | 钉住什么 |
+|---|---|
+| 空会话 ⇒ 同一 `EMPTY_SELECTION` 引用 | 空会话不能每次造新对象 |
+| 缓存命中 ⇒ 同一引用 | zustand 不重渲染的底线 |
+| 只换引用、内容相同 ⇒ **必须**重算 | 不能靠内容猜（immer copy-on-write 产物形态） |
+| 超 32 会话清表后值仍正确 | 容量上限不是靠丢数据实现的 |
+| `signature` 只在计数/运行状态变化时变 | 下游粗比对的口径 |
+| `reset` 后返回新引用 | reset 不能是空操作 |
+
+**判据：清死代码时如果旁边有「不变量」性质的逻辑（缓存/引用/契约），顺手补测试，别只删。**
+
+`npm test` 134/134（原 133 + 新增 1）。
+
+---
+
 ## 七、下次评估怎么查（可复跑）
 
 ```powershell

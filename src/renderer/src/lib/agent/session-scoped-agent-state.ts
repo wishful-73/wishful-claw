@@ -115,13 +115,18 @@ function countEntries(map: Record<string, SubAgentState>): number {
 }
 
 /**
- * `_options` 只为兼容旧调用点（`{ mode: 'coarse' }`）而保留 —— 本仓从来没实现过
- * 两档粒度，桩时代它就只是被忽略的参数，这里继续忽略，签名不改以免动 4 处调用方。
+ * 按会话过滤 agent 状态，并保证**同一份输入返回同一个对象引用** ——
+ * 这个选择器的返回值直接进 `useAgentStore(selector)`，zustand 用 `Object.is`
+ * 比对，每次造新对象就是无限重渲染。
+ *
+ * 曾经有个 `_options?: { mode?: string }` 形参，注释说「为兼容旧调用点而保留」。
+ * 实际是从桩时代留下来的假参数：本仓从来没实现过两档粒度，4 个调用点传的
+ * `{ mode: 'coarse' }` 全部被丢掉。留着它等于告诉后来人「这里有粒度可选」，
+ * 是假信息，S-350 删掉。
  */
 export function selectSessionScopedAgentState(
   state: AgentStore,
-  sessionId: string | null | undefined,
-  _options?: { mode?: string }
+  sessionId: string | null | undefined
 ): SessionScopedAgentSelection {
   if (!sessionId) return EMPTY_SELECTION
 

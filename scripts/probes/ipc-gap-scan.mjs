@@ -223,30 +223,40 @@ for (const [p, n] of [...byPrefix].sort((a, b) => b[1] - a[1])) {
   console.log(`  ${p.padEnd(20)} ${n}`)
 }
 
-// ── 5. 分母外的通道（2026-11-06 补的盲区） ─────────────────────────────────
-// 上面那个 376 只覆盖 `MESSAGEPACK_INVOKE_CHANNELS`。但 `window.api.invoke(ch)`
+// ── 5. 分母外的通道（2026-11-06 补的盲区，2026-11-07 修泛型漏扫） ─────────────
+// 上面那 365 只覆盖 `MESSAGEPACK_INVOKE_CHANNELS`。但 `window.api.invoke(ch)`
 // 走的是 `toMessagePackChannel()` —— 它对**任何** channel 都直接拼 `:msgpack`
 // （`src/shared/messagepack/binary-ipc.ts:118`），不查任何表。
-// 所以不在 376 里的通道同样会被渲染层调进来，而审计完全看不见它们。
+// 所以不在 365 里的通道同样会被渲染层调进来，而审计完全看不见它们。
 //
-// 实例：`app:get-login-item-settings` / `app:set-login-item-settings`
-// （`RuntimePanel.tsx:33,48`）—— 设置里的「开机自启」开关，一直没在分母里。
+// ## 泛型参数里带 `[]` 会漏扫（第五个缺陷）
+//
+// 旧正则 `\.invoke\s*(?:<[^>()]*>)?` 想吃掉泛型，但 `invoke<LogFileInfo[]>('log:list-files')`
+// 里的 `[` `]` 让它失配 —— 结果 `log:list-files` / `log:read-file` / `log:cleanup`
+// **三条真实通道既不进分母、也不进「分母外」段，从报告里彻底蒸发**。
+// 而壳侧 `bridge.rs:499-514` 明明已经实现了它们。
+//
+// 现在不再用正则啃泛型，改成「先定位 `.invoke(` 或 `.invoke<`，再从括号后取引号串」。
+const INVOKE_HEAD = /\.invoke\s*(?:<)?/g
 const outOfList = new Map()
 for (const file of tsFiles) {
   const rel = relative(root, file).replace(/\\/g, '/')
   if (rel.endsWith('messagepack-channel-routing.ts') || rel.endsWith('channels.ts')) continue
   const src = readFileSync(file, 'utf8')
-  const lines = src.split(/\r?\n/)
-  // `invoke('x')` / `invoke<T>('x')` / `invoke(\n  'x'` 都算
-  for (const m of src.matchAll(/\.invoke\s*(?:<[^>()]*>)?\s*\(\s*'([^']+)'/g)) {
-    const ch = m[1]
+  for (const head of src.matchAll(INVOKE_HEAD)) {
+    // 从 `.invoke` 之后找第一个 `(` —— 中间的泛型内容一律跳过，不管里面有多少 <>[]。
+    const parenAt = src.indexOf('(', head.index + head[0].length)
+    if (parenAt < 0) continue
+    const tail = src.slice(parenAt + 1, parenAt + 200)
+    const lit = tail.match(/^\s*['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/)
+    if (!lit) continue
+    const ch = lit[1]
     if (!CHANNEL_RE.test(ch)) continue
     if (authoritative.has(ch)) continue
-    const line = src.slice(0, m.index).split(/\r?\n/).length
-    const key = ch
-    if (!outOfList.has(key)) outOfList.set(key, [])
+    const line = src.slice(0, head.index).split(/\r?\n/).length
+    if (!outOfList.has(ch)) outOfList.set(ch, [])
     const site = `${rel}:${line}`
-    if (!outOfList.get(key).includes(site)) outOfList.get(key).push(site)
+    if (!outOfList.get(ch).includes(site)) outOfList.get(ch).push(site)
   }
 }
 

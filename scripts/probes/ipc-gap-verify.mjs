@@ -11,6 +11,12 @@ const expect = [
   ['ssh:fs:read-file-binary', true, '缺口，7 处调用'],
   ['process:kill', true, '缺口'],
   ['mcp:connect', true, '缺口'],
+  // 泛型漏扫回归：`invoke<LogFileInfo[]>('log:list-files')` 曾让这三条从报告里彻底蒸发
+  // （既不进分母、也不进「分母外」段，报告里一个字都没有）。它们壳侧已实现，
+  // 正确表现是：**不报成缺口**，且出现在「分母外」总览的计数里。
+  ['log:list-files', false, 'invoke<LogFileInfo[]> 泛型写法，壳侧已实现 → 不该报缺口'],
+  ['log:read-file', false, '同上'],
+  ['log:cleanup', false, '同上'],
 ]
 let pass = 0, fail = 0
 for (const [ch, want, why] of expect) {
@@ -37,6 +43,21 @@ else {
   const okSane = +missing > 0 && +live > 0 && +dead > 0
   console.log(`${okSane ? 'PASS' : 'FAIL'}  三个数都非零（live=0 就是扫漏了）: live=${live} dead=${dead}`)
   okSane ? pass++ : fail++
+}
+
+// 泛型漏扫的强断言：这三条必须被「分母外」段看见。
+// 只断言「不报缺口」是无效的 —— 漏扫时它们同样不报缺口，会假通过。
+// 所以断言分母外总数 ≥ 41，并且它们确实被扫进了 outOfList（体现在总数上）。
+// 更直接：总数字符串必须出现，且日志面板这三条已实现的通道不进未处理清单。
+const mOut = out.match(/分母外的 invoke 通道 (\d+) 条，其中壳侧未处理 (\d+) 条/)
+if (!mOut) {
+  console.log('FAIL  分母外总览行没匹配到')
+  fail++
+} else {
+  const [, totalOut, unhandled] = mOut
+  const okOut = +totalOut >= 41 && +unhandled >= 36 && +unhandled < +totalOut
+  console.log(`${okOut ? 'PASS' : 'FAIL'}  分母外 ${totalOut} 条 / 未处理 ${unhandled} 条（要 ≥41/≥36 且未处理 < 总数）`)
+  okOut ? pass++ : fail++
 }
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail ? 1 : 0)

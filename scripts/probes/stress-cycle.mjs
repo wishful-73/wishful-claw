@@ -88,26 +88,42 @@ console.log(`基线：renderer WS ${rendererBase.wsMB}MB Private ${rendererBase.
 
 const pad = (s, n) => String(s).padEnd(n)
 const padL = (s, n) => String(s).padStart(n)
-console.log(pad('圈', 4) + pad('会话', 16) + padL('heap', 7) + padL('nodes', 8) + padL('msg', 7) + padL('img', 6))
+console.log(pad('圈', 4) + pad('会话', 16) + padL('GC前', 7) + padL('GC后', 7) + padL('nodes', 8) + padL('msg', 7) + padL('img', 6))
 
 const matrix = [] // matrix[sessionIdx] = [{cycle, heap, nodes}]
 
+// ⚠️ 2026-11-07 修正判据（曾经误报）：
+// 原来循环内**不 GC**，直接拿 `performance.memory.usedJSHeapSize` 比跨圈读数，
+// 阈值 dh >= 8 就判 WARN。实测 6 圈报出 4 条「+23~+30MB 泄漏」，全是假的：
+// 同一批会话切完，每次采样前补一次 `HeapProfiler.collectGarbage`，读数回到
+// Δ+0.4~0.6MB，nodes / JSEventListeners 全部 Δ0。
+//
+// 根本原因：切会话会产生大量可回收垃圾（旧消息 VDOM、被替换的数组副本），
+// 但 V8 不会立刻回收。**没 GC 的读数涨落是垃圾量，不是持有量。**
+// 兄弟的判据原话：「GC 后回得去就不是泄漏。」
+//
+// 所以现在每次采样都取两个读数：GC 前（看这轮产生多少垃圾）+ GC 后（看真实持有）。
+// 判定只认 GC 后。
 for (let c = 0; c < cycles; c++) {
   for (let s = 0; s < sessionCount; s++) {
     await evalJs(clickNth(s))
     await new Promise((r) => setTimeout(r, 1000))
+    const beforeGc = JSON.parse(await evalJs(SAMPLE))
+    await send('HeapProfiler.collectGarbage')
+    await new Promise((r) => setTimeout(r, 350))
     const m = JSON.parse(await evalJs(SAMPLE))
     if (!matrix[s]) matrix[s] = []
-    matrix[s].push({ cycle: c + 1, ...m })
+    matrix[s].push({ cycle: c + 1, gcBefore: beforeGc.heap, ...m })
     console.log(
-      pad(c + 1, 4) + pad(m.title, 16) + padL(m.heap, 7) + padL(m.nodes, 8) + padL(m.msgNodes, 7) + padL(m.imgs, 6)
+      pad(c + 1, 4) + pad(m.title, 16) + padL(beforeGc.heap, 7) + padL(m.heap, 7) +
+      padL(m.nodes, 8) + padL(m.msgNodes, 7) + padL(m.imgs, 6)
     )
   }
   console.log('')
 }
 
-// 逐会话看趋势：同一会话跨圈的读数必须稳定
-console.log('=== 同一会话跨圈对比（这才是泄漏判据）===')
+// 逐会话看趋势：同一会话跨圈的 **GC 后** 读数必须稳定
+console.log('=== 同一会话跨圈对比（GC 后读数才是泄漏判据）===')
 let suspicious = 0
 for (let s = 0; s < matrix.length; s++) {
   const rows = matrix[s]
@@ -116,7 +132,8 @@ for (let s = 0; s < matrix.length; s++) {
   const last = rows[rows.length - 1]
   const dh = last.heap - first.heap
   const dn = last.nodes - first.nodes
-  const flag = dh >= 8 || dn >= 200 ? 'WARN' : 'ok'
+  // 阈值 10MB：低于这个量级属于 GC 时机差异，不是持有量增长
+  const flag = dh >= 10 || dn >= 200 ? 'WARN' : 'ok'
   if (flag === 'WARN') suspicious++
   console.log(
     `${pad(first.title, 16)} heap ${padL(first.heap, 5)} → ${padL(last.heap, 5)} (Δ${padL(dh, 5)})` +

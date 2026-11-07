@@ -33,7 +33,9 @@
 | `attribute-process.mjs` | 按进程归因内存占用 |
 | `gpu-attribution.mjs` | GPU 进程归因（只改操作、同进程同窗口） |
 | `stress-screenshot.mjs` / `screenshot-churn-check.mjs` | 反复截图的内存行为 |
-| `stress-{cycle,longrun,switch-session}.mjs` | 压力循环 |
+| `stress-{cycle,longrun,switch-session}.mjs` | 压力循环（`cycle` 已改为每次采样都 GC，判据只认 GC 后 —— T-116） |
+| `session-gc-truth.mjs` | **切会话到底漏不漏的终审判据**：每步 GC 前后各采一次 + 进程级 private 归因 |
+| `session-leak-attrib.mjs` | 切会话泄漏归因：堆 / `JSEventListeners` / DOM / Layout 四口分开看 |
 | `heap-{census,breakdown,strings,snapshot-diff,split-test}.mjs` | 堆快照分析 |
 | `native-{heap-profile,bucket-attribution,churn-pairing,handle-test}.mjs` | 原生内存归因 |
 | `dom-{probe,churn-attribution,leak-discriminator}.mjs` | DOM 侧增长判别 |

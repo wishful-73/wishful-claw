@@ -218,5 +218,163 @@ Check(
     "no duplicate eviction decisions"
 );
 
+// ── 八、T-133：端到端 —— 淘汰决定**真的**从 static 字典里删掉了条目 ──
+//
+// 上面那一节验的是纯函数内核（给定候选列表返回决定列表）。但内核正确
+// **不等于**字典真的变小：`SweepIdle` 可能忘了遍历、`Evict` 可能删错 key、
+// `GetOrCreate` 可能没调 `Touch`。这三条都不会让纯函数断言变红，
+// 而它们恰好是「2 小时后内存真的降下来」的唯一保证。
+//
+// 为什么可以在这里做：容量闸（`MaxRetainedSessions = 8`）**不需要等 2 小时**
+// 就能真实触发 —— 连续建 10 个会话即可。时间闸等不起，用容量闸验同一条删除链路。
+
+// 8.1 容量闸真实生效：建满上限后继续建，字典不会无上限涨。
+//     上限 8，`Sweep(keepKey)` 里 `retained = 幸存者 + keepKey`，所以建到第 10 个时
+//     前两个最旧的必须已经被删掉。
+SessionConversationManager.ClearAll();
+for (var i = 0; i < 10; i++)
+{
+    SessionConversationManager.GetOrCreate($"t133-cap-{i}");
+}
+var residentAfter10 = SessionConversationManager.SnapshotSizes().Count;
+Check(
+    residentAfter10 <= 8,
+    $"capacity gate caps resident sessions at 8 (got {residentAfter10} after creating 10)"
+);
+
+// 8.2 被砍的必须是**最旧**的，不是随便哪几个。
+//     这条挡的是「排序方向写反」——那会砍掉刚用过的会话，用户切回去就全量重载，
+//     功能上看不出错，只是每次切会话都慢一下。
+Check(
+    !SessionConversationManager.SnapshotSizes().ContainsKey("t133-cap-0")
+        && !SessionConversationManager.SnapshotSizes().ContainsKey("t133-cap-1"),
+    "capacity gate evicts the oldest sessions first"
+);
+
+// 8.3 最近用过的会话不能被误砍。
+Check(
+    SessionConversationManager.SnapshotSizes().ContainsKey("t133-cap-9"),
+    "most recently created session survives the capacity gate"
+);
+
+// 8.4 `Touch()` 真的在刷新访问时间 —— 否则「最久未访问」整个概念失效，
+//     容量闸会退化成「按创建顺序砍」，也就是把正在来回用的会话砍掉。
+SessionConversationManager.ClearAll();
+var touched = SessionConversationManager.GetOrCreate("t133-touch");
+var idleBefore = touched.IdleMilliseconds;
+System.Threading.Thread.Sleep(30);
+var idleWithoutTouch = touched.IdleMilliseconds;
+touched.Touch();
+var idleAfterTouch = touched.IdleMilliseconds;
+Check(
+    idleWithoutTouch > idleBefore,
+    $"idle time advances without touch ({idleBefore:F1} -> {idleWithoutTouch:F1} ms)"
+);
+Check(
+    idleAfterTouch < idleWithoutTouch,
+    $"touch resets idle time ({idleWithoutTouch:F1} -> {idleAfterTouch:F1} ms)"
+);
+
+// 8.5 受保护前缀不能被容量闸砍掉：子 agent / goal 由各自执行器显式 Remove，
+//     提前丢掉会让正在跑的子任务拿不到自己的对话。
+SessionConversationManager.ClearAll();
+SessionConversationManager.GetOrCreate("__subagent__t133");
+SessionConversationManager.GetOrCreate("__goal__t133");
+for (var i = 0; i < 12; i++)
+{
+    SessionConversationManager.GetOrCreate($"t133-guard-{i}");
+}
+var guarded = SessionConversationManager.SnapshotSizes();
+Check(
+    guarded.ContainsKey("__subagent__t133") && guarded.ContainsKey("__goal__t133"),
+    "capacity gate never evicts protected __subagent__ / __goal__ entries"
+);
+
+// 8.6 `SweepIdle` 在空字典上是零成本空转（后台每 10 分钟跑一次，不能抛异常）。
+SessionConversationManager.ClearAll();
+var threw = false;
+try
+{
+    SessionConversationManager.SweepIdle();
+}
+catch (Exception ex)
+{
+    threw = true;
+    Console.WriteLine($"SweepIdle threw on empty registry: {ex.GetType().Name}: {ex.Message}");
+}
+Check(!threw, "SweepIdle is a safe no-op on an empty registry");
+
+// 8.7 `SweepIdle` 在有条目但都新鲜时**一条都不删**。
+//     这条挡的是「把时间闸写成无论多久都删」——那会在后台时钟第一次 tick（启动 1 分钟）
+//     就把所有会话清空，用户接着聊时全部全量重载。
+SessionConversationManager.ClearAll();
+for (var i = 0; i < 5; i++)
+{
+    SessionConversationManager.GetOrCreate($"t133-fresh-{i}");
+}
+SessionConversationManager.SweepIdle();
+Check(
+    SessionConversationManager.SnapshotSizes().Count == 5,
+    $"SweepIdle retains fresh sessions (got {SessionConversationManager.SnapshotSizes().Count}, expected 5)"
+);
+
+// 收尾：static 字典是进程级共享状态，不清理会污染后续用例。
+SessionConversationManager.ClearAll();
+
+// ── 九、T-133：受保护前缀是**无上限**的，两条淘汰闸都管不到 ──
+//
+// 这是本轮发现的真实缺口，不是假设：`IsProtectedKey` 把 `__subagent__` /
+// `__goal__` 从候选里排除，于是它们
+//   - 不受容量闸约束（maxRetained 只数普通会话）
+//   - 不受时间闸约束（SweepIdle 压根不收集它们）
+// 它们的释放**完全依赖各自执行器显式 Remove**。
+//
+// `__goal__` 尤其危险：`GoalOrchestratorCompletion` 的注释写明
+// 「failed-but-active 的 Goal 留在 ActiveGoals，方便用户 Resume」——
+// 也就是说**失败的 Goal 不会走 `DisposeEventRunState`，那条 `__goal__` 会话就永远留着**。
+// 用户每失败一次 Goal 就多一条，进程活多久留多久。
+//
+// 下面把这个缺口钉成用例：它现在**是绿的**，代表「当前口径如此」。
+// 如果以后改成给受保护项也加时间闸，这条会变红 —— 那时该回来改断言，
+// 而不是删掉它。留着是为了让口径变化必须经过一次有意识的选择。
+
+SessionConversationManager.ClearAll();
+
+// 9.1 造一批「失败的 Goal」：模拟 ActiveGoals 里长期驻留的条目。
+for (var i = 0; i < 20; i++)
+{
+    SessionConversationManager.GetOrCreate($"__goal__t133-failed-{i}");
+}
+
+// 9.2 压上远超容量上限的普通会话，逼容量闸全力工作。
+for (var i = 0; i < 30; i++)
+{
+    SessionConversationManager.GetOrCreate($"t133-bulk-{i}");
+}
+var afterBulk = SessionConversationManager.SnapshotSizes();
+var protectedResident = afterBulk.Keys.Count(k => k.StartsWith("__goal__", StringComparison.Ordinal));
+Check(
+    protectedResident == 20,
+    $"capacity gate never reclaims __goal__ entries even far over the cap (got {protectedResident}/20)"
+);
+
+// 9.3 后台时间闸同样管不到它们。
+SessionConversationManager.SweepIdle();
+var afterSweep = SessionConversationManager.SnapshotSizes();
+Check(
+    afterSweep.Keys.Count(k => k.StartsWith("__goal__", StringComparison.Ordinal)) == 20,
+    "idle sweep never reclaims __goal__ entries"
+);
+
+// 9.4 普通会话此时必须已经被压到上限以内 —— 证明两条闸本身是工作的，
+//     缺口只在受保护项，不是闸坏了。
+var normalResident = afterSweep.Keys.Count(k => !k.StartsWith("__", StringComparison.Ordinal));
+Check(
+    normalResident <= 8,
+    $"normal sessions are capped while protected ones are not (got {normalResident} normal)"
+);
+
+SessionConversationManager.ClearAll();
+
 Console.WriteLine($"passed: {passed}, failed: {failed}");
 return failed == 0 ? 0 : 1;

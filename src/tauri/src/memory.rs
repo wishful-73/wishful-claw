@@ -1,4 +1,4 @@
-﻿//! 内存观测（对齐 Electron 侧 `src/main/diagnostics/memory-monitor.ts`，S-247）。
+//! 内存观测（对齐 Electron 侧 `src/main/diagnostics/memory-monitor.ts`，S-247）。
 //!
 //! ## 为什么 Tauri 壳必须自己做这件事
 //!
@@ -224,13 +224,23 @@ impl Snapshot {
                 "workingSetBytes": r.working_set_bytes,
                 "peakWorkingSetBytes": r.peak_working_set_bytes,
             })).collect::<Vec<_>>(),
-            "worker": self.worker.as_ref().map(|w| json!({
-                "pid": w.pid,
-                "managedBytes": w.managed_bytes,
-                "heapBytes": w.heap_bytes,
-                "fragmentedBytes": w.fragmented_bytes,
-                "workingSetBytes": w.working_set_bytes,
-            })),
+            // T-047 的 LOH / 累计分配只写进了日志，忘了往 IPC 快照里放 ——
+            // 结果面板上看不到、探针也拿不到，只能去翻日志文件。这里补齐。
+            // 老 worker 不认这两个端点时两者都是 0，用 `null` 区分「真的 0」和「拿不到」，
+            // 否则会把「没采到」读成「LOH 很健康」。
+            "worker": self.worker.as_ref().map(|w| {
+                let has_loh = w.large_object_heap_bytes > 0 || w.total_allocated_bytes > 0;
+                json!({
+                    "pid": w.pid,
+                    "managedBytes": w.managed_bytes,
+                    "heapBytes": w.heap_bytes,
+                    "fragmentedBytes": w.fragmented_bytes,
+                    "workingSetBytes": w.working_set_bytes,
+                    "largeObjectHeapBytes": if has_loh { Some(w.large_object_heap_bytes) } else { None },
+                    "totalAllocatedBytes": if has_loh { Some(w.total_allocated_bytes) } else { None },
+                    "sessionCount": self.session_cache.as_ref().map(|(_, n, _)| *n),
+                })
+            }),
             "totalWorkingSetBytes": self.total_working_set_bytes,
             "warnings": self.warnings,
         })

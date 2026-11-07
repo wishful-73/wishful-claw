@@ -34,7 +34,21 @@ export interface WorkerMemoryRow {
   heapBytes: number
   fragmentedBytes: number
   workingSetBytes: number
+  /**
+   * T-047：LOH 字节数。大 base64 字符串直接进大对象堆，GC 收得掉但两次 GC 之间
+   * 能把进程顶上去；`managedBytes` 这类快照字段看不出这个病。
+   * 老 worker 不认这个端点时省略（不是 0 —— 0 会被误读成「LOH 很健康」）。
+   */
+  largeObjectHeapBytes?: number
+  /**
+   * T-047：进程累计分配字节数（只增不减）。两次采样相减 = 这段时间真实分配量，
+   * 反复截图时这个差值一旦是「每张图 × 数倍」，分配点当场现形。
+   */
+  totalAllocatedBytes?: number
+  /** T-043：会话缓存里的会话条数 */
+  sessionCount?: number
 }
+
 
 export interface MemorySnapshot {
   capturedAt: number

@@ -97,10 +97,10 @@ DOM 节点 735 → 735（Δ+0）          ✅ 稳定
 说明 dev 壳从来没跑过"发消息 → 建会话 → agent 干活"这条路径。
 
 没验证过的场景，一个都不能写进结论：
-- 发消息触发 agent 循环（`SessionConversationManager` 建条目）；
-- 反复截图 / 读图（T-041/T-042 的路径）；
-- 长时间真实负载下 LOH 会不会重新堆积；
-- T-040 的闲置淘汰（2 小时 + 上限 8 条）实际有没有触发过。
+- 发消息触发 agent 循环（`SessionConversationManager` 建条目）—— §5.1 已补；
+- 反复截图 / 读图（T-041/T-042 的路径）—— §5.2 已补；
+- 长时间真实负载下 LOH 会不会重新堆积 —— **仍未验**；
+- T-040 的闲置淘汰（2 小时 + 上限 8 条）实际有没有触发过 —— **容量闸已验（§5.1.1），时间闸仍未验**。
 
 **要关 T-030 或宣布内存问题解决，必须先在 dev 壳上跑一轮真实负载并留日志。**
 在那之前，只能说"空载下 worker 与 renderer 都已闭环"。
@@ -129,26 +129,64 @@ DOM 节点 735 → 735（Δ+0）          ✅ 稳定
 **DOM 节点涨了（730→868）不是泄漏**：那是新增的对话轮次本身。GC 后连续 5 轮稳定在 868、
 `jsHeap` 69 MB 纹丝不动、private 还降了 1.3 MB（`mem-gc-truth.mjs`）。
 
-**仍未验证的**：反复截图/读图（T-041/T-042 路径）、长时间挂机下 LOH 是否重新堆积、
-T-040 闲置淘汰（2 小时 + 上限 8 条）有没有真触发。这三项要单独造场景。
+**仍未验证的**：反复截图/读图（T-041/T-042 路径，§5.2 已复测闭合）、长时间挂机下 LOH 是否重新堆积、
+T-040 时间闸（2 小时闲置）有没有触发（容量闸已验，见 §5.1.1）。后两项要单独造场景。
 
-### 5.1.1 T-040 淘汰闸**至今从未被真实触发**（2026-11-07 追记）
+### 5.1.1 T-040 淘汰闸**运行时验证通过**（2026-11-07 订正）
 
-`~/.wishful-claw-tauri-dev/logs/` 全量 36 个日志文件里，
-`session conversation evicted` **零条命中**。也就是说这条闸从 2026-11-05 上线至今
-一次都没真跑过 —— T-133 的回归只验了纯函数内核与进程内直接调用，没证明壳真会走到那条路径。
+> **订正上一版结论。** 这一节原先写的是「T-040 至今从未被真实触发」，**那是错的**，
+> 错因不是代码，是**我读错了日志文件**。保留这段订正记录，因为这是本项目最容易复发的一类误判。
 
-新写的 `scripts/probes/session-eviction-live.mjs` 试图造负载逼容量闸触发（10 轮，
-每轮新建会话 + 发一条消息），**结果 `sessions` 全程为 0** —— 后端会话条目一条都没建。
+#### 错在哪
 
-两种可能都还没排除：
+worker 的 `WorkerLog.Write`（`src/runtime/WishfulClaw.Core/Protocol/WorkerLog.cs`）是：
 
-1. 探针的发送路径失效（`createSession` + contenteditable 回车，T-127 时这个办法是能建条目的）；
-2. 应用侧真有问题，发消息不再建立后端条目。
+```csharp
+Console.Error.WriteLine($"[WishfulClawWorker][{ts}][{level}] {message}");
+```
 
-**下一轮首个待查项**：用最小步骤确认「单会话单条消息能不能让 `sessions` 变正」。
-在那之前，T-040 的淘汰闸只能算「逻辑正确 + 单测覆盖」，
-**不能算「运行时验证过」**。
+**日志走 stderr，不写 `logs/` 目录。** stderr 被 `npm run dev:tauri` 重定向到
+`.wishful-claw/notes/dev-tauri.log`。而 `~/.wishful-claw-tauri-dev/logs/*.log` 里只有**壳自己**的
+内存采样行（`role=worker`），根本没有 worker 的 WARN。
+
+拿「`logs/` 里搜不到 `session conversation evicted`」去判「淘汰闸没生效」，
+等于**在错误的文件里找一个本来不会出现在那里的字符串**。
+
+#### 真相
+
+`.wishful-claw/notes/dev-tauri.log` 里有：
+
+```
+[WishfulClawWorker][2026-11-07T19:16:42.9426958+08:00][WARN] session conversation evicted key=1lbTYMkFcamnpXrgIy4KN resident=8 reason=capacity (T-040)
+[WishfulClawWorker][2026-11-07T19:16:46.8860749+08:00][WARN] session conversation evicted key=raqtWM3fiho4d6S2cJoet resident=8 reason=capacity (T-040)
+[WishfulClawWorker][2026-11-07T19:16:50.7557484+08:00][WARN] session conversation evicted key=fw87oO_i_LMYhy4yyulzu resident=8 reason=capacity (T-040)
+```
+
+对照设计（上限 8 条）：
+
+| 检查项 | 期望 | 实测 |
+|---|---|---|
+| `reason` | `capacity` | `capacity` ✅ |
+| `resident` | 恒为 8（淘汰后仍保留 8 条） | 8 / 8 / 8 ✅ |
+| 淘汰后 `sessionCount` | 不再上涨 | 精确卡在 8，13 轮负载未破 ✅ |
+| 触发条件 | 第 9 条会话建立时 | 第 9/10/11 条各触发一次 ✅ |
+
+**容量闸：运行时验证通过。** 从 2026-11-05 挂到现在的最大空白项关闭。
+
+#### 仍然没验的：时间闸（2 小时闲置）
+
+三次触发全是 `reason=capacity`，**`reason=idle` 零条**。时间闸要求会话连续闲置 2 小时，
+而 dev 壳从没连续活过那么久且带着已建立的会话条目。
+
+要验它必须专门造场景：建 1 条会话 → 不碰 2 小时 → 查 `reason=idle`。
+**这是 T-040 剩下的唯一空白**，别把容量闸的结论顺延过去。
+
+#### 顺带说明：造负载时 `sessions` 为什么一度恒为 0
+
+当时 `opencode-go` provider 返回 `HTTP 429 upstream overloaded`，重试到 16/20 还在失败。
+会话条目**建立在发消息那一刻**（前后端分离设计），但 agent 循环跑不完。
+所以「`sessions` 恒为 0」是**上游模型不可用**造成的，不是壳的 bug，也不是探针失效。
+换到可用 provider 后 4 秒就建成条目。
 
 > 排查时先清掉噪音：`agent-runtime:sync` 那条死链路每 7 秒刷两条 WARN、
 > 在 `unhandledChannels` 里顶着 `agent-runtime` 域 40 次，会掩盖真正没接的通道（T-135 已修）。
@@ -198,7 +236,16 @@ node scripts/probes/mem-snapshot.mjs 9334
 
 # worker：读壳自己的采样（比探针可信，是产品代码记的）
 Select-String -Path "$env:USERPROFILE\.wishful-claw-tauri-dev\logs\$(Get-Date -f yyyy-MM-dd).log" -Pattern "role=worker"
+
+# T-040 淘汰闸：只读判定（不造负载）
+node scripts/probes/eviction-capacity.mjs --report
+
+# T-040 淘汰闸：造负载逼容量闸触发（10 轮建会话 + 发消息）
+node scripts/probes/eviction-capacity.mjs 9334 11
 ```
+
+> **读 evicted 行必须看 `.wishful-claw/notes/dev-tauri.log`（worker stderr），
+> 不是 `~/.wishful-claw-tauri-dev/logs/`。** 详见 §5.1.1 的订正记录。
 
 **别用工作集（WS）单指标判泄漏** —— 必须看 `managed` 有没有回落、`frag` 有没有失控、`sessions` 是多少。
 

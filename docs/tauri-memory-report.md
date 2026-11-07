@@ -1487,3 +1487,5 @@ performance.measure:   False
 | 清空 performance 时间线会伤到应用 | **不会**。全仓只有本次新增的守卫调用 `clearMeasures`；`streaming-perf.ts` 自建有界采样（上限 800），不依赖时间线 |
 | 「同相位 DOM 计数回到原值 ⇒ 那个 Map 无罪」 | **推不出来**。DOM 计数只反映 DOM；模块级 `Map` 的强引用与 DOM 无关。`aggregatedChangeContentCache` 就是这么被误判了一轮。见 §5.14 |
 | 模块级 `Map` 只要带「缓存」字样就不用管 | **要看有没有 delete**。`grep` 出 90 余处，只有 2 处是只写不删。有写无删 + 强引用 = 慢性泄漏。见 §5.14 |
+| 在 `~/.wishful-claw-tauri-dev/logs/*.log` 里搜 worker 的 WARN，搜不到 ⇒ 功能没生效 | **读错文件了**。`WorkerLog.Write` 是 `Console.Error.WriteLine`（`Core/Protocol/WorkerLog.cs`），worker 日志走 **stderr**，被 `npm run dev:tauri` 重定向到 `.wishful-claw/notes/dev-tauri.log`。`logs/` 里只有**壳自己**的内存采样行（`role=worker`）。就因为这个，T-040 被误判成「从未触发」一轮。见 `tauri-memory-verification.md` §5.1.1 |
+| 造负载时 `sessionCount` 恒为 0 ⇒ 探针失效或壳建不了会话 | **先看 provider 有没有 429**。会话条目在发消息那一刻建立，但 agent 循环可能因上游不可用跑不完。2026-11-07 那次是 `opencode-go` 返回 `HTTP 429 upstream overloaded`、重试到 16/20。换可用 provider 后 4 秒就建成。 |

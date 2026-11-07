@@ -225,7 +225,7 @@ worker 已注册方法   249 个（src/runtime 全树 Register("...")）
 |---|---|---|---|
 | 反复截图 | base64 进 LOH，`frag=406.7 MB` | T-041/042/045/049 + T-033 LOH 压缩 | **40 次往返 heap 净 -0.1 MB**，`loh=1.8 MB`，`frag=3.9 MB` |
 | 组包放大 | 每轮把全会话图片重拼 **5.13x** | T-045 三层（一遍判完 / `WriteDataUrlUtf8` / 只判形态） | 降到 **2.59x**，回归 11 套全绿 |
-| 会话缓存驻留 | `SessionConversationManager` static 字典无淘汰 | T-040（2h 闲置 + 上限 8 条 + 每 10 分钟后台 Timer） | `sessionCount` 可观测（T-039/T-126） |
+| 会话缓存驻留 | `SessionConversationManager` static 字典无淘汰 | T-040（2h 闲置 + 上限 8 条 + 每 10 分钟后台 Timer） | **容量闸运行时已验**：`resident=8 reason=capacity` 真实触发 3 次，13 轮负载 `sessionCount` 精确卡在 8 |
 | `request_debug` 全量 body | 每轮推整份 base64 到 renderer | T-049 `RequestDebugBodyTrimmer` | 11,983,135 → **2,695 字符（0.02%）** |
 
 **壳自己的日志**（`memory.rs` 的 `role=worker` 采样行）三天对比：
@@ -257,7 +257,7 @@ worker 已注册方法   249 个（src/runtime 全树 Register("...")）
 ### 3.5 还没验的（诚实记账）
 
 - **长时间挂机下 LOH 是否重新堆积**：11-06/11-07 两天的日志里 `sessions` 从未大于 0，dev 壳从没跑过「发消息 → 建会话 → agent 干活」的完整长跑。
-- **T-040 闲置淘汰（2h + 上限 8 条）有没有真触发过**：判定内核已抽成纯函数并配 9 条测试（T-080），但**运行时没等满 2 小时**。
+- **T-040 时间闸（2h 闲置）有没有真触发过**：**容量闸已运行时验证通过**（`reason=capacity` 真实触发 3 次、`resident=8`、13 轮负载不破 8 条）；**时间闸 `reason=idle` 仍零条**，运行时没等满 2 小时。别拿容量闸的结论顺延过去。详见 `tauri-memory-verification.md` §5.1.1。
 - **反复读图**（非截图）：未单独压测。
 
 ---
@@ -439,7 +439,7 @@ T-053 把 exe、窗口标题、托盘 tooltip、HTML title、Cargo 包名、iden
 | 项 | 内容 |
 |---|---|
 | `ssh:*` 命令面 | 28 条通道零实现，渲染层有 46 处调用点。需要整套连接池 + SFTP |
-| 长时间挂机复测 | LOH 是否重新堆积、T-040 闲置淘汰是否真触发 —— **一项都没验过** |
+| 长时间挂机复测 | LOH 是否重新堆积（**仍未验**）、T-040 时间闸 `reason=idle` 是否触发（**仍未验**）；容量闸已验 |
 
 ### P2 —— 结构性缺口
 

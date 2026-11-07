@@ -909,6 +909,22 @@ fn read_json_file(path: &Path) -> Option<JsonValue> {
     serde_json::from_str::<JsonValue>(&raw).ok()
 }
 
+/// T-136：软删。把文件挪进 `ai-provider/.trash/<毫秒时间戳>/` 而不是物理删除。
+///
+/// 为什么必须这样：这个目录存的是用户的 API key，是全项目最难重建的数据。
+/// 2026-11-07 一次误调用用 `remove_dir_all` 把 11 个 provider（5 个带 key）删光，
+/// 不进回收站、无法恢复。删除动作必须有中间态。
+///
+/// 返回被移动到的路径；源文件不存在时返回 None。
+fn soft_delete_provider_file(data_dir: &Path, path: &Path, stamp: u128) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?.to_string();
+    let trash_dir = provider_dir(data_dir).join(".trash").join(stamp.to_string());
+    std::fs::create_dir_all(&trash_dir).ok()?;
+    let target = trash_dir.join(&name);
+    std::fs::rename(path, &target).ok()?;
+    Some(target)
+}
+
 /// 单个服务商文件里必须有 string 类型的 `id`，否则视为脏数据（同 Electron 侧 normalizeProvider）。
 fn read_provider_file(path: &Path, expected_id: Option<&str>) -> Option<JsonValue> {
     let value = read_json_file(path)?;
@@ -982,13 +998,16 @@ fn read_provider_store(data_dir: &Path) -> JsonValue {
 
 fn write_provider_store(data_dir: &Path, args: &MpValue) -> Result<JsonValue, String> {
     let value = map_get(args, "value").cloned().unwrap_or(MpValue::Nil);
-    // `{ key: null }` 表示清空全部
+
+    // T-136：清空改成软删，并且把「清空」和「参数缺失」彻底分开。
+    //
+    // 踩过的坑（2026-11-07）：原来的判据是 `value.is_nil()` 就 remove_dir_all。
+    // 但渲染层正常写入是 `{ key, value }`，`value === undefined` 只在 removeItem 时出现；
+    // 而任何**不带 value 字段**的调用（参数形状不对、上游漏传、探针写错）同样落成 Nil，
+    // 结果一次误调就把整个目录连同用户的 API key 物理删光，回收站里都没有。
+    // 这个目录里存的是项目里最难重建的数据，删除动作不能没有中间态。
     if value.is_nil() {
-        let dir = provider_dir(data_dir);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| format!("清空服务商目录失败: {e}"))?;
-        }
-        return Ok(json!({ "success": true }));
+        return Err("missing provider store payload: value is required".into());
     }
 
     let value = mp_to_json(&value);
@@ -1039,7 +1058,16 @@ fn write_provider_store(data_dir: &Path, args: &MpValue) -> Result<JsonValue, St
     std::fs::write(dir.join(PROVIDER_INDEX_FILE_NAME), text)
         .map_err(|e| format!("写索引失败: {e}"))?;
 
-    // 清掉不再是权威来源的孤儿文件
+    // 清掉不再是权威来源的孤儿文件。
+    //
+    // T-136：这里原来是 `std::fs::remove_file(path)` 且用 `let _ =` 吞掉错误 ——
+    // 只要某个 provider 因为 id 字段缺失 / 类型不对没能进 `expected`，就会被顺手物理删掉，
+    // 连报错都没有。改成软删，理由同上。
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut trashed = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.filter_map(|entry| entry.ok()) {
             let path = entry.path();
@@ -1047,12 +1075,25 @@ fn write_provider_store(data_dir: &Path, args: &MpValue) -> Result<JsonValue, St
             let is_provider_file =
                 name.starts_with(PROVIDER_FILE_PREFIX) && name.ends_with(PROVIDER_FILE_SUFFIX);
             if is_provider_file && !expected.contains(&path) {
-                let _ = std::fs::remove_file(path);
+                if let Some(target) = soft_delete_provider_file(data_dir, &path, stamp) {
+                    trashed.push(path_string(&target));
+                }
             }
         }
     }
 
-    Ok(json!({ "success": true }))
+    // T-136：写操作必须留痕。原来清空/删孤儿都不打日志，出事连时间点都查不出来。
+    crate::log::log_from(
+        "provider-store",
+        &format!(
+            "write dir={} kept={} trashed={}",
+            path_string(&dir),
+            ids.len(),
+            trashed.len()
+        ),
+    );
+
+    Ok(json!({ "success": true, "kept": ids.len(), "trashed": trashed }))
 }
 
 // ───────────────────────── worker 转发 ─────────────────────────

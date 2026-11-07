@@ -127,7 +127,9 @@
     "test:run-reply-window": "esbuild tests/run-reply-window/program.ts --bundle --platform=node --format=cjs --outfile=tests/run-reply-window/out/program.cjs && node tests/run-reply-window/out/program.cjs",
     "test:browser-summary-fallback": "esbuild tests/browser-summary-fallback/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/browser-summary-fallback/out/program.cjs && node tests/browser-summary-fallback/out/program.cjs",
     "test:session-scoped-agent-state": "esbuild tests/session-scoped-agent-state/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/session-scoped-agent-state/out/program.cjs && node tests/session-scoped-agent-state/out/program.cjs",
-    "test:message-window-eviction": "esbuild tests/message-window-eviction/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/message-window-eviction/out/program.cjs && node tests/message-window-eviction/out/program.cjs"
+    "test:message-window-eviction": "esbuild tests/message-window-eviction/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/message-window-eviction/out/program.cjs && node tests/message-window-eviction/out/program.cjs",
+    "test:extension-result": "esbuild tests/extension-result/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/extension-result/out/program.cjs && node tests/extension-result/out/program.cjs",
+    "test:commit-message": "esbuild tests/commit-message/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/commit-message/out/program.cjs && node tests/commit-message/out/program.cjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

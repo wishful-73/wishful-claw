@@ -233,7 +233,7 @@ export function useGitPageHandlers(opts: GitPageHandlersOptions) {
     }
     const lang = normalizeLanguageCode(i18n.language)
     const status = details?.status
-    const msg = await generateCommitMessageFromStagedDiff(
+    const result = await generateCommitMessageFromStagedDiff(
       bundle.stat,
       bundle.patch,
       lang,
@@ -242,11 +242,19 @@ export function useGitPageHandlers(opts: GitPageHandlersOptions) {
       selectedRepoPath
     )
     setAiCommitLoading(false)
-    if (!msg) {
-      toast.error(t('aiCommitFailed'))
+    if (!result.ok) {
+      // 「没有可提交的改动」和「模型调用失败」是两件事，提示必须能分开 ——
+      // 混成一句「生成失败，请检查 API 配置」会把人往错的方向带。
+      if (result.reason === 'no-changes') {
+        toast.error(t('aiCommitEmptyStaged'))
+      } else if (result.reason === 'empty') {
+        toast.error(t('aiCommitEmptyResponse'))
+      } else {
+        toast.error(`${t('aiCommitFailed')}${result.error ? `: ${result.error}` : ''}`)
+      }
       return
     }
-    setCommitMessage(msg)
+    setCommitMessage(result.message)
   }, [store, i18n.language, selectedRepoPath, stagedRows.length, details?.status, t, setAiCommitLoading, setCommitMessage])
 
   const handleHistoryCommitClick = async (commit: GitCommitHistoryItem): Promise<void> => {

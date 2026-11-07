@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Infrastructure.Storage;
+using WishfulClaw.Workspace.Memory;
 
 namespace WishfulClaw.Agent;
 
@@ -72,7 +73,41 @@ public static class SystemPromptCache
             pluginId ?? string.Empty,
             externalChatId ?? string.Empty,
             sandboxEnabled ? "sandbox" : "nosandbox",
-            GetPersonaFingerprint(personaId, workingFolder));
+            GetPersonaFingerprint(personaId, workingFolder),
+            // T-142（主仓 S-314）：上面那段注释早就写着「MEMORY.md mtime rides along
+            // so memory hot-writes rebuild on the next session too」，但 key 里从来没有它 ——
+            // 这句话从来没成立过，跨会话一直读到的是旧快照。本仓仍是全文注入模式
+            // （提示里带 MEMORY.md 正文），所以 mtime 必须进 key，否则改完记忆读不到。
+            GetMemoryFingerprint(sshConnectionId, projectId, workingFolder));
+    }
+
+    /// <summary>
+    /// T-142（主仓 S-314）：热记忆文件的 mtime，进 cacheKey 用。
+    ///
+    /// 只在「提示里带记忆正文」时才有意义 —— 一旦切到指针模式（提示只放一行路径），
+    /// 这里应该返回空串，否则内容没变时前缀也会白白重建，拿命中率换一个不存在的收益。
+    /// 判据放在调用方（<see cref="ComputeKey"/> 的 memoryFullInjection 分支），
+    /// 这个方法只负责「给定 scope 算出 mtime」。
+    /// </summary>
+    private static string GetMemoryFingerprint(
+        string? sshConnectionId,
+        string? projectId,
+        string? workingFolder)
+    {
+        try
+        {
+            var scope = MemoryPathResolver.ResolveScope(sshConnectionId, projectId, workingFolder);
+            var path = MemoryPathResolver.GetMemoryFilePath(scope);
+            return File.Exists(path)
+                ? File.GetLastWriteTimeUtc(path).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            // 指纹失败不能拖垮建提示，退化成「这份 key 对记忆不敏感」。
+            WorkerLog.Debug($"SystemPromptCache: memory fingerprint failed: {ex.Message}");
+            return string.Empty;
+        }
     }
 
     /// <summary>

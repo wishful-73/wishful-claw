@@ -23,6 +23,8 @@
 
 **先说最要紧的一条**：S-345 的 `isBrowserToolName` 恒 `false`，意味着**一整套浏览器工具专属卡片、六个图标、七种中文摘要，从移植进本仓起一次都没渲染过**。这不是「某个功能不好用」，是整类工具的渲染通道是断的。
 
+> **第三轮（2026-11-07 晚）已并把本轮结果追加到 §七**。换了筛法：不再追主仓新增提交，改为按主仓 **243 条需求台账全量反查**。结论从「6 条缺陷」扩到「**7 条真缺口 + 1 条两仓都坏**」= **T-141 ~ T-147**。上面这 6 条（T-104~T-109）**已全部修完并验证**，别重复做。
+
 ---
 
 ## 一、评估方法与判据
@@ -399,7 +401,85 @@ export function selectSessionScopedAgentState(
 
 ---
 
-## 七、下次评估怎么查（可复跑）
+## 七、第三轮同步（2026-11-07 晚，主仓 243 条全量重扫）
+
+前两轮是「按主仓新增提交追」，这轮换成**按主仓全量需求台账反查**：主仓 `docs/plans/**/S-*.md`
+共 **243 条**，逐条到本仓核当前状态。
+
+> 主仓 HEAD 仍是 `a0bec68f`（11-06 21:16），自第二轮之后**没有新提交**。
+> 所以这轮的增量不来自「主仓又修了什么」，而来自「前两轮漏扫的旧条目」。
+
+### 7.1 筛法
+
+```powershell
+node .wishful-claw/notes/s-index.mjs D:/claw/wishful-claw/docs   # 243 条 -> s-index.tsv
+```
+
+243 条里按「状态行 / 性质行出现 缺陷 | bug | 修复」筛出 **27 条**。再逐条到本仓搜真实符号。
+其中 **20 条本仓已同步或本仓更强**（前两轮已覆盖），**7 条是真缺口**，另有 **1 条两仓都坏**。
+
+### 7.2 本仓已同步，别再动（20 条，重点几条）
+
+| 主仓 | 本仓现状（实测） | 判据 |
+|---|---|---|
+| S-315 工具 run 折叠判据 | `execution-outline.ts` **520 行**，`sealed` 已在 L73/L353/L388 | 本仓 T-065，**比主仓 320 行版本更早做** |
+| S-319 空白 thinking 断工具链 | `chat-message-blocks.ts` 两仓**同为 116 行**，差异只有注释前缀（本仓写 `T-065（主仓 S-319）`） | 逐行 `Compare-Object` 只出 4 行注释 |
+| S-317 请求头编辑/保存两态 | `RequestHeadersEditor.tsx` 本仓 311 / 主仓 312，`editingIds` `saved` `dirty` 齐全 | L88-L167 |
+| S-345 `isBrowserToolName` 恒假 | `browser-tool-names.ts` 25 行，L12 是 `new Set<string>([` | T-104 |
+| S-346 图片重试死 UI | `resolveImageGenerateRetry` 全仓 **0 命中** | T-106 已删净 |
+| S-348 卡片裸英文 | `SET_DEVICE`/`setDevice` 22 处，`summary.ts` 兜底已改空串 | T-107 |
+| S-341 `ProjectTerminalDock` 空壳 | 文件**已删** | T-108 |
+| S-339 大小写重名 | 小写 `error-boundary.tsx` **已删**，只留 `ErrorBoundary.tsx` | T-109 |
+| S-342 两个空实现 | `selectSessionScopedAgentState` 9 处真实调用（`useMessageListData` / `MessageList` / `SubAgentCard`） | T-105 |
+| S-322 / S-323 / S-324 | 本仓 T-040 / T-049 / T-048，方向是**本仓 → 主仓** | 见 §1.2 |
+
+S-328 系列（S-333/334/335/336/337/338）全是 **DB 访问收口重构**，性质不是缺陷，按 §6.5 不纳入。
+S-336 的 `ListForRestore` 本仓零命中属正常 —— 那是重构产物，不是修 bug。
+
+### 7.3 真缺口 7 条 → T-141 ~ T-147
+
+| 主仓 | 缺陷 | 本仓证据 | 编号 | 优先级 |
+|---|---|---|---|:---:|
+| **S-305** | 插件卡片渲染通道断：产得出、解析不了 | `extension-result.ts` 本仓 **6 行空桩** vs 主仓 **73 行**；`parseExtensionToolResult()` 恒 `return null` | **T-141** | **P0** |
+| **S-314** | 热记忆变更后系统提示不重建，提示里是过期快照 | `MemoryPathResolver.cs` 本仓 **83 行** vs 主仓 114（缺 `ResolveScope`）；`memoryFullInjection` 本仓 **0 处** vs 主仓 6 处 | **T-142** | **P0** |
+| **S-309 §4.3** | 工具执行中不显示实时耗时，看不出「在等」还是「卡住」 | `useLiveElapsed` 本仓 **0 处** vs 主仓 7 处；`ToolCallCard/index.tsx` 本仓无 `useLiveElapsed` 引入 | **T-143** | P1 |
+| **S-313a** | 新建项目不落工作流规范与模板 | `WorkflowTemplateWriter.cs` 本仓**缺失**，主仓在 `WishfulClaw.Infrastructure/Workflow/` | **T-144** | P1 |
+| **S-318 刀 3** | 会话绑定的服务商被移除后不回落全局 ⇒ 发消息拿不到 provider、模型选择器显示空名 | `session-model-resolution.ts` 本仓 **183 行** vs 主仓 199，缺 `const fallback = resolveProviderAndModel(...)` 整块 | **T-145** | P1 |
+| （两仓都坏） | AI 生成提交信息恒返回空串，点按钮必报失败 | `generate-commit-message.ts` **两个函数都 `return ''`**，主仓同样 | **T-146** | P2 |
+| **S-332 残留** | renderer 裸 `console.log/debug` 未清完 | 本仓独有 **8 处**（主仓独有 0 处）：`agent-bridge-streaming.ts:24`、`agent-bridge.ts:145`、`use-channel-auto-reply.ts:373`、`use-chat-actions.ts:176`、`optimizer.ts:162/215`、`BottomTerminalDock.tsx:103`、`session-slice.ts:218` | **T-147** | P2 |
+
+**两仓共有的 9 处 console 不算缺口**：`agent-stream-receiver.ts:129` + `explorer-slice.ts` ×8，主仓也有，属 S-332 的已知豁免范围，别当欠账。
+
+### 7.4 排在前面的理由
+
+**T-141（S-305）放 P0 不是因为「卡片不好看」**：C# 侧
+`ExtensionHttpToolExecutor.Http.cs:90` 的 `EncodeExtensionToolResult` **一直在产出**
+`__wishfulClawExtensionResult` 标记，渲染侧 `parseExtensionToolResult()` 恒返回 `null`
+⇒ 插件每次都白跑一遍，用户只看得到一段裸 JSON。**这是「功能整类不存在」，不是样式问题。**
+
+**T-142（S-314）放 P0 是因为它污染 AI 的判断**：`BuildMemoryContext` 拼提示时算 scope、
+算 cacheKey，两处一旦分叉，缓存键就和提示内容脱钩 —— 表现是**改过的记忆永远读不到**，
+AI 一直按过期快照干活。本仓 `PromptBuilder.cs:238` 是内联写法（主仓已收进 `MemoryPathResolver.ResolveScope`）。
+
+### 7.5 这轮的判据教训
+
+**别用「文件名:行号」做跨仓对比。** 第一遍我拿 `Compare-Object` 比
+`Select-String` 输出，七份文件全被判成「仅主仓有」—— 因为行号偏移几位就整行不同。
+改成**先比文件是否存在 → 再比行数 → 再逐行 diff**，误判消失。
+
+```powershell
+# 正确姿势
+$a = Get-Content $local -Encoding UTF8
+$b = Get-Content $upstream -Encoding UTF8
+Compare-Object $a $b | ForEach-Object { "$($_.SideIndicator) $($_.InputObject.Trim())" }
+```
+
+**另一个坑**：PowerShell 读无 BOM 的中文脚本会乱码报 `字符串缺少终止符`，
+用 `powershell -NoProfile -File` 跑存盘脚本时，**含中文一律存 UTF8 with BOM**，或干脆写纯 ASCII 脚本。
+
+---
+
+## 八、下次评估怎么查（可复跑）
 
 ```powershell
 # 1) 主仓新增了哪些需求

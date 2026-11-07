@@ -17,7 +17,7 @@ namespace WishfulClaw.Persona;
 /// - Character budget truncation (WithCharacterBudget)
 /// - Profile distinction (Main vs Bootstrap)
 /// </summary>
-public static class PromptBuilder
+public static partial class PromptBuilder
 {
     /// <summary>
     /// Character budget for persona context documents.
@@ -56,6 +56,12 @@ public static class PromptBuilder
         if (!string.IsNullOrWhiteSpace(workingFolder))
         {
             parts.Add(BuildProjectContext(workingFolder, JsonHelpers.GetString(parameters, "sshConnectionId")));
+            // T-144（主仓 S-313a）：只给指针，规范正文不进上下文。文件不在就一个字都不提。
+            var workflowPointer = BuildWorkflowPointer(workingFolder);
+            if (workflowPointer is not null)
+            {
+                parts.Add(workflowPointer);
+            }
         }
 
         // ── Sandbox (iter-32 S-79) — same priority tier as the folder rules above ──
@@ -229,24 +235,10 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
         var sshConnectionId = JsonHelpers.GetString(parameters, "sshConnectionId");
         var workingFolder = JsonHelpers.GetString(parameters, "workingFolder");
 
-        string scope;
-        if (!string.IsNullOrWhiteSpace(sshConnectionId))
-        {
-            // SSH project: memory stored locally under ~/.wishful-claw/projects/{id}/
-            // Use projectId if available, otherwise fall back to sshConnectionId
-            var scopeId = !string.IsNullOrWhiteSpace(projectId) ? projectId : sshConnectionId;
-            scope = $"project:ssh:{scopeId}";
-        }
-        else if (!string.IsNullOrWhiteSpace(workingFolder))
-        {
-            // Local project: memory stored under {workingFolder}/{project data dir}/ (.wishful-claw
-    // when packaged, .wishful-claw-dev for a dev instance — see WishfulClawDataDir.ProjectDirName)
-            scope = $"project:{workingFolder}";
-        }
-        else
-        {
-            scope = "global";
-        }
+        // T-142（主仓 S-314）：scope 判定收敛到 MemoryPathResolver.ResolveScope ——
+        // 「拼提示」和「算 cacheKey」必须共用同一份判定，否则两处一旦分叉，
+        // 缓存键就会跟提示内容脱钩，表现为改过的记忆永远读不到。
+        var scope = MemoryPathResolver.ResolveScope(sshConnectionId, projectId, workingFolder);
         WorkerLog.Warn($"BuildMemoryContext scope={scope} projectId={projectId ?? "(null)"} sshConnectionId={sshConnectionId ?? "(null)"} workingFolder={workingFolder ?? "(null)"}");
 
         try

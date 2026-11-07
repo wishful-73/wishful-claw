@@ -1,4 +1,4 @@
-// 500 行豁免（2026-10-28，行数以实际为准）：这是「一张工具卡怎么画」的单一呈现单元 ——
+﻿// 500 行豁免（2026-10-28，行数以实际为准）：这是「一张工具卡怎么画」的单一呈现单元 ——
 // 头部状态 / 输入渲染 / 输出分派 / 展开态判定四处共用同一份 open 状态与同一批 props。
 // 尤其 S-225 之后，「这张卡默认开还是关」由 open + 档位派生 + 用户覆盖三方合成，
 // 拆成两个文件就必须把 open 的读写和 useEffect 门控跨文件传，判定口径立刻分叉。
@@ -18,6 +18,7 @@ import { deriveToolOutputOpen } from '../render-density'
 import { useDensityOverride, useDensityPolicy } from '../use-density-override'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
 import { ExtensionToolResultCard } from '../ExtensionToolResultCard'
+import { useLiveElapsed } from '../use-live-elapsed'
 import { CompactToolCallHeader } from '../CompactToolCallHeader'
 import { LazySyntaxHighlighter } from '../LazySyntaxHighlighter'
 
@@ -184,11 +185,17 @@ function ToolCallCardInner({
     // S-245：耗时的写法统一由 `formatDurationMs` 定义（秒档不带小数），别在这里另写一套。
     return formatDurationMs(completedAt - startedAt)
   })()
+  // T-143（主仓 S-309 §4.3）：执行中的工具要能自证「在等」还是「卡住」。
+  // 上面的 `elapsed` 依赖 `completedAt`，工具跑完才有值 —— 执行中那段永远是 null，
+  // 用户只能盯着转圈图标干等。这里补一条按秒走的实时耗时，只在本卡片内 setState。
+  const live = useLiveElapsed({ running: isProcessing, startedAt })
   // Cache elapsed so it persists even after liveToolCall is cleaned up
   const elapsedCacheRef = React.useRef<string | null>(null)
   if (elapsed) {
     elapsedCacheRef.current = elapsed
   }
+  // 展示顺序：跑完用最终值；跑着用实时值；都拿不到再退回缓存。
+  const shownElapsed = elapsed ?? live.elapsed ?? elapsedCacheRef.current
   const isMcpToolCall = isMcpTool(name)
   const useCompactToolHeader = COMPACT_BUILTIN_TOOL_NAMES.has(name)
   const compactHeader = React.useMemo(() => {
@@ -262,7 +269,7 @@ function ToolCallCardInner({
             statusLabel={compactStatus}
             hasError={compactHeaderError}
             errorTitle={displayError ?? outputError ?? t('error.label')}
-            elapsed={elapsed ?? elapsedCacheRef.current}
+            elapsed={shownElapsed}
             open={open}
           />
         ) : isMcpToolCall ? (
@@ -285,8 +292,8 @@ function ToolCallCardInner({
             ) : (
               <span className="min-w-0 flex-1" />
             )}
-            {(elapsed ?? elapsedCacheRef.current) && (
-              <span className="text-[10px] tabular-nums text-muted-foreground/55">{elapsed ?? elapsedCacheRef.current}</span>
+            {shownElapsed && (
+              <span className="text-[10px] tabular-nums text-muted-foreground/55">{shownElapsed}</span>
             )}
             <ChevronDown
               className={cn(
@@ -339,8 +346,8 @@ function ToolCallCardInner({
                 {headerSummary}
               </span>
             )}
-            {(elapsed ?? elapsedCacheRef.current) && (
-              <span className="text-[10px] tabular-nums text-muted-foreground/55">{elapsed ?? elapsedCacheRef.current}</span>
+            {shownElapsed && (
+              <span className="text-[10px] tabular-nums text-muted-foreground/55">{shownElapsed}</span>
             )}
             <ChevronDown
               className={cn(

@@ -1618,6 +1618,7 @@
     "aiCommitTooltip": "Generate commit message from staged diff (intent & impact, not a file list)",
     "aiCommitNeedStaged": "Stage changes first, then generate a message",
     "aiCommitEmptyStaged": "Nothing staged — cannot generate a message",
+    "aiCommitEmptyResponse": "The model returned an empty message — try again or pick another model",
     "aiCommitFailed": "Generation failed. Check API / model settings and try again"
   },
   "artifacts": {

@@ -1617,6 +1617,7 @@
     "aiCommitTooltip": "根据暂存区 diff 生成提交说明（概括意图与影响，避免流水账）",
     "aiCommitNeedStaged": "请先将变更暂存后再生成说明",
     "aiCommitEmptyStaged": "暂存区为空，无法生成说明",
+    "aiCommitEmptyResponse": "模型返回了空内容，请重试或换一个模型",
     "aiCommitFailed": "生成失败，请检查 API / 模型配置后重试"
   },
   "artifacts": {

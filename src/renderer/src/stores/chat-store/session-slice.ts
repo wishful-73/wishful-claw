@@ -19,6 +19,7 @@ import {
   selectSessionsToEvict
 } from './message-window-eviction'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { writeLog } from '@renderer/lib/error-logger'
 
 // S-204：会话「清空」的 in-flight guard。
 //
@@ -215,7 +216,8 @@ function releaseStaleMessageWindows(
   if (victims.length === 0) return
   const victimIds = new Set(victims)
   // 留一行 debug：这套淘汰是静默的，出问题时唯一能对上的线索是「哪几个会话被清过」。
-  console.debug('[chat-store] released message windows:', victims.join(','))
+  // 走 writeLog 而非 console.debug —— 打包版 renderer 的 console 不落盘，等于没留。
+  void writeLog('info', '[chat-store] released message windows: ' + victims.join(','))
   set((state) => {
     for (const session of state.sessions) {
       if (!victimIds.has(session.id)) continue

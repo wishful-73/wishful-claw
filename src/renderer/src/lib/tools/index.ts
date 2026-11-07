@@ -59,7 +59,7 @@ export async function registerAllTools(): Promise<void> {
   registerTeamTools()
 
   // Plugin tools are registered/unregistered dynamically via channel-store toggle
-  // They are NOT registered here — see plugin-tools.ts registerPluginTools/unregisterPluginTools
+  // They are NOT registered here
 }
 
 export { ensureRequestToolCatalogFresh, refreshDynamicToolCatalog } from './dynamic-tool-catalog'

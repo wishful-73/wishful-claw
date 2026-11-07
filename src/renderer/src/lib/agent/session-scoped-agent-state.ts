@@ -9,8 +9,8 @@ import type { ToolCallState } from './types'
  * 会话作用域的 agent 编排视图。
  *
  * 背景（T-105 / 主仓 S-342）：本文件原是 OpenCowork 时代留的桩，无论传什么会话都
- * 返回同一份空常量。调用方（`useMessageListData` / `StaticMessageTranscript` /
- * `MessageList` / `SubAgentCard`）把返回值直接接到了渲染判断上，于是
+ * 返回同一份空常量。调用方（`useMessageListData` / `MessageList` /
+ * `SubAgentCard`）把返回值直接接到了渲染判断上，于是
  * `hasOrchestrationData` 恒 false —— 子 agent 编排时间轴只在有 team 数据时才出现，
  * 单靠 sub-agent 的编排永远不渲染。
  *

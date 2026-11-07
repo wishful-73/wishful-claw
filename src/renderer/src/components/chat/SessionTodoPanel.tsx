@@ -5,8 +5,8 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  *
  * 母本：OpenCowork src/renderer/src/components/cowork/StepsPanel.tsx 的
- * InlineStepsPanelCard。改动：去掉变更审查入口（本仓 ChangeReviewSheet /
- * RunChangeReviewCard 零 importer，接上去是死链）、去掉 team 任务聚合（现存
+ * InlineStepsPanelCard。改动：去掉变更审查入口（变更审查由
+ * `layout/SessionChangeReviewPanel.tsx` 承担）、去掉 team 任务聚合（现存
  * 活路径 TodoStatusList 也不聚合）、改为 composer 上方的常驻提示条。
  */
 

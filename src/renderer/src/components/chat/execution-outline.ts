@@ -181,7 +181,7 @@ function outputAsString(output: ToolResultContent | undefined): string | undefin
  *    （`{"exitCode":0,…}`），摘要要从里面取退出码和错误，短路等于丢信息。
  *
  * 判据刻意廉价、**不做 JSON.parse**：`inputSummary` 挂在渲染热路径上
- * （`ToolCallGroup` / `ToolCallCard` / 本文件三处都调），6 MB 串 parse 一次 30~60 ms。
+ * （`ToolCallCard` / 本文件两处都调），6 MB 串 parse 一次 30~60 ms。
  * 只用「长度 + 开头两字符 + 是否含 `"base64"`」三个零成本判断。
  *
  * ⚠️ 这条判据对**现有分支没有可观察效果**（读 output 的三个分支：桌面截图豁免、

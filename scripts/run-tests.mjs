@@ -8,8 +8,9 @@
 //   npm test -- --csharp-only   只跑 C# 侧
 //   npm test -- --no-build      跳过 C# 编译，复用现有 exe
 //   npm test -- --filter <子串> 只跑名字含该子串的
+//   npm test -- --keep-artifacts 保留套件产物（默认跑完就删，失败的那一个除外）
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { resolve, join, dirname, delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,6 +24,7 @@ const filter = filterIdx >= 0 ? argv[filterIdx + 1] : null
 const tsOnly = has('--ts-only')
 const csOnly = has('--csharp-only')
 const skipBuild = has('--no-build')
+const keepArtifacts = has('--keep-artifacts')
 
 const pkg = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'))
 const tsTests = Object.keys(pkg.scripts)
@@ -37,6 +39,7 @@ const csTests = readdirSync(join(projectRoot, 'tests'), { withFileTypes: true })
 
 const failures = []
 let passed = 0
+let cleaned = 0
 
 /**
  * T-051：**测试进程一律不许碰生产库**。
@@ -89,8 +92,48 @@ function sanitizedTestEnv(extra = {}) {
 
 // 一律传「整条命令字符串」而不是 argv 数组：数组 + shell:true 会触发 DEP0190
 // （参数不转义），而 Windows 下跑 .cmd / npm 又必须经 shell。
+//
+// T-148：套件产物默认删掉。
+// `TestOutputRoot` 把产物统一收在 `.wishful-claw/tmp/`（设计正确，删一个目录就干净），
+// 但**从来没有人删** —— 2026-11-07 一天下来攒了 434 个临时库 / 151 MB，只增不减。
+// 收口放在这里而不是各个套件里：套件不知道自己是不是最后一个跑的，入口知道。
+// 失败的那个留着 —— 查挂掉的用例要能翻它的库。
+const artifactRoot = join(projectRoot, '.wishful-claw', 'tmp')
+
+/** 套件跑之前先记下产物根目录里已有什么，跑完只删新增的部分。 */
+function snapshotArtifacts() {
+  try {
+    return new Set(readdirSync(artifactRoot))
+  } catch {
+    return new Set()
+  }
+}
+
+/** 删掉本次新增的产物。失败套件调用时传 true 则全部保留。 */
+function pruneArtifacts(before, { keep = false } = {}) {
+  if (keepArtifacts || keep) return
+  let entries
+  try {
+    entries = readdirSync(artifactRoot)
+  } catch {
+    return // 目录不存在 = 没有产物，正常
+  }
+  let removed = 0
+  for (const name of entries) {
+    if (before.has(name)) continue
+    try {
+      rmSync(join(artifactRoot, name), { recursive: true, force: true })
+      removed++
+    } catch {
+      // 被句柄占着（套件没关干净）就留到下次，不因为清理失败把整轮测试判红
+    }
+  }
+  if (removed) cleaned++
+}
+
 function runOne(label, command) {
   const t0 = Date.now()
+  const before = snapshotArtifacts()
   const r = spawnSync(command, {
     cwd: projectRoot,
     encoding: 'utf8',
@@ -103,11 +146,14 @@ function runOne(label, command) {
   const count = (out.match(/passed[:\s]+(\d+)/i) || [])[1]
   if (r.status === 0) {
     passed++
+    pruneArtifacts(before)
     console.log(`  ok   ${label.padEnd(44)} ${sec.padStart(6)}s${count ? `  ${count} assertions` : ''}`)
   } else {
     failures.push(label)
+    pruneArtifacts(before, { keep: true })
     console.log(`  FAIL ${label.padEnd(44)} ${sec.padStart(6)}s`)
     console.log(out.split('\n').slice(-20).join('\n'))
+    console.log(`  （产物已保留在 .wishful-claw/tmp/ 供排查）`)
   }
 }
 
@@ -173,6 +219,7 @@ if (!tsOnly) {
 const total = passed + failures.length
 console.log('== 汇总 ==')
 console.log(`  ${passed}/${total} 通过${failures.length ? `，${failures.length} 个失败` : ''}`)
+if (cleaned) console.log(`  已清理 ${cleaned} 个套件产物（.wishful-claw/tmp，失败套件的除外）`)
 if (failures.length) {
   console.log(`  失败：${failures.join(', ')}`)
   process.exit(1)

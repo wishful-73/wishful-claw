@@ -852,3 +852,29 @@ dev 壳 `provider-store ... kept=13`、`ai-provider/` 14 个文件都在，API k
 
 **没动**：`src/shared/data-dir.ts` 的 `.wishful-claw` / `.wishful-claw-dev` ——
 那是 Electron 壳与 C# `WishfulClawDataDir` 共用的一套，改不改会影响本仓 Electron 壳写哪个库，等拍板。
+
+### 22:14 ~ 22:30 T-169 Electron 壳退场：本仓只保留 Tauri 壳
+
+本仓一直是两条壳并存：Electron（继承主仓）+ Tauri（本仓要做的事）。实际问题：
+`npm run dev` 与 `npm run dev:tauri` 敲错一个就起成另一套，
+数据目录、端口、进程名全不一样；构建链两套，安装包两种；`data-dir.ts` 还写着主仓的库名。
+
+**删掉的（误用变硬报错）**：9 个 Electron script —— `dev` / `dev:full` / `start` / `build` / `pack` / `pack:full` / `pack:zip` / `pack:installer` / `pack:installer:full`，
+外加 `"main": "./out/main/index.js"` 字段与两个配置文件（`electron.vite.config.ts` / `electron-builder.yml`）。
+
+删 `electron.vite.config.ts` 的判据：`src/tauri/vite.renderer.config.mts` 已完整覆盖它的 renderer 段 ——
+alias、插件、4 个 HTML 入口一个不少，独有的只剩 Electron 主进程的 `rollupOptions.external`。
+
+**保留的（并写清理由）**：`src/main/` 189 文件 / 34,324 行 —— ① T-150 渠道 sidecar 的唯一搬迁源
+（`src/main/channels/` 7378 行）；② 26 个测试套件测的是它；③ Rust 壳 IPC 行为的对照。
+连同 `electron` 依赖一起留（`typecheck:node` 要它的类型）。
+**Electron 作为运行壳退役，作为参考实现与测试对象保留。**
+
+| 验证 | 结果 |
+|---|---|
+| `npm run typecheck` 三套 | ✅ 全过，零引用被删配置 |
+| `npm test` | **140/141** |
+| 根目录 electron 文件 | 0 个 |
+
+**唯一失败是既有项**：`守卫:IPC量具自检` 报 `ssh:fs:read-file-binary` / `process:kill` / `mcp:connect` 三条缺口。
+`git stash` 回改动前跑同一守卫 → 同样 9 通过 / 3 失败 ⇒ 与本次无关。守卫在正确报告已知缺口，不是回归。

@@ -1057,7 +1057,11 @@ fn read_provider_file(path: &Path, expected_id: Option<&str>) -> Option<JsonValu
 }
 
 /// 读不到任何服务商时返回 null —— 渲染层靠这个判断「还没配过」。
-fn read_provider_store(data_dir: &Path) -> JsonValue {
+///
+/// `pub(crate)` 是给 `image_generate.rs` 用的：生图要按同一份 provider store
+/// 解析端点（当前对话的服务商优先），两边读同一份数据才不会出现
+/// 「设置里配了、生图说没有」。
+pub(crate) fn read_provider_store(data_dir: &Path) -> JsonValue {
     let dir = provider_dir(data_dir);
 
     if let Some(JsonValue::Object(index)) = read_json_file(&dir.join(PROVIDER_INDEX_FILE_NAME)) {

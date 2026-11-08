@@ -29,6 +29,7 @@ mod fs;
 mod git;
 mod http;
 mod image;
+mod image_generate;
 mod log;
 mod login_item;
 mod mcp;

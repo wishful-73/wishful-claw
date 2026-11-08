@@ -548,3 +548,34 @@ sidecar 方法表用斜杠（`plugin/feishu/send-image`）。注册时转斜杠�
 
 **遗留风险**：主仓 `handleCronAdd` 走 `normalizeSchedule`（可能吃 cron 表达式字符串），
 `cron.rs` 硬要求对象 —— agent 若传字符串会撞 `schedule must be an object`，待真机确认。
+
+## T-162 反向 image:generate（代码完成，mock 端到端通过）
+
+agent 的 `ImageGenerate` 工具此前直接死掉：壳侧一条没接，回来的是
+「属于主进程 method，Tauri 侧尚未实现」。新增 `src/tauri/src/image_generate.rs`，
+语义拆自主仓三份源码 —— `image-reverse-handler.ts`（参数/请求体/文案）、
+`image-endpoint.ts::resolveImageEndpoint`（选端点）、
+`::resolveExplicitImageEndpoint`（显式路由）。
+
+**两条路语义不同**：默认路「当前服务商 → 任何能生图的 → 报错」，模型三级
+（声明 → 指定 → 按 host 兜底，兜底表只有智谱和官方 OpenAI 两家）；显式路
+是**指令不是偏好** —— 服务商没了 / 没 key / 模型没声明过，一律报错不回落，
+静默替换等于抹掉用户的选择且界面无痕。
+
+**踩坑**：一开始照 `cron:*` 用了 `unwrap_tool_input`，错的。worker 的 payload
+是「扁平字段 + 外加一个 input」，`imageProviderId` / `imageModelId` 只在**外层**，
+剥了就丢 ⇒ 显式路由被静默忽略。主仓 `reverse-handlers/index.ts:31` 也是原样
+把 params 交过去。改成新的 `reverse::merge_tool_input`（外层优先、input 兜底）。
+**教训：一条反向 method 的解包规则不能推广到另一条**，每条都得对着 worker
+的 executor 和主仓的 handler 各自看。
+
+**验证**：单测 10 条 + 两条本地 mock server 端到端 —— 断言了
+`POST /v1/images/generations`、`Authorization: Bearer sk-test`、兼容端点
+**不带** `quality`/`style`/`n`（带了上游 400，表象是「这家不支持生图」）、
+响应解出 `url`/`revised_prompt`、401 时文案含 `HTTP 401` + `via Local` +
+上游 message。`cargo test` **297 通过**。
+
+扫描：已接 40/49，缺口 9 → 该搬 7（`terminal:*` 3、`mcp:*` 2、`ssh:*` 2）。
+
+**遗留**：真 key 没验（dev 库服务商配置是空的）；`mcp:call-tool` 要拉起
+MCP 子进程做 JSON-RPC 握手，工作量比这轮所有条加起来都大。

@@ -163,7 +163,9 @@ async fn request_once(args: &MpValue) -> Result<JsonValue, String> {
     }))
 }
 
-fn build_client() -> Result<reqwest::Client, String> {
+/// `pub(crate)` 给 `image_generate.rs` 复用：生图也要走系统证书链
+/// （`native-tls`），自己另建一个默认 TLS 的 client 会在企业内网代理下失败。
+pub(crate) fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         // 跟随重定向，但上限 10 跳 —— reqwest 默认也是 10，
         // 写出来是为了「以后有人想改成无限」时能看到这里有约束。

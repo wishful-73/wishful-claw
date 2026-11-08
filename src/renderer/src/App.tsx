@@ -46,9 +46,57 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 // Initialize provider store — ensures builtin presets exist
 initProviderStore()
 
+/**
+ * 设置页崩掉时的兜底（T-167）。
+ *
+ * 原来一个 tab 里的取值异常会把整个应用换成一张堆栈图 —— 聊天窗口、
+ * 侧边栏全没了，只能重启。这里至少给两条出路：原地重试、回主界面。
+ */
+function SettingsCrashFallback({
+  error,
+  onRetry,
+  onBack
+}: {
+  error: Error | null
+  onRetry: () => void
+  onBack: () => void
+}): React.JSX.Element {
+  return (
+    <div className="flex h-screen w-screen items-center justify-center bg-background p-8">
+      <div className="w-full max-w-xl space-y-3 rounded-xl border border-border/60 bg-card/40 p-6">
+        <h2 className="text-sm font-semibold">这个设置页出错了</h2>
+        <p className="text-xs text-muted-foreground">
+          其他页面不受影响。可以重试一次，或者先返回主界面。
+        </p>
+        <pre className="max-h-40 overflow-auto rounded-md bg-muted/50 p-3 text-[11px] whitespace-pre-wrap text-muted-foreground">
+          {error?.message}
+        </pre>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
+          >
+            重试
+          </button>
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium"
+          >
+            返回主界面
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function App(): React.JSX.Element | null {
   const { t } = useTranslation('settings')
   const view = useUIStore((s) => s.view)
+  const settingsTab = useUIStore((s) => s.settingsTab)
+  const closeSettings = useUIStore((s) => s.closeSettings)
   const language = useSettingsStore((s) => s.language)
   const [i18nReady, setI18nReady] = useState(false)
   const [i18nError, setI18nError] = useState<Error | null>(null)
@@ -247,7 +295,19 @@ function App(): React.JSX.Element | null {
             {view === 'settings' && (
               // 无 fallback 闪一下比转圈更不刺眼：chunk 走本地自定义协议，解码是毫秒级。
               <Suspense fallback={null}>
-                <SettingsPage />
+                {/*
+                  T-167：设置页单独一层边界，resetKey 用 settingsTab。
+                  某一次 tab 抛异常只毁这一屏，换个 tab 或返回主界面就复位，
+                  不再把整个应用拖进 ErrorBoundary 只能重启。
+                */}
+                <ErrorBoundary
+                  resetKey={settingsTab}
+                  fallback={(error, retry) => (
+                    <SettingsCrashFallback error={error} onRetry={retry} onBack={closeSettings} />
+                  )}
+                >
+                  <SettingsPage />
+                </ErrorBoundary>
               </Suspense>
             )}
             {/* 浮块没了，toast 重新独占左下角 —— 那个给它让位的 offset 随浮块一起撤掉。 */}

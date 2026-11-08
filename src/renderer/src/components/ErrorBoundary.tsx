@@ -2,29 +2,55 @@ import { Component, type ReactNode } from 'react'
 
 interface Props {
   children: ReactNode
+  /**
+   * 变化时自动清除错误状态。
+   *
+   * T-167 加的：原先整个应用只有 App 根部一层边界，任何子树抛一次
+   * 就把**所有**界面（包括已经渲染好的聊天窗口）换成一张堆栈图，用户只能重启。
+   * 一个装饰性的首字母取值不该有这种杀伤力 —— 传入当前视图 / tab 的标识，
+   * 崩溃就被限制在那一次视图的生命周期里，切走再切回来即可恢复。
+   */
+  resetKey?: unknown
+  /** 自定义兜底。`retry` 会原地重试一次；不传就退回原始的堆栈面板。 */
+  fallback?: (error: Error | null, retry: () => void) => ReactNode
 }
 
 interface State {
   hasError: boolean
   error: Error | null
+  /** 上一次见到的 resetKey，用来判断外部是不是想让我们复位。 */
+  resetKey: unknown
 }
 
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
     super(props)
-    this.state = { hasError: false, error: null }
+    this.state = { hasError: false, error: null, resetKey: props.resetKey }
   }
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { hasError: true, error }
+  }
+
+  static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
+    if (props.resetKey === state.resetKey) return null
+    // resetKey 变了：既要记住新值，也要在出错态时复位 —— 否则报错页会卡到重启。
+    return state.hasError
+      ? { hasError: false, error: null, resetKey: props.resetKey }
+      : { resetKey: props.resetKey }
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('ErrorBoundary caught:', error, info)
   }
 
+  private retry = (): void => {
+    this.setState({ hasError: false, error: null })
+  }
+
   render(): ReactNode {
     if (this.state.hasError) {
+      if (this.props.fallback) return this.props.fallback(this.state.error, this.retry)
       return (
         <div style={{ padding: 32, fontFamily: 'monospace', fontSize: 14, color: '#f00', whiteSpace: 'pre-wrap' }}>
           <h2 style={{ marginBottom: 16 }}>Renderer Error</h2>

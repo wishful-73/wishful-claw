@@ -265,6 +265,20 @@ export function registerPluginHandlers(channelManager: ChannelManager): void {
     let plugins = await readPlugins()
     let changed = false
 
+    // 剔除结构无效的条目（T-167）。
+    //
+    // 下面的去重按 `type` 判定，而空对象 `{}` 的 `type` 是 `undefined`，
+    // 作为「第一次出现」被留下 —— 之后 schema 同步那段又因为找不到 descriptor 而 continue，
+    // 脏数据于是永远出不去。
+    //
+    // 后果比想象的重：渲染层 `channel.name.charAt(0)` 直接抛 TypeError，
+    // 整个设置页被 ErrorBoundary 接管，用户只能重启应用。
+    const beforeInvalid = plugins.length
+    plugins = plugins.filter(
+      (p) => p && typeof p === 'object' && typeof p.type === 'string' && p.type.length > 0
+    )
+    if (plugins.length !== beforeInvalid) changed = true
+
     // Deduplicate: keep only one instance per provider type (prefer projectId=null).
     // Old OpenCowork data may have per-project instances that should be removed.
     plugins.sort((a, b) => {

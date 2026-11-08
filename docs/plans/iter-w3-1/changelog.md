@@ -761,3 +761,35 @@ trim/provider 方向不用再查」。**这句只对了一半，另一半是错�
 
 **验收口径改了**：此后装机验证一律「真装 + 清空 `WISHFULCLAW_*` 环境变量后启动」，
 不再接受「铺目录能跑」作为结论。
+
+### 21:2x T-167：`plugin:list` 里一条 `{}`，设置页整页崩
+
+`pkg-ui-sweep.mjs` 首次全面板扫描就撞上了：点「渠道配置」tab 抛 TypeError，
+整个设置页进 ErrorBoundary，其后所有 tab 都点不动 —— 用户视角是「点了下渠道配置软件就废了，只能重启」。
+
+数据源 `~/.wishful-claw-tauri/plugins.json` 数组 9 条，**第 9 条是空对象 `{}`**。
+
+`channel.rs` 的 `list()` 做老数据迁移：① 按 `type` 去重 → ② 补 id/descriptor → ③ 回写。
+漏洞在 ①：`{}` 取 `type` 得 `""`，成了"`""` 的第一次出现"，被当合法条目**保留**；
+之后 ②③ 因 `descriptor_of("")` 是 `None` 全部 `continue`，脏数据既不被修补也不被删除，
+`changed` 还是 `false`，**文件连回写都不发生**，日志干净得看不出任何异常。
+
+**这条 bug 不是 Rust 壳独有**：主进程 `channel-plugin-handlers.ts` 的 `plugin:list` 原样透传，
+同样的 `{}` 在 Electron 壳里一样炸。
+
+渲染层最后一刀在 `plugin-panel-detail.tsx`：
+`descriptor?.displayName?.charAt(0) ?? channel.name.charAt(0)` —— 前半段有可选链，
+后半段裸着。**兜底写在了错误的位置**：它兜的是"没有 displayName"，不是"没有 descriptor"。
+
+**修法三层**：① `channel.rs` 迁移前加"剔除结构无效条目"（必须是对象且 `type` 非空字符串），
+剔了就置 `changed`；② 主进程 `plugin:list` 同过滤；③ 渲染层 `charAt` 两段都兜底、
+`PluginPanel` 列表先过滤。
+另加两道结构性保险：`ErrorBoundary` 新增 `resetKey`/`fallback`，
+设置页单独包一层并绑 `settingsTab` —— **让"某个面板坏了"不再升级成"整个软件不能用"**。
+
+**验证现状**：`typecheck:web` / `typecheck:node` / `cargo check` 全通过；
+**壳内复验未做**（应看到 `plugin:list` 返回 8 条、`plugins.json` 被回写且不再含 `{}`）。
+
+**教训**：迁移/去重的判据不能用"缺字段时的默认值"。`""`/`0`/`null` 一旦参与等值比较，
+缺字段的坏条目就伪装成正常条目；判据要写"字段存在且合法"，不能写"取出来的值相等"。
+

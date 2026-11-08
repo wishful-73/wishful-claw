@@ -284,6 +284,31 @@ async fn list(worker: &Arc<Worker>) -> Result<JsonValue, String> {
 
     let mut changed = false;
 
+    // ⓪ 剔除结构无效的条目（T-167）。
+    //
+    // 曾经的漏洞在 ①：去重按 `type` 判定，而空对象 `{}` 的 `type` 取出来是 `""`，
+    // 「第一次出现」于是被当成合法条目留下 —— 之后 ②③ 都因为 `descriptor_of("")`
+    // 是 None 而 continue，脏数据永远出不去。
+    //
+    // 表现不是报错，是**界面整页崩**：渲染层 `channel.name.charAt(0)` 拿到 undefined。
+    // 一条 `{}` 就能把设置页连同整个应用拖进 ErrorBoundary，只能重启。
+    //
+    // 判据刻意只要两件：是对象、且 `type` 是非空字符串。`id` 缺失的老数据还有救
+    // （下面插播/迁移会补），但**没有 type 就无从判断它属于哪个 provider**，留着只会一直炸。
+    {
+        let before = plugins.len();
+        plugins.retain(|p| {
+            p.as_object()
+                .and_then(|o| o.get("type"))
+                .and_then(JsonValue::as_str)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+        });
+        if plugins.len() != before {
+            changed = true;
+        }
+    }
+
     // ① 去重：每种 type 只留一个，优先 projectId 为 null 的（全局实例）。
     //    老 OpenCowork 数据里有按项目分的实例，那些应该被删掉。
     plugins.sort_by(|a, b| {

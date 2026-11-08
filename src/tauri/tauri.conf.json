@@ -20,7 +20,9 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "resources": {
-      "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe"
+      "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe",
+      "../../resources/sidecar/runtime.mjs": "sidecar/runtime.mjs",
+      "../../resources/sidecar/node.exe": "sidecar/node.exe"
     }
   }
 }

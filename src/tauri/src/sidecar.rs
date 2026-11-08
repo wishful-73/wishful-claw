@@ -327,17 +327,25 @@ async fn read_frame<R: AsyncReadExt + Unpin>(reader: &mut R) -> Result<Option<Mp
 
 /// 解析 sidecar 入口脚本。
 ///
-/// 查找顺序（dev 与打包版走不同路径）：
+/// 查找顺序：
 /// 1. `WISHFUL_CLAW_SIDECAR_ENTRY`（诊断 / 反向验证用）
-/// 2. 可执行文件旁边的 `sidecar/main.mjs`（打包版）
-/// 3. 源码树 `src/sidecar/main.mjs`（dev）
+/// 2. 源码树 `src/sidecar/dist/runtime.mjs`（dev，构建产物）
+/// 3. 可执行文件旁边 `<exe>/sidecar/runtime.mjs`（装机版）
+/// 4. 源码树 `skeleton.mjs` —— 步骤 1 的协议骨架，**只在真运行时缺失时兜底**
 ///
-/// **默认用骨架入口**（`skeleton.mjs`），不是真运行时。理由：真运行时
-/// （`runtime.mjs`）要等步骤 3 的真机验收过完，在那之前默认切成它会出现
-/// 「探针绿、渠道半通」这种更难排查的状态。切换靠环境变量显式指定。
+/// **真运行时优先**（T-157 改）。此前默认是骨架，理由是「步骤 3 真机验收没过」；
+/// 现在 `plugin:exec`（T-154）、收消息回流（T-155）、飞书扫码绑定（T-156）
+/// 都在 `runtime.mjs` 里且已实测通 —— 继续默认骨架等于「能配置不能启动」，
+/// 渠道永远不可用。要退回诊断基线就显式设 `WISHFUL_CLAW_SIDECAR_ENTRY=skeleton.mjs`。
 ///
-/// 打包版优先找 `skeleton.mjs`，找不到再退 `main.mjs` —— 两个文件名都认，
-/// 免得将来改布局时漏改这一处。
+/// **源码树必须排在 exe 旁边之前**（这条踩过）：Tauri 构建时会把
+/// `bundle.resources` 拷进 `target/{debug,release}/sidecar/`，于是 dev 壳的
+/// `exe.parent()/sidecar/` 里躺着一份**过期快照**。名字表把 exe 段排前面时，
+/// 症状是「`dev:tauri` 里明明重建了 dist，壳跑的还是旧代码，新方法一个都没注册」。
+/// 装机版上 `CARGO_MANIFEST_DIR` 指向构建机路径、`is_file()` 为假，自然落到 exe 段。
+///
+/// **dev 段只认 `dist/`**：`src/sidecar/runtime.mjs` 是**未打包源码**，
+/// 它 `import '../main/channels/…'` 指向 `.ts`，纯 Node 跑不起来。
 ///
 /// 都找不到返回 `None` —— 调用方据此说「渠道运行时未安装」，
 /// 而不是启动一个必然失败的进程刷一屏错误。
@@ -349,13 +357,19 @@ pub fn resolve_entry() -> Option<PathBuf> {
         }
     }
 
-    // 骨架入口优先（步骤 1 的验收基线），真运行时靠环境变量显式切换。
-    const ENTRY_NAMES: [&str; 2] = ["skeleton.mjs", "main.mjs"];
+    let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar");
+    for name in [Path::new("dist").join("runtime.mjs"), Path::new("dist").join("main.mjs")] {
+        let dev_path = dev_dir.join(name);
+        if dev_path.is_file() {
+            return Some(dev_path);
+        }
+    }
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            // 装机版：resources 里只有打包好的 bundle，没有源码，所以不会误命中。
             for base in [dir.join("sidecar"), dir.join("resources").join("sidecar")] {
-                for name in ENTRY_NAMES {
+                for name in ["runtime.mjs", "main.mjs"] {
                     let candidate = base.join(name);
                     if candidate.is_file() {
                         return Some(candidate);
@@ -365,12 +379,10 @@ pub fn resolve_entry() -> Option<PathBuf> {
         }
     }
 
-    let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar");
-    for name in ENTRY_NAMES {
-        let dev_path = dev_dir.join(name);
-        if dev_path.is_file() {
-            return Some(dev_path);
-        }
+    // 兜底：源码树的骨架（协议验证用）
+    let skeleton = dev_dir.join("skeleton.mjs");
+    if skeleton.is_file() {
+        return Some(skeleton);
     }
 
     None
@@ -402,7 +414,8 @@ fn resolve_node() -> String {
 /// 这几种的修法完全不同，笼统的「渠道不可用」没用。
 pub async fn start(worker: Arc<Worker>) -> Result<Arc<Sidecar>, String> {
     let entry = resolve_entry().ok_or_else(|| {
-        "找不到 sidecar 入口（src/sidecar/main.mjs）。渠道运行时未安装，渠道只能配置不能启动。"
+        "找不到 sidecar 入口（打包版 sidecar/runtime.mjs，dev 为 src/sidecar/dist/runtime.mjs）。\
+渠道运行时未安装，渠道只能配置不能启动。先跑 node scripts/build-sidecar.mjs。"
             .to_string()
     })?;
     let node = resolve_node();
@@ -815,5 +828,33 @@ mod tests {
         assert!(mp_u64(&MpValue::Nil, "x").is_none());
         assert!(mp_bool(&MpValue::Nil, "x").is_none());
         assert!(mp_get(&MpValue::Nil, "x").is_none());
+    }
+
+    /// 回归闸（T-157）：dev 段必须命中**构建产物**，不能命中未打包源码。
+    ///
+    /// `src/sidecar/runtime.mjs` 是源码，`import '../main/channels/…'` 指向 `.ts`，
+    /// 纯 Node 直接跑会失败。曾经两者共用一个名字表，命中的就是源码。
+    #[test]
+    fn resolve_entry_uses_bundled_runtime_in_dev() {
+        // 显式指定入口时这条断言无意义（那是给人做反向验证的通道）
+        if std::env::var("WISHFUL_CLAW_SIDECAR_ENTRY").is_ok() {
+            return;
+        }
+        // dist 没构建过就跳过 —— 别把一个「忘了跑 build-sidecar」判成代码缺陷
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("sidecar")
+            .join("dist")
+            .join("runtime.mjs");
+        if !bundled.is_file() {
+            return;
+        }
+
+        let entry = resolve_entry().expect("dev 环境应能找到 sidecar 入口");
+        let text = entry.to_string_lossy().replace('\\', "/");
+        assert!(
+            text.ends_with("sidecar/dist/runtime.mjs"),
+            "应命中构建产物，实际 {text}"
+        );
     }
 }

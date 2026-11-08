@@ -167,6 +167,26 @@ async function main() {
     throw new Error(`找不到 worker 可执行文件：${workerExe}（构建配置 ${WORKER_CONFIG}）`)
   }
 
+  // ── 1b. sidecar 运行时（T-157）──
+  //
+  // 壳找的是**构建产物** `src/sidecar/dist/runtime.mjs`，不是源码。不重打的话，
+  // 改了 `src/sidecar/*.mjs` 或 `src/main/channels/**` 都不会生效，跑的还是旧 bundle ——
+  // 症状是「代码明明改了，行为没变，日志里连新方法都没注册」，极难自查。
+  // 打一次约 40ms，不值得省。
+  if (noBuild) {
+    log('跳过 sidecar 构建（--no-build）—— 确认 dist/runtime.mjs 是最新的')
+  } else {
+    log('构建 sidecar 运行时（src/sidecar/dist/runtime.mjs）')
+    const sidecarBuild = spawnSync(
+      process.execPath,
+      [join(REPO, 'scripts', 'build-sidecar.mjs')],
+      { cwd: REPO, stdio: 'inherit', env: sanitizeChildEnv() }
+    )
+    if (sidecarBuild.status !== 0) {
+      throw new Error(`sidecar 构建失败（exit ${sidecarBuild.status}）`)
+    }
+  }
+
   // ── 2. 前端服务：有就复用，没有才起 ──
   if (await isAlive(DEV_URL)) {
     log(`复用 ${DEV_URL} 上已有的前端服务`)

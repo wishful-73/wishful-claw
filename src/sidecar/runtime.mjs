@@ -34,6 +34,7 @@ import { registerBuiltInChannelProviders } from '../main/channels/register-provi
 import { readChannelPlugins } from '../main/channels/channel-config-store'
 import { ChannelManager } from '../main/channels/channel-manager'
 import { handleChannelAutoReply, setPluginManager } from '../main/channels/auto-reply'
+import { startFeishuInstall, pollFeishuInstall } from '../main/channels/providers/feishu/feishu-install'
 import { bindBridge } from './native-worker-shim.mjs'
 import { startBridge } from './main.mjs'
 
@@ -300,6 +301,58 @@ export const runtimeHandlers = {
       // 失败必须留痕：自动回复链路上没人看得到异常，只有这行日志能定位。
       process.stderr.write(`[plugin/exec] ${action} 失败 plugin=${pluginId}: ${message}\n`)
       return { error: message }
+    }
+  },
+
+  /**
+   * 飞书扫码绑定：发起授权（T-156）。
+   *
+   * `feishu-install.ts` 是**纯 HTTP**（零 import，224 行全 `fetch`），
+   * 所以整个模块原样搬进 sidecar 就行 —— 不需要 shim，不会拖进 Electron。
+   *
+   * 这一步只拿到 `verification_uri_complete`，**二维码由渲染层自己画**
+   * （`plugin-panel-qr.tsx` 用 qrcode 库）。跟微信登录的关键区别：微信那边
+   * 要 Electron 的 `BrowserWindow` 截 HTML 页面（`qr-page-capture.ts`），
+   * 纯 Node 做不到，所以微信登录仍是缺口。
+   */
+  async 'plugin/feishu/install-start'(params) {
+    const domain = params?.domain === 'lark' ? 'lark' : 'feishu'
+    try {
+      return await startFeishuInstall(domain)
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      process.stderr.write(`[feishu/install-start] 失败: ${message}\n`)
+      return { ok: false, message }
+    }
+  },
+
+  /**
+   * 飞书扫码绑定：轮询授权结果（T-156）。
+   *
+   * 参数是**裸字符串** `installId`（主仓
+   * `registerChannelMessagePackHandler<string>('plugin:feishu:install-poll', …)`），
+   * `{ value }` / `{ installId }` / `{ id }` 也一并认 —— 少认一种就是静默
+   * 回「无效或已过期的安装会话」，查起来极费劲。
+   *
+   * 授权成功后返回 `appId` + `appSecret`，渲染层拿去写渠道配置并启动渠道。
+   */
+  async 'plugin/feishu/install-poll'(params) {
+    const raw =
+      typeof params === 'string'
+        ? params
+        : params?.installId ?? params?.id ?? params?.value
+    // 两端口径一致地 trim：壳侧已 trim 过一遍，这里再兜一次，
+    // 免得绕过壳直连 sidecar（探针）时带着空白键查不到会话。
+    const installId = typeof raw === 'string' ? raw.trim() : ''
+    if (!installId) {
+      return { done: false, status: 'error', error: '缺 installId' }
+    }
+    try {
+      return await pollFeishuInstall(installId)
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      process.stderr.write(`[feishu/install-poll] 失败: ${message}\n`)
+      return { done: false, status: 'error', error: message }
     }
   },
 

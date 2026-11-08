@@ -413,3 +413,63 @@ check-doc-ids                   → 核对 153 个编号，缺失 0
 
 把「宿主窗口不存在」的通道混进缺口清单会误导人。改进方向：按 renderer
 入口目录（`launcher/`、`file-search/`、`clipboard/`）分组输出。不阻塞主线，先记着。
+
+## T-156 飞书扫码绑定（已交付，实测）
+
+**断点两处，各自都不报错**：壳侧 `channel.rs::handle` 没有
+`plugin:feishu:install-start/poll` 两条通道（`_ => None`）；sidecar 侧
+`runtimeHandlers` 也没有对应方法。渲染层拿到空对象后落到通用文案，
+真实原因全被盖掉。
+
+**为什么先做飞书**：`feishu-install.ts` 是 224 行**零 import** 的纯 HTTP，
+原样搬进 sidecar 即可，连 shim 都不需要。微信那边要
+`BrowserWindow.capturePage` 截 HTML 出二维码（`qr-page-capture.ts`），
+纯 Node 做不到 —— 这是硬边界，不是工作量问题。
+
+**一个形状陷阱**：两条通道的失败返回不是同一套字段。`install-start` 渲染层读
+`result.ok` / `result.message`，`install-poll` 读 `status === 'error'` /
+`result.error`。回错形状不会抛错，只会退化成更笼统的文案。
+
+**测试抓到真缺陷**：`read_install_id` 裸串分支忘了 trim，对象分支 trim 过，
+`"  inst-1 "` 会原样查不到 Map 并回「无效或已过期的安装会话」——
+那句话看着像过期，实际是参数没接上。两侧已统一 trim。
+
+**实测**：真实飞书 API 返回 `qrUrl=https://open.feishu.cn/page/launcher?user_code=WAEW-ED37`，
+`installId` / `userCode` / `expireIn=300` / `interval=5` 齐全；`install-poll`
+四种参数形态（裸串 / `{installId}` / `""` / 无效值）全部符合预期。
+
+## T-157 打包版渠道永远不可用（已交付，实测）
+
+三个断点叠在一起，**每一个单独看都像「不该有问题」**：
+
+1. `resolve_entry` 默认入口是 `skeleton.mjs`（协议骨架，只登记不连接）
+2. dev 段名字表里有 `runtime.mjs` 时会命中 `src/sidecar/runtime.mjs` ——
+   那是未打包源码，`import '../main/channels/…'` 指向 `.ts`，纯 Node 跑不起来
+3. `bundle.resources` 与 `build-tauri.mjs` **完全没提 sidecar**，装了也白装
+
+**最容易漏的是 node.exe**：bundle 只用 `node:` 内置模块，但它需要一个解释器。
+`resolve_node()` 早就预留了 `<exe>/sidecar/node.exe`，只是从来没人往那儿放过文件。
+不把它带进包，等于「渠道能不能用」取决于用户机器上装没装 node —— 不能假设。
+
+**改法**：两段查找分开写（打包版找 `sidecar/runtime.mjs`，dev 只认 `dist/`）；
+`build-tauri.mjs` 新增「步骤 2/4 构建 sidecar」，并把 `process.execPath` 拷进包；
+构建后核对 exe 旁真的有两个文件，缺了就 fail。
+
+**新增探针 `scripts/probes/sidecar-packaged-smoke.mjs`**：用**包里那个 node.exe**
+起包里的 `runtime.mjs`，走壳的帧协议对话，验握手 / ping / status / 飞书二维码。
+用系统 node 测只能证明「开发机有 node」，证不了「装到别人电脑上能跑」。
+它也是首个不依赖 CDP 的 sidecar 验收 —— 打完包直接跑，不用先起壳。
+
+**实测**：`cargo test` 284 通过；打包 exe 10.86 MB；生产模式
+（`tauri::is_dev=false`）启动正常，worker/tray/内存全对；冒烟探针七项全 PASS。
+
+**顺带纠正一个此前的误判**：之前以为「T-154/155 验证过就等于壳在用 runtime.mjs」——
+不对，那时是手工设 `WISHFUL_CLAW_SIDECAR_ENTRY` 跑的，默认路径一直是骨架。
+默认值不改，装机版永远是「能配置不能启动」。
+
+**当天补的第二刀**：改完默认入口后 dev 壳仍跑旧代码。根因是 Tauri 构建会把
+`bundle.resources` 拷进 `target/debug/sidecar/`，`<exe>/sidecar/` 里躺着一份过期快照，
+而 exe 段排在源码树段前面。已把源码树 `dist/` 提到最前 —— 装机版上
+`CARGO_MANIFEST_DIR` 指向构建机、`is_file()` 为假，自然走 exe 段，两种场景都对。
+实测 dev 的 sidecar 命令行已是 `…\src\tauri\..\sidecar\dist\runtime.mjs`。
+

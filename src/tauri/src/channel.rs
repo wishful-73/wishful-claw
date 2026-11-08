@@ -640,6 +640,17 @@ pub async fn handle(
         // 意味着「我要用渠道」，闲着的界面只会调 `plugin:status`（不拉起）。
         "plugin:exec" => Some(runtime_exec(sidecar, worker, args).await),
 
+        // ── 飞书扫码绑定（OAuth Device Flow，T-156）──
+        //
+        // `feishu-install.ts` 是纯 HTTP，sidecar 直接跑。二维码由渲染层自己画
+        // （`plugin-panel-qr.tsx`），壳只做转发，不碰凭证。
+        //
+        // 这两条必须同进程：`startFeishuInstall` 把 `device_code` 记在模块级
+        // `sessions` Map 里，`pollFeishuInstall` 再从那里取。拆到两个进程就是
+        // 「扫码成功了但轮询说会话不存在」。
+        "plugin:feishu:install-start" => Some(runtime_feishu_install_start(sidecar, worker, args).await),
+        "plugin:feishu:install-poll" => Some(runtime_feishu_install_poll(sidecar, worker, args).await),
+
         _ => None,
     }
 }
@@ -742,6 +753,92 @@ async fn runtime_exec(
     match live.invoke("plugin/exec", args.clone()).await {
         Ok(result) => Ok(mp_to_json(&result)),
         Err(error) => Ok(json!({ "error": format!("渠道动作失败（sidecar）：{error}") })),
+    }
+}
+
+/// 从 `plugin:feishu:install-poll` 的参数里取 `installId`（T-156）。
+///
+/// 渲染层传的是**裸字符串**（`plugin-panel-qr.tsx:235-238`）。`{ value }` /
+/// `{ installId }` / `{ id }` 一并认，理由同 [`read_id`]：只认一种就是静默
+/// 回「无效或已过期的安装会话」，而这句话是 sidecar 说的，看着像会话过期，
+/// 实际是参数没接上。
+fn read_install_id(args: &MpValue) -> Option<String> {
+    if let Some(text) = args.as_str() {
+        // 裸串分支也必须 trim —— 否则 `"  inst-1 "` 原样进 sidecar 的 Map 查不到，
+        // 而对象分支 trim 过了，两条路径行为不一致（本函数的测试抓到过这个）。
+        let trimmed = text.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    let value = crate::bridge::mp_to_json(args);
+    ["installId", "id", "value"]
+        .iter()
+        .find_map(|key| value.get(*key).and_then(JsonValue::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// `plugin:feishu:install-start` —— 发起飞书扫码绑定（T-156）。
+///
+/// 失败必须回 `{ ok: false, message }`，**不能回 `{ error }`**：渲染层判的是
+/// `!result.ok` 然后读 `result.message`（`plugin-panel-qr.tsx:201-203`），
+/// 形状不对会退化成通用文案「获取二维码失败」，真实原因全丢。
+async fn runtime_feishu_install_start(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let value = crate::bridge::mp_to_json(args);
+    // 主仓 `startFeishuInstall(domain)` 只认 `feishu` / `lark`，其它一律按 feishu。
+    let domain = match value.get("domain").and_then(JsonValue::as_str) {
+        Some("lark") => "lark",
+        _ => "feishu",
+    };
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => return Ok(json!({ "ok": false, "message": error })),
+    };
+
+    let params = MpValue::Map(vec![(MpValue::from("domain"), MpValue::from(domain))]);
+    match live.invoke("plugin/feishu/install-start", params).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        Err(error) => Ok(json!({
+            "ok": false,
+            "message": format!("发起飞书授权失败（sidecar）：{error}")
+        })),
+    }
+}
+
+/// `plugin:feishu:install-poll` —— 轮询授权结果，成功时带回 `appId`/`appSecret`（T-156）。
+///
+/// 空 `installId` 在壳侧就拦下：`pollFeishuInstall` 拿不到会话必然回错误，
+/// 不值得为它拉一个 20 MB 的 Node 进程。回的形状与 sidecar 一致
+/// （`{ done, status, error }`，渲染层 `:282-287` 读这个）。
+async fn runtime_feishu_install_poll(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let Some(install_id) = read_install_id(args) else {
+        return Ok(json!({ "done": false, "status": "error", "error": "缺 installId" }));
+    };
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => {
+            return Ok(json!({ "done": false, "status": "error", "error": error }));
+        }
+    };
+
+    let params = MpValue::Map(vec![(MpValue::from("installId"), MpValue::from(install_id))]);
+    match live.invoke("plugin/feishu/install-poll", params).await {
+        Ok(value) => Ok(mp_to_json(&value)),
+        Err(error) => Ok(json!({
+            "done": false,
+            "status": "error",
+            "error": format!("轮询飞书授权失败（sidecar）：{error}")
+        })),
     }
 }
 
@@ -946,6 +1043,48 @@ mod tests {
             read_id(&MpValue::Map(vec![(
                 MpValue::from("id"),
                 MpValue::from("")
+            )])),
+            None
+        );
+    }
+
+    /// 回归闸：`read_install_id` 认错形态 ⇒ 轮询回「无效或已过期的安装会话」，
+    /// 那句话是 sidecar 对「Map 里没这个 key」的回应，看着像过期，实际是参数没接上。
+    #[test]
+    fn read_install_id_accepts_bare_string_and_wrappers() {
+        // ① 裸字符串 —— 渲染层真实形态（`plugin-panel-qr.tsx:235-238`）
+        assert_eq!(
+            read_install_id(&MpValue::from("inst-1")).as_deref(),
+            Some("inst-1")
+        );
+
+        // ② 三种对象包装
+        for key in ["installId", "id", "value"] {
+            assert_eq!(
+                read_install_id(&MpValue::Map(vec![(
+                    MpValue::from(key),
+                    MpValue::from("inst-1")
+                )]))
+                .as_deref(),
+                Some("inst-1"),
+                "key={key} 应能取到 installId"
+            );
+        }
+
+        // ③ 首尾空白吃掉
+        assert_eq!(
+            read_install_id(&MpValue::from("  inst-1 ")).as_deref(),
+            Some("inst-1")
+        );
+
+        // ④ 空串 / Nil / 空对象 —— 一律判无，壳侧直接回错误，不拉 sidecar
+        assert_eq!(read_install_id(&MpValue::from("")), None);
+        assert_eq!(read_install_id(&MpValue::Nil), None);
+        assert_eq!(read_install_id(&MpValue::Map(vec![])), None);
+        assert_eq!(
+            read_install_id(&MpValue::Map(vec![(
+                MpValue::from("installId"),
+                MpValue::from("   ")
             )])),
             None
         );

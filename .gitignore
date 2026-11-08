@@ -40,6 +40,8 @@ cache-electron/
 artifacts/
 TestResults/
 resources/worker/
+# sidecar 运行时产物（T-157）：build-sidecar.mjs 打的 bundle + 构建机的 node.exe（约 80 MB）
+resources/sidecar/
 
 # 内置 Everything 命令行工具 es.exe —— 随安装包分发，必须入库
 !resources/es/

@@ -1,0 +1,338 @@
+/**
+ * sidecar 运行时入口（T-150 步骤 3）。
+ *
+ * 与步骤 1 的 `main.mjs` 的区别：
+ *
+ * - `main.mjs` —— 只有协议骨架，`plugin:start` 只做「登记」不做真连接。
+ *   用来验证「壳 ⇄ sidecar ⇄ worker」这条桥是好的。
+ * - `runtime.mjs`（本文件）—— 真的把 `ChannelManager` 拉起来：八个渠道工厂、
+ *   WebSocket 长连接、消息回流，全都在这条路径上。
+ *
+ * 两个入口共用同一套帧协议（本文件直接 import `main.mjs` 的编解码与桥），
+ * 所以「哪一套在跑」不影响壳侧 —— 壳不知道也无需知道。
+ *
+ * ## 怎么把 Electron 主进程代码搬进纯 Node
+ *
+ * 靠 esbuild 的两个 alias（`scripts/build-sidecar.mjs`）：
+ *
+ * | 原名 | 别名到 | 原因 |
+ * |---|---|---|
+ * | `electron` | `electron-shim.mjs` | 全树只 1 处 import，只用 `isPackaged` + `getAppPath()` |
+ * | `../lib/native-worker` | `native-worker-shim.mjs` | 10 处调用，全部是 `getNativeWorker().request(...)` |
+ *
+ * **好处是从主仓同步 `channels/` 时零冲突** —— 那些文件里没有任何 sidecar 专属代码。
+ *
+ * ## 一条硬约束
+ *
+ * `channels/` 里的日志走 `console.log`（比如 `channel-manager.ts` 的
+ * `[ChannelManager] Stopped channel`）。本文件在启动时把 `console.log`
+ * **重定向到 stderr** —— 否则一条业务日志写进 stdout 就会让帧头错位，
+ * 之后所有回包都解不出来，且报错发生在很远的地方。
+ */
+
+import { registerBuiltInChannelProviders } from '../main/channels/register-providers'
+import { readChannelPlugins } from '../main/channels/channel-config-store'
+import { ChannelManager } from '../main/channels/channel-manager'
+import { handleChannelAutoReply, setPluginManager } from '../main/channels/auto-reply'
+import { bindBridge } from './native-worker-shim.mjs'
+import { startBridge } from './main.mjs'
+
+// ── 先把 stdout 封死，再干别的 ──────────────────────────────
+
+/**
+ * 业务代码的 `console.log` 全部改道 stderr。
+ *
+ * 必须在 `startBridge()` **之前**执行：一旦开始读帧，任何多余的 stdout 写入
+ * 都会污染协议。放在文件顶部、import 之后、启动之前。
+ *
+ * 注意这不影响 `process.stdout.write` 的直接调用 —— 帧写走的就是那条，
+ * 而 `main.mjs` 里已经保证只有 `writeFrame` 碰它。
+ */
+const originalLog = console.log.bind(console)
+console.log = (...args) => {
+  process.stderr.write(`${args.map(String).join(' ')}\n`)
+}
+// 保留一个显式的 stderr 版本，免得连诊断都没法打
+console.error = (...args) => {
+  process.stderr.write(`${args.map(String).join(' ')}\n`)
+}
+void originalLog // 留个引用，需要时可在调试器里恢复
+
+// ── ChannelManager ─────────────────────────────────────────
+
+const manager = new ChannelManager()
+registerBuiltInChannelProviders(manager)
+
+/**
+ * 告诉自动回复链「当前这台的渠道管理器是哪个」。
+ *
+ * `auto-reply.ts` 的 `_pluginManager` 默认是 `null`，主进程在启动时
+ * （`channel-plugin-handlers.ts` 注册 IPC 那里）调 `setPluginManager` 塞进去。
+ * 不调的话：命令拦截整段被跳过，而且 `resolveSendService` 也拿不到 service ——
+ * 表现是「消息进来、路由到会话、agent 跑完、回复发不出去」。
+ */
+setPluginManager(manager)
+
+/**
+ * 渠道事件出口。
+ *
+ * 逐条对齐主仓 `notifyRenderer`（`channel-handler-utils.ts:269-275`）：
+ *
+ * ```ts
+ * export function notifyRenderer(event: ChannelEvent): void {
+ *   safeSendMessagePackToAllWindows('plugin:incoming-message', event)
+ *   if (event.type === 'incoming_message') {
+ *     handleChannelAutoReply(event)
+ *   }
+ * }
+ * ```
+ *
+ * 两件事缺一不可：
+ *
+ * 1. **推 `plugin:incoming-message`** —— 界面上的渠道消息列表/通知靠它。
+ * 2. **调 `handleChannelAutoReply`** —— 这才是「收到消息 → 建会话 →
+ *    推 `plugin:session-task` → 渲染层跑 Agent → 用 `plugin:exec` 回复」
+ *    整条自动回复链的起点。少了它，渠道只是个只读的收件箱。
+ *
+ * 步骤 3 时这里只 `emit('plugin:channel-event', …)`：一个自造的事件名，
+ * 渲染层没订阅、自动回复也没接 —— 所以那条链实际上从没通透过。
+ */
+const emit = (name, payload) => {
+  try {
+    startBridge.emitEvent(name, payload)
+  } catch (error) {
+    process.stderr.write(`推事件失败 ${name}: ${error?.message ?? error}\n`)
+  }
+}
+
+const notifyRenderer = (event) => {
+  emit('plugin:incoming-message', event)
+
+  if (event?.type === 'incoming_message') {
+    // 不 await：`handleChannelAutoReply` 是同步入口（内部自己排队 + 异步派发），
+    // 而这里在 ChannelManager 的消息回调里，阻塞会把后续消息一起卡住。
+    try {
+      handleChannelAutoReply(event)
+    } catch (error) {
+      // 必须留痕：自动回复链路上没人看得到异常，只有这行能定位。
+      process.stderr.write(
+        `[auto-reply] 处理入站消息失败 plugin=${event?.pluginId}: ${error?.stack ?? error}\n`
+      )
+    }
+  }
+}
+
+/**
+ * 找出该把这条消息交给哪个正在跑的 service。
+ *
+ * 逐条对齐主仓 `resolveSendService`（`channel-plugin-handlers.ts:58-82`）：
+ *
+ * 1. 先看记录的实例 `pluginId` —— 正常路径。
+ * 2. 它没在跑就**回退到同类型的另一个运行中实例**（`isRunning()` 且
+ *    `enabled` 且 id 不同）。这条不是冗余：渠道被删了重建会换 id，
+ *    而定时任务/自动回复里存的是老 id —— 不回退就等于「换过一次实例，
+ *    之后所有定时回复全哑」。
+ * 3. 都不行就返回 `null`，由调用方给 `Plugin ... is not running`。
+ *
+ * 注意 `isRunning()` 这个判据：`getService` 有返回**不代表**它连着。
+ * 只判存在会让「已停止但 service 还在表里」的渠道被选中，
+ * 然后消息发进一个断开的连接，静默消失。
+ */
+async function resolveSendService(pluginId, pluginTypeHint) {
+  const primary = manager.getService(pluginId)
+  if (primary?.isRunning?.()) return primary
+
+  let type = pluginTypeHint
+  try {
+    const plugins = await readChannelPlugins()
+    type = type || plugins.find((candidate) => candidate.id === pluginId)?.type
+    const fallback = plugins.find(
+      (candidate) =>
+        candidate.type === type &&
+        candidate.enabled &&
+        candidate.id !== pluginId &&
+        manager.getService(candidate.id)?.isRunning?.()
+    )
+    if (fallback) {
+      process.stderr.write(
+        `[plugin/exec] 主实例 ${pluginId} 不可用，回退到 ${fallback.id} (${fallback.type})\n`
+      )
+      return manager.getService(fallback.id)
+    }
+  } catch (error) {
+    // 读配置失败就往下走，交给「主实例没在跑」那条错误 ——
+    // 这里静默是因为失败原因（配置库不可读）会在别处报，不该覆盖真错误。
+    process.stderr.write(`[plugin/exec] 读配置失败: ${error?.message ?? error}\n`)
+  }
+
+  return null
+}
+
+// ── 运行时方法表 ───────────────────────────────────────────
+
+/**
+ * 壳能请 sidecar 做的事。
+ *
+ * 与 `channel-handlers.ts` 的运行时半边逐条对应。**只实现已经能真正工作的**：
+ * 没实现的显式报错，不返回假成功 —— 那会让人在飞书上等一条永远不来的消息。
+ */
+export const runtimeHandlers = {
+  /** 启动一个渠道。配置从 worker 读（权威存储在那边）。 */
+  async 'plugin/start'(params) {
+    const id = params?.id
+    if (!id) return { success: false, error: '缺 id' }
+
+    const plugins = await readChannelPlugins()
+    const instance = plugins.find((p) => p.id === id)
+    if (!instance) return { success: false, error: 'Plugin not found' }
+
+    try {
+      await manager.startPlugin(instance, notifyRenderer)
+      process.stderr.write(`渠道已启动 id=${id} type=${instance.type}\n`)
+      return { success: true }
+    } catch (error) {
+      process.stderr.write(`渠道启动失败 id=${id}: ${error?.message ?? error}\n`)
+      return { success: false, error: error?.message ? String(error.message) : String(error) }
+    }
+  },
+
+  async 'plugin/stop'(params) {
+    const id = params?.id
+    if (!id) return { success: false, error: '缺 id' }
+    await manager.stopPlugin(id)
+    return { success: true }
+  },
+
+  async 'plugin/status'(params) {
+    const id = params?.id
+    if (!id) return { success: false, error: '缺 id' }
+    return manager.getStatus(id)
+  },
+
+  /**
+   * 渠道动作的统一入口（T-154）。与主仓 `executePluginAction`
+   * （`channel-plugin-handlers.ts:139-170`）+ `sendChannelMessage`（`:91-137`）
+   * 逐条对齐。
+   *
+   * **为什么不 import 主仓那两个函数**：它们在 `src/main/ipc/channel-handlers/`
+   * 里，一 import 就会把整条 IPC 注册链（连带 `electron` 的窗口 API）
+   * 拖进 sidecar。这里只复刻那 4 个分支 —— 每条依赖都在 `channels/` 内部。
+   *
+   * | action | 主仓实现 | 谁调 |
+   * |---|---|---|
+   * | `sendMessage` | `sendChannelMessage`：解析 service → 校验 chatId/content → 发 → stopTyping | 自动回复、cron、沙箱、子 agent 审批 |
+   * | `replyMessage` | `service.replyMessage(messageId, content)` | 渠道内联回复 |
+   * | `getGroupMessages` | `service.getGroupMessages(chatId, count ?? 20)` | agent 上下文 |
+   * | `listGroups` | `service.listGroups()` | 配置向导 |
+   *
+   * 三条 `sendMessage` 的语义细节，少一条就是行为漂移：
+   *
+   * 1. **content 必须非空**（主仓 `:100`）。空串发出去在飞书上是一条空气泡，
+   *    而且不会报错 —— 必须在源头拦。
+   * 2. **`isWakeup` 走 `sendWakeupMessage`**（`:116-119`）。微信靠它决定是否
+   *    主动弹窗提醒，普通 `sendMessage` 到不了。
+   * 3. **发完 `stopTyping`**（`:121-124`）。微信的「正在输入」不关就一直挂着。
+   *    尽力而为，不阻塞不抛错。
+   */
+  async 'plugin/exec'(params) {
+    const pluginId = typeof params?.pluginId === 'string' ? params.pluginId.trim() : ''
+    const action = typeof params?.action === 'string' ? params.action : ''
+    if (!pluginId) return { error: 'plugin:exec 需要 pluginId' }
+    if (!action) return { error: 'plugin:exec 需要 action' }
+
+    const actionParams = params?.params ?? {}
+    const pluginTypeHint =
+      typeof actionParams.pluginType === 'string' ? actionParams.pluginType : undefined
+    const service = await resolveSendService(pluginId, pluginTypeHint)
+    if (!service) return { error: `Plugin ${pluginId} is not running` }
+
+    try {
+      switch (action) {
+        case 'sendMessage': {
+          const chatId = typeof actionParams.chatId === 'string' ? actionParams.chatId.trim() : ''
+          const content = typeof actionParams.content === 'string' ? actionParams.content.trim() : ''
+          if (!chatId) return { error: 'Missing chatId for channel message' }
+          // 与主仓一致：空内容在源头拦，不发出去。
+          if (!content) return { error: 'Message content is empty' }
+
+          if (pluginTypeHint && service.pluginType !== pluginTypeHint) {
+            return {
+              error: `Plugin ${pluginId} is type ${service.pluginType}, expected ${pluginTypeHint}`
+            }
+          }
+
+          const result =
+            actionParams.isWakeup === true && typeof service.sendWakeupMessage === 'function'
+              ? await service.sendWakeupMessage(chatId, content)
+              : await service.sendMessage(chatId, content)
+
+          // S-152：回复已送达 → 收掉「正在输入」。尽力而为，不阻塞、不抛错。
+          void service.stopTyping?.(chatId)
+
+          process.stderr.write(
+            `[plugin/exec] sendMessage ok plugin=${pluginId} chat=${chatId} len=${content.length} id=${result?.messageId ?? '-'}\n`
+          )
+          return { ok: true, messageId: result?.messageId ?? null }
+        }
+        case 'replyMessage': {
+          const messageId = String(actionParams.messageId ?? '')
+          const content = String(actionParams.content ?? '')
+          if (!messageId) return { error: 'Missing messageId for replyMessage' }
+          const result = await service.replyMessage(messageId, content)
+          return { ok: true, messageId: result?.messageId ?? null }
+        }
+        case 'getGroupMessages': {
+          const messages = await service.getGroupMessages(
+            String(actionParams.chatId ?? ''),
+            Number(actionParams.count ?? 20)
+          )
+          return { messages: messages ?? [] }
+        }
+        case 'listGroups': {
+          const groups = await service.listGroups()
+          return { groups: groups ?? [] }
+        }
+        default:
+          return { error: `Unknown action: ${action}` }
+      }
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      // 失败必须留痕：自动回复链路上没人看得到异常，只有这行日志能定位。
+      process.stderr.write(`[plugin/exec] ${action} 失败 plugin=${pluginId}: ${message}\n`)
+      return { error: message }
+    }
+  },
+
+  /** 运行时自述：哪些渠道在跑。诊断用。 */
+  async 'sidecar/channels'() {
+    const plugins = await readChannelPlugins()
+    return plugins.map((p) => ({
+      id: p.id,
+      type: p.type,
+      name: p.name,
+      enabled: p.enabled,
+      status: manager.getStatus(p.id)
+    }))
+  }
+}
+
+// ── 启动 ───────────────────────────────────────────────────
+
+try {
+  startBridge({
+    handlers: runtimeHandlers,
+    /**
+     * sidecar 要 worker 数据时的出口。
+     *
+     * 这条链路（sidecar → 壳 → worker）由步骤 1 的探针守着了，
+     * 这里只是把它交给 `channels/` 那 10 个调用点用。
+     */
+    bindWorkerBridge: (request) => bindBridge(request)
+  })
+} catch (error) {
+  // `startBridge` 是同步的 —— 它只挂监听、不发请求，没有 await 点。
+  // 别写成 `startBridge({...}).catch(...)`：那会在启动成功后立刻抛
+  // 「.catch is not a function」，表现是进程起了又退。
+  process.stderr.write(`sidecar 启动失败: ${error?.stack ?? error}\n`)
+  process.exit(1)
+}

@@ -70,6 +70,31 @@ use crate::worker::{log_line, Worker};
 const FRAME_HEADER_BYTES: usize = 4;
 const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
+// ───────────────────────── 壳句柄 ─────────────────────────
+
+/// 壳的 `AppHandle`。
+///
+/// `dispatch_incoming` 要把 sidecar 推的事件转成 Tauri 事件发给渲染层，但它跑在
+/// stdout 读循环里 —— 那条循环只管进程 IO，拿不到 `AppHandle`（`start()` 的签名
+/// 里也没有，它只收 `worker`）。
+///
+/// 不为此改一长串签名：`Slot::ensure` → `start` → `spawn_stdout_loop` →
+/// `dispatch_incoming` 每一层都要多带一个参数，而且 `channel.rs` 那四个
+/// `runtime_*` 调用点也得跟着改。用一次性的全局存下来，在 `main.rs` setup 阶段
+/// 注入 —— 应用生命周期内只有一个壳，这个前提是成立的。
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// 由 `main.rs` 在窗口创建后调用一次。重复调用无副作用。
+pub fn attach_app(app: tauri::AppHandle) {
+    if APP.set(app).is_err() {
+        log_line("AppHandle 已注入过，忽略重复调用");
+    }
+}
+
+fn app_handle() -> Option<tauri::AppHandle> {
+    APP.get().cloned()
+}
+
 /// 壳调用 sidecar 的上限。最慢的是扫码登录（等人掏手机扫），
 /// 给 5 分钟；再慢就是卡死，不该无限等。
 const INVOKE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -307,6 +332,13 @@ async fn read_frame<R: AsyncReadExt + Unpin>(reader: &mut R) -> Result<Option<Mp
 /// 2. 可执行文件旁边的 `sidecar/main.mjs`（打包版）
 /// 3. 源码树 `src/sidecar/main.mjs`（dev）
 ///
+/// **默认用骨架入口**（`skeleton.mjs`），不是真运行时。理由：真运行时
+/// （`runtime.mjs`）要等步骤 3 的真机验收过完，在那之前默认切成它会出现
+/// 「探针绿、渠道半通」这种更难排查的状态。切换靠环境变量显式指定。
+///
+/// 打包版优先找 `skeleton.mjs`，找不到再退 `main.mjs` —— 两个文件名都认，
+/// 免得将来改布局时漏改这一处。
+///
 /// 都找不到返回 `None` —— 调用方据此说「渠道运行时未安装」，
 /// 而不是启动一个必然失败的进程刷一屏错误。
 pub fn resolve_entry() -> Option<PathBuf> {
@@ -317,25 +349,28 @@ pub fn resolve_entry() -> Option<PathBuf> {
         }
     }
 
+    // 骨架入口优先（步骤 1 的验收基线），真运行时靠环境变量显式切换。
+    const ENTRY_NAMES: [&str; 2] = ["skeleton.mjs", "main.mjs"];
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for candidate in [
-                dir.join("sidecar").join("main.mjs"),
-                dir.join("resources").join("sidecar").join("main.mjs"),
-            ] {
-                if candidate.is_file() {
-                    return Some(candidate);
+            for base in [dir.join("sidecar"), dir.join("resources").join("sidecar")] {
+                for name in ENTRY_NAMES {
+                    let candidate = base.join(name);
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
                 }
             }
         }
     }
 
-    let dev_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("sidecar")
-        .join("main.mjs");
-    if dev_path.is_file() {
-        return Some(dev_path);
+    let dev_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("sidecar");
+    for name in ENTRY_NAMES {
+        let dev_path = dev_dir.join(name);
+        if dev_path.is_file() {
+            return Some(dev_path);
+        }
     }
 
     None
@@ -526,14 +561,26 @@ fn dispatch_incoming(
             }
         }
         "event" => {
-            // sidecar 主动推的事件。具体接线（转给渲染层 / 落库）属于步骤 3，
-            // 这里先落日志确认链路通 —— 静默丢弃会让后续排查无从下手。
+            // sidecar 主动推的事件 —— 渠道收到消息、会话任务派发、取消，都走这里。
+            //
+            // **必须真转发给渲染层**，不能只落日志。上一版就是这样：事件到了这里
+            // 记一行 `sidecar 事件: xxx` 就丢，表现是「渠道连上了、消息在 sidecar
+            // 的日志里看得到、界面永远没反应」。而这条链上没有任何一处会报错，
+            // 排查时只能靠读这段代码发现它根本没接。
             let name = mp_str(&value, "name").unwrap_or_default();
             if name.is_empty() {
                 log_line("sidecar 事件缺 name，已丢弃");
                 return;
             }
-            log_line(&format!("sidecar 事件: {name}"));
+            let Some(app) = app_handle() else {
+                // 只有极早期（窗口还没建）才会走到这里。丢事件可以接受，
+                // 但必须留痕 —— 否则又是一条「静默不生效」。
+                log_line(&format!("sidecar 事件 {name} 到达时壳尚未注入 AppHandle，已丢弃"));
+                return;
+            };
+            let payload = mp_get(&value, "payload").cloned().unwrap_or(MpValue::Nil);
+            let payload = crate::bridge::mp_to_json(&payload);
+            crate::events::emit_to_renderer(&app, &name, payload);
         }
         "call" => {
             // sidecar 请壳转给 worker。这是步骤 1 的主链。

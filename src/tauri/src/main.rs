@@ -856,6 +856,11 @@ fn main() {
 
             log::log_line("主窗口已创建");
 
+            // sidecar 推的事件要靠它转给渲染层（`sidecar.rs::dispatch_incoming`）。
+            // 窗口建完才注入 ⇒ 之前到达的事件会丢，但那时窗口不存在，
+            // 推过去也没人订阅。注入点放这里是为了让日志顺序能反映真实时序。
+            sidecar::attach_app(app.handle().clone());
+
             // 到这里 WebView2 的进程才齐（浏览器 / GPU / 网络 / 存储 / 渲染）。
             // 监控放在窗口之后，首轮采样就是完整画像，不会把 121 MB 当成基线。
             if let Some(state) = app.try_state::<AppState>() {

@@ -586,8 +586,20 @@ fn normalize_mutation(result: &MpValue) -> JsonValue {
     }
 }
 
+// ───────────────────────── 事件推送 ─────────────────────────
+
+// 往渲染层推事件的实现在 `events::emit_to_renderer`。曾经这里有一份
+// 一模一样的副本，但没有任何调用点 —— sidecar 推的事件到了 `sidecar.rs`
+// 就只落一行日志。同样的逻辑只该有一份，放在负责事件名单的模块里。
+
 /// 分发入口。返回 `Some` 表示这条通道归本模块管。
+///
+/// `app` 目前不参与分发（渠道事件的出口在 `sidecar.rs` 的读帧循环里，
+/// 那边拿 `AppHandle` 更自然）。保留参数是因为 `plugin:start` 之后要推
+/// `sidecar:lifecycle`，那属于渠道自己的推送，不该绕到 sidecar 模块去。
+/// 在那之前用 `_app` 命名，免得编译器天天报 unused。
 pub async fn handle(
+    _app: &tauri::AppHandle,
     worker: &Arc<Worker>,
     sidecar: &crate::sidecar::Slot,
     channel: &str,
@@ -604,35 +616,138 @@ pub async fn handle(
 
         // ── 运行时层：经 sidecar ──
         //
-        // 这三条必须问 sidecar 而不是壳自己答 —— 只有那个进程知道渠道到底连没连上。
+        // 这几条必须问 sidecar 而不是壳自己答 —— 只有那个进程知道渠道到底连没连上。
         // **但 sidecar 没起来时不能替它起**：`plugin:status` 是界面打开就调的
         // （`channel-store.ts` 的轮询），替它拉起等于「看一眼就常驻一个 Node 进程」，
         // 懒启动就白做了。没起来 ⇒ 渠道必然没在跑 ⇒ `"stopped"` 是事实不是占位。
         "plugin:status" => Some(runtime_status(sidecar, args).await),
         "plugin:stop" => Some(runtime_stop(sidecar, args).await),
-        // 启动做不到 —— 显式失败，并告诉用户卡在哪。
-        // **这一步不能假装成功**：sidecar 的骨架只做登记、不建长连接，
-        // 回 success 会让人在飞书上干等一条永远不来的消息，比报错糟得多。
-        // 步骤 3 把真正的 `ChannelManager` 接进 sidecar 之后，这里改成
-        // `sidecar.invoke("plugin/start", ...)`。
-        "plugin:start" => Some(Ok(json!({
-            "success": false,
-            "error": "渠道运行时尚未接入 sidecar（T-150 步骤 3），当前只能配置不能启动"
-        }))),
+        // 启动必须**真的**去连。这一步不能假装成功 —— 回 success 会让人在
+        // 飞书上干等一条永远不来的消息，比报错糟得多。
+        //
+        // 所以：拉起 sidecar（懒启动），把 `plugin/start` 交给它，
+        // 凭证不对/网络不通一律如实回失败。
+        "plugin:start" => Some(runtime_start(sidecar, worker, args).await),
+        // `plugin:exec` —— 回复渠道消息的**唯一出口**（T-154）。
+        //
+        // `use-channel-auto-reply.ts:348/367`、`cron-runtime.ts:250/270`、
+        // `sandbox-elevation.ts:113`、`sub-agent-approval.ts:84` 六处调它。
+        // 少了这条，agent 收到消息、想好了、**回复发不出去** ——
+        // 表现是「对面发了消息，agent 想了半天，对面什么也没收到」。
+        //
+        // 它必须拉起 sidecar：`sendMessage` 只有在 ChannelManager 活着时才有意义。
+        // 这也顺带解释了为什么懒启动是可行的 —— 每一条真正干活的调用本身就
+        // 意味着「我要用渠道」，闲着的界面只会调 `plugin:status`（不拉起）。
+        "plugin:exec" => Some(runtime_exec(sidecar, worker, args).await),
 
         _ => None,
     }
 }
 
+/// 从 `plugin:*` 的参数里取渠道 id。
+///
+/// **三种形态都得认**，少一种就是一种静默失效（T-150 步骤 3 踩过）：
+///
+/// | 来源 | 参数形态 | 例子 |
+/// |---|---|---|
+/// | 渲染层 `invoke(PLUGIN_START, id)` | 裸字符串 | `"LqCD5uQB9EQX…"` |
+/// | 渲染层 `invoke(PLUGIN_START, { id })` | 对象 | `{ "id": "…" }` |
+/// | `call_worker_mp` 对标量的兜底包装 | `{ value }` | `{ "value": "…" }` |
+///
+/// 主仓 `registerChannelMessagePackHandler<string>('plugin:start', async (id) => …)`
+/// 收的就是**裸字符串**。只判对象会让真实调用一律回「缺 id」，
+/// 而且不报错、不抛异常 —— 这正是 `plugin-asset:*`（T-151）踩过的同一个坑。
+fn read_id(args: &MpValue) -> Option<String> {
+    if let Some(text) = args.as_str() {
+        // 空串不是 id。放过去会让 `plugin:start("")` 走完整个启动流程再
+        // 报「Plugin not found」—— 错误信息指向错的地方。
+        return (!text.is_empty()).then(|| text.to_string());
+    }
+    let value = crate::bridge::mp_to_json(args);
+    value
+        .get("id")
+        .or_else(|| value.get("value"))
+        .or_else(|| value.get("pluginId"))
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 从 `plugin:exec` 的参数里取出 `(pluginId, action)`，两者都必须非空。
+///
+/// 单独抽出来是为了**能在拉起 sidecar 之前校验**：
+/// 参数不全时 fork 一个 Node 进程去问它是纯浪费，而且报回来的错
+/// （`Plugin xxx is not running`）指向错的地方 —— 真实原因是参数没给。
+///
+/// 单独抽出来还有第二个理由：这是唯一能脱离 sidecar 做单测的部分。
+fn read_exec_target(value: &JsonValue) -> Option<(String, String)> {
+    let plugin_id = value.get("pluginId").and_then(JsonValue::as_str)?.trim();
+    let action = value.get("action").and_then(JsonValue::as_str)?.trim();
+    if plugin_id.is_empty() || action.is_empty() {
+        return None;
+    }
+    Some((plugin_id.to_string(), action.to_string()))
+}
+
+/// `plugin:exec` —— 渠道动作的统一入口，也是**回复消息的唯一出口**。
+///
+/// 参数形状（主仓 `channel-plugin-handlers.ts:485-492`）：
+///
+/// ```ts
+/// registerChannelMessagePackHandler<{ pluginId, action, params }>('plugin:exec', …)
+/// ```
+///
+/// `action` 取值见 `executePluginAction`：`sendMessage` / `replyMessage` /
+/// `getGroupMessages` / `listGroups`。**壳不解释 action** —— 那是 sidecar 里
+/// `ChannelManager` 的事。壳只负责：确认参数齐、拉起 sidecar、把结果原样带回来。
+///
+/// 为什么必须拉起 sidecar：`executePluginAction` 第一句就是
+/// `activeChannelManager?.getService(pluginId)`，没有运行时必然拿不到 service。
+/// 这跟 `plugin:status` 的取舍不同 —— status 是**看一眼**，exec 是**真要干活**。
+async fn runtime_exec(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let value = crate::bridge::mp_to_json(args);
+
+    if read_exec_target(&value).is_none() {
+        // 与主仓文案一致地用 `error` 字段回业务失败，不是抛异常 ——
+        // 渲染层那六处调用都是 `.catch()` 兜底，抛异常会被记成
+        // 「渠道异常」而不是「参数问题」。
+        let missing = |key: &str| {
+            value
+                .get(key)
+                .and_then(JsonValue::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        };
+        let hint = if missing("pluginId") {
+            "plugin:exec 需要 pluginId"
+        } else {
+            "plugin:exec 需要 action"
+        };
+        return Ok(json!({ "error": hint }));
+    }
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => return Ok(json!({ "error": error })),
+    };
+
+    // 参数原样转发：sidecar 侧就是主仓那份 `executePluginAction`，
+    // 它认 `{ pluginId, action, params }`。**不要在这里重排字段** ——
+    // 一旦两边形状漂移，症状是「发出去的 content 是空串」，很难查。
+    match live.invoke("plugin/exec", args.clone()).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        Err(error) => Ok(json!({ "error": format!("渠道动作失败（sidecar）：{error}") })),
+    }
+}
+
 /// `plugin:status` —— sidecar 活着就问它，没活着就是 `"stopped"`。
 async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {
-    let id = crate::bridge::mp_to_json(args);
-    let id = id
-        .get("id")
-        .or_else(|| id.get("value"))
-        .and_then(JsonValue::as_str)
-        .unwrap_or("")
-        .to_string();
+    let id = read_id(args).unwrap_or_default();
 
     let Some(live) = sidecar.current().await else {
         return Ok(json!("stopped"));
@@ -653,18 +768,38 @@ async fn runtime_stop(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<
         return Ok(json!({ "success": true }));
     };
 
-    let value = crate::bridge::mp_to_json(args);
-    let id = value
-        .get("id")
-        .or_else(|| value.get("value"))
-        .and_then(JsonValue::as_str)
-        .unwrap_or("")
-        .to_string();
-
+    let id = read_id(args).unwrap_or_default();
     let params = MpValue::Map(vec![(MpValue::from("id"), MpValue::from(id))]);
     match live.invoke("plugin/stop", params).await {
         Ok(result) => Ok(normalize_mutation(&result)),
         Err(error) => Err(format!("停止渠道失败（sidecar）：{error}")),
+    }
+}
+
+/// `plugin:start` —— 拉起 sidecar 并让它真连。
+///
+/// 与 `status` / `stop` 的关键差别：**这两条主动启动 sidecar**。
+/// 理由是它们本身就是「我要用渠道」的意思 —— 用户点了启动，
+/// 却因为运行时进程没起而失败，是说不通的。
+async fn runtime_start(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let Some(id) = read_id(args) else {
+        return Ok(json!({ "success": false, "error": "缺 id" }));
+    };
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        // 运行时进程起不来，如实说是「装不上」而不是「配置错」
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
+
+    let params = MpValue::Map(vec![(MpValue::from("id"), MpValue::from(id))]);
+    match live.invoke("plugin/start", params).await {
+        Ok(result) => Ok(normalize_mutation(&result)),
+        Err(error) => Ok(json!({ "success": false, "error": format!("启动渠道失败（sidecar）：{error}") })),
     }
 }
 
@@ -737,5 +872,82 @@ mod tests {
     fn weixin_default_base_url_matches_main_repo() {
         // 主仓 `weixin-login.ts` 的 DEFAULT_WEIXIN_BASE_URL
         assert_eq!(DEFAULT_WEIXIN_BASE_URL, "https://ilinkai.weixin.qq.com");
+    }
+
+    /// 回归闸：`plugin:exec` 的两条必填参数必须在**拉起 sidecar 之前**拦下来。
+    ///
+    /// 放过去的后果是 fork 一个 20 MB 起的 Node 进程去问一个参数问题，
+    /// 而且报回来的错是「Plugin xxx is not running」—— 指向错的地方。
+    #[test]
+    fn read_exec_target_requires_both_fields() {
+        // 正常形态（主仓 `{ pluginId, action, params }`）
+        assert_eq!(
+            read_exec_target(&json!({ "pluginId": "abc", "action": "sendMessage" })),
+            Some(("abc".to_string(), "sendMessage".to_string()))
+        );
+
+        // 缺 pluginId / 缺 action / 空串 / 纯空白 —— 都必须判无
+        assert_eq!(read_exec_target(&json!({ "action": "sendMessage" })), None);
+        assert_eq!(read_exec_target(&json!({ "pluginId": "abc" })), None);
+        assert_eq!(
+            read_exec_target(&json!({ "pluginId": "", "action": "sendMessage" })),
+            None
+        );
+        assert_eq!(
+            read_exec_target(&json!({ "pluginId": "  ", "action": "sendMessage" })),
+            None
+        );
+        assert_eq!(read_exec_target(&json!({})), None);
+        assert_eq!(read_exec_target(&JsonValue::Null), None);
+
+        // 首尾空白要吃掉：payload 里混进空格时不该被当成另一个插件 id 去查
+        assert_eq!(
+            read_exec_target(&json!({ "pluginId": " abc ", "action": " listGroups " })),
+            Some(("abc".to_string(), "listGroups".to_string()))
+        );
+    }
+
+    /// 回归闸：`read_id` 漏掉裸字符串会让 `plugin:start/stop/status` 一律「缺 id」，
+    /// 而且**不报错**（T-150 步骤 3 真实踩过）。主仓的注册签名是
+    /// `registerChannelMessagePackHandler<string>('plugin:start', async (id) => …)`，
+    /// 渲染层传的就是裸字符串。
+    #[test]
+    fn read_id_accepts_bare_string_object_and_wrapped() {
+        // ① 裸字符串 —— 主仓的真实形态
+        assert_eq!(
+            read_id(&MpValue::from("LqCD5uQB9EQXgQKYfbT4I")).as_deref(),
+            Some("LqCD5uQB9EQXgQKYfbT4I")
+        );
+
+        // ② `{ id }`
+        assert_eq!(
+            read_id(&MpValue::Map(vec![(
+                MpValue::from("id"),
+                MpValue::from("abc")
+            )]))
+            .as_deref(),
+            Some("abc")
+        );
+
+        // ③ `{ value }` —— `call_worker_mp` 对标量的兜底包装
+        assert_eq!(
+            read_id(&MpValue::Map(vec![(
+                MpValue::from("value"),
+                MpValue::from("abc")
+            )]))
+            .as_deref(),
+            Some("abc")
+        );
+
+        // ④ 空串 / Nil 都当没有，不能当成一个 id 去启动
+        assert_eq!(read_id(&MpValue::Nil), None);
+        assert_eq!(read_id(&MpValue::from("")), None);
+        assert_eq!(
+            read_id(&MpValue::Map(vec![(
+                MpValue::from("id"),
+                MpValue::from("")
+            )])),
+            None
+        );
     }
 }

@@ -388,17 +388,21 @@ function decodeMap(buffer, offset, length) {
 
 const startedAt = Date.now()
 
-/** 已「启动」的渠道：id → { startedAt, type }。步骤 3 会换成真的 ChannelManager。 */
-const runningChannels = new Map()
-
 /**
- * `invoke` 的处理表。
+ * 骨架方法。
  *
- * 现在只有骨架方法 —— 真正的渠道实现（`ChannelManager.startPlugin` 等）
- * 属于步骤 3。**但骨架必须先能应答**：桥跑通之后才能确认「壳调 sidecar」
- * 这条链是好的，否则调真实现时出错分不清是桥的问题还是渠道的问题。
+ * 这些是**协议自检**用的，不属于业务：证明「壳调 sidecar」「sidecar 调壳转
+ * worker」两条路都好使。业务方法（`plugin/start` 等）由调用方通过
+ * `startBridge({ handlers })` 注入 ——
+ *
+ * | 入口 | 注入的 handlers |
+ * |---|---|
+ * | `main.mjs`（步骤 1 骨架） | 只有本表，`plugin/*` 是登记式假实现 |
+ * | `runtime.mjs`（步骤 3 真运行时） | `ChannelManager` 的真实实现 |
+ *
+ * 这样「哪一套在跑」不影响壳侧，壳不需要知道。
  */
-const handlers = {
+const baseHandlers = {
   /** 健康检查：证明桥是活的。 */
   'sidecar/ping': async () => ({ ok: true, pid: process.pid, uptimeMs: Date.now() - startedAt }),
 
@@ -409,40 +413,38 @@ const handlers = {
     return { ok: true, forwarded: method, result }
   },
 
-  /** 运行时状态。 */
+  /** 进程自述。 */
   'sidecar/status': async () => ({
     ok: true,
     pid: process.pid,
-    uptimeMs: Date.now() - startedAt,
-    channels: [...runningChannels.entries()].map(([id, info]) => ({ id, ...info }))
-  }),
+    uptimeMs: Date.now() - startedAt
+  })
+}
 
-  /** `plugin:start` 的骨架：现在只登记，不做真连接。 */
+/**
+ * 骨架入口的登记表。
+ *
+ * **只在没有注入真实 handlers 时用**。它回 `success: true` 是有前提的：
+ * 这个入口本来就不打算真连渠道（步骤 1 只验桥）。真运行时走 `runtime.mjs`。
+ */
+const skeletonHandlers = {
+  ...baseHandlers,
   'plugin/start': async (params) => {
     const id = params?.id
     if (!id) return { success: false, error: '缺 id' }
-    if (runningChannels.has(id)) {
-      return { success: true, already: true }
-    }
-    runningChannels.set(id, { startedAt: Date.now(), type: params?.type ?? 'unknown' })
-    log(`渠道登记启动 id=${id} type=${params?.type ?? 'unknown'}`)
+    log(`[skeleton] 渠道登记启动 id=${id}（无真实连接）`)
     return { success: true }
   },
-
-  /** `plugin:stop` 的骨架。 */
   'plugin/stop': async (params) => {
     const id = params?.id
     if (!id) return { success: false, error: '缺 id' }
-    runningChannels.delete(id)
     return { success: true }
   },
-
-  /** `plugin:status` 的骨架：有登记就 running，否则 stopped。 */
-  'plugin/status': async (params) => {
-    const id = params?.id
-    return runningChannels.has(id) ? 'running' : 'stopped'
-  }
+  'plugin/status': async () => 'stopped'
 }
+
+/** 当前生效的 handlers。`startBridge` 会改它。 */
+let handlers = skeletonHandlers
 
 async function handleInvoke(message) {
   const id = message.id
@@ -564,25 +566,53 @@ function onMessage(message) {
 
 // ── 启动 ────────────────────────────────────────────────────
 
-log(`sidecar 启动，pid=${process.pid}，node=${process.version}`)
+/**
+ * 启动桥。**不是自动执行的** —— 由入口文件显式调用。
+ *
+ * 为什么要拆成函数而不是文件一加载就启动：步骤 3 的 `runtime.mjs` 要先把
+ * `ChannelManager` 建好、把 `console.log` 改道，再开始读帧。如果本模块
+ * import 完就开始监听 stdin，那些准备工作会晚于第一帧到达。
+ *
+ * @param {object} [options]
+ * @param {Record<string, Function>} [options.handlers]  业务方法表，覆盖骨架实现
+ * @param {(request: Function) => void} [options.bindWorkerBridge]
+ *        把「向壳发 call」的函数交给调用方（`native-worker-shim` 用它）
+ * @returns {{ emitEvent: Function, callWorker: Function, pid: number }}
+ */
+export function startBridge(options = {}) {
+  if (options.handlers) {
+    // 骨架方法始终保留：它们是协议自检，业务方法不该把它们盖掉
+    handlers = { ...baseHandlers, ...options.handlers }
+  }
 
-process.stdin.on('data', onData)
-process.stdin.on('end', () => {
-  log('stdin 已关闭（壳退出），sidecar 随之退出')
-  process.exit(0)
-})
-process.stdin.on('error', (error) => {
-  log(`stdin 错误: ${error.message}`)
-  process.exit(5)
-})
+  if (options.bindWorkerBridge) {
+    options.bindWorkerBridge(callWorker)
+  }
 
-// 未捕获异常不能让进程静默挂掉 —— 至少留下栈
-process.on('uncaughtException', (error) => {
-  log(`未捕获异常: ${error?.stack ?? error}`)
-})
-process.on('unhandledRejection', (reason) => {
-  log(`未处理 rejection: ${reason?.stack ?? reason}`)
-})
+  log(`sidecar 启动，pid=${process.pid}，node=${process.version}`)
+  log(`已注册方法：${Object.keys(handlers).sort().join(', ')}`)
 
-// 导出给测试用（直接 import 这个模块时不启动 stdin 监听）
-export { encode, decode, FRAME_HEADER_BYTES, MAX_FRAME_BYTES }
+  process.stdin.on('data', onData)
+  process.stdin.on('end', () => {
+    log('stdin 已关闭（壳退出），sidecar 随之退出')
+    process.exit(0)
+  })
+  process.stdin.on('error', (error) => {
+    log(`stdin 错误: ${error.message}`)
+    process.exit(5)
+  })
+
+  // 未捕获异常不能让进程静默挂掉 —— 至少留下栈
+  process.on('uncaughtException', (error) => {
+    log(`未捕获异常: ${error?.stack ?? error}`)
+  })
+  process.on('unhandledRejection', (reason) => {
+    log(`未处理 rejection: ${reason?.stack ?? reason}`)
+  })
+
+  return { emitEvent, callWorker, pid: process.pid }
+}
+
+// 导出给 `runtime.mjs` 与测试用。
+// **不在这里调用 startBridge()** —— 见上面那条注释。
+export { encode, decode, emitEvent, callWorker, FRAME_HEADER_BYTES, MAX_FRAME_BYTES }

@@ -27,6 +27,8 @@
 //! 这解释了为什么「进程输出 / 终端输出 / cron 进度 / 任务变更」这类实时推送
 //! 在 Tauri 壳下看起来像死了 —— 它们一直在发，只是没人能解。
 
+use serde_json::{json, Value as JsonValue};
+
 /// 与 `MESSAGEPACK_EVENT_CHANNELS` 同源的名单。
 ///
 /// ⚠️ 改这张表时必须同步改 TS 那边，否则又是一轮「静默失效」。
@@ -106,6 +108,50 @@ pub fn to_renderer_event(worker_event: &str) -> String {
         format!("{base}:msgpack")
     } else {
         base
+    }
+}
+
+/// 把一个事件推给渲染层 —— 名字、载荷格式都由本模块决定。
+///
+/// 这是 `sidecar → 壳 → 渲染层` 的唯一出口。worker 那条路走 `main.rs` 的 sink，
+/// 逻辑相同，是因为它拿到的是已经解好的 `params`，而这里拿到的是 JSON。
+///
+/// ## 三条必须同时满足的约束
+///
+/// 1. **名字**：在 `MESSAGEPACK_EVENTS` 里的加 `:msgpack` 后缀，其余不加。
+///    加错的表现是「渲染层订阅了 `xxx`，我们发了 `xxx:msgpack`」—— 静默收不到。
+/// 2. **载荷**：名单内的事件**只能**发 `{__mpBin: base64}`。shim 的 `revive`
+///    见到这个键才还原成 `Uint8Array`，渲染端 `decodeMessagePackPayload`
+///    才能解。发裸 JSON 它解不开、不报错，界面就是不更新。
+/// 3. **真编码**：把 JSON 先转 `MpValue` 再真编成字节，不能把 JSON 文本
+///    base64 一下充数 —— 那边按 MessagePack 解，必然抛。
+///
+/// 早期 `channel.rs` 里有一份同样的实现，但**没有任何调用点**：
+/// sidecar 推的事件到了 `sidecar.rs` 就被记一行日志丢掉，所以
+/// 「渠道收到消息 → 界面更新」这条链从没通过。别再把这类函数写成没人调的。
+pub fn emit_to_renderer(app: &tauri::AppHandle, event: &str, payload: JsonValue) {
+    use base64::Engine as _;
+    use tauri::Emitter;
+
+    let base = event.replace('/', ":");
+    let name = to_renderer_event(event);
+
+    let payload = if is_messagepack_event(&base) {
+        let mp = crate::bridge::json_to_mp(&payload);
+        let mut bytes = Vec::new();
+        if let Err(error) = rmpv::encode::write_value(&mut bytes, &mp) {
+            crate::worker::log_line(&format!("编码事件 `{name}` 失败: {error}"));
+            return;
+        }
+        json!({
+            "__mpBin": base64::engine::general_purpose::STANDARD.encode(&bytes)
+        })
+    } else {
+        payload
+    };
+
+    if let Err(error) = app.emit(&name, payload) {
+        crate::worker::log_line(&format!("发送事件 `{name}` 失败: {error}"));
     }
 }
 

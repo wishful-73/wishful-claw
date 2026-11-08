@@ -324,6 +324,21 @@ async fn dispatch(
                 "workerEcho": echo.map(|v| mp_to_json(&v)).map_err(|e| e),
             })));
         }
+        // `sidecar:channels` 是**真运行时**（`runtime.mjs`）才有的方法。
+        // 拿它当判据，比看进程在不在准 —— 进程活着但跑的是骨架入口时，
+        // 这里会明确回「未实现方法」，一眼看出加载的是哪一套。
+        "sidecar:channels" => {
+            let live = match state.sidecar.ensure(Arc::clone(&state.worker)).await {
+                Ok(live) => live,
+                Err(error) => {
+                    return Ok(json_to_mp(&json!({ "ok": false, "error": error })));
+                }
+            };
+            return match live.invoke("sidecar/channels", MpValue::Map(vec![])).await {
+                Ok(value) => Ok(json_to_mp(&json!({ "ok": true, "channels": mp_to_json(&value) }))),
+                Err(error) => Ok(json_to_mp(&json!({ "ok": false, "error": error }))),
+            };
+        }
         "worker:request" => {
             let method = map_str(&args, "method").ok_or("worker:request 缺 method")?;
             let params = map_get(&args, "params").cloned().unwrap_or_else(empty_map);
@@ -470,7 +485,7 @@ async fn dispatch(
     // 这些只读写 worker 的 `plugins.json`，不需要渠道运行时，所以能在壳里做完。
     // 必须早于兜底 —— 否则会被猜成 `plugin/list`，worker 零注册，
     // 表现是整个渠道面板打不开（实测抛「channel 在壳侧没有实现」）。
-    if let Some(result) = crate::channel::handle(&state.worker, &state.sidecar, channel, &args).await {
+    if let Some(result) = crate::channel::handle(app, &state.worker, &state.sidecar, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     // 插件视图窗口（T-084）：点侧边栏里插件声明的 views[] 要真开一个窗口。

@@ -109,7 +109,8 @@ dir.join("worker").join(exe_name)   // exe同级/worker/
 ### 4.1 静默安装到临时目录
 
 ```powershell
-$target = "$PWD\.wishful-claw\notes\install-test"
+# 装到系统临时目录，别污染仓库
+$target = "$env:TEMP\wishful-work-install-test"
 & "$PWD\.wishful-claw\build-check\release\bundle\nsis\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
 ```
 
@@ -155,6 +156,53 @@ $env:WISHFULCLAW_INSTANCE_KIND = "dev"
 ```
 
 worker ws **25.0 MB**（AOT 版），对比 Debug JIT 的 139~162 MB。界面正常渲染，无白屏。
+
+### 4.4 2026-11-08 完整实测（含 IPC 与渲染，本轮）
+
+上一节只看了日志三行。这一轮用 CDP 真连进去，把「能起」验成「能用」：
+按安装布局把 `exe + worker/ + sidecar/` 摆到临时目录，独立 `WISHFULCLAW_DATA_DIR`，
+带 `WISHFUL_CLAW_CDP_PORT=9336` 启动。
+
+日志（8 进程，冷启动）：
+
+```
+[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true），项目数据目录: .wishful-claw-tauri
+[worker] spawning worker: ...\install-check\worker\WishfulClaw.Worker.exe --ipc \\.\pipe\wishful-claw-18e60d916fbac9dc5984
+[worker] worker pipe 已连接
+[worker] worker 就绪
+[main] 托盘句柄已建立 / 托盘已创建
+[main] 主窗口已创建
+[main] memory total ws=526.4MB processes=8
+```
+
+CDP 直连读数（`scripts/probes/cdp-eval.mjs --port 9336`）：
+
+| 项 | 实测值 | 判据 |
+|---|---|---|
+| 页面 URL | `http://tauri.localhost/` | **不是** `127.0.0.1:5273`，说明加载内嵌资产 |
+| `document.title` | `Wishful Work` | 打包名生效 |
+| `#root` 子节点数 | 3 | React 真挂载，非白屏 |
+| 首屏内容 | 「欢迎使用 Wishful Claw」引导页 | 全新库走引导流程，符合预期 |
+| `window.api.projectDirName` | `.wishful-claw-tauri` | 与 dev 的 `-dev` 隔离 |
+| `window.api.ping()` | `{ok:true, pid:18740}` | IPC 端到端通，pid 是 worker |
+| `settings:get` | 返回 4 个插件配置 | worker 真读到了库 |
+
+冷启动内存分布（`memory total ws=526.4MB`，8 进程）：
+
+| 进程 | WS |
+|---|---:|
+| main（`wishful-work.exe`） | 50.9 MB |
+| renderer | 127.4 MB |
+| browser（WebView2） | 132.9 MB |
+| gpu-process | 115.2 MB |
+| worker（AOT） | **25.0 MB** |
+| utility ×3 + crashpad + conhost | 74.9 MB |
+
+**worker 25.0 MB 是 AOT 自包含的标志**。Debug JIT 是 139~162 MB，差 6 倍 ——
+装机版走的是源码树之外的独立产物，没退回 `bin/Release`。
+
+安装器产物：`Wishful Work_1.0.6_x64-setup.exe` **33.78 MiB**。
+
 
 ---
 

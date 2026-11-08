@@ -621,3 +621,63 @@ MCP 子进程做 JSON-RPC 握手，工作量比这轮所有条加起来都大。
 
 **下一步要拍板**：`terminal` 还是 `mcp` 先做。两块都能让 agent 立刻多一类能力，
 但都不是一天的事。
+
+
+## 2026-11-08（续）
+
+### T-164 装机版首次完整验证：从「能起」验到「能用」
+
+**为什么这条必须做**：兄弟的终极目标原话是「我本质上是希望我电脑能用当前项目
+打包的版本」。但本仓到 11-07 为止的所有验证都是 debug exe，`tauri-build-guide.md`
+的验收只到「日志三行出现」—— **没验过渲染、没验过 IPC**。白屏、假生产包、
+worker 没进包，这三种失败都会让日志看起来完全正常。
+
+**构建**：`node scripts/build-tauri.mjs --bundle` 四步全过。
+worker AOT 18.49 MB / sidecar 0.23+87.19 MB / 前端 124 文件 16.37 MB /
+release 2m53s 出 exe **10.90 MB**，NSIS 安装器 **33.78 MiB**。
+
+> PowerShell 报 `exitCode=1` 是已知假阳性（拿 stderr 当错误）。
+> 判据看 `[build:tauri] 构建完成` 和产物时间戳。
+
+**验证方式**：装系统不可逆，所以先按安装后的目录布局
+（`exe + worker/ + sidecar/`）在临时目录复现，独立 `WISHFULCLAW_DATA_DIR` +
+`WISHFUL_CLAW_CDP_PORT=9336` 起。
+
+**一个必须记住的坑**：临时目录在源码树内，`WishfulClawDataDir` 的源码树判据会
+把它强制判成非 prod，回落到 `.wishful-claw-tauri-dev` —— 那正是正在跑的 dev 壳
+的数据目录，会撞单实例锁。**显式给 `WISHFULCLAW_DATA_DIR` 才直用不改写**
+（`main.rs:987`）。
+
+**结果**：
+
+- 日志：`is_dev=false, custom-protocol=true`、worker 从 `install-check\worker\` 拉起、
+  `worker pipe 已连接` → `worker 就绪`、托盘已创建
+- CDP：URL `http://tauri.localhost/`（不是 devUrl）、`#root` 3 个子节点（React 真挂载）、
+  全新库进引导页、`projectDirName=.wishful-claw-tauri`
+- IPC：`window.api.ping()` → `{ok:true, pid:18740}`；`settings:get` 返回 4 个插件真实配置
+- 内存：8 进程 **526.4 MB**，其中 worker **25.0 MB**（Debug JIT 是 139~162 MB，差 6 倍
+  —— 这个读数本身就是「没退回源码树」的硬证据）
+
+**顺带毙掉一条假缺口**：手调 `app:get-version` 报「壳侧没有实现」，但全仓 grep
+`get-version` 零命中。是探针自己编的通道名，不是缺口。**教训：CDP 手调出来的报错，
+先 grep 调用方再决定要不要当 bug 修**，否则会往壳里塞一堆没人用的转发。
+
+**空库问题落地成脚本**：装机后是全新空库（无 provider / 无会话），这事实不变，
+但「怎么灌」不靠手敲了 —— 新增 `scripts/init-packaged-data.mjs` +
+`npm run init:packaged-data`。
+
+两个坑写进脚本：① `index.db` 是 WAL 且可能正被写，直接拷会拿到缺页的库，
+必须走 `VACUUM INTO` 一致快照（实测 dev 壳运行中拿到 57 会话 / 1335 消息 / 124.8 MB / 443 ms）；
+② 缓存占九成体积（`electron-user-data` 768 MB + `webview` 470 MB + `screenshots` 152 MB +
+`webview-plugins` 71 MB），必须走白名单，1618 MB 砍到 **128.4 MB / 247 文件**。
+另外 `cpSync(recursive)` 在 Windows 覆盖已存在目录会抛 `EIO: Access is denied`，
+改自实现递归。
+
+**灌完之后做了源码树外的真装机验证**：`WishfulClawDataDir` 的源码树判据会让
+树内的 exe 永远判成 dev，所以把 exe 挪到 `%TEMP%\ww-pkg`，**不设任何数据目录变量**。
+结果 `provider-store ... kept=13`、数据目录自己落到 `.wishful-claw-tauri`、
+界面直接进主界面（无引导页）、模型显示 `DeepSeek V4.1 Flash`、57 会话 / 6 项目可读。
+
+**要如实说的**：dev 库那 57 个会话大多是「容量闸测试第 N 轮」造数，
+数据能读能显示但内容没实用价值。真要日常用还是 `--from=prod --i-backed-up`。
+

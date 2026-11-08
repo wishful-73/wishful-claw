@@ -123,8 +123,19 @@ node scripts/probes/bug-audit.mjs
 | 目录 | 用途 |
 |---|---|
 | `dbprobe/` | 直读 `index.db` 的 C# 探针（`dotnet run --project dbprobe.csproj -- <db 路径>`） |
+| `memory-recall-probe/` | 查记忆召回链路：`memory_entries` / `memory_fts` 是否同步、status 分布、用真实词验证检索通路 |
 | `probe-build-alloc/` | T-045 组包放大测量 |
 | `ws-probe/` | 工作集采样 |
+
+`memory-recall-probe` 的用法（只读打开，不写库）：
+
+```powershell
+dotnet run --project scripts/probes/memory-recall-probe -c Release -v q -- "$env:USERPROFILE\.wishful-claw-tauri-dev\index.db"
+```
+
+> **别看到 `recall: no_match` 就判成缺陷。** 先跑这个探针，看「用库里真实存在的词」
+> 能不能搜到。`MEMORY.md` 是**纯文件**，压根不进 `memory_entries` 表，这是设计。
+> 详见 `docs/plans/iter-w3-1/requirements/T-149.md` §7。
 
 ## 已知的历史悬空引用
 

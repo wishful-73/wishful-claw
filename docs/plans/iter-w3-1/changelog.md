@@ -373,3 +373,43 @@ dotnet build WishfulClaw.sln    → 0 错
 CDP 三态验证（修前/反向/修后）  → 全部符合预期
 check-doc-ids                   → 核对 153 个编号，缺失 0
 ```
+
+---
+
+## T-152 三个独立窗口未迁移（已量化，未修）
+
+### 分母外那 36 条不是缺口，是「宿主窗口不存在」
+
+`ipc-gap-scan` 一直在报「分母外的 invoke 通道 41 条，壳侧未处理 36 条」。
+数字看着像 36 个待补的洞。逐条打开调用方才发现：**全部 36 条来自三个
+从未被创建过的窗口**。
+
+分域实测：`launcher` 20 / `clipboard` 8 / `file-search` 6 / `main-window` 2，
+加起来正好 36，**没有一条落在主窗口活链路上**。
+
+### 窗口对账
+
+| | Electron | Rust 壳 |
+|---|---|---|
+| 主窗口 | `index.ts:112` | `main.rs:474` ✅ |
+| 插件视图 | `plugin-window.ts:187` | `plugin_view.rs:209` ✅ |
+| 快捷启动器 | `quick-launcher/window.ts:143` | ❌ |
+| 文件搜索 | `quick-launcher/file-search.ts:228` | ❌ |
+| 剪贴板增强 | `clipboard-enhancer.ts:585` | ❌ |
+
+`grep` 整个 `src/tauri/src` 找 `launcher|clipboard|file-search`，只命中
+`bridge.rs:478` 一行注释（讲兜底猜错的例子），**零窗口创建代码**。
+
+### 判定：不影响日常使用，降级
+
+这三个是全局快捷键唤起的独立小工具，主窗口一条都不依赖。兄弟确认主窗口可用：
+聊天能发、数据能读。所以优先级排在 **T-150 渠道打通之后** ——
+渠道是日常沟通入口，这三个是锦上添花。
+
+要做的成本不是「补几个 handler」，是整窗移植（窗口创建 + 全局快捷键 +
+失焦隐藏 + 多入口页面），估 2–3 天。建议顺序 file-search → launcher → clipboard。
+
+### 附：量具本身要改
+
+把「宿主窗口不存在」的通道混进缺口清单会误导人。改进方向：按 renderer
+入口目录（`launcher/`、`file-search/`、`clipboard/`）分组输出。不阻塞主线，先记着。

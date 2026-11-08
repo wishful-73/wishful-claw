@@ -200,6 +200,50 @@ for (const { rel, source } of rendererFiles) {
   }
 }
 
+// ── 3.5 主仓（Electron）侧痕迹 ──────────────────────────────────────────────
+//
+// 「渲染层有调用方」只证明**界面上点得到**，不证明 Electron 版真能跑。
+//
+// 反例已经踩到：`process:list` / `process:kill` / `process:write` 的三个调用点
+// 实实在在位于 `background-process-slice.ts`，但 `src/main` 和 `src/runtime`
+// 里**一条实现都没有** —— 全仓只出现在 `channels.ts` 常量表和路由表里。
+// 照这类缺口去补实现，等于给一个谁也不知道该管什么的通道发明语义。
+//
+// 判据刻意保守，只说「主仓侧有痕迹」，不说「主仓有实现」：
+//
+//   1. `src/main/**/*.ts` 出现该 channel 的字面量
+//   2. `src/runtime/**/*.cs` 出现 `ns/sub` 形态（worker 的 method 名）
+//
+// 为什么不再加「常量引用」一条：主进程也用局部常量注册
+// （`ipcMain.handle(ASSET_STATUS, …)`），而那些常量**不在** renderer 的
+// `channels.ts` 里，无从反查。硬凑会引入一堆假阳性 —— 宁可把结论标成「未见痕迹」。
+//
+// 反过来，`:` → `/` 也不能无条件换形：`plugin:exec` 对应 worker 的
+// `plugin/exec`，但 `mcp:list` 在 worker 里根本没有（主仓主进程直接读文件）。
+const mainFiles = walk(join(root, 'src/main'), ['.ts', '.tsx'])
+const mainSrc = mainFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
+const mainLiterals = new Set()
+for (const m of mainSrc.matchAll(/['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/g)) {
+  if (CHANNEL_RE.test(m[1])) mainLiterals.add(m[1])
+}
+
+const runtimeFiles = walk(join(root, 'src/runtime'), ['.cs'])
+const runtimeSrc = runtimeFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
+const runtimeMethods = new Set()
+for (const m of runtimeSrc.matchAll(/"([a-z][a-z0-9-]*\/[a-zA-Z0-9:/_.*-]+)"/g)) {
+  runtimeMethods.add(m[1])
+}
+
+/**
+ * 主仓侧对这个 channel 有没有痕迹。返回 `main` / `worker` / 空串。
+ */
+function mainSideTrace(ch) {
+  if (mainLiterals.has(ch)) return 'main'
+  // `fs:read-file` 与 worker 的 `fs/read-file` 同形，只有第一个分隔符不同
+  if (runtimeMethods.has(ch.replace(':', '/'))) return 'worker'
+  return ''
+}
+
 // ── 4. 报告 ────────────────────────────────────────────────────────────────
 const all = [...authoritative]
 const covered = all.filter(rustHandles)
@@ -215,12 +259,28 @@ log(`\nRust 字面量 ${rustLiterals.size} 条 / 前缀族 ${rustPrefixes.size} 
 
 log('\n=== 有真实调用方的缺口（按调用点数量降序）===')
 const ranked = missingLive
-  .map((c) => ({ channel: c, sites: callers.get(c) }))
+  .map((c) => ({ channel: c, sites: callers.get(c), trace: mainSideTrace(c) }))
   .sort((a, b) => b.sites.length - a.sites.length || a.channel.localeCompare(b.channel))
-for (const { channel, sites } of ranked) {
-  log(`\n${channel}   (${sites.length} 处)`)
+
+const withTrace = ranked.filter((r) => r.trace)
+const withoutTrace = ranked.filter((r) => !r.trace)
+log(
+  `主仓侧有痕迹 ${withTrace.length} 条（该搬）；未见痕迹 ${withoutTrace.length} 条（主仓也缺，先别动）`
+)
+
+for (const { channel, sites, trace } of withTrace) {
+  log(`\n[${trace}] ${channel}   (${sites.length} 处)`)
   for (const s of sites.slice(0, 6)) log(`    ${s}`)
   if (sites.length > 6) log(`    … 另外 ${sites.length - 6} 处`)
+}
+
+if (withoutTrace.length > 0) {
+  log('\n--- 主仓侧未见痕迹 ---')
+  log('渲染层在调，但 src/main 与 src/runtime 都没有这个功能。照着补等于自创语义，')
+  log('先把整条链路（谁维护状态、谁响应）设计出来再说。')
+  for (const { channel, sites } of withoutTrace) {
+    log(`  ${channel.padEnd(34)} ${String(sites.length).padStart(2)} 处  ${sites[0]}`)
+  }
 }
 
 log('\n=== 零调用方缺口（前缀归类）===')
@@ -288,7 +348,7 @@ if (JSON_MODE) {
         missing: missing.length,
         prefixes: [...rustPrefixes],
         rustLiterals: rustLiterals.size,
-        live: ranked.map(({ channel, sites }) => ({ channel, sites })),
+        live: ranked.map(({ channel, sites, trace }) => ({ channel, sites, mainTrace: trace })),
         dead: missingDead,
         outOfList: [...outOfList].map(([channel, sites]) => ({ channel, sites })),
         outUnhandled: outUnhandled.map(([channel, sites]) => ({ channel, sites }))

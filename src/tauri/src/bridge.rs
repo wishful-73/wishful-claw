@@ -200,6 +200,35 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // `mcp:list` 原来映射到 `mcp/list` —— worker 零注册，转发出去必失败。
     // 主仓是**主进程本地读** `{dataDir}/mcp-servers.json`，改为壳本地实现（T-076）。
     ("extension:list", "extension/list", ParamShape::AsIs),
+    // ── 扩展管理剩下四条（T-163）──
+    //
+    // 主仓 `extension-handlers.ts` 这几条都是 `nativeExtensionRequest('extension/xxx')`
+    // 的转发，而 `nativeExtensionRequest` 最终调 `getNativeWorker().request(...)`
+    // —— **同一个 C# worker**，不是另起一个原生进程。
+    // worker 侧在 `ExtensionModule.cs:25-29` 全部注册过，所以壳这边只差转发条目。
+    //
+    // 参数形状逐个对过渲染层的实际调用：
+    //   `extension-store.ts:120`  → `{ sourcePath }`
+    //   `extension-store.ts:138`  → `{ id, patch }`
+    //   `extension-store.ts:155`  → **裸 id**
+    //   `extension-tool-renderers.tsx:44` → `{ id, path }`
+    // 只有 remove 是裸值 —— 用 `AsIs` 会把它包成 `{ value }`，而
+    // `ExtensionManifestStore.Remove:140-143` 只认裸字符串或 `{ id }`，症状是
+    // 「删除点了没反应」。
+    //
+    // **两处主仓副作用刻意没跟**：`install-from-folder` 成功后主仓还会
+    // `reconcileExtensionSync(getMcpManager())`，`update` 启用时还会
+    // `syncExtensionResources` 并把 `syncWarnings` 带回来。那个同步是**给 MCP
+    // 运行时准备资源**的，而壳侧 MCP 运行时还没做（`mcp:connect` 那批仍未接）。
+    // 换句话说现在同步出去也没人消费，等 MCP 运行时就位再补，别提前造一个
+    // 半截状态出来。渲染层对 `syncWarnings` 缺失是容忍的（可选字段）。
+    //
+    // 也没注入 `bundledDirCandidates`：那是 `extension/list` 与 `skills/*` 用的
+    // （`ExtensionStateStore.cs:212` / `SkillCatalog.cs:322`），这四条一个都不读。
+    ("extension:install-from-folder", "extension/install-from-folder", ParamShape::AsIs),
+    ("extension:update", "extension/update", ParamShape::AsIs),
+    ("extension:remove", "extension/remove", ParamShape::Bare),
+    ("extension:read-asset", "extension/read-asset", ParamShape::AsIs),
     // `session-follow-up:renderer-ready` 原来映射到 `session-follow-up/renderer-ready`
     // —— worker 零注册（真实方法是 `db/session-follow-ups-*`，差两层名字，
     // 渲染层还 `catch` 得很干净，失败完全不可见）。

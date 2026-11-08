@@ -579,3 +579,45 @@ agent 的 `ImageGenerate` 工具此前直接死掉：壳侧一条没接，回来
 
 **遗留**：真 key 没验（dev 库服务商配置是空的）；`mcp:call-tool` 要拉起
 MCP 子进程做 JSON-RPC 握手，工作量比这轮所有条加起来都大。
+
+## T-163 正向缺口重新定性 + extension 4 条接通（真机验证）
+
+**先修尺子**。旧扫描器只判「壳接没接 / 渲染层有没有调」，照着补会掉坑：
+`process:list`/`kill`/`write` 的调用点在 `background-process-slice.ts`，
+但**主仓 `src/main` 与 `src/runtime` 一条实现都没有**，全仓只在常量表和
+路由表里。照着补只能自己发明语义。
+
+新增判据「主仓侧痕迹」，只认两条：`src/main` 字面量、`src/runtime` 的
+`ns/sub` 形态。刻意不加「常量引用」——主进程用局部常量注册
+（`ipcMain.handle(ASSET_STATUS, …)`），那些常量不在 renderer 的 `channels.ts`
+里无从反查，硬凑会引入假阳性。
+
+**结果**：365 分母，已覆盖 **198（54.2%）**，缺口 167 → 有调用方 46 →
+主仓有痕迹 40 / 未见痕迹 **6**。那 6 条是主仓自身缺陷：
+`process:list|kill|write`、`browser:clear-cookies|import-cookies`、`commands:load`
+—— 全仓零实现。**本仓照抄缺失状态，不自创。**
+
+40 条该搬的分布：`ssh:*` 27、`terminal:*` 5、`mcp:*` 4、`extension:*` 4、
+其余 2。前 36 条占 90%，**每一块都是「从零建运行时」**，不是补路由。
+
+**`extension:*` 4 条接通（本轮完成）**。主仓写的是
+`nativeExtensionRequest('extension/xxx')`，看着像另一个原生进程，实际
+`extension-native-bridge.ts:39` 是 `getNativeWorker().request(...)` —— 同一个 C# worker，
+`ExtensionModule.cs:25-29` 早就注册齐了。**「native」这词会骗人，判据永远追到最终注册表。**
+
+参数形状：`install-from-folder`=`{sourcePath}`、`update`=`{id,patch}`、
+`read-asset`=`{id,path}` 全 `AsIs`；`remove` 是**裸 id** 必须 `Bare`
+（误用 AsIs 会被包成 `{value}`，而 `ExtensionManifestStore.Remove:140-143` 只认裸串或 `{id}`，
+症状是「删除点了没反应」）。
+
+刻意没跟的两处主仓副作用：`install-from-folder` 的 `reconcileExtensionSync`、
+`update` 的 `syncExtensionResources` —— 都是给 MCP 运行时备料的，壳侧 MCP 运行时还没做，
+同步出去也没人消费。也没注入 `bundledDirCandidates`（那是 `extension/list` 和 `skills/*` 用的，
+这四条一个都不读，仓库里也没 `resources/extensions` 目录）。
+
+**真机验证**（dev 壳 CDP 直连）：`extension:list` 返回 demo-panel；
+`read-asset` 返回 943 字符 HTML；`update` 回 `{success:true}`；
+`remove` 传不存在 id 回 `{success:true}`（worker 幂等）。`cargo test` 297 通过。
+
+**下一步要拍板**：`terminal` 还是 `mcp` 先做。两块都能让 agent 立刻多一类能力，
+但都不是一天的事。

@@ -80,6 +80,18 @@ enum ParamShape {
     AsIs,
     /// 标量包成 `{ <key>: payload }`
     Wrap(&'static str),
+    /// **完全不包装**，payload 原样作为 params 发出去。
+    ///
+    /// 与 `AsIs` 的区别：`AsIs` 走 `call_worker_mp`，那里会把非 map 的标量兜底包成
+    /// `{ value: ... }`；`Bare` 直接下发原始值（裸字符串、裸数组）。
+    ///
+    /// 为什么需要它（T-151）：`plugin-asset:*` 在 electron 侧由**主进程自己**用
+    /// `readId(args)` 归一化，支持裸字符串；worker 侧 C# 的 `ReadId` 也支持裸字符串，
+    /// 但两者之间隔着 `call_worker_mp` 的 `{ value }` 兜底 —— 裸字符串变成
+    /// `{ value: "demo/logo.png" }`，C# 只认裸字符串 / `{ id }` / `{ assetId }`，
+    /// 于是读到空串。表现是 `plugin-asset:verify` 返回 `id: ""`、`state: "unknown"`，
+    /// **不抛错、不报错**，静默失效。
+    Bare,
 }
 
 /// `src/main/ipc/worker-forward-handlers.ts` 的完整映射。
@@ -129,6 +141,22 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("goal:status", "goal/status", ParamShape::AsIs),
     ("goal:confirm", "goal/confirm", ParamShape::AsIs),
     ("shell:abort", "shell/abort", ParamShape::AsIs),
+    // ── 插件资产（T-151）──
+    //
+    // 这 7 条此前全靠兜底猜，方法名猜对了、**参数全丢**：`call_worker_mp` 把裸字符串
+    // 包成 `{ value }`，而 worker 侧 `PluginAssetModule.ReadId` 只认裸字符串 / `{ id }`
+    // / `{ assetId }`。症状是 `verify` 返回 `id: ""`、`state: "unknown"`，不抛错。
+    //
+    // renderer 实际调用（`lib/plugins/plugin-assets.ts`）传的都是裸值：
+    //   `invoke(PLUGIN_ASSET_VERIFY, id)`、`invoke(PLUGIN_ASSET_STATUS_OF, ids)`
+    // ⇒ 必须用 `Bare`，不能用 `AsIs`。
+    ("plugin-asset:catalog", "plugin-asset/catalog", ParamShape::Bare),
+    ("plugin-asset:status", "plugin-asset/status", ParamShape::Bare),
+    ("plugin-asset:status-of", "plugin-asset/status-of", ParamShape::Bare),
+    ("plugin-asset:download", "plugin-asset/download", ParamShape::Bare),
+    ("plugin-asset:cancel", "plugin-asset/cancel", ParamShape::Bare),
+    ("plugin-asset:verify", "plugin-asset/verify", ParamShape::Bare),
+    ("plugin-asset:remove", "plugin-asset/remove", ParamShape::Bare),
     // ── 以下此前靠 guess_worker_method 兜底猜中（实测全部可用），转正以消掉日志噪音。
     //    ⚠️ 其中 `fs:stat-path` 在 Electron 侧是**主进程本地实现**（fs.promises.stat），
     //    这里转发到 worker 是等价路径，功能可跑。`mcp:list` 当年也被写在这段里，
@@ -427,13 +455,16 @@ async fn dispatch(
 
     // ── 4. 映射表 ──
     if let Some((_, method, shape)) = THIN_FORWARDERS.iter().find(|(ch, _, _)| *ch == channel) {
-        let params = match shape {
-            ParamShape::AsIs => args,
+        return match shape {
+            ParamShape::AsIs => call_worker_mp(&state.worker, method, args).await,
             ParamShape::Wrap(key) => {
-                MpValue::Map(vec![(MpValue::from(*key), args)])
+                let params = MpValue::Map(vec![(MpValue::from(*key), args)]);
+                call_worker_mp(&state.worker, method, params).await
             }
+            // 不包装：直接下发原始 payload（裸字符串 / 裸数组）。
+            // 不能走 `call_worker_mp` —— 它会把标量兜成 `{ value }`，正是 T-151 的坑。
+            ParamShape::Bare => state.worker.request(method, args, None).await,
         };
-        return call_worker_mp(&state.worker, method, params).await;
     }
 
     // ── 5. 兜底：按 worker 命名规律推断 ──

@@ -279,18 +279,23 @@ npm run build:tauri   # 打包
 |---|---|---|---|
 | 1 | **渠道运行时整条缺失** | §4 / T-150 | 待拍板 |
 | 2 | `selectModel` 只写会话不写全局 | `ModelSwitcher/utils.ts:88` | 未登记 |
-| 3 | `plugin-asset:*` 壳侧无转发入口 | 见下方说明 | 未登记 |
+| 3 | `plugin-asset:*` 参数被 `{value}` 兜底吃掉 | **T-151 ✅ 已修** |
 
 **第 2 条**：`selectModel` 在 `scopedSessionId` 为空时（新对话）才写全局，
 有会话时只 `setSessionModelManual` 写这一个会话。实际表现是新开对话回落到默认服务商，
 若该服务商 `authMode === 'apiKey'` 且没配 key，就报 `Provider requires apiKey`
 （判据在 `provider-store.ts:388` 的 `isProviderAuthReady`）。
 
-**第 3 条（先纠正我自己写错过的一版）**：我最初写「`plugin-asset:*` 无实现」，**不对**。
-worker 侧 `PluginAssetModule.cs` 有**全部 7 个**方法（catalog / status / status-of /
-download / cancel / verify / remove），renderer 侧 `plugin-assets.ts` 有 6 处真实调用。
-缺的只是 **Rust 壳没有对应的转发条目** —— 属于「补 `THIN_FORWARDERS` 几行」的活，
-不是「重写一个模块」。性质差很远，别搞混。
+**第 3 条（两次写错，2026-11-08 已修，见 T-151）**：我先后写过两个错版本 ——
+先说「`plugin-asset:*` 无实现」，后说「只需补 `THIN_FORWARDERS` 几行」。
+
+真相：worker 侧 `PluginAssetModule.cs` 有全部 7 个方法，renderer 侧 `plugin-assets.ts`
+有 6 处真实调用，**转发也在走**（`catalog` 一直返回 18 条目录）。
+坏的是**参数**：`call_worker_mp` 把裸字符串兜成 `{ value }`，C# 的 `ReadId`
+只认裸字符串 / `{id}` / `{assetId}`，于是 `verify` 静默返回 `id: ""`。
+
+修法是给 `ParamShape` 加 `Bare` 变体（不包装）+ 7 条映射，**不是**简单加转发行。
+详见 `docs/plans/iter-w3-1/requirements/T-151.md`。
 
 ### 7.2 影响体验但不阻塞
 
@@ -340,8 +345,9 @@ download / cancel / verify / remove），renderer 侧 `plugin-assets.ts` 有 6 �
 改动很小：在 `selectModel` 的会话分支里同时更新全局选择，或者让新会话继承
 最近一次手动选择。**天天碰到，性价比最高。**
 
-顺带一个同性质的：`plugin-asset:*` 补 `THIN_FORWARDERS` 转发（worker 侧 7 个方法都在，
-只差壳侧入口），几行的事。
+顺带一个同性质的：`plugin-asset:*` 的 `ParamShape::Bare` 修法（T-151，已完成）。
+**注意**：`extension:*` / `plugin-view:*` / `plugin-audio:*` 也有主进程侧参数归一化，
+但核实后前两者走本地实现或整块未实现（显式报错），**不是同一个病**，别照搬。
 
 ### 第三步：长时间挂机不涨（已有基础，缺验证）
 

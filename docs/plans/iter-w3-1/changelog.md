@@ -301,3 +301,75 @@ Rust 重写等于重造三个 SDK，且永久放弃跟主仓同步 —— 不现
 
 **为什么排在内存专项之前**：内存解决「用久了卡」，渠道解决「根本用不了」。
 装上去只能看不能用，内存再省也没意义。
+
+---
+
+## T-151 `plugin-asset:*` 参数被静默丢弃（已修）
+
+### 这一条是我自己此前写错过的
+
+上一轮我在 `docs/project-overview-2026-11-08.md` 和记忆里写过：
+「worker 侧 `plugin-asset/*` 那 7 个方法**零调用方**，补壳侧转发没用」。
+
+**错。** 这轮 CDP 实测把话说清了：七个方法全部有实现、被这七条通道使用，
+`plugin-asset:catalog` 一直正常返回 18 条目录。缺的不是模块，是**参数转发**。
+
+误判的由来：我搜 worker 侧调用方时只看了 C# 内部互相调用，没意识到
+调用方是 Rust 壳经 IPC 打进来的 —— **跨语言调用方在静态搜索里看不见**。
+
+### 病灶：三层各写对一半
+
+```
+renderer  invoke('plugin-asset:verify', 'demo/logo.png')     ← 裸字符串
+   ↓
+shim      call(channel, args[0])                            ← 原样透传，没问题
+   ↓
+Rust      call_worker_mp 把非 map 兜成 { value: ... }        ← 这里坏的
+   ↓
+C#        ReadId 只认 裸字符串 / {id} / {assetId}            ← 读到空串
+   ↓
+Manager.Status("") → { id: "", state: "unknown" }           ← 正常返回，不报错
+```
+
+**静默**是最恶心的地方：不抛异常、`catch` 不触发、界面表现是「点了没反应」。
+
+对比 Electron 才看得出差距 —— 那边这七条**不走 worker**，主进程自己
+`readId(args)` 归一化（`plugin-asset-handlers.ts:40`）。
+
+### 修法：给 `ParamShape` 加第三种
+
+原来只有 `AsIs` / `Wrap(key)`，两者最终都过 `call_worker_mp`，都会撞上 `{value}` 兜底。
+新增 `Bare` —— 直接 `worker.request(method, args, None)`，绕过包装层。
+
+7 条映射全用 `Bare`，与 Electron 的 `readId(args)` / `Array.isArray(args)` 语义逐字对齐。
+
+### 验证
+
+| 调用 | 修复前 | 修复后 |
+|---|---|---|
+| `status-of ['demo/logo.png']` | `[]` | 完整状态 + 真实 path |
+| `verify 'demo/logo.png'` | `id: ""`, `unknown` | `id: "demo/logo.png"` + 真实 path |
+
+**反向验证**：七条临时改回 `AsIs` → `status-of` 退回 `[]`、`verify` 退回 `id: ""`，
+故障完整复现；恢复后复测通过。
+
+### 顺手排查同类
+
+按 `typeof args === 'string'` / `Array.isArray(args)` 在 `src/main/ipc/` 搜，
+命中 4 处。**逐个核实后只有 plugin-asset 是真缺陷**：
+
+- `extension:*` → `extension.rs` 本地实现，实测参数没丢（`open-folder` 正确回显 id）
+- `plugin-view:close|list|status`、`plugin-audio:*` → 整块未实现，**显式 THROW**，
+  且 renderer 侧 `IPC.*` 各 **0 处调用**，属预留 API
+
+**教训**：`typeof args === 'string'` 只是嫌疑人，不是罪犯 —— 得看 Rust 侧落点，
+可能压根不走 worker 转发。
+
+### 进度
+
+```
+cargo build                     → 通过（1 既有 warning）
+dotnet build WishfulClaw.sln    → 0 错
+CDP 三态验证（修前/反向/修后）  → 全部符合预期
+check-doc-ids                   → 核对 153 个编号，缺失 0
+```

@@ -253,6 +253,50 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── 渠道动作：agent 主动发消息 / 回复（反向版 `plugin:exec`，T-159）──
+    //
+    // 渲染层那条路（正向）走 `channel::handle`；这里是 **worker 里的 agent 工具**
+    // 走的那条 —— `AgentRuntimePluginExecutor.cs:79` 带 `{ pluginId, action, toolName, params }`
+    // 请壳转发，然后只判 `response.error` 有没有值。两边共用
+    // `channel::runtime_exec` 一个实现，形状漂移无从发生。
+    //
+    // 少了这条的后果不是报错，而是「对面发了消息、agent 想好了、回复发不出去」：
+    // worker 拿到下面那句「Tauri 壳尚未实现该反向请求」，被 `EncodeError` 包成
+    // 工具失败，agent 只会以为这个工具本身坏了，不会想到是壳没接。
+    if method == "plugin:exec" || crate::channel::is_channel_tool(&method) {
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let Some(worker) = worker_slot.get().cloned() else {
+            respond_error(worker_slot, worker_id, "worker 句柄未就绪");
+            return;
+        };
+        let slot = Arc::clone(worker_slot);
+        let sidecar = Arc::clone(&state.sidecar);
+        let args = request_params.clone();
+        // `method` 是借来的 `&str`，搬进 spawn 需要自有值。
+        let channel = method.to_string();
+        tauri::async_runtime::spawn(async move {
+            // 两条路都在 `channel.rs`，形状由那边的注释守着：
+            // - `plugin:exec` 按 action 分派（`executePluginAction`）
+            // - 其余 14 条按 channel 名分派（`executeChannelSpecificPluginTool`）
+            let outcome = if channel == "plugin:exec" {
+                crate::channel::runtime_exec(&sidecar, &worker, &args).await
+            } else {
+                crate::channel::runtime_channel_tool(&sidecar, &worker, &channel, &args).await
+            };
+            match outcome {
+                Ok(result) => respond_result(&slot, worker_id, result),
+                // `runtime_exec` / `runtime_channel_tool` 的业务失败都自己回
+                // `{ error }` 了，这里的 `Err` 只可能是意外路径。仍然接住 ——
+                // 丢一个不回执会让 worker 那句 await 变成无期徒刑。
+                Err(error) => respond_error(&slot, worker_id, &error),
+            }
+        });
+        return;
+    }
+
     // ── 其余两路（主进程 method）尚未实现 ──
     //
     // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，

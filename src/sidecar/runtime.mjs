@@ -37,6 +37,8 @@ import { handleChannelAutoReply, setPluginManager } from '../main/channels/auto-
 import { startFeishuInstall, pollFeishuInstall } from '../main/channels/providers/feishu/feishu-install'
 import { bindBridge } from './native-worker-shim.mjs'
 import { startBridge } from './main.mjs'
+import { setActiveChannelManager } from '../main/ipc/channel-handlers/channel-handler-utils'
+import { executeChannelSpecificPluginTool } from '../main/ipc/channel-handlers'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
@@ -73,6 +75,16 @@ registerBuiltInChannelProviders(manager)
  * 表现是「消息进来、路由到会话、agent 跑完、回复发不出去」。
  */
 setPluginManager(manager)
+
+/**
+ * 告诉渠道 handler 层「当前这台的渠道管理器是哪个」。
+ *
+ * `channel-handler-utils.ts:43` 的 `activeChannelManager` 默认是 `null`，
+ * 主进程在 `registerChannelHandlers(channelManager)` 里塞进去。
+ * 不调的话，`executeFeishuChannelTool` / `executeWeixinChannelTool` 拿不到
+ * service —— 表现是「agent 调用 `plugin:feishu:send-image` 回 `渠道未启动`」。
+ */
+setActiveChannelManager(manager)
 
 /**
  * 渠道事件出口。
@@ -168,6 +180,53 @@ async function resolveSendService(pluginId, pluginTypeHint) {
 
   return null
 }
+
+/**
+ * 渠道特定工具（T-160）。
+ *
+ * 14 条全部落在 `plugin:feishu:*` 与 `plugin:weixin:*` 两个前缀下，主仓
+ * 由一个入口分发（`channel-handlers.ts::executeChannelSpecificPluginTool`，
+ * 按前缀转给 `executeFeishuChannelTool` / `executeWeixinChannelTool`）。
+ *
+ * 所以这里不写 14 个函数体，只把 14 个 key 注册到同一条分发上 —— 主仓将来
+ * 加第 15 条（比如 `plugin:feishu:recall`）只要补一个字符串，不用改逻辑。
+ *
+ * ## 为什么不能让壳自己实现
+ *
+ * 这 14 条要的是**已启动的长连接**（飞书 WebSocket、微信会话），而长连接在
+ * sidecar 里。壳只持有 worker 数据，没有渠道会话，硬实现等于重写一遍渠道层。
+ *
+ * ## 为什么这块不能照抄 `plugin:exec`
+ *
+ * `plugin:exec` 只做 `sendMessage`/`replyMessage` 四个动作（
+ * `executePluginAction`），覆盖不到多媒体图片、@提及、加急、多维表格 ——
+ * 那些是**平台特有 API**，走的是另一套 handler。
+ */
+const CHANNEL_SPECIFIC_METHODS = [
+  // 飞书：多媒体与协作
+  'plugin:feishu:send-image',
+  'plugin:feishu:send-file',
+  'plugin:feishu:send-mention',
+  'plugin:feishu:send-urgent',
+  'plugin:feishu:list-members',
+  // 飞书：多维表格
+  'plugin:feishu:bitable:list-apps',
+  'plugin:feishu:bitable:list-tables',
+  'plugin:feishu:bitable:list-fields',
+  'plugin:feishu:bitable:get-records',
+  'plugin:feishu:bitable:create-records',
+  'plugin:feishu:bitable:update-records',
+  'plugin:feishu:bitable:delete-records',
+  // 微信：多媒体
+  'plugin:weixin:send-image',
+  'plugin:weixin:send-file'
+]
+
+// 注册推迟到 `runtimeHandlers` 定义之后 —— `const` 有 TDZ，
+// 在这里直接写 `runtimeHandlers[...]` 会在模块加载时抛
+// `Cannot access 'runtimeHandlers' before initialization`。
+// 实际注册见文件末尾 \`registerChannelSpecificHandlers()\`。
+
 
 // ── 运行时方法表 ───────────────────────────────────────────
 
@@ -368,6 +427,38 @@ export const runtimeHandlers = {
     }))
   }
 }
+
+// ── 渠道特定工具注册（T-160）─────────────────────────────────
+
+/**
+ * 把 14 条 `plugin:feishu:*` / `plugin:weixin:*` 注册进方法表。
+ *
+ * ## 键名为什么要把冒号换成斜杠
+ *
+ * 方法表这一层用的是**斜杠**（`plugin/exec`、`plugin/feishu/install-start`），
+ * 而 IPC 通道名是**冒号**（`plugin:exec`、`plugin:feishu:install-start`）。
+ * 壳侧转发时统一做这个替换（`channel.rs::runtime_channel_tool`），
+ * 这里保持一致，别在两边各写一套映射。
+ *
+ * 传给 `executeChannelSpecificPluginTool` 的仍是**冒号原样** ——
+ * 主仓那个函数按 `plugin:feishu:` 前缀分流，喂斜杠它认不出来。
+ */
+function registerChannelSpecificHandlers() {
+  for (const channel of CHANNEL_SPECIFIC_METHODS) {
+    const method = channel.replace(/:/g, '/')
+    runtimeHandlers[method] = async (params) => {
+      try {
+        return await executeChannelSpecificPluginTool(channel, params ?? {})
+      } catch (error) {
+        const message = error?.message ? String(error.message) : String(error)
+        process.stderr.write(`[${channel}] 失败: ${message}\n`)
+        return { error: message }
+      }
+    }
+  }
+}
+
+registerChannelSpecificHandlers()
 
 // ── 启动 ───────────────────────────────────────────────────
 

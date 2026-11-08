@@ -715,7 +715,17 @@ fn read_exec_target(value: &JsonValue) -> Option<(String, String)> {
 /// 为什么必须拉起 sidecar：`executePluginAction` 第一句就是
 /// `activeChannelManager?.getService(pluginId)`，没有运行时必然拿不到 service。
 /// 这跟 `plugin:status` 的取舍不同 —— status 是**看一眼**，exec 是**真要干活**。
-async fn runtime_exec(
+///
+/// ## 两个入口共用这一个实现（T-159）
+///
+/// | 入口 | 谁在调 | 参数来源 |
+/// |---|---|---|
+/// | 正向 `channel::handle` | 渲染层六处（`use-channel-auto-reply.ts` / `cron-runtime.ts` / …） | `bridge_invoke` 的 args |
+/// | 反向 `reverse::handle_reverse_request` | worker 里的 agent 工具（`AgentRuntimePluginExecutor.cs:79`） | `agent/reverse-request` 的 params |
+///
+/// 共用是**刻意的**：两边各自实现一份，「发出去的内容是空串」这类形状漂移
+/// 就会只在其中一条路上出现，极难查。
+pub(crate) async fn runtime_exec(
     sidecar: &crate::sidecar::Slot,
     worker: &Arc<Worker>,
     args: &MpValue,
@@ -753,6 +763,63 @@ async fn runtime_exec(
     match live.invoke("plugin/exec", args.clone()).await {
         Ok(result) => Ok(mp_to_json(&result)),
         Err(error) => Ok(json!({ "error": format!("渠道动作失败（sidecar）：{error}") })),
+    }
+}
+
+/// 14 条渠道特定工具用的前缀判据（T-160）。
+///
+/// 这几条**不在** `plugin:exec` 的动作表里 —— `plugin:exec` 只认
+/// `sendMessage` / `replyMessage` / `getGroupMessages` / `listGroups` 四个动作，
+/// 而媒体发送、@提及、加急、多维表格是各平台自己的 API（主仓
+/// `channel-handlers/channel-feishu-handlers.ts` 与 `channel-weixin-handlers.ts`）。
+///
+/// ## 为什么排除 `install-*`
+///
+/// `plugin:feishu:install-start` / `install-poll` 也落在这个前缀下，但它们
+/// **不是**渠道工具 —— 它们要 `startFeishuInstall` 的模块级 `sessions` Map，
+/// 壳侧有专门处理（见 [`runtime_feishu_install_start`]）。当成渠道工具转发
+/// 会走进 `executeFeishuChannelTool` 的 `Unknown channel method` 分支。
+///
+/// ## 为什么用前缀而不是白名单
+///
+/// 主仓往 `plugin:feishu:` 下加新工具（比如将来的 `recall`）时，sidecar 侧
+/// 只要在 `runtime.mjs` 的 `CHANNEL_SPECIFIC_METHODS` 补一个字符串；
+/// 壳这侧**不用改**。白名单写法会让每次同步都漏一条，而漏的症状是
+/// 「工具莫名失败」，不比报错好查。
+pub(crate) fn is_channel_tool(method: &str) -> bool {
+    (method.starts_with("plugin:feishu:") && !method.starts_with("plugin:feishu:install-"))
+        || method.starts_with("plugin:weixin:")
+}
+
+/// 渠道平台特有的工具调用 —— 转发给 sidecar（T-160）。
+///
+/// 与 [`runtime_exec`] 的区别只在「谁解释动作」：`plugin:exec` 由 sidecar 的
+/// `executePluginAction` 按 `action` 名分派；这里是**按 channel 名**分派
+/// （sidecar `runtime.mjs` 把 14 个键都绑到
+/// `executeChannelSpecificPluginTool`）。
+///
+/// 失败一律回 `{ error }`，不回 `Err` —— worker 侧
+/// `AgentRuntimePluginExecutor.cs:64-79` 只判 `response.error`，
+/// 抛异常会被包成「工具本身坏了」，模型会反复重试。
+pub(crate) async fn runtime_channel_tool(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    channel: &str,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => return Ok(json!({ "error": error })),
+    };
+
+    // 通道名冒号 → 方法名斜杠。sidecar 方法表一律用斜杠
+    // （`plugin/exec`、`plugin/feishu/install-start`），别在这里破例。
+    let method = channel.replace(':', "/");
+    match live.invoke(&method, args.clone()).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        Err(error) => Ok(json!({
+            "error": format!("{channel} 失败（sidecar）：{error}")
+        })),
     }
 }
 
@@ -1088,5 +1155,48 @@ mod tests {
             )])),
             None
         );
+    }
+
+    /// 回归闸：`is_channel_tool` 的分界线（T-160）。
+    ///
+    /// 这条判据同时决定「反向请求是被转发给 sidecar」还是「回一句
+    /// Tauri 壳尚未实现」—— 判宽了会把 `install-*` 误送进渠道工具分发器，
+    /// 判窄了 agent 的媒体发送工具会永久失败。两种都只在真机跑渠道时才暴露。
+    #[test]
+    fn is_channel_tool_covers_media_and_bitable_but_not_install() {
+        // ① 14 条该走的
+        for method in [
+            "plugin:feishu:send-image",
+            "plugin:feishu:send-file",
+            "plugin:feishu:send-mention",
+            "plugin:feishu:send-urgent",
+            "plugin:feishu:list-members",
+            "plugin:feishu:bitable:list-apps",
+            "plugin:feishu:bitable:list-tables",
+            "plugin:feishu:bitable:list-fields",
+            "plugin:feishu:bitable:get-records",
+            "plugin:feishu:bitable:create-records",
+            "plugin:feishu:bitable:update-records",
+            "plugin:feishu:bitable:delete-records",
+            "plugin:weixin:send-image",
+            "plugin:weixin:send-file",
+        ] {
+            assert!(is_channel_tool(method), "{method} 应判为渠道工具");
+        }
+
+        // ② 扫码绑定有壳侧专门实现，不能落进渠道分发器
+        assert!(!is_channel_tool("plugin:feishu:install-start"));
+        assert!(!is_channel_tool("plugin:feishu:install-poll"));
+
+        // ③ 配置层与回复出口不归它管
+        for method in ["plugin:list", "plugin:exec", "plugin:status"] {
+            assert!(!is_channel_tool(method), "{method} 不该判为渠道工具");
+        }
+
+        // ④ 微信登录还没在 sidecar 注册（要 `BrowserWindow.capturePage`），
+        // 但**仍然让它转发**：sidecar 会回「Unsupported method」或
+        // 「sidecar 里没有 Electron BrowserWindow」，比壳侧一句笼统的
+        // 「尚未实现」更能说明卡在哪。
+        assert!(is_channel_tool("plugin:weixin:login-start"));
     }
 }

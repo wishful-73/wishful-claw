@@ -68,7 +68,12 @@ pub struct AppState {
     ///
     /// 放槽不放实例：渠道是「配了才用」的功能，常驻一个 Node 进程就是白给
     /// 40–60 MB。第一次真需要运行时才 fork，见 `sidecar::Slot::ensure`。
-    pub sidecar: crate::sidecar::Slot,
+    ///
+    /// **是 `Arc<Slot>` 不是 `Slot`**（T-159）：反向请求的 sink 是同步 `Fn`，
+    /// 而 `ensure` 要 `await`，只能 `spawn` 一个 task 去做 —— 那个 task 必须
+    /// `'static`，拿不到 `State<'_, AppState>` 里的借用。`Slot` 内部是
+    /// `tokio::sync::Mutex`，不是 `Clone`，所以只能在外面包一层 `Arc`。
+    pub sidecar: Arc<crate::sidecar::Slot>,
 }
 
 /// 线上的编码方式，由通道名后缀决定。

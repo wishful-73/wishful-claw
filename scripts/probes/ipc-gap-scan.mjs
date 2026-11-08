@@ -35,6 +35,16 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..', '..')
 
+/**
+ * `--json` 时把报告静默，末尾只吐一份结构化结果。
+ *
+ * 用法注释里早就写了 `[--json]`，但一直没实现 —— 下游工具（`ipc-main-coverage.mjs`）
+ * 于是没法消费本脚本的结论，只能复制一遍扫描逻辑，两份判据必然漂移。
+ * 不加参数时行为与以前**逐字一致**。
+ */
+const JSON_MODE = process.argv.includes('--json')
+const log = JSON_MODE ? () => {} : (...args) => console.log(...args)
+
 function walk(dir, exts, out = []) {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
@@ -198,29 +208,29 @@ const missingLive = missing.filter((c) => callers.has(c))
 const missingDead = missing.filter((c) => !callers.has(c))
 
 const pct = ((covered.length / all.length) * 100).toFixed(1)
-console.log(`权威分母 ${all.length}（messagepack-channel-routing.ts）`)
-console.log(`壳侧已覆盖 ${covered.length}  (${pct}%)`)
-console.log(`缺口 ${missing.length}  其中被真实调用 ${missingLive.length}、零调用方 ${missingDead.length}`)
-console.log(`\nRust 字面量 ${rustLiterals.size} 条 / 前缀族 ${rustPrefixes.size} 个：${[...rustPrefixes].join(' ')}`)
+log(`权威分母 ${all.length}（messagepack-channel-routing.ts）`)
+log(`壳侧已覆盖 ${covered.length}  (${pct}%)`)
+log(`缺口 ${missing.length}  其中被真实调用 ${missingLive.length}、零调用方 ${missingDead.length}`)
+log(`\nRust 字面量 ${rustLiterals.size} 条 / 前缀族 ${rustPrefixes.size} 个：${[...rustPrefixes].join(' ')}`)
 
-console.log('\n=== 有真实调用方的缺口（按调用点数量降序）===')
+log('\n=== 有真实调用方的缺口（按调用点数量降序）===')
 const ranked = missingLive
   .map((c) => ({ channel: c, sites: callers.get(c) }))
   .sort((a, b) => b.sites.length - a.sites.length || a.channel.localeCompare(b.channel))
 for (const { channel, sites } of ranked) {
-  console.log(`\n${channel}   (${sites.length} 处)`)
-  for (const s of sites.slice(0, 6)) console.log(`    ${s}`)
-  if (sites.length > 6) console.log(`    … 另外 ${sites.length - 6} 处`)
+  log(`\n${channel}   (${sites.length} 处)`)
+  for (const s of sites.slice(0, 6)) log(`    ${s}`)
+  if (sites.length > 6) log(`    … 另外 ${sites.length - 6} 处`)
 }
 
-console.log('\n=== 零调用方缺口（前缀归类）===')
+log('\n=== 零调用方缺口（前缀归类）===')
 const byPrefix = new Map()
 for (const c of missingDead) {
   const p = c.split(':')[0] + ':*'
   byPrefix.set(p, (byPrefix.get(p) ?? 0) + 1)
 }
 for (const [p, n] of [...byPrefix].sort((a, b) => b[1] - a[1])) {
-  console.log(`  ${p.padEnd(20)} ${n}`)
+  log(`  ${p.padEnd(20)} ${n}`)
 }
 
 // ── 5. 分母外的通道（2026-11-06 补的盲区，2026-11-07 修泛型漏扫） ─────────────
@@ -261,9 +271,30 @@ for (const file of tsFiles) {
 }
 
 const outUnhandled = [...outOfList].filter(([ch]) => !rustHandles(ch))
-console.log(
+log(
   `\n=== 分母外的 invoke 通道 ${outOfList.size} 条，其中壳侧未处理 ${outUnhandled.length} 条 ===`
 )
 for (const [ch, sites] of outUnhandled.sort((a, b) => b[1].length - a[1].length)) {
-  console.log(`  ${ch}  (${sites.length} 处)  ${sites.slice(0, 3).join('  ')}`)
+  log(`  ${ch}  (${sites.length} 处)  ${sites.slice(0, 3).join('  ')}`)
+}
+
+// ── 6. --json ────────────────────────────────────────────────────────────────
+if (JSON_MODE) {
+  console.log(
+    JSON.stringify(
+      {
+        total: all.length,
+        covered: covered.length,
+        missing: missing.length,
+        prefixes: [...rustPrefixes],
+        rustLiterals: rustLiterals.size,
+        live: ranked.map(({ channel, sites }) => ({ channel, sites })),
+        dead: missingDead,
+        outOfList: [...outOfList].map(([channel, sites]) => ({ channel, sites })),
+        outUnhandled: outUnhandled.map(([channel, sites]) => ({ channel, sites }))
+      },
+      null,
+      2
+    )
+  )
 }

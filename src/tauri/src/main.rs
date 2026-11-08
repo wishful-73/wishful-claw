@@ -446,7 +446,7 @@ fn main() {
                 watchers: fs::Watchers::new(),
                 plugin_views: Arc::new(plugin_view::PluginViews::new()),
                 panes: pane::Panes::new(),
-                sidecar: sidecar::Slot::new(),
+                sidecar: Arc::new(sidecar::Slot::new()),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──

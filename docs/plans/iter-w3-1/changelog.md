@@ -473,3 +473,45 @@ check-doc-ids                   → 核对 153 个编号，缺失 0
 `CARGO_MANIFEST_DIR` 指向构建机、`is_file()` 为假，自然走 exe 段，两种场景都对。
 实测 dev 的 sidecar 命令行已是 `…\src\tauri\..\sidecar\dist\runtime.mjs`。
 
+
+## T-160 反向 14 条渠道工具（已交付，sidecar 侧实测）
+
+T-159 补了 `plugin:exec`，但它的动作表只有四个（`sendMessage` / `replyMessage` /
+`getGroupMessages` / `listGroups`）。**发图、发文件、@人、加急、读多维表格全没有** ——
+那些是平台自己的 API，走 `channel-feishu-handlers.ts` / `channel-weixin-handlers.ts`。
+
+worker 侧 14 条反向 method 一直在等（`AgentRuntimeChannelPluginExecutor.cs:71-103`），
+壳侧一条没接。模型调 `FeishuSendImage` 拿到的是一句「Tauri 壳尚未实现该反向请求」，
+然后**以为工具本身坏了**。
+
+**路由判据用前缀而非白名单**，但要排除 `plugin:feishu:install-*`：扫码绑定靠
+`startFeishuInstall` 的模块级 `sessions` Map + 同进程轮询，当渠道工具转发会掉进
+`Unknown channel method`。白名单写法的毛病是同步主仓时必漏一条，漏的症状是「工具莫名失败」。
+
+**两处键名形态必须分清**：IPC 通道名用冒号（`plugin:feishu:send-image`），
+sidecar 方法表用斜杠（`plugin/feishu/send-image`）。注册时转斜杠，但传给
+`executeChannelSpecificPluginTool` 的仍是冒号原样（它按冒号前缀分流）。
+
+**踩了两个坑**：
+
+1. 注册语句一开始插在 `runtimeHandlers` **声明之前** —— `const` 有 TDZ，模块加载即抛。
+   已挪到文件末尾的 `registerChannelSpecificHandlers()`。
+2. 接 14 条把 `channel-handlers/**` 拖进了打包图，暴露 `electron-shim.mjs` 缺两个导出
+   （`ipcMain`、`BrowserWindow`），esbuild 直接 `No matching export` 构建失败。
+   `ipcMain` 给全空实现；`BrowserWindow` **构造才抛**而不是 import 就抛 ——
+   否则静态 import 它的 `plugin:weixin:send-image` 会连不需要浏览器的功能一起废掉。
+
+**新增探针 `scripts/probes/sidecar-channel-tools.mjs`**：走壳的帧协议直问 sidecar，
+14 条逐条验「不是 `Unsupported method`」。**带对照组** —— 先证明一个不存在的方法会被拒，
+否则「回任何东西都算通」的判据是假的。实测 14/14 PASS，全部回 `{error:"Missing pluginId"}`
+（探针不传 pluginId，`executeFeishuChannelTool` 第一件事就是校验它，符合预期）。
+
+**参数形状读码核对过**：worker 发 `{toolName, pluginId, chatId, filePath, …}`，
+`pluginId` 有强校验（空则回 `plugin_id is required`），真机不会走到探针那个报错。
+
+**实测**：`cargo test` 285 通过（新增 `is_channel_tool` 回归闸）；sidecar 构建 65 模块
+237.2 KB；探针 14/14。**真机整链未验** —— dev 库渠道全空（`appId`/`appSecret` 都是空串）。
+
+**这条顺带纠正一个误判**：「缺 handler」和「缺路由」是两回事。`mcp:call-tool` 的 handler
+主仓也有，壳侧缺的只是 `reverse.rs` 里那条分支 —— 症状和「没实现」一模一样。
+排查顺序应该是**先看反向路由表，再看 handler 存不存在**。

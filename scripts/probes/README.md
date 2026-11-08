@@ -63,6 +63,7 @@
 | `channel-runtime-probe.mjs` | **渠道读路径**：`plugin:list` / `status` / `settings-get` / `list-providers` 逐条打。只读，不改配置（T-153） |
 | `channel-write-probe.mjs` | **渠道写路径**：写 → 读回比对 → 还原 → 复核。带 dev 数据目录安全闸，非 `-dev` 直接拒绝执行（T-153） |
 | `sidecar-bridge-probe.mjs` | **T-150 步骤 1 验收**：验懒启动（status 不起进程）、`壳→sidecar`、`sidecar→壳→worker` 全链，再杀 sidecar 验崩溃降级与懒重启。最后一项「重启后 worker pid 不变」是「sidecar 不直连 worker」这条设计的守卫 |
+| `sidecar-channel-tools.mjs` | **T-160**：14 条 `plugin:feishu:*` / `plugin:weixin:*` 是否真进了 sidecar 方法表。走壳的帧协议直问，带对照组（不存在的方法必须被拒），否则「回任何东西都算通」是假判据 |
 
 ### 功能面验证
 | 脚本 | 用途 |

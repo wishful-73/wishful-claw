@@ -198,7 +198,7 @@ async function newSession(evaluate) {
   console.log(`  是否压住上限:    ${peak <= 9 ? '✅ 是（MaxRetainedSessions=8）' : '❌ 否，可能闸没跑'}`)
   console.log(`\n  末态缓存明细: ${JSON.stringify(cEnd)?.slice(0, 500)}`)
   console.log('\n  下一步：查日志里有没有 evicted 记录')
-  console.log(`  Select-String -Path "$env:USERPROFILE\\.wishful-claw-tauri-dev\\logs\\$(Get-Date -f yyyy-MM-dd).log" -Pattern "session conversation evicted"`)
+  console.log(`  Select-String -Path "$env:USERPROFILE\\.wishful-work-dev\\logs\\$(Get-Date -f yyyy-MM-dd).log" -Pattern "session conversation evicted"`)
 
   close()
 })().catch((e) => {

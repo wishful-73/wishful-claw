@@ -98,7 +98,7 @@ impl Worker {
         //
         // 这个假设已经咬过一次：main.rs 只在 dev 分支 set_var，prod 分支没设，
         // 于是打包版 worker 回落到 ~/.wishful-claw（**正式库**），壳自己却在
-        // ~/.wishful-claw-tauri —— 两边分叉，而且全程静默，只在 db/initialize 的
+        // ~/.wishful-work —— 两边分叉，而且全程静默，只在 db/initialize 的
         // 返回值里露出一句看不懂的 TypeInitialization_Type_NoTypeAvailable。
         //
         // 现在从本进程环境读回来再显式 env 一次：值仍来自 main.rs 的统一结算点，

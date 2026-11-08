@@ -1,5 +1,5 @@
 /*
- * 把一份现成数据目录「灌」进打包版的数据目录（`~/.wishful-claw-tauri`）。
+ * 把一份现成数据目录「灌」进打包版的数据目录（`~/.wishful-work`）。
  *
  * 为什么需要它
  * ------------
@@ -46,8 +46,8 @@ if (!HOME) {
 
 const DIRS = {
   prod: '.wishful-claw',
-  dev: '.wishful-claw-tauri-dev',
-  packaged: '.wishful-claw-tauri'
+  dev: '.wishful-work-dev',
+  packaged: '.wishful-work'
 }
 
 // ── 参数 ──────────────────────────────────────────────────────────────

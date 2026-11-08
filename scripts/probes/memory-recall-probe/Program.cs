@@ -21,7 +21,7 @@ var dbPath = args.Length > 0
     ? args[0]
     : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".wishful-claw-tauri-dev",
+        ".wishful-work-dev",
         "index.db");
 
 if (!File.Exists(dbPath))

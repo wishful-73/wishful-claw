@@ -5,7 +5,7 @@
  * ------------------------------------------
  * 那个探针有两处硬编码只适配 dev 壳：
  *   ① 找页面用 `url.includes('5273')` —— 打包版的 URL 是 `http://tauri.localhost/`
- *   ② 目录硬闸 `/dev|test|temp|staging/` —— 打包版目录是 `.wishful-claw-tauri`，会被拒
+ *   ② 目录硬闸 `/dev|test|temp|staging/` —— 打包版目录是 `.wishful-work`，会被拒
  *
  * 这个版本的判据是「功能通没通」，不是内存曲线：
  *   ✅ 用户消息出现在 DOM 里
@@ -25,8 +25,8 @@ const PORT = process.argv[2] || '9337'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const DATA_DIRS = {
-  '.wishful-claw-tauri': join(process.env.USERPROFILE, '.wishful-claw-tauri'),
-  '.wishful-claw-tauri-dev': join(process.env.USERPROFILE, '.wishful-claw-tauri-dev')
+  '.wishful-work': join(process.env.USERPROFILE, '.wishful-work'),
+  '.wishful-work-dev': join(process.env.USERPROFILE, '.wishful-work-dev')
 }
 
 async function connect() {

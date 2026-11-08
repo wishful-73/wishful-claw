@@ -62,10 +62,13 @@ use tauri::{Emitter, Manager};
 /// 与本壳同时跑，两家各起一个 worker、同时打开同一个 `index.db`（838 MB，WAL），
 /// 日志还写进同一个 `logs/YYYY-MM-DD.log`，按 `[main]` 根本分不清是谁。
 ///
-/// 所以这里加 `-tauri` 后缀做**物理隔离**。代价是两套壳各有一份会话库 ——
-/// 这正是想要的：本次是换壳验证，不是让两个壳共享状态。
-const DATA_DIR_NAME: &str = ".wishful-claw-tauri";
-const DEV_DATA_DIR_NAME: &str = ".wishful-claw-tauri-dev";
+/// 所以本仓用 `.wishful-work`（dev 再带 `-dev`）做**物理隔离**。代价是本仓与
+/// 正式版各有一份会话库 —— 这正是想要的：本次是换壳验证，不是两个壳共享状态。
+///
+/// 历史：T-168 之前叫 `.wishful-claw-tauri` / `.wishful-claw-tauri-dev`，
+/// 改名是为了跟主仓产物在路径、进程、注册表上都拉开距离。
+const DATA_DIR_NAME: &str = ".wishful-work";
+const DEV_DATA_DIR_NAME: &str = ".wishful-work-dev";
 
 /// 正式发行版（Electron，装在 `C:\Program Files\WishfulClaw`）的数据目录。
 ///
@@ -289,7 +292,7 @@ fn main() {
     // T-165（2026-11-08）：**无条件**把解析结果写回环境，不区分 dev / prod。
     //
     // 原来只有 is_dev 分支 set_var，prod 什么都不设，于是打包版出现两条分叉：
-    //   壳自己用 ~/.wishful-claw-tauri（resolve_data_dir 的返回值）
+    //   壳自己用 ~/.wishful-work（resolve_data_dir 的返回值）
     //   worker 继承不到变量 → C# 回落默认 ~/.wishful-claw（**正式库**）
     // 实测后果：装出来的包一打开就打到正式库，index.db-shm 的 mtime 跟着动，
     // 同时 db/initialize 报 TypeInitialization_Type_NoTypeAvailable，
@@ -1063,7 +1066,7 @@ fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
 
     // 兜底守卫（T-044 建立，T-165 修正）：解析结果**一律不许**是正式库。
     //
-    // T-044 当年写的是 `home.join(DATA_DIR_NAME)` —— 那比的是 `.wishful-claw-tauri`，
+    // T-044 当年写的是 `home.join(DATA_DIR_NAME)` —— 那比的是 `.wishful-work`，
     // 跟正式库 `.wishful-claw` 根本不是同一个目录，**守卫等于没有**。一直在生效的
     // 只是 main 里那道「dev 主动覆盖环境变量」，它挡不住 prod，也挡不住有人
     // 显式把 `WISHFUL_CLAW_DEV_DATA_DIR` 设成正式库路径。

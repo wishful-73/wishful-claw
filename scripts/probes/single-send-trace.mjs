@@ -168,7 +168,7 @@ const step = (n, ok, detail) =>
   下一步定位方向（按这个顺序，别跳）：
     a) 界面里有没有出现这条 user 消息？（有 ⇒ 前端收了，问题在后端请求）
     b) 日志里 worker 有没有收到 agent/run？
-       Select-String -Path "$env:USERPROFILE\\.wishful-claw-tauri-dev\\logs\\$(Get-Date -f yyyy-MM-dd).log" -Pattern "agent/run|agent-run" | Select-Object -Last 5
+       Select-String -Path "$env:USERPROFILE\\.wishful-work-dev\\logs\\$(Get-Date -f yyyy-MM-dd).log" -Pattern "agent/run|agent-run" | Select-Object -Last 5
     c) 如果 worker 没收到 ⇒ 查壳里 agent/run 那条通道的 dispatch 分支（可能被兜底吞了）`)
   }
 

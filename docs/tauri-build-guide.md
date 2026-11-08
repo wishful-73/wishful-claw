@@ -109,7 +109,7 @@ dir.join("worker").join(exe_name)   // exe同级/worker/
 `bundle.resources` 漏了它，装完之后 worker 一起来就抛：
 
 ```
-DbClient: initialization FAILED at dbPath=...\.wishful-claw-tauri\index.db
+DbClient: initialization FAILED at dbPath=...\.wishful-work\index.db
 error=TypeInitializationException: TypeInitialization_Type_NoTypeAvailable
    at Microsoft.Data.Sqlite.SqliteConnection..ctor(String)
 ```
@@ -198,7 +198,7 @@ worker ws **25.0 MB**（AOT 版），对比 Debug JIT 的 139~162 MB。界面正
 日志（8 进程，冷启动）：
 
 ```
-[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true），项目数据目录: .wishful-claw-tauri
+[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true），项目数据目录: .wishful-work
 [worker] spawning worker: ...\install-check\worker\WishfulClaw.Worker.exe --ipc \\.\pipe\wishful-claw-18e60d916fbac9dc5984
 [worker] worker pipe 已连接
 [worker] worker 就绪
@@ -215,7 +215,7 @@ CDP 直连读数（`scripts/probes/cdp-eval.mjs --port 9336`）：
 | `document.title` | `Wishful Work` | 打包名生效 |
 | `#root` 子节点数 | 3 | React 真挂载，非白屏 |
 | 首屏内容 | 「欢迎使用 Wishful Claw」引导页 | 全新库走引导流程，符合预期 |
-| `window.api.projectDirName` | `.wishful-claw-tauri` | 与 dev 的 `-dev` 隔离 |
+| `window.api.projectDirName` | `.wishful-work` | 与 dev 的 `.wishful-work-dev` 隔离 |
 | `window.api.ping()` | `{ok:true, pid:18740}` | IPC 端到端通，pid 是 worker |
 | `settings:get` | 返回 4 个插件配置 | worker 真读到了库 |
 
@@ -319,7 +319,7 @@ Remove-Item "$root\nsis-3.13" -Recurse -Force
 | 自动更新 | ❌ 未做。Rust 壳零 `updater` 代码，`tauri-plugin-updater` 未引入 |
 | 多实例策略 | ⚠️ 单实例锁按 `data_dir` 区分。装出来的版本和 dev 壳用不同数据目录时可以并存 |
 | 4 个辅助窗口 | ❌ T-072 未做。产物早编进 `dist-renderer`，缺宿主（见 `tauri-missing-channels.md`） |
-| 卸载残留 | ⚠️ 卸载器不删 `%USERPROFILE%\.wishful-claw-tauri` 数据目录（设计如此，但要知道） |
+| 卸载残留 | ⚠️ 卸载器不删 `%USERPROFILE%\.wishful-work` 数据目录（设计如此，但要知道） |
 
 ---
 

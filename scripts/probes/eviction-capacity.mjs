@@ -21,7 +21,7 @@ const PORT = process.argv[2] || '9334'
 const ROUNDS = Number(process.argv[3] || 11) // 需要 > 8
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const LOG_DIR = path.join(os.homedir(), '.wishful-claw-tauri-dev', 'logs')
+const LOG_DIR = path.join(os.homedir(), '.wishful-work-dev', 'logs')
 
 async function connect(port) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
@@ -79,7 +79,7 @@ const mb = (b) => (b == null ? '?' : (b / 1048576).toFixed(1))
 //
 // ⚠️ 关键：worker 的 `WorkerLog.Write` 是 `Console.Error.WriteLine` —— 日志走 **stderr**，
 // 由 `npm run dev:tauri` 重定向到 `.wishful-claw/notes/dev-tauri.log`，
-// **不写** `~/.wishful-claw-tauri-dev/logs/*.log`（那个目录是壳自己的日志）。
+// **不写** `~/.wishful-work-dev/logs/*.log`（那个目录是壳自己的日志）。
 //
 // 2026-11-07 第一版只读 logs/*.log，于是「明明 evicted 了却报 0 条」，
 // 差点得出「T-040 没生效」的错误结论。两个来源都读。

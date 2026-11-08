@@ -117,7 +117,7 @@ const captureOnce = () =>
   })()`)
 
 const shotDirs = [
-  join(process.env.USERPROFILE || '', '.wishful-claw-tauri-dev', 'screenshots')
+  join(process.env.USERPROFILE || '', '.wishful-work-dev', 'screenshots')
 ].filter(existsSync)
 
 const beforeBefore = shotDirs.flatMap((d) => readdirSync(d).map((f) => join(d, f)))

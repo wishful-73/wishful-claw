@@ -15,7 +15,7 @@ import os from 'node:os'
 
 const dbPath =
   process.argv[2] ||
-  path.join(os.homedir(), '.wishful-claw-tauri-dev', 'index.db')
+  path.join(os.homedir(), '.wishful-work-dev', 'index.db')
 const keyword = (process.argv[3] || 'provider').toLowerCase()
 
 const db = new DatabaseSync(dbPath, { readOnly: true })

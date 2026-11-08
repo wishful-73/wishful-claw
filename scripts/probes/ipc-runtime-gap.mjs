@@ -60,7 +60,7 @@ function resolveLogDir() {
   const explicitDir = argValue('--data-dir')
   const dataDir = explicitDir
     ? path.resolve(explicitDir)
-    : path.join(os.homedir(), '.wishful-claw-tauri-dev')
+    : path.join(os.homedir(), '.wishful-work-dev')
 
   const logDir = explicitDir ? dataDir : path.join(dataDir, 'logs')
   if (!fs.existsSync(logDir)) {

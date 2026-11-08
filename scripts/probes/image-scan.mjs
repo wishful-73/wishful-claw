@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 // 默认读 dev 库；别写死用户名，换机器就废
 const dbPath =
-  process.argv[2] || join(process.env.USERPROFILE || '', '.wishful-claw-tauri-dev', 'index.db')
+  process.argv[2] || join(process.env.USERPROFILE || '', '.wishful-work-dev', 'index.db')
 const db = new DatabaseSync(dbPath, { readOnly: true })
 const rows = db.prepare(`
   SELECT session_id, COUNT(*) n, SUM(length(content)) bytes,

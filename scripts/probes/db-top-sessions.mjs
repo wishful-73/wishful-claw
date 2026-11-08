@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import path from 'node:path'
 
-const db = new DatabaseSync(path.join(os.homedir(), '.wishful-claw-tauri-dev', 'index.db'))
+const db = new DatabaseSync(path.join(os.homedir(), '.wishful-work-dev', 'index.db'))
 const rows = db
   .prepare(
     `SELECT s.id, s.title, s.message_count, COUNT(m.id) AS actual

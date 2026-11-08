@@ -818,3 +818,37 @@ trim/provider 方向不用再查」。**这句只对了一半，另一半是错�
 
 **仍未解决（不是本次引入）**：设置 · 快捷键 tab 全程 3 个 `Uncaught (in promise)`，
 `pkg-ui-sweep.mjs` 第一次跑就报，至今未定位。不影响渲染，但该单独登记。
+
+### 21:49 ~ 22:00 T-168 数据目录改名：`.wishful-claw-tauri*` → `.wishful-work*`
+
+产品名改成 wishful-work 之后，数据目录还挂着主仓的名字加一个 `-tauri` 后缀。
+`-tauri` 是 T-011 为跟 Electron 壳抢 `index.db` 加的，现在没有存在意义。
+
+| 角色 | 新目录 | 旧目录 |
+|---|---|---|
+| 封装版 | `~/.wishful-work` | `~/.wishful-claw-tauri` |
+| dev 壳 | `~/.wishful-work-dev` | `~/.wishful-claw-tauri-dev` |
+| 主仓正式版（守卫仍认） | `~/.wishful-claw` | 不变 |
+
+**改动**：代码 3 个文件（`main.rs` 两个常量 + 3 处过期注释、`single_instance.rs`、`worker.rs`），
+脚本 13 个文件，合计 **29 处字面量**，按「先长后短」替换避免短串吃掉长串。
+
+**硬闸没坏**：`pkg-functional-check.mjs` 的判据是 `/dev|test|temp|staging/` ——
+`.wishful-work-dev` 含 dev ⇒ 判 dev 目录，`.wishful-work` 不含 ⇒ 判封装版。验证时专程确认过。
+
+**数据没丢**：同卷 rename，`-dev`（1620 MB）与封装版（211 MB）两个目录秒迁。
+dev 壳 `provider-store ... kept=13`、`ai-provider/` 14 个文件都在，API key 一个没丢。
+
+**双复验**：
+
+| | dev 壳（12780） | 装机版（24664，重打 34.62 MiB） |
+|---|---|---|
+| `projectDirName` | `.wishful-work-dev` | `.wishful-work` |
+| worker `dbPath` | `...\.wishful-work-dev\index.db` | `...\.wishful-work\index.db` |
+| 旧目录残留 | 无 | 无 |
+
+**文档**：只改现役手册（`tauri-build-guide.md` 4 处）；两份 11-08 快照加「T-168 后记」，正文保留；
+历史需求 / changelog / `PROGRESS.md` 一律不动 —— 那记的是当时的事实。
+
+**没动**：`src/shared/data-dir.ts` 的 `.wishful-claw` / `.wishful-claw-dev` ——
+那是 Electron 壳与 C# `WishfulClawDataDir` 共用的一套，改不改会影响本仓 Electron 壳写哪个库，等拍板。

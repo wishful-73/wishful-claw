@@ -82,7 +82,7 @@ function warnInheritedProductionEnv() {
   if (leaf !== '.wishful-claw') return
   log(
     `检测到继承自宿主实例的生产数据目录（${inherited}），已丢弃；` +
-      `本次仍用隔离目录 .wishful-claw-tauri-dev`
+      `本次仍用隔离目录 .wishful-work-dev`
   )
 }
 
@@ -220,7 +220,7 @@ async function main() {
   const cdpPort = process.env.WISHFUL_CLAW_CDP_PORT !== undefined
     ? process.env.WISHFUL_CLAW_CDP_PORT
     : '9334'
-  log(`启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-claw-tauri-dev，CDP=${cdpPort || 'off'}）`)
+  log(`启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-work-dev，CDP=${cdpPort || 'off'}）`)
   const shell = spawn('cargo', ['run'], {
     cwd: SHELL_DIR,
     stdio: 'inherit',

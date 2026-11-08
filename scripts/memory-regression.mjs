@@ -129,7 +129,7 @@ const dataDir = await evalJs(`(() => {
 if (!/dev|test|temp|staging/i.test(dataDir) && !argv.includes('--allow-prod')) {
   fail(
     `数据目录「${dataDir}」不像 dev/测试库，拒绝运行。\n` +
-      `  先跑 npm run dev:tauri（它会把 WISHFULCLAW_DATA_DIR 指到 .wishful-claw-tauri-dev）。\n` +
+      `  先跑 npm run dev:tauri（它会把 WISHFULCLAW_DATA_DIR 指到 .wishful-work-dev）。\n` +
       `  确实要在正式库上量，加 --allow-prod。`
   )
 }

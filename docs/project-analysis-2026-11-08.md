@@ -1,5 +1,8 @@
 # 项目全面分析（2026-11-08 夜）
 
+> **T-168 后记**：本文正文写于 2026-11-08 白天，当时本仓数据目录还叫 `.wishful-claw-tauri` / `.wishful-claw-tauri-dev`。
+> 当晚已改名 `~/.wishful-work`（封装版）/ `~/.wishful-work-dev`（dev），正文保留原样。
+
 > **实测时间**：2026-11-08 21:20 ~ 21:40，工作树 `D:\claw\wishful-work`，分支 `dev/w3-iter-1`，
 > HEAD `44d0f0d`（T-167），**工作树干净**。
 >

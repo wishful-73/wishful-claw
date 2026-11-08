@@ -103,6 +103,14 @@
 | `stub-scan.mjs` | 扫「接口在 / 调用方在 / 实现是空的」，判据是函数体只剩 `return false/null/{}/undefined` 或 TODO |
 | `residual-scan.mjs` | 在主仓已修过的文件里，扫本仓独有的残留 |
 | `console-residual.mjs` | 主仓已清掉、本仓仍残留的裸 `console.log/debug` |
+| `bug-sweep.mjs` | 主仓 38 条 bug 类需求的全量**机械初筛**，输出「两仓都有 / 判据失效 / 本仓缺失」短名单 |
+| `agent-reorg-diff.mjs` | S-327 搬迁同步状态，**按内容哈希不按路径**（纯搬迁也能认出来） |
+| `agent-file-pair.mjs` | 按**文件名**配对后再比内容，回答「哪些文件真的不一样」；`--detail <文件名>` 看单文件 |
+
+> `bug-sweep` / `agent-reorg-diff` / `agent-file-pair` 三个的比对目标都不硬编码：
+> 默认主仓 = 本仓的兄弟目录 `../wishful-claw`，可用 `--main <路径>` 或环境变量
+> `MAIN_REPO` 覆盖（`agent-*` 另有 `--work` / `WORK_REPO`）。主仓不存在时直接报错退出，
+> 不会静默输出一堆「仅一侧有」。
 
 ```powershell
 node scripts/probes/s-index.mjs D:/claw/wishful-claw/docs   # -> scripts/probes/s-index.tsv

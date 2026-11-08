@@ -60,7 +60,8 @@ public static class SystemPromptCache
         string? sessionMode = null,
         string? pluginId = null,
         string? externalChatId = null,
-        bool sandboxEnabled = true)
+        bool sandboxEnabled = true,
+        bool memoryFullInjection = false)
     {
         return string.Join('|',
             personaId ?? string.Empty,
@@ -73,12 +74,18 @@ public static class SystemPromptCache
             pluginId ?? string.Empty,
             externalChatId ?? string.Empty,
             sandboxEnabled ? "sandbox" : "nosandbox",
+            // T-142 补完（主仓 S-313 §6.6）：两种模式产出的提示内容不同，必须分开成键，
+            // 否则切换开关后拿到的是另一种模式的旧缓存。
+            memoryFullInjection ? "memfull" : "memptr",
             GetPersonaFingerprint(personaId, workingFolder),
             // T-142（主仓 S-314）：上面那段注释早就写着「MEMORY.md mtime rides along
             // so memory hot-writes rebuild on the next session too」，但 key 里从来没有它 ——
-            // 这句话从来没成立过，跨会话一直读到的是旧快照。本仓仍是全文注入模式
-            // （提示里带 MEMORY.md 正文），所以 mtime 必须进 key，否则改完记忆读不到。
-            GetMemoryFingerprint(sshConnectionId, projectId, workingFolder));
+            // 这句话从来没成立过，跨会话一直读到的是旧快照。
+            // 只在全文注入模式下进 key：指针模式提示里只有一行恒定路径，
+            // 内容变了前缀也不用重建，带上 mtime 等于拿命中率换一个不存在的收益。
+            memoryFullInjection
+                ? GetMemoryFingerprint(sshConnectionId, projectId, workingFolder)
+                : string.Empty);
     }
 
     /// <summary>

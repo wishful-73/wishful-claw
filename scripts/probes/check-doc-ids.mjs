@@ -58,6 +58,21 @@ const SPEC_ONLY_DOCS = new Set(['docs/iteration-naming.md'])
  */
 const DECLARED_GAPS = new Set(['T-120'])
 
+/**
+ * 被当作**举例**引用的编号 —— 提及它是为了讲格式或讲量具本身，不是在引用需求。
+ *
+ * 与 DECLARED_GAPS 的区别：GAPS 是「这个号真的空着」，这里是「这个号从来就只是例子」。
+ * `iteration-naming.md` 整个文件都在举例，由 SPEC_ONLY_DOCS 挡掉；但 changelog 在
+ * **叙述量具行为**时会把同样的例子再抄一遍（「`docs/iteration-naming.md` 是在举例讲格式
+ * （`T-234`、`T-999`）」），那一行在 changelog 里，于是漏过 SPEC_ONLY_DOCS。
+ * `T-777` 同理：它是我做反向验证时往 PROGRESS.md 植的假号，事后已还原，
+ * changelog 记录这件事就必须写出这个号。
+ *
+ * 为什么不改成「跳过行内代码」：需求编号在正文里本来就常写进反引号
+ * （`T-142`、`T-148` 到处都是），那样改等于把量具废掉。
+ */
+const SPEC_EXAMPLE_IDS = new Set(['T-234', 'T-777', 'T-999'])
+
 const rel = (p) => path.relative(root, p).replace(/\\/g, '/')
 
 // 1) 独立需求文件
@@ -106,7 +121,7 @@ for (const dir of scanDirs) {
 }
 
 const missing = [...referenced.keys()]
-  .filter((id) => !registered.has(id) && !DECLARED_GAPS.has(id))
+  .filter((id) => !registered.has(id) && !DECLARED_GAPS.has(id) && !SPEC_EXAMPLE_IDS.has(id))
   .sort()
 const orphan = [...registered.keys()].filter((id) => !referenced.has(id)).sort()
 const declared = [...referenced.keys()].filter((id) => DECLARED_GAPS.has(id) && !registered.has(id)).sort()
@@ -124,6 +139,11 @@ if (missing.length) {
 
 if (declared.length) {
   console.log(`\n已知空号（文档明确声明过不存在，不算缺失）：${declared.join(' ')}`)
+}
+
+const examples = [...referenced.keys()].filter((id) => SPEC_EXAMPLE_IDS.has(id)).sort()
+if (examples.length) {
+  console.log(`\n举例用编号（讲格式/讲量具，不是需求）：${examples.join(' ')}`)
 }
 
 if (orphan.length) {

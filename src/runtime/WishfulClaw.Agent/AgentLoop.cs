@@ -236,11 +236,16 @@ internal static partial class AgentLoop
             // 沙箱状态进了系统提示词，就必须进 cacheKey —— 否则用户切开关后会一直命中旧提示词，
             // 提示词和实际拦截行为对不上（一边说「在沙箱里」一边放行，或反过来）。
             var sandboxEnabled = Tools.PathBoundary.IsEnabled(parameters);
+            // T-142 补完（主仓 S-313 §6.6）：热记忆是「指针」还是「全文」直接决定提示内容，
+            // 必须和 build 用的同一份判定一起进 cacheKey —— 只在一处读参数，两处各自
+            // JsonHelpers.GetBool 迟早分叉（沙箱那条就是这么踩过的）。
+            var memoryFullInjection = JsonHelpers.GetBool(parameters, "memoryFullInjection", false);
             var cacheKey = SystemPromptCache.ComputeKey(
                 personaId, workingFolder, language, userRules, sshConnectionId, projectId, sessionMode,
                 JsonHelpers.GetString(parameters, "pluginId"),
                 JsonHelpers.GetString(parameters, "externalChatId"),
-                sandboxEnabled);
+                sandboxEnabled,
+                memoryFullInjection);
             var builtPrompt = SystemPromptCache.GetOrBuild(cacheKey, () =>
                 PromptBuilder.Build(
                     PromptProfile.Main, provider, parameters, personaId, workingFolder, language, userRules,

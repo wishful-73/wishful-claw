@@ -41,6 +41,7 @@ mod pane;
 mod plugin_view;
 mod reverse;
 mod single_instance;
+mod sidecar;
 mod skills;
 mod sysinfo_channel;
 mod updater;
@@ -445,6 +446,7 @@ fn main() {
                 watchers: fs::Watchers::new(),
                 plugin_views: Arc::new(plugin_view::PluginViews::new()),
                 panes: pane::Panes::new(),
+                sidecar: sidecar::Slot::new(),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
@@ -889,8 +891,24 @@ fn main() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Tauri 启动失败");
+        .build(tauri::generate_context!())
+        .expect("Tauri 启动失败")
+        .run(|app, event| {
+            // T-150：退出时把 sidecar 停掉。
+            //
+            // 不靠 `kill_on_drop` 兜底：那个只在 `Child` 被 drop 时生效，而进程正常退出
+            // 时 runtime 先没了，drop 顺序不保证。显式 stop 才能把长连接干净断掉 ——
+            // 飞书/微信那边收到的是「客户端正常下线」，不是「连接异常中断」。
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<AppState>() {
+                    // 同步等待：run 回调不是 async 上下文，用 block_on 把它跑完。
+                    // 有 3 秒上限（`Sidecar::shutdown` 内部），不会卡住退出。
+                    tauri::async_runtime::block_on(async {
+                        state.sidecar.shutdown().await;
+                    });
+                }
+            }
+        });
 }
 
 // ───────────────────────── 反向请求 ─────────────────────────

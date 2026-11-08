@@ -64,6 +64,11 @@ pub struct AppState {
     /// 与 `plugin_views` 的差别：那些是独立窗口，这些是**挂在主窗口里的子 WebView**，
     /// 由 JS 侧 `<webview>` polyfill 驱动位置与可见性。
     pub panes: crate::pane::Panes,
+    /// 渠道运行时 sidecar 的懒启动槽（T-150）。
+    ///
+    /// 放槽不放实例：渠道是「配了才用」的功能，常驻一个 Node 进程就是白给
+    /// 40–60 MB。第一次真需要运行时才 fork，见 `sidecar::Slot::ensure`。
+    pub sidecar: crate::sidecar::Slot,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -273,6 +278,52 @@ async fn dispatch(
         "worker/session-cache" => {
             return call_worker(&state.worker, "worker/session-cache", json!({})).await
         }
+        // ── sidecar 诊断（T-150 步骤 1）──
+        //
+        // 三条通道，职责严格分开：
+        //   `sidecar:status`  **只看不动**（不会因为有谁看一眼就 fork 进程）
+        //   `sidecar:start`   显式拉起
+        //   `sidecar:ping`    拉起后走一遍 `壳 → sidecar → worker` 全链，验证转发桥
+        //
+        // 分开的原因：合并成一条「status 顺手启动」会让懒启动名存实亡 ——
+        // 界面上一刷新状态就常驻一个 Node 进程，白给 40–60 MB。
+        "sidecar:status" => return Ok(json_to_mp(&state.sidecar.status_json().await)),
+        "sidecar:start" => {
+            return match state.sidecar.ensure(Arc::clone(&state.worker)).await {
+                Ok(live) => Ok(json_to_mp(&json!({
+                    "ok": true,
+                    "pid": live.pid(),
+                }))),
+                Err(error) => Ok(json_to_mp(&json!({ "ok": false, "error": error }))),
+            };
+        }
+        "sidecar:ping" => {
+            let live = match state.sidecar.ensure(Arc::clone(&state.worker)).await {
+                Ok(live) => live,
+                Err(error) => {
+                    return Ok(json_to_mp(&json!({ "ok": false, "error": error })));
+                }
+            };
+            // 这一段是转发桥的**端到端证据**：ping 由 sidecar 应答（证明壳→sidecar 通），
+            // worker-echo 由 sidecar 反过来请壳转给 worker（证明 sidecar→壳→worker 通）。
+            let ping = live.invoke("sidecar/ping", MpValue::Map(vec![])).await;
+            let echo = live
+                .invoke(
+                    "sidecar/worker-echo",
+                    MpValue::Map(vec![(
+                        MpValue::from("method"),
+                        MpValue::from("worker/ping"),
+                    )]),
+                )
+                .await;
+
+            return Ok(json_to_mp(&json!({
+                "ok": ping.is_ok() && echo.is_ok(),
+                "pid": live.pid(),
+                "ping": ping.map(|v| mp_to_json(&v)).map_err(|e| e),
+                "workerEcho": echo.map(|v| mp_to_json(&v)).map_err(|e| e),
+            })));
+        }
         "worker:request" => {
             let method = map_str(&args, "method").ok_or("worker:request 缺 method")?;
             let params = map_get(&args, "params").cloned().unwrap_or_else(empty_map);
@@ -313,6 +364,9 @@ async fn dispatch(
             // 活着的原生子 WebView 数（T-102）。泄漏排查要看得到它：
             // 每块面板都是一个独立 WebView2，只加不减就是内存曲线持续抬头的原因。
             object.insert("paneCount".to_string(), json!(state.panes.len()));
+            // sidecar 状态（T-150）。**不触发启动** —— 诊断入口不能因为被看一眼
+            // 就 fork 一个 Node 进程，那样「懒启动」就名存实亡了。
+            object.insert("sidecar".to_string(), state.sidecar.status_json().await);
         }
         return Ok(json_to_mp(&snapshot));
     }
@@ -416,7 +470,7 @@ async fn dispatch(
     // 这些只读写 worker 的 `plugins.json`，不需要渠道运行时，所以能在壳里做完。
     // 必须早于兜底 —— 否则会被猜成 `plugin/list`，worker 零注册，
     // 表现是整个渠道面板打不开（实测抛「channel 在壳侧没有实现」）。
-    if let Some(result) = crate::channel::handle(&state.worker, channel, &args).await {
+    if let Some(result) = crate::channel::handle(&state.worker, &state.sidecar, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     // 插件视图窗口（T-084）：点侧边栏里插件声明的 views[] 要真开一个窗口。

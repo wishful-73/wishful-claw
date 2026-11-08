@@ -62,6 +62,7 @@
 | `big-payload-test.mjs` / `payload-correlation-test.mjs` | 大载荷相关性 |
 | `channel-runtime-probe.mjs` | **渠道读路径**：`plugin:list` / `status` / `settings-get` / `list-providers` 逐条打。只读，不改配置（T-153） |
 | `channel-write-probe.mjs` | **渠道写路径**：写 → 读回比对 → 还原 → 复核。带 dev 数据目录安全闸，非 `-dev` 直接拒绝执行（T-153） |
+| `sidecar-bridge-probe.mjs` | **T-150 步骤 1 验收**：验懒启动（status 不起进程）、`壳→sidecar`、`sidecar→壳→worker` 全链，再杀 sidecar 验崩溃降级与懒重启。最后一项「重启后 worker pid 不变」是「sidecar 不直连 worker」这条设计的守卫 |
 
 ### 功能面验证
 | 脚本 | 用途 |

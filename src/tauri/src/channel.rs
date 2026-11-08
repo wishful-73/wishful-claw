@@ -589,6 +589,7 @@ fn normalize_mutation(result: &MpValue) -> JsonValue {
 /// 分发入口。返回 `Some` 表示这条通道归本模块管。
 pub async fn handle(
     worker: &Arc<Worker>,
+    sidecar: &crate::sidecar::Slot,
     channel: &str,
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {
@@ -601,21 +602,69 @@ pub async fn handle(
         "plugin:settings-get" => Some(settings_get(worker).await),
         "plugin:settings-set" => Some(settings_set(worker, args).await),
 
-        // ── 运行时层：现在只能如实回答 ──
+        // ── 运行时层：经 sidecar ──
         //
-        // `plugin:status` 回 "stopped" 是**事实**：壳里没有渠道运行时，
-        // 所以任何渠道都不可能处于 running。这不是占位符，是当前真相。
-        "plugin:status" => Some(Ok(json!("stopped"))),
-        // 停止是幂等的：没在跑的东西，停下来这件事已经成立。
-        "plugin:stop" => Some(Ok(json!({ "success": true }))),
+        // 这三条必须问 sidecar 而不是壳自己答 —— 只有那个进程知道渠道到底连没连上。
+        // **但 sidecar 没起来时不能替它起**：`plugin:status` 是界面打开就调的
+        // （`channel-store.ts` 的轮询），替它拉起等于「看一眼就常驻一个 Node 进程」，
+        // 懒启动就白做了。没起来 ⇒ 渠道必然没在跑 ⇒ `"stopped"` 是事实不是占位。
+        "plugin:status" => Some(runtime_status(sidecar, args).await),
+        "plugin:stop" => Some(runtime_stop(sidecar, args).await),
         // 启动做不到 —— 显式失败，并告诉用户卡在哪。
-        // 假装成功会让人在飞书上干等一条永远不来的消息，比报错糟得多。
+        // **这一步不能假装成功**：sidecar 的骨架只做登记、不建长连接，
+        // 回 success 会让人在飞书上干等一条永远不来的消息，比报错糟得多。
+        // 步骤 3 把真正的 `ChannelManager` 接进 sidecar 之后，这里改成
+        // `sidecar.invoke("plugin/start", ...)`。
         "plugin:start" => Some(Ok(json!({
             "success": false,
-            "error": "渠道运行时尚未迁移到 Rust 壳（T-150 sidecar），当前只能配置不能启动"
+            "error": "渠道运行时尚未接入 sidecar（T-150 步骤 3），当前只能配置不能启动"
         }))),
 
         _ => None,
+    }
+}
+
+/// `plugin:status` —— sidecar 活着就问它，没活着就是 `"stopped"`。
+async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {
+    let id = crate::bridge::mp_to_json(args);
+    let id = id
+        .get("id")
+        .or_else(|| id.get("value"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let Some(live) = sidecar.current().await else {
+        return Ok(json!("stopped"));
+    };
+
+    let params = MpValue::Map(vec![(MpValue::from("id"), MpValue::from(id))]);
+    match live.invoke("plugin/status", params).await {
+        Ok(value) => Ok(mp_to_json(&value)),
+        // sidecar 应答失败时不能把 "stopped" 当结论糊上去 ——
+        // 那会让人以为渠道自己停了，实际是运行时进程出了问题。
+        Err(error) => Err(format!("查渠道状态失败（sidecar）：{error}")),
+    }
+}
+
+/// `plugin:stop` —— 幂等。sidecar 没起来时「停下来」已经成立，直接成功。
+async fn runtime_stop(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {
+    let Some(live) = sidecar.current().await else {
+        return Ok(json!({ "success": true }));
+    };
+
+    let value = crate::bridge::mp_to_json(args);
+    let id = value
+        .get("id")
+        .or_else(|| value.get("value"))
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let params = MpValue::Map(vec![(MpValue::from("id"), MpValue::from(id))]);
+    match live.invoke("plugin/stop", params).await {
+        Ok(result) => Ok(normalize_mutation(&result)),
+        Err(error) => Err(format!("停止渠道失败（sidecar）：{error}")),
     }
 }
 

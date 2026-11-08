@@ -53,7 +53,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，
 # 读线程阻塞等数据时写线程的 WriteFile 会被挡死 —— 请求永远发不出去（S-306 踩过）。
 # `rt` + `macros` 只为单测里的 `#[tokio::test]` 提供运行时而加，不额外拉线程池。
-tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+# `process` 是 T-150 sidecar 需要的：fork Node 子进程并读写它的 stdin/stdout。
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros", "process"] }
 # `api:request` 通用 HTTP 转发（T-015）：Electron 侧走 Chromium net 栈，
 # 壳侧用 reqwest。worker 的 `web/fetch` 顶不上 —— 它是 GET-only、只认 `urls` 数组、
 # 还会把 HTML 转成 markdown 并截断，而 oauth / copilot / workbuddy 要的是

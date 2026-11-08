@@ -181,17 +181,22 @@ sidecar 只需通过 Tauri 壳的 IPC 转一次。代价是多一跳，但每跳
 > `channel/config-list`）。sidecar 若也要读配置，同样可以直接走壳的
 > `worker:request` 转发，不必自建存储。
 
-| 步骤 | 内容 | 估 |
-|---|---|---:|
-| 0 | ~~worker 客户端（直连）~~ **已证不可行**，见上 | ~~0.5 天~~ |
-| 1 | sidecar ↔ 壳 的 worker 转发桥（走 `worker:request`） | 1 天 |
-| 2 | Electron 适配层（两行）+ 懒启动/退出 | 0.5 天 |
-| 3 | sidecar 进程入口 + 与 Tauri 壳的 IPC 桥（`plugin:start/stop/exec` 等运行时通道） | 1 天（原 1.5，配置层已由 T-153 消化） |
-| 4 | 打包集成（`tauri.conf.json` resources + 构建脚本） | 1 天 |
-| 5 | 真机验收（飞书扫码 → 收消息 → 回复；微信同） | 1 天 |
-| | **合计** | **~4.5 天** |
+| 步骤 | 内容 | 估 | 状态 |
+|---|---|---|---:|---|
+| 0 | ~~worker 客户端（直连）~~ **已证不可行**，见上 | ~~0.5 天~~ | ❌ 作废 |
+| 1 | sidecar ↔ 壳 的 worker 转发桥（走 `worker:request`） | 1 天 | ✅ **已交付**（`T-150-step1-bridge.md`） |
+| 2 | Electron 适配层（两行）+ 懒启动/退出 | 0.5 天 | 🟡 懒启动槽已就绪（`sidecar::Slot`），适配层随步骤 3 做 |
+| 3 | sidecar 进程入口 + 与 Tauri 壳的 IPC 桥（`plugin:start/stop/exec` 等运行时通道） | 1 天（原 1.5，配置层已由 T-153 消化） | ⬜ 进行中：入口骨架已成，`ChannelManager` 未接 |
+| 4 | 打包集成（`tauri.conf.json` resources + 构建脚本） | 1 天 | ⬜ |
+| 5 | 真机验收（飞书扫码 → 收消息 → 回复；微信同） | 1 天 | ⬜ |
+| | **合计** | **~4.5 天** | 剩余 ~3 天 |
 
 比初版估算多 0.5 天：直连方案作废，多了一层转发桥。
+
+> **2026-11-08 步骤 1 交付**：转发桥实机跑通，`scripts/probes/sidecar-bridge-probe.mjs`
+> 10 项全过、反向验证红→绿无残留。当前 sidecar 只有骨架方法
+> （`sidecar/ping` / `worker-echo` / `plugin:start|stop|status` 的登记实现），
+> `plugin:start` 仍如实回失败 —— 渠道**还没通**。
 
 ## 四、验收判据（缺一不可）
 

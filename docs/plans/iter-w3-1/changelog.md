@@ -515,3 +515,36 @@ sidecar 方法表用斜杠（`plugin/feishu/send-image`）。注册时转斜杠�
 **这条顺带纠正一个误判**：「缺 handler」和「缺路由」是两回事。`mcp:call-tool` 的 handler
 主仓也有，壳侧缺的只是 `reverse.rs` 里那条分支 —— 症状和「没实现」一模一样。
 排查顺序应该是**先看反向路由表，再看 handler 存不存在**。
+
+## T-161 反向 cron 4 条 + 度量工具修正（已交付，单测通过）
+
+`cron.rs` 里 `cron:list/toggle/delete/add/update` **早就实现好了**，只有正向入口
+`bridge.rs:421` 在调，`reverse.rs` 一次都没提过 cron。agent 的 `CronAdd` / `CronList`
+工具于是拿到「Tauri 壳尚未实现该反向请求」。
+
+**参数要先解包**：worker 发 `{ toolName, input: {…}, parameters }`，而 `cron::handle`
+吃扁平参数。主仓同一处只有一行（`cron-reverse-handler.ts:76`：`raw.input ?? raw`）。
+两个边界都得守：写成「必须有 input」挡掉正向扁平调用；写成「有 input 就用」
+碰到 `input: null` 会拿到 Nil，所有字段校验一起报缺参数，看着像模型没传对。
+
+**度量工具错了两次，方向相反**：
+
+- 版一硬编码 7 个 `.rs`，把 `channel.rs` / `notify.rs` / `desktop/*` 的**正向**字面量
+  当反向证据 ⇒ `ssh:exec`、`notify:desktop` 被算作已接，缺口少报。
+- 版二改成扫全部 `.rs` 想修「漏掉 `cron.rs`」—— 方向完全错了。问题不是漏扫文件，
+  是**采信了不该采信的模块**。结果 `cron:add` 这 4 条**真缺口被洗白**成已接。
+
+判据回到本质：**只看 `reverse.rs` 能不能路由到它**。三条路 —— `RENDERER_METHODS`、
+`reverse.rs` 字面量、前缀族；前缀族必须限定在「`reverse.rs` 可达模块」内。
+另外补了第二种前缀形态：`crate::desktop::is_desktop_method(&method)` 这种
+**判据函数**（`window:capture-self` 就在它的 match 列表里，不特判会误报成缺口）；
+而 `channel.rs` 正反混住，只收它的 `starts_with`、不整文件收字面量。
+
+**修完**：49 条，已接 39，缺口 10（该搬 8：`terminal:*` 3 / `mcp:*` 2 / `ssh:*` 2 /
+`image:generate` 1；主仓也没有 2）。
+
+**实测**：`cargo test` 286 通过（新增 `unwrap_tool_input` 四形态单测）；重跑扫描
+`cron:*` 4 条从缺口消失。**真机未验**，需在 agent 里真跑 `CronAdd`。
+
+**遗留风险**：主仓 `handleCronAdd` 走 `normalizeSchedule`（可能吃 cron 表达式字符串），
+`cron.rs` 硬要求对象 —— agent 若传字符串会撞 `schedule must be an object`，待真机确认。

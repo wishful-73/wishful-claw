@@ -105,18 +105,156 @@ for (const file of walk(join(root, 'src/runtime'), ['.cs'])) {
 }
 
 // ── 2. 壳侧接没接 ──────────────────────────────────────────────────────────
-const rustFiles = [
-  'src/tauri/src/reverse.rs',
-  'src/tauri/src/notify.rs',
-  'src/tauri/src/channel.rs',
-  'src/tauri/src/desktop/mod.rs',
-  'src/tauri/src/desktop/capture.rs',
-  'src/tauri/src/desktop/input.rs',
-  'src/tauri/src/desktop/grid.rs'
-]
-const rust = rustFiles.map((f) => readFileSync(join(root, f), 'utf8')).join('\n')
+//
+// 判据只有一个：**`reverse.rs` 里有没有一条路径能命中这个 method**。
+//
+// ## 为什么不能拿别的 `.rs` 的字面量当证据（踩过两次）
+//
+// 版一：硬编码 7 个文件（含 `channel.rs` / `notify.rs` / `desktop/*`），
+// 于是 `ssh:exec`、`notify:desktop` 这些**正向**通道的字面量被当成反向已接 ——
+// 它们走的是 `bridge.rs::handle`，跟 worker 发起的反向请求毫无关系。
+//
+// 版二：干脆扫全部 `.rs`，想把漏掉 `cron.rs` 的问题一并修掉。结果更糟 ——
+// `cron:add` / `cron:delete` / `cron:list` / `cron:update` 明明是缺口
+// （`cron.rs::handle` 只被 `bridge.rs:421` 正向调用，`reverse.rs` 里
+// **一次都没提过 cron**），却因为 `cron.rs` 里有这些字面量被洗白成「已接」。
+//
+// 两次教训是同一个：**一个 method 接没接，取决于反向入口能不能路由到它，
+// 不取决于全仓库哪个角落写过这个字符串。**
+//
+// ## 反向能接的三条路
+//
+// 1. `reverse.rs` 里的 `RENDERER_METHODS` 常量（转渲染端处理）
+// 2. `reverse.rs` 里的 `if method == "…"` / `match method` 字面量
+// 3. **前缀族**：`reverse.rs` 可达的模块里有 `starts_with("plugin:feishu:")`
+//    这类判据（`channel.rs::is_channel_tool` 就是，T-160）
+//
+// 3 必须限定在「`reverse.rs` 引用过的模块」内 —— 否则又回到版一那种污染。
+const reverseSource = readFileSync(join(root, 'src/tauri/src/reverse.rs'), 'utf8')
+
+/** `reverse.rs` 自己引用的模块（`crate::foo`），只取 `src/tauri/src/foo.rs` 存在的。 */
+const reverseModules = []
+for (const m of reverseSource.matchAll(/crate::([a-z_]+)/g)) {
+  const name = m[1]
+  if (reverseModules.includes(name)) continue
+  const candidates = [`src/tauri/src/${name}.rs`, `src/tauri/src/${name}/mod.rs`]
+  for (const rel of candidates) {
+    try {
+      readFileSync(join(root, rel))
+      reverseModules.push(name)
+      break
+    } catch {
+      /* 不是文件模块（如 `crate::desktop` 是目录），下一轮再试 */
+    }
+  }
+}
+
+/** 前缀族只在 reverse 可达模块里收 —— 加上 `reverse.rs` 自身。 */
+const reversePrefixSources = [reverseSource]
+for (const name of reverseModules) {
+  const dir = join(root, 'src/tauri/src', name)
+  const files = []
+  try {
+    // 文件模块
+    files.push(join(root, 'src/tauri/src', `${name}.rs`))
+    readFileSync(files[0])
+  } catch {
+    files.length = 0
+  }
+  if (files.length === 0) {
+    // 目录模块：`src/tauri/src/<name>/**/*.rs`
+    try {
+      files.push(...walk(dir, ['.rs']))
+    } catch {
+      continue
+    }
+  }
+  for (const file of files) {
+    try {
+      reversePrefixSources.push(readFileSync(file, 'utf8'))
+    } catch {
+      /* 读不到就跳过 */
+    }
+  }
+}
+
+/**
+ * 前缀族：`starts_with("plugin:feishu:")` 这类一条覆盖一片的写法。
+ *
+ * 只认含 `:` 或 `/` 的前缀 —— 全树实测 11 个这样的字面量，全是通道前缀
+ * （`plugin:weixin:` / `git:` / `pane:` / `update:` / `session-follow-up:`）
+ * 或非 method 的协议串（`http://` / `data:image/png;base64,`），后者不会撞上。
+ */
+const reversePrefixes = []
+for (const source of reversePrefixSources) {
+  for (const m of source.matchAll(/starts_with\(\s*"([^"]+)"\s*\)/g)) {
+    if (/[:/]/.test(m[1]) && !reversePrefixes.includes(m[1])) reversePrefixes.push(m[1])
+  }
+}
+
+/**
+ * 判据函数式的前缀族：`crate::desktop::is_desktop_method(&method)`。
+ *
+ * 除了 `starts_with`，反向路由还有第二种「一条覆盖一片」的写法 —— 把判断
+ * 收进模块里的 `is_*_method` / `handle_reverse` 函数，函数体里是字面量列表。
+ * 只看 `reverse.rs` 会把这些全判成缺口。
+ *
+ * 只对**判据函数所在的模块**收字面量，不收整个文件树：`desktop/mod.rs` 里的
+ * 字面量本来就全是反向 method（那个模块没有正向入口），而 `channel.rs` 那种
+ * 正反混住的文件靠 `starts_with` 已经是准的，不能整文件收。
+ */
+const judgeModules = new Set()
+for (const m of reverseSource.matchAll(/crate::([a-z_]+)::(?:is_[a-z_]*method|handle_reverse)\b/g)) {
+  judgeModules.add(m[1])
+}
+for (const name of judgeModules) {
+  const candidates = [`src/tauri/src/${name}.rs`, `src/tauri/src/${name}/mod.rs`]
+  for (const rel of candidates) {
+    try {
+      reversePrefixSources.push(readFileSync(join(root, rel), 'utf8'))
+      break
+    } catch {
+      /* 目录模块，下面统一处理 */
+    }
+  }
+  try {
+    for (const file of walk(join(root, 'src/tauri/src', name), ['.rs'])) {
+      reversePrefixSources.push(readFileSync(file, 'utf8'))
+    }
+  } catch {
+    /* 不是目录模块 */
+  }
+}
+
+/** 判据模块里的字面量（`"desktop:click"` 这种）也算已接。 */
+const judgeLiterals = new Set()
+for (const name of judgeModules) {
+  const files = []
+  for (const rel of [`src/tauri/src/${name}.rs`, `src/tauri/src/${name}/mod.rs`]) {
+    try {
+      files.push(readFileSync(join(root, rel), 'utf8'))
+    } catch {
+      /* 跳过 */
+    }
+  }
+  try {
+    for (const file of walk(join(root, 'src/tauri/src', name), ['.rs'])) {
+      files.push(readFileSync(file, 'utf8'))
+    }
+  } catch {
+    /* 不是目录模块 */
+  }
+  for (const source of files) {
+    for (const m of source.matchAll(/["']([a-z][a-z0-9-]*[:/][A-Za-z0-9:/\\._-]+)["']/g)) {
+      judgeLiterals.add(m[1])
+    }
+  }
+}
+
 function rustHandles(method) {
-  return rust.includes(`"${method}"`)
+  if (reverseSource.includes(`"${method}"`)) return true
+  if (judgeLiterals.has(method)) return true
+  return reversePrefixes.some((prefix) => method.startsWith(prefix))
 }
 
 // ── 3. 主仓 Electron 反向分发有没有 ────────────────────────────────────────

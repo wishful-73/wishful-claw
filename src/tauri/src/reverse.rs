@@ -297,6 +297,49 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── 定时任务（反向 `cron:*`，T-161）──
+    //
+    // 这 4 条（`add` / `update` / `delete` / `list`）的实现**早就在 `cron.rs` 里了**，
+    // 只是只有正向入口 `bridge.rs::handle` 调它 —— 反向一条都没路由。
+    // 结果是 agent 的 `CronAdd` / `CronList` 工具拿到「Tauri 壳尚未实现该反向请求」。
+    //
+    // ## 为什么要先解 `input`
+    //
+    // worker 发的是 `{ toolName, input: {…真正的工具参数…}, parameters }`
+    // （`AgentRuntimeCronExecutor.cs:55-65`），而 `cron::handle` 吃的是**扁平**参数。
+    // 主仓同一处也只做了一行解包（`cron-reverse-handler.ts:76`）：
+    //
+    // ```ts
+    // const args = (raw.input as Record<string, unknown>) ?? raw
+    // ```
+    //
+    // 注意是「**没有 `input` 就用原参数**」而不是「必须有 `input`」——
+    // 正向调用（渲染层）本来就是扁平传的，同一个 `handle` 要两边都能吃。
+    if method.starts_with("cron:") {
+        let Some(worker) = worker_slot.get().cloned() else {
+            respond_error(worker_slot, worker_id, "worker 句柄未就绪");
+            return;
+        };
+        let slot = Arc::clone(worker_slot);
+        let args = unwrap_tool_input(&request_params);
+        let channel = method.clone();
+        tauri::async_runtime::spawn(async move {
+            match crate::cron::handle(&worker, &channel, &args).await {
+                Some(Ok(result)) => respond_result(&slot, worker_id, result),
+                // `cron::handle` 的业务失败都自己回 `{ error }` 了，`Err` 是意外路径。
+                // 仍然接住 —— 不回执会让 worker 那句 await 永久挂住。
+                Some(Err(error)) => respond_error(&slot, worker_id, &error),
+                // 不在 `cron.rs` 的 match 表里（比如将来新加的 `cron:xxx`）。
+                None => respond_error(
+                    &slot,
+                    worker_id,
+                    &format!("cron 方法尚未实现：{channel}"),
+                ),
+            }
+        });
+        return;
+    }
+
     // ── 其余两路（主进程 method）尚未实现 ──
     //
     // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，
@@ -485,4 +528,82 @@ fn respond_result(worker_slot: &Arc<OnceLock<Arc<Worker>>>, worker_id: MpValue, 
             log_line(&format!("成功回执发送失败: {e}"));
         }
     });
+}
+
+/// 剥掉 worker 的工具调用外壳，取出真正的工具参数。
+///
+/// ## 形状
+///
+/// worker 的各个 executor 发反向请求时统一包一层：
+///
+/// ```text
+/// { toolName: "CronAdd", input: { name, prompt, schedule }, parameters?: {…} }
+/// ```
+///
+/// 而 `cron::handle` 这类**正反两用**的实现吃的是扁平参数（正向是渲染层直接传的）。
+///
+/// ## 判据
+///
+/// **有 `input` 且是 Map 就用它，否则用原参数**。两点都不能省：
+///
+/// - 写成「必须有 `input`」⇒ 正向调用（本来就扁平）会被挡掉；
+/// - 写成「`input` 存在就用」⇒ 碰到 `input: null` 会拿到 Nil，
+///   然后所有字段校验一起报「缺参数」，看不出真原因。
+///
+/// 与主仓 `cron-reverse-handler.ts:76` 的 `(raw.input ?? raw)` 同一个意思。
+fn unwrap_tool_input(params: &MpValue) -> MpValue {
+    if let MpValue::Map(entries) = params {
+        for (key, value) in entries {
+            if key.as_str() == Some("input") && matches!(value, MpValue::Map(_)) {
+                return value.clone();
+            }
+        }
+    }
+    params.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回归闸：worker 的工具调用外壳必须被剥掉（T-161）。
+    ///
+    /// 判据错的两种后果，都只在真机跑 agent 时才暴露：
+    /// - 没剥 ⇒ `cron::handle` 收到 `{ toolName, input }`，所有字段校验报缺参数，
+    ///   文案是「name / prompt / schedule are required」，看着像模型没传对，
+    ///   实际是壳没解包；
+    /// - 剥过头（`input` 不是对象也剥）⇒ 正向的扁平调用会被切坏。
+    #[test]
+    fn unwrap_tool_input_strips_input_but_keeps_flat_calls() {
+        // ① worker 形态：剥出 input
+        let wrapped = MpValue::Map(vec![
+            (MpValue::from("toolName"), MpValue::from("CronAdd")),
+            (
+                MpValue::from("input"),
+                MpValue::Map(vec![(MpValue::from("name"), MpValue::from("日报"))]),
+            ),
+        ]);
+        assert_eq!(
+            unwrap_tool_input(&wrapped),
+            MpValue::Map(vec![(MpValue::from("name"), MpValue::from("日报"))])
+        );
+
+        // ② 正向形态：本来就是扁平的，原样返回
+        let flat = MpValue::Map(vec![(MpValue::from("name"), MpValue::from("日报"))]);
+        assert_eq!(unwrap_tool_input(&flat), flat);
+
+        // ③ `input` 不是对象 ⇒ 不剥。剥了会得到一个 Nil 或字符串，
+        //    后续字段校验一律报缺参数，掩盖真原因。
+        let bad = MpValue::Map(vec![
+            (MpValue::from("input"), MpValue::Nil),
+            (MpValue::from("name"), MpValue::from("日报")),
+        ]);
+        assert_eq!(unwrap_tool_input(&bad), bad);
+
+        // ④ 标量参数（`cron:delete` 正向传裸 id 的兼容形态）原样返回
+        assert_eq!(
+            unwrap_tool_input(&MpValue::from("job-1")),
+            MpValue::from("job-1")
+        );
+    }
 }

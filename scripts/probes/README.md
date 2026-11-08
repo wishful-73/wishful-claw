@@ -47,6 +47,7 @@
 | `post-fix-{longrun,settle}.mjs` | 修复后稳定性复验 |
 | `perf-measure-probe.mjs` / `measure-*.mjs` | React `performance.measure` 累积（T-089） |
 | `rss-truth.mjs` / `proc-tree.mjs` / `proc-tree.ps1` | 进程树与真实 RSS |
+| `idle-soak.mjs` | **空闲挂机**会不会自己涨（区别于 `stress-*` 的加压）。按分钟级长跑，判 managed / LOH / private 三线漂移 |
 
 ### IPC / 通道
 | 脚本 | 用途 |
@@ -59,6 +60,8 @@
 | `db-msgpack-route-check.mjs` | `:msgpack` 通道是否真穿到 worker |
 | `ipc-{payload,bigpayload,percall,only}-test.mjs` | 载荷放大与单次调用成本 |
 | `big-payload-test.mjs` / `payload-correlation-test.mjs` | 大载荷相关性 |
+| `channel-runtime-probe.mjs` | **渠道读路径**：`plugin:list` / `status` / `settings-get` / `list-providers` 逐条打。只读，不改配置（T-153） |
+| `channel-write-probe.mjs` | **渠道写路径**：写 → 读回比对 → 还原 → 复核。带 dev 数据目录安全闸，非 `-dev` 直接拒绝执行（T-153） |
 
 ### 功能面验证
 | 脚本 | 用途 |

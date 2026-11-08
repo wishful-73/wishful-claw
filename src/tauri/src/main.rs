@@ -67,6 +67,13 @@ use tauri::{Emitter, Manager};
 const DATA_DIR_NAME: &str = ".wishful-claw-tauri";
 const DEV_DATA_DIR_NAME: &str = ".wishful-claw-tauri-dev";
 
+/// 正式发行版（Electron，装在 `C:\Program Files\WishfulClaw`）的数据目录。
+///
+/// **本仓的 Rust 壳永远不许落到这里** —— 它不是正式版的替代品，只是个验证壳，
+/// 两者同时打开同一个 `index.db` 的代价（WAL 串行、数据竞争、日志混写）远比
+/// 启动失败难查。这个常量存在的唯一用途，就是让守卫能**认出**正式库。
+const PROD_DATA_DIR_NAME: &str = ".wishful-claw";
+
 /// 进程级单实例锁。持有到进程退出（`_guard` 由 `main` 持有）。
 ///
 /// 为什么必须有：两个壳实例同时开同一个 `index.db` 时，SQLite 的 WAL 写事务会串行化，
@@ -220,6 +227,47 @@ fn main() {
         };
         std::env::set_var("WISHFULCLAW_DATA_DIR", &dev_dir);
         std::env::set_var("WISHFULCLAW_PROJECT_DIR", DEV_DATA_DIR_NAME);
+    } else {
+        // T-165（2026-11-08）：prod 分支原来什么都不设，于是「从正式版派生的终端里
+        // 直接双击打包版 exe」会原样继承 `WISHFULCLAW_DATA_DIR=C:\Users\<user>\.wishful-claw`
+        // —— 壳和 worker 一起落到正式库上，还会静默改它的 WAL。实测坐实过一次：
+        // 装好的包一开，正式库的 `index.db-shm` mtime 就跟着动。
+        //
+        // 规则与 dev 一致：隔离目录是物理隔离的一部分，不能被继承来的变量旁路。
+        // 区别只在后果 —— dev 直接拒绝启动（那是开发路径，坏了立刻要知道），
+        // prod 改写回自己的目录并留痕（用户双击就该能起来，不该看见一个退出码）。
+        let inherited = std::env::var("WISHFULCLAW_DATA_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(std::path::PathBuf::from);
+        let own_dir = match home_dir() {
+            Some(home) => home.join(DATA_DIR_NAME),
+            None => std::path::PathBuf::from(DATA_DIR_NAME),
+        };
+
+        let chosen = match inherited {
+            // 显式指定到别处（临时目录、测试库）是有意行为，尊重。
+            Some(dir) if !is_prod_library(&dir) => dir,
+            Some(dir) => {
+                if std::env::var("WISHFULCLAW_ALLOW_SHARED_DATA_DIR").as_deref() == Ok("1") {
+                    eprintln!(
+                        "[shell] 警告：数据目录指向正式库 {}，但 WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1，按原样使用。",
+                        dir.display()
+                    );
+                    dir
+                } else {
+                    eprintln!(
+                        "[shell] 数据目录被继承到正式库 {}，改写为 {}。\
+                         本仓的壳（含装出来的包）只用自己的库；真要共库请设 WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1。",
+                        dir.display(),
+                        own_dir.display()
+                    );
+                    own_dir
+                }
+            }
+            None => own_dir,
+        };
+        std::env::set_var("WISHFULCLAW_DATA_DIR", &chosen);
     }
 
     // T-051（2026-11-05）：**由启动方声明实例身份**，worker 侧据此拒绝越界。
@@ -237,6 +285,20 @@ fn main() {
     );
 
     let data_dir = resolve_data_dir(is_dev);
+
+    // T-165（2026-11-08）：**无条件**把解析结果写回环境，不区分 dev / prod。
+    //
+    // 原来只有 is_dev 分支 set_var，prod 什么都不设，于是打包版出现两条分叉：
+    //   壳自己用 ~/.wishful-claw-tauri（resolve_data_dir 的返回值）
+    //   worker 继承不到变量 → C# 回落默认 ~/.wishful-claw（**正式库**）
+    // 实测后果：装出来的包一打开就打到正式库，index.db-shm 的 mtime 跟着动，
+    // 同时 db/initialize 报 TypeInitialization_Type_NoTypeAvailable，
+    // 会话与消息一条都写不进去。
+    //
+    // 位置必须在 resolve_data_dir **之后**：这里的值才是最终权威值，
+    // 前面 dev 分支的 override、prod 的默认值都已经结算完了。
+    std::env::set_var("WISHFULCLAW_DATA_DIR", &data_dir);
+    std::env::set_var("WISHFULCLAW_PROJECT_DIR", project_dir);
 
     // 日志尽早初始化：启动阶段（找 worker、连 pipe、建窗口）恰恰是最需要留痕的一段，
     // 晚一步就等于把失败现场丢了。
@@ -999,30 +1061,67 @@ fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
         }
     };
 
-    // T-044（2026-11-05）：dev 模式下踩到正式库就直接拒绝启动。
+    // 兜底守卫（T-044 建立，T-165 修正）：解析结果**一律不许**是正式库。
     //
-    // 前面已经强制把 `WISHFULCLAW_DATA_DIR` 覆盖成隔离目录，理论上走不到这里；
-    // 但这条守卫值得留着 —— 一旦哪天顺序又被调回去，或者有人加了别的分支，
-    // 结果不是「悄悄读写 838 MB 的真实会话」，而是一行明确的错误。
-    // 两个壳同时打开同一个 index.db 的代价（WAL 串行、偶发卡顿、数据竞争）
-    // 比启动失败难查得多。
-    if is_dev {
-        if let Some(home) = home_dir() {
-            let real_dir = home.join(DATA_DIR_NAME);
-            if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&dir), std::fs::canonicalize(&real_dir)) {
-                if a == b {
-                    eprintln!(
-                        "[shell] 拒绝启动：dev 模式解析到正式数据目录 {}。\
-                         这是隔离失效的信号，请检查 WISHFULCLAW_DATA_DIR / WISHFUL_CLAW_DEV_DATA_DIR。",
-                        dir.display()
-                    );
-                    std::process::exit(2);
-                }
-            }
+    // T-044 当年写的是 `home.join(DATA_DIR_NAME)` —— 那比的是 `.wishful-claw-tauri`，
+    // 跟正式库 `.wishful-claw` 根本不是同一个目录，**守卫等于没有**。一直在生效的
+    // 只是 main 里那道「dev 主动覆盖环境变量」，它挡不住 prod，也挡不住有人
+    // 显式把 `WISHFUL_CLAW_DEV_DATA_DIR` 设成正式库路径。
+    //
+    // 现在改成比 `PROD_DATA_DIR_NAME`，并且 dev / prod 都拦：
+    //   dev  ⇒ 拒绝启动。开发路径踩正式库是隔离失效的明确信号，必须立刻知道。
+    //   prod ⇒ 改写回自己的目录。用户双击就得能起，不能弹一个退出码。
+    //
+    // 比的是「目录是否等价」而不是 canonicalize 成功与否 —— 正式库可能压根不存在
+    // （没装正式版），而守卫恰恰要在那种时候也生效。
+    if is_prod_library(&dir) {
+        let own_name = if is_dev { DEV_DATA_DIR_NAME } else { DATA_DIR_NAME };
+        let own_dir = match home_dir() {
+            Some(home) => home.join(own_name),
+            None => std::path::PathBuf::from(own_name),
+        };
+        if is_dev {
+            eprintln!(
+                "[shell] 拒绝启动：dev 模式解析到正式数据目录 {}。\
+                 这是隔离失效的信号，请检查 WISHFULCLAW_DATA_DIR / WISHFUL_CLAW_DEV_DATA_DIR。",
+                dir.display()
+            );
+            std::process::exit(2);
         }
+        eprintln!(
+            "[shell] 解析到正式库 {}，改用 {}。",
+            dir.display(),
+            own_dir.display()
+        );
+        return own_dir;
     }
 
     dir
+}
+
+/// 这个路径是不是正式发行版的数据目录。
+fn is_prod_library(dir: &std::path::Path) -> bool {
+    match home_dir() {
+        Some(home) => same_path(dir, &home.join(PROD_DATA_DIR_NAME)),
+        None => false,
+    }
+}
+
+/// 两个路径是否指向同一目录。
+///
+/// 能 canonicalize 就用它（大小写、`..`、短名都归一到真实路径），失败就退化成
+/// 字符串归一（反斜杠统一 + 去尾部斜杠 + 小写）。不能因为「路径还不存在」就
+/// 放过 —— 继承来的正式库路径在没装正式版的机器上正是这个状态。
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    fn norm(p: &std::path::Path) -> String {
+        let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        resolved
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+    norm(a) == norm(b)
 }
 
 fn home_dir() -> Option<std::path::PathBuf> {

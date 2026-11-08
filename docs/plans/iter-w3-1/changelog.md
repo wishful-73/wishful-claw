@@ -681,3 +681,50 @@ release 2m53s 出 exe **10.90 MB**，NSIS 安装器 **33.78 MiB**。
 **要如实说的**：dev 库那 57 个会话大多是「容量闸测试第 N 轮」造数，
 数据能读能显示但内容没实用价值。真要日常用还是 `--from=prod --i-backed-up`。
 
+
+### 20:35 T-165：打包版功能链路是断的 —— 数据目录隔离在 prod 分支有洞
+
+T-164 验到「能起、能渲染、ping 通」就写了「装机版可用」。接着验真正的功能链路
+（发消息 → agent 干活 → 落库），三条全断：库不动、`sessions=0`、设置页报
+`DB initialization failed: TypeInitialization_Type_NoTypeAvailable`。
+
+**当时的判断「前端根本没发出 IPC」是错的。** IPC 一直是通的，只是写进了另一个库。
+
+三个缺陷其实是同一个根因：
+
+1. `main.rs` 只有 `is_dev` 分支 `set_var`，prod 什么都不设 ⇒ 从正式版派生的终端里
+   起打包版，原样继承 `WISHFULCLAW_DATA_DIR=~/.wishful-claw`，而 `resolve_data_dir`
+   是环境变量优先 ⇒ 壳和 worker 一起打到**正式库**（965 MB，正式版正在用）。
+2. `worker.rs` 的注释写着「靠继承带过去」—— 这个假设让分叉变成静默的，
+   唯一信号是一句跟目录毫无关系的 `TypeInitialization_Type_NoTypeAvailable`。
+3. **T-044 那条守卫比错了对象**：拿 `home.join(DATA_DIR_NAME)` 的
+   `.wishful-claw-tauri` 去比，跟自己比永远不相等，而且只包在 `if is_dev` 里。
+   也就是说这道兜底**一天都没生效过**，真正在挡的只有 main 里那道 dev 主动覆盖。
+
+**修法**：prod 分支补上覆盖（规则与 dev 对齐，差别只在后果：dev 拒绝启动、
+prod 改写留痕）；新增 `PROD_DATA_DIR_NAME` 常量让守卫能**认出**正式库，dev/prod 都拦；
+`worker.rs` 改成显式 `.env()` 三个变量、缺了就记一条。逃生舱沿用 C# 侧同名的
+`WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1`（**未实测**，验它就要真打开正式库）。
+
+**验证条件故意用最脏的那种**：当前 shell 本身就继承着正式库路径，不清直接起。
+结果 stderr 一句话交代改写，worker 的 AOT 二进制 DB 初始化一次过
+（52 DDL + FTS + 迁移），`db/initialize` 返回 tauri 库、`success:true`，
+功能链路三条判定全绿、3 秒拿到回复。
+
+**顺带定性**：`TypeInitialization_Type_NoTypeAvailable` 是缺陷 1 的次生症状，
+不是独立的 AOT 问题 —— 同一个二进制换个库就好了，trim/provier 方向不用再查。
+
+**正式库有没有被写脏**：直接查两库 `messages` 表找三次发送的特征串 ——
+正式库 8203 条里只命中 1 条，且是 assistant 回复正文里**引用了**这句话；
+tauri 库 5 条，时间戳与三次发送一一对应。另外关掉实例静置 90 秒，
+正式库 `index.db` / `index.db-shm` 的 mtime 纹丝不动。
+
+**探针也修了**：`pkg-functional-check.mjs` 的「回复出现」判据原来是
+「全 body 含预期文本 **且** 全 body 不含用户原话」，而用户原话本身就是那句预期文本、
+永远躺在历史里 ⇒ 第二条件恒为假 ⇒ 通了也报 ❌。这个假阴性让缺陷 1 多藏了一轮。
+改成只看最后一个 `[data-message-id]` 节点。选择器也踩了一个坑：
+`[class*="message"]` 只命中 1 个 —— 那是个 SVG，`className` 是 `SVGAnimatedString`。
+
+**教训**：`T-044` 那种「守卫写了但比错对象」比没有守卫更坏 —— 它让人以为有兜底，
+于是别处（比如 prod 分支）就不再设防。守卫必须有一条反向验证：把它该拦的东西
+真的塞进去，看它拦不拦。

@@ -203,6 +203,50 @@ CDP 直连读数（`scripts/probes/cdp-eval.mjs --port 9336`）：
 
 安装器产物：`Wishful Work_1.0.6_x64-setup.exe` **33.78 MiB**。
 
+### 4.5 2026-11-08 补验：功能链路（发消息 → 回复 → 落库）
+
+4.4 只验到 `ping()` 通。**IPC 通不等于能用** —— T-164 就是在这里收的尾，
+结果下一轮发现整个功能链路是断的（见 T-165）。这节补上真正的验收。
+
+```powershell
+# 前提：exe + worker/ + sidecar/ 已按安装布局摆在源码树外，
+# 启动时带 WISHFUL_CLAW_CDP_PORT=<port>
+node scripts/probes/pkg-functional-check.mjs <port>
+```
+
+判据三条，缺一不可：
+
+| 判定 | 判据 | 说明 |
+|---|---|---|
+| 回复出现 | 最后一个 `[data-message-id]` 节点含预期文本 | 别用全 body 匹配，分不清谁说的 |
+| 消息落库 | 消息数增量 > 0 | 直接读 `index.db`，不信前端状态 |
+| 后端建会话 | worker `sessions > 0` | `sessionCount` 来自 T-039 观测通道 |
+
+实测输出（3 秒拿到回复）：
+
+```
+回复出现      ✅
+消息落库      ✅ +2 条
+后端建会话    ✅ sessions=1
+消息节点      13 条（渲染层）
+
+✅ 打包版功能链路通：发消息 → 模型回复 → 落库 → 后端建会话
+```
+
+#### 三个会让这步假失败的坑
+
+**① exe 必须在源码树外。** `WishfulClawDataDir` 的源码树判据会让树内的 exe 永远判成
+`is_dev=true`，那样验的不是装机路径。
+
+**② 继承来的 `WISHFULCLAW_DATA_DIR` 要看清落点。** T-165 之后壳会主动改写
+（见 T-165），stderr 会有一行 `[shell] 数据目录被继承到正式库 …，改写为 …`。
+看到这行是**正常**的；没这行也没事（说明本来就没污染）。但要确认 worker 的日志里
+`dbPath=` 与壳的目录一致 —— 两边分叉时，`db/initialize` 只会回一句
+`TypeInitialization_Type_NoTypeAvailable`，跟目录毫无关系，极易误判成 AOT 问题。
+
+**③ 探针选择器。** `[class*="message"]` 在本仓渲染层只命中 1 个 SVG
+（`className` 是 `SVGAnimatedString`），正确选择器是 `[data-message-id]`。
+
 
 ---
 

@@ -94,8 +94,30 @@ impl Worker {
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
 
-        // 数据目录 / 项目目录 / 日志级别由 main.rs 设进本进程环境，这里靠继承带过去
-        // —— 与 Electron 侧把变量塞进 spawn env 等价，C# 一个字不用改。
+        // T-165（2026-11-08）：**显式**喂环境，不再靠「父进程设过、子进程自然继承」这个假设。
+        //
+        // 这个假设已经咬过一次：main.rs 只在 dev 分支 set_var，prod 分支没设，
+        // 于是打包版 worker 回落到 ~/.wishful-claw（**正式库**），壳自己却在
+        // ~/.wishful-claw-tauri —— 两边分叉，而且全程静默，只在 db/initialize 的
+        // 返回值里露出一句看不懂的 TypeInitialization_Type_NoTypeAvailable。
+        //
+        // 现在从本进程环境读回来再显式 env 一次：值仍来自 main.rs 的统一结算点，
+        // 但「worker 到底拿到了什么」在这一行是一目了然的，不用跨文件推断。
+        // 缺了就记一条 —— 宁可日志吵，也不要静默落到别的库上。
+        for key in [
+            "WISHFULCLAW_DATA_DIR",
+            "WISHFULCLAW_PROJECT_DIR",
+            "WISHFULCLAW_INSTANCE_KIND",
+        ] {
+            match std::env::var(key) {
+                Ok(value) => {
+                    cmd.env(key, &value);
+                }
+                Err(_) => log_line(&format!(
+                    "[worker] 环境缺失 {key} —— worker 会回落到 C# 默认目录，可能与壳分叉"
+                )),
+            }
+        }
 
         let child = cmd
             .spawn()

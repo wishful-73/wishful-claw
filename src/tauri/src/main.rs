@@ -16,6 +16,7 @@
 mod agent_changes;
 mod bridge;
 mod brand;
+mod channel;
 mod clipboard;
 mod cron;
 mod desktop;

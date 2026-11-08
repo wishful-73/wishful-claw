@@ -411,6 +411,14 @@ async fn dispatch(
     if let Some(result) = crate::skills::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
+    // 渠道配置层（T-153）：`plugin:list` / `add` / `update` / `remove` /
+    // `settings-get` / `settings-set` / `list-providers`。
+    // 这些只读写 worker 的 `plugins.json`，不需要渠道运行时，所以能在壳里做完。
+    // 必须早于兜底 —— 否则会被猜成 `plugin/list`，worker 零注册，
+    // 表现是整个渠道面板打不开（实测抛「channel 在壳侧没有实现」）。
+    if let Some(result) = crate::channel::handle(&state.worker, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     // 插件视图窗口（T-084）：点侧边栏里插件声明的 views[] 要真开一个窗口。
     // 必须早于兜底 —— 否则会被猜成 `plugin/open`，worker 零注册，
     // 表现是点了毫无反应（渲染层 `result` 是 undefined，连 toast 都不弹）。

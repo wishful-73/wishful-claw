@@ -167,15 +167,29 @@ sidecar 只需通过 Tauri 壳的 IPC 转一次。代价是多一跳，但每跳
 
 ## 三、工作量拆解
 
+> **2026-11-08 更新**：T-153 已把**配置层 7 条**通道在 Rust 壳里做完
+> （`plugin:list` / `add` / `update` / `remove` / `settings-get` / `settings-set` /
+> `list-providers`），实测读路径全通、写路径落库正常。
+>
+> 这对 sidecar 的影响是**范围收窄**：sidecar 只需要管运行时层
+> （`start` / `stop` / 真实 `status` / `exec` / `sessions:*` / `stream:*` /
+> `weixin:login-*` / `feishu:*`），**不再需要搬运配置 CRUD**。
+> 步骤 3 的 "与 Tauri 壳的 IPC 桥" 因此少了约 1/3 的通道面。
+>
+> 反过来看，T-153 也验证了一条重要事实：**壳直连 worker 拿到的配置数据
+> 与 Electron 侧逐字节等价**（`readChannelPlugins()` 内部本来就是
+> `channel/config-list`）。sidecar 若也要读配置，同样可以直接走壳的
+> `worker:request` 转发，不必自建存储。
+
 | 步骤 | 内容 | 估 |
 |---|---|---:|
 | 0 | ~~worker 客户端（直连）~~ **已证不可行**，见上 | ~~0.5 天~~ |
 | 1 | sidecar ↔ 壳 的 worker 转发桥（走 `worker:request`） | 1 天 |
 | 2 | Electron 适配层（两行）+ 懒启动/退出 | 0.5 天 |
-| 3 | sidecar 进程入口 + 与 Tauri 壳的 IPC 桥（`plugin:exec` 等） | 1.5 天 |
+| 3 | sidecar 进程入口 + 与 Tauri 壳的 IPC 桥（`plugin:start/stop/exec` 等运行时通道） | 1 天（原 1.5，配置层已由 T-153 消化） |
 | 4 | 打包集成（`tauri.conf.json` resources + 构建脚本） | 1 天 |
 | 5 | 真机验收（飞书扫码 → 收消息 → 回复；微信同） | 1 天 |
-| | **合计** | **~5 天** |
+| | **合计** | **~4.5 天** |
 
 比初版估算多 0.5 天：直连方案作废，多了一层转发桥。
 

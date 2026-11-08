@@ -728,3 +728,36 @@ tauri 库 5 条，时间戳与三次发送一一对应。另外关掉实例静�
 **教训**：`T-044` 那种「守卫写了但比错对象」比没有守卫更坏 —— 它让人以为有兜底，
 于是别处（比如 prod 分支）就不再设防。守卫必须有一条反向验证：把它该拦的东西
 真的塞进去，看它拦不拦。
+
+### 21:0x T-166：`e_sqlite3.dll` 从来没进过安装包 —— 上面那条「次生症状」的定性撤回
+
+T-165 收尾时我写过一句「`TypeInitialization_Type_NoTypeAvailable` 是数据目录缺陷的次生症状，
+trim/provider 方向不用再查」。**这句只对了一半，另一半是错的。**
+
+真装一次（`/S` → `%LOCALAPPDATA%\Wishful Work`）之后报错依旧，而日志里的 `dbPath`
+已经是正确的 `.wishful-claw-tauri\index.db` —— 目录对了，错的是别的东西。
+
+产物清单一列就清楚了：`worker/WishfulClaw.Worker.exe` 18.49 MB 在，`e_sqlite3.dll` 1.89 MB 不在。
+`tauri.conf.json` 的 `bundle.resources` 只映射了 exe。AOT 把托管部分全打进 exe，
+但 `SQLitePCLRaw` 的 native 库是外置的 —— 少了它，`SqliteConnection` 的静态构造跑不起来，
+报错却完全指向别处。
+
+**为什么 T-165 会把它算成次生症状**：那次验证用的是 `Copy-Item -Recurse` 手工铺目录，
+整目录拷贝**顺带把 dll 带上了**。一个动作改了两个变量，因果看着完美，其实归错了。
+这是本项目第二次栽在「手工验证 ≠ 真实路径」上（T-148 记过同类）。
+
+**修法**：`bundle.resources` 补 dll 映射（现 4 条）；`build-tauri.mjs` 加构建期硬校验 ——
+扫 `resources/worker/` 与 `resources/sidecar/` 下每个文件，逐个核对是否出现在映射源里，
+漏一个就 fail。反向验证过：临时删掉映射，构建直接报
+「bundle.resources 漏了 1 个文件：worker/e_sqlite3.dll」。
+
+**为什么必须放构建期**：这个缺陷的表现是「装完之后某个功能悄悄不工作」，
+报错又指向无关方向（我为它多查了一轮数据目录）。装机后发现的代价最高。
+
+**顺带记安装器的两个坑**：① NSIS `/S` 会沿用注册表里的 `InstallLocation`，
+残留键能把包装进**源码树内部**（那里还会被源码树判据判成 dev，验的就不是装机行为）；
+② 卸载不删 `HKCU\Software\wishfulwork\<产品名>`，不清这个键重装还是回旧位置。
+正确顺序：卸载 → 删注册表键 → 重装。
+
+**验收口径改了**：此后装机验证一律「真装 + 清空 `WISHFULCLAW_*` 环境变量后启动」，
+不再接受「铺目录能跑」作为结论。

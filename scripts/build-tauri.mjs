@@ -43,7 +43,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -104,6 +104,35 @@ if (workerMB < 5) {
       '  JIT 版依赖本机 .NET 11 运行时，装到别人电脑上会直接起不来。'
   )
 }
+
+// ── 硬校验：resources/ 下每个文件都必须在 bundle.resources 里映射 ──────
+//
+// T-166（2026-11-08）血的教训：`e_sqlite3.dll` 从来没进过安装包。
+// worker 是 AOT 自包含的，exe 本身能起来，但 SQLitePCLRaw 的 **native 库是外置的**，
+// 缺了它 DB 初始化会抛 `TypeInitialization_Type_NoTypeAvailable` —— 一句跟「少了个 dll」
+// 毫无关系的话。我为这句话查了两轮数据目录，第二次才发现真正原因。
+//
+// 校验必须放构建期，不能靠装机后发现：装到一半才炸，代价最贵，而且现象会指向错误方向。
+const tauriConf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+const mapped = Object.keys(tauriConf.bundle?.resources ?? {}).map((k) =>
+  k.replace(/\\/g, '/')
+)
+const uncovered = []
+for (const dir of ['worker', 'sidecar']) {
+  const abs = join(REPO, 'resources', dir)
+  if (!existsSync(abs)) continue
+  for (const f of readdirSync(abs)) {
+    const rel = `${dir}/${f}`
+    if (!mapped.some((k) => k.endsWith(rel))) uncovered.push(rel)
+  }
+}
+if (uncovered.length) {
+  fail(
+    `bundle.resources 漏了 ${uncovered.length} 个文件：${uncovered.join(', ')}\n` +
+      '  这些文件不会进安装包，装机后才会以「跑不起来」的形式暴露。'
+  )
+}
+log(`bundle.resources 覆盖校验通过（${mapped.length} 条映射）`)
 
 // ── 步骤 2：sidecar（渠道运行时）─────────────────────────────────────
 // 必须在 tauri build 之前 —— resources 是构建时快照，先打包后补文件不会进安装包。

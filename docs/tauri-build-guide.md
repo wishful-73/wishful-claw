@@ -85,7 +85,10 @@ error[E0599]: no method named `open_devtools` found for reference `&tauri::Webvi
 ```json
 "bundle": {
   "resources": {
-    "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe"
+    "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe",
+    "../../resources/worker/e_sqlite3.dll":          "worker/e_sqlite3.dll",
+    "../../resources/sidecar/runtime.mjs":           "sidecar/runtime.mjs",
+    "../../resources/sidecar/node.exe":              "sidecar/node.exe"
   }
 }
 ```
@@ -99,6 +102,29 @@ dir.join("worker").join(exe_name)   // exe同级/worker/
 路径对不上，装完启动就是「找不到 worker」，界面能开但一发消息就废。
 
 > `resources` 的 key 是相对 **`tauri.conf.json` 所在目录**（`src/tauri`），所以是 `../../resources/...`。
+
+### AOT ≠ 无外置依赖：`e_sqlite3.dll` 必须单独列出
+
+**T-166 的血账。** AOT 把托管代码全打进 exe，但 `SQLitePCLRaw` 的 native 库是外置文件。
+`bundle.resources` 漏了它，装完之后 worker 一起来就抛：
+
+```
+DbClient: initialization FAILED at dbPath=...\.wishful-claw-tauri\index.db
+error=TypeInitializationException: TypeInitialization_Type_NoTypeAvailable
+   at Microsoft.Data.Sqlite.SqliteConnection..ctor(String)
+```
+
+报错**一个字都不提少了 dll**，看起来像 trim / AOT / 数据目录问题 —— 我因此白查了两轮目录。
+
+防复发：`build-tauri.mjs` 在构建期做覆盖校验，扫 `resources/worker/` 与
+`resources/sidecar/` 下的每个文件，逐个核对是否出现在映射源路径里，漏一个直接 fail：
+
+```
+[build:tauri] 失败：bundle.resources 漏了 1 个文件：worker/e_sqlite3.dll
+  这些文件不会进安装包，装机后才会以「跑不起来」的形式暴露。
+```
+
+**给 `resources/` 加新文件时，必须同步加映射**，否则构建过不去 —— 这是有意的。
 
 ---
 
@@ -114,12 +140,18 @@ $target = "$env:TEMP\wishful-work-install-test"
 & "$PWD\.wishful-claw\build-check\release\bundle\nsis\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
 ```
 
-装完**必须亲眼看到这两个文件**：
+装完**必须亲眼看到这四个文件**：
 
 ```
-<target>\wishful-work.exe                      10.72 MB
-<target>\worker\WishfulClaw.Worker.exe         18.47 MB   ← 这一条是 bundle.resources 生效的证据
+<target>\wishful-work.exe                      10.90 MB
+<target>\worker\WishfulClaw.Worker.exe         18.49 MB   ← bundle.resources 生效的证据
+<target>\worker\e_sqlite3.dll                   1.89 MB   ← 少了它 DB 起不来（T-166）
+<target>\sidecar\runtime.mjs + node.exe        87.4  MB   ← 渠道运行时
 ```
+
+> **`/D=` 只对全新安装可靠。** 机器上已有安装记录时，NSIS 会沿用注册表里的
+> `HKCU\Software\wishfulwork\<产品名>` → `InstallLocation`，静默装完**退出码 0 但装到旧路径**
+> （曾经装进源码树内部，还被源码树判据当成 dev）。顺序：卸旧 → 删注册表键 → 再装。
 
 ### 4.2 从安装目录启动，查日志三行
 
@@ -300,6 +332,8 @@ Remove-Item "$root\nsis-3.13" -Recurse -Force
 | `no method named open_devtools` | release 不带 devtools feature | 用 `#[cfg(feature = "devtools")]` 包起来 |
 | `failed to bundle: timeout: global` | NSIS 下载超时 | 手动塞 `%LOCALAPPDATA%\tauri\NSIS`（§5） |
 | 装完启动能开界面，一发消息就废 | worker 没进包 | 查 `<安装目录>\worker\` 有没有 exe；查 `bundle.resources` 目标路径 |
+| 界面正常但 `DB initialization failed: TypeInitialization_Type_NoTypeAvailable` | `<安装目录>\worker\` 缺 `e_sqlite3.dll`（AOT 的 native 库不外置进 exe） | 对照构建机 `resources/worker/` 列产物；`bundle.resources` 补映射（§3） |
+| `/S` 装完退出码 0，目标目录却没出现 | 沿用注册表旧 `InstallLocation` | 卸旧 → 删 `HKCU\Software\wishfulwork` → 重装（§4.1） |
 | 装完白屏 | 缺 `custom-protocol`，去连 devUrl 了 | 查日志 `is_dev` 是不是 `false` |
 | `cargo build` 报文件占用 | 运行中的 exe 锁住了 | 默认已用 `CARGO_TARGET_DIR` 绕开；或先停 dev 壳 |
 | 构建成功但 exe 只有 19 MB（旧数据） | 前端带了 sourcemap | 用 `build:frontend:tauri` 别用 `:map` |

@@ -215,6 +215,21 @@ const FLUSH_INTERVAL_MS: u64 = 30_000;
 /// **全是同步阻塞**的（Windows 上要抢剪贴板锁），放进 async 运行时会堵住
 /// 执行器上的其它任务。一个专用线程最省事，也最容易推理。
 pub fn install_capture(app: AppHandle) {
+    // T-185 二分开关：这三条线程是壳里唯一高频调 Win32 的代码
+    // （文本 250 ms / 图片 1 s / 落盘 30 s），也是「启动后静默 60 秒崩溃」的
+    // 头号嫌疑之一 —— 崩溃那一刻壳已经 60 秒没有任何业务日志。
+    // 设 `WISHFUL_CLAW_DISABLE_CLIPBOARD_CAPTURE=1` 可整块关掉，
+    // 用来一次性摘清「是不是剪贴板」。默认开，不影响正常使用。
+    if std::env::var("WISHFUL_CLAW_DISABLE_CLIPBOARD_CAPTURE")
+        .map(|v| !v.trim().is_empty() && v.trim() != "0")
+        .unwrap_or(false)
+    {
+        crate::log::log_from(
+            "clipboard",
+            "捕获线程被 WISHFUL_CLAW_DISABLE_CLIPBOARD_CAPTURE 关闭（T-185 二分用）",
+        );
+        return;
+    }
     let Some(state) = app.try_state::<crate::bridge::AppState>() else {
         crate::log::log_from("clipboard", "AppState 未就绪，捕获线程未启动");
         return;

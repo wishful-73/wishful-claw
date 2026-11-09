@@ -51,6 +51,8 @@ mod shortcuts;
 mod single_instance;
 mod sidecar;
 mod skills;
+mod ssh;
+mod startup_trace;
 mod sysinfo_channel;
 mod updater;
 mod tray;
@@ -314,6 +316,11 @@ fn main() {
     // 日志尽早初始化：启动阶段（找 worker、连 pipe、建窗口）恰恰是最需要留痕的一段，
     // 晚一步就等于把失败现场丢了。
     log::init(&data_dir);
+
+    // T-185：启动期打点。必须在 `log::init` 之后 —— 打点唯一的价值是落盘，
+    // 只在 stdout 上等于关掉终端就没了。装在这里能覆盖到「建窗口 / 连 worker /
+    // 首屏 IPC」全部阶段，而这三段正是崩溃窗口（+70~80s）所在。
+    startup_trace::install();
 
     if std::env::var("WISHFUL_CLAW_LOG_LEVEL").is_err() {
         // 与 Electron 一致：dev 用 info，打包版用 warn

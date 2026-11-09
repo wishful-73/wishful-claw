@@ -46,6 +46,7 @@ import { startBridge } from './main.mjs'
 import { setActiveChannelManager } from '../host/ipc/channel-handlers/channel-handler-utils'
 import { executeChannelSpecificPluginTool } from '../host/ipc/channel-handlers'
 import { mcpHandlers } from '../host/mcp/mcp-runtime'
+import { sshHandlers } from '../host/ssh/ssh-runtime'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
@@ -653,6 +654,17 @@ registerChannelSpecificHandlers()
  * `channel.replace(':', "/")` 一致 —— 不需要再转换一次。
  */
 Object.assign(runtimeHandlers, mcpHandlers)
+
+// ── SSH 域（T-181）─────────────────────────────────────────
+
+/**
+ * 45 条 `ssh/*`（连接 CRUD + exec + 分组/会话 stub + 15 条 SFTP 文件操作）。
+ *
+ * 与 MCP 同一形态：`src/host/ssh/ssh-runtime.ts` 已经把冒号全部换成斜杠
+ * （`ssh:fs:list-dir` → `ssh/fs/list-dir`），这里只做合并，不再转换 ——
+ * 两边各写一套映射迟早会漂。
+ */
+Object.assign(runtimeHandlers, sshHandlers)
 
 // ── 启动 ───────────────────────────────────────────────────
 

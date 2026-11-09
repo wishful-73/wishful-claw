@@ -546,6 +546,12 @@ async fn dispatch(
     if let Some(result) = crate::mcp::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
+    // SSH（T-181）：整域转发给 sidecar —— 连接池与 SFTP 都在 Node `ssh2` 上。
+    // 必须早于兜底 —— 否则会被猜成 `ssh/connection/list` 发给 worker，worker 零注册，
+    // 表现是设置页 SSH 面板一片空白、新建连接保存不了，而且**不报错**。
+    if let Some(result) = crate::ssh::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     // 文件变更集（T-075）：四条 `agent:changes:*`。前两条转发到 worker 的
     // `agent-changes/*`（真实方法名带横线，旧映射全错），后两条要**多步编排**
     // （先 get-hydrated 拿整棵，再逐个 rollback），不能走透传。

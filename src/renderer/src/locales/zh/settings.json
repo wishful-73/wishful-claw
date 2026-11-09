@@ -1023,6 +1023,7 @@
       "cookiesClearFailed": "清理 Cookies 失败",
       "cookiesImported": "已从 {{browserName}} 导入 {{imported}} 个 Cookies，跳过 {{skipped}} 个",
       "cookiesImportFailed": "导入 Cookies 失败",
+      "cookieOpsUnsupported": "当前壳（WebView2）不支持导入或清理 Cookies，这两项操作在此版本不可用。",
       "userDataReuse": "复用浏览器用户数据",
       "userDataReuseDesc": "复用本机浏览器配置、Cookies 和登录状态。",
       "userDataSource": "用户数据来源",

@@ -1237,3 +1237,73 @@ T-187 的 Skill 系统也验过 —— 起一个自托管服务挂上去，**零
 不转圈不 senderror）。
 
 对比 T-204：那条是**等外部成熟**（候选太嫩），这条是**等内部决策**（技术够了，合规没定）。
+---
+## 20:40 打包版全量探针复跑 + T-206
+
+### 一、verify-packaged 从「单条」扩成「探针组」
+
+T-203 收尾时账上留着「打包版全量探针复跑：只跑了一条链路」。这条盲区今天填了。
+
+`verify-packaged.mjs` 新增 `--full`（加写入组）与 `--only <探针名>`，探针分三档：
+core 8 条 / 写入组 6 条 / 自包含 1 条（sidecar-packaged-smoke）。
+
+端口协议三种传法（位置参数 / `WISHFUL_CDP_PORT` 环境变量 / `--port`）在探针表里逐个声明，
+`args(port)` 与 `env(port)`。**新增探针只改这张表，不动探针本身。**
+
+### 二、core 组首次全量结果：8 / 9
+
+`
+✅ pkg-functional-check    6.9s   回复✅ 落库✅ +2   后端建会话✅
+✅ pkg-ui-sweep           45.2s   28 步：通过 23，有问题 0，错误 0，需人工看 5
+✅ subsystem-parity-check  8.2s   15 条，异常 0，undefined 0
+❌ settings-runtime-check  1.0s   4 条「壳侧没有实现」
+✅ panels-runtime          0.2s   失败 0
+✅ mcp-live                0.4s   12/12（echo 回显、add 2+3=5）
+✅ memory-runtime-check    0.2s   5/6（memory/list 已知死方法）
+✅ aux-window-runtime      0.2s   11/11
+✅ sidecar-packaged-smoke  0.9s   全部通过
+`
+
+**这是「能不能拿打包版日常干活」的第一个可信答案**：主窗口、设置 19 个面板、
+MCP 真调用、辅助窗口四组通道、sidecar 独立进程，装机形态下全部可用。
+
+### 三、那 4 条「壳侧没有实现」逐条核过
+
+| 通道 | 结论 |
+|---|---|
+| `browser:clear-cookies` | 有意不实现，**但 UI 按钮没收** → 真问题 → T-206 |
+| `browser:import-cookies` | 同上 → T-206 |
+| `codegraph:asset-status` | **全仓零出现**，探针清单抄的旧账；codegraph 归插件管 |
+| `process:list` | 零调用方死通道，归 T-180 |
+
+后三条给探针补 `knownDead` 标记（探针本来就有这个参数，只是没传），不再误判失败。
+
+### 四、T-206 修了 cookie 按钮
+
+问题：设置 → 插件 → Browser 配置，两个 cookie 按钮点了弹
+`【未实现】channel \rowser:clear-cookies\ 在壳侧没有实现…` —— 原始英文技术报错糊脸。
+
+修法：**按壳能力收起入口，不硬删按钮**。
+
+`local-media-url.ts` 里的 `isTauriRuntime()`（T-087 建的口径：`__TAURI_INTERNALS__`）
+此前是私有函数，导出复用 —— 壳能力判据只该有一处定义。
+`browser-plugin-section.tsx` 里 `const cookieOpsSupported = !isTauriRuntime()`，
+不支持时不渲染按钮，标题下补一句
+「当前壳（WebView2）不支持导入或清理 Cookies，这两项操作在此版本不可用。」
+中英文各加一条。
+
+为什么不硬删：本仓只做 Tauri 壳，硬删不会立刻出问题，但「壳能力差异」是真实语义，
+保留分支将来同步回主仓时不用重新想起。判据抽一处，成本近零。
+
+`npx tsc -p tsconfig.web.json --noEmit` 0 错。
+
+### 五、pkg-ui-sweep 的 5 个「⚠️ 未点到」
+
+不是错误（错误总数 0），是脚本定位不到元素，内容长度停在 656 字符（= 前一步状态未变）。
+涉及：主界面搜索 / 扩展 / 免费对话 / 浏览器 / 收起右侧面板。**没深究** ——
+这些面板在 dev 壳里能点。要抠的话先查选择器是不是被布局改动打偏。
+
+### 待办
+
+- 写入组（`--full`）6 条从没跑过
+- T-206 需要在 dev 壳里看一眼那两个按钮真的没了

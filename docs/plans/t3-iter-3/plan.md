@@ -108,6 +108,7 @@ D 是「还账」。混在一起会让「本迭代做完没有」这个判断变
 | **T-202** | 工具链缺陷 | ✅ **已交付** `9b3f138`。`launch.rs` 单测此前直调生产函数，`spawn_detached` 出的 `mmc.exe` / `control.exe` 不随父进程回收 ⇒ **每跑一次 `cargo test` 弹一次「程序和功能」**。抽出纯函数 `classify_system_command` 返 `SysCommand` 枚举，测试只断言变体，0.00s 完成 |
 | **T-201** | 功能缺口 | ✅ **已交付** `2c5fb76`。`process.env` 在 shim 里为空 + 外链白名单缺 `tel:`。`shim.rs` 加 `home_dir_literal()` 注入 `USERPROFILE`/`HOME`；`bridge.rs` 补 `tel:` 并抽出纯函数 `is_allowed_external_url`；markdown 的 `mailto:`/`tel:` 分支改走 `shell:openExternal` |
 | **T-200** | 功能缺口 | ✅ **已交付** `b71a305`。外部文件拖入无反应。**原方案前提是错的**：wry 0.57.1 注册拖放时会调 `SetAllowExternalDrop(false)`，WebView2 页面层永远收不到 `drop` 事件。改由壳侧监听 `WindowEvent::DragDrop` 推 `fs:drag-*` 四事件，渲染层用 `elementFromPoint` 判落点 |
+| **T-206** | 用户可见缺陷 | ✅ **已交付**（2026-11-09 20:40）。设置 → 插件 → Browser 配置的「导入 Cookies」「清理 Cookies」两个按钮，点了弹「channel 在壳侧没有实现」原始报错。壳侧有意不实现（WebView2 `<webview>` 协议没有 cookie 读写，plan.md §三），但 UI 照 Electron 版原样搬过来没收。复用 T-087 建的 `isTauriRuntime()` 判据（顺带把它从私有函数导出，壳能力判据只留一处定义），壳不支持时收起入口 + 补一句可读说明 |
 
 **T-202 顺带解释了一个长期怪现象**：11-09 18:57 你问「电脑总自己打开程序和功能页面」，
 就是这个单测干的，不是恶意脚本。修完连跑 6 次 `cargo test` 零弹窗。

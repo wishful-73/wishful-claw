@@ -65,9 +65,13 @@ console.log(`页面: ${page.title}\n`)
 
 console.log('── 浏览器模拟 / App 插件面板（AppPluginPanel.tsx）──────')
 await probe('browser:emulation-status', null, 'AppPluginPanel 首屏')
-await probe('browser:clear-cookies', { __probe: true }, '按钮（传非法参，只探注册）')
-await probe('browser:import-cookies', { __probe: true }, '按钮（传非法参，只探注册）')
-await probe('codegraph:asset-status', null, 'AppPluginPanel 首屏')
+// 这两条 plan.md §三「明确不实施」：WebView2 的 <webview> 协议不支持 cookie 读写，
+// 壳技术栈先天差异，不是漏做。判死通道，但见 T-206 —— 按钮还留在界面上。
+await probe('browser:clear-cookies', { __probe: true }, '按钮（壳侧有意不实现，见 plan.md §三）', true)
+await probe('browser:import-cookies', { __probe: true }, '按钮（壳侧有意不实现，见 plan.md §三）', true)
+// 全仓零出现（grep codegraph:asset-status 无结果）。codegraph 已定为归插件管
+// （用户 2026-11-09 决策：图谱本身不归我们管），本仓不做这条。
+await probe('codegraph:asset-status', null, 'codegraph 归插件，本仓不做', true)
 
 console.log('\n── 渠道扫码（plugin-panel-qr.tsx）──────────────')
 await probe('plugin:feishu:install-start', { __probe: true }, '飞书扫码安装')
@@ -99,7 +103,9 @@ await probe('terminal:create', { __probe: true }, '新建终端')
 await probe('terminal:kill', { __probe: true }, '关闭终端')
 
 console.log('\n── 后台进程（background-process-slice.ts）──────')
-await probe('process:list', null, '后台进程列表')
+// 零调用方：渲染层只有 channels.ts 常量与 messagepack 路由表里有这个名字，
+// 没有任何组件 invoke 它。属 T-180 死代码清理范围，不是功能缺口。
+await probe('process:list', null, '零调用方死通道（T-180 范围）', true)
 
 console.log('\n── Git（git-store.ts 26 条，抽首屏几条）────────')
 await probe('git:status', { workingFolder: '.' }, 'Git 状态')

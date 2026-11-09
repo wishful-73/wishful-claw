@@ -1023,6 +1023,7 @@
       "cookiesClearFailed": "Failed to clear Cookies",
       "cookiesImported": "Imported {{imported}} Cookies from {{browserName}}; skipped {{skipped}}",
       "cookiesImportFailed": "Failed to import Cookies",
+      "cookieOpsUnsupported": "This shell (WebView2) cannot import or clear Cookies; both actions are unavailable in this build.",
       "userDataReuse": "Reuse browser user data",
       "userDataReuseDesc": "Reuse local browser profiles, Cookies, and sign-in state.",
       "userDataSource": "User data source",

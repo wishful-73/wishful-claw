@@ -24,7 +24,15 @@
  * Electron 侧没有这个约束（它自己的 protocol.handle 支持裸 scheme），所以只有
  * 在 Tauri 环境里才改写 —— 判据是 `__TAURI_INTERNALS__`，与 shim 同一口径。
  */
-function isTauriRuntime(): boolean {
+/**
+ * T-206：壳能力判据，与 shim 同一口径（`__TAURI_INTERNALS__`）。
+ *
+ * 不只媒体地址要用它 —— WebView2 与 Electron 的差异还有别的落点：
+ * `<webview>` 的 cookie 读写（`browser:clear-cookies` / `browser:import-cookies`）
+ * 在 WebView2 协议上根本没有对应能力，壳侧有意不实现（见 plan.md §三）。
+ * 渲染层据此隐藏入口，而不是让用户点了吃一条原始报错。
+ */
+export function isTauriRuntime(): boolean {
   const globals = globalThis as { __TAURI_INTERNALS__?: unknown }
   return Boolean(globals.__TAURI_INTERNALS__)
 }

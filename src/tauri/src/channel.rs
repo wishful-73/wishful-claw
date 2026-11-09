@@ -1105,6 +1105,11 @@ async fn runtime_session_task_complete(
         return Ok(json!({ "success": false }));
     };
 
+    // T-191：回执落队列是「干活」，不是「看一眼」—— 让空闲回收的倒计时重新开始。
+    // 走 `current()` 的入口只有这里需要 touch；`plugin:status` / `plugin:stop`
+    // 是纯查/停，不能算活跃（否则界面轮询就永远不让回收）。
+    sidecar.touch();
+
     let params = MpValue::Map(vec![(MpValue::from("taskId"), MpValue::from(task_id))]);
     match live.invoke("plugin/session-task-complete", params).await {
         Ok(result) => Ok(mp_to_json(&result)),

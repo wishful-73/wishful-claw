@@ -1004,6 +1004,11 @@ fn main() {
                 // 不读渲染层设置，所以放这里纯粹是「跟其它后台循环摆一起」。
                 follow_up::install(app.handle().clone(), Arc::clone(&state.worker));
 
+                // T-191：sidecar 空闲回收。槽里那个 Node 进程实测 60–100 MB，
+                // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为
+                // 一次失败的 `plugin:start` 就永久还回去。
+                sidecar::install_idle_reclaimer(Arc::clone(&state.sidecar));
+
                 // ── T-174 / T-177：全局快捷键 ──
                 //
                 // 顺序：先注册快捷键，再起捕获线程。

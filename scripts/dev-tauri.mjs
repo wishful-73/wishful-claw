@@ -11,6 +11,11 @@
  * 用法：
  *   node scripts/dev-tauri.mjs              构建 worker 后启动
  *   node scripts/dev-tauri.mjs --no-build   跳过 dotnet build（worker 没改时省 20 秒）
+ *   node scripts/dev-tauri.mjs -- --hidden  把 --hidden 透传给壳（T-177 静默启动验证）
+ *
+ * 透传是**白名单**制：只放行 `SHELL_PASSTHROUGH_FLAGS` 里的开关。不开放任意参数，
+ * 因为这条路径是唯一带消毒的入口（见 `sanitizeChildEnv`），随手塞参数进来等于
+ * 绕开它去起一个「不知道哪个数据目录」的壳。
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -44,6 +49,22 @@ const DOTNET = [  'C:\\Program Files\\dotnet\\dotnet.exe',
 ].find((p) => existsSync(p)) ?? 'dotnet'
 
 const noBuild = process.argv.includes('--no-build')
+
+/**
+ * 允许透传给壳的开关白名单（T-177）。
+ *
+ * 只有 `--hidden` 一个：它是登录项写进注册表那条命令行的另一半，不打到壳上就没法
+ * 验证「开机静默启动」这条链到底通没通。加新开关前先想清楚它会不会改变数据目录
+ * 决策 —— 那正是本脚本消毒层要防的东西。
+ */
+const SHELL_PASSTHROUGH_FLAGS = new Set(['--hidden'])
+
+/** 从 `--` 之后的参数里挑出白名单项；没有分隔符或全被过滤时返回空数组。 */
+function shellArgs() {
+  const sep = process.argv.indexOf('--')
+  if (sep < 0) return []
+  return process.argv.slice(sep + 1).filter((a) => SHELL_PASSTHROUGH_FLAGS.has(a))
+}
 
 /**
  * T-051：**清掉宿主进程继承来的生产数据目录**，再交给壳。
@@ -220,8 +241,9 @@ async function main() {
   const cdpPort = process.env.WISHFUL_CLAW_CDP_PORT !== undefined
     ? process.env.WISHFUL_CLAW_CDP_PORT
     : '9334'
-  log(`启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-work-dev，CDP=${cdpPort || 'off'}）`)
-  const shell = spawn('cargo', ['run'], {
+  const passthrough = shellArgs()
+  log(`启动 Tauri 壳（debug = dev 模式，数据目录 .wishful-work-dev，CDP=${cdpPort || 'off'}${passthrough.length ? '，壳参数 ' + passthrough.join(' ') : ''}）`)
+  const shell = spawn('cargo', ['run', ...(passthrough.length ? ['--', ...passthrough] : [])], {
     cwd: SHELL_DIR,
     stdio: 'inherit',
     env: sanitizeChildEnv({

@@ -34,6 +34,7 @@ mod image;
 mod image_generate;
 mod log;
 mod login_item;
+mod main_window_config;
 mod mcp;
 mod media;
 mod memory;
@@ -44,6 +45,7 @@ mod pane;
 mod plugin_view;
 mod reverse;
 mod shim;
+mod shortcuts;
 mod single_instance;
 mod sidecar;
 mod skills;
@@ -339,17 +341,16 @@ fn main() {
         // 弹出去了，实际什么都没发生。插件同样必须在 builder 阶段注册，漏了它
         // `app.notification()` 会 panic。
         .plugin(tauri_plugin_notification::init())
-        // 开机自启（`app:get/set-login-item-settings`，T-070）。同样必须在 builder
-        // 阶段注册：漏了它 `app.autolaunch()` 直接 panic。
-        // 第二参（macOS 的 LaunchAgent 方式）在 Windows 上只占位；第三参是写进
-        // 注册表命令行的固定参数，这里不传 —— 本仓还没有 `--hidden` 启动语义，
-        // 详见 `login_item.rs` 顶部「为什么用 tauri-plugin-autostart」。
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
-        // 剪贴板面板的全局快捷键（T-174）。同前几个：必须 builder 阶段注册，
-        // 漏了 `app.global_shortcut()` 会 panic。
+        // 开机自启（`app:get/set-login-item-settings`，T-070）。
+        //
+        // T-177：**不再注册 `tauri-plugin-autostart`**。那个插件的命令行参数在
+        // `init()` 时定死，而 `--hidden` 必须能随配置开、随配置关；它的底层
+        // `auto-launch 0.6.0` 还有个把路径不加引号拼进注册表的 bug（装到
+        // `C:\Program Files\...` 下开机什么都不启动）。现在由 `login_item.rs`
+        // 直接读写 `HKCU\...\Run`，见那里的模块头。
+        // 剪贴板面板与主窗口的全局快捷键（T-174 / T-177）。必须 builder 阶段注册，
+        // 漏了 `app.global_shortcut()` 会 panic。两个模块共用一个注册入口
+        // （`shortcuts.rs`），因为插件内部 `unregister_all()` 是全局清空。
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // ── T-087：本地媒体协议（`oc-media://`）──
         //
@@ -510,6 +511,8 @@ fn main() {
             let webview_data_dir = data_dir.join("webview");
             // 剪贴板历史也同理：Store::load 要读盘，得在移走之前拿到路径。
             let clipboard_dir = data_dir.clone();
+            // T-177：主窗口快捷键配置同样是「读盘要在 move 之前」。
+            let main_window_dir = data_dir.clone();
 
             app.manage(AppState {
                 worker,
@@ -523,6 +526,7 @@ fn main() {
                 panes: pane::Panes::new(),
                 sidecar: Arc::new(sidecar::Slot::new()),
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
+                main_window: main_window_config::Store::load(&main_window_dir),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
@@ -546,12 +550,31 @@ fn main() {
             // 导航守卫是 `'static` 闭包，拿不到上面的借用，必须自己持有一份。
             let dev_origin_for_nav = dev_origin.clone();
 
+            // ── T-177：静默启动 ──
+            //
+            // 判据只有 argv 里有没有**整参数** `--hidden`（`login_item::should_show_on_startup`）。
+            // 这是登录项写进注册表的那条命令行的另一半：`apply_login_item(open, hide)`
+            // 决定写不写这个参数，这里决定读到之后藏不藏窗口 —— 写与读共用一个字面量。
+            //
+            // **不从 `main-window-config.json` 读 `hideWindowOnLaunch` 来决定**：
+            // 那个开关的含义是「由登录项启动时藏起来」，手动双击图标不该悄悄什么都不显示。
+            // 只有 OS 真的把 `--hidden` 递进来才算数。
+            let hidden_start = !login_item::should_show_on_startup(std::env::args());
+            if hidden_start {
+                log::log_line("检测到 --hidden：本次启动主窗口保持隐藏");
+            }
+
             let shim = shim::script(project_dir, is_dev);
 
             let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
                 .title(brand::display_name(is_dev))
                 .inner_size(1440.0, 940.0)
                 .min_inner_size(960.0, 640.0)
+                // T-177：`--hidden` 启动时窗口建出来就是藏着的。
+                //
+                // 用 `visible(false)` 而不是「建完再 hide()」：后者会让窗口先闪一下
+                // 再消失，用户看到的是「打开了又关了」，比不显示更让人困惑。
+                .visible(!hidden_start)
                 // WebView2 的用户数据目录（Cache / Local Storage / IndexedDB / Cookies）。
                 //
                 // 不显式给的话，Tauri 会回落到 `app_local_data_dir()`，也就是
@@ -961,19 +984,22 @@ fn main() {
                 // 不读渲染层设置，所以放这里纯粹是「跟其它后台循环摆一起」。
                 follow_up::install(app.handle().clone(), Arc::clone(&state.worker));
 
-                // ── T-174：剪贴板增强 ──
+                // ── T-174 / T-177：全局快捷键 ──
                 //
                 // 顺序：先注册快捷键，再起捕获线程。
                 // 反过来的话，用户在捕获线程起完、快捷键还没注册的那一瞬间按
                 // `Ctrl+Shift+V` 什么都不会发生，看起来像功能没上。
                 //
-                // 快捷键失败**不阻断**：`Ctrl+Shift+V` 常被输入法占用，
-                // 注册失败只记日志（`register_shortcuts` 内部已经写了）。用户
-                // 还能从设置面板换成别的键位。
-                let accelerators = state.clipboard.config().accelerators;
-                if !clipboard_window::register_shortcuts(app.handle(), &accelerators) {
-                    log::log_line("剪贴板快捷键未全部注册成功（见上方日志）");
+                // T-177：**一个入口注册两组键位**（剪贴板 + 主窗口）。不能分两次调 ——
+                // 插件内部 `unregister_all()` 是全局清空，后注册的会把先注册的抹掉。
+                //
+                // 失败**不阻断**：`Ctrl+Shift+V` 常被输入法占用，注册失败只记日志。
+                // 用户还能从设置面板换成别的键位。
+                let applied = shortcuts::apply(app.handle());
+                if !applied.clipboard_ok || !applied.main_window_ok {
+                    log::log_line("快捷键未全部注册成功（见上方日志）");
                 }
+                let accelerators = state.clipboard.config().accelerators;
                 // 捕获线程起来后就在后台一直转，直到进程退出。
                 clipboard_window::install_capture(app.handle().clone());
                 log::log_line(&format!(
@@ -981,17 +1007,44 @@ fn main() {
                     state.clipboard.snapshot().len(),
                     accelerators
                 ));
+                log::log_line(&format!(
+                    "主窗口快捷键：enabled={} accelerators={:?} 隐藏启动={}",
+                    state.main_window.config().enabled,
+                    state.main_window.config().accelerators,
+                    state.main_window.config().hide_window_on_launch
+                ));
             } else {
                 log::log_line("内存监控未启动：AppState 不可用");
             }
 
-            // T-070 ③：开机自启条目每次启动重写一遍。
+            // T-070 ③ / T-177：开机自启条目每次启动重写一遍。
             // 注册表里那条是**一条写死的命令行**，不是对我们配置的引用 ——
             // exe 换路径（T-053 把 exe 改名为 wishful-work.exe，老条目现在指向
-            // 一个不存在的文件）或者条目建于该功能之前（连 `--hidden` 都没有），
+            // 一个不存在的文件）或者条目建于 `--hidden` 之前（参数不全），
             // 都只能靠重写纠正，否则用户开机会得到「什么都没启动」而开关显示为开。
             // 只在已经开启时重写：不能替用户创建他没要求的自启项。
-            login_item::reconcile(app.handle());
+            let hide_on_launch = app
+                .try_state::<AppState>()
+                .map(|state| state.main_window.config().hide_window_on_launch)
+                .unwrap_or(false);
+            login_item::reconcile(app.handle(), hide_on_launch);
+
+            // ── T-177：静默启动的告知 ──
+            //
+            // 窗口建出来是藏着的（见上面 `.visible(!hidden_start)`），用户双击图标后
+            // 屏幕上什么都没发生 —— 与「启动失败」在观感上无法区分。主仓
+            // `main-window-visibility.ts::notifyHiddenStartup` 为此弹一条通知，
+            // 文案也是同一句。
+            if hidden_start {
+                log::log_line("以 --hidden 启动：主窗口保持隐藏，仅托盘可见");
+                notify::show_from_json(
+                    app.handle(),
+                    &serde_json::json!({
+                        "title": brand::display_name(is_dev),
+                        "body": "已在后台启动，点击托盘图标可打开主窗口。",
+                    }),
+                );
+            }
 
             Ok(())
         })

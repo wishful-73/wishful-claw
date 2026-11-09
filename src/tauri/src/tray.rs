@@ -102,7 +102,10 @@ pub fn decide_toggle(visible: bool, minimized: bool) -> TrayToggle {
 /// 显示/隐藏切换：与 Electron `toggleMainWindow()` 同语义。
 ///
 /// 恢复时用 `unminimize + set_focus`：仅 `show` 不抢焦点，用户会以为点了没反应。
-fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
+///
+/// T-177：提升为 `pub` —— 主窗口全局快捷键（`shortcuts.rs`）要复用这同一个判定，
+/// 不许另写一套。托盘单击、托盘菜单、快捷键三个入口共用它，行为才不会分叉。
+pub fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
     match app.get_webview_window("main") {
         Some(window) => {
             // 取不到就按「未可见」处理 —— 宁可多恢复一次，也不要误把一个

@@ -82,6 +82,12 @@ pub struct AppState {
     /// 内部是 `Mutex`：面板每次显示只是读一遍整份列表，与写的持锁时长相当，
     /// 用 `RwLock` 省不下什么。
     pub clipboard: Arc<crate::clipboard_history::Store>,
+    /// 主窗口快捷键配置（T-177，设置 → 快捷键 → **主窗口**）。
+    ///
+    /// 单独一份而不是塞进剪贴板那份：两个面板各存各的 JSON 文件，字段完全不同
+    /// （那份有 `maxItems` / `maxDays`，这份有 `hideWindowOnLaunch`）。
+    /// 合并成一个结构只会让两边都开始忽略自己不认识的字段。
+    pub main_window: crate::main_window_config::Store,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -730,10 +736,54 @@ fn local_channel(
         // 这两条不在权威分母（`MESSAGEPACK_INVOKE_CHANNELS`）里：`window.api.invoke`
         // 会给任意通道拼 `:msgpack`，不查表。所以审计一直看不见它们，
         // 设置页的开关从落地起就是坏的。见 `login_item.rs` 顶部。
+        //
+        // T-177：多传一个 `hideWindowOnLaunch` —— 注册表里存的是**一条写死的
+        // 命令行**，`--hidden` 要不要带取决于当前配置。由这里从
+        // `main_window_config` 读出来交给 `login_item`，两个模块不用互相依赖。
         "app:get-login-item-settings" | "app:set-login-item-settings" => {
-            crate::login_item::handle(app, channel, args).unwrap_or_else(|| Err(channel.into()))
+            let hide_window = state.main_window.config().hide_window_on_launch;
+            crate::login_item::handle(app, channel, args, hide_window)
+                .unwrap_or_else(|| Err(channel.into()))
         }
         "update:status" => Ok(update_status_placeholder()),
+        // ── 主窗口快捷键配置（T-177）──
+        //
+        // 这两条**不在权威分母**里，原因与 `app:*` 那两条相同：`window.api.invoke`
+        // 给任意通道拼 `:msgpack` 后直接发，不查表。T-177 之前它们一直落进
+        // `guess_worker_method` 被猜成 `main-window/get-config` 发给 worker，
+        // worker 没有这个方法 ⇒ 设置 → 快捷键 → **主窗口**（面板默认 tab）全空白。
+        //
+        // `update` 的语义照主仓 `registerMainWindowHandlers`：合并 patch → 落盘 →
+        // **按需重注册快捷键 / 重写自启项** → 返回整份配置 + `shortcutRegistered`。
+        // 三件事缺一不可：
+        //   - 只存不重注册 ⇒ 用户把键位从 A 改成 B，按 B 没反应、按 A 还能用；
+        //   - 只存不重写自启项 ⇒ 注册表里那条命令行没变，改 `hideWindowOnLaunch`
+        //     要等到下次开机才生效，而它恰恰只在下次开机才有意义。
+        "main-window:get-config" => Ok(crate::main_window_config::config_to_json(
+            &state.main_window.config(),
+        )),
+        "main-window:update-config" => {
+            let patch = crate::bridge::mp_to_json(args);
+            let next = state.main_window.update(&patch);
+            let mut shortcut_registered = true;
+            if patch.get("enabled").is_some() || patch.get("accelerators").is_some() {
+                shortcut_registered = crate::shortcuts::apply(app).main_window_ok;
+            }
+            // 注册表是快照，不是对配置的引用 —— 改了必须重写，否则要等下次开机。
+            // 判据用「patch 里有没有这个字段」（照主仓 `patch.hideWindowOnLaunch
+            // !== undefined`），不是「值变没变」：用户把开关点成原值也是一次
+            // 明确意图，顺手把条目修对没有坏处。
+            if patch.get("hideWindowOnLaunch").is_some() {
+                // `reconcile` 内部只对**已存在**的自启项重写：不能因为改了个
+                // 隐藏开关就替用户创建他没要求的自启项。
+                crate::login_item::reconcile(app, next.hide_window_on_launch);
+            }
+            let mut value = crate::main_window_config::config_to_json(&next);
+            if let Some(object) = value.as_object_mut() {
+                object.insert("shortcutRegistered".into(), json!(shortcut_registered));
+            }
+            Ok(value)
+        }
         // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
         // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位
         // 会让面板显示「一切正常」，比不实现更糟。

@@ -76,11 +76,12 @@ pub async fn handle(
             // **键位或开关变了要重注册**（主仓 `clipboard-enhancer.ts:510-516` 同款）：
             // 只存配置不重注册的话，用户在设置面板里把快捷键从 A 改成 B，
             // 按 B 没反应、按 A 还能用 —— 看着像设置没保存。
+            //
+            // T-177：走 `shortcuts::apply` 而不是本模块自己注册。那个函数是全局
+            // 唯一入口 —— 它内部先 `unregister_all()`，两个模块各注册各的会互相抹掉。
             let re_register = patch.get("accelerators").is_some() || patch.get("enabled").is_some();
             if re_register {
-                let enabled = next.enabled;
-                let accelerators = if enabled { next.accelerators.clone() } else { Vec::new() };
-                crate::clipboard_window::register_shortcuts(app, &accelerators);
+                crate::shortcuts::apply(app);
             }
             Some(Ok(history::config_to_json(&next)))
         }

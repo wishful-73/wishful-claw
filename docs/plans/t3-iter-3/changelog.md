@@ -324,3 +324,59 @@ git mv docs/progress/w3-iter-3.md docs/progress/t3-iter-3.md
 
 **半天内改了三次命名，根因是前两次都把「分支名」和「目录名」当成可以不一致的两个东西。**
 现在强制同名，这类分歧从结构上消失了。
+## 11:20 T-177 main-window 配置落地：两处真坑，都不在业务逻辑里
+
+设置 → 快捷键的**默认 tab 从此不再是空白**。2 条通道 + `--hidden` 启动语义 + 弃用 autostart 插件。
+
+### 坑一：`unregister_all()` 是全局清空，不是按窗口
+
+`tauri-plugin-global-shortcut` 的 `unregister_all()` 会把**所有**注册过的快捷键一起清掉。
+T-174 的剪贴板快捷键与 T-177 的主窗口快捷键如果各注册各的，后注册的会静默抹掉先注册的 ——
+用户改一次主窗口键位，`Ctrl+Shift+F9` 就失效，反之亦然。
+
+收敛方案新建 `src/tauri/src/shortcuts.rs` 作为**唯一注册入口**：读两份配置 → 清空一次 →
+剪贴板先注册 → 主窗口后注册。`clipboard_window::register_shortcuts` 删掉，
+`clipboard:update-config` 改调 `shortcuts::apply(app)`。
+
+**这个坑的通用性**：以后再加任何带全局快捷键的模块，必须走 `shortcuts::apply`，
+不许自己碰 `app.global_shortcut()`，否则又是静默失效。
+
+### 坑二：`auto-launch 0.6.0` 拼命令行不加引号
+
+弃用 `tauri-plugin-autostart` 是自己选的路（插件把参数死在 `init()`，而 `--hidden`
+必须能随配置开关）。换成自己写注册表时顺手看清了插件的一个 bug：
+
+```rust
+format!("{} {}", app_path, args)   // 路径不带引号
+```
+
+装到 `C:\Program Files\Wishful Work\` 这类带空格的路径下，Windows 解析命令行时会把
+`C:\Program` 当 exe、`Files\Wishful` 当第一个参数 —— **开机什么都不启动**，而开关显示为开。
+
+本仓一律加引号，并把「怎么拼」剥成纯函数 `build_command_line`，5 条单测钉住
+（带空格 / 不带空格 / `--hidden` 在引号外 / 关闭时无残留空格 / 前缀不误判）。
+
+### 验收（dev 壳 PID 7716，CDP 9334）
+
+| 项 | 结果 |
+|---|---|
+| 面板有内容 | ✅ 两个开关，标签与状态都正确 |
+| 注册表值 | ✅ `"D:\...\wishful-work.exe" --hidden` |
+| 关掉后变裸路径 | ✅ 无残留空格 |
+| 静默启动 | ✅ `--hidden` 启动，Win32 `IsWindowVisible` 三个窗口全 `false` |
+| 快捷键 | ✅ `shortcutRegistered: true` |
+| 门禁 | ✅ Rust 337 / typecheck 三配置 / npm test 120 |
+
+**UI 真联动验证过**：设置页点掉「开机启动时不显示窗口」→ 1200ms 后读配置得 `false`，
+点回来得 `true`。不是只改内存。
+
+### 顺手给入口脚本加了白名单透传
+
+`scripts/dev-tauri.mjs` 支持 `-- --hidden`。不加这个就没法验证静默启动，而手敲
+`cargo run` 等于绕开 `sanitizeChildEnv` 那道消毒 —— 那正是 T-052 立的规矩。
+白名单制，只放行 `--hidden` 一个。
+
+### 收尾
+
+测试时真把开机自启打开了，注册表留了一条指向 dev exe 的启动项，已清掉并核对 `Run` 键。
+`StartupApproved\Run` 残留一个标记，Run 里没值时 Windows 不会启动任何东西，无害。

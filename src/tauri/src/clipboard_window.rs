@@ -188,48 +188,13 @@ pub fn notify_changed(app: &AppHandle) {
 }
 
 // ─────────────────────────── 快捷键 ───────────────────────────
-
-/// 注册快捷键。返回是否成功。
-///
-/// **失败不致命**：`Ctrl+Shift+V` 常被输入法 / 其它工具占用，注册失败时用户
-/// 至少还能从托盘或设置里改一个键，不能因为注册不上就让启动失败。
-///
-/// `accelerators` 来自配置 —— 用户可以在设置面板里改。空列表表示「全都不要」，
-/// 此时直接返回 `true`（没有要注册的，不算失败）。
-pub fn register_shortcuts(app: &AppHandle, accelerators: &[String]) -> bool {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-
-    let manager = app.global_shortcut();
-    // 先全清 —— 改配置时会重进这里，不清的话旧键位还留着。
-    let _ = manager.unregister_all();
-
-    let mut all_ok = true;
-    for raw in accelerators {
-        let Ok(shortcut) = raw.parse::<Shortcut>() else {
-            crate::log::log_from("clipboard", &format!("快捷键 `{raw}` 解析失败，已跳过"));
-            all_ok = false;
-            continue;
-        };
-        let app_for_handler = app.clone();
-        let result = manager.on_shortcut(shortcut, move |_app, _shortcut, event| {
-            // 只认按下。不判的话按住不放会反复触发，面板一开一关地闪。
-            if event.state() != ShortcutState::Pressed {
-                return;
-            }
-            if let Err(error) = toggle(&app_for_handler) {
-                crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
-            }
-        });
-        if let Err(error) = result {
-            crate::log::log_from(
-                "clipboard",
-                &format!("快捷键 `{raw}` 注册失败（可能被别的程序占用）: {error}"),
-            );
-            all_ok = false;
-        }
-    }
-    all_ok
-}
+//
+// T-177：注册动作整体搬到 `shortcuts.rs`。
+//
+// 原来的 `register_shortcuts` 在这里自己调 `app.global_shortcut().unregister_all()`，
+// 而那是个**全局清空**。主窗口快捷键（T-177）一旦也走同款写法，两个模块就会
+// 互相抹掉对方的键位 —— 用户改一次主窗口键位，`Ctrl+Shift+V` 就静默失效。
+// 现在唯一入口是 `shortcuts::apply()`，它读两份配置、清空一次、按顺序全注册。
 
 // ─────────────────────────── 轮询捕获 ───────────────────────────
 

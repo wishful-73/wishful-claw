@@ -1710,3 +1710,24 @@ T-214（代码图谱下载通道）判定也写进去了：**不是搬代码，�
 本仓 T-186 已把 plugin-asset 改成「插件清单声明资产、主程序只当通用下载器」，
 主仓那套 `codegraph-handlers.ts` 在这里没有落点。按兄弟「图谱本身不归我们管，
 下载安装可以保留」的口径，只做下载通道，不做引擎。
+
+## 23:40 T-216 打包版全量复验：17/17 全绿
+
+T-215 是**大面积删除**（`lib/auth/` 整目录），这类改动最容易在打包时暴露「还有东西 import 它」，
+所以重新打包 + 跑全量探针组。
+
+构建 4m41s，exe 13.15 MB，前端 124 文件 / 16.18 MB / 0 map。
+`verify-packaged.mjs --full` 在 `%TEMP%\wishful-work-verify`（源码树外）起真打包产物，
+**17/17 通过**，比上次多两个（`clipboard-panel-runtime`、`sidecar-packaged-smoke`）。
+
+两条值得单独记：
+
+* **剪贴板面板 5/5** —— 兄弟 11-09 09:05 问过「快捷启动、剪贴板增强弄过来了没」，这条是真通了：
+  `get-config` 5 字段齐、`get-history` 20 条、`show` 后面板真出现（标题 Clipboard History）、
+  `hide` 收回。只差「真写系统剪贴板 + Ctrl+V 粘贴」要手工点。
+* **sidecar 独立跑** —— 67 个方法全注册，`plugin/feishu/install-start` 真拿到二维码
+  （`installId=fs_1794231009576_dvs75bx7`），不是空壳。
+
+结论：**本仓打包版现在可用**。走的是 `~/.wishful-work` 正式库，不是 dev 库。
+
+仍未验的全是需真人操作的：Ctrl+V 真粘贴、拖文件进聊天框、渠道真凭据、托盘点击、长挂机 LOH。

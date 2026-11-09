@@ -224,11 +224,13 @@ export function openMarkdownHref(href: string, filePath?: string): boolean {
   // 调用方已统一拦下默认导航，所以这里必须自己把「交给系统」的情况接住，
   // 否则 mailto / tel 会从「浏览器尝试打开」退化成点了没反应。
   if (EXTERNAL_APP_SCHEME_RE.test(link)) {
-    if (typeof window !== 'undefined' && (window as any).electron?.shell?.openExternal) {
-      void (window as any).electron.shell.openExternal(link)
-      return true
-    }
-    return false
+    // 走壳侧通道 `shell:openExternal`（`tauri/src/bridge.rs` 白名单 http/https/mailto/tel）。
+    //
+    // 不要读 `window.electron.shell.openExternal` —— 那是 Electron preload 的特有物，
+    // Tauri 壳的 shim（`tauri/shim/api-shim.js:551`）只挂了 `ipcRenderer` 和 `process`，
+    // 读它恒为 `undefined`，于是 `mailto:` 点了一路静默（T-201）。
+    void window.api.invoke<void>('shell:openExternal', link)
+    return true
   }
   return openLocalFilePath(link, filePath)
 }

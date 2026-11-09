@@ -888,9 +888,16 @@ fn local_channel(
 
 // ───────────────────────── shell：把活交给系统 ─────────────────────────
 
-/// 允许离开应用的安全协议，与 `src/main/ipc/misc-handlers.ts:93` 同口径。
+/// 允许离开应用的安全协议。
+///
 /// `file:` / `javascript:` 一律拦掉，避免一条构造出来的链接顺手拉起本地可执行文件。
-const ALLOWED_EXTERNAL_PROTOCOLS: &[&str] = &["http:", "https:", "mailto:"];
+///
+/// `tel:` 是 2026-11-09 补的（T-201）：渲染层的 `EXTERNAL_APP_SCHEME_RE`
+/// （`markdown-components.tsx:25`）判的就是 `mailto|tel` 两种，白名单里没有 `tel:`
+/// 时，拨号链接会被这里拦下 —— 表现为「点了完全没反应」，和渲染层压根没接住没区别。
+/// `tel:` 不携带可执行负载，交给 `url.dll,FileProtocolHandler` 是最坏情况弹一次
+/// 「没有关联的应用」，不会拉起任何本地程序。
+const ALLOWED_EXTERNAL_PROTOCOLS: &[&str] = &["http:", "https:", "mailto:", "tel:"];
 
 /// 起一个不等的子进程，三个标准流全部不接（不接管、不阻塞、不留管道）。
 fn spawn_detached(program: &str, args: &[&str]) -> Result<(), String> {
@@ -927,15 +934,22 @@ fn open_external(args: &MpValue) -> Result<JsonValue, String> {
 /// `&tauri::Url` 而不是 MessagePack 值，但它拦下的外链归宿必须和 `shell:openExternal`
 /// 完全一致 —— 两份各自维护的白名单，迟早一份加了 `mailto:` 另一份没加。
 pub(crate) fn open_external_str(url: &str) -> Result<(), String> {
-    let lowered = url.to_ascii_lowercase();
-    if !ALLOWED_EXTERNAL_PROTOCOLS
-        .iter()
-        .any(|protocol| lowered.starts_with(protocol))
-    {
+    if !is_allowed_external_url(url) {
         return Err(format!("已拦截非安全协议的外部链接: {url}"));
     }
 
     spawn_detached("rundll32", &["url.dll,FileProtocolHandler", url])
+}
+
+/// 白名单判定本身，**纯函数**。
+///
+/// 从 `open_external_str` 里抽出来只为可测：`open_external_str` 命中就 `spawn_detached`
+/// 真拉起系统程序，单测里不能碰（T-202 刚在同一类坑里栽过 —— 测试不该制造真实副作用）。
+pub(crate) fn is_allowed_external_url(url: &str) -> bool {
+    let lowered = url.to_ascii_lowercase();
+    ALLOWED_EXTERNAL_PROTOCOLS
+        .iter()
+        .any(|protocol| lowered.starts_with(protocol))
 }
 
 /// 用系统默认关联程序打开本地路径。

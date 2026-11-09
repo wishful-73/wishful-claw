@@ -998,3 +998,53 @@ let _ = launch_system_command("appwiz.cpl");    // → spawn_detached("control.e
 分流/路由/判定这类逻辑一律抽成返回数据的纯函数，进程、网络、文件系统调用留在薄 shell 里，不进单测。
 这个毛病之前在别的地方也犯过 —— 以后写测试先问一句「这条断言会不会真启动什么」。
 
+## 22:05 T-201 `process.env` 注入 + `mailto:`/`tel:` 走壳侧通道
+
+两个「点了没反应 / 拿到空值」的缺口，都是渲染层读了 Electron preload 的特有物。
+
+### 缺口 1：`getHomeDir()` 恒空
+
+`project-archive-helpers.ts:82` 读 `window.electron?.process?.env` —— shim 的 `process`
+只有 `platform` 和 `versions`。⇒ SSH 项目「项目档案」页拿不到记忆根目录。
+
+修法：`shim.rs` 加第三个占位符 `__WISHFUL_HOME_DIR__`，注入 **JSON 字面量**
+（`serde_json::to_string`）。不能插裸字符串 —— `C:\Users\龚翼` 塞进 JS 源码，
+`\U` 会被当转义吃掉，路径变成 `C:Users龚翼`。
+
+```js
+process: { platform:'win32', versions:{}, env:{ USERPROFILE:HOME, HOME:HOME } }
+```
+
+### 缺口 2：`mailto:` / `tel:` 点了没反应
+
+`markdown-components.tsx:227` 读 `window.electron.shell.openExternal`（恒 `undefined`）
+⇒ `return false`，而调用方已经 `preventDefault` 了默认导航 ⇒ 完全静默。
+改成 `window.api.invoke('shell:openExternal', link)`。
+
+**还有一环容易漏**：`bridge.rs:893` 的 `ALLOWED_EXTERNAL_PROTOCOLS` 原来只有
+`http`/`https`/`mailto`，**没有 `tel:`**。渲染层判的是 `EXTERNAL_APP_SCHEME_RE`
+（`mailto|tel`），白名单少一个，那条链接就被 `open_external_str` 拦下报
+「非安全协议」—— 表现和「压根没接住」一模一样。两处必须同改。
+
+顺带把判定抽成 `is_allowed_external_url()` 纯函数加用例 —— 这是上一条 T-202 的教训，
+白名单这种纯判断没有任何理由为了测试去 `spawn_detached` 拉系统程序。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --bin wishful-work` | **464 passed / 0 failed / 1 ignored** |
+| `npm run typecheck:web` | 通过 |
+| CDP `process.env.USERPROFILE` | `C:\Users\龚翼`（中文、反斜杠保真） |
+| CDP 注入三占位符 | 无残留裸标识符（单测 `script_leaves_no_placeholders`） |
+| CDP `shell:openExternal javascript:` | 仍被拦 |
+| CDP `shell:openExternal file:///…cmd.exe` | 仍被拦 |
+
+`mailto:` / `tel:` 的真实拉起没实机点（会弹邮件客户端 / 拨号器），
+靠「白名单纯函数单测 + 危险协议仍被拦」双向夹住。
+
+### 残留
+
+`window.electron` 引用只剩 `drag-folder.ts:26` 的 `webUtils.getPathForFile`（T-200，
+要 Rust 侧监听 OS 拖放）+ 11 处 `ipcRenderer` / `process.platform`（shim 全有，功能正常）。
+

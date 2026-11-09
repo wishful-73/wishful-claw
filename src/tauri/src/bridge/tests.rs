@@ -356,3 +356,33 @@ fn non_error_shapes_are_untouched() {
     let empty = MpValue::Map(vec![]);
     assert_eq!(unsupported_worker_method(&empty), None);
 }
+
+// ─────────────────── 外链白名单（T-201） ───────────────────
+
+/// 渲染层 `EXTERNAL_APP_SCHEME_RE`（`markdown-components.tsx:25`）判的是 `mailto|tel`，
+/// 白名单少一个，那条链接就会被 `open_external_str` 拦下报「非安全协议」，
+/// 而渲染层那边已经 `preventDefault` 了默认导航 ⇒ **点了完全没反应**。
+///
+/// 白名单本身是纯判断，这里只断言 `is_allowed_external_url`，
+/// 不碰 `spawn_detached`（否则每个用例都会真的拉起一次系统处理器）。
+#[test]
+fn external_url_whitelist_covers_renderer_schemes() {
+    // 渲染层判为「外部应用协议」的两种，必须都放行
+    assert!(is_allowed_external_url("mailto:someone@example.com"));
+    assert!(is_allowed_external_url("tel:+8613800138000"));
+
+    // 常规网页
+    assert!(is_allowed_external_url("https://example.com/a?b=1"));
+    assert!(is_allowed_external_url("http://example.com"));
+
+    // 协议判定不分大小写（渲染层传进来的 href 可能大写）
+    assert!(is_allowed_external_url("MAILTO:a@b.c"));
+    assert!(is_allowed_external_url("Tel:10086"));
+
+    // 危险协议一律拦
+    assert!(!is_allowed_external_url("file:///C:/Windows/System32/cmd.exe"));
+    assert!(!is_allowed_external_url("javascript:alert(1)"));
+    assert!(!is_allowed_external_url("ms-settings:display"));
+    assert!(!is_allowed_external_url(""));
+    assert!(!is_allowed_external_url("example.com/no-scheme"));
+}

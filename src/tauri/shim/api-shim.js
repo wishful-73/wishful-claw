@@ -552,7 +552,19 @@
     ipcRenderer,
     process: {
       platform: 'win32',
-      versions: {}
+      versions: {},
+      /**
+       * Electron preload 里 `process.env` 能被渲染层读到；WebView2 没有这条路，
+       * 所以壳在注入脚本时用 `__WISHFUL_HOME_DIR__`（JSON 字面量，已转义）填进来。
+       *
+       * 消费方：`project-archive-helpers.ts:82` `getHomeDir()` —— SSH 项目档案页
+       * 拿它拼记忆根目录。原先这里是空的，`getHomeDir()` 恒返回 `''`，
+       * 记忆目录退化成相对路径（T-201）。
+       */
+      env: {
+        USERPROFILE: __WISHFUL_HOME_DIR__,
+        HOME: __WISHFUL_HOME_DIR__
+      }
     }
   }
 

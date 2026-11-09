@@ -1,8 +1,12 @@
 # Tauri 壳功能对等审查（T-173）
 
-> 2026-11-09 · 本仓 `wishful-work` · dev 壳 CDP 9334
-> 量具：`scripts/probes/subsystem-parity-check.mjs`（本轮新建）+ `ipc-gap-scan.mjs`
-> 结论一句话：**渠道、插件、Skill 三条主链全部打通，能走到底；缺口集中在 SSH / 终端 / 浏览器设备模拟，都是主仓侧就没有或需要重写子系统的部分。**
+> 2026-11-09 · 本仓 `wishful-work`
+> 量具：`scripts/probes/subsystem-parity-check.mjs`（T-173 建）+ `ipc-gap-scan.mjs`
+> ＋ 11-09 晚补的三个真写闭环：`install-roundtrip.mjs`、`mcp-live.mjs`、`panels-runtime.mjs`
+> **结论一句话**：日常主链全部打通（渠道 / 插件 / Skill / MCP / 终端 / 内置浏览器 /
+> 快捷启动 / 剪贴板 / 文件搜索 / 定时任务），105 条静态缺口里**真实功能缺口 0 条**；
+> 真缺口只剩两个渲染层依赖 Electron preload 的地方（T-200 拖拽、T-201 两处 API）。
+> 最后复核见 §10。
 
 ---
 
@@ -20,17 +24,31 @@
 
 ---
 
-## 1. 覆盖率现状（比 11-07 那份涨了 12 个百分点）
+## 1. 覆盖率现状
 
-| 指标 | 11-07（T-068） | 现在（T-173） |
-|---|---:|---:|
-| 权威分母 | 365 | 365 |
-| 壳侧覆盖 | 153（41.9%） | **198（54.2%）** |
-| 缺口 | 212 | **167** |
-| ├ 有真实调用方 | 68 | **46** |
-| └ 零调用方 | 144 | 121 |
+| 指标 | 11-07（T-068） | T-173 当时 | **11-09 晚（打包版复核）** |
+|---|---:|---:|---:|
+| 权威分母 | 365 | 365 | 365 |
+| 壳侧覆盖 | 153（41.9%） | 198（54.2%） | **260（71.2%）** |
+| 缺口 | 212 | 167 | **105** |
+| ├ 有真实调用方 | 68 | 46 | **7** |
+| └ 零调用方 | 144 | 121 | 98 |
+| 渲染层在用但不在 msgpack 路由表 | — | — | 41（全是辅助窗口） |
 
-涨的部分主要来自 `channel.rs`（渠道配置层）、`extension.rs`、`skills.rs`、`mcp.rs` 四个模块。
+涨的部分来自 `channel.rs`（渠道配置层）、`extension.rs`、`skills.rs`、`mcp.rs` **运行时层**、
+`launcher/`（快捷启动 + 文件搜索）、`clipboard*`（剪贴板增强）几块。
+
+**那 7 条 `live` 缺口全部是主仓也没有实现的**（`process:kill` @ `background-process-slice.ts:213`、
+`sub-agent-slice.ts:529`；`browser:clear-cookies` @ `AppPluginPanel.tsx:126` 等），
+所以「壳与主仓一致」这条判据下**没有真实功能缺口**。
+
+`outOfList` 那 41 条（`clipboard:*` / `launcher:*` / `file-search:*` / `main-window:*` /
+`app:*login-item-settings` / `log:*`）不在 msgpack 路由表里，是因为它们属于**独立辅助窗口**，
+走另一条 IPC 路径。壳侧全部有实现，见 §9。
+
+> **踩过的坑**：查 `file-search:` 的 Rust 实现时用 `Select-String -Path "src\tauri\src\*.rs"`
+> 得到 0 命中，差点误判成「完全没覆盖」。实际在 `src/tauri/src/launcher/file_search/mod.rs`。
+> **判功能入口要按目录递归查，别按顶层文件名查。**
 
 ---
 
@@ -150,44 +168,55 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 
 ---
 
-## 5. 真缺口清单（46 条，按能不能补分四类）
+## 5. 真缺口清单（11-09 晚复核：105 条，按性质分类）
 
-| 类别 | 条数 | 族 | 判定 |
+| 类别 | 条数 | 典型族 | 判定 |
 |---|---:|---|---|
-| 主仓有、Rust 侧没写 | ~28 | `ssh:*`（28） | 移植缺口，但本仓没有 SSH 面板入口 |
-| 同上 | 12 | `mcp:*` 运行时层 | **能配置、能列工具，一用就断**（见 §5.2） |
-| 两边都没有 | 4 | `process:list/kill/write`、`commands:load` | 渲染层单方面在调，不是移植缺口 |
-| 协议不对等 | 3 | `browser:clear-cookies/import-cookies/set-device` | WebView2 的 `<webview>` 不支持这些 |
-| 独立大工程 | 5 | `terminal:*` | 要引入 `portable-pty` 重写 PTY 会话层 |
-| 零调用方 | 121 | — | 死通道，补了也没人用 |
+| **两侧都没有** | **7** | `process:list/kill/write`、`browser:clear-cookies/import-cookies/set-device`、`commands:load` | **不是移植缺口** —— 主仓同样是空的，壳与主仓一致 |
+| 零调用方死通道 | 98 | `plugin:sessions:*`(12)、`hooks:*`(8)、`sync:*`(7)、`team-runtime:*`(7)、`souls:*`(6) | 渲染层没人在调，补了也没人用 |
+| 静态未识别但兜底能通 | — | `skills:load` / `skills:scan` / `skills:ensure-builtin`、`extension:storage-*` | 实测正常（见 §0 盲区①），不是缺口 |
 
-### 5.1 本轮新发现的两条「壳侧未实现」
+**结论：真实功能缺口 0 条。** 剩下的 105 条要么是双方都没有，要么是零调用方。
 
-| 通道 | 实测 | 调用方 |
+### 5.1 曾经登记的两条「壳侧未实现」已收
+
+| 通道 | 当初 | 现在 |
 |---|---|---|
-| `plugin:sessions:list-all` | 兜底猜成 `plugin/sessions-list-all`，worker 不认识 | **零** —— 只在 `channels.ts:172` 和路由表登记 |
-| `plugin-view:list` | 兜底猜成 `plugin-view/list`，worker 不认识 | **零** —— 只在 `channels.ts:120` 和路由表登记 |
+| `plugin:sessions:list-all` | 兜底猜成 `plugin/sessions-list-all`，worker 不认识 | 实测回**数组 0**（正常通道） |
+| `plugin-view:list` | 兜底猜成 `plugin-view/list` | 实测回**数组 0**（正常通道） |
 
-`plugin_view.rs` 只实现了 `plugin-view:open`，同族的 `list` / `close` / `status` 都没做。
-因为渲染层没人调，**当前不影响任何功能**，但属于「登记了却没实现」的账，留给以后做多窗口时一起收。
+两条都零调用方，当前不影响任何功能。
 
-### 5.2 MCP 是唯一「看着能用其实不能用」的地方
+### 5.2 MCP：**曾**是「看着能用其实不能用」，T-178 已修
 
-`mcp.rs` 实现了 `add / list / remove / update`（配置层），
-但 `connect / disconnect / server-info / all-servers-info`（运行时层）没有。
+`mcp.rs` 起初只实现了 `add / list / remove / update`（配置层），
+`connect / disconnect / server-info / all-servers-info` 等 12 条运行时要真起子进程连 server，当时没有。
 
 > **口径订正**：这里原按 `ipc-gap-scan` 写「4 条」，那是**有真实调用方**的部分。
-> 主仓 `ipc/mcp-handlers.ts` 实际 **16 条**，本仓有 4 条配置层，**缺 12 条运行时**。
+> 主仓 `ipc/mcp-handlers.ts` 实际 **16 条**，本仓 4 条配置层 + 12 条运行时转发。
 
-**表现**：设置 → MCP 能打开、能加服务器配置，但**连不上、拿不到工具清单**。
-这和渠道的差别在于：渠道运行时走了 sidecar，MCP 运行时没有等价实现。
-
-**更严重的一层**（本节追加）：`AgentRuntimeMcpExecutor.cs` 明写 worker **不自己连 MCP server**，
+**当时的风险**：`AgentRuntimeMcpExecutor.cs` 明写 worker **不自己连 MCP server**，
 而是通过 reverse-request 让壳去执行 `mcp:call-tool` / `mcp:read-resource`。
-所以壳侧没实现不只是「设置页连不上」——
-**agent 的 `mcp__*` 工具会照常出现在工具清单里，然后每次调用都失败**，报的还是「壳侧未实现」这种内部错误。
+壳侧没实现时，**agent 的 `mcp__*` 工具会照常出现在工具清单里，然后每次调用都失败**，
+报的还是「壳侧未实现」这种内部错误。
 
-已立项为 t3-iter-2 的 **T-178**。
+**现在（T-178 + 11-09 晚实测）**：12 条运行时全部转发到 sidecar
+（`src/host/mcp/mcp-runtime.ts`，方法表在 `runtime.mjs:7229` 起）。
+`mcp.rs:98-111` 的 `RUNTIME_CHANNELS` 就是这 12 条，参数**原样透传不重排**
+（8 条收裸字符串 id，4 条收对象）。
+
+新探针 `scripts/probes/mcp-live.mjs` 真起一个 stdio MCP server 走完整闭环，**12/12 全通**：
+
+```
+✓ mcp:add 成功              ✓ mcp:connect 成功        ✓ status = connected
+✓ list-tools 含 echo/add    ✓ call-tool echo → "__probe_echo__:hello"   ← server 里拼的字符串
+✓ call-tool add 2+3 = 5     ✓ disconnect → disconnected
+
+dev 9334 与打包版 9335 双通
+```
+
+**这条是硬判据**：`call-tool` 回来的 `content[0].text` 是探针 server 自己拼的字符串，
+不是壳侧回显 —— 证明「壳 → sidecar → stdio 子进程 → MCP 协议 → 工具执行」整条链真的通了。
 
 ---
 
@@ -216,36 +245,53 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 
 ## 7. 结论
 
-> **2026-11-09 17:50 订正**：下面这张表是 T-173 当时的口径，有效期到 T-177。
-> T-182（终端 PTY，9 条通道真跑通）、T-178（MCP 运行时走 sidecar，sidecar 已注册
-> `mcp/*` 12 条）、T-197（快捷启动热键冲突）都已结清。**末行「缺 SSH / 终端 / MCP」
-> 已不再成立** —— SSH 与终端的运行时都在 sidecar 里注册好了（见启动日志的
-> `已注册方法：ssh/*、terminal/*`）。覆盖率数字仍是旧值，等 `ipc-gap-scan` 重跑后再改。
+| 用户问的 | 答案 | 证据 |
+|---|---|---|
+| **渠道沟通** | **主链全通，只差凭据。** 8 个 provider 全部注册；`plugin:start` 未配凭据时回的是 provider 自己的业务错误，不是「壳侧未实现」 | 见 §10.2 |
+| **插件安装** | **可用**。装 → 列 → 读入口文件 → 拒重复 → 删，7/7，磁盘清干净 | `install-roundtrip.mjs` |
+| **Skill 安装** | **可用**。装 → 列 → 读正文 → 列文件 → 拒重复 → 删，9/9，41 条真实技能库零污染 | `install-roundtrip.mjs` |
+| **MCP** | **可用**。真起 stdio server，`call-tool` 回来的是 server 拼的字符串，12/12 | `mcp-live.mjs` |
+| 整体功能对等 | 260/365（71.2%）静态覆盖；105 条缺口里**真实功能缺口 0 条** | §5 |
 
-| 用户问的 | 答案 |
+**能拿本仓当日常用吗**：日常主链（聊天、会话、记忆、Skill、插件、渠道、MCP、终端、内置浏览器、
+快捷启动、剪贴板增强、文件搜索、定时任务）全部打通。
+
+**还差的**：
+
+| 项 | 性质 |
 |---|---|
-| **渠道沟通** | 配置、启动、状态、发消息**全链路打通**；填真凭据即可用。微信扫码登录除外（T-160） |
-| **插件安装** | **可用**。`install-from-folder` 走兜底到 worker，链路已验证 |
-| **Skill 安装** | **可用**。同链路，41 个技能正常列出 |
-| 整体功能对等 | 198/365（54.2%）静态覆盖；缺口集中在 SSH / 终端 / MCP 运行时 / 浏览器设备模拟 |
-
-**能拿本仓当日常用吗**：聊天、会话、记忆、Skill、插件、渠道配置这些日常主链是通的。
-缺的是 SSH 面板、终端面板、MCP 运行时 —— 这三块要么本仓没有入口，要么需要重写子系统。
+| 外部文件拖进聊天框 | **真缺口**，T-200 |
+| SSH 项目档案页记忆根目录、`mailto:` 外链 | **真缺口**，T-201 |
+| 8 渠道真实收发 | 未验，需要真凭据（不是代码问题） |
+| SSH 真连接 | 未验，需要可达的 SSH 主机 |
+| 内置浏览器真实站点 | 只用 `file://` 验过 |
+| LOH 长时间挂机、T-040 空闲淘汰 | 未验，需要长时间运行 |
 
 ---
 
 ## 8. 怎么复跑
 
 ```powershell
-# 三族只读实测（全程不写用户数据）
-node scripts/probes/subsystem-parity-check.mjs --port 9334
+# 只读面（不写任何用户数据）
+node scripts/probes/subsystem-parity-check.mjs --port 9334   # Skill / 插件 / 渠道 只读
+node scripts/probes/panels-runtime.mjs --port 9334           # cron / MCP / 终端 / 浏览器只读
+node scripts/probes/ipc-gap-scan.mjs                         # 静态覆盖率
 
-# 静态覆盖率
-node scripts/probes/ipc-gap-scan.mjs
+# 真写闭环（全部自清理，`__probe__` 前缀）
+node scripts/probes/cron-roundtrip.mjs --port 9334           # 11/11  软删除会留墓碑
+node scripts/probes/terminal-roundtrip.mjs --port 9334       #  5/5   真起 PTY
+node scripts/probes/mcp-roundtrip.mjs --port 9334            #  9/9   只验配置层
+node scripts/probes/mcp-live.mjs --port 9334                 # 12/12  真连 stdio server
+node scripts/probes/pane-roundtrip.mjs --port 9334           # 10/10  真子 WebView
+node scripts/probes/install-roundtrip.mjs --port 9334        # 16/16  Skill + Extension 真安装
 ```
 
-探针的安全边界写在文件头：`skills:delete` / `skills:save` / `extension:install-from-folder` 的真路径调用
-一律不做 —— 技能目录是全局 `~/.agents/skills`，跟正在跑的正式版共用。
+> **安全边界不同，跑之前看清楚**：
+> `install-roundtrip.mjs` 会**真的往 `~/.agents/skills` 装东西再删** —— 那是全局共享目录，
+> 跟正在跑的正式版共用。脚本保证装完立删、并复查总数回到起点，但**探针中途被杀会留残留**，
+> 下次跑开头会自动清理 `__probe_skill_*`。
+> 其余探针只动 dev 数据目录。
+> `mem-under-load.mjs` 是唯一有**真实会话副作用**的（会发消息建会话）。
 
 ---
 
@@ -357,3 +403,72 @@ SSH 28 条、终端 5 条本仓**根本没有 UI 入口**，补了也没地方�
 
 **顺序理由**：T-174 无外部依赖、能立刻见效；T-177 只要 4 条但牵扯开机自启的参数写入，
 和 `login_item.rs` 里挂着的债是同一笔，一起收；T-175 要引新依赖，放后面；T-176 依赖用户装 Everything，最后做。
+
+---
+
+## 10. 2026-11-09 晚：打包版全量复核
+
+> 环境：dev 壳 PID 26716（CDP 9334，数据目录 `.wishful-work-dev`）；
+> 打包版（CDP 9335，数据目录 `.wishful-work`）。
+> 正式版进程全程未碰。
+
+### 10.1 三块「能不能真的用」的硬验证
+
+前面 §2 / §3 只能证明「校验在跑、列表能读」。今晚补了三个**真写闭环**探针，
+判据都是「磁盘/子进程/协议层面拿到真实结果」，不是「返回 200」：
+
+| 探针 | dev | 打包版 | 硬判据 |
+|---|---:|---:|---|
+| `install-roundtrip.mjs`（Skill） | 9/9 | 9/9 | `skills:read` 读回源文件正文；`list-files` 含附带文件；删完磁盘目录不存在 |
+| `install-roundtrip.mjs`（Extension） | 7/7 | 7/7 | `read-asset` 读回 `ui/index.html` 内容；删完列表回起点 |
+| `mcp-live.mjs` | 12/12 | 12/12 | `call-tool echo` 回来的是**探针 server 里拼的字符串**，不是壳侧回显 |
+
+**Skill 是全库共享的**：`SkillCatalog.SkillsDirectory()` 是 `%USERPROFILE%\.agents\skills`，
+**不按数据目录隔离**（Extension 则走 `WishfulClawDataDir.Root\extensions`，是隔离的）。
+所以探针装的是兄弟真实的 41 条技能库，名字带 `__probe_skill_<时间戳>`、跑完立删，
+并复查总数回到 41。
+
+### 10.2 渠道：链路通了，回的是 provider 自己的业务错误
+
+这是比「列表能读」强得多的证据 —— 未配凭据时 `plugin:start` 回来的是：
+
+```
+Telegram  Missing required config: Bot Token must be provided
+飞书        Missing required config: App ID and App Secret must be provided
+```
+
+这两句出自 sidecar 里的 provider（`src/host/channels/providers/*`），
+说明 **壳 → sidecar → channel-manager → provider 校验** 整条链是通的，
+只差真凭据。壳侧没工作的话，报的会是 `壳侧未实现` 或握手超时。
+
+8 个 provider 全部注册：`weixin-official` / `feishu-bot` / `qq-bot` / `dingtalk-bot` /
+`wecom-bot` / `telegram-bot` / `discord-bot` / `whatsapp-bot`。
+
+### 10.3 打包链核查（能否装到别的机器）
+
+`sidecar.rs:390` 的 dev 段用的是 **`env!("CARGO_MANIFEST_DIR")`（编译期常量）**，
+所以在**打包机上**跑打包版 exe 时，源码树那条分支仍然命中
+（今晚实测 sidecar 命令行就是 `D:\claw\wishful-work\src\sidecar\dist\runtime.mjs`）。
+装机版上该路径不存在，自然落到 `exe/resources/sidecar/runtime.mjs`。
+
+两条路都验过了：
+
+| 检查 | 结果 |
+|---|---|
+| `release/sidecar/runtime.mjs` vs `src/sidecar/dist/runtime.mjs` | SHA256 **完全一致** ⇒ 本机验打包版等效 |
+| `resources/sidecar/{runtime.mjs,node.exe}` | 齐（335 KB / 87 MB） |
+| `resources/worker/{WishfulClaw.Worker.exe,e_sqlite3.dll}` | 齐（19.6 MB / 1.9 MB） |
+| 安装器 | `Wishful Work_1.0.6_x64-setup.exe` 36.7 MB |
+| `build-tauri.mjs` 自保 | 步骤 2 强制重建 sidecar；校验 bundle 里无 `from "electron"`；`resources/` 每个文件必须在 `bundle.resources` 里映射；装完复查 `exe/sidecar/*` |
+
+⇒ **打包链是可靠的**，装到别的机器不会因为缺 runtime.mjs 而「能配置不能启动」。
+
+### 10.4 本次新发现的两个真缺口
+
+| 编号 | 内容 | 严重度 |
+|---|---|---|
+| **T-200** | 外部文件拖进聊天框**完全没有反应** | 高（日常操作） |
+| **T-201** | `window.electron` 兼容层缺 `process.env` / `shell.openExternal`：SSH 项目档案页记忆根目录恒空、`mailto:` / `tel:` 点了没反应 | 中 |
+
+两个都是**渲染层依赖 Electron preload 特有 API** 造成的，功能在主仓可用、本仓失效。
+详见 `docs/plans/t3-iter-3/requirements/T-200.md`、`T-201.md`。

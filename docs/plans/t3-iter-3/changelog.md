@@ -878,3 +878,83 @@ dev 库攒了 **7 条 cron 墓碑**（`deleted=1`，无物理清理）。默认�
    （必须含连字符）。shim 注册 `wishful-webview` + `createElement` 别名。
 3. `data:` URL 被拒（缺 `webview-data-url` feature）。真实用途走 http/file，不影响功能。
 
+---
+
+## 21:10 全面审查：Skill / 插件安装、MCP 真连接，全部真跑
+
+兄弟要的是一句准话 ——「跟前已经可用的功能，在 Tauri 壳下还能不能正常用」。
+之前只验到「列表能读、无效路径会被拒」，那证明不了装得进去、连得上。
+这轮补了三个**真写闭环**探针，判据全落在磁盘 / 子进程 / 协议层面。
+
+### 新增三个探针
+
+| 探针 | 结果 | 硬判据 |
+|---|---:|---|
+| `install-roundtrip.mjs`（Skill 段） | **9/9** | `skills:read` 读回源文件正文；`list-files` 含附带文件 |
+| `install-roundtrip.mjs`（Extension 段） | **7/7** | `read-asset` 读回 `ui/index.html` 内容 |
+| `mcp-live.mjs` | **12/12** | `call-tool echo` 回来的是**探针 server 自己拼的字符串** |
+
+dev 9334 与打包版 9335 **双通**。
+
+### MCP 从「看着能用」变成「真能用」
+
+§5.2 那条「agent 的 `mcp__*` 工具会照常出现然后每次调用都失败」已经作废。
+T-178 把 12 条运行时转发到 sidecar（`src/host/mcp/mcp-runtime.ts`），
+现在真起一个 stdio server：
+
+```
+✓ mcp:connect → status = connected
+✓ list-tools = ["echo","add"]
+✓ call-tool echo → "__probe_echo__:hello"    ← server 里拼的，不是壳回显
+✓ call-tool add {a:2,b:3} → "5"
+✓ disconnect → disconnected
+```
+
+### Skill 是全局目录，不按数据目录隔离
+
+`SkillCatalog.SkillsDirectory()` = `%USERPROFILE%\.agents\skills` —— 跟正式版**共用**。
+Extension 则走 `WishfulClawDataDir.Root\extensions`，是隔离的。
+
+所以 skill 探针动的是兄弟真实的 41 条技能库：名字带 `__probe_skill_<时间戳>`，
+跑完立删，并复查总数回到 41（两轮跑完都是 41，零污染）。
+
+### 渠道：链路通了，只差凭据
+
+比「列表能读」强得多的证据 —— 未配凭据时 `plugin:start` 回来的不是「壳侧未实现」，
+而是 provider 自己的业务错误：
+
+```
+Telegram  Missing required config: Bot Token must be provided
+飞书        Missing required config: App ID and App Secret must be provided
+```
+
+这两句出自 sidecar 里的 provider ⇒ 壳 → sidecar → channel-manager → provider 整条链是通的。
+
+### 打包链核查
+
+`sidecar.rs:390` 的 dev 段用 `env!("CARGO_MANIFEST_DIR")`（编译期常量），
+所以在**打包机上**跑打包版 exe 仍然命中源码树（今晚命令行就是
+`D:\claw\wishful-work\src\sidecar\dist\runtime.mjs`）。装机版上该路径不存在，落到 exe 段。
+
+两条路都核过：`release/sidecar/runtime.mjs` 与 `src/sidecar/dist/runtime.mjs` **SHA256 一致**；
+`resources/` 四份产物齐全；`build-tauri.mjs` 有 electron 残留校验 + resources 覆盖硬校验。
+⇒ 打包链可靠，装到别的机器不会「能配置不能启动」。
+
+### 两个真缺口（已登记）
+
+| 编号 | 内容 |
+|---|---|
+| **T-200** | 外部文件拖进聊天框**完全没有反应** —— `webUtils.getPathForFile` 在 shim 里不存在 |
+| **T-201** | `window.electron` 缺 `process.env`（SSH 档案页记忆根目录恒空）与 `shell.openExternal`（`mailto:` 点了没反应） |
+
+都是渲染层依赖 Electron preload 特有 API 造成的：主仓可用、本仓失效。
+
+### 口径订正
+
+静态覆盖 **260/365 = 71.2%**（T-173 时是 198/365），105 条缺口里
+**有真实调用方的只剩 7 条，且主仓同样没实现** ⇒ 真实功能缺口 0 条。
+
+踩坑记录：查 `file-search:` 的 Rust 实现在 `src\tauri\src\*.rs` 里 0 命中，
+差点误判「完全没覆盖」——实际在 `launcher/file_search/mod.rs`。
+**判功能入口要按目录递归查。**
+

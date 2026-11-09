@@ -74,6 +74,14 @@ pub struct AppState {
     /// `'static`，拿不到 `State<'_, AppState>` 里的借用。`Slot` 内部是
     /// `tokio::sync::Mutex`，不是 `Clone`，所以只能在外面包一层 `Arc`。
     pub sidecar: Arc<crate::sidecar::Slot>,
+    /// 剪贴板历史（T-174）。
+    ///
+    /// 放 `Arc` 是因为捕获线程（250 ms 轮询系统剪贴板）和定时落盘任务都要持有
+    /// 同一份 —— 各拿一份的话，面板读到的和轮询写进去的不是同一个列表。
+    ///
+    /// 内部是 `Mutex`：面板每次显示只是读一遍整份列表，与写的持锁时长相当，
+    /// 用 `RwLock` 省不下什么。
+    pub clipboard: Arc<crate::clipboard_history::Store>,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -491,7 +499,7 @@ async fn dispatch(
     // `result?.error` 拿到 undefined，错误被彻底吞掉。
     // 早于兜底 —— 否则会被猜成 `clipboard/read-image`，worker 没这个方法，
     // 表现是剪贴板窗口图片全成占位图标、复制图片静默失败。
-    if let Some(result) = crate::clipboard::handle(state, channel, &args).await {
+    if let Some(result) = crate::clipboard::handle(app, state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     // MCP 服务器清单（T-076）：**壳本地读** `{dataDir}/mcp-servers.json`。

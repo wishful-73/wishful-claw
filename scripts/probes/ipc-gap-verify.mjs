@@ -60,17 +60,44 @@ else {
 
 // 泛型漏扫的强断言：这三条必须被「分母外」段看见。
 // 只断言「不报缺口」是无效的 —— 漏扫时它们同样不报缺口，会假通过。
-// 所以断言分母外总数 ≥ 41，并且它们确实被扫进了 outOfList（体现在总数上）。
-// 更直接：总数字符串必须出现，且日志面板这三条已实现的通道不进未处理清单。
-const mOut = out.match(/分母外的 invoke 通道 (\d+) 条，其中壳侧未处理 (\d+) 条/)
-if (!mOut) {
-  console.log('FAIL  分母外总览行没匹配到')
+//
+// ⚠️ 2026-11-09 修正：这里原来是 `未处理 >= 36`，**是个会漂的魔法数**。
+// 它的本意是「日志面板那三条已实现通道确实进了 outOfList」，但用的是
+// 「未处理总数」当代理指标 —— 而每实现一个新通道（T-174 补了 8 条
+// `clipboard:*`），该数字就往下掉，断言随即假失败。守卫报红的原因是
+// 「干得不错」而不是「量具坏了」，这种红比不报还糟：会教人忽略它。
+//
+// 现在直接断言真意图：走 `--json`，那三条必须出现在 outOfList（被扫到），
+// 且**不**出现在 outUnhandled（壳侧已实现，不算缺口）。
+// 总数只保留「非零」这个下限，防止扫码整体崩掉时假通过。
+let json = null
+try {
+  const raw = execFileSync('node', ['scripts/probes/ipc-gap-scan.mjs', '--json'], { encoding: 'utf8' })
+  // Windows 下 execFileSync 可能带 BOM，JSON.parse 不认
+  json = JSON.parse(raw.replace(/^\uFEFF/, ''))
+} catch (err) {
+  console.log('FAIL  --json 分支跑不起来或不是合法 JSON: ' + err.message)
   fail++
-} else {
-  const [, totalOut, unhandled] = mOut
-  const okOut = +totalOut >= 41 && +unhandled >= 36 && +unhandled < +totalOut
-  console.log(`${okOut ? 'PASS' : 'FAIL'}  分母外 ${totalOut} 条 / 未处理 ${unhandled} 条（要 ≥41/≥36 且未处理 < 总数）`)
-  okOut ? pass++ : fail++
+}
+
+if (json) {
+  const outNames = new Set(json.outOfList.map((x) => x.channel))
+  const unhandledNames = new Set(json.outUnhandled.map((x) => x.channel))
+  for (const ch of ['log:list-files', 'log:read-file', 'log:cleanup']) {
+    const scanned = outNames.has(ch)
+    const notGap = !unhandledNames.has(ch)
+    const ok = scanned && notGap
+    console.log(
+      `${ok ? 'PASS' : 'FAIL'}  ${ch} 在分母外清单=${scanned}、不算缺口=${notGap} — 泛型写法没被漏扫`
+    )
+    ok ? pass++ : fail++
+  }
+  // 扫码整体没崩的下限：分母外通道不可能为 0（launcher / file-search 十几条常驻）。
+  const okFloor = json.outOfList.length > 0 && json.outUnhandled.length < json.outOfList.length
+  console.log(
+    `${okFloor ? 'PASS' : 'FAIL'}  分母外 ${json.outOfList.length} 条 / 未处理 ${json.outUnhandled.length} 条（非零且未处理 < 总数）`
+  )
+  okFloor ? pass++ : fail++
 }
 console.log(`\n${pass} 通过 / ${fail} 失败`)
 process.exit(fail ? 1 : 0)

@@ -29,23 +29,189 @@ use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
 
 use crate::bridge::{map_str, AppState};
+use crate::clipboard_history as history;
 
 /// 图片条目落盘目录名。对齐主仓 `clipboard-enhancer.ts:56` 的 `IMAGES_DIR`。
 const IMAGES_DIR_NAME: &str = "clipboard-images";
 
 /// 处理归本模块管的 channel。返回 `None` 表示不归它管。
+///
+/// `app` 只给 `clipboard:hide` 用（要按 label 找窗口去 hide）。其余通道不需要它，
+/// 但统一签名比为一个通道单开一个入口干净。
 pub async fn handle(
+    app: &tauri::AppHandle,
     state: &AppState,
     channel: &str,
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {
+    let data_dir = &state.data_dir;
     match channel {
         "clipboard:read-image" => Some(Ok(read_image(
-            &state.data_dir.join(IMAGES_DIR_NAME),
+            &data_dir.join(IMAGES_DIR_NAME),
             &map_str(args, "file").unwrap_or_default(),
         ))),
         "clipboard:write-image" => Some(Ok(write_image(args).await)),
+
+        // ── 历史（T-174）──
+        //
+        // 这些通道的入参形状**不统一**，照渲染层 `main.tsx` 的实际调用抄：
+        // - `get-history` / `get-config` / `clear` / `hide` 传 `null`
+        // - `copy` 传 `{ id }`
+        // - `delete` / `toggle-pin` 传**裸字符串 id**（`main.tsx:174/179`）
+        // - `update-config` 传 `Partial<Config>`
+        //
+        // 想"统一"成 `{ id }` 会让 `delete` / `toggle-pin` 静默失败 ——
+        // `map_str` 拿不到 `id` 键，得到空串，删不掉也钉不上。
+        "clipboard:get-history" => Some(Ok(state.clipboard.snapshot_json())),
+        "clipboard:get-config" => {
+            Some(Ok(history::config_to_json(&state.clipboard.config())))
+        }
+        "clipboard:update-config" => {
+            let patch = crate::bridge::mp_to_json(args);
+            let now = now_millis();
+            let next = state.clipboard.update_config(&patch, now);
+            // 配置变了要立刻落盘 —— 用户改完设置就关掉面板，等 30 秒定时刷
+            // 会丢；而且 `enabled` 关掉后捕获线程要马上停。
+            state.clipboard.flush(data_dir);
+            // **键位或开关变了要重注册**（主仓 `clipboard-enhancer.ts:510-516` 同款）：
+            // 只存配置不重注册的话，用户在设置面板里把快捷键从 A 改成 B，
+            // 按 B 没反应、按 A 还能用 —— 看着像设置没保存。
+            let re_register = patch.get("accelerators").is_some() || patch.get("enabled").is_some();
+            if re_register {
+                let enabled = next.enabled;
+                let accelerators = if enabled { next.accelerators.clone() } else { Vec::new() };
+                crate::clipboard_window::register_shortcuts(app, &accelerators);
+            }
+            Some(Ok(history::config_to_json(&next)))
+        }
+        "clipboard:copy" => Some(Ok(copy_entry(state, args).await)),
+        "clipboard:delete" => {
+            let id = raw_id(args);
+            Some(Ok(history::to_json(&state.clipboard.delete(&id))))
+        }
+        "clipboard:toggle-pin" => {
+            let id = raw_id(args);
+            let now = now_millis();
+            Some(Ok(history::to_json(&state.clipboard.toggle_pin(&id, now))))
+        }
+        "clipboard:clear" => Some(Ok(history::to_json(&state.clipboard.clear()))),
+        "clipboard:hide" => Some(Ok(hide_window(app))),
+        // 显示面板。**渲染层的入口是全局快捷键**，这条通道是给诊断/设置页预览用的：
+        // 快捷键被占用（`Ctrl+Shift+V` 很常见）时，用户至少还能从这里打开面板。
+        // 没有它，快捷键一失败整个功能就等于不存在，而且排查时也只能靠手动按键。
+        "clipboard:show" => Some(Ok(show_window(app))),
+
         _ => None,
+    }
+}
+
+/// 取条目 id，兼容 `{ id }` 与**裸字符串**两种形状。
+///
+/// `main.tsx:174/179` 对 `delete` / `toggle-pin` 传的是裸字符串；
+/// `copy` 传的是 `{ id }`。全走这个函数，两种都认。
+fn raw_id(args: &MpValue) -> String {
+    match args {
+        MpValue::String(s) => s.as_str().unwrap_or_default().to_string(),
+        _ => map_str(args, "id").unwrap_or_default(),
+    }
+}
+
+/// `clipboard:copy` —— 写系统剪贴板 + 提到最前 + 隐藏面板。
+///
+/// 返回 `boolean`（`main.tsx:149` 拿它判断成败）。
+///
+/// **和主仓的差别**：主仓写完剪贴板后调 `pasteToForegroundWindow` 模拟 Ctrl+V 把内容
+/// 打进原来那个窗口。这里**不模拟按键** —— 原因见 `main.rs` 里 `clipboard` 窗口那段的
+/// 注释：Rust 壳没有 `previousForegroundWindow` 这套前景窗口追踪，硬模拟会往错的地方
+/// 打字。当前行为是「写进剪贴板 + 隐藏面板」，用户自己 Ctrl+V。功能上少了自动回填，
+/// 但不会写错窗口。这块已在 T-174 的活文档里记为已知差距。
+async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
+    let id = map_str(args, "id")
+        .or_else(|| match args {
+            MpValue::String(s) => s.as_str().map(|s| s.to_string()),
+            _ => None,
+        })
+        .unwrap_or_default();
+
+    let now = now_millis();
+    let Some(entry) = state.clipboard.touch(&id, now) else {
+        return json!(false);
+    };
+    state.clipboard.flush(&state.data_dir);
+
+    if entry.is_image() {
+        let Some(file) = entry.image_file.clone() else {
+            return json!(false);
+        };
+        let images_dir = state.data_dir.join(IMAGES_DIR_NAME);
+        async_wrap_image_write(&images_dir, &file).await
+    } else {
+        // 文本写剪贴板是同步阻塞的（要抢 Windows 剪贴板锁），丢 spawn_blocking。
+        let text = entry.text.clone();
+        let ok = tauri::async_runtime::spawn_blocking(move || match arboard::Clipboard::new() {
+            Ok(mut clipboard) => clipboard.set_text(text).is_ok(),
+            Err(_) => false,
+        })
+        .await
+        .unwrap_or(false);
+        json!(ok)
+    }
+}
+
+/// 图片条目回填：读文件 → 解码 → 写剪贴板。返回 `boolean`。
+async fn async_wrap_image_write(images_dir: &Path, file: &str) -> JsonValue {
+    if !is_plain_file_name(file) {
+        return json!(false);
+    }
+    let Ok(bytes) = std::fs::read(images_dir.join(file)) else {
+        return json!(false);
+    };
+    let Some(image) = decode_rgba(&bytes) else {
+        return json!(false);
+    };
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        write_to_clipboard(image).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    json!(ok)
+}
+
+/// 显示面板。返回 `{ visible: true }` / `{ visible: false, error }`。
+fn show_window(app: &tauri::AppHandle) -> JsonValue {
+    match crate::clipboard_window::toggle(app) {
+        Ok(visible) => json!({ "visible": visible }),
+        Err(error) => {
+            eprintln!("[clipboard] 显示面板失败：{error}");
+            json!({ "visible": false, "error": error })
+        }
+    }
+}
+
+/// 隐藏剪贴板面板。
+///
+/// 窗口不存在 / 已经隐藏时静默返回 —— Esc 与「点关闭」都会走到这里，
+/// 报错只会给渲染层一个没人处理的 rejection。
+///
+/// 用 `get_webview_window` 按 label 找，而不是在 `AppState` 里存一份句柄：
+/// 窗口可能被销毁重建（用户关掉面板后热更新会重建），存句柄会拿到已销毁的那个。
+fn hide_window(app: &tauri::AppHandle) -> JsonValue {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window(crate::clipboard_window::WINDOW_LABEL) {
+        let _ = window.hide();
+    }
+    JsonValue::Null
+}
+
+/// 当前毫秒时间戳。取不到时回 0（时间基准退化成 1970，会让所有条目都过期）——
+/// 所以取不到就走 `SystemTime::now` 之外没有更好的选择，记一笔日志。
+fn now_millis() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as i64,
+        Err(_) => {
+            eprintln!("[clipboard] 系统时间早于 1970，时间戳回 0");
+            0
+        }
     }
 }
 

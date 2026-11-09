@@ -18,6 +18,8 @@ mod bridge;
 mod brand;
 mod channel;
 mod clipboard;
+mod clipboard_history;
+mod clipboard_window;
 mod cron;
 mod desktop;
 mod dialog;
@@ -41,12 +43,14 @@ mod notify;
 mod pane;
 mod plugin_view;
 mod reverse;
+mod shim;
 mod single_instance;
 mod sidecar;
 mod skills;
 mod sysinfo_channel;
 mod updater;
 mod tray;
+mod webview_env;
 mod worker;
 
 use std::io::Write as _;
@@ -344,6 +348,9 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        // 剪贴板面板的全局快捷键（T-174）。同前几个：必须 builder 阶段注册，
+        // 漏了 `app.global_shortcut()` 会 panic。
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // ── T-087：本地媒体协议（`oc-media://`）──
         //
         // 渲染端 `local-media-url.ts` 生成的地址，S-224 之后落库只存 `filePath`，
@@ -501,6 +508,8 @@ fn main() {
 
             // 提前算好：`data_dir` 下面会被 `app.manage` 移走，之后借不到。
             let webview_data_dir = data_dir.join("webview");
+            // 剪贴板历史也同理：Store::load 要读盘，得在移走之前拿到路径。
+            let clipboard_dir = data_dir.clone();
 
             app.manage(AppState {
                 worker,
@@ -513,6 +522,7 @@ fn main() {
                 plugin_views: Arc::new(plugin_view::PluginViews::new()),
                 panes: pane::Panes::new(),
                 sidecar: Arc::new(sidecar::Slot::new()),
+                clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
@@ -536,9 +546,7 @@ fn main() {
             // 导航守卫是 `'static` 闭包，拿不到上面的借用，必须自己持有一份。
             let dev_origin_for_nav = dev_origin.clone();
 
-            let shim = include_str!("../shim/api-shim.js")
-                .replace("__WISHFUL_PROJECT_DIR__", project_dir)
-                .replace("__WISHFUL_IS_DEV__", if is_dev { "true" } else { "false" });
+            let shim = shim::script(project_dir, is_dev);
 
             let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
                 .title(brand::display_name(is_dev))
@@ -618,7 +626,11 @@ fn main() {
 
             // 只有显式要了调试端口才碰 `additional_browser_args` ——
             // 传空串同样会覆盖 Wry 默认值（`Some("")` 不走 `unwrap_or_else`）。
-            if let Some(args) = cdp_browser_args() {
+            //
+            // T-174：参数来源收进 `webview_env`，**其它窗口必须调同一个函数**。
+            // 同一个 `data_directory` 上两份环境如果参数不一致，WebView2 直接
+            // 报 `0x8007139F`（剪贴板面板踩过，见 `webview_env.rs` 顶部）。
+            if let Some(args) = webview_env::additional_browser_args() {
                 log::log_line(&format!("WebView2 额外参数: {args}"));
                 window_builder = window_builder.additional_browser_args(&args);
             }
@@ -948,6 +960,27 @@ fn main() {
                 // T-088：会话跟进调度器。它只依赖 worker（表在 worker 那边），
                 // 不读渲染层设置，所以放这里纯粹是「跟其它后台循环摆一起」。
                 follow_up::install(app.handle().clone(), Arc::clone(&state.worker));
+
+                // ── T-174：剪贴板增强 ──
+                //
+                // 顺序：先注册快捷键，再起捕获线程。
+                // 反过来的话，用户在捕获线程起完、快捷键还没注册的那一瞬间按
+                // `Ctrl+Shift+V` 什么都不会发生，看起来像功能没上。
+                //
+                // 快捷键失败**不阻断**：`Ctrl+Shift+V` 常被输入法占用，
+                // 注册失败只记日志（`register_shortcuts` 内部已经写了）。用户
+                // 还能从设置面板换成别的键位。
+                let accelerators = state.clipboard.config().accelerators;
+                if !clipboard_window::register_shortcuts(app.handle(), &accelerators) {
+                    log::log_line("剪贴板快捷键未全部注册成功（见上方日志）");
+                }
+                // 捕获线程起来后就在后台一直转，直到进程退出。
+                clipboard_window::install_capture(app.handle().clone());
+                log::log_line(&format!(
+                    "剪贴板已就绪：{} 条历史，快捷键 {:?}",
+                    state.clipboard.snapshot().len(),
+                    accelerators
+                ));
             } else {
                 log::log_line("内存监控未启动：AppState 不可用");
             }
@@ -971,6 +1004,9 @@ fn main() {
             // 时 runtime 先没了，drop 顺序不保证。显式 stop 才能把长连接干净断掉 ——
             // 飞书/微信那边收到的是「客户端正常下线」，不是「连接异常中断」。
             if let tauri::RunEvent::Exit = event {
+                // T-174：退出前把剪贴板历史刷盘。
+                // 不刷的话最后 30 秒（定时刷间隔）内复制的东西会丢。
+                clipboard_window::flush_on_exit(app);
                 if let Some(state) = app.try_state::<AppState>() {
                     // 同步等待：run 回调不是 async 上下文，用 block_on 把它跑完。
                     // 有 3 秒上限（`Sidecar::shutdown` 内部），不会卡住退出。
@@ -1008,31 +1044,6 @@ fn reveal_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let _ = window.unminimize();
     let _ = window.set_focus();
     log::log_line("主窗口已恢复到前台");
-}
-
-/// WebView2 的额外启动参数。
-///
-/// ⚠️ **这是「整体覆盖」，不是「追加」。**
-/// `wry 0.57.1/src/webview2/mod.rs:308` 用的是
-/// `pl_attrs.additional_browser_args.unwrap_or_else(|| 默认值)` —— 只要这里
-/// 返回一个非空字符串，Wry 的默认值就全部作废。所以下面必须先原样抄回它的三段，
-/// 否则会静默丢掉「禁用 mini menu / PDF OOUI / SmartScreen」和 autoplay 策略，
-/// 表现为「菜单突然冒出来 / 自动播放失效」，且不报任何错。
-///
-/// 返回空串时 `unwrap_or_else` 仍会走默认分支吗？不会 —— 空串是 `Some("")`。
-/// 所以**不加参数时不要调用 `additional_browser_args`**，由调用方判空。
-fn cdp_browser_args() -> Option<String> {
-    let port = std::env::var("WISHFUL_CLAW_CDP_PORT").ok()?;
-    let port = port.trim();
-    if port.is_empty() {
-        return None;
-    }
-    // 抄回 Wry 默认值（见函数注释），再挂调试端口。
-    Some(format!(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-         --autoplay-policy=no-user-gesture-required \
-         --remote-debugging-port={port}"
-    ))
 }
 
 /// debug 构建即 dev；release 构建可用环境变量强制成 dev（做灰度验证时用）。

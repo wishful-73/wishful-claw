@@ -73,6 +73,10 @@ tauri-plugin-notification = "2"
 # `HKCU\...\CurrentVersion\Run`，值是 productName = "Wishful Work"，与正式版
 # "WishfulClaw" 分开。不用手写 RegSetValueExW —— 那是没法单测的 unsafe。
 tauri-plugin-autostart = "2"
+# T-174：剪贴板面板的全局快捷键（`Ctrl+Shift+V`）。
+# 必须在 builder 阶段注册，漏了它 `app.global_shortcut()` 直接 panic —— 和
+# dialog / notification / autostart 是同一个坑。
+tauri-plugin-global-shortcut = "2"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 # T-037：截图按**内容哈希**取名（对齐 `screenshot-dir.ts`），同一帧重复捕获落同一个文件。

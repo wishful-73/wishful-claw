@@ -8,19 +8,36 @@
 ## 顶层
 
 ```
-wishful-claw/
-├── package.json                          # Electron + 前端工程根
-├── electron.vite.config.ts
+wishful-work/
+├── package.json                          # 前端 + sidecar 工程根（无 Electron）
 ├── src/
-│   ├── main/                             # Electron Main 进程（TS）
+│   ├── tauri/                            # Rust 壳（本仓唯一的壳）
+│   │   ├── src/                          #   各通道实现（bridge / clipboard / cron / mcp …）
+│   │   ├── shim/api-shim.js              #   给渲染层的 window.api 实现
+│   │   ├── capabilities/                 #   Tauri 权限声明
+│   │   ├── dist-renderer/                #   前端构建产物（脚本生成，勿手改）
+│   │   └── tauri.conf.json               #   窗口 / 打包 / 端口配置
 │   ├── renderer/                         # React 前端（TS）
-│   ├── preload/                          # Preload（TS）
-│   ├── shared/                           # 前后端共享类型（TS）
-│   └── runtime/                          # .NET 后端工程
-├── docs/
-├── scripts/
-└── README.md
+│   │   ├── src/                          #   主窗口
+│   │   └── {index,launcher,clipboard,file-search}.html   #   四个多页入口
+│   ├── host/                             # 渠道运行时 + 宿主 API（纯 Node，不是 Electron）
+│   │   ├── channels/                     #   八个渠道工厂
+│   │   ├── ipc/                          #   渠道 IPC handler
+│   │   └── host-api.ts                   #   取代 `from 'electron'` 的宿主能力层
+│   ├── sidecar/                          # 纯 Node 子进程入口（渠道跑在这里）
+│   ├── shared/                           # 前后端共享类型
+│   └── runtime/                          # .NET 后端工程（7 层，见下）
+├── resources/                            # es / sidecar / worker 等随包资源
+├── scripts/                              # 构建、探针、守卫脚本
+├── tests/                                # 各功能的自检程序
+├── experiments/                          # 早期壳实验（avalonia-shell / tauri-shell，不参与构建）
+├── website/  server/  deploy/            # 官网与反馈服务（主仓带过来的，本仓不发布）
+└── docs/
 ```
+
+> **本仓没有 `src/main/` 和 `src/preload/`** —— Electron 壳已整体移除（T-170 之后），
+> 主进程职责被 `src/tauri/`（Rust）和 `src/sidecar/`（纯 Node）取代。
+> 从主仓同步 `channels/` 代码时不用改代码，靠 `src/host/host-api.ts` 这层替身扛住。
 
 ## 7 层（`src/runtime/`）
 

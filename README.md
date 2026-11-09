@@ -2,7 +2,7 @@
 
 **WishfulClaw 的完整项目副本 + Tauri 换壳线。** 这不是一个只有壳子的仓库 —— 前端（`src/renderer`）、主进程（`src/main`）、C# 运行时（`src/runtime`）、测试（`tests`）、构建脚本、官网（`website`）、反馈服务（`server`）全在，`npm install` 之后能独立构建、独立跑起来。
 
-> 产品定位与功能说明见 [README.product.md](README.product.md)（就是主仓那份 README 原文）。
+> 产品定位与功能说明见 [README.product.md](./README.product.md)（就是主仓那份 README 原文）。
 
 ## 为什么单独一个仓库
 

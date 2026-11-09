@@ -6,7 +6,7 @@
 > 产品版本：`1.0.6`（本迭代不改版本号，出包时才动）
 >
 > 定位：**t3-iter-1 收口后的第一个迭代。** 范围全部来自 T-173 的全量功能审查
-> （`docs/tauri-parity-audit.md`）、`docs/tauri-shell-full-audit-2026-11-09.md`（2026-11-09 全量复核）
+> （`docs/tauri-parity-audit.md`）、`docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md`（2026-11-09 全量复核）
 > 和它点出的、t3-iter-1 里已量化但从未排期的存量。
 >
 > 门禁基线（沿用 t3-iter-1 收尾实测）：`npx tsc -p tsconfig.web.json --noEmit` /
@@ -40,7 +40,7 @@ T-173 的全量审查给出了明确的下一步：**聊天、会话、记忆、
 | **3** | **T-176** 文件搜索 | `file-search:*` 8 条 + `es.exe` 探测 + 弹出窗口 | 依赖用户自装 Everything。**没装时必须给降级提示**，不能静默空列表。探测链：注册表卸载项 → 常见安装位 → PATH |
 | **4** | **T-178** MCP 运行时 | `mcp:*` 运行时层 **12 条**（`connect` / `disconnect` / `status` / `server-info` / `all-servers-info` / `list-tools` / `list-prompts` / `list-resources` / `call-tool` / `get-prompt` / `read-resource` / `refresh-capabilities`） | **唯一需要独立架构决策的一刀**：MCP 要 spawn 子进程 + JSON-RPC 握手。走 Rust 直写（`tokio` + `std::process`）还是照渠道模式走 sidecar？见 T-178 §四 |
 | **5** | **T-179** 零调用方通道收尾 | `plugin-view:list/close/status` + `plugin:sessions:list-all` | 零调用方，**随时可砍**。放在最后是因为它不影响任何现存功能，只是把「登记了却没实现」的账平掉 |
-| **6** | **T-180** 死代码清理 | `memoryList()` 等零调用方导出函数 | 零影响。来源是全文审查（`docs/tauri-shell-full-audit-2026-11-09.md` §3.2）：`memory/list` 报 `Unsupported method` 追下去发现是死函数，不是壳缺口 |
+| **6** | **T-180** 死代码清理 | `memoryList()` 等零调用方导出函数 | 零影响。来源是全文审查（`docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md` §3.2）：`memory/list` 报 `Unsupported method` 追下去发现是死函数，不是壳缺口 |
 | **7** | **T-181** 设置页 SSH 面板 | `ssh:*` **28 条**，拆三刀：181-a 配置 10 条 / 181-b 会话 6 条 / 181-c 文件系统+传输 21 条 | **P1。用户点得进去、必然空白。** 建议走 sidecar 照抄主仓 `src/main/ssh/` 约 1600 行（`ssh2` 依赖本仓已声明）。先做 181-a，面板立刻从空变可用 |
 | **8** | **T-182** 会话底栏终端 dock | `terminal:*` 6+ 条 + PTY 层 | **P1。dock 常驻可见，点开就是坏的。** 建议与 T-181 **合并设计**（都走 sidecar、都要「子进程+流式输出+生命周期」），分开做会重复造两遍流控 |
 | **9** | **T-183** Codegraph 资源 + 微信登录 | `codegraph:*` 3 条 + `plugin:weixin:login-*` 2 条 | P2。面积小、用户能看见。**微信那两条可能是纯路由缺失**（同族飞书实测通过），先查再写 |
@@ -81,7 +81,7 @@ D 是「还账」。混在一起会让「本迭代做完没有」这个判断变
 > **`ssh:*` 28 条曾列在这张表里，已删除（2026-11-09）。**
 > 原判据「本仓根本没有 SSH 面板 UI 入口」是错的 —— 设置页有完整 SSH 面板
 > （`SshPanel.tsx` + `stores/ssh/` 10 切片，78 KB），壳侧 0 条实现。
-> 已改登记为 **T-181**（P1）。详见 `docs/tauri-shell-full-audit-2026-11-09.md` §5.5。
+> 已改登记为 **T-181**（P1）。详见 `docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md` §5.5。
 
 ## 五、收口判据
 

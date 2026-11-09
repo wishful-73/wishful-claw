@@ -12,7 +12,7 @@
   <a href="#-它能为你做什么">功能</a> •
   <a href="https://wishful-claw.work/guide">使用指引</a> •
   <a href="https://github.com/wishful-73/wishful-claw/releases/latest">下载</a> •
-  <a href="docs/development.md">开发说明</a>
+  <a href="docs/archive/main-repo/development.md">开发说明</a>
 </p>
 
 <p align="center">
@@ -128,13 +128,13 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 
 ## 🛠️ 二次开发
 
-架构（7 层 .NET 运行时 + Electron/React）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
+架构（7 层 .NET 运行时 + Electron/React）、构建命令、编译验证口径、参考来源等，见 **[开发说明](./docs/archive/main-repo/development.md)**；协作流程见 **[docs/dev-workflow.md](./docs/dev-workflow.md)**。
 
 ## 📜 License
 
 本项目采用 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 开源，Copyright 2026 **Wishful 心相团队**。
 
-本项目部分代码源自开源项目 [OpenCowork](https://github.com/AIDotNet/OpenCowork)（Apache 2.0，Copyright 2026 AIDotNet），经迁移、拆分与重构后纳入 WishfulClaw 架构，原始版权声明保留在各迁移文件头部。完整第三方归属声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，设计参考来源见 [开发说明](docs/development.md#-reference-projects)。
+本项目部分代码源自开源项目 [OpenCowork](https://github.com/AIDotNet/OpenCowork)（Apache 2.0，Copyright 2026 AIDotNet），经迁移、拆分与重构后纳入 WishfulClaw 架构，原始版权声明保留在各迁移文件头部。完整第三方归属声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)，设计参考来源见 [开发说明](./docs/archive/main-repo/development.md#-reference-projects)。
 
 ---
 

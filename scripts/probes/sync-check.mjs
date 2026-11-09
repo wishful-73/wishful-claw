@@ -27,7 +27,7 @@ const cases = [
   {
     s: 'S-295',
     desc: 'Electron→Avalonia 评估文档',
-    rel: 'docs/plans/iter-v3-1/',
+    rel: 'docs/archive/main-repo/plans/iter-v3-1/',
     isDir: true,
   },
 ]

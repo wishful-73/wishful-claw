@@ -157,4 +157,4 @@ npm run dev:tauri            # 带 --remote-debugging-port=9334
 node scripts/probes/cdp-eval.mjs --port 9334 --expr "location.href"
 ```
 
-数据一律读 **dev 库**（`~/.wishful-work-dev/`），不要指向正式库。数据目录隔离的三层防护见 `docs/project-baseline-2026-11-06.md` §6。
+数据一律读 **dev 库**（`~/.wishful-work-dev/`），不要指向正式库。数据目录隔离的三层防护见 `docs/archive/snapshots/project-baseline-2026-11-06.md` §6。

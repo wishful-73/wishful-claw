@@ -4,7 +4,7 @@
 - 分支：**`dev/t3-iter-3`**（2026-11-09 已从 `dev/t3-iter-1` 切出，欠账已清）
 - Plan: [`docs/plans/t3-iter-3/plan.md`](../plans/t3-iter-3/plan.md)
 - 日期：2026-11-09
-- 依据：`docs/tauri-parity-audit.md`（T-173）+ `docs/tauri-shell-full-audit-2026-11-09.md`（全量审查）
+- 依据：`docs/tauri-parity-audit.md`（T-173）+ `docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md`（全量审查）
 - 迭代定位：补「UI 入口已在、壳侧空着」的子系统。
 
 > **迭代定位已经过一次更正（2026-11-09）**：原写「SSH / 终端这类本仓没有入口的不碰」。
@@ -70,7 +70,7 @@ t3-iter-1 共 47 份单，43 份已交付留在原目录；**这 4 条没做完�
 ## 关于 t3-iter-2
 
 `t3-iter-2`（T-067 ~ T-137）的 `plans/` 目录**从未建过**，只有
-[`t3-iter-2.md`](t3-iter-2.md)（2138 行）和散落在 `t3-iter-1/requirements/` 里的需求单。
+[`t3-iter-2.md`](./t3-iter-2.md)（2138 行）和散落在 `t3-iter-1/requirements/` 里的需求单。
 T-138 ~ T-173 共 36 条更是没有任何迭代归属。
 
 **不回溯重排** —— 详见 [`plan.md` §六](../plans/t3-iter-3/plan.md)。

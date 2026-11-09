@@ -116,12 +116,12 @@
 
 #### `T-` 与主仓 v2 历史撞号（已由补零规避）
 
-**实测**：`docs/plans/iter-v2-29/` 里有一批「临时追加需求」用的是 `T-1 ~ T-15`。这是**主仓 v2 迭代 29 自己用过的前缀**，语义是 temporary，当时指「临时追加、未进正式序列」的需求。
+**实测**：`docs/archive/main-repo/plans/iter-v2-29/` 里有一批「临时追加需求」用的是 `T-1 ~ T-15`。这是**主仓 v2 迭代 29 自己用过的前缀**，语义是 temporary，当时指「临时追加、未进正式序列」的需求。
 
 | 事实 | 位置 |
 |---|---|
-| 主仓用过 `T-1 ~ T-15` | `docs/plans/iter-v2-29/`（`plan.md` / `raw-requirements.md` / `compliance_report.md` / `review_report.md` / `verification_report.md`） |
-| 另有零散引用 | `docs/plans/iter-v2-*/requirements/S-149.md`、`S-150.md`、`S-176.md`、`S-232.md`、`S-233.md`、`S-256.md`、`docs/progress/v2-iter-29.md`、`docs/PROGRESS.md:64` |
+| 主仓用过 `T-1 ~ T-15` | `docs/archive/main-repo/plans/iter-v2-29/`（`plan.md` / `raw-requirements.md` / `compliance_report.md` / `review_report.md` / `verification_report.md`） |
+| 另有零散引用 | `docs/plans/iter-v2-*/requirements/S-149.md`、`S-150.md`、`S-176.md`、`S-232.md`、`S-233.md`、`S-256.md`、`docs/archive/main-repo/progress/v2-iter-29.md`、`docs/PROGRESS.md:64` |
 
 **影响**：全仓直接搜 `T-3` 会同时命中「主仓 v2 的临时需求 3」和「本仓需求 3」，两者无关。
 
@@ -130,7 +130,7 @@
 **另外两条配套约束**：
 
 1. **本仓正文引用主仓旧编号，写全上下文** —— 写「主仓 v2-iter-29 的 T-7」，不写裸 `T-7`。
-2. **`docs/plans/iter-v2-29/` 里的 `T-1 ~ T-15` 一个字节都不改** —— 它们是主仓历史。若哪天要搬那段历史进来，那批编号原样保留，本仓编号从 `T-001` 继续往上走。
+2. **`docs/archive/main-repo/plans/iter-v2-29/` 里的 `T-1 ~ T-15` 一个字节都不改** —— 它们是主仓历史。若哪天要搬那段历史进来，那批编号原样保留，本仓编号从 `T-001` 继续往上走。
 
 **已从主仓带来的历史文档不改编号**：`docs/plans/iter-v3-*/` 与其中的 `S-{NNN}.md` 是**主仓的历史记录**，保持原样。本仓新开的迭代才用 `T-{NNN}`。改历史编号会让「哪份文档对应主仓哪次提交」这个映射断掉。
 
@@ -173,7 +173,7 @@ docs/plans/t3-iter-{M}/
 └── compliance_report.md     # 规划验证产物（开 plan 分支时才有）
 ```
 
-对照主仓现有目录（`docs/plans/iter-v3-6/` 的结构：`plan.md` / `raw-requirements.md` / `requirements/S-{NNN}.md` / `plan-s296/` / `changelog.md` / `compliance_report.md`），本仓**把 `S-` 换成 `T-`、`iter-v3-` 换成 `t3-iter-`**，其余一模一样；唯一新增的约束是**需求号三位补零**。
+对照主仓现有目录（`docs/archive/main-repo/plans/iter-v3-6/` 的结构：`plan.md` / `raw-requirements.md` / `requirements/S-{NNN}.md` / `plan-s296/` / `changelog.md` / `compliance_report.md`），本仓**把 `S-` 换成 `T-`、`iter-v3-` 换成 `t3-iter-`**，其余一模一样；唯一新增的约束是**需求号三位补零**。
 
 > 注意目录名的**词序**与主仓相反：主仓 `iter-v3-6`（iter 在前），本仓 `t3-iter-3`（迭代名前缀在前）。这是为了与分支 `dev/t3-iter-3` 词序一致，见 §2.1.2。
 
@@ -227,7 +227,7 @@ cherry-pick 主仓提交时：
 
 | 行 | 现文 | 问题 | 本仓怎么读 |
 |---|---|---|---|
-| 18–19 | `dev/iter-{N}` / `dev/iter-{N}/plan-{NNN}` | **与主仓自己的实际用法就不一致** —— `docs/progress/v3-iter-5.md` 写的是 `dev/v3-iter-5` | **`dev/t3-iter-{M}`** / `dev/t3-iter-{M}/plan-{NNN}` |
+| 18–19 | `dev/iter-{N}` / `dev/iter-{N}/plan-{NNN}` | **与主仓自己的实际用法就不一致** —— `docs/archive/main-repo/progress/v3-iter-5.md` 写的是 `dev/v3-iter-5` | **`dev/t3-iter-{M}`** / `dev/t3-iter-{M}/plan-{NNN}` |
 | 461 | `docs/plans/iter-v3-{M}/plan.md` | 硬编码 v3 | `docs/plans/t3-iter-{M}/plan.md`（词序与主仓相反，见 §2.1.2） |
 | 623 / 636 / 645 | `requirements/S-{NNN}.md` | 硬编码 S- | `requirements/T-{NNN}.md` |
 | 675 / 680 / 685 / 687 | `docs/progress/v3-iter-{M}.md`、`# v3-iter-{M}：…` | 硬编码 v3 | `docs/progress/t3-iter-{M}.md`、`# t3-iter-{M}：…` |
@@ -238,7 +238,7 @@ cherry-pick 主仓提交时：
 | 文件 | 已做的事 |
 |---|---|
 | `docs/dev-workflow.md` | 文件头加一段「本仓编号规则不同，`v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 按此替换」 |
-| `docs/release-workflow.md` | 文件头加「本仓不适用本文档」（它是 `v1.0.x` 对外发布的唯一权威，含官网、下载区、更新源，本仓没有这些设施） |
+| `docs/archive/main-repo/release-workflow.md` | 文件头加「本仓不适用本文档」（它是 `v1.0.x` 对外发布的唯一权威，含官网、下载区、更新源，本仓没有这些设施） |
 | `docs/PROGRESS.md` | 新增 `## t3 迭代（本仓）` 表，置于 v1 / v2 / v3 三表之前；三表标注为「主仓历史，本仓不再续写」 |
 | `AGENTS.md` | 「迭代开工」之前新增「迭代与需求编号（本仓专用）」一节：对照表 + 三条硬规则 |
 | `README.md` | 沿革表加一行 |
@@ -254,7 +254,7 @@ cherry-pick 主仓提交时：
 | 主仓文档 | 本仓是否适用 | 说明 |
 |---|---|---|
 | `docs/dev-workflow.md` | **适用**（编号部分除外） | 六阶段、提交节奏、分支策略、文档组织全部照用 |
-| `docs/release-workflow.md` | **不适用** | 对外发布流程，本仓不发布 |
+| `docs/archive/main-repo/release-workflow.md` | **不适用** | 对外发布流程，本仓不发布 |
 | `AGENTS.md` | **适用** | 分层约定、AOT 规范、大文件拆分等硬规则照用 |
 | `docs/plans/iter-v3-*` | **只读归档** | 主仓历史，不续写、不改编号 |
 

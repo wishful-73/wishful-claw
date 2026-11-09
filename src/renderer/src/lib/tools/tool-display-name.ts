@@ -5,7 +5,7 @@ import { normalizeToolName } from './tool-name-aliases'
 /**
  * S-270 —— 工具名的**唯一**显示出口。
  *
- * 改这个文件之前先读 `docs/plans/iter-v3-4/requirements/S-270.md`。
+ * 改这个文件之前先读 `docs/archive/main-repo/plans/iter-v3-4/requirements/S-270.md`。
  *
  * 问题不是「某次忘了一条」，而是机制上的三处漏洞：
  *  1. `permission.toolLabels` 停在 OpenCowork 迁移期那批（23 条），之后每个迭代新增的

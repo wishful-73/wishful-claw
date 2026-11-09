@@ -2001,7 +2001,7 @@ CDP 实测：`file:///C:/Windows/win.ini` → `{"error":"Only http(s) URLs can b
 
 ### 起因：一条从没被统计过的通道
 
-从 `docs/tauri-shell-gap-analysis.md` 的登记表里捡起 T-070（P1，当初排的第三顺位）。
+从 `docs/archive/tauri-analysis/tauri-shell-gap-analysis.md` 的登记表里捡起 T-070（P1，当初排的第三顺位）。
 
 `RuntimePanel.tsx:33` / `:48` 一直在调 `app:get-login-item-settings` / `app:set-login-item-settings`，
 壳侧零实现 ⇒ 落进兜底猜测 ⇒ 设置页那个「开机自启」开关点了没有任何效果，也不报错。

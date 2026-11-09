@@ -11,7 +11,7 @@ namespace WishfulClaw.Infrastructure.Db;
 /// which no later code path rewrites. Only explicit context-root operations (reset, clear,
 /// rebuild) detach the pointer, and pointer detachment must share the transaction with the
 /// mutation that triggered it. Physical deletion of snapshot rows stays behind the explicit
-/// cleanup endpoint (docs/plans/iter-v2-24/plan-context-manifest/plan.md §5).
+/// cleanup endpoint (docs/archive/main-repo/plans/iter-v2-24/plan-context-manifest/plan.md §5).
 /// </summary>
 public static class DbCompactionSnapshotStore
 {

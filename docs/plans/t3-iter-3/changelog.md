@@ -107,7 +107,7 @@ browser 1 / crashpad 1 / gpu 1 / renderer —— **没有多出一整套**。
 
 ## 10:15 全量功能审查（T-180 登记）
 
-产出 `docs/tauri-shell-full-audit-2026-11-09.md`，回答「换 Tauri 壳后以前能用的还能用吗」。
+产出 `docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md`，回答「换 Tauri 壳后以前能用的还能用吗」。
 
 **结论**：六主链（聊天 / 会话、记忆、Skill、插件安装、渠道沟通、设置）实测全通；
 辅助窗口三缺二（快捷启动、文件搜索未建窗），MCP 只有配置层、运行时层未验证。
@@ -307,9 +307,9 @@ git mv docs/progress/w3-iter-3.md docs/progress/t3-iter-3.md
 | `docs/plans/t3-iter-1/plan.md` | 文件头 + §分支说明（三步动作写全） |
 | `docs/plans/t3-iter-3/plan.md` | 文件头 + §六迭代表 + 注脚 + §6.2 补「改名是例外」 |
 | `docs/progress/t3-iter-1.md` / `-3.md` | 分支字段 + §分支欠账 |
-| `docs/project-baseline-2026-11-06.md` | 两处规则表（虽是快照，但规则表描述的是现行制度，不能留错） |
-| `docs/project-overview-2026-11-07.md` | 迭代编号行 |
-| `docs/tauri-shell-full-audit-2026-11-09.md` | §6.1 加「后记」更正，正文保留 |
+| `docs/archive/snapshots/project-baseline-2026-11-06.md` | 两处规则表（虽是快照，但规则表描述的是现行制度，不能留错） |
+| `docs/archive/snapshots/project-overview-2026-11-07.md` | 迭代编号行 |
+| `docs/archive/snapshots/tauri-shell-full-audit-2026-11-09.md` | §6.1 加「后记」更正，正文保留 |
 
 ### 保留不改的
 

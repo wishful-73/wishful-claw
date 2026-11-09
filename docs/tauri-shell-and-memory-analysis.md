@@ -1,7 +1,7 @@
 # Wishful Claw 全面分析（Tauri 换壳与内存专项）
 
 > **这份文档回答什么**：当前仓库整体是怎么搭的、Tauri 壳处在什么进度、内存问题到底出在哪、哪些结论有实测支撑、哪些还只是推测。
-> **与 [project-analysis.md](project-analysis.md) 的分工**：那份是「架构通识版」，讲通用设计；这份聚焦本仓两条主线 —— **Rust 壳跑通** 与 **内存排查**，并且所有数字都是 2026-11-04 当天实测。
+> **与 [project-analysis.md](./archive/main-repo/project-analysis.md) 的分工**：那份是「架构通识版」，讲通用设计；这份聚焦本仓两条主线 —— **Rust 壳跑通** 与 **内存排查**，并且所有数字都是 2026-11-04 当天实测。
 >
 > 统计口径：2026-11-04，对本仓当前工作树实测。行数、文件数一律标「快照值」，改代码就会变。
 > 复现命令见文末附录。
@@ -170,7 +170,7 @@ channel
 | `extension:*` / `terminal:*` | 各 9 | | |
 | `skills:*` / `cron:*` | 各 8 | | |
 
-完整清单见 `docs/tauri-missing-channels.md`。
+完整清单见 `docs/archive/tauri-analysis/tauri-missing-channels.md`。
 
 ### 3.4 已知缺口（壳侧未实现）
 
@@ -319,7 +319,7 @@ worker，worker 没这个方法，错误只落在日志里。用户看到的就�
 > （全树 675.6 MB），420 秒无泄漏。其中 **JS 堆仅 35.3 MB**，约 133 MB 在堆外
 > （V8 编译后代码 / DOM / layout / style / 共享内存）—— **大头不是 JS 活对象**，
 > 所以靠减 DOM 与依赖，不靠调 GC 参数。详见
-> [tauri-memory-report.md](tauri-memory-report.md) §5.7。
+> [tauri-memory-report.md](./tauri-memory-report.md) §5.7。
 >
 > 但 Electron 侧那 556 MB（现测 821 MB，已跑 25 小时）**仍未同口径对照**，
 > 差距是「Tauri 真省」还是「加载内容不同」仍无定论。
@@ -534,7 +534,7 @@ T-003 只是「把已知的宽订阅清掉」，不是「证明内存问题解�
    release 壳根本没内嵌资产（`custom-protocol` 未启用），一直在连 `devUrl` ——
    而且之前那次 176 MB 测的还是 **SplashPage**，不是主界面。
    修掉之后（T-024）才拿到真曲线：全树 800 → 753 MB，静置更久降到 **675.6 MB**，
-   renderer 232.7 → 158.2 MB，**无泄漏**。详见 [tauri-memory-report.md](tauri-memory-report.md) §5.7。
+   renderer 232.7 → 158.2 MB，**无泄漏**。详见 [tauri-memory-report.md](./tauri-memory-report.md) §5.7。
    - ✅ 日志出现 `[main] memory role=...` 行；
    - ✅ 诊断面板显示真实数字；
    - ✅ 进程数 ≥ 6。

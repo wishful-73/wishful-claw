@@ -447,7 +447,7 @@ tests/WishfulClaw.GoalRegressionTests/bin/Debug/net11.0/WishfulClaw.GoalRegressi
 
 **步骤**：
 1. 创建 `docs/plans/plan_XXX/`
-2. 读取相关规范文档（AGENTS.md / docs/data-storage.md / docs/mvp-scope.md）与本迭代计划（`docs/plans/iter-v3-{M}/plan.md`）
+2. 读取相关规范文档（AGENTS.md / docs/data-storage.md / docs/archive/main-repo/mvp-scope.md）与本迭代计划（`docs/plans/iter-v3-{M}/plan.md`）
 3. 写 `plan.md`，包含：
    - 任务目标
    - 步骤清单（每步带验证检查点）
@@ -612,7 +612,7 @@ git checkout -- <该步涉及的文件>
 
 **跨迭代（全局索引）**：迭代索引统一收敛在 `docs/PROGRESS.md`（每迭代一行），明细见下方「进度文档结构」节。
 
-> **`docs/iteration-plan.md` 与 `docs/iterations/` 已废弃**：v2-iter-27 起迭代正文全部落在 `docs/plans/iter-v2-{N}/`（**v3 代际起为 `docs/plans/iter-v3-{M}/`**，历史目录不改名），这两个位置自 iter-34 后停更，仅存历史归档，**新迭代不再写、也不再引用**。
+> **`docs/archive/main-repo/iteration-plan.md` 与 `docs/archive/main-repo/iterations/` 已废弃**：v2-iter-27 起迭代正文全部落在 `docs/plans/iter-v2-{N}/`（**v3 代际起为 `docs/plans/iter-v3-{M}/`**，历史目录不改名），这两个位置自 iter-34 后停更，仅存历史归档，**新迭代不再写、也不再引用**。
 
 **单个迭代：**
 

@@ -13,7 +13,7 @@
 
 ### 16:07 范围划定：只做「清债 + 观感同步」，不碰内存专项
 
-**依据**：T-063 评估（`docs/upstream-sync-2026-11-05.md`）。
+**依据**：T-063 评估（`docs/archive/main-repo/upstream-sync-2026-11-05.md`）。
 
 **为什么不把内存专项（T-032 等）排进来**：
 
@@ -308,7 +308,7 @@ Rust 重写等于重造三个 SDK，且永久放弃跟主仓同步 —— 不现
 
 ### 这一条是我自己此前写错过的
 
-上一轮我在 `docs/project-overview-2026-11-08.md` 和记忆里写过：
+上一轮我在 `docs/archive/snapshots/project-overview-2026-11-08.md` 和记忆里写过：
 「worker 侧 `plugin-asset/*` 那 7 个方法**零调用方**，补壳侧转发没用」。
 
 **错。** 这轮 CDP 实测把话说清了：七个方法全部有实现、被这七条通道使用，

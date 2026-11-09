@@ -53,7 +53,7 @@ const SPEC_ONLY_DOCS = new Set(['docs/iteration-naming.md'])
  *
  * 这类必须显式登记：新增一条就等于承认「我知道这个号是空的」，
  * 比默默加白名单可靠。登记时写清出处，别凭印象。
- * 出自 `docs/project-overview-2026-11-07.md` §5.3：全 docs 递归 0 命中、
+ * 出自 `docs/archive/snapshots/project-overview-2026-11-07.md` §5.3：全 docs 递归 0 命中、
  * `git log --all --grep=T-120` 0 条 ⇒ 编号被跳过，不是漏登记。
  */
 const DECLARED_GAPS = new Set(['T-120'])

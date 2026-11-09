@@ -211,7 +211,7 @@ const WORKER_READ_KEYS = [
 
   // S-167: the project dispatch path used to force this off. It no longer does —
   // every send path now takes the default resolution right above (see
-  // docs/plans/iter-v2-37/requirements/S-167.md). The explicit override stays
+  // docs/archive/main-repo/plans/iter-v2-37/requirements/S-167.md). The explicit override stays
   // supported for genuinely per-run cases (quota downgrade and the like).
   const forced = buildProviderPayload(
     makeProvider({ models: [model] }),

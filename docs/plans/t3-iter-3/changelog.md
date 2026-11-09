@@ -608,3 +608,58 @@ if n > 0 {
 - 转储已配（`DumpType=2` 落 `.wishful-claw/crashdumps`），两次重启都没再崩
 - 本机没有 `cdb` / `gflags`，下次复现得先装 WinDbg 才能拿堆栈
 - **崩溃本身：未复现、未定位。T-185 保持 🔧 部分修复，不许当已修**
+
+---
+
+## 14:20 T-183 微信扫码登录补齐（2 条）
+
+T-183 的第二部分。之前挂账的理由是「微信登录要 `BrowserWindow.capturePage` 截 HTML 页面，
+纯 Node 做不到」—— **这个判断是对的**，实测确认微信返回的确实是一个 SPA 外壳：
+
+```
+GET https://liteapp.weixin.qq.com/q/7GiQu1?qrcode=…&bot_type=3
+→ 200, text/html, 1354 字节
+→ 只有「正在加载」toast，二维码由 <script type="module"> 动态渲染成 canvas
+```
+
+所以 `normalizeQrDisplayUrl` 两条静态路都不通：静态 HTML 里没有 `<img>`，
+兜底的截图分支在纯 Node 下必抛。
+
+### 绕开的办法
+
+`get_bot_qrcode` 的响应里还有个 `qrcode` 字段（`weixin-login.ts:24-26`），
+那是**二维码的原始内容字符串**。`qrcode_img_content` 只是「把这串画成图」的网页外壳，
+扫码器真正读的是前者。
+
+于是用项目已有依赖 `qrcode@^1.5.4`（纯 JS，无原生模块、无浏览器）自己画：
+
+```js
+QRCode.toDataURL(qrcode, { errorCorrectionLevel: 'M', margin: 2, width: 320 })
+```
+
+比主仓方案**少一个浏览器进程**，不依赖 DOM / canvas / 窗口生命周期。像素不同，扫出来一样。
+
+### 改动
+
+| 文件 | 内容 |
+|---|---|
+| `src/host/channels/providers/weixin/weixin-login.ts` | `startWeixinLoginWithQr` 返回值补 `qrcode`（纯增量，主仓同步不冲突） |
+| `src/sidecar/runtime.mjs` | 新增两条方法表项 + `renderQrDataUrl()` 辅助 |
+| `src/tauri/src/channel.rs` | 新增 `runtime_weixin_login_start` / `login_wait`，参数整体透传 |
+
+### 实测（重启 dev 壳后）
+
+```
+login-wait 缺 sessionKey  → { connected: false, message: "缺 sessionKey" }   ← 壳侧拦下
+login-start              → qrDataUrl: data:image/png;base64,iVBORw0KGgo… (2191 字节)
+                           qrUrl:     https://liteapp.weixin.qq.com/q/…
+                           sessionKey: 0def919b-…
+```
+
+落盘目视：320×320，三个定位角、静区、对齐图案全部正常。
+
+### 状态
+
+- `cargo test` **424 通过**
+- sidecar 打包 65 模块 / 246.2 KB
+- **只剩真人扫码一步**（手机扫 → `login-wait` 回 `connected: true`），工具做不到

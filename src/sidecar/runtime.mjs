@@ -35,6 +35,12 @@ import { readChannelPlugins } from '../host/channels/channel-config-store'
 import { ChannelManager } from '../host/channels/channel-manager'
 import { handleChannelAutoReply, setPluginManager } from '../host/channels/auto-reply'
 import { startFeishuInstall, pollFeishuInstall } from '../host/channels/providers/feishu/feishu-install'
+import {
+  startWeixinLoginWithQr,
+  waitForWeixinLogin,
+  DEFAULT_WEIXIN_BASE_URL
+} from '../host/channels/providers/weixin/weixin-login'
+import QRCode from 'qrcode'
 import { bindBridge } from './native-worker-shim.mjs'
 import { startBridge } from './main.mjs'
 import { setActiveChannelManager } from '../host/ipc/channel-handlers/channel-handler-utils'
@@ -227,6 +233,42 @@ const CHANNEL_SPECIFIC_METHODS = [
 // `Cannot access 'runtimeHandlers' before initialization`。
 // 实际注册见文件末尾 \`registerChannelSpecificHandlers()\`。
 
+/**
+ * 把二维码原始内容画成 PNG data URL（T-183）。
+ *
+ * ## 为什么用 `qrcode` 包而不是截图
+ *
+ * 微信的 `qrcode_img_content` 是一个网页（`liteapp.weixin.qq.com/q/...`），
+ * 二维码在客户端由 JS 渲染 —— 纯 Node 里既没有 DOM 也没有 canvas，
+ * 主仓只能开 Electron 窗口截图。但**同一响应里的 `qrcode` 字段就是
+ * 那串要编码的内容**，自己画一遍结果完全等价，还省掉一整个浏览器进程。
+ *
+ * `qrcode` 是纯 JS（项目已有依赖，无原生模块），扔进 sidecar 安全。
+ *
+ * ## 尺寸与容错
+ *
+ * `margin: 2`（4 个模块）是微信扫码器能稳定识别的最小静区；`width: 320`
+ * 在渲染层的 200px 显示区里缩放后仍清晰。`errorCorrectionLevel: 'M'`
+ * 是微信官方建议值，H 会让码变密反而更难扫。
+ */
+async function renderQrDataUrl(content) {
+  const text = typeof content === 'string' ? content.trim() : ''
+  if (!text) return undefined
+  try {
+    return await QRCode.toDataURL(text, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 320
+    })
+  } catch (error) {
+    // 内容超长或含非法字符时会抛 —— 不该让整个登录入口崩掉
+    process.stderr.write(
+      `[weixin] 二维码生成失败: ${String(error?.message ?? error)}\n`
+    )
+    return undefined
+  }
+}
+
 
 // ── 运行时方法表 ───────────────────────────────────────────
 
@@ -412,6 +454,95 @@ export const runtimeHandlers = {
       const message = error?.message ? String(error.message) : String(error)
       process.stderr.write(`[feishu/install-poll] 失败: ${message}\n`)
       return { done: false, status: 'error', error: message }
+    }
+  },
+
+  /**
+   * 微信扫码登录：拿二维码（T-183）。
+   *
+   * ## 为什么不能照抄飞书
+   *
+   * 飞书返回的是 `verification_uri_complete`（一个跳转链接），渲染层直接画；
+   * 微信返回的是 `qrcode_img_content` —— **实测是一个 HTML 页面 URL**
+   * （`https://liteapp.weixin.qq.com/q/7GiQu1?qrcode=…`），打开后是一段
+   * SPA，二维码由 `<script type="module">` 动态渲染成 canvas。
+   *
+   * 所以 `normalizeQrDisplayUrl` 的两条路都不通：
+   * - `fetchQrImageAsDataUrl` 拿到的是 `text/html`，`extractQrImageSource`
+   *   在静态 HTML 里找不到图片（只有一个「正在加载」的 toast）
+   * - 兜底的 `captureQrElementAsDataUrl` 要 `new BrowserWindow()`，纯 Node 直接抛
+   *
+   * 这就是老注释说「微信登录要 BrowserWindow 截图」的由来 —— **那个判断是对的**。
+   *
+   * ## 绕开截图的办法：自己生成二维码
+   *
+   * 同一次响应里还有 `qrcode` 字段（`weixin-login.ts:24-26` 的
+   * `QRCodeResponse`），它是**二维码的原始内容字符串**，扫码器真正要读的就是它。
+   * `qrcode_img_content` 只是「把这个字符串画成图」的网页外壳。
+   *
+   * 所以这里用 `qrcode` 包（项目已有依赖，纯 JS，无原生模块、无浏览器）
+   * 把 `qrcode` 画成 PNG data URL —— 跟主仓截图出来的像素不同，但**扫出来
+   * 的结果一样**，而且不依赖任何窗口。
+   */
+  async 'plugin/weixin/login-start'(params) {
+    const baseUrl = params?.baseUrl || DEFAULT_WEIXIN_BASE_URL
+    try {
+      const result = await startWeixinLoginWithQr({
+        accountId: params?.accountId,
+        apiBaseUrl: baseUrl,
+        routeTag: params?.routeTag,
+        force: params?.force
+      })
+
+      const qrDataUrl = await renderQrDataUrl(result.qrcode)
+      if (!qrDataUrl) {
+        // 拿不到原始内容就只能回网页地址。渲染层 `<img src>` 显示不出来，
+        // 但至少 `qrUrl` 留给人工排查，不至于整条登录入口无响应。
+        process.stderr.write(
+          `[weixin/login-start] 没拿到 qrcode 原始内容，回退网页地址: ${result.qrcodeUrl}\n`
+        )
+      }
+
+      return {
+        qrDataUrl: qrDataUrl || result.qrcodeUrl,
+        qrUrl: result.qrcodeUrl,
+        message: result.message,
+        sessionKey: result.sessionKey
+      }
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      process.stderr.write(`[weixin/login-start] 失败: ${message}\n`)
+      // 密钥跟主仓对齐：失败时也回 sessionKey，渲染层靠它判断要不要继续轮询
+      return { message, sessionKey: params?.accountId || '' }
+    }
+  },
+
+  /**
+   * 微信扫码登录：轮询扫码结果（T-183）。
+   *
+   * `sessionKey` 是 `login-start` 返回的那个 —— 微信侧用它认「哪一次扫码」，
+   * 丢了就对不上，所以缺参数直接回 `connected:false` 而不是硬跑一次。
+   *
+   * `timeoutMs` 默认 30s，跟渲染层 `plugin-panel-qr.tsx:120` 一致。
+   */
+  async 'plugin/weixin/login-wait'(params) {
+    const baseUrl = params?.baseUrl || DEFAULT_WEIXIN_BASE_URL
+    const sessionKey = params?.sessionKey
+    if (!sessionKey) {
+      return { connected: false, message: '缺 sessionKey' }
+    }
+    try {
+      return await waitForWeixinLogin({
+        sessionKey,
+        apiBaseUrl: baseUrl,
+        routeTag: params?.routeTag,
+        timeoutMs: params?.timeoutMs
+      })
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      process.stderr.write(`[weixin/login-wait] 失败: ${message}\n`)
+      // 抛错不能往上冒：渲染层把「异常」当断线，会炸掉整个轮询循环
+      return { connected: false, message }
     }
   },
 

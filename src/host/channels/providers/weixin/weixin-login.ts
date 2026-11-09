@@ -117,7 +117,18 @@ export async function startWeixinLoginWithQr(opts: {
   routeTag?: string
   botType?: string
   force?: boolean
-}): Promise<{ qrcodeUrl?: string; message: string; sessionKey: string }> {
+}): Promise<{
+  qrcodeUrl?: string
+  /**
+   * 二维码的**原始内容字符串**（扫码器真正读的那串），T-183 补。
+   *
+   * `qrcodeUrl` 指向的网页把这段内容渲染成 canvas，纯 Node 拿不到图；
+   * 有这串就能自己画码，不依赖浏览器截图。
+   */
+  qrcode?: string
+  message: string
+  sessionKey: string
+}> {
   const sessionKey = opts.accountId || randomUUID()
   purgeExpiredLogins()
 
@@ -125,6 +136,7 @@ export async function startWeixinLoginWithQr(opts: {
   if (!opts.force && existing && isLoginFresh(existing) && existing.qrcodeUrl) {
     return {
       qrcodeUrl: existing.qrcodeUrl,
+      qrcode: existing.qrcode,
       message: 'QR code ready, please scan with WeChat.',
       sessionKey
     }
@@ -145,6 +157,7 @@ export async function startWeixinLoginWithQr(opts: {
 
   return {
     qrcodeUrl: qrResponse.qrcode_img_content,
+    qrcode: qrResponse.qrcode,
     message: 'Scan the QR code below with WeChat to complete the connection.',
     sessionKey
   }

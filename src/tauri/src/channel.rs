@@ -676,6 +676,21 @@ pub async fn handle(
         "plugin:feishu:install-start" => Some(runtime_feishu_install_start(sidecar, worker, args).await),
         "plugin:feishu:install-poll" => Some(runtime_feishu_install_poll(sidecar, worker, args).await),
 
+        // ── 微信扫码登录（T-183）──
+        //
+        // 与飞书的关键差别：**微信要的是长连接侧的状态**（`activeLogins` Map
+        // 存在微信 provider 模块里），所以这两条必须和 `plugin/start` 同一个
+        // sidecar 进程，不能分家。
+        //
+        // 之前这里是缺口，注释里写的理由是「微信要截 HTML 页面」。查过
+        // `weixin-login.ts:142` —— `qrResponse.qrcode_img_content` 通常是**图片
+        // URL**，渲染层 `<img src>` 直接能显示；只有极端形态才是 HTML，
+        // 那时 sidecar 里 `normalizeQrDisplayUrl` 会走到 BrowserWindow 截图分支
+        // 抛错，`runtime.mjs` 里已捕获并回退原始 URL。所以「做不到」这个判断
+        // 是错的，补上。
+        "plugin:weixin:login-start" => Some(runtime_weixin_login_start(sidecar, worker, args).await),
+        "plugin:weixin:login-wait" => Some(runtime_weixin_login_wait(sidecar, worker, args).await),
+
         _ => None,
     }
 }
@@ -804,6 +819,13 @@ pub(crate) async fn runtime_exec(
 /// **不是**渠道工具 —— 它们要 `startFeishuInstall` 的模块级 `sessions` Map，
 /// 壳侧有专门处理（见 [`runtime_feishu_install_start`]）。当成渠道工具转发
 /// 会走进 `executeFeishuChannelTool` 的 `Unknown channel method` 分支。
+///
+/// ## 微信登录为什么不排除
+///
+/// `plugin:weixin:login-*` 也归 `channel::handle` 的专门分支（T-183），但这里
+/// **仍然判 true** —— 反向入口（worker 里的 agent 工具）只看这一个判据，
+/// 转发出去的 `plugin/weixin/login-start` 与 sidecar 方法表同名，
+/// 判 false 等于把反向那条路判死。
 ///
 /// ## 为什么用前缀而不是白名单
 ///
@@ -934,9 +956,83 @@ async fn runtime_feishu_install_poll(
     }
 }
 
+/// `plugin:weixin:login-start` —— 取微信登录二维码（T-183）。
+///
+/// ## 参数整体透传，不要挑字段
+///
+/// 渲染层 `plugin-panel-qr.tsx:96-102` 传的是
+/// `{ pluginId, baseUrl?, routeTag?, accountId?, force }`，主仓 handler
+/// （`channel-plugin-handlers.ts:210-239`）至少吃 `accountId` / `baseUrl` /
+/// `routeTag` / `force` 四个。**少透一个就是一处静默降级** —— 比如丢了
+/// `accountId`，微信侧每次都会新建一个 sessionKey，扫码记录对不上。
+///
+/// 所以这里不学飞书那样只挑一个 `domain`，直接 `mp_to_json` 全量转发。
+async fn runtime_weixin_login_start(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let value = crate::bridge::mp_to_json(args);
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => {
+            return Ok(json!({ "ok": false, "message": error, "sessionKey": "" }));
+        }
+    };
+
+    match live.invoke("plugin/weixin/login-start", args.clone()).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        Err(error) => Ok(json!({
+            "ok": false,
+            "message": format!("获取微信二维码失败（sidecar）：{error}"),
+            // 回空串而不是不回：渲染层 `result.sessionKey || ''` 虽然兜住，
+            // 但显式给出能让「为什么没轮询」这件事在日志里一眼可见。
+            "sessionKey": value
+                .get("accountId")
+                .and_then(JsonValue::as_str)
+                .unwrap_or_default()
+        })),
+    }
+}
+
+/// `plugin:weixin:login-wait` —— 轮询扫码结果（T-183）。
+///
+/// 缺 `sessionKey` 在壳侧就拦下：微信侧靠它认「哪一次扫码」，空值发过去
+/// 必然回「找不到会话」，白拉一个 Node 进程。回的形状与 sidecar 一致
+/// （`{ connected, message }`，渲染层 `:121-125` 读这个）。
+async fn runtime_weixin_login_wait(
+    sidecar: &crate::sidecar::Slot,
+    worker: &Arc<Worker>,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let value = crate::bridge::mp_to_json(args);
+    let has_session = value
+        .get("sessionKey")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|s| !s.is_empty());
+    if !has_session {
+        return Ok(json!({ "connected": false, "message": "缺 sessionKey" }));
+    }
+
+    let live = match sidecar.ensure(Arc::clone(worker)).await {
+        Ok(live) => live,
+        Err(error) => {
+            return Ok(json!({ "connected": false, "message": error }));
+        }
+    };
+
+    match live.invoke("plugin/weixin/login-wait", args.clone()).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        Err(error) => Ok(json!({
+            "connected": false,
+            "message": format!("轮询微信登录失败（sidecar）：{error}")
+        })),
+    }
+}
+
 /// `plugin:status` —— sidecar 活着就问它，没活着就是 `"stopped"`。
-async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {
-    let id = read_id(args).unwrap_or_default();
+async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {    let id = read_id(args).unwrap_or_default();
 
     let Some(live) = sidecar.current().await else {
         return Ok(json!("stopped"));
@@ -1218,10 +1314,11 @@ mod tests {
             assert!(!is_channel_tool(method), "{method} 不该判为渠道工具");
         }
 
-        // ④ 微信登录还没在 sidecar 注册（要 `BrowserWindow.capturePage`），
-        // 但**仍然让它转发**：sidecar 会回「Unsupported method」或
-        // 「sidecar 里没有 Electron BrowserWindow」，比壳侧一句笼统的
-        // 「尚未实现」更能说明卡在哪。
+        // ④ 微信登录（T-183 已补）：`channel::handle` 里有专门分支做 sessionKey
+        // 校验，但**这里仍然判为渠道工具** —— 反向入口（worker 里的 agent 工具）
+        // 走 `reverse.rs:266` 的同一个判据，转发方法名 `plugin/weixin/login-start`
+        // 与 sidecar 注册名一致。判成 false 会让反向那条路掉进「尚未实现」。
         assert!(is_channel_tool("plugin:weixin:login-start"));
+        assert!(is_channel_tool("plugin:weixin:login-wait"));
     }
 }

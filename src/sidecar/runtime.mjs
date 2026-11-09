@@ -45,6 +45,7 @@ import { bindBridge } from './native-worker-shim.mjs'
 import { startBridge } from './main.mjs'
 import { setActiveChannelManager } from '../host/ipc/channel-handlers/channel-handler-utils'
 import { executeChannelSpecificPluginTool } from '../host/ipc/channel-handlers'
+import { mcpHandlers } from '../host/mcp/mcp-runtime'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
@@ -642,6 +643,16 @@ function registerChannelSpecificHandlers() {
 }
 
 registerChannelSpecificHandlers()
+
+// ── MCP 运行时（T-178）──────────────────────────────────────
+
+/**
+ * 12 条 `mcp/*` 由 `src/host/mcp/mcp-runtime.ts` 提供，这里只做合并。
+ *
+ * 键已经是斜杠风格（`mcp/connect`），与壳侧 `channel.rs` 的
+ * `channel.replace(':', "/")` 一致 —— 不需要再转换一次。
+ */
+Object.assign(runtimeHandlers, mcpHandlers)
 
 // ── 启动 ───────────────────────────────────────────────────
 

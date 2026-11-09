@@ -59,12 +59,104 @@ pub async fn handle(
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {
     match channel {
+        // ── 配置层：壳本地读写（T-076）──
         "mcp:list" => Some(Ok(list_servers(&state.data_dir))),
         "mcp:add" => Some(Ok(add_server(&state.data_dir, args))),
         "mcp:update" => Some(Ok(update_server(&state.data_dir, args))),
-        "mcp:remove" => Some(Ok(remove_server(&state.data_dir, args))),
+        "mcp:remove" => {
+            let result = remove_server(&state.data_dir, args);
+            // 主仓 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)` 再删配置。
+            // 本仓连接在 sidecar 里，同样要断 —— 否则那个 stdio 子进程会一直活着
+            // 且持着命令的 exe（Windows 上重装同一条命令直接 EPERM）。
+            //
+            // **只在 sidecar 已经在跑时才断**：删一条从没连过的配置不该把整个
+            // Node 运行时拉起来（`ensure` 会启动进程）。
+            if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
+                let id = read_id(args);
+                if !id.is_empty() {
+                    if let Some(live) = state.sidecar.current().await {
+                        let params = MpValue::Map(vec![(MpValue::from("id"), MpValue::from(id))]);
+                        if let Err(error) = live.invoke("mcp/disconnect", params).await {
+                            log_line(&format!("删除 MCP 配置后断开连接失败：{error}"));
+                        }
+                    }
+                }
+            }
+            Some(Ok(result))
+        }
+        // ── 运行时层：全部转给 sidecar（T-178）──
+        _ if is_runtime_channel(channel) => Some(forward_runtime(state, channel, args).await),
         _ => None,
     }
+}
+
+/// 运行时层的 12 条。
+///
+/// 主仓 `mcp-handlers.ts` 共 16 条，减去上面 4 条配置层，剩这 12 条。
+/// 它们全都需要「长连接 + 子进程」，只有 sidecar 能承载 —— 见
+/// `src/host/mcp/mcp-runtime.ts` 文件头。
+const RUNTIME_CHANNELS: &[&str] = &[
+    "mcp:connect",
+    "mcp:disconnect",
+    "mcp:status",
+    "mcp:server-info",
+    "mcp:all-servers-info",
+    "mcp:list-tools",
+    "mcp:list-resources",
+    "mcp:list-prompts",
+    "mcp:call-tool",
+    "mcp:read-resource",
+    "mcp:get-prompt",
+    "mcp:refresh-capabilities",
+];
+
+fn is_runtime_channel(channel: &str) -> bool {
+    RUNTIME_CHANNELS.contains(&channel)
+}
+
+/// 转发一条运行时通道到 sidecar。
+///
+/// 方法名冒号换斜杠（`mcp:connect` → `mcp/connect`），与 `plugin:*` 通道同一规则 ——
+/// sidecar 方法表一律用斜杠，别在这里破例。
+///
+/// **参数原样透传，不重排**：这 12 条里 8 条收到的是**裸字符串 id**
+/// （`ipcClient.invoke(IPC.MCP_CONNECT, id)`），另外 4 条是对象。
+/// 重排会让裸字符串那条变成 `{ id }`，而 sidecar 侧的 `readServerId` 两种都吃 ——
+/// 保原样最省事，也不存在两边形状漂移。
+async fn forward_runtime(
+    state: &AppState,
+    channel: &str,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let live = match state.sidecar.ensure(std::sync::Arc::clone(&state.worker)).await {
+        Ok(live) => live,
+        // 起不来要说清是「运行时进程」的问题，不是「这条 MCP 命令配错了」。
+        // 渲染层的 `connectServer` 会把这个 error 原样显示在面板上。
+        Err(error) => return Err(format!("MCP 运行时进程起不来：{error}")),
+    };
+
+    let method = channel.replace(':', "/");
+    match live.invoke(&method, args.clone()).await {
+        Ok(value) => Ok(crate::bridge::mp_to_json(&value)),
+        Err(error) => Err(format!("MCP 运行时请求失败（{channel}）：{error}")),
+    }
+}
+
+/// 从参数里取 server id，两种形状都吃（裸字符串 / `{ id }`）。
+fn read_id(args: &MpValue) -> String {
+    let raw = crate::bridge::mp_to_json(args);
+    match raw {
+        JsonValue::String(text) => text,
+        other => other
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+fn log_line(message: &str) {
+    crate::log::log_from("mcp", message);
 }
 
 /// 读配置 → 迁移 → 合并内置项。**永远返回数组**，出错也返回空数组。
@@ -230,15 +322,7 @@ fn merge_patch(existing: &JsonValue, patch: &JsonValue, id: &str) -> JsonValue {
 fn remove_server(data_dir: &Path, args: &MpValue) -> JsonValue {
     // 主仓签名是 `(id)` —— **裸字符串**，不是 `{ id }`。渲染层
     // `mcp-store.ts:210` 就是 `invoke(IPC.MCP_REMOVE, id)`。
-    let raw = crate::bridge::mp_to_json(args);
-    let id = match raw {
-        JsonValue::String(text) => text,
-        other => other
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string(),
-    };
+    let id = read_id(args);
 
     let config_file = data_dir.join(CONFIG_FILE_NAME);
     let servers = read_servers(data_dir);

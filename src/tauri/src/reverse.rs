@@ -297,6 +297,46 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── MCP 运行时（反向 `mcp:call-tool` / `mcp:read-resource`，T-178）──
+    //
+    // `AgentRuntimeMcpExecutor.cs:47-50` 在 agent 调到 `mcp__<server>__<tool>` 时，
+    // 发 `mcp:call-tool`（或 `mcp:read-resource`）让壳去执行。**worker 自己不连
+    // MCP server** —— 所以这条不通，agent 的每一个 MCP 工具调用都会失败。
+    //
+    // 参数是**扁平**的 `{ serverId, toolName, args }` / `{ serverId, resourceName }`，
+    // 没有 `input` 包装（`CreateCallToolRequest` 直接写在根上），所以**不剥 input**，
+    // 整份透传给 sidecar。这与 `cron:*` 那条刚好相反，别照抄。
+    if method.starts_with("mcp:") {
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let sidecar = Arc::clone(&state.sidecar);
+        let worker = Arc::clone(&state.worker);
+        let slot = Arc::clone(worker_slot);
+        let channel = method.clone();
+        let args = request_params.clone();
+        tauri::async_runtime::spawn(async move {
+            let live = match sidecar.ensure(worker).await {
+                Ok(live) => live,
+                Err(error) => {
+                    respond_error(&slot, worker_id, &format!("MCP 运行时进程起不来：{error}"));
+                    return;
+                }
+            };
+            // 冒号换斜杠，与 `plugin:*` / `mcp.rs::forward_runtime` 同一规则。
+            let target = channel.replace(':', "/");
+            match live.invoke(&target, args).await {
+                Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
+                // 业务失败（server 没连、工具报错）在 sidecar 里已经包成
+                // `{ success: false, error }`，走的是上面那条成功回执 ——
+                // 这里的 `Err` 只可能是帧层故障。
+                Err(error) => respond_error(&slot, worker_id, &error),
+            }
+        });
+        return;
+    }
+
     // ── 定时任务（反向 `cron:*`，T-161）──
     //
     // 这 4 条（`add` / `update` / `delete` / `list`）的实现**早就在 `cron.rs` 里了**，

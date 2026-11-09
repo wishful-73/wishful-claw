@@ -468,3 +468,54 @@ accelerators: ['Alt+Space'] → shortcutRegistered: false   ← 已还原
 > 本轮踩的坑记一笔：验证时 `cargo` 产物比源码旧了 13 分钟（exe 11:26 / 源码 11:39），
 > 差点在**没含新代码的壳**上做端到端。判据是比 `Get-Item` 的 `LastWriteTime`，
 > 不是「进程在跑就行」。
+
+## 12:40 T-176 step2 交付：文件搜索 8 条通道 + 2 条联动，运行态全过
+
+上一轮写完代码没在跑起来的壳上验过，这次补齐。
+
+### 交付
+
+| 文件 | 内容 |
+|---|---|
+| `launcher/file_search/probe.rs` | Everything / `es.exe` 探测，轻探 30 s + 深探 5 min 两档缓存 |
+| `launcher/file_search/window.rs` | 960×640 可缩放窗，尺寸记忆（关窗前落盘） |
+| `launcher/file_search/mod.rs` | 8 条 `file-search:*` 分发 + `launcher:open-file-search` / `open-hit` |
+| `launcher/launch.rs` | 新增 `reveal_in_explorer`（`explorer /select,` 前把 `/` 换 `\`） |
+| `launcher/config.rs` | `file_search_width` / `file_search_height` + 待交接关键词槽 |
+| `capabilities/default.json` | 加 `file-search` 窗口 |
+| `tauri.conf.json` | `resources` 加 `es/es.exe` |
+
+### 运行态实测（dev 壳 PID 29132，CDP 9334，Everything 1.4.1.1032）
+
+| 通道 | 结果 |
+|---|---|
+| `take-initial-keyword` | `""` |
+| `count`（`package`） | `{total: 36020}`，224 ms |
+| `query`（`package`, size 3） | 3 条真命中，234 ms，四列（名/路径/大小/时间）齐全 |
+| `icons` | `notepad.exe` → `data:image/png;base64,…`；不存在路径 → `null` |
+| `redetect` | `null`，3 ms |
+| `close` | 窗口销毁，CDP page 只剩主窗 |
+| `open-file-search` | `{ok:true}`，弹出「文件搜索」窗 |
+| `open-hit` | 不存在路径 → 明确错误「文件不存在: …」 |
+| `init` / `status` 事件 | 关键词随窗交接：`package` → `worker` 两次都对，输入框自动填并自动搜 |
+
+### 一个已确认「不是 bug」的疑问
+
+空关键词 + 全分类返回 `{hits: [], ok: true}`，看起来像没数据 ——
+其实是**铁律 3 的短路**：没输关键词就不发 `es.exe`，空列表是正常状态。
+真实关键词 `package` 立刻 36020 条。
+
+### 两个新登记
+
+- **T-184**（误判）：`exit 8` 一刀切判 `not-running`。实测 Everything
+  明明在跑（PID 32076），`es.exe` 照样回 `Error 8: Everything IPC not found`，
+  3 分钟后自己好了。用户照提示去「启动 Everything」根本没用 —— 问题在建索引。
+- **T-185**（崩溃）：本轮首次启动 80 秒后 `0xc0000374 STATUS_HEAP_CORRUPTION`，
+  重启后 13 分钟未复现。头号嫌疑是 T-061 的 `SetWindowSubclass`
+  （手编魔数 id + 往栈变量地址写）。已配好 WER 全量转储等下一次复现。
+
+### 门禁
+
+`cargo test` 422 通过 / 1 ignored；`npm run typecheck` 三段 0 错；
+`npm run build:frontend:tauri` 124 文件 16.23 MB，`file-search.html` 已产出；
+`npm test` 120/120。

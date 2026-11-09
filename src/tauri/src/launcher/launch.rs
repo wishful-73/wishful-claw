@@ -121,6 +121,21 @@ pub fn launch_system_command(command: &str) -> Result<(), String> {
     shell_execute(command)
 }
 
+/// 在资源管理器里定位一个文件（T-176 `launcher:open-hit` 的 `reveal=true`）。
+///
+/// 对应主仓 `file-search.ts:250` 的 `shell.showItemInFolder(fullPath)`。
+///
+/// **`explorer /select,` 只认反斜杠**，所以先替换分隔符；同一个坑在
+/// `bridge.rs::show_item_in_folder` 里已经踩过（那边也是先 `replace('/', "\\")`）。
+///
+/// 不用 `ShellExecuteW(path, "open")` —— 那是「打开」不是「定位」，
+/// 用户会看到文件被默认程序吃掉，而他要的是「这东西在哪个目录里」。
+pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    let normalized = path.replace('/', "\\");
+    let select_arg = format!("/select,{normalized}");
+    spawn_detached("explorer.exe", &[select_arg.as_str()])
+}
+
 /// 起一个不等的子进程，三个标准流全部不接。
 ///
 /// 与 `bridge.rs::spawn_detached` 是同一套做法，但**没有复用它**：

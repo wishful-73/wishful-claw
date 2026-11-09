@@ -7,7 +7,6 @@ const expect = [
   // [channel, 期望是否在缺口里, 理由]
   ['cron:list', false, 'cron.rs 有实现，且是常见通道'],
   ['fs:read-file-binary', false, 'fs.rs 覆盖'],
-  ['file-search:query', 'out', '不在分母，属分母外（脚本单独一段报）'],
   ['ssh:fs:read-file-binary', true, '缺口，7 处调用'],
   ['process:kill', true, '缺口'],
   ['mcp:connect', true, '缺口'],
@@ -83,12 +82,28 @@ try {
 if (json) {
   const outNames = new Set(json.outOfList.map((x) => x.channel))
   const unhandledNames = new Set(json.outUnhandled.map((x) => x.channel))
-  for (const ch of ['log:list-files', 'log:read-file', 'log:cleanup']) {
+  // `log:*` 三条验「泛型写法没被漏扫」；
+  // `file-search:*` 与 `launcher:open-hit` 验「**壳侧已实现**的通道留在分母外清单里，
+  // 但不算缺口」—— T-176 step2 把它们接通后，文本段不再列出它们（那段只打未处理项），
+  // 所以断言必须走 `--json`，否则守卫会因为「变好了」而误报红。
+  for (const ch of [
+    'log:list-files',
+    'log:read-file',
+    'log:cleanup',
+    'file-search:query',
+    'file-search:count',
+    'file-search:icons',
+    'file-search:close',
+    'file-search:redetect',
+    'file-search:take-initial-keyword',
+    'launcher:open-hit',
+    'launcher:open-file-search'
+  ]) {
     const scanned = outNames.has(ch)
     const notGap = !unhandledNames.has(ch)
     const ok = scanned && notGap
     console.log(
-      `${ok ? 'PASS' : 'FAIL'}  ${ch} 在分母外清单=${scanned}、不算缺口=${notGap} — 泛型写法没被漏扫`
+      `${ok ? 'PASS' : 'FAIL'}  ${ch} 在分母外清单=${scanned}、不算缺口=${notGap} — 壳侧已实现`
     )
     ok ? pass++ : fail++
   }

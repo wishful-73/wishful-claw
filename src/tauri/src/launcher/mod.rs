@@ -25,6 +25,9 @@
 //! 这样 T-176 补的时候只换函数体，不用再动分发。
 
 mod config;
+mod es;
+pub mod file_search;
+mod icons;
 mod index;
 mod launch;
 mod window;
@@ -49,6 +52,14 @@ pub fn handle(
     channel: &str,
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {
+    // 文件搜索（T-176）：8 条 `file-search:*` + 两条 `launcher:open-file-search` /
+    // `launcher:open-hit` 联动。**统一在这里转发**，不在下面的 match 里各写一臂 ——
+    // 这两组共用 `state.launcher`（待消费关键词、窗口尺寸），拆开写容易漏一条。
+    // 返回 `None` 的（不属于它）继续往下走本模块的分发。
+    if let Some(result) = file_search::handle(app, state, channel, args) {
+        return Some(result);
+    }
+
     let result = match channel {
         // ── 配置 ──
         "launcher:get-config" => Ok(config::config_to_json(&state.launcher.config())),
@@ -138,72 +149,26 @@ pub fn handle(
         // 这里登记成空操作而不是漏掉：主仓 `ipc.ts` 也没有它的 handler。
         "launcher:reset" => Ok(JsonValue::Null),
 
-        // ── T-176 占位：文件搜索 ──
-        //
-        // 点击「搜索文件」这一项时（`main.tsx:159-161`）渲染层会调
-        // `launcher:open-file-search`。本刀没有文件搜索窗，**必须返回明确结果**：
-        // 不接的话会落进兜底猜成 `launcher/open-file-search`，worker 不认识 ⇒
-        // 渲染层 catch 里只留一句日志，用户点了毫无反应且看不到原因。
-        "launcher:open-file-search" => {
-            crate::log::log_from(
-                "launcher",
-                "文件搜索属于 T-176，本版本未实现（launcher:open-file-search）",
-            );
-            Ok(json!({ "ok": false, "reason": "not-implemented" }))
-        }
-        "launcher:open-hit" => Ok(json!({ "ok": false, "reason": "not-implemented" })),
-
-        // ── T-176 占位：Everything / es.exe 探测 ──
+        // ── T-176：Everything / es.exe 探测 ──
         //
         // 渲染层挂载即读这两条（`main.tsx:374-379`）。形状必须对得上，
-        // 否则设置视图读 `status.detected` 会拿到 undefined 并崩在 `.length` 上。
-        // 这里一律「未就绪、无来源、非自动仅测」—— 诚实的状态，不是编的。
-        "launcher:get-everything-status" => Ok(json!({
-            "supported": true,
-            "ready": false,
-            "exePath": JsonValue::Null,
-            "source": JsonValue::Null,
-            "detected": false,
-        })),
-        "launcher:get-es-status" => Ok(json!({
-            "supported": true,
-            "ready": false,
-            "exePath": JsonValue::Null,
-            "source": JsonValue::Null,
-            "detected": false,
-        })),
-        // 手动指定 / 重新探测 / 清除：本刀只记录「没做」，不改配置里的槽位值。
-        "launcher:detect-everything" => Ok(json!({
-            "supported": true,
-            "ready": false,
-            "exePath": JsonValue::Null,
-            "source": JsonValue::Null,
-            "detected": false,
-        })),
-        "launcher:pick-everything-exe" => Ok(json!({
-            "canceled": true,
-            "status": {
-                "supported": true,
-                "ready": false,
-                "exePath": JsonValue::Null,
-                "source": JsonValue::Null,
-                "detected": false,
-            },
-        })),
-        "launcher:clear-everything-exe" | "launcher:set-es-exe" => Ok(json!({
-            "supported": true,
-            "ready": false,
-            "exePath": JsonValue::Null,
-            "source": JsonValue::Null,
-            "detected": false,
-        })),
-        "launcher:clear-es-exe" => Ok(json!({
-            "supported": true,
-            "ready": false,
-            "exePath": JsonValue::Null,
-            "source": JsonValue::Null,
-            "detected": false,
-        })),
+        // 否则设置视图读 `status.detected` 会拿到 undefined。
+        "launcher:get-everything-status" => {
+            let config = state.launcher.config();
+            Ok(file_search::probe::everything_status(&config).0)
+        }
+        "launcher:get-es-status" => {
+            let config = state.launcher.config();
+            Ok(file_search::probe::es_status(&config, false).0)
+        }
+        // 「本机检测」：作废缓存重探一棵，命中就**自动绑定**到配置槽位。
+        "launcher:detect-everything" => Ok(detect_everything(state)),
+        // 手选 / 清除 Everything 本体。
+        "launcher:pick-everything-exe" => Ok(pick_everything_exe(app, state)),
+        "launcher:clear-everything-exe" => Ok(clear_everything(state)),
+        // 手选 / 清除 es.exe。
+        "launcher:set-es-exe" => Ok(pick_es_exe(app, state)),
+        "launcher:clear-es-exe" => Ok(clear_es(state)),
         // 下载页跳转在主仓是 `shell.openExternal(EVERYTHING_DOWNLOAD_URL)`。
         // 这条能真做 —— 它不依赖 Everything 本机存在。
         "launcher:open-everything-download" => {
@@ -317,6 +282,129 @@ fn pick_exe(app: &tauri::AppHandle) -> JsonValue {
         .map(|stem| stem.to_string_lossy().to_string())
         .unwrap_or_default();
     json!({ "canceled": false, "path": path, "name": name })
+}
+
+// ─────────────────────── T-176：Everything / es.exe 槽位 ───────────────────────
+
+/// 「本机检测」：作废缓存重探，命中就自动绑定到配置槽位。
+///
+/// **必须写回配置**，不然「检测成功」只活在这次调用的返回值里，下次挂载
+/// `get-everything-status` 又变回「未就绪」—— 用户会以为检测没生效。
+fn detect_everything(state: &AppState) -> JsonValue {
+    file_search::probe::invalidate();
+    let config = state.launcher.config();
+    let (status, found) = file_search::probe::everything_status(&config);
+    let Some(found) = found else {
+        return status;
+    };
+    let path = found.path.to_string_lossy().to_string();
+    let next = state.launcher.mutate(|inner| {
+        inner.everything_exe_path = path;
+        // 自动绑定要打标记：渲染层据此显示「本机检测」而不是「手动指定」。
+        inner.everything_exe_path_auto = true;
+    });
+    file_search::probe::everything_status(&next).0
+}
+
+/// 手选 Everything 本体。返回 `{ canceled, status, error? }`。
+fn pick_everything_exe(app: &tauri::AppHandle, state: &AppState) -> JsonValue {
+    use tauri_plugin_dialog::DialogExt;
+
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择 Everything.exe")
+        .add_filter("Everything", &["exe"])
+        .blocking_pick_file();
+    let Some(picked) = picked else {
+        return json!({ "canceled": true });
+    };
+    let path = picked.to_string();
+
+    // 认文件名：用户很容易顺手选了 es.exe 或者别的 exe。
+    // 判据照主仓 `EVERYTHING_EXE_BASENAMES`（`:47`）—— 两个名字都认。
+    let stem = std::path::Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if stem != "everything" && stem != "everything64" {
+        let config = state.launcher.config();
+        return json!({
+            "canceled": false,
+            "error": "not-everything-exe",
+            "status": file_search::probe::everything_status(&config).0,
+        });
+    }
+
+    file_search::probe::invalidate();
+    let next = state.launcher.mutate(|inner| {
+        inner.everything_exe_path = path;
+        // 手选 ⇒ 不是自动绑定，`detected` 要为 false。
+        inner.everything_exe_path_auto = false;
+    });
+    json!({
+        "canceled": false,
+        "status": file_search::probe::everything_status(&next).0,
+    })
+}
+
+/// 清除 Everything 槽位，回到自动探测。
+fn clear_everything(state: &AppState) -> JsonValue {
+    file_search::probe::invalidate();
+    let next = state.launcher.mutate(|inner| {
+        inner.everything_exe_path.clear();
+        inner.everything_exe_path_auto = false;
+    });
+    file_search::probe::everything_status(&next).0
+}
+
+/// 手选 `es.exe`。返回 `{ canceled, status, error? }`。
+fn pick_es_exe(app: &tauri::AppHandle, state: &AppState) -> JsonValue {
+    use tauri_plugin_dialog::DialogExt;
+
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择 es.exe")
+        .add_filter("es.exe", &["exe"])
+        .blocking_pick_file();
+    let Some(picked) = picked else {
+        return json!({ "canceled": true });
+    };
+    let path = picked.to_string();
+
+    let stem = std::path::Path::new(&path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if stem != "es" {
+        let config = state.launcher.config();
+        return json!({
+            "canceled": false,
+            "error": "not-es-exe",
+            "status": file_search::probe::es_status(&config, false).0,
+        });
+    }
+
+    file_search::probe::invalidate();
+    let next = state.launcher.mutate(|inner| {
+        inner.es_exe_path = path;
+        inner.es_exe_path_auto = false;
+    });
+    json!({
+        "canceled": false,
+        "status": file_search::probe::es_status(&next, false).0,
+    })
+}
+
+/// 清除 `es.exe` 槽位，回到自动探测。
+fn clear_es(state: &AppState) -> JsonValue {
+    file_search::probe::invalidate();
+    let next = state.launcher.mutate(|inner| {
+        inner.es_exe_path.clear();
+        inner.es_exe_path_auto = false;
+    });
+    file_search::probe::es_status(&next, false).0
 }
 
 #[cfg(test)]

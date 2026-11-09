@@ -23,7 +23,8 @@
       "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe",
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",
       "../../resources/sidecar/runtime.mjs": "sidecar/runtime.mjs",
-      "../../resources/sidecar/node.exe": "sidecar/node.exe"
+      "../../resources/sidecar/node.exe": "sidecar/node.exe",
+      "../../resources/es/es.exe": "es/es.exe"
     }
   }
 }

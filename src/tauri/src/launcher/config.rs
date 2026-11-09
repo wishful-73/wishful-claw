@@ -63,6 +63,15 @@ pub struct Config {
     pub es_exe_path: String,
     /// `es_exe_path` 是自动探测绑定的还是用户手选的。
     pub es_exe_path_auto: bool,
+    /// 文件搜索窗上次的宽度（逻辑像素，T-182）。`0` = 没记过，用默认 960。
+    ///
+    /// 存配置里而不是单独一个文件：这两个数跟启动器是同一类「用户自己的窗口偏好」，
+    /// 多开一个文件就多一处要处理 BOM / 损坏回退。
+    #[serde(default)]
+    pub file_search_width: f64,
+    /// 文件搜索窗上次的高度（逻辑像素，T-182）。`0` = 没记过，用默认 640。
+    #[serde(default)]
+    pub file_search_height: f64,
 }
 
 /// 启动历史的条数上限。主仓 `ipc.ts:94` 同值。
@@ -80,6 +89,8 @@ impl Default for Config {
             everything_exe_path_auto: false,
             es_exe_path: String::new(),
             es_exe_path_auto: false,
+            file_search_width: 0.0,
+            file_search_height: 0.0,
         }
     }
 }
@@ -198,14 +209,79 @@ pub fn config_to_json(config: &Config) -> JsonValue {
 pub struct Store {
     inner: std::sync::Mutex<Config>,
     dir: PathBuf,
+    /// 文件搜索窗的**待消费初始关键词**（T-176）。
+    ///
+    /// 为什么放在这里而不是 `AppState`：它的生命周期跟着「启动器 → 文件搜索窗」
+    /// 这一次交接走，与配置是同一类进程内状态；单独开一个字段就要在 `main.rs`、
+    /// `bridge.rs`、测试桩三处各加一份。
+    ///
+    /// **取完即清空**（[`Store::take_initial_keyword`]）：首次开窗时渲染层的
+    /// `useEffect` 还没挂上监听，推送必丢（`main.tsx:326-333`）—— 所以只能存槽让它来取。
+    pending_file_search_keyword: std::sync::Mutex<String>,
+    /// 文件搜索窗的**待落盘**尺寸（T-182）。
+    ///
+    /// 拖动窗口时 `Resized` 事件很密，每次都写盘纯属浪费；但也**不能只在关窗时读** ——
+    /// 那时窗口已经在销毁流程里，`inner_size()` 拿到的不一定还是用户调好的值。
+    /// 所以拖动时把数存这儿（内存），关窗前 [`Store::flush_file_search_size`] 写一次盘。
+    ///
+    /// `None` = 本次会话没拖过，不必写。
+    pending_file_search_size: std::sync::Mutex<Option<(f64, f64)>>,
 }
-
 impl Store {
     pub fn load(dir: &Path) -> Self {
         Self {
             inner: std::sync::Mutex::new(load_config(dir)),
             dir: dir.to_path_buf(),
+            pending_file_search_keyword: std::sync::Mutex::new(String::new()),
+            pending_file_search_size: std::sync::Mutex::new(None),
         }
+    }
+
+    /// 存一个待消费的初始关键词（启动器点「搜索文件」时用，T-176）。
+    pub fn set_initial_keyword(&self, keyword: &str) {
+        let mut guard = self
+            .pending_file_search_keyword
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = keyword.trim().to_string();
+    }
+
+    /// 取走待消费的初始关键词，**取完即清空**（主仓 `file-search.ts:274` 同语义）。
+    ///
+    /// 不清空的话，用户下次刷新页面又会拿到上次的词，看着像「自己跳出来了」。
+    pub fn take_initial_keyword(&self) -> String {
+        let mut guard = self
+            .pending_file_search_keyword
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    /// 记住文件搜索窗的尺寸（内存，不落盘）。见 `pending_file_search_size` 字段注释。
+    pub fn remember_file_search_size(&self, width: f64, height: f64) {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let mut guard = self
+            .pending_file_search_size
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some((width, height));
+    }
+
+    /// 把记住的尺寸写进配置并落盘。没拖过就什么都不做。
+    pub fn flush_file_search_size(&self) {
+        let size = *self
+            .pending_file_search_size
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((width, height)) = size else {
+            return;
+        };
+        self.mutate(|config| {
+            config.file_search_width = width;
+            config.file_search_height = height;
+        });
     }
 
     /// 锁中毒时照常取用：里面是纯配置数据，没有「被破坏后继续用会出错」的不变量。

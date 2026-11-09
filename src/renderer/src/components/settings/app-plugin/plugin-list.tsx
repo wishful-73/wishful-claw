@@ -7,8 +7,6 @@ interface PluginListProps {
   projectPlugins: AppPluginInstance[]
   selectedPluginId: AppPluginId
   onSelect: (id: AppPluginId) => void
-  /** 资产就绪态 —— 列表徽章要能显示「待下载」，否则用户看不出还需要装东西。 */
-  isCodeGraphReady: boolean | null
   isResolvedImageModelReady: boolean
 }
 
@@ -17,7 +15,6 @@ export function PluginList({
   projectPlugins,
   selectedPluginId,
   onSelect,
-  isCodeGraphReady,
   isResolvedImageModelReady
 }: PluginListProps): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -32,8 +29,7 @@ export function PluginList({
         const state = getPluginState({
           descriptor,
           pluginEnabled: Boolean(plugin?.enabled),
-          isResolvedImageModelReady,
-          isCodeGraphReady
+          isResolvedImageModelReady
         })
         const badge =
           state === 'disabled'
@@ -41,7 +37,7 @@ export function PluginList({
             : state === 'checking'
               ? { label: t('plugin.checking'), cls: 'bg-muted text-muted-foreground' }
               : state === 'not_ready'
-                ? { label: t('plugin.needsDownload'), cls: 'bg-amber-500/10 text-amber-600' }
+                ? { label: t('plugin.needsModel'), cls: 'bg-amber-500/10 text-amber-600' }
                 : { label: t('plugin.enabled'), cls: 'bg-emerald-500/10 text-emerald-600' }
         return (
           <button

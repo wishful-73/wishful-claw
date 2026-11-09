@@ -12,8 +12,6 @@ export type NavItem =
   | 'draw'
   | 'translate'
   | 'tasks'
-  | 'codegraph'
-
 
 export type ChatView = 'home' | 'project' | 'archive' | 'git' | 'session' | 'persona'
 

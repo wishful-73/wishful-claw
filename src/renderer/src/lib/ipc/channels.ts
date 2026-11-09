@@ -371,12 +371,6 @@ export const IPC = {
   BROWSER_CLEAR_COOKIES: 'browser:clear-cookies',
   BROWSER_CLEAR_CACHE: 'browser:clear-cache',
   BROWSER_SET_DEVICE: 'browser:set-device',
-  // CodeGraph plugin grammar assets (download-on-enable + dev bypass)
-  CODEGRAPH_ASSET_STATUS: 'codegraph:asset-status',
-  CODEGRAPH_DOWNLOAD_ASSETS: 'codegraph:download-assets',
-  CODEGRAPH_REMOVE_ASSETS: 'codegraph:remove-assets',
-  CODEGRAPH_DOWNLOAD_PROGRESS: 'codegraph:download-progress',
-  CODEGRAPH_INDEX_PROGRESS: 'codegraph:index-progress',
   BROWSER_EMULATION_STATUS: 'browser:emulation-status',
   BROWSER_IMPORT_COOKIES: 'browser:import-cookies',
 

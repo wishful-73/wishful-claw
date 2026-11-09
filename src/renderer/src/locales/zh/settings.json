@@ -955,7 +955,6 @@
     "enableDescChecking": "正在检测插件状态…",
     "enableDescNeedsAssets": "尚未安装，先在下方完成安装，装好之后才能启动。",
     "enableDescNeedsModel": "尚未选择可用模型，配好之后才能启动。",
-    "needsDownload": "待下载",
     "checking": "检测中",
     "selectPlugin": "请选择一个插件",
     "provider": "图像服务商",
@@ -970,9 +969,6 @@
     "toolStatus": "工具状态",
     "toolStatusDesc": "ImageGenerate 依赖已配置的图像模型。",
     "toolStatusDescBrowser": "Browser 工具通过内置 Browser/WebView 链路执行。",
-    "toolStatusDescCodeGraph": "CodeGraph 工具使用内置运行时和项目索引。",
-    "toolReadyCodeGraph": "插件已就绪，Agent 可以调用其工具。",
-    "toolConstraintCodeGraph": "代码导航问题优先使用 codegraph_explore；请输入聚焦的问题，projectPath 可选，默认使用当前工作目录。项目需要先完成索引，工具才能返回结果。",
     "toolStatusDescDesktop": "桌面控制工具当前不可用。",
     "status": {
       "ready": "就绪",
@@ -993,12 +989,6 @@
         "promptTitle": "Browser 插件说明",
         "promptDesc": "Browser 工具会遵守允许域名和阻止域名规则。"
       },
-      "codegraph": {
-        "title": "CodeGraph",
-        "description": "使用代码图谱理解项目结构、符号关系和调用链。",
-        "promptTitle": "CodeGraph 插件说明",
-        "promptDesc": "CodeGraph 运行时随应用提供；需要先为项目建立索引。"
-      },
       "desktop-control": {
         "title": "Desktop Control",
         "description": "桌面截图和输入控制工具。",
@@ -1016,7 +1006,6 @@
       "BrowserType": "selector、text、clear、submit",
       "BrowserScroll": "direction、amount",
       "BrowserSetDevice": "device、width、height",
-      "codegraph_explore": "query、projectPath",
       "DesktopScreenshot": "无参数",
       "DesktopClick": "x、y、button、action",
       "DesktopType": "text、key、hotkey",
@@ -1054,35 +1043,6 @@
         "edge": "Edge",
         "firefox": "Firefox"
       }
-    },
-    "codegraph": {
-      "assetsTitle": "代码图谱引擎",
-      "recheck": "重新检测",
-      "rechecking": "检测中…",
-      "assetsDesc": "引擎与 18 种语言的语法库合成一个包（约 9.7 MB），按需下载到本机数据目录，不占安装包体积。",
-      "workerRunning": "运行时已启动",
-      "workerStopped": "运行时未启动",
-      "devMode": "开发环境 grammar 已就绪（{{count}} 个）",
-      "ready": "语言包已就绪（{{count}} 个）",
-      "availableLanguages": "可用语言：{{languages}}",
-      "invalidFiles": "无效 grammar 文件：{{files}}",
-      "unrecognizedGrammars": "未识别 grammar：{{grammars}}",
-      "missingLanguages": "缺少语言：{{languages}}",
-      "engineMissing": "代码图谱引擎不可用，请在这里重新下载插件。",
-      "coreLibraryMissing": "内置 tree-sitter runtime 缺失或无效。",
-      "languageGrammarsMissing": "语言包尚未安装。",
-      "invalidGrammarPackage": "语言包文件无效。",
-      "bundledUnavailable": "CodeGraph 资源当前不可用。",
-      "downloadAssets": "下载代码图谱",
-      "installing": "正在安装…",
-      "phaseDownloading": "正在下载…",
-      "phaseExtracting": "正在解压…",
-      "phaseRestarting": "正在重启运行时…",
-      "removeAssets": "移除代码图谱",
-      "removing": "正在移除…",
-      "installFailed": "语言包安装失败，请稍后重试。",
-      "removeFailed": "移除失败，请稍后重试。",
-      "assetsNotInstalled": "装好后 agent 才能做符号、引用与影响分析，其余功能不受影响。"
     }
   },
   "persona": {

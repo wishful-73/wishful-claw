@@ -955,7 +955,6 @@
     "enableDescChecking": "Checking plugin status…",
     "enableDescNeedsAssets": "Not installed yet. Install it below before starting.",
     "enableDescNeedsModel": "No model selected yet. Pick one before starting.",
-    "needsDownload": "Not installed",
     "checking": "Checking…",
     "selectPlugin": "Select a plugin",
     "provider": "Image provider",
@@ -970,9 +969,6 @@
     "toolStatus": "Tool status",
     "toolStatusDesc": "ImageGenerate requires a configured image model.",
     "toolStatusDescBrowser": "Browser tools run through the built-in Browser/WebView path.",
-    "toolStatusDescCodeGraph": "CodeGraph tools use the built-in runtime and project indexes.",
-    "toolReadyCodeGraph": "Plugin ready. The Agent can call its tools.",
-    "toolConstraintCodeGraph": "Use codegraph_explore first for code-navigation questions. Provide a focused query; projectPath is optional and defaults to the active working folder. The project must be indexed before results are available.",
     "toolStatusDescDesktop": "Desktop control tools are currently unavailable.",
     "status": {
       "ready": "Ready",
@@ -993,12 +989,6 @@
         "promptTitle": "Browser plugin",
         "promptDesc": "Browser tools respect the allowed-domain and blocked-domain rules."
       },
-      "codegraph": {
-        "title": "CodeGraph",
-        "description": "Understand project structure, symbols, and call paths with a code graph.",
-        "promptTitle": "CodeGraph plugin",
-        "promptDesc": "The CodeGraph runtime ships with the app; each project must be indexed before use."
-      },
       "desktop-control": {
         "title": "Desktop Control",
         "description": "Desktop screenshot and input control tools.",
@@ -1016,7 +1006,6 @@
       "BrowserType": "selector, text, clear, submit",
       "BrowserScroll": "direction, amount",
       "BrowserSetDevice": "device, width, height",
-      "codegraph_explore": "query, projectPath",
       "DesktopScreenshot": "no arguments",
       "DesktopClick": "x, y, button, action",
       "DesktopType": "text, key, hotkey",
@@ -1054,35 +1043,6 @@
         "edge": "Edge",
         "firefox": "Firefox"
       }
-    },
-    "codegraph": {
-      "assetsTitle": "Code graph engine",
-      "recheck": "Recheck",
-      "rechecking": "Checking…",
-      "assetsDesc": "The engine and 18 language grammars ship as one package (about 9.7 MB). It is downloaded on first use into your local data folder, so it does not inflate the installer.",
-      "workerRunning": "Runtime running",
-      "workerStopped": "Runtime stopped",
-      "devMode": "Development grammars ready ({{count}})",
-      "ready": "Language pack ready ({{count}})",
-      "availableLanguages": "Available languages: {{languages}}",
-      "invalidFiles": "Invalid grammar files: {{files}}",
-      "unrecognizedGrammars": "Unrecognized grammars: {{grammars}}",
-      "missingLanguages": "Missing languages: {{languages}}",
-      "engineMissing": "The CodeGraph engine is unavailable. Download the plugin again here.",
-      "coreLibraryMissing": "The built-in tree-sitter runtime is missing or invalid.",
-      "languageGrammarsMissing": "The language pack is not installed.",
-      "invalidGrammarPackage": "The language pack files are invalid.",
-      "bundledUnavailable": "CodeGraph resources are currently unavailable.",
-      "downloadAssets": "Download code graph",
-      "installing": "Installing…",
-      "phaseDownloading": "Downloading…",
-      "phaseExtracting": "Extracting…",
-      "phaseRestarting": "Restarting runtime…",
-      "removeAssets": "Remove code graph",
-      "removing": "Removing…",
-      "installFailed": "Language pack installation failed. Please try again later.",
-      "removeFailed": "Removal failed. Please try again later.",
-      "assetsNotInstalled": "Symbol, reference and impact analysis need it; everything else keeps working."
     }
   },
   "persona": {

@@ -7,7 +7,6 @@ import { useChatStore } from './chat-store'
 import {
   APP_PLUGIN_DESCRIPTORS,
   BROWSER_PLUGIN_ID,
-  CODEGRAPH_PLUGIN_ID,
   DESKTOP_CONTROL_PLUGIN_ID,
   IMAGE_PLUGIN_ID,
   isAppPluginEnabledByDefault,
@@ -28,12 +27,8 @@ function createDefaultPlugin(id: AppPluginId): AppPluginInstance {
 
 export const GLOBAL_PROJECT_ID = '__global__'
 
-function isGlobalPlugin(id: AppPluginId): boolean {
-  return id === CODEGRAPH_PLUGIN_ID
-}
-
-function resolvePluginScopeId(id: AppPluginId, projectId?: string | null): string {
-  return isGlobalPlugin(id) ? GLOBAL_PROJECT_ID : resolveProjectId(projectId)
+function resolvePluginScopeId(_id: AppPluginId, projectId?: string | null): string {
+  return resolveProjectId(projectId)
 }
 
 const KNOWN_PLUGIN_IDS = new Set<string>(APP_PLUGIN_DESCRIPTORS.map((descriptor) => descriptor.id))
@@ -139,7 +134,6 @@ export function resolvePluginsForProject(
     : []
 
   return globalPlugins.map((plugin) => {
-    if (isGlobalPlugin(plugin.id)) return plugin
     const override = projectOverrides.find((item) => item.id === plugin.id)
     return override ? { ...plugin, ...override } : plugin
   })
@@ -310,20 +304,6 @@ function ensureBuiltinPlugins(): void {
       provisionBuiltinPlugins(Array.isArray(plugins) ? plugins : [])
     ])
   )
-  const globalPlugins = next[GLOBAL_PROJECT_ID] ?? provisionBuiltinPlugins([])
-  const legacyCodeGraphEnabled = Object.entries(next).some(
-    ([projectId, plugins]) =>
-      projectId !== GLOBAL_PROJECT_ID &&
-      plugins.some((plugin) => plugin.id === CODEGRAPH_PLUGIN_ID && plugin.enabled)
-  )
-  if (
-    legacyCodeGraphEnabled &&
-    !globalPlugins.some((plugin) => plugin.id === CODEGRAPH_PLUGIN_ID && plugin.enabled)
-  ) {
-    next[GLOBAL_PROJECT_ID] = globalPlugins.map((plugin) =>
-      plugin.id === CODEGRAPH_PLUGIN_ID ? { ...plugin, enabled: true } : plugin
-    )
-  }
   if (JSON.stringify(current) !== JSON.stringify(next)) {
     useAppPluginStore.setState({ pluginsByProject: next })
   }

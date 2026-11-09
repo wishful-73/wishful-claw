@@ -104,3 +104,28 @@ browser 1 / crashpad 1 / gpu 1 / renderer —— **没有多出一整套**。
 ### 门禁
 
 `npm test` **120/120**、`cargo test` **325/325**、两个 tsc 均 exit=0。
+
+## 10:15 全量功能审查（T-180 登记）
+
+产出 `docs/tauri-shell-full-audit-2026-11-09.md`，回答「换 Tauri 壳后以前能用的还能用吗」。
+
+**结论**：六主链（聊天 / 会话、记忆、Skill、插件安装、渠道沟通、设置）实测全通；
+辅助窗口三缺二（快捷启动、文件搜索未建窗），MCP 只有配置层、运行时层未验证。
+
+**关键数字（当场重测）**：IPC 覆盖 198/365 = 54.2%，缺口 167 条中 live 46 / dead 121。
+主仓 `src/main` 34121 行 vs 本仓 `src/tauri` 23073 行，净差 11000 行 —— 缺口全从这里来。
+
+**审查过程中自找的三次返工，都写进文档了**：
+
+1. 探针把 worker 方法名当 IPC 通道 → 六主链里三条被误判成「全缺」。
+2. `benign` 正则把「壳侧没有实现」判成通过 → 26 条探测全绿，实际有硬缺口。
+3. 差点把 `main-window:*` 新登记成 T-180，其实早就是 T-177。**开新单前先翻一遍已有编号。**
+
+**探针归位**：`six-chains-runtime.mjs` / `memory-runtime-check.mjs` / `aux-window-runtime.mjs`
+从 `.wishful-claw/tmp/`（随时可删）移到 `scripts/probes/`（受版本控制），
+三个脚本里被文档引用的旧路径注释一并改掉。
+`six-chains-runtime.mjs` 顺手修了自身的软失败漏洞（worker 返回 `{error}` 时原本打勾），
+现在 `memory/list` 记为「已知死方法跳过」而不是通过，失败时退出码非 0。
+
+**门禁**：`npm test` 120/120；`tsc -p tsconfig.node.json` 0 错。
+`.wishful-claw/tmp` 从 130+ 项清到 5 项。

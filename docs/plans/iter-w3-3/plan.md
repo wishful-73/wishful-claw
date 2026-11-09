@@ -39,6 +39,7 @@ T-173 的全量审查给出了明确的下一步：**聊天、会话、记忆、
 | **3** | **T-176** 文件搜索 | `file-search:*` 8 条 + `es.exe` 探测 + 弹出窗口 | 依赖用户自装 Everything。**没装时必须给降级提示**，不能静默空列表。探测链：注册表卸载项 → 常见安装位 → PATH |
 | **4** | **T-178** MCP 运行时 | `mcp:*` 运行时层 **12 条**（`connect` / `disconnect` / `status` / `server-info` / `all-servers-info` / `list-tools` / `list-prompts` / `list-resources` / `call-tool` / `get-prompt` / `read-resource` / `refresh-capabilities`） | **唯一需要独立架构决策的一刀**：MCP 要 spawn 子进程 + JSON-RPC 握手。走 Rust 直写（`tokio` + `std::process`）还是照渠道模式走 sidecar？见 T-178 §四 |
 | **5** | **T-179** 零调用方通道收尾 | `plugin-view:list/close/status` + `plugin:sessions:list-all` | 零调用方，**随时可砍**。放在最后是因为它不影响任何现存功能，只是把「登记了却没实现」的账平掉 |
+| **6** | **T-180** 死代码清理 | `memoryList()` 等零调用方导出函数 | 零影响。来源是全文审查（`docs/tauri-shell-full-audit-2026-11-09.md` §3.2）：`memory/list` 报 `Unsupported method` 追下去发现是死函数，不是壳缺口 |
 
 ### 为什么是这个顺序
 

@@ -399,6 +399,65 @@
 
     persistChatImage: (args) => call('image:persist-chat', args),
 
+    /**
+     * 抓一张远程图片的字节，返回 base64（T-208）。
+     *
+     * ## 这个方法是补主仓的死声明
+     *
+     * `components/chat/ImagePreview.tsx:206` 预览网络图片时调它，但主仓
+     * `src/preload/index.ts` 的 `api` 对象里从来没有这个成员，`src/main` 也没有
+     * handler —— 只有 `preload/index.d.ts` 一行类型声明。主仓 Electron 版里
+     * 这条路径一直是 `TypeError: not a function`。
+     *
+     * 壳侧新增 `image:fetch-base64`（`tauri/src/image_fetch.rs`）：抓字节 →
+     * base64。**不能复用 `api:request`** —— 它的 body 走 `String::from_utf8_lossy`，
+     * 图片字节会被替换成 U+FFFD，拿回一张乱码图。
+     */
+    fetchImageBase64: async (url) => {
+      // d.ts 契约是 `string | { url: string }`，调用点传的是对象。
+      const urlValue = typeof url === 'string' ? url : url && url.url
+      try {
+        const result = await call('image:fetch-base64', { url: urlValue })
+        return result && typeof result === 'object' ? result : { error: '图片抓取返回了非法结果' }
+      } catch (error) {
+        // 契约是「失败回 { error }」，不抛异常 —— 调用方判的是 `result.error`，
+        // 抛出去会变成「IPC 失败」而不是「这张图取不到」，提示文案就失真了。
+        return { error: error && error.message ? error.message : String(error) }
+      }
+    },
+
+    /**
+     * 让用户选个位置，把远程图片存下来（T-208）。
+     *
+     * 没有单独加壳通道：三步都用现有的 ——
+     * `image:fetch-base64` 拿字节 → `fs:select-save-file` 问路径 →
+     * `fs:write-file-binary` 写盘（参数名是 `content`，base64）。
+     *
+     * 本地文件路径走不到这里：`ImagePreview.tsx:239` 先试
+     * `fs:download-file-copy`（源文件直接复制，不经过 base64）。
+     */
+    downloadImage: async (url) => {
+      const urlValue = typeof url === 'string' ? url : url && url.url
+      const defaultName =
+        (typeof url === 'object' && url && url.defaultName) || `image-${Date.now()}.png`
+
+      const fetched = await api.fetchImageBase64(urlValue)
+      if (fetched.error || !fetched.data) {
+        return { error: fetched.error || 'Failed to fetch image data' }
+      }
+
+      const picked = await call('fs:select-save-file', { defaultName })
+      if (picked && picked.canceled) return { canceled: true }
+      if (!picked || !picked.path) return { canceled: true }
+
+      const written = await call('fs:write-file-binary', {
+        path: picked.path,
+        content: fetched.data
+      })
+      if (written && written.error) return { error: written.error }
+      return {}
+    },
+
     audio: {
       sources: () => call('plugin-audio:sources', {}),
       start: (options) => call('plugin-audio:start', options),

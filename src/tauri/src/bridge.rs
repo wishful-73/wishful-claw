@@ -520,6 +520,13 @@ async fn dispatch(
     if let Some(result) = crate::http::handle(channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
+    // 远程图片抓取（T-208）：`http::handle` 的 body 走 `from_utf8_lossy`，图片字节
+    // 会被替换成 U+FFFD，所以另起一条只做「抓字节 → base64」。必须在
+    // THIN_FORWARDERS 之前 —— 否则 `image:fetch-base64` 会被猜成
+    // `image/fetch-base64`，worker 没有这个方法。
+    if let Some(result) = crate::image_fetch::handle(channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     // 插件管理里壳要动手的两条（T-068）：open-folder 要先问 worker 路径再开目录，
     // aggregate-info 要读 manifest 与同步状态。早于兜底 ——
     // 否则会被猜成 `extension/open-folder`、`extension/aggregate-info`，worker 都没有。

@@ -1460,3 +1460,85 @@ pc              -> 恢复容器尺寸
 - 把 `device-emulation-check` 接进 `verify-packaged.mjs` 探针表（待出包）
 - `webview-data-url` feature 未开，`data:` URL pane 建不起来（独立单）
 
+---
+
+## 22:10 T-208 `window.api` 契约 10 个成员从没实现，补上图片两条
+
+### 一、换个判据找盲区
+
+T-207 之后想找下一个缺口。`tauri-parity-audit.md` §0 说静态扫描的第 3 个盲区是
+「成员是否真的存在」——那就**拿类型契约当唯一真相，逐条对实现**：
+
+`window-api.d.ts` 声明 26 个成员，`api-shim.js` 实现 16 个。差 10 个：
+
+```
+fetchImageBase64 / downloadImage          → ImagePreview.tsx:206 / :271
+teamRuntime*（七条）                        → runtime-client.ts:24..58
+shell.openExternal / showItemInFolder     → 无调用（T-201 已改成走通道）
+```
+
+dev 壳实测四个全是 `undefined`，确认不是「类型过期」。
+
+### 二、先定性：主仓自己也没有
+
+```
+主仓 src/preload/index.ts   api 对象里没有
+主仓 src/main/**            没有 handler
+主仓全仓 grep               只命中 preload/index.d.ts:32
+```
+
+**主仓 Electron 版里这条路径也一直是 `TypeError`。** 类型声明写了，实现从没写。
+所以不是壳迁移的缺口，是主仓的历史债。
+
+处置分档：用户每天碰的（图片）修；整块没通的（团队）登记。
+
+### 三、`api:request` 顶不上
+
+`http.rs:162` 的 body 是 `String::from_utf8_lossy(&bytes)` —— 图片字节会变成 U+FFFD。
+Electron 的 `net` 栈不分文本二进制，所以那边能凑合；壳这边必须另起一条。
+
+### 四、修法
+
+**新建 `image_fetch.rs`（`image:fetch-base64`）**：reqwest 抓字节 → base64。
+
+| 决策 | 取值 | 理由 |
+|---|---|---|
+| 出网 | `http::build_client()` | 共用系统证书链，企业内网不炸 |
+| 体积上限 | 16 MB | `api:request` 是 8 MB，截图常超 |
+| scheme | 只 http(s) | `file://` 必须拒，否则注入就能读本地文件 |
+| `mimeType` | Content-Type 优先，否则魔数嗅探 | 有些图床把图当 octet-stream 发 |
+
+**shim 补两个方法，renderer 一行不改**（为了跟主仓同步不冲突）：
+
+```js
+fetchImageBase64 → call('image:fetch-base64', { url })
+downloadImage    → fetch → fs:select-save-file → fs:write-file-binary
+```
+
+`downloadImage` 没加壳通道：三步全用现成能力，再包一层只是把「保存图片」
+这个业务语义塞进 Rust。抓取失败时直接回 `{ error }`，**不弹对话框**。
+
+### 五、验收
+
+- `cargo test` **480 全过**（新增 5 条）
+- 新增自包含探针 `scripts/probes/image-fetch-check.mjs`，dev 壳 **7/7**：
+
+```
+✅ 抓取 PNG                       96 字节，前缀 iVBORw0KGgo
+✅ Content-Type 为 image/png
+✅ application/octet-stream 按魔数嗅探   image/png
+✅ 裸字符串载荷
+✅ 404 回 error 而不抛
+✅ file:// 被拒
+✅ downloadImage 抓取失败直接回 error（不弹对话框）
+```
+
+探针自己起 127.0.0.1 图片服务，不依赖外网 —— 探针不该靠运气。
+
+### 待办
+
+- `downloadImage` 完整成功路径需真人点一次对话框
+- 团队七条：`messagepack-channel-routing.ts:357-363` 有 `team-runtime:*` 七条通道名，
+  但 `runtime-client.ts` 写成了 `window.api.teamRuntimeXxx` —— **两套命名不一致**。
+  最小修法是把那七处改成 `invoke`，再在 worker 侧实现。登记 T-209 候选，等定。
+

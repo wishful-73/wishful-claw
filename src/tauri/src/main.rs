@@ -34,6 +34,7 @@ mod fs;
 mod git;
 mod http;
 mod image;
+mod image_fetch;
 mod image_generate;
 mod launcher;
 mod log;

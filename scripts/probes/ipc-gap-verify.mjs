@@ -7,9 +7,15 @@ const expect = [
   // [channel, 期望是否在缺口里, 理由]
   ['cron:list', false, 'cron.rs 有实现，且是常见通道'],
   ['fs:read-file-binary', false, 'fs.rs 覆盖'],
-  ['ssh:fs:read-file-binary', true, '缺口，7 处调用'],
-  ['process:kill', true, '缺口'],
-  ['mcp:connect', true, '缺口'],
+  // 这两条 11-09 之前是真缺口，后来壳侧补上了：`ssh.rs:34` 按 `ssh:` 前缀族整体接管
+  // （`ssh:fs:*` 全在内），`mcp:connect` 在 `mcp.rs:99` 的注册表里。期望随之翻成 false。
+  // 留着它们的意义是**反向守卫前缀族**：哪天前缀族判据失灵，这两条会重新变成「缺口」，
+  // 量具立刻报错，而不是等人去翻 101 条。
+  ['ssh:fs:read-file-binary', false, 'ssh.rs:34 前缀族 ssh: 整族接管'],
+  ['mcp:connect', false, 'mcp.rs:99 注册表有'],
+  // 真缺口样本（主仓与本仓两侧都没有实现，渲染层在调）—— 量具必须能报出来。
+  ['process:kill', true, '缺口，2 处调用'],
+  ['browser:clear-cookies', true, '缺口，1 处调用'],
   // 泛型漏扫回归：`invoke<LogFileInfo[]>('log:list-files')` 曾让这三条从报告里彻底蒸发
   // （既不进分母、也不进「分母外」段，报告里一个字都没有）。它们壳侧已实现，
   // 正确表现是：**不报成缺口**，且出现在「分母外」总览的计数里。

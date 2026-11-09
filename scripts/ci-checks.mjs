@@ -24,6 +24,10 @@ const fromHook = argv.includes('--from-hook')
 const force = process.env.CI_FORCE === '1'
 
 const STEPS = [
+  // 乱码扫描放第一位：0.9 s，且它能抓到 typecheck 永远抓不到的一类污染
+  // （GBK 误写把中文注释和 UI 文案变成乱码，TS 照样编译通过）。
+  // `always: true` = 连纯文档改动也不豁免 —— 文档正是乱码最容易藏的地方。
+  { name: 'mojibake 扫描', cmd: 'node scripts/check-mojibake.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]
@@ -72,21 +76,23 @@ function changedFiles(refLines) {
   return [...files]
 }
 
+let skipRest = false
 if (fromHook && !force) {
   const refLines = readRefLines()
   const files = refLines.length ? changedFiles(refLines) : null
   if (files && files.length && files.every((f) => EXEMPT.some((re) => re.test(f)))) {
     const head = files.slice(0, 5).join(', ')
-    console.log(`== 跳过门禁：本次 push 只改了 ${files.length} 个文档/杂项文件 ==`)
+    console.log(`== 跳过重活：本次 push 只改了 ${files.length} 个文档/杂项文件 ==`)
     console.log(`   ${head}${files.length > 5 ? ' 等' : ''}`)
-    console.log('   要强制跑：CI_FORCE=1 git push')
-    process.exit(0)
+    console.log('   乱码扫描仍然跑（文档最容易藏乱码）；要全跑：CI_FORCE=1 git push')
+    skipRest = true
   }
 }
 
 // 失败即停：类型不通时后面那批测试的结论没有参考价值，还会刷一屏红。
 const failed = []
-for (const { name, cmd } of STEPS) {
+for (const { name, cmd, always } of STEPS) {
+  if (skipRest && !always) continue
   console.log(`\n== ${name} ==`)
   const t0 = Date.now()
   const r = spawnSync(cmd, { cwd: projectRoot, stdio: 'inherit', shell: true })

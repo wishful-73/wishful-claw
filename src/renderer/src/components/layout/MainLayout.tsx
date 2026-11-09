@@ -21,7 +21,7 @@ import { ProjectArchivePage } from '@renderer/components/chat/ProjectArchivePage
 import { LazySettingsPage as SettingsPage } from '@renderer/components/settings/settings-page-lazy'
 import { PersonaPanel } from '@renderer/components/settings/PersonaPanel'
 
-// 鈹€鈹€鈹€ Content area 鈹€鈹€鈹€
+// ─── Content area ───
 
 function ContentArea(): React.JSX.Element {
   const chatView = useUIStore((s) => s.chatView)
@@ -35,7 +35,7 @@ function ContentArea(): React.JSX.Element {
     s.projects.find((p) => p.id === s.activeProjectId)
   )
 
-  // Settings page (inline overlay) 鈥斺€?鎸夐渶鍔犺浇锛岄灞忎笉涓嬭浇锛圱-026锛?
+  // Settings page (inline overlay) —— 按需加载，首屏不下载（T-026）
   if (settingsPageOpen) {
     return (
       <Suspense fallback={null}>
@@ -45,7 +45,7 @@ function ContentArea(): React.JSX.Element {
   }
 
   // Feature page toggles (opened from within chat context)
-  if (drawPageOpen) return <PlaceholderPage title="Draw" iterLabel="鍚庣画" icon={PenTool} />
+  if (drawPageOpen) return <PlaceholderPage title="Draw" iterLabel="后续" icon={PenTool} />
   if (tasksPageOpen) return <AutomationPage />
   if (taskBoardPageOpen) return <TaskBoardPage />
   if (freeChatPageOpen) return <FreeChatPage />
@@ -65,34 +65,34 @@ function ContentArea(): React.JSX.Element {
     case 'archive':
       return <ProjectArchivePage />
     case 'git':
-      return <PlaceholderPage title="Git" iterLabel="鍚庣画" icon={GitBranch} />
+      return <PlaceholderPage title="Git" iterLabel="后续" icon={GitBranch} />
     default:
       return <ChatHomePage />
   }
 }
 
-// 鈹€鈹€鈹€ Title resolver 鈹€鈹€鈹€
+// ─── Title resolver ───
 
 
-// 鈹€鈹€鈹€ MainLayout 鈹€鈹€鈹€
+// ─── MainLayout ───
 
 export function MainLayout(): React.JSX.Element {
 
   const ensureDefaultProject = useChatStore((s) => s.ensureDefaultProject)
 
-  // 瑙嗗彛鑷繁鍙樼獎鏃朵篃瑕佹敹渚э紙S-131 璺緞浜岋級銆?
+  // 视口自己变窄时也要收侧（S-131 路径二）。
   //
-  // 鏀朵晶鍒ゅ畾鍙湪銆屽睍寮€ / 鎷栧鏌愪竴渚с€嶆椂璺戯紝绐楀彛琚嫋灏忔病鏈夊姩浣滃彲鎸傦細涓や晶闈㈡澘鍚屽紑
-  // 锛堝乏 370 + 鍙?370锛夋椂鎶婄獥鍙ｆ嫋鍒?900锛岃亰澶╃獥鍙墿 160 鈥斺€?鐮翠簡 CHAT_MIN_WIDTH 鐨勫簳绾匡紝
-  // 鑰屾墍鏈?width 鍊奸兘娌′汉璐ㄧ枒杩囥€傝繖閲岃ˉ涓€鎵嬶細鍙湪**鍙樼獎**鏃堕噸璺戝垽瀹氾紙鍙樺涓嶅姩锛?
-  // 鏀舵帀鐨勯潰鏉夸笉浼氳嚜鍔ㄥ脊鍥?鈥斺€?涓庛€屾嫋瀹藉氨鎶婇潰鏉挎媺鍥炴潵銆嶆槸涓ゅ洖浜嬶紝闇€瑕佺敤鎴疯嚜宸辩偣寮€锛夈€?
+  // 收侧判定只在「展开 / 拖宽某一侧」时跑，窗口被拖小没有动作可挂：两侧面板同开
+  // （左 370 + 右 370）时把窗口拖到 900，聊天窗只剩 160 —— 破了 CHAT_MIN_WIDTH 的底线，
+  // 而所有 width 值都没人质疑过。这里补一手：只在**变窄**时重跑判定（变宽不动，
+  // 收掉的面板不会自动弹回 —— 与「拖宽就把面板拉回来」是两回事，需要用户自己点开）。
   //
-  // 浣嗐€屽彉绐勩€嶄笉绛変簬銆岀敤鎴锋妸绐楀彛鎷栧皬浜嗐€嶏細绐楀彛**鏈€灏忓寲 / 闅愯棌**鏃?WebView2 浼氭妸瑙嗗彛
-  // 鎶ユ垚涓€涓崰浣嶅昂瀵革紙鏈満瀹炴祴 1680脳1072 鈫?**144脳18**锛夛紝鎭㈠鏃跺啀鎶ュ洖鏉ャ€傛寜杩欎釜璇绘暟
-  // 璺戝垽瀹氾紝宸︿晶鏍忓繀鐒惰褰撴垚銆岃亰澶╃獥鍙墿 144px銆嶆敹鎺夛紱鑰屾仮澶嶅彧绠楀彉瀹姐€佸垽瀹氫笉璺戯紝
-  // 浜庢槸宸︽爮鍐嶄篃鍥炰笉鏉?鈥斺€?澶栬灏辨槸銆屽垏璧颁竴娆″啀鍥炴潵锛岄潰鏉垮儚琚噸鏂板垵濮嬪寲杩囥€嶃€?
-  // 澹崇殑绐楀彛涓嬮檺鏄?900锛坄src/main/index.ts:116` 鐨?`minWidth`锛夛紝
-  // 浣庝簬涓€鍗婄殑瀹藉害涓嶅彲鑳芥槸鐢ㄦ埛鎷栧嚭鏉ョ殑鐪熷疄瑙嗗彛锛岀洿鎺ヨ烦杩囧垽瀹氥€?
+  // 但「变窄」不等于「用户把窗口拖小了」：窗口**最小化 / 隐藏**时 WebView2 会把视口
+  // 报成一个占位尺寸（本机实测 1680×1072 → **144×18**），恢复时再报回来。按这个读数
+  // 跑判定，左侧栏必然被当成「聊天窗只剩 144px」收掉；而恢复只算变宽、判定不跑，
+  // 于是左栏再也回不来 —— 外观就是「切走一次再回来，面板像被重新初始化过」。
+  // 壳的窗口下限是 900（`src/main/index.ts:116` 的 `minWidth`），
+  // 低于一半的宽度不可能是用户拖出来的真实视口，直接跳过判定。
   const MIN_REAL_VIEWPORT_WIDTH = 480
   useEffect(() => {
     let lastWidth = window.innerWidth
@@ -129,7 +129,7 @@ export function MainLayout(): React.JSX.Element {
               }
             }
           }
-          // messageCount === 0 鈫?no messages to load, mark as loaded
+          // messageCount === 0 → no messages to load, mark as loaded
           if (session.messageCount === 0) {
             session.messagesLoaded = true
             session.loadedRangeStart = 0
@@ -200,7 +200,7 @@ export function MainLayout(): React.JSX.Element {
               <ContentArea />
             </div>
 
-            {/* Right panel 鈥?always mounted so browser webview stays alive */}
+            {/* Right panel — always mounted so browser webview stays alive */}
             <RightPanel />
           </div>
         </div>

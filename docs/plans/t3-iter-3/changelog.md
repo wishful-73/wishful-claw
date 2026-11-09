@@ -1542,3 +1542,65 @@ downloadImage    → fetch → fs:select-save-file → fs:write-file-binary
   但 `runtime-client.ts` 写成了 `window.api.teamRuntimeXxx` —— **两套命名不一致**。
   最小修法是把那七处改成 `invoke`，再在 worker 侧实现。登记 T-209 候选，等定。
 
+
+## 20:30 T-210 UI 文案变乱码：唯一能骗过编译器和全部探针的一类缺陷
+
+`components/layout/MainLayout.tsx` 有 18 处 GBK 残渣，其中两处是**要显示到界面上的字符串**
+（`iterLabel="后续"` 被写成乱码）—— 点 Git / Draw 占位页就看得见。
+
+为什么 5 道门禁全没抓到：TS 编译、类型检查、80 个测试套件、17 条打包版探针，
+在它们眼里乱码串都是**合法数据**。这类缺陷只能扫文件。
+
+修法：以主仓版为底，套回本仓 T-026 的懒加载设置页改动，18 处随主仓原文恢复。
+
+新增 `scripts/check-mojibake.mjs` 接进 `ci:checks` **第一顺位**且 `always: true`
+（连纯文档改动也不豁免）。字表是**反推**的，不是凭手感列的：
+
+1. 候选 = 坏掉的 `MainLayout.tsx` 里的 242 个 CJK 字符
+2. 减去 = 主仓全量源码出现的 1986 个正常汉字
+3. 剩下的按频次取前 40 余个，**用 `\uXXXX` 码点写进正则**，否则扫描器自指
+
+于是「涓」「瑙」「晶」这类正常字被自动排除 —— 手列 20 个字的第一版就误报了自己。
+`docs/archive/` 豁免（那是主仓历史文档，里面就是在描述这些乱码）。
+
+`ci-checks.mjs` 顺带改了豁免语义：纯文档 push 以前整套跳过，现在**乱码扫描照跑**
+（文档正是乱码最容易藏的地方）。
+
+验收：2601 文件 0 命中；typecheck 三段全绿。
+
+## 20:47 T-211 补 S-309 §4.3：我上一轮判错了一整块功能
+
+上一轮对账我写的是「`ToolCallCard` 两仓内容不同但只是注释措辞差异，功能无差异」。
+
+**错在判据。** 我比的是「文件在不在 + hook 在不在」，没比「hook 的返回值有没有被用起来」。
+拿 7 个相关文件逐个行级 diff 之后，真实缺口是：
+
+| 文件 | 缺什么 |
+|---|---|
+| `process-text-line.tsx` | 整个 `useLiveElapsed` 调用 |
+| `CompactToolCallHeader.tsx` | `stalled` / `stalledLabel` 两个 prop |
+| `ToolCallCard/index.tsx` | 普通头 + MCP 头两处 stalled 显示 |
+| `InputArea/use-stop-request.ts` | **文件整个不存在** |
+| `composer-toolbar.tsx` | 停止按钮三态 |
+| `chat-store/index.ts` | `agent/cancel` 的 3 s 软超时 |
+| `locales/{zh,en}/chat.json` | 5 条 key |
+
+`use-live-elapsed.ts` 两仓完全一致 —— 所以只看这一个文件永远发现不了。这就是错判的技术原因。
+
+四块的用途：
+
+- **stalled 提示**：生产实例曾有工具冻结十六小时，界面只有转圈，症状和「正常慢」一样
+- **停止三态**：停止中 / 未停住（5 s）/ 可重试，以前点了界面毫无变化
+- **cancel 软超时**：这条是**真 bug**。`stopStreaming` 是 `await cancelStream()` 之后才解冻队列，
+  worker 卡死时那条请求永不返回，整条队列一起冻住。现在 `Promise.race` 3 s，
+  到点照常本地清理
+- **locale**：文案与主仓逐字一致
+
+顺带修两处门禁：
+
+- `check-mojibake` 扫到 T-210 文档自己（举例必须写乱码原文）→ 改文档用 `<乱码2字>` 占位，**不放宽门禁**
+- `ipc-gap-verify` 两条期望过时：`ssh:fs:read-file-binary` / `mcp:connect` 上轮已由前缀族覆盖。
+  改成 `false` 并补一条真缺口样本 `browser:clear-cookies` ——
+  不能只翻期望，那样量具就丢了「能报出真缺口」的样本
+
+验收：typecheck 三段全绿 / TS 测试 81 套全过 / 乱码 2601 文件 0 命中 / 量具自检 20 通过 0 失败。

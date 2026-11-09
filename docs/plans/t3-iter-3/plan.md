@@ -99,6 +99,19 @@ D 是「还账」。混在一起会让「本迭代做完没有」这个判断变
 有本地差异（通道名、host 解耦），必须先看目标文件里到底有没有那段逻辑，
 不能凭 patch 能不能套上就下结论。这一轮为此白跑了一趟 `--3way` 还误回滚了工作区。
 
+### 3.3 本仓自审补完的三条（2026-11-09 晚）
+
+来源不是主仓，是「功能对等复核」时翻出来的本仓独有缺口。三条全部交付并验证：
+
+| 需求 | 性质 | 结论 |
+|---|---|---|
+| **T-202** | 工具链缺陷 | ✅ **已交付** `9b3f138`。`launch.rs` 单测此前直调生产函数，`spawn_detached` 出的 `mmc.exe` / `control.exe` 不随父进程回收 ⇒ **每跑一次 `cargo test` 弹一次「程序和功能」**。抽出纯函数 `classify_system_command` 返 `SysCommand` 枚举，测试只断言变体，0.00s 完成 |
+| **T-201** | 功能缺口 | ✅ **已交付** `2c5fb76`。`process.env` 在 shim 里为空 + 外链白名单缺 `tel:`。`shim.rs` 加 `home_dir_literal()` 注入 `USERPROFILE`/`HOME`；`bridge.rs` 补 `tel:` 并抽出纯函数 `is_allowed_external_url`；markdown 的 `mailto:`/`tel:` 分支改走 `shell:openExternal` |
+| **T-200** | 功能缺口 | ✅ **已交付** `b71a305`。外部文件拖入无反应。**原方案前提是错的**：wry 0.57.1 注册拖放时会调 `SetAllowExternalDrop(false)`，WebView2 页面层永远收不到 `drop` 事件。改由壳侧监听 `WindowEvent::DragDrop` 推 `fs:drag-*` 四事件，渲染层用 `elementFromPoint` 判落点 |
+
+**T-202 顺带解释了一个长期怪现象**：11-09 18:57 你问「电脑总自己打开程序和功能页面」，
+就是这个单测干的，不是恶意脚本。修完连跑 6 次 `cargo test` 零弹窗。
+
 ### 为什么是这个顺序
 
 1. **T-174 第一**：四个里唯一零外部依赖的，能最快看到成品，也顺手把「多窗口生命周期」这个共同难题趟一遍 —— 后面三刀都能照抄它的建窗/隐藏/失焦逻辑。

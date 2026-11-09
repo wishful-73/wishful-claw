@@ -91,11 +91,22 @@ console.log(`环境: ${env}\n`)
 
 const results = []
 
-async function probe(channel, args, note) {
+/**
+ * `expectFail` 用于「探针故意喂无效输入」的写链路检查。
+ *
+ * 这类探测的目的是确认「错误路径能给出可读的错误」，本身**就该失败**。
+ * 不标出来的话它会永远混在汇总的「异常 N 条」里，把真异常淹没 ——
+ * 之前就是这样：3 条异常里 2 条是故意的，真问题只剩 1 条还看不出来。
+ */
+async function probe(channel, args, note, expectFail = false) {
   const v = await call(channel, args)
   const c = classify(v)
-  results.push({ channel, ...c, note })
-  const mark = c.verdict === '异常' || c.verdict === '未实现' || c.verdict === '返回错误' ? 'X' : '·'
+  const failed = c.verdict === '异常' || c.verdict === '未实现' || c.verdict === '返回错误'
+  results.push({ channel, ...c, note, expectFail, failed })
+  const mark = expectFail ? (failed ? '√' : '?') : failed ? 'X' : '·'
+  if (expectFail && !failed) {
+    console.log(`  (预期失败却成功了，说明这条写链路没做校验)`)
+  }
   console.log(
     `${mark} ${channel.padEnd(34)} ${c.verdict.padEnd(12)} ${c.detail}${note ? `   [${note}]` : ''}`
   )
@@ -121,7 +132,12 @@ await probe('skills:load', { name: firstName ?? '__probe__' }, '加载')
 // 目的是区分「壳侧未实现」（错误在壳就抛）和「worker 不认识路径」（错误来自 worker）——
 // 后者说明整条链路是通的，装不装得成只取决于源目录本身。
 // 不传真实路径，所以不会往全局 ~/.agents/skills 写任何东西。
-await probe('skills:add-from-folder', { sourcePath: 'Z:\\__nonexistent_probe__' }, '写链路（无效路径）')
+await probe(
+  'skills:add-from-folder',
+  { sourcePath: 'Z:\\__nonexistent_probe__' },
+  '写链路（无效路径，预期报错）',
+  true
+)
 
 // ────────────────────────── extension ──────────────────────────
 console.log('\n── extension（插件安装/管理）─────────────')
@@ -130,9 +146,18 @@ let firstExtId = null
 if (Array.isArray(exts) && exts.length) firstExtId = exts[0]?.id ?? exts[0]?.name ?? null
 await probe('extension:aggregate-info', firstExtId ? { id: firstExtId } : undefined, '聚合信息')
 if (firstExtId) {
-  await probe('extension:storage-get', { id: firstExtId, key: '__probe__' }, `读存储 ${firstExtId}`)
+  // 参数名是 `extensionId` 不是 `id` —— worker 侧 `StorageGet` 读的是 `extensionId`
+  // （`ExtensionManifestStore.cs:255`）。之前传 `id` 会拼出一个不存在的清单路径，
+  // 报 `IO_FileNotFound_FileName ...\extensions\extension.json`，
+  // 看着像「插件存储坏了」，其实是探针自己传错参数（与 T-196 同一类坑）。
+  await probe('extension:storage-get', { extensionId: firstExtId, key: '__probe__' }, `读存储 ${firstExtId}`)
 }
-await probe('extension:install-from-folder', { sourcePath: 'Z:\\__nonexistent_probe__' }, '写链路（无效路径）')
+await probe(
+  'extension:install-from-folder',
+  { sourcePath: 'Z:\\__nonexistent_probe__' },
+  '写链路（无效路径，预期报错）',
+  true
+)
 
 // ─────────────────────────── plugin ───────────────────────────
 console.log('\n── plugin（渠道）─────────────────────────')
@@ -153,11 +178,25 @@ console.log('\n── plugin-view ───────────────�
 await probe('plugin-view:list', undefined, '已开视图窗口')
 
 // ─────────────────────────── 汇总 ─────────────────────────────
-const bad = results.filter((r) => ['异常', '未实现', '返回错误', 'undefined'].includes(r.verdict))
+// 预期失败的写链路探针不计入异常：它们本来就该报错，报了才是对的。
+const unexpected = results.filter((r) => !r.expectFail && r.failed)
+const bad = results.filter((r) => !r.expectFail && r.verdict === 'undefined')
+const expectedFailures = results.filter((r) => r.expectFail && r.failed)
+const expectedButPassed = results.filter((r) => r.expectFail && !r.failed)
 console.log('\n== 汇总 ==')
-console.log(`  探测 ${results.length} 条，异常 ${bad.length} 条`)
-if (bad.length) {
-  for (const b of bad) console.log(`    ${b.channel}: ${b.verdict} ${b.detail}`)
+console.log(
+  `  探测 ${results.length} 条｜预期失败 ${expectedFailures.length} 条（均按预期报错）` +
+    `｜异常 ${unexpected.length} 条｜undefined ${bad.length} 条`
+)
+if (expectedButPassed.length) {
+  console.log('  ⚠ 以下写链路喂无效输入却成功了，说明缺少校验：')
+  for (const b of expectedButPassed) console.log(`    ${b.channel}: ${b.verdict} ${b.detail}`)
+}
+if (unexpected.length) {
+  for (const b of unexpected) console.log(`    X ${b.channel}: ${b.verdict} ${b.detail}`)
+}
+for (const b of expectedFailures) {
+  console.log(`    √ ${b.channel}: 已正确拒绝 — ${b.detail.slice(0, 90)}`)
 }
 
 ws.close()

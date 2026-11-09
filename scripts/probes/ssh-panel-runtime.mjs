@@ -48,10 +48,17 @@ const readOnly = [
   ['ssh:session:list', null, 'SshPanel 首屏 loadAll → 活动会话'],
 ]
 
-// 面板按钮会打的（不实际执行写操作，只探测通道是否注册）
+// 面板按钮会打的（只探「是否注册」，不产生任何写库副作用）
+//
+// ⚠ `ssh:connection:create` **不能在这儿探**。它后端零校验
+// （`ssh-handlers.ts:88` 只补一个 id 就落库），任何参数——哪怕 `{__probeOnly:true}`——
+// 都会真建一条 `name="" host=""` 的空记录。之前就是这么在 dev 库里留下脏数据的，
+// 要用 `ssh:connection:delete` 才清得掉。
+//
+// 存在性改由 `ssh:connection:test` 证明：它不写库，回 `Connection not found`
+// 恰恰说明通道注册好了（真报「未实现」才是缺口）。
 const writeProbe = [
-  ['ssh:connection:create', { __probeOnly: true }, '新建连接（只探是否存在，传非法参数）'],
-  ['ssh:connection:test', { id: '__no_such_id__' }, '测试连接按钮'],
+  ['ssh:connection:test', { id: '__no_such_id__' }, '测试连接按钮（顺带证明 create 同族通道已注册）'],
 ]
 
 let fail = 0

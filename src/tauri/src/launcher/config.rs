@@ -77,6 +77,23 @@ pub struct Config {
 /// 启动历史的条数上限。主仓 `ipc.ts:94` 同值。
 pub const HISTORY_LIMIT: usize = 30;
 
+/// 正式版的默认唤起键位。与主仓 `config.ts:21` 同值。
+///
+/// **不要改这个常量**：主仓用户配置同步过来就是这个字面量，改了 `load_config`
+/// 会把人家存的好键位判成「非默认」，后续迁移逻辑全歪。
+pub const PROD_DEFAULT_ACCELERATOR: &str = "Alt+Space";
+
+/// dev 实例的默认唤起键位（T-197）。
+///
+/// `RegisterHotKey` 是**进程级独占**：正式版 Wishful Claw 先启动占住 `Alt+Space`，
+/// 本仓的 dev 壳后启动就永远 `HotKey already registered` —— 用户按 `Alt+Space`
+/// 弹出来的是正式版，看着像「快捷启动没迁过来」。
+///
+/// 所以 dev 多要一个 `Shift`：两个实例同时开，各按各的。
+/// 只在 [`Store::load`] 里、且配置**恰好等于正式版默认值**时替换 ——
+/// 用户自己改过的键一概不碰。
+pub const DEV_DEFAULT_ACCELERATOR: &str = "Alt+Shift+Space";
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -131,8 +148,30 @@ pub fn save_config(dir: &Path, config: &Config) {
     }
 }
 
-/// 从渲染层传来的 `Partial<Config>` 合并。**只碰出现的字段**。
+/// dev 实例的默认键位迁移（T-197）。返回是否真的改了。
 ///
+/// 判断条件故意收得很紧，**两条全中才动**：
+///
+/// 1. `is_dev` —— 打包版必须与主仓同值；
+/// 2. `accelerators` **恰好是** `["Alt+Space"]` —— 也就是用户从没改过键位。
+///
+/// 第二条是这条迁移能被接受的前提。用户自己配成 `Ctrl+Alt+L` 的，一个字符都不能碰；
+/// 反过来，只判「长度 1」或「包含 Alt+Space`」都会误伤（用户可能只留了一个自定义键）。
+///
+/// 纯函数、不写盘、不打日志 —— 落盘和留痕由 [`Store::load`] 做，
+/// 这样单测能直接喂 `Config` 验，不用换目录也不用抓日志。
+fn migrate_dev_default_accelerator(config: &mut Config, is_dev: bool) -> bool {
+    if !is_dev {
+        return false;
+    }
+    if config.accelerators.len() != 1 || config.accelerators[0] != PROD_DEFAULT_ACCELERATOR {
+        return false;
+    }
+    config.accelerators = vec![DEV_DEFAULT_ACCELERATOR.to_string()];
+    true
+}
+
+/// 从渲染层传来的 `Partial<Config>` 合并。**只碰出现的字段**。///
 /// 主仓 `ipc.ts:150` 是 `setConfig({ ...getConfig(), ...patch })` —— 展开合并，
 /// 传了什么改什么。这里等价，只是逐字段判类型：来自渲染层的值一律当不可信数据看
 /// （主仓那份 `any` 展开会把一个字符串塞进 `accelerators`，然后在注册时炸掉）。
@@ -228,9 +267,26 @@ pub struct Store {
     pending_file_search_size: std::sync::Mutex<Option<(f64, f64)>>,
 }
 impl Store {
-    pub fn load(dir: &Path) -> Self {
+    /// 读盘建 Store。
+    ///
+    /// `is_dev` 只用来做**一次**默认键位迁移（[`DEV_DEFAULT_ACCELERATOR`]，T-197）。
+    /// 迁移命中时立刻落盘：dev 数据目录与正式版物理隔离，写了不会互相污染；
+    /// 不落盘的话每次启动都重算一遍，而 `launcher:get-config` 返回的又是迁移后的值，
+    /// 「配置显示 A、文件里是 B」这种不一致最难查。
+    pub fn load(dir: &Path, is_dev: bool) -> Self {
+        let mut config = load_config(dir);
+        if migrate_dev_default_accelerator(&mut config, is_dev) {
+            crate::log::log_from(
+                "launcher",
+                &format!(
+                    "dev 实例默认键位 {PROD_DEFAULT_ACCELERATOR} → {DEV_DEFAULT_ACCELERATOR}\
+                     （避开同时运行的正式版，T-197）"
+                ),
+            );
+            save_config(dir, &config);
+        }
         Self {
-            inner: std::sync::Mutex::new(load_config(dir)),
+            inner: std::sync::Mutex::new(config),
             dir: dir.to_path_buf(),
             pending_file_search_keyword: std::sync::Mutex::new(String::new()),
             pending_file_search_size: std::sync::Mutex::new(None),
@@ -426,5 +482,33 @@ mod tests {
         assert_eq!(config.accelerators, vec!["Alt+Space"]);
         assert!(config.custom_apps.is_empty());
         assert!(config.launch_history.is_empty());
+    }
+
+    /// T-197：dev 实例的默认键位必须让开正式版的 `Alt+Space`。
+    #[test]
+    fn dev_migrates_default_accelerator() {
+        let mut config = Config::default();
+        assert!(migrate_dev_default_accelerator(&mut config, true));
+        assert_eq!(config.accelerators, vec![DEV_DEFAULT_ACCELERATOR]);
+    }
+
+    /// T-197：打包版（prod）与主仓同值，一个字符都不能动。
+    #[test]
+    fn prod_keeps_default_accelerator() {
+        let mut config = Config::default();
+        assert!(!migrate_dev_default_accelerator(&mut config, false));
+        assert_eq!(config.accelerators, vec![PROD_DEFAULT_ACCELERATOR]);
+    }
+
+    /// T-197：用户自己改过的键位不迁移 —— 这条比上面两条都重要，
+    /// 迁移逻辑误伤用户配置的代价远大于「多一次注册失败」。
+    #[test]
+    fn dev_keeps_user_customized_accelerator() {
+        for custom in [vec!["Ctrl+Alt+L".to_string()], vec!["Alt+Space".to_string(), "Ctrl+K".to_string()]] {
+            let mut config = Config::default();
+            config.accelerators = custom.clone();
+            assert!(!migrate_dev_default_accelerator(&mut config, true));
+            assert_eq!(config.accelerators, custom);
+        }
     }
 }

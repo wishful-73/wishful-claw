@@ -539,7 +539,7 @@ fn main() {
                 sidecar: Arc::new(sidecar::Slot::new()),
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
                 main_window: main_window_config::Store::load(&main_window_dir),
-                launcher: launcher::Store::load(&launcher_dir),
+                launcher: launcher::Store::load(&launcher_dir, is_dev),
                 launcher_index: launcher::Index::new(),
                 cron: Arc::new(cron_scheduler::Scheduler::new()),
             });

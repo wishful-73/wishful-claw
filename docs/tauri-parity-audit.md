@@ -216,6 +216,12 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 
 ## 7. 结论
 
+> **2026-11-09 17:50 订正**：下面这张表是 T-173 当时的口径，有效期到 T-177。
+> T-182（终端 PTY，9 条通道真跑通）、T-178（MCP 运行时走 sidecar，sidecar 已注册
+> `mcp/*` 12 条）、T-197（快捷启动热键冲突）都已结清。**末行「缺 SSH / 终端 / MCP」
+> 已不再成立** —— SSH 与终端的运行时都在 sidecar 里注册好了（见启动日志的
+> `已注册方法：ssh/*、terminal/*`）。覆盖率数字仍是旧值，等 `ipc-gap-scan` 重跑后再改。
+
 | 用户问的 | 答案 |
 |---|---|
 | **渠道沟通** | 配置、启动、状态、发消息**全链路打通**；填真凭据即可用。微信扫码登录除外（T-160） |
@@ -243,12 +249,37 @@ node scripts/probes/ipc-gap-scan.mjs
 
 ---
 
-## 9. 快捷启动 / 剪贴板增强 / 文件搜索：三个子系统，一条都没迁
+## 9. 快捷启动 / 剪贴板增强 / 文件搜索：三个子系统（✅ 已全部迁完，2026-11-09 复核）
 
-用户追问「还有一个快捷启动，剪贴板增强这些是弄过来了没」。
-答：**渲染层入口在，壳侧一条通道都没有，三个窗口连创建代码都不存在。**
+> **本节写于 T-173（11-09 上午），记录的是「一条都没迁」当时的状态。**
+> 下面第 9.1–9.6 全部内容**保留作历史**，不要当成现状读。
+>
+> **2026-11-09 17:50 复核结论**：T-174 / T-175 / T-176 / T-177 已把这四个子系统全部迁完，
+> 加上 T-197 修掉热键冲突，**现在四个都可用**。实测证据见
+> `docs/plans/t3-iter-3/requirements/T-197.md §三`。
 
-### 9.1 实测（dev 壳 CDP 9334）
+### 9.0 现状（2026-11-09 17:50 实测，替代下面 9.1 的旧结论）
+
+`node scripts/probes/cdp-eval.mjs --port 9334 --file .wishful-claw/notes/subsys-probe.js`
+
+| 子系统 | 壳侧通道 | 实测 |
+|---|---:|---|
+| 快捷启动 | **25 条**（`launcher::mod.rs`） | `get-config` / `get-custom-apps` / `get-recent` / `get-*-status` / `detect-everything` / `search "微信"` **全部 ok**，搜索真命中 2 个应用 |
+| 文件搜索 | **6 条** + 2 条联动 | `count` = 36020 个文件；`query "readme"` 557 ms 返回 `{hits, ok}` |
+| 剪贴板增强 | **11 条**（`clipboard.rs`） | `get-history` = **26 条真实记录**，捕获线程在真跑 |
+| 主窗口配置 | **2 条** | `get-config` 返回 `{accelerators, enabled, hideWindowOnLaunch}` |
+
+**唯一的问题（已修，T-197）**：启动器的默认键 `Alt+Space` 与正式版撞车，
+`RegisterHotKey` 进程级独占导致 dev 壳**每次启动都注册失败**
+（日志 `HotKey already registered`，07:51 → 09:12 共 5 次一次不落）。
+用户按 `Alt+Space` 弹出的是正式版，于是看起来像「快捷启动没迁过来」。
+修法：dev 实例默认键改 `Alt+Shift+Space`，prod 不动。
+修后实测 —— 模拟按键 `Alt+Shift+Space`，CDP `/json/list` 里出现
+`{"title": "Quick Launcher", "url": ".../launcher.html"}`，窗口真的弹出来了。
+
+---
+
+### 9.1 历史：实测（T-173 时期，CDP 9334）
 
 ```
 clipboard:get-config     => 在壳侧没有实现（兜底猜成 clipboard/get-config，worker 不认识）

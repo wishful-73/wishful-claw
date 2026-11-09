@@ -82,7 +82,7 @@ main-repo/
 2. **正文里的字面路径重写** 443 处 / 295 文件 —— 包括 `.rs` / `.cs` / `.ts` 注释里的
    `docs/plans/iter-v3-4/...` 这类引用。
 
-验证：`node .wishful-claw/tmp/check-links.mjs` 检查 865 条相对链接，
+验证：`node scripts/probes/check-doc-links.mjs` 检查 865 条相对链接，
 断开 23 条**全部是搬迁之前就有的老问题**（`iter-v2-36` 里指向 `iter-v2-34` 的死链、
 以及 `[通道]` 这类正则误报），迁移本身零新增死链。
 

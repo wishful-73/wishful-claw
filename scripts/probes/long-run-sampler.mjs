@@ -219,6 +219,11 @@ const HEADER = [
   'workerFragMB',
   'workerLohMB',
   'workerAllocTotalMB',
+  // 已回收量 = 累计分配 − 当前存活(managed)。
+  // 这是判泄漏最稳的一列：无泄漏时它只随「分配规模」变化，有泄漏时它会被
+  // 「越漏越多、回收不掉」的存活对象拉低。实测 2026-11-09 21:30→21:56 恒定 45.8，
+  // 而 managed 从 4.0 爬到 14.1 —— 光看 managed 会误判成泄漏。
+  'workerRecycledMB',
   'workerSessions',
   'jsHeapUsedMB',
   'jsHeapTotalMB',
@@ -260,6 +265,9 @@ while (Date.now() < endAt) {
     mb(w.fragmentedBytes),
     mb(w.largeObjectHeapBytes),
     mb(w.totalAllocatedBytes),
+    w.totalAllocatedBytes != null && w.managedBytes != null
+      ? mb(w.totalAllocatedBytes - w.managedBytes)
+      : '',
     w.sessionCount ?? '',
     mb(h.usedSize),
     mb(h.totalSize),
@@ -267,16 +275,19 @@ while (Date.now() < endAt) {
   ].join(',')
   appendFileSync(OUT, row + '\n', 'utf8')
 
-  if (round === 1) baseline = { ws: tree?.ws, managed: w.managedBytes, loh: w.largeObjectHeapBytes }
+  if (round === 1) baseline = { ws: tree?.ws, managed: w.managedBytes, loh: w.largeObjectHeapBytes, recycled: w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null }
 
   if (round % 10 === 1 || round <= 3) {
     const dWs = baseline?.ws && tree?.ws ? ` Δtree=${mb(tree.ws - baseline.ws)}MB` : ''
     const dMg = baseline?.managed != null && w.managedBytes != null ? ` Δmanaged=${mb(w.managedBytes - baseline.managed)}MB` : ''
+    const recycled = w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null
+    const dRc = baseline?.recycled != null && recycled != null ? ` Δrecycled=${mb(recycled - baseline.recycled)}MB` : ''
     console.log(
       `[${now.toTimeString().slice(0, 8)}] #${round} tree=${mb(tree?.ws) ?? '—'}MB(${tree?.count ?? '—'}p)` +
         ` priv=${mb(tree?.priv) || '—'}MB worker managed=${mb(w.managedBytes) || '—'}MB` +
+        ` recycled=${mb(recycled) || '—'}MB` +
         ` loh=${mb(w.largeObjectHeapBytes) || '—'}MB sessions=${w.sessionCount ?? '—'}` +
-        ` jsHeap=${mb(h.usedSize) || '—'}MB${dWs}${dMg}${notes.length ? ' [' + notes.join('|') + ']' : ''}`
+        ` jsHeap=${mb(h.usedSize) || '—'}MB${dWs}${dMg}${dRc}${notes.length ? ' [' + notes.join('|') + ']' : ''}`
     )
   }
 

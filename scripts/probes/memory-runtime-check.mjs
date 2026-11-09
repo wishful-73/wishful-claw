@@ -1,11 +1,16 @@
 /*
  * 记忆链路运行时验证。
  *
- * 为什么单独写：`memory/list` 需要 `scope` 参数，`memory/hot-read` 这个方法
- * **根本不存在**（真实是 `memory/read`）—— 上一版探针猜错方法名，报出来的
- * `{error:"Unsupported method"}` 是我自己的错，不是壳的缺口。
- * 方法名一律从 `src/renderer/src/stores/chat-store/memory-helpers.ts` 抄，
- * 不猜。
+ * 为什么单独写：`memory/hot-read` 这个方法 **根本不存在**（真实是 `memory/read`）
+ * —— 上一版探针猜错方法名，报出来的 `{error:"Unsupported method"}` 是我自己的错，
+ * 不是壳的缺口。
+ *
+ * 同一个坑踩了两次：`memory/list` 也是猜的。renderer 侧只有
+ * `memory/read` / `memory/search` / `memory/entries` / `memory/entries-by-status` /
+ * `memory/demotion-candidates` 五个方法（`grep memory/ src/renderer/src`），没有 list。
+ * 已删 —— 探针报「缺口」之前先证明**真有调用方**。
+ *
+ * 方法名一律从 `src/renderer/src/stores/chat-store/memory-helpers.ts` 抄，不猜。
  *
  * 只读：read / list / search / entries。不调 write / append / delete。
  */
@@ -46,7 +51,6 @@ async function ev(expr) {
 // 方法名与参数一律对齐 memory-helpers.ts
 const CALLS = [
   ['memory/read', { scope: 'global' }, '热记忆读取（设置→记忆→热记忆 tab）'],
-  ['memory/list', { scope: 'global', target: 'memory' }, '记忆分区列表'],
   ['memory/search', { query: 'tauri', limit: 3 }, '记忆检索（FTS）'],
   ['memory/entries', { scope: 'all', limit: 5, offset: 0, order: 'desc' }, '分页条目'],
   ['memory/entries-by-status', { status: 'active', scope: 'all', limit: 5 }, '按状态取条目'],

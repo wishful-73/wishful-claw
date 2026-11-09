@@ -1886,3 +1886,62 @@ worker WS       75.1 → 75.2 MB ← 几乎不动
 单点测两次 managed。涨 = 真泄漏；不涨 = 采样器自扰。
 
 基线（21:52，停采样后立刻）：**managed 10.2 MB / allocTotal 56.0 / LOH 1.8 / sessions 0**。
+
+## 02:00 功能总验收 §12 + worker managed 慢涨定性（本轮最硬的一条）
+
+兄弟问「渠道 / 插件 / skill 都能用了吗」。反向做一遍：**逐子系统真跑**。结果写进
+`docs/tauri-parity-audit.md` §12。
+
+### 全绿（本轮亲验，不是历史记录）
+
+`
+ssh-panel-runtime     分组0 / 连接1条真数据 / 写通道注册(connection:test 回校验错)
+terminal-roundtrip    create → get → 回显出现命令输出 → kill → 归0      5/5
+cron-roundtrip        add → list → toggle → delete → 墓碑               11/11
+mcp-roundtrip         add → 读回 command/args → 拒重复id → remove → 归0   9/9
+memory-runtime-check  read 869字 / search / entries 5 / by-status / 降级候选  5/5
+skills-channel-check  skills:list 41 条真技能 / read 3042字 / 3 个文件
+subsystem-parity      15 条探测, 异常 0, 两条写链路按预期拒绝
+panels-runtime        MCP 状态 / 终端列表 / 浏览器设备模拟
+launcher:search       {query:'note'} → 4 条真命中
+`
+
+### 两个「假缺口」自己抓出来
+
+* **`memory/list`** —— 探针红了好几轮，`§11.6` 挂成「未定性」。真相：renderer 全仓只有
+  `memory/read`/`search`/`entries`/`entries-by-status`/`demotion-candidates` 五个方法，
+  **没有 list**。是我编的。同一个坑第二次（上回编的是 `memory/hot-read`）。
+  教训写进探针文件头：**报缺口前先证明真有调用方。**
+* **i18n** —— 检查脚本自己错两版，误报 84 + 43 条。归零靠建模 i18next 两条规则
+  （复数后缀 `_one`/`_other`、`fallbackNS:'common'`）。见上一条 changelog。
+
+### worker managed 慢涨：**不是泄漏，是 GC 没触发**
+
+之前 20 分钟一直纠结「managed 4.0 → 9.6 单调爬」。**判据本身是错的。**
+
+旧判据看 `managed`（当前存活），新判据看 `recycled = allocTotal − managed`（已回收量）:
+
+| 时刻 | managed | allocTotal | recycled |
+|---|---:|---:|---:|
+| 21:30 | 4.0 | 50.0 | 46.0 |
+| 21:50 | 9.6 | 55.4 | 45.8 |
+| 21:56 | 14.1 | 59.9 | 45.8 |
+
+**recycled 一个字节没动**，managed 涨的 10 MB 全是我跑探针（cron/mcp/terminal 真写）
+新分配、GC 还没轮到的对象。
+
+**决定性证据**：50 秒后再采 —— `managed=2.6MB recycled=60.3MB`。
+**从 14.1 自己掉回 2.6，掉 81%**。GC 一跑归零，没有任何东西抓着不放。
+
+推论：`§11.6` 那条「长挂机 LOH 堆积」可以降级 —— LOH 全程 1.8~1.9 MB、frag 0.0，
+T-033 的 CompactOnce 在生效。真观察窗口是**挂满 8 小时**，判据换 recycled。
+
+### 量具改进
+
+`long-run-sampler.mjs` CSV + 控制台都加 `workerRecycledMB`（附 Δrecycled）。
+以后长挂机第一眼看这列：**平的 = 无泄漏，往下掉 = 有对象抓不住**。
+
+### 结论
+
+主仓已有功能在本仓 Tauri 壳下，**除三样全部可用**：
+渠道语音出站（未迁，要真凭据才验）/ 代码图谱（决策不做）/ 文件搜索（差 Everything 本体）。

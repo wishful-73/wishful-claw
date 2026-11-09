@@ -557,3 +557,110 @@ tab 总数 18 / 崩溃 0 / 疑似空白 0 / 重开设置页 0 次
 主程序只当通用下载器」—— 所以恢复这条**不是搬代码**，是给 codegraph 插件写一份
 `extension.json` 再让设置页认它。兄弟 11-09 10:48 的原话是「图谱本身不归我们管，
 下载安装这些还可以保留」，据此**只做下载通道，不做引擎**。
+
+## 12. 2026-11-09 深夜：功能可用性总验收（兄弟问「都能用了吗」的正面回答）
+
+上一轮把「有哪些缺口」数清楚了。这一轮反过来做一遍：**逐子系统真跑，拿运行时的真数据说话**。
+dev 壳 PID 8772 / CDP 9334 / 数据目录 `~/.wishful-work-dev`，正式版全程没碰。
+
+### 12.1 全绿清单（本轮亲验，不是历史记录）
+
+| 子系统 | 探针 | 结果 |
+|---|---|---|
+| SSH | `ssh-panel-runtime.mjs` | 分组 0 / **连接 1 条真数据** / 会话 0；写通道注册（`connection:test` 回 "Connection not found" = 通道在、校验对） |
+| 终端 | `terminal-roundtrip.mjs` | create → get → **回显里真出现命令输出** → kill → 活动会话回到 0，**5/5** |
+| 定时任务 | `cron-roundtrip.mjs` | add → list → 读回 → toggle → delete → 墓碑可见，**11 条全绿**；`schedule` 是对象不是双重编码字符串 |
+| MCP | `mcp-roundtrip.mjs` | add → list → 读回 `command`/`args` → **重复 id 被拒** → remove → 回到 0，**9/9** |
+| 记忆 | `memory-runtime-check.mjs` | `read` 869 字 / `search` FTS / `entries` 5 条 / `entries-by-status` / `demotion-candidates`，**5/5** |
+| Skills | `skills-channel-check.mjs` | `skills:list` **41 条真技能**；`read(create-extension)` 3042 字；`list-files` 3 个文件（含 19343 字节的 .py） |
+| 插件/渠道/素材 | `subsystem-parity-check.mjs` | 15 条探测，**异常 0**；`plugin:list` 8 / `plugin:list-providers` 8 / `plugin-asset:catalog` 1；两条写链路按预期拒绝（`No SKILL.md found`、`Extension source folder not found`） |
+| 面板 | `panels-runtime.mjs` | MCP 状态 / 终端列表 / 浏览器设备模拟，全绿 |
+| 快捷启动 | `launcher:*` 直调 | `launcher:search {query:'note'}` **4 条真命中**（OneNote / Sticky Notes / Git Release Notes，带 compact 与 initials） |
+| 设置页 | `settings-tab-sweep.mjs` | 18 tab / 0 崩 / 0 空白 |
+| 界面文案 | `check-i18n.mjs` | **0 缺口**（详见 §12.3） |
+| 打包版 | `verify-packaged.mjs --full` | **17/17**（剪贴板 5/5、sidecar 67 方法全注册） |
+
+**所以兄弟问的「渠道沟通 / 插件安装 / skill 安装」三样：安装与配置链路全部真闭环，
+渠道差的是真凭据（§4.5 的老结论没变），不是壳的问题。**
+
+### 12.2 修掉一个「假缺口」：`memory/list`
+
+`memory-runtime-check` 一直有一行红：`memory/list → Unsupported method`。
+`§11.6` 把它挂成「未定性」。这轮定性了 —— **是我自己的错，不是壳的缺口**。
+
+`grep 'memory/' src/renderer/src` 全仓，renderer 只调五个方法：
+
+```
+memory/read   memory/search   memory/entries   memory/entries-by-status   memory/demotion-candidates
+```
+
+**没有 `memory/list`。** 探针是自己编的方法名。同一个坑踩了两次
+（上一版编的是 `memory/hot-read`，真实是 `memory/read`）。
+
+已从探针里删掉，并把教训写进文件头：**报「缺口」之前先证明真有调用方。**
+
+### 12.3 i18n：两版假阳性之后归零
+
+T-215 删了 32 行 ×2 语言包，最怕留下「代码还在 `t('xxx')`、key 被删、界面显示原始 key」。
+写检查脚本时**自己错了两版**：
+
+* v1 只查 `settings` 一个 ns ⇒ 误报 84 条 `skills.*`（真实在 `chat` ns）
+* v2 补了文件级 ns，漏了 `t('key', { ns: 'common' })` 这种 options 写法 ⇒ 误报 43 条
+
+最后归零靠把 i18next 的两条规则建模进去：
+
+* **复数后缀**：`count` 让 key 解析成 `key_one` / `key_other`。`assistantMessage.editedFiles`
+  只有这两个后缀、没有 base，**完全正确**，主仓同一行也一样。
+* **`fallbackNS: 'common'`**（`locales/index.ts:57`）：任何 ns 查不到都去 common 兜底。
+
+不建模这两条，工具会永远红着 3 条假阳性，人就习惯性忽略 —— **狼来了比不检查更坏**。
+
+落地为 `scripts/check-i18n.mjs`，只有「高危」（无兜底且无翻译）才 exit 1。
+
+### 12.4 worker managed 慢涨：**定性为「GC 未触发」，不是泄漏**
+
+这是本轮最硬的一条，之前一直接受不了「4.0 MB → 9.6 MB 单调爬」这个现象。
+
+**旧判据（错）**：看 `managed`（当前存活）。它只涨不跌就疑泄漏。
+
+**新判据（对）**：看 `recycled = totalAllocated − managed`（已回收量）。
+无泄漏时它只随分配规模走；有泄漏时会被「回收不掉的存活对象」拉低。
+
+四个采样点（21:30 → 21:56）：
+
+| 时刻 | managed | allocTotal | **recycled** |
+|---|---:|---:|---:|
+| 21:30 | 4.0 | 50.0 | **46.0** |
+| 21:50 | 9.6 | 55.4 | **45.8** |
+| 21:52 | 10.2 | 56.0 | **45.8** |
+| 21:56 | 14.1 | 59.9 | **45.8** |
+
+**recycled 一个字节没动**（45.8），而 managed 涨了 10 MB。这 10 MB 全是我跑探针
+（cron / mcp / terminal 真写）新分配、GC 还没轮到的对象。
+
+**决定性证据**：50 秒后再采一次 ——
+
+```
+21:56:47  worker managed=2.6MB   recycled=60.3MB   loh=1.9MB
+```
+
+**managed 从 14.1 自己掉回 2.6，掉了 81%**。GC 一跑就归零，没有任何东西抓着不放。
+
+所以 `§11.6` 那条「长挂机 LOH 堆积」的待办可以降级：**LOH 全程恒定 1.8~1.9 MB，
+frag 0.0，T-033 的 CompactOnce 在生效**。真正的观察窗口不是 20 分钟，是**挂满 8 小时**，
+而且判据换成 recycled 而不是 managed。
+
+### 12.5 量具改进：采样器加 `workerRecycledMB`
+
+`long-run-sampler.mjs` 的 CSV 与控制台输出都加了这一列（附 Δrecycled）。
+以后长挂机第一眼看这列的斜率：**平的 = 无泄漏**，往下掉 = 有对象抓不住。
+
+### 12.6 结论
+
+**「主仓已有的完整功能」在本仓 Tauri 壳下，除了三样，全部可用：**
+
+| 缺口 | 性质 | 能不能修 |
+|---|---|---|
+| 渠道语音出站（主仓 S-352） | 本仓未迁 | 能，但要真凭据才验（飞书 opus / 微信 silk），盲改等于交假功能 |
+| 代码图谱（T-214） | 架构决策不做 | 等主仓改造成标准 `extension.json` 插件 |
+| 文件搜索 | 通道就绪，差 Everything 本体 | `supported:true` / `detected:false`，装了就通 |

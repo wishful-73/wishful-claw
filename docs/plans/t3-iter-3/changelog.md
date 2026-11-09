@@ -1801,3 +1801,88 @@ npm test -- --csharp-only --filter SessionEviction
 
 同时给了排查者一条硬提醒：`code-diff` 会在 6 个 app-plugin 文件上**持续报差异**
 （29/24/21/12/10/9 行），**全部来自 codegraph，不是缺口**，别再逐行看了。
+
+## 01:35 i18n 缺口门禁 `scripts/check-i18n.mjs` —— 前两版全是假阳性
+
+兄弟问的是「渠道 / 插件 / skill 能不能用」。要做完这个判断得先确认**界面文字没有退化**，
+而 T-215 刚删了 32 行 ×2 个语言包 —— 最容易留下的坑是「代码还在调 `t('xxx')`，key 被删了，
+界面直接显示 `xxx`」。
+
+于是想扫一遍。**扫错了两版**：
+
+* **v1** 只查 `settings` 一个命名空间 ⇒ 报 84 条 `skills.*` 缺失。
+  真相：那批组件用 `useTranslation('chat')`，`chat.skills` 里 24 个 key 一个不少。
+* **v2** 补了文件级 ns，但漏了 `t('key', { ns: 'common' })` 这种 **options 里带 ns** 的写法
+  ⇒ 报 43 条 `action.copy` 之类。
+  真相：全在 `common`，是共享动作词。
+
+两版加起来差点让我误判 120+ 个「界面崩了」，全是工具本身的 bug。这正好说明这类检查必须工具化 ——
+手写一遍一定会错，而且错了没人知道。
+
+### 最后归零靠两条 i18next 规则建模
+
+* **复数后缀**：传 `count` 时 key 解析成 `key_one` / `key_other`。
+  `assistantMessage.editedFiles` 只有这两个后缀、没有 base —— **完全正确**，主仓同一行也一样。
+* **`fallbackNS: 'common'`**（`locales/index.ts:57`）：任何 ns 查不到都去 common 兜底。
+  `change-detail.tsx` 用 `layout` ns 调 `action.copy`，走 fallback 命中 —— 不是缺陷。
+
+不建模这两条，工具会永远红着 3 条假阳性，人就习惯性忽略了。**狼来了比不检查更坏。**
+
+`
+$ node scripts/check-i18n.mjs
+扫描 793 个 ts/tsx
+【高危】引用无翻译且无兜底 —— 界面直接显示原始 key: 0
+【低危】有 defaultValue 兜底，只是未翻译: 0
+zh 有 en 没有: 0
+en 有 zh 没有: 0
+`
+
+门禁语义：只有「高危」非空才 exit 1。低危和语言包复数差异是正常状态。
+**结论：T-215 的删除没有留下任何孤儿，i18n 层零缺口。**
+
+## 01:40 快捷启动 / 文件搜索实测 —— 迁完了，能用
+
+兄弟 09:05 问的「快捷启动、剪贴板增强弄过来了没」，剪贴板 T-216 打包版 5/5 验过，
+快 T-1x 这轮补上实测。
+
+Rust 侧注册完整：`launcher:*` **21 个通道**（config / search / recent / launch / custom-apps /
+pick-exe / everything 全套）+ `file-search:*` **6 个**（query / count / icons / redetect /
+take-initial-keyword / close）+ `launcher:open-file-search` / `launcher:open-hit`。
+
+dev 壳 CDP 实调（**真数据，不是通没通**）：
+
+| 通道 | 结果 |
+|---|---|
+| `launcher:get-config` | 正常返回配置 |
+| `launcher:search` `{query:'note'}` | **4 条真命中**：OneNote / Sticky Notes (new) / Git Release Notes，带 compact 名与 initials |
+| `launcher:get-recent` | `[]` —— dev 库从没启动过应用，符合预期 |
+| `launcher:get-everything-status` | `detected:false / ready:false / supported:true` —— **通道正常，本机没装 Everything** |
+| `file-search:count` | `{total:null}` —— Everything 未就绪的既定返回 |
+
+所以「快捷启动能用、文件搜索通道就绪、差一个 Everything 本体」。
+Everything 那条长期需求（T-205 一类）依然挂着，等 GitHub 出可接入方案。
+
+## 01:45 内存：怀疑采样器自己在推 managed
+
+长挂机 8 个采样点（21:30 → 21:50，间隔 120 s）：
+
+`
+树 WS    934.5 → 818（稳定 8 进程）
+renderer jsHeap  64.0 → 63.7（平）
+LOH      恒定 1.8 MB
+sessions 0
+worker managed  4.0 → 9.6 MB  ← 单调爬，斜率 ~0.3 MB/min
+worker WS       75.1 → 75.2 MB ← 几乎不动
+`
+
+**managed 涨 5.6 MB 而 WS 只涨 0.1 MB** —— 矛盾。两个可能：
+
+1. 真的有人在攒对象（但 sessions=0，会话缓存不是元凶）
+2. **我的采样在攒**：每 2 分钟调一次 `diagnostics:memory`，那个 handler 会遍历进程、算尺寸
+
+第 2 条必须先排除，否则后面所有「worker 慢涨」的结论都建立在污染的基线上。
+
+**实验**：停掉**两个**采样器（才发现跑了两份，难怪 CSV 时间戳有跳），静默 20 分钟，
+单点测两次 managed。涨 = 真泄漏；不涨 = 采样器自扰。
+
+基线（21:52，停采样后立刻）：**managed 10.2 MB / allocTotal 56.0 / LOH 1.8 / sessions 0**。

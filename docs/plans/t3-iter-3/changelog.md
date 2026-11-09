@@ -1661,3 +1661,34 @@ dev 壳重启后磁盘 `[null]` → `[]` 自动洗掉，MCP tab 正常渲染「�
 > 而不是老实说「这个用例该删了」。
 
 验收：`test:provider-presets` 557/557、`npm test -- --ts-only` 81/81、`tsc -p tsconfig.web.json` exit 0。
+
+## 22:10 T-215 跟随主仓下线「授权 AI 服务商」全链 + 新的设置页全扫探针
+
+新探针 `scripts/probes/settings-tab-sweep.mjs` 逐个点开设置页 tab，量整页字符数 + 判错误边界。
+第一轮就抓到「授权 AI 服务商」——**面板里除了标题一个字符都没有**，连空态提示都没有。
+
+根因是 T-213 的副作用：`provider-materialization.ts` 补上主仓的 `REMOVED_BUILTIN_IDS`
+（workbuddy / codex-oauth / copilot-oauth / moonshot-coding）之后，账户型服务商全被剔除，
+这个面板**永远拿不到数据**了。而主仓 HEAD 里 `ProviderAuthPanel.tsx` 根本不存在 ——
+主仓 S-318 / S-321 早把这个 tab 连同整套 OAuth 登录一起下线的。
+
+引用闭包是闭合的，可以整目录删：
+
+| 删 | 内容 |
+|---|---|
+| `lib/auth/` 整个目录 | 8 个文件 ~64 KB（provider-auth / oauth / copilot / workbuddy-signin 等） |
+| `components/settings/ProviderAuthPanel.tsx` | 面板本体 |
+| `stores/providers/{codex-oauth,copilot-oauth,workbuddy}.ts` | 三个已下线的预设 |
+| `locales/{zh,en}/settings.json` | `tabs.providerAuth` + `providerAuth.*` 各 2 个 key |
+| `ui-types.ts` / `settings-store*.ts` | tab 字面量、`providerAuthRiskAccepted` 字段与迁移 |
+
+`stores/quota-store.ts` **不动** —— 它还被 `ModelSwitcher.tsx` 用着，是本仓自己的额度指示器。
+
+探针踩的两个坑记进注释了：①「设置」按钮的文本是裸 text node，按叶子找永远 NOT_FOUND，
+只能按 button 前缀匹配；②设置页没有 `<main>`，量面板只能量整页字符数（导航栏固定约 170）。
+
+验收：18 个 tab / 崩溃 0 / 疑似空白 0；typecheck exit 0；TS 测试 81/81；乱码 2593 文件 0 命中。
+
+> 教训：**同步主仓的「加法」之后必须查一遍「减法」。** 补上 REMOVED_BUILTIN_IDS 是对的，
+> 但依赖被删数据的 UI 就成了永远空着的壳 —— 不报错、不崩溃，点进去只是什么都没有。
+> **空壳比崩溃更难发现。**

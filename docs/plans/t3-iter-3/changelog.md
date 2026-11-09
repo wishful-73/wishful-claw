@@ -1633,3 +1633,31 @@ dev 壳重启后磁盘 `[null]` → `[]` 自动洗掉，MCP tab 正常渲染「�
 
 > 判据留档：`is_array()` 通过 ≠ 数组里装的是能用的东西。
 > `[null]` 这种「合法 JSON、语义垃圾」的数据，只有逐元素判类型才拦得住。
+
+## 21:45 T-213 跟随主仓同步 S-316 / S-318：provider 预设层落后三版
+
+主仓 HEAD `ab2b2dbe` 与本仓 renderer 做剔注释行级 diff，88 个文件有实质差异；
+再用 `git log` 交叉判「本仓建仓后有没有动过」，筛出 6 个**只可能是主仓后来改了**的文件。
+
+最要命的一条是 `provider-store-helpers.ts`：本仓只有
+`const activeId = updates.activeProviderId ?? state.activeProviderId`，
+缺主仓那段「`activeProviderId` 指向已移除 preset 就拨正」的兜底 ——
+`getActiveProvider()` 会返回 `null`，**所有 inherit 会话发不出消息**。
+
+其余：
+
+| 文件 | 缺什么 | 后果 |
+|---|---|---|
+| `provider-materialization.ts` | `oauthConfig` / `ui` 投影、`REMOVED_BUILTIN_IDS` | 账户型服务商不进「授权 AI 服务商」；已下线预设变僵尸条目 |
+| `openai.ts` / `opencode-go.ts` | `requestOverrides` 请求头 | 组织 / 项目头、`x-opencode-session` 用户改不了 |
+| `provider-store.ts` / `providers/index.ts` | 配套改动 | 同上 |
+
+**同步测试文件这件事差点漏掉**：`tests/provider-presets/legacy-upgrade-suite.ts` 本仓比主仓多 2.4KB，
+多出来的用例正在断言已删除的预设，只同步实现会让它抛
+`TypeError: Cannot read properties of null (reading 'builtinId')` ——
+看着像同步把代码改坏了，其实是断言过时。同步后 **557 断言 / 43 presets 全过**。
+
+> 纪律记一条：**同步代码必须连测试一起同步**，否则旧断言会以 TypeError 的形式报出来，
+> 而不是老实说「这个用例该删了」。
+
+验收：`test:provider-presets` 557/557、`npm test -- --ts-only` 81/81、`tsc -p tsconfig.web.json` exit 0。

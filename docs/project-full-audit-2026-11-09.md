@@ -19,7 +19,7 @@
 | 功能域 | 判定 | 一句话 |
 |---|---|---|
 | 聊天 / 会话 / 记忆 / Agent 主循环 | ✅ **可用** | 全链路通，日常能干活 |
-| **渠道沟通**（8 个渠道） | ⚠️ **配置可用，运行时没验** | 配置层 7 条全通；sidecar 就绪但**从未启动过**；且回执通道 `plugin:session-task-complete` 缺实现且被 try/catch 吞掉 |
+| **渠道沟通**（8 个渠道） | ⚠️ **链路已验证，真凭证未验** | 配置层 7 条全通；sidecar 起停 + 双向 IPC + 回执通道全部实测通过；只剩「真 token 收发」没跑，另有拉起后不回收（T-191） |
 | **Skill 安装/管理**（41 个） | ✅ **可用** | 壳侧 + worker 侧 11/11 全覆盖，列表读到 41 个真 Skill |
 | **插件（extension）安装/管理** | ✅ **可用** | 10/10 全覆盖，实测读到 1 个扩展 |
 | **插件资产下载** | ✅ **可用** | 通用化改造已完成（T-186），目录读到 1 条 |
@@ -235,13 +235,35 @@ plugin:weixin:send-file / send-image
 
 壳侧 `channel.rs:648-690` 对应接了 `plugin:status` / `stop` / `start` / `exec` 和飞书 4 条、微信 2 条。
 
-**问题在这里**：`plugin:status` 实测返回 **`"stopped"`**，而 sidecar 采用**懒启动**
-（`runtime_status` 明确写了「sidecar 没起来时不能替它起」）。
+**15:20 实测修正（原先的结论是猜的，现已证伪）**：`plugin:status` 返回 `"stopped"`
+**不是**壳的短路占位，而是 **sidecar 的 `ChannelManager` 的真实答复**（渠道确实没在跑）。
 
-⇒ **渠道运行时从来没被真实驱动过。** Laravel 式「配置通 ≠ 能收发」。
-要真验，得把一个渠道（比如 Telegram bot，配置最简单）的 token 填进去、`plugin:start`、然后发条真消息。
+判别实验（一锤定音）：`plugin:status` 传空参数 `{}` 得到 `{"success":false,"error":"缺 id"}`
+—— 壳的短路分支只会回裸字符串 `"stopped"`，只有 sidecar 的 `plugin/status` handler
+（`runtime.mjs:310` 的 `if (!id) return { success: false, error: '缺 id' }`）才会这样答。
 
-**这是当前最值得优先验证的一项**，因为它的代码是全的，只差一次真机跑通。
+**sidecar 链路实测已通**（假 id 探针，不需真凭证）：
+
+| 环节 | 证据 |
+|---|---|
+| 进程能起 | `sidecar 已就绪（pid=32020）`，`sidecar:status` → `running: true` |
+| 壳 → sidecar | `plugin:start` 假 id 得到 sidecar 的 `{error:"Plugin not found"}` |
+| sidecar 注册了新方法 | 启动日志方法表含 `plugin/session-task-complete` |
+| **T-187 端到端** | `[sidecar] [session-task-complete] taskId=probe-x 未命中活动任务` |
+| 空 id 短路 | `plugin:session-task-complete` 空 taskId → `{success:false}` 不打 sidecar |
+
+⇒ **剩下没验的只有「真凭证下的收发」**，那需要填一个真 token（Telegram bot 最省事）。
+
+#### 新发现的缺陷：sidecar 拉起后不回收（T-191）
+
+`sidecar.rs:669` 的注释写着「决策 1：懒启动 + **空闲退出**」，但代码里只有
+`INVOKE_TIMEOUT` / `FORWARD_TIMEOUT` / `READY_TIMEOUT` 三个**单次调用**超时，
+**没有任何空闲回收逻辑** —— `Slot` 结构体只有 `current` 一个字段，没有时间戳，没有后台 timer。
+
+后果实测：一次失败的 `plugin:start`（假 id）把 sidecar 拉起来后，
+它**一直常驻**（pid 32020，**79.7 MB**，之后 3 分钟纹丝不动）。
+这跟懒启动要解决的「别白给 40–60 MB」直接矛盾 —— 只要有一次失败的启动尝试，
+那份内存就再也收不回来了。
 
 #### 唯一确认的缺口：微信扫码登录
 
@@ -769,8 +791,9 @@ resources/sidecar      2 文件 / 87.42 MB
 
 | 优先级 | 事项 | 理由 | 工作量 |
 |---|---|---|---|
-| ~~P0~~ | ~~`plugin:session-task-complete` 1 条~~ | **✅ 已完成（T-187）**，428 测试全绿 | — |
-| **P0** | 渠道运行时真机验一次 | 代码全在，只差跑通；**前置的 T-187 已修** | 小 |
+| ~~P0~~ | ~~`plugin:session-task-complete` 1 条~~ | **✅ 已完成（T-187）**，428 测试全绿，**15:20 真机端到端验证通过** | — |
+| **P0** | 渠道运行时真凭证验一次 | 链路已全通（假 id 探针），只差填一个 Telegram bot token 发条真消息 | 小 |
+| **P0** | **T-191 sidecar 空闲回收** | 注释承诺了、代码没写；一次失败启动就常驻 79.7 MB，直接反噬内存主线 | 小 |
 | **P0** | T-185 崩溃复现 + 转储分析 | 唯一会静默消失的问题 | 未知 |
 | **P1** | **T-190 自动更新** | **装机版硬伤**：装完永远收不到更新，只能手动重装。需先定发布源 | 中 |
 | **P1** | `update:show-details`（事件不推） | 依赖 T-190，单独修没意义 | 小 |

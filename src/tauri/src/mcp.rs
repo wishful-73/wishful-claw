@@ -219,6 +219,12 @@ fn add_server(data_dir: &Path, args: &MpValue) -> JsonValue {
 /// 重复判据用**合并后**的清单 —— 跟主仓 `readServers()` 一致，
 /// 这样用户手改配置文件塞一条内置 id 也会被挡。
 fn apply_add(servers: &mut Vec<JsonValue>, config: JsonValue) -> JsonValue {
+    // payload 必须是对象。前端 `addServer(config)` 动作传空（Enter 直接提交、
+    // 或 msgpack 里 payload 缺失）时这里会收到 Null —— 早先直接 push，写出的
+    // 就是 `[null]`，读回时把设置页打崩。宁可回一条明确错误。
+    if !config.is_object() {
+        return json!({ "success": false, "error": "Invalid server config" });
+    }
     let id = config.get("id").and_then(|v| v.as_str()).unwrap_or_default();
     if servers.iter().any(|s| s.get("id").and_then(|v| v.as_str()) == Some(id)) {
         return json!({ "success": false, "error": "Server with this ID already exists" });
@@ -362,7 +368,16 @@ fn load_persisted(config_file: &Path) -> (Vec<JsonValue>, bool) {
     let Some(items) = parsed.as_array() else {
         return (Vec::new(), false);
     };
-    migrate_legacy_id(items.clone())
+    // 丢掉非对象元素。**不能直接信文件**：`mcp:add` 早先没有校验 payload，
+    // 一次「空 payload + 点确定」就能把 `[null]` 写进配置（2026-11-09 实测到
+    // `.wishful-work-dev/mcp-servers.json` 正好 10 字节 = `[\n  null\n]`）。
+    // 那条 null 会原样回给渲染层，`servers[0].id` 直接把整个设置页打进错误边界。
+    // 读的时候过滤 + 标脏触发写回，文件自己就愈合了。
+    let total = items.len();
+    let clean: Vec<JsonValue> = items.iter().filter(|item| item.is_object()).cloned().collect();
+    let dropped = clean.len() != total;
+    let (out, migrated) = migrate_legacy_id(clean);
+    (out, dropped || migrated)
 }
 
 /// 把 `builtin:codegraph` 就地改名为 `builtin-codegraph`。
@@ -588,6 +603,47 @@ mod tests {
         assert!(!needs_write);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_persisted_drops_null_entries_and_flags_write() {
+        // 2026-11-09 真机文件原文：`[\n  null\n]`（10 字节）。
+        // 读的时候必须丢掉，并且标脏让上层写回 —— 否则渲染层 `servers[0].id`
+        // 把整个设置页打进错误边界。
+        let dir = std::env::temp_dir().join("wishful-mcp-test-null");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("mcp-servers.json");
+        std::fs::write(&file, "[\n  null\n]").unwrap();
+
+        let (servers, needs_write) = load_persisted(&file);
+        assert!(servers.is_empty(), "null 元素必须丢掉");
+        assert!(needs_write, "丢过东西就必须写回，让文件自愈");
+
+        // 混着一条正常记录时，只丢脏的那个。
+        std::fs::write(&file, r#"[null,{"id":"keep","enabled":true}]"#).unwrap();
+        let (servers, needs_write) = load_persisted(&file);
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["id"], "keep");
+        assert!(needs_write);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_add_rejects_null_payload() {
+        // 空 payload 曾经被直接 push 成 null 写进配置 —— 这就是上面那条脏文件的来源。
+        let mut servers = vec![user_server("a")];
+        let outcome = apply_add(&mut servers, JsonValue::Null);
+        assert_eq!(outcome["success"], false);
+        assert_eq!(servers.len(), 1, "拒绝时不能动清单");
+
+        let outcome = apply_add(&mut servers, json!([1, 2]));
+        assert_eq!(outcome["success"], false, "数组也不是合法配置");
+        assert_eq!(servers.len(), 1);
+
+        let outcome = apply_add(&mut servers, user_server("b"));
+        assert_eq!(outcome["success"], true);
+        assert_eq!(servers.len(), 2);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react'
+import { Component, Fragment, type ReactNode } from 'react'
 
 interface Props {
   children: ReactNode
@@ -20,12 +20,21 @@ interface State {
   error: Error | null
   /** 上一次见到的 resetKey，用来判断外部是不是想让我们复位。 */
   resetKey: unknown
+  /**
+   * 点一次「重试」自增一次，作为子树的 key。
+   *
+   * T-212 加的：原来 `retry` 只是把 `hasError` 清掉，React 会把**同一棵子树**
+   * 再渲染一遍 —— 子树里已经写进 state 的坏数据还在，或者挂载期的 useEffect
+   * 根本不会再跑，于是立刻二次崩溃，用户看到的就是「点了重试没反应」。
+   * 换 key 强制卸载重挂，MCP 面板这类靠挂载时拉数据的页面才真有机会恢复。
+   */
+  attempt: number
 }
 
 export class ErrorBoundary extends Component<Props, State> {
   constructor(props: Props) {
     super(props)
-    this.state = { hasError: false, error: null, resetKey: props.resetKey }
+    this.state = { hasError: false, error: null, resetKey: props.resetKey, attempt: 0 }
   }
 
   static getDerivedStateFromError(error: Error): Partial<State> {
@@ -45,7 +54,9 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private retry = (): void => {
-    this.setState({ hasError: false, error: null })
+    // attempt 必须一起自增：只清 hasError 的话子树是被「复用」而不是重挂载，
+    // 崩在挂载期的页面会原地再崩一次，按钮看着像坏的。
+    this.setState((prev) => ({ hasError: false, error: null, attempt: prev.attempt + 1 }))
   }
 
   render(): ReactNode {
@@ -59,6 +70,6 @@ export class ErrorBoundary extends Component<Props, State> {
         </div>
       )
     }
-    return this.props.children
+    return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>
   }
 }

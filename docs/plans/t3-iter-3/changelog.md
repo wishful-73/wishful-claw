@@ -1604,3 +1604,32 @@ downloadImage    → fetch → fs:select-save-file → fs:write-file-binary
   不能只翻期望，那样量具就丢了「能报出真缺口」的样本
 
 验收：typecheck 三段全绿 / TS 测试 81 套全过 / 乱码 2601 文件 0 命中 / 量具自检 20 通过 0 失败。
+
+## 21:20 T-212 MCP 设置页整页崩 + 「重试」按钮是死的
+
+~/.wishful-work-dev/mcp-servers.json 里躺着 `[null]`（10 字节，真机原文），
+`mcp:list` 原样返回 `[null]`，`mcp-panel.tsx:38` 的 `servers[0].id` 直接把
+整个设置页打进错误边界 —— 其余 14 个 tab 正常，只有 MCP 必崩。
+
+三道防线同时失守，所以一并补：
+
+| 层 | 改动 |
+|---|---|
+| `mcp.rs` `load_persisted` | 逐元素判对象，丢了就标脏，下次读即写回干净数组（磁盘自愈） |
+| `mcp.rs` `apply_add` | 非对象 payload 直接回 `success: false`，不再往数组里塞垃圾 |
+| `mcp-store.ts` | 新增 `isServerConfig` 守卫 + `filter` |
+| `mcp-panel.tsx` | 首项判空 |
+| `ErrorBoundary.tsx` | `attempt` 计数做 children 的 key |
+
+**顺手挖出的第二个 bug**：「重试」按钮从来就没用。原来的 `retry` 只
+`setState({ hasError: false })`，React 会把**同一棵子树**复用回来 ——
+组件里写着的坏数据还在，挂载期 `useEffect` 也不会重跑，于是原地再崩一次，
+用户看到的就是「点了没反应」。改成 `attempt` 自增 + `Fragment key`
+强制卸载重挂，`useEffect` 才真的会重跑。
+
+验收：`cargo test` mcp 21/21（含新增两条，其中一条拿真机原文当输入）；
+`tsc -p tsconfig.web.json` exit 0；乱码扫 2602 文件 0 命中；
+dev 壳重启后磁盘 `[null]` → `[]` 自动洗掉，MCP tab 正常渲染「未配置 MCP 服务器」。
+
+> 判据留档：`is_array()` 通过 ≠ 数组里装的是能用的东西。
+> `[null]` 这种「合法 JSON、语义垃圾」的数据，只有逐元素判类型才拦得住。

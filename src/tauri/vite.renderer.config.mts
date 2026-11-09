@@ -37,6 +37,18 @@ export default defineConfig({
   build: {
     outDir: resolve(HERE, 'dist-renderer'),
     emptyOutDir: true,
+    // T-172：钉死 WebView2 基线，不要用 Vite 默认的 'modules'。
+    //
+    // Vite 5 的默认 'modules' 展开成 [es2020, chrome87, edge88, firefox78, safari14]，
+    // 而本仓 renderer 只跑在 WebView2 里（Rust 壳用 tauri 的 webview，Chromium 内核，
+    // 跟着 Edge 自动更新）。本机实测 Runtime 145.0.3800.82。
+    // 默认值等于「为 2019 年的浏览器编译」，白白多做语法降级。
+    //
+    // 取 110 而不是 145：WebView2 在用户机器上可能比开发机落后若干版本，
+    // chrome110 = 2023 年初，任何还在正常更新的 WebView2 都满足。
+    // 这个值只影响「降级到多低」，不改变语义 —— 真要有更老的内核，
+    // 表现是语法错误白屏，不是静默错误，调低一行即可。
+    target: 'chrome110',
     rollupOptions: {
       input: {
         index: resolve(REPO, 'src/renderer/index.html'),

@@ -941,3 +941,49 @@ MainRepoDataDirName = ".wishful-claw"     // 只用来认出来并拒绝
 | dev 壳 | `dbPath=...\.wishful-work-dev\index.db`、`provider kept=13`、`projectDirName=.wishful-work-dev` |
 
 正式版 `C:\Program Files\WishfulClaw` 6 个进程全程没碰。
+
+---
+
+## 08:50 T-172 渲染层 build target 钉到 WebView2 基线
+
+**起点是用户的一句反问**：「我们用的是 WebView2 还是需要用这个 npm 包么（`electron-to-chromium`）」。
+查这个包的过程中翻到 `src/tauri/vite.renderer.config.mts`，发现 `build` 段**根本没有 `target`**。
+
+### `electron-to-chromium`：留，删不掉
+
+`node_modules/browserslist/index.js:4` 无条件 `require('electron-to-chromium/versions')`，
+跟配置里有没有 electron 目标毫无关系。链路：
+`@vitejs/plugin-react` → `@babel/core` → `@babel/helper-compilation-targets` → `browserslist` → `electron-to-chromium`。
+191 KB / 12 文件，**不进产物**。拆它只能换掉 plugin-react，不成比例。
+
+术语纠正：它跟 Electron **应用**无关，是浏览器版本映射数据包，和 `caniuse-lite` 同一类。
+
+### 真问题：为 chrome87 编译，跑在 chrome145 上
+
+Vite 5 默认 `target: 'modules'` = `[es2020, chrome87, edge88, firefox78, safari14]`。
+本机 WebView2 Runtime 实测 **145.0.3800.82**。差 58 个大版本。
+
+改动一行，`build.target: 'chrome110'`（保守取 WebView2 地板，不取 145）。
+
+### A/B（同一份源码，只切 target）
+
+| 指标 | 默认 chrome87 | chrome110 | 差 |
+|---|---:|---:|---:|
+| 产物总量 | 16.37 MB | 16.23 MB | −140 KB（−0.86%） |
+| 其中 JS | 14.88 MB | 14.73 MB | −150 KB |
+| 入口 chunk | 4958 KB | 4918 KB | −40 KB |
+| `setup-*.js` | 3633 KB | 3600 KB | −33 KB |
+| 首屏静态闭包 | 5.073 MB | 5.035 MB | −38 KB |
+
+**诚实说：省得不多。** 现代库本身不做降级，只有零散语法被 esbuild 改写。
+真正收益是**配置诚实** —— 声明的值终于和真实运行环境一致，不再让人对着 `modules` 猜兼容范围。
+
+| 验证 | 结果 |
+|---|---|
+| 构建自检 | 124 文件 / 16.23 MB / 0 map，首屏闭包守卫通过 |
+| tsc × 3 套 | exit=0 |
+| `npm test` | **120/120** |
+| dev 壳 | `projectDirName=.wishful-work-dev`、`domNodes=650` |
+
+dev 模式走 Vite dev server（5273），不读 `dist-renderer`，运行时不受影响。
+**未验证**：`chrome110` 产物进 Tauri exe 后的实际表现，下次出包时补。

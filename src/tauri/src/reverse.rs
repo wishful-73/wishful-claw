@@ -320,11 +320,20 @@ pub fn handle_reverse_request(
             respond_error(worker_slot, worker_id, "worker 句柄未就绪");
             return;
         };
+        // T-192 之后 `cron::handle` 需要 `app`（发 `cron:fire`）和调度表
+        // （`run-complete` 要确认 fireId）。两者都从 AppState 取 ——
+        // 跟上面 `plugin:exec` 那条一样，壳没就绪就明确回错，不硬跑。
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let scheduler = Arc::clone(&state.cron);
+        let app_handle = app.clone();
         let slot = Arc::clone(worker_slot);
         let args = unwrap_tool_input(&request_params);
         let channel = method.clone();
         tauri::async_runtime::spawn(async move {
-            match crate::cron::handle(&worker, &channel, &args).await {
+            match crate::cron::handle(&app_handle, &worker, &scheduler, &channel, &args).await {
                 Some(Ok(result)) => respond_result(&slot, worker_id, result),
                 // `cron::handle` 的业务失败都自己回 `{ error }` 了，`Err` 是意外路径。
                 // 仍然接住 —— 不回执会让 worker 那句 await 永久挂住。

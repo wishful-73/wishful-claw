@@ -98,6 +98,13 @@ pub struct AppState {
     /// 放 AppState 而不是做成 `static`：索引带 5 分钟缓存与失效标记，
     /// 一份进程级实例就够，但放 `static` 会在单测里跨用例串味。
     pub launcher_index: crate::launcher::Index,
+    /// 定时任务的调度状态（T-192）。
+    ///
+    /// 只存「已发出、还没等到 `cron:run-complete` 的 fireId」—— 用来确认回执
+    /// 对应的是我们真发过的触发，防止渲染层拿旧 id 误删任务。
+    /// 放 `Arc` 是因为后台 15 秒循环和 `cron:run-complete` 必须看同一张表：
+    /// 各持一份的话，回执永远查不到，一次性任务就永远归档不掉。
+    pub cron: Arc<crate::cron_scheduler::Scheduler>,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -482,9 +489,11 @@ async fn dispatch(
     if let Some(result) = crate::draft::handle(&state.data_dir, channel, &args) {
         return result;
     }
-    // 定时任务（T-013）：只有数据库半边，调度器未实现，详见 `cron.rs` 头注释。
+    // 定时任务（T-013 / T-192）：DB 半边在 `cron.rs`，调度器在 `cron_scheduler.rs`。
     // 必须在 THIN_FORWARDERS 之前 —— 否则 `cron:list` 会被猜成 `cron/list`（worker 无此方法）。
-    if let Some(result) = crate::cron::handle(&state.worker, channel, &args).await {
+    if let Some(result) =
+        crate::cron::handle(app, &state.worker, &state.cron, channel, &args).await
+    {
         return result.map(|value| json_to_mp(&value));
     }
     // 会话跟进（T-088）：七条通道要在壳里做「写库 + claim + 推事件」三件事，

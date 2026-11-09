@@ -27,6 +27,12 @@ rmpv = "1"
 base64 = "0.22"
 # 文件监听（fs:watch-dir / fs:watch-file）：对应 Electron 的 fs.watch + chokidar
 notify = "6"
+# T-192：定时任务调度器。`cron` 只负责「5 段表达式 → 下次触发时刻」，
+# 自己写解析器要覆盖 `*/n` / `a-b` / `a,b` / 周几 / 闰月，错误面太大不值得。
+# chrono-tz 供 `schedule.tz` 字段用；留空时走本地时区。
+chrono = "0.4"
+cron = "0.12"
+chrono-tz = "0.9"
 # glob / grep 的正则引擎：轻量版够用，比完整 regex 少一半二进制体积
 regex-lite = "0.1"
 # 目录选择 / 保存对话框：对应 Electron 的 dialog.showOpenDialog / showSaveDialog

@@ -21,6 +21,7 @@ mod clipboard;
 mod clipboard_history;
 mod clipboard_window;
 mod cron;
+mod cron_scheduler;
 mod desktop;
 mod dialog;
 mod draft;
@@ -532,6 +533,7 @@ fn main() {
                 main_window: main_window_config::Store::load(&main_window_dir),
                 launcher: launcher::Store::load(&launcher_dir),
                 launcher_index: launcher::Index::new(),
+                cron: Arc::new(cron_scheduler::Scheduler::new()),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
@@ -1003,6 +1005,16 @@ fn main() {
                 // T-088：会话跟进调度器。它只依赖 worker（表在 worker 那边），
                 // 不读渲染层设置，所以放这里纯粹是「跟其它后台循环摆一起」。
                 follow_up::install(app.handle().clone(), Arc::clone(&state.worker));
+
+                // T-192：定时任务调度器。渲染层的执行引擎（`cron-runtime.ts`）一直
+                // 在监听 `cron:fire`，但壳这边从来没人发 —— 自动化页因此整页静默失效。
+                // 必须和 `AppState` 共用同一份 `Scheduler`：`cron:run-complete`
+                // 要靠它确认回执对应的 fireId 真是我们发的。
+                cron_scheduler::install(
+                    app.handle().clone(),
+                    Arc::clone(&state.worker),
+                    Arc::clone(&state.cron),
+                );
 
                 // T-191：sidecar 空闲回收。槽里那个 Node 进程实测 60–100 MB，
                 // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为

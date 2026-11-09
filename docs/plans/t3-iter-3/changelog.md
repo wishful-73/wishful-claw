@@ -1048,3 +1048,64 @@ process: { platform:'win32', versions:{}, env:{ USERPROFILE:HOME, HOME:HOME } }
 `window.electron` 引用只剩 `drag-folder.ts:26` 的 `webUtils.getPathForFile`（T-200，
 要 Rust 侧监听 OS 拖放）+ 11 处 `ipcRenderer` / `process.platform`（shim 全有，功能正常）。
 
+## 22:40 T-200 外部文件拖入：原方案前提是错的，改成壳侧全接管
+
+### 先纠正一个假设
+
+T-200 原方案写的是「DOM 的 `drop` 还会触发，只是在 `drop` 里读壳缓存的路径」。
+**这个前提不成立。**
+
+wry 0.57.1 注册拖放处理器时会关掉 WebView2 的外部拖放：
+
+```rust
+// wry-0.57.1/src/webview2/mod.rs:164-169
+let _ = controller
+  .cast::<ICoreWebView2Controller4>()
+  .and_then(|c| c.SetAllowExternalDrop(false));
+```
+
+⇒ 页面层连 `dragover` / `drop` 都收不到。`composer-editor-area.tsx:150-152`
+那三个 DOM handler 对「从资源管理器拖进来」永远不会触发。
+
+所以不能「DOM 发问、壳回答」，只能**壳主动推**。
+
+### 落地
+
+新增 `src/tauri/src/drag_drop.rs`，监听 `WindowEvent::DragDrop`，推四个事件：
+
+| 事件 | payload | 节流 |
+|---|---|---|
+| `fs:drag-enter` | `{paths, x, y}` | — |
+| `fs:drag-over` | `{x, y}` | **80 ms** |
+| `fs:drag-drop` | `{paths, x, y}` | — |
+| `fs:drag-leave` | `null` | — |
+
+- 坐标是物理像素，渲染层除 `devicePixelRatio` 换 CSS 像素
+- `Over` 不节流的话一次拖动能推几千条 IPC，渲染层每次都要 `elementFromPoint`，主线程直接卡死
+- 路径用 `to_string_lossy()`：非 UTF-8 文件名不能让整次拖放失效
+
+渲染层 `use-drag-drop.ts`：新增 `dropZoneRef`，四个事件都做 `elementFromPoint` 落点判定 ——
+拖到侧边栏/预览区不该静默插进编辑器。`addFilesToEditor` 存 ref 不放依赖项，
+否则每次渲染重订阅，异步窗口里正好来个 drop 就丢了。
+
+`index.tsx` 的 `composer-shell` 同时挂 `containerRef` 与 `dropZoneRef`，
+合成一个回调 ref —— 多包一层 div 会改 `offsetHeight` 参照，高度计算和拖拽把手都会漂。
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `cargo test` | **466 passed / 0 failed / 1 ignored** |
+| `npm run typecheck:web` | 通过 |
+| CDP 自发 `fs:drag-enter`（composer 中心） | `.composer-shell` 出现 `ring-2` 高亮 |
+| CDP 自发 `fs:drag-drop`（真实 `package.json`） | 编辑器出现 `package.json` 文件标签 |
+| `devicePixelRatio = 1.5` | 坐标换算正确 |
+
+真实 OS 拖放要人在资源管理器里拖一次 —— 已请用户验证。
+
+### 没动的地方
+
+`drag-folder.ts:26` 的 `webUtils` 引用保留：它现在是**内部拖拽的降级路径**
+（DOM drop 里调的 `getDroppedLocalPaths`），外部拖放已完全不走它。
+`window.electron.webUtils` 恒 `undefined` 时返回 `[]`，与现状等价，少改一处风险点。
+

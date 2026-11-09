@@ -25,6 +25,7 @@ mod cron_scheduler;
 mod desktop;
 mod dialog;
 mod draft;
+mod drag_drop;
 mod events;
 mod extension;
 mod follow_up;
@@ -674,6 +675,13 @@ fn main() {
             }
 
             let window = window_builder.build()?;
+
+            // ── T-200：外部文件拖入 ──
+            //
+            // wry 注册拖放处理器时会 `SetAllowExternalDrop(false)`，页面层
+            // 收不到任何 DOM 拖放事件，外壳必须自己把路径递过去。
+            // 只装一次，重复装会让每个拖放事件触发 N 次。
+            drag_drop::install(&window);
 
             // ── T-060：窗口行为对齐正式版 ──
             // 最小化走系统默认（任务栏图标保留）；点 X 由 install_close_guard 隐藏到

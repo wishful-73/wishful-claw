@@ -279,7 +279,22 @@ export function InputArea({
     handleRecommendationSelectionChange, handleSend
   })
 
-  const { dragging, handleDragOver, handleDragLeave, handleDropWrapped } = useDragDrop({ addFilesToEditor })
+  const { dragging, dropZoneRef, handleDragOver, handleDragLeave, handleDropWrapped } = useDragDrop({ addFilesToEditor })
+
+  /**
+   * 一个 DOM 节点挂两个 ref。
+   *
+   * `containerRef` 归 `useComposerHeight` 量高度用，`dropZoneRef` 归 `useDragDrop`
+   * 判壳侧拖放的落点（T-200）。合成回调而不是多包一层 div：多一层会改变
+   * `offsetHeight` 的参照，高度计算和拖拽把手都会跟着漂。
+   */
+  const composerShellRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node
+      dropZoneRef.current = node
+    },
+    [containerRef, dropZoneRef]
+  )
   const { contextCompressionStatus, isContextCompressing, handleCompressContext, contextCompressionStatusLabel } = useContextCompression({ onCompressContext, t })
 
   useComposerEvents(setText, focusInputAtEnd)
@@ -327,7 +342,7 @@ export function InputArea({
 
       <div className={composerWidthClass}>
         <div
-          ref={containerRef}
+          ref={composerShellRef}
           className={cn(
             'composer-shell relative flex flex-col transition-[box-shadow,border-color] duration-200',
             fileMenuOpen || slashMenuOpen ? 'overflow-visible' : 'overflow-hidden',

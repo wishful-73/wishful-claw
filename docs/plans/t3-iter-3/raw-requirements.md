@@ -33,7 +33,7 @@
 |---|---|
 | `ssh:*` 28 条 | 本仓无 SSH 面板 UI 入口 |
 | `terminal:*` 5 条 | 需 `portable-pty` 重写 PTY 会话层，独立大工程 |
-| 微信扫码登录（T-160 剩余部分） | sidecar 无 `BrowserWindow.capturePage` 等价物 |
+| ~~微信扫码登录（T-160 剩余部分）~~ | **已解决（2026-11-09，T-183）**。不走截图，用 `qrcode` 包把原始内容串画成 PNG |
 | `browser:clear-cookies` / `import-cookies` / `set-device` | WebView2 的 `<webview>` 协议不支持，壳技术栈先天差异 |
 
 ## 四、从 t3-iter-1 移交（4 条，2026-11-09 10:48）

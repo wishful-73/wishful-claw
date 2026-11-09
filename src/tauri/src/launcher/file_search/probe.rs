@@ -50,6 +50,65 @@ struct Cache {
 
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
+/// Everything 进程存在性缓存（T-184）。
+///
+/// 与 [`CACHE`] 分开是**故意的**：文件在不在是慢变量（30 s 都嫌短），
+/// 进程在不在是快变量 —— Everything 可能在这 800 ms 里刚好起来。
+/// 混一个 TTL 会出现「文件缓存 30 s 内有效 → 进程判断也跟着陈旧 30 s」的错。
+///
+/// 2 s 的取法：一次查询里最多问到两次（拉之前 / 重试之前），
+/// 2 s 既不会把同一次查询的两次判断混成一个，也不会每次都真去枚举进程。
+const PROCESS_TTL: Duration = Duration::from_secs(2);
+
+static PROCESS_CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+/// Everything 本体**进程**是否已在运行（T-184）。
+///
+/// 与 [`everything_status`] 的区别：那个回答「exe 文件在不在」，
+/// 这个回答「进程在不在」。`es.exe` 回 `exit 8` 时两者会对不上 ——
+/// 文件在、进程也在，只是 IPC 还没就绪。**只有这个答案才能决定要不要 spawn。**
+///
+/// 判据用「进程名忽略大小写等于 everything」而不是精确路径：
+/// 本机实测存在一个命令行读不到、Path 也读不到的 `everything.exe`（PID 6480），
+/// 按路径比会漏判，于是又 spawn 一个。
+pub fn everything_running() -> bool {
+    let mut guard = PROCESS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, running)) = *guard {
+        if at.elapsed() < PROCESS_TTL {
+            return running;
+        }
+    }
+
+    let running = match sysinfo::System::new() {
+        Ok(mut sys) => {
+            // 只刷进程名够用：判断只需要 `name()`，不碰内存/命令行。
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing(),
+            );
+            sys.processes().values().any(|process| {
+                process
+                    .name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("everything")
+            })
+        }
+        // 枚举不到 ≠ 没在跑。这里返回 false 会多 spawn 一个，返回 true 会少拉起一次。
+        // 两害取轻：**返回 true**（保守，不制造多余进程），把判断交给随后的重试。
+        Err(_) => true,
+    };
+
+    *guard = Some((Instant::now(), running));
+    running
+}
+
+/// 作废进程缓存（`file-search:redetect` 用）。
+pub fn invalidate_process_cache() {
+    let mut guard = PROCESS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
 /// 作废缓存（`file-search:redetect` 与探测失败时用）。
 pub fn invalidate() {
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -264,5 +323,35 @@ mod tests {
         for key in ["supported", "ready", "exePath", "source", "detected"] {
             assert!(value.get(key).is_some(), "缺 {key}: {value}");
         }
+    }
+
+    /// T-184：进程判断必须能被缓存回答，且两次连续调用给出同一个答案。
+    ///
+    /// 这条不假设机器上装没装 Everything —— 只验「判据稳定 + 缓存不炸」。
+    #[test]
+    fn process_check_is_stable_across_calls() {
+        invalidate_process_cache();
+        let first = everything_running();
+        let second = everything_running();
+        assert_eq!(first, second, "2 s 缓存内两次判断必须一致");
+        // 作废之后仍必须是同一个事实（只是缓存没了，不是结论变了）。
+        invalidate_process_cache();
+        assert_eq!(everything_running(), first, "作废缓存不能改变事实");
+    }
+
+    /// T-184：进程名判据忽略大小写。
+    ///
+    /// 本机实测进程名是 `everything`（全小写），而安装目录里是 `Everything.exe`。
+    /// 这个判断如果用 `==` 就会在真机上永远为 false，于是每次都多 spawn 一个。
+    #[test]
+    fn process_name_match_ignores_case() {
+        for name in ["everything", "Everything", "EVERYTHING"] {
+            assert!(
+                name.eq_ignore_ascii_case("everything"),
+                "{name} 必须被认成 Everything"
+            );
+        }
+        // 带 .exe 是文件名的形态，不能当成进程名匹配上。
+        assert!(!("everything.exe".eq_ignore_ascii_case("everything")));
     }
 }

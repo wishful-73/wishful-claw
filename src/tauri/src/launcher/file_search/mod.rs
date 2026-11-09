@@ -166,10 +166,29 @@ fn query(app: &tauri::AppHandle, state: &AppState, args: &MpValue) -> JsonValue 
             value
         }
         Ok(true) => {
-            // 等它把索引加载完再问一次。800 ms 是主仓实测的经验值
-            // （`es-probe.ts` 的 `EVERYTHING_START_WAIT_MS`）。
-            std::thread::sleep(std::time::Duration::from_millis(800));
-            let retry = es::run_query(&es_path, &built, &temp_dir());
+            // T-184：单次 800 ms 等不到建索引完成。
+            //
+            // 800 ms 是主仓「刚 spawn 完本体」的经验值，那时索引是现成的、只要等 IPC 起来。
+            // 但本机实测「进程早就在跑、正在重建索引」也要几十秒 —— 一次 800 ms 必然落空。
+            // 改成递增重试，累计约 8.8 s，覆盖建索引早期；每轮都推状态，界面不干转圈。
+            //
+            // 这里**不是一次长睡**：这条 invoke 落在 IPC 线程上，长睡会把同线程的
+            // 其它请求一起卡住。多轮短睡，轮与轮之间让出时间片。
+            const BACKOFF_MS: [u64; 3] = [800, 3000, 5000];
+            let mut retry = es::run_query(&es_path, &built, &temp_dir());
+            for (round, wait) in BACKOFF_MS.iter().enumerate() {
+                if retry.failure != Some(EsFailure::NotRunning) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(*wait));
+                window::emit_to_window(
+                    app,
+                    "file-search:status",
+                    json!({ "phase": "waiting-index", "round": round + 1 }),
+                );
+                retry = es::run_query(&es_path, &built, &temp_dir());
+            }
+
             let mut value = retry.to_json();
             if let Some(object) = value.as_object_mut() {
                 object.insert("autostartAttempted".into(), json!(true));
@@ -275,6 +294,16 @@ fn resolve_es_path(config: &Config) -> Option<std::path::PathBuf> {
 
 /// 拉起 Everything 本体。`Ok(true)` = 投递成功，`Ok(false)` = 没探到本体路径。
 fn autostart_everything(config: &Config) -> Result<bool, String> {
+    // T-184：**先判进程，再决定要不要 spawn。**
+    //
+    // 走到这里的前提是 `es.exe` 回了 `exit 8`（IPC not found），而这只说明
+    // 「IPC 没就绪」，**不说明本体没在跑** —— Everything 正在建索引时同样回 exit 8。
+    // 以前不判这一下，实测就会在 Everything 已经在跑时再拉一个实例
+    // （多一个进程、多一个托盘图标、两套索引）。
+    if probe::everything_running() {
+        return Ok(true);
+    }
+
     let (_, found) = probe::everything_status(config);
     let Some(found) = found else {
         return Ok(false);
@@ -286,7 +315,10 @@ fn autostart_everything(config: &Config) -> Result<bool, String> {
         .stderr(std::process::Stdio::null());
     // `-minimized` 是 Everything 自己的参数：不抢焦点，用户正在输入的关键词还在。
     command.arg("-minimized");
-    command.spawn().map(|_| true).map_err(|e| e.to_string())
+    let spawned = command.spawn().map(|_| true).map_err(|e| e.to_string());
+    // 刚拉起来的进程要能被下一次判断看见，别让 2 s 缓存把它当成「还没有」。
+    probe::invalidate_process_cache();
+    spawned
 }
 
 /// `sort` 是嵌套对象 `{key, order}`。

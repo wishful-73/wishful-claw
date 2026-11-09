@@ -507,9 +507,10 @@ accelerators: ['Alt+Space'] → shortcutRegistered: false   ← 已还原
 
 ### 两个新登记
 
-- **T-184**（误判）：`exit 8` 一刀切判 `not-running`。实测 Everything
+- **T-184**（壳侧副作用）：`exit 8` 时无条件 spawn Everything。本案 Everything
   明明在跑（PID 32076），`es.exe` 照样回 `Error 8: Everything IPC not found`，
-  3 分钟后自己好了。用户照提示去「启动 Everything」根本没用 —— 问题在建索引。
+  壳就又拉了一个实例。**另附一条自我纠正**：登记初版说「会把索引中误导成没启动」
+  —— 不成立，`file-search-shared.ts:146` 早分好了两句话，原有文案是对的。
 - **T-185**（崩溃）：本轮首次启动 80 秒后 `0xc0000374 STATUS_HEAP_CORRUPTION`，
   重启后 13 分钟未复现。头号嫌疑是 T-061 的 `SetWindowSubclass`
   （手编魔数 id + 往栈变量地址写）。已配好 WER 全量转储等下一次复现。
@@ -519,3 +520,43 @@ accelerators: ['Alt+Space'] → shortcutRegistered: false   ← 已还原
 `cargo test` 422 通过 / 1 ignored；`npm run typecheck` 三段 0 错；
 `npm run build:frontend:tauri` 124 文件 16.23 MB，`file-search.html` 已产出；
 `npm test` 120/120。
+
+## 12:50 T-184 修完：先判进程再 spawn + 800 ms 改成递增重试
+
+### 先认个错
+
+这单登记时我写的判据是「`exit 8` 会把『索引中』误导成『没启动』」。
+核实后**不成立**：`file-search-shared.ts:146` 早就把两种情况分开了，
+「Everything 已经启动了，但索引还没读完」这句话本来就在。原有文案设计是对的。
+已把 T-184 的 §〇 一节改成自我纠正，免得下次有人照着错判据去改渲染层。
+
+### 真问题两个
+
+**A. 无条件 spawn。** `autostart_everything` 只看 exe **文件**在不在，
+不看**进程**在不在。Everything 正在建索引时 `es.exe` 同样回 `exit 8`，
+于是壳又拉了一个实例 —— 多一个进程、多一个托盘图标、两套索引。
+实测这台机器常驻两个 `everything.exe`（6480 / 32076）。
+
+**B. 800 ms 只等一次。** 800 ms 是「刚 spawn 完、索引现成」的经验值，
+等不到「正在重建索引」那几十秒。
+
+### 修法
+
+- `probe.rs` 新增 `everything_running()`：`eq_ignore_ascii_case("everything")`
+  —— **必须忽略大小写**，实测进程名是小写 `everything`、文件名是 `Everything.exe`，
+  用 `==` 在真机上永远 false。
+- **独立 2 s 缓存**，不跟文件探测的 30 s / 300 s 混。文件慢变量、进程快变量，
+  混 TTL 会出现「文件缓存有效 → 进程判断也跟着陈旧」。
+- 枚举失败返回 `true`（保守）：宁可少拉一次，不制造多余进程。
+- `autostart_everything` 先判，已在跑直接 `Ok(true)` 跳过 spawn；
+  spawn 后 `invalidate_process_cache()`。
+- 重试改 `[800, 3000, 5000]` 累计 8.8 s，每轮推 `waiting-index` 状态。
+
+### 验证
+
+- `cargo test` **424 通过**（上轮 422，新增 2 个进程判据测试）
+- 真机查询：`ok:true` 2 条命中 419 ms，**进程数 2 → 2 不变**
+- `npm run typecheck` 三段 0 错
+
+**没验到的**：`exit 8` + 进程已在跑这条路径要弄坏 IPC 才能构造，
+靠单测和代码路径保证。已记在 T-184 §六，别当成已实证。

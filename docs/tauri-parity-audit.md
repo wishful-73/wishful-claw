@@ -230,3 +230,87 @@ node scripts/probes/ipc-gap-scan.mjs
 
 探针的安全边界写在文件头：`skills:delete` / `skills:save` / `extension:install-from-folder` 的真路径调用
 一律不做 —— 技能目录是全局 `~/.agents/skills`，跟正在跑的正式版共用。
+
+---
+
+## 9. 快捷启动 / 剪贴板增强 / 文件搜索：三个子系统，一条都没迁
+
+用户追问「还有一个快捷启动，剪贴板增强这些是弄过来了没」。
+答：**渲染层入口在，壳侧一条通道都没有，三个窗口连创建代码都不存在。**
+
+### 9.1 实测（dev 壳 CDP 9334）
+
+```
+clipboard:get-config     => 在壳侧没有实现（兜底猜成 clipboard/get-config，worker 不认识）
+launcher:get-config      => 在壳侧没有实现（兜底猜成 launcher/get-config，worker 不认识）
+main-window:get-config   => 在壳侧没有实现（兜底猜成 main-window/get-config，worker 不认识）
+clipboard:get-history    => 在壳侧没有实现（兜底猜成 clipboard/get-history，worker 不认识）
+launcher:get-custom-apps => 在壳侧没有实现（兜底猜成 launcher/get-custom-apps，worker 不认识）
+file-search:status       => 在壳侧没有实现（兜底猜成 file-search/status，worker 不认识）
+```
+
+设置 → 快捷键面板：三个 tab（主窗口 / 剪贴板增强 / 快速搜索）**都在，内容全空**。
+根因在 `ShortcutsPanel.tsx:27-36`：三个 `invoke` 都抛，`setState` 不执行，
+config 永远是初始的 `null`，后面 `config ? <编辑器/> : null` 全部渲染成空。
+
+### 9.2 账目
+
+| 子系统 | 主仓实现 | 主仓通道 | 本仓通道 | 本仓窗口 |
+|---|---|---:|---:|---|
+| 剪贴板增强 | `clipboard-enhancer.ts` 656 行 | 12 | **2**（只有图片读写，且是给聊天窗「复制图片」用的） | ❌ 无 |
+| 快捷启动 | `quick-launcher.ts` + `quick-launcher/` 3 文件 + `lib/everything-search.ts` | 20 | **0** | ❌ 无 |
+| 文件搜索 | `quick-launcher/file-search.ts` 278 行 | 8 | **0** | ❌ 无 |
+| 主窗口配置 | `main-window-config.ts` | 4 | **0** | — |
+
+这 40 条正好对上 `login_item.rs:15` 那句「分母外共 40 条，壳侧未处理 37 条，
+其余 35 条全是还没做的辅助窗口（`launcher:*` / `file-search:*` / `clipboard:*` 与 `main-window:*`）」。
+当时判「归 P2/P3，不在这里」，现在被用户点到了。
+
+### 9.3 渲染层还在，壳侧是空的
+
+三个多页入口在 `vite.renderer.config.mts:55-57` 里配着：
+
+```ts
+launcher:       resolve(REPO, 'src/renderer/launcher.html')
+clipboard:      resolve(REPO, 'src/renderer/clipboard.html')
+'file-search':  resolve(REPO, 'src/renderer/file-search.html')
+```
+
+源码也都在：`src/renderer/src/launcher/main.tsx`、`clipboard/main.tsx`、`file-search/main.tsx` + `result-list.tsx`。
+**缺的是壳侧「把窗口建出来」这一步** —— `main.rs` 只建 `main`，`plugin_view.rs` 只建插件视图，
+没有任何代码碰这三个 label。
+
+### 9.4 三个子系统各自的技术难点（这是工作量评估的根据）
+
+| 子系统 | 机制 | Tauri 侧要做的 |
+|---|---|---|
+| **剪贴板增强** | 主仓 250 ms 轮询（文本）/ 1000 ms（图片），`clipboard.readText()/readImage()`，历史落盘 `clipboard-images/` | `arboard` 已在依赖里且已被 `clipboard.rs` 用，**轮询直接可做**；难点是无边框透明置顶窗 + 失焦自动隐藏 + 全局快捷键 |
+| **快捷启动** | 应用索引、自定义应用、最近使用、唤醒快捷键 | 建窗 + 全局快捷键（`tauri-plugin-global-shortcut`，**本仓 Cargo.toml 还没有**）+ 开始菜单/注册表遍历 |
+| **文件搜索** | 走 `es.exe`（Everything 的命令行工具），`execFile` 带参调用、解析输出；另有 exe 探测（注册表卸载项 → 常见安装位 → PATH） | `std::process::Command` 直接能跑，**不需要 FFI**。真正的工作量在探测 + 分类 + 图标提取 |
+
+**共同缺口**：
+
+1. **全局快捷键**：本仓无 `tauri-plugin-global-shortcut`。主仓用 Electron `globalShortcut`。
+   注意「注册失败」（被别的软件占用）必须有回退提示 —— 主仓 `registerShortcut()` 返回布尔，
+   失败时面板要显式告诉用户，不能静默。
+2. **多窗口生命周期**：三个窗口都是 `frame:false / skipTaskbar:true / show:false` 的弹出层，
+   位置要跟随光标屏（`clipboard-enhancer.ts:585` 的 `bounds`）。
+3. **窗口拒绝被 ESC 之外的方式关闭**：主仓是 hide 不是 close，
+   `clipboard:hide` / `launcher:hide` / `file-search:close` 三条就是干这个的。
+
+### 9.5 为什么这条比 SSH / 终端更值得先做
+
+SSH 28 条、终端 5 条本仓**根本没有 UI 入口**，补了也没地方点。
+这三个不一样：**UI 入口全在，用户能直接点进去看到空白**。属于「看得见的坏」。
+
+### 9.6 拆解建议
+
+| 编号 | 范围 | 依赖 |
+|---|---|---|
+| T-174 | 剪贴板增强：轮询捕获 + 历史落盘 + 面板窗口 + `clipboard:*` 10 条 | `arboard`（已有） |
+| T-175 | 快捷启动：`launcher:*` 20 条 + 应用索引 + 窗口 | 全局快捷键插件 |
+| T-176 | 文件搜索：`file-search:*` 8 条 + `es.exe` 探测 + 窗口 | Everything（用户自装，需降级提示） |
+| T-177 | `main-window:*` 4 条 + `hideWindowOnLaunch` 真落地（顺带补 T-070 欠的 `--hidden` 启动语义） | 无 |
+
+**顺序理由**：T-174 无外部依赖、能立刻见效；T-177 只要 4 条但牵扯开机自启的参数写入，
+和 `login_item.rs` 里挂着的债是同一笔，一起收；T-175 要引新依赖，放后面；T-176 依赖用户装 Everything，最后做。

@@ -14,8 +14,13 @@
 ## 0. 一句话结论
 
 **六条主链（聊天 / 会话 / 记忆 / Skill / 插件安装 / 渠道沟通）在 Tauri 壳下全部可用，实测全通。
-日用还差三个辅助窗口（快捷启动 / 文件搜索 / 主窗口快捷键），以及 MCP 的运行时层。
-残差里真正「有调用方又该补」的只有 46 条通道，剩下 121 条是零调用方死通道 —— 不用管。**
+日用还差三个辅助窗口（快捷启动 / 文件搜索 / 主窗口快捷键）、MCP 的运行时层，
+以及一套**用户点得进去但必然空白**的设置页 SSH 面板。
+残差里真正「有调用方又该补」的有 74 条（含 SSH 28），剩下 121 条是零调用方死通道 —— 不用管。**
+
+> **本文件已更正一处错误结论**：初版把 `ssh:*` 28 条判成「本仓根本没 UI 入口，可以砍」。
+> 实际设置页有完整 SSH 面板（`SshPanel.tsx` + `stores/ssh/` 10 个切片，共 78 KB），
+> 壳侧 0 条实现。详见 **§5.5**，那里记了错误原因和修正后的优先级。
 
 ---
 
@@ -160,6 +165,7 @@ agent_changes.rs 360
 | 插件安装 / 扩展 | ✅ 全通 | `extension:list` → 数组 1；`extension:aggregate-info` → `{declared,synced}`；`plugin-asset:catalog` → 数组 2 |
 | 渠道沟通 | ✅ 全通 | `plugin:list` → 数组 8；`plugin:status` → `"stopped"`；`plugin:settings-get` → `{autoStart,shellRequiresApproval}`；`channel/config-list` → 数组 8 |
 | MCP | ⚠️ 只验证了配置层 | `mcp:list` → 数组 0（**没配 server，运行时层无法验证**） |
+| **SSH** | ❌ **面板在、后端全缺** | `ssh:group:list` / `ssh:connection:list` / `ssh:session:list` 三条首调全报「壳侧没有实现」；见 §5.5 |
 | 设置 / 系统 | ✅ 全通 | `settings:get`、`app:system-info`、`app:is-development`（`"true"`）、`log:read` |
 
 ### 3.2 `memory/list` 为什么报 Unsupported —— 不是缺口，是死方法
@@ -251,13 +257,17 @@ agent_changes.rs 360
 
 | 族 | 条数 | 性质 | 该不该补 |
 |---|---:|---|---|
-| `ssh:*` | **28** | 本仓**根本没有 SSH 面板 UI 入口** | ❌ 补了没地方点 |
-| `terminal:*` | 5 | 要引 `portable-pty` 重写整个 PTY 会话层 | ⏸ 独立大工程 |
+| `ssh:*` | **28** | **设置 → SSH 面板 UI 在位，壳侧 0 条实现** | ✅ **P1，见 §5.5** |
+| `terminal:*` | 5 | **会话底栏终端 dock UI 在位，壳侧 0 条实现** | ✅ **P1，见 §5.6** |
 | `mcp:*` | 4 | 运行时层，需架构决策 | ✅ **本迭代** |
-| `process:*` | 3 | `spawn/kill/write/list/status`，后台进程管理 | ⚠️ 看后台进程功能要不要 |
+| `process:*` | 3 | `spawn/kill/write/list/status`，后台进程管理 | ⚠️ 需先查 UI 入口，见 §5.6 |
 | `browser:*` | 3 | `clear-cookies/import-cookies/set-device` | ❌ WebView2 `<webview>` 协议不支持，**壳技术栈先天差异** |
-| `plugin:*` | 2 | `session-task-complete`、`weixin:login-wait` | ✅ 后者影响微信登录 |
+| `plugin:*` | 2 | `session-task-complete`、`weixin:login-wait` | ✅ 两条微信登录都缺，见 §5.6 |
 | `commands:*` | 1 | `commands:load` | ⚠️ 小 |
+
+> **`terminal:*` 原判「⏸ 独立大工程」也已更正** —— 我当时只看到「要重写 PTY」，
+> 没查 UI 在不在。实际 `BottomTerminalDock.tsx`（16.2 KB）+ `LocalTerminal.tsx`（10 KB）
+> 挂在会话面板上，是常驻可见的。工程量大不等于可以不做，它是用户点得到的东西。
 
 **「壳技术栈先天差异」要单独立类**：`browser:*-cookies` / `set-device` 不是移植漏了，
 是 WebView2 的 `<webview>` 协议上就没有对等能力。往这个方向使劲是白费。
@@ -276,6 +286,133 @@ agent_changes.rs 360
 `plugin:sessions:list-all` 与 `plugin-view:list` 报「壳侧没有实现」。
 前者零调用方（零成本补），后者服务插件视图窗口管理（`list/close/status` 三条）。
 归到「零调用方收尾」那一刀。
+
+### 5.5 `ssh:*` 28 条 —— **本节是对本文件初版结论的更正**
+
+> **初版写的是「本仓根本没有 SSH 面板 UI 入口，补了没地方点」。这句是错的，已改正。**
+> 错误原因：我只用 `Grep "ssh"` 扫了 `*.tsx`，命中一堆散在聊天页里的 `sshConnectionId` 字段，
+> 没去 `components/settings/` 下按文件名找。**按字段名搜索代替按功能目录排查，是方法论错误。**
+
+#### 事实
+
+**设置页里有完整的 SSH 面板**：
+
+```
+src/renderer/src/components/settings/SshPanel.tsx          12 235 字节
+src/renderer/src/components/settings/SshConnectionDialog.tsx 11 805 字节
+src/renderer/src/stores/ssh/                               10 个切片文件，共 78 KB
+  connections-slice.ts 9.8K   sessions-slice.ts 10.7K   sftp-slice.ts 15.9K
+  explorer-slice.ts 13.7K     transfers-slice.ts 4.0K    list-dir.ts 3.9K
+  events.ts 5.9K              types.ts 6.5K              store.ts 1.2K   ui-slice.ts 1.3K
+```
+
+不是「有没有 UI」的问题 —— 是一个**完整的多文件子系统**：分组、连接 CRUD、连通性测试、
+交互式会话、SFTP 上传下载、远端目录浏览、传输事件推送。
+
+#### 实测（`scripts/probes/ssh-panel-runtime.mjs`）
+
+`SshPanel.tsx:53` 的 `React.useEffect(() => { void loadAll() })` 一进面板就打 3 条：
+
+```
+✗ ssh:group:list         channel 在壳侧没有实现（兜底猜成 ssh/group-list，worker 不认识）
+✗ ssh:connection:list    channel 在壳侧没有实现（兜底猜成 ssh/connection-list，worker 不认识）
+✗ ssh:session:list       channel 在壳侧没有实现（兜底猜成 ssh/session-list，worker 不认识）
+✗ ssh:connection:create  未实现
+✗ ssh:connection:test    未实现
+== 汇总 ==  未实现 5 条
+```
+
+`loadAll()` 里三个 `Promise.all` 的成员全部抛异常 ⇒ **整个 SSH 面板必然是空的**，
+连「新建」按钮都点不动（`doSave` 走 `ssh:connection:create`）。
+
+#### 为什么这 28 条比别人特殊
+
+| | 其它缺口 | `ssh:*` |
+|---|---|---|
+| UI 在不在 | 部分在（launcher 缺建窗） | **全在，且是完整子系统** |
+| 用户能不能点进去 | 能 | **能 —— 设置 → SSH** |
+| 点进去看到什么 | 空 | **空** |
+| 补的实现量 | 小 | **大** |
+
+#### 主仓是怎么实现的（决定工作量）
+
+**不是 Rust 能顺手补的**：
+
+- 主仓用 **Node `ssh2` 包**（`package.json` 里 `ssh2 ^1.17.0` + `@types/ssh2`），
+  跑到 Electron 主进程：`src/main/ssh/` 5 个文件（`connection-pool.ts` 8579 字节、
+  `repository.ts` 8383、`ssh-exec.ts` 3385、`ssh-test.ts` 4198、`auth.ts` 2267）
+  \+ `src/main/ipc/ssh-handlers.ts`（7784）+ `src/main/ipc/ssh-fs-handlers.ts`（14390）
+  \+ `src/main/db/ssh-dao.ts`（3192）。**合计约 45 KB / 1600 行。**
+- 本仓 `src/tauri/Cargo.toml` **没有任何 SSH crate**（无 `russh` / `libssh2` / `thrussh`）。
+- 本仓 worker **没有任何 `ssh/` 方法**（`Grep "ssh/" src/runtime` → 0 命中）。
+- 本仓 `src/tauri/src/` 里 SSH 只有**事件名转发**：`events.rs:50-65` 转 `ssh:output` /
+  `ssh:exec-output` / `ssh:status` / `ssh:fs:upload:events` 等，没有实现方；
+  `log.rs:406` 把 `ssh:exec` 记为未处理通道。**等于只有出口、没有入口。**
+
+两条路：
+
+| 路线 | 做法 | 代价 | 判断 |
+|---|---|---|---|
+| **A. Rust 直写** | 引 `russh`（纯 Rust，`tokio` 异步，不依赖 libssh2 C 库）重写连接池 + SFTP | 1600 行量的 Rust，含 SFTP 与传输进度事件 | 工期最长，但没有 Node 运行时依赖 |
+| **B. 走 sidecar** | sidecar（Node）里用 `ssh2`，几乎**照抄主仓那 5 个文件**；Rust 只做通道转接 | 与渠道/插件同模式，代码可直接搬 | **推荐**。`sidecar.rs` 861 行已有基建，通道转接也是现成套路 |
+
+**我的建议是 B**，理由：主仓那 1600 行是验证过能跑的，照抄风险最低；
+走 sidecar 与本仓已有的「Rust 转接 + Node 干活」模式一致，不用为了 SSH 单独引入一套异步 IO 架构。
+代价是 sidecar 需要能拿到 `ssh2`（本仓 `package.json` 里**已经声明了** `ssh2 ^1.17.0`，依赖不用加）。
+
+#### `ssh:export` / `import:preview` / `import:apply` 三个可能更好做
+
+这三条是纯文件解析（读 `~/.ssh/config`、导出连接为 JSON），不碰网络。
+如果只想先让面板「不完全空白」，可以先补这三条 —— 但它们不是 `loadAll()` 的首调，
+补了面板主体依旧是空的，**所以不算止血，只是面子**。不建议先做。
+
+#### 更正后的定性
+
+**这不是「可以砍的缺口」，是「用户点得进去、必然看到空白的功能盲区」，优先级 P1。**
+上一版把它列进「明确不做」是错的，已经从那张表里删掉。
+
+### 5.6 同一类错误的系统性复查（2026-11-09 10:40 补测）
+
+SSH 判错之后，我换了方法重查一遍：**不按字段名扫，按「面板文件 → 它调的通道」归集，再逐个实测**。
+
+新增探针：
+- `scripts/probes/settings-panel-channels.mjs`（静态归集，设置页 50 个文件 + stores 17 个文件）
+- `scripts/probes/settings-runtime-check.mjs`（运行时，24 条）
+- `scripts/probes/ssh-panel-runtime.mjs`（SSH 专项 5 条）
+
+**结果：又挖出 4 处「UI 在、后端缺」，其中两处比我原判的严重。**
+
+| 位置 | 缺什么 | 原判 | 更正 |
+|---|---|---|---|
+| 设置 → App 插件 → Codegraph 资源 | `codegraph:asset-status` / `download-assets` / `remove-assets` | 「⚠️ 小」 | **首屏就调 `asset-status`，区块必然报错**。`codegraph-asset-section.tsx` 15.7 KB，完整 UI |
+| **终端**（会话底栏 dock） | `terminal:create/get/input/resize/kill/output` | 「⏸ 独立大工程」 | **UI 全在**：`BottomTerminalDock.tsx` 16.2 KB + `LocalTerminal.tsx` 10 KB，挂在 `SessionConversationPane` 上。**用户看得见这个 dock，点开就是坏的** |
+| 微信登录 | `plugin:weixin:login-start` / `login-wait` | 「后者影响微信登录」 | 已确认两条**都缺**。而飞书扫码 `plugin:feishu:install-start` **实测通过**（返回 `{expireIn,installId,interval,message}`）—— 同类功能一半能一半不能 |
+| 后台进程 | `process:list/kill/write/output` | 「⚠️ 看要不要」 | `background-process-slice.ts` 有 5 条调用方。要看后台进程 UI 有没有入口，未查 |
+
+**同时确认「UI 在、后端也在」的**（好消息，别再重复查）：
+`browser:emulation-status` ✅、`diagnostics:memory` ✅（返回 `{capturedAt,paneCount,processes,sidecar}`）、
+`skills:*` 全部 ✅、`extension:*` 全部 ✅、`git:commit-graph` ✅。
+
+#### 这暴露了什么
+
+**我原来的缺口清单是「按 IPC 分母 365 算的」，不是「按功能完整度算的」。**
+两者不等价：一条通道如果在分母外（41 条未进 `MESSAGEPACK_INVOKE_CHANNELS`），
+它缺了也不会出现在「缺口 167」里。`codegraph:*` 就是这种情况。
+
+**所以「覆盖 54.2%」这个数不能拿来回答「功能还能用吗」。** 要回答那个问题，
+只能按功能模块查 —— 设置页一个面板一个面板地过，会话页一个 dock 一个 dock 地过。
+这是本轮最大的方法论收获，写在这里供以后照做。
+
+#### 修正后的功能盲区清单（用户点得进去、看到坏的）
+
+| # | 区域 | 缺的通道数 | 优先级依据 |
+|---|---|---:|---|
+| 1 | **设置 → 快捷键 → 主窗口 tab**（默认 tab） | 2 | 一进设置就看，P0 |
+| 2 | **设置 → SSH** | 28 | 完整子系统全空，P1 |
+| 3 | **会话底栏终端 dock** | 6+ | dock 常驻可见，P1 |
+| 4 | 设置 → App 插件 → Codegraph | 3 | 首屏必报错，P2 |
+| 5 | 微信登录 | 2 | 同族飞书可用，对比明显，P2 |
+| 6 | 后台进程 | 3 | 需先查 UI 入口，P3 |
 
 ---
 
@@ -328,28 +465,39 @@ HEAD 上一个 commit 还是 `380a1ff docs: 开 w3-iter-3 迭代`，但**从来�
 |---|---|---|---|
 | **T-177** | `main-window:*` 2 条（设置→快捷键→主窗口 tab 空白） | **存量已登记**，本轮 §4.2 实测复核 | **P0**（用户直接可见，且只 2 条通道，最小一刀） |
 | T-174 | 剪贴板增强 | ✅ **已交付**（`ad49c5b`） | — |
+| **T-181** | **设置页 SSH 面板：28 条通道全缺** | **本轮 §5.5（新发现，初版判错已更正）** | **P1**（用户点得进去、必然空白；建议走 sidecar 照抄主仓） |
 | T-175 | 快捷启动（存量，+ 补壳侧建窗） | 已登记 | P1 |
 | T-176 | 文件搜索（存量） | 已登记 | P2 |
 | T-178 | MCP 运行时 12 条（存量） | 已登记 | P1（需架构决策） |
 | T-179 | 零调用方通道收尾（`plugin-view:list/close/status`、`plugin:sessions:list-all`） | 存量 | P3 |
 
-**本轮新增登记只有一条**：
+**本轮新增登记四条**：
 
 | 编号 | 标题 | 来源 | 优先级 |
 |---|---|---|---|
-| **T-180** | 死代码清理：`memoryList()` 等零调用方导出函数 | 本轮 §3.2 实测（`Grep memoryList` 仅命中定义行） | P3 |
+| **T-180** | 死代码清理：`memoryList()` 等零调用方导出函数 | 本轮 §3.2 实测 | P3 |
+| **T-181** | 设置页 SSH 面板 28 条通道 | 本轮 §5.5 实测 | **P1** |
+| **T-182** | 会话底栏终端 dock 通道（`terminal:*` + PTY 层） | 本轮 §5.6 实测 | **P1** |
+| **T-183** | Codegraph 资源区块 3 条 + 微信登录 2 条 | 本轮 §5.6 实测 | P2 |
 
 > 注：`main-window:*` 我一开始差点误登记成新编号 —— 它其实早就是 T-177，
 > 只是从没开工。**开新单前先翻一遍 `requirements/` 已有编号**，这是本轮自找的一次返工。
+>
+> 更贵的两次返工是**判「功能有没有入口」时用错了代理指标**：
+> `ssh:*` 我按字段名扫 `*.tsx`，被聊天页里一堆 `sshConnectionId` 干扰，误判「没 UI」；
+> `terminal:*` 我看「要重写 PTY」就判「独立大工程不做」，没查 dock 在不在。
+> **两次都是同一个错：拿技术难度或字段名当代理指标，没去功能目录里看 UI 到底在不在。**
 
 **明确不做**（写进文档，避免下轮又捡起来）：
 
 | 项 | 原因 |
 |---|---|
-| `ssh:*` 28 条 | 无 UI 入口 |
-| `terminal:*` 5 条 | 要重写 PTY 层 |
-| `browser:*-cookies` / `set-device` 3 条 | WebView2 先天差异，不是缺口 |
+| `browser:*-cookies` / `set-device` 3 条 | WebView2 `<webview>` 协议先天差异，**不是缺口**（已实测 `browser:emulation-status` 是通的，说明不是整块不支持） |
 | `memory/list` | 死方法 |
+
+> **`ssh:*` 与 `terminal:*` 曾被我列进这张表，已双双删掉。**
+> 更正见 §5.5 与 §5.6 —— 两处 UI 都在位，后端全缺，是 P1 不是「可以砍」。
+> 错误根因是同一个：**按字段名/技术难度判，没按功能目录查 UI 在不在。**
 
 ---
 
@@ -379,6 +527,8 @@ npx tsc -p tsconfig.node.json --noEmit
 
 **这仓已经能日用**，六条主链实测全通、门禁全绿。
 剩下的活不是「让 Tauri 追上 Electron」，而是「把 11 000 行差额里用户真会点的那几块接上」——
-快捷键面板两个空格、快捷启动、文件搜索、MCP 连得上。
+快捷键面板两个空格、快捷启动、文件搜索、MCP 连得上，**还有设置页那个必然空白的 SSH 面板**。
 
-按 §7 的顺序走，别去碰 ssh / terminal / browser 那三堆，碰了就是白干。
+按 §7 的顺序走，别去碰 terminal / browser 那两堆。
+`ssh` 那堆**不是能砍的**，是要单独排一刀的（28 条，建议走 sidecar 照抄主仓 1600 行）——
+这条是本轮审查判错、事后再纠正的，§5.5 里写着为什么错。

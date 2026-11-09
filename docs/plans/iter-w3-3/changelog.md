@@ -129,3 +129,52 @@ browser 1 / crashpad 1 / gpu 1 / renderer —— **没有多出一整套**。
 
 **门禁**：`npm test` 120/120；`tsc -p tsconfig.node.json` 0 错。
 `.wishful-claw/tmp` 从 130+ 项清到 5 项。
+
+## 10:50 审查结论更正：ssh / terminal / codegraph 三处判错（T-181 / T-182 / T-183）
+
+用户指出「设置页面有 ssh」——**这条纠正是对的，我判错了，且错得有系统性。**
+
+### 错在哪
+
+初版把 `ssh:*` 28 条判成「本仓根本没有 SSH 面板 UI 入口，补了没地方点」，写进「明确不做」。
+实际 `src/renderer/src/components/settings/SshPanel.tsx`（12 KB）+ `SshConnectionDialog.tsx`（11.8 KB）
++ `stores/ssh/` 10 个切片（78 KB）全在，是一个完整子系统。
+
+**根因**：我用 `Grep "ssh"` 扫 `*.tsx`，命中一堆散在聊天页的 `sshConnectionId` 字段
+（`ChatHomePage.tsx`、`ProjectHomePage.tsx`、`NewSessionProjectSelector.tsx`…），
+据此认定「只是字段不是功能」。**没去 `components/settings/` 按目录找。**
+
+### 换方法复查，又挖出三处同类错误
+
+新探针（不按字段名扫，按「面板文件 → 它调的通道」归集）：
+- `scripts/probes/settings-panel-channels.mjs`（静态，设置页 50 文件 + stores 17 文件 → 104 条通道）
+- `scripts/probes/settings-runtime-check.mjs`（运行时 24 条）
+- `scripts/probes/ssh-panel-runtime.mjs`（SSH 专项 5 条）
+
+| 位置 | 缺 | 原判 | 更正 |
+|---|---|---|---|
+| 设置 → SSH | 28 条全缺 | 无 UI 入口，不做 | **完整子系统全空，P1** |
+| 会话底栏终端 dock | `terminal:*` 6+ 全缺 | ⏸ 独立大工程不做 | **`BottomTerminalDock.tsx` 16.2 KB 常驻可见，P1** |
+| 设置 → App 插件 → Codegraph | `codegraph:*` 3 条 | ⚠️ 小 | **首屏必报错（`asset-status` 在 15.7 KB 区块里），P2** |
+| 微信登录 | `weixin:login-start/wait` 2 条 | 后者影响登录 | **两条都缺；同族飞书实测通过** |
+
+### 方法论收获（最重要的一条）
+
+**「IPC 覆盖 54.2%」回答不了「功能还能用吗」。** 缺口数是按分母 365 算的，
+分母外的通道（`codegraph:*`、`launcher:*`、`file-search:*`、`main-window:*`）缺了不计入。
+要判功能完整度，只能按功能模块逐个查 UI 在不在 —— 设置页一个面板一个面板过，
+会话页一个 dock 一个 dock 过。已在 `plan.md` §5.1 补上这张「用户点得到的地方」验收表。
+
+### 新增登记
+
+- **T-181** 设置页 SSH 面板 28 条，拆 181-a 配置 10 / 181-b 会话 6 / 181-c 文件系统+传输 21，**P1**
+- **T-182** 会话底栏终端 dock + PTY 层，**P1**，建议与 T-181 合并设计（同走 sidecar）
+- **T-183** Codegraph 3 条 + 微信登录 2 条，P2
+
+### 同时确认是好的（别再重复查）
+
+`browser:emulation-status` ✅、`diagnostics:memory` ✅（返回 `{capturedAt,paneCount,processes,sidecar}`）、
+`plugin:feishu:install-start` ✅（`{expireIn,installId,interval,message}`）、
+`skills:*` 全通、`extension:*` 全通、`git:commit-graph` ✅。
+
+门禁：`tsc -p tsconfig.node.json` 0 错。

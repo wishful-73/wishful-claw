@@ -472,3 +472,88 @@ Telegram  Missing required config: Bot Token must be provided
 
 两个都是**渲染层依赖 Electron preload 特有 API** 造成的，功能在主仓可用、本仓失效。
 详见 `docs/plans/t3-iter-3/requirements/T-200.md`、`T-201.md`。
+
+## 11. 2026-11-09 深夜：三单收口 + 设置页全扫量具
+
+§10 之后又落了三单，全部验证过。
+
+### 11.1 T-212 MCP 设置页整页崩
+
+`~/.wishful-work-dev/mcp-servers.json` 里有一条 `null`（早期写入失败留下的），
+`mcp-panel.tsx` 首项直接读字段 ⇒ 整页进错误边界。
+
+**真正阴的是错误边界本身是死的**：`ErrorBoundary` 的「重试」只做
+`setState({ hasError: false })`，children 复用同一个 React 子树 —— 挂载期崩溃原地复现，
+点一百次也回不来。改成用 `attempt` 计数当 children 的 key，强制重挂载。
+
+根因侧同时补三道：`mcp.rs` 的 `load_persisted` 过滤非对象元素并标脏写回、
+`apply_add` 拒 `Null` payload、`mcp-store.ts` 新增 `isServerConfig` 守卫。
+
+实测：重启 dev 壳后 `mcp-servers.json` 从 `[\n  null\n]` 自愈成 `[]`，面板回到正常空态。
+
+### 11.2 T-213 跟随主仓同步 S-316 / S-318 / S-321
+
+用 `sync-from-main.mjs` 从主仓 HEAD 覆盖 6 个 provider 层文件。最要命的一条：
+
+> `provider-store-helpers.ts` 缺「`activeProviderId` 指向已移除 preset 就拨正」的兜底，
+> `getActiveProvider()` 返回 `null` ⇒ **所有 inherit 会话发不出消息**。
+
+顺带补上 `oauthConfig` / `ui` 投影、`REMOVED_BUILTIN_IDS`、`requestOverrides` 请求头，
+同步 `tests/provider-presets/legacy-upgrade-suite.ts`（`test:provider-presets` 唯一失败原因）。
+
+### 11.3 T-215 「授权 AI 服务商」整链下线
+
+T-213 补进 `REMOVED_BUILTIN_IDS` 之后，那个面板的数据源就没了 ——
+点进去**除了标题一个字符都没有，连空态提示都没有**，不报错，不崩，
+只是永远空白。这种空壳比崩溃难发现得多。
+
+查主仓 HEAD 确认 `ProviderAuthPanel.tsx` 早已不存在（S-318 / S-321 下线整套 OAuth 登录），
+本仓的引用闭包又是闭合的，于是整目录删 `lib/auth/`（8 文件 ~64 KB）+ 面板 +
+3 个已下线 provider 预设 + 对应 locales/store 字段。
+`quota-store.ts` 保留 —— `ModelSwitcher.tsx` 在用，是本仓自己的额度指示器。
+
+### 11.4 新量具：设置页 tab 全扫
+
+`scripts/probes/settings-tab-sweep.mjs`。逐个点开 tab，量 `document.body.innerText.length`，
+命中「这个设置页出错了」即判崩，自动点「返回主界面」重开继续。
+
+```
+tab 总数 18 / 崩溃 0 / 疑似空白 0 / 重开设置页 0 次
+```
+
+**两个坑**（写进脚本注释了）：
+
+1. 侧边栏「设置」按钮的文本是**裸 text node**（「设置\nv1.0.6」），没有叶子元素包着 ——
+   按「找最内层文本元素」永远 `NOT_FOUND`，只能按 `button` 前缀匹配
+2. 设置页**没有 `<main>`**，不能按「取导航容器的兄弟」量面板 —— 直接量整页字符数，
+   导航栏本身固定约 170 字符，所以阈值取 150
+
+### 11.5 全量回归
+
+| 项 | 结果 |
+|---|---|
+| `cargo test --bin wishful-work` | **482 passed / 0 failed / 1 ignored** |
+| `npm test -- --ts-only` | **81/81** |
+| `npx tsc -p tsconfig.web.json --noEmit` | exit 0 |
+| `node scripts/check-mojibake.mjs` | 2593 文件 0 命中 |
+| `settings-tab-sweep.mjs` | 18 tab / 0 崩 / 0 空白 |
+
+> 注：`cargo test` 在 PowerShell 里常返回 exit code 1，但 `test result: ok`。
+> 这是 cargo 把进度写 stderr、PowerShell 包成 `NativeCommandError` 的老毛病，
+> **看 `test result` 行，不看 exit code**。上一轮把 `mcp::` 判成「失败项未知」就是这么来的。
+
+### 11.6 仍挂账
+
+| 编号 | 内容 | 性质 |
+|---|---|---|
+| T-214 | 代码图谱下载通道（本仓源码 codegraph 零引用） | 待做主仓定方案 |
+| — | 团队运行时 7 条通道 | 未评估 |
+| — | `memory/list` 判定 | 未定性 |
+| — | 长挂机 LOH 堆积 / T-040 闲置淘汰是否真触发 | 需挂机观察 |
+| — | 同病 4 处内存订阅（`search-dialog.tsx:47`、`recent-sessions.ts:7`、`DispatchDialog.tsx:54`、`TaskDetailPane.tsx:47`） | 低 |
+
+**T-214 的判断**：主仓把 `codegraph/win-x64.zip` 下到 `{dataDir}/plugins/codegraph/`，
+引擎自己起内置 MCP server。本仓 T-186 已把 plugin-asset 改成「插件清单声明资产，
+主程序只当通用下载器」—— 所以恢复这条**不是搬代码**，是给 codegraph 插件写一份
+`extension.json` 再让设置页认它。兄弟 11-09 10:48 的原话是「图谱本身不归我们管，
+下载安装这些还可以保留」，据此**只做下载通道，不做引擎**。

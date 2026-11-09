@@ -1692,3 +1692,21 @@ dev 壳重启后磁盘 `[null]` → `[]` 自动洗掉，MCP tab 正常渲染「�
 > 教训：**同步主仓的「加法」之后必须查一遍「减法」。** 补上 REMOVED_BUILTIN_IDS 是对的，
 > 但依赖被删数据的 UI 就成了永远空着的壳 —— 不报错、不崩溃，点进去只是什么都没有。
 > **空壳比崩溃更难发现。**
+
+## 23:05 文档收口：parity-audit §11 + cargo test 假警报定性
+
+`docs/tauri-parity-audit.md` 追加 §11，把 T-212 / T-213 / T-215 三单和设置页全扫量具写清楚。
+
+顺手把一个悬了一轮的假警报定性了：
+
+> `cargo test` 在 PowerShell 里返回值是 exit code 1，但 `test result: ok`。
+> cargo 把进度写 stderr，PowerShell 包成 `NativeCommandError` —— **看 test result 行，不看 exit code**。
+> 上一轮把 `mcp::` 判成「失败项未知」就是这么来的。
+
+全量复核：cargo **482 passed / 0 failed / 1 ignored**、TS **81/81**、typecheck exit 0、
+乱码 2593 文件 0 命中、设置页 18 tab 0 崩。
+
+T-214（代码图谱下载通道）判定也写进去了：**不是搬代码，是给 codegraph 写 extension.json**。
+本仓 T-186 已把 plugin-asset 改成「插件清单声明资产、主程序只当通用下载器」，
+主仓那套 `codegraph-handlers.ts` 在这里没有落点。按兄弟「图谱本身不归我们管，
+下载安装可以保留」的口径，只做下载通道，不做引擎。

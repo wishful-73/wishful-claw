@@ -274,12 +274,18 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 
 | 项 | 主仓 | 本仓 |
 |---|---|---|
-| 迭代 | `v3-iter-{M}` | `w3-iter-{M}` |
+| 迭代 | `v3-iter-{M}` | **`T3-iter-{M}`** |
 | 需求 | `S-{NNN}` | `T-{NNN}`（**Tauri 的 T，固定三位补零**，从 `T-001` 起） |
-| 分支 | `dev/v3-iter-{M}` | `dev/w3-iter-{M}` |
-| 迭代目录 | `docs/plans/iter-v3-{M}/` | `docs/plans/iter-w3-{M}/` |
-| 进度明细 | `docs/progress/v3-iter-{M}.md` | `docs/progress/w3-iter-{M}.md` |
+| 分支 | `dev/v3-iter-{M}` | **`T3-iter-{M}`**（2026-11-09 起；原 `dev/w3-iter-{M}`） |
+| 迭代目录 | `docs/plans/iter-v3-{M}/` | `docs/plans/iter-w3-{M}/`（**历史留存，不再新建**） |
+| 进度明细 | `docs/progress/v3-iter-{M}.md` | `docs/progress/w3-iter-{M}.md`（历史留存） |
 | Tag | `v1.0.{N}` | `work-{描述}-{YYYYMMDD}`，不用 `v1.0.x` |
+
+**分支名与目录名不要求一致**（2026-11-09 起）：分支 `T3-iter-3` 对应目录 `docs/plans/iter-w3-3/`。
+目录名故意保留 `w3` —— 改名会断掉 `changelog.md`、几十个需求单、`PROGRESS.md` 里的相对链接。
+
+**前缀为什么是 `T` 而不是 `w`**：`T` 是 Tauri 的 T，与需求前缀 `T-` 同源，一眼能认出本仓；
+而 `w3` 与主仓的 `v3` 只差一个字母，cherry-pick 时容易认错。
 
 **需求编号硬规则：三位补零，永远不写 `T-1`。**
 
@@ -307,6 +313,7 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 - **新分支必须从最新的 main 拆出**：开始新迭代前，先确保上一个迭代分支已合并到 main 并打 tag，然后从更新后的 main 创建新分支
 - **禁止从旧分支拆分支**：如果上一个分支未合并 main，新分支会缺少前序迭代的代码变更，导致编译错误或功能缺失
 - **标准流程**：`git checkout main` → `git pull origin main` → `git checkout -b dev/v3-iter-{M}` → 开发（**只 commit，不 push**）→ 确认收尾 → 合并 main → 打 tag → `push main + tags` → 删除分支 → 下一个迭代从 main 重新拆出
+  - **本仓**：把 `dev/v3-iter-{M}` 换成 **`T3-iter-{M}`**（不带 `dev/` 前缀）。
 
 ### 迭代收尾与发布
 

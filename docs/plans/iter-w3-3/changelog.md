@@ -178,3 +178,53 @@ browser 1 / crashpad 1 / gpu 1 / renderer —— **没有多出一整套**。
 `skills:*` 全通、`extension:*` 全通、`git:commit-graph` ✅。
 
 门禁：`tsc -p tsconfig.node.json` 0 错。
+
+## 10:35 分支改名：`dev/w3-iter-{M}` → `T3-iter-{M}`
+
+用户定：分支用 `T` 开头，**`T3-iter-1`**。
+
+### 实际动作
+
+```
+git branch -m dev/w3-iter-1 T3-iter-1     # 改名，历史完整保留
+git branch T3-iter-3 T3-iter-1            # 从它切出本迭代分支
+git switch T3-iter-3                      # HEAD = cf4e1d9
+```
+
+现状：`T3-iter-1`（cf4e1d9）/ `T3-iter-3`（cf4e1d9，当前）/ `main`（6b1631c，ahead 10）。
+
+### 为什么不直接把目录也改成 `iter-T3-3`
+
+`docs/plans/iter-w3-3/` 原地保留。目录名被 changelog、十个需求单、`PROGRESS.md`、
+以及若干 commit message 里的相对路径引用 —— 改名收益只是「目录好看」，代价是一片死链。
+
+**定下约定**：分支名答「在哪条线干活」，目录名答「历史归档在哪」，两者不要求一致。
+
+### 前缀由 `w` 改 `T` 的理由
+
+1. `w3` 与主仓 `v3` 只差一个字母，cherry-pick 时肉眼难分，脚本匹配也容易错。
+2. `w`（work）与需求前缀 `T`（Tauri）不是一套语义，读文档要在两个心智模型间切换。
+   改 `T3` 后迭代前缀与需求前缀同源。
+
+### 顺带清掉的一笔欠账
+
+`progress/w3-iter-3.md` 原来写着「分支欠账：提交仍在 `dev/w3-iter-1` 上，等收尾再切」。
+**现已切完，那节改为「已清」并写明三步动作。**
+
+### 同步改到的文件（7 个）
+
+| 文件 | 改了什么 |
+|---|---|
+| `docs/iteration-naming.md` | §2.1 迭代编号改 `T3-iter-{M}`，新增 §2.1.1（为什么改）/ §2.1.2（目录不改名）/ §2.1.3（分支↔目录对应表） |
+| `AGENTS.md` | 编号对照表 3 行 + 分支标准流程补本仓替换说明 |
+| `docs/PROGRESS.md` | 头部规则行 + w3 迭代表 3 行的分支列 |
+| `docs/dev-workflow.md` | 文件头替换说明 |
+| `docs/plans/iter-w3-1/plan.md` | 分支字段 + §收口·分支说明 |
+| `docs/plans/iter-w3-3/plan.md` | 文件头 + §六迭代表（新增分支列） |
+| `docs/progress/w3-iter-3.md` | 分支字段 + §分支欠账 → §分支欠账（已清） |
+
+### 顺手更正的一处错误判据
+
+`progress/w3-iter-3.md:8` 原写「SSH / 终端这类本仓没有入口的不碰」——
+这句和审查文档 §5.5/§5.6 更正的是同一个错误。已改成「补 UI 入口已在、壳侧空着的子系统」，
+并注明更正经过。

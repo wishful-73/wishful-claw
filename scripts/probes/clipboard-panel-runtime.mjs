@@ -25,8 +25,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function connect() {
   const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-  const page = list.find((t) => t.type === 'page' && t.url.includes('5273'))
-  if (!page) throw new Error('没找到主页面（dev server 起了吗？端口 5273）')
+  // 别按 URL 含 5273 判主页面 —— 那是 dev server 的地址，打包版是 http://tauri.localhost/。
+  // 模拟器和装机形态都要能跑，所以认「第一个 page target」即可（与 verify-packaged 的 waitForCdp 同口径）。
+  const page = list.find((t) => t.type === 'page')
+  if (!page) throw new Error(`没找到主页面（CDP ${PORT} 上没有 page target，壳起来了吗？）`)
   const ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r) => (ws.onopen = r))
   let id = 0

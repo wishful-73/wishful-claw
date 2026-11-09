@@ -297,6 +297,47 @@ PluginAssetManager NewManager(string root, int concurrent = 2) =>
     Check("公开投影不含 sha256", !json.Contains("sha256", StringComparison.OrdinalIgnoreCase));
 }
 
+// ── ⑩ T-186 内置表 ∪ 插件声明 ─────────────────────────────────
+//
+// 目录从「写死的静态表」改成「内置表 + 插件 extension.json 声明」。
+// 这段只测**合并语义**（不碰磁盘）：同 id 谁说了算、老格式怎么办、
+// 没地址的声明怎么处理、投影有没有把 owner 带出去。
+
+{
+    var declared = new List<WishfulClaw.Agent.Modules.Extensions.NativeExtensionAssetDefinition>
+    {
+        // 新格式：插件自带地址，id 与内置表不冲突 ⇒ 追加
+        new("asr/qwen3", Optional: false, Name: "Qwen3 ASR", Desc: "语音识别模型",
+            Kind: "data", Size: 812_000_000,
+            Sha256: new string('a', 64),
+            Urls: ["https://example.invalid/qwen3.bin"], OwnerId: "asr"),
+        // 新格式但 id 撞内置表 ⇒ 插件声明优先
+        new("demo/logo.png", Optional: true, Name: "插件版样例", Desc: "插件自己发的",
+            Kind: "data", Size: 1234, Sha256: new string('b', 64),
+            Urls: ["https://example.invalid/logo.png"], OwnerId: "demo-panel"),
+        // 老格式：没有 urls，但内置表认识 ⇒ 不重复、保留内置版本
+        new("demo/logo.png", Optional: true, OwnerId: "legacy"),
+        // 老格式且内置表也不认识 ⇒ 跳过（没地址就下不了），不能变成 unknown
+        new("ghost/nothing", Optional: true, OwnerId: "ghost"),
+    };
+
+    var merged = PluginAssetCatalog.Merge(declared);
+
+    Check("合并后没有重复 id",
+        merged.Select(e => e.Id).Distinct(StringComparer.Ordinal).Count() == merged.Count);
+    Check("插件新声明的资产被追加", merged.Any(e => e.Id == "asr/qwen3"));
+    Check("追加的条目带 owner", merged.First(e => e.Id == "asr/qwen3").OwnerId == "asr");
+    Check("同 id 以插件声明为准", merged.First(e => e.Id == "demo/logo.png").Name == "插件版样例");
+    Check("无地址且内置表不认的声明被丢弃", merged.All(e => e.Id != "ghost/nothing"));
+    Check("内置条目位置不变", merged[0].Id == PluginAssetCatalog.Entries[0].Id);
+
+    var pubJson = System.Text.Json.JsonSerializer.Serialize(
+        merged.Select(PluginAssetCatalog.ToPublic).ToArray());
+    // 默认序列化器不转 camelCase，这里只验字段「在」，命名策略归 worker 的 context 管
+    Check("合并后的投影含 ownerId", pubJson.Contains("OwnerId", StringComparison.OrdinalIgnoreCase));
+    Check("合并后的投影仍不含 url", !pubJson.Contains("https://", StringComparison.OrdinalIgnoreCase));
+}
+
 // ── ⑪ 真机序列化路径（T-130 第一版就是在这里挂的）─────────────────
 //
 // 为什么单独立一段：上面所有断言都是**直接调 C# 方法**，根本不经过 JSON 层。

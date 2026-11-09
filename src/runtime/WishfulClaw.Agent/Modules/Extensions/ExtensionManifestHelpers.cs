@@ -196,6 +196,25 @@ public static partial class ExtensionManifestStore
                 : fallback;
     }
 
+    /// <summary>读 64 位整数（资产 size 用）。数字写成字符串也认，手写清单时更宽容。</summary>
+    private static long ReadLong(JsonElement element, string name, long fallback)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))
+        {
+            return fallback;
+        }
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+        {
+            return number;
+        }
+        if (value.ValueKind == JsonValueKind.String &&
+            long.TryParse(value.GetString(), out var parsed))
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
     private static Dictionary<string, string> ReadStringMap(JsonElement root, string propertyName)
     {
         if (!root.TryGetProperty(propertyName, out var element) || element.ValueKind != JsonValueKind.Object)
@@ -319,6 +338,10 @@ public static partial class ExtensionManifestStore
     // 插件视图 id（S-240）—— 与 tool name 同一套字符规则，便于和 `view:<id>` 之类的键拼接
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex ViewIdRegex();
+
+    // 资产哈希（T-186）—— 只认小写 64 位十六进制；解析时已统一转小写
+    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex Sha256Regex();
 
     private readonly record struct ExtensionState(
         bool Enabled,

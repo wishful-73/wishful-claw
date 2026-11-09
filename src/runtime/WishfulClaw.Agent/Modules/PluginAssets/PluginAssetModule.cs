@@ -174,7 +174,7 @@ public sealed class PluginAssetModule : IWorkerModule
     // ─── 方法实现 ───
 
     private static WorkerResponse Catalog(JsonElement _) =>
-        WorkerResponse.Json(PluginAssetCatalog.Entries.Select(PluginAssetCatalog.ToPublic).ToArray());
+        WorkerResponse.Json(PluginAssetCatalog.Resolve().Select(PluginAssetCatalog.ToPublic).ToArray());
 
     private static WorkerResponse Status(JsonElement parameters) =>
         WorkerResponse.Json(Manager.Status(ReadId(parameters)));

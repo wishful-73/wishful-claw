@@ -29,74 +29,6 @@ using WishfulClaw.Contracts;
 
 namespace WishfulClaw.Agent.Modules.PluginAssets;
 
-/// <summary>内置资产目录的一条。**内置，不做远端热更** —— 路径过期了改表发版。</summary>
-public sealed record PluginAssetCatalogEntry(
-    string Id,
-    string Name,
-    string Desc,
-    string Kind,
-    long Size,
-    string Sha256,
-    IReadOnlyList<string> Urls);
-
-/// <summary>
-/// 内置资产表。与 `src/main/plugins/plugin-asset-catalog.ts` 逐字段一致。
-///
-/// ⚠️ 填表纪律：**size 与 sha256 必须实测**，不许先填估算值。
-/// 假哈希比没有哈希更危险 —— 校验永远失败，用户看到的是「文件损坏」，实际是表的错。
-/// </summary>
-public static class PluginAssetCatalog
-{
-    public static IReadOnlyList<PluginAssetCatalogEntry> Entries { get; } =
-    [
-        new PluginAssetCatalogEntry(
-            Id: "demo/logo.png",
-            Name: "示例资产（基座验收）",
-            Desc: "插件基座验收用的示例文件：点一次就能跑通下载、校验、就绪全程，随时可删。",
-            Kind: "data",
-            Size: 472158,
-            Sha256: "e1c78216baed078fe5507bf3b350b93a0cb9546768c0da3405020752c05999cd",
-            Urls: ["https://wishful-claw.work/logo.png"]),
-        new PluginAssetCatalogEntry(
-            Id: "codegraph/win-x64.zip",
-            Name: "代码图谱",
-            Desc: "代码图谱引擎与语言包（18 种语言），装完即可索引项目、做符号导航与影响分析。",
-            Kind: "binary",
-            Size: 10133006,
-            Sha256: "90c4babfb020408fb5098f6a1b010c85c058ae19a034ea06542a8a791d510ff8",
-            Urls: ["https://github.com/wishful-73/wishful-claw-codegraph/releases/download/codegraph-v1/codegraph-win-x64.zip"]),
-    ];
-
-    /// <summary>目录表 → 渲染端可见投影（**去掉 url / sha256**，插件看不见地址）。</summary>
-    public static PluginAssetPublicEntry ToPublic(PluginAssetCatalogEntry entry) =>
-        new(entry.Id, entry.Name, entry.Desc, entry.Kind, entry.Size);
-
-    public static PluginAssetCatalogEntry? Find(string? id)
-    {
-        var key = (id ?? string.Empty).Trim();
-        if (key.Length == 0) return null;
-        return Entries.FirstOrDefault(e => e.Id == key);
-    }
-
-    /// <summary>
-    /// 资产 id → 落盘相对路径。按命名空间建目录：`asr/qwen3-asr` → `asr/qwen3-asr`。
-    /// 空段丢弃，避免 `a//b` 这种 id 在 Windows 上造出意外层级。
-    /// </summary>
-    public static string ResolveRelativePath(string id) =>
-        string.Join(Path.DirectorySeparatorChar,
-            id.Split('/')
-              .Select(s => s.Trim())
-              .Where(s => s.Length > 0));
-}
-
-/// <summary>目录表对渲染端的投影。**不含 url 与 sha256** —— 插件不该看见真实地址。</summary>
-public sealed record PluginAssetPublicEntry(
-    string Id,
-    string Name,
-    string Desc,
-    string Kind,
-    long Size);
-
 /// <summary>一个资产的状态（形状对齐 `shared/plugin-asset-types.ts`）。</summary>
 public sealed record PluginAssetStatus(
     string Id,
@@ -127,7 +59,11 @@ public sealed class PluginAssetManager
     private const double ProgressMinDelta = 0.05;
 
     private readonly string _rootDir;
-    private readonly IReadOnlyList<PluginAssetCatalogEntry> _catalog;
+    /// <summary>
+    /// 目录提供者。**null 表示走全局目录**（内置表 ∪ 插件清单，T-186）；
+    /// 测试注入固定表时就走注入的那份，不碰磁盘。
+    /// </summary>
+    private readonly IReadOnlyList<PluginAssetCatalogEntry>? _injectedCatalog;
     private readonly HttpClient _http;
     private readonly int _maxConcurrent;
 
@@ -152,8 +88,8 @@ public sealed class PluginAssetManager
     {
         _rootDir = rootDir;
         // 目录表可注入（回归测试用本地表，不联网）。
-        // Electron 版也开了这个口子，否则整条下载链路根本没法离线测。
-        _catalog = catalog ?? PluginAssetCatalog.Entries;
+        // 不注入时走 PluginAssetCatalog.Resolve()：内置表 ∪ 已装插件声明（T-186）。
+        _injectedCatalog = catalog;
         _http = http ?? new HttpClient();
         _maxConcurrent = Math.Max(1, maxConcurrent);
     }
@@ -164,14 +100,15 @@ public sealed class PluginAssetManager
     private string PartPath(string id) => $"{AbsolutePath(id)}.part";
 
     /// <summary>
-    /// 查目录表。**只认注入的那份** —— 回退到内置表会让测试用的 id
+    /// 查目录表。**只认注入的那份或全局目录** —— 回退到内置表会让测试用的 id
     /// 查不到、一律返回 unknown，而现场表现就是「什么都不下载」。
     /// </summary>
     private PluginAssetCatalogEntry? EntryOf(string? id)
     {
         var key = (id ?? string.Empty).Trim();
         if (key.Length == 0) return null;
-        return _catalog.FirstOrDefault(e => e.Id == key);
+        var catalog = _injectedCatalog ?? PluginAssetCatalog.Resolve();
+        return catalog.FirstOrDefault(e => e.Id == key);
     }
 
     /// <summary>正在占着下载槽位的资产数（≤ maxConcurrent）。</summary>

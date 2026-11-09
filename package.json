@@ -16,7 +16,6 @@
     "build:frontend:tauri:map": "node scripts/build-frontend-tauri.mjs --sourcemap",
     "build:worker": "dotnet build src/runtime/WishfulClaw.sln",
     "build:worker:prod": "node scripts/publish-aot-worker.mjs",
-    "pack:codegraph-plugin": "node scripts/pack-codegraph-plugin.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json --composite false",

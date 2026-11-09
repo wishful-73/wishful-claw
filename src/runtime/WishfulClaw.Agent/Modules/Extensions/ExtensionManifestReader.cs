@@ -14,6 +14,66 @@ public static partial class ExtensionManifestStore
 {
     // ── Manifest reading (typed) ──
 
+    /// <summary>
+    /// 汇总所有**已装插件**声明的资产（T-186）。资产目录拿它跟内置表合并。
+    ///
+    /// 不读 `extensions.json` 的启用状态：资产是「主程序共享区的文件」，
+    /// 用户可以先把几百 MB 的模型下好、再启用插件；按启用状态过滤会让
+    /// 「装了但没开」的插件在界面上凭空多出一个「未知 id」。
+    ///
+    /// 单个插件读崩不影响其它插件 —— 坏清单记一条 warn 就跳过，
+    /// 否则一个手写的坏 extension.json 能让整个资产面板空白。
+    /// </summary>
+    public static IReadOnlyList<NativeExtensionAssetDefinition> CollectAssetDeclarations()
+    {
+        var collected = new List<NativeExtensionAssetDefinition>();
+        string root;
+        try
+        {
+            root = ExtensionsDirectory();
+            if (!Directory.Exists(root)) return collected;
+        }
+        catch
+        {
+            return collected;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            var manifestPath = Path.Combine(directory, ExtensionManifestFileName);
+            if (!File.Exists(manifestPath)) continue;
+
+            try
+            {
+                var manifest = ReadManifest(directory);
+                var id = Path.GetFileName(directory);
+                if (!string.Equals(manifest.Id, id, StringComparison.Ordinal))
+                {
+                    // 目录名与 id 不一致 ⇒ 这个目录不是本程序装出来的，跳过
+                    continue;
+                }
+
+                foreach (var asset in manifest.Assets)
+                {
+                    if (!seen.Add(asset.Id))
+                    {
+                        WorkerLog.Warn($"asset id duplicated across extensions id={asset.Id} at={id}");
+                        continue;
+                    }
+                    // 归属插件由这里填，不信清单自报（见 NativeExtensionAssetDefinition.OwnerId）
+                    collected.Add(asset with { OwnerId = id });
+                }
+            }
+            catch (Exception ex)
+            {
+                WorkerLog.Warn($"extension assets skipped id={Path.GetFileName(directory)} error={ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        return collected;
+    }
+
     private static NativeExtensionManifest ReadManifest(string extensionPath)
     {
         var manifestPath = Path.Combine(extensionPath, ExtensionManifestFileName);
@@ -151,7 +211,17 @@ public static partial class ExtensionManifestStore
         return views;
     }
 
-    /// <summary>解析 `assets[]`（S-240）。只有 id 与 optional，URL 归主程序内置表。</summary>
+    /// <summary>
+    /// 解析 `assets[]`。
+    ///
+    /// **T-186 起资产自描述**：插件自己声明 name / desc / kind / size / sha256 / urls，
+    /// 主程序只当通用下载器。老格式 `{ id, optional }` 仍然接受 —— 那种写法没有 urls，
+    /// 目录会回退到内置表按 id 查（迁移期兼容，新插件别这么写）。
+    ///
+    /// 校验只做「能一次说清、错了立刻能发现」的几项：id 唯一、size 非负、
+    /// sha256 是 64 位十六进制、urls 里没有空串。**不联网、不校验文件存在** ——
+    /// 那是下载器运行时的事。
+    /// </summary>
     private static List<NativeExtensionAssetDefinition> ReadAssets(JsonElement root)
     {
         var assets = new List<NativeExtensionAssetDefinition>();
@@ -178,7 +248,56 @@ public static partial class ExtensionManifestStore
                 throw new InvalidOperationException($"duplicate asset id: {id}");
             }
 
-            assets.Add(new NativeExtensionAssetDefinition(id, ReadBool(item, "optional", false)));
+            var size = ReadLong(item, "size", 0);
+            if (size < 0)
+            {
+                throw new InvalidOperationException($"asset \"{id}\" size must not be negative");
+            }
+
+            var sha256 = ReadString(item, "sha256").Trim().ToLowerInvariant();
+            if (sha256.Length > 0 && !Sha256Regex().IsMatch(sha256))
+            {
+                throw new InvalidOperationException($"asset \"{id}\" sha256 must be 64 hex chars");
+            }
+
+            var urls = new List<string>();
+            if (item.TryGetProperty("urls", out var urlsElement) && urlsElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var url in urlsElement.EnumerateArray())
+                {
+                    if (url.ValueKind != JsonValueKind.String)
+                    {
+                        continue;
+                    }
+                    var text = (url.GetString() ?? string.Empty).Trim();
+                    if (text.Length == 0)
+                    {
+                        throw new InvalidOperationException($"asset \"{id}\" urls must not contain empty entries");
+                    }
+                    if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        urls.Add(text);
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException($"asset \"{id}\" url must be http(s): {text}");
+                    }
+                }
+            }
+
+            var name = ReadString(item, "name").Trim();
+            var kind = ReadString(item, "kind").Trim().ToLowerInvariant();
+
+            assets.Add(new NativeExtensionAssetDefinition(
+                id,
+                ReadBool(item, "optional", false),
+                name.Length > 0 ? name : id,
+                ReadString(item, "desc").Trim(),
+                kind.Length > 0 ? kind : "binary",
+                size,
+                sha256,
+                urls));
         }
 
         return assets;

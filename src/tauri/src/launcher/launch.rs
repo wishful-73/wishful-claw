@@ -75,9 +75,71 @@ fn shell_execute(target: &str) -> Result<(), String> {
     }
 }
 
+/// `syscmd:` 命令的分流结果。
+///
+/// **抽成数据而不是直接起进程**，是为了让分流逻辑可测而不用真启动程序 ——
+/// 见 [`classify_system_command`] 的文档。
+#[derive(Debug, PartialEq, Eq)]
+pub enum SysCommand {
+    /// `ms-settings:` / 无特殊形态的 `.exe`：交给 `ShellExecuteW`
+    ShellExecute(String),
+    /// `shell:` 命名空间：交给 `explorer.exe`
+    Explorer(String),
+    /// 带空格：首段当程序、其余整段当一个参数
+    Spawn(String, String),
+    /// `.msc`：交给 `mmc.exe`
+    Mmc(String),
+    /// `.cpl`：交给 `control.exe`
+    ControlPanel(String),
+}
+
+/// 按「命令形态」分流，**纯函数，不启动任何东西**。
+///
+/// ## 为什么要有这个函数
+///
+/// 原来的测试直接调 [`launch_system_command`] 来断言分流命中，结果
+/// **每次 `cargo test` 都真的弹出「设备管理器」和「程序和功能」窗口** ——
+/// `spawn_detached` 是分离进程，注释里那句「测试退出时会被系统回收」是错的。
+///
+/// 分流本来就是纯字符串判断，抽出来以后测试只断言 [`SysCommand`] 变体，
+/// 零副作用。
+///
+/// ## 顺序不能换
+///
+/// `control.exe keyboard` 同时带空格和 `.exe`，必须先判空格。
+pub fn classify_system_command(command: &str) -> Result<SysCommand, String> {
+    if command.is_empty() {
+        return Err("系统命令为空".to_string());
+    }
+    let lowered = command.to_ascii_lowercase();
+
+    if lowered.starts_with("ms-settings") {
+        return Ok(SysCommand::ShellExecute(command.to_string()));
+    }
+    if lowered.starts_with("shell:") {
+        return Ok(SysCommand::Explorer(command.to_string()));
+    }
+    if let Some(space) = command.find(' ') {
+        let program = &command[..space];
+        let rest = command[space + 1..].trim();
+        // 主仓把整段剩余部分当作**一个**参数传（`args: [command.slice(space + 1)]`），
+        // 而不是按空格再拆 —— `rundll32 sysdm.cpl,EditEnvironmentVariables` 就是这么写的，
+        // 再拆一次会把 `EditEnvironmentVariables` 拆坏（虽然只一个词，但同样的写法
+        // 在 `control.exe desk.cpl,,@display` 上就必须保持整段）。
+        return Ok(SysCommand::Spawn(program.to_string(), rest.to_string()));
+    }
+    if lowered.ends_with(".msc") {
+        return Ok(SysCommand::Mmc(command.to_string()));
+    }
+    if lowered.ends_with(".cpl") {
+        return Ok(SysCommand::ControlPanel(command.to_string()));
+    }
+    Ok(SysCommand::ShellExecute(command.to_string()))
+}
+
 /// 启动 `syscmd:` 后面的命令。对应主仓 `app-scan.ts:110`。
 ///
-/// 五条分支按「命令形态」而不是「后缀」分：
+/// 分流规则见 [`classify_system_command`]：
 ///
 /// | 形态 | 处理 | 例子 |
 /// |---|---|---|
@@ -87,38 +149,16 @@ fn shell_execute(target: &str) -> Result<(), String> {
 /// | `.msc` | `mmc.exe` | `devmgmt.msc` |
 /// | `.cpl` | `control.exe` | `appwiz.cpl` |
 /// | 其余 | `ShellExecuteW`（`.exe` 一类） | `regedit.exe` |
-///
-/// 顺序不能换：`control.exe keyboard` 同时带空格和 `.exe`，必须先判空格。
 pub fn launch_system_command(command: &str) -> Result<(), String> {
-    if command.is_empty() {
-        return Err("系统命令为空".to_string());
-    }
-    let lowered = command.to_ascii_lowercase();
-
-    if lowered.starts_with("ms-settings") {
+    match classify_system_command(command)? {
         // 走协议处理器。`shell_execute` 对 URI 同样有效 —— 不要用 `open_external_str`
         // 那个白名单（它只放 http/https/mailto，`ms-settings:` 会被拦掉）。
-        return shell_execute(command);
+        SysCommand::ShellExecute(target) => shell_execute(&target),
+        SysCommand::Explorer(cmd) => spawn_detached("explorer.exe", &[&cmd]),
+        SysCommand::Spawn(program, rest) => spawn_detached(&program, &[&rest]),
+        SysCommand::Mmc(cmd) => spawn_detached("mmc.exe", &[&cmd]),
+        SysCommand::ControlPanel(cmd) => spawn_detached("control.exe", &[&cmd]),
     }
-    if lowered.starts_with("shell:") {
-        return spawn_detached("explorer.exe", &[command]);
-    }
-    if let Some(space) = command.find(' ') {
-        let program = &command[..space];
-        let rest = command[space + 1..].trim();
-        // 主仓把整段剩余部分当作**一个**参数传（`args: [command.slice(space + 1)]`），
-        // 而不是按空格再拆 —— `rundll32 sysdm.cpl,EditEnvironmentVariables` 就是这么写的，
-        // 再拆一次会把 `EditEnvironmentVariables` 拆坏（虽然只一个词，但同样的写法
-        // 在 `control.exe desk.cpl,,@display` 上就必须保持整段）。
-        return spawn_detached(program, &[rest]);
-    }
-    if lowered.ends_with(".msc") {
-        return spawn_detached("mmc.exe", &[command]);
-    }
-    if lowered.ends_with(".cpl") {
-        return spawn_detached("control.exe", &[command]);
-    }
-    shell_execute(command)
 }
 
 /// 在资源管理器里定位一个文件（T-176 `launcher:open-hit` 的 `reveal=true`）。
@@ -170,21 +210,63 @@ mod tests {
         assert!(error.contains("目标不存在"), "实际: {error}");
     }
 
-    /// `.msc` / `.cpl` 分流：这两条是纯字符串判断，可以在不起进程的前提下测。
+    /// 分流规则：只断言 [`SysCommand`] 变体，**一个进程都不起**。
     ///
-    /// 断言方式是「不吃到 `ShellExecuteW` 那条路」—— 那两个后缀如果不被拦住，
-    /// `ShellExecuteW` 对不存在的 `.msc` 会返回错误码，而我们这里只关心**分流是否命中**，
-    /// 所以用一个存在的系统文件（`devmgmt.msc` 一定在 `System32`）。
+    /// ## 这条测试的前身踩过大坑
+    ///
+    /// 原版直接调 `launch_system_command("appwiz.cpl")` 来「验证分流命中」，
+    /// 而 `launch_system_command` 会真的 `spawn_detached("control.exe", ["appwiz.cpl"])`。
+    /// 于是**每次 `cargo test` 都弹出「程序和功能」和「设备管理器」窗口**，
+    /// 注释里「测试退出时会被系统回收」是错的 —— 分离进程不吃父进程生命周期。
+    ///
+    /// 分流本来就是纯字符串判断，没有任何理由真启动。以后加分支也只断言变体。
     #[test]
-    fn msc_and_cpl_are_dispatched_without_shell_execute() {
-        // 这两个文件在标准 Windows 上一定存在；不存在时跳过断言（不是本意要测的东西）。
-        if Path::new("C:\\Windows\\System32\\devmgmt.msc").exists() {
-            // 用不存在的 mmc.exe 名字也照样能起（mmc 在 PATH 里）——
-            // 这里只看 `Result`，起起来的进程会在测试退出时被系统回收。
-            let _ = launch_system_command("devmgmt.msc");
-        }
-        if Path::new("C:\\Windows\\System32\\appwiz.cpl").exists() {
-            let _ = launch_system_command("appwiz.cpl");
-        }
+    fn system_commands_are_classified_without_spawning() {
+        use SysCommand::*;
+
+        assert_eq!(classify_system_command("").unwrap_err(), "系统命令为空");
+
+        assert_eq!(
+            classify_system_command("ms-settings:display").unwrap(),
+            ShellExecute("ms-settings:display".to_string())
+        );
+        assert_eq!(
+            classify_system_command("shell:AppsFolder").unwrap(),
+            Explorer("shell:AppsFolder".to_string())
+        );
+        // 带空格的先判，所以 `control.exe keyboard` 命中 Spawn 而不是 .exe 兜底
+        assert_eq!(
+            classify_system_command("control.exe keyboard").unwrap(),
+            Spawn("control.exe".to_string(), "keyboard".to_string())
+        );
+        // 剩余整段当一个参数，不再按空格拆
+        assert_eq!(
+            classify_system_command("rundll32 sysdm.cpl,EditEnvironmentVariables").unwrap(),
+            Spawn(
+                "rundll32".to_string(),
+                "sysdm.cpl,EditEnvironmentVariables".to_string()
+            )
+        );
+        assert_eq!(
+            classify_system_command("control.exe desk.cpl,,@display").unwrap(),
+            Spawn("control.exe".to_string(), "desk.cpl,,@display".to_string())
+        );
+        assert_eq!(
+            classify_system_command("devmgmt.msc").unwrap(),
+            Mmc("devmgmt.msc".to_string())
+        );
+        assert_eq!(
+            classify_system_command("appwiz.cpl").unwrap(),
+            ControlPanel("appwiz.cpl".to_string())
+        );
+        // 后缀判断不分大小写
+        assert_eq!(
+            classify_system_command("APPWIZ.CPL").unwrap(),
+            ControlPanel("APPWIZ.CPL".to_string())
+        );
+        assert_eq!(
+            classify_system_command("regedit.exe").unwrap(),
+            ShellExecute("regedit.exe".to_string())
+        );
     }
 }

@@ -958,3 +958,43 @@ Telegram  Missing required config: Bot Token must be provided
 差点误判「完全没覆盖」——实际在 `launcher/file_search/mod.rs`。
 **判功能入口要按目录递归查。**
 
+## 21:30 T-202 `cargo test` 弹「程序和功能」：测试制造了真实副作用
+
+用户报「电脑总是自己打开程序和功能页面」。不是脚本失控，是**我们自己的单测**。
+
+### 根因
+
+`launcher/launch.rs` 的 `msc_and_cpl_are_dispatched_without_shell_execute` 直接调生产函数：
+
+```rust
+let _ = launch_system_command("devmgmt.msc");   // → spawn_detached("mmc.exe", ...)
+let _ = launch_system_command("appwiz.cpl");    // → spawn_detached("control.exe", ...)
+```
+
+`spawn_detached` 是分离启动，`Child` 都丢了，**分离进程不吃父进程生命周期** ——
+原注释「测试退出时会被系统回收」完全说错。于是每跑一次 `cargo test` 就弹一次窗。
+
+### 修法：把纯判定从起进程里抽出来
+
+- 新增 `pub enum SysCommand { ShellExecute, Explorer, Spawn, Mmc, ControlPanel }`
+- 新增 `pub fn classify_system_command(&str) -> Result<SysCommand, String>`，**不碰进程、不碰文件系统**
+- `launch_system_command` 改为 `match classify_system_command(...)?`，分流顺序逐条等价
+- 测试改成断言变体，10 条断言零副作用
+
+同类排查：全 `src/tauri/src` 扫单测，无其它真起进程/真开窗口的用例
+（`launch("C:\definitely\not\here.exe")` 在起进程前就返回 `Err`）。
+
+### 验证
+
+| 命令 | 结果 |
+|---|---|
+| `cargo test --bin wishful-work launcher::launch` | 3 passed / 0 failed / 0.00s，**不弹窗** |
+| `cargo test --bin wishful-work` | **461 passed / 0 failed / 1 ignored**，1.05s，**不弹窗** |
+| `cargo check --bin wishful-work` | 通过，仅存量 `desktop::input::cursor_position` dead_code |
+
+### 教训
+
+**测试可以断言副作用的存在，但不能制造真实的副作用。**
+分流/路由/判定这类逻辑一律抽成返回数据的纯函数，进程、网络、文件系统调用留在薄 shell 里，不进单测。
+这个毛病之前在别的地方也犯过 —— 以后写测试先问一句「这条断言会不会真启动什么」。
+

@@ -800,10 +800,16 @@ fn main() {
                             child: *mut std::ffi::c_void,
                             out: isize,
                         ) -> i32 {
-                            let mut buf = [0u16; 64];
-                            let n = GetClassNameW(child, buf.as_mut_ptr(), 64);
+                            // T-185：`GetClassNameW` 在缓冲区不够时返回**所需长度**，
+                            // 不是「实际写入长度」。直接 `&buf[..n]` 就是越界读，
+                            // 越界到堆上会写坏相邻块 —— 这正是 `0xc0000374` 的形态。
+                            // 先夹到缓冲区大小再切片。
+                            const CAP: usize = 64;
+                            let mut buf = [0u16; CAP];
+                            let n = GetClassNameW(child, buf.as_mut_ptr(), CAP as i32);
                             if n > 0 {
-                                let name = String::from_utf16_lossy(&buf[..n as usize]);
+                                let len = (n as usize).min(CAP);
+                                let name = String::from_utf16_lossy(&buf[..len]);
                                 if name == "Chrome_RenderWidgetHostHWND" {
                                     *(out as *mut *mut std::ffi::c_void) = child;
                                     return 0; // 找到即停
@@ -932,6 +938,15 @@ fn main() {
                     let hwnd_usize = hwnd_ptr as usize;
                     window.with_webview(move |platform| {
                         let controller = platform.controller();
+                        // 存 `Box<ICoreWebView2Controller>` 并把裸指针交给 subclass。
+                        //
+                        // T-185 查过这里：`controller()` 返回的是 COM 接口的**引用计数克隆**
+                        // （wry `lib.rs:2381` `self.controller.clone()`），所以指针本身不会悬垂；
+                        // `into_raw` 之后没有 `from_raw` 确实泄漏一个 Box + 一份 COM 引用，
+                        // 但建窗只跑一次、泄漏量恒定，**不是堆损坏的来源**。
+                        // 结论记在这里，避免下次又从头查一遍；没有改动是因为改了要处理
+                        // 释放时机（subclass 至今没有 RemoveWindowSubclass 的落点），
+                        // 收益（几十字节）远小于改错的风险。
                         let data = Box::into_raw(Box::new(controller)) as usize;
                         unsafe {
                             SetWindowSubclass(

@@ -560,3 +560,51 @@ accelerators: ['Alt+Space'] → shortcutRegistered: false   ← 已还原
 
 **没验到的**：`exit 8` + 进程已在跑这条路径要弄坏 IPC 才能构造，
 靠单测和代码路径保证。已记在 T-184 §六，别当成已实证。
+
+## 13:05 T-185 堆损坏：修掉一个确定的越界读，崩溃本身仍未复现
+
+### 找到的真缺陷：`GetClassNameW` 越界读
+
+`main.rs` 的 `find_render_host`（T-062 清残留 hover 用）：
+
+```rust
+let mut buf = [0u16; 64];
+let n = GetClassNameW(child, buf.as_mut_ptr(), 64);
+if n > 0 {
+    let name = String::from_utf16_lossy(&buf[..n as usize]);   // ← 越界
+}
+```
+
+**`GetClassNameW` 缓冲区不够时返回「所需长度」，不是「实际写入长度」**
+（与多数 Win32 字符串 API 相反）。类名超 63 字符时 `n > 64`，
+`&buf[..n]` 读越界，`from_utf16_lossy` 再遍历那片越界内存 ——
+读到堆上相邻块的元数据就够触发 `0xc0000374`。
+
+修法一行：`let len = (n as usize).min(CAP);`。
+
+**但要诚实**：这条路径只在「恢复窗口」时跑，跟「启动 80 秒无交互就崩」的时机对不上。
+它是真越界、该修，但**大概率不是这次崩溃的真凶**。
+
+### 查过并排除的两处
+
+| 嫌疑 | 结论 |
+|---|---|
+| `Box::into_raw(Box::new(controller))` 泄漏 | **不是**。wry `lib.rs:2381` 返回的是 COM 引用计数克隆，指针不悬垂；建窗只跑一次，泄漏恒定几十字节。注释已写进代码，下次别再查 |
+| subclass id 冲突 | **不冲突**。wry 用 `WM_USER+0x64` / `WM_USER+0x66`，我们是 `0x60061` |
+
+### 回归：T-061 没被修坏
+
+用 Win32 真机执行最小化 → 3 s → 恢复，视口日志：
+
+```json
+{"minW":1440,"minH":940,"now":{"w":1440,"h":940},"resizeEvents":1}
+```
+
+**只有一条记录** —— 全程页面没收到 `resize`，bounds 冻结逻辑完好。
+
+### 状态
+
+- `cargo test` **424 通过**
+- 转储已配（`DumpType=2` 落 `.wishful-claw/crashdumps`），两次重启都没再崩
+- 本机没有 `cdb` / `gflags`，下次复现得先装 WinDbg 才能拿堆栈
+- **崩溃本身：未复现、未定位。T-185 保持 🔧 部分修复，不许当已修**

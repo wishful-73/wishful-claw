@@ -32,6 +32,7 @@ mod git;
 mod http;
 mod image;
 mod image_generate;
+mod launcher;
 mod log;
 mod login_item;
 mod main_window_config;
@@ -513,6 +514,8 @@ fn main() {
             let clipboard_dir = data_dir.clone();
             // T-177：主窗口快捷键配置同样是「读盘要在 move 之前」。
             let main_window_dir = data_dir.clone();
+            // T-175：快捷启动配置，同一个理由。
+            let launcher_dir = data_dir.clone();
 
             app.manage(AppState {
                 worker,
@@ -527,6 +530,8 @@ fn main() {
                 sidecar: Arc::new(sidecar::Slot::new()),
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
                 main_window: main_window_config::Store::load(&main_window_dir),
+                launcher: launcher::Store::load(&launcher_dir),
+                launcher_index: launcher::Index::new(),
             });
 
             // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──

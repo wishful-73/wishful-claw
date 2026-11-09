@@ -88,6 +88,16 @@ pub struct AppState {
     /// （那份有 `maxItems` / `maxDays`，这份有 `hideWindowOnLaunch`）。
     /// 合并成一个结构只会让两边都开始忽略自己不认识的字段。
     pub main_window: crate::main_window_config::Store,
+    /// 快捷启动配置（T-175，设置 → 快捷键 → **快速搜索**）。
+    ///
+    /// 又要一份而不是塞进上面两个：这份有 `customApps` / `launchHistory` /
+    /// Everything 路径四个槽位，与那两份字段完全不相交。
+    pub launcher: crate::launcher::Store,
+    /// 快捷启动的应用索引（T-175）。
+    ///
+    /// 放 AppState 而不是做成 `static`：索引带 5 分钟缓存与失效标记，
+    /// 一份进程级实例就够，但放 `static` 会在单测里跨用例串味。
+    pub launcher_index: crate::launcher::Index,
 }
 
 /// 线上的编码方式，由通道名后缀决定。
@@ -585,6 +595,14 @@ async fn dispatch(
     // 也必须是**同步段**：`add_child` 自己要跑一次主线程往返，放在 async 里没有好处；
     // 它内部已经有同步等回执。
     if let Some(result) = crate::pane::handle(app, state, channel, &args) {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // 快捷启动（T-175）：`launcher:*` 共 21 条，壳本地全实现。
+    // **必须早于兜底** —— 否则会被猜成 `launcher/get-config`，worker 零注册，
+    // 渲染层把 `{error}` 当配置对象读，设置页空白且按快捷键无反应，日志无异常。
+    // 也早于 `local_channel`：这里要读写 `state.launcher` / `state.launcher_index`，
+    // 那两个字段只有本模块认识，塞进 `local_channel` 会让那个匹配臂继续变长。
+    if let Some(result) = crate::launcher::handle(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
     if let Some(result) = local_channel(app, state, channel, &args) {

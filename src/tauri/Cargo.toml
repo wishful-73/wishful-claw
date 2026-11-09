@@ -47,6 +47,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_HiDpi",
+    # T-175：快捷启动用 `ShellExecuteW` 打开 `.lnk` / `.exe` / `ms-settings:`。
+    # 不能用 `Command::new` —— `.lnk` 不是可执行映像，只有交给 shell 才等价于双击。
+    "Win32_UI_Shell",
 ] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -88,6 +91,16 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # T-037：截图按**内容哈希**取名（对齐 `screenshot-dir.ts`），同一帧重复捕获落同一个文件。
 # 已在依赖树里（tauri-plugin-* 间接引入），加进来不多一个下载。
 sha2 = "0.10"
+# T-175：快捷启动的拼音匹配。
+#
+# 主仓用的是 npm 的 `pinyin-pro`（`app-scan.ts:11`、`app-list.ts:11`），它给
+# 「微信 → weixin / wx」。壳侧原来完全没有这个能力，只能命中英文名 —— 中文应用的
+# 拼音搜索是启动器的主要用法，缺了等于一半搜不到。
+#
+# 选 `pinyin`（mozillazg/rust-pinyin）而不是 `pinyin-pro` 等价物：它把拼音表编进
+# 二进制、零运行期依赖，`plain` 特性直接给「无调全拼」和「首字母」两种形态，
+# 正好对应主仓的 `pinyinFull` / `pinyinInitials` 两个字段。
+pinyin = "0.11"
 
 [profile.release]
 lto = true

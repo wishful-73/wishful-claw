@@ -423,3 +423,48 @@ format!("{} {}", app_path, args)   // 路径不带引号
 status 大写 `DEMO-PANEL` 也能认（lowercase 归一化生效）→ close → list 空、status 为 `null`。
 
 门禁：`cargo test` 345 通过（+8 条新单测）、typecheck 三配置 0 错、`npm test` 120/120。
+
+## 11:50 T-175 快捷启动：渲染层早就在，缺的只有壳侧的索引和窗口
+
+21 条通道里做了 14 条，7 条（文件搜索 + Everything 探测）按需求单留给 T-176 ——
+但**占位必须现在就接**，理由不是「顺手」，是渲染层一挂载就无条件调其中 3 条
+（`main.tsx:374-379`），一条不接整片 Promise 就打日志报错。
+
+### 索引：`.lnk` 不解析，直接交给 ShellExecuteW
+
+需求单原计划用 `lnk` crate 解析目标路径。实现时换判断：**启动器只要「能启动」，
+不需要目标路径**。`ShellExecuteW` 直接吃 `.lnk`，还自动保住快捷方式自带的工作目录和参数
+—— 换成 `rundll32 url.dll,FileProtocolHandler` 就会丢，某些需要工作目录的程序会起不来。
+
+拼音排序用 `pinyin` 0.11（渲染层的 `pinyin-pro` 在壳侧用不上）。实测 `zhi` 能命中
+`HMS Core 设置`（全拼 `shezhi` + 首字母 `sz` 双路），`notepad` 命中 `Notepad++`。
+
+### 快捷启动默认键位 `Alt+Space` 在本机直接注册失败
+
+日志原文：`HotKey already registered`。不是 bug —— 是 `Alt+Space` 被 Windows 系统菜单
+或常驻程序占了。这恰好把「注册失败必须回显」这条验收点逼出来了：
+
+```
+accelerators: ['Alt+Space'] → shortcutRegistered: false
+accelerators: ['Alt+F9']    → shortcutRegistered: true
+accelerators: ['Alt+Space'] → shortcutRegistered: false   ← 已还原
+```
+
+**打包前得把默认键位换掉**，否则用户装完按不出来。记入 T-176 前置。
+
+### 两个容易被当 bug 的现象（别重复排查）
+
+| 现象 | 真相 |
+|---|---|
+| `launch` 成功但 `launchHistory` 还是空 | 只记索引里认识的条目（对齐主仓 `ipc.ts:88-89`），裸路径如 `calc.exe` 本来就不记。先 `search` 拿到 `.lnk` 再 `launch` 就会记 |
+| 配置里 `everythingExePath` 有值、status 却 `detected:false` | 那是 dev 数据目录继承的历史值，本刀 status 三条一律诚实回 false，两者不冲突 |
+
+### 验收
+
+13 条通道逐条 CDP 打过来全 `ok`；`launcher:launch notepad.exe` 真的把记事本拉起来了
+（测试后已关闭进程）。门禁：`cargo test` **373 通过**、typecheck 三配置 0 错、
+`npm test` **120/120**。
+
+> 本轮踩的坑记一笔：验证时 `cargo` 产物比源码旧了 13 分钟（exe 11:26 / 源码 11:39），
+> 差点在**没含新代码的壳**上做端到端。判据是比 `Get-Item` 的 `LastWriteTime`，
+> 不是「进程在跑就行」。

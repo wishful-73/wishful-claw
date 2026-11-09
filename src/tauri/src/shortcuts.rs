@@ -22,14 +22,17 @@ use crate::bridge::AppState;
 
 /// 本次注册的结果。
 ///
-/// 拆成两块而不是一个 bool：主窗口面板要回 `shortcutRegistered` 给渲染层
-/// （主仓 `MainWindowConfigUpdateResult`），而剪贴板那边只需要日志。
+/// 拆成三块而不是一个 bool：每个面板都要回自己的 `shortcutRegistered` 给渲染层
+/// （主仓 `MainWindowConfigUpdateResult` / `launcher:update-config`），
+/// 而剪贴板那边只需要日志。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ApplyResult {
     /// 剪贴板面板的键位全部注册成功（空列表算成功）。
     pub clipboard_ok: bool,
     /// 主窗口的键位全部注册成功（空列表 / 总开关关闭算成功）。
     pub main_window_ok: bool,
+    /// 快捷启动的键位全部注册成功（空列表 / 总开关关闭算成功）。
+    pub launcher_ok: bool,
 }
 
 /// 按两份当前配置重新注册全部快捷键。
@@ -46,6 +49,7 @@ pub fn apply(app: &AppHandle) -> ApplyResult {
         return ApplyResult {
             clipboard_ok: false,
             main_window_ok: false,
+            launcher_ok: false,
         };
     };
 
@@ -79,9 +83,22 @@ pub fn apply(app: &AppHandle) -> ApplyResult {
         crate::tray::toggle_main_window(app);
     });
 
+    // T-175：快捷启动。默认 `Alt+Space`（有默认值，与主窗口相反 ——
+    // 启动器没键位等于没功能，见 `launcher/config.rs` 模块头）。
+    let launcher = state.launcher.config();
+    let launcher_list = if launcher.enabled {
+        launcher.accelerators.clone()
+    } else {
+        Vec::new()
+    };
+    let launcher_ok = register_toggle(app, &launcher_list, "launcher", |app| {
+        crate::launcher::toggle_from_shortcut(app);
+    });
+
     ApplyResult {
         clipboard_ok,
         main_window_ok,
+        launcher_ok,
     }
 }
 

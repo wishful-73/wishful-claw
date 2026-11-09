@@ -1,18 +1,22 @@
 # Tauri 壳可用性验收实测
 
-> 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 本仓 `wishful-work`
-> 量具：`scripts/probes/` 下 6 个探针，全部走 CDP 真实调用（不是静态扫描）
+> 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 19:10 补三条真写链路
+> 本仓 `wishful-work`
+> 量具：`scripts/probes/` 下 10 个探针，全部走 CDP 真实调用（不是静态扫描）
 > 目标对齐：兄弟原话「我本质上是希望我电脑能用当前项目打包的版本」
 
 ## 0. 一句话结论
 
 **主链路可以用了。** 发消息 → 建会话 → 模型调用 → 回复落库，端到端跑通；
-skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜索 全部有真实响应。
+skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜索 / 定时任务 / MCP 全部有真实响应。
+
+**不只是「通道在」。三个面板跑了完整写闭环**：定时任务建→改→删、终端真起 PTY 看到回显、
+MCP 配置加→查→删，全部通过且自清理干净（§3.6）。
 
 **两条挂在「等时间」名下的老账已经结了**：T-185 堆损坏 6 次启动零崩（越界读就是根因）、
 T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）。
 
-**还差的是「真凭证」**：8 个渠道全 `stopped`、MCP 0 个 server、SSH 0 条连接 ——
+**还差的是「真凭证」**：8 个渠道全 `stopped`、SSH 0 条连接 ——
 不是功能没做，是库里没数据可连。这些只能等你配了 key 才能验。
 
 ---
@@ -32,8 +36,13 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 | 9 | 内存 | 同上 | 正常 | managed 8.6 → 8.8 MB，LOH 0.5 MB |
 | 10 | T-185 崩溃 | `.wishful-claw/notes/t185-crashrate.ps1` | **6/6 存活** | 对照历史 3/7 崩 |
 | 11 | T-040 闲置淘汰 | `session-evict-probe.mjs` | **三条判据全中** | `reason=idle` 有日志 |
+| 12 | 剪贴板增强 | `clipboard-panel-runtime.mjs` | **5/5** | 26 条历史，开合真实生效 |
+| 13 | 面板只读面 | `panels-runtime.mjs` | **8/8** | cron / MCP / 终端 / 内置浏览器 |
+| 14 | **cron 写闭环** | `cron-roundtrip.mjs` | **11/11** | 建 → 查 → 改 → 删，规则对象未双重编码 |
+| 15 | **终端写闭环** | `terminal-roundtrip.mjs` | **5/5** | 真起 PTY，回显命中 `__probe_ok__*` |
+| 16 | **MCP 配置闭环** | `mcp-roundtrip.mjs` | **9/9** | 加 → 查 → 重复拒 → 删，args 数组原样往返 |
 
-**合计 61 项探测，0 个真异常。**（2 项「预期失败」是探针故意喂无效路径，见 §4）
+**合计 84 项探测，0 个真异常。**（3 项「预期失败」是探针故意喂无效路径 / 已知零调用方通道，见 §3.4 / §3.6）
 
 ---
 
@@ -153,6 +162,72 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 壳侧只写剪贴板、要用户自己按 —— 因为缺 `previousForegroundWindow` 追踪
 （`clipboard_window.rs:20-25` 有说明）。要补得先记「面板显示前的那个窗口」，见 §5 后续项。
 
+### 3.6 三条真写链路闭环（只读探针证明不了的部分）
+
+只读通道返回「数组 0」有两种可能：真的是空，或者根本写不进去。所以这三个面板
+各跑了一圈**建 → 查 → 改 → 删**，而且每条都在结尾复查「条数回到起点」。
+
+#### 3.6.1 定时任务 `cron-roundtrip.mjs` — 11/11
+
+| 环节 | 结果 |
+|---|---|
+| `cron:add` | 返回 `{jobId, name, schedule, success}` |
+| `cron:list` 条数 | 0 → 1 → 0 |
+| `schedule` 类型 | **对象**，`kind=every every=3600000` |
+| `name` 往返 | 原样读回，中文没乱码 |
+| `cron:toggle` | `enabled=false` 生效 |
+| `cron:delete` | 成功，默认列表回到 0 条 |
+| 软删墓碑 | `includeDeleted:true` 下仍可查回 |
+
+**`schedule` 是对象这条最值得记**：`cron.rs` 头部注释专门写了双重编码的坑 ——
+写入时若把 `schedule` 自己 `to_string()` 再交给 worker，库里存成
+`"{\"kind\":...}"`，渲染层 `schedule.kind` 永远 `undefined`，
+**自动化页会静默显示不出规则**。这次实测确认没踩。
+
+**两个探针自身的坑（记在脚本注释里了）**：
+① `cron:add` 返回字段是 `jobId` 不是 `id`，第一版按 `id` 取值拿到空 → 建了却没删；
+② `cron:delete` 是**软删除**，用 `includeDeleted:true` 复查条数会得出「删了没生效」的假结论。
+
+**顺带发现**：dev 库里已经攒了 **7 条 `deleted` 墓碑**。`cron:delete` 不做物理清理，
+`includeDeleted:true` 一律能捞到。不影响功能（默认列表是干净的），但库会一直长。
+
+#### 3.6.2 终端 `terminal-roundtrip.mjs` — 5/5
+
+| 环节 | 结果 |
+|---|---|
+| `terminal:create` | 返回 `term-c80b0dbf-…` |
+| `terminal:get` | 能取回会话快照 |
+| 回显 | **`__probe_ok_*` 真出现在 buffer 里** |
+| `terminal:kill` | `{success:true}` |
+| 活动会话数 | 0 → 0，无残留 |
+
+这条比其它都重要：终端整块转发 sidecar（`terminal.rs`），
+**sidecar 起不来也只会表现为 `terminal:list` 回空数组**，看着跟「没有终端」一模一样。
+真起一个 PTY 看到回显，才算证明 `node-pty` 在纯 Node 下能加载。
+
+#### 3.6.3 MCP 配置 `mcp-roundtrip.mjs` — 9/9
+
+| 环节 | 结果 |
+|---|---|
+| `mcp:add` | `{success:true}`，`id/name/command/args/enabled` 全落盘 |
+| 读回保真 | `command="node"`、`args=["-e","process.exit(0)"]` 数组没被压成字符串 |
+| 重复 id | **被拒**：`Server with this ID already exists` |
+| `mcp:remove` | 成功，列表 0 → 0 |
+
+只验**配置层**。`mcp:connect` 一类要真起子进程连 server，没有真 server 可连时验不出东西，
+反而会留一个活着的 stdio 子进程 —— 所以故意不碰。
+
+#### 3.6.4 一条「看着像缺口，其实不是」
+
+`panels-runtime.mjs` 里 `cron:runs` 回 `运行历史读取尚未实现`。
+**这不是功能缺失**：渲染层自动化页读运行历史走的是
+`window.api.workerRequest('db/cron-runs-list')`（`AutomationPage.tsx:60`），
+**绕过壳通道直连 worker**。`cron:runs` 在本仓零调用点，`cron.rs:57` 里明确列为已知范围。
+探针用 `expectFail` 标成 `·`（不计失败），同时**真的去调了 `db/cron-runs-list`** —— 那条通，回数组。
+
+同一类情况还有 `commands:load`：主仓 `src/main/index.ts:384` 的 `commands:list` 就是
+`async () => []`，`commands:load` 主仓压根没注册。**壳与主仓一致**，不是我们的锅，不补。
+
 ---
 
 ## 4. 本轮修掉的两个「量具自己有病」
@@ -181,17 +256,18 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 | 项 | 原因 | 谁能让它动 |
 |---|---|---|
 | 8 个渠道真实收发 | 全部 `stopped`，库里没有真凭证 | 你配一个渠道的 token |
-| MCP server 连接 | `mcp:list` 0 条，没有可连的 server | 你配一个 MCP server |
+| MCP server 连接 | 配置层已验（§3.6.3），连接要有真 server | 你配一个 MCP server |
 | SSH 真实连接 | 0 条连接记录 | 你加一条真主机 |
-| 终端 PTY 交互 | 本轮只验到通道存在 | 点开底栏终端敲一条命令 |
 | LOH 长时间堆积 | 短测看不到（本轮 LOH 全程 0.5 MB） | 挂机数小时 |
 | T-190 自动更新 | 发布源还没定 | 决策 |
 | T-195 渠道出站媒体 | 功能增强，依赖真实渠道 | 同第 1 行 |
+| 打包版（非 dev）全量验收 | 本轮全在 dev 壳上跑 | 出一版安装包后复跑 §7 |
 
 ~~T-185 `STATUS_HEAP_CORRUPTION`~~ → **已定性，见 §6.1**
 ~~T-040 闲置淘汰（2 小时 + 上限 8 条）~~ → **已实测触发，见 §6.2**
+~~终端 PTY 交互~~ → **已真跑命令看回显，见 §3.6.2**
 
-**剩下的没有一项是「代码没写」。** 前 4 项缺数据，后 2 项缺时间或决策。
+**剩下的没有一项是「代码没写」。** 前 3 项缺凭证，中间两项缺时间，最后一项缺一次打包验证。
 
 ---
 
@@ -265,11 +341,18 @@ node scripts/probes/subsystem-parity-check.mjs       # skills / 插件 / 渠道
 node scripts/probes/six-chains-runtime.mjs           # 六主链
 node scripts/probes/ssh-panel-runtime.mjs            # SSH 面板
 node scripts/probes/aux-window-runtime.mjs           # 辅助窗口
+node scripts/probes/clipboard-panel-runtime.mjs      # 剪贴板增强
+node scripts/probes/panels-runtime.mjs               # cron / MCP / 终端 / 浏览器（只读）
+node scripts/probes/cron-roundtrip.mjs               # 定时任务写闭环（自清理）
+node scripts/probes/terminal-roundtrip.mjs           # 终端真跑命令（自清理）
+node scripts/probes/mcp-roundtrip.mjs                # MCP 配置写闭环（自清理）
 node scripts/probes/mem-under-load.mjs 9334          # 发一条消息 + 内存采样（会真调模型）
 ```
 
 **只有 `mem-under-load.mjs` 会产生副作用**（真发消息、真调模型）。
-其余 5 个只读，或只在无效输入下探存在性。
+三个 `*-roundtrip` 会写库，但结尾无条件删除并复查条数归位，名字统一带 `__probe__` 前缀 ——
+万一中途崩了，列表里一眼认得出，脚本下次启动也会先清残留。
+其余 7 个只读，或只在无效输入下探存在性。
 
 ### 7.1 T-040 闲置淘汰（需要单独的壳）
 

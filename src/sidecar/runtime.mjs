@@ -30,15 +30,15 @@
  * 之后所有回包都解不出来，且报错发生在很远的地方。
  */
 
-import { registerBuiltInChannelProviders } from '../main/channels/register-providers'
-import { readChannelPlugins } from '../main/channels/channel-config-store'
-import { ChannelManager } from '../main/channels/channel-manager'
-import { handleChannelAutoReply, setPluginManager } from '../main/channels/auto-reply'
-import { startFeishuInstall, pollFeishuInstall } from '../main/channels/providers/feishu/feishu-install'
+import { registerBuiltInChannelProviders } from '../host/channels/register-providers'
+import { readChannelPlugins } from '../host/channels/channel-config-store'
+import { ChannelManager } from '../host/channels/channel-manager'
+import { handleChannelAutoReply, setPluginManager } from '../host/channels/auto-reply'
+import { startFeishuInstall, pollFeishuInstall } from '../host/channels/providers/feishu/feishu-install'
 import { bindBridge } from './native-worker-shim.mjs'
 import { startBridge } from './main.mjs'
-import { setActiveChannelManager } from '../main/ipc/channel-handlers/channel-handler-utils'
-import { executeChannelSpecificPluginTool } from '../main/ipc/channel-handlers'
+import { setActiveChannelManager } from '../host/ipc/channel-handlers/channel-handler-utils'
+import { executeChannelSpecificPluginTool } from '../host/ipc/channel-handlers'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
@@ -274,7 +274,7 @@ export const runtimeHandlers = {
    * （`channel-plugin-handlers.ts:139-170`）+ `sendChannelMessage`（`:91-137`）
    * 逐条对齐。
    *
-   * **为什么不 import 主仓那两个函数**：它们在 `src/main/ipc/channel-handlers/`
+   * **为什么不 import 主仓那两个函数**：它们在 `src/host/ipc/channel-handlers/`
    * 里，一 import 就会把整条 IPC 注册链（连带 `electron` 的窗口 API）
    * 拖进 sidecar。这里只复刻那 4 个分支 —— 每条依赖都在 `channels/` 内部。
    *

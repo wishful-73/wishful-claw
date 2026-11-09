@@ -28,7 +28,7 @@
  *
  * 用法: node scripts/probes/ipc-gap-scan.mjs [--json] [--verbose]
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -46,6 +46,10 @@ const JSON_MODE = process.argv.includes('--json')
 const log = JSON_MODE ? () => {} : (...args) => console.log(...args)
 
 function walk(dir, exts, out = []) {
+  // T-170：目录可能整个不存在（`src/main` 已随 Electron 退场删除）。量具是**诊断工具**，
+  // 遇到缺目录应当降级为「这一维扫不到」，而不是整份报告崩掉 —— 崩掉会让上游守卫
+  // 报成「量具坏了」，把「本仓没有这一层」误诊成「代码有问题」。
+  if (!existsSync(dir)) return out
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
     const st = statSync(full)
@@ -200,27 +204,30 @@ for (const { rel, source } of rendererFiles) {
   }
 }
 
-// ── 3.5 主仓（Electron）侧痕迹 ──────────────────────────────────────────────
+// ── 3.5 宿主侧痕迹 ──────────────────────────────────────────────────────────
 //
-// 「渲染层有调用方」只证明**界面上点得到**，不证明 Electron 版真能跑。
+// 「渲染层有调用方」只证明**界面上点得到**，不证明壳侧真能跑。
 //
 // 反例已经踩到：`process:list` / `process:kill` / `process:write` 的三个调用点
-// 实实在在位于 `background-process-slice.ts`，但 `src/main` 和 `src/runtime`
-// 里**一条实现都没有** —— 全仓只出现在 `channels.ts` 常量表和路由表里。
-// 照这类缺口去补实现，等于给一个谁也不知道该管什么的通道发明语义。
+// 实实在在位于 `background-process-slice.ts`，但宿主侧**一条实现都没有** ——
+// 全仓只出现在 `channels.ts` 常量表和路由表里。照这类缺口去补实现，等于给一个
+// 谁也不知道该管什么的通道发明语义。
 //
-// 判据刻意保守，只说「主仓侧有痕迹」，不说「主仓有实现」：
+// 判据刻意保守，只说「宿主侧有痕迹」，不说「宿主有实现」：
 //
-//   1. `src/main/**/*.ts` 出现该 channel 的字面量
+//   1. `src/host/**/*.ts` 出现该 channel 的字面量（渠道运行时 + 其 IPC handler）
 //   2. `src/runtime/**/*.cs` 出现 `ns/sub` 形态（worker 的 method 名）
 //
-// 为什么不再加「常量引用」一条：主进程也用局部常量注册
+// T-170：这一维原来扫 `src/main`（Electron 主进程）。本仓已删除该目录，宿主实现在
+// Rust 壳（由 `rustHandles()` 判覆盖）与 `src/host` 的渠道运行时之间，所以改扫后者。
+//
+// 为什么不再加「常量引用」一条：宿主侧也用局部常量注册
 // （`ipcMain.handle(ASSET_STATUS, …)`），而那些常量**不在** renderer 的
 // `channels.ts` 里，无从反查。硬凑会引入一堆假阳性 —— 宁可把结论标成「未见痕迹」。
 //
 // 反过来，`:` → `/` 也不能无条件换形：`plugin:exec` 对应 worker 的
 // `plugin/exec`，但 `mcp:list` 在 worker 里根本没有（主仓主进程直接读文件）。
-const mainFiles = walk(join(root, 'src/main'), ['.ts', '.tsx'])
+const mainFiles = walk(join(root, 'src/host'), ['.ts', '.tsx'])
 const mainSrc = mainFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
 const mainLiterals = new Set()
 for (const m of mainSrc.matchAll(/['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/g)) {

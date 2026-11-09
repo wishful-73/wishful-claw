@@ -11,7 +11,7 @@ import {
   DropdownMenuSubTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import type { CommandCatalogItem } from '@renderer/lib/commands/command-loader'
-import { WISHFUL_CLAW_DATA_DIR_NAME } from '@shared/data-dir'
+import { WISHFUL_WORK_DATA_DIR_NAME } from '@shared/data-dir'
 
 interface CommandsSubmenuProps {
   commands: CommandCatalogItem[]
@@ -48,7 +48,7 @@ export function CommandsSubmenu({
           ) : commands.length === 0 ? (
             <div className="px-2 py-4 text-center text-xs text-muted-foreground">
               <p>{t('skills.noCommands')}</p>
-              <p className="mt-1 text-[10px] opacity-70">{`~/${WISHFUL_CLAW_DATA_DIR_NAME}/commands/`}</p>
+              <p className="mt-1 text-[10px] opacity-70">{`~/${WISHFUL_WORK_DATA_DIR_NAME}/commands/`}</p>
             </div>
           ) : (
             commands.map((command) => (

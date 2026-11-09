@@ -10,7 +10,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger
 } from '@renderer/components/ui/dropdown-menu'
-import { WISHFUL_CLAW_DATA_DIR_NAME } from '@shared/data-dir'
+import { WISHFUL_WORK_DATA_DIR_NAME } from '@shared/data-dir'
 import type { SkillItem } from './types'
 
 interface SkillsSubmenuProps {
@@ -48,7 +48,7 @@ export function SkillsSubmenu({
           ) : visibleSkills.length === 0 ? (
             <div className="px-2 py-4 text-center text-xs text-muted-foreground">
               <p>{t('skills.noSkills')}</p>
-              <p className="mt-1 text-[10px] opacity-70">{`~/${WISHFUL_CLAW_DATA_DIR_NAME}/skills/`}</p>
+              <p className="mt-1 text-[10px] opacity-70">{`~/${WISHFUL_WORK_DATA_DIR_NAME}/skills/`}</p>
             </div>
           ) : (
             visibleSkills.map((skill) => (

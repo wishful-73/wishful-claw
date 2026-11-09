@@ -1,13 +1,41 @@
-export const WISHFUL_CLAW_DATA_DIR_NAME = '.wishful-claw'
+/**
+ * 本仓（wishful-work）正式版的数据目录名（T-168）。
+ *
+ * 与主仓 `.wishful-claw` **物理隔离**：两套壳指向同一目录时，本仓的 DDL 迁移会改写
+ * 主仓那份真实会话库。三端（Rust 壳 / sidecar / C# worker）必须用同一个名字，
+ * 否则 env 没传到的那些路径会各自落回各自的默认值。
+ */
+export const WISHFUL_WORK_DATA_DIR_NAME = '.wishful-work'
+
+/**
+ * 主仓（wishful-claw）正式版的数据目录名 —— **不归本仓管，只是要认出来并拒绝写入**。
+ *
+ * 单独一个常量是必须的：本仓默认名改成 `.wishful-work` 之后，守卫若还拿默认名比对，
+ * 主仓正式库就整条漏网了。
+ */
+export const MAIN_REPO_DATA_DIR_NAME = '.wishful-claw'
+
 export const WISHFULCLAW_DATA_DIR_ENV = 'WISHFULCLAW_DATA_DIR'
 // T-053（2026-11-05）：实验仓显示名带 Work，与主仓正式版在任务栏 / Alt-Tab 区分。
-// **数据目录名不动**（下面那行）—— 改名只影响进程/窗口辨识，不动落盘位置。
 export const WISHFUL_CLAW_DISPLAY_NAME = 'Wishful Work'
 export const WISHFUL_CLAW_DEV_DISPLAY_NAME = 'Wishful Work (开发版)'
 
-/** 默认全局数据目录名：打包版 `.wishful-claw`，dev 实例 `.wishful-claw-dev`。 */
+/** 默认全局数据目录名：打包版 `.wishful-work`，dev 实例 `.wishful-work-dev`。 */
 export function dataDirName(isPackaged: boolean): string {
-  return isPackaged ? WISHFUL_CLAW_DATA_DIR_NAME : `${WISHFUL_CLAW_DATA_DIR_NAME}-dev`
+  return isPackaged ? WISHFUL_WORK_DATA_DIR_NAME : `${WISHFUL_WORK_DATA_DIR_NAME}-dev`
+}
+
+/**
+ * 这个目录名是不是「生产库」—— 非打包实例一律不许落进去。
+ *
+ * 两个都算：本仓自己的 `.wishful-work`，以及主仓的 `.wishful-claw`。
+ */
+export function isProtectedDataDirName(leaf: string): boolean {
+  const a = leaf.toLowerCase()
+  return (
+    a === WISHFUL_WORK_DATA_DIR_NAME.toLowerCase() ||
+    a === MAIN_REPO_DATA_DIR_NAME.toLowerCase()
+  )
 }
 
 /**
@@ -65,12 +93,12 @@ function lastSegment(value: string): string {
 /**
  * 非打包构建是否会污染一份已有的生产库（S-293）。
  *
- * 为什么只在「显式配置」时判：非打包构建的**默认**目录是 `.wishful-claw-dev`，
+ * 为什么只在「显式配置」时判：非打包构建的**默认**目录是 `.wishful-work-dev`，
  * 那里有 `index.db` 是它自己写的，拦它等于拦掉正常开发。
  *
  * 两级：
- * - **block** —— 显式指向的目录末段就是生产目录名（`.wishful-claw`）且已有库。这是
- *   「拿生产库开发」，没有任何合理解释，直接拒绝启动。
+ * - **block** —— 显式指向的目录末段就是生产目录名（本仓 `.wishful-work` 或主仓
+ *   `.wishful-claw`）且已有库。这是「拿生产库开发」，没有任何合理解释，直接拒绝启动。
  * - **warn** —— 显式指向其它已存在且带库的目录。可能是用户自己的第二份库，放行但记日志。
  */
 export function assessDataDirRisk(
@@ -83,7 +111,7 @@ export function assessDataDirRisk(
   if (!probe.exists || !probe.hasDatabase) return { level: 'ok', reason: null }
 
   const target = lastSegment(decision.value)
-  if (target === WISHFUL_CLAW_DATA_DIR_NAME) {
+  if (isProtectedDataDirName(target)) {
     return {
       level: 'block',
       reason:

@@ -170,7 +170,7 @@ async function main() {
   // ── 1b. sidecar 运行时（T-157）──
   //
   // 壳找的是**构建产物** `src/sidecar/dist/runtime.mjs`，不是源码。不重打的话，
-  // 改了 `src/sidecar/*.mjs` 或 `src/main/channels/**` 都不会生效，跑的还是旧 bundle ——
+  // 改了 `src/sidecar/*.mjs` 或 `src/host/channels/**` 都不会生效，跑的还是旧 bundle ——
   // 症状是「代码明明改了，行为没变，日志里连新方法都没注册」，极难自查。
   // 打一次约 40ms，不值得省。
   if (noBuild) {

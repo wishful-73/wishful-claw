@@ -1,5 +1,5 @@
 /**
- * `src/main/window-ipc.ts` 的替身（T-155）。
+ * `src/host/window-ipc.ts` 的替身（T-155）。
  *
  * ## 为什么需要它
  *

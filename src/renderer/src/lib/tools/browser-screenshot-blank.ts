@@ -1,3 +1,4 @@
+import type { WebviewElement } from '@renderer/types/webview'
 import type { NativeImageLike } from './browser-webview-helpers'
 
 /**
@@ -79,7 +80,7 @@ const UNRENDERED_DOCUMENT_PROBE = `(() => {
  * 这是个诊断增强，不能让它自己变成新的报错源。
  */
 export async function detectBlankScreenshotWarning(
-  webview: Electron.WebviewTag,
+  webview: WebviewElement,
   nativeImage: NativeImageLike
 ): Promise<string | null> {
   if (!isViewportNearlyBlank(nativeImage)) return null

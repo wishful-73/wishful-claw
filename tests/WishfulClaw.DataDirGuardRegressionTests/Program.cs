@@ -147,7 +147,7 @@ var fakeProduction = Path.Combine(
 
     var rootLine = stdout.Split('\n').FirstOrDefault(l => l.StartsWith("ROOT="))?.Substring(5).Trim();
     Check(
-        "dev 身份 + 生产路径 ⇒ 改写为 .wishful-claw-dev",
+        "dev 身份 + 本仓生产库 ⇒ 改写为 .wishful-work-dev",
         rootLine is not null &&
         rootLine.EndsWith(WishfulClawPaths.DevDataDirName, StringComparison.OrdinalIgnoreCase),
         $"ROOT={rootLine}");
@@ -175,6 +175,33 @@ var fakeProduction = Path.Combine(
         rootLine is not null &&
         rootLine.EndsWith(WishfulClawPaths.DevDataDirName, StringComparison.OrdinalIgnoreCase),
         $"ROOT={rootLine} exit={code}");
+}
+
+// ②b 主仓正式库：本仓非 prod 实例同样不许落进去。
+//
+// 这条是 T-171 的核心 —— 把「本仓默认名」和「主仓正式库名」拆成两个常量之后，
+// 守卫必须**两个都认**，否则改掉默认名就把主仓整个漏出去了。
+{
+    var mainRepo = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        WishfulClawPaths.MainRepoDataDirName);
+    var env = new Dictionary<string, string>
+    {
+        ["WISHFULCLAW_PROBE_MODE"] = "root",
+        ["WISHFULCLAW_INSTANCE_KIND"] = "dev",
+        ["WISHFULCLAW_DATA_DIR"] = mainRepo
+    };
+    env["WISHFULCLAW_ALLOW_SHARED_DATA_DIR"] = "";
+
+    var (code, stdout, _) = RunChild(env);
+    var rootLine = stdout.Split('\n').FirstOrDefault(l => l.StartsWith("ROOT="))?.Substring(5).Trim();
+
+    Check(
+        "dev 身份 + 主仓正式库 .wishful-claw ⇒ 必须改写到本仓 dev 目录",
+        code == 0 &&
+        rootLine is not null &&
+        rootLine.EndsWith(WishfulClawPaths.DevDataDirName, StringComparison.OrdinalIgnoreCase),
+        $"ROOT={rootLine}");
 }
 
 // ④ 逃生舱：显式放行后不再改写
@@ -222,6 +249,6 @@ var fakeProduction = Path.Combine(
 }
 
 Console.WriteLine();
-var total = 10;
+var total = 11;
 Console.WriteLine(failures == 0 ? $"passed: {total}, failed: 0" : $"passed: {total - failures}, failed: {failures}");
 return failures == 0 ? 0 : 1;

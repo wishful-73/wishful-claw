@@ -1,3 +1,4 @@
+import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, RefreshCw, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -47,9 +48,9 @@ export function FreeChatPage(): React.JSX.Element {
   // 站点清单的配置入口就在这一页：工具栏右侧的齿轮。
   const [sitesDialogOpen, setSitesDialogOpen] = useState(false)
 
-  const webviewsRef = useRef(new Map<string, Electron.WebviewTag>())
+  const webviewsRef = useRef(new Map<string, WebviewElement>())
   // ref 回调按站点缓存：内联箭头函数每次 render 都是新引用，会让 React 反复 detach/attach。
-  const refCallbacksRef = useRef(new Map<string, (node: Electron.WebviewTag | null) => void>())
+  const refCallbacksRef = useRef(new Map<string, (node: WebviewElement | null) => void>())
 
   const { openIds, activeId } = tabs
   const openIdSet = useMemo(() => new Set(openIds), [openIds])
@@ -86,10 +87,10 @@ export function FreeChatPage(): React.JSX.Element {
     }
   }, [activeId])
 
-  const getRefCallback = (siteId: string): ((node: Electron.WebviewTag | null) => void) => {
+  const getRefCallback = (siteId: string): ((node: WebviewElement | null) => void) => {
     const cached = refCallbacksRef.current.get(siteId)
     if (cached) return cached
-    const callback = (node: Electron.WebviewTag | null): void => {
+    const callback = (node: WebviewElement | null): void => {
       if (node) webviewsRef.current.set(siteId, node)
       else webviewsRef.current.delete(siteId)
     }
@@ -197,7 +198,7 @@ export function FreeChatPage(): React.JSX.Element {
             <webview
               key={site.id}
               {...webviewProps}
-              ref={getRefCallback(site.id) as React.Ref<Electron.WebviewTag>}
+              ref={getRefCallback(site.id) as React.Ref<WebviewElement>}
               src={site.url}
               className={cn('absolute inset-0 size-full', site.id !== activeId && 'invisible')}
             />

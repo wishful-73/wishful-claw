@@ -1,3 +1,4 @@
+import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useRef } from 'react'
 import type { BrowserDeviceMode } from '@shared/browser-device-presets'
 import {
@@ -6,7 +7,7 @@ import {
 } from '@renderer/lib/browser/apply-browser-device'
 
 export interface UseBrowserDeviceEmulationOptions {
-  webviewRef: React.MutableRefObject<Electron.WebviewTag | null>
+  webviewRef: React.MutableRefObject<WebviewElement | null>
   mode: BrowserDeviceMode
   customViewport: { width: number; height: number } | null
   desktopUserAgent: string
@@ -14,7 +15,7 @@ export interface UseBrowserDeviceEmulationOptions {
 
 export interface BrowserDeviceEmulationApi {
   /** 挂到 handleWebviewRef 的 dom-ready：只补仿真，不 reload */
-  syncOnReady: (webview: Electron.WebviewTag) => void
+  syncOnReady: (webview: WebviewElement) => void
   /** 用户重复点同一设备时手动重放 */
   reapply: () => void
 }
@@ -34,7 +35,7 @@ export function useBrowserDeviceEmulation(
     height: number | null
   } | null>(null)
 
-  const syncOnReady = useRef((webview: Electron.WebviewTag): void => {
+  const syncOnReady = useRef((webview: WebviewElement): void => {
     const latest = latestRef.current
     void syncBrowserDeviceEmulation({
       webview,

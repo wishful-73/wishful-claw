@@ -18,6 +18,19 @@ const expect = [
   ['log:read-file', false, '同上'],
   ['log:cleanup', false, '同上'],
 ]
+// 缺口段有两种排版，都要认：
+//   `[main] fs:read-file   (3 处)`      ← 宿主侧有痕迹（`mainSideTrace` 非空）
+//   `  fs:read-file         3 处  ...`  ← 宿主侧未见痕迹
+//
+// 旧正则只写了 `\n<channel>\s+(\d+ 处)` 一种，两种实排版都对不上 —— 于是所有
+// 「缺口 = true」的期望恒判 false。这种守卫坏掉比没有更糟：它会让真缺口静默通过。
+function inGapSection(channel) {
+  const esc = channel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    `\\n\\s*(?:\\[[a-z]+\\]\\s*)?${esc}\\s+(?:\\(\\d+ 处\\)|\\d+ 处)`
+  ).test(out)
+}
+
 let pass = 0, fail = 0
 for (const [ch, want, why] of expect) {
   if (want === 'out') {
@@ -26,9 +39,9 @@ for (const [ch, want, why] of expect) {
     ok ? pass++ : fail++
     continue
   }
-  const inGapSection = new RegExp(`\\n${ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\(\\d+ 处\\)`).test(out)
-  const ok = inGapSection === want
-  console.log((ok ? 'PASS' : 'FAIL') + `  ${ch} 缺口=${inGapSection} 期望=${want} — ${why}`)
+  const found = inGapSection(ch)
+  const ok = found === want
+  console.log((ok ? 'PASS' : 'FAIL') + `  ${ch} 缺口=${found} 期望=${want} — ${why}`)
   ok ? pass++ : fail++
 }
 

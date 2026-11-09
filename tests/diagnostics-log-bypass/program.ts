@@ -31,7 +31,7 @@ import {
   setLogMinLevel,
   getLogMinLevel,
   writeDiagnosticLog
-} from '../../src/main/lib/logger'
+} from '../../src/host/lib/logger'
 
 // `WISHFULCLAW_DATA_DIR` 必须在**第一次写日志之前**设好。
 // logger 的 `logDir` 是惰性初始化的（首次 `getLogDir()` 才解析），所以放在

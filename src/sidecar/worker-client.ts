@@ -1,7 +1,7 @@
 /**
  * worker-client.ts —— sidecar 用的 worker 客户端（T-150 步骤 1）。
  *
- * 为什么不用 Electron 版 `src/main/lib/native-worker.ts`：
+ * 为什么不用 Electron 版 `src/host/lib/native-worker.ts`：
  * 那个文件把「协议层」和「Electron 主进程集成」揉在一起 —— 它 import
  * `electron`、`window-ipc`、`settings-store`、`data-dir`。sidecar 是独立进程，
  * 这些都是包袱。

@@ -109,13 +109,23 @@ public static class WishfulClawDataDir
     ///
     /// 改写结果只影响本次进程，不回写环境变量 —— 环境变量是调用方的，不该被下游改。
     /// </summary>
+    /// <summary>
+    /// 这个目录名是不是「生产库」—— 非 prod 实例一律不许落进去。
+    ///
+    /// 两个都算：本仓自己的 <c>.wishful-work</c>（改了 schema 会影响打包版用户），
+    /// 以及主仓的 <c>.wishful-claw</c>（那是别人的真实会话库，本仓更不该碰）。
+    /// </summary>
+    private static bool IsProtectedDataDirName(string leaf) =>
+        string.Equals(leaf, WishfulClawPaths.DataDirName, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(leaf, WishfulClawPaths.MainRepoDataDirName, StringComparison.OrdinalIgnoreCase);
+
     private static string RedirectIfProductionDataDir(string resolved)
     {
         if (EffectiveInstanceKind == InstanceKindProd) return resolved;
         if (IsAllowedSharedDataDir()) return resolved;
 
         var trimmed = resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!string.Equals(Path.GetFileName(trimmed), WishfulClawPaths.DataDirName, StringComparison.OrdinalIgnoreCase))
+        if (!IsProtectedDataDirName(Path.GetFileName(trimmed)))
             return resolved;
 
         var parent = Path.GetDirectoryName(trimmed);
@@ -133,7 +143,8 @@ public static class WishfulClawDataDir
     /// <summary>
     /// 非 <c>prod</c> 实例解析到<b>生产库</b>时直接终止进程（T-051）。
     ///
-    /// 判据只看一件事：路径末段是不是生产的 <c>.wishful-claw</c>。
+    /// 判据只看一件事：路径末段是不是生产目录名（本仓 <c>.wishful-work</c>
+    /// 或主仓 <c>.wishful-claw</c>）。
     /// 不做「文件里有没有 index.db」之类的探盘 —— 那种判据在库还没建时不生效，
     /// 而第一次写入恰恰是建库、破坏已经开始。末段比对是纯字符串判断，永远生效。
     ///
@@ -144,10 +155,10 @@ public static class WishfulClawDataDir
         if (EffectiveInstanceKind == InstanceKindProd) return;
         if (IsAllowedSharedDataDir()) return;
 
-        // 末段比对要容忍尾部分隔符（`...\.wishful-claw\`）
+        // 末段比对要容忍尾部分隔符（`...\.wishful-work\`）
         var trimmed = resolved.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var leaf = Path.GetFileName(trimmed);
-        if (!string.Equals(leaf, WishfulClawPaths.DataDirName, StringComparison.OrdinalIgnoreCase))
+        if (!IsProtectedDataDirName(leaf))
             return;
 
         Console.Error.WriteLine(
@@ -175,7 +186,7 @@ public static class WishfulClawDataDir
     }
 
     /// <summary>
-    /// 项目级数据目录名（S-223）。打包版是 <c>.wishful-claw</c>，dev 实例是 <c>.wishful-claw-dev</c>，
+    /// 项目级数据目录名（S-223）。打包版是 <c>.wishful-work</c>，dev 实例是 <c>.wishful-work-dev</c>，
     /// 由主进程算好后经环境变量注入，避免 worker 自己判 <c>app.isPackaged</c>（它看不到）。
     /// 与全局的 <see cref="Root"/> 无关 —— 那个永远带 <c>-dev</c> 后缀的是用户目录，不是这里。
     /// </summary>
@@ -196,11 +207,11 @@ public static class WishfulClawDataDir
     /// The project-local data directory — <c>{workingFolder}/{ProjectDirName}</c> — created on first use
     /// and hidden on Windows. Returns the directory so callers can combine their own subfolder onto it.
     ///
-    /// 打包版是 <c>.wishful-claw</c>，dev 实例是 <c>.wishful-claw-dev</c>（见 <see cref="ProjectDirName"/>），
+    /// 打包版是 <c>.wishful-work</c>，dev 实例是 <c>.wishful-work-dev</c>（见 <see cref="ProjectDirName"/>），
     /// 这样开发时跑出来的状态不会写进用户正式项目的那份目录。
     ///
     /// Hidden matters because this directory sits inside the user's own repository: a visible
-    /// <c>.wishful-claw</c> among their sources reads as clutter, and what the agent keeps in it
+    /// <c>.wishful-work</c> among their sources reads as clutter, and what the agent keeps in it
     /// (plans, notes, status, goals) is working state rather than project content. Unix hides it for
     /// free via the leading dot; Windows needs the attribute set explicitly.
     ///

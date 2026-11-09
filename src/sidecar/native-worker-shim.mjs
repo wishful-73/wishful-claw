@@ -3,8 +3,8 @@
  *
  * ## 它替换什么
  *
- * `src/main/lib/native-worker.ts` 在 Electron 主进程里负责「拉起 worker 子进程 +
- * 命名管道握手 + 请求路由」。渠道运行时（`src/main/channels/`）有 **10 处**
+ * `src/host/lib/native-worker.ts` 在 Electron 主进程里负责「拉起 worker 子进程 +
+ * 命名管道握手 + 请求路由」。渠道运行时（`src/host/channels/`）有 **10 处**
  * 调用它，全部是同一个形态：
  *
  * ```ts
@@ -25,7 +25,7 @@
  *
  * ## 怎么接
  *
- * 本文件在打包时**别名掉** `src/main/lib/native-worker`（见
+ * 本文件在打包时**别名掉** `src/host/lib/native-worker`（见
  * `scripts/build-sidecar.mjs`）。`channels/` 那 10 个调用点一个字都不用改。
  *
  * `request()` 的实现就是往壳发一帧 `kind:"call"`，壳用

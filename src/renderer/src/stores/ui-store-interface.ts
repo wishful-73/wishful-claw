@@ -1,5 +1,6 @@
 // Extracted from ui-store.ts — UIStore interface definition
 
+import type { WebviewElement } from '@renderer/types/webview'
 import type React from 'react'
 import type {
   AppMode,
@@ -178,7 +179,7 @@ export interface UIStore {
 
   // Browser panel (session-scoped state)
   browserStatesBySession: Record<string, BrowserPanelSessionState | undefined>
-  browserWebviewRefsBySession: Record<string, React.RefObject<Electron.WebviewTag | null> | null | undefined>
+  browserWebviewRefsBySession: Record<string, React.RefObject<WebviewElement | null> | null | undefined>
   browserUrl: string
   setBrowserUrl: (url: string, sessionId?: string | null, projectId?: string | null) => void
   browserLoading: boolean
@@ -191,10 +192,10 @@ export interface UIStore {
   setBrowserCanGoForward: (can: boolean, sessionId?: string | null, projectId?: string | null) => void
   browserErrorInfo: BrowserErrorInfo | null
   setBrowserErrorInfo: (info: BrowserErrorInfo | null, sessionId?: string | null, projectId?: string | null) => void
-  browserWebviewRef: React.RefObject<Electron.WebviewTag | null> | null
+  browserWebviewRef: React.RefObject<WebviewElement | null> | null
   getBrowserState: (sessionId?: string | null, projectId?: string | null) => BrowserPanelSessionState
   patchBrowserState: (sessionId: string | null | undefined, patch: Partial<BrowserPanelSessionState>, projectId?: string | null) => void
-  setBrowserWebviewRef: (ref: React.RefObject<Electron.WebviewTag | null> | null, sessionId?: string | null, projectId?: string | null) => void
+  setBrowserWebviewRef: (ref: React.RefObject<WebviewElement | null> | null, sessionId?: string | null, projectId?: string | null) => void
   /** 一次性写入设备模式与自定义视口（避免两次 set 触发两次副作用） */
   setBrowserDevice: (
     device: { mode: BrowserDeviceMode; customViewport: { width: number; height: number } | null },
@@ -312,7 +313,7 @@ export interface UIStore {
   ensureTerminalTab: () => void
   ensureFilesTab: (sessionId?: string | null) => void
   ensureSummaryTab: (sessionId?: string | null) => void
-  getBrowserWebviewRef: (sessionId?: string | null, projectId?: string | null) => React.RefObject<Electron.WebviewTag | null> | null
+  getBrowserWebviewRef: (sessionId?: string | null, projectId?: string | null) => React.RefObject<WebviewElement | null> | null
   openBrowserTab: (
     url?: string,
     sessionId?: string | null,

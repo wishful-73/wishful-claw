@@ -1,4 +1,4 @@
-import { WISHFUL_CLAW_DATA_DIR_NAME } from '@shared/data-dir'
+import { WISHFUL_WORK_DATA_DIR_NAME } from '@shared/data-dir'
 
 /**
  * 项目级数据目录名（S-223）：打包版 `.wishful-claw`，dev 实例 `.wishful-claw-dev`。
@@ -12,4 +12,4 @@ import { WISHFUL_CLAW_DATA_DIR_NAME } from '@shared/data-dir'
  * 不必逐个判空。
  */
 export const PROJECT_DATA_DIR_NAME: string =
-  window.api?.projectDirName ?? WISHFUL_CLAW_DATA_DIR_NAME
+  window.api?.projectDirName ?? WISHFUL_WORK_DATA_DIR_NAME

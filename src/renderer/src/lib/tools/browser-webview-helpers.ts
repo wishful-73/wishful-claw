@@ -1,3 +1,4 @@
+import type { WebviewElement } from '@renderer/types/webview'
 import {
   isPromiseLike,
   isWebviewConnected,
@@ -6,7 +7,7 @@ import {
 import { useUIStore } from '../../stores/ui-store'
 import type { ToolContext } from './tool-types'
 
-type ElectronWebview = Electron.WebviewTag
+type BrowserWebview = WebviewElement
 
 /** Minimal type for Electron nativeImage returned by webview.capturePage() */
 export interface NativeImageLike {
@@ -17,13 +18,13 @@ export interface NativeImageLike {
   getSize(): { width: number; height: number }
 }
 
-function getWebview(ctx?: ToolContext): ElectronWebview | null {
+function getWebview(ctx?: ToolContext): BrowserWebview | null {
   const ref = useUIStore.getState().getBrowserWebviewRef(ctx?.sessionId)
   const webview = ref?.current ?? null
   return isWebviewConnected(webview) ? webview : null
 }
 
-function requireWebview(ctx?: ToolContext): ElectronWebview {
+function requireWebview(ctx?: ToolContext): BrowserWebview {
   const webview = getWebview(ctx)
   if (!webview) {
     throw new Error('No attached browser view is available. Use BrowserNavigate first.')
@@ -32,9 +33,9 @@ function requireWebview(ctx?: ToolContext): ElectronWebview {
 }
 
 async function runWebviewCommand<T>(
-  webview: ElectronWebview,
+  webview: BrowserWebview,
   action: string,
-  command: (webview: ElectronWebview) => MaybePromise<T>
+  command: (webview: BrowserWebview) => MaybePromise<T>
 ): Promise<T> {
   if (!isWebviewConnected(webview)) {
     throw new Error(`Browser view is not attached while trying to ${action}.`)
@@ -44,7 +45,7 @@ async function runWebviewCommand<T>(
   return isPromiseLike<T>(result) ? await result : result
 }
 
-async function waitForLoad(webview: ElectronWebview, timeoutMs = 30000): Promise<void> {
+async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<void> {
   return new Promise<void>((resolve) => {
     if (!isWebviewConnected(webview)) {
       resolve()
@@ -74,7 +75,7 @@ async function waitForLoad(webview: ElectronWebview, timeoutMs = 30000): Promise
 async function waitForWebview(
   ctx?: ToolContext,
   maxWaitMs = 5000
-): Promise<ElectronWebview | null> {
+): Promise<BrowserWebview | null> {
   const start = Date.now()
   while (Date.now() - start < maxWaitMs) {
     const webview = getWebview(ctx)
@@ -89,7 +90,7 @@ async function waitForWebview(
 // RightPanel), so this normally hits the fast path. If it is missing — e.g. the
 // browser tab was never created for this session — we launch it in the background
 // (without stealing the UI) using the last known URL so the tool can still run.
-async function ensureAttachedWebview(ctx: ToolContext): Promise<ElectronWebview> {
+async function ensureAttachedWebview(ctx: ToolContext): Promise<BrowserWebview> {
   const existing = getWebview(ctx)
   if (existing) return existing
 
@@ -155,7 +156,7 @@ function acquireBrowserLease(sessionId?: string | null): () => void {
 }
 
 export {
-  type ElectronWebview,
+  type BrowserWebview,
   acquireBrowserLease,
   getWebview,
   requireWebview,

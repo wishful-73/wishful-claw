@@ -878,3 +878,66 @@ alias、插件、4 个 HTML 入口一个不少，独有的只剩 Electron 主进
 
 **唯一失败是既有项**：`守卫:IPC量具自检` 报 `ssh:fs:read-file-binary` / `process:kill` / `mcp:connect` 三条缺口。
 `git stash` 回改动前跑同一守卫 → 同样 9 通过 / 3 失败 ⇒ 与本次无关。守卫在正确报告已知缺口，不是回归。
+
+### 08:04 T-170：Electron 连根拔除，本仓只剩 Tauri 壳
+
+原话：「我们主仓又不会删掉。所以当前仓库你说的 Electron 相关都不成立。本仓库需要全面去除跟 Electron 相关的东西」
+
+**被否掉的是 T-169 的保留理由**：`src/main` 189 文件是「参考实现 + 测试对象」。
+主仓不会删，参考实现去看主仓即可；留着它带来的实际代价是——`data-dir.ts` 至今写着主仓的库名，
+`electron` 依赖让 typecheck 通过而运行时根本不存在。**留着就一直是污染源。**
+
+**边界是量出来的，不是猜的**：`scan-closure.mjs` 的传递闭包 90 个文件，sidecar 刚需 60 / 仅测试 30 / 无引用 99。
+关键事实：137 个测试套件里 **0 个** import `electron` 包，24 个只是经相对路径 import 纯逻辑 ⇒「测试需要 electron 类型」不成立。
+
+**结构**：`src/main` → `src/host`（先移到 `src/runtime/main` 再移出，因为 `src/runtime` 是 C# 树），
+剪到 63 文件；6 处 `import ... from electron` 全部改走新建的 `src/host/host-api.ts`。
+`BrowserWindow` 构造函数直接抛错而不是静默返回 null —— 微信扫码登录缺口（T-160）必须响，不能装死。
+
+**依赖**：`npm install` **removed 194 packages**。`node_modules` 只剩一个 `electron*` 目录：
+`electron-to-chromium` —— 那是 **browserslist 的数据源**（和 caniuse-lite 同性质），不是 Electron。
+第一次清理时误删它，dev 壳直接白屏（`Cannot find module electron-to-chromium/versions`）。
+**判据应该是「谁的 dependencies 声明了它」，不是「名字里有没有 electron」。**
+
+| 验证 | 结果 |
+|---|---|
+| typecheck 三套 | ✅ exit=0（electron 包物理不存在） |
+| `npm test` | **120/120** |
+| build-sidecar | 65 模块 / 237.3 KB |
+| dev 壳 | `wishful-work.exe` + 本仓 Release worker，650 DOM |
+
+**仍挂账**：`window.electron` 由壳自己的 `shim/api-shim.js` 注入（`bridge.rs:3`），不是 Electron 残留。
+渲染层 13 处历史调用点裸用它，改名 `window.host` 要同时动 shim 与 13 个调用点，独立需求。
+
+### 09:10 T-171：数据目录名三层对齐，拆开「本仓默认名」与「主仓正式库名」
+
+**根因不是笔误，是一个常量背了两个语义。**
+
+T-168 只改了 Rust 壳一层（`.wishful-work*`），TS 与 C# 两层还写着 `.wishful-claw*`。
+Rust 壳在 spawn 前显式 `set_var` 喂子进程，所以正常路径上兜底不生效——**这个「无事」依赖单点**。
+任何绕过壳直接跑 worker 的路径（测试 / 探针 / `dotnet run`）都会落回主仓正式库。2026-11-05 连踩两次就是它。
+
+危险在于：C# 的 `DataDirName` 既当「本仓默认名」又当「守卫要拦的主仓库名」。
+**直接改默认名会顺手把守卫拆掉** —— 改名后它再也认不出 `.wishful-claw`。所以必须拆：
+
+```
+DataDirName         = ".wishful-work"     // 本仓默认
+DevDataDirName      = ".wishful-work-dev"
+MainRepoDataDirName = ".wishful-claw"     // 只用来认出来并拒绝
+```
+
+改写目标统一是 `.wishful-work-dev`，**不再**改写到 `.wishful-claw-dev` —— 那还是主仓的地盘。
+
+**测试既加了新用例也留了旧锚点**：新增「显式指向 `.wishful-work` 也必须 block」（TS）和
+「dev 身份指向 `.wishful-claw` 必须被改写」（C#）；主仓 `.wishful-claw` 那几条拦截用例原样保留，
+它们正是验证「改名没把守卫拆掉」的锚点。
+
+| 验证 | 结果 |
+|---|---|
+| data-dir | 22 checks（原 21 + 1） |
+| project-dir | 5 checks |
+| DataDirGuard（C#） | 11 passed（原 10 + 1） |
+| `npm test` | **120/120** |
+| dev 壳 | `dbPath=...\.wishful-work-dev\index.db`、`provider kept=13`、`projectDirName=.wishful-work-dev` |
+
+正式版 `C:\Program Files\WishfulClaw` 6 个进程全程没碰。

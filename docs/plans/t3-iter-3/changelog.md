@@ -852,3 +852,29 @@ T-189 指出了一个**统计口径缺陷**，这个要记住：
 dev 库攒了 **7 条 cron 墓碑**（`deleted=1`，无物理清理）。默认列表干净，功能无影响。
 **主仓同源行为**，壳侧单独加清理属自创语义 —— 不动。
 
+---
+
+## 19:30 T-199 续：内置浏览器原生子 WebView 真跑通
+
+这是整个 Tauri 迁移里**最容易假通过**的一块。渲染层两个页面（内置浏览器、免费对话）
+都是 `<webview>`，而 WebView2 没有对应物 —— 撑起来的是 `pane:*` 通道 + `Window::add_child`。
+
+`pane-roundtrip.mjs` **10/10**，硬判据是**从子 WebView 自己的 document 里读回写进去的 `h1.textContent`**：
+
+```
+✓ wishful-webview 已注册        typeof = function
+✓ createElement("webview") 别名生效   tagName = WISHFUL-WEBVIEW
+✓ pane:create → paneCount 0 → 1
+✓ 子 WebView 自报 url            file:///…/__pane_probe_*.html
+✓ 读回 DOM 标记                  {"title":"__probe_pane_mw94orgw","h1":"__probe_pane_mw94orgw"}
+✓ set-visible false/true、close、paneCount 归零
+```
+
+### 三条 API 陷阱（连栽三次，全写进脚本注释了）
+
+1. `pane:eval` 是 **fire-and-forget**，只回 `{id}`。要返回值必须 `pane:eval-async` +
+   监听 `pane:event` 的 `eval-result`（`requestId` 配对）。
+2. `customElements.get('webview')` **永远是 undefined** —— `webview` 是非法自定义元素名
+   （必须含连字符）。shim 注册 `wishful-webview` + `createElement` 别名。
+3. `data:` URL 被拒（缺 `webview-data-url` feature）。真实用途走 http/file，不影响功能。
+

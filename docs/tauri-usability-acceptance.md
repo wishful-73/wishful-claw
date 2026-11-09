@@ -1,8 +1,8 @@
 # Tauri 壳可用性验收实测
 
-> 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 19:10 补三条真写链路
+> 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 19:30 补四条真链路
 > 本仓 `wishful-work`
-> 量具：`scripts/probes/` 下 10 个探针，全部走 CDP 真实调用（不是静态扫描）
+> 量具：`scripts/probes/` 下 11 个探针，全部走 CDP 真实调用（不是静态扫描）
 > 目标对齐：兄弟原话「我本质上是希望我电脑能用当前项目打包的版本」
 
 ## 0. 一句话结论
@@ -10,8 +10,9 @@
 **主链路可以用了。** 发消息 → 建会话 → 模型调用 → 回复落库，端到端跑通；
 skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜索 / 定时任务 / MCP 全部有真实响应。
 
-**不只是「通道在」。三个面板跑了完整写闭环**：定时任务建→改→删、终端真起 PTY 看到回显、
-MCP 配置加→查→删，全部通过且自清理干净（§3.6）。
+**不只是「通道在」。四个面板跑了完整闭环**：定时任务建→改→删、终端真起 PTY 看到回显、
+MCP 配置加→查→删、内置浏览器原生子 WebView **从页面里读回写进去的标记**，
+全部通过且自清理干净（§3.6 / §3.7）。
 
 **两条挂在「等时间」名下的老账已经结了**：T-185 堆损坏 6 次启动零崩（越界读就是根因）、
 T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）。
@@ -41,8 +42,9 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 | 14 | **cron 写闭环** | `cron-roundtrip.mjs` | **11/11** | 建 → 查 → 改 → 删，规则对象未双重编码 |
 | 15 | **终端写闭环** | `terminal-roundtrip.mjs` | **5/5** | 真起 PTY，回显命中 `__probe_ok__*` |
 | 16 | **MCP 配置闭环** | `mcp-roundtrip.mjs` | **9/9** | 加 → 查 → 重复拒 → 删，args 数组原样往返 |
+| 17 | **内置浏览器** | `pane-roundtrip.mjs` | **10/10** | 原生子 WebView 建 → 导航 → **读回 DOM 标记** → 关 |
 
-**合计 84 项探测，0 个真异常。**（3 项「预期失败」是探针故意喂无效路径 / 已知零调用方通道，见 §3.4 / §3.6）
+**合计 94 项探测，0 个真异常。**（3 项「预期失败」是探针故意喂无效路径 / 已知零调用方通道，见 §3.4 / §3.6.4）
 
 ---
 
@@ -228,6 +230,43 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 同一类情况还有 `commands:load`：主仓 `src/main/index.ts:384` 的 `commands:list` 就是
 `async () => []`，`commands:load` 主仓压根没注册。**壳与主仓一致**，不是我们的锅，不补。
 
+### 3.7 内置浏览器：原生子 WebView 真能渲染（`pane-roundtrip.mjs` — 10/10）
+
+这是**整个 Tauri 迁移里最容易假通过**的一块。
+
+渲染层的「内置浏览器」和「免费对话」都是 `<webview>` 自定义元素，
+而 WebView2 没有对应物 —— `document.createElement('webview')` 只会得到个空 `HTMLElement`。
+`pane.rs:7-9` 记着第一次实跑的结论：`customElements.get('webview') === undefined` ⇒ **两个页面全是空白**。
+
+撑起这块的是 `pane:*` 通道 + `Window::add_child`（真建一个子 HWND）。用临时 `file://` 页面验：
+
+| 判据 | 实测 |
+|---|---|
+| polyfill 元素注册 | `customElements.get('wishful-webview') === 'function'` |
+| `createElement('webview')` 别名 | `tagName === 'WISHFUL-WEBVIEW'` |
+| 元素能力 | `executeJavaScript` 是函数 |
+| `pane:create` | `{created:true,id:'probe-pane-1'}`，`paneCount` 0 → 1 |
+| 子 WebView 自报 url | `file:///…/__pane_probe_*.html` |
+| **从子 WebView 读回标记** | `{"title":"__probe_pane_mw94orgw","h1":"__probe_pane_mw94orgw"}` |
+| `pane:set-visible` | false / true 都回显正确 |
+| `pane:close` | `{closed:true}`，`paneCount` 回到 0 |
+
+**为什么「读回标记」这条是硬判据**：前八条全过但读不回 DOM，就说明子 WebView
+建出来了却加载不了内容（或者 eval 打到了宿主页面）。只有从子 WebView 自己的
+`document` 里读到我写进去的 `h1.textContent`，才算真渲染。
+
+#### 三个 API 细节（写错就假失败）
+
+1. **`pane:eval` 是 fire-and-forget**，只回 `{id}`。要拿返回值必须 `pane:eval-async`，
+   结果通过 `pane:event` 的 `eval-result` 送回，靠 `requestId` 配对。
+   第一版探针用 `pane:eval` 读 `v.result`，拿到的是 `undefined`。
+2. **`customElements.get('webview')` 永远是 `undefined`** —— `webview` 是**非法自定义元素名**
+   （必须含 `-`），直接 define 抛 `SyntaxError` 且整个 shim 从这里往后失效。
+   shim 注册的是 `wishful-webview` + `Document.prototype.createElement` 别名（`api-shim.js:1027-1068`）。
+3. **`data:` URL 会被拒**：`data URLs are not supported without the 'webview-data-url' feature`。
+   真实用途走 http/file，所以不影响功能 —— 但**别拿 data: 验面板**。
+   渲染层全仓也没有把 `data:` 当 webview src 的地方（只有图片预览用 `data:image/…`）。
+
 ---
 
 ## 4. 本轮修掉的两个「量具自己有病」
@@ -258,6 +297,7 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 | 8 个渠道真实收发 | 全部 `stopped`，库里没有真凭证 | 你配一个渠道的 token |
 | MCP server 连接 | 配置层已验（§3.6.3），连接要有真 server | 你配一个 MCP server |
 | SSH 真实连接 | 0 条连接记录 | 你加一条真主机 |
+| 内置浏览器真实站点 | 子 WebView 能力已验（§3.7），但只用了本地 file:// | 打开一个真网址 |
 | LOH 长时间堆积 | 短测看不到（本轮 LOH 全程 0.5 MB） | 挂机数小时 |
 | T-190 自动更新 | 发布源还没定 | 决策 |
 | T-195 渠道出站媒体 | 功能增强，依赖真实渠道 | 同第 1 行 |
@@ -266,6 +306,7 @@ T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）
 ~~T-185 `STATUS_HEAP_CORRUPTION`~~ → **已定性，见 §6.1**
 ~~T-040 闲置淘汰（2 小时 + 上限 8 条）~~ → **已实测触发，见 §6.2**
 ~~终端 PTY 交互~~ → **已真跑命令看回显，见 §3.6.2**
+~~内置浏览器渲染~~ → **已从子 WebView 读回 DOM，见 §3.7**
 
 **剩下的没有一项是「代码没写」。** 前 3 项缺凭证，中间两项缺时间，最后一项缺一次打包验证。
 
@@ -346,11 +387,12 @@ node scripts/probes/panels-runtime.mjs               # cron / MCP / 终端 / 浏
 node scripts/probes/cron-roundtrip.mjs               # 定时任务写闭环（自清理）
 node scripts/probes/terminal-roundtrip.mjs           # 终端真跑命令（自清理）
 node scripts/probes/mcp-roundtrip.mjs                # MCP 配置写闭环（自清理）
+node scripts/probes/pane-roundtrip.mjs               # 内置浏览器原生子 WebView（自清理）
 node scripts/probes/mem-under-load.mjs 9334          # 发一条消息 + 内存采样（会真调模型）
 ```
 
 **只有 `mem-under-load.mjs` 会产生副作用**（真发消息、真调模型）。
-三个 `*-roundtrip` 会写库，但结尾无条件删除并复查条数归位，名字统一带 `__probe__` 前缀 ——
+四个 `*-roundtrip` 会写库/建窗口，但结尾无条件清理并复查归零，名字统一带 `__probe__` 前缀 ——
 万一中途崩了，列表里一眼认得出，脚本下次启动也会先清残留。
 其余 7 个只读，或只在无效输入下探存在性。
 

@@ -1109,3 +1109,53 @@ let _ = controller
 （DOM drop 里调的 `getDroppedLocalPaths`），外部拖放已完全不走它。
 `window.electron.webUtils` 恒 `undefined` 时返回 `[]`，与现状等价，少改一处风险点。
 
+
+## 19:50 T-203 打包版验证姿势：把产物拷出源码树，并固化成脚本
+
+起因是打包复核查出的**假阴性**：`pkg-functional-check` 报「消息落库 ❌ 增量 0」，
+而消息其实好好地躺在 `~/.wishful-work-dev` 里。
+
+追下去是 worker 侧的源码树判据在起作用：`WishfulClawDataDir` 从程序集目录上溯 12 层
+找 `src/runtime/WishfulClaw.sln`，找到就把身份从 prod 降成 dev，
+`~/.wishful-work` 随之被改写成 `~/.wishful-work-dev`。release 产物在
+`.wishful-claw/build-check/release/` 里 ⇒ 正好在源码树内 ⇒ 必降级。
+
+**这个降级不能改**。它挡的是 2026-11-05 那种「从源码树跑起来却继承了正式版环境变量」
+的事故，改判据等于把护栏拆了。错的是验证姿势：把测试产物留在源码树里跑。
+
+### 两处改动
+
+**① `pkg-functional-check.mjs` 改成黑盒观测**
+
+原来按 `window.api.projectDirName` 硬映射库路径，现在改成发送前后各数一遍
+两套隔离库（`.wishful-work` / `.wishful-work-dev`），**谁涨了算谁**。
+判据是观测到的，不是复制来的 —— 将来 `WishfulClawDataDir` 再改也不用修探针。
+
+白名单里额外兜一层断言：出现 `.wishful-claw` 直接拒绝发消息。
+
+**② 新建 `scripts/verify-packaged.mjs`**
+
+把 release 的四个运行时产物（`wishful-work.exe` / `worker` / `sidecar` / `es`）拷到
+`%TEMP%\wishful-work-verify\` 再启动 —— 那里上溯不到 `WishfulClaw.sln`，
+身份保持 prod，库落 `~/.wishful-work`，与装机后的真实路径一致。
+
+脚本还会断言 stderr 里没有降级 WARN，有就直接判失败：**结论不可信就别输出结论**。
+
+### 两个实现细节
+
+- 拷目录不能用 `fs.cpSync` —— 中文路径 + `\\?\` 前缀下抛 `EIO / EACCES`（实测）。
+  换 `robocopy`，退出码 0-7 都算成功，8+ 才失败。
+- 收工按 `ExecutablePath` 前缀杀进程，不按进程名批量杀（老规矩）。
+
+### 验证
+
+```
+[verify] ✅ 身份保持在 prod（stderr 里没有降级 WARN）
+  发送前   57 会话 / 1343 消息  ← C:\Users\龚翼\.wishful-work
+  发送后   57 会话 / 1345 消息  ← C:\Users\龚翼\.wishful-work
+  回复出现 ✅   消息落库 ✅ +2   后端建会话 ✅ sessions=1
+[verify] ✅ 打包版验证通过
+```
+
+这是本仓第一次跑出**可信的**打包版结论 —— 之前所有 release 验证都跑在 dev 库上。
+dev 壳全程开着没影响，正式版 5 进程未碰。

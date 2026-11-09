@@ -13,8 +13,22 @@
  *   ✅ messages 表条数增加（真落库，不是只在内存里）
  *   ✅ worker sessionCount 从 0 变正（后端真建了会话条目）
  *
+ * ⚠️ 库路径不能按 `projectDirName` 硬映射（2026-11-09 踩的坑）
+ * ------------------------------------------------------------------
+ * 原来这么写过：`projectDirName === '.wishful-work'` ⇒ 就查 `~/.wishful-work`。
+ * 结果报「消息落库 ❌ 增量 0」，而消息其实好好地躺在 `~/.wishful-work-dev` 里。
+ *
+ * 原因在 worker 那一侧：`WishfulClawDataDir` 有一条「源码树判据」——
+ * 从 `AppContext.BaseDirectory` 上溯 12 层找 `src/runtime/WishfulClaw.sln`，
+ * 找到就把身份从 prod 降成 dev，并把 `~/.wishful-work` 改写成 `~/.wishful-work-dev`。
+ * 打包版 exe 放在 `.wishful-claw/build-check/release/` 里，正好在源码树内 ⇒ 被判 dev。
+ *
+ * 那个降级是**对的**（源码树里跑出来的东西不可能是真正的发布版），
+ * 错的是探针「壳用哪个库」这件事去猜。所以改成黑盒观测：
+ * 发送前后把两套隔离库各数一遍，谁涨了就算谁 —— 不复制生产判据，判据改了也不用修探针。
+ *
  * 用法: node scripts/probes/pkg-functional-check.mjs [port]
- * ⚠️ 会真发一条消息，消耗一次模型调用。dataDir 绝不能是正式库 `.wishful-claw`。
+ * ⚠️ 会真发一条消息，消耗一次模型调用。候选库白名单里绝不允许出现 `.wishful-claw`。
  */
 
 import { DatabaseSync } from 'node:sqlite'
@@ -24,9 +38,22 @@ import { existsSync } from 'node:fs'
 const PORT = process.argv[2] || '9337'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const DATA_DIRS = {
-  '.wishful-work': join(process.env.USERPROFILE, '.wishful-work'),
-  '.wishful-work-dev': join(process.env.USERPROFILE, '.wishful-work-dev')
+const HOME = process.env.USERPROFILE
+
+// 白名单 = 本仓自己的两套隔离库。正式库 `.wishful-claw` 永远不在里面。
+const CANDIDATES = [join(HOME, '.wishful-work'), join(HOME, '.wishful-work-dev')]
+
+function snapAll() {
+  return CANDIDATES.map((dir) => {
+    const c = countMessages(join(dir, 'index.db'))
+    return { dir, messages: c?.messages ?? null, sessions: c?.sessions ?? null }
+  })
+}
+
+function describe(snap) {
+  return snap.messages == null
+    ? `${snap.dir}（读不到）`
+    : `${snap.sessions} 会话 / ${snap.messages} 消息  ← ${snap.dir}`
 }
 
 async function connect() {
@@ -94,21 +121,21 @@ function countMessages(dbPath) {
 
   const dirName = await evaluate(`String(window.api.projectDirName || '')`)
   const url = await evaluate(`location.href`)
-  const dbPath = DATA_DIRS[dirName]
   console.log('URL        ', url)
-  console.log('数据目录   ', dirName, dbPath ? `→ ${dbPath}` : '（未知，拒绝继续）')
+  console.log('项目目录名 ', dirName || '(空)')
+  console.log('候选库     ', CANDIDATES.join('  |  '))
 
-  // 硬闸：只认两套隔离库。正式库 `.wishful-claw` 绝不许碰。
-  if (!dbPath) {
-    console.error('❌ 数据目录不在白名单，拒绝发消息（防误打正式库）')
+  // 硬闸：候选库名单本身就不含正式库，这里再兜一层，防将来有人手改名单。
+  if (CANDIDATES.some((d) => /\.wishful-claw$/i.test(d.replace(/[\\/]+$/, '')))) {
+    console.error('❌ 候选库名单里出现了正式库 `.wishful-claw`，拒绝继续')
     close()
     process.exit(1)
   }
 
-  const before = countMessages(join(dbPath, 'index.db'))
+  const beforeAll = snapAll()
   const w0 = await workerSnap(evaluate)
   console.log('\n=== 发送前 ===')
-  console.log('  库    ', before ? `${before.sessions} 会话 / ${before.messages} 消息` : '(读不到)')
+  for (const s of beforeAll) console.log('  ', describe(s))
   console.log('  worker', w0 ? `sessions=${w0.sessionCount} managed=${(w0.managedBytes / 1048576).toFixed(1)}MB` : '(无)')
 
   // ── 输入 ────────────────────────────────────────────────────────────
@@ -176,21 +203,36 @@ function countMessages(dbPath) {
 
   // ── 落库核对 ────────────────────────────────────────────────────────
   await sleep(3000)
-  const after = countMessages(join(dbPath, 'index.db'))
+  const afterAll = snapAll()
   const wEnd = await workerSnap(evaluate)
 
   console.log('\n=== 发送后 ===')
-  console.log('  库    ', after ? `${after.sessions} 会话 / ${after.messages} 消息` : '(读不到)')
+  for (const s of afterAll) console.log('  ', describe(s))
   console.log('  worker', wEnd ? `sessions=${wEnd.sessionCount} managed=${(wEnd.managedBytes / 1048576).toFixed(1)}MB` : '(无)')
 
-  const msgDelta = before && after ? after.messages - before.messages : null
+  // 谁涨了算谁。两套库先后被写（比如壳和打包版同时在跑）时取增量最大的那个。
+  let hitIndex = -1
+  let msgDelta = 0
+  for (let i = 0; i < afterAll.length; i++) {
+    const b = beforeAll[i]
+    const a = afterAll[i]
+    if (b.messages == null || a.messages == null) continue
+    const d = a.messages - b.messages
+    if (d > msgDelta) {
+      msgDelta = d
+      hitIndex = i
+    }
+  }
   const builtSession = (wEnd?.sessionCount ?? 0) > 0
 
   console.log('\n=== 判定 ===')
   console.log(`  回复出现      ${settled ? '✅' : '❌'}`)
-  console.log(`  消息落库      ${msgDelta > 0 ? `✅ +${msgDelta} 条` : `❌ 增量 ${msgDelta}`}`)
+  console.log(`  消息落库      ${msgDelta > 0 ? `✅ +${msgDelta} 条 → ${afterAll[hitIndex].dir}` : `❌ 两套库都没涨`}`)
   console.log(`  后端建会话    ${builtSession ? `✅ sessions=${wEnd.sessionCount}` : '❌ sessions=0'}`)
   console.log(`  消息节点      ${lastTotal} 条（渲染层）`)
+  if (msgDelta > 0 && hitIndex >= 0 && afterAll[hitIndex].dir.endsWith('-dev')) {
+    console.log('  说明：打包版 exe 在源码树内，worker 按源树判据降到 dev 库 —— 装机后不会这样')
+  }
 
   if (settled && msgDelta > 0 && builtSession) {
     console.log('\n✅ 打包版功能链路通：发消息 → 模型回复 → 落库 → 后端建会话')

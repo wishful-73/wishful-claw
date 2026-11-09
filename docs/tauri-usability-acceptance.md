@@ -1,13 +1,16 @@
 # Tauri 壳可用性验收实测
 
-> 2026-11-09 18:00 · 本仓 `wishful-work` · dev 壳 PID 21140（数据目录 `.wishful-work-dev`，CDP 9334）
-> 量具：`scripts/probes/` 下 5 个探针，全部走 CDP 真实调用（不是静态扫描）
+> 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 本仓 `wishful-work`
+> 量具：`scripts/probes/` 下 6 个探针，全部走 CDP 真实调用（不是静态扫描）
 > 目标对齐：兄弟原话「我本质上是希望我电脑能用当前项目打包的版本」
 
 ## 0. 一句话结论
 
 **主链路可以用了。** 发消息 → 建会话 → 模型调用 → 回复落库，端到端跑通；
 skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜索 全部有真实响应。
+
+**两条挂在「等时间」名下的老账已经结了**：T-185 堆损坏 6 次启动零崩（越界读就是根因）、
+T-040 闲置淘汰实测触发且 `reason=idle` 有日志（见 §6.1 / §6.2）。
 
 **还差的是「真凭证」**：8 个渠道全 `stopped`、MCP 0 个 server、SSH 0 条连接 ——
 不是功能没做，是库里没数据可连。这些只能等你配了 key 才能验。
@@ -27,8 +30,10 @@ skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜�
 | 7 | 辅助窗口 | `aux-window-runtime.mjs` | **11/11** | 启动器 / 文件搜索 / 剪贴板 / 主窗口 |
 | 8 | 端到端对话 | `mem-under-load.mjs` | **通** | assistant 真回了「收到」 |
 | 9 | 内存 | 同上 | 正常 | managed 8.6 → 8.8 MB，LOH 0.5 MB |
+| 10 | T-185 崩溃 | `.wishful-claw/notes/t185-crashrate.ps1` | **6/6 存活** | 对照历史 3/7 崩 |
+| 11 | T-040 闲置淘汰 | `session-evict-probe.mjs` | **三条判据全中** | `reason=idle` 有日志 |
 
-**合计 53 项探测，0 个真异常。**（2 项「预期失败」是探针故意喂无效路径，见 §4）
+**合计 61 项探测，0 个真异常。**（2 项「预期失败」是探针故意喂无效路径，见 §4）
 
 ---
 
@@ -125,6 +130,29 @@ skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜�
 **错误信息可读、能定位**，不是 `renderer error` 那种。这两条是安全的写链路验证方式：
 喂不存在路径，既证明通道存在，又不会往全局 `~/.agents/skills` 写东西。
 
+### 3.5 剪贴板增强（5/5，只读面 + 开合）
+
+`clipboard-panel-runtime.mjs`：
+
+| 通道 | 结果 |
+|---|---|
+| `clipboard:get-config` | 5 个字段：`accelerators, enabled, hideOnBlur, maxDays, maxItems` |
+| `clipboard:get-history` | **26 条**，条目字段 `id, preview, text, timestamp` |
+| `clipboard:read-image` | 跳过 —— 历史里没有图片条目 |
+| `clipboard:show` | `{visible:true}`，CDP 目标里真的出现了 `Clipboard History` 窗口 |
+| `clipboard:hide` | 收起成功（验证完立刻关掉，不留残窗） |
+
+**关于「条目没有 `type` 字段」**：这不是缺陷。`Entry.kind` 是
+`skip_serializing_if = "Option::is_none"` —— 文本条目不输出 `type`（渲染层按 `'text'` 兜底），
+只有图片条目才输出 `"type":"image"`。单测 `image_entry_serializes_type_and_file` 钉着这条。
+
+**故意没碰的三条**（会动用户状态）：
+`clipboard:copy` 写系统剪贴板、`clipboard:clear` 清空历史、`clipboard:delete` 删条目。
+
+**已知功能差距（对等性）**：主仓 `clipboard:copy` 之后会模拟 `Ctrl+V` 直接打进原应用，
+壳侧只写剪贴板、要用户自己按 —— 因为缺 `previousForegroundWindow` 追踪
+（`clipboard_window.rs:20-25` 有说明）。要补得先记「面板显示前的那个窗口」，见 §5 后续项。
+
 ---
 
 ## 4. 本轮修掉的两个「量具自己有病」
@@ -156,17 +184,60 @@ skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜�
 | MCP server 连接 | `mcp:list` 0 条，没有可连的 server | 你配一个 MCP server |
 | SSH 真实连接 | 0 条连接记录 | 你加一条真主机 |
 | 终端 PTY 交互 | 本轮只验到通道存在 | 点开底栏终端敲一条命令 |
-| T-185 `STATUS_HEAP_CORRUPTION` | **偶发**：17:23 那次 +138 秒崩了；本轮 17:57 起的壳跑满 5 分钟正常 | 需要更长的挂机样本 |
 | LOH 长时间堆积 | 短测看不到（本轮 LOH 全程 0.5 MB） | 挂机数小时 |
-| T-040 闲置淘汰（2 小时 + 上限 8 条） | 需要空闲 2 小时才会触发 | 挂机 |
 | T-190 自动更新 | 发布源还没定 | 决策 |
 | T-195 渠道出站媒体 | 功能增强，依赖真实渠道 | 同第 1 行 |
 
-**这 9 项没有一项是「代码没写」。** 前 4 项缺数据，后 5 项缺时间或决策。
+~~T-185 `STATUS_HEAP_CORRUPTION`~~ → **已定性，见 §6.1**
+~~T-040 闲置淘汰（2 小时 + 上限 8 条）~~ → **已实测触发，见 §6.2**
+
+**剩下的没有一项是「代码没写」。** 前 4 项缺数据，后 2 项缺时间或决策。
 
 ---
 
-## 6. 内存现状（顺带实测）
+## 6. 内存与两条久未验证的闸
+
+### 6.1 T-185 堆损坏：6 次启动全活，越界读就是根因
+
+`GetClassNameW` 在缓冲区不够时返回**所需长度**（可大于 `CAP`），
+`main.rs:822` 早先直接 `&buf[..n]` 切片 —— 越界读，越界到堆上会写坏相邻块。
+改成 `(n as usize).min(CAP)` 之后跑崩率实验：
+
+| 组 | 样本 | 结果 |
+|---|---:|---|
+| 修复前（历史记录） | 7 次 | **3 次崩**（+70s / +80s / +138s，均 `0xc0000374`） |
+| 修复后（2026-11-09 18:06-18:26） | **6 次 × 180 秒** | **0 次崩** |
+
+若崩率仍是 43%，6 次全活的概率是 `0.57^6 = 3.4%`。**修复有效，可以结案。**
+
+复现脚本：`.wishful-claw/notes/t185-crashrate.ps1`（每轮都走 `npm run dev:tauri`，
+不绕 T-052 消毒层）。原始日志在 `.wishful-claw/notes/t185/`。
+
+### 6.2 T-040 闲置淘汰：真触发了，`reason=idle` 有日志
+
+这条从上线至今**零次命中**，因为验它得让 worker 连续活 2 小时。T-138 早就留了
+env 覆盖口（`WISHFUL_CLAW_SESSION_IDLE_MS`），本轮就是吃那个口子：
+
+```powershell
+$env:WISHFUL_CLAW_SESSION_IDLE_MS = '10000'   # 10 秒
+npm run dev:tauri -- --no-build
+node scripts/probes/session-evict-probe.mjs 9334
+```
+
+三条判据全中：
+
+| 判据 | 实测 |
+|---|---|
+| ① 会话条目真建起来 | `sessionCount` 0 → **1**，key `e1x33F90CEo-jgC6nmZk5`（5 条消息） |
+| ② 闲置后真被淘汰 | `sessionCount` 1 → **0** |
+| ③ 日志给出正确 reason | `18:27:49.057 session conversation evicted key=e1x... resident=0 **reason=idle** (T-040)` |
+
+时间线：`18:27:42.509 agent run finalized` → `18:27:49.057 evicted`，间隔 **6.5 秒**
+（阈值 10 秒 + 清扫周期 `min(10min, 阈值/4)=2.5s`，量级吻合）。
+
+**这条不用再等 2 小时了。** 生产默认阈值仍是 2 小时，行为未变 —— 本轮只是证明了闸能开。
+
+### 6.3 内存现状
 
 | 指标 | 基线 | agent 跑完后 | 判据 |
 |---|---:|---:|---|
@@ -178,6 +249,7 @@ skills / 插件 / 渠道 / SSH / 终端 / 剪贴板 / 快捷启动 / 文件搜�
 | 壳进程 WS | — | 61.5 MB | 存活 299 秒 |
 
 之前「反复截图推 2-4G」那条链路（T-041/T-042/T-045/T-049）在这个量级上已经看不到复现条件。
+
 
 ---
 
@@ -198,6 +270,28 @@ node scripts/probes/mem-under-load.mjs 9334          # 发一条消息 + 内存�
 
 **只有 `mem-under-load.mjs` 会产生副作用**（真发消息、真调模型）。
 其余 5 个只读，或只在无效输入下探存在性。
+
+### 7.1 T-040 闲置淘汰（需要单独的壳）
+
+```powershell
+$env:WISHFUL_CLAW_SESSION_IDLE_MS = '10000'          # 压到 10 秒，别等 2 小时
+npm run dev:tauri -- --no-build
+node scripts/probes/session-evict-probe.mjs 9334     # 会真发一条消息
+```
+
+探针自带 dev 目录硬闸（`window.api.projectDirName` 不含 dev/test/temp/staging 就拒绝跑）。
+
+### 7.2 T-185 崩率实验
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .wishful-claw\notes\t185-crashrate.ps1
+```
+
+默认 6 轮 × 180 秒 ≈ 19 分钟。每轮都 `npm run dev:tauri -- --no-build`，
+只杀 `Path` 含 `src\tauri\target` 的 `wishful-work.exe`（**绝不按进程名批量杀**）。
+
+> **写 PowerShell 脚本注意编码**：PS 5.1 按 ANSI 读 UTF-8 无 BOM 文件，
+> 中文会变成乱码并引发语法错误。这个脚本因此写成纯 ASCII。
 
 ---
 

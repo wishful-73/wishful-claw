@@ -155,7 +155,7 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 | 类别 | 条数 | 族 | 判定 |
 |---|---:|---|---|
 | 主仓有、Rust 侧没写 | ~28 | `ssh:*`（28） | 移植缺口，但本仓没有 SSH 面板入口 |
-| 同上 | 4 | `mcp:connect/disconnect/server-info/all-servers-info` | **能配置，连不上** |
+| 同上 | 12 | `mcp:*` 运行时层 | **能配置、能列工具，一用就断**（见 §5.2） |
 | 两边都没有 | 4 | `process:list/kill/write`、`commands:load` | 渲染层单方面在调，不是移植缺口 |
 | 协议不对等 | 3 | `browser:clear-cookies/import-cookies/set-device` | WebView2 的 `<webview>` 不支持这些 |
 | 独立大工程 | 5 | `terminal:*` | 要引入 `portable-pty` 重写 PTY 会话层 |
@@ -176,8 +176,18 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 `mcp.rs` 实现了 `add / list / remove / update`（配置层），
 但 `connect / disconnect / server-info / all-servers-info`（运行时层）没有。
 
+> **口径订正**：这里原按 `ipc-gap-scan` 写「4 条」，那是**有真实调用方**的部分。
+> 主仓 `ipc/mcp-handlers.ts` 实际 **16 条**，本仓有 4 条配置层，**缺 12 条运行时**。
+
 **表现**：设置 → MCP 能打开、能加服务器配置，但**连不上、拿不到工具清单**。
 这和渠道的差别在于：渠道运行时走了 sidecar，MCP 运行时没有等价实现。
+
+**更严重的一层**（本节追加）：`AgentRuntimeMcpExecutor.cs` 明写 worker **不自己连 MCP server**，
+而是通过 reverse-request 让壳去执行 `mcp:call-tool` / `mcp:read-resource`。
+所以壳侧没实现不只是「设置页连不上」——
+**agent 的 `mcp__*` 工具会照常出现在工具清单里，然后每次调用都失败**，报的还是「壳侧未实现」这种内部错误。
+
+已立项为 w3-iter-2 的 **T-178**。
 
 ---
 
@@ -258,13 +268,15 @@ config 永远是初始的 `null`，后面 `config ? <编辑器/> : null` 全部�
 | 子系统 | 主仓实现 | 主仓通道 | 本仓通道 | 本仓窗口 |
 |---|---|---:|---:|---|
 | 剪贴板增强 | `clipboard-enhancer.ts` 656 行 | 12 | **2**（只有图片读写，且是给聊天窗「复制图片」用的） | ❌ 无 |
-| 快捷启动 | `quick-launcher.ts` + `quick-launcher/` 3 文件 + `lib/everything-search.ts` | 20 | **0** | ❌ 无 |
+| 快捷启动 | `quick-launcher.ts` + `quick-launcher/` 3 文件 + `lib/everything-search.ts` | 21 | **0** | ❌ 无 |
 | 文件搜索 | `quick-launcher/file-search.ts` 278 行 | 8 | **0** | ❌ 无 |
-| 主窗口配置 | `main-window-config.ts` | 4 | **0** | — |
+| 主窗口配置 | `main-window-config.ts` | 2 | **0** | — |
+| | **合计** | **43** | **2** | |
 
-这 40 条正好对上 `login_item.rs:15` 那句「分母外共 40 条，壳侧未处理 37 条，
-其余 35 条全是还没做的辅助窗口（`launcher:*` / `file-search:*` / `clipboard:*` 与 `main-window:*`）」。
-当时判「归 P2/P3，不在这里」，现在被用户点到了。
+> **两个口径别混**：43 是主仓**全部通道数**（去掉本仓已有的 2 条 = 41 条缺口）；
+> `login_item.rs:15` 写的「分母外共 40 条，壳侧未处理 37 条」是按**渲染层有调用方**统计的，
+> 两个数不同是因为有些通道只在主仓侧存在、本仓渲染层没写调用。
+> 判优先级看 43，判「用户能不能感知到」看 36（T-152 §一 的分域实测）。
 
 ### 9.3 渲染层还在，壳侧是空的
 
@@ -310,7 +322,7 @@ SSH 28 条、终端 5 条本仓**根本没有 UI 入口**，补了也没地方�
 | T-174 | 剪贴板增强：轮询捕获 + 历史落盘 + 面板窗口 + `clipboard:*` 10 条 | `arboard`（已有） |
 | T-175 | 快捷启动：`launcher:*` 20 条 + 应用索引 + 窗口 | 全局快捷键插件 |
 | T-176 | 文件搜索：`file-search:*` 8 条 + `es.exe` 探测 + 窗口 | Everything（用户自装，需降级提示） |
-| T-177 | `main-window:*` 4 条 + `hideWindowOnLaunch` 真落地（顺带补 T-070 欠的 `--hidden` 启动语义） | 无 |
+| T-177 | `main-window:*` 2 条 + `hideWindowOnLaunch` 真落地（顺带补 T-070 欠的 `--hidden` 启动语义） | 无 |
 
 **顺序理由**：T-174 无外部依赖、能立刻见效；T-177 只要 4 条但牵扯开机自启的参数写入，
 和 `login_item.rs` 里挂着的债是同一笔，一起收；T-175 要引新依赖，放后面；T-176 依赖用户装 Everything，最后做。

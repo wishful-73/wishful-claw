@@ -77,22 +77,31 @@ pub struct Config {
 /// 启动历史的条数上限。主仓 `ipc.ts:94` 同值。
 pub const HISTORY_LIMIT: usize = 30;
 
-/// 正式版的默认唤起键位。与主仓 `config.ts:21` 同值。
+/// **主仓**的默认唤起键位（`config.ts:21`）。
 ///
-/// **不要改这个常量**：主仓用户配置同步过来就是这个字面量，改了 `load_config`
-/// 会把人家存的好键位判成「非默认」，后续迁移逻辑全歪。
-pub const PROD_DEFAULT_ACCELERATOR: &str = "Alt+Space";
+/// 本仓**不直接用这个值** —— 它只是迁移判据：配置里恰好是这个值时，说明用户从没改过键，
+/// 可以安全地换成本仓自己的键位。理由见 [`DEV_DEFAULT_ACCELERATOR`]。
+pub const UPSTREAM_DEFAULT_ACCELERATOR: &str = "Alt+Space";
 
-/// dev 实例的默认唤起键位（T-197）。
+/// 本仓 dev 实例的默认唤起键位（T-197）。
 ///
 /// `RegisterHotKey` 是**进程级独占**：正式版 Wishful Claw 先启动占住 `Alt+Space`，
-/// 本仓的 dev 壳后启动就永远 `HotKey already registered` —— 用户按 `Alt+Space`
+/// 本仓后启动就永远 `HotKey already registered` —— 用户按 `Alt+Space`
 /// 弹出来的是正式版，看着像「快捷启动没迁过来」。
 ///
-/// 所以 dev 多要一个 `Shift`：两个实例同时开，各按各的。
-/// 只在 [`Store::load`] 里、且配置**恰好等于正式版默认值**时替换 ——
-/// 用户自己改过的键一概不碰。
+/// 所以本仓的键位必须与主仓错开。dev 多要一个 `Shift`，打包版换到 `Ctrl+Alt`
+/// （见 [`PROD_DEFAULT_ACCELERATOR`]）—— 三个实例同时开也各按各的。
 pub const DEV_DEFAULT_ACCELERATOR: &str = "Alt+Shift+Space";
+
+/// 本仓打包版的默认唤起键位（T-197）。
+///
+/// 为什么不跟主仓一样用 `Alt+Space`：本仓是**独立产品**（Wishful Work），
+/// 与主仓（Wishful Claw）同时装在一台机器上是常态 —— 尤其是这个仓的开发场景，
+/// 正式版天天在用、本仓的包也要验。两个都绑 `Alt+Space` 必然有一个按不出来。
+///
+/// `Ctrl+Alt+Space` 与 dev 的 `Alt+Shift+Space` 也不冲突，所以
+/// 「正式版 + 本仓打包版 + 本仓 dev」三个全开时互不干扰。
+pub const PROD_DEFAULT_ACCELERATOR: &str = "Ctrl+Alt+Space";
 
 impl Default for Config {
     fn default() -> Self {
@@ -148,33 +157,65 @@ pub fn save_config(dir: &Path, config: &Config) {
     }
 }
 
-/// dev 实例的默认键位迁移（T-197）。返回是否真的改了。
+/// 默认键位迁移（T-197）。返回是否真的改了。
 ///
 /// 判断条件故意收得很紧，**两条全中才动**：
 ///
-/// 1. `is_dev` —— 打包版必须与主仓同值；
-/// 2. `accelerators` **恰好是** `["Alt+Space"]` —— 也就是用户从没改过键位。
+/// 1. `accelerators` **恰好是** `["Alt+Space"]` —— 也就是用户从没改过键（主仓默认值）；
+/// 2. 换成本仓自己的默认值（dev / prod 各一个，见模块常量）。
 ///
-/// 第二条是这条迁移能被接受的前提。用户自己配成 `Ctrl+Alt+L` 的，一个字符都不能碰；
-/// 反过来，只判「长度 1」或「包含 Alt+Space`」都会误伤（用户可能只留了一个自定义键）。
+/// 第一条是这条迁移能被接受的前提。用户自己配成 `Ctrl+Alt+L` 的，一个字符都不能碰；
+/// 反过来，只判「长度 1」或「包含 Alt+Space」都会误伤（用户可能只留了一个自定义键）。
 ///
 /// 纯函数、不写盘、不打日志 —— 落盘和留痕由 [`Store::load`] 做，
 /// 这样单测能直接喂 `Config` 验，不用换目录也不用抓日志。
-fn migrate_dev_default_accelerator(config: &mut Config, is_dev: bool) -> bool {
-    if !is_dev {
+fn migrate_default_accelerator(config: &mut Config, is_dev: bool) -> bool {
+    if config.accelerators.len() != 1 || config.accelerators[0] != UPSTREAM_DEFAULT_ACCELERATOR {
         return false;
     }
-    if config.accelerators.len() != 1 || config.accelerators[0] != PROD_DEFAULT_ACCELERATOR {
-        return false;
-    }
-    config.accelerators = vec![DEV_DEFAULT_ACCELERATOR.to_string()];
+    config.accelerators = vec![if is_dev {
+        DEV_DEFAULT_ACCELERATOR.to_string()
+    } else {
+        PROD_DEFAULT_ACCELERATOR.to_string()
+    }];
     true
+}
+
+/// 解析 `customApps` / `launchHistory` 这类 `CustomApp[]`。
+///
+/// 元素必须**同时**有字符串 `name` 和 `path`，缺一个就整条丢掉。为什么整条丢而不是补空串：
+/// 这两个数组会被渲染层直接拿去显示和点击启动 —— 只有 `name` 的记录点下去是空动作，
+/// 只有 `path` 的显示成一行空白。都是「看着有、用不了」，比不显示更难受。
+///
+/// 返回 `None` 表示「字段不存在或不是数组」，调用方据此决定要不要覆盖；
+/// 元素级过滤不改变「这是一次有效赋值」的判断，避免手改坏一条就把整个历史清空。
+fn parse_custom_apps(value: &JsonValue) -> Option<Vec<CustomApp>> {
+    let items = value.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                let name = item.get("name")?.as_str()?;
+                let path = item.get("path")?.as_str()?;
+                Some(CustomApp {
+                    name: name.to_string(),
+                    path: path.to_string(),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// 从渲染层传来的 `Partial<Config>` 合并。**只碰出现的字段**。///
 /// 主仓 `ipc.ts:150` 是 `setConfig({ ...getConfig(), ...patch })` —— 展开合并，
 /// 传了什么改什么。这里等价，只是逐字段判类型：来自渲染层的值一律当不可信数据看
 /// （主仓那份 `any` 展开会把一个字符串塞进 `accelerators`，然后在注册时炸掉）。
+///
+/// **读盘也走这里**（见 [`crop_bom_then_parse`]），所以这个函数必须覆盖 `Config` 的
+/// 每一个字段。漏一个的后果不是「读不到」，而是「读成默认值后再写盘，把用户数据抹掉」——
+/// T-197 让 `Store::load` 开始写盘时就撞上了：`customApps` / `launchHistory` /
+/// `fileSearch*` 当时都不在这里，一启动就把用户的启动历史清空。
+/// `every_field_round_trips_through_load` 这条单测就是钉这个的。
 pub fn apply_patch(current: &Config, patch: &JsonValue) -> Config {
     let mut next = current.clone();
     if let Some(value) = patch.get("enabled").and_then(|v| v.as_bool()) {
@@ -200,7 +241,13 @@ pub fn apply_patch(current: &Config, patch: &JsonValue) -> Config {
             seen
         };
     }
-    // 下面四个是 T-176 的槽位。本刀不改动它们的行为，但必须能原样存取 ——
+    if let Some(items) = patch.get("customApps").and_then(parse_custom_apps) {
+        next.custom_apps = items;
+    }
+    if let Some(items) = patch.get("launchHistory").and_then(parse_custom_apps) {
+        next.launch_history = items;
+    }
+    // 下面四个是 T-176 / T-182 的槽位。本刀不改动它们的行为，但必须能原样存取 ——
     // 渲染层的设置视图会把整份 config 交回来，漏一个就会把用户的路径清空。
     if let Some(value) = patch.get("everythingExePath").and_then(|v| v.as_str()) {
         next.everything_exe_path = value.to_string();
@@ -213,6 +260,14 @@ pub fn apply_patch(current: &Config, patch: &JsonValue) -> Config {
     }
     if let Some(value) = patch.get("esExePathAuto").and_then(|v| v.as_bool()) {
         next.es_exe_path_auto = value;
+    }
+    // `0` 是「没记过」的哨兵值，不是合法尺寸 —— 但这里不做 `> 0` 过滤：
+    // 真写坏了就原样留着，让开窗逻辑（`unwrap_or` 默认）去兜，胜过在解析层偷偷改写。
+    if let Some(value) = patch.get("fileSearchWidth").and_then(|v| v.as_f64()) {
+        next.file_search_width = value;
+    }
+    if let Some(value) = patch.get("fileSearchHeight").and_then(|v| v.as_f64()) {
+        next.file_search_height = value;
     }
     next
 }
@@ -269,18 +324,19 @@ pub struct Store {
 impl Store {
     /// 读盘建 Store。
     ///
-    /// `is_dev` 只用来做**一次**默认键位迁移（[`DEV_DEFAULT_ACCELERATOR`]，T-197）。
-    /// 迁移命中时立刻落盘：dev 数据目录与正式版物理隔离，写了不会互相污染；
-    /// 不落盘的话每次启动都重算一遍，而 `launcher:get-config` 返回的又是迁移后的值，
+    /// `is_dev` 只用来决定**一次**默认键位迁移的目标值（[`DEV_DEFAULT_ACCELERATOR`] /
+    /// [`PROD_DEFAULT_ACCELERATOR`]，T-197）。迁移命中时立刻落盘：本仓的数据目录
+    /// 与主仓物理隔离，写了不会互相污染；不落盘的话每次启动都重算一遍，
+    /// 而 `launcher:get-config` 返回的又是迁移后的值 ——
     /// 「配置显示 A、文件里是 B」这种不一致最难查。
     pub fn load(dir: &Path, is_dev: bool) -> Self {
         let mut config = load_config(dir);
-        if migrate_dev_default_accelerator(&mut config, is_dev) {
+        if migrate_default_accelerator(&mut config, is_dev) {
             crate::log::log_from(
                 "launcher",
                 &format!(
-                    "dev 实例默认键位 {PROD_DEFAULT_ACCELERATOR} → {DEV_DEFAULT_ACCELERATOR}\
-                     （避开同时运行的正式版，T-197）"
+                    "默认键位 {UPSTREAM_DEFAULT_ACCELERATOR} → {}（本仓与主仓错开，T-197）",
+                    config.accelerators.first().map(String::as_str).unwrap_or("?")
                 ),
             );
             save_config(dir, &config);
@@ -378,6 +434,19 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 每条测试一个独立目录（文件名带进程号 + 序号，避免并行撞车）。
+    fn temp_dir() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "wishful-launcher-config-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
 
     /// `Partial` 语义：没传的字段原样保留。
     #[test]
@@ -484,31 +553,116 @@ mod tests {
         assert!(config.launch_history.is_empty());
     }
 
-    /// T-197：dev 实例的默认键位必须让开正式版的 `Alt+Space`。
+    /// T-197：dev 实例的默认键位必须让开主仓的 `Alt+Space`。
     #[test]
     fn dev_migrates_default_accelerator() {
         let mut config = Config::default();
-        assert!(migrate_dev_default_accelerator(&mut config, true));
+        assert!(migrate_default_accelerator(&mut config, true));
         assert_eq!(config.accelerators, vec![DEV_DEFAULT_ACCELERATOR]);
     }
 
-    /// T-197：打包版（prod）与主仓同值，一个字符都不能动。
+    /// T-197：打包版也要让开 —— 正式版与打包版同时装是常态。
     #[test]
-    fn prod_keeps_default_accelerator() {
+    fn prod_migrates_default_accelerator() {
         let mut config = Config::default();
-        assert!(!migrate_dev_default_accelerator(&mut config, false));
+        assert!(migrate_default_accelerator(&mut config, false));
         assert_eq!(config.accelerators, vec![PROD_DEFAULT_ACCELERATOR]);
     }
 
-    /// T-197：用户自己改过的键位不迁移 —— 这条比上面两条都重要，
+    /// T-197：三个实例的键位互不相同，否则「正式版 + 打包版 + dev」全开时必有一个失效。
+    #[test]
+    fn default_accelerators_are_all_distinct() {
+        assert_ne!(UPSTREAM_DEFAULT_ACCELERATOR, DEV_DEFAULT_ACCELERATOR);
+        assert_ne!(UPSTREAM_DEFAULT_ACCELERATOR, PROD_DEFAULT_ACCELERATOR);
+        assert_ne!(DEV_DEFAULT_ACCELERATOR, PROD_DEFAULT_ACCELERATOR);
+    }
+
+    /// T-197：用户自己改过的键位不迁移 —— 这条比上面几条都重要，
     /// 迁移逻辑误伤用户配置的代价远大于「多一次注册失败」。
     #[test]
-    fn dev_keeps_user_customized_accelerator() {
+    fn customized_accelerator_is_never_migrated() {
         for custom in [vec!["Ctrl+Alt+L".to_string()], vec!["Alt+Space".to_string(), "Ctrl+K".to_string()]] {
-            let mut config = Config::default();
-            config.accelerators = custom.clone();
-            assert!(!migrate_dev_default_accelerator(&mut config, true));
-            assert_eq!(config.accelerators, custom);
+            for is_dev in [true, false] {
+                let mut config = Config::default();
+                config.accelerators = custom.clone();
+                assert!(!migrate_default_accelerator(&mut config, is_dev));
+                assert_eq!(config.accelerators, custom);
+            }
         }
+    }
+
+    /// T-197 撞出来的既存 bug 的回归：`load_config` 走 `apply_patch`，
+    /// 而 `apply_patch` 一度只认 6 个字段 —— 读盘时 `customApps` / `launchHistory` /
+    /// `fileSearch*` 全变默认值。`Store::load` 一旦写盘（本需求的键位迁移），
+    /// 用户的启动历史就被抹掉了（真机上 4 条历史归零）。
+    ///
+    /// 这条钉的是规约：**`Config` 的每一个字段都必须能经 `load` 原样回来**。
+    /// 以后加字段忘了同步 `apply_patch`，这里会红 —— 不靠人记。
+    #[test]
+    fn every_field_round_trips_through_load() {
+        let dir = temp_dir();
+        let original = Config {
+            enabled: false,
+            accelerators: vec!["Ctrl+Alt+L".to_string()],
+            custom_apps: vec![CustomApp {
+                name: "记事本".to_string(),
+                path: r"C:\Windows\notepad.lnk".to_string(),
+            }],
+            launch_history: vec![
+                CustomApp {
+                    name: "Chrome".to_string(),
+                    path: r"C:\b.lnk".to_string(),
+                },
+                CustomApp {
+                    name: "微信".to_string(),
+                    path: r"C:\c.lnk".to_string(),
+                },
+            ],
+            everything_exe_path: r"D:\everything.exe".to_string(),
+            everything_exe_path_auto: true,
+            es_exe_path: r"D:\es.exe".to_string(),
+            es_exe_path_auto: true,
+            file_search_width: 1234.0,
+            file_search_height: 567.0,
+        };
+        save_config(&dir, &original);
+        let loaded = load_config(&dir);
+        assert_eq!(loaded, original, "整份配置必须经 load 原样回来");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 元素级容错：坏了一条不该牵连整个数组。
+    ///
+    /// 用户手改配置漏了 `path`，那条丢掉，其余照常 —— 不能因为一条残记录
+    /// 把 30 条启动历史全清空（那正是上面那条 bug 的放大版）。
+    #[test]
+    fn malformed_history_entry_is_dropped_individually() {
+        let config = crop_bom_then_parse(
+            r#"{
+                "launchHistory": [
+                    { "name": "好的一条", "path": "C:\\a.lnk" },
+                    { "name": "缺 path" },
+                    { "path": "C:\\b.lnk" },
+                    { "name": "另一条好的", "path": "C:\\c.lnk" }
+                ]
+            }"#,
+        );
+        assert_eq!(config.launch_history.len(), 2);
+        assert_eq!(config.launch_history[0].name, "好的一条");
+        assert_eq!(config.launch_history[1].name, "另一条好的");
+    }
+
+    /// `launchHistory` 不是数组时不动原值 —— 保住 `current` 里的历史。
+    #[test]
+    fn non_array_history_keeps_current_value() {
+        let current = Config {
+            launch_history: vec![CustomApp {
+                name: "保留".to_string(),
+                path: r"C:\keep.lnk".to_string(),
+            }],
+            ..Config::default()
+        };
+        let next = apply_patch(&current, &json!({ "launchHistory": "坏了" }));
+        assert_eq!(next.launch_history, current.launch_history);
     }
 }

@@ -9,9 +9,16 @@
 //! | 通道 | 壳原来的落点 | worker 真实方法 |
 //! |---|---|---|
 //! | `agent:changes:list-session` | `agent/changes-list-session` ❌ | `agent-changes/list-session-hydrated` |
+//! | `agent:changes:get` | 无 | `agent-changes/get-hydrated` |
 //! | `agent:changes:diff-content` | 无 → 兜底猜 `agent/changes-diff-content` ❌ | `agent-changes/diff-local` |
 //! | `agent:changes:undo-file` | 无 → 兜底 ❌ | 壳编排（get + rollback） |
 //! | `agent:changes:undo-run` | 无 → 兜底 ❌ | 壳编排（get + 逐个 rollback） |
+//!
+//! ## `agent:changes:get`（2026-11-09 补）
+//!
+//! 主仓有这条（`agent-change-handlers.ts:29`），本仓漏了。2026-11-09 对主仓
+//! 221 个注册通道做全量运行时探测时发现：本仓回「壳侧没有实现（兜底猜成
+//! `agent/changes-get`，worker 不认识）」，而主仓是通的。纯转发，补上即可。
 //!
 //! 前两条转发错名字必失败；后两条根本没人接。表现是**变更卡片右侧的 diff 打不开、
 //! 「撤销这一个文件 / 撤销整轮」点了没反应**，而且不弹错（调用方 catch 后静默）。
@@ -40,6 +47,7 @@ pub async fn handle(
 ) -> Option<Result<JsonValue, String>> {
     match channel {
         "agent:changes:list-session" => Some(list_session(state, args).await),
+        "agent:changes:get" => Some(get(state, args).await),
         "agent:changes:diff-content" => Some(diff_content(state, args).await),
         "agent:changes:undo-file" => Some(undo_file(state, args).await),
         "agent:changes:undo-run" => Some(undo_run(state, args).await),
@@ -93,6 +101,21 @@ async fn list_session(state: &AppState, args: &MpValue) -> Result<JsonValue, Str
         &state.worker,
         "agent-changes/list-session-hydrated",
         mp_object(&[("sessionId", &session_id)]),
+    )
+    .await)
+}
+
+/// 按 `runId` 取整轮变更集。
+///
+/// 主仓 `agent-change-handlers.ts:29` 有这条，本仓此前漏了 —— 渲染层
+/// `run-changes-slice.ts` 的「重新拉取这一轮变更」走它，缺了就只能回落到
+/// 会话级的 `list-session`，多轮下来变更卡片会张冠李戴。
+async fn get(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
+    let run_id = map_str(args, "runId").unwrap_or_default();
+    Ok(call(
+        &state.worker,
+        "agent-changes/get-hydrated",
+        mp_object(&[("runId", &run_id)]),
     )
     .await)
 }

@@ -844,6 +844,17 @@ fn local_channel(
             "status": { "reuseEnabled": false, "userAgent": "" }
         })),
 
+        // ── 内置浏览器的两条设备/缓存操作（T-207）──
+        //
+        // 名字和参数形状都是渲染层原有的（`{ webContentsId, mode, custom }` /
+        // `{ webContentsId }`），落地在 `pane.rs`。此前两条都没有实现，一路落到
+        // `guess_worker_method` 兜底，猜成 `browser/set-device` 发给 worker ——
+        // worker 不认识，渲染层拿到的是「壳侧没有实现」。表现：
+        // 「清除浏览数据」按钮点了没反应；agent 工具 `browser-device-native`
+        // 切设备永远失败。
+        "browser:set-device" => crate::pane::set_device(state, args),
+        "browser:clear-cache" => crate::pane::clear_cache(state, args),
+
         // ── 窗口控制（无边框窗口的必要配套）──
         // T-060v2：最小化就是最小化（任务栏图标保留）。T-060 初版的「最小化转隐藏」
         // 行为错误已回滚：隐藏会让任务栏图标消失，与兄弟定义的预期相反

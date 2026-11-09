@@ -1345,3 +1345,118 @@ core 组   9 / 9  ✅
 T-040 空闲淘汰（2 小时）。
 
 这些的共同点是**需要真人 + 真环境**，不是脚本能造的。
+
+---
+
+## 21:35 T-207 设备仿真 / 清缓存 / UA：不是「WebView2 不支持」，是没接 CDP
+
+### 一、三条通道在壳侧是空的
+
+`browser:set-device`、`browser:clear-cache`、`pane:set-user-agent` 都没实现，
+落到 `guess_worker_method` 猜名，日志实证：
+
+```
+[ipc] 兜底猜错 browser:set-device → browser/set-device（worker 不认识）
+```
+
+最阴的是第三条：`apply-browser-device.ts` 的顺序是**先 `setUserAgent`、再
+`setDevice`**。UA 那条抛异常，设备那条压根执行不到 —— 表面看是「设备模式不生效」，
+真实断点在上一步。
+
+### 二、`plan.md` §三 那个「不实施」的判断是错的
+
+原文理由：WebView2 的 `<webview>` 协议不支持设备仿真。
+
+**WebView2 本身就内嵌 CDP**（`ICoreWebView2::CallDevToolsProtocolMethod`），
+Electron 那些 `enableDeviceEmulation` 底下跑的也是同一套命令：
+
+| Electron | WebView2 |
+|---|---|
+| `enableDeviceEmulation(params)` | CDP `Emulation.setDeviceMetricsOverride` |
+| `disableDeviceEmulation()` | CDP `Emulation.clearDeviceMetricsOverride` |
+| `target.session.clearCache()` | CDP `Network.clearBrowserCache` |
+| `webview.setUserAgent(ua)` | `ICoreWebView2Settings2::SetUserAgent` |
+
+不是能力缺失，是没接上。`pane.rs` 早就有取 `ICoreWebView2` 的通路（`call_core`），
+只差一个同步等待的写法。
+
+### 三、三个技术点
+
+**1. 在 `with_webview` 闭包里 `recv()` 会死锁。**
+`CallDevToolsProtocolMethod` 异步，回调靠 `PostMessage` 到自己的 UI 线程；
+而 `with_webview` 的闭包**本来就跑在 UI 线程**。等自己泵消息 = 死锁。
+必须 `webview2_com::wait_with_pump(rx)`。
+
+**2. 清缓存不能用 `ClearBrowsingData`。**
+`ICoreWebView2_19::ClearBrowsingData` 是 profile 级 —— 一次清掉所有面板、
+所有站点的缓存，还可能连带登录态。Electron `session.clearCache()` 作用域是单个
+webContents，对应 CDP `Network.clearBrowserCache`。
+
+**3. `webContentsId` 必须可逆。**
+`browser:*` 这两条在 MessagePack 路由名单里，shim 那层只看到一个 `{__mpBin}`，
+读不出也改不了里面的字段。只能让 id 本身可逆：
+shim 的 `getWebContentsId()` 从「不可逆负哈希」改成 `-__seq`，壳侧
+`-7 ↔ wv-7`（元素自身 `__paneId` 就是 `wv-{seq}`）。`raw >= 0` 直接拒绝，
+不给兜底猜测 —— 这一路猜错只会表现成「点了没反应」。
+
+### 四、视口「差倍数」是误判，留档
+
+首轮用 `about:blank` 测，iphone 报 `innerWidth 980`、`320×2560` 报
+`980×7840`，当时判成「WebView2 按 DPI 二次放大，缺 `scale: 1`」。**推错了。**
+
+补宽度扫描后真相：
+
+```
+width=320  → iw 980, ih 1838     (600 × 980/320)
+width=500  → iw 980, ih 1176
+width=600  → iw 980, ih 980
+width=800  → iw 980, ih 735
+width=1000 → iw 1000
+width=1200 → iw 1200
+```
+
+`outerWidth` 全程精确等于传入值（override 生效），`innerWidth` 恒 **980** ——
+这是**页面缺 `<meta name="viewport">` 时移动端模拟的默认 layout viewport 宽**，
+高度按 `980/width` 等比缩放。跟 DPI、跟 `scale` 都无关。
+
+注入 viewport meta 后：
+
+```
+iphone          -> 390×844   @3
+pixel           -> 412×915   @2.625
+ipad            -> 820×1180  @2
+custom 320×3000 -> 320×2560            （被 CUSTOM_VIEWPORT_MAX 夹取）
+custom 390×844  -> 390×844   @3
+pc              -> 恢复容器尺寸
+```
+
+全部精确。**验证设备仿真必须用带 viewport meta 的页面**，`about:blank` 只会量到 980。
+
+`scale: 1` 保留，但理由改了：不是它修了什么，是主仓
+`enableDeviceEmulation`（`misc-handlers.ts:249`）传的就是它，两边参数逐项对齐。
+
+### 五、验收
+
+- `cargo test` **475 全过**（新增 9 条：预设字面量 / `pc` 语义 / 夹取回落取整 /
+  CDP JSON 形状 / 横竖屏 / payload 形状 / `webContentsId` 往返）
+- `node --check api-shim.js` OK
+- 新增常驻探针 `scripts/probes/device-emulation-check.mjs`，dev 壳实测 **6/6 全过**：
+
+```
+✅ iphone           390×844  ×3
+✅ pixel            412×915  ×2.625
+✅ ipad             820×1180 ×2
+✅ custom 320x3000  320×2560 ×3      （被 CUSTOM_VIEWPORT_MAX 夹取）
+✅ custom 390x844   390×844  ×3
+✅ pc（取消仿真）    1000×700 ×1.5
+```
+
+- 非法 `webContentsId`（正数）被明确拒绝
+
+探针**先注入 viewport meta 再量**，理由见上一节末尾。
+
+### 待办
+
+- 把 `device-emulation-check` 接进 `verify-packaged.mjs` 探针表（待出包）
+- `webview-data-url` feature 未开，`data:` URL pane 建不起来（独立单）
+

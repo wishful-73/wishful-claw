@@ -16,6 +16,7 @@
 mod agent_changes;
 mod bridge;
 mod brand;
+mod browser_device;
 mod channel;
 mod clipboard;
 mod clipboard_history;

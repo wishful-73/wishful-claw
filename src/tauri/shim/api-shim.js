@@ -629,7 +629,8 @@
 
     constructor() {
       super()
-      this.__paneId = 'wv-' + (paneSeq += 1)
+      this.__seq = (paneSeq += 1)
+      this.__paneId = 'wv-' + this.__seq
       this.__url = ''
       this.__title = ''
       this.__created = false
@@ -643,6 +644,7 @@
       this.__chain = Promise.resolve()
       this.__lastTick = 0
       this.__mac = Math.floor(Math.random() * 0x7fff) + 1
+      this.__ua = ''
       panes.set(this.__paneId, this)
     }
 
@@ -757,16 +759,35 @@
     }
 
     /**
-     * Electron 的 webContentsId 是个正整数。这里给负的稳定值：
-     * 调用方（`browser:clear-cache` / 设备仿真）只把它当不透明句柄传来传去，
-     * 但负数能让人一眼看出「这不是真的 webContents」。
+     * Electron 的 webContentsId 是个正整数。这里给负的序号：负数能让人一眼
+     * 看出「这不是真的 webContents」，同时**壳能反解**。
+     *
+     * 反解规则（`pane.rs::pane_id_from_web_contents_id`）：`-N` ↔ `wv-N`。
+     * 之所以必须可逆：调用方 `browser:clear-cache` / `browser:set-device`
+     * 走的是 MessagePack 通道，载荷到 shim 这层已经是 `{ __mpBin }` 字节，
+     * 改不了里面的字段 —— 只能靠 id 本身携带信息。
      */
     getWebContentsId() {
-      let hash = 0
-      for (let i = 0; i < this.__paneId.length; i += 1) {
-        hash = (hash * 31 + this.__paneId.charCodeAt(i)) | 0
-      }
-      return -Math.abs(hash || 1)
+      return -this.__seq
+    }
+
+    getUserAgent() {
+      return this.__ua
+    }
+
+    /**
+     * 改这个面板的 UA。
+     *
+     * 渲染层 `apply-browser-device.ts:97-100` 的路径是「读旧 UA → 设新 UA →
+     * 补仿真 → 再 reload」，所以前两句必须有；缺了会直接抛
+     * `getUserAgent is not a function`，整条设备切换在补仿真之前就断了。
+     */
+    setUserAgent(userAgent) {
+      this.__ua = String(userAgent || '')
+      void this.__send('pane:set-user-agent', {
+        id: this.__paneId,
+        userAgent: this.__ua
+      }).catch((err) => console.error('[shell-shim] pane:set-user-agent 失败', err))
     }
 
     setZoomFactor(factor) {

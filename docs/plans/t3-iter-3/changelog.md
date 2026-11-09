@@ -663,3 +663,42 @@ login-start              → qrDataUrl: data:image/png;base64,iVBORw0KGgo… (21
 - `cargo test` **424 通过**
 - sidecar 打包 65 模块 / 246.2 KB
 - **只剩真人扫码一步**（手机扫 → `login-wait` 回 `connected: true`），工具做不到
+
+---
+
+## 14:40 T-180 死代码清理：memory 前端 4 个零调用方导出
+
+按 T-180 §2 判据（全仓零调用方 + 非外部契约 + 非预留）扫了一遍
+``src/renderer/src/stores/chat-store/memory-helpers.ts``，删掉 4 个函数 + 1 个接口：
+
+| 符号 | 为什么是死的 |
+|---|---|
+| `memoryList()` | 零调用方；worker `MemoryModule` 也没注册 `memory/list` |
+| `memoryPromote()` | 零调用方；worker 无 `memory/promote` |
+| `memoryArchive()` | 零调用方；worker 无 `memory/archive` |
+| `memoryConsolidate()` | 零调用方；worker 无 `memory/consolidate` |
+| `interface MemorySection` | 只被 `memoryList` 的返回类型引用，随之删除 |
+
+### 路径更正
+
+T-180 §3 原文写的 `src/renderer/src/lib/memory/memory-helpers.ts` 是错的，
+实际在 `src/renderer/src/stores/chat-store/memory-helpers.ts`。已改文档。
+
+### 剩下 12 个导出全都有真实调用方
+
+`memoryStats` / `memorySearch` / `memoryRead` / `memoryWrite` / `memoryAppend` /
+`memoryDemotionCandidates` / `memoryEntriesByStatus` / `memoryEntries` /
+`memoryBatchStatus` —— 逐个 grep 过，调用点已列进 T-180 §3 的表里，
+下次别再当成死代码删。
+
+### 门禁
+
+- `tsc -p tsconfig.web.json --noEmit` → 0 错
+- `tsc -p tsconfig.node.json --noEmit` → 0 错
+- `npm test` → **120/120**
+
+### 没做的事
+
+`memory/list` 这条**通道名**保留不动（`channels.ts` / `messagepack-channel-routing.ts`
+里还登记着），删了会让 `ipc-gap-scan` 的分母变化，影响与历史数据可比性。
+它现在是「登记了但两边都没实现」的状态，靠 T-180 文档记账。

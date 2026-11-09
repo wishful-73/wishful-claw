@@ -18,11 +18,6 @@ export interface MemoryStats {
   dailyCount: number
 }
 
-export interface MemorySection {
-  title: string
-  body: string
-}
-
 export interface MemoryEntry {
   key: string
   title: string
@@ -75,14 +70,6 @@ export async function memoryStats(
     projectId,
     sshConnectionId
   })
-}
-
-export async function memoryList(
-  scope: string,
-  target: string = 'memory',
-  workingFolder?: string | null
-): Promise<{ sections?: MemorySection[]; entries?: MemoryEntry[] }> {
-  return window.api.workerRequest('memory/list', { scope, target, workingFolder })
 }
 
 export async function memorySearch(
@@ -163,36 +150,6 @@ export async function memoryAppend(
     projectId: options?.projectId ?? undefined,
     sshConnectionId: options?.sshConnectionId ?? undefined,
     title: options?.title ?? undefined
-  })
-}
-
-export async function memoryPromote(
-  scope: string,
-  key: string,
-  workingFolder?: string | null
-): Promise<{ ok: boolean }> {
-  return window.api.workerRequest('memory/promote', { scope, key, workingFolder })
-}
-
-export async function memoryArchive(
-  scope: string,
-  key: string,
-  workingFolder?: string | null
-): Promise<{ ok: boolean }> {
-  return window.api.workerRequest('memory/archive', { scope, key, workingFolder })
-}
-
-export async function memoryConsolidate(
-  scope: string,
-  workingFolder?: string | null,
-  projectId?: string | null,
-  sshConnectionId?: string | null
-): Promise<{ ok: boolean; indexedCount: number }> {
-  return window.api.workerRequest('memory/consolidate', {
-    scope,
-    workingFolder,
-    projectId,
-    sshConnectionId
   })
 }
 

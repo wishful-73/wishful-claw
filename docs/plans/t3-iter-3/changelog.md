@@ -702,3 +702,125 @@ T-180 §3 原文写的 `src/renderer/src/lib/memory/memory-helpers.ts` 是错的
 `memory/list` 这条**通道名**保留不动（`channels.ts` / `messagepack-channel-routing.ts`
 里还登记着），删了会让 `ipc-gap-scan` 的分母变化，影响与历史数据可比性。
 它现在是「登记了但两边都没实现」的状态，靠 T-180 文档记账。
+
+---
+
+## 17:05 T-182 终端 dock：9 条通道 + PTY 真跑通
+
+主仓那套 613 行终端会话管理**原样拷过来**，改动面只有五处 Electron 触点。
+动手前先验了三件生死判据，全部通过：
+
+1. **`node-pty` 在纯 Node 下能加载** —— 主仓 `node_modules` 里那份若是为 Electron ABI
+   重编的，sidecar 直接 `LOAD FAIL`，整条路要重来。实测 `LOAD OK` + spawn `cmd.exe`
+   有 ConPTY 输出。
+2. **打包不会把 native 模块塞进 bundle** —— `build-sidecar.mjs` 把 `node_modules`
+   标成 external，运行时从磁盘加载。安全。
+3. **事件链一条线都没改** —— `safeSendMessagePackToAllWindows` 打包时换成 shim 的
+   `emitEvent` → `{kind:"event"}` 帧 → `sidecar.rs::dispatch_incoming` →
+   `events::emit_to_renderer`（`terminal:created/output/exit` 早在 `MESSAGEPACK_EVENTS` 里）。
+
+### 唯一必须改的一行
+
+`createWindowEvent` 原本是「找窗口 → 找不到就 `return`」。sidecar 里没有窗口对象，
+**保留原逻辑会永远 return，表现是终端一敲就没输出** —— 这种 bug 最难查，
+因为通道返回全 `success:true`。改成直接 `safeSendMessagePackToAllWindows`。
+
+### 真机验证（渲染层 `window.api`，不是壳内部 API）
+
+- **正向 9/9**：`create`（`powershell.exe`，100×30）→ `input` 回显 → `get` buffer 里
+  看到 echo 和 mark → `resize` 120×40 生效（buffer 里出现 `[8;40;120t`）→ `kill`
+  返回 exitCode `0xC000013A`（Ctrl+C 终止）。事件 `output` ×9、`created` ×1、`exit` ×1。
+- **反向 10/10**：`start` 新建 → `start` 再来一次 `reused:true` 同一个 terminalId →
+  `read` 两次空（游标在前进）→ 不存在的 id 明确报错 → `stop` 幂等成功。
+
+### 三个坑
+
+| 坑 | 现象 |
+|---|---|
+| `Runtime.evaluate` 顶层 `await` / `return` 都非法 | 整个脚本包成 async IIFE 当**表达式**求值 |
+| `window.api.on` 拿到的是**未解码的 MessagePack 字节** | 回调里 `p.data` 是 `undefined`，一度以为事件载荷错了。生产代码走 `ipcClient.on` 才解码 |
+| `terminal:list` 杀完不空 | 主仓 `EXITED_SESSION_RETENTION_MS = 120_000`，退出会话保留 2 分钟。判据改成「那条记录带 `exitCode`」 |
+
+### 没验的
+
+dock 的**真人交互**（拖拽高度、点 tab、切会话）没点过。PTY 层是真跑通的，这点没疑义。
+另外「应用退出时杀全部 PTY」本仓还没接（主仓在 `before-quit` 里做），记为 T-182 §7.1 挂账。
+
+---
+
+## 17:35 跟随主仓同步：S-351 + S-353 两条 bug 修复
+
+主仓 `v3-iter-9` 还在推，本仓不能眼瞅着它修了 bug 自己留着。扫了 `ab2b2dbe` 往前 25 个提交，
+只有两条真正是本仓缺的。
+
+### T-194：历史图片块长不回来（S-351）
+
+落库的 `tool_use.output` 是 JSON **字符串**（后端 DTO 是 string，数组被 stringify），
+实时链路里却是内联**数组**。三张卡片一律 `Array.isArray(output)` 取图 ——
+于是同一张截图执行中能预览、重开会话后只剩原文 JSON。S-294 只修了桌面截图那一条。
+
+新建 `reviveImageBlocks`，在 `buildToolCallRenderState` **出口统一归一**（历史+实时一起覆盖），
+不用去三张卡片各改一遍。判据刻意收窄：解出来是数组 **且含 image 块**才换，
+普通文本输出恰好是 JSON 数组时原样返回 —— 宁可少换，不可错换。
+
+### T-193：渠道工具参数名对不上（S-353）
+
+Schema 写驼峰（`filePath` / `userIds` / `urgentTypes` / `atAll` / `pageSize`），
+路由读蛇形，而 `JsonHelpers` 全是 `TryGetProperty` 精确匹配。结果：**可选字段、
+数字、数组、布尔全部静默丢失**。模型照着 schema 传了也白传，报错还像是模型没传。
+
+改法：`TryGetProp` 做唯一入口，**双向回落**（原来只 蛇形→驼峰，现在也 驼峰→蛇形）；
+`JsonHelpers` 把四份各自写的解析逻辑收成 `As*` —— 分叉才养出这个缺陷。
+
+顺带修掉 `BitableMut` 的 `if (x) A; else B; C;`：`C` 在条件外无条件执行，
+命中数组时写完整个数组再补一个 `WriteEndArray`，**必抛异常**。
+所以「批量建/更/删多维表格记录」在主仓一直是崩的。
+
+### 一条判据教训
+
+`git apply --check` 报 CONFLICT **不等于缺改动**。本仓渲染层有本地差异（通道名、host 解耦），
+这批 S-34x 里 5 条其实本仓早就有了（S-342 / S-345 / S-346 / S-348 / S-350）。
+我一开始拿 patch 能不能套上做判据，白跑一趟 `--3way`，还因为循环里一句
+`git checkout -- .` 把没提交的文档改动一起回滚了。
+
+**正确判据**：先看目标文件里到底有没有那段逻辑，再决定要不要搬。
+
+### 为什么能整份覆盖 JsonHelpers
+
+本仓 `JsonHelpers.cs` 与主仓 S-353 父提交**逐字节一致**，直接取新版覆盖，不存在本地改动被冲掉。
+`AgentRuntimeChannelPluginExecutor.cs` 则不行（本仓少 55 行，那是主仓 S-352 新增的工具名），
+只能逐处手工套。
+
+### 门禁
+
+`dotnet build WishfulClaw.sln` **0 错误**（2 个既有 NU1903 挂账警告）；
+`npm run typecheck` 三段全绿。
+
+**未真机验**：飞书 @人 / 加急 / 多维表格批量这些要真凭证，本仓没有。正确性靠静态可判
+（`if/else` 后无条件语句、精确匹配 vs 双向匹配），不依赖运行期观测。
+
+---
+
+## 17:12 T-188 / T-189 收口：两条伪需求
+
+这两条登记时都写着「本仓缺」，复核后**主仓自己就没有**：
+
+| 需求 | 主仓实况 | 结论 |
+|---|---|---|
+| T-188 `process:*` 后台进程面板 | `src/main` 下零注册；渲染层只在常量清单和 routing 表里出现，**零调用方**；`initBackgroundProcessTracking` 调用点 **0 处** | ✅ 无需实施 |
+| T-189 `commands:*` 斜杠命令 | 主仓 `src/main/index.ts:385` 就是 `async () => []`，同组 `agents:list` / `prompts:list` 一样 | ✅ 无需实施 |
+
+**这是同一类错误**：把审计清单当需求清单。`background-process-slice.ts` 是一段
+准备好但从未接线的前端状态层，它在主仓里同样是死的 —— 本仓跟着死是**忠实复刻**，不是缺口。
+
+补一套没有任何 UI 入口、没有任何调用方的通道，等于凭空造一个只有自己能测出来的功能，
+还要为它维护壳侧转发和 worker 侧实现。
+
+### 留下的一条真价值
+
+T-189 指出了一个**统计口径缺陷**，这个要记住：
+
+> **「通道有返回」≠「功能存在」。** 桩通道会让覆盖率好看、让界面安静、让缺口隐身。
+
+以后清点覆盖率时，桩要单独标出来，不能算「已覆盖」。
+

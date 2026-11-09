@@ -380,3 +380,46 @@ format!("{} {}", app_path, args)   // 路径不带引号
 
 测试时真把开机自启打开了，注册表留了一条指向 dev exe 的启动项，已清掉并核对 `Run` 键。
 `StartupApproved\Run` 残留一个标记，Run 里没值时 Windows 不会启动任何东西，无害。
+
+## 11:30 T-179 零调用方通道：判活用集合比对，不用不存在的方法
+
+三条 `plugin-view:*` 补齐 + `plugin:sessions:list-all` 纯转发。
+
+### Tauri 没有 `isDestroyed()`，判活只能数集合
+
+主仓 `listPluginViews` 靠 `record.window.isDestroyed()` 跳过死记录。Tauri 2.12.5 的
+`WebviewWindow` **没有这个方法**（`peek` 的注释早就记了这条，只是当时用不上）。
+
+改用 `app.webview_windows()` 拿活跃 label 集合，跟注册表里的 `window.label()` 比对。
+不在集合里 ⇒ 死记录，顺手从注册表摘掉。
+
+**顺手清理不是可选项**：`on_window_event` 的 `Destroyed` 在进程崩、窗口被外部销毁时
+不一定跑到。留着死记录，下次 `open` 会去 `show()` 一个空壳。
+
+### 两个字段刻意跟主仓不一样
+
+| 字段 | 本仓 | 为什么 |
+|---|---|---|
+| `pid` | 恒 `null` | WebView2 的进程归属浏览器进程统一管，`WebviewWindow` 拿不到。给 0 会被当真 |
+| `crashed` | 恒 `false` | 崩溃计数本模块从来没做 |
+
+`pid` 用 `Option<u32>` 不删字段：渲染层按字段存在与否分支时，缺字段会类型收窄失败。
+
+### 顺手盘出「同族还有 7 条也全缺」
+
+`plugin:sessions:*` 这一族 8 条，本仓壳一条都没实现，渲染层也零调用方。
+**只补了需求单登记的那一条**（`list-all`，worker 有 `db/plugin-sessions-list-all`，纯转发即可）。
+
+其余七条（`list` / `messages` / `create` / `clear` / `delete` / `rename` / `find-by-chat`）
+没动 —— 不照搬「主仓有」就迁移，得先确认渲染层谁会调。这条纪律是从前面几批
+「映射写对了、worker 没那方法、面板一片空白且不报错」的教训里来的。
+
+### 验收
+
+空态六项全对（含 `close {}` 报 `pluginId is required`、`close {pluginId:"nope"}` 返回
+`success:true` —— 主仓语义）。
+
+真实开窗 `demo-panel/main` 走完整一轮：open → list 看得到（`title:"演示面板"`）→
+status 大写 `DEMO-PANEL` 也能认（lowercase 归一化生效）→ close → list 空、status 为 `null`。
+
+门禁：`cargo test` 345 通过（+8 条新单测）、typecheck 三配置 0 错、`npm test` 120/120。

@@ -243,6 +243,19 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("extension:update", "extension/update", ParamShape::AsIs),
     ("extension:remove", "extension/remove", ParamShape::Bare),
     ("extension:read-asset", "extension/read-asset", ParamShape::AsIs),
+    // T-179：`plugin:sessions:list-all` —— 插件会话全量列表。
+    //
+    // 纯转发。worker 侧 `DbModule.cs:209` 注册了 `db/plugin-sessions-list-all`，
+    // 主仓 `channel-plugin-session-handlers.ts:64` 也是同一条链（`requestNativeDb`
+    // 直接透传，无入参整形）。本仓壳此前零实现，落进兜底猜成
+    // `plugin/sessions-list-all`，worker 不认识 ⇒ 一片空白且不报错。
+    //
+    // **渲染层当前零调用方**（`channels.ts:172` 只声明了常量）。补它的理由写进
+    // `docs/plans/t3-iter-3/requirements/T-179.md`：这条通道属「插件会话」功能族，
+    // 同族还有 `list` / `messages` / `create` / `clear` / `delete` / `rename` /
+    // `find-by-chat` 共 7 条**本仓壳也全缺**。本轮只补这一条是因为需求单只登记了这一条；
+    // 其余七条要补得先确认渲染层谁会调，不能凭「主仓有」就照搬。
+    ("plugin:sessions:list-all", "db/plugin-sessions-list-all", ParamShape::AsIs),
     // `session-follow-up:renderer-ready` 原来映射到 `session-follow-up/renderer-ready`
     // —— worker 零注册（真实方法是 `db/session-follow-ups-*`，差两层名字，
     // 渲染层还 `catch` 得很干净，失败完全不可见）。

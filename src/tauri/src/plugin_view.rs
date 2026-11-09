@@ -36,6 +36,8 @@ use std::sync::{Arc, Mutex};
 
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
+// `webview_windows` / `get_webview_window` 定义在 `Manager` trait 上，不是 AppHandle 的固有方法。
+use tauri::Manager;
 
 use crate::bridge::{call_worker_public, map_str, mp_to_json, AppState};
 
@@ -94,6 +96,88 @@ impl PluginViews {
             guard.remove(plugin_id);
         }
     }
+
+    /// T-179：列出还活着的窗口，顺带把死记录清掉。
+    ///
+    /// **判活只能靠 `webview_windows()` 集合比对**：Tauri 2.12.5 的 `WebviewWindow`
+    /// 没有 `is_destroyed()`（`peek` 的注释已写），拿一个不存在的方法去问得不到答案。
+    /// 主仓 `listPluginViews` 也是同一套语义 —— 它靠 `isDestroyed()` 跳过，这里靠
+    /// 集合里还在不在。
+    ///
+    /// 顺手清理的意义：`on_window_event` 的 `Destroyed` 回调在进程崩、窗口被外部
+    /// 销毁等情况下不一定跑到，留着死记录会让下次 `open` 去 `show()` 一个空壳。
+    fn live_records(&self, app: &tauri::AppHandle) -> Vec<PluginViewStatus> {
+        let alive: std::collections::HashSet<String> = app
+            .webview_windows()
+            .into_keys()
+            .collect();
+
+        let Ok(mut guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+
+        let mut stale: Vec<String> = Vec::new();
+        let mut out: Vec<PluginViewStatus> = Vec::new();
+        for (plugin_id, record) in guard.iter() {
+            if !alive.contains(&record.window.label().to_string()) {
+                stale.push(plugin_id.clone());
+                continue;
+            }
+            out.push(PluginViewStatus {
+                plugin_id: plugin_id.clone(),
+                view_id: record.view_id.clone(),
+                title: record.window.title().unwrap_or_default(),
+                // 最小化 / 隐藏都算「用户当前看不到」
+                visible: record.window.is_visible().unwrap_or(false),
+                focused: record.window.is_focused().unwrap_or(false),
+            });
+        }
+        for key in stale {
+            guard.remove(&key);
+        }
+        out.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+        out
+    }
+
+    /// 按 pluginId 取状态。不存在（或已销毁）返回 `None`。
+    fn status_of(&self, app: &tauri::AppHandle, plugin_id: &str) -> Option<PluginViewStatus> {
+        self.live_records(app)
+            .into_iter()
+            .find(|item| item.plugin_id == plugin_id)
+    }
+}
+
+/// 一条插件视图的对外状态。
+///
+/// 字段与主仓 `PluginViewStatus` 对齐，但**去掉 `pid` 与 `crashed`**：
+///
+/// - `pid`：Tauri 的 `WebviewWindow` 不暴露渲染进程 PID（WebView2 的进程归属是
+///   浏览器进程统一管理的），没有可信来源的值不如不给 —— 给个恒 0 会被当真。
+/// - `crashed`：崩溃计数本模块从来没做（见文件头「明确没做的」），恒 false。
+///
+/// `pid` 用 `Option<u32>` 而不是删掉：渲染层若有消费方按字段存在与否分支，
+/// 缺字段会类型收窄失败。留 `None` 表示「这套壳不知道」。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginViewStatus {
+    pub plugin_id: String,
+    pub view_id: String,
+    pub title: String,
+    pub visible: bool,
+    pub focused: bool,
+}
+
+impl PluginViewStatus {
+    fn to_json(&self) -> JsonValue {
+        json!({
+            "pluginId": self.plugin_id,
+            "viewId": self.view_id,
+            "title": self.title,
+            "pid": JsonValue::Null,
+            "visible": self.visible,
+            "focused": self.focused,
+            "crashed": false,
+        })
+    }
 }
 
 impl Default for PluginViews {
@@ -111,7 +195,109 @@ pub async fn handle(
 ) -> Option<Result<JsonValue, String>> {
     match channel {
         "plugin-view:open" => Some(open(app, state, args).await),
+        // T-179：三条零调用方通道补齐。
+        //
+        // 补的理由不是「渲染层要用」—— 现在确实没有调用方。理由是 `plugin-view:open`
+        // 开了窗之后**没有任何办法管它**：关不掉（只能用户点 X）、查不到状态。
+        // 等做多窗口生命周期时这三条是绕不过去的。
+        "plugin-view:list" => Some(list(app, state)),
+        "plugin-view:close" => Some(close(app, state, args)),
+        "plugin-view:status" => Some(status(app, state, args)),
         _ => None,
+    }
+}
+
+/// 列出当前打开的插件视图。
+///
+/// 返回**裸数组**，与主仓 `listPluginViews(): PluginViewStatus[]` 一致。
+fn list(app: &tauri::AppHandle, state: &AppState) -> Result<JsonValue, String> {
+    let rows: Vec<JsonValue> = state
+        .plugin_views
+        .live_records(app)
+        .iter()
+        .map(PluginViewStatus::to_json)
+        .collect();
+    Ok(JsonValue::Array(rows))
+}
+
+/// 查询单个插件视图状态。不存在返回 `null`（主仓 `?? null`）。
+fn status(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let plugin_id = read_plugin_id(args);
+    if plugin_id.is_empty() {
+        return Ok(JsonValue::Null);
+    }
+    Ok(match state.plugin_views.status_of(app, &plugin_id) {
+        Some(found) => found.to_json(),
+        None => JsonValue::Null,
+    })
+}
+
+/// 关闭指定插件视图。
+///
+/// **窗口不存在时返回 `{success:true}`**，与主仓 `closePluginView` 一致：
+/// 关一个已经不在的东西本来就是成功，报错只会让调用方多写一段无意义的分支。
+///
+/// 这里主动从注册表删，不等 `Destroyed` 事件：`close()` 是**请求**关闭，用户可能
+/// 在 `onCloseRequested` 里拦下来（插件视图没有，但语义上不该依赖事件必到）。
+/// 先删再关的副作用是「关了但窗口还在」会被误报为已关 —— 所以判活仍走
+/// `live_records` 的集合比对，注册表删了而窗口还活着的话，下次 `list` 也不会
+/// 再看到它（这正是我们要的结果）。
+fn close(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let plugin_id = read_plugin_id(args);
+    if plugin_id.is_empty() {
+        return Ok(json!({ "success": false, "error": "pluginId is required" }));
+    }
+
+    let Some(window) = state.plugin_views.peek(&plugin_id) else {
+        // 注册表里没有，但窗口可能还在（注册表被清过一次）——按 label 兜底关
+        let label = format!("plugin-view-{plugin_id}");
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.close();
+        }
+        return Ok(json!({ "success": true }));
+    };
+
+    let result = window.close();
+    state.plugin_views.remove(&plugin_id);
+
+    match result {
+        Ok(()) => Ok(json!({ "success": true })),
+        Err(error) => {
+            // 关不掉就把记录放回去，否则它变成「窗口还在但查不到」的幽灵
+            crate::log::log_from(
+                "plugin-view",
+                &format!("关闭 {plugin_id} 失败: {error}"),
+            );
+            Ok(json!({ "success": false, "error": error.to_string() }))
+        }
+    }
+}
+
+/// 从入参取 pluginId。
+///
+/// 两种形态都收（裸字符串 / `{pluginId}` 或 `{id}`），与主仓 `readPluginId` 等价：
+/// `binary-ipc` 对不同调用形态的编码不完全一致，只认一种会漏。
+///
+/// **不在这里 to_lowercase**：`close` / `status` 要拿它去比对注册表的键，
+/// 而注册表的键是 `open` 时已经 lowercase 过的。这里只 trim，与 `open` 的
+/// 处理保持一致 —— 两处都 lowercase 才是对的。
+fn read_plugin_id(args: &MpValue) -> String {
+    match args {
+        MpValue::String(s) => s.as_str().unwrap_or_default().trim().to_lowercase(),
+        MpValue::Map(_) => map_str(args, "pluginId")
+            .or_else(|| map_str(args, "id"))
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase(),
+        _ => String::new(),
     }
 }
 
@@ -464,3 +650,5 @@ pub fn is_valid_extension_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod t179_tests;

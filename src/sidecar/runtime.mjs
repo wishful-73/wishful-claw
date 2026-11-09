@@ -33,7 +33,7 @@
 import { registerBuiltInChannelProviders } from '../host/channels/register-providers'
 import { readChannelPlugins } from '../host/channels/channel-config-store'
 import { ChannelManager } from '../host/channels/channel-manager'
-import { handleChannelAutoReply, setPluginManager } from '../host/channels/auto-reply'
+import { handleChannelAutoReply, setPluginManager, completeChannelAutoReplyTask } from '../host/channels/auto-reply'
 import { startFeishuInstall, pollFeishuInstall } from '../host/channels/providers/feishu/feishu-install'
 import {
   startWeixinLoginWithQr,
@@ -309,6 +309,58 @@ export const runtimeHandlers = {
     const id = params?.id
     if (!id) return { success: false, error: '缺 id' }
     return manager.getStatus(id)
+  },
+
+  /**
+   * 自动回复任务的完成回执（T-187）。
+   *
+   * ## 为什么必须在 sidecar 里做
+   *
+   * 排队状态（`activeChannelTasks` / `channelEventQueues` / `channelTaskQueueKeys` /
+   * `pendingChannelCancels`）全是 `auto-reply.ts` 的**模块级 Map**，
+   * 而 `auto-reply.ts` 是在**本进程**被 import 的（见文件顶部
+   * `import { handleChannelAutoReply, … } from '../host/channels/auto-reply'`）。
+   *
+   * 所以「这个 taskId 还占不占队列位」只有这里有答案。壳和 worker 都不可能有，
+   * 它们各自的进程里那几张 Map 是空的 —— 转发过去只会得到 `success: false`，
+   * 而且看起来像「回执被拒」，其实是问错了人。
+   *
+   * ## 不启动 sidecar
+   *
+   * 与 `plugin/status` 同一个判断：sidecar 没起来 ⇒ 队列必然不存在
+   * ⇒ 没有任何 task 可能处于「已派发未完成」状态 ⇒ 回执无事可做。
+   * 替它拉起等于「收了条回执就常驻一个 Node 进程」。
+   *
+   * ## 返回 `success` 而不是抛错
+   *
+   * 主仓 `completeChannelAutoReplyTask` 返回 boolean（找到了并清理掉 = true）。
+   * 渲染层 `use-channel-auto-reply.ts:436-443` 用 `try/catch` + `console.error`
+   * 包着这次调用，抛异常用户完全看不见。所以这里**永远回正常结构**，
+   * 把 `false` 如实传出去（它意味着「没有这个任务」或「已经完成过了」，都是正常情况），
+   * 而不是伪装成成功。
+   */
+  async 'plugin/session-task-complete'(params) {
+    const taskId = typeof params?.taskId === 'string' ? params.taskId.trim() : ''
+    // 空 taskId 不该走到这里 —— 渲染层 `completeChannelTaskId` 已经
+    // `if (!taskId) return`。真出现了说明调用方有 bug，留痕但不报错。
+    if (!taskId) {
+      process.stderr.write('[session-task-complete] 收到空 taskId，已忽略\n')
+      return { success: false }
+    }
+    try {
+      const completed = completeChannelAutoReplyTask(taskId)
+      if (!completed) {
+        // 正常情况之一：任务早已完成（重复回执），或 taskId 不属于本进程。
+        // 打一行便于排查「消息重复投递」，但不算错误。
+        process.stderr.write(`[session-task-complete] taskId=${taskId} 未命中活动任务\n`)
+      }
+      return { success: completed }
+    } catch (error) {
+      const message = error?.message ? String(error.message) : String(error)
+      process.stderr.write(`[session-task-complete] 失败 taskId=${taskId}: ${message}\n`)
+      // 不抛：抛了会被渲染层的 catch 吞掉，这里至少把原因带回给调用方。
+      return { success: false, error: message }
+    }
   },
 
   /**

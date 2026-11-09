@@ -665,6 +665,15 @@ pub async fn handle(
         // 意味着「我要用渠道」，闲着的界面只会调 `plugin:status`（不拉起）。
         "plugin:exec" => Some(runtime_exec(sidecar, worker, args).await),
 
+        // 自动回复任务的完成回执（T-187）。
+        //
+        // 少了这条的后果很隐蔽：`use-channel-auto-reply.ts:439` 用
+        // `try/catch` 把它包着，失败只落一行 `console.error`。于是
+        // 队列里的 `activeChannelTasks` **永远不清空**，同一个会话的后续消息
+        // 全卡在 `channelEventQueues` 里不派发 —— 表现是「第一条能回，
+        // 之后再发就不理了」，而且没有任何报错。
+        "plugin:session-task-complete" => Some(runtime_session_task_complete(sidecar, args).await),
+
         // ── 飞书扫码绑定（OAuth Device Flow，T-156）──
         //
         // `feishu-install.ts` 是纯 HTTP，sidecar 直接跑。二维码由渲染层自己画
@@ -1047,9 +1056,89 @@ async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Resul
     }
 }
 
-/// `plugin:stop` —— 幂等。sidecar 没起来时「停下来」已经成立，直接成功。
-async fn runtime_stop(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {
+/// `plugin:session-task-complete` —— 自动回复任务的完成回执（T-187）。
+///
+/// ## 为什么这条必须在 sidecar 里答
+///
+/// 排队状态是 `src/host/channels/auto-reply.ts` 的**模块级 Map**
+/// （`activeChannelTasks` / `channelEventQueues` / `channelTaskQueueKeys` /
+/// `pendingChannelCancels`），而那份文件是在 **sidecar 进程**里被 import 的
+/// （`src/sidecar/runtime.mjs:36`）—— 因为发起自动回复的
+/// `handleChannelAutoReply` 就在同一个进程。壳和 worker 各自的进程里
+/// 这几张 Map 都是空的，问它们只会得到「没有这个任务」。
+///
+/// ## 不启动 sidecar
+///
+/// 与 [`runtime_status`] / [`runtime_stop`] 同一个判断：sidecar 没起来
+/// ⇒ 队列不存在 ⇒ 没有任何 task 处于「已派发未完成」状态 ⇒ 回执无事可做。
+/// 替它拉起等于「收了条回执就常驻一个 Node 进程」，把懒启动抵消掉。
+///
+/// ## 为什么回 `{ success: false }` 而不是报错
+///
+/// 主仓语义（`channel-plugin-handlers.ts:494-497`）：
+///
+/// ```ts
+/// registerChannelMessagePackHandler<{ taskId }>(
+///   'plugin:session-task-complete',
+///   async ({ taskId }) => ({ success: completeChannelAutoReplyTask(taskId) })
+/// )
+/// ```
+///
+/// `false` 是**正常返回值**（任务已完成过 / taskId 不属于本进程），不是异常。
+/// 渲染层 `use-channel-auto-reply.ts:436-443` 用 `try/catch` + `console.error`
+/// 包着这次调用 —— 抛异常等于让用户永远看不到原因。所以这里一律回正常结构。
+async fn runtime_session_task_complete(
+    sidecar: &crate::sidecar::Slot,
+    args: &MpValue,
+) -> Result<JsonValue, String> {
+    let task_id = read_task_id(args);
+
+    if task_id.is_empty() {
+        // 渲染层 `completeChannelTaskId` 已经 `if (!taskId) return`，
+        // 真走到这里是调用方有 bug。回 `false` 而不是报错：主仓也是这么做的。
+        return Ok(json!({ "success": false }));
+    }
+
     let Some(live) = sidecar.current().await else {
+        // sidecar 没起来 ⇒ 队列必然为空 ⇒ 没有任务可完成。
+        // 这与主仓「taskId 未命中」是同一类结果，如实回 false。
+        return Ok(json!({ "success": false }));
+    };
+
+    let params = MpValue::Map(vec![(MpValue::from("taskId"), MpValue::from(task_id))]);
+    match live.invoke("plugin/session-task-complete", params).await {
+        Ok(result) => Ok(mp_to_json(&result)),
+        // sidecar 应答失败要如实报 —— 不能把「进程出问题」伪装成
+        // 「任务不存在」，那会让人以为回执逻辑正常但没命中。
+        Err(error) => Err(format!("回执渠道任务失败（sidecar）：{error}")),
+    }
+}
+
+/// 从 `plugin:session-task-complete` 的参数里取 `taskId`。
+///
+/// **两种形态都得认**（与 [`read_id`] 同样的理由）：
+///
+/// | 来源 | 参数形态 | 例子 |
+/// |---|---|---|
+/// | 渲染层 `invoke(PLUGIN_SESSION_TASK_COMPLETE, { taskId })` | 对象 | `{ "taskId": "…" }` |
+/// | `call_worker_mp` 对标量的兜底包装 | 裸字符串 | `"…"` |
+///
+/// 只判对象会让真实调用一律回 `{ success: false }`，而**这个返回值是完全
+/// 合法的**（它表示「任务没找到」）—— 于是症状是「回执静默地永远不生效」，
+/// 比报错难查得多。这正是 `plugin-asset:*`（T-151）踩过的同一个坑。
+fn read_task_id(args: &MpValue) -> String {
+    if let Some(text) = args.as_str() {
+        return text.trim().to_string();
+    }
+    crate::bridge::mp_to_json(args)
+        .get("taskId")
+        .and_then(JsonValue::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// `plugin:stop` —— 幂等。sidecar 没起来时「停下来」已经成立，直接成功。
+async fn runtime_stop(sidecar: &crate::sidecar::Slot, args: &MpValue) -> Result<JsonValue, String> {    let Some(live) = sidecar.current().await else {
         return Ok(json!({ "success": true }));
     };
 
@@ -1135,8 +1224,48 @@ mod tests {
     }
 
     #[test]
-    fn new_instance_id_is_21_url_safe_chars() {
-        for _ in 0..50 {
+    fn read_task_id_接受对象形态() {
+        // 渲染层真实调用形状：`invoke(PLUGIN_SESSION_TASK_COMPLETE, { taskId })`
+        let args = crate::bridge::json_to_mp(&json!({ "taskId": "abc-123" }));
+        assert_eq!(read_task_id(&args), "abc-123");
+    }
+
+    #[test]
+    fn read_task_id_接受裸字符串形态() {
+        // `call_worker_mp` 对标量的兜底包装
+        let args = MpValue::from("abc-123");
+        assert_eq!(read_task_id(&args), "abc-123");
+    }
+
+    #[test]
+    fn read_task_id_两头空白被裁掉() {
+        // 带了空白的 taskId 如果原样转发，sidecar 侧 Map 查不到 ——
+        // 回 `success: false`，看起来像「任务不存在」，实际是参数脏。
+        let args = crate::bridge::json_to_mp(&json!({ "taskId": "  abc-123  " }));
+        assert_eq!(read_task_id(&args), "abc-123");
+    }
+
+    #[test]
+    fn read_task_id_缺字段或空串都回空() {
+        assert_eq!(read_task_id(&MpValue::Nil), "");
+        assert_eq!(read_task_id(&crate::bridge::json_to_mp(&json!({}))), "");
+        assert_eq!(
+            read_task_id(&crate::bridge::json_to_mp(&json!({ "taskId": "" }))),
+            ""
+        );
+        assert_eq!(
+            read_task_id(&crate::bridge::json_to_mp(&json!({ "taskId": "   " }))),
+            ""
+        );
+        // 类型不对也算空 —— 别把 JSON 数字当 taskId 转发出去
+        assert_eq!(
+            read_task_id(&crate::bridge::json_to_mp(&json!({ "taskId": 42 }))),
+            ""
+        );
+    }
+
+    #[test]
+    fn new_instance_id_is_21_url_safe_chars() {        for _ in 0..50 {
             let id = new_instance_id();
             assert_eq!(id.len(), 21);
             assert!(id

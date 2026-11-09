@@ -1159,3 +1159,43 @@ let _ = controller
 
 这是本仓第一次跑出**可信的**打包版结论 —— 之前所有 release 验证都跑在 dev 库上。
 dev 壳全程开着没影响，正式版 5 进程未碰。
+
+## 20:05 T-204 文件搜索换开源内核：登记为长期观察
+
+用户问「本地有没有 Everything 源码」。查清了两件事：
+
+**① 本地没有，也不可能有。** Everything 本体（`D:\tools\Everything-1.4.1.1032.x64\everything.exe`）
+是用户自己装的，闭源。本仓只有 `resources\es\es.exe`（v1.1.0.38，262 KB，Everything 的命令行客户端，闭源免费），
+已经打进安装包。整条链是寄生式：`es.exe → IPC → everything.exe → NTFS MFT`。
+
+**② 「等 GitHub 上有人做」这个前提已经不成立。** 已查到四个候选：
+
+| 项目 | 语言 | Star | 最近推送 |
+|---|---|---:|---|
+| Lertaro/Lertaro | C# | 1422 | 2026-11-09 |
+| SwiftList/SwiftList | C# | 461 | 2026-08-05 |
+| affifuddin-hazam/bettergrep | Rust | 0 | 2026-11-02 |
+| geantrevisan/SearchPC | C# | 0 | 2026-10-20 |
+
+但**现在一个都不接**，理由是三条同时不满足：
+
+- **形态不合**：Lertaro / SwiftList / SearchPC 都是完整 WPF 桌面应用，不是可嵌入的索引库。
+  接入等于 fork 一整个应用，我们是壳 + worker 架构，塞不进去。
+- **年龄太短**：四个仓全是 2026 年新建，最老的 6 月，没有一个满一年。
+- **身份可疑**：Lertaro 与 SwiftList 的项目描述**逐字节相同**，几乎肯定是同一套代码的两个发布口。
+
+唯一形态对的是 bettergrep（Rust 单 exe + 自带 MCP server，可以直接挂 MCP 而不改代码），
+但它 0 star、仓库 261 KB、建了不到三周。
+
+### 处置
+
+判据写死在 `requirements/T-204.md`，三条同时满足才启动：
+可嵌入库形态 / 一年以上持续维护 / 能报索引进度（我们界面上「建索引中 → 就绪 → 过期」三档
+必须有真实数据，否则换内核体验更差）。
+
+同时记下一条**必须守住的架构约束**：`es.exe` 的调用集中在
+`src/tauri/src/launcher/file_search/` 一层，渲染层只认 `file-search:*` 的结果与相位枚举。
+守住这条，将来换内核只改一层。
+
+顺带挂一笔**没核过的法务问题**：`es.exe` 被我们打进安装包分发，voidtools 条款允许个人免费使用，
+但「是否允许随第三方产品再分发」没找到明确表述。**没查实，不下结论**，只登记。

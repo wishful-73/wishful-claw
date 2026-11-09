@@ -129,6 +129,7 @@ D 是「还账」。混在一起会让「本迭代做完没有」这个判断变
 | ~~微信扫码登录（T-160）~~ | **已不在此表（2026-11-09）**。原判「sidecar 无 `BrowserWindow.capturePage` 等价物」——截图确实做不到，但不需要截图：`get_bot_qrcode` 返回的 `qrcode` 字段是二维码原始内容串，用已有 `qrcode` 包自己画即可。见 T-183 |
 | `browser:*-cookies` / `set-device` 3 条 | WebView2 的 `<webview>` 协议上不支持，**不是移植缺口**，是壳技术栈的先天差异 |
 | T-046 单会话图片总量上限 | 挂账，等长挂机 LOH 复测有结论再定 |
+| **T-204 文件搜索换开源内核** | **长期观察，不是本迭代的活**。Everything 本体闭源，本仓靠 `es.exe` 寄生。GitHub 上已有候选（Lertaro / SwiftList / SearchPC / bettergrep），但全是 2026 年新建、无一年以上维护记录，现在接等于把地基压在沙子上。判据与观察结论写在 `requirements/T-204.md` |
 
 > **`ssh:*` 28 条曾列在这张表里，已删除（2026-11-09）。**
 > 原判据「本仓根本没有 SSH 面板 UI 入口」是错的 —— 设置页有完整 SSH 面板

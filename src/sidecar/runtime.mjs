@@ -47,6 +47,7 @@ import { setActiveChannelManager } from '../host/ipc/channel-handlers/channel-ha
 import { executeChannelSpecificPluginTool } from '../host/ipc/channel-handlers'
 import { mcpHandlers } from '../host/mcp/mcp-runtime'
 import { sshHandlers } from '../host/ssh/ssh-runtime'
+import { terminalHandlers } from '../host/terminal/terminal-runtime'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
@@ -665,6 +666,24 @@ Object.assign(runtimeHandlers, mcpHandlers)
  * 两边各写一套映射迟早会漂。
  */
 Object.assign(runtimeHandlers, sshHandlers)
+
+// ── 终端域（T-182）─────────────────────────────────────────
+
+/**
+ * 9 条 `terminal/*`：正向 6 条（create / input / resize / kill / get / list）
+ * + 反向 3 条（start / read / stop，agent 的 `Terminal` 工具用）。
+ *
+ * 与 MCP / SSH 同一形态：`src/host/terminal/terminal-runtime.ts` 已经把冒号
+ * 换成斜杠，这里只合并。
+ *
+ * ## 事件不走这张表
+ *
+ * `terminal:output` / `terminal:exit` / `terminal:created` 是**事件**，不是调用 ——
+ * `terminal-handlers.ts` 里走 `safeSendMessagePackToWindow`，打包时被
+ * `window-ipc-alias` 换成 `window-ipc-shim.mjs` 的 `emitEvent`，变成
+ * `{kind:"event"}` 帧推给壳。所以这张表里**看不到**这三条，别以为没接上。
+ */
+Object.assign(runtimeHandlers, terminalHandlers)
 
 // ── 启动 ───────────────────────────────────────────────────
 

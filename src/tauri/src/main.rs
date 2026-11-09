@@ -54,6 +54,7 @@ mod skills;
 mod ssh;
 mod startup_trace;
 mod sysinfo_channel;
+mod terminal;
 mod updater;
 mod tray;
 mod webview_env;

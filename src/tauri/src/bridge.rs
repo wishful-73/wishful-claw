@@ -552,6 +552,12 @@ async fn dispatch(
     if let Some(result) = crate::ssh::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
+    // 终端（T-182）：整域转发给 sidecar —— `node-pty` 是 native 模块，只能在 Node 里跑。
+    // 必须早于兜底 —— 否则会被猜成 `terminal/create` 发给 worker，worker 零注册，
+    // 表现是终端 dock 打不开、或者打开了但输入没有任何回显，而且**不报错**。
+    if let Some(result) = crate::terminal::handle(state, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     // 文件变更集（T-075）：四条 `agent:changes:*`。前两条转发到 worker 的
     // `agent-changes/*`（真实方法名带横线，旧映射全错），后两条要**多步编排**
     // （先 get-hydrated 拿整棵，再逐个 rollback），不能走透传。

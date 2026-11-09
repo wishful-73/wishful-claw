@@ -337,6 +337,55 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── 终端（反向 `terminal:*`，T-182）──
+    //
+    // worker 的 `AgentRuntimeTerminalExecutor.cs` 在 agent 用 `Terminal` 工具时
+    // 发的是 `terminal:start` / `terminal:read` / `terminal:stop` —— **不是**
+    // 渲染层那六条（`create` / `input` / `resize` / `kill` / `get` / `list`）。
+    //
+    // ## 参数不剥 `input`
+    //
+    // 主仓 `reverse-handlers/index.ts:69-71` 是 `(p) => handleTerminalStart(p)` ——
+    // 整份透传，`terminal-reverse-handler.ts` 自己读顶层 `command` / `cwd` /
+    // `sessionId`。所以这里**不能**套 `unwrap_tool_input`：套了反而把
+    // `sessionId` 这类外层字段弄丢，`handleTerminalStart` 会以
+    // 「sessionId is required」失败，看着像 agent 没传参。
+    //
+    // ## 为什么和正向共用一张 sidecar 表
+    //
+    // 三条反向通道和正向六条**没有一个同名**，合并进同一张表后壳侧只需要
+    // 一条 `terminal:` 前缀规则。语义上也该合并：agent 起的终端和用户开的终端
+    // 是**同一批** node-pty 会话，否则 dock 里看不到 agent 开的那一个 tab。
+    if method == "terminal:start" || method == "terminal:read" || method == "terminal:stop" {
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let sidecar = Arc::clone(&state.sidecar);
+        let worker = Arc::clone(&state.worker);
+        let slot = Arc::clone(worker_slot);
+        let channel = method.clone();
+        let args = request_params.clone();
+        tauri::async_runtime::spawn(async move {
+            let live = match sidecar.ensure(worker).await {
+                Ok(live) => live,
+                Err(error) => {
+                    respond_error(&slot, worker_id, &format!("终端运行时进程起不来：{error}"));
+                    return;
+                }
+            };
+            let target = channel.replace(':', "/");
+            match live.invoke(&target, args).await {
+                Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
+                // `terminal-reverse-handler.ts` 的业务失败都回成
+                // `{ success: false, error }`，走上面那条成功回执；
+                // 这里的 `Err` 只可能是帧层故障。
+                Err(error) => respond_error(&slot, worker_id, &error),
+            }
+        });
+        return;
+    }
+
     // ── 定时任务（反向 `cron:*`，T-161）──
     //
     // 这 4 条（`add` / `update` / `delete` / `list`）的实现**早就在 `cron.rs` 里了**，

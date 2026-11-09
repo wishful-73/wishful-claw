@@ -1,9 +1,9 @@
 # 本仓迭代与需求编号规则
 
-> **一句话**：本仓需求用 `T-{NNN}` 三位补零（**Tauri 的 T**，从 `T-001` 起），迭代用 `T3-iter-*`；主仓继续用 `S-*` / `v3-iter-*`。
+> **一句话**：本仓需求用 `T-{NNN}` 三位补零（**Tauri 的 T**，从 `T-001` 起），迭代用 `t3-iter-*`；主仓继续用 `S-*` / `v3-iter-*`。
 > 两条序列从命名空间上就分开，同步代码时**永远不会因为编号撞车**。
 >
-> 制定日期：2026-11-04。迭代命名改 `T3-iter-*`：2026-11-09。适用对象：`wishful-work` 仓的全部新迭代、新需求。
+> 制定日期：2026-11-04。迭代命名定型为 `dev/t3-iter-*` + `docs/plans/t3-iter-*`：2026-11-09。适用对象：`wishful-work` 仓的全部新迭代、新需求。
 
 ---
 
@@ -26,47 +26,71 @@
 
 ## 二、新命名规则
 
-### 2.1 迭代编号：`T3-iter-{M}`
+### 2.1 迭代编号：`t3-iter-{M}`
 
 | 项 | 规则 |
 |---|---|
-| 迭代号 | `T{代际}-iter-{M}`，本仓固定 `T3`，`M` 从 **1** 开始递增 |
-| 目录 | `docs/plans/iter-w3-{M}/`（**历史留存，不再新建**，见 §2.1.2） |
-| 进度明细 | `docs/progress/w3-iter-{M}.md`（历史留存，不再新建） |
-| 分支 | **`T3-iter-{M}`** |
-| 合并提交 | `merge: T3-iter-{M} - {迭代名称}` |
-| 序号格式 | **不补零**（`T3-iter-1`，不写 `T3-iter-01`），与主仓格式保持一致 |
+| 迭代号 | `t3-iter-{M}`，全小写，`M` 从 **1** 开始递增 |
+| 分支 | **`dev/t3-iter-{M}`** |
+| 目录 | **`docs/plans/t3-iter-{M}/`**（与分支同名，只去掉 `dev/`） |
+| 进度明细 | **`docs/progress/t3-iter-{M}.md`** |
+| 合并提交 | `merge: t3-iter-{M} - {迭代名称}` |
+| 序号格式 | **不补零**（`t3-iter-1`，不写 `t3-iter-01`），与主仓格式保持一致 |
 
-**代际 `T` 的含义**：`T` 是 **Tauri 的 T**，与需求前缀 `T-` 同源，一眼能认出「这是本仓的迭代」。
-主仓用 `v3-iter-{M}`（`v` = version），本仓用 `T3-iter-{M}`，**数字跟着主仓代际走**，前缀永远不同 ——
-这样从 `main` 同步主仓的东西过来时，两边分支名、目录名、编号三者都不会撞。
+**三个位置同名，只差一层 `dev/` 前缀**：
 
-#### 2.1.1 为什么从 `w3` 改成 `T3`（2026-11-09）
+```
+分支   dev/t3-iter-3
+目录   docs/plans/t3-iter-3/
+进度   docs/progress/t3-iter-3.md
+```
 
-原规则是 `w3-iter-*`（`w` = work）。问题：
+这是刻意设计。`grep t3-iter-3` 一次就能把分支约定、计划、进度三处全部捞出来；
+反过来看到目录名就知道该 checkout 哪条分支，不用查对照表。
 
-- `w3` 与 `v3` 只差一个字母，`cherry-pick` 时肉眼难分，脚本里也容易匹配错。
-- `w` 的语义（work）和需求前缀 `T`（Tauri）不是一套，读文档要在两个心智模型间切换。
+**`t3` 的含义**：`T` = **Tauri**，与需求前缀 `T-` 同源，一眼认出「这是本仓的迭代」。
+主仓用 `v3-iter-{M}`（`v` = version），本仓用 `t3-iter-{M}` —— 数字跟着主仓代际走，前缀永远不同，
+这样从 `main` 同步主仓的东西过来时，分支、目录、编号三者都不会撞。
 
-改成 `T3` 后，**迭代前缀和需求前缀同源**（都指向 Tauri 线），且与主仓的 `v3` 字形上明显不同。
+#### 2.1.1 命名沿革（两轮改动，别再看旧名字）
 
-#### 2.1.2 历史目录与进度文件不改名
+| 时间 | 分支 | 目录 | 进度文件 |
+|---|---|---|---|
+| 2026-11-04 起 | `dev/w3-iter-{M}` | `docs/plans/iter-w3-{M}/` | `docs/progress/w3-iter-{M}.md` |
+| 2026-11-09 上半天 | `T3-iter-{M}`（去 `dev/`，大写 T） | 未改 | 未改 |
+| **2026-11-09 当前** | **`dev/t3-iter-{M}`** | **`docs/plans/t3-iter-{M}/`** | **`docs/progress/t3-iter-{M}.md`** |
 
-`docs/plans/iter-w3-1/`、`iter-w3-3/`、`docs/progress/w3-iter-*.md` **原地保留**。
+中间那版只活了半天 —— 试过「分支不带 `dev/`、目录保持 `iter-w3` 不动」，
+结论是**分支与目录不同名反而增加认知负担**：看目录要查表才知道对应哪条分支，
+而避免死链的收益可以在改名时一次性把引用全部替换掉，不需要长期背这个包袱。
 
-理由：这些目录名已经被 `changelog.md`、几十个需求单、`PROGRESS.md` 以及 commit message 里的相对路径引用。
-改名的收益只是「目录好看」，代价是**一片死链**。
+#### 2.1.2 后缀在前 vs 在前缀前：为什么目录也叫 `t3-iter-N`
 
-**约定**：**分支名和目录名从这一刻起不要求一致**。
-分支 `T3-iter-3` 对应目录 `docs/plans/iter-w3-3/` —— 前者是「当前在哪条线干活」，后者是「这段历史的归档位置」。
+旧目录名 `iter-w3-1` 是「iter 在前、编号在后」，和分支 `dev/w3-iter-1` 的词序相反。
+同一个迭代在两类位置有**两种词序**，搜索时必须写两条正则、口头描述时要停顿一下。
+
+现在统一成 `t3-iter-{M}`，词序与分支完全一致。**排序也更合理**：
+`t3-iter-1` / `t3-iter-10` / `t3-iter-2` 会按字典序排列，`t3` 前缀的目录全部聚在一起，
+不会和主仓 `iter-v3-*` 那一大批混排（旧名 `iter-w3-*` 正好夹在 `iter-v3-*` 中间，很碍眼）。
 
 #### 2.1.3 分支与目录的对应表（实况）
 
 | 分支 | 迭代目录 | 进度文件 | 备注 |
 |---|---|---|---|
-| `T3-iter-1` | `docs/plans/iter-w3-1/` | `docs/progress/w3-iter-1.md` | 原名 `dev/w3-iter-1`，2026-11-09 改名，历史未变 |
-| `T3-iter-3` | `docs/plans/iter-w3-3/` | `docs/progress/w3-iter-3.md` | 当前活动分支 |
-| （无 `T3-iter-2`） | ❌ 从未建过 | `docs/progress/w3-iter-2.md` | 见 `iter-w3-3/plan.md` §6.1 欠账说明 |
+| `dev/t3-iter-1` | `docs/plans/t3-iter-1/` | `docs/progress/t3-iter-1.md` | 已收口；原名 `dev/w3-iter-1` |
+| （无迭代 2） | ❌ 从未建过 | `docs/progress/t3-iter-2.md` | 实际做过事，形式上缺位，见 `t3-iter-3/plan.md` §6.1 |
+| `dev/t3-iter-3` | `docs/plans/t3-iter-3/` | `docs/progress/t3-iter-3.md` | **当前活动迭代** |
+
+#### 2.1.4 改名时怎么处理引用（一次性，不长期维护）
+
+2026-11-09 这次改名**把全仓引用一起替换了**，不是靠「约定分支名与目录名无关」绕过去的：
+
+- `git mv` 目录与进度文件（git 认作重命名，历史不断）
+- 全仓正则替换（**先长后短**，否则短串吃掉长串）：`dev/w3-iter-N` → `docs/plans/iter-w3-N` → `../iter-w3-N` → `iter-w3-N` → `w3-iter-N`
+- 命中 **40 个文件**：docs 下 28 个、`scripts/probes/` 3 个、Rust 源码注释 8 个、C# 测试注释 1 个
+- 主仓的 `v3-iter-*` / `iter-v3-*` **一个字节没动**（替换规则里根本没有 v3 分支）
+
+以后再有同类改名，照这个顺序做即可 —— **改名成本是一次性的，不是长期约定。**
 
 ### 2.2 需求编号：`T-{NNN}`
 
@@ -75,9 +99,9 @@
 | 需求号 | `T-{NNN}`，本仓固定前缀 `T-`（**Tauri 的 T**） |
 | 编号格式 | **固定三位补零**：`T-001`、`T-002` … `T-010`、`T-099`、`T-100` … `T-999`。**永远不写 `T-1`** |
 | 起始 | 从 **`T-001`** 起，跨迭代**全局单调递增**，不复位 |
-| 明细文件 | `docs/plans/iter-w3-{M}/requirements/T-{NNN}.md` |
-| 清单行 | `docs/plans/iter-w3-{M}/raw-requirements.md` 表格里一行 |
-| 子计划目录 | `docs/plans/iter-w3-{M}/plan-t{NNN}/`（小写，同样三位补零） |
+| 明细文件 | `docs/plans/t3-iter-{M}/requirements/T-{NNN}.md` |
+| 清单行 | `docs/plans/t3-iter-{M}/raw-requirements.md` 表格里一行 |
+| 子计划目录 | `docs/plans/t3-iter-{M}/plan-t{NNN}/`（小写，同样三位补零） |
 | 状态标记 | 沿用主仓语义：`✅` 已交付 / `📝` 已登记 / `❌` 撤销 / `📦` 移交 / `⏸` 暂缓 |
 
 **三位补零是硬规则，没有例外。** 口头说「T-1」、心里想「第一个需求」，落到任何文件里必须写成 `T-001`。理由有三条，每条都成立：
@@ -139,7 +163,7 @@
 ## 三、目录布局（本仓新迭代）
 
 ```
-docs/plans/iter-w3-{M}/
+docs/plans/t3-iter-{M}/
 ├── plan.md                  # 迭代总览：目标 / 需求索引 / 刀序 / 门禁基线
 ├── raw-requirements.md      # 需求清单：一行一需求，链到 requirements/
 ├── requirements/
@@ -149,7 +173,9 @@ docs/plans/iter-w3-{M}/
 └── compliance_report.md     # 规划验证产物（开 plan 分支时才有）
 ```
 
-对照主仓现有目录（`docs/plans/iter-v3-6/` 的结构：`plan.md` / `raw-requirements.md` / `requirements/S-{NNN}.md` / `plan-s296/` / `changelog.md` / `compliance_report.md`），本仓**只把 `S-` 换成 `T-`、`iter-v3-` 换成 `iter-w3-`**，其余一模一样；唯一新增的约束是**需求号三位补零**。
+对照主仓现有目录（`docs/plans/iter-v3-6/` 的结构：`plan.md` / `raw-requirements.md` / `requirements/S-{NNN}.md` / `plan-s296/` / `changelog.md` / `compliance_report.md`），本仓**把 `S-` 换成 `T-`、`iter-v3-` 换成 `t3-iter-`**，其余一模一样；唯一新增的约束是**需求号三位补零**。
+
+> 注意目录名的**词序**与主仓相反：主仓 `iter-v3-6`（iter 在前），本仓 `t3-iter-3`（迭代名前缀在前）。这是为了与分支 `dev/t3-iter-3` 词序一致，见 §2.1.2。
 
 > 主仓的子目录是 `plan-s296`（小写），本仓对应 `plan-t001`（小写）。编号正文里大写 `T-001`、目录名小写 `plan-t001`，这是主仓已有的惯例，不要自己统一成一边。
 
@@ -178,7 +204,7 @@ docs/plans/iter-w3-{M}/
 主仓的需求正文（如 `S-303.md`）如果对本仓有参考价值：
 
 ```
-docs/plans/iter-w3-{M}/references/
+docs/plans/t3-iter-{M}/references/
 └── S-303-codegraph-detach.md    # 原文件名加语义后缀，一眼看出是主仓的
 ```
 
@@ -201,10 +227,10 @@ cherry-pick 主仓提交时：
 
 | 行 | 现文 | 问题 | 本仓怎么读 |
 |---|---|---|---|
-| 18–19 | `dev/iter-{N}` / `dev/iter-{N}/plan-{NNN}` | **与主仓自己的实际用法就不一致** —— `docs/progress/v3-iter-5.md` 写的是 `dev/v3-iter-5` | **`T3-iter-{M}`** / `T3-iter-{M}/plan-{NNN}` |
-| 461 | `docs/plans/iter-v3-{M}/plan.md` | 硬编码 v3 | `docs/plans/iter-w3-{M}/plan.md`（目录名历史留存，见 §2.1.2） |
+| 18–19 | `dev/iter-{N}` / `dev/iter-{N}/plan-{NNN}` | **与主仓自己的实际用法就不一致** —— `docs/progress/v3-iter-5.md` 写的是 `dev/v3-iter-5` | **`dev/t3-iter-{M}`** / `dev/t3-iter-{M}/plan-{NNN}` |
+| 461 | `docs/plans/iter-v3-{M}/plan.md` | 硬编码 v3 | `docs/plans/t3-iter-{M}/plan.md`（词序与主仓相反，见 §2.1.2） |
 | 623 / 636 / 645 | `requirements/S-{NNN}.md` | 硬编码 S- | `requirements/T-{NNN}.md` |
-| 675 / 680 / 685 / 687 | `docs/progress/v3-iter-{M}.md`、`# v3-iter-{M}：…` | 硬编码 v3 | `docs/progress/w3-iter-{M}.md`（历史留存） |
+| 675 / 680 / 685 / 687 | `docs/progress/v3-iter-{M}.md`、`# v3-iter-{M}：…` | 硬编码 v3 | `docs/progress/t3-iter-{M}.md`、`# t3-iter-{M}：…` |
 | 710 | `requirements/S-{NNN}.md` | 同 623 | 同 623 |
 
 **处理方式**：**不改主仓原文**（要能对上主仓历史），只在文件头加替换说明。已落地：
@@ -213,12 +239,13 @@ cherry-pick 主仓提交时：
 |---|---|
 | `docs/dev-workflow.md` | 文件头加一段「本仓编号规则不同，`v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 按此替换」 |
 | `docs/release-workflow.md` | 文件头加「本仓不适用本文档」（它是 `v1.0.x` 对外发布的唯一权威，含官网、下载区、更新源，本仓没有这些设施） |
-| `docs/PROGRESS.md` | 新增 `## w3 迭代（本仓）` 表，置于 v1 / v2 / v3 三表之前；三表标注为「主仓历史，本仓不再续写」 |
+| `docs/PROGRESS.md` | 新增 `## t3 迭代（本仓）` 表，置于 v1 / v2 / v3 三表之前；三表标注为「主仓历史，本仓不再续写」 |
 | `AGENTS.md` | 「迭代开工」之前新增「迭代与需求编号（本仓专用）」一节：对照表 + 三条硬规则 |
 | `README.md` | 沿革表加一行 |
 
-**2026-11-09 更新**：`w3-iter-1` / `w3-iter-2` / `w3-iter-3` 均已开过，历史目录留在 `docs/plans/iter-w3-*/`。
-分支自即日起改用 **`T3-iter-{M}`**（见 §2.1.1），已实际存在 `T3-iter-1` 与 `T3-iter-3`。
+**2026-11-09 更新**：`t3-iter-1` / `t3-iter-2` / `t3-iter-3` 均已开过。
+分支与目录自即日起统一为 **`dev/t3-iter-{M}`** / `docs/plans/t3-iter-{M}/`（见 §2.1.1），
+已实际存在 `dev/t3-iter-1` 与 `dev/t3-iter-3`。
 
 ---
 

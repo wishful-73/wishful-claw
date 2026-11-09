@@ -4,7 +4,7 @@
 > 当晚已改名 `~/.wishful-work`（封装版）/ `~/.wishful-work-dev`（dev），正文保留原样。
 
 > **实测时间**：2026-11-08 10:15 ~ 11:20，工作树 `D:\claw\wishful-work`，
-> 分支 `dev/w3-iter-1`，HEAD `dcb57b0`，**工作树干净**。
+> 分支 `dev/t3-iter-1`，HEAD `dcb57b0`，**工作树干净**。
 >
 > **本文定位**：回答「这仓现在是什么状态、缺什么、接下来该动哪」。
 > 上一份全景是 [`project-overview-2026-11-07.md`](project-overview-2026-11-07.md)，
@@ -22,7 +22,7 @@
 | [`tauri-ipc-coverage.md`](tauri-ipc-coverage.md) | IPC 逐通道覆盖（数字以它为准） | 11-07 |
 | [`tauri-memory-report.md`](tauri-memory-report.md) | 内存实测原始数据 | 11-07 |
 | [`upstream-bugs-2026-11-06.md`](upstream-bugs-2026-11-06.md) | 主仓缺陷同步台账 | 11-06 |
-| [`plans/iter-w3-1/`](plans/iter-w3-1/) | 当前迭代的需求 / 计划 / 变更日志 | 11-05 ~ 11-08 |
+| [`plans/t3-iter-1/`](plans/t3-iter-1/) | 当前迭代的需求 / 计划 / 变更日志 | 11-05 ~ 11-08 |
 | **本文** | **当前状态 + 距「可日常使用」还差什么** | 11-08 |
 
 ---
@@ -41,7 +41,7 @@
 | 其中真有调用方的缺口 | **68 条**（另 144 条零调用方） | 同上 |
 | dev 壳进程树 | **8 进程 / WS 638.9 MB / private 375.3 MB** | `scripts/probes/proc-tree.ps1` |
 | worker managed 堆（空载） | **8.4 MB**（sessionCount 0） | `node scripts/probes/mem-snapshot.mjs 9334` |
-| 需求登记 | **T-001 ~ T-150**，本仓 22 份需求文档 | `docs/plans/iter-w3-1/requirements/` |
+| 需求登记 | **T-001 ~ T-150**，本仓 22 份需求文档 | `docs/plans/t3-iter-1/requirements/` |
 | 超 500 行文件 | **58 个**，其中 **13 个无豁免标记** | 扫 `src/`（排除 target/bin/obj） |
 
 ---
@@ -159,7 +159,7 @@ channel/config-list          → OK     返回真实配置数组
 
 ## 4. 渠道：最大的能力缺口（T-150）
 
-> 详见 [`plans/iter-w3-1/requirements/T-150.md`](plans/iter-w3-1/requirements/T-150.md)
+> 详见 [`plans/t3-iter-1/requirements/T-150.md`](plans/t3-iter-1/requirements/T-150.md)
 
 ### 4.1 缺的是整条链路
 
@@ -219,7 +219,7 @@ node scripts/probes/check-doc-ids.mjs   # 核对 152 个编号，缺失 0
 
 **回归套件 137 个**（`tests/` 下独立工程）。
 
-### 5.2 当前迭代（`iter-w3-1`）交付状态
+### 5.2 当前迭代（`t3-iter-1`）交付状态
 
 22 份需求文档，**21 份已修/已交付，1 份待定**：
 
@@ -298,7 +298,7 @@ npm run build:tauri   # 打包
 只认裸字符串 / `{id}` / `{assetId}`，于是 `verify` 静默返回 `id: ""`。
 
 修法是给 `ParamShape` 加 `Bare` 变体（不包装）+ 7 条映射，**不是**简单加转发行。
-详见 `docs/plans/iter-w3-1/requirements/T-151.md`。
+详见 `docs/plans/t3-iter-1/requirements/T-151.md`。
 
 ### 7.2 影响体验但不阻塞
 

@@ -3,9 +3,9 @@
 > 纯工作流文档，定义 AI 执行任务的六阶段流程。
 > 各阶段的具体规范标准请查阅对应的规范文档。
 
-> **⚠️ 本仓（wishful-work）的编号规则不同**：迭代 `T3-iter-{M}`、需求 `T-{NNN}`（**固定三位补零，从 `T-001` 起**）。
+> **⚠️ 本仓（wishful-work）的编号规则不同**：迭代 `t3-iter-{M}`、需求 `T-{NNN}`（**固定三位补零，从 `T-001` 起**）。
 > 本文所有 `v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 请按此替换，其余流程照用。权威见 `docs/iteration-naming.md`。
-> 分支：**`T3-iter-{M}`**（2026-11-09 起，原 `dev/w3-iter-{M}`）；迭代目录名仍为 `docs/plans/iter-w3-{M}/`（历史留存，不改名）。
+> 分支 **`dev/t3-iter-{M}`**、迭代目录 **`docs/plans/t3-iter-{M}/`**、进度 **`docs/progress/t3-iter-{M}.md`** —— 三处同名，只差一层 `dev/`（2026-11-09 定型）。
 
 ---
 

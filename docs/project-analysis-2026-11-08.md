@@ -3,7 +3,7 @@
 > **T-168 后记**：本文正文写于 2026-11-08 白天，当时本仓数据目录还叫 `.wishful-claw-tauri` / `.wishful-claw-tauri-dev`。
 > 当晚已改名 `~/.wishful-work`（封装版）/ `~/.wishful-work-dev`（dev），正文保留原样。
 
-> **实测时间**：2026-11-08 21:20 ~ 21:40，工作树 `D:\claw\wishful-work`，分支 `dev/w3-iter-1`，
+> **实测时间**：2026-11-08 21:20 ~ 21:40，工作树 `D:\claw\wishful-work`，分支 `dev/t3-iter-1`，
 > HEAD `44d0f0d`（T-167），**工作树干净**。
 >
 > **本文定位**：一份**自包含**的全景，从「这仓是什么」讲到「还差什么才能日用」。
@@ -229,7 +229,7 @@ jsHeap    22~23 MB 稳定
 
 ## 5. 需求台账（T-064 ~ T-167）
 
-`docs/plans/iter-w3-1/requirements/` 共 **41 份**（含 3 份子需求）。
+`docs/plans/t3-iter-1/requirements/` 共 **41 份**（含 3 份子需求）。
 
 | 状态 | 数量 | 编号 |
 |---|---:|---|

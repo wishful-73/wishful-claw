@@ -140,7 +140,7 @@ dotnet run --project scripts/probes/memory-recall-probe -c Release -v q -- "$env
 
 > **别看到 `recall: no_match` 就判成缺陷。** 先跑这个探针，看「用库里真实存在的词」
 > 能不能搜到。`MEMORY.md` 是**纯文件**，压根不进 `memory_entries` 表，这是设计。
-> 详见 `docs/plans/iter-w3-1/requirements/T-149.md` §7。
+> 详见 `docs/plans/t3-iter-1/requirements/T-149.md` §7。
 
 ## 已知的历史悬空引用
 

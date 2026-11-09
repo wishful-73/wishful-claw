@@ -187,7 +187,7 @@ list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / reso
 所以壳侧没实现不只是「设置页连不上」——
 **agent 的 `mcp__*` 工具会照常出现在工具清单里，然后每次调用都失败**，报的还是「壳侧未实现」这种内部错误。
 
-已立项为 w3-iter-2 的 **T-178**。
+已立项为 t3-iter-2 的 **T-178**。
 
 ---
 

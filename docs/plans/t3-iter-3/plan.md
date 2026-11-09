@@ -1,21 +1,21 @@
-# w3-iter-3：补齐三条辅助窗口 + MCP 运行时
+# t3-iter-3：补齐三条辅助窗口 + MCP 运行时
 
-> 分支：**`T3-iter-3`**（2026-11-09 从 `T3-iter-1` 切出，base = `1f696ed`）
+> 分支：**`dev/t3-iter-3`**（2026-11-09 从 `dev/t3-iter-1` 切出，base = `1f696ed`）
 > 状态：**实施中**（2026-11-09 开迭代）
 > 日期：2026-11-09
 > 产品版本：`1.0.6`（本迭代不改版本号，出包时才动）
 >
-> 定位：**w3-iter-1 收口后的第一个迭代。** 范围全部来自 T-173 的全量功能审查
+> 定位：**t3-iter-1 收口后的第一个迭代。** 范围全部来自 T-173 的全量功能审查
 > （`docs/tauri-parity-audit.md`）、`docs/tauri-shell-full-audit-2026-11-09.md`（2026-11-09 全量复核）
-> 和它点出的、w3-iter-1 里已量化但从未排期的存量。
+> 和它点出的、t3-iter-1 里已量化但从未排期的存量。
 >
-> 门禁基线（沿用 w3-iter-1 收尾实测）：`npx tsc -p tsconfig.web.json --noEmit` /
+> 门禁基线（沿用 t3-iter-1 收尾实测）：`npx tsc -p tsconfig.web.json --noEmit` /
 > `tsconfig.node.json` 各 0 错｜`npm test` **120/120**｜`cargo test`（`src/tauri`）全绿｜
 > `npm run test:data-dir` 22 checks｜`npm run test:project-dir` 5 checks。
 
 ## 一、为什么开这个迭代
 
-w3-iter-1 从 2026-11-05 一直用到 11-09，`requirements/` 里堆了 **47 个需求单**，
+t3-iter-1 从 2026-11-05 一直用到 11-09，`requirements/` 里堆了 **47 个需求单**，
 `changelog.md` 1039 行，而 `plan.md` 还停在「三刀全部交付（2026-11-05）」。
 **迭代早就该收口了**，后面的 T-067 ~ T-173 全是在一个已经结束的迭代里追加的，
 `raw-requirements.md` 也停在 T-066 没再动过 —— 清单和实际交付脱节，这就是「乱」。
@@ -105,42 +105,43 @@ T-173 的全量审查给出了明确的下一步：**聊天、会话、记忆、
 
 | 迭代 | 编号范围 | 分支 | `plans/` 目录 | `progress/` | 状态 |
 |---|---|---|---|---|---|
-| w3-iter-1 | T-064 ~ T-066 | `T3-iter-1` | ✅ 有 | ✅ 有 | **已收口**（2026-11-09 补） |
-| **w3-iter-2** | **T-067 ~ T-137** | ❌ 从未建 | ❌ **从未建过** | ✅ `progress/w3-iter-2.md`（2138 行） | 实际在做，形式上缺位 |
+| t3-iter-1 | T-064 ~ T-066 | `dev/t3-iter-1` | ✅ 有 | ✅ 有 | **已收口**（2026-11-09 补） |
+| **t3-iter-2** | **T-067 ~ T-137** | ❌ 从未建 | ❌ **从未建过** | ✅ `progress/t3-iter-2.md`（2138 行） | 实际在做，形式上缺位 |
 | **（无归属）** | **T-138 ~ T-173** | — | ❌ 无 | ❌ 无 | **36 条需求没有迭代归属** |
-| w3-iter-3 | T-174 起 | **`T3-iter-3`** | ✅ 本目录 | ✅ `progress/w3-iter-3.md` | 本迭代 |
+| t3-iter-3 | T-174 起 | **`dev/t3-iter-3`** | ✅ 本目录 | ✅ `progress/t3-iter-3.md` | 本迭代 |
 
-> **分支命名 2026-11-09 起改为 `T3-iter-{M}`**（原 `dev/w3-iter-{M}`）。
-> `dev/w3-iter-1` 已 `git branch -m` 成 `T3-iter-1`，历史完整；`T3-iter-3` 从其切出。
-> **目录名仍叫 `iter-w3-{M}`** —— 不改，避免 changelog / 需求单里的相对链接成片失效。
-> 规则见 `docs/iteration-naming.md` §2.1。
+> **分支命名 2026-11-09 定为 `dev/t3-iter-{M}`**（原 `dev/w3-iter-{M}`）。
+> 同期把目录也统一成 `t3-iter-{M}`：分支 `dev/t3-iter-3`、目录 `docs/plans/t3-iter-3/`、
+> 进度 `docs/progress/t3-iter-3.md` 三处同名，只差一层 `dev/`。
+> 改名时全仓引用一次性替换完（40 个文件），不存在死链。规则见 `docs/iteration-naming.md` §2.1。
 
 ### 6.1 三笔欠账，都在这次摊开
 
-**① `plans/iter-w3-2/` 从未建过。** `progress/w3-iter-2.md` 头部第 4 行写着
-`Plan: docs/plans/iter-w3-2/plan.md`，但那个目录从头到尾不存在。
+**① `plans/t3-iter-2/` 从未建过。** `progress/t3-iter-2.md` 头部第 4 行写着
+`Plan: docs/plans/t3-iter-2/plan.md`，但那个目录从头到尾不存在。
 这个迭代跑了 T-067 ~ T-137 共 71 条需求，全部只有「进度文件 + 需求单」，没有计划文件。
 
 **② T-138 ~ T-173 共 36 条，没有任何迭代归属。** 既不在 progress 里，
-也没有 plans 目录 —— 它们只存在于 `iter-w3-1/requirements/` 和 `iter-w3-1/changelog.md`。
+也没有 plans 目录 —— 它们只存在于 `t3-iter-1/requirements/` 和 `t3-iter-1/changelog.md`。
 **这正是用户说的「混乱」：需求在长，迭代编号停在原地不动。**
 
-**③ `iter-w3-1/changelog.md` 累积 1039 行、`requirements/` 有 47 个文件**，
+**③ `t3-iter-1/changelog.md` 累积 1039 行、`requirements/` 有 47 个文件**，
 而它的 `plan.md` 写着「三刀全部交付」—— 清单、计划、实际交付三者完全脱节。
 
 ### 6.2 处置原则
 
-**不回溯重排。** T-067 ~ T-173 的需求单原地保留在 `iter-w3-1/requirements/`，
+**不回溯重排。** T-067 ~ T-173 的需求单原地保留在 `t3-iter-1/requirements/`，
 搬移会让已写进 changelog、commit message、其它需求单里的相对链接全部失效，
-而收益只是「目录好看」—— 不值。
+而收益只是「目录好看」—— 不值。（注：11-09 的目录改名是**例外且一次性**的，
+因为改名的同时把全仓引用一起替换掉了，没有留下死链。）
 
 **从本迭代起严格按主仓规范走**：一个迭代 = 一个 `plans/` 目录，四件套齐全
 （`plan.md` / `raw-requirements.md` / `changelog.md` / `requirements/`），
-外加 `progress/w3-iter-{M}.md`。**开迭代第一件事是建目录，不是写需求单。**
+外加 `progress/t3-iter-{M}.md`。**开迭代第一件事是建目录，不是写需求单。**
 
 ### 6.3 与其他迭代的关系
 
-- **需求单不搬**：T-064 ~ T-173 全部留在 `docs/plans/iter-w3-1/requirements/`，链接不动。
+- **需求单不搬**：T-064 ~ T-173 全部留在 `docs/plans/t3-iter-1/requirements/`，链接不动。
 - **T-152 拆分**：T-152（三个独立窗口未迁移）拆成 T-174 / T-175 / T-176 / T-177 四个独立编号，
   拆分关系已在 T-152 顶部补记。这与主仓 v3-iter-8 拆 S-328 → S-333/334/335/337/338 是同一做法。
-- **后续日志写本迭代**：从 2026-11-09 起，`changelog.md` 写这里，不再往 `iter-w3-1` 追加。
+- **后续日志写本迭代**：从 2026-11-09 起，`changelog.md` 写这里，不再往 `t3-iter-1` 追加。

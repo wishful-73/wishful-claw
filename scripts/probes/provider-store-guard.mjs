@@ -2,7 +2,7 @@
 //
 // 用法: node scripts/probes/provider-store-guard.mjs [port]
 //
-// 必须过这四条（对应 docs/plans/iter-w3-1/requirements/T-136.md 第六节）：
+// 必须过这四条（对应 docs/plans/t3-iter-1/requirements/T-136.md 第六节）：
 //   1. invoke('ai-provider:set')             不带参数 → 抛错，磁盘不变
 //   2. invoke('ai-provider:set', null)       显式 null → 抛错，磁盘不变
 //   3. invoke('ai-provider:set', {key})      有 key 无 value → 抛错，磁盘不变

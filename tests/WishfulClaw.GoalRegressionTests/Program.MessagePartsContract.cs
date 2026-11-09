@@ -1,6 +1,6 @@
 // Goal 回归：T-035 写入侧块结构契约。
 //
-// 背景（详见 docs/progress/w3-iter-2.md 的 T-035 章节）：老格式消息把 `segments` 和
+// 背景（详见 docs/progress/t3-iter-2.md 的 T-035 章节）：老格式消息把 `segments` 和
 // `toolCalls` 并排写进 meta，同一批工具调用存了两遍（dev 库 354 行 / 98.4 MB）。
 // 批量迁移被实测否决两次（删 toolCalls 会静默丢老行的工具输出；真迁进 parts 会被
 // EncodeSeq 的 kindOrder 重排 128 行的段序），所以 T-035 的落地形态是

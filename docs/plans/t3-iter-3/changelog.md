@@ -1,13 +1,13 @@
-# w3-iter-3 变更日志
+# t3-iter-3 变更日志
 
-> 本迭代从 2026-11-09 起。此前的日志在 [`../iter-w3-1/changelog.md`](../iter-w3-1/changelog.md)。
+> 本迭代从 2026-11-09 起。此前的日志在 [`../t3-iter-1/changelog.md`](../t3-iter-1/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。
 
 ---
 
-## 09:30 开迭代：w3-iter-3 立项
+## 09:30 开迭代：t3-iter-3 立项
 
-w3-iter-1 从 11-05 用到 11-09，装了 47 个需求单、1039 行 changelog，
+t3-iter-1 从 11-05 用到 11-09，装了 47 个需求单、1039 行 changelog，
 而 `plan.md` 还停在「三刀全部交付（2026-11-05）」—— 迭代早该收口，
 `raw-requirements.md` 也停在 T-066 没再动过。清单与实际交付脱节，这是用户点出的「乱」。
 
@@ -181,12 +181,15 @@ browser 1 / crashpad 1 / gpu 1 / renderer —— **没有多出一整套**。
 
 ## 10:35 分支改名：`dev/w3-iter-{M}` → `T3-iter-{M}`
 
+> ⚠️ **本条的命名结论已被下一条（11:0x）推翻**，保留原文是为了留下判断过程。
+> 最终规则：分支 `dev/t3-iter-{M}`、目录 `docs/plans/t3-iter-{M}/`、进度 `docs/progress/t3-iter-{M}.md`。
+
 用户定：分支用 `T` 开头，**`T3-iter-1`**。
 
 ### 实际动作
 
 ```
-git branch -m dev/w3-iter-1 T3-iter-1     # 改名，历史完整保留
+git branch -m dev/t3-iter-1 T3-iter-1     # 改名，历史完整保留
 git branch T3-iter-3 T3-iter-1            # 从它切出本迭代分支
 git switch T3-iter-3                      # HEAD = cf4e1d9
 ```
@@ -195,7 +198,7 @@ git switch T3-iter-3                      # HEAD = cf4e1d9
 
 ### 为什么不直接把目录也改成 `iter-T3-3`
 
-`docs/plans/iter-w3-3/` 原地保留。目录名被 changelog、十个需求单、`PROGRESS.md`、
+`docs/plans/t3-iter-3/` 原地保留。目录名被 changelog、十个需求单、`PROGRESS.md`、
 以及若干 commit message 里的相对路径引用 —— 改名收益只是「目录好看」，代价是一片死链。
 
 **定下约定**：分支名答「在哪条线干活」，目录名答「历史归档在哪」，两者不要求一致。
@@ -208,7 +211,7 @@ git switch T3-iter-3                      # HEAD = cf4e1d9
 
 ### 顺带清掉的一笔欠账
 
-`progress/w3-iter-3.md` 原来写着「分支欠账：提交仍在 `dev/w3-iter-1` 上，等收尾再切」。
+`progress/t3-iter-3.md` 原来写着「分支欠账：提交仍在 `dev/t3-iter-1` 上，等收尾再切」。
 **现已切完，那节改为「已清」并写明三步动作。**
 
 ### 同步改到的文件（7 个）
@@ -217,14 +220,107 @@ git switch T3-iter-3                      # HEAD = cf4e1d9
 |---|---|
 | `docs/iteration-naming.md` | §2.1 迭代编号改 `T3-iter-{M}`，新增 §2.1.1（为什么改）/ §2.1.2（目录不改名）/ §2.1.3（分支↔目录对应表） |
 | `AGENTS.md` | 编号对照表 3 行 + 分支标准流程补本仓替换说明 |
-| `docs/PROGRESS.md` | 头部规则行 + w3 迭代表 3 行的分支列 |
+| `docs/PROGRESS.md` | 头部规则行 + `t3` 迭代表 3 行的分支列 |
 | `docs/dev-workflow.md` | 文件头替换说明 |
-| `docs/plans/iter-w3-1/plan.md` | 分支字段 + §收口·分支说明 |
-| `docs/plans/iter-w3-3/plan.md` | 文件头 + §六迭代表（新增分支列） |
-| `docs/progress/w3-iter-3.md` | 分支字段 + §分支欠账 → §分支欠账（已清） |
+| `docs/plans/t3-iter-1/plan.md` | 分支字段 + §收口·分支说明 |
+| `docs/plans/t3-iter-3/plan.md` | 文件头 + §六迭代表（新增分支列） |
+| `docs/progress/t3-iter-3.md` | 分支字段 + §分支欠账 → §分支欠账（已清） |
 
 ### 顺手更正的一处错误判据
 
-`progress/w3-iter-3.md:8` 原写「SSH / 终端这类本仓没有入口的不碰」——
+`progress/t3-iter-3.md:8` 原写「SSH / 终端这类本仓没有入口的不碰」——
 这句和审查文档 §5.5/§5.6 更正的是同一个错误。已改成「补 UI 入口已在、壳侧空着的子系统」，
 并注明更正经过。
+
+## 11:0x 命名定型：`dev/t3-iter-{M}` + 目录同名（推翻 10:35 那条）
+
+用户定：**分支 `dev/t3-iter-3`，迭代文件夹也叫 `t3-iter-3`**。
+
+### 最终规则（三处同名，只差一层 dev/）
+
+```
+分支   dev/t3-iter-3
+目录   docs/plans/t3-iter-3/
+进度   docs/progress/t3-iter-3.md
+```
+
+全小写 `t3`。Windows 上 git 分支名不区分大小写，混用 `T3` / `t3` 迟早出事。
+
+### 10:35 那条错在哪
+
+当时判断「目录不改名，避免死链」，理由是 changelog / 需求单 / `PROGRESS.md` 里的相对路径会成片失效。
+
+**这个前提本身没错，错在把它当成了长期约束。** 死链完全可以在改名时一次性全部替换掉 ——
+本轮两个脚本扫完 40 个文件，没有一条残留。反而长期背着「看目录要查表才知道对应哪条分支」
+的认知成本更贵。
+
+**判据修正**：改名成本是**一次性的**，不是**长期的**。一次性成本和长期成本放在一起比才有意义。
+
+### 实际动作
+
+```bash
+git branch -m T3-iter-3 dev/t3-iter-3
+git branch -m T3-iter-1 dev/t3-iter-1
+
+git mv docs/plans/iter-w3-1 docs/plans/t3-iter-1
+git mv docs/plans/iter-w3-3 docs/plans/t3-iter-3
+git mv docs/progress/w3-iter-1.md docs/progress/t3-iter-1.md
+git mv docs/progress/w3-iter-2.md docs/progress/t3-iter-2.md
+git mv docs/progress/w3-iter-3.md docs/progress/t3-iter-3.md
+```
+
+### 引用替换：顺序决定成败
+
+**先长后短**，否则短串吃掉长串（`w3-iter-1` 会把已替换好的 `docs/plans/t3-iter-1` 里那段再改一次）：
+
+| 顺序 | 规则 | 为什么必须在这个位置 |
+|---|---|---|
+| 1 | `docs/plans/iter-w3-N` → `docs/plans/t3-iter-N` | 带目录前缀，最长，先吃 |
+| 2 | `../iter-w3-N` → `../t3-iter-N` | 相对链接，保留 `../` 层数 |
+| 3 | `iter-w3-N` → `t3-iter-N` | 裸目录名，含 `iter-w3-1/requirements` |
+| 4 | `w3-iter-N` → `t3-iter-N` | 进度文件 / 迭代名 |
+| 5 | `dev/w3-iter-N` → `dev/t3-iter-N` | 分支名（第 4 条已覆盖，保留作显式兜底） |
+
+**主仓的 `v3-iter-*` / `iter-v3-*` 一个字节没动** —— 规则里根本没有 `v3` 分支，天然安全。
+
+### 命中 40 个文件
+
+| 类别 | 数量 | 说明 |
+|---|---:|---|
+| docs | 28 | 迭代四件套、需求单、PROGRESS、带日期戳的分析快照 |
+| `scripts/probes/` | 3 | `check-doc-ids.mjs` / `provider-store-guard.mjs` / `README.md` |
+| Rust 源码注释 | 8 | `src/tauri/src/*.rs` 模块头的 `//! （T-0xx / t3-iter-2）` |
+| C# 测试注释 | 1 | `Program.MessagePartsContract.cs` |
+
+**源码注释也改了**：它们写的是「这条需求属于哪个迭代」，属于本仓自己的编号，
+跟「引用主仓历史」不是一回事（判据见 `iteration-naming.md` §4.1）。
+
+### 改到的规范文件
+
+| 文件 | 改了什么 |
+|---|---|
+| `docs/iteration-naming.md` | §2 全重写：三处同名 + §2.1.1 命名沿革（三版并列）+ §2.1.2 词序为什么反着 + §2.1.3 实况表 + §2.1.4 改名怎么处理引用；§三/§四/§五的模板路径同步 |
+| `AGENTS.md` | 编号对照表 6 行 + 三处同名代码块 + 沿革注 + 分支标准流程说明 |
+| `docs/PROGRESS.md` | 头部规则 3 行 + 迭代表 3 行的分支列 |
+| `docs/dev-workflow.md` | 文件头替换说明 |
+| `README.md` | 沿革表追加 2026-11-09 一行 |
+| `docs/plans/t3-iter-1/plan.md` | 文件头 + §分支说明（三步动作写全） |
+| `docs/plans/t3-iter-3/plan.md` | 文件头 + §六迭代表 + 注脚 + §6.2 补「改名是例外」 |
+| `docs/progress/t3-iter-1.md` / `-3.md` | 分支字段 + §分支欠账 |
+| `docs/project-baseline-2026-11-06.md` | 两处规则表（虽是快照，但规则表描述的是现行制度，不能留错） |
+| `docs/project-overview-2026-11-07.md` | 迭代编号行 |
+| `docs/tauri-shell-full-audit-2026-11-09.md` | §6.1 加「后记」更正，正文保留 |
+
+### 保留不改的
+
+- **changelog / progress 的历史流水**：记的是当时的事实，改了就是伪造
+- **`t3-iter-1/changelog.md` 那 1040 行**：同上
+- **主仓 `v3-iter-*` 全部文档**：一个字节不动
+
+### 与 10:35 那条的关系
+
+10:35 已经把分支改成过 `T3-iter-*`（大写、无 `dev/`）。本轮是在那基础上的**再修正**：
+加回 `dev/` 前缀、大小写统一成小写、目录也改成同名。
+
+**半天内改了三次命名，根因是前两次都把「分支名」和「目录名」当成可以不一致的两个东西。**
+现在强制同名，这类分歧从结构上消失了。

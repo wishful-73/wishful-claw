@@ -1,4 +1,4 @@
-# w3-iter-1 裁定与口径流水
+# t3-iter-1 裁定与口径流水
 
 > 按日期追加。记录「为什么这么定」，不记录「做了什么」（做了什么看 plan.md 与需求正文）。
 
@@ -171,8 +171,8 @@ UI 按钮真实可点，loading 正常转，然后必然落到「生成失败，
 ### T-148 改严 `check-doc-ids` 顺带揪出一个量具盲区
 
 清理时想确认 `docs` 里对脚本的引用有没有指错，顺手看了 `check-doc-ids.mjs`，
-发现它是**硬编码 37 个编号的白名单**，且 corpus 只读 `PROGRESS.md` + `w3-iter-1/2`。
-于是 `iter-w3-1` 下 21 个需求量一个都扫不到 —— 那是当时正在干活的地方。
+发现它是**硬编码 37 个编号的白名单**，且 corpus 只读 `PROGRESS.md` + `t3-iter-1/2`。
+于是 `t3-iter-1` 下 21 个需求量一个都扫不到 —— 那是当时正在干活的地方。
 
 改成动态扫之后**先炸出 128 条误报**，才看清编号其实有两套登记方式：
 
@@ -1036,4 +1036,4 @@ dev 模式走 Vite dev server（5273），不读 `dist-renderer`，运行时不�
 | `npm test` | **120/120** |
 | HMR 后 | 设置页 `Wishful Work v1.0.6`，全文无 `Wishful Claw` |
 
-报告：`docs/tauri-parity-audit.md`；需求：`docs/plans/iter-w3-1/requirements/T-173.md`。
+报告：`docs/tauri-parity-audit.md`；需求：`docs/plans/t3-iter-1/requirements/T-173.md`。

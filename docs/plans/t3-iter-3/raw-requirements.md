@@ -1,4 +1,4 @@
-# w3-iter-3 需求清单
+# t3-iter-3 需求清单
 
 > 拆分于 2026-11-09 09:30。来源 = **T-173 全量功能审查**（`docs/tauri-parity-audit.md`）
 > + **T-152 拆分**（三个独立窗口未迁移）+ **T-158 / T-163 存量待搬项**。
@@ -35,10 +35,10 @@
 | 微信扫码登录（T-160 剩余部分） | sidecar 无 `BrowserWindow.capturePage` 等价物 |
 | `browser:clear-cookies` / `import-cookies` / `set-device` | WebView2 的 `<webview>` 协议不支持，壳技术栈先天差异 |
 
-## 四、w3-iter-1 移交说明
+## 四、t3-iter-1 移交说明
 
-本迭代**不搬运** w3-iter-1 的需求单。T-064 ~ T-173 全部留在
-`docs/plans/iter-w3-1/requirements/`，链接不动 —— 搬移会让已写进 changelog、
+本迭代**不搬运** t3-iter-1 的需求单。T-064 ~ T-173 全部留在
+`docs/plans/t3-iter-1/requirements/`，链接不动 —— 搬移会让已写进 changelog、
 commit message 和其它需求单里的相对链接全部失效。
 
 已交付的 24 条（含 T-173）状态见各自需求单顶部；未交付项已在上面 §二 / §三 逐条列出。

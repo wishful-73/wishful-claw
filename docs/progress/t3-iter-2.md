@@ -1,8 +1,8 @@
-# w3-iter-2：IPC 缺口补齐（P0/P1）
+# t3-iter-2：IPC 缺口补齐（P0/P1）
 
 - 状态：**进行中**
-- 分支：`dev/w3-iter-2`（base `dev/w3-iter-1`）
-- Plan: `docs/plans/iter-w3-2/plan.md`
+- 分支：`dev/t3-iter-2`（base `dev/t3-iter-1`）
+- Plan: `docs/plans/t3-iter-2/plan.md`
 - 日期：2026-11-05
 - 依据：`docs/tauri-ipc-coverage.md`（T-068 重算的 55 个真缺口）
 - 迭代定位：**只补有真实调用方的缺口**。156 个零调用方死通道不碰。

@@ -1,4 +1,4 @@
-//! 插件视图窗口（T-084 / w3-iter-2，2026-11-05）。
+//! 插件视图窗口（T-084 / t3-iter-2，2026-11-05）。
 //!
 //! 渲染层入口：`components/layout/WorkspaceSidebar.tsx:246` —— 点侧边栏里插件声明的
 //! `views[]`。本仓壳侧原本**零实现**，落进 `guess_worker_method` 猜成

@@ -103,3 +103,4 @@ npx vite --config electron.vite.config.ts
 | 2026-11-04 15:2x | 重建为**完整项目**：主仓全量源码 + 壳，主仓已删 Tauri 目录 |
 | 2026-11-04 17:1x | Rust 壳从仓库根挪到 `src/tauri/`（与 `src/main` `src/renderer` `src/runtime` 平级），`worker.rs` / `vite.renderer.config.mts` 的仓库根改为上溯两级 |
 | 2026-11-04 17:2x | 编号体系与主仓隔离：本仓迭代 `w3-iter-{M}`、需求 `T-{NNN}`（Tauri 的 T，**固定三位补零**，从 `T-001` 起），主仓的 `v3-iter-*` / `S-*` 不再续写。规则见 `docs/iteration-naming.md` |
+| 2026-11-09 10:3x | **迭代命名定型 `t3-iter-{M}`**：分支 `dev/t3-iter-{M}`、目录 `docs/plans/t3-iter-{M}/`、进度 `docs/progress/t3-iter-{M}.md` 三处同名，只差一层 `dev/`。旧 `dev/w3-iter-*` + `iter-w3-*` 已 `git mv` 改名，全仓引用一次性替换（40 个文件），无死链 |

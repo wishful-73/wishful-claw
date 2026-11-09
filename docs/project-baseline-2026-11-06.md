@@ -69,7 +69,7 @@
 | 项 | 主仓 `wishful-claw` | 本仓 `wishful-work` |
 |---|---|---|
 | 定位 | 正式产品，持续推进 | 实验仓：跑通 Rust 壳 + 做优化试验 |
-| 迭代前缀 | `v3-iter-N` / 需求 `S-NNN` | `w3-iter-N` / 需求 **`T-NNN`**（Tauri 的 T，固定三位补零） |
+| 迭代前缀 | `v3-iter-N` / 需求 `S-NNN` | `t3-iter-N` / 需求 **`T-NNN`**（Tauri 的 T，固定三位补零）<br>（2026-11-09 前为 `w3-iter-N`） |
 | 产物名 | `WishfulClaw` | **`wishful-work`**（进程/安装包都分开，避免搞混） |
 | 数据目录 | `~/.wishful-claw` | `~/.wishful-claw-tauri-dev` |
 | 端口 | 5173（electron-vite） | **5273**（vite），CDP **9334** |
@@ -282,7 +282,7 @@ memory total ws=724.1MB processes=7
 | 4 | worker 组包放大 **5.13x** | 122.87 MB 分配 / 23.96 MB 载荷 | ✅ T-045 → **2.59x** |
 | 5 | `request_debug` 全量 body 推 renderer | 每次请求一整份 | ✅ T-049 |
 | 6 | `SessionConversationManager` 无淘汰 | 发过消息的会话跑完永远占着 | ✅ T-040（2h 闲置 + 上限 8 + 后台 Timer） |
-| 7 | **React 19 dev 的 performance timeline** | **50 万条 measure 累计 418 MB** | ✅ T-089 —— **这是最容易漏掉的一条，PROGRESS 里没登记**，明细在 `w3-iter-2.md:1610`。React dev 构建每次渲染都调 `performance.measure()`（名字带 U+200B 零宽前缀）且从不清理，每切一次会话产生 765~1088 条。生产包无此代码 ⇒ **dev-only** |
+| 7 | **React 19 dev 的 performance timeline** | **50 万条 measure 累计 418 MB** | ✅ T-089 —— **这是最容易漏掉的一条，PROGRESS 里没登记**，明细在 `t3-iter-2.md:1610`。React dev 构建每次渲染都调 `performance.measure()`（名字带 U+200B 零宽前缀）且从不清理，每切一次会话产生 765~1088 条。生产包无此代码 ⇒ **dev-only** |
 | 8 | `SessionSummaryPanel` 全量 `SELECT *` | 最老会话单次 6.3 MB | ✅ T-036（改只取最新摘要卡） |
 | 9 | LOH 不压缩 | `frag=767 MB` 空洞 | ✅ T-033 截图后 `CompactOnce` |
 | 10 | 切走不释放消息窗口 | 逛一圈侧边栏 = N 份常驻数组 | ✅ T-103（MRU 保留 3 个） |
@@ -388,12 +388,13 @@ clearMeasures() + GC + 静置 1.5s  365.4 MB   ← 一次释放 418.1 MB
 
 | 项 | 规则 |
 |---|---|
-| 迭代号 | `w3-iter-{M}`（本仓自有，不与主仓 `v3-iter-N` 混淆） |
+| 迭代号 | `t3-iter-{M}`（本仓自有，不与主仓 `v3-iter-N` 混淆）<br>2026-11-09 起；此前叫 `w3-iter-{M}` |
 | 需求号 | **`T-{NNN}`**，T = Tauri，**固定三位补零**（`T-001` 起步） |
-| 分支 | `dev/w3-iter-{M}` |
+| 分支 | `dev/t3-iter-{M}` |
+| 迭代目录 | `docs/plans/t3-iter-{M}/`（与分支同名，只差 `dev/`） |
 | 权威定义 | `docs/iteration-naming.md` |
 | 进度总览 | `docs/PROGRESS.md`（迭代一行 + 需求一行） |
-| 迭代明细 | `docs/progress/w3-iter-{M}.md`（当前主战场：`w3-iter-2.md`，159 KB） |
+| 迭代明细 | `docs/progress/t3-iter-{M}.md`（当前主战场：`t3-iter-2.md`，159 KB） |
 | 流程规范 | `docs/dev-workflow.md` |
 
 > ⚠️ `PROGRESS.md` 里的 v1 / v2 / v3 三张表是**从主仓带来的历史记录，本仓不再续写**。v2-iter-29 那批 `T-1 ~ T-15` 是主仓的临时编号，**不补零、与本仓 `T-001` 不是一套**。
@@ -404,20 +405,20 @@ clearMeasures() + GC + 静置 1.5s  365.4 MB   ← 一次释放 418.1 MB
 
 ### 8.2 文档登记断层（本次分析新发现，待修）
 
-**`docs/progress/w3-iter-2.md` 里有完整章节、但 `PROGRESS.md` 总览表里查不到的编号，共 6 条**：
+**`docs/progress/t3-iter-2.md` 里有完整章节、但 `PROGRESS.md` 总览表里查不到的编号，共 6 条**：
 
 | 编号 | 明细位置 | 内容 | 重要性 |
 |---|---|---|---|
-| **T-089** | `w3-iter-2.md:1610` | 【P0 内存】切会话导致 renderer 线性增长，根因 = React 19 dev 的 `performance.measure` 无界累积（50 万条 / 418 MB） | **极高** —— 这是 2–4 GB 暴涨的主因之一 |
-| **T-090** | `w3-iter-2.md:1464` | 【P0 功能】`db/messages-list-locator` 对所有会话恒返回 0 行 | 高 |
-| **T-091** | `w3-iter-2.md:1551` | 【P0 工作流】`dev:tauri` 构建 Debug、壳却优先加载 Release ⇒ **开发期 C# 改动从未生效** | **极高** —— 不修会让人误判「改了没反应」 |
-| **T-092** | `w3-iter-2.md:1687` | 【P1 内存】`aggregatedChangeContentCache` 无界持有完整文件内容 | 中 |
-| **T-093** | `w3-iter-2.md:1723` | 【调查·否证】图片解码位图**不是** 2–4 GB 元凶 | 中（否证也算结论） |
-| **T-094** | `w3-iter-2.md:1770` | 【工具链】内存回归闸门 `npm run mem:check` | 中 |
+| **T-089** | `t3-iter-2.md:1610` | 【P0 内存】切会话导致 renderer 线性增长，根因 = React 19 dev 的 `performance.measure` 无界累积（50 万条 / 418 MB） | **极高** —— 这是 2–4 GB 暴涨的主因之一 |
+| **T-090** | `t3-iter-2.md:1464` | 【P0 功能】`db/messages-list-locator` 对所有会话恒返回 0 行 | 高 |
+| **T-091** | `t3-iter-2.md:1551` | 【P0 工作流】`dev:tauri` 构建 Debug、壳却优先加载 Release ⇒ **开发期 C# 改动从未生效** | **极高** —— 不修会让人误判「改了没反应」 |
+| **T-092** | `t3-iter-2.md:1687` | 【P1 内存】`aggregatedChangeContentCache` 无界持有完整文件内容 | 中 |
+| **T-093** | `t3-iter-2.md:1723` | 【调查·否证】图片解码位图**不是** 2–4 GB 元凶 | 中（否证也算结论） |
+| **T-094** | `t3-iter-2.md:1770` | 【工具链】内存回归闸门 `npm run mem:check` | 中 |
 
 **影响**：只看 `PROGRESS.md` 会以为内存问题只有 T-031/T-040/T-041/T-042/T-045/T-046/T-049 那几条，**漏掉最关键的 T-089**，也漏掉 T-091 这个会让人误判的构建陷阱。
 
-**另外 3 个编号断档**：T-064 / T-065 / T-066 在 `w3-iter-1.md` 有明细，PROGRESS.md 里同样没登记（`w3-iter-1` 是「清债 + 同步主仓」的小迭代，用了独立表格）。
+**另外 3 个编号断档**：T-064 / T-065 / T-066 在 `t3-iter-1.md` 有明细，PROGRESS.md 里同样没登记（`t3-iter-1` 是「清债 + 同步主仓」的小迭代，用了独立表格）。
 
 **建议**：把这 9 条按现有格式补进 `PROGRESS.md` 对应表，优先级排在 T-072 之前 —— 文档断层比代码缺口更容易让人做重复功。
 
@@ -491,7 +492,7 @@ dotnet run --project tests\WishfulClaw.GoalRegressionTests -c Release
 ```
 
 > 上面 `cargo test` 的 265 项是**静态数出的 `#[test]` / `#[tokio::test]` 个数**，本轮未实跑。
-> C# 的 372 是 `w3-iter-2` 里记录的上一次运行结果，本轮同样未复跑 —— **引用前先自己跑一遍**。
+> C# 的 372 是 `t3-iter-2` 里记录的上一次运行结果，本轮同样未复跑 —— **引用前先自己跑一遍**。
 
 **内存采样脚本的口径**：只算「从壳的 PID 沿进程树往下」的进程，用 `private` + `managed` 判泄漏，不用工作集。
 

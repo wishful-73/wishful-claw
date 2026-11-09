@@ -1,0 +1,232 @@
+# Tauri 壳功能对等审查（T-173）
+
+> 2026-11-09 · 本仓 `wishful-work` · dev 壳 CDP 9334
+> 量具：`scripts/probes/subsystem-parity-check.mjs`（本轮新建）+ `ipc-gap-scan.mjs`
+> 结论一句话：**渠道、插件、Skill 三条主链全部打通，能走到底；缺口集中在 SSH / 终端 / 浏览器设备模拟，都是主仓侧就没有或需要重写子系统的部分。**
+
+---
+
+## 0. 先分清「能通」和「有实现」
+
+静态覆盖率（`ipc-gap-scan.mjs`）只回答「Rust 侧认不认识这个名字」。它有三个盲区：
+
+1. **兜底猜**：壳侧没写 handler 时，`bridge.rs:1341` 会把 `域:动作` 猜成 `域/动作` 发给 worker。
+   猜中了就通，猜错了报「壳侧未实现」。静态扫描看不出是哪一种。
+2. **壳侧有实现 ≠ 链路能用**：`channel.rs` 的运行时层要 fork 一个 Node sidecar，
+   这一步的故障（找不到入口、握手失败、Node 不在）静态扫描完全看不到。
+3. **参数形状**：同名方法，参数对不上照样失败。
+
+所以本轮**不看静态表说话，全部真打一发**。
+
+---
+
+## 1. 覆盖率现状（比 11-07 那份涨了 12 个百分点）
+
+| 指标 | 11-07（T-068） | 现在（T-173） |
+|---|---:|---:|
+| 权威分母 | 365 | 365 |
+| 壳侧覆盖 | 153（41.9%） | **198（54.2%）** |
+| 缺口 | 212 | **167** |
+| ├ 有真实调用方 | 68 | **46** |
+| └ 零调用方 | 144 | 121 |
+
+涨的部分主要来自 `channel.rs`（渠道配置层）、`extension.rs`、`skills.rs`、`mcp.rs` 四个模块。
+
+---
+
+## 2. Skill：完全可用
+
+### 2.1 运行时实测
+
+| 通道 | 结果 |
+|---|---|
+| `skills:list` | **数组 41** —— 41 个技能全列出来 |
+| `skills:read` | `{content, …}` |
+| `skills:list-files` | `{files, …}` |
+| `skills:load` | `{content, workingDirectory}` |
+| `skills:add-from-folder` | `No SKILL.md found in the selected folder` ← **worker 的业务校验** |
+
+### 2.2 安装链路怎么证明是通的
+
+`skills:add-from-folder` 在 Rust 侧**没有 handler**，走兜底猜成 `skills/add-from-folder`。
+传一个不存在的路径后，回来的是 **worker 自己的中文/英文业务错误**，不是「壳侧未实现」。
+
+判据很硬：如果兜底没猜中，错误会是 `channel ... 在壳侧没有实现`（`plugin:sessions:list-all` 那种）。
+拿到的是 worker 的错误 ⇒ 链路（壳 → 兜底 → worker → `SkillModule`）全程打通，
+装不装得成只取决于源目录里有没有 `SKILL.md`。
+
+worker 侧 `SkillModule.cs` 14 个 method 齐全：`list / add-from-folder / delete / read / save /
+list-files / load / scan / set-enabled / ensure-builtin / ensure-builtins / resolve-path / cleanup-temp`。
+
+### 2.3 UI
+
+设置 → Skills：**已安装 41** + 市场两个 tab，正常渲染。
+
+---
+
+## 3. 自定义扩展（插件）：完全可用
+
+### 3.1 运行时实测
+
+| 通道 | 结果 |
+|---|---|
+| `extension:list` | **数组 1**（`demo-panel` v0.1.0） |
+| `extension:aggregate-info` | `{declared, synced}` |
+| `extension:storage-get` | `IO_FileNotFound: ...\.wishful-work-dev\extensions\extension.json` ← 路径正确，只是文件还没建 |
+| `extension:install-from-folder` | `Extension source folder not found: Z:\__nonexistent_probe__` ← **worker 的路径校验** |
+
+同 §2.2 的判据：安装走兜底猜成 `extension/install-from-folder`，拿回的是 worker 的业务错误。
+
+### 3.2 数据目录是对的
+
+`extension:storage-get` 报的路径是 `C:\Users\龚翼\.wishful-work-dev\extensions\extension.json` ——
+**落在本仓 dev 库**，不是主仓 `~/.wishful-claw`。T-171 的三层对齐在这里被顺带验证了。
+
+### 3.3 UI
+
+- 设置 → 插件：`Image 待下载 / Browser 已启用 / CodeGraph 检测中` —— 真实状态，不是占位
+- 设置 → 自定义扩展：`demo-panel · v0.1.0`、`0 个工具`、`461 KB 共享资产` —— 真实数据
+
+---
+
+## 4. 渠道沟通：主链打通，缺真凭据
+
+这一类最复杂，分三层看。
+
+### 4.1 配置层（Rust 自己答）
+
+| 通道 | 结果 |
+|---|---|
+| `plugin:list` | **数组 8** —— 微信 / 飞书 / QQ / 钉钉 / 企业微信 / Telegram / Discord / WhatsApp |
+| `plugin:list-providers` | 数组 8 |
+| `plugin:settings-get` | `{autoStart: true, shellRequiresApproval: true}` |
+
+`channel.rs` 顶部注释说「运行时要等 sidecar」，**已过时** —— 下面这层其实做了。
+
+### 4.2 运行时层（fork Node sidecar）
+
+`plugin:start` 实测（Telegram）：
+
+```
+778 ms
+{ "error": "Missing required config: Bot Token must be provided", "success": false }
+```
+
+这个错误来自 **sidecar 里的 ChannelManager**，说明：
+
+| 环节 | 状态 |
+|---|---|
+| 壳找到 `src/sidecar/dist/runtime.mjs`（242 KB） | ✅ |
+| fork `node.exe` | ✅ **PID 26348，87 MB** |
+| stdio 帧握手 | ✅ |
+| sidecar 里 `ChannelManager` 起来并做配置校验 | ✅ |
+
+只是 dev 库里的 Telegram 没填真 token。
+
+另外两条：
+
+| 通道 | 结果 | 说明 |
+|---|---|---|
+| `plugin:status`（未启动的飞书） | `"stopped"` | 真话，不是占位 |
+| `plugin:status`（启动失败过的 Telegram） | `"error"` | 状态查询也走了 sidecar |
+| `plugin:exec`（未运行时发消息） | `{error: "Plugin ... is not running"}` | **准确指向原因**，不是笼统报错 |
+
+`plugin:exec` 是「agent 回复渠道消息的唯一出口」（`use-channel-auto-reply.ts` 等 6 处调用），
+它通了，意味着**收到消息 → agent 处理 → 回复发出去**整条闭环的最后一环在壳侧是通的。
+
+### 4.3 飞书扫码 / 微信扫码
+
+- 飞书：`plugin:feishu:install-start` / `install-poll` 已转发到 sidecar（T-156）
+- 微信：`plugin:weixin:login-*` 转发过去会失败 —— sidecar 里没有 `BrowserWindow.capturePage`（T-160 挂账）
+
+### 4.4 UI
+
+设置 → 渠道配置：全局设置（回复人格 / 回复模型 / 启动自动连接 / Shell 授权）+ 渠道列表（8 个，
+显示「未配置」）全部正常渲染。
+
+### 4.5 结论
+
+**「渠道能不能用」的答案是：链路全通，填上真凭据就能收发消息。** 唯一明确不可用的是微信扫码登录。
+
+---
+
+## 5. 真缺口清单（46 条，按能不能补分四类）
+
+| 类别 | 条数 | 族 | 判定 |
+|---|---:|---|---|
+| 主仓有、Rust 侧没写 | ~28 | `ssh:*`（28） | 移植缺口，但本仓没有 SSH 面板入口 |
+| 同上 | 4 | `mcp:connect/disconnect/server-info/all-servers-info` | **能配置，连不上** |
+| 两边都没有 | 4 | `process:list/kill/write`、`commands:load` | 渲染层单方面在调，不是移植缺口 |
+| 协议不对等 | 3 | `browser:clear-cookies/import-cookies/set-device` | WebView2 的 `<webview>` 不支持这些 |
+| 独立大工程 | 5 | `terminal:*` | 要引入 `portable-pty` 重写 PTY 会话层 |
+| 零调用方 | 121 | — | 死通道，补了也没人用 |
+
+### 5.1 本轮新发现的两条「壳侧未实现」
+
+| 通道 | 实测 | 调用方 |
+|---|---|---|
+| `plugin:sessions:list-all` | 兜底猜成 `plugin/sessions-list-all`，worker 不认识 | **零** —— 只在 `channels.ts:172` 和路由表登记 |
+| `plugin-view:list` | 兜底猜成 `plugin-view/list`，worker 不认识 | **零** —— 只在 `channels.ts:120` 和路由表登记 |
+
+`plugin_view.rs` 只实现了 `plugin-view:open`，同族的 `list` / `close` / `status` 都没做。
+因为渲染层没人调，**当前不影响任何功能**，但属于「登记了却没实现」的账，留给以后做多窗口时一起收。
+
+### 5.2 MCP 是唯一「看着能用其实不能用」的地方
+
+`mcp.rs` 实现了 `add / list / remove / update`（配置层），
+但 `connect / disconnect / server-info / all-servers-info`（运行时层）没有。
+
+**表现**：设置 → MCP 能打开、能加服务器配置，但**连不上、拿不到工具清单**。
+这和渠道的差别在于：渠道运行时走了 sidecar，MCP 运行时没有等价实现。
+
+---
+
+## 6. 本轮修掉：产品名残留（T-168 漏网）
+
+审查中发现设置页写着 **Wishful Claw v1.0.6**。`brand.rs` 管的是 OS 层标题（已是对的），
+渲染层文案是独立硬编码的，brand 够不着。
+
+| 文件 | 处 | 内容 |
+|---|---:|---|
+| `settings/SettingsPage.tsx` | 2 | 关于页标题、更新说明 |
+| `SplashPage.tsx` | 1 | 启动页 |
+| `splash/PersonaSelectPage.tsx` | 3 | 品牌名、欢迎语、页脚 |
+| `updater/UpdateDialog.tsx` | 1 | 更新对话框说明 |
+| `settings/ShortcutsPanel.tsx` | 1 | 快捷键说明 |
+
+共 8 处，全部改成 `Wishful Work`。
+
+**有意保留**：文件头 `Modified by the Wishful 心相 team for Wishful Claw.` ——
+那是上游项目的署名声明（说明这份代码源自 Wishful Claw），改掉等于篡改出处。
+另 `WISHFULCLAW_*` 环境变量与 IPC 管道前缀同样不动（改了会和主仓进程撞名）。
+
+验证：dev 壳 HMR 后设置页显示 `Wishful Work v1.0.6`，全文再无 `Wishful Claw`。
+
+---
+
+## 7. 结论
+
+| 用户问的 | 答案 |
+|---|---|
+| **渠道沟通** | 配置、启动、状态、发消息**全链路打通**；填真凭据即可用。微信扫码登录除外（T-160） |
+| **插件安装** | **可用**。`install-from-folder` 走兜底到 worker，链路已验证 |
+| **Skill 安装** | **可用**。同链路，41 个技能正常列出 |
+| 整体功能对等 | 198/365（54.2%）静态覆盖；缺口集中在 SSH / 终端 / MCP 运行时 / 浏览器设备模拟 |
+
+**能拿本仓当日常用吗**：聊天、会话、记忆、Skill、插件、渠道配置这些日常主链是通的。
+缺的是 SSH 面板、终端面板、MCP 运行时 —— 这三块要么本仓没有入口，要么需要重写子系统。
+
+---
+
+## 8. 怎么复跑
+
+```powershell
+# 三族只读实测（全程不写用户数据）
+node scripts/probes/subsystem-parity-check.mjs --port 9334
+
+# 静态覆盖率
+node scripts/probes/ipc-gap-scan.mjs
+```
+
+探针的安全边界写在文件头：`skills:delete` / `skills:save` / `extension:install-from-folder` 的真路径调用
+一律不做 —— 技能目录是全局 `~/.agents/skills`，跟正在跑的正式版共用。

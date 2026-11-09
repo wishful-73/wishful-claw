@@ -30,7 +30,7 @@ export function SplashPage(): React.JSX.Element {
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <header className="flex h-10 shrink-0 items-center justify-between border-b bg-background/90 backdrop-blur">
         <div className="flex items-center px-3">
-          <div className="text-sm font-semibold text-foreground">Wishful Claw</div>
+          <div className="text-sm font-semibold text-foreground">Wishful Work</div>
         </div>
         <div className="flex items-center gap-2">
           <Button

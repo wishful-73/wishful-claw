@@ -158,7 +158,7 @@ function ShortcutsPanel(): React.JSX.Element {
                 {t('shortcuts.mainWindowIntroTitle', { defaultValue: 'About the main window shortcut' })}
               </h3>
               <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-                <p>{t('shortcuts.mainWindowIntro.p1', { defaultValue: 'The main window shortcut hides or recalls Wishful Claw at any time, without reaching for the tray icon.' })}</p>
+                <p>{t('shortcuts.mainWindowIntro.p1', { defaultValue: 'The main window shortcut hides or recalls Wishful Work at any time, without reaching for the tray icon.' })}</p>
                 <p>{t('shortcuts.mainWindowIntro.p2', { defaultValue: 'No accelerator is set by default: a global shortcut is exclusive, so any default we shipped would already be taken on some machines. Click "Add shortcut" to set your own.' })}</p>
               </div>
             </div>

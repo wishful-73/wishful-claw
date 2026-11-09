@@ -186,7 +186,7 @@ function SettingsPage(): React.JSX.Element {
             </nav>
 
             <div className="border-t border-sidebar-border/60 px-4 py-3 text-[11px] text-muted-foreground/55">
-              Wishful Claw {APP_VERSION_LABEL}
+              Wishful Work {APP_VERSION_LABEL}
             </div>
           </div>
 
@@ -369,7 +369,7 @@ function AboutPanel(): React.JSX.Element {
       <SettingsSection
         id="sec-about-updates"
         title={t('about.updater.label', { defaultValue: '应用更新' })}
-        description={t('about.updater.desc', { defaultValue: '检查并安装 Wishful Claw 的新版本' })}
+        description={t('about.updater.desc', { defaultValue: '检查并安装 Wishful Work 的新版本' })}
         actions={
           <Switch
             checked={settings.autoUpdateEnabled}

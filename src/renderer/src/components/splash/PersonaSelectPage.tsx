@@ -125,7 +125,7 @@ export function PersonaSelectPage(): React.JSX.Element {
       {/* Title bar */}
       <header className="flex h-10 shrink-0 items-center justify-between border-b bg-background/90 backdrop-blur">
         <div className="flex items-center px-3">
-          <div className="text-sm font-semibold text-foreground">Wishful Claw</div>
+          <div className="text-sm font-semibold text-foreground">Wishful Work</div>
         </div>
         <WindowControls />
       </header>
@@ -146,7 +146,7 @@ export function PersonaSelectPage(): React.JSX.Element {
             <div className="space-y-8">
               <div className="space-y-3">
                 <h1 className="text-3xl font-semibold">
-                  {t('splash.welcome.title', { defaultValue: '欢迎使用 Wishful Claw' })}
+                  {t('splash.welcome.title', { defaultValue: '欢迎使用 Wishful Work' })}
                 </h1>
                 <p className="text-sm leading-6 text-muted-foreground">
                   {t('splash.welcome.subtitle', {
@@ -302,7 +302,7 @@ export function PersonaSelectPage(): React.JSX.Element {
       </main>
 
       <footer className="flex h-8 shrink-0 items-center justify-center text-[11px] text-muted-foreground/50">
-        Wishful Claw · {APP_VERSION_LABEL}
+        Wishful Work · {APP_VERSION_LABEL}
       </footer>
 
       {/* Persona Detail Dialog */}

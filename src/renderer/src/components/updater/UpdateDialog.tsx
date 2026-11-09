@@ -114,7 +114,7 @@ export function UpdateDialog({
                         version: state.availableVersion,
                         defaultValue: '发现新版本 {{version}}'
                       })
-                    : t('updater.dialog.description', { defaultValue: '检查 Wishful Claw 的最新版本。' })}
+                    : t('updater.dialog.description', { defaultValue: '检查 Wishful Work 的最新版本。' })}
             </DialogDescription>
           </div>
           <Button

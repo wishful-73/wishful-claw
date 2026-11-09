@@ -987,3 +987,53 @@ Vite 5 默认 `target: 'modules'` = `[es2020, chrome87, edge88, firefox78, safar
 
 dev 模式走 Vite dev server（5273），不读 `dist-renderer`，运行时不受影响。
 **未验证**：`chrome110` 产物进 Tauri exe 后的实际表现，下次出包时补。
+
+---
+
+## 09:20 T-173 功能对等审查：渠道 / 插件 / Skill 三条主链
+
+用户要求「全面审查 Tauri 壳下原有功能是否都能用，包括渠道沟通、插件安装、skill 安装」。
+
+旧的 `docs/tauri-ipc-coverage.md` 是 11-07 的静态报告，两个毛病：数字过时（之后四个模块补了大量通道），
+口径不够（静态扫描看不出兜底猜名字到底猜没猜中）。所以这轮**不做静态推断，全部真打一发**。
+
+新建 `scripts/probes/subsystem-parity-check.mjs`（只读，15 条探测）。
+写操作不能真跑，用「传不存在路径」验链路：兜底没猜中会报「壳侧未实现」，
+猜中了会报 worker 自己的业务错误 —— 后者证明整条链路通。
+
+### 结果
+
+| 子系统 | 关键证据 |
+|---|---|
+| Skill | `skills:list` 数组 **41**；`add-from-folder` 回 worker 的 `No SKILL.md found` |
+| 插件 | `extension:list` 数组 1；`install-from-folder` 回 `Extension source folder not found` |
+| 渠道 | `plugin:start` **778 ms 拉起 sidecar（PID 26348 / 87 MB）**，回 `Missing required config: Bot Token` |
+| UI | 设置 19 个 tab 全渲染；渠道 8 个 / 插件 3 项 / 扩展 demo-panel / Skills 41 |
+
+渠道状态查询也走 sidecar：未启动 → `"stopped"`，启动失败过 → `"error"`；
+`plugin:exec` 未运行时 → `{error: "Plugin ... is not running"}`，准确指向原因。
+**`plugin:exec` 是 agent 回复渠道消息的唯一出口，它通了 = 收消息→处理→回复的最后一环在壳侧是通的。**
+
+覆盖率：**153 → 198（41.9% → 54.2%）**，缺口 212 → 167。
+
+### 新发现
+
+1. `plugin:sessions:list-all` / `plugin-view:list` 壳侧未实现（`plugin_view.rs` 只做了 `open`）。
+   **两者都零调用方**，当前无害，做多窗口时一并收。
+2. **MCP 是唯一「看着能用其实不能用」的** —— 配置层有（add/list/remove/update），
+   运行时层没有（connect/disconnect/server-info/all-servers-info）。能加配置，连不上。
+3. **产品名残留**：设置页写着 `Wishful Claw v1.0.6`。`brand.rs` 管 OS 层标题，
+   渲染层文案硬编码，brand 够不着。修 5 文件 8 处（SettingsPage 2 / SplashPage 1 /
+   PersonaSelectPage 3 / UpdateDialog 1 / ShortcutsPanel 1）。
+
+**有意不动**：文件头 `Modified by ... for Wishful Claw.` 是上游署名，改掉等于篡改出处；
+`WISHFULCLAW_*` 环境变量与 IPC 管道前缀改了会和主仓撞名。
+
+| 验证 | 结果 |
+|---|---|
+| 探针 | 15 条，2 条真缺口（均零调用方） |
+| tsc web / node | exit=0 / exit=0 |
+| `npm test` | **120/120** |
+| HMR 后 | 设置页 `Wishful Work v1.0.6`，全文无 `Wishful Claw` |
+
+报告：`docs/tauri-parity-audit.md`；需求：`docs/plans/iter-w3-1/requirements/T-173.md`。

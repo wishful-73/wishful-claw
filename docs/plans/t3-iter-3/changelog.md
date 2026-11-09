@@ -824,3 +824,31 @@ T-189 指出了一个**统计口径缺陷**，这个要记住：
 
 以后清点覆盖率时，桩要单独标出来，不能算「已覆盖」。
 
+---
+
+## 19:10 T-199 面板写链路验收：三块只读探针证明不了的
+
+首轮验收 61 项全是**只读通道**。「返回数组 0」既可能是真的空，也可能是根本写不进去。
+
+| 面板 | 探针 | 结果 |
+|---|---|---|
+| 定时任务 | `cron-roundtrip.mjs` | **11/11** —— schedule 回来是对象，`kind=every` |
+| 终端 | `terminal-roundtrip.mjs` | **5/5** —— 真起 PTY，回显命中 `__probe_ok_*` |
+| MCP 配置 | `mcp-roundtrip.mjs` | **9/9** —— args 数组原样往返，重复 id 被拒 |
+| 四面板只读 | `panels-runtime.mjs` | **8/8** |
+
+终端这条最关键：它整块转发 sidecar，**sidecar 起不来时 `terminal:list` 照样回空数组**，
+界面与「没有终端」一模一样。看到回显才算证明 `node-pty` 在纯 Node 下真能加载。
+
+### 探针自己踩的四个坑
+
+① `cron:add` 返回 `jobId` 不是 `id` —— 第一版拿空 id 删除，留了脏数据；脚本现在开头先清 `__probe__` 残留。
+② `cron:delete` 是**软删除**，用 `includeDeleted:true` 复查会误判「删了没生效」。
+③ 两种 list 口径不能混着比（默认 0 条 vs includeDeleted 8 条 ⇒「建一条涨 8 条」）。
+④ `cron:runs` 回「尚未实现」不是缺口 —— 渲染层走 `workerRequest('db/cron-runs-list')` 绕壳直连 worker。
+
+### 顺带发现
+
+dev 库攒了 **7 条 cron 墓碑**（`deleted=1`，无物理清理）。默认列表干净，功能无影响。
+**主仓同源行为**，壳侧单独加清理属自创语义 —— 不动。
+

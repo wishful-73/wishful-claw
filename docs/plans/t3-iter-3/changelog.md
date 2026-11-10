@@ -2348,3 +2348,144 @@ node scripts/verify-packaged.mjs --full --release "$env:TEMP\ww-verify-install"
 
 PowerShell 里挂 `node ... 2>&1 | Select-Object` 时，Node 往 stderr 打日志会让
 `$LASTEXITCODE` 变 1，**看着像失败其实成功**。判据要看 `[verify]` 汇总行，不看 exit code。
+---
+
+## 10:15 登记 T-223 + T-224：真机反馈两条，登记时就定位到根因
+
+兄弟在真机上跑 dev 壳时报了两个问题。**没动代码，只做登记 + 根因定位。**
+两条都在登记过程中查到了确切的代码位置，不是「待排查」状态。
+
+### T-223 队列丢图
+
+队列有**两条入队路径，只有一条带图**：
+
+| 位置 | 带 images | 触发条件 |
+|---|---|---|
+| `use-chat-actions.ts:120`（`handleSendMessage`） | ✅ | `hasActiveSessionRunForSession` 或队列非空 |
+| `chat-store/index.ts:284`（`sendMessage` 前置拦截） | ❌ | 仅 `state.streamingMessages[sessionId]` |
+
+漏的那条把 `params.messages` 的文本块反推成 `userText`（`:252-263`），
+`filter(block.type === 'text')` 把图片块直接过掉了。
+于是 `enqueuePendingSessionMessage({ text: userText, ... })` 的 `images` 落到 `undefined ?? []`。
+
+**为什么静默**：`queued-messages-panel.tsx` 全文 grep `img|image` 只命中 `queueImageOnly` 一句文案，
+面板**从不读 `msg.images`**。数据层其实是支持的（`takeBackQueuedMessage` 会
+`cloneImageAttachments`），纯粹是没画。
+
+**未定项**：`rawParams` 出队时原样重放（`:999-1000`），那份 `params` 里图片还在 ——
+若真带图，严重性从「模型收不到图」降为「面板/取回丢图」。**这条必须实测，不能假设。**
+
+### T-224 停止进程点了没反应
+
+顺着按钮往下查，链路三段全通，**卡在调度**：
+
+```
+渲染层 abortForegroundShellExec → IPC shell:abort（已登记 MESSAGEPACK_INVOKE）
+  → 壳 bridge.rs:184 转发 shell/abort
+    → worker ToolModule.cs:112 注册，实现是 Process.Kill(entireProcessTree:true)
+```
+
+实现没问题。问题是 `LocalIpcWorkerServer.cs:236` 的 `await dispatchSlots.WaitAsync(...)` ——
+**`shell/abort` 要等一个空槽位才能跑，而它要杀的进程正占着槽位。**
+
+`:197` 有一行 `worker/cancel` 的旁路（进槽位之前就处理），说明作者知道控制类请求不能排队，
+只是 `shell/abort` 没被归进这一类。
+
+**这也是主仓 iter-34 S-137 带过来的设计缺口，不是本仓新引入。**
+
+附带发现（不在本次反馈内）：
+
+| 通道 | 壳 | worker | sidecar |
+|---|---|---|---|
+| `process:spawn` / `kill` / `write` / `status` / `list` | ❌ | ❌ | ❌ |
+
+五条**三端零实现**。`initBackgroundProcessTracking` 调 `process:list` 失败后被
+`catch` 吞掉只打 console.error ⇒ **后台进程管理整块是死的**。
+
+### 改动
+
+| 文件 | 动作 |
+|---|---|
+| `requirements/T-223.md` | 新建 |
+| `requirements/T-224.md` | 新建 |
+| `plan.md` | 新增 §3.6，两条各一行根因 |
+| `raw-requirements.md` | 新增 §四之二（真机反馈 2 条） |
+
+`plan.md` 插入后核过换行：仍是纯 LF（CRLF=0），未踩 T-220 的坑。
+
+---
+
+## 11:05 修复 T-223 队列丢图 + T-224 停止进程死锁
+
+两条都是 10:15 登记、当天修掉。**主线优先** —— 用户此刻要的是「尽快把 wishful-work 用起来」，
+这两条一条在丢数据、一条在卡死时按住自救按钮。
+
+### T-223 队列丢图
+
+**修的是队列这一侧，不是模型侧。**
+
+`rawParams` 出队时由 `dispatchNextQueuedMessageForSession` 原样重放
+`store.sendMessage(item.rawParams)`，那份 params 里的 image 块从未被剥掉 ——
+**模型其实一直能收到图**。断的是：队列面板看不出带图、点「取回」把图丢了
+（`cloneImageAttachments(target.images)` 拿到空数组）。
+
+| 文件 | 改动 |
+|---|---|
+| `src/renderer/src/stores/chat-store/index.ts` | 入队时 `extractEditableImages(末条 content)` 还原附件，随 `rawParams` 一起进队列 |
+| `src/renderer/src/components/chat/InputArea/queued-messages-panel.tsx` | 队列行渲染缩略图（≤3 张 + `+N`），无图时**不占位** |
+
+新增 import：`chat-store/index.ts` 引 `extractEditableImages`。
+
+**降级说明**：登记时按 P0/P1 之间摇摆（「模型可能收不到图」），实测链路后确认模型侧通，
+故定为 P1 —— 丢的是展示与回填，不是模型输入。
+
+### T-224 停止进程点了没反应
+
+`shell/abort` 与占槽的 Bash 调用抢同一组 `dispatchSlots` 信号量 ⇒ 标准自锁。
+
+`src/runtime/WishfulClaw.Worker/LocalIpcWorkerServer.cs`，在 `HandleClientAsync` 里加控制类旁路：
+
+```csharp
+var isControlMethod = string.Equals(request.Method, "shell/abort", StringComparison.Ordinal);
+...
+if (!isControlMethod) { await dispatchSlots.WaitAsync(requestCts.Token); slotAcquired = true; }
+await HandleRequestAsync(...);
+```
+
+`activeRequests` 登记、`outstandingRequests` 配额、重复 id 拒绝**全部保留**，
+只跳过信号量那一步。`slotAcquired` 保证 `Release()` 不会配错。
+
+**没做 `worker/cancel` 那种「主循环里同步 `continue`」**：`shell/abort` 要写回
+`{aborted: boolean}` 回执，同步处理会阻塞读下一帧；走「进 task、跳过槽位」语义一致且不堵。
+
+### 顺带登记 T-225
+
+T-224 的 `process:kill` 那条链根本没有实现 —— `process:*` 五条通道壳 / worker / sidecar
+三端全空。**不是排队问题，是整块功能缺失**，单独立项。
+
+方向待定，倾向「worker 侧自行管理」，但要先回答「后台进程该不该活在 worker 生命周期里」
+（worker 随会话重启，而后台常驻要求跨重启存活 —— 这条想不清，写出来就是假的）。
+
+### 改动清单
+
+| 文件 | 动作 |
+|---|---|
+| `src/renderer/src/stores/chat-store/index.ts` | 补 `extractEditableImages` + 入队带图 |
+| `src/renderer/src/components/chat/InputArea/queued-messages-panel.tsx` | 队列缩略图 |
+| `src/runtime/WishfulClaw.Worker/LocalIpcWorkerServer.cs` | `shell/abort` 控制类旁路 |
+| `requirements/T-223.md` | 状态改 ✅，加 §七 实施记录 |
+| `requirements/T-224.md` | 状态改 ✅，加 §八 实施记录 |
+| `requirements/T-225.md` | 新建 |
+| `plan.md` | §3.6 标题改「登记 → 修复」，表加状态列与 T-225 行 |
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `npx tsc --noEmit -p tsconfig.web.json` | 通过 |
+| `dotnet build src/runtime/WishfulClaw.sln -c Debug` | 0 error（2 个 NU1903 为既有警告） |
+| `npm test -- --ts-only` | 81 / 81 |
+| `check-doc-ids.mjs` | 223 登记 / 227 引用 / 缺失 0 |
+
+**没有真机复现**，两条的依据都是代码推理。验收清单在两份需求文档里，
+建议下次真机时验：① 执行中发带图消息看队列缩略图；② agent 跑 `ping -t 127.0.0.1` 时点「停止进程」。

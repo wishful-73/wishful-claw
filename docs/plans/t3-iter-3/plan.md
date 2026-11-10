@@ -261,3 +261,31 @@ Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「
 量具的观察点不在被测对象上。
 
 **验证终态**（`--full --release <真安装目录>`）：**18 / 18 全绿**。
+
+### 3.6 两条真机反馈（2026-11-10 10:15 登记 → 11:05 修复）
+
+用户在真机上跑出来两个问题。**登记时都已定位到代码级根因**，不是「待排查」。
+
+| 需求 | 性质 | 根因 | 状态 |
+|---|---|---|---|
+| **T-223** | 队列丢图（P1） | `chat-store/index.ts:284` 那条入队路径只传 `text: userText`，**没传 `images`**。`userText` 是从 `params.messages` 的文本块反推的，图片块在那一步就被过滤掉了。而 `handleSendMessage` 那条路径（`use-chat-actions.ts:120`）是带图的 —— 两条入队路径不一致 | ✅ 已修 |
+| **T-224** | 停止进程点了没反应（P0） | `shell/abort` 在 worker 侧要走 `dispatchSlots.WaitAsync`（`LocalIpcWorkerServer.cs:236`）。**它要终止的那个进程正占着槽位** ⇒ 中止信号永远排不进去。`worker/cancel` 有旁路（`:197`），`shell/abort` 没有 | ✅ 已修 |
+| **T-225** | `process:*` 五条通道三端零实现（P1） | 修 T-224 时顺带挖出来的独立缺口，后台进程管理整块是死的 | 📝 已登记 |
+
+**T-223 的静默性**：`queued-messages-panel.tsx` 只读 `msg.text`，**完全不读 `msg.images`**
+（整个文件 grep `img|image` 只命中 `queueImageOnly` 一句文案）。所以丢了图，界面上一点提示都没有。
+
+**T-224 的严重性**：这是 agent 卡死时**唯一能自救的按钮**。它排队等槽位 == 死锁。
+附带发现 `process:*` 五条通道（`spawn`/`kill`/`write`/`status`/`list`）
+在壳、worker、sidecar **三端全部零实现**，`initBackgroundProcessTracking` 的失败被 `catch` 吞掉，
+后台进程管理整块是死的。
+
+**修复要点（11:05）**：
+
+- **T-223**：入队时用 `extractEditableImages` 从未条消息的 content 还原附件；
+  队列面板补缩略图（无图不占位）。**模型侧本来就通**（`rawParams` 原样重放），
+  断的只是队列展示与「取回」，故定 P1 非 P0。
+- **T-224**：`shell/abort` 提进控制类旁路（`isControlMethod` 跳过 `dispatchSlots`），
+  与 `worker/cancel` 同一语义：控制信令不排队。`activeRequests` / 配额 / 重复 id 拒绝全部保留。
+- 校验：`tsc --noEmit` 通过、`dotnet build` 0 error、`npm test --ts-only` 81/81。
+- **两条都没有真机复现** —— 依据是代码推理，验收清单在两份需求文档里。

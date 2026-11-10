@@ -86,8 +86,10 @@ function callSites() {
 
 async function runtimeApi() {
   const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-  const page = list.find((t) => t.type === 'page' && t.url.includes('5273'))
-  if (!page) throw new Error('没找到主页面（vite:5273）—— dev 壳起了吗？')
+  // dev 壳的主页面跑在 vite（5273），打包版没有 vite —— 优先认 5273，认不到就取第一个 page。
+  const page =
+    list.find((t) => t.type === 'page' && t.url.includes('5273')) || list.find((t) => t.type === 'page')
+  if (!page) throw new Error(`CDP ${PORT} 上没有 page 目标 —— 壳起了吗？`)
   const ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((r) => (ws.onopen = r))
   const evaluate = (expression) =>

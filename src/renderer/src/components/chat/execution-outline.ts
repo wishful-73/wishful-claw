@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`buildToolExecution`（约 196 行，把工具调用折叠成执行项）+ 一组分类与格式化小函数（`getToolCategory` / `outputAsString` / `buildActiveSummary`）+ 两个导出接口。
+// 拆分方向：`execution-outline/categorize.ts`、`execution-outline/format.ts`、`execution-outline/build.ts`，类型留在 `types.ts`。
+// 未拆原因：`build` 逐条调用分类与格式化，先固定这三者的输入类型再拆。
 /*
  * Ported from OpenCowork.
  * Original: Copyright 2026 AIDotNet

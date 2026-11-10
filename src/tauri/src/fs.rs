@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。按能力天然可分：`handle_watch`（文件监听与事件推送）、`grep` / `walk_inner`（遍历检索）、`read_document`（文档读取）、`list_desktop_directories`（桌面目录枚举）。
+// 拆分方向：`fs/watch.rs`、`fs/search.rs`、`fs/document.rs`、`fs/desktop_dirs.rs`，本文件只留 `handle` 分派与返回值约定（读不到给空串 / 空数组 / null 那套语义）。
+// 未拆原因：四个能力共用「失败不报错」的返回约定与同一份 watcher 注册表，先抽出约定模块再拆，否则约定会被复制四份。
 //! 文件系统能力 —— 对应 Electron `src/main/ipc/fs-handlers.ts` + `misc-handlers.ts` 的 fs 段。
 //!
 //! 为什么必须由壳自己做：worker 侧**没有注册任何 `fs/*` 方法**（全仓 247 个注册方法里
@@ -855,69 +858,6 @@ fn emit_msgpack_event(app: &tauri::AppHandle, event: &str, payload: JsonValue) {
         log::log_from("fs", &format!("发送事件 `{event}` 失败: {e}"));
     }
 }
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn glob_star_does_not_cross_directories() {
-        let re = glob_to_regex("*.rs").unwrap();
-        assert!(re.is_match("main.rs"));
-        assert!(!re.is_match("src/main.rs"));
-    }
-
-    #[test]
-    fn glob_double_star_crosses_directories() {
-        let re = glob_to_regex("src/**/*.rs").unwrap();
-        assert!(re.is_match("src/a/b/main.rs"));
-    }
-
-    #[test]
-    fn glob_question_mark_is_single_char() {
-        let re = glob_to_regex("a?c").unwrap();
-        assert!(re.is_match("abc"));
-        assert!(!re.is_match("abbc"));
-    }
-
-    #[test]
-    fn civil_from_unix_matches_known_dates() {
-        // 2026-11-04 00:00:00 UTC = 1793750400
-        assert_eq!(civil_from_unix(1_793_750_400), (2026, 11, 4));
-        // 1970-01-01
-        assert_eq!(civil_from_unix(0), (1970, 1, 1));
-    }
-
-    #[test]
-    fn arg_path_accepts_bare_string_and_map() {
-        let bare = MpValue::String("D:/a.txt".into());
-        assert_eq!(arg_path(&bare).as_deref(), Some("D:/a.txt"));
-        let map = MpValue::Map(vec![(
-            MpValue::from("path"),
-            MpValue::from("D:/b.txt"),
-        )]);
-        assert_eq!(arg_path(&map).as_deref(), Some("D:/b.txt"));
-    }
-
-    #[test]
-    fn stat_path_missing_returns_null() {
-        let args = MpValue::Map(vec![(
-            MpValue::from("path"),
-            MpValue::from("D:/definitely-not-here-98765"),
-        )]);
-        assert_eq!(stat_path(&args), json!(null));
-    }
-
-    #[test]
-    fn read_file_missing_returns_empty_string() {
-        let args = MpValue::Map(vec![(
-            MpValue::from("path"),
-            MpValue::from("D:/definitely-not-here-98765"),
-        )]);
-        assert_eq!(read_file(&args, ""), json!(""));
-    }
-
-    #[test]
-    fn watcher_key_includes_recursive_flag() {
-        assert_ne!(watcher_key("D:/a", true), watcher_key("D:/a", false));
-    }
-}
+mod tests;

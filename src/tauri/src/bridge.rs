@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。四件互相独立的事挤在一起：① 薄转发表 `THIN_FORWARDERS`（173 行纯数据）；② `dispatch` 与 `local_channel` 的通道分派；③ settings / ai-provider 两组文件存储；④ MessagePack ⇄ JSON 值转换。
+// 拆分方向：`bridge/forwarders.rs`（表 + 薄转发）、`bridge/dispatch.rs`（分派）、`bridge/settings_store.rs`、`bridge/provider_store.rs`、`bridge/value.rs`（值转换与 map_get/map_str）。
+// 未拆原因：分派函数直接吃 `&AppState`，搬动要连带搬状态访问，需要先给 store/worker 依赖收窄成窄接口；本轮只做测试段抽取，不动生产逻辑。
 //! 前端 `window.api` 到 C# worker 的分派桥。
 //!
 //! 前端一行不改，靠 `shim/api-shim.js` 注入出与 Electron preload 一致的形状；

@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。帧编解码（`encodeInto` 约 135 行、`decode` 约 99 行）与消息循环（`onMessage` / `onData` / `handleInvoke` / `startBridge`）混在一处。
+// 拆分方向：`sidecar/codec.mjs`（纯编解码）、`sidecar/bridge.mjs`（消息循环与 invoke），入口只留启动。
+// 未拆原因：编解码与读循环共用同一个缓冲区游标，先改成「传 buffer 与 offset」的纯函数签名。
 /**
  * sidecar 进程入口（T-150 步骤 1 + 步骤 3 骨架）。
  *

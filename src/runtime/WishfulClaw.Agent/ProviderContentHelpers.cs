@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。两组同质职责：图片侧（`DetectImageMediaTypeFromBase64` / `ResolveSupportedImageMediaType` / `NormalizeDeclaredMediaType` / `BuildSendableImage` / `WriteDataUrlUtf8`）与工具结果侧（`IsSendableImageBlock` / `SendableImageUrl` 等）混在一个静态类里。
+// 拆分方向：`ProviderImageContent.cs`（图片识别与 data-url 写出）与 `ProviderToolContent.cs`（工具结果整形），类已是 `public static`，拆成 partial 不需要动调用方。
+// 未拆原因：两组共用 `warn` 上报约定，先把上报抽出再搬。
 using System.Buffers;
 using System.Text;
 using System.Text.Json;

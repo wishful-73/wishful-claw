@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。刚过线（约 506 行）。当前混了「会话状态与缓存计数」和「工具配对修复」两块：`RepairConversationToolPairing` / `RepairWireToolPairing` 是纯修复逻辑，与状态无关。
+// 拆分方向：`SessionConversation.Repair.cs`（两个 Repair 方法 + 其判据），本文件只留状态与 `Touch`/`Reset`。
+// 未拆原因：修复方法读写同一份 `WireConversation`，抽成 partial 需要先给它一个窄接口；且这块正被淘汰判据的回归测试盯住，先不动。
 using System.Collections.Concurrent;
 using System.Text.Json;
 using WishfulClaw.Core.Protocol;

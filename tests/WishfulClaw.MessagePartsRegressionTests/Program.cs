@@ -1,3 +1,5 @@
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：同 `WishfulClaw.DispatchRouterRegressionTests`：`OutputType=Exe` 的 top-level statements 只允许单文件入口，拆出去的分片无法独立启动；
+// 用例之间共享同一份 message_parts 建表夹具，拆开需先抽出共享状态，代价大于收益。
 // iter-v3-4 S-285 —— 助手消息块结构拆出 message_parts。
 //
 // 钉住四件容易做错的事：

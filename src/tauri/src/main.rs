@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`fn main()` 单函数约 960 行，把六件事串在一个函数体里：编译期闸门与 AppUserModelID、dev 判定与环境变量落定、单实例锁、日志与启动打点、worker 拉起与管道连接、建窗口并注入 shim。
+// 拆分方向：按启动阶段抽出 `boot/identity.rs`（dev 判定 / 数据目录 / 环境变量）、`boot/instance.rs`（单实例锁）、`boot/worker_link.rs`（worker 与管道）、`boot/window.rs`（建窗与 shim 注入），本文件只留顺序编排。
+// 未拆原因：这些阶段共享同一串 `Result` 早退与打点上下文，抽出后要传七八个中间值，需要先定义 `BootContext`；属于结构性改动，本轮不混进大文件治理。
 // WishfulClaw Tauri 2 壳 —— 真实应用入口。
 //
 // 与 experiments/tauri-shell 的区别：那个是验证样张，只放测试页；

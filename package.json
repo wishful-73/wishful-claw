@@ -7,6 +7,8 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "setup:hooks": "node scripts/install-git-hooks.mjs",
     "ci:checks": "node scripts/ci-checks.mjs",
+    "check:file-size": "node scripts/check-file-size.mjs",
+    "check:file-size:list": "node scripts/check-file-size.mjs --list",
     "audit:api": "node scripts/probes/api-contract-audit.mjs",
     "dev:tauri": "node scripts/dev-tauri.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",

@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。三条独立命令加一份快照模型：`RecordChange`（记录）、`DiffLocal`（比对）、`RollbackLocalChange`（回滚），外加 `BuildSnapshot` / `RollbackResult` / `WriteHydratedChangeSet`。
+// 拆分方向：`AgentChangeTools.Record.cs`、`AgentChangeTools.Diff.cs`、`AgentChangeTools.Rollback.cs`，快照模型单独放 `AgentChangeSnapshot.cs`。
+// 未拆原因：三条命令共用同一份会话级变更集与 `FileSnapshot`，先抽类型。
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;

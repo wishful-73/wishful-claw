@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`registerPluginHandlers` 约 316 行一张注册表，混了 plugin CRUD、session 生命周期、截图/消息发送（`sendChannelMessage`）与自动启动（`autoStartChannel`）。
+// 拆分方向：`channel-plugin-crud-handlers.ts`、`channel-plugin-send-handlers.ts`、`channel-plugin-autostart-handlers.ts`，与已有的 `-session` / `-stream` 分片并列。
+// 未拆原因：注册表共用同一个 `ChannelManager` 解析函数，先抽出 `resolveSendService` 的 context。
 /**
  * Plugin CRUD + session management + streaming IPC handlers.
  *

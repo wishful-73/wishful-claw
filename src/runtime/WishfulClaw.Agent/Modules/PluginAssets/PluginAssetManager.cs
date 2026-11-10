@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。下载链路（`DownloadCoreAsync` / `RunDownloadAsync` / `StreamOnceAsync` 约 152 行）+ 状态查询（`Status` / `VerifyAsync`）+ 进度上报（`EmitProgress`）。
+// 拆分方向：`PluginAssetManager.Download.cs`（请求与流式落盘）、`PluginAssetManager.Verify.cs`、`PluginAssetManager.Progress.cs`。
+// 未拆原因：进度上报要读下载过程中的计数器，先抽出进度模型。
 /*
  * 插件资产下载器（T-130）—— 从 Electron 主进程整块搬到 worker。
  *

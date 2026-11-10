@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`handle`（约 185 行分派）+ `create`（约 85 行建窗）+ `Panes` 注册表 + CDP 调用与 UA 设置，四段边界清晰。
+// 拆分方向：`pane/registry.rs`（`Panes`）、`pane/create.rs`（建窗与位置计算）、`pane/cdp.rs`（`call_cdp` / `call_core` / UA），`handle` 留前缀守卫。
+// 未拆原因：建窗与注册表共享同一把锁和同一份窗口句柄，搬动要连带搬锁的所有权。
 //! 原生子 WebView 面板（T-102）。
 //!
 //! ## 为什么需要这一层
@@ -683,75 +686,12 @@ fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Result<JsonValue
     Ok(json!({ "id": id, "created": true }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// shim 的 `getWebContentsId()` 返回 `-序号`，`__paneId` 是 `wv-序号`。
-    /// 两边的约定就靠这一条测试盯住 —— 谁改了 shim 的生成规则却没改这里，
-    /// 表现是「清除浏览数据点了没反应」，不报错，极难查。
-    #[test]
-    fn web_contents_id_round_trips_to_pane_id() {
-        assert_eq!(pane_id_from_web_contents_id(-1).unwrap(), "wv-1");
-        assert_eq!(pane_id_from_web_contents_id(-7).unwrap(), "wv-7");
-        assert_eq!(pane_id_from_web_contents_id(-1234).unwrap(), "wv-1234");
-
-        // 反解出来的 id 必须是合法 pane id，否则会被 `id_of` 那一层挡掉
-        for raw in [-1_i64, -7, -1234] {
-            let pane = pane_id_from_web_contents_id(raw).unwrap();
-            assert!(is_valid_pane_id(&pane), "{pane} 不是合法 pane id");
-        }
-    }
-
-    /// 正整数是 Electron 的 webContentsId，Tauri 壳里不存在 —— 必须明确报错，
-    /// 不能猜成 `wv-{n}`（那会去操作一个不存在或别人的面板）。
-    #[test]
-    fn positive_web_contents_id_is_rejected() {
-        assert!(pane_id_from_web_contents_id(0).is_err());
-        assert!(pane_id_from_web_contents_id(7).is_err());
-        assert!(pane_id_from_web_contents_id(i64::MAX).is_err());
-    }
-
-    #[test]
-    fn pane_ids_accept_safe_labels_only() {
-        assert!(is_valid_pane_id("browser-main"));
-        assert!(is_valid_pane_id("freechat_deepseek1"));
-        assert!(!is_valid_pane_id(""));
-        assert!(!is_valid_pane_id("a b"));
-        assert!(!is_valid_pane_id("pane/1"));
-        assert!(!is_valid_pane_id("主面板"));
-        assert!(!is_valid_pane_id(&"x".repeat(65)));
-    }
-
-    #[test]
-    fn bounds_require_all_four_numbers() {
-        let args = rmpv::Value::Map(vec![
-            (rmpv::Value::from("x"), rmpv::Value::from(10)),
-            (rmpv::Value::from("y"), rmpv::Value::from(20)),
-            (rmpv::Value::from("width"), rmpv::Value::from(300)),
-        ]);
-        let err = bounds_of(&args).unwrap_err();
-        assert!(err.contains("height"), "缺 height 必须点名: {err}");
-
-        let args = rmpv::Value::Map(vec![
-            (rmpv::Value::from("x"), rmpv::Value::from(10.5)),
-            (rmpv::Value::from("y"), rmpv::Value::from(20)),
-            (rmpv::Value::from("width"), rmpv::Value::from(300)),
-            (rmpv::Value::from("height"), rmpv::Value::from(400.25)),
-        ]);
-        assert_eq!(bounds_of(&args).unwrap(), (10.5, 20.0, 300.0, 400.25));
-    }
-
-    #[test]
-    fn non_pane_channels_are_not_claimed() {
-        // 前缀守卫：少了这行，`pane:*` 之外的一切都会被这一层认领成 None 之外的东西。
-        assert!(!crate::pane::is_pane_channel("browser:clear-cache"));
-        assert!(crate::pane::is_pane_channel("pane:create"));
-    }
-}
 
 /// 前缀判据单独抽出来，方便单测钉住（T-014 的教训：多模块串联分派里，
 /// 每个模块入口第一行必须是前缀守卫）。
 pub fn is_pane_channel(channel: &str) -> bool {
     channel.starts_with("pane:")
 }
+
+#[cfg(test)]
+mod tests;

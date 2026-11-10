@@ -1,3 +1,6 @@
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：注入脚本，必须单文件。`shim.rs::script()` 用 `include_str!` 整体读入后替换三个占位符，再由 `initialization_script(&shim)` 一次性注入 WebView2 —— 拆成多文件就得在 Rust 侧拼装执行顺序，
+// 而各段共享同一个 IIFE 闭包（`window.api` 对象、`__mpBin` 与 base64 的 revive 规则、invoke 的 ctx 参数），拆出去只能靠往 window 上挂中间对象，
+// 等于给「谁能持有 window.api」新开一个跨文件口子 —— 这正是第 5 条第 4 类说的「新增中间层」。
 /*
  * Tauri 壳的 window.api / window.electron 注入层。
  *

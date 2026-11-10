@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。混了三件事：工具执行与结果整形、`EmitAsync` 流事件出口、工具清单与并发闸。
+// 拆分方向：`AgentRuntimeTools.Emit.cs`（流事件出口，边界最清晰）、`AgentRuntimeTools.Concurrency.cs`（并发闸与取消），本文件只留执行与整形。
+// 未拆原因：`Emit*` 系列是全局热点，搬迁会碰几乎所有执行器的 using，与 SQL 收口同批改动会混在一起无法归因。（理由与主仓同名文件 2026-11-06 的登记一致。）
 /*
  * Ported from OpenCowork.
  * Original: Copyright 2026 AIDotNet

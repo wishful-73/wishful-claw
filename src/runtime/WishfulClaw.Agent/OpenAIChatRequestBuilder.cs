@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`WriteMessages` 一个方法就约 154 行，另有 `WriteOpenAIContentBlocks` / `WriteToolImageParts` / `WriteThinkingConfig` / `WriteTools` —— 全是「往 Utf8JsonWriter 上按段写」。
+// 拆分方向：`OpenAIChatRequestBuilder.Messages.cs`、`...Content.cs`（内容块与图片）、`...Tools.cs`、`...Thinking.cs`，本文件只留 `BuildRequestBodyCore` 的拼装顺序。
+// 未拆原因：各段写出的字段顺序是协议契约（同一段拼错位置模型就拒收），搬迁必须逐段对着快照测。
 using System.Buffers;
 using System.Net.Http;
 using System.Text.Json;

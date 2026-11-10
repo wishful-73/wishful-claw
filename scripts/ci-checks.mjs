@@ -28,6 +28,10 @@ const STEPS = [
   // （GBK 误写把中文注释和 UI 文案变成乱码，TS 照样编译通过）。
   // `always: true` = 连纯文档改动也不豁免 —— 文档正是乱码最容易藏的地方。
   { name: 'mojibake 扫描', cmd: 'node scripts/check-mojibake.mjs', always: true },
+  // 500 行硬线（AGENTS.md §大文件拆分）。0.8 s，纯静态扫描，不需要先能编译。
+  // 放这么靠前是因为它抓的是「结构债」：等 typecheck 跑完 22 s 才发现文件该拆，
+  // 那 22 s 白花了。`always: true` 同理 —— 改一个 .cs 也要立刻知道它破了线。
+  { name: '500 行门禁', cmd: 'node scripts/check-file-size.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

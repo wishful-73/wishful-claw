@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。写侧（单行 INSERT OR REPLACE upsert）、读侧（parts 合并回 meta 形状）、老格式兼容（meta 里带 segments/toolCalls 的整行原样写回）三条判据互相独立。
+// 拆分方向：按职责切成 partial —— `DbMessageParts.Write.cs`、`DbMessageParts.Read.cs`、`DbMessageParts.Legacy.cs`。
+// 未拆原因：本轮刀序排在 SQL 收口之后；老格式兼容分支没有独立回归测试兜底，先登记欠账。（理由与主仓同名文件 2026-11-06 的登记一致。）
 /*
  * S-285：助手消息的块结构（thinking / text / tool_use）独立存储。
  *

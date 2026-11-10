@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`open`（约 135 行，建窗 + 注入 + 加载）+ `PluginViews` 注册表 + `parse_view_definition`（清单解析）+ `normalize_for_compare`（比较归一）三块职责。
+// 拆分方向：`plugin_view/window.rs`、`plugin_view/registry.rs`、`plugin_view/definition.rs`（解析与归一）。
+// 未拆原因：解析结果同时被建窗与 `status` 使用，先定下返回类型再拆。
 //! 插件视图窗口（T-084 / t3-iter-2，2026-11-05）。
 //!
 //! 渲染层入口：`components/layout/WorkspaceSidebar.tsx:246` —— 点侧边栏里插件声明的

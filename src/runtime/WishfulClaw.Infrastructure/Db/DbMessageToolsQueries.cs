@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。五条互相独立的查询：`ListByTurns`（约 90 行）、`ListUserMessages`（约 77 行）、`SearchContent`、`ListLocator`、`LatestSummary`，外加两个小工具函数。
+// 拆分方向：按查询族切 partial —— `DbMessageToolsQueries.Turns.cs`、`.UserMessages.cs`、`.Search.cs`、`.Locator.cs`。
+// 未拆原因：五条共用同一份分页与形状约定，先把约定抽成静态助手再拆。
 /*
  * Ported from OpenCowork.
  * Original: Copyright 2026 AIDotNet

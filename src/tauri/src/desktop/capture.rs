@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。枚举（`displays`）、抓屏（`grab` / `grab_window`）、落盘（`persist_png`）、对外入口（`screen_with_dir` / `window_self`）四段。
+// 拆分方向：`desktop/capture/enumerate.rs`、`desktop/capture/grab.rs`、`desktop/capture/persist.rs`，本文件只留能力入口。
+// 未拆原因：`unsafe` 的 Win32 句柄生命周期跨枚举与抓屏，搬动要先明确谁负责释放。
 //! 截屏与屏幕枚举（GDI）。
 //!
 //! ## 两条截图路线的分工

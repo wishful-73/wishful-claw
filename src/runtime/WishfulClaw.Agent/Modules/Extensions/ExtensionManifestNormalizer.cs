@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。按规范化阶段可分：字段缺省填充 / 类型纠正 / 正则清洗 / 旧清单兼容，已是 `partial class ExtensionManifestStore`，再切一刀不需要动调用方。
+// 拆分方向：`ExtensionManifestNormalizer.Fill.cs`、`.Coerce.cs`、`.Sanitize.cs`、`.Legacy.cs`。
+// 未拆原因：manifest 规范化只有端到端验证、没有单测兜底，先登记欠账。（理由与主仓同名文件 2026-11-06 的登记一致。）
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;

@@ -1,3 +1,6 @@
+// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`runtimeHandlers` 是约 348 行的单张 handler 表，另有 `registerChannelSpecificHandlers`、`resolveSendService`、`CHANNEL_SPECIFIC_METHODS` 与 `notifyRenderer`。
+// 拆分方向：按渠道族切成 `runtime/handlers-core.mjs`、`runtime/handlers-session.mjs`、`runtime/handlers-stream.mjs`，再合并成一张表。
+// 未拆原因：handler 闭包直接捕获 `manager` 与 `notifyRenderer`，先抽出 context 对象。
 /**
  * sidecar 运行时入口（T-150 步骤 3）。
  *

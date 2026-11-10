@@ -79,6 +79,9 @@ scripts/*
 # T-132：shim 的 ipcRenderer 行为守卫。once 退化成 on、removeListener 变空函数
 # 都不会让任何一个测试套件变红，只能静态拦。
 !scripts/check-shim-ipc-compat.mjs
+# T-238：500 行硬线门禁。**必须进仓库** —— 它已接进 ci-checks.mjs，
+# 但 ci-checks 自己是被跟踪的，脚本不在的话 clone 下来第一次跑就是「找不到文件」。
+!scripts/check-file-size.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

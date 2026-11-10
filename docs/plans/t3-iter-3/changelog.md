@@ -3067,3 +3067,43 @@ npm run ci:checks   → 81/81 TS + 门禁通过 + typecheck node/web/test 全 ex
 
 `ci:checks` 管 TS 三配置（能抓 TS 断引用），**抓不到 C#**；`npm test` 才编 `tests/` 的 sln。
 收尾两个都跑，只跑一个就会像这次一样把整条 C# 测试链静默打死。
+
+---
+
+## 19:40 T-243 根因治理：provider 清单一致性门禁 + 补齐 3 个漏扫 provider
+
+T-243 只删两行是治症状。加机器闸 `scripts/check-provider-parity.mjs`
+（`npm run check:provider-parity`，已挂进 `ci-checks.mjs`，`always: true`）：
+
+判据是生产 `ToolModule.cs` 的 `IToolProvider[] providers = [...]` 与两份测试清单的
+`new XxxProvider()` **双向相等**。测试缺 → 那几个工具从没被断言扫过（假绿）；
+测试多 → 下次编译 CS0246（就是本单）。
+
+**反向验证**：临时删测试清单里的 `TerminalToolProvider` → exit 1 并点出名字 → 恢复 exit 0。
+
+### 顺带补齐的既有差异
+
+脚本第一次跑就暴露测试清单比生产少 3 个：`SandboxElevation` / `SessionHistory` / `Terminal`。
+**这三个 provider 的工具从来没被可见性 / header 断言扫过。** 三者都是零参数、纯
+`ToolDefinitionPlaceholder`、无 IO，补齐后两套测试照旧全绿（24/24 对齐）。
+
+可见性归属逐个核过，都是设计意图：
+
+| 工具 | 声明 | 结论 |
+|---|---|---|
+| `RequestSandboxElevation` | `*:chat@*` / `*:cowork@*` / `*:channel@*`，排除 `UnattendedRoles` | 渠道能申请 |
+| `list_user_messages` | `GlobalSideAndWorkRuns` | 渠道是 global 会话 ⇒ 能读 |
+| `Terminal` | `HumanAttended`（不含 channel）+ `isCore` | 渠道拿不到，符合「渠道只有纯文本」 |
+
+### 踩坑
+
+正则第一版写 `(\w+ToolProvider)`，`GlobalTaskToolsProvider` / `ProjectToolsProvider`
+结尾是 `ToolsProvider`，直接漏两个（生产被数成 22）。改 `(\w+Provider)` 才对上 24。
+
+### 验证
+
+```text
+node scripts/check-provider-parity.mjs   → 24 个 provider，三份一致
+npm test                                 → 121/121
+npm run ci:checks                        → 门禁通过（含新步骤），TS 81/81
+```

@@ -32,6 +32,10 @@ const STEPS = [
   // 放这么靠前是因为它抓的是「结构债」：等 typecheck 跑完 22 s 才发现文件该拆，
   // 那 22 s 白花了。`always: true` 同理 —— 改一个 .cs 也要立刻知道它破了线。
   { name: '500 行门禁', cmd: 'node scripts/check-file-size.mjs', always: true },
+  // T-243：`tests/` 下两份「照抄生产」的 provider 清单必须与 ToolModule.cs 一致。
+  // 0.1 s 静态扫描。抓的是 T-219 那种「删生产类型、测试清单没跟」的静默事故 ——
+  // 它会让整个 C# 测试 sln 编译失败，而 typecheck 和 TS 测试全都照样绿。
+  { name: 'provider 清单一致性', cmd: 'node scripts/check-provider-parity.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

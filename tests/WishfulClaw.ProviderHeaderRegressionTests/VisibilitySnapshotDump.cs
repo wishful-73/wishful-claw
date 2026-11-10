@@ -36,6 +36,7 @@ internal static class VisibilitySnapshotDump
         IToolProvider[] providers =
         [
             new AskUserToolProvider(),
+            new SandboxElevationToolProvider(),
             new BrowserToolProvider(),
             new ChannelPluginToolProvider(),
             new CodeCompatibleToolProvider(),
@@ -49,10 +50,12 @@ internal static class VisibilitySnapshotDump
             new PlanToolProvider(),
             new PluginToolProvider(),
             new ProjectToolsProvider(),
+            new SessionHistoryToolProvider(),
             new SkillManagementToolProvider(),
             new SkillToolProvider(),
             new SshToolProvider(),
             new TaskToolProvider(),
+            new TerminalToolProvider(),
             new UseCapabilityToolProvider(),
             new WebToolProvider(),
             new WidgetToolProvider(),

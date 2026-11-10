@@ -298,6 +298,7 @@ internal static partial class Program
         IToolProvider[] providers =
         [
             new AskUserToolProvider(),
+            new SandboxElevationToolProvider(),
             new BrowserToolProvider(),
             new ChannelPluginToolProvider(),
             new CodeCompatibleToolProvider(),
@@ -311,10 +312,12 @@ internal static partial class Program
             new PlanToolProvider(),
             new PluginToolProvider(),
             new ProjectToolsProvider(),
+            new SessionHistoryToolProvider(),
             new SkillManagementToolProvider(),
             new SkillToolProvider(),
             new SshToolProvider(),
             new TaskToolProvider(),
+            new TerminalToolProvider(),
             new UseCapabilityToolProvider(),
             new WebToolProvider(),
             new WidgetToolProvider(),

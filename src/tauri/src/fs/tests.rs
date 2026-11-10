@@ -1,4 +1,11 @@
     use super::*;
+    use serde_json::json;
+
+    use super::args::arg_path;
+    use super::basic::{read_file, stat_path};
+    use super::document::civil_from_unix;
+    use super::search::glob_to_regex;
+    use super::watch::watcher_key;
 
     #[test]
     fn glob_star_does_not_cross_directories() {

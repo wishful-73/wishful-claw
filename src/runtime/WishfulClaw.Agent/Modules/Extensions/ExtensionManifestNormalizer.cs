@@ -1,6 +1,13 @@
-// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。按规范化阶段可分：字段缺省填充 / 类型纠正 / 正则清洗 / 旧清单兼容，已是 `partial class ExtensionManifestStore`，再切一刀不需要动调用方。
-// 拆分方向：`ExtensionManifestNormalizer.Fill.cs`、`.Coerce.cs`、`.Sanitize.cs`、`.Legacy.cs`。
-// 未拆原因：manifest 规范化只有端到端验证、没有单测兜底，先登记欠账。（理由与主仓同名文件 2026-11-06 的登记一致。）
+// 500 行豁免（2026-11-10，行数以实际为准）：AGENTS.md §大文件拆分 第 5 条「拆得动，但代价大于收益」。
+//
+// 本文件是**清单字段的白名单**：每一项都在决定「这个字段认不认、缺了填什么、类型不对怎么办」，
+// 而这个决定直接生效于磁盘上的 extension.json（用户手写的、主仓那边产出的、老版本留下的）。
+// 白名单的价值在于**在一个地方看全所有被接受的字段**；拆成 Fill / Coerce / Sanitize / Legacy
+// 四份后，同一个字段的「缺省 + 纠正 + 清洗」会落到不同文件里，改一处必须四处对齐，
+// 而漏掉一处的症状是「某个清单装上了但字段静默丢失」—— 没有报错，只有行为不对。
+//
+// 已按职责拆出的部分：UI 侧资产归一（renderers / components / views / assets）
+// → ExtensionManifestNormalizer.Ui.cs
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -334,192 +341,6 @@ public static partial class ExtensionManifestStore
             {
                 result.Add((JsonNode?)JsonValue.Create(value.Trim()));
             }
-        }
-        return result;
-    }
-
-    private static JsonArray NormalizeRenderers(JsonElement root)
-    {
-        var result = new JsonArray();
-        if (!root.TryGetProperty("renderers", out var renderers) || renderers.ValueKind != JsonValueKind.Array)
-        {
-            return result;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in renderers.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-            var name = ReadString(item, "name").Trim();
-            var entry = ReadString(item, "entry").Trim();
-            if (name.Length == 0 || entry.Length == 0)
-            {
-                continue;
-            }
-            if (!seen.Add(name))
-            {
-                throw new InvalidOperationException($"duplicate renderer name: {name}");
-            }
-            result.Add((JsonNode?)new JsonObject
-            {
-                ["name"] = name,
-                ["type"] = "html",
-                ["entry"] = entry
-            });
-        }
-        return result;
-    }
-
-    private static JsonArray NormalizeComponents(JsonElement root)
-    {
-        var result = new JsonArray();
-        if (!root.TryGetProperty("components", out var components) || components.ValueKind != JsonValueKind.Array)
-        {
-            return result;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in components.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-            var name = ReadString(item, "name").Trim();
-            var entry = ReadString(item, "entry").Trim();
-            if (name.Length == 0 || entry.Length == 0)
-            {
-                continue;
-            }
-            if (!seen.Add(name))
-            {
-                throw new InvalidOperationException($"duplicate component name: {name}");
-            }
-            var component = new JsonObject
-            {
-                ["name"] = name,
-                ["type"] = "html",
-                ["entry"] = entry
-            };
-            AddOptionalString(component, item, "title");
-            AddOptionalString(component, item, "description");
-            result.Add((JsonNode?)component);
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// 归一 `views[]`（S-240）。**这是本迭代最容易漏的一处**：白名单不输出，渲染端就永远看不到
-    /// （`extension/list` 返回的就是这个 JsonObject，不是原文件）。
-    /// </summary>
-    private static JsonArray NormalizeViews(JsonElement root, string extensionDir)
-    {
-        var result = new JsonArray();
-        if (!root.TryGetProperty("views", out var viewsElement) || viewsElement.ValueKind != JsonValueKind.Array)
-        {
-            return result;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in viewsElement.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var viewId = ReadString(item, "id").Trim();
-            if (!ViewIdRegex().IsMatch(viewId))
-            {
-                throw new InvalidOperationException("invalid extension view id");
-            }
-            if (!seen.Add(viewId))
-            {
-                throw new InvalidOperationException($"duplicate view id: {viewId}");
-            }
-
-            var title = ReadString(item, "title").Trim();
-            if (title.Length == 0)
-            {
-                title = viewId;
-            }
-
-            var view = new JsonObject
-            {
-                ["id"] = viewId,
-                ["title"] = title,
-                ["entry"] = ValidateManifestEntry(
-                    extensionDir, ReadString(item, "entry"), $"view \"{viewId}\""),
-                // 本迭代只有独立窗口；panel 要动 activeNavItem 那套陈旧路由，不碰。
-                ["mode"] = "window"
-            };
-
-            if (item.TryGetProperty("nav", out var nav) && nav.ValueKind == JsonValueKind.Object)
-            {
-                var navNode = new JsonObject { ["order"] = ReadInt(nav, "order", 100) };
-                AddOptionalString(navNode, nav, "label");
-                view["nav"] = navNode;
-            }
-
-            if (item.TryGetProperty("window", out var window) && window.ValueKind == JsonValueKind.Object)
-            {
-                var windowNode = new JsonObject();
-                AddOptionalPositiveInt(windowNode, window, "width");
-                AddOptionalPositiveInt(windowNode, window, "height");
-                AddOptionalPositiveInt(windowNode, window, "minWidth");
-                AddOptionalPositiveInt(windowNode, window, "minHeight");
-                if (window.TryGetProperty("resizable", out var resizable) &&
-                    resizable.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                {
-                    windowNode["resizable"] = resizable.GetBoolean();
-                }
-                if (windowNode.Count > 0)
-                {
-                    view["window"] = windowNode;
-                }
-            }
-
-            result.Add((JsonNode?)view);
-        }
-        return result;
-    }
-
-    /// <summary>归一 `assets[]`（S-240）。只有 id 与 optional，URL / 体积 / 哈希归主程序内置表。</summary>
-    private static JsonArray NormalizeAssets(JsonElement root)
-    {
-        var result = new JsonArray();
-        if (!root.TryGetProperty("assets", out var assetsElement) || assetsElement.ValueKind != JsonValueKind.Array)
-        {
-            return result;
-        }
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in assetsElement.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var assetId = ReadString(item, "id").Trim();
-            if (assetId.Length == 0)
-            {
-                throw new InvalidOperationException("extension asset id is required");
-            }
-            if (!seen.Add(assetId))
-            {
-                throw new InvalidOperationException($"duplicate asset id: {assetId}");
-            }
-
-            var asset = new JsonObject { ["id"] = assetId };
-            if (ReadBool(item, "optional", false))
-            {
-                asset["optional"] = true;
-            }
-            result.Add((JsonNode?)asset);
         }
         return result;
     }

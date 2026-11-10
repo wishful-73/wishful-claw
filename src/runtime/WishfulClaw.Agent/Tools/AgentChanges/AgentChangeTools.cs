@@ -1,6 +1,15 @@
-// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。三条独立命令加一份快照模型：`RecordChange`（记录）、`DiffLocal`（比对）、`RollbackLocalChange`（回滚），外加 `BuildSnapshot` / `RollbackResult` / `WriteHydratedChangeSet`。
-// 拆分方向：`AgentChangeTools.Record.cs`、`AgentChangeTools.Diff.cs`、`AgentChangeTools.Rollback.cs`，快照模型单独放 `AgentChangeSnapshot.cs`。
-// 未拆原因：三条命令共用同一份会话级变更集与 `FileSnapshot`，先抽类型。
+// 500 行豁免（2026-11-10，行数以实际为准）：AGENTS.md §大文件拆分 第 5 条「拆得动，但代价大于收益」。
+//
+// 本文件是**一份会话级可变状态 + 它的判据**：`_changeSets` 是该进程里所有 agent 变更集的
+// 唯一真身，RecordChange / PruneStale / BuildSnapshot / FindChange 全部围绕这一份字典读写，
+// 而且它们**在锁外就能互相看见对方的中间态**（回滚要读记录时的快照，比对要读回滚后的状态）。
+// 拆成独立类就得把这份字典抬成一个跨文件共享的可变状态（或加中间层），
+// 那正是 AGENTS.md 第 5 条说的「拆完要在双方之间新增共享可变状态」。
+//
+// 已按职责拆出的部分：
+//   - IPC 命令处理器（ListSessionHydrated / GetHydrated / DiffLocal / RollbackLocalChange）
+//     → AgentChangeTools.Commands.cs
+//   - 变更集与快照的数据模型（ChangeSet / FileChange / FileSnapshot）→ AgentChangeSnapshot.cs
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,7 +23,7 @@ namespace WishfulClaw.Agent.Tools.AgentChanges;
 /// In-memory file change tracking for Agent operations.
 /// Records file snapshots before/after Agent edits and supports rollback.
 /// </summary>
-public static class AgentChangeTools
+public static partial class AgentChangeTools
 {
     private const int InlineTextSnapshotLimitBytes = 64 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -182,205 +191,6 @@ public static class AgentChangeTools
         return stale;
     }
 
-    // ── IPC Handlers ──
-
-    public static Task<WorkerResponse> ListSessionHydrated(JsonElement parameters)
-    {
-        try
-        {
-            var sessionId = JsonHelpers.GetString(parameters, "sessionId")?.Trim();
-            if (string.IsNullOrEmpty(sessionId))
-            {
-                return Task.FromResult(SuccessResult(w =>
-                {
-                    w.WritePropertyName("changeSets");
-                    w.WriteStartArray();
-                    w.WriteEndArray();
-                }));
-            }
-
-            var sets = _changeSets.Values
-                .Where(cs => cs.SessionId == sessionId)
-                .ToList();
-
-            return Task.FromResult(SuccessResult(w =>
-            {
-                w.WritePropertyName("changeSets");
-                w.WriteStartArray();
-                foreach (var cs in sets)
-                    WriteHydratedChangeSet(w, cs);
-                w.WriteEndArray();
-            }));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(ErrorResult(ex.Message));
-        }
-    }
-
-    public static Task<WorkerResponse> GetHydrated(JsonElement parameters)
-    {
-        try
-        {
-            var runId = JsonHelpers.GetString(parameters, "runId");
-            if (string.IsNullOrEmpty(runId))
-            {
-                return Task.FromResult(ErrorResult("runId is required"));
-            }
-
-            if (!_changeSets.TryGetValue(runId, out var set))
-            {
-                return Task.FromResult(SuccessResult(w =>
-                {
-                    w.WriteNull("changeSet");
-                }));
-            }
-
-            return Task.FromResult(SuccessResult(w =>
-            {
-                w.WritePropertyName("changeSet");
-                WriteHydratedChangeSet(w, set);
-            }));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(ErrorResult(ex.Message));
-        }
-    }
-
-    public static Task<WorkerResponse> DiffLocal(JsonElement parameters)
-    {
-        try
-        {
-            var runId = JsonHelpers.GetString(parameters, "runId");
-            var changeId = JsonHelpers.GetString(parameters, "changeId");
-            if (string.IsNullOrEmpty(runId) || string.IsNullOrEmpty(changeId))
-            {
-                return Task.FromResult(ErrorResult("runId and changeId are required"));
-            }
-
-            var found = FindChange(runId, changeId);
-            if (found is null)
-            {
-                return Task.FromResult(WorkerResponse.FromWriter(w =>
-                {
-                    w.WriteStartObject();
-                    w.WriteBoolean("success", true);
-                    w.WriteBoolean("handled", true);
-                    w.WriteBoolean("notFound", true);
-                    w.WriteEndObject();
-                }));
-            }
-
-            var change = found.Value.Change;
-            var beforeText = ResolveSnapshotFullText(change.Before);
-            var afterText = ResolveSnapshotFullText(change.After);
-
-            // Try to read current file content if after snapshot is incomplete
-            if (afterText is null && change.Status == "open")
-            {
-                afterText = TryReadLocalText(change.FilePath);
-            }
-
-            if (beforeText is null || afterText is null)
-            {
-                return Task.FromResult(WorkerResponse.FromWriter(w =>
-                {
-                    w.WriteStartObject();
-                    w.WriteBoolean("success", false);
-                    w.WriteBoolean("handled", true);
-                    w.WriteBoolean("notFound", false);
-                    w.WriteString("error", "Full diff is unavailable for this change");
-                    w.WriteEndObject();
-                }));
-            }
-
-            return Task.FromResult(WorkerResponse.FromWriter(w =>
-            {
-                w.WriteStartObject();
-                w.WriteBoolean("success", true);
-                w.WriteBoolean("handled", true);
-                w.WriteBoolean("notFound", false);
-                w.WriteString("beforeText", beforeText);
-                w.WriteString("afterText", afterText);
-                w.WriteEndObject();
-            }));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(ErrorResult(ex.Message));
-        }
-    }
-
-    public static Task<WorkerResponse> RollbackLocalChange(JsonElement parameters)
-    {
-        try
-        {
-            if (!parameters.TryGetProperty("change", out var changeElement) ||
-                changeElement.ValueKind != JsonValueKind.Object)
-            {
-                return Task.FromResult(ErrorResult("Missing required agent change object: change"));
-            }
-
-            var filePath = JsonHelpers.GetString(changeElement, "filePath");
-            var op = JsonHelpers.GetString(changeElement, "op");
-            var status = JsonHelpers.GetString(changeElement, "status");
-            var beforeExists = JsonHelpers.GetBool(changeElement, "beforeExists", false);
-
-            if (string.IsNullOrEmpty(filePath))
-            {
-                return Task.FromResult(ErrorResult("change.filePath is required"));
-            }
-
-            // Already reverted?
-            if (status == "reverted")
-            {
-                return Task.FromResult(RollbackResult(true, true, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-            }
-
-            // Perform rollback
-            if (op == "create")
-            {
-                // File was created by Agent → delete it
-                if (File.Exists(filePath))
-                {
-                    File.Delete(filePath);
-                }
-            }
-            else
-            {
-                // File was modified → restore original content
-                var beforeText = ResolveBeforeText(changeElement);
-                if (beforeExists && beforeText is null)
-                {
-                    return Task.FromResult(RollbackResult(false, true, null,
-                        "Original content was not captured in full (file too large at capture time)"));
-                }
-                File.WriteAllText(filePath, beforeText ?? string.Empty, Utf8NoBom);
-            }
-
-            // Update in-memory status
-            var runId = JsonHelpers.GetString(changeElement, "runId");
-            var changeId = JsonHelpers.GetString(changeElement, "id");
-            if (!string.IsNullOrEmpty(runId) && !string.IsNullOrEmpty(changeId) &&
-                _changeSets.TryGetValue(runId, out var set))
-            {
-                var change = set.Changes.FirstOrDefault(c => c.Id == changeId);
-                if (change is not null)
-                {
-                    change.Status = "reverted";
-                    change.RevertedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                }
-                set.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            }
-
-            return Task.FromResult(RollbackResult(true, true, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(ErrorResult(ex.Message));
-        }
-    }
 
     // ── Helpers ──
 
@@ -552,49 +362,4 @@ public static class AgentChangeTools
             w.WriteEndObject();
         });
 
-    // ── Internal models ──
-
-    private sealed class ChangeSet
-    {
-        public string RunId { get; set; } = string.Empty;
-        public string? SessionId { get; set; }
-        public string Status { get; set; } = "open";
-        public List<FileChange> Changes { get; } = new();
-        public long CreatedAt { get; set; }
-        public long UpdatedAt { get; set; }
-
-        /// <summary>
-        /// T-134：变更序号的单调计数器。**不能**用 `Changes.Count` —— 容量闸会从
-        /// 头部砍最旧的，`Count` 回退会让下一条 id 撞上已存在的编号。
-        /// </summary>
-        public int NextChangeSeq;
-    }
-
-    private sealed class FileChange
-    {
-        public string Id { get; set; } = string.Empty;
-        public string RunId { get; set; } = string.Empty;
-        public string? SessionId { get; set; }
-        public string FilePath { get; set; } = string.Empty;
-        public string Transport { get; set; } = "local";
-        public string Op { get; set; } = "modify";
-        public string Status { get; set; } = "open";
-        public FileSnapshot Before { get; set; } = new();
-        public FileSnapshot After { get; set; } = new();
-        public long CreatedAt { get; set; }
-        public long? RevertedAt { get; set; }
-    }
-
-    private sealed class FileSnapshot
-    {
-        public bool Exists { get; set; }
-        public string? Text { get; set; }
-        public string? FullText { get; set; }
-        public string? PreviewText { get; set; }
-        public string? TailPreviewText { get; set; }
-        public bool? TextOmitted { get; set; }
-        public string? Hash { get; set; }
-        public long Size { get; set; }
-        public int? LineCount { get; set; }
-    }
 }

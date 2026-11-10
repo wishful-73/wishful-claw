@@ -1,6 +1,14 @@
-// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。混了三件事：工具执行与结果整形、`EmitAsync` 流事件出口、工具清单与并发闸。
-// 拆分方向：`AgentRuntimeTools.Emit.cs`（流事件出口，边界最清晰）、`AgentRuntimeTools.Concurrency.cs`（并发闸与取消），本文件只留执行与整形。
-// 未拆原因：`Emit*` 系列是全局热点，搬迁会碰几乎所有执行器的 using，与 SQL 收口同批改动会混在一起无法归因。（理由与主仓同名文件 2026-11-06 的登记一致。）
+// 500 行豁免（2026-11-10，行数以实际为准）：AGENTS.md §大文件拆分 第 5 条「拆得动，但代价大于收益」。
+//
+// 本文件是**运行配额与并发的单一闸门**：`RunSlots`（8 个并发名额）、`ActiveRuns` 与
+// `ActiveSessionRuns` 三份状态互相校验（同一会话不允许并发、配额满要拒、取消要从两份表里摘掉）。
+// 这三份状态的读写**跨越接受 / 取消 / 停止 / 子代理 / 清会话五条命令**，拆成独立文件后
+// 每条命令都要跨文件看这两份字典的当前值才判得对，排查成本明显上升——这正是 AGENTS.md
+// 第 5 条说的「拆完要在双方之间新增共享可变状态」。
+//
+// 已按职责拆出的部分：
+//   - 流事件出口 EmitAsync → AgentRuntimeTools.Emit.cs
+//   - 日志与异常脱敏助手 → AgentRuntimeTools.Helpers.cs
 /*
  * Ported from OpenCowork.
  * Original: Copyright 2026 AIDotNet
@@ -20,7 +28,7 @@ namespace WishfulClaw.Agent;
 /// Agent runtime run management: accept/cancel/stop runs, event emission.
 /// Simplified from WishfulClaw — no SubAgent/Team/Reverse support.
 /// </summary>
-public static class AgentRuntimeTools
+public static partial class AgentRuntimeTools
 {
     private const int ProtocolVersion = 1;
     private const int MaxConcurrentRuns = 8;
@@ -272,50 +280,6 @@ public static class AgentRuntimeTools
         return WorkerResponse.Json(new AgentRuntimeAppendMessagesResult(count > 0, runId, count), AgentRuntimeJsonContext.Default.AgentRuntimeAppendMessagesResult);
     }
 
-    // ── Event emission ──
-
-    internal static async Task EmitAsync(
-        AgentRuntimeRunState state,
-        IWorkerRequestContext context,
-        params AgentRuntimeStreamEvent[] events)
-    {
-        if (events.Length == 0)
-        {
-            return;
-        }
-
-        // Sub-agent event interception: when SuppressTransportEvents is true,
-        // events are routed to the EventObserver instead of the frontend.
-        // This allows the SubAgentExecutor to capture child loop events.
-        if (state.SuppressTransportEvents && state.EventObserver is not null)
-        {
-            foreach (var evt in events)
-            {
-                await state.EventObserver(evt);
-            }
-            return;
-        }
-
-        var envelope = new AgentRuntimeStreamEnvelope(
-            ProtocolVersion,
-            state.RunId,
-            state.SessionId,
-            state.NextSeq(),
-            events);
-
-        var messagePackEvent = AgentStreamMessagePackEmitter.Encode(envelope);
-        await context.EmitMessagePackEventAsync(messagePackEvent.EventName, messagePackEvent.Payload);
-
-        // Per-envelope DEBUG floods the console for high-throughput runs
-        // (streaming deltas, goal sub-agent forwarding). Only slow or
-        // unusually large envelopes are worth a trace line.
-        if (messagePackEvent.Payload.Length > 64 * 1024)
-        {
-            WorkerLog.Debug(
-                $"agent stream emitted runId={state.RunId} seq={envelope.Seq} " +
-                $"events={events.Length} bytes={messagePackEvent.Payload.Length}");
-        }
-    }
 
     // ── Internal execution ──
 
@@ -441,83 +405,4 @@ public static class AgentRuntimeTools
         return AgentRuntimeReverseRequests.Complete(parameters);
     }
 
-    // ── Helpers ──
-
-    private static string NormalizeRunId(string? runId)
-    {
-        var trimmed = runId?.Trim();
-        if (!string.IsNullOrEmpty(trimmed))
-        {
-            return trimmed;
-        }
-
-        var next = Interlocked.Increment(ref _generatedRunId);
-        return $"wc-agent-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{next}";
-    }
-
-    private static int CountArray(JsonElement element, string propertyName)
-    {
-        if (element.ValueKind != JsonValueKind.Object ||
-            !element.TryGetProperty(propertyName, out var property) ||
-            property.ValueKind != JsonValueKind.Array)
-        {
-            return 0;
-        }
-        return property.GetArrayLength();
-    }
-
-    private static string FormatLogValue(string? value)
-    {
-        return string.IsNullOrEmpty(value) ? "<empty>" : value;
-    }
-
-    private static string FormatExceptionSummary(Exception exception)
-    {
-        const int maxDepth = 4;
-        const int maxSummaryLength = 1_500;
-        var parts = new List<string>(maxDepth);
-        Exception? current = exception;
-        var depth = 0;
-
-        while (current is not null && depth < maxDepth)
-        {
-            var message = SanitizeExceptionMessage(current.Message);
-            parts.Add($"{current.GetType().Name}: {message}");
-            current = current.InnerException;
-            depth++;
-        }
-
-        if (current is not null)
-        {
-            parts.Add("...");
-        }
-
-        var summary = string.Join(" -> ", parts);
-        return summary.Length <= maxSummaryLength
-            ? summary
-            : summary[..maxSummaryLength] + "...";
-    }
-
-    private static string SanitizeExceptionMessage(string? message)
-    {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            return "<no message>";
-        }
-
-        var sanitized = string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        sanitized = System.Text.RegularExpressions.Regex.Replace(
-            sanitized,
-            "(?i)(Bearer\\s+)[^\\s,;]+",
-            "$1<redacted>");
-        sanitized = System.Text.RegularExpressions.Regex.Replace(
-            sanitized,
-            "(?i)([?&](?:api[_-]?key|access[_-]?token|token|key)=)[^&\\s]+",
-            "$1<redacted>");
-        sanitized = System.Text.RegularExpressions.Regex.Replace(
-            sanitized,
-            "(?i)([\\\"']?(?:api[_-]?key|access[_-]?token|token|secret)[\\\"']?\\s*[:=]\\s*[\\\"']?)[^\\\"'&,\\s}]+",
-            "$1<redacted>");
-        return sanitized;
-    }
 }

@@ -19,6 +19,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "createUpdaterArtifacts": true,
     "resources": {
       "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe",
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",
@@ -26,6 +27,17 @@
       "../../resources/sidecar/node.exe": "sidecar/node.exe",
       "../../resources/sidecar/node_modules/node-pty": "sidecar/node_modules/node-pty",
       "../../resources/es/es.exe": "es/es.exe"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/wishful-73/wishful-work/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcwREJBQzBFOTkxQjVBQTQKUldTa1dodVpEcXpiY0h2dUJSaWRyM2I3eTBPSGJpaXJKeVQxenYwQzRYWTNpWE4wOUpRdHZiMlAK",
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

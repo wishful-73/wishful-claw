@@ -82,6 +82,15 @@ reqwest = { version = "0.12", default-features = false, features = [
     "deflate",
 ] }
 tauri-plugin-notification = "2"
+# T-190：应用更新（`update:*` 四条通道的真实现）。
+#
+# 之前这里只挂了一个「返回 not_implemented」的状态机外壳 —— 渲染层的更新按钮
+# 点了永远没反应。现在换成官方插件：签名校验（minisign）+ 后台下载 + NSIS 静默安装
+# 全由插件负责，壳只负责把它的状态翻译成渲染层认得的那份快照形状。
+#
+# `native-tls`：与 reqwest 同一个理由 —— Windows 上 rustls 不读系统根证书，
+# 企业内网代理场景下载会直接失败。插件默认 rustls，这里显式对齐。
+tauri-plugin-updater = { version = "2", features = ["native-tls"] }
 # T-070：开机自启（`app:get/set-login-item-settings`）。Windows 上落到
 # `HKCU\...\CurrentVersion\Run`，值是 productName = "Wishful Work"，与正式版
 # "WishfulClaw" 分开。

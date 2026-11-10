@@ -98,6 +98,10 @@ electron.vite.config.*.mjs
 \"stdout.txt\" 
 .wishful-claw/*
 .wishful-claw-dev/*
+# T-168/T-171 改名后的数据目录（dev 身份 = .wishful-work-dev，封装 = .wishful-work）。
+# 这是运行时目录，里面是软件自己的 workflow/日志/数据库，不是源码。
+.wishful-work/*
+.wishful-work-dev/*
 .workbuddy-ai/*
 
 # experiments/ 下的原型：源码入库（不然老大拉不到、数字也复现不了），构建产物不入库

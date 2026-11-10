@@ -593,10 +593,11 @@ async fn dispatch(
     if let Some(result) = crate::plugin_view::handle(app, state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
-    // 应用更新（T-016）：只做状态机外壳，下载/安装未实现（详见 `updater.rs` 头注释）。
+    // 应用更新（T-190）：查版本 / 下载 / 安装全交给 `tauri-plugin-updater`，
+    // 壳侧只做快照翻译与进度节流（详见 `updater.rs` 头注释）。
     // 必须早于兜底 —— 否则 `update:status` 会被猜成 `update/status` 发给 worker，
     // 而 `use-app-updater.ts:68` 的 catch 会把这个错误静默吞掉。
-    if let Some(result) = crate::updater::handle(channel, &args) {
+    if let Some(result) = crate::updater::handle(app, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     // 桌面控制（T-037 的正向入口）：`reverse.rs` 那条是 worker 反向请求，这里补渲染层
@@ -804,7 +805,6 @@ fn local_channel(
             crate::login_item::handle(app, channel, args, hide_window)
                 .unwrap_or_else(|| Err(channel.into()))
         }
-        "update:status" => Ok(update_status_placeholder()),
         // ── 主窗口快捷键配置（T-177）──
         //
         // 这两条**不在权威分母**里，原因与 `app:*` 那两条相同：`window.api.invoke`
@@ -1550,29 +1550,6 @@ pub(crate) fn map_str(value: &MpValue, key: &str) -> Option<String> {
 
 fn error_value(err: String) -> MpValue {
     MpValue::Map(vec![(MpValue::from("error"), MpValue::from(err))])
-}
-
-fn update_status_placeholder() -> JsonValue {
-    json!({
-        "success": true,
-        "phase": "idle",
-        "currentVersion": env!("CARGO_PKG_VERSION"),
-        "availableVersion": null,
-        "downloadedVersion": null,
-        "releaseNotes": "",
-        "operationId": 0,
-        "expectedVersion": null,
-        "error": null,
-        "percent": null,
-        "transferred": null,
-        "total": null,
-        "bytesPerSecond": null,
-        "elapsedMs": null,
-        "declaredInstallerSize": null,
-        "distribution": "installer",
-        "supportsAutoInstall": false,
-        "releaseUrl": ""
-    })
 }
 
 fn home_dir_string() -> String {

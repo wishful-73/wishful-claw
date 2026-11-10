@@ -51,7 +51,8 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -266,12 +267,49 @@ if (illegal.length) {
 }
 log(`sidecar 裸模块自检通过（外部依赖只有：${bareImports.join(', ') || '无'}）`)
 
+// ── 更新签名私钥（T-190）──────────────────────────────────────────────
+//
+// 本仓是私有仓，**不发布**，打包只为本地装机用。所以这里不强制签名：
+//
+//   - 找到私钥 ⇒ 自动喂给 tauri CLI，顺带产出 `.sig` + `latest.json`。
+//     将来真要发布时，产物已经齐了，不用改构建脚本。
+//   - 没找到私钥 ⇒ **只用 `--config` 覆盖关掉 `createUpdaterArtifacts`**，
+//     打出不带签名的包。绝不能因此让本地打包变红 —— 那等于用发布流程绑住了
+//     一个只做本地验证的仓。
+//
+// 私钥放 `.wishful-claw/updater/`（整个 `.wishful-claw/*` 都在 .gitignore 里），
+// 别人 clone 下来没有私钥也能正常打包。
+const SIGNING_KEY_FILE = join(REPO, '.wishful-claw', 'updater', 'wishful-work.key')
+let signedBuild = false
+if (wantBundle) {
+  if (process.env.TAURI_SIGNING_PRIVATE_KEY) {
+    signedBuild = true
+    log('更新签名私钥：来自环境变量 TAURI_SIGNING_PRIVATE_KEY')
+  } else if (existsSync(SIGNING_KEY_FILE)) {
+    // tauri CLI 的 `TAURI_SIGNING_PRIVATE_KEY` 接受「key 字符串」或「文件路径」。
+    process.env.TAURI_SIGNING_PRIVATE_KEY = SIGNING_KEY_FILE
+    signedBuild = true
+    log(`更新签名私钥：${SIGNING_KEY_FILE}`)
+  } else {
+    log(
+      `没有更新签名私钥（${SIGNING_KEY_FILE}），本次出**不带签名**的安装包。\n` +
+        '  本地自用足够；要出可自动更新的包，先：\n' +
+        '    npx tauri signer generate --write-keys .wishful-claw/updater/wishful-work.key --password=\n' +
+        '  再把同名 .pub 的内容填进 tauri.conf.json 的 plugins.updater.pubkey。'
+    )
+  }
+}
+
 // ── 步骤 3 + 4：前端 + tauri build ────────────────────────────────────
 // beforeBuildCommand 会调 build:frontend:tauri，所以这里不重复编前端。
 log(`步骤 3-4/4：tauri build${wantBundle ? '（含 NSIS 安装器）' : '（仅 exe）'}`)
 
 const tauriArgs = ['tauri', 'build', '--', '--features', 'custom-protocol']
 if (!wantBundle) tauriArgs.splice(2, 0, '--no-bundle')
+// `--config` 是**覆盖**而不是替换：只给这一个键，其余照读 tauri.conf.json。
+if (wantBundle && !signedBuild) {
+  tauriArgs.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
+}
 
 run('npx', tauriArgs, { cwd: TAURI_DIR })
 
@@ -307,6 +345,55 @@ if (wantBundle) {
   if (!existsSync(nsisDir)) {
     fail(`--bundle 指定了但没找到安装器目录：${nsisDir}`)
   }
+
+  // ── 装机版签名与更新清单（T-190）──────────────────────────────────
+  //
+  // 只在**签了名**时才校验并产出 `latest.json`。没私钥的本地包照样能装能用，
+  // 只是不能自动更新 —— 那是私有仓刻意接受的取舍，不是缺陷。
+  const installers = readdirSync(nsisDir).filter((name) => name.toLowerCase().endsWith('.exe'))
+  if (installers.length === 0) fail(`安装器目录里没有 .exe：${nsisDir}`)
+
+  if (signedBuild) {
+    for (const installer of installers) {
+      if (!existsSync(join(nsisDir, `${installer}.sig`))) {
+        fail(
+          `签了名却没产出 ${installer}.sig\n` +
+            '  检查 TAURI_SIGNING_PRIVATE_KEY 是否生效、bundle.createUpdaterArtifacts 是否为 true。'
+        )
+      }
+    }
+
+    // latest.json：更新器读的那份清单。Tauri 只产出 `.sig`，清单要自己组装。
+    // 下载 URL 按 GitHub Releases 的地址形状拼 —— 与 tauri.conf.json 的
+    // endpoints 同源，改了仓库不用改两处。
+    const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+    const endpoint = conf.plugins?.updater?.endpoints?.[0] ?? ''
+    const version = conf.version
+    const cut = endpoint.indexOf('/releases/')
+    if (cut < 0) {
+      fail(`plugins.updater.endpoints[0] 不是 GitHub Releases 形状，无法推导下载地址：${endpoint}`)
+    }
+    const base = endpoint.slice(0, cut)
+    const platforms = {}
+    for (const installer of installers) {
+      platforms['windows-x86_64'] = {
+        signature: readFileSync(join(nsisDir, `${installer}.sig`), 'utf8').trim(),
+        url: `${base}/releases/download/v${version}/${encodeURIComponent(installer)}`
+      }
+    }
+    const manifest = {
+      version,
+      notes: process.env.WISHFUL_RELEASE_NOTES ?? '',
+      pub_date: new Date().toISOString(),
+      platforms
+    }
+    const manifestPath = join(nsisDir, 'latest.json')
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+    log(`更新清单：${manifestPath}`)
+  } else {
+    log('本次安装包未签名，不产出 latest.json（私有仓本地打包不需要自动更新）')
+  }
+
   log(`安装器目录：${nsisDir}`)
 }
 

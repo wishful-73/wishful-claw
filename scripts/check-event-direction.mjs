@@ -153,18 +153,19 @@ const API_ON_ALLOW = new Map([
   ],
   [
     'update:available',
-    'T-016 只做了 update:* 的状态机外壳，壳侧**不产出**任何更新事件 ⇒ 订阅空转无害。' +
-      '哪天真做更新，要么按裸 JSON 发，要么把这四个订阅改成 ipcClient.on —— 两边必须同时改。'
+    'T-190 起壳侧真发这条事件（`updater.rs::emit`，裸 JSON）。渲染层 `api.on` 在 Tauri 下' +
+      '走 shim 的原生 listen（裸名、不解码），与 `app.emit(name, json)` 正好对上 ⇒ 闭环一致。' +
+      '⚠️ 不要改用 ipcClient.on：那会去订阅 `update:available:msgpack`，永远收不到。'
   ],
   [
     'update:download-progress',
-    '同 `update:available`：更新下载未实现（T-016），事件不存在。'
+    '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现（120ms 节流）。'
   ],
   [
     'update:downloaded',
-    '同 `update:available`：更新下载未实现（T-016），事件不存在。'
+    '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现。'
   ],
-  ['update:error', '同 `update:available`：更新未实现（T-016），事件不存在。']
+  ['update:error', '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现。']
 ])
 const API_ON = /\bapi\.(on|once)(?:<[^>]*>)?\(\s*(?:'([^']+)'|"([^"]+)"|IPC\.([A-Z0-9_]+))/g
 const apiOnHits = []

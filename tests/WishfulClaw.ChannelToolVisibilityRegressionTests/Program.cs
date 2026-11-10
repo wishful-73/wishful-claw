@@ -37,7 +37,7 @@ internal static partial class Program
 
     /// <summary>
     /// Representatives of the categories a channel session must not receive as direct tool
-    /// definitions: desktop, team and skill-management. None of them is reachable by a chat reply, so
+    /// definitions: desktop and skill-management. None of them is reachable by a chat reply, so
     /// seeing one in <c>direct</c> means the visibility rules were widened rather than the mode being
     /// normalized. The cron tools used to be listed here as well; since S-87 they are deliberately
     /// granted to the global side (a channel is a global session), and they still stay out of
@@ -46,7 +46,6 @@ internal static partial class Program
     private static readonly string[] OverExposureTools =
     [
         "DesktopScreenshot", "DesktopClick", "DesktopType",
-        "TeamCreate", "TeamStatus", "TeamDelete",
         "list_installed_skills"
     ];
 
@@ -316,7 +315,6 @@ internal static partial class Program
             new SkillToolProvider(),
             new SshToolProvider(),
             new TaskToolProvider(),
-            new TeamToolProvider(),
             new UseCapabilityToolProvider(),
             new WebToolProvider(),
             new WidgetToolProvider(),

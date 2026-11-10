@@ -53,7 +53,6 @@ internal static class VisibilitySnapshotDump
             new SkillToolProvider(),
             new SshToolProvider(),
             new TaskToolProvider(),
-            new TeamToolProvider(),
             new UseCapabilityToolProvider(),
             new WebToolProvider(),
             new WidgetToolProvider(),

@@ -3029,3 +3029,41 @@ node scripts/probes/ipc-gap-verify.mjs
 
 **踩坑**：新写的块注释里塞了 `src/runtime/**/*.cs`，那个 `*/` 提前闭合注释，
 `node` 直接 `SyntaxError: Unexpected token '*'`。写 glob 进块注释不能带 `*/`。
+
+---
+
+## 19:05 T-243 C# 测试链自 T-219 起编译失败：整条链路 0 通过
+
+本轮跑 `npm test` 做全量回归，第一步就断了：
+
+```text
+== 编译 tests/WishfulClaw.Tests.sln ==
+error CS0246: 找不到类型或命名空间名"TeamToolProvider"
+0 个成功，2 个错误
+```
+
+T-219 删了 `TeamToolProvider.cs`，但 `tests/` 下两个套件各有一份「照抄生产的 provider 清单」，
+还各自 `new TeamToolProvider()`。**编译失败 ⇒ 118 个 TS 套件没轮到、18 个 C# 套件一个没跑。**
+
+### 为什么漏
+
+T-219 验收写的 `dotnet build src\runtime\WishfulClaw.sln` —— **这个 sln 不含 `tests/`**。
+测试编译走的是 `tests/WishfulClaw.Tests.sln`，只有 `npm test` 会碰它。而 T-219 只跑了
+`npm test -- --ts-only`，编译这步整个跳过。所以从 11-10 08:36 起，C# 侧零回归保护。
+
+### 修
+
+两处清单删 `new TeamToolProvider(),`；顺带清 `OverExposureTools` 里
+`TeamCreate`/`TeamStatus`/`TeamDelete` 三条死断言（工具已不存在，断言恒真）。
+
+### 验证
+
+```text
+npm test            → 121/121 通过（118 TS + 18 C#）
+npm run ci:checks   → 81/81 TS + 门禁通过 + typecheck node/web/test 全 exit 0
+```
+
+### 规矩补一条
+
+`ci:checks` 管 TS 三配置（能抓 TS 断引用），**抓不到 C#**；`npm test` 才编 `tests/` 的 sln。
+收尾两个都跑，只跑一个就会像这次一样把整条 C# 测试链静默打死。

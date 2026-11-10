@@ -4,7 +4,7 @@
 //! JSON 形状。窗口是否活着那类判据要真开 WebView2，归到 CDP 探针
 //! （`scripts/probes/plugin-view-check.mjs`），不进单测。
 
-use super::*;
+use crate::plugin_view::registry::{read_plugin_id, PluginViewStatus};
 use rmpv::Value as Mp;
 
 // ───────────────────────── 入参解析 ─────────────────────────

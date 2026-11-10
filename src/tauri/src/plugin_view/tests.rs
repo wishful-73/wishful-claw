@@ -4,7 +4,13 @@
 //! ① `is_entry_inside_root` —— 一个前缀边界没对齐，就等于让插件加载任意本地文件；
 //! ② `parse_view_definition` —— `enabled` / `views` 位置 / 尺寸字段名，三处都能抄错。
 
-use super::*;
+use std::path::PathBuf;
+
+use serde_json::{json, Value as JsonValue};
+
+use crate::plugin_view::definition::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
+use crate::plugin_view::paths::{is_entry_inside_root, is_valid_extension_id, resolve_entry};
+use crate::plugin_view::parse_view_definition;
 use std::fs;
 
 fn tmp_dir(name: &str) -> PathBuf {

@@ -1,4 +1,8 @@
     use super::*;
+    use super::entry::resolve_entry;
+    use super::frame::*;
+    use super::slot::channels_have_running;
+    use std::path::Path;
 
     #[test]
     fn frame_has_big_endian_length_header() {

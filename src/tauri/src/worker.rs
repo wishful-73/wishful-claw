@@ -28,11 +28,10 @@
 //! 换成 tokio 的 `NamedPipeClient` 之后读写走重叠 I/O，同一句柄全双工并发，问题消失。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use rmpv::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -42,6 +41,13 @@ const FRAME_HEADER_BYTES: usize = 4;
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
+
+mod locate;
+mod stream;
+
+use locate::{create_endpoint, resolve_worker_path};
+use stream::peek_event_name;
+
 
 /// 等响应的一方：读线程解出回包就 send 唤醒。
 type PendingMap = HashMap<u64, tokio::sync::oneshot::Sender<Result<Value, String>>>;
@@ -308,251 +314,6 @@ fn dispatch(body: Vec<u8>, pending: &Arc<Mutex<PendingMap>>, sink: &EventSink) {
     }
 }
 
-/// 轻量窥探帧顶层的 `event` 字段，不解整棵树（T-050）。
-///
-/// 返回 `(事件名, 原始字节)`。`agent/stream` 命中时上层直接转原始字节，
-/// 省掉一整趟 `read_value` + `write_value`。
-///
-/// 为什么这里手写解析而不复用 `rmpv::decode`：`rmpv::decode::read_value` 不提供
-/// 「跳过值」的游标 API，要拿某个键就得把整棵树建出来 —— 正是要避免的那件事。
-/// 这里只需要读 map 头 + 逐个键（`event` 永远是短字符串），遇到不需要的值就跳。
-fn peek_event_name(body: &[u8]) -> Option<(String, &[u8])> {
-    let mut cursor = 0usize;
-
-    // map 头
-    let marker = *body.get(cursor)?;
-    cursor += 1;
-    let len = match marker {
-        0x80..=0x8f => (marker & 0x0f) as usize,
-        0xde => {
-            // map16
-            let hi = *body.get(cursor)? as usize;
-            let lo = *body.get(cursor + 1)? as usize;
-            cursor += 2;
-            (hi << 8) | lo
-        }
-        _ => return None,
-    };
-
-    for _ in 0..len {
-        // 键
-        let (key, next) = read_str(body, cursor)?;
-        cursor = next;
-
-        if key == "event" {
-            let (name, _) = read_str(body, cursor)?;
-            // 拿到事件名就够，后面的值不用跳 —— 直接把整帧原样交出去。
-            return Some((name, body));
-        }
-
-        // 其他键：跳过一个值
-        cursor = skip_value(body, cursor)?;
-    }
-
-    None
-}
-
-/// 读一个 MessagePack 字符串，返回 `(内容, 下一个位置)`。
-fn read_str(body: &[u8], cursor: usize) -> Option<(String, usize)> {
-    let marker = *body.get(cursor)?;
-    let (len, header) = match marker {
-        0xa0..=0xbf => ((marker & 0x1f) as usize, 1),
-        0xd9 => (*body.get(cursor + 1)? as usize, 2),
-        0xda => {
-            let hi = *body.get(cursor + 1)? as usize;
-            let lo = *body.get(cursor + 2)? as usize;
-            ((hi << 8) | lo, 3)
-        }
-        _ => return None,
-    };
-    let start = cursor + header;
-    let bytes = body.get(start..start + len)?;
-    Some((String::from_utf8_lossy(bytes).into_owned(), start + len))
-}
-
-/// 跳过一个 MessagePack 值，返回下一个位置。不建树、不复制内容。
-fn skip_value(body: &[u8], cursor: usize) -> Option<usize> {
-    let marker = *body.get(cursor)?;
-    Some(match marker {
-        // fixint / nil / bool
-        0x00..=0x7f | 0xc0 | 0xc2 | 0xc3 | 0xe0..=0xff => cursor + 1,
-        // fixstr
-        0xa0..=0xbf => cursor + 1 + (marker & 0x1f) as usize,
-        // fixarray / fixmap：递归跳
-        0x90..=0x9f => {
-            let mut pos = cursor + 1;
-            for _ in 0..(marker & 0x0f) {
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        0x80..=0x8f => {
-            let mut pos = cursor + 1;
-            for _ in 0..(marker & 0x0f) {
-                pos = skip_value(body, pos)?;
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        // bin / str
-        0xc4 => cursor + 2 + *body.get(cursor + 1)? as usize,
-        0xc5 => cursor + 3 + u16::from_be_bytes([*body.get(cursor + 1)?, *body.get(cursor + 2)?]) as usize,
-        0xc6 => {
-            let n = u32::from_be_bytes([
-                *body.get(cursor + 1)?,
-                *body.get(cursor + 2)?,
-                *body.get(cursor + 3)?,
-                *body.get(cursor + 4)?,
-            ]) as usize;
-            cursor + 5 + n
-        }
-        0xd9 => cursor + 2 + *body.get(cursor + 1)? as usize,
-        0xda => cursor + 3 + u16::from_be_bytes([*body.get(cursor + 1)?, *body.get(cursor + 2)?]) as usize,
-        0xdb => {
-            let n = u32::from_be_bytes([
-                *body.get(cursor + 1)?,
-                *body.get(cursor + 2)?,
-                *body.get(cursor + 3)?,
-                *body.get(cursor + 4)?,
-            ]) as usize;
-            cursor + 5 + n
-        }
-        // array / map 的 16 / 32 位长度
-        0xdc => {
-            let n = u16::from_be_bytes([*body.get(cursor + 1)?, *body.get(cursor + 2)?]) as usize;
-            let mut pos = cursor + 3;
-            for _ in 0..n {
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        0xdd => {
-            let n = u32::from_be_bytes([
-                *body.get(cursor + 1)?,
-                *body.get(cursor + 2)?,
-                *body.get(cursor + 3)?,
-                *body.get(cursor + 4)?,
-            ]) as usize;
-            let mut pos = cursor + 5;
-            for _ in 0..n {
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        0xde => {
-            let n = u16::from_be_bytes([*body.get(cursor + 1)?, *body.get(cursor + 2)?]) as usize;
-            let mut pos = cursor + 3;
-            for _ in 0..n {
-                pos = skip_value(body, pos)?;
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        0xdf => {
-            let n = u32::from_be_bytes([
-                *body.get(cursor + 1)?,
-                *body.get(cursor + 2)?,
-                *body.get(cursor + 3)?,
-                *body.get(cursor + 4)?,
-            ]) as usize;
-            let mut pos = cursor + 5;
-            for _ in 0..n {
-                pos = skip_value(body, pos)?;
-                pos = skip_value(body, pos)?;
-            }
-            pos
-        }
-        // 定长整数 / 浮点
-        0xcc | 0xd0 => cursor + 2,
-        0xcd | 0xd1 => cursor + 3,
-        0xce | 0xd2 | 0xca => cursor + 5,
-        0xcf | 0xd3 | 0xcb => cursor + 9,
-        // ext
-        0xd4 => cursor + 3,
-        0xd5 => cursor + 4,
-        0xd6 => cursor + 6,
-        0xd7 => cursor + 10,
-        0xd8 => cursor + 18,
-        0xc7 => cursor + 3 + *body.get(cursor + 1)? as usize,
-        0xc8 => cursor + 4 + u16::from_be_bytes([*body.get(cursor + 1)?, *body.get(cursor + 2)?]) as usize,
-        0xc9 => {
-            let n = u32::from_be_bytes([
-                *body.get(cursor + 1)?,
-                *body.get(cursor + 2)?,
-                *body.get(cursor + 3)?,
-                *body.get(cursor + 4)?,
-            ]) as usize;
-            cursor + 6 + n
-        }
-        _ => return None,
-    })
-}
-
-// ───────────────────────────── 环境探测 ─────────────────────────────
-
-fn resolve_worker_path() -> Option<PathBuf> {
-    if let Ok(override_path) = std::env::var("WISHFUL_CLAW_WORKER_PATH") {
-        let pb = PathBuf::from(override_path.trim());
-        if pb.exists() {
-            return Some(pb);
-        }
-    }
-
-    let exe_name = if cfg!(windows) { "WishfulClaw.Worker.exe" } else { "WishfulClaw.Worker" };
-
-    // 生产：exe 同级 / resources/worker
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [dir.join("worker").join(exe_name), dir.join(exe_name)] {
-                if candidate.exists() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    // 开发：<repo>/src/runtime/WishfulClaw.Worker/bin/<Config>/<tfm>/
-    // CARGO_MANIFEST_DIR = <repo>/src/tauri，往上两级才是仓库根。
-    //
-    // T-031（2026-11-05）：原来只找 Debug。Debug 是 JIT 托管进程，截图那类
-    // 670KB~7MB 的 base64 全部直接进 LOH，而 LOH 回收后不压缩 —— 实测
-    // `frag=767.4MB`、5 分钟涨到 2GB 且不回落。Release 至少能少一层无优化分配，
-    // 所以先找 Release，找不到再回退 Debug（保持原开发流程不受影响）。
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf())?;
-    for config in ["Release", "Debug"] {
-        for tfm in ["net11.0", "net10.0", "net9.0", "net8.0"] {
-            let candidate = repo_root
-                .join("src")
-                .join("runtime")
-                .join("WishfulClaw.Worker")
-                .join("bin")
-                .join(config)
-                .join(tfm)
-                .join(exe_name);
-            if candidate.exists() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-fn create_endpoint() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let suffix = format!("{:x}{:x}", nanos, std::process::id());
-    if cfg!(windows) {
-        format!(r"\\.\pipe\wishful-claw-{suffix}")
-    } else {
-        format!("/tmp/wishful-claw-{suffix}.sock")
-    }
-}
-
 /// 连 pipe。worker 刚 spawn 时服务端可能还没监听，这里最多重试 20s。
 async fn connect(endpoint: &str) -> Result<NamedPipeClient, String> {
     let deadline = Instant::now() + CONNECT_TIMEOUT;
@@ -575,5 +336,3 @@ pub fn log_line(message: &str) {
     crate::log::log_from("worker", message);
 }
 
-#[cfg(test)]
-mod tests;

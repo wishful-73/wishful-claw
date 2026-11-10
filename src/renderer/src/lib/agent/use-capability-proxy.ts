@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Renderer-side mirror of the Worker's AgentRuntimeUseCapabilityExecutor.
  * ResolveProxyDisplay: a use_capability(action=call) proxy call is displayed
  * as the underlying real tool (NotebookEdit, Skill, mcp__server__tool, ...)

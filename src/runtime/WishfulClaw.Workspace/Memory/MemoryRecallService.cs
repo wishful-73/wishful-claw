@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using WishfulClaw.Core.Protocol;
 
 namespace WishfulClaw.Workspace.Memory;

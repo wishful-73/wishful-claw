@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Recognize channel-side cancellation commands before they enter the Agent Loop.
  * Keep this intentionally exact so ordinary user text containing these words is
  * not accidentally treated as a cancellation request.

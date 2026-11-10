@@ -1,4 +1,4 @@
-﻿// 渠道配置**写路径**实测：update / settings-set 是否真的落库。
+// 渠道配置**写路径**实测：update / settings-set 是否真的落库。
 // 用法: node scripts/probes/channel-write-probe.mjs --port 9334
 //
 // 为什么单独一条探针：「读得到」和「写得进」是两个独立故障面。

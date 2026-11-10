@@ -1,4 +1,4 @@
-﻿// T-134 回归：`AgentChangeTools` 的变更集回收。
+// T-134 回归：`AgentChangeTools` 的变更集回收。
 //
 // 存在的理由：`_changeSets` 是纯内存表，**原先零清理路径**，而每条存的是
 // `Before` + `After` 两份文件全文。agent 改文件是高频操作，进程活多久涨多久。

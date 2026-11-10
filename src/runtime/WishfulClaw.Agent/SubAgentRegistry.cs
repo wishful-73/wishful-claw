@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using WishfulClaw.Core.Protocol;
 namespace WishfulClaw.Agent;

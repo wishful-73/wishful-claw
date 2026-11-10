@@ -1,4 +1,4 @@
-﻿import type { ToolHandler } from '@renderer/lib/tools/tool-types'
+import type { ToolHandler } from '@renderer/lib/tools/tool-types'
 import { IMAGE_GENERATE_TOOL_NAME } from './types'
 
 export const imageGenerateTool: ToolHandler = {

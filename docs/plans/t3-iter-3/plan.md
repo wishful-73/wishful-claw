@@ -240,7 +240,7 @@ worker 侧自述 `Simplified port: in-memory storage (no TeamRuntimeStore)`，�
 |---|---|---|
 | **T-209** | 七条通道有调用方、运行时全 undefined | ✅ **已消解**，由 T-219 下线取代。`KNOWN_RED` 名单清空，`audit:api` 红 0 |
 | **T-219** | 整链下线 | ✅ **已交付**（2026-11-10）。删 20 个文件 + 改 30 个文件：`lib/agent/teams/**`、`lib/orchestration/**`、`stores/team-store.ts`、`shared/team-runtime-types.ts`、`TeamEventCard`/`OrchestrationBlock`/`OrchestrationMemberStrip`、worker 侧 `AgentRuntimeTeamExecutor.cs` + `TeamToolProvider.cs`。全仓 `teamRuntime` / `team-runtime` / `TeamRuntime` 零残留 |
-| **T-220** | 量具缺口 + 存量污染 | 📝 **已登记未做**。T-219 用 PowerShell 改写时把 21 个文件写成 UTF-8 with BOM（已剥）。扫全仓发现**存量就有 139 个 BOM 文件**，而 `check-mojibake.mjs` 只查乱码不查 BOM —— 和 T-215 那次乱码同类：**所有门禁都绿灯、只有人眼能发现** |
+| **T-220** | 量具缺口 + 存量污染 | ✅ **已交付**（2026-11-10）。`check-mojibake.mjs` 一遍扫三件：乱码 / BOM / 同文件混合换行（`src`/`scripts`/`tests` 命中 exit 1，`docs` 只警告）。清掉 **85 个 BOM + 12 处混合换行**（另修 docs 下 4 处），自反测试验过量具能变红。写法钉进 `docs/dev-workflow.md` 新增一节 |
 
 **T-219 掉进去的坑（记下来）**：删 `Pick<AgentStore, ... 'registerApprovalSource' | ...>` 里的单个成员时按行删，
 把整行 `Pick<...>` 删掉了 ⇒ `StateCreator` 退回默认第 4 参 = 完整 `AgentStore`，`tsc` 一次炸 21 条 TS2783。

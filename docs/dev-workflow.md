@@ -417,6 +417,45 @@ tests/WishfulClaw.GoalRegressionTests/bin/Debug/net11.0/WishfulClaw.GoalRegressi
 
 **没引 husky 的理由**：为两个钩子加依赖不值当，且 husky 会接管 `core.hooksPath`，把 `.git/hooks` 里已有的东西（本机就有 Qoder 装的 `post-commit` / `post-checkout` 追踪钩子）一并挤掉。
 
+## 文件字节级卫生（BOM / 混合换行）
+
+**这两类问题所有门禁都是绿灯，只有人眼能发现，所以由量具管：`node scripts/check-mojibake.mjs`。**
+它同时查三件事：GBK 乱码、UTF-8 BOM、同文件混合换行。`src` / `scripts` / `tests` 下命中 → exit 1；
+`docs` 下只警告（历史文档里 BOM 一大片，一次全修会把真改动淹掉）。
+
+### 不要用 `Set-Content` 写中文文件
+
+Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` **默认写 BOM**，`git diff` 里首行会变成
+`+﻿import ...`，看着像改了整行。2026-11-10 因为批量回写把 21 个文件写成 BOM，白验一轮。
+
+```powershell
+# ❌ 带 BOM
+Set-Content -Path $f -Value $text -Encoding UTF8
+
+# ✅ 无 BOM
+[System.IO.File]::WriteAllText($p, $text, (New-Object System.Text.UTF8Encoding($false)))
+
+# ✅ 已经带了，逐字节剥前 3 字节（内容不动）
+$b = [System.IO.File]::ReadAllBytes($p)
+if ($b[0] -eq 0xEF -and $b[1] -eq 0xBB) { [System.IO.File]::WriteAllBytes($p, $b[3..($b.Length - 1)]) }
+```
+
+### 追加内容前先看目标文件的换行
+
+`here-string` 里的换行是 LF，往 CRLF 文件里追加就成了**同文件混合换行**（diff 噪声、`git blame` 错行）。
+单文件纯 LF 或纯 CRLF 都能接受，混着不行。追加后统一一次：
+
+```powershell
+$t = [System.IO.File]::ReadAllText($p) -replace "`r`n", "`n"
+$t = $t -replace "`n", "`r`n"   # 目标文件是 CRLF 就保留这行，是 LF 就删掉
+[System.IO.File]::WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))
+```
+
+### 中文内容一律用 Write / Edit 工具改
+
+PowerShell 的 `-replace` 就地改中文文件已经两次把整片内容变成 GBK 乱码（见 T-178 §风险、T-215）。
+`Write` / `Edit` 工具按 UTF-8 读写，不碰文件头，不碰换行。
+
 ---
 
 ## 六阶段工作流

@@ -1,4 +1,4 @@
-﻿export type SessionFollowUpStatus =
+export type SessionFollowUpStatus =
   | 'waiting'
   | 'triggered'
   | 'completed'

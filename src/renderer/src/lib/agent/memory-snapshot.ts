@@ -1,4 +1,4 @@
-﻿import { IPC } from '@renderer/lib/ipc/channels'
+import { IPC } from '@renderer/lib/ipc/channels'
 import type { IPCClient } from '@renderer/lib/tools/tool-types'
 import { GlobalMemorySnapshot, LayeredMemorySnapshot, SessionMemoryScope, joinFsPath, layeredMemoryListeners, loadDailyMemoryEntries, loadOptionalMemoryFile, loadProjectDailyMemoryEntries, normalizeWatchPath, resolveProjectMemoryTextFile, snapshotsEqual, toOptionalEntry, _memState } from './memory-files'
 

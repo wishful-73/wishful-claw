@@ -2207,3 +2207,56 @@ teamRuntime 全仓          零残留
 不立刻做，先把账记清楚：量具改造（`check-mojibake.mjs` 加 BOM 判据，`src/` 下命中 exit 1、
 `docs/` 只警告）+ 存量 139 个逐字节剥除 + 把 PowerShell 无 BOM 写法钉进文档。
 判据与风险都在 `requirements/T-220.md §五 / §六`。
+## 11:20 T-220 交付：量具加 BOM / 混合换行判据，清掉 85 个 BOM
+
+T-219 收尾时踩的那个 BOM 坑不该只靠人眼。`check-mojibake.mjs` 本来就是「文件字节级卫生」的入口，
+把 BOM 和混合换行一起塞进去，不另起脚本 —— 少一个得记着跑的东西。
+
+### 量具（一遍扫三件）
+
+| 判据 | 分级 |
+|---|---|
+| GBK 乱码（原有） | 命中 → exit 1 |
+| UTF-8 BOM | `src`/`scripts`/`tests` → exit 1；`docs` 只警告 |
+| 同文件混合换行 | 同上 |
+
+踩坑：**不能用 `readFileSync(file,'utf8')` 判 BOM** —— Node 不剥 `EF BB BF`，会解成 `U+FEFF`
+混进正文，带 BOM 的文件首行会被误报成乱码。改成读 Buffer 判前 3 字节，带 BOM 时跳过乱码判定。
+
+`check-mojibake` 早已挂在 `ci-checks.mjs` 的 STEPS 里（`always: true`），所以这两条判据**自动进 pre-push 和 CI**。
+
+### 存量（先量后动）
+
+```
+[bom] 85 个源码文件带 UTF-8 BOM
+[eol] 12 个源码文件同文件混用换行
+```
+
+主力是 `src/host/channels/*`、`InputArea/*`、`settings/model-management/*`、`lib/browser/*`。
+全部逐字节剥前 3 字节，换行按文件内多数统一（`.rs` / `.toml` 按 `.gitattributes` 强制 LF）。
+docs 下额外 4 处也修了：`t3-iter-1/changelog.md`、`T-152.md`、`T-203.md`（带 BOM）、`progress/t3-iter-2.md`。
+
+### 自反测试
+
+给 `sidecar-mapping.ts` 手工加 BOM → exit 1 且指名到文件；剥掉 → exit 0、`git status` 无差异。验完还原。
+
+### 门禁
+
+```
+mojibake                0 乱码 / 0 BOM / 0 混合换行
+tsc web / node          exit 0 / exit 0
+npm test -- --ts-only   81/81
+cargo test              482 passed
+dotnet build            0 错误
+```
+
+### 文档
+
+`docs/dev-workflow.md` 加一节「文件字节级卫生（BOM / 混合换行）」：PS 5.1 无 BOM 写法、
+追加后统一换行、中文内容一律用 `Write`/`Edit` 工具改（PowerShell `-replace` 已两次把中文文件变 GBK）。### 补一刀：typecheck:test 抓到漏网的 team 测试桩
+
+`npm run ci:checks` 第一次跑就红了 —— `tests/tool-run-folding/stubs/teams-register.ts`
+还 import 着四个已删的 team 工具（4 条 TS2307）。**前一轮只跑了 `tsconfig.web.json`，没跑 test 配置**，
+所以 web 侧全绿而 test 侧是坏的。桩已无人引用，删掉。
+
+**记一笔：typecheck 是三个配置（node / web / test），收尾判据只能是 `npm run ci:checks`，不能拿单配置的绿当结论。**

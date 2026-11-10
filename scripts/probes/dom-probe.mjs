@@ -1,4 +1,4 @@
-﻿const port = process.argv[2]
+const port = process.argv[2]
 const t = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
 console.log('=== targets ===')
 for (const x of t) console.log(x.type, '|', x.title, '|', x.url)

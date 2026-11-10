@@ -1,4 +1,4 @@
-﻿
+
 namespace WishfulClaw.Infrastructure.Db;
 
 // ─── Compaction Snapshot Entity ───

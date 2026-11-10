@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import type { TFunction } from 'i18next'
 import type { ContextCompressionStatus } from './types'
 import type { ManualCompressionResult } from '@renderer/hooks/use-chat-actions'

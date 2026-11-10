@@ -1,4 +1,4 @@
-﻿import { Brain, Pencil, Trash2 } from 'lucide-react'
+import { Brain, Pencil, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   Tooltip,

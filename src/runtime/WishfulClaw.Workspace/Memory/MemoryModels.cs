@@ -1,4 +1,4 @@
-﻿namespace WishfulClaw.Workspace.Memory;
+namespace WishfulClaw.Workspace.Memory;
 
 /// <summary>
 /// Memory priority — influences retention/demotion behaviour.

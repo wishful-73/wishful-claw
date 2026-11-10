@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand'
+import { create } from 'zustand'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../lib/agent-runtime-sync'
 import { invokeMessagePackBinary } from '../lib/ipc/messagepack-ipc-client'
 import { dbCreateTask, dbUpdateTask, dbDeleteTask, dbDeleteTasksBySession, rowToTask, buildDbPatch, TaskRow, TaskStore } from './task-store-helpers'

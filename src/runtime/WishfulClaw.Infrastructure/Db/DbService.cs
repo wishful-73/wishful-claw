@@ -1,4 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
+using Microsoft.Data.Sqlite;
 using WishfulClaw.Core.Protocol;
 
 namespace WishfulClaw.Infrastructure.Db;

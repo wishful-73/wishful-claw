@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import type { AgentStreamEvent } from '../../src/shared/agent-stream-protocol'
 import {
   isChannelReplyBoundary,

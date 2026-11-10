@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { isChannelCancelCommand } from '../../src/host/channels/channel-cancel-commands'
 
 for (const command of [

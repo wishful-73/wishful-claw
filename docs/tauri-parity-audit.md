@@ -547,9 +547,9 @@ tab 总数 18 / 崩溃 0 / 疑似空白 0 / 重开设置页 0 次
 | 编号 | 内容 | 性质 |
 |---|---|---|
 | T-214 | 代码图谱下载通道（本仓源码 codegraph 零引用） | 待做主仓定方案 |
-| — | 团队运行时 7 条通道 | 未评估 |
-| — | `memory/list` 判定 | 未定性 |
-| — | 长挂机 LOH 堆积 / T-040 闲置淘汰是否真触发 | 需挂机观察 |
+| T-209 | 团队运行时 7 条通道 | **已开单**。实测 `window.api.teamRuntimeCreate` 等七个方法**全 undefined**，实调抛 `is not a function`；但路由表里有七条 `team-runtime:*`。主仓也是断的。等兄弟定要不要修 |
+| ~~`memory/list` 判定~~ | **已结**（§12.2）：renderer 根本没有这个方法，是探针自己编的，不是缺口 |
+| 长挂机 LOH 堆积 / T-040 闲置淘汰是否真触发 | 判据已换（§12.4 用 recycled），仍需**挂满 8 小时**观察 |
 | — | 同病 4 处内存订阅（`search-dialog.tsx:47`、`recent-sessions.ts:7`、`DispatchDialog.tsx:54`、`TaskDetailPane.tsx:47`） | 低 |
 
 **T-214 的判断**：主仓把 `codegraph/win-x64.zip` 下到 `{dataDir}/plugins/codegraph/`，

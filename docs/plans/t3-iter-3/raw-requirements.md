@@ -57,8 +57,42 @@ message 里的相对路径失效）。**真正没做完的 4 条已实体搬迁�
 
 已交付的 43 条状态见各自需求单顶部（仍在 `docs/plans/t3-iter-1/requirements/`）。
 
-## 五、长期观察（不排期，条件满足才启动）
+## 四之二、真机反馈（2 条，2026-11-10 10:15）
 
+用户在本机跑 dev 壳时报出来的两个问题。**登记时已定位到代码级根因**，
+不是「待排查」—— 详见各自需求单。
+
+| 编号 | 标题 | 现状 / 依据 | 正文 |
+|---|---|---|---|
+| **T-223** | **执行中排队发送：图片被丢弃** | 队列有两条入队路径：`use-chat-actions.ts:120` 带 `images`，`chat-store/index.ts:284` **不带**。后者把 `params.messages` 的文本块反推成 `userText`，图片块在那一步被过滤。且面板 `queued-messages-panel.tsx` 只读 `msg.text`、从不读 `msg.images` ⇒ **丢了看图看不出来**。待确认：`rawParams` 出队重放是否仍带图（决定 P0/P1） | [requirements/T-223.md](./requirements/T-223.md) |
+| **T-224** | **「停止进程」点了没反应** | `shell/abort` 在 worker 侧要抢 `dispatchSlots`（`LocalIpcWorkerServer.cs:236`），而它要杀的进程正占着槽位 ⇒ **中止信号排队等死锁**。`worker/cancel` 有 `:197` 旁路，`shell/abort` 没有。附带：`process:*` 五条通道壳/worker/sidecar **三端零实现**，后台进程管理整块是死的 | [requirements/T-224.md](./requirements/T-224.md) |
+## 四之三、全面分析复核（3 条，2026-11-10 12:10）
+
+对运行中的 dev 壳（PID 10008 / CDP 9334）逐条打了 333 个声明通道，
+再把 72 条真缺口与「有没有真实调用方」交叉。**结论：只有 11 条有调用方**，
+另外 61 条是零调用方死名字。以下三条是复核过程本身挖出来的欠账。
+
+详见 [project-analysis-2026-11-10.md](../../../project-analysis-2026-11-10.md)。
+
+| 编号 | 标题 | 现状 / 依据 | 正文 |
+|---|---|---|---|
+| **T-226** | **`commands:load` 整链缺失：斜杠命令打不开，且静默失败** | 三端零实现：`bridge.rs` 只有 `:769` 的 `commands:list` 兜底（返回 `[]`），**`commands:load` 连兜底都没有**；`src/runtime` 全树零匹配；sidecar 也没有。`command-loader.ts:49-53` 把异常与「畸形结果」统一吞成 `Command "${name}" not found` ⇒ **功能没实现伪装成用户打错了**。`listCommands()` 的 `catch { return [] }` 让空列表看起来像「还没建过命令」 | [requirements/T-226.md](./requirements/T-226.md) |
+| **T-227** | **61 条零调用方死通道：登记了、三端没实现、界面也不调** | 72 条真缺口里 61 条在全仓 775 个 `.ts/.tsx` 里**零调用点**。分布：`souls:*` 6、`sync:*` 7、`plugin:sessions:*` 7、`plugin:stream:*` 4、`plugin:feishu:*` 12、`plugin:weixin:*` 2、`commands:manage-*` 4、`agents:manage-*` 3、其余 16。**补了没有 UI 能触发，删了不影响任何操作**。特别提醒：`shell:exec` 也在此列 —— 真正的 shell 执行走 agent 工具链，不是这条 | [requirements/T-227.md](./requirements/T-227.md) |
+| **T-228** | **两个 IPC 缺口量具判据失效：一个半盲、一个指向已删目录** | ① `ipc-runtime-gap.mjs` 只扫 `src/runtime` 的 C# `Register()`（`:140-178`），**全文零处 `sidecar`** ⇒ `ssh/*`(45) 与 `terminal/*`(9) 在 sidecar 里实现，被判成「能力不存在」X 类；且壳侧占位返回（如 `commands:list => []`）不产日志，**它永远看不见**。② `ipc-main-coverage.mjs:63` 扫 `src/main`，该目录随 Electron 退场**已删除** ⇒ ENOENT 直接崩，脚本已完全不可用但还挂着 | [requirements/T-228.md](./requirements/T-228.md) |
+
+### 口径校正（推翻旧文档）
+
+`docs/project-analysis-2026-11-09.md` §0 写的「204 / 365 = 55.9%，缺口 161（46 条有真实调用方）」
+**口径错**。按渲染层实际声明的 333 条重算：**193 条有正常响应 = 58.0%**，
+真 invoke 缺口 72 条，**有调用方的只有 11 条**。旧数字高估约 4 倍。已在旧文档就地加勘误。
+
+同一份旧文档还有一处**事实错误**：称「`ssh:*` 28 条无入口 / 本仓没有 SSH 面板和终端面板」。
+实际 `SshPanel.tsx` / `SshConnectionDialog.tsx` / `AgentSshTerminal.tsx` / `BottomTerminalDock.tsx`
+**组件全在**；SSH 侧报错是 `id is required` / `Connection not found`（参数问题），
+不是通道缺失。**SSH 真缺只有 4 条**。误判根因：探针用了斜杠式 `ssh/connection/list`
+而非冒号式 `ssh:connection:list`，把「方法名写错」当成「功能缺失」。
+
+## 五、长期观察（不排期，条件满足才启动）
 | 编号 | 标题 | 状态 | 为什么挂着 | 正文 |
 |---|---|---|---|---|
 | **T-204** | 文件搜索换开源内核（摆脱 Everything 闭源寄生） | **⏸ 长期观察** | Everything 本体闭源、`es.exe` 只是查询客户端；GitHub 已有候选（Lertaro / SwiftList / SearchPC / bettergrep），但全部 2026 年新建、无一年以上维护记录，形态也不合（整包 WPF 应用，不是可嵌入库）。**判据写死在需求单里**：可嵌入形态 + 一年以上维护 + 能报索引进度，三条同时满足才启动 | [requirements/T-204.md](./requirements/T-204.md) |

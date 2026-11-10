@@ -1,5 +1,8 @@
 # Tauri 壳功能对等审查（T-173）
 
+> WARNING 2026-11-10 勘误：本文 §9.5 关于 SSH / 终端的判断是**错的**，见下方就地订正。
+> 最新全面分析见 [project-analysis-2026-11-10.md](./project-analysis-2026-11-10.md)。
+
 > 2026-11-09 · 本仓 `wishful-work`
 > 量具：`scripts/probes/subsystem-parity-check.mjs`（T-173 建）+ `ipc-gap-scan.mjs`
 > ＋ 11-09 晚补的三个真写闭环：`install-roundtrip.mjs`、`mcp-live.mjs`、`panels-runtime.mjs`
@@ -389,8 +392,23 @@ clipboard:      resolve(REPO, 'src/renderer/clipboard.html')
 
 ### 9.5 为什么这条比 SSH / 终端更值得先做
 
-SSH 28 条、终端 5 条本仓**根本没有 UI 入口**，补了也没地方点。
-这三个不一样：**UI 入口全在，用户能直接点进去看到空白**。属于「看得见的坏」。
+~~SSH 28 条、终端 5 条本仓**根本没有 UI 入口**，补了也没地方点。~~
+~~这三个不一样：**UI 入口全在，用户能直接点进去看到空白**。属于「看得见的坏」。~~
+
+> FIXME 2026-11-10 勘误：上面这段是错的。
+>
+> - **SSH / 终端面板组件全在**：`components/settings/SshPanel.tsx`、`SshConnectionDialog.tsx`、
+>   `components/terminal/AgentSshTerminal.tsx`、`BottomTerminalDock.tsx`、`LocalTerminal.tsx`，
+>   另有 `stores/ssh-store.ts`。主窗口里**点得到**。
+> - **28 条这个数字也不对**。SSH 侧错误分两类：
+>   `id is required` / `Connection not found` 属**参数问题**（通道在、校验对）；
+>   真正缺的只有 4 条：`ssh:connection:get-secrets`、`ssh:exec-output`、
+>   `ssh:fs:upload:events`、`ssh:fs:transfer:events`，加 `ssh-window:open`。
+> - **误判根因**：探针用了斜杠式 `ssh/connection/list` 而非冒号式 `ssh:connection:list`，
+>   把「方法名写错」当成了「功能缺失」。终端同理（`terminal:create` 实测 OK）。
+>
+> 结论修正：SSH / 终端**不是**「补了没地方点」，而是**能用但边界有洞**。
+> 真正「看得见的坏」现在是 `commands:load`（斜杠命令静默失败）与 `process:*` 四通道（后台进程面板）。
 
 ### 9.6 拆解建议
 

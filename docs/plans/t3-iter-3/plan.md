@@ -289,3 +289,25 @@ Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「
   与 `worker/cancel` 同一语义：控制信令不排队。`activeRequests` / 配额 / 重复 id 拒绝全部保留。
 - 校验：`tsc --noEmit` 通过、`dotnet build` 0 error、`npm test --ts-only` 81/81。
 - **两条都没有真机复现** —— 依据是代码推理，验收清单在两份需求文档里。
+
+### 3.7 全面分析复核（2026-11-10 12:20 登记）
+
+写 `docs/project-analysis-2026-11-10.md` 时，把旧文档的结论拿运行态重算了一遍。
+**产出不只是文档，还有三条欠账**：两条是把账算对之后暴露的，一条是「为什么账一直算不对」本身。
+
+| 需求 | 性质 | 根因 | 状态 |
+|---|---|---|---|
+| **T-226** | `commands:load` 整链缺失（**P0**） | 三端零实现。`bridge.rs:769` 只给 `commands:list` 兜底 `Ok(json!([]))`，**`commands:load` 连兜底都没有**；`src/runtime` 全树零匹配；sidecar 也没有。`command-loader.ts:49-53` 把异常与畸形结果统一吞成 `Command "${name}" not found` ⇒ **没实现伪装成用户打错** | 📝 已登记 |
+| **T-227** | 61 条零调用方死通道（P2） | 72 条真缺口里 61 条在 775 个 `.ts/.tsx` 里**零调用点**，只在 `channels.ts` 有个名字。补了没 UI 能触发，删了不影响操作。**点名 `shell:exec`**：它有常量但零调用，真 shell 走 agent 工具链 | 📝 已登记 |
+| **T-228** | 两个 IPC 量具判据失效（P2） | ① `ipc-runtime-gap.mjs:140-178` 只扫 C# `Register()`，**全文零处 `sidecar`** ⇒ `ssh/*`(45)+`terminal/*`(9) 在 sidecar 却全判成 X 类；壳侧占位返回不产日志，它也看不见。② `ipc-main-coverage.mjs:63` 扫已删除的 `src/main` ⇒ ENOENT 必崩 | 📝 已登记 |
+
+**为什么这轮不是「顺手记一笔」**：旧文档写「缺口 161 / 46 条有调用方」，
+实测是 **72 / 11**，高估约 4 倍。这个数字直接决定排期顺序 —— 按 46 条排和按 11 条排，
+优先级完全不同。所以 T-228（量具）比 T-227（清死名字）更值得先修。
+
+**口径校正明细**：分母 365 → 333（旧值混算了 invoke 与事件）；缺口 161 → 72（排除 34 条探针噪声）；
+有调用方 46 → 11。旧文档已就地加勘误，原文保留。
+
+**另有一处事实错误已更正**：旧文档称「本仓没有 SSH 面板和终端面板」，
+实际 `SshPanel.tsx` / `SshConnectionDialog.tsx` / `AgentSshTerminal.tsx` / `BottomTerminalDock.tsx`
+组件全在；SSH 报错是 `id is required` / `Connection not found`（参数问题），**真缺只有 4 条**。

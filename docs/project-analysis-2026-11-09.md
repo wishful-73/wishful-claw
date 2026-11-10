@@ -1,5 +1,18 @@
 # Wishful Work 全面分析
 
+> ⚠️ **本文部分结论已被推翻，先读 [project-analysis-2026-11-10.md](./project-analysis-2026-11-10.md)。**
+>
+> 2026-11-10 复核确认两处错误：
+>
+> 1. **「缺口 161 / 46 条有真实调用方」（§0）** —— 口径错。按渲染层实际声明 333 条重算，
+>    真 invoke 缺口 72 条，其中**只有 11 条有调用方**，61 条是零调用方死名字。旧数字高估约 4 倍。
+> 2. **「`ssh:*` 28 条无入口 / 没有 SSH 面板和终端面板」（§0、§4.2）** —— 事实错。
+>    `SshPanel.tsx` / `SshConnectionDialog.tsx` / `AgentSshTerminal.tsx` / `BottomTerminalDock.tsx`
+>    **组件全在**；SSH 通道的错误是「参数不对」（`id is required` / `Connection not found`），
+>    不是「通道不存在」。SSH 真缺只有 **4 条**（3 条事件 + `ssh-window:open`）。
+>
+> 其余内容（架构分层、内存实测、量具、构建）仍然有效。
+
 > 分析时间：**2026-11-09 13:10**｜分支 `dev/t3-iter-3`｜版本 `1.0.6`
 > 全部数字为本机实测，标注了来源。**事实、推断、未验证**三种性质分开写，不混。
 >
@@ -15,11 +28,11 @@
 |---|---|---|
 | Electron 退场 | `package.json` 里 0 个 electron 依赖，渲染层 0 处 `import 'electron'` | ✅ 干净 |
 | WebView 引擎 | WebView2（`webview2-com 0.39.1`），不是 Tauri 自带 wry 默认能力 | ✅ 按需选型 |
-| IPC 覆盖率 | **204 / 365 = 55.9%**，缺口 161（46 条有真实调用方） | 🟡 半数可用 |
+| IPC 覆盖率 | ~~**204 / 365 = 55.9%**，缺口 161（46 条有真实调用方）~~<br>🔁 **11-10 实测更正**：333 声明 / 193 响应 = 58.0%，真缺口 72 条，**11 条有调用方** | 🟡 见勘误 |
 | 六大主链 | 全通（Skills 41 个、插件 1 个、渠道 8 个，实测有返回） | ✅ 可用 |
 | 内存 | 空载全树 8 进程 **619.8 MB**（Private 379.5）；无 2–4 GB 暴涨（已治愈） | ✅ 无泄漏 |
 | 三个辅助子系统 | 剪贴板 ✅ / 快捷启动 ✅ / 文件搜索 ✅（本迭代刚补齐） | ✅ 已迁 |
-| 真正硬缺口 | `ssh:*` 28 条（无入口）、`terminal:*` 5 条、`mcp:*` 4 条 | 🔴 见 §5.3 |
+| 真正硬缺口 | ~~`ssh:*` 28 条（无入口）、`terminal:*` 5 条、`mcp:*` 4 条~~<br>🔁 **11-10 实测更正**：SSH 只缺 **4 条**；真硬缺口是 `commands:load`（P0）、`process:*` 4 条（P0/P1）、SSH 文件树写 5 条（P1） | 🔴 见勘误 |
 
 **一句话**：换壳这件事已经成了，剩下的是把主仓的能力一条条接完。
 
@@ -181,8 +194,21 @@ sidecar 的 `CHANNEL_SPECIFIC_METHODS` 补一个字符串就行。
 | `terminal:input` / `terminal:resize` | 2 + 2 | 本地终端 |
 | 其余 14 条 | 各 1 | mcp / browser / commands / ssh 零散 |
 
-⇒ **这 44 条里 33 条是 `ssh:*`(28) + `terminal:*`(5)**，都因为本仓没有 SSH 面板和终端面板入口。
-主窗口里点不到，所以它们不会主动报错，只在用户真去开 SSH / 终端时才炸。
+⇒ ~~**这 44 条里 33 条是 `ssh:*`(28) + `terminal:*`(5)**，都因为本仓没有 SSH 面板和终端面板入口。~~
+~~主窗口里点不到，所以它们不会主动报错，只在用户真去开 SSH / 终端时才炸。~~
+
+> ⚠️ **11-10 勘误：上面这段判断是错的。**
+>
+> - **面板存在**：`components/settings/SshPanel.tsx`、`SshConnectionDialog.tsx`、
+>   `components/terminal/AgentSshTerminal.tsx`、`BottomTerminalDock.tsx`、`LocalTerminal.tsx`，
+>   另有 `stores/ssh-store.ts`。主窗口里**点得到**。
+> - **SSH 的真实错误是参数问题，不是缺通道**：`ssh:connection:update` 回 `id is required`、
+>   `ssh:fs:mkdir` 回 `Connection not found` —— 通道在、校验对，只是没给真连接。
+> - **SSH 真缺只有 4 条**：`ssh:connection:get-secrets`、`ssh:exec-output`、
+>   `ssh:fs:upload:events`、`ssh:fs:transfer:events`（前 3 条 sidecar 未实现方法 / 事件类），
+>   加 `ssh-window:open`（壳侧无实现）。
+> - **误判根因**：探针用了斜杠式 `ssh/connection/list` 而非冒号式 `ssh:connection:list`，
+>   把「方法名写错」当成了「功能缺失」。
 
 ### 4.3 覆盖率不是越高越好
 

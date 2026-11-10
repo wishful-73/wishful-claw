@@ -2489,3 +2489,77 @@ T-224 的 `process:kill` 那条链根本没有实现 —— `process:*` 五条�
 
 **没有真机复现**，两条的依据都是代码推理。验收清单在两份需求文档里，
 建议下次真机时验：① 执行中发带图消息看队列缩略图；② agent 跑 `ping -t 127.0.0.1` 时点「停止进程」。
+
+---
+
+## 12:20 T-226 / T-227 / T-228 全面分析复核：校正缺口口径 + 登记三条欠账
+
+用户要一份「全面分析」文档。写之前先把旧文档的结论拿运行态重算了一遍，
+**发现两处硬错误**，所以这轮不只是出文档，是校正 + 补登记。
+
+### 做了什么
+
+| 项 | 内容 |
+|---|---|
+| 新文档 | `docs/project-analysis-2026-11-10.md`（25 KB）—— 全部数字取自运行中 dev 壳 PID 10008 |
+| 新探针 | `scripts/probes/caller-report.mjs` —— 缺口 × 调用方交叉，把 72 条真缺口分成「有调用方 11 / 零调用方 61」 |
+| 旧文档勘误 | `project-analysis-2026-11-09.md`（纯 LF，3 处就地打叉）与 `tauri-parity-audit.md`（纯 CRLF，§9.5 订正 + 头部横幅） |
+| 新需求单 | `T-226.md` / `T-227.md` / `T-228.md` |
+
+### 口径校正：72 条真缺口里只有 11 条有调用方
+
+旧文档 §0 写「204 / 365 = 55.9%，缺口 161（46 条有真实调用方）」。重算结果：
+
+| 指标 | 旧文档 | 本轮实测 | 差异原因 |
+|---|---:|---:|---|
+| 分母 | 365 | **333** | 旧值把 invoke(351) + 事件(55) 混算；333 是 `channels.ts` 实际声明数 |
+| 有响应 | 204 | **193**（重跑一次为 194，属 `git:*` 抖动） | 口径不同，代码未变 |
+| 覆盖率 | 55.9% | **58.0%** | 分子分母同时校正 |
+| 真缺口 | 161 | **72** | 排除 34 条「实为事件」的探针噪声 |
+| 其中**有调用方** | 46 | **11** | 61 条是零调用方的死名字 |
+
+**高估约 4 倍。** 真正影响日常使用的缺口是 11 条，不是 46 条。
+
+### 事实纠错：SSH 面板一直都在
+
+旧文档称「`ssh:*` 28 条无入口 / 本仓没有 SSH 面板和终端面板」，并据此把它们判成「补了也没地方点」。
+
+实际组件全在：`components/settings/SshPanel.tsx`、`SshConnectionDialog.tsx`、
+`components/terminal/AgentSshTerminal.tsx`、`BottomTerminalDock.tsx`、`LocalTerminal.tsx`，
+另有 `stores/ssh-store.ts`。
+
+SSH 通道的报错是 **`id is required` / `Connection not found`** —— 参数问题，不是通道缺失。
+**SSH 真缺只有 4 条**：`ssh:connection:get-secrets`、`ssh:exec-output`、
+`ssh:fs:upload:events`、`ssh:fs:transfer:events`，加 `ssh-window:open`。
+
+误判根因：探针用了斜杠式 `ssh/connection/list` 而非冒号式 `ssh:connection:list`，
+把「方法名写错」当成了「功能缺失」。
+
+### 新登记三条
+
+| 编号 | 标题 | 级别 | 要点 |
+|---|---|---|---|
+| **T-226** | `commands:load` 整链缺失，斜杠命令静默失败 | **P0** | 三端零实现；`bridge.rs:769` 只给 `commands:list` 兜底 `[]`，`load` 连兜底都没有；`command-loader.ts:53` 把「没实现」伪装成「命令不存在」 |
+| **T-227** | 61 条零调用方死通道 | P2 | 61 条分布：`souls:*`6 / `sync:*`7 / `plugin:sessions:*`7 / `plugin:stream:*`4 / `plugin:feishu:*`12 / `plugin:weixin:*`2 / `commands:manage-*`4 / `agents:manage-*`3 / 其余 16 |
+| **T-228** | 两个 IPC 量具判据失效 | P2 | `ipc-runtime-gap.mjs` 只扫 C#、全文零处 `sidecar`，`ssh/*`(45)+`terminal/*`(9) 全被误判；`ipc-main-coverage.mjs:63` 扫已删除的 `src/main` ⇒ ENOENT 必崩 |
+
+### 顺带查实的运行态数据
+
+| 项 | 实测值 |
+|---|---|
+| 六条主链 | `six-chains-runtime.mjs 9334` → **26/26** |
+| 数据库 | 6 项目 / 58 会话，读写正常 |
+| 全树内存 | 8 进程 **976.5 MB**（不含 dev vite）；renderer 单进程 **381.1 MB** 占 39% |
+| worker 泄漏 | `recycled` 两次采样均为 **277.9 MB**，一字节没动 ⇒ 无泄漏 |
+| LOH | 25.0 MB / frag 5.1 MB，对比 11-05 的 `frag=406.7 MB` 未复现 |
+
+### 验证
+
+| 项 | 结果 |
+|---|---|
+| `check-mojibake.mjs` | 2600 文件通过（无乱码 / 无 BOM / 无混合换行） |
+| `check-doc-ids.mjs` | 227 编号 / 缺失 0 |
+| 换行纯度 | `project-analysis-2026-11-10.md` 纯 LF；`tauri-parity-audit.md` 补后 CRLF=862/孤立LF=0；`raw-requirements.md` 补后 CRLF=104/孤立LF=0 |
+
+**没有改任何产品代码。** 这轮是「把账算对」，不是「修功能」。
+下一步建议按新文档 §10 的优先级：`commands:load` → `process:*` → SSH 文件树写。

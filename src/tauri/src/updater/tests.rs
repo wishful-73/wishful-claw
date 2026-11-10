@@ -1,4 +1,6 @@
-    use super::*;
+    use super::check::release_page_url;
+    use super::state::Inner;
+    use serde_json::json;
 
     #[test]
     fn non_update_channels_are_not_claimed() {

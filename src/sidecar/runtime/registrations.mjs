@@ -1,0 +1,131 @@
+/**
+ * 把各个域的方法表合并进 `runtimeHandlers`。
+ *
+ * 拆自 `runtime.mjs`（T-239）。三块合并的顺序无所谓（键不重叠），但
+ * **必须在 `startBridge` 之前**跑完。
+ */
+
+import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handlers'
+import { mcpHandlers } from '../../host/mcp/mcp-runtime'
+import { sshHandlers } from '../../host/ssh/ssh-runtime'
+import { terminalHandlers } from '../../host/terminal/terminal-runtime'
+import { runtimeHandlers } from './handlers.mjs'
+
+/**
+ * 渠道特定工具（T-160）。
+ *
+ * 14 条全部落在 `plugin:feishu:*` 与 `plugin:weixin:*` 两个前缀下，主仓
+ * 由一个入口分发（`channel-handlers.ts::executeChannelSpecificPluginTool`，
+ * 按前缀转给 `executeFeishuChannelTool` / `executeWeixinChannelTool`）。
+ *
+ * 所以这里不写 14 个函数体，只把 14 个 key 注册到同一条分发上 —— 主仓将来
+ * 加第 15 条（比如 `plugin:feishu:recall`）只要补一个字符串，不用改逻辑。
+ *
+ * ## 为什么不能让壳自己实现
+ *
+ * 这 14 条要的是**已启动的长连接**（飞书 WebSocket、微信会话），而长连接在
+ * sidecar 里。壳只持有 worker 数据，没有渠道会话，硬实现等于重写一遍渠道层。
+ *
+ * ## 为什么这块不能照抄 `plugin:exec`
+ *
+ * `plugin:exec` 只做 `sendMessage`/`replyMessage` 四个动作（
+ * `executePluginAction`），覆盖不到多媒体图片、@提及、加急、多维表格 ——
+ * 那些是**平台特有 API**，走的是另一套 handler。
+ */
+const CHANNEL_SPECIFIC_METHODS = [
+  // 飞书：多媒体与协作
+  'plugin:feishu:send-image',
+  'plugin:feishu:send-file',
+  'plugin:feishu:send-mention',
+  'plugin:feishu:send-urgent',
+  'plugin:feishu:list-members',
+  // 飞书：多维表格
+  'plugin:feishu:bitable:list-apps',
+  'plugin:feishu:bitable:list-tables',
+  'plugin:feishu:bitable:list-fields',
+  'plugin:feishu:bitable:get-records',
+  'plugin:feishu:bitable:create-records',
+  'plugin:feishu:bitable:update-records',
+  'plugin:feishu:bitable:delete-records',
+  // 微信：多媒体
+  'plugin:weixin:send-image',
+  'plugin:weixin:send-file'
+]
+
+// 注册推迟到 `runtimeHandlers` 定义之后 —— `const` 有 TDZ，
+// 在这里直接写 `runtimeHandlers[...]` 会在模块加载时抛
+// `Cannot access 'runtimeHandlers' before initialization`。
+// 实际注册见文件末尾 \`registerChannelSpecificHandlers()\`。
+
+// ── 渠道特定工具注册（T-160）─────────────────────────────────
+
+/**
+ * 把 14 条 `plugin:feishu:*` / `plugin:weixin:*` 注册进方法表。
+ *
+ * ## 键名为什么要把冒号换成斜杠
+ *
+ * 方法表这一层用的是**斜杠**（`plugin/exec`、`plugin/feishu/install-start`），
+ * 而 IPC 通道名是**冒号**（`plugin:exec`、`plugin:feishu:install-start`）。
+ * 壳侧转发时统一做这个替换（`channel.rs::runtime_channel_tool`），
+ * 这里保持一致，别在两边各写一套映射。
+ *
+ * 传给 `executeChannelSpecificPluginTool` 的仍是**冒号原样** ——
+ * 主仓那个函数按 `plugin:feishu:` 前缀分流，喂斜杠它认不出来。
+ */
+function registerChannelSpecificHandlers() {
+  for (const channel of CHANNEL_SPECIFIC_METHODS) {
+    const method = channel.replace(/:/g, '/')
+    runtimeHandlers[method] = async (params) => {
+      try {
+        return await executeChannelSpecificPluginTool(channel, params ?? {})
+      } catch (error) {
+        const message = error?.message ? String(error.message) : String(error)
+        process.stderr.write(`[${channel}] 失败: ${message}\n`)
+        return { error: message }
+      }
+    }
+  }
+}
+
+registerChannelSpecificHandlers()
+
+// ── MCP 运行时（T-178）──────────────────────────────────────
+
+/**
+ * 12 条 `mcp/*` 由 `src/host/mcp/mcp-runtime.ts` 提供，这里只做合并。
+ *
+ * 键已经是斜杠风格（`mcp/connect`），与壳侧 `channel.rs` 的
+ * `channel.replace(':', "/")` 一致 —— 不需要再转换一次。
+ */
+Object.assign(runtimeHandlers, mcpHandlers)
+
+// ── SSH 域（T-181）─────────────────────────────────────────
+
+/**
+ * 45 条 `ssh/*`（连接 CRUD + exec + 分组/会话 stub + 15 条 SFTP 文件操作）。
+ *
+ * 与 MCP 同一形态：`src/host/ssh/ssh-runtime.ts` 已经把冒号全部换成斜杠
+ * （`ssh:fs:list-dir` → `ssh/fs/list-dir`），这里只做合并，不再转换 ——
+ * 两边各写一套映射迟早会漂。
+ */
+Object.assign(runtimeHandlers, sshHandlers)
+
+// ── 终端域（T-182）─────────────────────────────────────────
+
+/**
+ * 9 条 `terminal/*`：正向 6 条（create / input / resize / kill / get / list）
+ * + 反向 3 条（start / read / stop，agent 的 `Terminal` 工具用）。
+ *
+ * 与 MCP / SSH 同一形态：`src/host/terminal/terminal-runtime.ts` 已经把冒号
+ * 换成斜杠，这里只合并。
+ *
+ * ## 事件不走这张表
+ *
+ * `terminal:output` / `terminal:exit` / `terminal:created` 是**事件**，不是调用 ——
+ * `terminal-handlers.ts` 里走 `safeSendMessagePackToWindow`，打包时被
+ * `window-ipc-alias` 换成 `window-ipc-shim.mjs` 的 `emitEvent`，变成
+ * `{kind:"event"}` 帧推给壳。所以这张表里**看不到**这三条，别以为没接上。
+ */
+Object.assign(runtimeHandlers, terminalHandlers)
+
+export { runtimeHandlers }

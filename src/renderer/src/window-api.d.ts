@@ -85,10 +85,6 @@ declare global {
       teamRuntimeGetSnapshot: <T = unknown>(args: Record<string, unknown>) => Promise<T | null>
       teamRuntimeUpdateMember: (args: Record<string, unknown>) => Promise<{ success: true }>
       teamRuntimeUpdateManifest: (args: Record<string, unknown>) => Promise<{ success: true }>
-      shell: {
-        openExternal: (url: string) => Promise<void>
-        showItemInFolder: (path: string) => Promise<void>
-      }
       /**
        * S-243：录音采集。采集与重采样在渲染端（`AudioContext({ sampleRate: 16000,
        * channelCount: 1 })`），主进程只落 wav。分段缺省 30 s，每落满一段经

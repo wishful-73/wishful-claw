@@ -1,4 +1,6 @@
     use super::*;
+    use super::monitor::{should_sample, PANEL_WARM_MILLIS};
+    use super::tree::classify;
 
     fn cmd(line: &str) -> Vec<String> {
         line.split_whitespace().map(|s| s.to_string()).collect()

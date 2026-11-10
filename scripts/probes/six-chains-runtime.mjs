@@ -221,7 +221,57 @@ if (mcpId) {
   await probe('invoke', 'mcp', 'mcp:all-servers-info', null)
   await probe('invoke', 'mcp', 'mcp:list-tools', { id: mcpId })
 } else {
-  console.log('  （没有已配 MCP server，运行时层无法验证——这本身是个待办，见文档）')
+  // 没有已配 server 时不再跳过 —— 自己拉一个最小 stdio MCP server 现验。
+  //
+  // 上一版这里只打印「无法验证」，等于把整块能力留在盲区：mcp:list 能返回，
+  // 不代表能连、能列工具、能调工具。T-232 用 scripts/probes/mcp-echo-server.mjs
+  // 手工验通了，这里把它固化成每次都能跑的探针。
+  //
+  // 三个约束：
+  //   ① 用带 `__probe__` 前缀的临时 id，跑完必删（finally 兜住，中途抛也不留垃圾）；
+  //   ② 只验读操作 + 一次 tools/call（echo 是纯函数，无副作用）；
+  //   ③ 失败要如实判失败，不能因为「是探针自己起的」就放宽。
+  const PROBE_ID = '__probe__mcp_runtime'
+  const serverPath = new URL('./mcp-echo-server.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  const cleanup = () =>
+    evalJs(`(async()=>{try{await window.api.invoke('mcp:disconnect',{id:${JSON.stringify(PROBE_ID)}})}catch(e){};try{await window.api.invoke('mcp:remove',${JSON.stringify(PROBE_ID)})}catch(e){};return true})()`)
+
+  await cleanup() // 上一次若崩在中途，先清干净
+  try {
+    const added = await evalJs(
+      `(async()=>{try{return await window.api.invoke('mcp:add',{id:${JSON.stringify(PROBE_ID)},name:'__ProbeEcho',transport:'stdio',command:'node',args:[${JSON.stringify(serverPath)}],enabled:true,createdAt:Date.now()})}catch(e){return {error:String(e&&e.message?e.message:e)}}})()`
+    )
+    if (!added || added.error || added.success === false) {
+      console.log(`  ⚠️ 临时 MCP server 注册失败，运行时层仍未验证：${JSON.stringify(added)}`)
+    } else {
+      await probe('invoke', 'mcp', 'mcp:connect', { id: PROBE_ID })
+      // status 必须真的是 connected，不能只看「有返回」
+      await probe('invoke', 'mcp', 'mcp:status', { id: PROBE_ID }, (v) =>
+        v === 'connected' ? true : { ok: false, note: `期望 connected，实得 ${JSON.stringify(v)}` }
+      )
+      await probe('invoke', 'mcp', 'mcp:list-tools', { id: PROBE_ID }, (v) =>
+        Array.isArray(v) && v.length === 2 && v.every((t) => t && typeof t.name === 'string')
+          ? true
+          : { ok: false, note: `期望 2 个具名工具，实得 ${Array.isArray(v) ? v.length : typeof v}` }
+      )
+      // 真调一次工具。echo 是纯函数，返回原样文本 —— 结果可精确断言。
+      await probe('invoke', 'mcp', 'mcp:call-tool', { id: PROBE_ID, toolName: 'echo', arguments: { text: 'probe-ok' } }, (v) => {
+        const txt =
+          v && v.result && Array.isArray(v.result.content)
+            ? v.result.content.map((c) => c && c.text).filter(Boolean).join('')
+            : ''
+        return txt === 'probe-ok' ? true : { ok: false, note: `期望回显 probe-ok，实得 ${JSON.stringify(v).slice(0, 120)}` }
+      })
+    }
+  } finally {
+    // 无论成败都清掉 —— 绝不把探针配置留在用户环境里。
+    // 判定必须放在清理**之后**：先读再清，读到的永远是探针自己那一条，恒等于 1。
+    await cleanup()
+    const left = await evalJs(
+      `(async()=>{try{const l=await window.api.invoke('mcp:list',null);return Array.isArray(l)?l.filter(s=>s&&s.id===${JSON.stringify(PROBE_ID)}).length:-1}catch(e){return -1}})()`
+    )
+    if (left !== 0) console.log(`  ⚠️ 探针配置未清理干净，残留 ${left} 条`)
+  }
 }
 
 // ── 7. 设置 / 系统 ────────────────────────────

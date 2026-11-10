@@ -158,6 +158,7 @@ git ls-remote --heads origin                                          → 失败
 | `terminal` | `terminal:list` | ✅ 带 buffer |
 | `ssh` | `ssh:connection:list` | ✅ 返回连接数组 |
 | `mcp` | `mcp:list` | ✅ `[]` |
+| `mcp` | `connect` / `status` / `list-tools` / `call-tool` | ✅ **端到端通**，见 §3.3 |
 | `extension` | `extension:list` | ✅ |
 | `plugin` | `plugin:list` | ✅ |
 | `skills` | `skills:list` | ✅ |
@@ -176,6 +177,30 @@ git ls-remote --heads origin                                          → 失败
 | 终端面板 | `components/terminal/BottomTerminalDock.tsx`、`LocalTerminal.tsx` | ✅ 组件在，通道通 |
 | SSH 面板 | `components/settings/SshPanel.tsx`、`SshConnectionDialog.tsx` | ✅ **组件存在** |
 | SSH 终端 | `components/terminal/AgentSshTerminal.tsx` | ✅ 组件存在 |
+
+### 3.3 MCP 运行时层：端到端已通（T-232，本轮新验）
+
+之前一直是盲区 —— `mcp:list` 能返回，但**「能连 / 能列工具 / 能调工具」从来没验过**。
+卡在「本机没有 MCP server」，网上下载又要联网 + 引外部依赖。
+
+**换思路解决**：MCP 就是 JSON-RPC over stdio，手写 90 行最小 server 就能验完。
+新增 `scripts/probes/mcp-echo-server.mjs`（零依赖），先脱壳自测协议合规，再接壳。
+
+| 步骤 | 通道 | 结果 |
+|---|---|---|
+| 连接 | `mcp:connect` | ✅ `{"success":true}` |
+| 状态 | `mcp:status` | ✅ `"connected"` |
+| 列工具 | `mcp:list-tools` | ✅ 2 个工具，`inputSchema` 完整 |
+| 调工具 | `mcp:call-tool add(2,40)` | ✅ `42` |
+| 调工具 | `mcp:call-tool echo('hello')` | ✅ `hello` |
+| 断开 / 删除 | `mcp:disconnect` / `mcp:remove` | ✅ 子进程回收，`list` 回到 `[]` |
+
+**反向验证也做了**：用 `cmd /c echo`（不是 MCP server）得到
+`MCP error -32000: Connection closed` —— 这个**失败**恰好证明链路是真的
+（真起进程、真发 `initialize`、对方不合规就如实报错），不是硬编码返回 `connected`。
+
+**未覆盖**：`sse` / `streamable-http` 传输、`read-resource`、`get-prompt`、
+`refresh-capabilities`。属覆盖广度，不是能力缺失。详见 `requirements/T-232.md`。
 
 ---
 

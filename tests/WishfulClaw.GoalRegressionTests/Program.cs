@@ -56,6 +56,7 @@ internal static partial class Program
             RunContextCapSuite();
             RunSandboxSuite();
             RunSandboxPromptSuite();
+            RunReadToolPromptSuite();
             RunBomPolicySuite();
             RunMemoryHotWriteSuite();
             RunImageContentSuite();

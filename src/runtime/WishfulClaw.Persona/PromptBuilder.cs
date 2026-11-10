@@ -302,6 +302,12 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
 <tool_calling>
 - Core tool categories, in the order they are presented. Prefer the narrowest tool that directly matches the operation.
 {categoryLines}
+- Reading is done with the file tools, not with Bash: `Read` to look at a file (`cat`, `Get-Content`,
+  `head`, `tail`), `Grep` to search inside files (`grep`, `Select-String`, `rg`), `Glob` to find files
+  by name (`ls`, `Get-ChildItem`, `find`), `LS` to list a directory. Reach for Bash only when you need
+  to *run* something — builds, tests, git, package managers, scripts — not to read, search or list files.
+  The file tools take paths relative to the project working folder and return line numbers, which Bash
+  output does not.
 - Everything outside this core set (browser, task, web, project, ask-user, widget, cron, desktop, …) is NOT in your direct tool list. Reach it through the `use_capability` proxy: `action="list"` to find it, then `action="call"` with `capability_id` (e.g. `builtin:ToolName`) and the arguments in `arguments`. Check the proxy before telling the user a capability is unavailable.
 - State what you are about to do in one sentence before calling tools, and what you found in one sentence after. Never call tools silently.
 - Batch independent tool calls in the same assistant turn; keep them sequential only when they depend on each other.
@@ -331,7 +337,7 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
 - SSH connection ID: `{sshConnectionId}`{cwdLine}
 - Bash commands default to the remote server; you do not need to pass `sshConnectionId`.
 - Pass `"local": true` in the Bash call to run on the local machine instead.
-- File tools (LS, Read, Write, Edit, Glob, Grep) only ever touch the LOCAL filesystem. Do not offer them for remote paths — use Bash (`cat`, `grep`, `sed`, …) for remote file work.
+- File tools (LS, Read, Write, Edit, Glob, Grep) only ever touch the LOCAL filesystem. Do not offer them for remote paths — use Bash (`cat`, `grep`, `sed`, …) for remote file work. The rule above about preferring the file tools applies to local paths only.
 - The working folder `{workingFolder}` is a remote path and is the default cwd.
 - Command output is already shown to the user in the terminal panel; do not paste it back.
 </ssh_capability>
@@ -353,7 +359,7 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
         return $"""
 ## Project
 - Working Folder: `{workingFolder}`
-All relative paths should be resolved against this folder. Use this as the default cwd for terminal commands run via the Bash tool.
+All relative paths should be resolved against this folder — this is both the default cwd for Bash commands and the path base for the file tools (LS, Read, Write, Edit, Glob, Grep), so a relative path works there too without building an absolute one.
 - Scratch notes, briefs and other temporary documents belong in `{WishfulClawDataDir.ProjectDirName}/notes/`, not loose in the project tree.
 """;
     }

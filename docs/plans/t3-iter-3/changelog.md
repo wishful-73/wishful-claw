@@ -2714,3 +2714,138 @@ sidecar 只命中 MIME 表）。补壳侧路由只是让一条永远不会有调
 **0 条有调用方**。剩 84 条里本仓渲染层真在调的只有 6 条（`process:kill/write/list`、
 `browser:*-cookies`、`commands:load`），**主仓也没实现** —— 分别是 T-225 / T-206 / T-226，
 全部已复核为上游继承的死通道。
+
+---
+
+## 17:05 T-040 端到端验证通过：容量闸与时间闸都真触发了
+
+从 11-05 起一直挂着的账：「`SelectEvictions` 是纯函数 28 条回归全绿，但**真实 worker 里一次都没真触发过**」。
+本轮把它验完了。
+
+### 怎么验的
+
+用环境变量把两个闸都压到秒级，再用探针造会话：
+
+```powershell
+$env:WISHFUL_CLAW_SESSION_IDLE_MS="60000"      # 默认 2 小时
+$env:WISHFUL_CLAW_SESSION_MAX_RETAINED="2"     # 默认 8
+npm run dev:tauri
+```
+
+壳启动日志确认两条覆盖都生效（`SessionConversationManager` 打的，T-138 那条）。
+
+### 第一次跑：什么日志都没有
+
+探针第一版只调 `db/sessions-create` 建会话，然后 `agent/restore-session`，**日志里一条淘汰都没有**，
+`restored.count` 全是 0。
+
+原因：`restore-session` 在 `SessionRestoreTools.cs:84` 有一句「no messages for session=…」直接返回，
+**根本没走到 `GetOrCreate`**（第 95 行）。没进字典 ⇒ 没有可淘汰的东西。
+
+**这是我自己的探针写错了，不是产品 bug。** 差的是 `db/messages-add` 的 `id` 字段 ——
+`ReadMessageInput`（`DbMessageTools.cs:129`）要求 `id`/`sessionId`/`role` 三个必填，
+少一个就抛 `Missing required field: id`，写库静默失败。
+
+### 第二次跑：两个闸都打出来了
+
+补上 `id` 之后，`count: 1`，日志逐条对上：
+
+```
+[WARN] session conversation evicted key=t040-probe-...-0 resident=2 reason=capacity (T-040)
+[WARN] session conversation evicted key=t040-probe-...-1 resident=2 reason=capacity (T-040)
+[WARN] session conversation evicted key=t040-probe-...-2 resident=2 reason=capacity (T-040)
+[WARN] session conversation evicted key=t040-probe-...-3 resident=2 reason=capacity (T-040)
+```
+
+6 个会话、`MAX_RETAINED=2` ⇒ 淘汰前 4 个。`resident=2` 是淘汰**后**的驻留数，
+最后剩 3 条（上限 2 + 当前正在建的这条）。
+
+等 65 秒（越过 60s 阈值）再打一次：
+
+```
+[WARN] session conversation evicted key=t040-probe-...-4 resident=1 reason=idle (T-040)
+[WARN] session conversation evicted key=t040-probe-...-5 resident=0 reason=idle (T-040)
+```
+
+**`reason=idle` 是这一条的关键** —— 它证明时间闸也在走，且 `resident` 逐条递减（1 → 0），
+淘汰是真删，不是只打一行日志。
+
+### 这条验证的价值
+
+之前 28 条单测只能证明 `SelectEvictions` 这个**纯函数**算得对，证明不了三件真实链路的事：
+
+| 单测证明不了 | 这次实测 |
+|---|---|
+| `Sweep` 真的被 `GetOrCreate` 调到 | ✅ 每次建会话都触发 |
+| 环境变量真的覆盖进了运行时阈值 | ✅ 启动日志逐字确认 |
+| 淘汰是真从字典删，不是只记一笔 | ✅ `resident` 逐条递减 |
+
+### 顺手记一个探针陷阱
+
+`agent/restore-session` **在会话无消息时提前返回，不建字典条目**。想用它造「驻留会话」必须先写消息。
+下一轮谁再写这类探针，别重复踩。
+
+---
+
+## 17:10 T-237 实施：把 Read 写进提示词，而不是继续指望模型自己发现
+
+兄弟 11-10 14:54 的原话：「agent 读取文件都喜欢用命令，而不是用我们的工具」。
+诊断在 T-237 前六节，结论是**工具全通、提示词里根本没出现 `Read` 这个词**。
+
+### 三处改动
+
+`PromptBuilder.cs`：
+
+1. `<tool_calling>` 段加一条：点名 `Read` / `Grep` / `Glob` / `LS`，逐条对照 Bash 习惯
+   （`cat`/`Get-Content`、`grep`/`Select-String`、`ls`/`Get-ChildItem`），边界写成
+   「只在要**运行**东西时才用 Bash」，并给出两条正向收益（相对路径可用、返回行号）。
+2. Project 段：「这是 Bash 的默认 cwd」扩成「**既是** cwd **也是**文件工具的路径基准」。
+   原句只提 Bash，模型自然结论是「用文件工具得自己拼绝对路径」，而 Bash 相对路径零风险 ⇒ 理性选 Bash。
+3. SSH 段：那条规则后面补「只对本地路径成立」。
+
+### 第 3 条为什么非加不可
+
+容易漏：`BuildProjectContext` 在 SSH 会话下**整段不渲染**（走另一条 `Remote Working Folder` 分支），
+但 `<tool_calling>` 是**无条件渲染**的。不补限定的话，SSH 会话里模型会同时读到
+「读文件请用 Read」和「Read 只碰本地」，然后去 Read `/srv/app/xxx` —— **必然失败**。
+这样一个「改进」在 SSH 场景下就是净负收益。
+
+### 方案 B 没按原样做
+
+原方案是「让 `ToolCategoryCatalog` 的描述带上运行时工具名」。**没做**：
+
+- 要改 `PromptBuilder.Build()` 签名 + `SystemPromptCache.ComputeKey` + 想清楚工具集变化要不要重建缓存。
+  这是独立一刀，混进来会让「改文案」变成「改缓存语义」。
+- 更要紧的是：这六个工具名**本来就是稳定的**，硬编码比动态生成更能保证提示词字节稳定。
+  动态生成反而随注册顺序抖动，伤前缀缓存。
+
+### 验证
+
+新增 `Program.ReadToolPrompt.cs`，**10 条断言**全部走真实 `PromptBuilder.Build()`：
+
+```
+PASS: <tool_calling> 必须点名 `Read` …
+PASS: <tool_calling> 必须点名 `Grep` …
+PASS: <tool_calling> 必须点名 `Glob` …
+PASS: <tool_calling> 必须点名 `LS` …
+PASS: 缺少与 Bash 习惯的逐条对照 `Get-Content` …
+PASS: Project 段必须说明工作目录也是文件工具的路径基准 …
+```
+
+其中一条是**反向**的：`本地会话不该出现 "applies to local paths only"` ——
+它挡的是「把 SSH 限定语无条件写进 `<tool_calling>`」这种改法，那会让本地会话白多一句噪音。
+
+`Goal regression tests passed: 386`（改前 376）。`dotnet build` 0 警告。
+`check-file-size` **55/55/0/0**、`check-mojibake` 2715 文件全清洁。
+
+### 一个必须提醒的口径
+
+`SystemPromptCache.ComputeKey` **没有改**，所以**老会话仍会命中旧提示词**。
+要看效果必须**新建会话**。这不是 bug —— 提示词内容变了却没改 key，等于放弃已有的缓存命中，
+那才是真正的浪费。新会话自然拿到新提示词，老会话保持原样，两不相干。
+
+### 真机判据（只能兄弟看）
+
+新开会话问「看下 T-236 的内容」，看首个工具调用是 `Read` 还是 `Get-Content`。
+这条脚本造不出来，只能真人观察。**模型可能仍选 Bash** —— 训练偏好不是一句提示词能盖掉的。
+这次治的是「提示词里连这个词都不出现」这个前置障碍，不保证行为一定翻转。

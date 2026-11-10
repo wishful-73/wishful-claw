@@ -3032,7 +3032,7 @@ node scripts/probes/ipc-gap-verify.mjs
 
 ---
 
-## 19:05 T-243 C# 测试链自 T-219 起编译失败：整条链路 0 通过
+## 18:21 T-243 C# 测试链自 T-219 起编译失败：整条链路 0 通过
 
 本轮跑 `npm test` 做全量回归，第一步就断了：
 
@@ -3070,7 +3070,7 @@ npm run ci:checks   → 81/81 TS + 门禁通过 + typecheck node/web/test 全 ex
 
 ---
 
-## 19:40 T-243 根因治理：provider 清单一致性门禁 + 补齐 3 个漏扫 provider
+## 18:27 T-243 根因治理：provider 清单一致性门禁 + 补齐 3 个漏扫 provider
 
 T-243 只删两行是治症状。加机器闸 `scripts/check-provider-parity.mjs`
 （`npm run check:provider-parity`，已挂进 `ci-checks.mjs`，`always: true`）：
@@ -3110,7 +3110,7 @@ npm run ci:checks                        → 门禁通过（含新步骤），TS
 
 ---
 
-## 20:05 T-244 `check-mojibake.mjs` 从未进过仓库
+## 18:31 T-244 `check-mojibake.mjs` 从未进过仓库
 
 做完 T-243 顺手核「还有没有别的脚本也没进仓库」，撞上一条更狠的：
 
@@ -3153,3 +3153,36 @@ package.json 临时加 `"check:tmp-fake": "node scripts/__nope__.mjs"` → exit 
 `.gitignore` 白名单 = 一份必须人记的清单 = 一定会漏。凡「本机绿、clone 红」这类缺陷，
 都要问一句「有没有不依赖人的机器判据」。这条和 T-243 是同一个毛病的两个面：
 **镜像清单和手工白名单都必须有门禁。**
+
+---
+
+## 18:35 长挂机采样器抗抖动（18:28 那次只跑了 4 行就死了）
+
+raw-requirements 里挂了很久的一条：**长时间挂机 LOH 是否重新堆积 / T-040 空闲淘汰有没有真触发**，
+从 11-07 起一直没验。18:28 起了一轮 4 小时采样，结果 CSV 只有 18:28~18:31 四行 ——
+采样器自己没了，`mem-dev-idle.csv` 停在那里，看着像「采样跑完了」。
+
+### 根因
+
+`long-run-sampler.mjs` 主循环**没有 try/catch**。`snapshotCdp()` 内部虽然把连接错误包成了
+`{err:'connect'}` / `{err:'eval'}`，但循环体里其余任何一次异常（`appendFileSync`、
+`Runtime.getHeapUsage` 超时后的连锁、`snapshotTree` 的 JSON 解析）都会直接冒到顶层，
+node 进程退出。**4 小时的窗口，被一次抖动清零。**
+
+### 修
+
+1. 单轮包 `try/catch`，失败时往 CSV 写一行 `ERR:<原因>` 占位 ——
+   这样能区分「这一轮真采过但失败了」和「进程早就死了」，不会再有「看起来采完了」的假象。
+2. catch 里清 `conn = null`，下一轮强制重连；否则会每轮撞同一个坏连接。
+3. `sleep` 提到 try 外面，异常轮也照常等完整间隔，避免抖动时狂刷日志。
+
+### 验证
+
+```text
+node scripts/probes/long-run-sampler.mjs --port 9334 --interval 5 --hours 0.01
+  → 6 轮全部正常，tree 713MB(8p) / managed 10.2MB / recycled 33.3MB 稳定
+  → 结束语「结束：6 轮」
+```
+
+随后重起一轮真采样：`--interval 60 --hours 4 --out .wishful-claw/tmp/mem-idle-r2.csv`。
+老的 `mem-dev-idle.csv`（4 行）留着当对照，别删。

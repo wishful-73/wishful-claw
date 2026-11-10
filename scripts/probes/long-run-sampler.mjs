@@ -242,53 +242,73 @@ console.log(`[sampler] port=${PORT} interval=${INTERVAL}s hours=${HOURS} out=${O
 
 while (Date.now() < endAt) {
   round++
-  const tree = snapshotTree()
-  const cdp = await snapshotCdp()
-  const w = cdp.worker || {}
-  const h = cdp.heap || {}
-  const now = new Date()
-  const notes = []
-  if (!tree) notes.push('no-tree')
-  if (cdp.err) notes.push(cdp.err)
-  if (!cdp.worker && !cdp.err) notes.push('no-worker')
+  // 单轮失败不许结束整条采样。2026-11-10 实测：18:28 起跑，CSV 只留下 18:28~18:31 四行
+  // 就再无新行 —— 4 小时窗口里一次抖动把进程带走，前面全白跑，而且看起来像「采样完了」。
+  try {
+    const tree = snapshotTree()
+    const cdp = await snapshotCdp()
+    const w = cdp.worker || {}
+    const h = cdp.heap || {}
+    const now = new Date()
+    const notes = []
+    if (!tree) notes.push('no-tree')
+    if (cdp.err) notes.push(cdp.err)
+    if (!cdp.worker && !cdp.err) notes.push('no-worker')
 
-  const row = [
-    now.toTimeString().slice(0, 8),
-    now.toISOString(),
-    tree?.rootPid ?? '',
-    tree?.count ?? '',
-    mb(tree?.ws),
-    mb(tree?.priv),
-    mb(w.workingSetBytes),
-    mb(w.managedBytes),
-    mb(w.heapBytes),
-    mb(w.fragmentedBytes),
-    mb(w.largeObjectHeapBytes),
-    mb(w.totalAllocatedBytes),
-    w.totalAllocatedBytes != null && w.managedBytes != null
-      ? mb(w.totalAllocatedBytes - w.managedBytes)
-      : '',
-    w.sessionCount ?? '',
-    mb(h.usedSize),
-    mb(h.totalSize),
-    notes.join('|')
-  ].join(',')
-  appendFileSync(OUT, row + '\n', 'utf8')
+    const row = [
+      now.toTimeString().slice(0, 8),
+      now.toISOString(),
+      tree?.rootPid ?? '',
+      tree?.count ?? '',
+      mb(tree?.ws),
+      mb(tree?.priv),
+      mb(w.workingSetBytes),
+      mb(w.managedBytes),
+      mb(w.heapBytes),
+      mb(w.fragmentedBytes),
+      mb(w.largeObjectHeapBytes),
+      mb(w.totalAllocatedBytes),
+      w.totalAllocatedBytes != null && w.managedBytes != null
+        ? mb(w.totalAllocatedBytes - w.managedBytes)
+        : '',
+      w.sessionCount ?? '',
+      mb(h.usedSize),
+      mb(h.totalSize),
+      notes.join('|')
+    ].join(',')
+    appendFileSync(OUT, row + '\n', 'utf8')
 
-  if (round === 1) baseline = { ws: tree?.ws, managed: w.managedBytes, loh: w.largeObjectHeapBytes, recycled: w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null }
+    if (round === 1) baseline = { ws: tree?.ws, managed: w.managedBytes, loh: w.largeObjectHeapBytes, recycled: w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null }
 
-  if (round % 10 === 1 || round <= 3) {
-    const dWs = baseline?.ws && tree?.ws ? ` Δtree=${mb(tree.ws - baseline.ws)}MB` : ''
-    const dMg = baseline?.managed != null && w.managedBytes != null ? ` Δmanaged=${mb(w.managedBytes - baseline.managed)}MB` : ''
-    const recycled = w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null
-    const dRc = baseline?.recycled != null && recycled != null ? ` Δrecycled=${mb(recycled - baseline.recycled)}MB` : ''
-    console.log(
-      `[${now.toTimeString().slice(0, 8)}] #${round} tree=${mb(tree?.ws) ?? '—'}MB(${tree?.count ?? '—'}p)` +
-        ` priv=${mb(tree?.priv) || '—'}MB worker managed=${mb(w.managedBytes) || '—'}MB` +
-        ` recycled=${mb(recycled) || '—'}MB` +
-        ` loh=${mb(w.largeObjectHeapBytes) || '—'}MB sessions=${w.sessionCount ?? '—'}` +
-        ` jsHeap=${mb(h.usedSize) || '—'}MB${dWs}${dMg}${dRc}${notes.length ? ' [' + notes.join('|') + ']' : ''}`
-    )
+    if (round % 10 === 1 || round <= 3) {
+      const dWs = baseline?.ws && tree?.ws ? ` Δtree=${mb(tree.ws - baseline.ws)}MB` : ''
+      const dMg = baseline?.managed != null && w.managedBytes != null ? ` Δmanaged=${mb(w.managedBytes - baseline.managed)}MB` : ''
+      const recycled = w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null
+      const dRc = baseline?.recycled != null && recycled != null ? ` Δrecycled=${mb(recycled - baseline.recycled)}MB` : ''
+      console.log(
+        `[${now.toTimeString().slice(0, 8)}] #${round} tree=${mb(tree?.ws) ?? '—'}MB(${tree?.count ?? '—'}p)` +
+          ` priv=${mb(tree?.priv) || '—'}MB worker managed=${mb(w.managedBytes) || '—'}MB` +
+          ` recycled=${mb(recycled) || '—'}MB` +
+          ` loh=${mb(w.largeObjectHeapBytes) || '—'}MB sessions=${w.sessionCount ?? '—'}` +
+          ` jsHeap=${mb(h.usedSize) || '—'}MB${dWs}${dMg}${dRc}${notes.length ? ' [' + notes.join('|') + ']' : ''}`
+      )
+    }
+  } catch (e) {
+    // 记一行 ERR 占位，把「这一轮真的采过但失败了」和「进程早就死了」区分开。
+    const now = new Date()
+    const row = new Array(17).fill('')
+    row[0] = now.toTimeString().slice(0, 8)
+    row[1] = now.toISOString()
+    row[16] = 'ERR:' + String((e && e.message) || e).replace(/[,\r\n]/g, ' ')
+    try {
+      appendFileSync(OUT, row.join(',') + '\n', 'utf8')
+    } catch {}
+    // 断连后必须清掉 conn，下一轮才会重连；留着它每轮都会撞同一个坏连接。
+    try {
+      conn?.close()
+    } catch {}
+    conn = null
+    console.log(`[sampler] #${round} 单轮失败，已记 ERR 行并继续：${row[16]}`)
   }
 
   await sleep(INTERVAL * 1000)

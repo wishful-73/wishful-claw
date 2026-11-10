@@ -2563,3 +2563,55 @@ SSH 通道的报错是 **`id is required` / `Connection not found`** —— 参�
 
 **没有改任何产品代码。** 这轮是「把账算对」，不是「修功能」。
 下一步建议按新文档 §10 的优先级：`commands:load` → `process:*` → SSH 文件树写。
+
+## 14:47 T-234d + T-235 轮次口径统一 + rail 数据源收窄
+
+兄弟连着两条反馈都指向同一个会话「查看最近的修复和需求，需要你测试」（库里 100 轮）。
+两个毛病，两个根因，都修了。
+
+### T-234d：分子分母两套判据，「已加载 17/100」多了 2 轮
+
+分子 `loadedTurns` 直接比 `role === 'user'`，分母 `totalTurns` 走 SQL 的
+`RealUserTurnPredicate`（已排除压缩摘要卡）。摘要卡写库时 `role` 也是 `'user'`
+（`CreateSummaryWireMessage` 刻意如此），窗口里 2 张卡就多算 2 轮。
+
+改走 `isRealUserTurn` —— 这函数 `context-compression-display.ts:54` 早就有了，
+本文件也已经 import 了同族的 `isCompactSummaryLikeMessage`，就是没用它。
+正是 S-276 修过的同一类错，那次只修了 SQL 侧四处，渲染层这个计数器漏了。
+
+### T-235：rail 把整个会话的轮次都画上去了（兄弟圈的另一处）
+
+`db/messages-list-locator` 在 worker 侧是**无 LIMIT 的全量查询**，前端整批塞进
+rail 布局 ⇒ 100 轮会话就 100 个标记。
+
+**「主仓为什么不是这样」查清了：主仓那条通道一直是死的。**
+`DbMessageToolsQueries.cs:55` 用 `EntityMappers.MapMessage` 读只查了 7 列的结果集，
+而它要 `meta` / `usage`；`GetOrdinal` 拿不到列名**抛异常**，被下面空 `catch` 吞掉
+⇒ 对任何会话恒返回 `[]`。主仓 rail 只剩内存窗口那几十条，看着「正常」其实是没数据。
+本仓 T-090 修好了这个静默失效，坏症状消失，被它遮住的「范围过大」才露出来。
+
+顺带发现主仓即使不抛也画不出摘要标记 —— 那 7 列里没有 `meta`。
+
+**为什么窗口外的标记本身有害（不只是难看）**：`createJumpToAssistantMessage`
+对窗口外的消息走 `loadMessageWindowAround(..., 30)` **整窗替换**，跳完原窗口就没了。
+一个「跳过去就丢上下文」的标记，不该以导航条的样子摆在 rail 上。
+
+修法：`messageLocatorSources` 只用内存窗口建源，locator 仅提供 `sortOrder` 对齐排序。
+locator 通道保留（别的消费方还在），只是不再喂 rail 的标记集。
+
+### 实测（CDP 9334，同一会话）
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| rail 标记数 | 100 | **15** |
+| 已加载轮数分子 | 17 | **15** |
+| 按钮文案 | 已加载 17/100 轮 | **已加载 15/100 轮** |
+
+`denseMode: false`（阈值 80 未动，50 轮上限永远够不着）。`typecheck:web` exit 0。
+
+### 顺手补的坑
+
+上轮 T-234c 引用了 `resolveInitialLoadTurns` 但**函数没定义**，`typecheck:web`
+一直报 TS2304 —— 也就是上轮所谓的「已修」根本没通过类型检查。
+本轮补了实现（显式 `_limit` 优先，其次读 `maxResidentTurns`，兜底 5），
+并把「为什么不是写死 5」的理由写进注释。

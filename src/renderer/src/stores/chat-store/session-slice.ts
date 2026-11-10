@@ -40,6 +40,28 @@ const clearingSessions = new Set<string>()
 // N = 设置项 maxResidentTurns（「运行与性能」页，默认 15，范围 5–50）。
 
 /**
+ * 首屏加载要取多少轮（T-234c）。
+ *
+ * 调用方显式给了 `_limit` 就用它，否则读设置项 `maxResidentTurns`。
+ *
+ * 为什么不是写死 5：`maxResidentTurns` 是「内存保留轮数」，它同时管两件事 ——
+ * 首屏取多少（这里）和发消息后裁到多少（`beginUserTurn`）。两处必须是同一个数，
+ * 否则用户设了 15 轮、进去只有 5 轮，发一条消息才补到 15，观感就是「加载量忽大忽小」。
+ *
+ * 兜底：设置项读不到（未初始化 / 旧配置）时退回 5 —— 与改造前的行为一致，
+ * 至少不会因为缺字段把 `turns` 传成 `undefined` 让 worker 用默认值。
+ */
+function resolveInitialLoadTurns(explicitLimit: number | undefined, settingsTurns: number | undefined): number {
+  if (typeof explicitLimit === 'number' && Number.isFinite(explicitLimit) && explicitLimit > 0) {
+    return Math.trunc(explicitLimit)
+  }
+  if (typeof settingsTurns === 'number' && Number.isFinite(settingsTurns) && settingsTurns > 0) {
+    return Math.trunc(settingsTurns)
+  }
+  return 5
+}
+
+/**
  * 把 DB 的整会话用量汇总（`db/messages-usage-stats`）换算成状态栏用的 baseline。
  *
  * S-193 抽出来让「首次加载会话」和「重置用量统计」共用同一套口径，避免两处漂移。
@@ -799,10 +821,16 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
       // T-3: 发新消息时把驻留窗口收缩回最近 maxResidentTurns 轮。
       // 只裁内存，DB 不动；游标（loadedRangeStart）跟到新的最早一条，
       // 否则「加载更早」会越过被裁掉的这一段。
+      //
+      // T-234a：`messageCount` 不能跟着改。它的语义是**库里的全会话条数**
+      // （见 loadRecentSessionMessages 的 `target.messageCount = actualCount`，
+      // 取自 db/messages-count），裁剪只是内存窗口变窄、库一条没少。
+      // 之前这里写 `= trimmed.messages.length`，把分母压成窗口长度，
+      // 「已加载 X/Y 轮」于是显示成 X/X，看起来像历史被吞了 —— 这正是
+      // 兄弟反馈「保留轮数简直无上限」的观感来源之一。
       const trimmed = trimMessagesToRecentTurns(session.messages, maxResidentTurns)
       if (trimmed.removed > 0) {
         session.messages = trimmed.messages
-        session.messageCount = trimmed.messages.length
         session.loadedRangeStart = trimmed.messages[0]?.createdAt ?? 0
       }
       if (sessionProjectId) {
@@ -1020,9 +1048,16 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
         return
       }
 
+      // T-234c：首屏窗口跟进设置项 `maxResidentTurns`。
+      //
+      // 原来这里写死 `turns: _limit ?? 5`，而四个调用方（MainLayout / MessageList
+      // / search-dialog / floating-chat-window）都不传 `_limit` ⇒ 永远 5 轮。
+      // 结果是「设置里设 15 轮，进去只有 5 轮」，用户看到的是**比设置少**，
+      // 与「无上限」的观感方向相反但同源：加载量与实际配置对不上。
+      // 现在显式传参优先，其次读设置（发消息裁剪用的也是同一个值，两处口径一致）。
       const { messages, rangeStart, hasMore, totalTurns } = await dbListMessagesByTurns({
         sessionId,
-        turns: _limit ?? 5
+        turns: resolveInitialLoadTurns(_limit, useSettingsStore.getState().maxResidentTurns)
       })
 
       // Whole-session usage baseline (status bar), rebased on every load.

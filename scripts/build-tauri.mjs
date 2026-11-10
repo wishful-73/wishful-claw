@@ -285,11 +285,25 @@ if (wantBundle) {
   if (process.env.TAURI_SIGNING_PRIVATE_KEY) {
     signedBuild = true
     log('更新签名私钥：来自环境变量 TAURI_SIGNING_PRIVATE_KEY')
-  } else if (existsSync(SIGNING_KEY_FILE)) {
+  } else if (existsSync(SIGNING_KEY_FILE) && process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
     // tauri CLI 的 `TAURI_SIGNING_PRIVATE_KEY` 接受「key 字符串」或「文件路径」。
     process.env.TAURI_SIGNING_PRIVATE_KEY = SIGNING_KEY_FILE
     signedBuild = true
     log(`更新签名私钥：${SIGNING_KEY_FILE}`)
+  } else if (existsSync(SIGNING_KEY_FILE)) {
+    // 私钥在，但没人给口令 ⇒ 绝不能喂给 CLI（T-240）。
+    //
+    // 带口令的私钥一旦设进 `TAURI_SIGNING_PRIVATE_KEY`，tauri CLI 会**交互式**
+    // 打印 `Password:` 然后原地死等。CI / 常驻终端 / 任何非交互环境里都是挂死，
+    // 而且卡在 NSIS 之后 —— 安装包已经产出了，脚本却永远跑不到收尾日志，
+    // 看上去像「打包没成功」，实际只是签名环节在等人。
+    //
+    // 判据必须同时看两件东西：私钥 + 口令。只有私钥时正确行为是「不签名」。
+    log(
+      `私钥在（${SIGNING_KEY_FILE}）但没给 TAURI_SIGNING_PRIVATE_KEY_PASSWORD，\n` +
+        '  本次出**不带签名**的安装包（不会停下来问口令）。要签名就：\n' +
+        '    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<口令>"; npm run build:tauri:bundle'
+    )
   } else {
     log(
       `没有更新签名私钥（${SIGNING_KEY_FILE}），本次出**不带签名**的安装包。\n` +

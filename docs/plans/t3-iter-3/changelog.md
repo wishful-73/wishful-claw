@@ -2849,3 +2849,66 @@ PASS: Project 段必须说明工作目录也是文件工具的路径基准 …
 新开会话问「看下 T-236 的内容」，看首个工具调用是 `Read` 还是 `Get-Content`。
 这条脚本造不出来，只能真人观察。**模型可能仍选 Bash** —— 训练偏好不是一句提示词能盖掉的。
 这次治的是「提示词里连这个词都不出现」这个前置障碍，不保证行为一定翻转。
+
+---
+
+## 17:20 T-240 本地打包被 updater 私钥口令吊死 + 打包版真机冒烟通过
+
+### 撞出来的坑
+
+`npm run build:tauri:bundle` 一路正常，NSIS 安装包都产出了，最后一步输出：
+
+```text
+Info Decrypting updater private key, expect a prompt for password
+Password:
+```
+
+**原地死等。** 判据错在只看「私钥文件在不在」—— `.wishful-claw/updater/wishful-work.key`
+是 09:39 用带口令方式生成的，喂给 tauri CLI 就必然要口令。
+非交互环境（CI / 常驻终端 / 脚本）等于挂死，而且卡在 NSIS **之后**：
+产物其实齐了，脚本却永远跑不到收尾日志，看起来像「打包失败」。
+
+修法：判据补一维 —— 私钥 **且** `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 都在才签名。
+只有私钥时降级成不签名，并明确打日志，绝不交互式询问。
+没有选「重生成空口令私钥」：那会让 `tauri.conf.json` 里的 `pubkey` 对不上，
+为了本地打包方便去动发布凭据是本末倒置。
+
+### 本轮构建实测
+
+| 项 | 数值 |
+|---|---|
+| AOT worker | 1 警告 NU1903（`Microsoft.DotNet.ILCompiler` 预览版已知漏洞，预览 SDK 自带） |
+| Rust release | 4m 32s |
+| 前端产物 | 124 文件 / 16.15 MB / 0 个 .map，首屏静态闭包 4.993 MB |
+| exe | 15,210,496 字节（14.5 MB） |
+| 安装器 | 36.85 MiB / `Wishful Work_1.0.6_x64-setup.exe` |
+
+### 门禁（本轮全量）
+
+```text
+mojibake     2716 文件，0 编码问题
+500 行门禁    超行 55 / 豁免 55 / 待拆分 0 / 无标记 0
+typecheck    54.2s 通过（node + web + test）
+测试         81/81 通过（20.7s）
+```
+
+### 打包版真机冒烟（独立数据目录 `.wishful-work-pkgtest`，验完即删）
+
+日志逐条对上：
+
+```text
+[main] Wishful Work 1.0.6 启动｜模式: 生产（tauri::is_dev=false，custom-protocol=true）
+[worker] worker pipe 已连接 → worker 就绪
+[main] 托盘句柄已建立 → 托盘已创建 → 主窗口已创建
+[main] [T-061] subclass 已安装（bounds 冻结）
+[main] 剪贴板捕获已启动 → 4 条历史，快捷键 [Ctrl+Shift+V]
+[memory-organization] 调度器已安装: nightly watermark=0
+[follow-up] 调度器已安装: pollMs=10000
+[cron] 调度器已安装: tick=15000ms
+[launcher] 默认键位 Alt+Space → Ctrl+Alt+Space（与主仓错开，T-197）
+```
+
+内存快照（启动 +10s）：`total ws=530.9MB / 8 进程`，
+其中 worker `managed=6.2MB loh=0.0MB frag=0.0MB sessions=0`。
+
+**结论：`npm run build:tauri:bundle` 的产物能直接装机用。**

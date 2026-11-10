@@ -1,5 +1,9 @@
     use super::*;
 
+use serde_json::json;
+
+use super::policy::PREVIEW_MAX_CHARS;
+
     /// 一天多少毫秒 —— 测试里天天用，抽出来免得每个用例现算。
     const DAY: i64 = 24 * 60 * 60 * 1000;
 

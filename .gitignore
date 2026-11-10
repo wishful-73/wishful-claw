@@ -82,6 +82,9 @@ scripts/*
 # T-238：500 行硬线门禁。**必须进仓库** —— 它已接进 ci-checks.mjs，
 # 但 ci-checks 自己是被跟踪的，脚本不在的话 clone 下来第一次跑就是「找不到文件」。
 !scripts/check-file-size.mjs
+# T-243：provider 清单一致性门禁。同样已接进 ci-checks.mjs，所以脚本必须进仓库，
+# 否则 clone 下来第一次跑 ci:checks 就是「找不到文件」。
+!scripts/check-provider-parity.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

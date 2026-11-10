@@ -31,13 +31,13 @@ mod model;
 mod policy;
 mod store;
 
-pub use disk::{
-    apply_config_patch, config_to_json, load_config, load_history, save_config, save_history, to_json,
-};
+#[cfg(test)]
+pub use disk::{apply_config_patch, load_config, load_history, save_config, save_history};
+pub use disk::{config_to_json, to_json};
+#[cfg(test)]
 pub use model::{Config, Entry, CONFIG_FILE_NAME, HISTORY_FILE_NAME, IMAGES_DIR_NAME};
-pub use policy::{
-    delete, make_preview, prune, push_image, push_text, toggle_pin, touch,
-};
+#[cfg(test)]
+pub use policy::{delete, make_preview, prune, push_image, push_text, toggle_pin, touch};
 pub use store::Store;
 
 #[cfg(test)]

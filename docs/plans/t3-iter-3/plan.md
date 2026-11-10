@@ -311,3 +311,34 @@ Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「
 **另有一处事实错误已更正**：旧文档称「本仓没有 SSH 面板和终端面板」，
 实际 `SshPanel.tsx` / `SshConnectionDialog.tsx` / `AgentSshTerminal.tsx` / `BottomTerminalDock.tsx`
 组件全在；SSH 报错是 `id is required` / `Connection not found`（参数问题），**真缺只有 4 条**。
+
+### 3.8 主仓对账这一维从来没有做对过（T-236，2026-11-10）
+
+主线是「先把主仓已有的完整功能全部可用」，而这条的**唯一判据**是
+「本仓缺的 channel，主仓到底有没有」。本轮发现这一维不存在。
+
+| 量具 | 实际答的问题 | 问题 |
+|---|---|---|
+| `ipc-gap-scan.mjs` | 本仓壳侧少哪些 channel | 那维叫「主仓侧有痕迹」，**扫的是本仓** `src/host`/`src/runtime` |
+| `ipc-main-coverage.mjs` | 主仓哪些 channel 以**字面量**出现 | 读本仓已删的 `src/main` ⇒ ENOENT 崩；改指主仓后又因常量注册**大面漏扫** |
+
+新量具 `scripts/probes/main-repo-parity.mjs` 同时收字面量与常量反查
+（读主仓 `channels.ts` 337 条常量表），输出三档分离。
+
+**结果：93 条缺口里，主仓真注册的只有 9 条，其中真有调用方 0 条。**
+
+| 需求 | 性质 | 结论 |
+|---|---|---|
+| **T-236** | 量具缺陷 + 3 条真接线 | ✅ **已交付**（2026-11-10）。`extension:storage-{get,set,delete}` 补上转发（worker 侧早有实现，壳只差路由），93 → 90，`cargo check` EXIT=0。`plugin-audio:*` 4 条不补（渲染层整个模块没迁）；`skills:load`/`skills:scan` 不补（**主仓渲染层也零调用**，原判断正确） |
+
+**这条最该记住的一句**：**主仓注册了 ≠ 主仓在用。**
+判据必须两边一起看 —— 只查主仓有没有 handler，会把 `skills:*` 这类
+「两边都没人调」的算成待办。
+
+⇒ **主线在这条轴上已经清零。** 剩 84 条里本仓渲染层真在调的只有 6 条
+（`process:kill/write/list`、`browser:*-cookies`、`commands:load`），
+**主仓也没实现** —— T-225 / T-206 / T-226，全部已复核为上游继承的死通道。
+
+**遗留**：`ipc-gap-scan` 里 `mainSideTrace()` /「主仓侧有痕迹」这套命名该改成
+`hostSideTrace` /「本仓宿主侧有痕迹」。本轮没动（避免量具改动与功能改动混在一个
+commit），下次动它时一起改。在此之前看那个数字的人必须知道它不是主仓。

@@ -260,6 +260,23 @@ const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("extension:update", "extension/update", ParamShape::AsIs),
     ("extension:remove", "extension/remove", ParamShape::Bare),
     ("extension:read-asset", "extension/read-asset", ParamShape::AsIs),
+    // ── 扩展键值存储三条（T-236，2026-11-10）──
+    //
+    // 主仓 `extension-handlers.ts:152-167` 是纯转发 `nativeExtensionRequest('extension/storage-*')`,
+    // 而 `nativeExtensionRequest` 最终调的**就是本仓这个 C# worker**
+    // （`ExtensionManifestStore.StorageGet/Set/Delete`，`ExtensionModule.cs` 已注册三条）。
+    // 所以和上面四条一样，壳侧只差转发条目 —— 不是新功能，是漏接线。
+    //
+    // 参数形状 `{ extensionId, key, value? }`，worker 侧
+    // `StorageGet:253-254` 读 `extensionId` + `key`，`StorageSet:277-278` 同形，
+    // 走 `AsIs` 原样透传。
+    //
+    // 当前渲染层**零调用方**（只有 `channels.ts` 与路由表里的声明），补它是为了让
+    // 主仓对账归零、以及给以后插件用 `storage` API 留通路。零调用方不等于不该补：
+    // 这三条 worker 侧代码是活的，壳缺一条就是一个真实的能力洞。
+    ("extension:storage-get", "extension/storage-get", ParamShape::AsIs),
+    ("extension:storage-set", "extension/storage-set", ParamShape::AsIs),
+    ("extension:storage-delete", "extension/storage-delete", ParamShape::AsIs),
     // T-179：`plugin:sessions:list-all` —— 插件会话全量列表。
     //
     // 纯转发。worker 侧 `DbModule.cs:209` 注册了 `db/plugin-sessions-list-all`，

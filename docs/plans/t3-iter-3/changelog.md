@@ -2655,3 +2655,62 @@ T-168/T-171 把数据目录改名成 `.wishful-work*`，但 `.gitignore` 只忽�
 §六 那五条端到端验收依赖真实新版本可下，**本仓私有、Releases 未上线，无法执行，不假装验过**。
 
 commit `e639c16`，9 files changed。
+
+---
+
+## 15:40 T-236 主仓对账量具：93 条缺口里主仓真注册的只有 9 条
+
+修 T-228 的续作。**「本仓缺的 channel，主仓到底有没有」这一维从来不存在。**
+
+- `ipc-gap-scan.mjs` 那维叫「主仓侧有痕迹」，扫的其实是**本仓** `src/host` /
+  `src/runtime`（T-170 改的）—— 名字误导，容易以为已经对过主仓。
+- `ipc-main-coverage.mjs` 读的是本仓 `src/main`，该目录已随 Electron 删掉 ⇒ **ENOENT 崩掉**。
+
+### 修完暴露更深的错
+
+`ipc-main-coverage` 改指主仓后报「该搬 **0 条**」—— 假阴性。主仓用表式注册
+`registerMessagePackHandler<Args,Result>(IPC.CONST, handler)`，字面量扫描一个都匹配不到。
+实测主仓 `src/main` 里 `ipcMain.handle/on` 直接调用只有 6 处，而
+`registerMessagePackHandler` 有 30 个文件在调 —— 99% 走 helper。
+
+新量具 `scripts/probes/main-repo-parity.mjs`：字面量 + 常量反查（读主仓 `channels.ts`
+的 337 条常量表），两种形态都收。**踩了三个坑**：泛型 `<{path:string}, string>` 里的
+逗号让 `\s*\(` 卡住（要用 `<[^()]*?>`）、`Out-File -Encoding UTF8` 写出的 BOM 让
+`JSON.parse` 炸、主仓缺失不能退化成「0 条待搬」（改 `exit 2`）。
+
+### 对账结果
+
+```
+主仓注册 270 条 ｜ 本仓缺口 93 条 ｜ 主仓真注册但本仓缺 9 条 ｜ 其中真有调用方 0
+```
+
+`mainOnly` 264 条抽验过（`clipboard:copy`→`clipboard.rs:88`、`agent:changes:get`→
+`agent_changes.rs:12`、`ai-provider:get`→`bridge.rs:781` 等），全部本仓真有实现 ⇒ 缺口清单准。
+
+### 9 条逐条定性
+
+**① `extension:storage-{get,set,delete}` 3 条 —— 已补。** 主仓是纯转发
+`nativeExtensionRequest`，而那个最终调的就是本仓这个 C# worker
+（`ExtensionManifestStore.StorageGet/Set/Delete`，`ExtensionModule.cs` 早注册了）。
+**壳侧只差转发条目，不是新功能。** 参数 `{ extensionId, key, value? }`，走 `AsIs`。
+93 → 90，`cargo check` EXIT=0。
+
+**② `plugin-audio:*` 4 条 —— 不补。** S-243 录音采集，主仓是**主进程本地实现**
+（`AudioRecorderRegistry`）。本仓**渲染层整个模块都没迁**（搜 `AudioRecorder` 零命中，
+sidecar 只命中 MIME 表）。补壳侧路由只是让一条永远不会有调用方的通道返回成功。
+
+**③ `skills:load` / `skills:scan` 2 条 —— 不补，原判断正确。** 主仓确有 handler、
+本仓 worker 也注册了，**但主仓渲染层同样零调用**（只在 `channels.ts` 和路由表）。
+本仓 `bridge.rs:222` 那段「加了只是三行没人走的死代码」是对的。
+
+### 这条最该记住的一句
+
+**主仓注册了 ≠ 主仓在用。** 判据必须两边一起看：只查主仓有没有 handler，
+会把 `skills:*` 这类「两边都没人调」的算成待办。
+
+### 结论
+
+主线「主仓已有功能全部可用」在这条轴上**已经清零**：主仓真注册的 9 条里
+**0 条有调用方**。剩 84 条里本仓渲染层真在调的只有 6 条（`process:kill/write/list`、
+`browser:*-cookies`、`commands:load`），**主仓也没实现** —— 分别是 T-225 / T-206 / T-226，
+全部已复核为上游继承的死通道。

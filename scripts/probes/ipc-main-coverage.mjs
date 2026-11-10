@@ -6,7 +6,7 @@
  * `ipc-gap-scan.mjs` 只回答「Rust 壳少了哪些 channel」。少了不等于该补 ——
  * 门里有一批**主仓 Electron 自己也没实现**的通道（`process:list` 就是：
  * `channels.ts` 里有常量、`background-process-slice.ts` 里有调用，
- * 但 `src/main` 里连一个 handler 都没有）。把它们算进「缺口」等于凭空造工作量。
+ * 但主仓的 `src/main` 里连一个 handler 都没有）。把它们算进「缺口」等于凭空造工作量。
  *
  * 所以真正的判据是三层：
  *
@@ -27,16 +27,58 @@
  *
  * 依赖 `ipc-gap-scan.mjs --json`。那份 JSON 是唯一真相来源 ——
  * 别在本文件里重写一遍扫描逻辑，两份判据必然会漂移。
+ *
+ * ## 为什么读的是**主仓**路径（T-228 修复，2026-11-10）
+ *
+ * 判据的第二列是「主仓 Electron 主进程有没有实现这个 channel」。
+ * 原实现读的是 `join(root, 'src/main')` —— 相对**本仓**。但本仓按用户要求
+ * 「全面去除跟 Electron 相关的东西」已经把 `src/main` 整个删了，
+ * 于是 `walk()` 直接 ENOENT 崩掉，脚本**完全不可用**。
+ *
+ * 现在改成读主仓（默认 `D:\claw\wishful-claw`，可用 `WISHFUL_MAIN_REPO` 覆盖），
+ * 并且主仓缺失时**明确报错退出**而不是崩栈 —— 一个安静的「0 条待搬」是最坏的结果。
+ *
+ * ## ⚠️ 本文件的判据对主仓**只能看到一半**，别拿它当对账依据（T-236）
+ *
+ * 这里只认「字符串字面量」。而主仓用表式注册：
+ *
+ * ```ts
+ * registerMessagePackHandler(IPC.SKILLS_READ, handler)   // ← 常量，本文件匹配不到
+ * ```
+ *
+ * 实测：主仓 `src/main` 里 `ipcMain.handle/on` 的**直接**调用只有 6 处，
+ * 而 `registerMessagePackHandler` 有 30 个文件在调 —— 99% 的注册走这个 helper。
+ * 所以本文件对主仓会**大面积漏扫**，得出的「该搬 0 条」是假阴性。
+ *
+ * **要回答「主仓注册了、本仓缺什么」，用 `main-repo-parity.mjs`**（T-236）：
+ * 它会反查主仓 `channels.ts` 的常量表，两种形态都收。
+ * 本文件保留的用途只有「按字面量粗看主仓哪些域在动」。
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const root = join(here, '..', '..')
 const JSON_MODE = process.argv.includes('--json')
 const log = JSON_MODE ? () => {} : (...args) => console.log(...args)
+
+/**
+ * 主仓位置。判据要问的是「主仓有没有实现」，不是本仓 —— 本仓的 `src/main`
+ * 已经按「全面去除 Electron」删掉了。
+ */
+const MAIN_REPO = process.env.WISHFUL_MAIN_REPO || 'D:\\claw\\wishful-claw'
+const MAIN_SRC = join(MAIN_REPO, 'src', 'main')
+
+if (!existsSync(MAIN_SRC)) {
+  console.error(
+    `找不到主仓的 Electron 主进程目录：${MAIN_SRC}\n` +
+      '本探针的判据是「主仓有没有实现这个 channel」，没有主仓就无法判断。\n' +
+      '设 WISHFUL_MAIN_REPO 指向主仓根目录后重跑。\n\n' +
+      '注意：不要让它退化成「0 条待搬」—— 那是看起来最好的错误答案。'
+  )
+  process.exit(2)
+}
 
 function walk(dir, exts, out = []) {
   for (const name of readdirSync(dir)) {
@@ -57,13 +99,14 @@ const scan = JSON.parse(raw)
 
 // ── 2. 主仓 Electron 主进程的实现面 ─────────────────────────────────────────
 //
-// 判据是「`src/main/**` 里出现过这个 channel 的字符串字面量」。
+// 判据是「主仓 `src/main/**` 里出现过这个 channel 的字符串字面量」。
 // 宽松一点没关系：主进程里只在注释提到某个 channel 也算命中 ——
 // 宁可把「死 channel」误判成「待搬」，也不要给人一份漏了真活儿的清单。
-const mainFiles = walk(join(root, 'src/main'), ['.ts']).map((full) => ({
-  rel: relative(root, full).replace(/\\/g, '/'),
+const mainFiles = walk(MAIN_SRC, ['.ts']).map((full) => ({
+  rel: relative(MAIN_REPO, full).replace(/\\/g, '/'),
   source: readFileSync(full, 'utf8')
 }))
+log(`主仓：${MAIN_REPO}（src/main ${mainFiles.length} 个 .ts）`)
 
 /** channel -> [主仓文件:行号] */
 function mainSites(channel) {

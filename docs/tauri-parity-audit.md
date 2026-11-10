@@ -663,4 +663,4 @@ frag 0.0，T-033 的 CompactOnce 在生效**。真正的观察窗口不是 20 �
 |---|---|---|
 | 渠道语音出站（主仓 S-352） | 本仓未迁 | 能，但要真凭据才验（飞书 opus / 微信 silk），盲改等于交假功能 |
 | 代码图谱（T-214） | 架构决策不做 | 等主仓改造成标准 `extension.json` 插件 |
-| 文件搜索 | 通道就绪，差 Everything 本体 | `supported:true` / `detected:false`，装了就通 |
+| 文件搜索 | 通道就绪，差 Everything 本体 | `supported:true` / `detected:false`。**现行方案是引导用户去下载，这个不变**；换开源内核见 T-204（长期观察） |

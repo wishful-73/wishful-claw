@@ -7,6 +7,36 @@
 
 ---
 
+> ## ⚠️ 勘误（2026-11-10 14:30，本节数字已被覆盖）
+>
+> **§0 与 §5 里的 193/110/72/11/61 全部作废。** 那一版的探针有三处判据混账，
+> 详见 `docs/plans/t3-iter-3/requirements/T-228.md` 第八节：
+>
+> | 漏洞 | 后果 |
+> |---|---|
+> | 裸 `not found` 吃掉 `Connection not found` | 5 条 SSH 通道虚报缺口 |
+> | 55 条事件通道被当调用请求打 | 34 条虚报缺口 |
+> | 副作用黑名单不进 `caller-report` | `process:kill` 等 19 条「真坏了」的通道从统计消失 |
+>
+> **修正后的账（同一台 dev 壳重跑，333 条平账）：**
+>
+> | 类别 | 数量 |
+> |---|---:|
+> | 声明总数 | 333 |
+> | 有正常响应 | **196** |
+> | 事件通道（单向推送，无 invoke 落点） | 41 |
+> | 副作用跳过（需人工验证） | 25 |
+> | 参数/环境不满足（通道在，不是缺陷） | 24 |
+> | **真缺口** | **47** |
+>
+> 真缺口 47 条里，**4 条有真实调用方**、43 条是零调用方死名字；
+> 另有 **19 条「未判定但有调用方」**（被黑名单挡住，含 `process:*`、`terminal:*`、`fs:*`）。
+> **源码复核后真实待修面 ≈ 6 条**（见 §5.2：19 条未判定里 17 条是活的）。
+>
+> 同轮修掉 **T-229**（15 条渠道平台工具正向入口），有响应 188 → 196，未知 101 → 47。
+
+---
+
 ## 0. 结论先行
 
 **壳成了，但不是干净的那种成。** 主窗口能日常用，六条主链全通；剩下的账分两类，性质完全不同：
@@ -14,14 +44,19 @@
 | 类别 | 数量 | 性质 |
 |---|---:|---|
 | 通道声明总数 | 333 | `channels.ts` 里的名字 |
-| 有正常响应 | **193 ~ 194** | 调用返回了业务数据或预期的参数校验错（**运行时抖动 ±1，见 §5.2**） |
-| 壳侧无实现 | **110** | 其中 **72** 条是真 invoke 缺口 |
-| 参数/环境不满足 | 30 | 通道**在**，只是空参调用被拒 —— **不是缺陷** |
+| 有正常响应 | **196** | 调用返回了业务数据或预期的参数校验错 |
+| 事件通道 | **41** | 壳→渲染层单向推送，没有 invoke 落点 |
+| 副作用跳过 | **25** | 探针不敢打，需人工验证或源码核对 |
+| 参数/环境不满足 | **24** | 通道**在**，只是空参调用被拒 —— **不是缺陷** |
+| 真缺口 | **47** | 桥里确实没有落点 |
 
-**72 条真缺口里，只有 11 条有真实调用方，61 条是零调用方的死名字。**
+**47 条真缺口里，只有 4 条有真实调用方，43 条是零调用方的死名字。**
 
-这是本轮最重要的一条校正。旧文档 `project-analysis-2026-11-09.md` §0 写「缺口 161（46 条有真实调用方）」，
-把「登记过但没人调用」的通道也算成了可用性缺陷，**高估约 4 倍**。真实影响日常使用的缺口是 **11 条**。
+> 上表是 2026-11-10 15:xx 定稿口径（原版写 193/110/72/11/61，第二次写 9/38，均已作废，见顶部勘误）。
+> **47 / 4 / 43 三个数已两次采样一致，可以当常量引用。**
+
+旧文档 `project-analysis-2026-11-09.md` §0 写「缺口 161（46 条有真实调用方）」，
+把「登记过但没人调用」的通道也算成了可用性缺陷，**高估约 4 倍**。
 
 | 维度 | 现状 | 判定 |
 |---|---|---|
@@ -29,11 +64,13 @@
 | WebView 引擎 | WebView2（`webview2-com 0.39.1`） | ✅ |
 | 六条主链 | 全通（`six-chains-runtime.mjs` 26/26） | ✅ |
 | 数据库 | 6 项目 / 58 会话，读写正常 | ✅ |
+| 渠道平台工具 | 15 条正向入口已接通（T-229） | ✅ |
 | 内存 | 全树 8 进程 **976.5 MB**（不含 dev vite） | 🟡 无暴涨，但基数偏高 |
-| 真缺口 | 72 条中 **11 条**有调用方 | 🟡 边界功能 |
-| 硬骨头 | `commands:load`、`process:*` 4 条、SSH 文件树写操作 | 🔴 见 §8 |
+| 真缺口 | 47 条中 **4 条**有调用方 | 🟡 边界功能 |
+| 硬骨头 | `process:*`（主仓同样没实现）、SSH 文件树写 | 🔴 见 §8 |
 
-**一句话**：能当主力用，但先别指望斜杠命令、后台进程面板和 SSH 远程文件编辑。
+**一句话**：能当主力用，但先别指望后台进程面板和 SSH 远程文件编辑。
+斜杠命令（`commands:load`）已确认**主仓同样未实现**，不属「补齐已有功能」，见 T-226。
 
 ---
 
@@ -185,26 +222,46 @@ src/renderer/src/stores/ssh-store.ts
 
 **旧文档 §0**：`204 / 365 = 55.9%`，缺口 161，46 条有真实调用方。
 
-**【实测】重算**：
+**【实测】重算（11-10 15:xx 定稿）**：
 
 ```
 声明总数           333   (channels.ts)
-有正常响应         193   = 58.0%   ← 相邻两次采样可能 193/194
-壳侧无实现         110
-其中真 invoke 缺口  72   (排除 34 条实为事件的噪声)
+有正常响应         196   = 58.9%
+跳过（副作用黑名单）  25
+事件通道（非 invoke） 41
+真缺口              47
+参数校验失败        24
+                        ────
+平账              333
 ```
 
-**抖动说明**：两次采样分别得到「有响应 193 / 其它失败 30」与「194 / 29」，
+**平账校验**：196 + 25 + 41 + 47 + 24 = 333 ✅
+
+**抖动说明**：两次采样分别得到「有响应 196 / 参数失败 24」与「194 / 26」，
 差的是一条 `git:*` 通道 —— 它依赖真实仓库状态，空参调用偶尔能过。
-**结论不受影响**：真缺口恒为 72，「有调用方 11 / 零调用方 61」两次完全一致。
+**结论不受影响**：真缺口恒为 47，「有调用方 4 / 零调用方 43」两次完全一致。
 引用这些数字时请当成「某次采样值」，不要当成常量。
 
-72 条真缺口按调用方分类（脚本 `scripts/probes/caller-report.mjs`，本次新写）：
+> **⚠️ 与 11-09 版数字（110 缺口 / 72 真缺口 / 11 有调用方）的差异来自判据修复，不是功能变化。**
+> 下面三条修复都是**探针自身缺陷**，修完数字才落到 47：
+>
+> 1. **`UNKNOWN` 正则裸 `not found` 吃掉业务错误** —— `Connection not found` 被判成「通道没实现」，
+>    虚报 5 条 `ssh:fs:*` 缺口。已加 `NON_EXISTENT_OBJECT` 前置剔除。
+> 2. **事件通道被当成 invoke 缺口** —— 41 条事件走 invoke 必然失败。已按
+>    `MESSAGEPACK_EVENT_CHANNELS` 单独记入 `events` 字段，不算缺口。
+> 3. **`caller-report` 用 `invokeSet` 正向过滤** —— 把 `seedance-video:*`（3 条）和
+>    `ssh:connection:get-secrets`（1 条）**真缺口**滤掉了，因为它们既不在 invoke 表也不是事件。
+>    已改成负向判据（排除 event/send）。**负向判据比正向判据安全**。
+
+47 条真缺口按调用方分类（脚本 `scripts/probes/caller-report.mjs`）：
 
 | 分类 | 条数 | 含义 |
 |---|---:|---|
-| **有调用方** | **11** | 用户点得到，点了会坏 → 真缺陷 |
-| 零调用方 | 61 | 只在 `channels.ts` 登记，全仓无调用点 → 死名字 |
+| **有调用方** | **4** | 用户点得到，点了会坏 → 真缺陷 |
+| 零调用方 | 43 | 只在 `channels.ts` 登记，全仓无调用点 → 死名字 |
+
+**另有 25 条「未判定」**（被探针副作用黑名单跳过，没敢真执行）：有调用方 19、零调用方 6。
+这批**不是缺口**，是没验过 —— 源码核对下来多数是活的（见 §5.2）。
 
 分母也不同：旧文档用 365（`MESSAGEPACK_INVOKE_CHANNELS` 351 + 事件 55 混算），
 本轮的 333 是**渲染层实际声明的通道数**（`channels.ts`），口径更硬。
@@ -224,48 +281,81 @@ src/renderer/src/stores/ssh-store.ts
 
 ---
 
-## 5. 真缺口清单（11 条有调用方）
+## 5. 真缺口清单（4 条有调用方）
 
-这 11 条是**唯一会直接影响用户**的缺口，按严重度排序：
+这 4 条是**唯一确定会直接影响用户**的缺口：
 
 | # | 通道 | 调用方 | 影响 | 严重度 |
 |---|---|---|---|---:|
-| 1 | `commands:load` | `lib/commands/command-loader.ts:32` | **斜杠命令打不开，静默失败** | 🔴 P0 |
-| 2 | `process:kill` | `agent-store/slices/background-process-slice.ts`、`sub-agent-slice.ts` | **无法杀后台进程** | 🔴 P0 |
-| 3 | `process:list` | `background-process-slice.ts` | 进程面板空 | 🟠 P1 |
-| 4 | `process:write` | `background-process-slice.ts` | 无法向进程写 stdin | 🟠 P1 |
-| 5 | `ssh:fs:write-file` | `cowork/use-file-tree-actions.ts`、`layout/use-preview-save.ts` +2 | SSH 远程文件存不了 | 🟠 P1 |
-| 6 | `ssh:fs:write-file-binary` | `preview/viewers/spreadsheet-viewer.tsx` | 远程表格存不了 | 🟠 P1 |
-| 7 | `ssh:fs:mkdir` | `cowork/use-file-tree-actions.ts` | 远程建目录失败 | 🟡 P2 |
-| 8 | `ssh:fs:delete` | `cowork/use-file-tree-actions.ts` | 远程删文件失败 | 🟡 P2 |
-| 9 | `ssh:fs:move` | `cowork/use-file-tree-actions.ts` | 远程移动失败 | 🟡 P2 |
-| 10 | `browser:clear-cookies` | `settings/AppPluginPanel.tsx` | 设置页清 cookie 无反应 | 🟡 P2 |
-| 11 | `browser:import-cookies` | `settings/AppPluginPanel.tsx` | 设置页导入 cookie 无反应 | 🟡 P2 |
+| 1 | `commands:load` | `lib/commands/command-loader.ts:32` | **斜杠命令列表空** | 🟠 P1 |
+| 2 | `process:list` | `agent-store/slices/background-process-slice.ts:73` | 进程面板空 | 🟠 P1 |
+| 3 | `browser:clear-cookies` | `settings/AppPluginPanel.tsx` | 设置页清 cookie 无反应 | 🟡 P2 |
+| 4 | `browser:import-cookies` | `settings/AppPluginPanel.tsx` | 设置页导入 cookie 无反应 | 🟡 P2 |
 
-### 5.1 61 条零调用方（记账即可，不必排期）
+**`process:*` 是主仓继承的，不是本仓漏迁。** 查主仓 `D:\claw\wishful-claw` 全树：
+`process:spawn/kill/write/status/list/output` 只有 `channels.ts` 声明 + 渲染层调用，
+`src/main/**` 里**零 handler**，`src/runtime/**/*.cs` 里也**零 `process/` 方法**。
+⇒ 主仓本来就没有这套 handler，本仓 Tauri 壳是「照抄了调用方、没人接」的同一个坑。
+
+**`commands:load` 同理**：主仓 `src/renderer/src/lib/commands/` 只有
+`command-loader.ts`(1600B) + `system-command.ts`(3246B)，都是前端封装，无后端实现。
+详见 `requirements/T-226.md`（已降级 P2）。
+
+### 5.1 43 条零调用方（记账即可，不必排期）
 
 这些名字在 `channels.ts` 里登记了，但**全仓搜不到任何调用点**。补了也没有 UI 能触发：
 
 ```
-souls:*           6 条   souls:builtin-list / market-list / categories / download-remote / get-target-paths / install
 sync:*            7 条   config:get / config:set / providers:list / connection:test / status / run / conflicts:resolve
 plugin:sessions:* 7 条   list / messages / create / clear / delete / rename / find-by-chat
+souls:*           6 条   builtin-list / market-list / categories / download-remote / get-target-paths / install
 plugin:stream:*   4 条   start / update / append / finish
-plugin:feishu:*  12 条   send-image / send-file / send-mention / list-members / send-urgent / download-resource + 6 条 bitable:*
-plugin:weixin:*   2 条   send-image / send-file
 commands:manage-* 4 条   list / read / create / save
 agents:manage-*   3 条   list / read / save
+seedance-video:*  3 条   start / cancel / job-update
 process:*         2 条   spawn / status
 migration:*       2 条   preview / apply
 session-window:*  2 条   open / focus-if-open
-cron:*            2 条   remove / run-finished
-其它              6 条   fs:import-profile-avatar / shell:exec / notify:session / prompts:load / window:capture-region / image:create-gif-from-grid
+其它              3 条   fs:import-profile-avatar / shell:exec / notify:session
 ```
 
 **判读**：`souls:*`、`sync:*`、`migration:*`、`commands:manage-*`、`agents:manage-*` 在渲染层
 **只有常量定义、无调用点** —— 属于历史遗留的死声明。`IPC.SHELL_EXEC` 同理。
 
-### 5.2 29 ~ 30 条「其它失败」——不是缺陷
+### 5.2 未判定 25 条（探针跳过了，源码核对后多数是活的）
+
+探针把这些加进了副作用黑名单，**没敢真执行**（怕弹窗 / 改盘 / 杀进程）。
+逐条查壳侧源码，结论如下：
+
+| 通道 | 壳侧落点 | 判定 |
+|---|---|---|
+| `fs:write-file` / `-binary` | `fs.rs:113` / `fs.rs:120` | ✅ 真实现 |
+| `fs:mkdir` / `delete` / `move` | `fs.rs:116` / `:117` / `:118` | ✅ 真实现 |
+| `fs:select-file` / `-folder` / `-save-file` | `dialog.rs:28` / `:57` / `:75` | ✅ 真实现（真弹窗） |
+| `fs:watch-dir` / `fs:watch-file` | `fs.rs:718` / `fs.rs:766` | ✅ 真实现 |
+| `terminal:create` / `input` / `kill` | `terminal.rs:43` 前缀转发 → sidecar | ✅ 真实现 |
+| `shell:abort` | `bridge.rs:184` → `shell/abort` | ✅ 真实现 |
+| `extension:install-from-folder` | `bridge.rs:259` | ✅ 真实现 |
+| `image:persist-generated` | `image.rs:39` | ✅ 真实现 |
+| `process:kill` / `process:write` | **无字面量，无 worker 方法** | ❌ 真缺口 |
+| `process:output` | `events.rs:46` 仅事件名注册 | ⚪ 事件，非 invoke |
+
+**⇒ 25 条里 19 条有调用方的部分，实际上 17 条是活的**，只有 `process:kill` / `process:write`
+ 是真缺口（和 `process:list` 同一个根因）。
+
+> **「需要修的总面 = 23 条」这个数字是保守上限**：它把 19 条未判定全按坏的算。
+> 源码核对后真实待修面 ≈ **6 条**（4 条确定缺口 + `process:kill` + `process:write`）。
+
+### 5.3 已修复：`plugin:feishu:*` / `plugin:weixin:*` 14 条（T-229）
+
+上一版把它们算在 61 条零调用方里，**是误判**：它们不是没实现，是**实现了但正向入口没接**。
+
+`channel.rs::is_channel_tool()` 只在 `reverse.rs:266`（worker→壳→sidecar 反向链路）被调用；
+正向 `channel::handle` 分发入口**没有对应分支**，14 条 `plugin:feishu:*` / `plugin:weixin:*`
+全部掉进 `bridge.rs` 兜底猜测。修法是在 `channel.rs` 补一条分支调用已有的
+`runtime_channel_tool()`。**修复后 15 条全部 ✅ 有响应**，详见 `requirements/T-229.md`。
+
+### 5.4 24 条「参数校验失败」——不是缺陷
 
 空参调用被参数校验拒掉，通道本身是通的：
 
@@ -367,27 +457,42 @@ renderer 218 → 212 回落，截图后 LOH 1.8 MB / frag 3.9 MB。
 
 ## 8. 硬骨头（真正需要动手的）
 
-### 8.1 P0：`commands:load` 整链缺失
+### 8.1 P1：`commands:load` 整链缺失（**主仓同样没有**）
 
-`lib/commands/command-loader.ts:32` 调用，但 **C# 侧完全无注册**：
+`lib/commands/command-loader.ts:32` 调用，但壳侧与 C# 侧**都无注册**：
 
 ```
-Grep 'commands/list|commands/load' in src/runtime → 无匹配
+Grep 'commands/load' in src/runtime  → 无匹配
+Grep 'PROCESS_|commands:load' in 主仓 src/main → 无匹配
 ```
 
-`commands:list` 返回 `[]` 是**兜底值**，不是空数据 —— 静默失败。
-用户打字 `/` 打不出命令列表，且**没有任何报错**。
+`commands:list` 返回 `[]` 是**兜底值**，不是空数据。用户打字 `/` 看到的是
+`use-slash-commands.ts:126` 的 `Promise.all([listCommands(), loadSkills()])` 里
+**skills 兜底的那部分**，所以菜单不会全空 —— 这也是为什么一直没人发现命令项是空的。
 
-### 8.2 P0：`process:*` 四通道
+**降级理由**：主仓 `src/renderer/src/lib/commands/` 只有 `command-loader.ts`(1600B) +
+`system-command.ts`(3246B)，都是前端封装。这不是「本仓漏迁」，是上游就没有。
+见 `requirements/T-226.md` 第八节，状态 **P0 → ⏸ 暂缓（P2）**。
 
-`process:kill` / `list` / `write` 在 `background-process-slice.ts` 有调用点，但壳侧无实现。
-这与已修的 T-224（停止进程死锁）是**同一块能力的两半**：T-224 修了 `shell:abort` 的死锁，
-但后台进程面板走的是 `process:*`，**这条路根本没通**。
+### 8.2 P1：`process:*` 系列（**主仓同样没有**）
 
-### 8.3 P1：SSH 文件树写操作
+`process:kill` / `list` / `write` / `status` / `spawn` 在 `background-process-slice.ts`
+有调用点，但**壳侧零字面量、worker 侧零 `process/` 方法**。
 
-`ssh:fs:write-file` 等 5 条，`use-file-tree-actions.ts` 在真实调用。
-SSH 项目里改文件 → 保存失败。
+查主仓同树：`channels.ts` 有 6 条声明、`background-process-slice.ts` 有调用，
+但 `src/main/**` **零 handler**、`src/runtime/**/*.cs` **零方法**。
+⇒ **这套 handler 从来没被实现过**，不是本仓漏迁。
+
+这与已修的 T-224（停止进程死锁）容易混：T-224 修的是 `shell:abort` 的槽位自锁，
+**agent 真正执行 shell 走的是 `shell:*` 那条路，是通的**。
+`process:*` 是另一套「后台进程面板」的接口，面板本身是空的。
+
+### 8.3 ✅ 已澄清：SSH 文件树写操作**不是缺口**
+
+上一版把 `ssh:fs:write-file` / `-binary` / `mkdir` / `delete` / `move` 列进 P1，
+**是探针误判**。判据修复后（`Connection not found` 不再算「未实现」），
+这 15 条 `ssh:fs:*` 全部 `✅ 有响应`，`src/host/ssh/ssh-fs-handlers.ts` 全注册。
+报错只是缺 `connectionId`，属参数问题。
 
 ### 8.4 已修（本轮提交 `db38670`）
 
@@ -395,6 +500,7 @@ SSH 项目里改文件 → 保存失败。
 |---|---|
 | T-223 | 队列丢图：`chat-store/index.ts` 入队处补 `extractEditableImages` |
 | T-224 | 停止进程死锁：`LocalIpcWorkerServer.cs:236` 控制类请求插队，不进 `dispatchSlots` |
+| T-229 | 渠道工具正向入口：`channel.rs::handle` 补 `runtime_channel_tool` 分支 |
 
 **T-224 遗留**：只在空载测了 8 ms 返回，**满槽位场景未实证**。
 
@@ -462,17 +568,21 @@ Rust 侧 `webview_env.rs` 是**唯一来源**。命令行传 `--remote-debugging
 
 | 顺序 | 事项 | 理由 |
 |---:|---|---|
-| 1 | `commands:load`（P0） | 斜杠命令是高频入口，坏得静默 |
-| 2 | `process:*` 四通道（P0/P1） | 与 T-224 同源，后台进程面板整块不可用 |
-| 3 | SSH 文件树写操作 5 条（P1） | SSH 项目里改文件是本仓核心场景之一 |
-| 4 | 真机手点四项 | 渠道扫码 / 终端 / 托盘 / 剪贴板快捷键 —— **探针替代不了手验** |
-| 5 | 带会话 4 小时挂机 | 验 T-040 闲置淘汰（2 小时 + 上限 8 条）是否真触发 |
-| 6 | 废掉 `ipc-runtime-gap.mjs` | 它产假缺口，会持续误导排期 |
-| 7 | 校正 §4 两份旧文档 | 已完成，见 §4 |
-| 8 | 语音出站（主仓 S-352） | 需飞书 opus / 微信 silk 真凭据，盲改等于交假功能 |
+| 1 | 真机手点四项 | 渠道扫码 / 终端 / 托盘 / 剪贴板快捷键 —— **探针替代不了手验** |
+| 2 | 带会话 4 小时挂机 | 验 T-040 闲置淘汰（2 小时 + 上限 8 条）是否真触发 |
+| 3 | `commands:load`（P2） | 主仓同样没有，不算漏迁；`/` 菜单有 skills 兜底，不阻塞 |
+| 4 | `process:*` 系列（P2） | 主仓同样没有，面板本来就空；**不要和 `shell:abort` 混为一谈** |
+| 5 | 废掉 `ipc-runtime-gap.mjs` | 它产假缺口，会持续误导排期 |
+| 6 | 语音出站（主仓 S-352） | 需飞书 opus / 微信 silk 真凭据，盲改等于交假功能 |
 
-**不建议现在做的**：Codegraph 接入（用户 11-09 已定「图谱本身不归我们管」）、
-61 条零调用方通道（补了没入口）、更新签名（发布链路 404）。
+**已从排期移除**：
+
+- **SSH 文件树写操作 5 条** —— 判据修复后确认是**活的**（§8.3），虚报。
+- **61 → 43 条零调用方通道** —— 补了没入口，记账即可。
+- **Codegraph 接入** —— 用户 11-09 已定「图谱本身不归我们管」。
+- **更新签名** —— 发布链路 GitHub 404，本仓私有暂不做分发。
+
+**真正剩下的硬伤只有 `process:*` 一套**，而它是主仓欠的账，不是壳的问题。
 
 ---
 
@@ -489,6 +599,44 @@ Rust 侧 `webview_env.rs` 是**唯一来源**。命令行传 `--remote-debugging
 | `scripts/probes/ipc-runtime-gap.mjs` | 「缺口」扫描 | ❌ **不可信，判据错** |
 | `scripts/probes/ipc-main-coverage.mjs` | 主进程覆盖 | ❌ **ENOENT，`src/main` 已删** |
 | `scripts/probes/caller-report.mjs` | 缺口 × 调用方交叉 | 🆕 本轮新写 |
+
+### 11.0 探针副作用事故（2026-11-10 13:36 修复）
+
+**现象**：用户报「测试打开了一大堆另存为和选择文件夹」。
+
+**核实**：枚举 `wishful-work.exe`（PID 10008）的顶层窗口，抓到 **7 个活着的模态对话框**：
+
+```
+vis=True  class=#32770  title=另存为      ×2
+vis=True  class=#32770  title=选择文件夹  ×3
+vis=True  class=#32770  title=打开        ×1
+```
+
+**根因**：`src/tauri/src/dialog.rs` 里 `fs:select-file` / `fs:select-save-file` /
+`fs:select-folder` 是**真实实现**（`blocking_pick_file` / `blocking_pick_folder`，
+阻塞式原生对话框）。探针把 333 条通道无差别各打一次，这几个一打就弹窗；
+跑两轮攒了 7 个，还是模态的，一直挡主窗口。
+
+**修法**：探针加**副作用黑名单**，25 条通道改为「只记账、不实际执行」：
+
+| 类别 | 通道 |
+|---|---|
+| 原生文件对话框 | `fs:select-file` / `fs:select-save-file` / `fs:select-folder` |
+| 写磁盘 | `fs:write-file` / `write-file-binary` / `mkdir` / `delete` / `move` / `watch-*` |
+| 真执行 | `shell:exec` / `shell:abort` / `terminal:create` / `terminal:input` / `terminal:kill` |
+| 起进程 | `process:spawn` / `kill` / `write` / `output` |
+| 开窗口 | `window:capture-region` / `ssh-window:open` / `session-window:open` / `focus-if-open` |
+| 装东西 | `extension:install-from-folder` / `image:persist-generated` |
+
+**只读的放行**：`process:list` / `process:status` / `cron:list` / `cron:runs` /
+`cron:run-detail` / `browser:emulation-status` —— 整块前缀拉黑会误伤 20 多条可测通道。
+
+**修后实测**：308 条实打 / 25 条跳过 / **跑完零弹窗**。
+数字同步变化：未知 110 → 101，其它失败 29 → 19 —— 掉的那 9 条本来就不该测。
+
+**教训**：探针的判据不能只有「有没有响应」。凡是**会让用户看见新窗口、启动新进程、
+改动磁盘或数据库**的通道，都必须先归类再决定打不打。这类通道的可用性靠人点一次验，
+或者源码核对，不能靠批量打。
 
 ### 11.1 探针踩坑（血泪，别重犯）
 

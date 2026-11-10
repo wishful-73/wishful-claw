@@ -700,6 +700,37 @@ pub async fn handle(
         "plugin:weixin:login-start" => Some(runtime_weixin_login_start(sidecar, worker, args).await),
         "plugin:weixin:login-wait" => Some(runtime_weixin_login_wait(sidecar, worker, args).await),
 
+        // ── 渠道平台特有工具（T-160 正向入口补齐，T-229）──
+        //
+        // 14 条：`plugin:feishu:send-image` / `send-file` / `send-mention` /
+        // `send-urgent` / `list-members` / `bitable:*`（7 条）/ `download-resource`，
+        // 加 `plugin:weixin:send-image` / `send-file`。
+        //
+        // ## 补这条之前的状态：**正向全断，反向能通**
+        //
+        // `is_channel_tool` 原本只在 `reverse.rs:266` 用 —— 那是 worker 里 agent
+        // 工具走的反向路径。渲染层直接 invoke（比如插件面板的「发送图片」按钮）
+        // 走到这里没有分支，`_ => None` 交回去让 `bridge.rs` 兜底，
+        // 兜底把 `plugin:feishu:send-image` 猜成 `plugin/feishu-send-image` 发给
+        // worker，worker 零注册 ⇒ 报「壳侧没有实现」。
+        //
+        // 所以症状很分裂：**agent 主动发图能发出去，人在界面上点发图发不出去**。
+        // 探针扫出来 14 条缺口，根因就是这个不对称，不是 sidecar 没实现
+        // （`runtime.mjs` 的 `CHANNEL_SPECIFIC_METHODS` 里 14 条全在）。
+        //
+        // ## 为什么用前缀而不是白名单
+        //
+        // 与 `is_channel_tool` 的理由相同：主仓往 `plugin:feishu:` 下加第 15 条时，
+        // sidecar 那边补个字符串就够，壳这边不用再改一次。写死白名单的话，
+        // 每次同步主仓都会漏，而漏的症状是「工具莫名失败」，不比报错好查。
+        //
+        // 注意 `plugin:feishu:install-*` 必须排除 —— 上面两条已有专门实现，
+        // 它们要的是 `startFeishuInstall` 的模块级 `sessions` Map，
+        // 当成渠道工具转发会走进 `executeFeishuChannelTool` 的 `Unknown channel method`。
+        _ if is_channel_tool(channel) => {
+            Some(runtime_channel_tool(sidecar, worker, channel, args).await)
+        }
+
         _ => None,
     }
 }

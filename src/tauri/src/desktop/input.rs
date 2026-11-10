@@ -21,11 +21,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_ESCAPE, VK_F1, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT,
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
+#[cfg(test)]
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN,
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{capture, last_frame, resolve_coordinate_pair};
 
@@ -130,6 +132,11 @@ fn send(events: &[INPUT]) -> Result<(), String> {
 ///
 /// 只给「`SendInput` 到底通不通」这条判据用：把光标挪到它**原来在的地方**，
 /// 不点击不按键，就不会动到用户的任何界面。见 `desktop::tests::send_input_is_accepted_by_the_os`。
+///
+/// 仅测试构建：生产路径不需要读光标位置（`move_to` 拿的是外部传进来的坐标），
+/// 不标 `cfg(test)` 会让 `cargo build` 报 never used —— T-238 拆 `desktop/tests.rs` 时
+/// 顺手收掉的既有警告。
+#[cfg(test)]
 pub(super) fn cursor_position() -> Result<(f64, f64), String> {
     let mut point = POINT { x: 0, y: 0 };
     unsafe { GetCursorPos(&mut point) }

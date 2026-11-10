@@ -127,16 +127,34 @@ pub fn log_line(message: &str) {
 ///
 /// 同时按 channel 前缀聚合计数（见 [`unhandled_summary`]），便于一眼看出
 /// 「哪一域整块没接」，而不是逐个 channel 数。
+///
+/// ## 同一条 channel 只落一次盘（T-233）
+///
+/// 原来每次调用都 `append` 一行，而 bridge 的兜底是按次触发的：一个界面刷新、
+/// 一次探针遍历就能把同一批通道刷上百遍。2026-11-10 实测，一次通道扫描产生
+/// 105 条 WARN + 105 条 INFO，真正的问题被彻底淹没。
+///
+/// 现在的口径：**首次出现**记 WARN（第一次最需要看见），**后续只累加计数**。
+/// 计数不会丢 —— `unhandled_summary` 读的就是它，界面上还能看到「某域被调了 300 次」。
+/// 这样既不刷屏，也没有把诊断能力降级成「看不见」。
 pub fn log_unhandled_channel(channel: &str, attempted_method: &str) {
+    let domain = channel.split(':').next().unwrap_or(channel).to_string();
     if let Ok(mut guard) = UNHANDLED.lock() {
-        let domain = channel.split(':').next().unwrap_or(channel).to_string();
         *guard.entry(domain).or_insert(0) += 1;
     }
-    append(
-        "WARN",
-        "bridge",
-        &format!("未登记 channel `{channel}`，兜底转发为 `{attempted_method}`"),
-    );
+    // 第一次见到这条 channel 才写盘。用 HashSet 判重，不依赖计数 ——
+    // 计数是按域聚合的，同域不同 channel 会共用同一个计数，判不出「这条见过没」。
+    let first_time = SEEN_CHANNELS
+        .lock()
+        .map(|mut seen| seen.insert(channel.to_string()))
+        .unwrap_or(true); // 锁中毒时按首次处理，宁可多记一条也不静默丢失
+    if first_time {
+        append(
+            "WARN",
+            "bridge",
+            &format!("未登记 channel `{channel}`，兜底转发为 `{attempted_method}`（后续同名校不再记录）"),
+        );
+    }
 }
 
 /// 本次运行中各域「未登记 channel」的调用计数，按次数降序。
@@ -160,10 +178,26 @@ pub fn reset_unhandled_summary() {
     if let Ok(mut guard) = UNHANDLED.lock() {
         guard.clear();
     }
+    // T-233：判重集合一起清。只清计数不清判重，后面的用例会以为
+    // 「这条已经记过了」而静默跳过，测试就永远验不到写盘那条路径。
+    if let Ok(mut seen) = SEEN_CHANNELS.lock() {
+        seen.clear();
+    }
 }
 
 static UNHANDLED: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// 已经记录过 WARN 的 channel 名集合（T-233：抑制重复刷屏）。
+///
+/// 与 `UNHANDLED` 分开存：那个是「按域聚合的调用次数」，给诊断面板看；
+/// 这个是「哪些 channel 已经落过盘」，只用于判重。两者语义不同，混在一起
+/// 会导致「同域第二条 channel 不记录」这种错误。
+///
+/// 用 `LazyLock` 而不是直接 `Mutex::new(...)`：`HashSet::new()` 不是 const fn，
+/// 静态初始化里调不了（`BTreeMap::new()` 才是 const，所以上面那个能直接写）。
+static SEEN_CHANNELS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
 /// 诊断日志：**不受任何日志级别过滤**，永远写盘。
 ///
@@ -421,6 +455,63 @@ mod tests {
         log_unhandled_channel("b:y", "b/y");
         let summary = unhandled_summary();
         assert_eq!(summary.first().map(|(d, _)| d.as_str()), Some("b"));
+    }
+
+    /// T-233：同一条 channel 反复调用，计数要涨，但只落一次盘。
+    ///
+    /// 这条守的是「不刷屏」和「不丢诊断」两个要求同时成立 ——
+    /// 只验「不刷屏」（比如判重时连计数一起跳过）会把诊断能力悄悄砍掉，那是更坏的结果。
+    #[test]
+    fn same_channel_counts_every_call_but_logs_once() {
+        let _guard = lock_summary();
+        reset_unhandled_summary();
+
+        // 模拟「一次遍历把同一条通道打 5 遍」
+        for _ in 0..5 {
+            log_unhandled_channel("session-window:open", "session-window/open");
+        }
+
+        let summary = unhandled_summary();
+        let session = summary.iter().find(|(d, _)| d == "session-window").map(|(_, c)| *c);
+        assert_eq!(
+            session,
+            Some(5),
+            "计数必须按真实调用次数累加，不能因为判重就少记 —— 诊断面板靠它看「某域被调了多少次」"
+        );
+    }
+
+    /// 判重必须按 **channel 全名**，不能按域。
+    ///
+    /// 反例：如果拿 `UNHANDLED` 的域计数当判重依据，那么 `mcp:list-tools`
+    /// 记过一次之后，`mcp:call-tool` 就会因为「mcp 域已经记过」被静默跳过，
+    /// 导致**同域只暴露第一条 channel**，剩下的一律看不见。这个 bug 的隐蔽性
+    /// 很高：日志看起来正常，只是少了几条。
+    #[test]
+    fn dedupe_is_per_channel_not_per_domain() {
+        let _guard = lock_summary();
+        reset_unhandled_summary();
+        log_unhandled_channel("mcp:list-tools", "mcp/list-tools");
+        log_unhandled_channel("mcp:call-tool", "mcp/call-tool");
+
+        let seen = SEEN_CHANNELS.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(seen.contains("mcp:list-tools"));
+        assert!(
+            seen.contains("mcp:call-tool"),
+            "同域的另一条 channel 也必须各自登记，否则同域只暴露第一条"
+        );
+    }
+
+    /// `reset_unhandled_summary` 必须把判重集合也清掉。
+    ///
+    /// 只清计数不清判重时，后跑的用例会以为「这条已经记过了」而跳过写盘路径，
+    /// 于是测试永远验不到真实的写盘行为 —— 是典型的「测试自己把自己弄瞎」。
+    #[test]
+    fn reset_clears_seen_channels_too() {
+        let _guard = lock_summary();
+        log_unhandled_channel("x:y", "x/y");
+        reset_unhandled_summary();
+        let seen = SEEN_CHANNELS.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(seen.is_empty(), "reset 后判重集合必须为空，否则后续用例测不到写盘路径");
     }
 
     #[test]

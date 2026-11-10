@@ -245,3 +245,19 @@ worker 侧自述 `Simplified port: in-memory storage (no TeamRuntimeStore)`，�
 **T-219 掉进去的坑（记下来）**：删 `Pick<AgentStore, ... 'registerApprovalSource' | ...>` 里的单个成员时按行删，
 把整行 `Pick<...>` 删掉了 ⇒ `StateCreator` 退回默认第 4 参 = 完整 `AgentStore`，`tsc` 一次炸 21 条 TS2783。
 **删联合类型里的成员，不能按行删。**
+### 3.5 装机包真机验证：sidecar 从来没随包跑起来过（2026-11-10）
+
+第一次把 NSIS 装机包**装到源码树外**再验（`%TEMP%\ww-verify-install`），
+`sidecar-packaged-smoke` 直接红 —— 装出来的包里 sidecar **一行都跑不起来**。
+
+| 需求 | 性质 | 结论 |
+|---|---|---|
+| **T-221** | 装机版致命缺陷 | ✅ **已交付**（2026-11-10）。根因是两处设计各自成立、拼起来是断的：`build-sidecar.mjs` 把**所有**第三方包标 `external`（产物需要 `node_modules`），`build-tauri.mjs` **一个 `node_modules` 都不带**。修法三层：① external 白名单化（只有 `node-pty` + 3 个可选加速包外置），bundle 226 KB → **7.79 MB / 609 模块**；② 补 banner 注入 `__dirname`（打进 `ssh2` 后必崩）；③ `node-pty` 原生载荷单独拷 + 构建期两道反证。装机包 35.02 → 36.31 MiB |
+| **T-222** | 量具缺陷 + 仓库完整性 | ✅ **已交付**（2026-11-10）。① `clipboard-panel-runtime` 探针传 `{id}` 而壳认 `{file}`，且断言只看恒为 true 的 `img.ok`；② `sidecar-packaged-smoke` 在调度表里不接 `--release`，回落到源码树内的 release 目录；③ **`scripts/build-sidecar.mjs` 与 `scripts/verify-packaged.mjs` 从未进 git**（`.gitignore:62 scripts/*`），别人 clone 后 `npm run build:tauri` 必失败 |
+
+**为什么开发机上一直没暴露**（这条要记住）：`verify-packaged` 跑探针时 `cwd` 是仓库根，
+Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「开发机的 node_modules 能不能用」，
+不是「装出来的包能不能用」** —— 与 T-203「源码树判据把打包版降级成 dev 库」同一类错误：
+量具的观察点不在被测对象上。
+
+**验证终态**（`--full --release <真安装目录>`）：**18 / 18 全绿**。

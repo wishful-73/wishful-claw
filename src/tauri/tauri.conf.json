@@ -24,6 +24,7 @@
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",
       "../../resources/sidecar/runtime.mjs": "sidecar/runtime.mjs",
       "../../resources/sidecar/node.exe": "sidecar/node.exe",
+      "../../resources/sidecar/node_modules/node-pty": "sidecar/node_modules/node-pty",
       "../../resources/es/es.exe": "es/es.exe"
     }
   }

@@ -114,12 +114,22 @@ async function invoke(evaluate, channel, args) {
   // ③ 图片条目（有才验）
   const imageEntry = (list || []).find((e) => e.type === 'image' || e.kind === 'image')
   if (imageEntry) {
-    const img = await invoke(evaluate, 'clipboard:read-image', { id: imageEntry.id })
+    // 入参是 `{ file }` 不是 `{ id }` —— 照渲染层 `clipboard/main.tsx:32` 的实际调用。
+    // 传 id 时 Rust 侧 `map_str(args, "file")` 拿到空串，会返回 `{ error }` 而非抛错，
+    // 旧断言只看 `img.ok`（这条通道永远 Ok）⇒ 空 data URL 也能「通过」。
+    const img = await invoke(evaluate, 'clipboard:read-image', {
+      file: imageEntry.imageFile || imageEntry.file || ''
+    })
     const url = typeof img.v === 'string' ? img.v : img.v?.dataUrl || img.v?.data || ''
+    const err = img.v && typeof img.v === 'object' ? img.v.error : undefined
     record(
       'clipboard:read-image',
-      img.ok && String(url).startsWith('data:image/'),
-      img.ok ? `${String(url).slice(0, 32)}…（${Math.round(String(url).length / 1024)} KB）` : `失败: ${img.e}`,
+      img.ok && !err && String(url).startsWith('data:image/'),
+      err
+        ? `壳返回 error: ${err}（imageFile=${imageEntry.imageFile || imageEntry.file || '(缺)'}）`
+        : img.ok
+          ? `${String(url).slice(0, 32)}…（${Math.round(String(url).length / 1024)} KB）`
+          : `失败: ${img.e}`,
       '面板缩略图就走这条'
     )
   } else {

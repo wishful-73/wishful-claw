@@ -2260,3 +2260,91 @@ dotnet build            0 错误
 所以 web 侧全绿而 test 侧是坏的。桩已无人引用，删掉。
 
 **记一笔：typecheck 是三个配置（node / web / test），收尾判据只能是 `npm run ci:checks`，不能拿单配置的绿当结论。**
+
+## 09:50 T-221 装机版 sidecar 从来没跑起来过 + T-222 量具与仓库缺口
+
+### 第一个真装机包的验证结果
+
+前十轮所有验证跑的都是 `cargo build` 出的 debug exe，这一轮第一次把 NSIS 装机包
+**装到源码树外**（`%TEMP%\ww-verify-install`）再验 —— 装出来 4 层结构齐全
+（exe+卸载 / `sidecar` 87.5 MB / `worker` 20.57 MB / `es`），启动后 CDP 通，
+页面是 `http://tauri.localhost/`（`custom-protocol` 生效，不是 devUrl）。
+
+然后 `sidecar-packaged-smoke` 就红了：
+
+```
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@larksuiteoapi/node-sdk'
+    imported from ...\sidecar\runtime.mjs
+```
+
+**装出来的包，sidecar 一行都跑不起来** —— 飞书 / 微信 / 钉钉 / SSH / 终端 / MCP 全废，
+而界面上一切正常。
+
+### 根因：两处设计各自成立，拼起来是断的
+
+| 位置 | 设计 |
+|---|---|
+| `build-sidecar.mjs` 的 `externalPlugin` | `node_modules/` 下**全部**标 `external` ⇒ 产物需要 `node_modules` |
+| `build-tauri.mjs` 步骤 2 | 只带 `runtime.mjs` + `node.exe` ⇒ **一个 `node_modules` 都不带** |
+
+当初 bundle 只有 226 KB，就是因为**什么都没打进去**，头注释却写成「无外部依赖」。
+
+### 修法三层
+
+1. **external 白名单化**：只有带原生二进制的 `node-pty` 和 3 个「上游 `try/catch` 兜住」的
+   可选加速包外置，其余纯 JS（`@larksuiteoapi/node-sdk`、`ssh2`、`ws`、`dingtalk-stream`、
+   `@modelcontextprotocol/sdk`、`qrcode`、`nanoid`…）全部打进 bundle。
+   Node 内置模块改用 `builtinModules` 判断，不再手写那张漏了 `tty`/`v8`/`http2` 的表。
+   产物 **226 KB → 7.79 MB / 609 模块**。
+2. **补 banner**：打进 CJS 包后 ESM 作用域没有 `__dirname`，sidecar 直接崩在
+   `ssh2` 的 `const EXEPATH = resolve2(__dirname, "..", "util/pagent.exe")`。
+   banner 现在注入 `require` / `__filename` / `__dirname` 四件套。
+3. **`node-pty` 原生载荷单独拷**：`lib/` 与 `prebuilds/win32-x64/` 必须同构落位
+   （它按 `../prebuilds/<plat>-<arch>/` 找 `.node`）。`*.pdb` 27 MB 调试符号不进包，
+   净载荷约 2.4 MB。装机包 35.02 → **36.31 MiB**。
+
+### 两道构建期反证（都放在 `build-tauri.mjs`）
+
+- **裸模块白名单**：扫 bundle 里所有 `import ... from '<bare>'`，除 `node:` / 内置 /
+  `node-pty` 外一个都不许有 —— 命中即 `fail`
+- **`node-pty` 落位核对**：`exe/../sidecar/node_modules/node-pty/prebuilds/<plat>-<arch>/`
+  下必须有 `pty.node` 或 `conpty.node`
+
+T-157 当初只有一条 `from "electron"` 残留检查，那是**黑名单**，只能抓已知的那一个。
+`external` 集合是开放的，发布物是固定的 —— 守卫必须白名单化。这条已写进 T-221 文档。
+
+### 为什么开发机上十轮都没暴露
+
+`verify-packaged` 跑探针时 `cwd` 是**仓库根**，Node 沿父目录一下就找到了仓库的 `node_modules/`。
+于是探针验的是「开发机的 `node_modules` 能不能用」，不是「装出来的包能不能用」。
+与 T-203 那次「源码树判据把打包版降级成 dev 库」是同一类错误：**量具的观察点不在被测对象上**。
+
+### T-222：逐条修掉的量具缺陷
+
+| 缺陷 | 真因 |
+|---|---|
+| `clipboard:read-image` 每轮都红 | 探针传 `{ id }`，渲染层 `main.tsx:32` 和壳 `clipboard.rs:49` 都认 `{ file }`；字段名还是 `imageFile`（camelCase） |
+| 同上，日志只有一句 `…（0 KB）` | 断言只看 `img.ok` —— 而这条通道**永远返回 Ok**（失败走 `{ error }`），于是错误被彻底吞掉 |
+| `sidecar-packaged-smoke` 不跟 `--release` | 调度表写 `args: () => []`，探针回落到 `.wishful-claw/build-check/release` |
+| `build-sidecar.mjs` / `verify-packaged.mjs` **不在 git 里** | `.gitignore:62` 的 `scripts/*` 只忽略一层，`probes/` 被显式加回但这两个从没 `git add -f`。**别人 clone 后 `npm run build:tauri` 必失败** |
+
+第一条修后实测：`data:image/png;base64,iVBORw0KGg…（63 KB）`，5/5。产品侧本来就没坏，
+图一直在 `~/.wishful-work/clipboard-images/`（47.4 KB png）。
+
+第四条是最后才发现：改完 `build-sidecar.mjs` 后 `git status` 里**没有它**，
+`git diff --stat` 只有 3 个文件才暴露。
+
+### 终态
+
+```
+node scripts/verify-packaged.mjs --full --release "$env:TEMP\ww-verify-install"
+通过 18 / 18
+```
+
+其中 `sidecar-packaged-smoke` 现在验的就是安装目录里拷出来的 sidecar ——
+96 个方法全注册（`mcp/*` 12、`plugin/*` 27、`ssh/*` 39、`terminal/*` 10、`sidecar/*` 3）。
+
+### 坑
+
+PowerShell 里挂 `node ... 2>&1 | Select-Object` 时，Node 往 stderr 打日志会让
+`$LASTEXITCODE` 变 1，**看着像失败其实成功**。判据要看 `[verify]` 汇总行，不看 exit code。

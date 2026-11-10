@@ -227,11 +227,14 @@ for (const { rel, source } of rendererFiles) {
 //
 // 反过来，`:` → `/` 也不能无条件换形：`plugin:exec` 对应 worker 的
 // `plugin/exec`，但 `mcp:list` 在 worker 里根本没有（主仓主进程直接读文件）。
-const mainFiles = walk(join(root, 'src/host'), ['.ts', '.tsx'])
-const mainSrc = mainFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
-const mainLiterals = new Set()
-for (const m of mainSrc.matchAll(/['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/g)) {
-  if (CHANNEL_RE.test(m[1])) mainLiterals.add(m[1])
+//
+// T-236 §八：这两个变量原来叫 `mainFiles` / `mainLiterals`，输出文案写「主仓侧」，
+// 但它们扫的一直是**本仓** `src/host`。名字骗了三个月的排期，改成 `host*`。
+const hostFiles = walk(join(root, 'src/host'), ['.ts', '.tsx'])
+const hostSrc = hostFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
+const hostLiterals = new Set()
+for (const m of hostSrc.matchAll(/['"]([a-z][a-z0-9-]*[:/][a-zA-Z0-9:/_.*-]+)['"]/g)) {
+  if (CHANNEL_RE.test(m[1])) hostLiterals.add(m[1])
 }
 
 const runtimeFiles = walk(join(root, 'src/runtime'), ['.cs'])
@@ -242,10 +245,14 @@ for (const m of runtimeSrc.matchAll(/"([a-z][a-z0-9-]*\/[a-zA-Z0-9:/_.*-]+)"/g))
 }
 
 /**
- * 主仓侧对这个 channel 有没有痕迹。返回 `main` / `worker` / 空串。
+ * 本仓宿主侧对这个 channel 有没有痕迹。返回 `host` / `worker` / 空串。
+ *
+ * `host` = `src/host` 下的 `.ts`（渠道运行时 + IPC handler）里有字面量；
+ * `worker` = `src/runtime` 下的 `.cs` 注册了对应的 `ns/sub` 方法名。
+ * **两者都不是「主仓有」** —— 主仓有没有是另一套量具（`main-repo-parity.mjs`）。
  */
-function mainSideTrace(ch) {
-  if (mainLiterals.has(ch)) return 'main'
+function hostSideTrace(ch) {
+  if (hostLiterals.has(ch)) return 'host'
   // `fs:read-file` 与 worker 的 `fs/read-file` 同形，只有第一个分隔符不同
   if (runtimeMethods.has(ch.replace(':', '/'))) return 'worker'
   return ''
@@ -266,13 +273,14 @@ log(`\nRust 字面量 ${rustLiterals.size} 条 / 前缀族 ${rustPrefixes.size} 
 
 log('\n=== 有真实调用方的缺口（按调用点数量降序）===')
 const ranked = missingLive
-  .map((c) => ({ channel: c, sites: callers.get(c), trace: mainSideTrace(c) }))
+  .map((c) => ({ channel: c, sites: callers.get(c), trace: hostSideTrace(c) }))
   .sort((a, b) => b.sites.length - a.sites.length || a.channel.localeCompare(b.channel))
 
 const withTrace = ranked.filter((r) => r.trace)
 const withoutTrace = ranked.filter((r) => !r.trace)
 log(
-  `主仓侧有痕迹 ${withTrace.length} 条（该搬）；未见痕迹 ${withoutTrace.length} 条（主仓也缺，先别动）`
+  `本仓宿主侧有痕迹 ${withTrace.length} 条（宿主有代码，只差壳侧接线）；` +
+    `未见痕迹 ${withoutTrace.length} 条（本仓谁都没写，先别动）`
 )
 
 for (const { channel, sites, trace } of withTrace) {
@@ -282,9 +290,10 @@ for (const { channel, sites, trace } of withTrace) {
 }
 
 if (withoutTrace.length > 0) {
-  log('\n--- 主仓侧未见痕迹 ---')
-  log('渲染层在调，但 src/main 与 src/runtime 都没有这个功能。照着补等于自创语义，')
+  log('\n--- 本仓宿主侧未见痕迹 ---')
+  log('渲染层在调，但 src/host 与 src/runtime 都没有这个功能。照着补等于自创语义，')
   log('先把整条链路（谁维护状态、谁响应）设计出来再说。')
+  log('（**这一栏不代表主仓没有** —— 主仓对账走 main-repo-parity.mjs，T-236）')
   for (const { channel, sites } of withoutTrace) {
     log(`  ${channel.padEnd(34)} ${String(sites.length).padStart(2)} 处  ${sites[0]}`)
   }

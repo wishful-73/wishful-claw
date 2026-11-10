@@ -178,6 +178,24 @@ pub(super) fn local_channel(
         // `guess_worker_method`，猜成 `browser/clear-cookies` 发给 worker ——
         // worker 不认识，按钮点了只弹一个失败 toast。
         "browser:clear-cookies" => crate::pane::clear_cookies(state, args),
+        // `browser:import-cookies` —— 同上面两个按钮是一组，但**本版不实现**（T-242）。
+        //
+        // 为什么不做：要从系统 Chrome / Edge 的 profile 里读登录态，得解析
+        // `Local State` 的 `encrypted_key`、走 DPAPI 解出 AES-256 key、再用
+        // AES-GCM 逐行解 `Network/Cookies` 的 `v10/v11` 密文 —— 壳侧目前
+        // **没有任何 SQLite 依赖**（数据库全在 C# worker 里），为一个按钮引
+        // `rusqlite` + `aes-gcm` + 一个加密特性不划算。
+        // 主仓 Electron 版同样是零实现（`src/main` 搜 `import-cookies` 无命中），
+        // 所以这属于「补新功能」，不属主线「补齐主仓已有功能」。
+        //
+        // 但**不能让它落回 `guess_worker_method`**：那样渲染层拿到的是
+        // 「worker 不认识 browser/import-cookies」，toast 上显示一句天书。
+        // 这里给一条人话，兄弟一眼知道是「这个版本没做」，而不是「坏了」。
+        "browser:import-cookies" => Ok(json!({
+            "success": false,
+            "error": "本版本不支持从系统浏览器导入 Cookie（主仓 Electron 版同样未实现）。\
+                      在内置浏览器里重新登录一次即可，登录态会存在本应用自己的分区里。"
+        })),
 
         // ── 窗口控制（无边框窗口的必要配套）──
         // T-060v2：最小化就是最小化（任务栏图标保留）。T-060 初版的「最小化转隐藏」

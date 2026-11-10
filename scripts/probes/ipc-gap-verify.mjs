@@ -15,7 +15,12 @@ const expect = [
   ['mcp:connect', false, 'mcp.rs:99 注册表有'],
   // 真缺口样本（主仓与本仓两侧都没有实现，渲染层在调）—— 量具必须能报出来。
   ['process:kill', true, '缺口，2 处调用'],
-  ['browser:clear-cookies', true, '缺口，1 处调用'],
+  // `browser:clear-cookies` 原本也是这一栏的样本，T-242 补了 `pane/cdp.rs`
+  // 的 `Network.clearBrowserCookies` 之后期望翻成 false。
+  // 同它成对的 `browser:import-cookies` 不是缺口 —— T-242 结案时在
+  // `bridge/local_channel.rs` 明写了一条「本版本不支持」的人话响应。
+  ['browser:clear-cookies', false, 'T-242 已补 CDP Network.clearBrowserCookies'],
+  ['browser:import-cookies', false, 'T-242 已给明确不支持响应，不再落兜底猜名'],
   // 泛型漏扫回归：`invoke<LogFileInfo[]>('log:list-files')` 曾让这三条从报告里彻底蒸发
   // （既不进分母、也不进「分母外」段，报告里一个字都没有）。它们壳侧已实现，
   // 正确表现是：**不报成缺口**，且出现在「分母外」总览的计数里。
@@ -24,8 +29,10 @@ const expect = [
   ['log:cleanup', false, '同上'],
 ]
 // 缺口段有两种排版，都要认：
-//   `[main] fs:read-file   (3 处)`      ← 宿主侧有痕迹（`mainSideTrace` 非空）
-//   `  fs:read-file         3 处  ...`  ← 宿主侧未见痕迹
+//   `[host] fs:read-file   (3 处)`      ← 本仓宿主侧有痕迹（`hostSideTrace` 非空）
+//   `  fs:read-file         3 处  ...`  ← 本仓宿主侧未见痕迹
+//   （`host|worker` 两种 tag 都靠下面的 `\[[a-z]+\]` 吃掉；T-236 §八 把 tag 从
+//    误导性的 `main` 改成了 `host`）
 //
 // 旧正则只写了 `\n<channel>\s+(\d+ 处)` 一种，两种实排版都对不上 —— 于是所有
 // 「缺口 = true」的期望恒判 false。这种守卫坏掉比没有更糟：它会让真缺口静默通过。

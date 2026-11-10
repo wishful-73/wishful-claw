@@ -2955,3 +2955,77 @@ error: invalid value '{bundle:{createUpdaterArtifacts:false}}' for '--config <CO
 **这条最该记住的**：构建脚本里两条路径（签名 / 不签名）**必须都真跑一遍**。
 T-190 当初只跑通了带私钥那条，不带签名那条的三个错（口令吊死、参数位置、shell 转义）
 攒了整整一天才在今天一次性撞出来。
+
+---
+
+## 18:15 三笔「不该做」的欠账一次结掉 + 量具改名（T-225 / T-234b / T-242）
+
+这一刀没加功能，全是**把「待办」判成「不做」并把理由钉死**。主线
+「先把主仓已有的完整功能全部可用」在 IPC 轴（T-236）已经清零，剩下的名字
+如果继续挂着，每轮排期都要重新想一遍「这个要不要做」。
+
+### T-225 `process:*` 五条 → 不实现
+
+原来停在「请兄弟在 dev 包上点一次，确认点的是哪个按钮」。不用等了 ——
+不靠用户操作也能定性：**查有没有生产者**。
+
+| 写入 `backgroundProcesses` 的路径 | 落点 | 调用方 |
+|---|---|---|
+| `registerBackgroundProcess()` | `background-process-slice.ts:174` | **0**（全仓只有定义与类型） |
+| `process:list` 初始拉取 | `:73` | 1（拉的是壳侧快照，壳侧一个都没有） |
+
+`PROCESS_SPAWN` 更是只有常量声明、**全仓零调用**。⇒ 不会有任何后台进程被登记，
+`bash-output.tsx:79` 的 `parsed.processId` 永远 null，后台那组按钮永不渲染。
+
+**所以兄弟点的「停止进程」只可能是前台那条，走 `shell:abort`** —— T-224 已修
+（worker 侧 `LocalIpcWorkerServer.cs:239` 控制类请求跳过 `dispatchSlots`，不再自锁）。
+同一次核实还确认了 Rust 侧不引入新死锁：`worker.rs` 是全异步，写锁只保护**单帧**
+（`writer.lock().await` 在 `write_all + flush` 之间），请求之间不排队。
+
+### T-234b 窗口只在发消息时收缩 → 跟主仓，不补
+
+主仓 iter-v2-29 口径原文就是「……**不做**『内存消息总条数』第二道闸」。
+兄弟 14:26 的观感（「右侧几十轮不正常」）实际由另两条修完了：
+首屏写死 5 轮 → T-234c；rail 拿全量算布局 → T-235。
+剩下「点『加载更早』能撑到 210 条」是**用户主动点按钮**的结果，不是自动回溯。
+
+### T-242 `browser:import-cookies` → 不实现，但把天书换成人话
+
+判据三条都指向不做：主仓 `src/main` 搜 `import-cookies` **零命中**；
+壳侧 `Cargo.toml` **没有 rusqlite**（数据库全在 C# worker 里）；
+真要做得引 `rusqlite` + `aes-gcm` + DPAPI，还要解 Chrome 的 `v10/v11` 密文。
+
+但原来它落回 `guess_worker_method`，渲染层 toast 显示
+「worker 不认识 browser/import-cookies」—— 用户只会以为软件坏了。
+在 `bridge/local_channel.rs` 明写一条 `{ success:false, error:"本版本不支持…" }`，
+`AppPluginPanel.tsx:161-163` 的失败分支会原样放进 `toast.error` 的 description，
+前端一行没动。
+
+### T-236 §八 量具改名：`main*` → `host*`
+
+那维「主仓侧有痕迹」实际扫的是**本仓** `src/host` + `src/runtime`。
+`mainFiles`/`mainSrc`/`mainLiterals`/`mainSideTrace` 全改 `host*`，
+tag 从 `'main'` 改 `'host'`，输出文案改成「本仓宿主侧」，并明写
+「这一栏不代表主仓没有 —— 主仓对账走 main-repo-parity.mjs」。
+
+### 验证
+
+```text
+cargo check（独立 target 目录，避开 dev 壳占用）
+  Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.77s   ← 零错误
+
+node scripts/probes/ipc-gap-scan.mjs
+  权威分母 358 → 壳侧已覆盖 270 (75.4%)
+  缺口 88  其中被真实调用 4、零调用方 84
+  本仓宿主侧有痕迹 0 条；未见痕迹 4 条
+
+node scripts/probes/ipc-gap-verify.mjs
+  24 通过 / 0 失败
+```
+
+「被真实调用」从 6 降到 4 —— `browser:clear-cookies` 与 `browser:import-cookies`
+两条本轮收口。剩 4 条全是 `process:*` 与 `commands:load`，都已判定为
+「主仓也没实现」，不再单独占需求。
+
+**踩坑**：新写的块注释里塞了 `src/runtime/**/*.cs`，那个 `*/` 提前闭合注释，
+`node` 直接 `SyntaxError: Unexpected token '*'`。写 glob 进块注释不能带 `*/`。

@@ -85,6 +85,11 @@ scripts/*
 # T-243：provider 清单一致性门禁。同样已接进 ci-checks.mjs，所以脚本必须进仓库，
 # 否则 clone 下来第一次跑 ci:checks 就是「找不到文件」。
 !scripts/check-provider-parity.mjs
+# T-244：**它一直没进仓库**（ci-checks.mjs 的第一步、每次提交都在跑，但 clone 下来
+# 根本没有这个文件）。顺手登进来。
+!scripts/check-mojibake.mjs
+# T-244：盘点「package.json 引用的 scripts 文件是否都被 git 跟踪」的门禁本身。
+!scripts/check-script-tracking.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

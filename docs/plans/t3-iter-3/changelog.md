@@ -3107,3 +3107,49 @@ node scripts/check-provider-parity.mjs   → 24 个 provider，三份一致
 npm test                                 → 121/121
 npm run ci:checks                        → 门禁通过（含新步骤），TS 81/81
 ```
+
+---
+
+## 20:05 T-244 `check-mojibake.mjs` 从未进过仓库
+
+做完 T-243 顺手核「还有没有别的脚本也没进仓库」，撞上一条更狠的：
+
+```text
+git ls-files scripts/check-mojibake.mjs      →  空
+git log --oneline -- scripts/check-mojibake.mjs →  空（从未提交过）
+git check-ignore -v → .gitignore:62:scripts/*
+```
+
+**它每天在跑、永远全绿，但仓库里根本没有这个文件。**
+
+### 影响
+
+它是 `ci-checks.mjs` 的第一步，而 `ci-checks.mjs` 是 pre-push 钩子。所以本机一切正常，
+**任何 clone 下来的仓库一跑 `npm run ci:checks` 就「找不到文件」，pre-push 直接拦住，推都推不上去。**
+只有别人 clone 才会炸的缺陷，本机永远发现不了。
+
+### 根因
+
+`.gitignore` 对 `scripts/` 是白名单制（`scripts/*` 先全忽略再逐条 `!`）。注释里早写了
+「新守卫脚本不加一行进不了仓库」，但这条规矩没人执行。T-243 新建
+`check-provider-parity.mjs` 差点重演 —— 接进 ci-checks 后 `git add -A` 静默跳过，
+是看提交 `--stat` 才发现少文件。
+
+### 修
+
+1. `.gitignore` 补 `check-mojibake.mjs` / `check-script-tracking.mjs` 两行放行
+2. 新门禁 `scripts/check-script-tracking.mjs`（`npm run check:script-tracking`，
+   已挂进 `ci-checks.mjs`）：抠出 `package.json` 里所有 `node scripts/<path>`，
+   与实际被 git 跟踪的集合比对，不同就 exit 1 **并直接打印该补的 `.gitignore` 那一行**
+3. 无 `.git` 的环境（打包/解压）跳过，不判失败
+
+### 反向验证
+
+package.json 临时加 `"check:tmp-fake": "node scripts/__nope__.mjs"` → exit 1 并点出
+`scripts/__nope__.mjs（npm script: check:tmp-fake）` + 补救行；去掉后 exit 0。
+
+### 规矩
+
+`.gitignore` 白名单 = 一份必须人记的清单 = 一定会漏。凡「本机绿、clone 红」这类缺陷，
+都要问一句「有没有不依赖人的机器判据」。这条和 T-243 是同一个毛病的两个面：
+**镜像清单和手工白名单都必须有门禁。**

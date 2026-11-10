@@ -10,6 +10,7 @@
     "check:file-size": "node scripts/check-file-size.mjs",
     "check:file-size:list": "node scripts/check-file-size.mjs --list",
     "check:provider-parity": "node scripts/check-provider-parity.mjs",
+    "check:script-tracking": "node scripts/check-script-tracking.mjs",
     "audit:api": "node scripts/probes/api-contract-audit.mjs",
     "dev:tauri": "node scripts/dev-tauri.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",

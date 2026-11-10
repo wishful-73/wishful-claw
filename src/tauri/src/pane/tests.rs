@@ -1,4 +1,6 @@
-    use super::*;
+    use super::args::bounds_of;
+    use super::cdp::pane_id_from_web_contents_id;
+    use super::registry::is_valid_pane_id;
 
     /// shim 的 `getWebContentsId()` 返回 `-序号`，`__paneId` 是 `wv-序号`。
     /// 两边的约定就靠这一条测试盯住 —— 谁改了 shim 的生成规则却没改这里，

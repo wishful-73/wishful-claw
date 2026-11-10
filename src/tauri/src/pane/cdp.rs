@@ -1,0 +1,256 @@
+//! WebView2 的 COM / CDP 直调（T-239）。
+//!
+//! ## `call_core` 不能在主线程调
+//!
+//! `with_webview` 只接受「无返回值」的闭包，所以结果用 channel 带回来。
+//! 它会 `run_on_main_thread` 再同步等回调 —— **在主线程上等自己 = 死锁**。
+//! 目前唯一调用点是 `bridge_invoke` 的分派，跑在 async 运行时线程上，安全。
+//!
+//! ## `call_cdp` 为什么不能复用 `call_core` 的等法
+//!
+//! `ICoreWebView2::CallDevToolsProtocolMethod` 是**异步**的：结果通过 completion
+//! handler 回来，而 WebView2 派发回调的方式是 `PostMessage` 到自己的 UI 线程。
+//! `with_webview` 的闭包**本来就跑在 UI 线程**上，在闭包里 `recv()` 等回调
+//! 等于等自己把消息泵出来 —— 必死锁。所以必须用 `wait_with_pump`，
+//! 它在等结果的间隙不停 `GetMessage` + `DispatchMessage`。
+//!
+//! ## 清缓存为什么不用 `ClearBrowsingData`
+//!
+//! `ICoreWebView2_19::ClearBrowsingData` 是**整个 profile 级**的：一次清掉所有面板、
+//! 所有站点的缓存，还可能连带登录态。Electron 侧 `target.session.clearCache()`
+//! 作用域是**单个 webContents**，对应 CDP 的 `Network.clearBrowserCache`。
+
+use rmpv::Value as MpValue;
+use serde_json::{json, Value as JsonValue};
+
+use crate::bridge::AppState;
+
+use super::args::{id_of, nested_num_arg, str_arg};
+use super::with_pane;
+
+/// 直接调 WebView2 的 COM 接口（`GoBack` / `CanGoBack` 这类 wry 没暴露的能力）。
+///
+/// `with_webview` 只接受「无返回值」的闭包，所以结果用 channel 带回来。
+/// **不能在主线程调用**：它会 `run_on_main_thread` 再同步等回调，主线程上等自己 = 死锁。
+/// 目前唯一的调用点是 `bridge_invoke` 的分派，跑在 async 运行时线程上，安全。
+#[cfg(target_os = "windows")]
+pub(super) fn call_core<T, F>(webview: &tauri::Webview, f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(
+            &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+        ) -> Result<T, String>
+        + Send
+        + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let outcome = unsafe {
+                let controller = platform.controller();
+                match controller.CoreWebView2() {
+                    Ok(core) => f(&core),
+                    Err(e) => Err(format!("CoreWebView2: {e}")),
+                }
+            };
+            let _ = tx.send(outcome);
+        })
+        .map_err(|e| format!("with_webview: {e}"))?;
+
+    rx.recv().map_err(|e| format!("with_webview 回调丢失: {e}"))?
+}
+
+#[cfg(not(target_os = "windows"))]
+fn call_core<T, F>(_webview: &tauri::Webview, _f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&()) -> Result<T, String> + Send + 'static,
+{
+    Err("导航历史只实现了 Windows（WebView2 COM）".to_string())
+}
+
+/// 调一条 CDP 方法，返回它的 JSON 结果（无结果时是空串）。
+///
+/// ## 为什么不能直接复用 `call_core`
+///
+/// `ICoreWebView2::CallDevToolsProtocolMethod` 是**异步**的：结果通过一个
+/// completion handler 回来，而 WebView2 派发回调的方式是 `PostMessage` 到自己
+/// 的 UI 线程（`webview2-com` 的 `lib.rs:52-59` 有原文）。
+///
+/// `with_webview` 的闭包**本来就跑在 UI 线程**上。在闭包里 `recv()` 等回调，
+/// 等于等自己把消息泵出来 —— 必死锁。所以这里必须用 `wait_with_pump`：
+/// 它在等结果的间隙不停 `GetMessage` + `DispatchMessage`，回调才有机会进来。
+///
+/// ## 为什么清缓存不用 `ClearBrowsingData`
+///
+/// `ICoreWebView2_19::ClearBrowsingData` 是**整个 profile 级**的：一次会清掉
+/// 所有面板、所有站点的缓存，还可能连带登录态。Electron 侧
+/// `target.session.clearCache()` 的作用域是**单个 webContents**，对应到 CDP 就是
+/// `Network.clearBrowserCache`。语义要一致，所以走 CDP。
+#[cfg(target_os = "windows")]
+pub(super) fn call_cdp(webview: &tauri::Webview, method: &str, params: &str) -> Result<String, String> {
+    use webview2_com::{wait_with_pump, CallDevToolsProtocolMethodCompletedHandler};
+    use windows::core::HSTRING;
+
+    let method_h = HSTRING::from(method);
+    let params_h = HSTRING::from(params);
+    let label = method.to_string();
+
+    call_core(webview, move |core| unsafe {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+            move |hr: windows::core::Result<()>, result_json: String| {
+                let _ = tx.send(match hr {
+                    Ok(()) => Ok(result_json),
+                    Err(e) => Err(format!("CDP 调用失败: {e}")),
+                });
+                Ok(())
+            },
+        ));
+
+        core.CallDevToolsProtocolMethod(&method_h, &params_h, &handler)
+            .map_err(|e| format!("CallDevToolsProtocolMethod: {e}"))?;
+
+        wait_with_pump(rx).map_err(|e| format!("CDP 等回调: {e}"))?
+    })
+    .map_err(|e| format!("{label}: {e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn call_cdp(_webview: &tauri::Webview, method: &str, _params: &str) -> Result<String, String> {
+    Err(format!("{method} 只实现了 Windows（WebView2 CDP）"))
+}
+
+/// `webContentsId` → pane id。
+///
+/// Electron 的 `webContentsId` 是主进程分配的正整数；WebView2 没有对应物，
+/// shim 用 `-序号` 代替（`shim/api-shim.js` 的 `getWebContentsId`），而
+/// 元素自己的 `__paneId` 就是 `wv-序号` —— 所以 `-7` ↔ `wv-7` 一一对应。
+///
+/// ## 为什么该靠这条约定，而不是让 shim 直接传 paneId
+///
+/// `browser:set-device` / `browser:clear-cache` 都在
+/// `messagepack-channel-routing.ts` 的名单里，渲染层调它们时载荷已经是
+/// **编码过的 MessagePack 字节**。shim 那一层看到的只是一个 `{__mpBin}`，
+/// 读不出也改不了里面的字段。所以只能在「id 本身可逆」上做文章。
+///
+/// 负数这个选择本来就有：shim 的注释写着「负数能让人一眼看出这不是真的
+/// webContents」。现在它顺带承担了可逆性。
+pub fn pane_id_from_web_contents_id(raw: i64) -> Result<String, String> {
+    if raw >= 0 {
+        return Err(format!(
+            "webContentsId 非法: {raw}（Tauri 壳只接受 shim 分配的负数 id）"
+        ));
+    }
+    Ok(format!("wv-{}", -raw))
+}
+
+/// 从 `webContentsId` 定位面板。失败直接给出可读原因 —— 这一路没有兜底猜测，
+/// 猜错只会表现成「点了没反应」。
+pub(super) fn pane_from_web_contents(
+    state: &AppState,
+    args: &MpValue,
+) -> Result<(String, tauri::Webview), String> {
+    let raw = args
+        .as_map()
+        .and_then(|map| {
+            map.iter()
+                .find(|(k, _)| k.as_str() == Some("webContentsId"))
+                .and_then(|(_, v)| v.as_i64())
+        })
+        .ok_or("缺 webContentsId")?;
+    let pane_id = pane_id_from_web_contents_id(raw)?;
+    let webview = state
+        .panes
+        .get(&pane_id)
+        .ok_or_else(|| format!("pane 不存在: {pane_id}"))?;
+    Ok((pane_id, webview))
+}
+
+/// `browser:set-device`：把设备仿真翻译成 CDP。
+///
+/// Electron 侧是 `enableDeviceEmulation` / `disableDeviceEmulation`，
+/// WebView2 对应 `Emulation.setDeviceMetricsOverride` /
+/// `Emulation.clearDeviceMetricsOverride`。
+///
+/// **失败也走 `Ok`**：渲染层 `apply-browser-device.ts:71` 判的是
+/// `response?.success`，不是异常。抛出去会变成「IPC 失败」而不是
+/// 「设备设置失败」，提示文案就失真了。
+pub fn set_device(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
+    let (_, webview) = match pane_from_web_contents(state, args) {
+        Ok(v) => v,
+        Err(e) => return Ok(crate::browser_device::failure_payload(&e)),
+    };
+    let mode = str_arg(args, "mode").unwrap_or_default();
+    let viewport = crate::browser_device::resolve(
+        &mode,
+        nested_num_arg(args, "custom", "width"),
+        nested_num_arg(args, "custom", "height"),
+    );
+
+    let applied = match &viewport {
+        Some(v) => call_cdp(&webview, "Emulation.setDeviceMetricsOverride", &v.device_metrics_json()),
+        None => call_cdp(&webview, "Emulation.clearDeviceMetricsOverride", "{}"),
+    };
+
+    match applied {
+        Ok(_) => Ok(crate::browser_device::success_payload(&mode, viewport.as_ref())),
+        Err(e) => Ok(crate::browser_device::failure_payload(&e)),
+    }
+}
+
+/// `browser:clear-cache`：只清两级缓存，**不碰**站点数据。
+///
+/// 渲染层拿到 `success` 后会自己 `reloadAndWait({ ignoreCache: true })` ——
+/// 清缓存不重载等于没清（页面还是内存里那一份），但重载的时机归它管。
+pub fn clear_cache(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
+    let (_, webview) = match pane_from_web_contents(state, args) {
+        Ok(v) => v,
+        Err(e) => return Ok(crate::browser_device::failure_payload(&e)),
+    };
+
+    match call_cdp(&webview, "Network.clearBrowserCache", "{}") {
+        Ok(_) => Ok(json!({ "success": true })),
+        Err(e) => Ok(crate::browser_device::failure_payload(&e)),
+    }
+}
+
+/// `pane:set-user-agent`：改这个面板的 UA。
+///
+/// Electron 侧 `webview.setUserAgent()` 直接改 guest 的 UA；WebView2 对应
+/// `ICoreWebView2Settings::SetUserAgent`，作用域就是这一个 WebView，语义一致。
+///
+/// 必须和 `Emulation.setDeviceMetricsOverride` 配套用：只改视口不改 UA，
+/// 站点会「按手机宽度渲染桌面版」，看起来像排版坏了。
+pub fn set_user_agent(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
+    let id = id_of(args)?;
+    let ua = str_arg(args, "userAgent").unwrap_or_default();
+    with_pane(state, args, |wv| {
+        let ua_for_cdp = ua.clone();
+        #[cfg(target_os = "windows")]
+        {
+            call_core(wv, move |core| unsafe {
+                // `put_UserAgent` 不在 `ICoreWebView2Settings` 上，是
+                // `ICoreWebView2Settings2` 加的。`Settings()` 给的是 1 代接口，
+                // 必须 cast —— 直接调会 E0599「no method named put_UserAgent」。
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
+                use windows::core::Interface;
+
+                let settings = core
+                    .Settings()
+                    .map_err(|e| format!("CoreWebView2::Settings: {e}"))?
+                    .cast::<ICoreWebView2Settings2>()
+                    .map_err(|e| format!("Settings2 cast: {e}（WebView2 运行时过旧？）"))?;
+                settings
+                    .SetUserAgent(&windows::core::HSTRING::from(ua_for_cdp.as_str()))
+                    .map_err(|e| format!("SetUserAgent: {e}"))
+            })?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = ua_for_cdp;
+            return Err("pane:set-user-agent 只实现了 Windows".to_string());
+        }
+        Ok(json!({ "id": id, "userAgent": ua }))
+    })
+}

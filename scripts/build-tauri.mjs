@@ -318,12 +318,32 @@ if (wantBundle) {
 // beforeBuildCommand 会调 build:frontend:tauri，所以这里不重复编前端。
 log(`步骤 3-4/4：tauri build${wantBundle ? '（含 NSIS 安装器）' : '（仅 exe）'}`)
 
-const tauriArgs = ['tauri', 'build', '--', '--features', 'custom-protocol']
-if (!wantBundle) tauriArgs.splice(2, 0, '--no-bundle')
-// `--config` 是**覆盖**而不是替换：只给这一个键，其余照读 tauri.conf.json。
+// ⚠️ 顺序有讲究（T-240）：`--` 之后是**原样转发给 cargo** 的参数，tauri CLI 不解析。
+// 所以 `--no-bundle` / `--config` 必须排在 `--` **前面**，否则 CLI 会把
+// `--config {bundle:{…}}` 当成 cargo 参数，回你一句
+// `failed to parse value from --config argument as a dotted key expression`，
+// 整个构建直接失败。2026-11-10 实测撞到：这一条让「不带签名」路径从来没跑通过。
+const tauriArgs = ['tauri', 'build']
 if (wantBundle && !signedBuild) {
-  tauriArgs.push('--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
+  // `--config` 是**覆盖**而不是替换：只给这一个键，其余照读 tauri.conf.json。
+  //
+  // 必须**传文件路径**，不能传 JSON 字符串（T-240 实测）：
+  // `run()` 在 Windows 上走 `shell: true`，参数是拼字符串而不是转义数组
+  // （所以 spawnSync 一直报 DEP0190）。内联 JSON 的双引号会被 shell 吃掉，
+  // CLI 收到 `{bundle:{createUpdaterArtifacts:false}}` 直接报
+  // `key must be a string`。写文件传路径，就没有任何需要转义的字符。
+  const overridePath = join(CARGO_TARGET_DIR, 'tauri-build-override.json')
+  mkdirSync(dirname(overridePath), { recursive: true })
+  writeFileSync(
+    overridePath,
+    JSON.stringify({ bundle: { createUpdaterArtifacts: false } }, null, 2),
+    'utf8'
+  )
+  tauriArgs.push('--config', overridePath)
 }
+if (!wantBundle) tauriArgs.push('--no-bundle')
+// `--features custom-protocol` 必须在 `--` 之后，它本来就是要交给 cargo 的。
+tauriArgs.push('--', '--features', 'custom-protocol')
 
 run('npx', tauriArgs, { cwd: TAURI_DIR })
 

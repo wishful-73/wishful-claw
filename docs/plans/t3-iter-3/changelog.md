@@ -2912,3 +2912,46 @@ typecheck    54.2s 通过（node + web + test）
 其中 worker `managed=6.2MB loh=0.0MB frag=0.0MB sessions=0`。
 
 **结论：`npm run build:tauri:bundle` 的产物能直接装机用。**
+
+### 追加：验证这条修法时又撞出两个坑（都在同一个 `--config` 上）
+
+改完判据重跑，走「不签名 ⇒ 加 `--config` 覆盖」这条路。**这条路从来没跑通过**。
+
+**坑 1 —— `--config` 被放在 `--` 之后。** `tauri build -- <args>` 里 `<args>`
+是原样转给 cargo 的，CLI 不解析：
+
+```text
+error: failed to parse value from --config argument `{bundle:{createUpdaterArtifacts:false}}`
+       as a dotted key expression
+```
+
+⇒ `--no-bundle` / `--config` 必须排在 `--` 前面，只有 `--features custom-protocol`
+该留在后面。
+
+**坑 2 —— 内联 JSON 的引号被 shell 吃掉。** 位置改对后：
+
+```text
+error: invalid value '{bundle:{createUpdaterArtifacts:false}}' for '--config <CONFIG>':
+       failed to parse config as JSON: key must be a string at line 1 column 2
+```
+
+根因在 `run()`：Windows 上 `shell: true`，参数是**拼字符串**不是转义数组
+（那条一直挂着的 `DEP0190` 警告说的就是这件事）。⇒ 改成**写文件传路径**。
+
+### 最终验证（17:26 → 17:31，`--skip-worker` 增量）
+
+```text
+[build:tauri] 私钥在但没给 TAURI_SIGNING_PRIVATE_KEY_PASSWORD，本次出**不带签名**的安装包（不会停下来问口令）
+[build:tauri] $ npx tauri build --config <…>\tauri-build-override.json -- --features custom-protocol
+    Finished `release` profile [optimized] target(s) in 4m 08s
+    Finished 1 bundle at: …\Wishful Work_1.0.6_x64-setup.exe (36.87 MiB)
+[build:tauri] 本次安装包未签名，不产出 latest.json（私有仓本地打包不需要自动更新）
+[build:tauri] 构建完成
+== BUILD EXIT 0 ==
+```
+
+新包再冒烟一次：PID 16020，标题 `Wishful Work`，WS 50.7 MB，正常出窗口。
+
+**这条最该记住的**：构建脚本里两条路径（签名 / 不签名）**必须都真跑一遍**。
+T-190 当初只跑通了带私钥那条，不带签名那条的三个错（口令吊死、参数位置、shell 转义）
+攒了整整一天才在今天一次性撞出来。

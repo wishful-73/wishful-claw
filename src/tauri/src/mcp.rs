@@ -373,8 +373,23 @@ fn load_persisted(config_file: &Path) -> (Vec<JsonValue>, bool) {
     // `.wishful-work-dev/mcp-servers.json` 正好 10 字节 = `[\n  null\n]`）。
     // 那条 null 会原样回给渲染层，`servers[0].id` 直接把整个设置页打进错误边界。
     // 读的时候过滤 + 标脏触发写回，文件自己就愈合了。
+    //
+    // T-231（2026-11-10）：只挡 `is_object()` **不够**。实测文件里有 10 条 `{}` ——
+    // `{}` 是合法对象，照样放行，于是：
+    //   ① 渲染层 `isServerConfig` 把它们滤掉，面板看起来正常（所以一直没被发现）；
+    //   ② 但每条占着一个数组位，`mcp:remove` 按 id 匹配、`{}` 没有 id ⇒ **删不掉**；
+    //   ③ 探针 `mcp:list` 曾经报「数组 10 通过」，把这条脏数据彻底藏起来。
+    // 判据改成「必须有非空 id」：没有 id 的记录在语义上就不是一条 server 配置，
+    // 留着只会变成永远删不掉的僵尸项。同样走「过滤 + 标脏写回」这条自愈路径。
     let total = items.len();
-    let clean: Vec<JsonValue> = items.iter().filter(|item| item.is_object()).cloned().collect();
+    let clean: Vec<JsonValue> = items
+        .iter()
+        .filter(|item| match item.as_object() {
+            Some(map) => !map.is_empty() && item.get("id").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
+            None => false,
+        })
+        .cloned()
+        .collect();
     let dropped = clean.len() != total;
     let (out, migrated) = migrate_legacy_id(clean);
     (out, dropped || migrated)
@@ -601,6 +616,44 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0]["id"], "x");
         assert!(!needs_write);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_persisted_drops_empty_objects_and_flags_write() {
+        // T-231：实测 `.wishful-work-dev/mcp-servers.json` 里有 10 条 `{}`。
+        // `{}` 是合法对象，旧的 `is_object()` 判据放行，于是它们变成
+        // 「UI 看不见、按 id 又删不掉」的僵尸项。必须过滤并标脏写回。
+        let dir = std::env::temp_dir().join("wishful-mcp-test-empty-obj");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("mcp-servers.json");
+        std::fs::write(&file, r#"[{},{},{},{"id":"keep","enabled":true}]"#).unwrap();
+
+        let (servers, needs_write) = load_persisted(&file);
+        assert_eq!(servers.len(), 1, "3 条空壳必须全丢掉");
+        assert_eq!(servers[0]["id"], "keep");
+        assert!(needs_write, "丢过东西就必须标脏，让调用方写回自愈");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_persisted_drops_objects_without_usable_id() {
+        // 有键但没 id（或 id 为空串）同样删不掉 —— `mcp:remove` 按 id 匹配。
+        let dir = std::env::temp_dir().join("wishful-mcp-test-no-id");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("mcp-servers.json");
+        std::fs::write(
+            &file,
+            r#"[{"name":"a"},{"id":""},{"id":null},{"id":"ok","enabled":true}]"#,
+        )
+        .unwrap();
+
+        let (servers, needs_write) = load_persisted(&file);
+        assert_eq!(servers.len(), 1, "无 id / 空 id / null id 都要丢掉");
+        assert_eq!(servers[0]["id"], "ok");
+        assert!(needs_write);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

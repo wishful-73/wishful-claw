@@ -58,7 +58,16 @@ async function evalJs(expr) {
 function brief(v) {
   if (v === null) return 'null'
   if (v === undefined) return 'undefined'
-  if (Array.isArray(v)) return `数组 ${v.length}`
+  if (Array.isArray(v)) {
+    // 只报条数会把「N 个空对象」藏起来（mcp:list 就是这么虚报通过的）。
+    // 非空时带上第一条的键，键为空就显式写 `空壳`。
+    if (v.length === 0) return '数组 0'
+    const first = v[0]
+    if (first === null || typeof first !== 'object') return `数组 ${v.length} [${brief(first)}]`
+    const k = Object.keys(first)
+    if (k.length === 0) return `数组 ${v.length} [⚠️首条空壳 {}]`
+    return `数组 ${v.length} [{${k.slice(0, 4).join(',')}${k.length > 4 ? ',…' : ''}}]`
+  }
   if (typeof v === 'object') {
     const k = Object.keys(v)
     return `{${k.slice(0, 5).join(',')}${k.length > 5 ? ',…' : ''}}`
@@ -82,6 +91,7 @@ async function probe(kind, chain, name, arg, expect, knownDead = false) {
   let ok = false
   let detail = ''
   let dead = false
+  let warn = false
   // worker 用 { error } 表达失败而不抛异常。只看「没抛异常」会把 Unsupported method 当成通过。
   const softErr =
     r && typeof r === 'object' && r.value && typeof r.value === 'object' &&
@@ -101,7 +111,12 @@ async function probe(kind, chain, name, arg, expect, knownDead = false) {
     if (expect) {
       const verdict = expect(r.value)
       ok = verdict === true || verdict?.ok === true
-      detail = (typeof verdict === 'object' && verdict.note) ? verdict.note : brief(r.value)
+      if (typeof verdict === 'object' && verdict.warn) {
+        warn = true
+        detail = '⚠️ ' + verdict.warn
+      } else {
+        detail = (typeof verdict === 'object' && verdict.note) ? verdict.note : brief(r.value)
+      }
     } else { ok = true; detail = brief(r.value) }
   } else {
     const e = r.error
@@ -109,13 +124,40 @@ async function probe(kind, chain, name, arg, expect, knownDead = false) {
     ok = false
     detail = (unimplemented ? '【入口缺失】' : '【异常】') + e.slice(0, 110)
   }
-  results.push({ kind, chain, name, ok, dead, detail })
-  const mark = dead ? '–' : ok ? '✓' : '✗'
+  results.push({ kind, chain, name, ok, dead, warn, detail })
+  const mark = dead ? '–' : !ok ? '✗' : warn ? '⚠' : '✓'
   console.log(`  ${mark} ${(kind === 'invoke' ? name : 'worker:' + name).padEnd(40)} ${detail}`)
   return r
 }
 
-const isArr = (n) => (v) => (Array.isArray(v) ? v.length >= 0 : { ok: false, note: '不是数组: ' + brief(v) })
+// 「是数组」不算通过 —— 必须元素也有内容。
+//
+// 原来的写法是 `Array.isArray(v) ? v.length >= 0 : fail`，而 `length >= 0`
+// **恒为真**：空数组、以及「N 个空对象」全部判通过。
+// 2026-11-10 实测撞穿：`mcp:list` 返回 `[{}, {}, …×10]`，探针报「✓ 数组 10」，
+// 看起来一片大好，实际面板上一条配置都读不出来。
+//
+// 现在的判据：数组本身要能空（0 条是合法的「没配」），
+// 但**只要非空，每个元素就必须是「有键的对象」**。
+//
+// ⚠️ 但**脏数据不等于接口坏**：`mcp:list` 那 10 个 `{}` 是历史脏记录
+// （写入路径实测正常，第 11 条完整落盘），接口本身的读能力是好的。
+// 所以这里**报 warn 而不是 fail** —— 判据要区分「接口通不通」和「用户数据干不干净」，
+// 后者由存储侧的防护负责，不该让整条链路记成失败。
+const isArr = (n) => (v) => {
+  if (!Array.isArray(v)) return { ok: false, note: '不是数组: ' + brief(v) }
+  if (v.length === 0) return true
+  const emptyIdx = v.findIndex(
+    (item) => item === null || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).length === 0
+  )
+  if (emptyIdx >= 0) {
+    return {
+      ok: true,
+      warn: `数组 ${v.length} 条，第 ${emptyIdx} 条是空壳 ${JSON.stringify(v[emptyIdx])}（接口正常，数据脏）`
+    }
+  }
+  return true
+}
 const hasKeys = (...keys) => (v) =>
   v && typeof v === 'object' && keys.every((k) => k in v) ? true : { ok: false, note: '缺字段: ' + brief(v) }
 
@@ -194,8 +236,15 @@ const deadN = results.filter((r) => r.dead).length
 const live = results.filter((r) => !r.dead)
 const okN = live.filter((r) => r.ok).length
 const failN = live.length - okN
+const warnN = live.filter((r) => r.warn).length
 console.log(`\n== 汇总 ==`)
-console.log(`  有效探测 ${live.length} 条：通过 ${okN}，失败 ${failN}；已知死方法跳过 ${deadN} 条`)
+console.log(`  有效探测 ${live.length} 条：通过 ${okN}，失败 ${failN}，其中告警 ${warnN}；已知死方法跳过 ${deadN} 条`)
+if (warnN) {
+  console.log('  告警明细（接口通，数据/状态可疑）：')
+  for (const r of live.filter((x) => x.warn)) {
+    console.log(`    [${r.chain}] ${r.kind === 'invoke' ? r.name : 'worker:' + r.name}: ${r.detail}`)
+  }
+}
 if (failN) {
   console.log('  失败明细：')
   for (const r of live.filter((x) => !x.ok)) {

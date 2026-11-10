@@ -171,6 +171,13 @@ pub(super) fn local_channel(
         // 切设备永远失败。
         "browser:set-device" => crate::pane::set_device(state, args),
         "browser:clear-cache" => crate::pane::clear_cache(state, args),
+        // `browser:clear-cookies` —— 同 T-207 那一批漏网的一条（T-242）。
+        // 渲染层在「设置 → App 插件 → 内置浏览器」里有两个独立按钮：
+        // 「清除缓存」走 `Network.clearBrowserCache`，「清除 Cookie」本该走
+        // `Network.clearBrowserCookies`。此前只有前一条实现，后一条一路落到
+        // `guess_worker_method`，猜成 `browser/clear-cookies` 发给 worker ——
+        // worker 不认识，按钮点了只弹一个失败 toast。
+        "browser:clear-cookies" => crate::pane::clear_cookies(state, args),
 
         // ── 窗口控制（无边框窗口的必要配套）──
         // T-060v2：最小化就是最小化（任务栏图标保留）。T-060 初版的「最小化转隐藏」

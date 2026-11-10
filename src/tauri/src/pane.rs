@@ -59,7 +59,7 @@ mod registry;
 pub use registry::Panes;
 // `browser:set-device` / `browser:clear-cache` 由 `bridge/local_channel.rs` 转调，
 // 不进 `is_pane_channel` —— 那样会多出一套入口。
-pub use cdp::{clear_cache, set_device};
+pub use cdp::{clear_cache, clear_cookies, set_device};
 
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};

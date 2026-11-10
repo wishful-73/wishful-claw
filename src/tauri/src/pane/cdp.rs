@@ -215,6 +215,29 @@ pub fn clear_cache(state: &AppState, args: &MpValue) -> Result<JsonValue, String
     }
 }
 
+/// `browser:clear-cookies`：清这个面板的全部 cookie。
+///
+/// 与 `clear_cache` 是**两条独立的 CDP 命令**（`Network.clearBrowserCookies`），
+/// 缓存清了 cookie 还在、cookie 清了缓存还在，渲染层两个按钮也是分开的。
+///
+/// 用 `Network.clearBrowserCookies` 而不是 `Storage.clearDataForOrigin`：
+/// 后者要逐个 origin 发、还得先知道页面去过哪些站点；前者一次清空整个 profile
+/// 的 cookie 罐，语义正好对得上「清除 Cookie」按钮。
+///
+/// 不碰 localStorage / IndexedDB —— 渲染层文案是「清除 Cookie」，
+/// 顺手清掉站点数据会让用户丢登录态之外的东西。
+pub fn clear_cookies(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
+    let (_, webview) = match pane_from_web_contents(state, args) {
+        Ok(v) => v,
+        Err(e) => return Ok(crate::browser_device::failure_payload(&e)),
+    };
+
+    match call_cdp(&webview, "Network.clearBrowserCookies", "{}") {
+        Ok(_) => Ok(json!({ "success": true })),
+        Err(e) => Ok(crate::browser_device::failure_payload(&e)),
+    }
+}
+
 /// `pane:set-user-agent`：改这个面板的 UA。
 ///
 /// Electron 侧 `webview.setUserAgent()` 直接改 guest 的 UA；WebView2 对应

@@ -6,7 +6,6 @@ import { MessageRow } from './MessageRow'
 import { PinnedTurnBar } from './PinnedTurnBar'
 import {
   getMessageColumnClass,
-  mergeHiddenToolUseIds,
   hasEmptyAssistantContent,
   TAIL_LIVE_MESSAGE_COUNT,
   TAIL_STATIC_MESSAGE_COUNT,
@@ -15,7 +14,6 @@ import {
 } from './utils'
 import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { RequestRetryState } from '@renderer/lib/agent/types'
-import type { OrchestrationRunStore } from '@renderer/lib/orchestration/build-runs'
 
 interface VirtualListContentProps {
   containerRef: React.RefObject<HTMLDivElement | null>
@@ -39,7 +37,6 @@ interface VirtualListContentProps {
   lastMessageRowIndex: number
   messageLookup: Map<string, UnifiedMessage>
   toolResultsLookup: Map<string, unknown>
-  orchestrationState: OrchestrationRunStore
   duplicatePlanReviewToolUseIds: Set<string>
   sessionAssistantMessageIds: string[]
   sessionToolUseIds: string[]
@@ -77,7 +74,6 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     rows,
     lastMessageRowIndex,
     toolResultsLookup,
-    orchestrationState,
     duplicatePlanReviewToolUseIds,
     sessionAssistantMessageIds,
     sessionToolUseIds,
@@ -217,9 +213,6 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
                       (streamingMessageId === originMessageId || isEmptyAssistantLoading)
                     const rowRenderMode =
                       !isStreaming && rowIndex < liveCutoffIndex ? 'static' : undefined
-                    const orchestration = originMessageId
-                      ? orchestrationState.byMessageId.get(originMessageId)
-                      : undefined
 
                     return (
                       <MessageRow
@@ -232,11 +225,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
                         isLastAssistantMessage={isLastAssistantMessage}
                         disableAnimation={disableAnimation}
                         toolResults={originMessageId ? (toolResultsLookup.get(originMessageId) as any) : undefined}
-                        orchestrationRun={orchestration?.primaryRun ?? null}
-                        hiddenToolUseIds={mergeHiddenToolUseIds(
-                          orchestration?.hiddenToolUseIds as any,
-                          duplicatePlanReviewToolUseIds
-                        )}
+                        hiddenToolUseIds={duplicatePlanReviewToolUseIds}
                         anchorMessageId={null}
                         highlightMessageId={highlightedMessageId}
                         renderMode={rowRenderMode}

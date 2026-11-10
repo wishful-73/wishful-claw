@@ -334,22 +334,6 @@ public static class ToolDispatchRouter
                 isToolError = true;
             }
         }
-        // Team: in-memory + reverse-request
-        else if (AgentRuntimeTeamExecutor.IsTeamTool(toolCall.Name))
-        {
-            try
-            {
-                toolOutput = await AgentRuntimeTeamExecutor.ExecuteAsync(
-                toolCall, state.Parameters, context, state.CancellationToken);
-                isToolError = IsJsonError(toolOutput);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                toolOutput = $"Team tool execution failed: {ex.Message}";
-                isToolError = true;
-            }
-        }
         // Cron: reverse-request to Main process
         else if (AgentRuntimeCronExecutor.IsCronTool(toolCall.Name))
         {

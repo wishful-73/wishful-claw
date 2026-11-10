@@ -231,7 +231,7 @@ export function extractEditableUserMessageDraft(
 }
 
 export function isEditableUserMessage(message: UnifiedMessage): boolean {
-  if (message.role !== 'user' || message.source === 'team') {
+  if (message.role !== 'user') {
     return false
   }
 

@@ -157,18 +157,8 @@ export interface UIStore {
   closeSubAgentExecutionDetail: () => void
   selectedSubAgentToolUseId: string | null
   setSelectedSubAgentToolUseId: (toolUseId: string | null) => void
-
-  // Orchestration console
-  selectedOrchestrationRunId: string | null
-  setSelectedOrchestrationRunId: (runId: string | null) => void
-  selectedOrchestrationMemberId: string | null
-  setSelectedOrchestrationMemberId: (memberId: string | null) => void
-  orchestrationConsoleOpen: boolean
-  orchestrationConsoleView: 'overview' | 'member' | 'tasks'
-  openOrchestrationPanel: (runId?: string | null, memberId?: string | null) => void
-  openOrchestrationMember: (runId: string, memberId: string) => void
+  // Preview panel
   openMarkdownPreview: (title: string, content: string, sessionId?: string | null) => void
-  closeOrchestrationPanel: () => void
 
   // Plan mode
   planMode: boolean

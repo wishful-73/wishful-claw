@@ -38,14 +38,6 @@ export function parseSubAgentMeta(output: string): { meta: SubAgentMeta | null; 
 export const TASK_TOOL_NAME = 'Task'
 export const CUSTOM_SUBAGENT_TYPE = 'custom'
 
-export function clearLastTaskInvocation(_sessionId: string | undefined | null): void {
-  // Native AgentRuntime owns Task de-duplication state.
-}
-
-export function removeTeamLimiter(_teamName: string): void {
-  // Native AgentRuntime owns teammate scheduling state.
-}
-
 function nativeOnlyTaskResult(): string {
   return encodeStructuredToolResult({
     error: 'Task execution has migrated to the .NET Native Worker.'

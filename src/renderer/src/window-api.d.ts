@@ -78,13 +78,6 @@ declare global {
         error?: string
         canceled?: boolean
       }>
-      // Team runtime IPC stubs
-      teamRuntimeCreate: <T = unknown>(args: Record<string, unknown>) => Promise<T>
-      teamRuntimeDelete: (args: Record<string, unknown>) => Promise<{ success: true }>
-      teamRuntimeAppendMessage: (args: Record<string, unknown>) => Promise<{ success: true }>
-      teamRuntimeGetSnapshot: <T = unknown>(args: Record<string, unknown>) => Promise<T | null>
-      teamRuntimeUpdateMember: (args: Record<string, unknown>) => Promise<{ success: true }>
-      teamRuntimeUpdateManifest: (args: Record<string, unknown>) => Promise<{ success: true }>
       /**
        * S-243：录音采集。采集与重采样在渲染端（`AudioContext({ sampleRate: 16000,
        * channelCount: 1 })`），主进程只落 wav。分段缺省 30 s，每落满一段经
@@ -99,7 +92,6 @@ declare global {
         append: (sessionId: string, bytes: Uint8Array) => Promise<{ segments: string[] }>
         stop: (sessionId: string) => Promise<{ wavPaths: string[] }>
       }
-      teamRuntimeConsumeMessages: <T = unknown[]>(args: Record<string, unknown>) => Promise<T>
     }
   }
 }

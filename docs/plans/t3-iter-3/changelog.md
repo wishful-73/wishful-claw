@@ -2146,3 +2146,64 @@ d.ts 声明 24 / 运行时实有 16
 
 **打包版的 `window.api` 也是 16 个键，和 dev 壳完全一致** —— 说明壳侧实现两边没有分叉，
 团队运行时那七个在打包版里同样断。
+
+## 10:30 T-219 团队运行时整链下线（并顺手收掉 T-209）
+
+兄弟 08:36 定调「移除」—— 那就不是接壳，是整块下线。判断依据在 `T-219.md §一`：
+worker 侧只有一条四字段哑记录，渲染层期望 188 行完整模型，**接壳等于重写**。
+
+### 删了多少
+
+20 个文件：`lib/agent/teams/**`（12）、`lib/orchestration/**`（2）、
+`components/chat/OrchestrationBlock.tsx` / `OrchestrationMemberStrip.tsx` / `TeamEventCard.tsx`、
+`stores/team-store.ts`、`shared/team-runtime-types.ts`、worker 侧 `AgentRuntimeTeamExecutor.cs` + `TeamToolProvider.cs`。
+
+30 个文件改：删 import、删分支、删 IPC 声明（7 条 `teamRuntime*` + 路由表 7 条）、
+删 `settings-store.teamToolsEnabled`。
+
+### 收尾又抓到三处真死代码
+
+1. `OrchestrationBlock.tsx` / `OrchestrationMemberStrip.tsx` / `lib/orchestration/**` —— 前两者只互相引用，
+   唯一外部调用方是已经删掉的那个 `content-renderer` 分支。**全删**。
+2. `ui-store` 的编排控制台状态 —— `selectedOrchestrationRunId` / `orchestrationConsoleOpen` /
+   `openOrchestrationPanel` / `closeOrchestrationPanel` 等 7 项**零消费方**。**全删**，
+   `openMarkdownPreview` 归到 `// Preview panel` 段（实现在 `preview-panel-slice.ts`）。
+3. `sub-agents/create-tool.ts` 的 `clearLastTaskInvocation` / `removeTeamLimiter` —— 空函数体、零 import。**删**。
+
+### 踩的坑：删联合类型成员不能按行删
+
+`tool-call-slice.ts` 的
+
+```ts
+Pick<AgentStore, 'addToolCall' | ... | 'registerApprovalSource' | 'resolveApproval' | 'clearPendingApprovals'>
+```
+
+只该删 `'registerApprovalSource'`，结果把**整行 `Pick<...>`** 删了 ⇒ 第 4 型参退回默认 `AgentStore`（完整类型）
+⇒ `tsc` 一次性炸 21 条 TS2783 + 1 条 TS2740。补回 `Pick` 后归零。
+
+### 验收（全绿）
+
+```
+tsc web                  exit 0
+npm test -- --ts-only    81/81
+cargo test               482 passed / 0 failed / 1 ignored
+dotnet build             0 error
+check-mojibake           2594 文件 0 命中
+check-doc-ids            221 编号 缺失 0
+audit:api                红 0 / 未声明 0，KNOWN_RED 已清空
+teamRuntime 全仓          零残留
+```
+
+### 副作用：21 个文件被 PowerShell 写成 BOM
+
+`Set-Content -Encoding UTF8` 在 PS 5.1 下带 BOM，`git diff` 里每个文件首行都多一个 ``。
+逐字节剥掉了，改动集 BOM 数回到 0。
+
+顺手扫全仓：**存量就有 139 个 BOM 文件**，`check-mojibake.mjs` 只查乱码不查 BOM。
+这是「所有门禁都绿灯、只有人眼能发现」的那一类，跟 T-215 乱码同源。**登记 T-220**。
+
+## 10:40 T-220 登记：BOM 检查 + 存量清理
+
+不立刻做，先把账记清楚：量具改造（`check-mojibake.mjs` 加 BOM 判据，`src/` 下命中 exit 1、
+`docs/` 只警告）+ 存量 139 个逐字节剥除 + 把 PowerShell 无 BOM 写法钉进文档。
+判据与风险都在 `requirements/T-220.md §五 / §六`。

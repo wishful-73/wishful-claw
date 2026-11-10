@@ -6,7 +6,6 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
 import { isStreamingPerfEnabled, recordStreamingReactCommit } from '@renderer/lib/streaming-perf'
-import { mergeHiddenToolUseIds } from './MessageList/utils'
 import { MessageListEmptyState } from './MessageList/EmptyState'
 import { VirtualListContent } from './MessageList/VirtualListContent'
 import { MessageRow } from './MessageList/MessageRow'
@@ -92,9 +91,6 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         <div data-message-content className="pt-3">
           {data.renderableMessages.map((row) => {
             const originMessageId = row.kind === 'message' ? row.originMessageId : null
-            const orchestration = originMessageId
-              ? data.orchestrationState.byMessageId.get(originMessageId)
-              : undefined
             return (
               <MessageRow
                 key={row.messageId}
@@ -107,11 +103,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
                 isLastAssistantMessage={row.isLastAssistantMessage}
                 disableAnimation
                 toolResults={originMessageId ? (data.toolResultsLookup.get(originMessageId) as any) : undefined}
-                orchestrationRun={orchestration?.primaryRun ?? null}
-                hiddenToolUseIds={mergeHiddenToolUseIds(
-                  orchestration?.hiddenToolUseIds as any,
-                  data.duplicatePlanReviewToolUseIds
-                )}
+                hiddenToolUseIds={data.duplicatePlanReviewToolUseIds}
                 anchorMessageId={null}
                 highlightMessageId={null}
                 requestRetryState={
@@ -147,7 +139,6 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       lastMessageRowIndex={data.rows.length - 1}
       messageLookup={data.messageLookup}
       toolResultsLookup={data.toolResultsLookup}
-      orchestrationState={data.orchestrationState}
       duplicatePlanReviewToolUseIds={data.duplicatePlanReviewToolUseIds}
       sessionAssistantMessageIds={data.sessionAssistantMessageIds}
       sessionToolUseIds={data.sessionToolUseIds}

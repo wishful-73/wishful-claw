@@ -1,11 +1,10 @@
 // Renders a single tool_use block as the appropriate tool card
 
 import * as React from 'react'
-import { ScaleIn, FadeIn } from '@renderer/components/animate-ui'
+import { ScaleIn } from '@renderer/components/animate-ui'
 import type { ContentBlock, ToolResultContent } from '@renderer/lib/api/types'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 import type { AgentRunFileChange } from '@renderer/stores/agent-store'
-import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import type { TFunction } from 'i18next'
 import {
   buildToolExecutionOutline, INTERACTIVE_TOOL_NAMES
@@ -20,13 +19,10 @@ import { ToolCallCard, WidgetOutputBlock } from '../ToolCallCard'
 import { FileChangeCard } from '../FileChangeCard'
 import { BashArtifactsCard } from '../BashArtifactsCard'
 import { SubAgentCard } from '../SubAgentCard'
-import { TeamEventCard } from '../TeamEventCard'
-import { OrchestrationBlock } from '../OrchestrationBlock'
 import { ImagePluginToolCard } from '../ImagePluginToolCard'
 import { BrowserToolCard } from '../BrowserToolCard'
 import { DesktopActionToolCard } from '../DesktopActionToolCard'
 import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
-import { TEAM_TOOL_NAMES } from '@renderer/lib/agent/teams/register'
 import {
   BROWSER_SCREENSHOT_TOOL_NAME,
   DESKTOP_CAPTURE_WINDOW_TOOL_NAME, DESKTOP_CLICK_TOOL_NAME, DESKTOP_LIST_WINDOWS_TOOL_NAME,
@@ -54,24 +50,19 @@ import {
 export const PROCESS_LINE_CARD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   ...INTERACTIVE_TOOL_NAMES,
   TASK_TOOL_NAME,
-  ...TEAM_TOOL_NAMES,
   IMAGE_GENERATE_TOOL_NAME,
   'visualize_show_widget'
 ])
 
 export interface ToolBlockRendererProps {
   block: Extract<ContentBlock, { type: 'tool_use' }>
-  blockIndex: number
   toolExecutionOutline: ReturnType<typeof buildToolExecutionOutline>
   hiddenToolUseIds?: Set<string>
-  orchestrationRun?: OrchestrationRun | null
-  orchestrationAnchorIndex: number
   isStreaming: boolean | undefined
   isLastAssistantMessage?: boolean
   toolResults?: Map<string, { content: ToolResultContent; isError?: boolean }>
   effectiveLiveToolCallMap?: Map<string, ToolCallState> | null
   liveScaleInClassName: string
-  liveFadeInClassName: string
   sessionId?: string | null
   trackedChangeByToolUseId: Map<string, AgentRunFileChange>
   t: TFunction
@@ -79,17 +70,13 @@ export interface ToolBlockRendererProps {
 
 export function ToolBlockRenderer({
   block,
-  blockIndex,
   toolExecutionOutline,
   hiddenToolUseIds,
-  orchestrationRun,
-  orchestrationAnchorIndex,
   isStreaming,
   isLastAssistantMessage,
   toolResults,
   effectiveLiveToolCallMap,
   liveScaleInClassName,
-  liveFadeInClassName,
   sessionId,
   trackedChangeByToolUseId,
 }: ToolBlockRendererProps): React.JSX.Element | null {
@@ -103,12 +90,7 @@ export function ToolBlockRenderer({
     return null
   }
   if (hiddenToolUseIds?.has(block.id)) {
-    const isOrchestrationAnchor =
-      orchestrationRun?.kind === 'team' &&
-      block.name === TASK_TOOL_NAME &&
-      !block.input.run_in_background &&
-      blockIndex === orchestrationAnchorIndex
-    if (block.name !== TASK_TOOL_NAME && !isOrchestrationAnchor) return null
+    if (block.name !== TASK_TOOL_NAME) return null
   }
 
   // S-248：纯文本档换形态 —— 过程降级成一行文本，卡片壳整个不渲染（也不可点）。
@@ -200,41 +182,20 @@ export function ToolBlockRenderer({
       </ScaleIn>
     )
   }
-  if (TEAM_TOOL_NAMES.has(block.name)) {
-    const result = toolResults?.get(block.id)
-    return (
-      <FadeIn className={liveFadeInClassName}>
-        <TeamEventCard
-          name={block.name}
-          input={block.input}
-          output={result?.content}
-          status={executionItem?.status}
-          error={executionItem?.error}
-        />
-      </FadeIn>
-    )
-  }
   if (block.name === TASK_TOOL_NAME) {
     const result = toolResults?.get(block.id)
     return (
-      <React.Fragment>
-        {orchestrationRun?.kind === 'team' && blockIndex === orchestrationAnchorIndex ? (
-          <FadeIn className={liveFadeInClassName}>
-            <OrchestrationBlock run={orchestrationRun} />
-          </FadeIn>
-        ) : null}
-        <ScaleIn className={liveScaleInClassName}>
-          <SubAgentCard
-            name={block.name}
-            toolUseId={block.id}
-            input={block.input}
-            output={result?.content}
-            isLive={!!isStreaming}
-            sessionId={sessionId}
-            isBackground={block.input.background === true || block.input.run_in_background === true}
-          />
-        </ScaleIn>
-      </React.Fragment>
+      <ScaleIn className={liveScaleInClassName}>
+        <SubAgentCard
+          name={block.name}
+          toolUseId={block.id}
+          input={block.input}
+          output={result?.content}
+          isLive={!!isStreaming}
+          sessionId={sessionId}
+          isBackground={block.input.background === true || block.input.run_in_background === true}
+        />
+      </ScaleIn>
     )
   }
   if (['Write', 'Edit', 'Delete'].includes(block.name)) {

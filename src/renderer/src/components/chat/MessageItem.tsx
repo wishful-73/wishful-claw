@@ -16,7 +16,6 @@ import type { UnifiedMessage, ToolResultContent } from '@renderer/lib/api/types'
 import type { RenderableChatItem } from './renderable-chat-items'
 import type { RequestRetryState, ToolCallState } from '@renderer/lib/agent/types'
 import type { EditableUserMessageDraft } from '@renderer/lib/image-attachments'
-import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import { extractUnifiedMessageText, isCompactSummaryLikeMessage } from '@renderer/lib/agent/context-compression'
 import {
   isBackgroundWakeMessage,
@@ -46,7 +45,6 @@ interface MessageItemProps {
   toolResults?: Map<string, { content: ToolResultContent; isError?: boolean }>
   liveToolCallMap?: Map<string, ToolCallState> | null
   renderMode?: MessageRenderMode
-  orchestrationRun?: OrchestrationRun | null
   hiddenToolUseIds?: Set<string>
   requestRetryState?: RequestRetryState | null
 }
@@ -66,9 +64,8 @@ function getContentFallbackSignal(content: UnifiedMessage['content']): string {
 
 function AgentWakeNotification({ content }: { content: string }): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(false)
-  const teamMatch = content.match(/^\[Team message from (.+?)\]:\n?/)
   const subAgentMatch = content.match(/^\[Background sub-agent (.+?)\]:\n?/)
-  const match = teamMatch ?? subAgentMatch
+  const match = subAgentMatch
   const from = match?.[1] ?? 'agent'
   const isStandaloneSubAgent = Boolean(subAgentMatch)
   // 尾部那句「请继续处理」是写给模型的指令，卡片里显示出来是噪音。
@@ -145,7 +142,6 @@ function MessageItemInner({
   liveToolCallMap,
   item,
   renderMode = 'default',
-  orchestrationRun,
   hiddenToolUseIds,
   requestRetryState
 }: MessageItemProps): React.JSX.Element | null {
@@ -165,17 +161,6 @@ function MessageItemInner({
         // 后台子 agent 的报告是系统交回来的，用户没发过这条 —— 渲染成通知卡而不是气泡。
         if (isBackgroundWakeMessage(effectiveMessage)) {
           return <AgentWakeNotification content={extractUnifiedMessageText(effectiveMessage)} />
-        }
-        if (effectiveMessage.source === 'team') {
-          return (
-            <AgentWakeNotification
-              content={
-                typeof effectiveMessage.content === 'string'
-                  ? effectiveMessage.content
-                  : JSON.stringify(effectiveMessage.content)
-              }
-            />
-          )
         }
         return (
           <UserMessage
@@ -212,7 +197,6 @@ function MessageItemInner({
             // 前半截没有收尾正文，尾部提示得据实说「上下文已压缩」，不能说「任务暂告一段落」。
             fragmentPosition={item?.kind === 'message' ? item.fragment?.position : undefined}
             renderMode={renderMode}
-            orchestrationRun={orchestrationRun}
             hiddenToolUseIds={hiddenToolUseIds}
             requestRetryState={isLastAssistantMessage ? requestRetryState : null}
             requestDebugInfo={effectiveMessage.debugInfo}
@@ -331,7 +315,6 @@ function areEqual(prev: MessageItemProps, next: MessageItemProps): boolean {
     areToolResultsEqual(prev.toolResults, next.toolResults) &&
     prev.liveToolCallMap === next.liveToolCallMap &&
     prev.renderMode === next.renderMode &&
-    prev.orchestrationRun === next.orchestrationRun &&
     areStringSetsEqual(prev.hiddenToolUseIds, next.hiddenToolUseIds) &&
     areRequestRetryStatesEqual(prev.requestRetryState, next.requestRetryState)
   )

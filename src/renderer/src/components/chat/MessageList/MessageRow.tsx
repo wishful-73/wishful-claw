@@ -18,7 +18,6 @@ export const MessageRow = React.memo(function MessageRow({
   isLastAssistantMessage,
   disableAnimation,
   toolResults,
-  orchestrationRun,
   hiddenToolUseIds,
   anchorMessageId,
   highlightMessageId,
@@ -61,7 +60,6 @@ export const MessageRow = React.memo(function MessageRow({
         renderMode={renderMode}
         onEditUserMessage={onEditUserMessage}
         toolResults={toolResults}
-        orchestrationRun={orchestrationRun}
         hiddenToolUseIds={hiddenToolUseIds}
         requestRetryState={requestRetryState}
       />

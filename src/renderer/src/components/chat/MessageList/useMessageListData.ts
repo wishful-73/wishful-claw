@@ -5,9 +5,7 @@ import type { UnifiedMessage } from '@renderer/lib/api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useLiveCompressionStore } from '@renderer/stores/live-compression-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useTeamStore } from '@renderer/stores/team-store'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
-import { buildOrchestrationRuns } from '@renderer/lib/orchestration/build-runs'
 import { isCompactSummaryLikeMessage } from '@renderer/lib/agent/context-compression'
 import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
 import {
@@ -20,10 +18,9 @@ import {
   buildTranscriptStaticAnalysis,
   type TailToolExecutionState
 } from '../transcript-utils'
-import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, parseLocatorRowSource, findPendingAskUserQuestion, EMPTY_MESSAGE_LOCATOR_ROWS, EMPTY_ORCHESTRATION_STATE } from './utils'
+import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, parseLocatorRowSource, findPendingAskUserQuestion, EMPTY_MESSAGE_LOCATOR_ROWS } from './utils'
 import {
   selectMessageListSession,
-  selectSessionScopedTeamState,
 } from './utils'
 
 export interface MessageListDataInput {
@@ -47,7 +44,6 @@ export interface MessageListDataOutput {
   projectId: string | null
   transcriptAnalysis: ReturnType<typeof buildTranscriptStaticAnalysis>
   renderableMessages: RenderableChatItem[]
-  orchestrationState: ReturnType<typeof buildOrchestrationRuns>
   assistantChangeTargets: Array<{ messageId: string; toolUseIds: string[] }>
   sessionAssistantMessageIds: string[]
   sessionToolUseIds: string[]
@@ -64,24 +60,18 @@ export interface MessageListDataOutput {
   duplicatePlanReviewToolUseIds: Set<string>
   pendingAskUserQuestion: ReturnType<typeof findPendingAskUserQuestion>
   isAwaitingInitialMessages: boolean
-  orchestrationMessages: UnifiedMessage[]
   messageLookup: Map<string, UnifiedMessage>
   toolResultsLookup: Map<string, unknown>
   tailToolExecutionState: TailToolExecutionState | null
   isAgentSessionRunning: boolean
-  isTeamRunning: boolean
   hasStreamingMessage: boolean
   isPrimarySessionRunning: boolean
   isAgentExecutionActive: boolean
   isSessionRunning: boolean
   isSessionOutputting: boolean
-  hasSessionOrchestrationData: boolean
   canSessionTriggerStreamingAutoScroll: boolean
   primarySessionStatus: string | null
   sessionRequestRetryState: unknown
-  activeTeam: unknown
-  teamHistory: unknown
-  hasTeamOrchestrationData: boolean
   hasAgentOrchestrationData: boolean
   activeSubAgents: unknown
   completedSubAgents: unknown
@@ -145,13 +135,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     activeSessionId ? (s.runningSessions[activeSessionId] ?? null) : null
   )
 
-  const {
-    activeTeam,
-    teamHistory,
-    isTeamRunning,
-    hasOrchestrationData: hasTeamOrchestrationData
-  } = useTeamStore((s) => selectSessionScopedTeamState(s, activeSessionId))
-
   const liveCompression = useLiveCompressionStore((state) =>
     targetSessionId ? state.bySessionId[targetSessionId] : undefined
   )
@@ -159,13 +142,9 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
   const isPrimarySessionRunning =
     primarySessionStatus === 'running' || primarySessionStatus === 'retrying'
   const isAgentExecutionActive =
-    !isCompressing && (isPrimarySessionRunning || isTeamRunning || hasStreamingMessage)
+    !isCompressing && (isPrimarySessionRunning || hasStreamingMessage)
   const isSessionRunning =
-    !isCompressing && (isAgentSessionRunning || isTeamRunning || hasStreamingMessage)
-  const hasSessionOrchestrationData = React.useMemo(
-    () => hasAgentOrchestrationData || hasTeamOrchestrationData,
-    [hasAgentOrchestrationData, hasTeamOrchestrationData]
-  )
+    !isCompressing && (isAgentSessionRunning || hasStreamingMessage)
 
   const sessionRequestRetryState = useAgentStore((s) =>
     activeSessionId ? (s.sessionRequestRetryState[activeSessionId] ?? null) : null
@@ -184,7 +163,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     messageLookup,
     toolResultsLookup,
     tailToolExecutionState,
-    orchestrationBindingSignature: orchestrationMessageBindingSignature
   } = transcriptAnalysis
 
   const duplicatePlanReviewToolUseIds = React.useMemo(
@@ -192,54 +170,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     [messages, toolResultsLookup]
   )
 
-  // ── Orchestration snapshot ───────────────────────────────────────
-  const [orchestrationMessageSnapshot, setOrchestrationMessageSnapshot] = React.useState<{
-    messages: UnifiedMessage[]
-    bindingSignature: string
-  }>(() => ({
-    messages,
-    bindingSignature: orchestrationMessageBindingSignature
-  }))
-
-  const useCurrentMessagesForOrchestration =
-    (!streamingMessageId && !hasActiveToolCallOutput) ||
-    orchestrationMessageSnapshot.bindingSignature !== orchestrationMessageBindingSignature
-
-  const orchestrationMessages = useCurrentMessagesForOrchestration
-    ? messages
-    : orchestrationMessageSnapshot.messages
-
-  React.useEffect(() => {
-    if (!useCurrentMessagesForOrchestration) return
-    setOrchestrationMessageSnapshot((previous) => {
-      if (
-        previous.messages === messages &&
-        previous.bindingSignature === orchestrationMessageBindingSignature
-      ) {
-        return previous
-      }
-      return { messages, bindingSignature: orchestrationMessageBindingSignature }
-    })
-  }, [messages, orchestrationMessageBindingSignature, useCurrentMessagesForOrchestration])
-
-  const orchestrationState = React.useMemo(
-    () =>
-      hasSessionOrchestrationData
-        ? buildOrchestrationRuns({
-            sessionId: activeSessionId,
-            messages: orchestrationMessages,
-            activeSubAgents,
-            completedSubAgents,
-            subAgentHistory,
-            activeTeam,
-            teamHistory
-          })
-        : EMPTY_ORCHESTRATION_STATE,
-    [
-      activeSessionId, activeSubAgents, activeTeam, completedSubAgents,
-      hasSessionOrchestrationData, orchestrationMessages, subAgentHistory, teamHistory
-    ]
-  )
 
   const renderableMessages = React.useMemo(
     () =>
@@ -404,7 +334,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
       if (message.role !== 'user') continue
-      if (message.source === 'team') continue
       if (isCompactSummaryLikeMessage(message)) continue
       if (isBackgroundWakeMessage(message)) continue
       return message
@@ -435,7 +364,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     projectId: activeProjectId ?? null,
     transcriptAnalysis,
     renderableMessages,
-    orchestrationState,
     assistantChangeTargets,
     sessionAssistantMessageIds,
     sessionToolUseIds,
@@ -452,24 +380,18 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     duplicatePlanReviewToolUseIds,
     pendingAskUserQuestion,
     isAwaitingInitialMessages,
-    orchestrationMessages,
     messageLookup,
     toolResultsLookup,
     tailToolExecutionState,
     isAgentSessionRunning,
-    isTeamRunning,
     hasStreamingMessage,
     isPrimarySessionRunning,
     isAgentExecutionActive,
     isSessionRunning,
     isSessionOutputting,
-    hasSessionOrchestrationData,
     canSessionTriggerStreamingAutoScroll,
     primarySessionStatus,
     sessionRequestRetryState,
-    activeTeam,
-    teamHistory,
-    hasTeamOrchestrationData,
     hasAgentOrchestrationData,
     activeSubAgents,
     completedSubAgents,

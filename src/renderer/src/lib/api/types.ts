@@ -501,7 +501,7 @@ export interface UnifiedMessage {
   usage?: TokenUsage
   debugInfo?: RequestDebugInfo
   providerResponseId?: string
-  source?: 'team' | 'queued' | 'quoted'
+  source?: 'queued' | 'quoted'
   meta?: MessageMeta
   /** Text generated before tool execution (planning phase, rendered dimmed). */
   preToolPhase?: boolean

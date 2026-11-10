@@ -368,18 +368,6 @@ export const useUIStore = create<UIStore>((set, get) => ({
   selectedSubAgentToolUseId: null,
   setSelectedSubAgentToolUseId: (toolUseId: any) => set({ selectedSubAgentToolUseId: toolUseId }),
 
-  // Orchestration console
-  selectedOrchestrationRunId: null,
-  setSelectedOrchestrationRunId: (runId: any) => set({ selectedOrchestrationRunId: runId }),
-  selectedOrchestrationMemberId: null,
-  setSelectedOrchestrationMemberId: (memberId: any) => set({ selectedOrchestrationMemberId: memberId }),
-  orchestrationConsoleOpen: false,
-  orchestrationConsoleView: 'overview',
-  openOrchestrationPanel: (runId: any, memberId: any) =>
-    set({ orchestrationConsoleOpen: true, selectedOrchestrationRunId: runId ?? null, selectedOrchestrationMemberId: memberId ?? null }),
-  closeOrchestrationPanel: () => set({ orchestrationConsoleOpen: false }),
-  openOrchestrationMember: (runId: any, memberId: any) => set({ orchestrationConsoleOpen: true, selectedOrchestrationRunId: runId, selectedOrchestrationMemberId: memberId }),
-
   // Plan mode
   planMode: false,
   enterPlanMode: (sessionId?: string | null) => {

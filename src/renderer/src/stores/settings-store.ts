@@ -139,7 +139,6 @@ interface SettingsStore {
   fastModeEnabled: boolean
   reasoningEffort: ReasoningEffortLevel
   reasoningEffortByModel: Record<string, ReasoningEffortLevel>
-  teamToolsEnabled: boolean
   builtinBrowserEnabled: boolean
   hooksEnabled: boolean
   browserUserDataReuseEnabled: boolean
@@ -304,7 +303,6 @@ export const useSettingsStore = create<SettingsStore>()(
       fastModeEnabled: false,
       reasoningEffort: 'medium',
       reasoningEffortByModel: {},
-      teamToolsEnabled: false,
       builtinBrowserEnabled: true,
       hooksEnabled: false,
       browserUserDataReuseEnabled: true,
@@ -479,7 +477,6 @@ export const useSettingsStore = create<SettingsStore>()(
         fastModeEnabled: state.fastModeEnabled,
         reasoningEffort: state.reasoningEffort,
         reasoningEffortByModel: state.reasoningEffortByModel,
-        teamToolsEnabled: state.teamToolsEnabled,
         contextCompressionEnabled: state.contextCompressionEnabled,
         contextCompressionThreshold: state.contextCompressionThreshold,
         contextCapTokens: clampGlobalContextCapTokens(state.contextCapTokens),

@@ -8,7 +8,6 @@
 import type { ContentBlock, ToolResultContent } from '@renderer/lib/api/types'
 import type { ToolCallState, ToolCallStatus } from '@renderer/lib/agent/types'
 import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
-import { TEAM_TOOL_NAMES } from '@renderer/lib/agent/teams/register'
 import { IMAGE_GENERATE_TOOL_NAME, DESKTOP_SCREENSHOT_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { isBrowserToolName } from '@renderer/lib/app-plugin/browser-tool-names'
 import { isDesktopControlToolName } from '@renderer/lib/app-plugin/desktop-routing'
@@ -269,7 +268,7 @@ function getToolCategory(options: {
   if (isBrowserToolName(name)) return 'browser'
   if (isDesktopControlToolName(name)) return 'desktop'
   if (INTERACTIVE_TOOL_NAMES.has(name)) return 'interactive'
-  if (name === TASK_TOOL_NAME || TEAM_TOOL_NAMES.has(name)) return 'orchestration'
+  if (name === TASK_TOOL_NAME) return 'orchestration'
   if (name === IMAGE_GENERATE_TOOL_NAME || name === 'visualize_show_widget') return 'visual'
   if (name === 'Skill') return 'skill'
 

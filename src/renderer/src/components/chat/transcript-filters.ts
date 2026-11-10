@@ -118,9 +118,8 @@ export function buildOrchestrationMessageBindingEntry(message: UnifiedMessage): 
       (block): block is Extract<ContentBlock, { type: 'tool_use' }> => block.type === 'tool_use'
     )
     .map((block) => {
-      const teamName = typeof block.input.team_name === 'string' ? block.input.team_name.trim() : ''
       const runsInBackground = block.input.run_in_background === true ? 'bg' : 'fg'
-      return `${block.id}:${block.name}:${teamName}:${runsInBackground}`
+      return `${block.id}:${block.name}:${runsInBackground}`
     })
     .join(',')
 

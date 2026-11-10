@@ -1,7 +1,6 @@
 import type { StateCreator } from 'zustand'
 import type { AgentStore } from '../types'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../../../lib/agent-runtime-sync'
-import { useTeamStore } from '../../team-store'
 import { sigHasEntry, cloneToolCallArray } from '../utils/tool-call-utils'
 import { cloneSubAgentMap, rebuildRunningSubAgentDerived } from '../utils/sub-agent-utils'
 import {
@@ -84,7 +83,6 @@ export const createSessionSlice: Slice = (set, get) => ({
         ) {
           return true
         }
-        if (useTeamStore.getState().activeTeam?.sessionId === sessionId) return true
         return false
       },
       switchToolCallSession: (prevSessionId, nextSessionId) => {

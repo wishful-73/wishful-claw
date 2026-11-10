@@ -1099,7 +1099,6 @@ export function hasPendingSessionMessagesForSession(sessionId: string): boolean 
   return (_pendingMessages.get(sessionId)?.length ?? 0) > 0
 }
 
-export function resetTeamAutoTrigger(): void {}
 
 export function stopSessionStreaming(sessionId: string): void {
   abortSession(sessionId)

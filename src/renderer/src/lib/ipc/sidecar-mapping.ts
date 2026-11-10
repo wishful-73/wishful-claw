@@ -223,8 +223,6 @@ export function buildSidecarAgentRunRequest(args: {
   systemCommand?: SidecarSystemCommandContext | null
   pluginChannelContext?: SidecarPluginChannelContext | null
   requestContextTexts?: readonly string[] | null
-  teamToolsActive?: boolean
-  activeTeamName?: string
   goalRunSource?: 'user_turn' | 'continue'
   pluginId?: string
   pluginType?: string
@@ -328,8 +326,6 @@ export function buildSidecarAgentRunRequest(args: {
     ...(systemCommand ? { systemCommand } : {}),
     ...(pluginChannelContext ? { pluginChannelContext } : {}),
     ...(requestContextTexts.length > 0 ? { requestContextTexts } : {}),
-    ...(args.teamToolsActive ? { teamToolsActive: true } : {}),
-    ...(args.activeTeamName ? { activeTeamName: args.activeTeamName } : {}),
     ...(args.goalRunSource ? { goalRunSource: args.goalRunSource } : {}),
     ...(args.pluginId ? { pluginId: args.pluginId } : {}),
     ...(args.pluginType ? { pluginType: args.pluginType } : {}),

@@ -68,7 +68,6 @@ public static class ToolCategoryCatalog
         new("desktop", 210, "screenshot and click on the local desktop"),
 
         // Session orchestration and automation.
-        new("team", 220, "create and inspect teams of named agents"),
         new("global-task", 230, "create, list and update workspace-wide tasks"),
         new("global-dispatch-reply", 240, "report back to a global dispatch that started this run"),
         new("goal", 250, "create, pause, resume and inspect long-running goals"),

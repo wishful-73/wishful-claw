@@ -1,8 +1,7 @@
 import type { StateCreator } from 'zustand'
 import type { AgentStore } from '../types'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../../../lib/agent-runtime-sync'
-import { sendApprovalResponse, sendPlanApprovalResponse } from '../../../lib/agent/teams/inbox-poller'
-import { approvalResolvers, approvalMetadata } from '../approval-resolvers'
+import { approvalResolvers } from '../approval-resolvers'
 import { resolveSessionToolCallTarget } from '../utils/change-set-utils'
 import {
   applyToolCallToBuckets,
@@ -15,7 +14,10 @@ type Slice = StateCreator<
   AgentStore,
   [['zustand/immer', never], ['zustand/persist', unknown]],
   [],
-  Pick<AgentStore, 'addToolCall' | 'updateToolCall' | 'addApprovedTool' | 'requestApproval' | 'registerApprovalSource' | 'resolveApproval' | 'clearPendingApprovals'>
+  Pick<
+    AgentStore,
+    'addToolCall' | 'updateToolCall' | 'addApprovedTool' | 'requestApproval' | 'resolveApproval' | 'clearPendingApprovals'
+  >
 >
 
 export const createToolCallSlice: Slice = (set, get) => ({
@@ -87,28 +89,20 @@ export const createToolCallSlice: Slice = (set, get) => ({
           approvalResolvers.set(toolCallId, resolve)
         })
       },
-      registerApprovalSource: (toolCallId, meta) => {
-        approvalMetadata.set(toolCallId, {
-          requestId: meta.requestId,
-          replyTo: meta.replyTo,
-          source: meta.source ?? 'teammate'
-        })
-      },
       clearPendingApprovals: () => {
         for (const [, resolve] of approvalResolvers) {
           resolve(false)
         }
         approvalResolvers.clear()
-        approvalMetadata.clear()
         set((state) => {
           rejectPendingApprovalsInBuckets(
             state.pendingToolCalls,
             state.executedToolCalls,
-            'Aborted (team deleted)'
+            'Aborted'
           )
           for (const cache of Object.values(state.sessionToolCallsCache)) {
             if (!cache) continue
-            rejectPendingApprovalsInBuckets(cache.pending, cache.executed, 'Aborted (team deleted)')
+            rejectPendingApprovalsInBuckets(cache.pending, cache.executed, 'Aborted')
           }
         })
         if (!isAgentRuntimeSyncSuppressed()) {
@@ -122,28 +116,6 @@ export const createToolCallSlice: Slice = (set, get) => ({
           approvalResolvers.delete(toolCallId)
         }
 
-        const meta = approvalMetadata.get(toolCallId)
-        if (meta?.source === 'teammate') {
-          void sendApprovalResponse({
-            requestId: meta.requestId,
-            approved,
-            to: meta.replyTo,
-            summary: approved ? 'Leader approved tool use' : 'Leader denied tool use'
-          }).catch((error) => {
-            console.error('[TeamRuntime] Failed to send approval response:', error)
-          })
-          approvalMetadata.delete(toolCallId)
-        } else if (meta?.source === 'teammate-plan') {
-          void sendPlanApprovalResponse({
-            requestId: meta.requestId,
-            approved,
-            to: meta.replyTo,
-            feedback: approved ? 'Leader approved plan' : 'Leader rejected plan'
-          }).catch((error) => {
-            console.error('[TeamRuntime] Failed to send plan approval response:', error)
-          })
-          approvalMetadata.delete(toolCallId)
-        }
 
         set((state) => {
           if (

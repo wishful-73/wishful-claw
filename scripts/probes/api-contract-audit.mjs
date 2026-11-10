@@ -27,15 +27,7 @@ const RENDERER = path.join(REPO, 'src/renderer/src')
  * 名单里的项照样打印，但不算本次不通过；**名单外新冒出来的才 exit 1**。
  * 修好了就从这里删掉。
  */
-const KNOWN_RED = new Map([
-  ['teamRuntimeCreate', 'T-209'],
-  ['teamRuntimeDelete', 'T-209'],
-  ['teamRuntimeAppendMessage', 'T-209'],
-  ['teamRuntimeGetSnapshot', 'T-209'],
-  ['teamRuntimeUpdateMember', 'T-209'],
-  ['teamRuntimeUpdateManifest', 'T-209'],
-  ['teamRuntimeConsumeMessages', 'T-209']
-])
+const KNOWN_RED = new Map([])
 
 /** 从 d.ts 里抠出 `api: { ... }` 的一级属性名。按大括号深度走，不靠行号。 */
 function declaredApiKeys() {

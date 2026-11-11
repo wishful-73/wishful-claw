@@ -200,10 +200,38 @@ pub fn notify_changed(app: &AppHandle) {
 
 /// 文本轮询间隔。主仓 `clipboard-enhancer.ts` 是 250 ms —— 再慢会出现「复制完
 /// 马上切面板，最后一条还没进列表」的观感问题，再快只是白烧 CPU。
+///
+/// T-266 之后这条不再意味着「每 250 ms 抢一次锁」：绝大多数轮次被序列号闸
+/// 挡在 `GetClipboardSequenceNumber` 上（纯读内核计数器，不碰锁）。
 const TEXT_POLL_MS: u64 = 250;
 
 /// 图片轮询间隔。读图要解码 PNG，比读文本贵得多，1 s 足够。
+///
+/// T-266 同理：序列号没变就整轮跳过，不会每秒去抢锁。
 const IMAGE_POLL_MS: u64 = 1000;
+
+/// 内容变了之后**再等这么久**才真去读（T-266）。
+///
+/// ## 为什么必须有这个延迟
+///
+/// 序列号闸只能挡「内容没变」的轮次。但复制的瞬间序列号**一定会变**，
+/// 那一轮必然要读 —— 而「复制 → 切到输入框 → Ctrl+V」恰好就在这条时间线上，
+/// 实测过的失败正是这个窗口：
+///
+/// ```
+/// t=0ms    用户 Ctrl+C
+/// t=~10ms  轮询发现序列号变了，开始抢剪贴板锁（arboard 重试 5×5ms ≈ 25ms）
+/// t=~50ms  用户 Ctrl+V  ⇒ 剪贴板被占 ⇒ 粘贴失败，静默无反应
+/// t=~300ms 下一轮读到内容，锁释放
+/// t=~1s    用户再按 Ctrl+V ⇒ 成功
+/// ```
+///
+/// 等 150 ms 再读，就把「粘贴」这个瞬间让过去：内容晚 150 ms 进历史列表
+/// 完全无感（用户还没切到剪贴板面板），但粘贴不再被吃掉。
+///
+/// 这是拿「列表延迟」换「粘贴可用性」——粘贴是主路径，列表是辅助功能，
+/// 该让路的是列表。
+const SETTLE_MS: u64 = 150;
 
 /// 落盘间隔。复制一次写一次盘太浪费（拖动截图会连续产生多条），
 /// 攒够 30 s 刷一次；退出时另有一次强制刷（见 [`flush_on_exit`]）。
@@ -241,15 +269,22 @@ pub fn install_capture(app: AppHandle) {
     let text_store = std::sync::Arc::clone(&store);
     std::thread::Builder::new()
         .name("clipboard-capture-text".to_string())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(TEXT_POLL_MS));
-            if !text_store.enabled() {
-                continue;
-            }
-            if let Some(text) = read_clipboard_text() {
-                let now = now_millis();
-                if text_store.push_text(&text, new_id(now), now) {
-                    crate::clipboard_window::notify_changed(&text_thread_app);
+        .spawn(move || {
+            // T-266：序列号闸 + 静默期，绝大多数轮次不碰剪贴板锁
+            let mut gate = ClipboardGate::default();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(TEXT_POLL_MS));
+                if !text_store.enabled() {
+                    continue;
+                }
+                if !gate.should_read() {
+                    continue;
+                }
+                if let Some(text) = read_clipboard_text() {
+                    let now = now_millis();
+                    if text_store.push_text(&text, new_id(now), now) {
+                        crate::clipboard_window::notify_changed(&text_thread_app);
+                    }
                 }
             }
         })
@@ -260,17 +295,23 @@ pub fn install_capture(app: AppHandle) {
     let image_dir = data_dir.clone();
     std::thread::Builder::new()
         .name("clipboard-capture-image".to_string())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(IMAGE_POLL_MS));
-            if !image_store.enabled() {
-                continue;
-            }
-            let Some((file, width, height)) = capture_image(&image_dir) else {
-                continue;
-            };
-            let now = now_millis();
-            if image_store.push_image(&file, width, height, new_id(now), now) {
-                crate::clipboard_window::notify_changed(&image_thread_app);
+        .spawn(move || {
+            let mut gate = ClipboardGate::default();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(IMAGE_POLL_MS));
+                if !image_store.enabled() {
+                    continue;
+                }
+                if !gate.should_read() {
+                    continue;
+                }
+                let Some((file, width, height)) = capture_image(&image_dir) else {
+                    continue;
+                };
+                let now = now_millis();
+                if image_store.push_image(&file, width, height, new_id(now), now) {
+                    crate::clipboard_window::notify_changed(&image_thread_app);
+                }
             }
         })
         .ok();
@@ -297,10 +338,68 @@ pub fn flush_on_exit(app: &AppHandle) {
     }
 }
 
+/// 剪贴板轮询的序列号闸（T-266）。
+///
+/// ## 它是干什么的
+///
+/// Windows 的剪贴板打开是**排他**的：谁 `OpenClipboard` 成功，别人就失败。
+/// 原来的轮询每 250 ms 无条件 `arboard::Clipboard::new()` + `get_text()`，
+/// 每轮占锁 25 ms 左右 —— 用户按 Ctrl+V 那一刻撞上就静默失败。
+///
+/// ## 两道闸
+///
+/// 1. **序列号闸**：`GetClipboardSequenceNumber()` 纯读内核计数器，**不碰锁**。
+///    值没变 ⇒ 内容没动过 ⇒ 整轮跳过，一次锁都不抢。
+/// 2. **静默期**：序列号变了**还不立刻读**，先记下变化时刻，等 `SETTLE_MS`
+///    之后才真去读。这样「复制 → 立刻粘贴」那段最危险的窗口完全让开。
+///
+/// 两道都过不了就返回 `false`（表示「这轮不用读」），调用方直接跳过。
+#[derive(Default)]
+struct ClipboardGate {
+    /// 上一次**成功读到**时的序列号。
+    seen: u32,
+    /// 序列号刚刚变化、还没到静默期的时刻（毫秒时间戳，0 = 无待办）。
+    pending_since: u64,
+}
+
+impl ClipboardGate {
+    /// 这轮该不该去碰剪贴板。
+    fn should_read(&mut self) -> bool {
+        let Some(seq) = clipboard_sequence_number() else {
+            // 序列号拿不到（极老的系统 / 调用失败）：退回老行为，
+            // 宁可偶尔抢锁，也不能永远漏内容。
+            return true;
+        };
+
+        if seq == self.seen {
+            // 内容没变：这是绝大多数轮次走的路，不碰锁
+            self.pending_since = 0;
+            return false;
+        }
+
+        let now = now_millis() as u64;
+        if self.pending_since == 0 {
+            // 刚发现变化 —— 先只记时刻，把「粘贴」那一瞬间让过去
+            self.pending_since = now;
+            return false;
+        }
+        if now.saturating_sub(self.pending_since) < SETTLE_MS {
+            // 还在静默期
+            return false;
+        }
+
+        // 静默期已过，可以读了。先记 seen —— 读失败也不该无限重试抢锁，
+        // 下一轮序列号若再变（新内容）自然会重开一次。
+        self.seen = seq;
+        self.pending_since = 0;
+        true
+    }
+}
+
 /// 读系统剪贴板文本。读不到 / 空 → `None`。
+///
+/// 是否该读由调用方的 [`ClipboardGate`] 决定（T-266），这里只管读。
 fn read_clipboard_text() -> Option<String> {
-    // `arboard::Clipboard::new()` 每次都要拿剪贴板锁；失败（被别的进程占着）
-    // 就直接跳过这一轮，下一轮再来。
     let mut clipboard = arboard::Clipboard::new().ok()?;
     let text = clipboard.get_text().ok()?;
     if text.is_empty() {
@@ -309,10 +408,31 @@ fn read_clipboard_text() -> Option<String> {
     Some(text)
 }
 
+/// 当前剪贴板内容的序列号。**只读，不打开剪贴板**。
+///
+/// 这是整个修复的关键：`GetClipboardSequenceNumber` 只查一个内核计数器，
+/// 不需要 `OpenClipboard`，因此**永远不会**和用户正在粘贴的进程抢锁。
+///
+/// 每次剪贴板内容变化这个值都会变，所以「相等」等价于「内容没动过」。
+#[cfg(target_os = "windows")]
+fn clipboard_sequence_number() -> Option<u32> {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    let n = unsafe { GetClipboardSequenceNumber() };
+    if n == 0 { None } else { Some(n) }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clipboard_sequence_number() -> Option<u32> {
+    None
+}
+
 /// 抓一张剪贴板图片并落盘，返回 `(文件名, 宽, 高)`。
 ///
 /// **文件名按内容哈希**（主仓 `clipboard-enhancer.ts:247` 同款）：
 /// 同一张图重复复制会落到同一个文件，去重靠文件名就够，不需要再算一次内容指纹。
+///
+/// 与文本同理（T-266）：是否该读由 [`ClipboardGate`] 决定 —— 图片要拷几 MB
+/// 像素，占锁时间比读文本更长，撞上粘贴的概率更高。
 fn capture_image(data_dir: &std::path::Path) -> Option<(String, u32, u32)> {
     use image::ImageEncoder as _;
 

@@ -49,6 +49,9 @@ webview2-com = "0.39.1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",
+    # T-266：`GetClipboardSequenceNumber` —— 只读序列号、不抢剪贴板锁，
+    # 这是「轮询把用户 Ctrl+V 吃掉」的修复关键。
+    "Win32_System_DataExchange",
     "Win32_Graphics_Gdi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",

@@ -1,4 +1,4 @@
-# t3-iter-3 变更日志
+﻿# t3-iter-3 变更日志
 
 > 本迭代从 2026-11-09 起。此前的日志在 [`../t3-iter-1/changelog.md`](../t3-iter-1/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。
@@ -4112,3 +4112,37 @@ Click 采集 id/name/href/type/value/disabled，`disabled` 单独给 warning。
 | 3 | `cargo test pane` | ✅ **12/12**（新增 3 条） |
 | 4 | `cargo build` | ✅ EXIT=0，无 error 无 warning |
 | 5 | dev 实测 6 条 | ⏳ **待用户复核** |
+
+## 15:40 T-266 剪贴板轮询把 Ctrl+V 吃掉
+
+**现象**：复制东西后直接切到聊天输入框 Ctrl+V **第一次没反应**；去别的软件粘一次
+再回来就能粘。粘贴 xlsx 单元格也首次失效。
+
+**根因**：Windows 剪贴板 OpenClipboard 是排他的。剪贴板增强的捕获线程每
+TEXT_POLL_MS = 250 ms **无条件** rboard::Clipboard::new() + get_text()，
+每轮占锁几十毫秒；rboard 失败还会重试 5 次 × 5 ms（windows.rs:533
+DEFAULT_OPEN_ATTEMPTS）。撞上用户按 Ctrl+V 的那一刻，粘贴就静默失败。
+「换一个软件粘一次再回来就好」正是因为那一轮刚过、锁已释放。
+
+**不是**按键被吞、不是焦点丢失、不是快捷键注册问题（shortcuts::apply() 无辜）。
+
+**修：两道闸**
+
+1. **序列号闸** —— GetClipboardSequenceNumber() 只读内核计数器，**不碰锁**。
+   值没变 ⇒ 内容没动过 ⇒ 整轮跳过。绝大多数轮次一次锁都不抢。
+2. **静默期** —— 序列号变了也**不立刻读**，先记时刻，等 SETTLE_MS = 150 ms
+   才真读。把「复制 → 立刻粘贴」这段最危险的窗口完全让开。
+
+代价：内容晚 150 ms 进历史列表。用户此时还没切到剪贴板面板，无感。
+拿「列表延迟」换「粘贴可用性」—— 粘贴是主路径，该让路的是列表。
+
+拿不到序列号（返回 0 / 调用失败）⇒ 退回老行为，宁可偶尔抢锁也不能漏内容。
+
+图片路径同样处理：get_image() 要拷几 MB 像素，占锁更久、撞上概率更高。
+
+**改动**：clipboard_window.rs 新增 ClipboardGate（seen / pending_since）；
+ead_clipboard_text / capture_image 去掉 last_seq 参数只负责读；
+两个捕获线程各持一个 gate；Cargo.toml 加 feature Win32_System_DataExchange。
+
+**验收**：cargo build ✅ EXIT=0；粘贴 5 项 ⏳ 待 dev 实测。
+若仍偶发，把 SETTLE_MS 提到 300 ms，**不要**关轮询。

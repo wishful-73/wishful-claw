@@ -669,7 +669,7 @@ login-start              → qrDataUrl: data:image/png;base64,iVBORw0KGgo… (21
 ## 14:40 T-180 死代码清理：memory 前端 4 个零调用方导出
 
 按 T-180 §2 判据（全仓零调用方 + 非外部契约 + 非预留）扫了一遍
-``src/renderer/src/stores/chat-store/memory-helpers.ts``，删掉 4 个函数 + 1 个接口：
+`src/renderer/src/stores/chat-store/memory-helpers.ts`，删掉 4 个函数 + 1 个接口：
 
 | 符号 | 为什么是死的 |
 |---|---|
@@ -3677,9 +3677,6 @@ process.status = 'error'
 
 都属方向性选择，按规矩先问，不自己拍。
 
-
-
-
 ---
 
 ## 12:40 T-258 探针假阴性：`/@fs/` 路径导入拿到第二份 store
@@ -3811,3 +3808,51 @@ web 侧编译，而 \	sconfig.web.json\ 没有 \@types/node\。
 ### 提交
 
 8f9c4d
+---
+
+## 2026-11-11 下午 · T-262 登记 + 项目分析文档
+
+### 起因
+
+用户发来截图：`wishful-work has stopped working / Error launching CrashSender.exe`，
+并补充关键信息 —— **「不点确定进程不会消失，点了确定才消失」**。
+
+### 查证结果：七条取证途径全部落空
+
+| 途径 | 结果 |
+|---|---|
+| `logs/2026-11-11.log` | 停在 13:34:26，无异常行 |
+| `[crash]` 行 | 全天仅 1 条（11:47:01，与本次无关） |
+| Application 日志（近 5h） | **0 条** |
+| System 日志（近 4h） | 仅 DCOM 10016 噪声 |
+| `Crashpad\reports` | 空 |
+| `LocalDumps` 配置 | 正确（`DumpType=2`）但**产出 0 个文件** |
+| `CrashSender.exe` | **全盘不存在** |
+
+### 根因
+
+两个独立故障叠加，把取证链掐断：
+
+1. `CrashSender.exe` 不存在 ⇒ 弹窗报错；
+2. `WerSvc` = **Stopped** ⇒ 就算存在也收不了；
+3. 进程挂在 WER UI 上不退出 ⇒ 用户点「确定」才真正死。
+
+**「点确定才消失」这个细节证明：崩溃到进程终结之间有 2~3 分钟窗口，
+如果有自定义 hook，本可以抓住现场。**
+
+### 顺带确认（避免混淆）
+
+`webview_watch.rs` 的 `add_ProcessFailed` 是**好的** —— 11:47:01 那条 `[crash]` 就是它写的。
+13:34 这次**没有** `[crash]` ⇒ **死的是壳主进程，不是 WebView2 子进程**。
+**两次是不同的 bug，不能归并。**
+
+### 产出
+
+- 新建 `docs/project-analysis-2026-11-11.md`（项目全貌：定位 / 规模 / 三进程 / 状态 / 崩溃取证）
+- 新建 `docs/plans/t3-iter-3/requirements/T-262.md`（P0）
+- `plan.md` 增 §4
+
+### 未做（明确挂账）
+
+T-262 的修复**未开始**。验收要求：故意 panic + 故意 SEH 各一次都能落盘，
+且正常退出不产生任何 crash 文件 —— 做不到就不算修好。

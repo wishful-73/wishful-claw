@@ -67,7 +67,7 @@ const entry = join(exeDir, 'sidecar', 'runtime.mjs')
 for (const [label, path] of [
   ['sidecar/node.exe', nodeExe],
   ['sidecar/runtime.mjs', entry],
-  ['worker/WishfulClaw.Worker.exe', join(exeDir, 'worker', 'WishfulClaw.Worker.exe')]
+  ['worker/wishful-work-worker.exe', join(exeDir, 'worker', 'wishful-work-worker.exe')]
 ]) {
   check(`${label} 存在`, existsSync(path), path)
 }

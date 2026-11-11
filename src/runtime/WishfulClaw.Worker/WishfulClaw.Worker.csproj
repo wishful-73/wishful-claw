@@ -3,6 +3,24 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
+    <!--
+      T-252（2026-11-11）：产物名与主仓正式版的 worker 物理区分。
+
+      原来叫 `WishfulClaw.Worker.exe`，跟主仓**一字不差** —— 两个实例同时跑时，
+      任务管理器里两对同名 worker 完全分不出谁是谁（实测：14424 = 正式版 388 MB，
+      19424 = 本仓 dev 61 MB）。
+
+      只改**产物名**，不动项目名和命名空间 —— `WishfulClaw.*` 这套类型名是
+      port 过来的，改成本远超收益，而进程混淆只看 exe 名。
+
+      ⚠️ 改名必须同步六处，漏一处就起不来或归因歪：
+        · `src/tauri/src/brand.rs` 的 `WORKER_EXE_NAME`
+        · `src/tauri/src/worker/locate.rs`（找 exe 的路径）
+        · `src/tauri/src/memory/tree.rs`（classify 必须 worker 在前）
+        · `scripts/dev-tauri.mjs` / `scripts/build-tauri.mjs` / `scripts/publish-aot-worker.mjs`
+        · `src/tauri/tauri.conf.json` 的 bundle resources 映射
+    -->
+    <AssemblyName>wishful-work-worker</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

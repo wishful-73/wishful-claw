@@ -88,8 +88,12 @@ impl Worker {
 
     /// 启动 worker 并连上 pipe。`event_sink` 会被读任务长期调用。
     pub fn start(event_sink: EventSink) -> Result<Arc<Self>, String> {
-        let worker_path = resolve_worker_path()
-            .ok_or_else(|| "找不到 WishfulClaw.Worker.exe（可用 WISHFUL_CLAW_WORKER_PATH 覆盖）".to_string())?;
+        let worker_path = resolve_worker_path().ok_or_else(|| {
+            format!(
+                "找不到 {}（可用 WISHFUL_CLAW_WORKER_PATH 覆盖）",
+                crate::brand::WORKER_EXE_NAME
+            )
+        })?;
         let endpoint = create_endpoint();
 
         log_line(&format!("spawning worker: {} --ipc {}", worker_path.display(), endpoint));

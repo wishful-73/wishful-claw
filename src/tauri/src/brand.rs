@@ -51,6 +51,18 @@ pub fn display_name(is_dev: bool) -> &'static str {
 /// 两个实例同时跑时在任务管理器里不再是一对同名进程。
 pub const EXE_NAME: &str = "wishful-work";
 
+/// worker 可执行文件名，与 `WishfulClaw.Worker.csproj` 的 `AssemblyName` 必须一致。
+///
+/// T-252：worker 原来叫 `WishfulClaw.Worker.exe`，跟**主仓正式版的 worker 完全同名** ——
+/// 两个实例同时跑时，任务管理器里两对 worker 进程分不清谁是谁（实测踩过：
+/// 14424 是正式版 388 MB，19424 是 dev 61 MB，光看名字完全无法区分）。
+///
+/// ⚠️ **它天然以 `EXE_NAME` 开头**（`wishful-work` + `-worker`）。而内存归因
+/// `memory::tree::classify()` 是靠 `starts_with(EXE_NAME)` 认壳的 —— 判壳在前，
+/// worker 那 60~390 MB 就会被算进「主进程」，内存面板和泄漏判据一起歪。
+/// **所以 `classify()` 里 worker 分支必须排在壳前面。**
+pub const WORKER_EXE_NAME: &str = "wishful-work-worker";
+
 /// Windows AppUserModelID。
 ///
 /// 作用：任务管理器「应用」组、任务栏固定图标、Toast 通知都按 AUMID 归组。

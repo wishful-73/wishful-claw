@@ -29,7 +29,7 @@ while ($queue.Count -gt 0) {
 
 $nodes | ForEach-Object {
   $t = if ($_.CommandLine -match '--type=([a-z-]+)') { $matches[1] }
-       elseif ($_.Name -like 'WishfulClaw.Worker*') { 'worker' }
+       elseif ($_.Name -like 'wishful-work-worker*' -or $_.Name -like 'WishfulClaw.Worker*') { 'worker' }
        else { 'main' }
   [pscustomobject]@{
     Role    = $t

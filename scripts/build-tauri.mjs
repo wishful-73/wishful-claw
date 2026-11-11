@@ -7,7 +7,7 @@
  * `cargo build` 出来的 debug exe。要真装机，有三件事必须按顺序做完，
  * 而且每一件都有坑，手敲必然漏：
  *
- *   1. AOT 编译 worker  → resources/worker/WishfulClaw.Worker.exe（自包含，约 19 MB）
+ *   1. AOT 编译 worker  → resources/worker/wishful-work-worker.exe（自包含，约 19 MB）
  *      漏了这步，装出来的包启动后找不到 worker，界面能开但一发消息就废。
  *      bundle.resources 会把 `resources/worker/` 打进安装包的 `worker/` 子目录，
  *      正好对上 Rust 侧 `resolve_worker_path()` 找的 `exe同级/worker/`。
@@ -61,7 +61,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const TAURI_DIR = join(REPO, 'src', 'tauri')
-const WORKER_EXE = join(REPO, 'resources', 'worker', 'WishfulClaw.Worker.exe')
+const WORKER_EXE = join(REPO, 'resources', 'worker', 'wishful-work-worker.exe')
 const SIDECAR_DIST = join(REPO, 'src', 'sidecar', 'dist', 'runtime.mjs')
 const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 

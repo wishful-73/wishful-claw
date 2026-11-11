@@ -16,12 +16,18 @@ pub(super) fn resolve_worker_path() -> Option<PathBuf> {
         }
     }
 
-    let exe_name = if cfg!(windows) { "WishfulClaw.Worker.exe" } else { "WishfulClaw.Worker" };
+    // T-252：产物名与主仓区分。`concat!` 只吃字面量，`WORKER_EXE_NAME` 是 const，
+    // 所以后缀在运行时拼。下面 `.join()` 一律用 `&exe_name`。
+    let exe_name = if cfg!(windows) {
+        format!("{}.exe", crate::brand::WORKER_EXE_NAME)
+    } else {
+        crate::brand::WORKER_EXE_NAME.to_string()
+    };
 
     // 生产：exe 同级 / resources/worker
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for candidate in [dir.join("worker").join(exe_name), dir.join(exe_name)] {
+            for candidate in [dir.join("worker").join(&exe_name), dir.join(&exe_name)] {
                 if candidate.exists() {
                     return Some(candidate);
                 }
@@ -49,7 +55,7 @@ pub(super) fn resolve_worker_path() -> Option<PathBuf> {
                 .join("bin")
                 .join(config)
                 .join(tfm)
-                .join(exe_name);
+                .join(&exe_name);
             if candidate.exists() {
                 return Some(candidate);
             }

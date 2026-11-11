@@ -63,13 +63,17 @@ pub(super) fn classify(name: &str, cmdline: &[String]) -> &'static str {
         return "browser";
     }
 
+    // worker 由调用方单独填，这里落进 other 只为不让它消失。
+    //
+    // ⚠️ **必须排在壳前面**：`wishful-work-worker` 以 `wishful-work` 开头，先判壳
+    // 就会被 `starts_with` 吞掉，worker 的 60~390 MB 直接算进「主进程」—— 内存面板
+    // 和泄漏判据一起歪，而且歪得看不出来。T-252 改名时踩的就是这一条。
+    if lower.starts_with(crate::brand::WORKER_EXE_NAME) {
+        return "other";
+    }
     // 壳自己
     if lower.starts_with(crate::brand::EXE_NAME) {
         return "main";
-    }
-    // worker 由调用方单独填，这里落进 other 只为不让它消失
-    if lower.starts_with("wishfulclaw.worker") {
-        return "other";
     }
 
     "other"

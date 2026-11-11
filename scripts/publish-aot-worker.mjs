@@ -83,7 +83,7 @@ if (existsSync(workerDir)) {
 }
 
 // 显示产物
-const result = execSync(`dir "${workerDir}\\WishfulClaw.Worker.exe"`, { shell: 'C:\\Windows\\System32\\cmd.exe' }).toString()
+const result = execSync(`dir "${workerDir}\\wishful-work-worker.exe"`, { shell: 'C:\\Windows\\System32\\cmd.exe' }).toString()
 console.log('[AOT Worker] 产物:')
 console.log(result)
 console.log('[AOT Worker] 完成！')

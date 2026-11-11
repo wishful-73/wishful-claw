@@ -21,7 +21,7 @@
     "icon": ["icons/icon.ico"],
     "createUpdaterArtifacts": true,
     "resources": {
-      "../../resources/worker/WishfulClaw.Worker.exe": "worker/WishfulClaw.Worker.exe",
+      "../../resources/worker/wishful-work-worker.exe": "worker/wishful-work-worker.exe",
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",
       "../../resources/sidecar/runtime.mjs": "sidecar/runtime.mjs",
       "../../resources/sidecar/node.exe": "sidecar/node.exe",

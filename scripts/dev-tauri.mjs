@@ -164,7 +164,7 @@ process.on('SIGTERM', () => shutdown(0))
 async function main() {
   // ── 1. worker ──
   const workerExe = join(
-    REPO, 'src', 'runtime', 'WishfulClaw.Worker', 'bin', WORKER_CONFIG, 'net11.0', 'WishfulClaw.Worker.exe'
+    REPO, 'src', 'runtime', 'WishfulClaw.Worker', 'bin', WORKER_CONFIG, 'net11.0', 'wishful-work-worker.exe'
   )
   if (noBuild) {
     log(`跳过 dotnet build（--no-build），worker 用：${workerExe}`)

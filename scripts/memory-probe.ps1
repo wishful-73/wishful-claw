@@ -66,7 +66,7 @@ while ($queue.Count -gt 0) {
 
 function Get-Role($p) {
   if ($p.name -eq 'wishful-work.exe') { return 'shell' }
-  if ($p.name -eq 'WishfulClaw.Worker.exe') { return 'worker' }
+  if ($p.name -eq 'wishful-work-worker.exe' -or $p.name -eq 'WishfulClaw.Worker.exe') { return 'worker' }
   $c = $p.cmd
   if ($c -match '--type=renderer') { return 'renderer' }
   if ($c -match '--type=gpu-process') { return 'gpu' }

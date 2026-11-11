@@ -953,7 +953,15 @@
         if (entry) {
           clearTimeout(entry.timer)
           this.__pendingEval.delete(payload.requestId)
-          // eval_with_callback 给的是 JSON 字符串；解析失败就当原文返回，
+          // 壳侧失败（CDP 不通、面板已销毁）会带 error 过来。必须走 reject：
+          // 把 null 当成功交回去，调用方会以为「脚本执行了但返回 null」，
+          // 比直接报错更难查。
+          if (payload.error) {
+            entry.reject(new Error(payload.error))
+            return
+          }
+          // 壳给的是 JSON 字符串（T-245 之后由 CDP 回执拼出，形状与
+          // `eval_with_callback` 一致）；解析失败就当原文返回，
           // 不要因为一道序列化细节把结果吞掉。
           try {
             entry.resolve(JSON.parse(payload.result))

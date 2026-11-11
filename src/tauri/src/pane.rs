@@ -68,7 +68,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize};
 use crate::bridge::AppState;
 
 use args::{bool_arg, bounds_of, id_of, num_arg, str_arg};
-use cdp::{call_core, set_user_agent};
+use cdp::{call_core, eval_script, set_user_agent};
 use create::create;
 use events::emit_pane_event;
 
@@ -121,13 +121,19 @@ pub fn handle(
             let id = id_of(args)?;
             // WebView2 的 Stop 对应物：`window.stop()` 是 DOM 层最接近的语义，
             // wry 没有暴露 ICoreWebView2::Stop。
-            wv.eval("window.stop()").map_err(|e| format!("pane stop: {e}"))?;
+            // T-245：同 `pane:eval`，走 CDP，别用 wry 的 `eval`。
+            eval_script(wv, "window.stop()").map_err(|e| format!("pane stop: {e}"))?;
             Ok(json!({ "id": id }))
         }),
         "pane:eval" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             let script = str_arg(args, "script").ok_or("pane:eval 缺 script")?;
-            wv.eval(script).map_err(|e| format!("pane eval: {e}"))?;
+            // T-245：wry 的 `eval` 走 `ExecuteScript`，导航后的新文档还没就绪时
+            // 脚本会被静默吞掉 —— 调用方是 fire-and-forget，连报错都收不到。
+            // 改走 CDP `Runtime.evaluate`。这里同样不看结果，但失败要留痕。
+            if let Err(e) = eval_script(wv, &script) {
+                eprintln!("[shell][pane] {id} eval 失败: {e}");
+            }
             Ok(json!({ "id": id }))
         }),
         "pane:zoom" => with_pane(state, args, |wv| {
@@ -203,8 +209,9 @@ pub fn handle(
             wv.set_focus().map_err(|e| format!("pane focus: {e}"))?;
             Ok(json!({ "id": id }))
         }),
-        // `executeJavaScript` 的返回值要回到渲染层：`eval_with_callback` 在主线程上
-        // 拿到结果字符串，再用事件送回（载荷带 requestId 做配对）。
+        // `executeJavaScript` 的返回值要回到渲染层：取回执后用事件送回
+        // （载荷带 requestId 做配对）。T-245 起改由 CDP 同步取回，
+        // 不再依赖 `eval_with_callback` —— wry 那条路在导航后的第一次必丢回调。
         "pane:eval-async" => {
             let id = match id_of(args) {
                 Ok(id) => id,
@@ -219,20 +226,18 @@ pub fn handle(
                 Some(wv) => wv,
                 None => return Some(Err(format!("pane 不存在: {id}"))),
             };
-            let app_for_callback = app.clone();
-            let id_for_callback = id.clone();
-            let eval = webview
-                .eval_with_callback(script, move |result| {
-                    emit_pane_event(
-                        &app_for_callback,
-                        &id_for_callback,
-                        "eval-result",
-                        json!({ "requestId": request_id, "result": result }),
-                    );
-                });
-            if let Err(e) = eval {
-                return Some(Err(format!("pane eval_with_callback: {e}")));
-            }
+
+            // 失败也必须回一条事件：shim 那侧按 requestId 挂着 10 秒超时，
+            // 不回等于让它干等十秒，正好是这次要消灭的行为。
+            let payload = match eval_script(&webview, &script) {
+                Ok(result) => json!({ "requestId": request_id, "result": result }),
+                Err(e) => json!({
+                    "requestId": request_id,
+                    "result": "null",
+                    "error": e,
+                }),
+            };
+            emit_pane_event(app, &id, "eval-result", payload);
             Ok(json!({ "id": id }))
         },
         "pane:close" => {

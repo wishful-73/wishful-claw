@@ -117,8 +117,88 @@ pub(super) fn call_cdp(webview: &tauri::Webview, method: &str, params: &str) -> 
 }
 
 #[cfg(not(target_os = "windows"))]
-fn call_cdp(_webview: &tauri::Webview, method: &str, _params: &str) -> Result<String, String> {
+pub(super) fn call_cdp(_webview: &tauri::Webview, method: &str, _params: &str) -> Result<String, String> {
     Err(format!("{method} 只实现了 Windows（WebView2 CDP）"))
+}
+
+/// `pane:eval` / `pane:eval-async` 的落地（T-245）。
+///
+/// ## 为什么不用 wry 的 `eval` / `eval_with_callback`
+///
+/// 实测（`pane-eval-navswitch.mjs`）：**每次新建面板、导航、reload 之后的第一次**
+/// `eval_with_callback` 必超时约 5 秒，第二次起 9~12ms。wry 的脚本注入走
+/// `ICoreWebView2::ExecuteScript`，新文档还没就绪时脚本进不了渲染进程，
+/// 回调要等一个固定窗口才回来 —— 在 shim 的 10 秒兜底之内，表现就是
+/// 「导航后第一次操作必卡 5 秒」。
+///
+/// 后果不止是慢：agent 判定失败重试，旧回调仍挂在 wry 里不释放，
+/// 待完成请求越积越多（实测 `wire=266`），最终 WebView2 进程组崩、主窗体黑屏。
+/// 详见 `docs/plans/t3-iter-3/requirements/T-245.md` §八。
+///
+/// CDP 的 `Runtime.evaluate` 由渲染进程直接执行，导航后立刻可用。
+///
+/// ## 返回值的形状要对齐 `eval_with_callback`
+///
+/// wry 的回调给的是 **JSON 字符串**（`Result<String>`），shim 侧
+/// `JSON.parse` 一次后 resolve。CDP 的回执是
+/// `{"result":{"result":{"type":"string","value":"…"}}}` —— 这里取出
+/// `result.result.value` 再用 `serde_json::to_string` 包回字符串，
+/// shim 那层一个字都不用改。
+///
+/// ## 为什么同步阻塞是可以接受的
+///
+/// 调用方跑在 `bridge_invoke` 的 async 运行时线程上，不是 UI 线程，
+/// 所以不会死锁。代价是最多阻塞到脚本执行完 —— 调用方全是「读 DOM /
+/// 点元素」这类同步脚本，实测 9~12ms。`awaitPromise` 那条路另有
+/// `timeout` 兜底，不会无限等。
+pub(super) fn eval_script(webview: &tauri::Webview, script: &str) -> Result<String, String> {
+    let params = json!({
+        "expression": script,
+        // 不展开成对象图：调用方拿到的就是 JSON 能表达的形态
+        "returnByValue": true,
+        // Electron 的 `executeJavaScript` 会等 Promise，对齐它
+        "awaitPromise": true,
+        // 少数站点脚本要用户手势（剪贴板、全屏），没有会抛 NotAllowedError
+        "userGesture": true,
+        // 只对 `awaitPromise` 生效：脚本返回的 Promise 超过 10 秒直接抛
+        // TimeoutError。与 shim 侧的 `setTimeout(10000)` 兜底同量级，
+        // 但让它由渲染进程自己断，壳不用干等。
+        "timeout": 10000,
+    })
+    .to_string();
+
+    let raw = call_cdp(webview, "Runtime.evaluate", &params)?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Runtime.evaluate 回执非 JSON: {e}"))?;
+
+    // 回执有几层取决于 SDK：`CallDevToolsProtocolMethod` 给的是 CDP 响应体，
+    // 可能是 `{"result":{"type":"string","value":"…"}}`（只到 result），
+    // 也可能是 `{"id":1,"result":{"result":{…}}}`（完整响应）。
+    // `Runtime.evaluate` 的结果对象**一定带 `type` 字段**，用这个判断，
+    // 不靠数层数 —— 数层数会在「脚本自己返回一个叫 result 的对象」时误判。
+    let container = parsed.get("result").unwrap_or(&parsed);
+    let body = if container.get("type").is_some() {
+        container
+    } else {
+        container.get("result").unwrap_or(container)
+    };
+
+    // 脚本自己抛了：WebView2 的 `ExecuteScript` 在这种情况下同样给 `Ok`，
+    // 结果是 `null`。保持一样的形状，别把异常文本当成结果值塞给调用方
+    // —— 那会让 `JSON.parse` 之后拿到一句错误信息。异常只进壳日志。
+    if container.get("exceptionDetails").is_some() || parsed.get("exceptionDetails").is_some() {
+        let brief: String = raw.chars().take(400).collect();
+        eprintln!("[shell][pane] eval 脚本抛异常: {brief}");
+        return Ok("null".into());
+    }
+
+    let value = body.get("value").cloned().unwrap_or(serde_json::Value::Null);
+    serde_json::to_string(&value).map_err(|e| format!("eval 结果序列化失败: {e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(super) fn eval_script(_webview: &tauri::Webview, _script: &str) -> Result<String, String> {
+    Err("pane:eval 只实现了 Windows（WebView2 CDP）".into())
 }
 
 /// `webContentsId` → pane id。

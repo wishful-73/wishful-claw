@@ -3247,3 +3247,55 @@ SDK 协议是「外部程序驱动 agent 跑一轮」的接口；**插件 ABI �
 
 判定实验（peer 依赖解析 + 两个插件实跑）**一次都没跑**，全部结论来自源码阅读。
 步骤登记在 `T-248.md` §六 —— **跑通才算可行，现在只能算「有据可依的假设」**。
+
+---
+
+## 09:55 T-245 修复：pane eval 改走 CDP `Runtime.evaluate`（P1 → 实际是 P0）
+
+### 为什么升到 P0
+
+用户实测：让 agent 用内置浏览器打开 GitHub —— **页面早加载完了，agent 那边还在计时调用
+`BrowserNavigate`**，最后**主窗体黑屏，只剩子浏览器亮着**。
+
+现场：`wire=266`（壳里积压的待完成请求）、`total ws=1292MB`、09:31:48 全部
+`msedgewebview2` 进程重建、CDP 9334 从此不通。
+
+因果链：导航后的第一次 `pane:eval-async` 必超时 → agent 判失败重试 → 旧回调挂在 wry 里
+不释放（失配）→ 待完成请求越积越多 → WebView2 进程组崩 → 积压请求永无回执 →
+agent 一直计时 → 主窗体重建失败黑屏。
+
+这不是「第一次操作慢 5 秒」的体验问题，是**会把壳搞死**的可用性问题。
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `pane/cdp.rs` | 新增 `eval_script()`：`Runtime.evaluate` + `returnByValue` / `awaitPromise` / `userGesture` / `timeout:10000` |
+| `pane.rs` | `pane:eval`、`pane:eval-async`、`pane:stop` 三处全改走 CDP，相对路径里再没有 `wv.eval` |
+| `shim/api-shim.js` | `eval-result` 加 `error` 分支：壳侧失败走 `reject`，不把 `null` 当成功 |
+
+### 新坑：CDP 回执是几层 JSON 不固定
+
+`CallDevToolsProtocolMethod` 给的是 CDP 响应体，可能只到 `result`，也可能带 `{"id":…}`
+外层。**不能数层数**（脚本自己返回带 `result` 的对象就误判），用「结果对象一定带 `type`」
+来认。
+
+暴露方式很典型：**`pane-eval-navswitch` 全绿、`pane-roundtrip` 挂一条** ——
+前者只验有没有回执，后者验值对不对。**只跑一组会漏。**
+
+### 验证
+
+| 脚本 | 改前 | 改后 |
+|---|---|---|
+| `pane-eval-navswitch` | A 1/2、B 4/5、C 0/1，首调用**超时 5s** | **11/11**，11~36ms |
+| `pane-roundtrip` | 9/10（读不回标记） | **10/10** |
+| `pane-real-site` | — | **9/9**，`title=Example Domain` / `len=917` |
+| `pane-eval-repeat` | — | **5/5**，9~15ms |
+
+探针自身也踩了个坑：壳给的是**双层** JSON 编码，`.wishful-claw/notes/pane-real-site.mjs`
+只解一层，`dom.title` 变 `undefined` —— 看着像壳的 bug，实际是探针少解一层。已修。
+
+### 还没验
+
+- `wire` 积压是否归零（要求长链 10 次 eval 后不增长）
+- T-247（`0xc0000374`）是否受影响 —— **不能假设**，得壳长跑 + 用户真用内置浏览器

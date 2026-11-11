@@ -13,6 +13,7 @@ import {
   applyProcessOutputEvent
 } from '../utils/background-process-utils'
 import { useAgentStore } from '../index'
+import { toast } from 'sonner'
 
 let processTrackingInitialized = false
 
@@ -78,13 +79,20 @@ export const createBackgroundProcessSlice: Slice = (set, _get) => ({
         } catch (err) {
           // 通道本身失败：状态不动，留给用户重试；不静默吞。
           console.error('[agent-store] shell:abort 调用失败', err)
+          toast.error(`停止进程失败：${err instanceof Error ? err.message : String(err)}`)
           return
         }
 
         if (!aborted) {
           // 没找到在跑的进程 —— **不清状态**，让按钮保持可点，
           // 否则用户会以为停了、实际没有，且再也没法重试。
+          //
+          // 但这正是最容易让人以为「点了没反应」的分支：按钮点了、状态还在、
+          // 界面一个字都不变。所以必须给一句可见反馈，否则等于没修。
           console.warn('[agent-store] shell:abort 未命中运行中的进程', execId)
+          toast.warning('没有找到正在运行的命令进程', {
+            description: '这条命令可能还在等模型或工具确认，进程尚未启动。稍后可再点一次。'
+          })
           return
         }
 

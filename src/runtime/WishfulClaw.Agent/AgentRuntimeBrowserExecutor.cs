@@ -41,6 +41,16 @@ public static class AgentRuntimeBrowserExecutor
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    /// <summary>
+    /// T-250：浏览器工具走反向请求等渲染层回话，**渲染层不回就永远等**。
+    ///
+    /// 120 秒的依据：正常导航 / 截图 / 取内容都在 10 秒内完成（T-245 修完后
+    /// eval 也就 9~39 ms），2 分钟足够覆盖 GitHub 这类慢首屏再叠一次截图；
+    /// 超过这个数就不是「慢」，而是「那边已经没了」（pane 的 WebView2 崩了，
+    /// 见 T-247 ②），继续等只会让兄弟对着「一直在计时」干瞪眼。
+    /// </summary>
+    private static readonly TimeSpan BrowserToolTimeout = TimeSpan.FromSeconds(120);
+
     public static bool IsBrowserTool(string toolName)
     {
         return BrowserToolNames.Contains(toolName);
@@ -60,7 +70,8 @@ public static class AgentRuntimeBrowserExecutor
                 context,
                 "browser/tool-request",
                 request,
-                cancellationToken);
+                cancellationToken,
+                BrowserToolTimeout);
             return ParseBrowserResult(result);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

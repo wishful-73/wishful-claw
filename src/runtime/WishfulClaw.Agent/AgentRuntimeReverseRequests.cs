@@ -26,11 +26,24 @@ public static class AgentRuntimeReverseRequests
 
     internal static int PendingCount => Pending.Count;
 
+    /// <summary>
+    /// T-250（2026-11-11）：渲染层不回**必须有兜底**。
+    ///
+    /// 原实现只靠 <paramref name="cancellationToken"/> 兜底，但真正卡死的场景是
+    /// 「pane 的 WebView2 进程整个崩掉」（T-247 ②）—— 那种情况下渲染层自己没了，
+    /// 没有任何人会去取消 token，`pending.Task` 就永远挂着。兄弟看到的是工具
+    /// 「一直在计时调用」，只能手动中断。
+    ///
+    /// 所以给**机器执行类**（browser / desktop / extension）留一个可选硬超时。
+    /// **用户交互类绝对不能传** —— plan review、Goal 确认、全局任务派发都在等
+    /// 兄弟本人点按钮，超时等于把人踢出对话。默认 `null`，保持原语义。
+    /// </summary>
     public static async Task<JsonElement> RequestAsync(
         IWorkerRequestContext context,
         string method,
         JsonElement parameters,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
         var id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
         var pending = new PendingReverseRequest();
@@ -54,7 +67,19 @@ public static class AgentRuntimeReverseRequests
                 "agent/reverse-request",
                 new AgentRuntimeReverseRequestEnvelope(id, method, parameters),
                 AgentRuntimeJsonContext.Default.AgentRuntimeReverseRequestEnvelope);
-            return await pending.Task.ConfigureAwait(false);
+            var pendingTask = pending.Task;
+            return timeout is { } limit
+                ? await pendingTask.WaitAsync(limit, cancellationToken).ConfigureAwait(false)
+                : await pendingTask.ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // `finally` 里的 `Pending.TryRemove` 会顺手清掉条目；渲染层若在此之后
+            // 才回复，`Complete` 找不到 id 会返回 `success: false` —— 幂等，可接受。
+            WorkerLog.Warn(
+                $"reverse request timeout id={id} method={method} limit={timeout?.TotalSeconds}s " +
+                "—— 渲染层没有回复（pane 可能已崩），工具按失败返回 (T-250)");
+            throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

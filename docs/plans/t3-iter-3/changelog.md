@@ -4069,3 +4069,46 @@ T-263 只是碰巧赶上。`pane:nav-state` / `DocumentTitle` 本次运行零调
 **根因仍未定位**，本轮交付的是「可被看见」。下一条嫌疑点：`pane:close` 里
 `get()`（克隆）+ `remove()`（丢弃克隆）同时活着两份 `tauri::Webview`，
 但空闲回收阈值 5 分钟、本次仅 203 秒，够不到 —— 不能解释这次，保留待查。
+
+---
+
+## 15:1x T-265 浏览器工具回执 6 项缺陷
+
+用户在 dev 里跑出 6 条，两条大的。共同的根因是一句话：**回执不是从「这一件事」取的，
+而是从「当前的某处状态」取的**。
+
+**BUG-A `SetDevice(pc)` 把 Edge UA 换成 Chrome** —— 两层：
+① `stripElectronFromUserAgent` **无条件**按 `Chrome/(版本)` 重建，WebView2 原生
+`Edg/145` 被整段丢掉（这函数本意是洗 Electron 标识，却对不含 Electron 的 UA 也动刀）；
+② 就算第一层修好，`ICoreWebView2Settings::SetUserAgent` **只改字符串、不碰 client hints**，
+hints 仍是宿主 Edge，照样矛盾。修：① 加豁免（不含 Electron/wishful-* 就原样返回）；
+② 补 `Emulation.setUserAgentOverride` + `userAgentMetadata`，新增 `user_agent_metadata()`
+按品牌 token 推导（`Edg/`⇒Edge，Firefox 送空对象）。
+
+**BUG-B 并发 goto 串台** —— 一个会话只有一个 webview，`goto` 靠改 `target.src`。
+5 个并发同时改同一个 src，后覆盖前，只有最后一个真生效；但五个 `await loadPromise`
+**都会返回**，然后各自去读「当前」位置 ⇒ 读到的全是最后那个页面。
+修：新增 `serializeNavigation(sessionId, task)` 按 sessionId 分键的队列，整段串行；
+back/forward/refresh 一并纳入。前一个失败不堵死队列。
+
+**截图尺寸三处口径不一**：回执报 `clientWidth`（369，扣滚动条）、图片实际 576、
+设备仿真报 `innerWidth`。改从 PNG 的 `IHDR` 直接读真实像素（只解 base64 前 36 字符）。
+
+**Evaluate 漏写 return 静默给 null** —— 比崩还危险：报错 agent 会改，静默它会信。
+`resultType === 'undefined'` 时在回执里加 note。
+
+**冷启动首次截图报 `pane 不存在: wv-1`** —— `waitForWebview` 拿到的是 DOM 元素，
+原生 WebView 晚一拍。新增 `waitForNativePane()` 用 `pane:nav-state` 当探针，退让重试。
+
+**GetContent / Click 回执信息不足** —— 找不到元素时补当前 url + 标题 + 正文开头；
+Click 采集 id/name/href/type/value/disabled，`disabled` 单独给 warning。
+
+### 验收
+
+| # | 项 | 结果 |
+|---|---|---|
+| 1 | `npm run typecheck` 三配置 | ✅ 0 错 |
+| 2 | `npm test -- --ts-only` | ✅ **82/82** |
+| 3 | `cargo test pane` | ✅ **12/12**（新增 3 条） |
+| 4 | `cargo build` | ✅ EXIT=0，无 error 无 warning |
+| 5 | dev 实测 6 条 | ⏳ **待用户复核** |

@@ -120,6 +120,58 @@ async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<
   })
 }
 
+/**
+ * 导航串行闸（T-265 / BUG-B）。
+ *
+ * ## 为什么必须有
+ *
+ * 内置浏览器**一个会话只有一个 webview**，`goto` 是改 `target.src` 触发的。
+ * 一批并发发 5 个 goto 时，5 个调用同时改同一个 `src`：后一次覆盖前一次，
+ * 只有最后一个真的生效。但五个 `await loadPromise` 都会返回（各自等到了
+ * 那一次加载的 stop 事件），然后**各自去读「当前」位置** ——
+ * 读到的全是最后那个页面的 url/title，于是前四条回执显示成功却串了台，
+ * 实测表现为「前两条的 url 和 title 双双被写成第 3 个（Strata）的」。
+ *
+ * ## 怎么修
+ *
+ * 同一个会话的导航**排队**，前一个落定 + 回执读完，才允许下一个改 `src`。
+ * 这不会让并发变慢到不可接受：串行 5 个页面本来就只能一个一个看，
+ * 并发只会让前四个白跑。
+ *
+ * 键用 `sessionId ?? 'global'`：不同会话是不同 webview，可以真并行。
+ *
+ * ## 为什么放在这个模块
+ *
+ * 它要被 `waitForLoad` 的调用方共享，但又不该绑死某个工具的上下文；
+ * 这里是所有浏览器工具共同的依赖点。
+ */
+const navigationQueues = new Map<string, Promise<void>>()
+
+/**
+ * 把一个「会改 webview 导航状态」的操作排进该会话的队列，前一个结算后才执行。
+ *
+ * 返回被排队的那个 promise，调用方照常 `await` 即可。
+ * **队列本身不吞异常**：前一个失败不影响后一个（用 `catch` 抹平），
+ * 但当前这个的异常原样抛给调用方。
+ */
+function serializeNavigation<T>(sessionId: string | null | undefined, task: () => Promise<T>): Promise<T> {
+  const key = sessionId ?? 'global'
+  const previous = navigationQueues.get(key) ?? Promise.resolve()
+
+  // 前一个无论成功失败都放行 —— 一个页面的失败不该把整条队列堵死
+  const run = previous.then(task, task)
+
+  // 队列尾巴只记「已结算」，不保留结果，也不向外抛（避免未处理拒绝）
+  navigationQueues.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined
+    )
+  )
+  return run
+}
+
 async function waitForWebview(
   ctx?: ToolContext,
   maxWaitMs = 5000
@@ -211,6 +263,7 @@ export {
   runWebviewCommand,
   waitForLoad,
   waitForWebview,
+  serializeNavigation,
   ensureAttachedWebview,
   parseWebviewJson,
   extractBase64ImageData

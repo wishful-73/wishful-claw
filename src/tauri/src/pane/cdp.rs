@@ -244,16 +244,54 @@ pub(super) fn capture_png(webview: &tauri::Webview) -> Result<JsonValue, String>
         .and_then(|v| v.as_str())
         .ok_or("Page.captureScreenshot 回执里没有 data")?;
 
-    // 尺寸拿不到不算失败：图已经在手上了，退回 0×0 让渲染层照常出图。
-    let (width, height) = match call_cdp(webview, "Page.getLayoutMetrics", "{}") {
-        Ok(raw) => parse_viewport_size(&raw).unwrap_or((0.0, 0.0)),
-        Err(e) => {
-            eprintln!("[shell][pane] getLayoutMetrics 失败（截图仍可用）: {e}");
-            (0.0, 0.0)
-        }
+    // 尺寸口径（T-265）：**必须报图片的真实像素**。
+    //
+    // 原来报 `Page.getLayoutMetrics` 的 `clientWidth`，那是 CSS 逻辑像素、还要扣掉
+    // 滚动条。实测同一张图：回执说 369×956，图本身 576×1434（DPR=1.5625）。
+    // 更糟的是设备仿真那边报的是 `innerWidth`，于是三处口径互不相同，
+    // 用户拿同一页面截图对比，回执数字跟着有没有滚动条一起变（384 vs 369）。
+    //
+    // 图已经在手上，直接从 PNG 头读 IHDR 才是唯一自洽的口径 ——
+    // 报的就是图本身的像素，不会和任何别的地方打架。
+    // 解不出来再退回 CSS 视口（老路径），宁可数字不精确也别让截图失败。
+    let (width, height) = match png_dimensions(data) {
+        Some((w, h)) => (w as f64, h as f64),
+        None => match call_cdp(webview, "Page.getLayoutMetrics", "{}") {
+            Ok(raw) => parse_viewport_size(&raw).unwrap_or((0.0, 0.0)),
+            Err(e) => {
+                eprintln!("[shell][pane] getLayoutMetrics 失败（截图仍可用）: {e}");
+                (0.0, 0.0)
+            }
+        },
     };
 
     Ok(json!({ "data": data, "width": width, "height": height }))
+}
+
+/// 从 base64 PNG 里读出真实像素宽高。
+///
+/// PNG 结构固定：8 字节签名 + 4 字节长度 + `IHDR` + 4 字节宽 + 4 字节高（大端）。
+/// 只需要解码前 26 个字节的 base64（每 3 字节 → 4 个字符，26 → 36 字符），
+/// 不必把几 MB 的图整份解出来。
+pub(super) fn png_dimensions(base64_data: &str) -> Option<(u32, u32)> {
+    use base64::Engine;
+    const HEADER_B64: usize = 36;
+    if base64_data.len() < HEADER_B64 {
+        return None;
+    }
+    // 只解头部：base64 按 4 字符对齐，36 是 4 的倍数，不会解出半字节
+    let head = base64::engine::general_purpose::STANDARD
+        .decode(&base64_data.as_bytes()[..HEADER_B64])
+        .ok()?;
+    if head.len() < 24 || &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([head[16], head[17], head[18], head[19]]);
+    let height = u32::from_be_bytes([head[20], head[21], head[22], head[23]]);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
 }
 
 /// 从 `Page.getLayoutMetrics` 的回执里取视口宽高。
@@ -404,6 +442,27 @@ pub fn clear_cookies(state: &AppState, args: &MpValue) -> Result<JsonValue, Stri
 ///
 /// 必须和 `Emulation.setDeviceMetricsOverride` 配套用：只改视口不改 UA，
 /// 站点会「按手机宽度渲染桌面版」，看起来像排版坏了。
+///
+/// ## 为什么光 `SetUserAgent` 不够（T-265 / BUG-A）
+///
+/// `ICoreWebView2Settings::SetUserAgent` **只改 `navigator.userAgent` 那个字符串**，
+/// 不碰 User-Agent Client Hints。于是出现实测的那种自相矛盾：
+///
+/// ```
+/// navigator.userAgent          → ... Chrome/145.0.0.0 Safari/537.36   （改过的）
+/// navigator.userAgentData.brands → Microsoft Edge                      （没改，还是宿主的）
+/// 服务端 Sec-CH-UA             → "Microsoft Edge";v="145"              （没改）
+/// ```
+///
+/// 站点两边一对比就判定「这个客户端在伪装」，比不改还糟。
+///
+/// `Emulation.setUserAgentOverride` 是**唯一**能同时覆盖字符串和 hints 的接口：
+/// 它支持 `userAgentMetadata`，把 `brands` / `fullVersionList` / `platform` 一起换掉。
+/// 所以改成两条：先 `SetUserAgent`（保证 `Settings` 层面的真值也一致，
+/// 新导航用它），再 CDP override（保证 hints 与当前文档一致）。
+///
+/// 传空 UA 表示「恢复宿主原生身份」：这时**两条都要撤**，
+/// `Emulation.setUserAgentOverride {"userAgent": ""}` 就是官方的复位写法。
 pub fn set_user_agent(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
     let id = id_of(args)?;
     let ua = str_arg(args, "userAgent").unwrap_or_default();
@@ -433,6 +492,87 @@ pub fn set_user_agent(state: &AppState, args: &MpValue) -> Result<JsonValue, Str
             let _ = ua_for_cdp;
             return Err("pane:set-user-agent 只实现了 Windows".to_string());
         }
+
+        // 第二刀：让 client hints 跟字符串一起走（见函数头 BUG-A）。
+        // 空 UA ⇒ 复位到宿主原生身份，hints 也一并复原。
+        let override_params = if ua.is_empty() {
+            json!({ "userAgent": "" }).to_string()
+        } else {
+            let metadata = user_agent_metadata(&ua);
+            json!({ "userAgent": ua, "userAgentMetadata": metadata }).to_string()
+        };
+        call_cdp(wv, "Emulation.setUserAgentOverride", &override_params)?;
+
         Ok(json!({ "id": id, "userAgent": ua }))
     })
+}
+
+/// 由一条 UA 字符串推出配套的 client hints 元数据。
+///
+/// 只覆盖「能判定的」维度，判不出来的**宁可留空**也不瞎猜 ——
+/// 猜错同样是自相矛盾，正是 BUG-A 要消灭的东西。
+///
+/// - `brands` 优先看 UA 里的品牌 token：`Edg/` ⇒ Microsoft Edge，否则按 Chromium 报。
+/// - `platform` 看平台段关键字。
+/// - `mobile` 看有没有 `Mobile` token（iPad 的 `Macintosh` 段算桌面，与 Safari 一致）。
+///
+/// 版本统一取 UA 里的 `Chrome/<ver>`：即使报 Edge，Chromium 内核版本也是同一串。
+pub(super) fn user_agent_metadata(ua: &str) -> JsonValue {
+    let version = regex_ver(ua, "Chrome/")
+        .or_else(|| regex_ver(ua, "Version/"))
+        .unwrap_or_else(|| "0.0.0.0".to_string());
+    let major = version.split('.').next().unwrap_or("0");
+
+    // 品牌顺序 Chrome 也是这么报的：先 Chromium 再自家
+    let brands = if ua.contains("Edg/") {
+        json!([
+            { "brand": "Not_A Brand", "version": "99" },
+            { "brand": "Chromium", "version": major },
+            { "brand": "Microsoft Edge", "version": major }
+        ])
+    } else if ua.contains("Firefox/") {
+        // Firefox 没有 UA-CH，送了反而露馅
+        return json!({});
+    } else {
+        json!([
+            { "brand": "Not_A Brand", "version": "99" },
+            { "brand": "Chromium", "version": major },
+            { "brand": "Google Chrome", "version": major }
+        ])
+    };
+
+    let platform = if ua.contains("iPhone") || ua.contains("iPad") || ua.contains("Android") {
+        if ua.contains("Android") { "Android" } else { "iOS" }
+    } else if ua.contains("Mac OS X") {
+        "macOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "Windows"
+    };
+
+    // 移动端只有 Android 报 ARM；iOS 用的是自己的 WebKit，Chromium 系正常不会走到
+    json!({
+        "brands": brands,
+        "fullVersionList": brands,
+        "fullVersion": version,
+        "platform": platform,
+        "platformVersion": "",
+        "architecture": if ua.contains("Android") { "arm" } else { "x86" },
+        "model": "",
+        "mobile": ua.contains("Mobile") || ua.contains("iPhone"),
+        "bitness": if ua.contains("Android") { "" } else { "64" },
+        "wow64": false
+    })
+}
+
+/// 从 UA 里抠 `<prefix><数字.数字...>` 的版本串。
+fn regex_ver(ua: &str, prefix: &str) -> Option<String> {
+    let start = ua.find(prefix)? + prefix.len();
+    let rest = &ua[start..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(rest.len());
+    let ver = &rest[..end];
+    if ver.is_empty() { None } else { Some(ver.to_string()) }
 }

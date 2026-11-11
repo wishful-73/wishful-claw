@@ -171,8 +171,29 @@ export const CLICK_SCRIPT = `
   }
   if (!el) return JSON.stringify({ error: 'Element not found: ' + selector })
   el.scrollIntoView({ block: 'center', behavior: 'instant' })
+  // T-265：点之前先把这个元素的「身份」记下来。
+  //
+  // 原来只回 tag + 前 80 字文本，实测完全判不出点到了什么：
+  // 一个页面上十几处「确定」、二十个同文案的链接，回执全是 tag + 同一段文案。
+  // 点到链接还是按钮、通到哪个 URL、是不是禁用的，全靠猜。
+  //
+  // 只取能判定的：href / type / name / value / id / 是否 disabled。
+  // 不取 outerHTML —— 可能几百 KB，回执会爆。
+  var info = {
+    success: true,
+    tag: el.tagName.toLowerCase(),
+    text: (el.textContent || '').trim().substring(0, 80)
+  }
+  if (el.id) info.id = String(el.id).substring(0, 80)
+  if (el.getAttribute && el.getAttribute('name')) info.name = String(el.getAttribute('name')).substring(0, 80)
+  if (el.tagName === 'A' && el.href) info.href = String(el.href).substring(0, 300)
+  if (el.tagName === 'INPUT') {
+    info.inputType = el.type || 'text'
+    if (el.value) info.value = String(el.value).substring(0, 120)
+  }
+  if (el.disabled) info.disabled = true
   el.click()
-  return JSON.stringify({ success: true, tag: el.tagName.toLowerCase(), text: (el.textContent || '').trim().substring(0, 80) })
+  return JSON.stringify(info)
 })
 `
 

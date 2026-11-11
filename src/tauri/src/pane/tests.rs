@@ -1,6 +1,93 @@
     use super::args::bounds_of;
-    use super::cdp::{pane_id_from_web_contents_id, parse_viewport_size};
+    use super::cdp::{pane_id_from_web_contents_id, parse_viewport_size, png_dimensions};
     use super::registry::is_valid_pane_id;
+
+    /// 截图尺寸必须报**图片真实像素**（T-265）。
+    ///
+    /// 原来报 `getLayoutMetrics` 的 `clientWidth` —— CSS 逻辑像素、还要扣滚动条，
+    /// 实测回执 369×956 而图本身 576×1434。用户拿同一页对比，数字跟着有没有
+    /// 滚动条一起变，三处口径互不相同。
+    ///
+    /// 这里钉住 PNG 头的解析：8 字节签名 + 长度 + `IHDR` + 宽 + 高（大端）。
+    #[test]
+    fn png_dimensions_read_from_ihdr() {
+        use base64::Engine;
+        // 1×1 PNG 的 IHDR 段：宽=1 高=1
+        let mut head = Vec::new();
+        head.extend_from_slice(b"\x89PNG\r\n\x1a\n"); // 签名
+        head.extend_from_slice(&13u32.to_be_bytes()); // IHDR 长度
+        head.extend_from_slice(b"IHDR");
+        head.extend_from_slice(&576u32.to_be_bytes()); // 宽
+        head.extend_from_slice(&1434u32.to_be_bytes()); // 高
+        head.extend_from_slice(&[8, 6, 0, 0, 0]); // 位深/颜色类型等，凑够 24 字节
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&head);
+        assert_eq!(png_dimensions(&b64), Some((576, 1434)));
+    }
+
+    /// 不是 PNG / 数据太短 / 宽高为 0 ⇒ `None`，让调用方退回 CSS 视口，
+    /// **绝不能**返回一个编出来的尺寸。
+    #[test]
+    fn png_dimensions_reject_non_png() {
+        use base64::Engine;
+        let enc = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+
+        // 太短
+        assert_eq!(png_dimensions(&enc(b"short")), None);
+        // 签名不对
+        let mut bad = vec![0u8; 32];
+        bad[12..16].copy_from_slice(b"IHDR");
+        assert_eq!(png_dimensions(&enc(&bad)), None);
+        // 是 PNG 但宽高为 0
+        let mut zero = Vec::new();
+        zero.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        zero.extend_from_slice(&13u32.to_be_bytes());
+        zero.extend_from_slice(b"IHDR");
+        zero.extend_from_slice(&0u32.to_be_bytes());
+        zero.extend_from_slice(&0u32.to_be_bytes());
+        zero.extend_from_slice(&[8, 6, 0, 0, 0]);
+        assert_eq!(png_dimensions(&enc(&zero)), None);
+    }
+
+    /// `user_agent_metadata` 必须让 brands 与 UA 字符串**同源**（T-265 / BUG-A）。
+    ///
+    /// 实测的病：`SetUserAgent` 只改字符串，client hints 没动 ⇒
+    /// `navigator.userAgent` 说 Chrome、`userAgentData.brands` 说 Microsoft Edge，
+    /// 服务端 `Sec-CH-UA` 也是 Edge。两边一对比就判定「这客户端在伪装」。
+    #[test]
+    fn user_agent_metadata_matches_the_browser_token() {
+        let edge = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0",
+        );
+        let brands = edge["brands"].to_string();
+        assert!(brands.contains("Microsoft Edge"), "带 Edg/ 必须报 Edge: {brands}");
+        assert!(!brands.contains("Google Chrome"), "不能同时报 Chrome: {brands}");
+        assert_eq!(edge["platform"], "Windows");
+        assert_eq!(edge["mobile"], false);
+        // 版本取 Chrome/ 那一串（Chromium 内核版本，Edge 也是它）
+        assert_eq!(edge["fullVersion"], "145.0.0.0");
+
+        let chrome = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",
+        );
+        assert!(chrome["brands"].to_string().contains("Google Chrome"));
+        assert!(!chrome["brands"].to_string().contains("Microsoft Edge"));
+
+        // Android + Mobile ⇒ mobile=true、platform=Android
+        let android = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+        );
+        assert_eq!(android["platform"], "Android");
+        assert_eq!(android["mobile"], true);
+
+        // Firefox 没有 UA-CH，送元数据反而露馅 ⇒ 空对象
+        let firefox = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
+        );
+        assert_eq!(firefox, serde_json::json!({}));
+    }
 
     /// `pane:capture` 的尺寸解析（T-263 / BUG-1 的配套设施）。
     ///

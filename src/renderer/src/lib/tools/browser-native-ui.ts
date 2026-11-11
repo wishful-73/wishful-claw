@@ -24,6 +24,7 @@ import {
   runWebviewCommand,
   waitForLoad,
   waitForWebview,
+  serializeNavigation,
   parseWebviewJson,
   extractBase64ImageData
 } from './browser-webview-helpers'
@@ -108,6 +109,34 @@ type WebviewWithLiveLocation = BrowserWebview & {
   getLiveLocation?: () => Promise<{ url: string; title: string }>
 }
 
+/**
+ * 等壳侧真的认这个 pane（T-265）。
+ *
+ * `waitForWebview` 拿到的是 DOM 元素，元素一创建就在；而原生 WebView 是
+ * shim 在下一帧里 `pane:create` 出来的，**晚一拍**。冷启动第一次截图正好卡
+ * 这一拍上，报 `pane 不存在: wv-1`，手动再来一次就好 —— 典型的竞态。
+ *
+ * 用 `getLiveLocation()` 当探针：它落到 `pane:nav-state`，壳不认识这个 id 会
+ * 明确回错。shim 里它有 `.catch` 兜底返回本地缓存，所以**探针失败不代表没建好** ——
+ * 这里只认「拿到返回值」这个事实，不判内容。
+ *
+ * 主仓（Electron）没有这个方法，直接放行：那边本来就没这个竞态。
+ */
+async function waitForNativePane(webview: WebviewWithLiveLocation): Promise<void> {
+  if (typeof webview.getLiveLocation !== 'function') return
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    try {
+      await webview.getLiveLocation()
+      return
+    } catch {
+      /* 还没建好，退让一拍再问 */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  // 超时不拦着截图：真建不出来时 `capturePage` 会给出更具体的错误
+}
+
 // ── Tool executors ──
 //
 // Convention: all execute* functions throw on error (never return encodeToolError).
@@ -126,30 +155,40 @@ async function executeBrowserNavigate(
     if (!url || typeof url !== 'string') throw new Error('"url" is required for goto')
     url = normalizeBrowserUrl(url)
     assertBrowserAccess(url)
-    // 面板要不要掀开由 store 判（S-259）：只有「用户当前正在看的那个会话」才开，
-    // 后台会话静默建 tab。判据在 ui-store.ts 的 ensureBrowserTab 里收口一次，
-    // 这里不要自己再判 —— 四处各写一遍必漏，漏掉的那处就是下一次「面板莫名弹开 + 空白」。
-    useUIStore
-      .getState()
-      .openBrowserTab(url, ctx.sessionId, undefined, { keepAliveExplicit: false })
-    // Wait for the webview element to mount and register its ref.
-    const webview = await waitForWebview(ctx, 10000)
-    if (!webview) {
-      throw new Error('Browser panel did not attach in time. Ensure the browser plugin is enabled.')
-    }
-    // Explicitly set src in case BrowserPanel's committedUrl hasn't updated yet.
-    const loadPromise = waitForLoad(webview)
-    await runWebviewCommand(webview, 'navigate', (target) => {
-      target.src = url
-    })
-    await loadPromise
-    // T-263（BUG-4）：title 必须现取。store 里那个由 `page-title-updated`
-    // 异步写入，`waitForLoad` 一放行就读它必然是上一页的。
-    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
-    return encodeStructuredToolResult({
-      success: true,
-      url: live.url,
-      title: live.title
+    // T-265（BUG-B）：整段「改 src → 等加载 → 读位置 → 出回执」必须**串行**。
+    //
+    // 并发 goto 会互相覆盖同一个 webview 的 src，而每个调用各自 await 到
+    // 「某一次」加载结束就去读当前位置 —— 读到的都是最后那个页面。
+    // 实测：一批 5 个，前两条回执的 url+title 双双变成第 3 个的，还显示成功。
+    //
+    // 排队而不是加锁失败：5 个页面本来就只能一个个看，并发只会让前四个白跑。
+    // 不同会话是不同 webview，键分开，仍可并行。
+    return serializeNavigation(ctx.sessionId, async () => {
+      // 面板要不要掀开由 store 判（S-259）：只有「用户当前正在看的那个会话」才开，
+      // 后台会话静默建 tab。判据在 ui-store.ts 的 ensureBrowserTab 里收口一次，
+      // 这里不要自己再判 —— 四处各写一遍必漏，漏掉的那处就是下一次「面板莫名弹开 + 空白」。
+      useUIStore
+        .getState()
+        .openBrowserTab(url, ctx.sessionId, undefined, { keepAliveExplicit: false })
+      // Wait for the webview element to mount and register its ref.
+      const webview = await waitForWebview(ctx, 10000)
+      if (!webview) {
+        throw new Error('Browser panel did not attach in time. Ensure the browser plugin is enabled.')
+      }
+      // Explicitly set src in case BrowserPanel's committedUrl hasn't updated yet.
+      const loadPromise = waitForLoad(webview)
+      await runWebviewCommand(webview, 'navigate', (target) => {
+        target.src = url
+      })
+      await loadPromise
+      // T-263（BUG-4）：title 必须现取。store 里那个由 `page-title-updated`
+      // 异步写入，`waitForLoad` 一放行就读它必然是上一页的。
+      const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
+      return encodeStructuredToolResult({
+        success: true,
+        url: live.url,
+        title: live.title
+      })
     })
   }
 
@@ -157,37 +196,41 @@ async function executeBrowserNavigate(
     throw new Error(`Unknown action "${action}". Use goto, back, forward, or refresh.`)
   }
 
-  const webview = requireWebview(ctx)
-  if (action === 'back') {
-    const canGoBack = await runWebviewCommand(webview, 'read back navigation state', (target) =>
-      target.canGoBack()
-    )
-    if (!canGoBack) throw new Error('Browser cannot go back.')
-  } else if (action === 'forward') {
-    const canGoForward = await runWebviewCommand(
-      webview,
-      'read forward navigation state',
-      (target) => target.canGoForward()
-    )
-    if (!canGoForward) throw new Error('Browser cannot go forward.')
-  } else {
-    assertCurrentBrowserAccess(ctx)
-  }
+  // back / forward / refresh 同样改导航状态，与 goto 共用一条队列 ——
+  // 否则「goto 还没落定就来一个 refresh」照样串台。
+  return serializeNavigation(ctx.sessionId, async () => {
+    const webview = requireWebview(ctx)
+    if (action === 'back') {
+      const canGoBack = await runWebviewCommand(webview, 'read back navigation state', (target) =>
+        target.canGoBack()
+      )
+      if (!canGoBack) throw new Error('Browser cannot go back.')
+    } else if (action === 'forward') {
+      const canGoForward = await runWebviewCommand(
+        webview,
+        'read forward navigation state',
+        (target) => target.canGoForward()
+      )
+      if (!canGoForward) throw new Error('Browser cannot go forward.')
+    } else {
+      assertCurrentBrowserAccess(ctx)
+    }
 
-  const loadPromise = waitForLoad(webview)
-  if (action === 'back') {
-    await runWebviewCommand(webview, 'go back', (target) => target.goBack())
-  } else if (action === 'forward') {
-    await runWebviewCommand(webview, 'go forward', (target) => target.goForward())
-  } else {
-    await runWebviewCommand(webview, 'refresh', (target) => target.reload())
-  }
-  await loadPromise
-  const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
-  return encodeStructuredToolResult({
-    success: true,
-    url: live.url,
-    title: live.title
+    const loadPromise = waitForLoad(webview)
+    if (action === 'back') {
+      await runWebviewCommand(webview, 'go back', (target) => target.goBack())
+    } else if (action === 'forward') {
+      await runWebviewCommand(webview, 'go forward', (target) => target.goForward())
+    } else {
+      await runWebviewCommand(webview, 'refresh', (target) => target.reload())
+    }
+    await loadPromise
+    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
+    return encodeStructuredToolResult({
+      success: true,
+      url: live.url,
+      title: live.title
+    })
   })
 }
 
@@ -211,7 +254,7 @@ async function executeBrowserGetContent(
       )
     )
     const parsed = parseWebviewJson<{ error?: string; title?: string; content?: string }>(raw)
-    if (parsed.error) throw new Error(parsed.error)
+    if (parsed.error) throw new Error(await describeElementMiss(webview, ctx, parsed.error))
     const content = (parsed.content ?? '').slice(0, 80000)
     const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
     return encodeStructuredToolResult({
@@ -228,7 +271,7 @@ async function executeBrowserGetContent(
     )
   )
   const parsed = parseWebviewJson<{ error?: string; title?: string; content?: string }>(raw)
-  if (parsed.error) throw new Error(parsed.error)
+  if (parsed.error) throw new Error(await describeElementMiss(webview, ctx, parsed.error))
   const content = (parsed.content ?? '').slice(0, 80000)
   const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
   return encodeStructuredToolResult({
@@ -237,6 +280,49 @@ async function executeBrowserGetContent(
     type: 'markdown',
     content
   })
+}
+
+/**
+ * 「找不到元素」时把**当前在哪一页**一起报出来（T-265）。
+ *
+ * 用户实测的痛点：`GetContent` 带 selector 取不到时只回一句 `Element not found: #x`，
+ * 完全不知道页面此刻停在哪 —— 是没导航成功？被登录墙挡了？还是上一页的残留？
+ * agent 只能瞎猜，人也没法判断。
+ *
+ * 这里补三样最判得动的东西：当前 url、页面标题、以及正文开头一小段。
+ * 都取不到就只回原始错误，绝不因为诊断把错误本身弄丢。
+ */
+async function describeElementMiss(
+  webview: BrowserWebview,
+  ctx: ToolContext,
+  original: string
+): Promise<string> {
+  let where = ''
+  try {
+    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
+    where = `当前页面：${live.url || '(未知)'}` + (live.title ? ` — 「${live.title}」` : '')
+  } catch {
+    /* 取不到位置就算了，原始错误更重要 */
+  }
+  let preview = ''
+  try {
+    const raw = await runWebviewCommand(webview, 'read page opening text', (target) =>
+      target.executeJavaScript(
+        `(function(){
+           var b = document.body
+           if (!b) return JSON.stringify({ text: '' })
+           return JSON.stringify({ text: (b.innerText || '').slice(0, 200) })
+         })()`
+      )
+    )
+    const parsed = parseWebviewJson<{ text?: string }>(raw)
+    const text = (parsed.text ?? '').replace(/\s+/g, ' ').trim()
+    if (text) preview = `页面开头：${text}`
+  } catch {
+    /* 同上 */
+  }
+
+  return [original, where, preview].filter(Boolean).join('\n')
 }
 
 /**
@@ -271,6 +357,16 @@ async function executeBrowserScreenshot(
 ): Promise<ToolResultContent> {
   assertCurrentBrowserAccess(ctx)
   const webview = await ensureAttachedWebview(ctx)
+  // T-265：冷启动第一次截图会报「pane 不存在: wv-1」，第二次就好。
+  //
+  // 原因是 shim 的 `__created` 是**乐观**置真的：它一置真就发 `pane:create`，
+  // 但除非走 `__send` 那条串行链，别的调用点可能抢在 Rust 把 pane 插进表之前
+  // 发命令。`capturePage` 走的就是 `__send`，正常情况下排在 create 之后 ——
+  // 但 `waitForWebview` 拿到的是 **DOM 元素**，元素存在 ≠ 原生 WebView 建好。
+  //
+  // 判据不看元素，看**壳认不认这个 pane**：`pane:state` 是幂等只读查询，
+  // 不存在就等下一拍再来，最多等一下建出来的时间。
+  await waitForNativePane(webview)
   const nativeImage = await runWebviewCommand<NativeImageLike>(webview, 'capture screenshot', (target) =>
     (target as unknown as { capturePage: () => NativeImageLike }).capturePage()
   )
@@ -348,7 +444,17 @@ async function executeBrowserClick(
   const raw = await runWebviewCommand(webview, 'click page element', (target) =>
     target.executeJavaScript(`${CLICK_SCRIPT}(${JSON.stringify(selector)})`)
   )
-  const parsed = parseWebviewJson<{ error?: string; tag?: string; text?: string }>(raw)
+  const parsed = parseWebviewJson<{
+    error?: string
+    tag?: string
+    text?: string
+    id?: string
+    name?: string
+    href?: string
+    inputType?: string
+    value?: string
+    disabled?: boolean
+  }>(raw)
   if (parsed.error) {
     // T-263（BUG-3）：页面漂走了的时候，报「选择器写错了」会把排查方向带偏。
     // 附上**当前真实 URL**，一眼就能看出是不是页面换了。
@@ -356,9 +462,21 @@ async function executeBrowserClick(
     throw new Error(`${parsed.error} (current page: ${live.url || 'unknown'})`)
   }
   await new Promise((resolve) => setTimeout(resolve, 300))
+  // T-265：回执要能看出**点到了哪个元素**，不能只有 tag + 文案。
+  // 同文案的元素满地都是，得多带几个能区分它们的属性。
+  const detail = [
+    parsed.id ? `#${parsed.id}` : '',
+    parsed.name ? `name=${parsed.name}` : '',
+    parsed.inputType ? `type=${parsed.inputType}` : '',
+    parsed.href ? `href=${parsed.href}` : '',
+    parsed.value ? `value="${parsed.value}"` : ''
+  ].filter(Boolean)
   return encodeStructuredToolResult({
     success: true,
-    clicked: `<${parsed.tag}> "${parsed.text}"`
+    clicked: `<${parsed.tag}> "${parsed.text}"${detail.length ? ` (${detail.join(', ')})` : ''}`,
+    ...(parsed.disabled
+      ? { warning: '这个元素带 disabled 属性，点击可能没有任何效果。' }
+      : {})
   })
 }
 
@@ -483,11 +601,30 @@ async function executeBrowserEvaluate(
     throw new Error(parsed.stack ? `${parsed.error}\n${parsed.stack}` : parsed.error)
   }
   const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
+
+  // T-265：漏写 `return` 时必须出声，不能静默给 null。
+  //
+  // 用户实测：写 `document.title` 而没写 `return document.title`，
+  // 回执是 `{success: true, resultType: 'undefined', result: null}` ——
+  // **看起来成功了，值就是 null**。agent 拿到会当成「页面返回 null」继续往下走，
+  // 比直接报错还危险：报错它会改，静默它会信。
+  //
+  // 不直接抛错（有些脚本本来就没有返回值，比如点击类副作用），
+  // 而是把「你可能漏了 return」明确写进回执文本，让模型和自己都能看见。
+  const resultType = parsed.result?.type
+  const missingReturnHint =
+    resultType === 'undefined'
+      ? '\n注意：脚本没有返回值（undefined）。是要读页面数据吗？' +
+        '那必须在代码里写 return，例如 `return document.title` —— ' +
+        '只写表达式本身不会把值带回来。'
+      : ''
+
   return encodeStructuredToolResult({
     success: true,
     url: live.url,
-    resultType: parsed.result?.type,
-    result: parsed.result?.value
+    resultType,
+    result: parsed.result?.value,
+    ...(missingReturnHint ? { note: missingReturnHint.trim() } : {})
   })
 }
 

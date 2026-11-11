@@ -1017,7 +1017,10 @@
       event.isMainFrame = true
       event.errorCode = payload.errorCode === undefined ? 0 : payload.errorCode
       event.errorDescription = payload.errorDescription || ''
-      event.target = this
+      // `event.target` 不手动赋值：DOM 规范里它是**只读**访问器，class 体是严格模式，
+      // `event.target = this` 会无条件抛 TypeError（T-256）。抛在 dispatchEvent 之前，
+      // 等于**所有** pane 事件都被吞掉，浏览器工具每次吃满 30 秒兜底超时。
+      // dispatchEvent 派发前会把 target 设成本元素，监听器里读到的就是它。
       this.dispatchEvent(event)
     }
 

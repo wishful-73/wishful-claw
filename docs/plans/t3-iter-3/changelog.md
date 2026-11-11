@@ -3528,3 +3528,94 @@ worker `21612` → `29020`，壳 PID 33448 **全程存活**。
 
 - **没加主动健康检查**：主仓也没有。空闲时 worker 崩了就是不拉起来，等下一次操作。
 - **没加重连上限 / 退避**：惰性重连下，失败原因直接冒到界面，不会空转。
+
+## 10:52 T-255 终端全是乱码：控制台代码页还是 936
+
+用户报「终端里面现在显示的全是乱码，然后伴随 os error 232」。
+
+**两件不相关的事被混在一起了**，拆开查：
+
+| 现象 | 判定 |
+|---|---|
+| 日志全文乱码 | C# worker 和 Rust 都打 UTF-8，Windows 控制台默认 **936 (GBK)**，`chcp` 实测确认 ⇒ 解码错。**日志文件本身一直是好的**，只有控制台显示错 |
+| `os error 232` | `ERROR_NO_DATA` —— 写一根已经关掉的管道。100 条全落在 10:46~10:48，正是强杀旧壳、旧 worker 已死而 `cron`/`follow-up` 仍在写管道那 85 秒。02:49 之后 **0 次** |
+
+改法（`scripts/dev-tauri.mjs`）：`useUtf8Console()` 在 `main()` 第一步把控制台切到 65001，
+`restoreConsole()` 放在 `shutdown` 里 killTree 之后、`process.exit` 之前。
+
+`os error 232` 不需要单独修 —— T-254 的重连一旦接上，管道就不会长期死着。
+
+## 11:20 T-256 pane 事件全部派发失败：内置浏览器工具每次吃满 30 秒
+
+**这条是 09:33 那次「黑屏只剩浏览器」的真正根因。**
+
+现象回顾：pane 子 WebView 早把 GitHub 加载完了（PID 19560，182 MB，活着），
+agent 侧还在「正在调用打开网址的工具」，主窗体黑屏，只剩浏览器那块亮着。
+
+### 第一反应是错的
+
+看代码确实很像桥的问题：
+
+```rust
+// pane/create.rs:81  只映射两档
+PageLoadEvent::Started  => "did-start-loading",
+PageLoadEvent::Finished => "did-finish-load",
+```
+
+但 shim 早就补了这一层（`api-shim.js:986-991` 收到 `did-finish-load` 会补发
+`dom-ready` / `did-stop-loading` / `did-navigate`）。**映射不是问题。**
+
+### 分层打点，一次排除掉一半的猜测
+
+| 层 | 做法 | 结果 |
+|---|---|---|
+| ① 发送端 | 主窗口 `__TAURI__.event.listen('pane:event')` + `pane:navigate` | **四条全到**：`will-navigate` / `did-start-loading` / `page-title-updated` / `did-finish-load` |
+| ② 订阅命中 | 元素上挂 5 个事件 + 导航到**不同** URL | **0 条**，但 `getURL()` 已更新 ⇒ Map 命中了，死在更新的途中 |
+| ③ 派发 | 手动 `el.__paneEvent({...})` | 💥 堆栈出来了 |
+
+```
+TypeError: Cannot set property target of #<Event> which has only a getter
+    at WishfulWebviewElement.__emit (api-shim.js:1020:20)
+    at WishfulWebviewElement.__paneEvent (api-shim.js:987:16)
+```
+
+### 根因
+
+```js
+event.errorDescription = payload.errorDescription || ''
+event.target = this        // ← Event.target 是只读访问器，class 体是严格模式，无条件抛
+this.dispatchEvent(event)  // ← 永远到不了
+```
+
+抛在 `dispatchEvent` **之前** ⇒ **任何** pane 事件都派发不出去
+（不只是 `did-stop-loading`，是全部）。调用方只能等 `waitForLoad` 的
+`setTimeout(30000)` 兜底。三件事全对上了：恰好卡 30 秒、页面明明好了 agent 不知道、
+Electron 主仓从来没暴露（真 `<webview>` 不走这段 shim）。
+
+修法是一行删除 —— `dispatchEvent` 派发前会把 `target` 设成元素本身。
+
+### 验证
+
+```
+修前：{"settledBy":"TIMEOUT","events":[{"at":"32007ms","name":"TIMEOUT"}]}
+
+修后：{"settledBy":{"who":"did-stop-loading","ms":377},
+       "elementEvents":["556ms did-start-loading","636ms did-finish-load",
+                        "636ms dom-ready","636ms did-stop-loading","636ms did-navigate"],
+       "elementTarget":"is-element"}
+```
+
+**30 000 ms → 377 ms。**
+
+### 一个差点踩进去的坑
+
+`shim.rs:24` 是 `include_str!("../shim/api-shim.js")` —— JS 被**编进 Rust 二进制**。
+第一次我用 `dev:tauri -- --no-build` 重启，探针照样 30 秒超时，
+差点以为「修了没用」。改 JS 必须真 `cargo build`。
+
+### 方法论
+
+**「事件收不到」要三层都测，别从中间猜。** 这次第 ① 步就把
+「桥 / Rust / CDP」全部排除了，剩下的一步到位。上次 T-250 加反向请求超时
+只是给「工具消失」兜个底，根因一直在 shim 里，今天才揪出来。
+

@@ -507,6 +507,10 @@ store 的 url 改成了目标值。任何「回执读 store」的写法都会在
 | **T-275** | `Terminal` 读回「同一行吐 N 遍」= fit 无条件发 resize | ✅ **已修并实测**（A/B/C 三段 0 失败） |
 | **T-272** | 移动态发空值 UA-CH 头 | ⏸ **决策不改**：CDP 无零代价方案，删头要架请求拦截管线，不值 |
 | **T-273** | SetDevice 尺寸三口径 | ✅ 已查明非回归（390 与 980 都对）；回执统一口径待改 |
+| **T-276** | `ensureAttachedWebview` 仍用 T-269 明令禁止的 `{ background: true }` | ✅ **已修**（改 `keepAliveExplicit: false`，与 `attachWebviewForScreenshot` 对齐） |
+| **T-277** | 浏览器工具吃满 30 秒：pane 创建被「可见性」门住 | ✅ **已修 + 8/8 实测**（隐藏容器里 914ms 走完） |
+| **T-278** | `pane:state.url` 对 `data:` 页面返回空串 | ⏸ **不修壳**：量具别依赖 `data:`；回执字段语义标注 | 
+| **T-279** | 长跑进程让 `pane:create` 永久挂起 | ⏳ **待取证**：已加 `WISHFUL_PANE_TRACE` 打点，两个候选根因，不盲改 |
 
 ### 6.1 T-270 §六 勘误（本轮发现）
 

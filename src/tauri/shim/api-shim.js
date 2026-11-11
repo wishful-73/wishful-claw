@@ -719,6 +719,17 @@
     })
     .catch((err) => console.error('[shell-shim] pane:event 订阅失败', err))
 
+  /**
+   * 隐藏状态下建 pane 时的兜底几何（T-277）。
+   *
+   * 保活池里被挂着的隐藏成员是 `opacity-0`，右栏收起时父容器还是 `width: 0`
+   * （`RightPanel.tsx:274`），`getBoundingClientRect()` 拿到的是零宽。
+   * 零尺寸建不出窗口，所以用这个兜底 —— 建完立刻 `set-visible(false)`，
+   * 用户看不见，但原生 WebView 活着，agent 的工具能用。
+   */
+  const FALLBACK_PANE_WIDTH = 800
+  const FALLBACK_PANE_HEIGHT = 600
+
   class WishfulWebviewElement extends HTMLElement {
     /**
      * `useragent` 必须一起观察（T-270 / BUG-A1）。
@@ -1057,8 +1068,13 @@
 
     __navigate(url) {
       if (!this.__created) {
-        // 还没有原生 WebView：交给下一帧的同步循环按当前几何建出来，
-        // 建的时候一并带上 url（`pane:create` 接受 url）。
+        // 还没有原生 WebView：**立刻**同步一次几何把它建出来（T-277）。
+        //
+        // 原来这里只 `return`，靠下一帧的 `__tick` 补建。但 `__tick` 有两道闸
+        // （`document.hidden` 直接 return、不可见不建窗），面板收起或窗口切走时
+        // 两个都会命中 ⇒ 导航被静默丢弃 ⇒ 工具侧收不到 `did-start-loading`，
+        // 等满 30 秒兜底超时。`__url` 已由 src setter 写好，建窗时会带上。
+        this.__syncPaneFromLayout()
         return
       }
       void this.__send('pane:navigate', { id: this.__paneId, url }).catch((err) =>
@@ -1255,7 +1271,19 @@
       // 而每帧一次 `elementFromPoint` 在长列表上是白花钱。
       if (now - this.__lastTick < 30) return
       this.__lastTick = now
+      this.__syncPaneFromLayout()
+    }
 
+    /**
+     * 把「几何 + 可见性」算一次并同步给壳。
+     *
+     * 从 `__tick` 抽出来的理由（T-277）：`__navigate` 在 pane 还没建时必须能
+     * **立刻**同步一次。原来写的是「交给下一帧的同步循环」，可下一帧的 `__tick`
+     * 在 `document.hidden` 时直接 return、不满足 visible 时又不建窗 ——
+     * 于是「面板收起 / 窗口切走」时导航被静默丢弃，工具侧收不到
+     * `did-start-loading`，`waitForLoad` 等满 30 秒兜底超时。
+     */
+    __syncPaneFromLayout() {
       const rect = this.getBoundingClientRect()
       const visible = this.__isVisible(rect)
       const bounds = {
@@ -1273,9 +1301,17 @@
         previous.height !== bounds.height
 
       if (!this.__created) {
-        if (visible && bounds.width > 0 && bounds.height > 0 && this.__url) {
-          this.__createPane(bounds)
-        }
+        // T-277：建窗**不再要求 visible**。
+        //
+        // 保活池里被挂着的隐藏成员是 `opacity-0`、右栏收起时父容器还是 width 0，
+        // 用 visible 门住建窗等于「名额占着、功能没有」—— 而那正是 S-260 保活池
+        // 存在的唯一目的。建窗与显示拆成两件事：几何全零时用兜底尺寸建出来，
+        // 建完立刻按真实可见性收掉。
+        if (!this.__url) return
+        const width = bounds.width > 0 ? bounds.width : FALLBACK_PANE_WIDTH
+        const height = bounds.height > 0 ? bounds.height : FALLBACK_PANE_HEIGHT
+        this.__createPane({ x: bounds.x, y: bounds.y, width, height })
+        if (!visible) this.__setVisible(false)
         return
       }
 
@@ -1294,15 +1330,16 @@
         })
       }
       if (visible !== this.__visible) {
-        this.__visible = visible
-        void this.__send('pane:set-visible', {
-          id: this.__paneId,
-          visible
-        }).catch(() => {
-          // 同 set-bounds：失败就作废缓存，下一帧重试，别把状态卡死。
-          this.__visible = !visible
-        })
+        this.__setVisible(visible)
       }
+    }
+
+    /** 显示/隐藏原生子 WebView。失败就作废缓存，下一帧自然重试。 */
+    __setVisible(visible) {
+      this.__visible = visible
+      void this.__send('pane:set-visible', { id: this.__paneId, visible }).catch(() => {
+        this.__visible = !visible
+      })
     }
 
     __createPane(bounds) {

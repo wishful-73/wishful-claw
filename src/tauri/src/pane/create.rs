@@ -44,6 +44,20 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     let (x, y, width, height) = bounds_of(args)?;
     let user_agent = str_arg(args, "userAgent").unwrap_or_default();
 
+    // 分步打点（T-277）：`pane:create` 一旦挂住就是「面板白板 + 工具吃满 30 秒」，
+    // 而它是**同步 fn**，卡在哪一步光看调用方完全看不出来。默认静默，
+    // `WISHFUL_PANE_TRACE=1` 起 dev 时逐行打时间戳。
+    let pane_trace = std::env::var_os("WISHFUL_PANE_TRACE").is_some();
+    let t0 = std::time::Instant::now();
+    let mark = |step: &str| {
+        if pane_trace {
+            eprintln!("[shell][pane] {id} +{}ms {step}", t0.elapsed().as_millis());
+        }
+    };
+    if pane_trace {
+        mark(&format!("入口 url={url} size={width}x{height} at({x},{y})"));
+    }
+
     // 同 id 重复创建 = 复用。渲染层 React 严格模式下 effect 会跑两遍，
     // 报错或者建两个都会让组件挂上一个不是自己的句柄。
     if let Some(existing) = state.panes.get(&id) {
@@ -62,6 +76,7 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     let window = app
         .get_window("main")
         .ok_or("pane:create 找不到主窗口（窗口还没建好？）")?;
+    mark("get_window(main) ok");
 
     // 事件闭包要 `'static`，自己持一份 id。
     let id_for_nav = id.clone();
@@ -141,14 +156,18 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     if let Some(args) = crate::webview_env::additional_browser_args() {
         builder = builder.additional_browser_args(&args);
     }
+    mark("builder ready");
 
     let webview = window
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width, height))
         .map_err(|e| format!("pane:create add_child 失败: {e}"))?;
+    mark("add_child ok");
 
     state.panes.insert(id.clone(), webview.clone());
+    mark("panes.insert ok");
     // T-247：面板崩了同样是「用户只看到白板、日志一句没有」，跟主窗口一视同仁。
     crate::webview_watch::install(&webview);
+    mark("webview_watch ok");
 
     // 两段式身份安装（T-270）：Settings + client hints 一起装好，再导航真实地址。
     if !user_agent.is_empty() {
@@ -165,6 +184,7 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
         let _ = webview.close();
         return Err(format!("pane:create 导航 {url} 失败: {e}"));
     }
+    mark("navigate ok");
 
     Ok(json!({ "id": id, "created": true }))
 }

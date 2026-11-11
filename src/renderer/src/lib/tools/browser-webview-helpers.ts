@@ -203,11 +203,23 @@ async function ensureAttachedWebview(ctx: ToolContext): Promise<BrowserWebview> 
   }
 
   // A page was opened before but its webview is no longer mounted (e.g. the tab was
-  // dropped). Relaunch it in the background — without stealing the UI — and wait for
-  // the freshly mounted webview to reload the stored URL before proceeding.
-  useUIStore.getState().openBrowserTab(storedUrl, ctx.sessionId, undefined, { background: true })
+  // dropped). Relaunch it and wait for the freshly mounted webview to reload the
+  // stored URL before proceeding.
+  //
+  // **T-276**：这里原来是 `{ background: true }` —— 与下面 `attachWebviewForScreenshot`
+  // 的写法冲突，而 T-269 已经实测过 background 分支的后果（提前 return、不置
+  // `rightPanelOpen`、面板不渲染 ⇒ 元素不挂载 ⇒ 干等到超时）。同一个文件里两套
+  // 写法必有一套是错的，按有实测背书的那套统一。
+  //
+  // 「不抢 UI」这一条不用这里操心：`ensureBrowserTab` 里的 `isRightPanelScopeActive`
+  // （S-259）已经把非当前作用域挡在 store 层了。
+  useUIStore
+    .getState()
+    .openBrowserTab(storedUrl, ctx.sessionId, undefined, { keepAliveExplicit: false })
 
-  const webview = await waitForWebview(ctx)
+  // 超时口径与 goto 那条链一致（10000）：这里是「面板要重建 + 页面要重载」，
+  // 5 秒的默认值比首次建面板还紧，没有必要。
+  const webview = await waitForWebview(ctx, 10000)
   if (!webview) {
     throw new Error('No attached browser view is available. Use BrowserNavigate first.')
   }

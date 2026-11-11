@@ -5,6 +5,111 @@
 
 ---
 
+## 18:25 T-276 / T-277 内置浏览器「面板收起就挂不上、工具吃满 30 秒」
+
+用户原话：「浏览器其实早就开了也访问到了，但是 agent 还在等待工具调用结束」
+「工具都是调用了 30 秒后才开始默认结束，实际上前几秒浏览器就已经加载完毕了」。
+根因不在网络，在**建窗被可见性门住**。详见 [`requirements/T-276.md`](requirements/T-276.md)、
+[`requirements/T-277.md`](requirements/T-277.md)。
+
+### T-276 漏修的一处 `background: true`
+
+`browser-webview-helpers.ts` 里有两条建 tab 的路径，一条是对的、一条是错的：
+
+- `attachWebviewForScreenshot`：`{ keepAliveExplicit: false }`，且注释里明写
+  「**不能用 `{ background: true }`**（T-269 实测）」—— 因为 `ensureBrowserTab`
+  的 background 分支提前 return、**不置 `rightPanelOpen`** ⇒ 面板不渲染。
+- `ensureAttachedWebview`：还在传 `{ background: true }`。同一个文件里两种写法，
+  显然改 T-269 的时候漏了一条。
+
+改成 `{ keepAliveExplicit: false }`。语义差别：`explicit` 决定池满时能不能抢别人的
+保活名额 —— agent 后台调用**不该抢**，所以 `false` 是对的（与 `beginBrowserLease` 一致）。
+
+### T-277 建窗与显示必须拆成两件事
+
+`api-shim.js` 的 `__tick` 里原来只有一句能建窗：
+
+```js
+if (visible && bounds.width > 0 && bounds.height > 0 && this.__url) this.__createPane(bounds)
+```
+
+两个都不成立的时候（用户常态）：
+
+- 右栏收起 ⇒ `RightPanel.tsx` 的容器 `width: 0` ⇒ `rect.width === 0`
+- 保活池里的隐藏成员是 `opacity-0` ⇒ `__isVisible()` 恒 `false`
+
+于是**名额占着、pane 一个都没有** —— 而 S-260 保活池存在的唯一目的就是
+「用户看不见但功能还在」。更糟的是 `__navigate` 在 pane 没建时只 `return`
+「交给下一帧」，可下一帧的 `__tick` 撞上同样两道闸（`document.hidden` 直接
+return / 不可见不建窗），导航被**静默丢弃** ⇒ 没有 `did-start-loading` ⇒
+`waitForLoad` 的 30000ms 兜底超时就是那么来的。
+
+改法：
+
+1. 从 `__tick` 抽出 `__syncPaneFromLayout()`，几何 + 可见性算一次、同步一次。
+2. 建窗**不再要求 visible**：几何全零时用兜底尺寸（800×600）建出来，
+   建完立刻 `set-visible(false)` —— 用户看不见，原生 WebView 活着。
+3. `__navigate` 在 pane 没建时**立刻**调 `__syncPaneFromLayout()`，不押下一帧。
+4. `pane:set-visible` 单独抽成 `__setVisible()`，失败回滚缓存（原来内联那段逻辑不变）。
+
+### 验证
+
+| 关卡 | 结果 |
+|---|---|
+| `node --check src/tauri/shim/api-shim.js` | ✅ shim 是 `include_str!` 编进二进制的，Rust 编译器**不校验 JS 语法**，必须单独 check |
+| `npm run typecheck:web` | ✅ |
+| `npm run check:rust` | ✅ `Finished dev profile` |
+| `npm run check:file-size` | ✅ api-shim.js 在豁免名单内（1444 行） |
+| 新量具 `diag-pane-hidden.mjs`（隐藏容器里建 webview） | ✅ **8/8 通过** |
+
+量具实测（dev 壳重启后，CDP 9334）：
+
+```
+PASS  隐藏容器里 pane 被建出来        paneId=wv-2（rtW=0, opacity:0）
+PASS  导航事件真的到达
+      did-start-loading@83124, did-stop-loading@84038  ← 914ms
+      ↑ 修复前是等满 30000ms 兜底
+PASS  壳侧 url 已是目标地址            http://127.0.0.1:5273/
+PASS  隐藏状态下壳侧 visible === false
+PASS  isPaneReady() === true
+```
+
+## 19:0x T-278 / T-279 排查 T-277 时撞出来的两件事（都不是 T-277 的成因）
+
+### T-278 `pane:state.url` 对 `data:` 页面返回空串
+
+我中途写错过一次结论（「`data:` URL 导航不了」），**用 CDP target 列表翻案了**：
+`data:` 页面全都在，读不出来的是回执字段。
+
+| 页面 | CDP target | `pane:state.url` |
+|---|---|---|
+| `about:blank` | ✅ | `about:blank` ✅ |
+| `http://127.0.0.1:5273/` | ✅ | 1.5s 后正确（create 刚回时还是 about:blank，有竞态） |
+| `data:text/html,...` | ✅ | **`""`** ❌ |
+
+根因在 `pane.rs:267`：`webview_url(&wv).unwrap_or_default()` 把
+「`Source()` 拿到空」和「`call_core` 失败」合并成同一个 `""`。
+不修（没有消费方依赖这个区分），改成量具不依赖 `data:`。
+
+### T-279 长跑进程会让 `pane:create` 永久挂起
+
+同一份代码、同一台机器：
+
+| 进程 | 存活 | `pane:create` |
+|---|---|---|
+| PID 11532 | ~40 min | **8 秒超时，三种参数全挂** ❌ |
+| 重启后新进程 | 刚起 | **121~156ms 成功** ✅ |
+
+旧进程那轮 `pane:state` 回 `exists: false` ⇒ 卡在 `add_child` 内部
+（`create.rs:149` 的 `panes.insert` 都没跑到）。而 shim 的 `__send` 是串行链，
+`pane:create` 是链上第一条 ⇒ 该 pane 后续所有命令**全排队**，
+`isPaneReady()` 也挂（实测 15s）—— 这就是「面板白板 + 工具 30 秒 + 主窗体黑屏」的下游。
+
+**根因未定位**，两个候选写在 `T-279.md`（跨公寓 COM 死在 UI 线程 / child WebView 资源耗尽）。
+取证工具已就位：`create.rs` 加了 `WISHFUL_PANE_TRACE=1` 开关的分步打点，默认静默。
+
+临时缓解口径：dev 壳出现「浏览器打不开 / 工具一直转圈」→ **重启 dev 壳**即可恢复。
+
 ## 17:5x T-275 `Terminal` 读回「同一行吐 N 遍」：根因是 fit 无条件发 resize
 
 T-274 §5.5 原来判成「首次 `read` 回放了历史缓冲，非持续缺陷」。

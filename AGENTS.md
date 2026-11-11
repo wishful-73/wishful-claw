@@ -223,11 +223,40 @@ Worker
 每次写完代码必须确保零报错：
 
 - **C#**：`dotnet build`。**被开发实例锁住时（`MSB3021` / `MSB3027`，文件被 `WishfulClaw.Worker` 占用）应关掉开发实例再编**，不要用 `-o` / `-p:BaseOutputPath` 把输出挪到仓库外绕开 —— 判断依据、处理顺序与实测数据见 `docs/dev-workflow.md` 的「编译环境」节
+- **Rust**：`npm run check:rust`（= `cargo check`）/ `npm run build:rust`（= `cargo build`）/ `npm run test:rust`。**这三个脚本强制 `CARGO_TARGET_DIR=.wishful-claw/cargo-check`，绝不手动裸跑 `cargo build`** —— 见下条硬规则
 - **TypeScript**：`npm run typecheck` 零错误即可 —— 它 = `typecheck:node` + `typecheck:web`，两条命令都带 `-p` 与 `--composite false`（参数写在 `package.json` 里，不要手敲一套）
 - **根 `tsconfig.json` 不要单独跑**：它是 references-only 壳（`"files": []` + `references`），对它执行 `tsc -p tsconfig.json` **不检查任何文件**，跑出来的"0 错误"是假的。真正检查内容的只有 `tsconfig.node.json` 与 `tsconfig.web.json`
 - **不允许用 `@ts-ignore` 偷懒**（可选依赖除外）
 
 ## 协作纪律（硬规则）
+
+### 绝不杀进程来给自己腾文件锁
+
+**2026-11-11 15:06:02 犯过一次，代价是用户正在手动测的 dev 壳凭空消失**，
+用户看到的是「测着测着崩了」，而真实原因是我为了写
+`src/tauri/target/debug/wishful-work.exe`，`Stop-Process` 杀了它。
+`cargo` 报的 `exit code: 0xffffffff` 就是 `TerminateProcess(h, -1)`。
+
+**判据不是「进程名像不像 dev」，而是「我有没有权力动它」：**
+
+| 情形 | 正确做法 |
+|---|---|
+| 需要编译 Rust | `npm run check:rust` / `build:rust` / `test:rust`（独立 target 目录，不锁 dev 的 exe） |
+| 需要出可安装包 | `npm run build:tauri`（早已用 `.wishful-claw/build-check`） |
+| 目标 exe 被占用 | 跑 `npm run check:exe-lock` 看清是谁。**然后停下来告诉用户，由用户自己 Ctrl+C** |
+| 用户说「dev 可以自己关」 | 只可关**我自己起的**实例；用户手动起的一个都不许碰 |
+
+**禁止**：`Stop-Process`、`taskkill`、`taskkill /F /T` 打到 `wishful-work.exe` /
+`WishfulClaw.exe` / `wishful-work-worker.exe` / `WishfulClaw.Worker.exe`。
+唯一例外：进程是**本回合我自己启动的**，且已确认不是用户手动起的。
+
+同源证据链（判断「是不是崩溃」的标准动作）：
+
+1. `~/.wishful-work-dev/crash/crash-live.txt` **非空** ⇒ 真崩溃（panic / SEH 现场）
+2. 该文件 **0 字节** 且事件日志无 `Application Error` ⇒ **不是崩溃**，是被杀 / 正常退出
+3. `crash/trace.txt` 最后一条的时间戳 = 壳最后一口气，与 `logs/` 交叉对时间
+
+### 讨论态 / 实施态
 
 Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推断：
 

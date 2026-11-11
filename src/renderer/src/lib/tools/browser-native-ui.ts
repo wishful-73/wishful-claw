@@ -566,22 +566,31 @@ async function executeBrowserScroll(
   //          紧跟着读 `scrollY` 读到的是滚动**前**的值（实测 0→实际 956）。
   //          两种修法：强制 `behavior: 'instant'`，或等一帧再读。
   //          这里两个都做 —— `instant` 让行为确定，`await` 两帧保证拿尾值。
+  // T-281：**不要再套 `requestAnimationFrame` 等结果。**
+  //
+  // 实测（dev 壳，CDP 9334，`browser-input-tools.mjs`）：Click / Type / Evaluate
+  // 全过，只有 Scroll 报 `webview.executeJavaScript 超时` —— 10 秒兜底整条吃满。
+  //
+  // 原因：原来把读回执包在 `requestAnimationFrame` 里。**不可见的 webview 里
+  // rAF 会被浏览器暂停**（Chromium 对隐藏文档不派发帧回调），Promise 永不
+  // resolve，壳侧 `awaitPromise` 只能等满 10 秒超时，shim 那边更早就先 reject
+  // 了。而 `__send` 是串行链（`api-shim.js:1050`），这一条挂住等于把该面板
+  // 之后所有命令一起堵死 —— 正是「浏览器早就加载完了、agent 还在干等」的一种成因。
+  //
+  // T-263 当初加两帧是为了等 `scroll-behavior: smooth` 的动画落定（BUG-6）。
+  // 但同一处已经显式传了 `behavior: 'instant'` —— 它就是**同步**滚动，读完
+  // 立刻就是尾值，两帧等待没有任何收益，只换来一个必然挂死的路径。
   const raw = await runWebviewCommand(webview, 'scroll page', (target) =>
     target.executeJavaScript(`
       (function() {
         var amt = ${Number.isFinite(amount) && amount > 0 ? amount : 'null'}
         if (amt === null) amt = window.innerHeight
-        window.scrollBy({ top: ${direction === 'up' ? '-' : ''}amt, behavior: 'instant' })
-        return new Promise(function(resolve) {
-          requestAnimationFrame(function() {
-            requestAnimationFrame(function() {
-              resolve(JSON.stringify({
-                scrollY: Math.round(window.scrollY),
-                scrollHeight: document.documentElement.scrollHeight,
-                viewportHeight: window.innerHeight
-              }))
-            })
-          })
+        var dy = Number(amt) || window.innerHeight
+        window.scrollBy({ top: ${direction === 'up' ? '-' : ''}dy, behavior: 'instant' })
+        return JSON.stringify({
+          scrollY: Math.round(window.scrollY),
+          scrollHeight: document.documentElement.scrollHeight,
+          viewportHeight: window.innerHeight
         })
       })()
     `)

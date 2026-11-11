@@ -169,10 +169,20 @@ pub(super) fn eval_script(webview: &tauri::Webview, script: &str) -> Result<Stri
         "awaitPromise": true,
         // 少数站点脚本要用户手势（剪贴板、全屏），没有会抛 NotAllowedError
         "userGesture": true,
-        // 只对 `awaitPromise` 生效：脚本返回的 Promise 超过 10 秒直接抛
-        // TimeoutError。与 shim 侧的 `setTimeout(10000)` 兜底同量级，
-        // 但让它由渲染进程自己断，壳不用干等。
-        "timeout": 10000,
+        // 只对 `awaitPromise` 生效：脚本返回的 Promise 超过这个时长直接抛
+        // TimeoutError，由**渲染进程**自己断。
+        //
+        // T-281：从 10000 降到 4000。原因是 10 秒不是「等一会儿」那么轻：
+        // [`call_cdp`] 在 **UI 线程**上 `wait_with_pump` 等回调，这 10 秒里
+        // UI 线程一直在 pump 并重入派发消息。实测后果是**次生灾害**——
+        // `browser-input-tools.mjs` 里 Scroll 吃满 10 秒超时之后，紧接着的
+        // `pane:create` 就在 `add_child` 上**永久阻塞**（TRACE 打点停在
+        // `builder ready` 之后，再无线程推进），整个壳的 pane 通道废掉。
+        //
+        // 注入脚本的正常耗时是毫秒级（Click/Type/Evaluate 实测 5~20ms），
+        // 4 秒对「抓整页 HTML 转 markdown」这种大活也够。缩短它等于缩短
+        // 状态被搞坏的窗口。
+        "timeout": 4000,
     })
     .to_string();
 

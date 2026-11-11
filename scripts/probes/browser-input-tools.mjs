@@ -26,6 +26,8 @@
  *
  * 退出码：0 = 三条全过 / 1 = 有 FAIL / 2 = CDP 不通
  */
+import { createServer } from 'node:http'
+
 const portArg = process.argv.indexOf('--port')
 const CDP = portArg > 0 ? process.argv[portArg + 1] : '9334'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -37,44 +39,107 @@ try {
   console.error(`CDP ${CDP} 不通：${e.message}`)
   process.exit(2)
 }
-const page = list.find((t) => t.type === 'page' && /^http:\/\/[^/]+\/?$/.test(t.url))
+
+/** 连一个 CDP target，返回 `send` / `close`。 */
+async function openCdp(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl)
+  let n = 0
+  const waits = new Map()
+  // Node 24 的内置 WebSocket（undici）**不认 `ws.onmessage = fn` 属性赋值**：
+  // 赋值收不到 message，脚本会静默挂死到外部超时（实测挂了 7 分钟）。
+  // 一律 addEventListener。
+  socket.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data)
+    const w = waits.get(m.id)
+    if (w) {
+      waits.delete(m.id)
+      w(m)
+    }
+  })
+  await new Promise((r) => socket.addEventListener('open', r))
+  return {
+    send: (method, params = {}) =>
+      new Promise((res) => {
+        const id = ++n
+        waits.set(id, res)
+        socket.send(JSON.stringify({ id, method, params }))
+      }),
+    close: () => socket.close()
+  }
+}
+
+/**
+ * T-280：**必须按内容挑主窗口，不能按 URL 挑。**
+ *
+ * 内置浏览器 pane 的 url 也可能是 `http://127.0.0.1:5273/`（本探针自己刚把面板
+ * 导航到那儿），于是 `/^http:\/\/[^/]+\/?$/` 同时命中两个 target，`find()` 取第一个
+ * 很可能取到 **pane**。而 pane 里没有 shim：`window.api` / `window.electron` 都不存在，
+ * `import('/src/lib/tools/browser-native-ui.ts')` 会在模块初始化时抛
+ * `Cannot read properties of undefined (reading 'ipcRenderer')`
+ * （`agent-stream-receiver.ts:32` 直接 `window.electron.ipcRenderer.on`）。
+ *
+ * 判据用 shim 的两个标志物：主窗口同时有 `window.api` 与 `__TAURI_INTERNALS__`。
+ */
+async function pickMainWindow(pages) {
+  for (const t of pages) {
+    const probe = await openCdp(t)
+    const r = await probe.send('Runtime.evaluate', {
+      expression: `typeof window.api === 'object' && typeof window.__TAURI_INTERNALS__ === 'object'`,
+      returnByValue: true
+    })
+    probe.close()
+    if (r.result?.result?.value === true) return t
+  }
+  return null
+}
+
+const page = await pickMainWindow(list.filter((t) => t.type === 'page'))
 if (!page) {
-  console.error('没找到主窗口')
+  console.error('没找到主窗口（没有同时带 window.api 与 __TAURI_INTERNALS__ 的 page target）')
   process.exit(2)
 }
 
-const ws = new WebSocket(page.webSocketDebuggerUrl)
-let seq = 0
-const waits = new Map()
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data)
-  const w = waits.get(m.id)
-  if (w) {
-    waits.delete(m.id)
-    w(m)
-  }
-}
-const send = (method, params = {}) =>
-  new Promise((res) => {
-    const id = ++seq
-    waits.set(id, res)
-    ws.send(JSON.stringify({ id, method, params }))
-  })
-await new Promise((r) => (ws.onopen = r))
+const cdp = await openCdp(page)
+const send = cdp.send
 await send('Runtime.enable')
 
 /** 在页面上下文里跑一段表达式，返回它的值。 */
-async function evalInPage(expression, timeoutMs = 60000) {
-  const r = await send('Runtime.evaluate', {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-    allowUnsafeEvalBlockedAPI: true,
-  })
+async function evalInPage(expression, timeoutMs = 30000) {
+  // T-280：`timeoutMs` 原来是**接了不用**的死参数。页面里的工具 handler 只要有一条
+  // 路径不 resolve（例如 pane 还没 ready 就一直等），整个探针就永久挂死 ——
+  // 实测挂到外部 180s 超时被 kill，连一行输出都拿不回来，等于什么都没测。
+  // 现在超时是硬闸：到点判这一步 FAIL，后面继续跑。
+  const timer = Promise.withResolvers()
+  const t = setTimeout(() => timer.reject(new Error(`CDP 超时 ${timeoutMs}ms`)), timeoutMs)
+  let r
+  try {
+    r = await Promise.race([
+      send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      }),
+      timer.promise
+    ])
+  } catch (e) {
+    return { ok: false, e: `${e.message}（页面里的 Promise 没 resolve）` }
+  } finally {
+    clearTimeout(t)
+  }
   if (r.result?.exceptionDetails) {
     return { ok: false, e: r.result.exceptionDetails.exception?.value ?? r.result.exceptionDetails.text }
   }
-  return { ok: true, v: r.result?.result?.value }
+  const v = r.result?.result?.value
+  if (v === undefined) {
+    // T-280：CDP 静默给 `undefined` 会把判据全部变成假 PASS（`res.r?.content` 为
+    // undefined ⇒ `JSON.stringify(undefined ?? '')` 是空串 ⇒ 不以 `error:` 开头
+    // ⇒ `toolOk` 恒真）。宁可出声。
+    return {
+      ok: false,
+      e: `CDP 返回 undefined（type=${r.result?.result?.type}）表达式：${expression.slice(0, 80)}`
+    }
+  }
+  return { ok: true, v }
 }
 
 /**
@@ -102,7 +167,15 @@ async function callBrowserTool(toolName, input, sessionId) {
       return { ok: false, e: String(e && e.message ? e.message : e) }
     }
   })()`
-  return await evalInPage(expr)
+  // T-280：`evalInPage` 返回的是 `{ ok, v }`，页面里真正要的结果在 **`v`** 里。
+  // 原来直接 `return await evalInPage(expr)`，于是 `toolOk` / `preview` 读的
+  // `res.r` 恒为 `undefined`：
+  //   `res.r?.isError !== true`（undefined 不等于 true）⇒ 恒真
+  //   `JSON.stringify(undefined ?? '')` ⇒ `""` ⇒ 不以 `error:` 开头 ⇒ 恒真
+  // **四条判据全是假 PASS** —— 本文件从写出来那天起就没验证过任何东西。
+  const outer = await evalInPage(expr)
+  if (!outer.ok) return { ok: false, e: outer.e }
+  return outer.v
 }
 
 /**
@@ -127,6 +200,41 @@ function preview(res) {
   return text.slice(0, 200)
 }
 
+/**
+ * 从 `BrowserEvaluate` 回执里取那个数字（T-281）。
+ *
+ * **不能再用 `preview(...).match(/\d+/)`。** 回执是好几行：
+ *
+ * ```
+ * success: true
+ * url: "http://127.0.0.1:10371/"     ← 这里的 127 先出现
+ * resultType: string
+ * result: 600
+ * ```
+ *
+ * `match(/\d+/)` 取的是**第一个**数字，也就是 URL 里的 `127`。于是
+ * 「滚动前」与「滚动后」双双读成 127，断言 `afterY > beforeY` 恒假 ——
+ * 页面实际上早就滚到 600 了（回执 `scrollY: 600`、页面几何 `sy: 600`）。
+ * 一个坏的量具把修好的功能判成坏的，和 T-280 是同一类错。
+ *
+ * 只认**行首**的 `result:`，且整个值必须是个数。壳侧的序列化对「看起来像数字的
+ * 字符串」有时不加引号（`result: 600`）、有时加（`result: "600"`），两种都收。
+ */
+function evalNumber(res) {
+  if (!res?.ok) return NaN
+  const c = res.r?.content
+  const text = typeof c === 'string' ? c : JSON.stringify(c ?? '')
+  const m = text.match(/^result:\s*"?(-?\d+(?:\.\d+)?)"?\s*$/m)
+  return m ? Number(m[1]) : NaN
+}
+
+/** 回执全文（不截断），诊断时用。 */
+function fullText(res) {
+  if (!res?.ok) return res?.e ?? '(no detail)'
+  const c = res.r?.content
+  return (typeof c === 'string' ? c : JSON.stringify(c ?? '')).replace(/\s+/g, ' ').slice(0, 400)
+}
+
 let fail = 0
 const check = (ok, label, detail = '') => {
   if (!ok) fail++
@@ -145,7 +253,20 @@ const PAGE_HTML = `<!doctype html><html><body style="margin:0;height:3000px">
 <input id="inp" />
 <div id="tall" style="height:3000px">tall</div>
 </body></html>`
-const DATA_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(PAGE_HTML)
+
+/**
+ * 页面走**本地 HTTP server**，不用 `data:` URL（T-278）。
+ *
+ * 为什么不用 data:：`pane:state.url` 对 `data:` 页面恒返回空串（页面其实加载了，
+ * CDP target 里能看见，读不出来的是回执字段）。判据一旦碰 url 就会误判。
+ * 本地 http 页面还有第二个好处：`document.origin` 正常，将来要测 storage/cookie 也顺手。
+ */
+const pageServer = createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+  res.end(PAGE_HTML)
+})
+await new Promise((r) => pageServer.listen(0, '127.0.0.1', r))
+const DATA_URL = `http://127.0.0.1:${pageServer.address().port}/`
 
 // 固定 sessionId：同一轮里所有动作必须落在同一个会话的同一个 webview 上，
 // 否则 `ensureAttachedWebview` 找不回 tab（见 callBrowserTool 的注释）。
@@ -211,14 +332,28 @@ check(typedValue.includes(TYPE_TEXT), '文本真的进了输入框', typedValue 
 // ── 3. BrowserScroll ────────────────────────────────────
 console.log('\n3. BrowserScroll')
 const before = await callBrowserTool('BrowserEvaluate', { code: 'return String(window.scrollY)' }, SID)
-const beforeY = Number(preview(before).match(/\d+/)?.[0] ?? 0) || 0
-console.log(`   滚动前 scrollY = ${beforeY}`)
+const beforeY = evalNumber(before)
+console.log(`   滚动前 scrollY = ${Number.isNaN(beforeY) ? '(读不到)' : beforeY}`)
 const scroll = await callBrowserTool('BrowserScroll', { direction: 'down', amount: 600 }, SID)
 check(toolOk(scroll), 'BrowserScroll 回执成功', toolOk(scroll) ? '' : preview(scroll))
 await sleep(600)
 const after = await callBrowserTool('BrowserEvaluate', { code: 'return String(window.scrollY)' }, SID)
-const afterY = Number(preview(after).match(/\d+/)?.[0] ?? 0) || 0
-console.log(`   滚动后 scrollY = ${afterY}`)
+const afterY = evalNumber(after)
+console.log(`   滚动后 scrollY = ${Number.isNaN(afterY) ? '(读不到)' : afterY}`)
+// 断言失败时必须给出「能不能滚」的上下文：只报 127→127 分不清
+// 「脚本没生效」和「页面压根没得滚」。三个数一起看就有结论。
+if (!(afterY > beforeY)) {
+  const geo = await callBrowserTool(
+    'BrowserEvaluate',
+    {
+      code: `return JSON.stringify({url: location.href, sh: document.documentElement.scrollHeight, ih: window.innerHeight, max: document.documentElement.scrollHeight - window.innerHeight, sy: window.scrollY})`
+    },
+    SID
+  )
+  console.log(`   几何：${fullText(geo)}`)
+  console.log(`   回执：${fullText(scroll)}`)
+}
+check(!Number.isNaN(beforeY) && !Number.isNaN(afterY), 'scrollY 读得到（判据本身可信）', `${beforeY} / ${afterY}`)
 check(afterY > beforeY, '页面真的滚动了', `${beforeY} → ${afterY}`)
 
 // ── 收尾 ────────────────────────────────────────────────
@@ -226,5 +361,6 @@ await callBrowserTool('BrowserNavigate', { url: 'about:blank', action: 'goto' },
 console.log('\n已把面板导航到 about:blank 收尾')
 
 console.log(`\n== 汇总 ==  失败 ${fail} 条`)
-ws.close()
+cdp.close()
+pageServer.close()
 process.exitCode = fail ? 1 : 0

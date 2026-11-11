@@ -860,16 +860,23 @@
     }
 
     /**
-     * 同步形状、异步返回：Electron 里这是 Promise。用 requestId 配对回执，
-     * 超时 10 秒兜底 reject —— 不兜底的话一个丢包就让调用方永远挂着。
+     * 同步形状、异步返回：Electron 里这是 Promise。用 requestId 配对回执。
+     *
+     * 兜底超时（T-281）：原来是 10 秒，现在 6000ms —— **必须比壳侧宽**。
+     * 壳侧 CDP `Runtime.evaluate` 的 `timeout` 是 4000（`pane/cdp.rs`），
+     * 正常情况下壳会先回一条带 `error` 的 eval-result，这里立刻 reject，
+     * 用户看到的是「脚本超时」而不是「不知道发生什么」。
+     * 这条兜底只负责壳连回执都没发出来的情况（UI 线程被占死），
+     * 所以比壳宽 2 秒，且不宜再长 —— 它在 `__send` 的**串行链**上，
+     * 堵多久，该面板后面所有 pane 命令就排队多久。
      */
     executeJavaScript(code) {
       const requestId = this.__paneId + ':' + (this.__evalSeq += 1)
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
           this.__pendingEval.delete(requestId)
-          reject(new Error('webview.executeJavaScript 超时'))
-        }, 10000)
+          reject(new Error('webview.executeJavaScript 超时（壳无回执）'))
+        }, 6000)
         this.__pendingEval.set(requestId, { resolve, reject, timer })
         this.__send('pane:eval-async', {
           id: this.__paneId,

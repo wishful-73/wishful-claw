@@ -4037,3 +4037,35 @@ BUG-8（`amount` 被忽略）：`${amount} || window.innerHeight` 里 `0` 是 fa
 
 用户本轮复核的三件必坏场景（goto 后首读 / reload 后首读 / SetDevice 后首读）**全绿**。
 那个 30 秒兜底是 `waitForLoad` 的问题，不是 T-245 的 `eval` 路径。
+
+---
+
+## 14:45 T-264 崩溃前最后一步取证：`crash/trace.txt`
+
+14:22:04 壳再次 `0xC0000374` 静默退出，用户「还没测试呢」——T-263 那条链路一次都没进过。
+七条取证途径再次全空，`crash-live.txt` 仍是 0 字节。
+
+**排除 T-263**：13:34 那次崩溃早于 `6535924`（14:17），两次跨它前后 ⇒ 既有缺陷，
+T-263 只是碰巧赶上。`pane:nav-state` / `DocumentTitle` 本次运行零调用，也不是它。
+
+**为什么 T-262 抓不到**：`0xC0000374` 走 `RaiseFailFastException`，跳过
+`SetUnhandledExceptionFilter`，不生成 WER、不经 panic hook。T-262 自检**是成功的**
+（05:49Z 两次产出 3570 / 4228 字节现场），所以「hook 没装上」不成立，机制上就抓不到。
+
+**做法**：抓不到崩溃本身，就抓崩溃前最后一步。`bridge_invoke` 是前端进 Rust 的唯一入口，
+在 `decode_args` 之后、`dispatch` 之前落一行 `crash/trace.txt`：时间戳 + channel 名，
+覆盖写、永远一行。零堆分配（栈上 `[u8; 96]`）、一次 seek+write+set_len、
+任何一步失败直接 return 不 panic。不记 payload（可能含密钥、可能几百 KB，写它更容易提前崩）。
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| `cargo build` | ✅ EXIT=0，无 error 无 warning |
+| `trace.txt` 生成 | ✅ 39 字节 `db:tasks:list-by-session` |
+| 覆盖写正确 | ✅ 被 `window:maximize` 覆写后仍只有一行 |
+| 空闲存活 | ✅ **508 秒**，越过 14:22 那次的 203 秒窗口 |
+
+**根因仍未定位**，本轮交付的是「可被看见」。下一条嫌疑点：`pane:close` 里
+`get()`（克隆）+ `remove()`（丢弃克隆）同时活着两份 `tauri::Webview`，
+但空闲回收阈值 5 分钟、本次仅 203 秒，够不到 —— 不能解释这次，保留待查。

@@ -65,6 +65,77 @@ static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// `write_all`，拿到锁的概率远高于死锁的概率。
 static SINK: Mutex<Option<File>> = Mutex::new(None);
 
+/// 「最后一条进入的 channel」句柄（T-264）。
+///
+/// 与 `SINK` 分开：`SINK` 是崩溃时才写的现场文件，这个**每次 IPC 都写**。
+static TRACE: Mutex<Option<File>> = Mutex::new(None);
+
+/// 打点记录的固定长度上限。定长 = 落地内容永远不会累积增长。
+///
+/// 13 位毫秒时间戳 + 空格 + 最多 64 字节 channel + 换行 = 79，留点余量。
+const TRACE_RECORD: usize = 96;
+/// channel 名截断长度。`pane:nav-state` 这类全 ASCII，64 足够，也保证不会写出 `TRACE_RECORD`。
+const TRACE_CHANNEL_MAX: usize = 64;
+
+/// 记下「当前正在处理哪个 channel」（T-264）。
+///
+/// ## 为什么需要这条打点
+///
+/// `0xC0000374` 走 `RaiseFailFastException`，**跳过** `SetUnhandledExceptionFilter`、
+/// 不生成 WER 转储、panic hook 也不经手（见模块头）。所以崩溃现场永远是空的 ——
+/// 2026-11-11 14:22 那次就是：日志停在 `startup +120s`，之后 80 秒空闲，
+/// Application 日志 0 条，`crash-live.txt` 0 字节，**根本不知道死在哪**。
+///
+/// 既然抓不到崩溃本身，就抓**崩溃前的最后一步**：每进一条 channel 覆盖写一行，
+/// 崩完打开 `crash/trace.txt`，最后那行就是嫌疑入口。
+///
+/// ## 为什么写得这么抠
+///
+/// 这个函数在**热路径**上（每次 IPC 都调），而且崩溃时堆可能已经脏了：
+///
+/// 1. **零堆分配**：`write!` 直接写进栈上的 `[u8; 96]`，不碰 `String` / `format!`；
+/// 2. **一次 seek + 一次 write + 一次 set_len**，不追加、不轮转；
+/// 3. 任何一步失败**直接返回**，绝不 panic —— 取证是尽力而为，不能因为它坏主流程。
+///
+/// 不记 payload：可能含密钥、可能几百 KB，写它反而更容易把崩溃提前。
+pub fn note_channel(channel: &str) {
+    // 拿到不锁就退：`init` 之前（或锁中毒）时静默跳过
+    let Ok(mut slot) = TRACE.lock() else { return };
+    let Some(file) = slot.as_mut() else { return };
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    // 按字节截断，且回退到合法 UTF-8 边界（channel 正常都是 ASCII，这里只是兜底）
+    let mut cut = channel.len().min(TRACE_CHANNEL_MAX);
+    while cut > 0 && !channel.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let name = &channel[..cut];
+
+    let mut buf = [0u8; TRACE_RECORD];
+    let used = {
+        let mut w: &mut [u8] = &mut buf;
+        match std::io::Write::write_fmt(&mut w, format_args!("{now} {name}\n")) {
+            Ok(()) => TRACE_RECORD - w.len(),
+            // 写不开（正常不会，缓冲够大）就整条放弃，不留半截记录
+            Err(_) => return,
+        }
+    };
+
+    use std::io::{Seek, SeekFrom, Write};
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return;
+    }
+    if file.write_all(&buf[..used]).is_err() {
+        return;
+    }
+    // 上一次的记录更长时，尾巴会留在文件里 —— 截断掉，保证文件只有当前这一行
+    let _ = file.set_len(used as u64);
+}
+
 /// 一次崩溃现场。
 pub struct Report {
     /// 崩溃类型，进文件名和正文首行（`panic` / `seh` / `failfast` / `abort`）。
@@ -104,7 +175,20 @@ pub fn init(data_dir: &Path) {
         }
     }
 
-    let _ = CRASH_DIR.set(dir);
+    let _ = CRASH_DIR.set(dir.clone());
+
+    // T-264：`trace.txt` 句柄。每次 IPC 覆盖写一行，用于定位「崩溃前最后一条 channel」。
+    // 独立于 `crash-live.txt`，也不轮转 —— 它只有一行，永远反映当前那一次。
+    let trace = dir.join("trace.txt");
+    match OpenOptions::new().create(true).write(true).truncate(false).open(&trace) {
+        Ok(file) => {
+            let _ = TRACE.lock().map(|mut slot| *slot = Some(file));
+        }
+        Err(e) => {
+            crate::log::log_from("crash", &format!("trace 句柄打不开 {}: {e}", trace.display()));
+        }
+    }
+
     rotate_previous();
     install_panic_hook();
     install_seh_filter();

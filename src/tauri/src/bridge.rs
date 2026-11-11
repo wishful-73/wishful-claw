@@ -190,6 +190,20 @@ pub async fn bridge_invoke(
         .to_string();
 
     let args = decode_args(payload.unwrap_or(JsonValue::Null))?;
+    // T-264：崩溃前最后一条 channel 打点。
+    //
+    // `0xC0000374` 走 `RaiseFailFastException`，panic hook 和 SEH filter 都接不住
+    // （T-262 实测确认），崩溃现场永远是空文件。**唯一能留痕的是「死在哪一步」**。
+    //
+    // 为什么写进独立的 `crash/trace.txt` 而不是主日志：
+    //   1. 主日志按天切、有清理逻辑，崩溃现场不该被顺手删掉；
+    //   2. 主日志每次写要拿到文件锁 + 格式化，这里每调一次 channel 都记一条，
+    //      用最省的写法（一次 `write` + `seek(0)`），把对热路径的影响压到最低；
+    //   3. 这个文件**不轮转、不累积**，永远只有一行 —— 崩溃后打开就是最后那一下。
+    //
+    // 不记 payload：可能含密钥、可能几百 KB，写它反而会让崩溃更容易发生。
+    crate::crash_guard::note_channel(&base);
+
     let outcome = dispatch(&app, &state, &base, args).await;
 
     match (wire, outcome) {

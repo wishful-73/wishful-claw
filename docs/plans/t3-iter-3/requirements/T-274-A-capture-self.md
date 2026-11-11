@@ -1,0 +1,155 @@
+# T-274-A `CaptureAppWindow` 根因已定位：Tauri `is_webview_window()` 语义坑
+
+| 项 | 值 |
+|---|---|
+| 状态 | **根因已定位，未修**（本轮只取证，不动代码） |
+| 父需求 | T-274 §5.1（dev 盘点时报「根因未定位」） |
+| 量具 | `node scripts/probes/capture-self-evidence.mjs` |
+| 实测 | 2026-11-11 18:5x，dev 壳 9334 |
+
+## 一、结论
+
+**不是「窗口不存在」。只要开过内置浏览器面板，主窗口就不再「算」webview window。**
+
+`get_webview_window("main")` 返回 `None`，是因为 Tauri 的实现多了一层判断：
+
+```rust
+// tauri-2.12.5/src/window/mod.rs:1257
+pub(crate) fn is_webview_window(&self) -> bool {
+    self.webviews().iter().all(|w| w.label() == self.label())
+}
+
+// tauri-2.12.5/src/lib.rs:603
+fn get_webview_window(&self, label: &str) -> Option<WebviewWindow<R>> {
+    self.manager().get_webview(label).and_then(|webview| {
+        let window = webview.window();
+        if window.is_webview_window() {        // ← 这里 false
+            Some(WebviewWindow { window, webview })
+        } else {
+            None
+        }
+    })
+}
+```
+
+`window.webviews()` 的实现是「筛出所有 `window_label == main` 的 webview」：
+
+```rust
+// tauri-2.12.5/src/window/mod.rs
+pub fn webviews(&self) -> Vec<Webview<R>> {
+    self.manager.webview.webviews_lock().values()
+        .filter(|w| w.window_label() == self.label())
+        .cloned().collect()
+}
+```
+
+而 `pane/create.rs:146` 用 `add_child` 往主窗口塞子 webview，它们的 `window_label` **也是 `main`**，
+label 却是 `pane-wv-1` / `pane-wv-2`。于是：
+
+```
+webviews() = [ main(label="main"), pane-wv-1(label="pane-wv-1") ]
+all(|w| w.label() == "main") = false      ← pane 一开就永远 false
+get_webview_window("main") = None
+```
+
+## 二、对照实验（可复跑）
+
+同一个 dev 壳、同一段代码，唯一变量是 pane 在不在：
+
+| 状态 | `window:capture-self` |
+|---|---|
+| `wv-1` 在 | ❌ `Main window is not available.` |
+| `pane:close` 之后 | ✅ 进到了下一步（见 §三） |
+
+跑法：`node scripts/probes/capture-self-evidence.mjs`（探针自己造 pane → 打一次 → 关 pane → 再打一次）。
+
+## 三、连带发现：关掉 pane 之后暴露出第二个问题
+
+关 pane 后错误从「窗口不存在」变成：
+
+```
+{"success":false,"error":"Main window is minimized; restore it before capturing."}
+```
+
+这条来自 `capture.rs:172` 的 `window.is_minimized().unwrap_or(false)` ——
+它是**独立的前置判断**，跑在 `GetClientRect` 之前，不是「拿不到尺寸」的兜底文案。
+
+`tao` 的 `is_minimized()` 就是 `IsIconic(hwnd)`（`tao-0.37.2/.../windows/window.rs:591`）。
+对同一时刻用 Win32 量**进程主窗口句柄**：
+
+```
+hwnd            = 9046534
+IsWindowVisible = True      IsIconic = False     ← 既可见、也没最小化
+windowRect      = 15 x 15
+clientRect      = 0 x 0
+```
+
+于是只剩两种可能，且互相排斥：
+
+| 假设 | 含义 |
+|---|---|
+| **A** `window.hwnd()` ≠ `MainWindowHandle` | Tauri 持的是另一个 hwnd（15×15 那个占位窗口），对**它** `IsIconic` 为真 |
+| **B** `IsIconic` 在跨线程调用时结果不同 | `window_self` 跑在 `spawn_blocking` 线程上，而 `IsIconic` 是线程安全的 Win32 调用，理论上不该有差异 |
+
+实测倾向 **A**：`Get-Process` 给的 `MainWindowHandle` 是 Windows 认定的「主窗口」，
+而 Tauri 的 `window.hwnd()` 来自 `WebviewWindow { window, webview }` 里那个 `window` 字段。
+**A 与 §一 的根因是同源的**：`get_webview_window` 在 pane 关闭后虽然能返回 `Some`，
+但它组装 `WebviewWindow` 时用的是 `webview.window()` —— 拿到的可能是**子 webview 的宿主窗口**。
+
+这条**未完全定死**，留待修完 §一 之后复测（见 §五）。
+
+## 四、影响面（不止 CaptureAppWindow）
+
+同一个 `get_webview_window("main")` 出现在三处，全部受这个语义坑连坐：
+
+| 位置 | 用途 | 症状 |
+|---|---|---|
+| `desktop/capture.rs:169` | `CaptureAppWindow` | 报「Main window is not available.」 |
+| `boot_window.rs:223` | `reveal_main_window`（托盘唤醒） | **只记一行日志就 return**，用户看到的是「点了没反应」 |
+| `tray.rs:109` | `toggle_main_window`（托盘单击） | 同上，静默失效 |
+| `local_channel.rs:33` | 本地通道取主窗口 | 报「主窗口不存在」 |
+
+**这与用户 T-056/T-057 报的「点任务栏/托盘行为不对」是同一个病灶。**
+那几轮一直在调最小化/隐藏的状态机，但根子在「开过浏览器之后主窗口根本查不到」。
+
+对照：`pane/create.rs:63` 用的是 **`get_window("main")`**（不带 webview），
+所以面板自己能建出来 —— 作者当时已经绕开了这个坑，但没意识到另外三处也需要绕。
+
+## 五、修法方向（未实施）
+
+### 首选：把三处 `get_webview_window` 换成 `get_window`
+
+`get_window("main")` 走的是 `manager().windows()`，**不经过 `is_webview_window()`**，
+所以不受子 webview 污染。`pane/create.rs` 已验证这条路可行。
+
+代价：`get_window` 返回 `Window<R>` 而不是 `WebviewWindow<R>`，拿 hwnd 要改调
+`Window::hwnd()`（同样是 `self.window.hwnd()`，无功能差异）。
+用不到 webview 专属能力（`eval` / `navigate`）的地方都能换 —— 这三处都只用
+`show/hide/unminimize/is_minimized/hwnd`，完全够。
+
+### 备选：修 `hwnd` 拿法
+
+若 §三 那个 `15×15` 是真问题（而不是 `get_window` 也拿错），
+则要改用 `GetAncestor(hwnd, GA_ROOT)` 或按窗口类名找真 top-level。
+
+**先做 §五 首选，再复测；不要两处一起改。**
+
+## 六、验收
+
+| 项 | 判据 |
+|---|---|
+| 复现 | `node scripts/probes/capture-self-evidence.mjs` 判据 1 PASS |
+| 修好 | 同一探针 **两条判据同时 PASS**：有 pane 时也成功、关 pane 后也成功 |
+| 不回归 | 托盘单点仍能隐藏/显示；`pane:create` 仍能建窗（它本来就对） |
+
+## 七、探针的坑（我自己踩的，写下来免得重犯）
+
+初版探针拿 `desktop:list-windows` 和 `window:get-state` 当对照组，判读逻辑写的是
+「两个都坏 ⇒ 是线程问题」。实测这两个通道**壳里根本不存在**，回执是
+「channel 在壳侧没有实现」，与我猜的名字不符。
+
+**据此得出的「共同前置条件不满足」是错的结论。**
+已删掉那两个假对照组，改成「造 pane / 关 pane」这个唯一变量的真实对照。
+
+教训：**探针里当对照组的调用，必须先确认通道名真实存在**，
+否则「对照组失败」会被当成证据用。

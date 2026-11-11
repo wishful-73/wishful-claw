@@ -5,6 +5,84 @@
 
 ---
 
+## 19:0x T-274-A `CaptureAppWindow` 根因定位：Tauri `is_webview_window()` 语义坑
+
+dev 交了一份 80 能力的工具面盘点（T-274），其中 P0 写「根因未定位」。
+**我用一个对照实验把它钉死了。**
+
+### 根因
+
+不是「窗口不存在」。Tauri 的 `get_webview_window("main")` 比想象的多一层判断：
+
+```rust
+// tauri-2.12.5/src/window/mod.rs:1257
+pub(crate) fn is_webview_window(&self) -> bool {
+    self.webviews().iter().all(|w| w.label() == self.label())
+}
+```
+
+`pane/create.rs:146` 用 `add_child` 往主窗口塞子 webview，它们的 `window_label` **也是 `main`**，
+label 却是 `pane-wv-1`。于是 `all()` 恒 false ⇒ `get_webview_window("main")` 返回 `None`。
+
+**一句话：只要开过内置浏览器面板，主窗口就不再「算」webview window。**
+
+### 对照实验（唯一变量）
+
+同一个 dev 壳、同一段代码，只改 pane 在不在：
+
+| 状态 | `window:capture-self` |
+|---|---|
+| `wv-1` 在 | ❌ `Main window is not available.` |
+| `pane:close` 之后 | ✅ 进到下一步 |
+
+### 这条比 dev 报的更严重：波及托盘
+
+同一个 `get_webview_window("main")` 出现在四处：
+
+| 位置 | 用途 | 症状 |
+|---|---|---|
+| `capture.rs:169` | 截自家窗口 | 报「窗口不存在」 |
+| `boot_window.rs:223` | 托盘唤醒 | **只记日志就 return**，用户看到「点了没反应」 |
+| `tray.rs:109` | 托盘单击 | 同上 |
+| `local_channel.rs:33` | 本地通道 | 报「主窗口不存在」 |
+
+**这正是用户 T-056/T-057 反复报的「点任务栏/托盘行为不对」的病灶。**
+那几轮一直在调最小化/隐藏状态机，根子其实是「开过浏览器之后主窗口根本查不到」。
+
+`pane/create.rs:63` 用的是 `get_window("main")`（不经 `is_webview_window()`），
+所以面板自己能建 —— 作者当时已绕开这个坑，另三处没绕。
+
+### 第二层问题（未定死）
+
+关掉 pane 后错误变成 `Main window is minimized`。但 Win32 对进程主窗口量到
+`IsIconic=False`、`windowRect=15×15`、`clientRect=0×0`
+⇒ `window.hwnd()` 拿的不是真窗口。两层叠着，**先修第一层再复测**，别一起改。
+
+### dev 那份盘点的三处修正
+
+| 项 | dev 原文 | 复核 |
+|---|---|---|
+| §5.1 | 根因未定位 | ✅ 已定位（本文） |
+| §5.4 | `reverse.rs` 只有 **6** 个分支 | ❌ 实际 **8** 个，漏了 `:215 is_renderer_method` 和 `:236 is_desktop_method` |
+| §8.2 | 建议建「能力→方法名」对照表 | ⚠️ 已有 `docs/tauri-ipc-coverage.md` + 两个量具，别重做 |
+
+§5.2 SSH 反向缺失**复核属实**：`ssh:connection:list` 字面量 0 命中，
+C# 发起方 `AgentRuntimeSshToolExecutor.cs:220`，落 `reverse.rs:491` 兜底。
+修法极简 —— `ssh.rs` 本来就是万能透传，反向补一条前缀判断转调同一个 `handle` 即可。
+
+### 我自己的探针坑
+
+初版拿 `desktop:list-windows` / `window:get-state` 当对照组，判读写「两个都坏 ⇒ 线程问题」。
+实测这两个通道**壳里根本不存在**，回执是「channel 在壳侧没有实现」——
+**据此得出的结论是错的**。已删掉假对照组。
+
+教训：**探针里当对照组的调用，必须先确认通道名真实存在。**
+
+新增量具：`scripts/probes/capture-self-evidence.mjs`（唯一变量对照，退出码 0/1/2）
+新增文档：`docs/plans/t3-iter-3/requirements/T-274-A-capture-self.md`
+
+---
+
 ## 18:2x T-272 / T-273 dev 两条回执定性：一条是量具漏检，一条是口径不同
 
 dev 端交了两条，我逐条量过，**结论都不是「需要立刻修」**，但都得记账。
@@ -4423,4 +4501,42 @@ dev 回执说 `BrowserScreenshot` 3/3 失败于 `capturePage is not a function`�
 
 **验收**：`check:rust` ✅ 2.00s｜`typecheck` node/web/test ✅ 全过｜
 CDP 实测待 dev 重编。用户自己 Ctrl+C 重启，我不动进程。
+
+## 17:26 T-274 工具面盘点与 tauri 壳首次实测：80 能力 / 17 通 / 5 缺陷
+
+用户要求盘一遍壳切换后的工具面。代理出口 **80 个能力 / 16 类全 `ready`**，
+注册表 **24 provider + 11 直接执行器**；实测 22 项 → **17 通 / 5 缺陷**。
+
+**P0｜`CaptureAppWindow` 稳定复现失败**：`Main window is not available.`
+（`capture.rs:169-171`）。label 确为 `"main"`（`boot_window.rs:65-67`），
+`capabilities/default.json:5` 也列了它，仍取不到 ⇒ **根因未定位**。
+对照组：同一时刻 `DesktopScreenshot` 能拍到全桌面（含自家窗口）⇒
+坏的是窗口句柄查找，不是截图编码。最快取证：`window_self` 入口枚举
+`app.webview_windows().keys()`，一次分清「空 / label 变了 / 线程上下文」。
+
+**P1｜`ssh:connection:list` 零实现**：该字符串在 `src/tauri/src` 零命中。
+正向 `crate::ssh::handle`（`bridge/dispatch.rs:258-262`）是通的 ⇒
+**正向能用、agent 工具不能用**，且能力仍以 `ready` 呈现。
+
+**P1｜`desktop:query:elements` 未实现**，错误文案自认，只给替代方案。
+
+**P1（结构性）｜`reverse.rs` 只有 6 个反向分支**（`:225` / `:269` / `:312` /
+`:362` / `:410` / `:448`），却要承载 80 个能力；能通的靠 `route_to_renderer`
+旁路。**双通路无统一登记表** —— 上面两条漏项都是它的产物，不是孤立疏漏。
+
+**P2**：`Terminal` 首次 `read` 重复回放（二次为空，判历史缓冲）；`WebSearch`
+结果污染（搜 `wishful claw` 混进 `127.0.0.1:5273` 与抖音内容，引擎搜狗）。
+
+**记错账的三条（非缺陷）**：`ImageGenerate` 是**没配图模型**；`visualize_show_widget`
+报 `title is required` 是**我自己参数名写成 `code`**；`CronList` 首次 `[]` 是真没有。
+
+**五个 Category 不出现是对的**：`plugin` 全 `ChannelOnly`、`project` 全
+`GlobalSideOnly` + `availableModes:["global"]`，当前 run 不匹配。
+
+**建议**：① 先取证再动 `capture.rs`；② 建「能力 → 反向方法名 → Rust 实现」
+对照表并做成门禁脚本，把漏项一次性扫出来；③ `ready` 应由实现存在性推导，
+不能靠静态声明。
+
+**边界**：全程只观测 —— 未改任何代码、未装包、未测会真实操作桌面的输入类工具。
+单据见 `docs/plans/t3-iter-3/requirements/T-274.md`。
 

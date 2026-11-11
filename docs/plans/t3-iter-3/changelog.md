@@ -5,6 +5,73 @@
 
 ---
 
+## 17:5x T-275 `Terminal` 读回「同一行吐 N 遍」：根因是 fit 无条件发 resize
+
+T-274 §5.5 原来判成「首次 `read` 回放了历史缓冲，非持续缺陷」。
+**那个判读是错的**，这轮推翻并修掉。详见 [`requirements/T-275.md`](requirements/T-275.md)。
+
+### 根因
+
+`LocalTerminal.tsx` 的 `fitTerminal()` 是「`fit()` + `notifyResize()`」**无条件成对**执行，
+而 `scheduleFit()` 有 7 个触发源（首次 / 100ms / 350ms / ResizeObserver /
+IntersectionObserver / window+visualViewport resize / fonts.ready），
+再加 `loadSnapshot` 的 `finally` 一次，和 `term.onResize` 自己发的每条 —— 挂一轮 7~9 次 fit。
+
+Windows 上 PSReadLine 收到 resize 会把**当前输入行整个重画**，且是**增量写进 PTY 流**。
+而 agent 的命令在 `createTerminalSession` 时已经打进 PTY 了 ⇒ 每次多余 resize
+都追加一份「prompt + 已输入命令」⇒ 模型 `read` 回来是「同一行吐 N 遍」。
+
+### 实测（新量具 `terminal-resize-echo.mjs`）
+
+判据不看 `read` 返回，直接数 **PTY 原始字节**里唯一标记出现几次 —— 绕开游标。
+
+修复前（PID 24440）：
+
+```
+A. 基准（不额外 resize）   标记 2 次
+B. 建完后 resize 5 次      标记 12 次      ← 坏
+```
+
+修复后（PID 11532）：
+
+```
+A. 基准                 标记 2 次                     ✓
+B. 同尺寸 resize × 5    标记 2 次，5/5 被闸拦下        ✓
+C. 真改尺寸 × 5         标记 12 次（功能没挡死）        ✓
+== 汇总 ==  失败 0 条
+```
+
+**A 段的 2 次是正常的**：一次是 PSReadLine 的命令回显，一次是 echo 的真实输出。
+所以判据是「正好 2 次」而不是「1 次」—— 一开始我按 1 次写，把正常行为报成 FAIL。
+
+### 修法：两道闸
+
+1. **渲染层** `LocalTerminal.tsx`：`notifyResize` 与 `onResize` 共用 `lastSentCols/Rows`
+   去重闸。初值 `-1` 而非「首次跳过」—— 首次必须发，否则 PTY 卡在 80×24。
+2. **sidecar** `terminal-handlers.ts` `terminal:resize`：尺寸没变直接
+   `return { success: true, unchanged: true }`，不碰 pty。
+
+**为什么两道都要**：渲染层那道只管一个组件实例、省的是 IPC；副作用（PSReadLine 重绘）
+发生在 **pty 上**，底下是 `Map<id, session>`，可能被另一窗口/探针/将来的 split view 驱动。
+闸必须贴着产生副作用的地方。
+
+`unchanged: true` 是刻意加的：不加的话「全被拦下」和「真生效」在回执上长得一样
+（同 T-274-B `present` 那条假判据的教训）。
+
+### 没做
+
+- 没动那 7 个触发源 —— dock 展收、字体加载、窗口拖动都会真实改变容器尺寸，去掉任何一个
+  都会让终端停在错误尺寸。问题不是「触发太多次」，是「触发了就无条件往下发」。
+- 没调延时，这不是时序问题。
+
+### 剩余风险
+
+C 段 12 次说明**尺寸真的在变**时重绘无法避免。真机挂载一轮还剩几次真改尺寸
+（首帧 → 字体就绪 → dock 定高）**没有量过**。若 dev 仍报「吐几遍」，
+下一步该量「一次挂载发了几条真改尺寸的 resize」，而不是继续加闸。
+
+`package.json` 加 `check:terminal-resize`。
+
 ## 19:4x T-274-A 复测：**第一层确认修好，第二层不存在**
 
 重编后的 dev 壳（PID 24440）。

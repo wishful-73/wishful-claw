@@ -111,7 +111,8 @@
     "test:rust": "node scripts/cargo-sandbox.mjs test",
     "check:exe-lock": "node scripts/check-exe-lock.mjs",
     "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs",
-    "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs"
+    "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs",
+    "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs"
   },
   "dependencies": {
     "@jitsi/robotjs": "^0.6.24",

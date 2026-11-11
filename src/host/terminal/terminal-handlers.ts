@@ -690,6 +690,19 @@ export function registerTerminalHandlers(): Record<
       try {
         const cols = Math.max(MIN_COLS, Math.floor(args.cols))
         const rows = Math.max(MIN_ROWS, Math.floor(args.rows))
+        // T-274 §5.5：尺寸没变就不碰 pty。
+        //
+        // 这是最后一道闸 —— 渲染层的 `fit()` 有 7 个触发源，每次都会问一次尺寸；
+        // 即便渲染层已经按尺寸去重，也挡不住「另一个窗口 / 另一条路径」发一条同尺寸的。
+        //
+        // 为什么必须在 sidecar 侧也挡：Windows 上 PSReadLine 收到 resize 会把当前
+        // 输入行**整个重画一遍**，而重画是纯增量写进 PTY 流的。于是每一次多余的同尺寸
+        // resize 都往缓冲里追加一份「prompt + 已输入命令」，agent `read` 回来就是
+        // 「同一行吐 N 遍」。实测见 `scripts/probes/terminal-resize-echo.mjs`：
+        // 不 resize 时标记 2 次（回显 + 输出），连发 5 条 resize 后 12 次。
+        if (cols === session.cols && rows === session.rows) {
+          return { success: true, unchanged: true }
+        }
         session.pty.resize(cols, rows)
         session.cols = cols
         session.rows = rows

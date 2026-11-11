@@ -93,7 +93,28 @@ export function LocalTerminal({
     fitAddonRef.current = fitAddon
     term.focus()
 
+    // T-274 §5.5：尺寸去重闸。
+    //
+    // 下面 `scheduleFit()` 有 7 个触发源（首次 / 100ms / 350ms 两个定时器 /
+    // ResizeObserver / IntersectionObserver / window resize / visualViewport resize /
+    // fonts.ready），而 `fit()` 在容器尺寸没变时**照样**被调用。原来 `fitTerminal`
+    // 无条件 `notifyResize()`，再加上 `term.onResize` 自己也发一条，等于每轮 fit
+    // 最多两条 `terminal:resize`，且**尺寸根本没变**也发。
+    //
+    // 代价在 Windows 上很直观：PSReadLine 收到 resize 会把当前输入行整个重画一遍。
+    // 而 agent 的命令在 `createTerminalSession` 里已经打进 PTY 了，于是每一次多余的
+    // resize 都往 PTY 流里追加一份「prompt + 已输入命令」，模型 `read` 回来就是
+    // 「同一行吐 N 遍」。实测（scripts/probes/terminal-resize-echo.mjs）：
+    // 不额外 resize 时标记出现 2 次（回显 + 输出，正常），连发 5 条 resize 后变 12 次。
+    //
+    // 闸的语义：初值 -1 表示「还没发过」—— 首次必须发，否则 PTY 停在 80×24，
+    // 而 xterm 若恰好也算出 80×24 就永远对不上真实尺寸。
+    let lastSentCols = -1
+    let lastSentRows = -1
     const notifyResize = (): void => {
+      if (term.cols === lastSentCols && term.rows === lastSentRows) return
+      lastSentCols = term.cols
+      lastSentRows = term.rows
       void ipcClient.invoke(IPC.TERMINAL_RESIZE, {
         id: terminalId,
         cols: term.cols,
@@ -103,6 +124,8 @@ export function LocalTerminal({
 
     const fitTerminal = (): void => {
       (fitAddon as any).fit()
+      // `fit()` 改变尺寸时会同步触发下面的 `onResize`，那条已经会发；
+      // 这一句是为了「fit() 没改尺寸、但这是第一次」—— 靠闸去重，两条只会出一条。
       notifyResize()
     }
 
@@ -145,7 +168,13 @@ export function LocalTerminal({
             })
         })
 
+    // T-274 §5.5：这条也走闸。`fit()` 改了尺寸时它会先于 `fitTerminal` 里的显式
+    // `notifyResize()` 触发，此时 `term.cols` 已是新值，闸放行一次；随后的显式那条
+    // 看到相同的 cols/rows，被拦掉。尺寸没变时两条都被拦掉，一条都不发。
     const resizeDisposable = term.onResize(({ cols, rows }) => {
+      if (cols === lastSentCols && rows === lastSentRows) return
+      lastSentCols = cols
+      lastSentRows = rows
       void ipcClient.invoke(IPC.TERMINAL_RESIZE, { id: terminalId, cols, rows })
     })
 

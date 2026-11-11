@@ -3200,4 +3200,50 @@ node scripts/probes/long-run-sampler.mjs --port 9334 --interval 5 --hours 0.01
 ```
 
 11-11 08:24 重起 dev 壳（08:26 起 `mem-idle-r3.csv`，4 小时到 12:26）。
-**这次壳挂在独立常驻终端里，采样期间不动它。
+**这次壳挂在独立常驻终端里，采样期间不动它。**
+
+---
+
+## 09:05 T-248 dsh 插件接入：裁定走 ABI shim，否决「旁挂 dsh 进程」
+
+用户问「dsh 开源，参考他们模拟接入插件都不行？还得把 loop 让出去」。
+**用户判断对，我前一轮判错了。**
+
+### 错在哪
+
+我把 dsh 的 **SDK 对外协议**（只有 `initialize` / `session/prompt` / `shutdown`，
+没有 `tools/list` / `tools/call`）当成了**唯一接入面**，据此推出「只能把整轮交给 dsh、
+loop 必须让出去」。
+
+SDK 协议是「外部程序驱动 agent 跑一轮」的接口；**插件 ABI 是内部约定，与它无关**。
+把两层混成一层，结论就反了。
+
+### 实据
+
+| 事实 | 证据 |
+|---|---|
+| 容器自带，不是黑盒 | `vendor/cordis` —— MIT / v4.0.4 / **9 文件 / 97,175 字节** |
+| 插件是四件套 | `{ name, inject, Config, apply }`，`ctx.plugin()` + `ctx.provide()` 各一行 |
+| `defineTool()` 产物 = MCP 工具形状 | 返回 `{ name, description, parameters(已是 JSON Schema), execute }`，**只差一个字段改名** |
+| 工具插件触碰面极窄 | `tool-todo` 的 `apply()` 全文只有 `sessionProjections.register` 与 `tools.register` 两处 |
+
+### 裁定
+
+- **选 A**：sidecar 内起最小 Cordis 容器，只挂工具插件、服务桩填空实现，收割后翻成 MCP
+  （出口复用 T-232 已通的链路）。**loop 仍是我们的**，人格 / 记忆 / Goal / 沙箱守卫全保留。
+- **否决 B**：旁挂 dsh 进程当第三运行时。能原样跑全部插件，但 loop 变成 dsh 的 ——
+  拿到的能力与丢掉的差异化不成比例，且产品会滑向「dsh 的壳」（那是 `dsh-desktop` 的位置）。
+- **C（抄设计）**照旧成立，与 A 不冲突。
+
+### 边界
+
+只做 A/B 两层服务（`tools` / `sessionProjections` / `systemPrompt` 与 `fs` / `subprocess`）；
+`agents` / `goals` / `jobs` 那批（`tool-goal` / `tool-jobs` / `tool-agent-team`）先不碰。
+
+两条硬约束：**`fs` 禁止直通 Node fs**（否则绕过我们的沙箱路径守卫）；
+**`systemPrompt` 收集不能丢**（丢了模型不知道工具怎么用）。
+
+### 未执行
+
+判定实验（peer 依赖解析 + 两个插件实跑）**一次都没跑**，全部结论来自源码阅读。
+步骤登记在 `T-248.md` §六 —— **跑通才算可行，现在只能算「有据可依的假设」**。

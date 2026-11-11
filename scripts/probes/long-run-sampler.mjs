@@ -240,10 +240,16 @@ let baseline = null
 
 console.log(`[sampler] port=${PORT} interval=${INTERVAL}s hours=${HOURS} out=${OUT}`)
 
+// 连续采不到数据的轮数。见文件底部 WARN_AT / GIVE_UP_AT 的说明。
+let consecutiveFailures = 0
+const WARN_AT = 3 // 连续 3 轮（默认 3 分钟）就够说明被测进程可能没了
+const GIVE_UP_AT = 30 // 连续 30 轮直接收工：再写下去只是拿空行填满 CSV
+
 while (Date.now() < endAt) {
   round++
-  // 单轮失败不许结束整条采样。2026-11-10 实测：18:28 起跑，CSV 只留下 18:28~18:31 四行
-  // 就再无新行 —— 4 小时窗口里一次抖动把进程带走，前面全白跑，而且看起来像「采样完了」。
+  // 单轮失败不许结束整条采样：一次 CDP 抖动不该让 4 小时窗口清零。
+  // 但 try/catch 只是防御，真正防止「假数据」的是下面 gotData + consecutiveFailures
+  // 那一段 —— 采不到时 CSV 照样每行都写，光看行数分不出「跑满了」和「早死了」。
   try {
     const tree = snapshotTree()
     const cdp = await snapshotCdp()
@@ -278,6 +284,24 @@ while (Date.now() < endAt) {
     ].join(',')
     appendFileSync(OUT, row + '\n', 'utf8')
 
+    // 采到了才算成功。tree 为 null（进程不在）或 CDP 连不上，都是「这轮没数据」——
+    // 但它照样会往 CSV 写一行，看起来和正常行一样。2026-11-10 的教训就在这：
+    // 18:34 被测进程没了，采样器安安静静又写了 218 行空数据，事后看 CSV 像「跑满了 4 小时」。
+    const gotData = Boolean(tree) && !cdp.err
+    consecutiveFailures = gotData ? 0 : consecutiveFailures + 1
+    if (consecutiveFailures === WARN_AT) {
+      console.log(
+        `[sampler] ⚠ 连续 ${WARN_AT} 轮没采到数据（${notes.join('|')}）——被测进程可能已经退出，` +
+          `这一份 CSV 的有效行停在上面了。`
+      )
+    }
+    if (consecutiveFailures >= GIVE_UP_AT) {
+      console.log(
+        `[sampler] 连续 ${GIVE_UP_AT} 轮没数据，停止采样（CSV 里最后一段是空行，不要当有效数据）。`
+      )
+      break
+    }
+
     if (round === 1) baseline = { ws: tree?.ws, managed: w.managedBytes, loh: w.largeObjectHeapBytes, recycled: w.totalAllocatedBytes != null && w.managedBytes != null ? w.totalAllocatedBytes - w.managedBytes : null }
 
     if (round % 10 === 1 || round <= 3) {
@@ -308,7 +332,12 @@ while (Date.now() < endAt) {
       conn?.close()
     } catch {}
     conn = null
-    console.log(`[sampler] #${round} 单轮失败，已记 ERR 行并继续：${row[16]}`)
+    consecutiveFailures++
+    console.log(`[sampler] #${round} 单轮失败（连续 ${consecutiveFailures} 轮），已记 ERR 行并继续：${row[16]}`)
+    if (consecutiveFailures >= GIVE_UP_AT) {
+      console.log(`[sampler] 连续 ${GIVE_UP_AT} 轮失败，停止采样。`)
+      break
+    }
   }
 
   await sleep(INTERVAL * 1000)

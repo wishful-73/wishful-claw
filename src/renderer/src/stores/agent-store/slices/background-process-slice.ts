@@ -60,7 +60,34 @@ export const createBackgroundProcessSlice: Slice = (set, _get) => ({
         // 注册点可能为空，所以回退到 toolUseId（iter-34 S-137）。
         const execId = exec?.execId ?? toolUseId
         if (!execId) return
-        await ipcClient.invoke(IPC.SHELL_ABORT, { execId })
+
+        // T-257：必须看返回值。`shell/abort` 返回 `{ aborted }`，false 表示
+        // 这个 id 此刻**不在** ShellExecuteTool.Running 表里 —— 工具可能正卡在
+        // 等模型 / 等反向请求 / worker 侧被别的请求占着，进程根本没起来。
+        // 原实现不看返回值、无条件清状态，于是「卡片收起了但进程还在跑」，
+        // 用户看到的正是「点了停止进程没反应」。
+        //
+        // 与后台路径 `stopBackgroundProcess` 的处理对齐：那边一直是有判断的，
+        // 前台这条是漏的。
+        let aborted = false
+        try {
+          const result = (await ipcClient.invoke(IPC.SHELL_ABORT, { execId })) as {
+            aborted?: boolean
+          }
+          aborted = result?.aborted === true
+        } catch (err) {
+          // 通道本身失败：状态不动，留给用户重试；不静默吞。
+          console.error('[agent-store] shell:abort 调用失败', err)
+          return
+        }
+
+        if (!aborted) {
+          // 没找到在跑的进程 —— **不清状态**，让按钮保持可点，
+          // 否则用户会以为停了、实际没有，且再也没法重试。
+          console.warn('[agent-store] shell:abort 未命中运行中的进程', execId)
+          return
+        }
+
         set((state) => {
           delete state.foregroundShellExecByToolUseId[toolUseId]
         })

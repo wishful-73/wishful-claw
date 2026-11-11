@@ -3619,3 +3619,62 @@ Electron 主仓从来没暴露（真 `<webview>` 不走这段 shim）。
 「桥 / Rust / CDP」全部排除了，剩下的一步到位。上次 T-250 加反向请求超时
 只是给「工具消失」兜个底，根因一直在 shim 里，今天才揪出来。
 
+## 11:52 T-257 「停止进程」点了没反应：`aborted: false` 被静默吞掉
+
+用户 11-11 报：「我们执行 shell 命令的时候，卡片有个停止进程按钮，刚刚你卡死了，
+我点击停止进程无反应」。
+
+### 先把「没接」排除掉
+
+按钮 → `abortForegroundShellExec` → `IPC.SHELL_ABORT`（`shell:abort`）→
+`forwarders.rs:85` 转 `shell/abort` → `LocalIpcWorkerServer.cs:239` **插队跳过
+dispatchSlots**（T-224 修的）→ `ToolModule.cs:112` 的 handler → `ShellExecuteTool.Abort`
+→ 杀进程树。**每一层都有实现。**
+
+### 缺陷：返回值被丢掉
+
+```ts
+await ipcClient.invoke(IPC.SHELL_ABORT, { execId })   // ← 不看返回值
+set((state) => { delete state.foregroundShellExecByToolUseId[toolUseId] })  // ← 无条件清
+```
+
+`shell/abort` 返回 `{ aborted: boolean }`，`false` 表示这个 id **不在**
+`ShellExecuteTool.Running` 表里 —— 工具可能正卡在等模型 / 等反向请求 /
+worker 被别的请求占着，进程根本没起来。
+
+原实现不看返回值、无条件清状态 ⇒ **卡片收起了但进程还在跑**，用户看到的
+正是「点了没反应」。而且清掉状态后**再也没法重试**。
+
+> **在 `Running` 表里** → `{aborted:true}` → 真杀了 ✅
+> **不在表里** → `{aborted:false}` → 卡片照样收起，进程还在 ❌
+> **invoke 抛错** → 异常冒出去没人接，卡片挂着 ❌
+
+### 主仓一模一样
+
+`D:\claw\wishful-claw` 的同名文件逐字相同 —— 这不是移植引入的。
+但主仓**后台**那条路径（`stopBackgroundProcess`）一直是有判断的：
+
+```ts
+// 后台是对的：区分 success / Process not found / 其它错误
+if (result?.success) { ... }
+if (result?.error?.includes('Process not found')) { ...already exited... }
+process.status = 'error'
+```
+
+**前台这条是漏的。** 两条路径不一致，这本身就是判据。
+
+### 改法（已实施）
+
+只有 `aborted === true` 才清状态；通道失败或没命中都**保留状态**让用户能重试；
+两种失败都 `console.*` 出声。`npm run typecheck` 三项全过。
+
+### 待用户拍板的两点
+
+1. **非 `aborted` 时怎么反馈**：toast / 按钮变「已请求停止」/ 只留日志
+2. **要不要把「停止进程」升级成「停止这一轮」**：既然「不在表里」很常见
+  （等模型、等反向请求），用户的真实意图往往是「这一轮我不要了」，
+   那该同时给 `worker/cancel` 一条路
+
+都属方向性选择，按规矩先问，不自己拍。
+
+

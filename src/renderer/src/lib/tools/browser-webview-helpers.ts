@@ -215,6 +215,52 @@ async function ensureAttachedWebview(ctx: ToolContext): Promise<BrowserWebview> 
   return webview
 }
 
+/**
+ * 截图专用的附着逻辑（T-268）。
+ *
+ * ## 为什么不复用 `ensureAttachedWebview`
+ *
+ * 那个函数的定位是「读页面内容」—— 冷启动且没有历史 URL 时它**故意抛错**
+ * （「什么都没有，没东西可读」），这个判断对它自己是正确的。
+ *
+ * 但截图不一样：`capturePage` 只需要**一块挂上的画布**，不要求画布上有网页。
+ * 空白面板截出来是一张白图，可那正是用户想看的「页面还没画出来」——
+ * 而旧逻辑连这张白图都不给，直接报「先导航」。
+ *
+ * dev 回执实测：冷启动截图报
+ * `No attached browser view is available. Use BrowserNavigate first.`
+ * —— 这个错来自 `ensureAttachedWebview:202`，**发生在 `waitForNativePane`
+ * 之前**，所以 T-265 新加的 50ms 退让轮询根本没机会跑。回执那句
+ * 「错误换了位置，图还是没有」说的就是这个。
+ *
+ * ## 判据
+ *
+ * 没挂上就自己开一个**空白面板**（`openBrowserTab()` 的 url 是可选参数），
+ * 后台建、不抢用户的视图。有历史 URL 时照旧带回那个 URL。
+ */
+async function attachWebviewForScreenshot(ctx: ToolContext): Promise<BrowserWebview> {
+  const existing = getWebview(ctx)
+  if (existing) return existing
+
+  // 有历史 URL 就回到那一页（用户看到的东西和上次一致）；没有就开空白面板。
+  const storedUrl = useUIStore.getState().getBrowserState(ctx.sessionId).url
+  useUIStore
+    .getState()
+    .openBrowserTab(storedUrl || undefined, ctx.sessionId, undefined, { background: true })
+
+  // 面板刚建时 DOM 元素晚一拍挂上，等它 —— 与 goto 那条链的超时口径一致（10s）。
+  const webview = await waitForWebview(ctx, 10000)
+  if (!webview) {
+    throw new Error(
+      'Browser panel did not attach in time. Ensure the browser plugin is enabled.'
+    )
+  }
+  // 有 URL 时等它加载完（截图才有内容）；空白面板没有加载过程，`waitForLoad`
+  // 会立刻返回，不必特判。
+  if (storedUrl) await waitForLoad(webview)
+  return webview
+}
+
 function parseWebviewJson<T>(raw: unknown): T {
   if (typeof raw === 'string') return JSON.parse(raw) as T
   if (raw && typeof raw === 'object') return raw as T
@@ -265,6 +311,7 @@ export {
   waitForWebview,
   serializeNavigation,
   ensureAttachedWebview,
+  attachWebviewForScreenshot,
   parseWebviewJson,
   extractBase64ImageData
 }

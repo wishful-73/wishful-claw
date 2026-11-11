@@ -1,4 +1,4 @@
-﻿# t3-iter-3 变更日志
+# t3-iter-3 变更日志
 
 > 本迭代从 2026-11-09 起。此前的日志在 [`../t3-iter-1/changelog.md`](../t3-iter-1/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。
@@ -4141,7 +4141,8 @@ DEFAULT_OPEN_ATTEMPTS）。撞上用户按 Ctrl+V 的那一刻，粘贴就静默
 图片路径同样处理：get_image() 要拷几 MB 像素，占锁更久、撞上概率更高。
 
 **改动**：clipboard_window.rs 新增 ClipboardGate（seen / pending_since）；
-ead_clipboard_text / capture_image 去掉 last_seq 参数只负责读；
+
+ead_clipboard_text / capture_image 去掉 last_seq 参数只负责读；
 两个捕获线程各持一个 gate；Cargo.toml 加 feature Win32_System_DataExchange。
 
 **验收**：cargo build ✅ EXIT=0；粘贴 5 项 ⏳ 待 dev 实测。
@@ -4195,3 +4196,58 @@ pm run check:rust EXIT=0（1m20s）｜check:script-tracking 16/16 全在仓库�
 
 **关键**：第一版实现正例是失败的，等于装了个假门禁。修完转义才真拦住 —— 门禁必须
 用正例验证，不能只验反例。
+
+---
+
+## 15:45 T-268 内置浏览器全线挂死：`wv.url()` 跨线程 COM 死等
+
+dev 回执说 `BrowserScreenshot` 3/3 失败于 `capturePage is not a function`。
+**CDP 实测那个方法一直在**（`wishful-webview` 已定义、`ctor=WishfulWebviewElement`、
+`hasCapturePage: true`）—— 回执跑的是 15:07 之前编译的 exe。
+
+顺着往下查，撞到真问题：**所有需要读 URL 的通道全部挂死。**
+
+| 通道 | 耗时 |
+|---|---:|
+| `pane:state`（id 真实存在） | **>5000 ms 超时** |
+| `pane:state`（id 不存在） | 10 ms ✅ |
+| `pane:nav-state` | **>5000 ms 超时** |
+| `pane:focus` | 13 ms ✅ |
+| `pane:zoom` | 9 ms ✅ |
+
+差别只在 `wv.url()`。`tauri::Webview::url()` 在 Windows 上直落
+`wry::url_from_webview()` —— **裸调 `ICoreWebView2::Source()`，没有
+`with_webview` 调度**。`bridge_invoke` 是 `async fn` 跑在 tokio 线程上，
+那个线程没 `CoInitializeEx`，COM 要封送到 UI 线程再等回来；UI 线程此刻正被
+`pane:focus` / `pane:zoom` 占着 ⇒ **永久挂着，不返回也不报错**。
+
+`crash/trace.txt` 佐证：最后一条是 `app:get-info`，`pane:state` 压根没写进去。
+
+**后果为什么是全线**：shim 的 `__send` 是一条串行链。第一条
+`getLiveLocation()`（→`pane:nav-state`）挂死，后面 `capturePage` /
+`executeJavaScript` / `set-bounds` 全堵在队里。这同时解释了
+「浏览器早加载完、agent 还在干等」和「主窗体黑屏只剩浏览器亮着」。
+
+**修法**：新增 `pane::webview_url()`，与 `document_title()` 同一个套路 ——
+`call_core` → UI 线程闭包读 `Source()` → channel 带回。两处裸调全部换掉。
+没给 `call_core` 加超时：加超时会掩盖死锁，必须先修源头。
+
+**连带修掉的三件事**
+
+1. **`waitForNativePane` 从没等过**（T-265 白做）。原来拿 `getLiveLocation()`
+   当探针，可它末尾挂着 `.catch(() => ({...}))`，**永远不会 reject** ⇒
+   第一轮就 `return`。新增 `isPaneReady()` 问 `pane:state` 并读 `exists` 字段
+   （壳不认识 id 时回 `{exists:false}` 而不是错误）。
+2. **冷启动截图**：`waitForNativePane` 原来排在 `ensureAttachedWebview` **之后**，
+   后者冷启动先抛错 ⇒ 等待没机会执行。改用 `attachWebviewForScreenshot`。
+3. **Scroll amount / Click 报错口径**：`amount` 严格 `typeof==='number'` 判掉
+   了真实传值（跨 worker→壳→渲染层类型不保证），1500/200/3000 全退化成
+   `innerHeight`；Click 报错复用 `describeElementMiss()` 与 GetContent 统一。
+
+**量具 bug**：`cdp-eval.mjs` 取「第一个 page target」。内置浏览器一开，guest
+页面会当独立 target 出现且常排在主窗口前 ⇒ 探针跑在网页里，得出
+「shim 全挂了」的假结论。改为按「是不是 app 主窗口」探测 + `--match` 手动指定。
+
+**验收**：`check:rust` ✅ 2.00s｜`typecheck` node/web/test ✅ 全过｜
+CDP 实测待 dev 重编。用户自己 Ctrl+C 重启，我不动进程。
+

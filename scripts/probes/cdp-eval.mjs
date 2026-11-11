@@ -1,6 +1,7 @@
 // CDP 求值小工具：连上渲染进程，执行一段 JS，打印结果。
 // 用法: node cdp-eval.mjs --port 9334 --expr "1+1"
 //       node cdp-eval.mjs --port 9334 --file some-script.js
+//       node cdp-eval.mjs --port 9334 --match httpbin --expr "location.href"
 //
 // 为什么不用 PowerShell 的 ClientWebSocket：本机实测 ReceiveAsync().Wait() 会抛
 // AggregateException（Node 侧同一端口一切正常），排查成本不值得，直接用 Node
@@ -15,6 +16,7 @@ const argOf = (name, fallback) => {
 const port = Number(argOf('--port', '9334'))
 const expr = argOf('--expr', null)
 const file = argOf('--file', null)
+const match = argOf('--match', null)
 const timeoutMs = Number(argOf('--timeout', '15000'))
 
 if (!expr && !file) {
@@ -24,14 +26,85 @@ if (!expr && !file) {
 
 const source = expr ?? (await import('node:fs')).readFileSync(file, 'utf8')
 
+/**
+ * 选 target。
+ *
+ * **不能再取「第一个 page」。** 内置浏览器一开，WebView2 的 guest 页面会作为
+ * 独立 page target 挂到同一个 CDP 端口上，而且常常排在主窗口前面。取第一个
+ * 的结果是：探针跑在某个网页里，`customElements.get('wishful-webview')` 当然
+ * 未定义、`document.hasFocus()` 当然为 false —— 结论全是假的（T-268 实测）。
+ *
+ * 所以默认按「应用主窗口」的特征挑：`__wishfulShell` / `wishful-webview` 已定义，
+ * 取不到才退回第一个 page，并把挑中的 target 打到 stderr 上让人看见。
+ */
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-const page = targets.find((t) => t.type === 'page')
-if (!page) {
+const pages = targets.filter((t) => t.type === 'page')
+if (pages.length === 0) {
   console.error(`CDP :${port} 上没找到 page 目标`)
   process.exit(3)
 }
 
-const ws = new WebSocket(page.webSocketDebuggerUrl)
+let picked
+if (match) {
+  picked = pages.find((t) => (t.url ?? '').includes(match) || (t.title ?? '').includes(match))
+  if (!picked) {
+    console.error(`没有 match=${match} 的 target，现有：`)
+    pages.forEach((t) => console.error(`  ${t.title} | ${t.url}`))
+    process.exit(3)
+  }
+} else if (pages.length === 1) {
+  picked = pages[0]
+} else {
+  // 多 target：逐个试「是不是 app 主窗口」。
+  const probeTarget = async (t) => {
+    const ws = new WebSocket(t.webSocketDebuggerUrl)
+    try {
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          try { ws.close() } catch {}
+          resolve(false)
+        }, 3000)
+        ws.addEventListener('open', () => {
+          ws.send(
+            JSON.stringify({
+              id: 1,
+              method: 'Runtime.evaluate',
+              params: {
+                expression: "typeof __wishfulShell !== 'undefined' || !!customElements.get('wishful-webview')",
+                returnByValue: true
+              }
+            })
+          )
+        })
+        ws.addEventListener('message', (ev) => {
+          let m
+          try { m = JSON.parse(ev.data) } catch { return }
+          if (m.id !== 1) return
+          clearTimeout(timer)
+          try { ws.close() } catch {}
+          resolve(m.result?.result?.value === true)
+        })
+        ws.addEventListener('error', () => {
+          clearTimeout(timer)
+          resolve(false)
+        })
+      })
+    } catch {
+      return false
+    }
+  }
+
+  picked = pages[0]
+  for (const t of pages) {
+    if (await probeTarget(t)) {
+      picked = t
+      break
+    }
+  }
+  console.error(`[cdp-eval] 多 target(${pages.length})，选中：${picked.title} | ${picked.url}`)
+}
+
+const ws = new WebSocket(picked.webSocketDebuggerUrl)
 let done = false
 
 const finish = (code, text) => {

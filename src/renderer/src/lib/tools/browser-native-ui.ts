@@ -20,6 +20,7 @@ import {
   type NativeImageLike,
   acquireBrowserLease,
   ensureAttachedWebview,
+  attachWebviewForScreenshot,
   requireWebview,
   runWebviewCommand,
   waitForLoad,
@@ -104,33 +105,40 @@ async function readLiveLocation(
   return { url: state.url, title: state.pageTitle }
 }
 
-/** `webview.getLiveLocation()` 只在本仓的 shim 里有；主仓（Electron）没有。 */
+/** 只在 shim（本仓 Tauri 壳）里有；主仓（Electron）没有这些方法。 */
 type WebviewWithLiveLocation = BrowserWebview & {
   getLiveLocation?: () => Promise<{ url: string; title: string }>
+  isPaneReady?: () => Promise<boolean>
 }
 
 /**
- * 等壳侧真的认这个 pane（T-265）。
+ * 等壳侧真的认这个 pane（T-265，T-268 修好）。
  *
  * `waitForWebview` 拿到的是 DOM 元素，元素一创建就在；而原生 WebView 是
  * shim 在下一帧里 `pane:create` 出来的，**晚一拍**。冷启动第一次截图正好卡
  * 这一拍上，报 `pane 不存在: wv-1`，手动再来一次就好 —— 典型的竞态。
  *
- * 用 `getLiveLocation()` 当探针：它落到 `pane:nav-state`，壳不认识这个 id 会
- * 明确回错。shim 里它有 `.catch` 兜底返回本地缓存，所以**探针失败不代表没建好** ——
- * 这里只认「拿到返回值」这个事实，不判内容。
+ * ## T-265 为什么白做了
  *
- * 主仓（Electron）没有这个方法，直接放行：那边本来就没这个竞态。
+ * 原实现拿 `getLiveLocation()` 当探针，写的是「壳不认识这个 id 会明确回错，
+ * 所以 try 里 await 成功 = 建好了」。但那个方法末尾挂着
+ * `.catch(() => ({ url: this.__url, ... }))` —— **它永远不会 reject**。
+ * 于是第一轮循环就 `return`，一次都没等过，冷启动截图照旧报 `pane 不存在`。
+ *
+ * 现在改用 `isPaneReady()`：它问 `pane:state` 并**读 `exists` 字段**。
+ * 壳不认识这个 id 时回的是 `{ exists: false }` 而不是错误，所以判据必须是
+ * 「resolve 且 exists 为真」，不能是「resolve 了」。
+ *
+ * 主仓（Electron）两个方法都没有，直接放行：那边本来就没这个竞态。
  */
 async function waitForNativePane(webview: WebviewWithLiveLocation): Promise<void> {
-  if (typeof webview.getLiveLocation !== 'function') return
+  if (typeof webview.isPaneReady !== 'function') return
   const deadline = Date.now() + 3000
   while (Date.now() < deadline) {
     try {
-      await webview.getLiveLocation()
-      return
+      if (await webview.isPaneReady()) return
     } catch {
-      /* 还没建好，退让一拍再问 */
+      /* 传输层出错，当作还没建好，退让一拍再问 */
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -356,7 +364,7 @@ async function executeBrowserScreenshot(
   ctx: ToolContext
 ): Promise<ToolResultContent> {
   assertCurrentBrowserAccess(ctx)
-  const webview = await ensureAttachedWebview(ctx)
+  const webview = await attachWebviewForScreenshot(ctx)
   // T-265：冷启动第一次截图会报「pane 不存在: wv-1」，第二次就好。
   //
   // 原因是 shim 的 `__created` 是**乐观**置真的：它一置真就发 `pane:create`，
@@ -366,6 +374,11 @@ async function executeBrowserScreenshot(
   //
   // 判据不看元素，看**壳认不认这个 pane**：`pane:state` 是幂等只读查询，
   // 不存在就等下一拍再来，最多等一下建出来的时间。
+  //
+  // **T-268**：这段等待原先在 `ensureAttachedWebview` **之后**，而冷启动时
+  // 那个函数会先抛「No attached browser view is available」—— 等待根本没机会
+  // 执行。dev 回执实测就是「错误换了位置，图还是没有」。现在换成
+  // `attachWebviewForScreenshot`，它自己建面板，不要求先导航。
   await waitForNativePane(webview)
   const nativeImage = await runWebviewCommand<NativeImageLike>(webview, 'capture screenshot', (target) =>
     (target as unknown as { capturePage: () => NativeImageLike }).capturePage()
@@ -458,8 +471,11 @@ async function executeBrowserClick(
   if (parsed.error) {
     // T-263（BUG-3）：页面漂走了的时候，报「选择器写错了」会把排查方向带偏。
     // 附上**当前真实 URL**，一眼就能看出是不是页面换了。
-    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
-    throw new Error(`${parsed.error} (current page: ${live.url || 'unknown'})`)
+    //
+    // T-268（dev 回执 F1）：原来只补 url，而同一次会话里 `BrowserGetContent`
+    // 补的是 url + 标题 + 正文开头 —— 两种口径。既然 `describeElementMiss`
+    // 已经存在且更完整，这里直接复用它，别再各写一份。
+    throw new Error(await describeElementMiss(webview, ctx, parsed.error))
   }
   await new Promise((resolve) => setTimeout(resolve, 300))
   // T-265：回执要能看出**点到了哪个元素**，不能只有 tag + 文案。
@@ -513,7 +529,23 @@ async function executeBrowserScroll(
   assertCurrentBrowserAccess(ctx)
   const webview = await ensureAttachedWebview(ctx)
   const direction = (input.direction as string) || 'down'
-  const amount = typeof input.amount === 'number' ? input.amount : 0
+  // T-268（dev 回执「未修」那节）：`amount` 一直被忽略，永远只滚一屏。
+  //
+  // 原来写的是 `typeof input.amount === 'number' ? input.amount : 0`。
+  // 参数要跨 **worker(C#) → 壳 → 渲染层** 传一遍，到这里的类型不保证是
+  // `number`：实测 1500 / 200 / 3000 三个值都被判成「没传」，全部退化成
+  // `window.innerHeight`（956），回执因此是 `1500→956`、`200→956`、`3000→1912`。
+  //
+  // 同一个函数里 `direction` 用 `as string` 不做严格判定、`BrowserType` 的
+  // `clear` / `submit` 用 `!!` 宽松转换 —— 只有 `amount` 用了严格 `typeof`，
+  // 这本身就是不一致。改成与其它参数同样宽松：能解析出有限正数就採用。
+  //
+  // 用 `> 0` 而不是 `>= 0`：`0` 与「没传」在语义上等价（都表示「滚一屏」），
+  // 负值没有意义（方向交给 `direction`）。非法值一律当没传，不抛错 ——
+  // 一个滚动的辅助参数不值得让整次调用失败。
+  const amountRaw = typeof input.amount === 'string' ? Number(input.amount) : input.amount
+  const amount =
+    typeof amountRaw === 'number' && Number.isFinite(amountRaw) && amountRaw > 0 ? amountRaw : 0
   // T-263（BUG-6 / BUG-8）：
   //   BUG-8：`${amount} || window.innerHeight` 里 `0` 是 falsy —— 但 0 本身
   //          就不该被当成「没传」。改成在 JS 里显式判 `null/undefined`。

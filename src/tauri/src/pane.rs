@@ -203,7 +203,8 @@ pub fn handle(
             })?;
             Ok(json!({
                 "id": id,
-                "url": wv.url().map(|u| u.to_string()).unwrap_or_default(),
+                // T-268：**不能再裸调 `wv.url()`**，原因见 `webview_url`。
+                "url": webview_url(wv).unwrap_or_default(),
                 // T-263：标题也现取。`page-title-updated` 事件是**异步**送的，
                 // 常与 `did-stop-loading` 抢先后 —— 回执如果读渲染层 store，
                 // 拿到的可能还是上一页的标题（BUG-4）。WebView2 的
@@ -263,7 +264,7 @@ pub fn handle(
         "pane:state" => match id_of(args).ok().and_then(|id| state.panes.get(&id)) {
             Some(wv) => Ok(json!({
                 "exists": true,
-                "url": wv.url().map(|u| u.to_string()).unwrap_or_default(),
+                "url": webview_url(&wv).unwrap_or_default(),
             })),
             None => Ok(json!({ "exists": false })),
         },
@@ -294,6 +295,60 @@ fn document_title(webview: &tauri::Webview) -> Option<String> {
             }
             // `take_pwstr` 会连同 CoTaskMemFree 一起做掉 —— 手写 `to_string`
             // 再加 `CoTaskMemFree` 要引 `Win32_System_Com` feature，白加一个依赖项。
+            Ok(webview2_com::take_pwstr(raw))
+        })
+        .ok()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = webview;
+        None
+    }
+}
+
+/// 现取当前文档 URL（T-268，修「浏览器工具全部卡死」）。
+///
+/// ## 为什么不能直接 `wv.url()`
+///
+/// `tauri::Webview::url()` 在 Windows 上前直落到 `wry` 的
+/// `url_from_webview()`，它做的事是裸调 `ICoreWebView2::Source(&mut pwstr)` ——
+/// **一次跨公寓的 COM 调用，没有 `with_webview` 调度**。
+///
+/// `bridge_invoke` 是 `async fn`，跑在 tokio 的工作线程上。那个线程没有
+/// `CoInitializeEx`，COM 会把这次调用封送到 UI 线程再等回来；而壳侧的其他
+/// 通道（`pane:focus` / `pane:zoom`）此刻正占着 UI 线程做自己的事 ——
+/// 于是这次 `Source()` **永久挂着，不返回也不报错**。
+///
+/// 实测（2026-11-11，dev 壳 PID 24492，CDP 9334）：
+///
+/// | 通道 | 结果 |
+/// |---|---|
+/// | `pane:focus`（`set_focus`） | 13 ms ✅ |
+/// | `pane:zoom`（`set_zoom`） | 9 ms ✅ |
+/// | `pane:state`（含 `wv.url()`） | **> 5 s 超时** ❌ |
+/// | `pane:nav-state`（含 `wv.url()`） | **> 5 s 超时** ❌ |
+///
+/// 死的只有这两条，共同点就是 `wv.url()`。这也是「浏览器早就加载完了、
+/// agent 还在干等工具结果」以及「内置浏览器一开就黑屏」的直接成因：
+/// shim 的 `__send` 是**串行链**，第一条 `getLiveLocation()`（→`pane:nav-state`）
+/// 挂死，后面所有 `pane:*` 全部堵在队里，`capturePage` / `executeJavaScript`
+/// 一个都轮不上。
+///
+/// ## 修法
+///
+/// 与 `document_title` 完全同一个套路：走 `call_core`，在 UI 线程的闭包里读
+/// `Source()`，结果用 channel 带回来。`core` 是在 UI 线程上拿到的接口指针，
+/// 在它自己的公寓里调用，不会重启封送。
+fn webview_url(webview: &tauri::Webview) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        call_core(webview, |core| unsafe {
+            let mut raw = windows::core::PWSTR::null();
+            core.Source(&mut raw).map_err(|e| format!("Source: {e}"))?;
+            if raw.is_null() {
+                return Ok(String::new());
+            }
+            // 与 `document_title` 同一个收尾：`take_pwstr` 顺手 CoTaskMemFree。
             Ok(webview2_com::take_pwstr(raw))
         })
         .ok()

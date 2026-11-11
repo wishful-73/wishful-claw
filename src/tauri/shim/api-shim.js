@@ -946,6 +946,34 @@
         .catch(() => ({ url: this.__url, title: this.__title, canGoBack: false, canGoForward: false }))
     }
 
+    /**
+     * 壳侧认不认这个 pane（T-268）。
+     *
+     * ## 为什么不能复用 `getLiveLocation`
+     *
+     * 那个方法末尾挂着 `.catch(() => ({...}))` —— 它**永远不会 reject**，
+     * 拿不到状态就回本地缓存。这对「回执要有个值」是对的，但对「等 pane 建好」
+     * 是致命的：调用方写
+     *
+     * ```ts
+     * try { await webview.getLiveLocation(); return } catch { /* 再等 *\/ }
+     * ```
+     *
+     * 第一轮就 `return` 了，**一次都没等过**。T-265 加的 `waitForNativePane`
+     * 就是这么失效的 —— 代码在，但从头到尾没执行过一次退让。
+     *
+     * ## 判据
+     *
+     * 直接问 `pane:state`（幂等只读，`pane.rs:263`）。壳不认识这个 id 时
+     * 回 `{ exists: false }` 而**不报错**，所以这里必须读 `exists` 字段 ——
+     * 只要 promise 能 resolve 就当成功的话，和 `getLiveLocation` 犯的是同一个错。
+     */
+    isPaneReady() {
+      return this.__send('pane:state', { id: this.__paneId }).then(
+        (state) => !!(state && state.exists)
+      )
+    }
+
     getZoomFactor() {
       return 1
     }

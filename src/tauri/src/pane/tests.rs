@@ -82,11 +82,64 @@
         assert_eq!(android["platform"], "Android");
         assert_eq!(android["mobile"], true);
 
-        // Firefox 没有 UA-CH，送元数据反而露馅 ⇒ 空对象
+        // Firefox 没有 UA-CH，送元数据反而露馅 ⇒ 全空
         let firefox = super::cdp::user_agent_metadata(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0",
         );
-        assert_eq!(firefox, serde_json::json!({}));
+        assert!(firefox["brands"].as_array().is_some_and(|b| b.is_empty()));
+        assert_eq!(firefox["mobile"], false);
+    }
+
+    /// 非 Chromium 内核**一律**报「无 hints」（T-270 / BUG-A2）。
+    ///
+    /// 原来只挡了 Firefox，iOS Safari 的 UA 没有 `Chrome/` 就掉进 else 分支，
+    /// 被报成「Chromium 16 + Google Chrome 16」—— 版本还从 `Version/16.6`
+    /// 截成了 `16`。真 Safari 根本不发 UA-CH，送这个等于自曝伪装。
+    ///
+    /// 注意「无 hints」不等于「空对象」：`userAgentMetadata` 的字段是 CDP 必填项，
+    /// 空对象会被整条拒绝，于是 UA 与 hints 又撕裂了。
+    #[test]
+    fn user_agent_metadata_is_empty_for_non_chromium_engines() {
+        // 手机态预设用的就是这两条（`browser-device-presets.ts`）
+        let ios = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 \
+             (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+        );
+        assert_eq!(
+            ios["brands"].as_array().map(|b| b.len()),
+            Some(0),
+            "iOS Safari 不该报品牌: {ios}"
+        );
+        assert_eq!(ios["fullVersion"], "", "更不该把 16.6 截成 16: {ios}");
+        // 必填项一个都不能缺，缺了 CDP 会拒掉整条 override
+        for key in [
+            "brands",
+            "fullVersionList",
+            "fullVersion",
+            "platform",
+            "platformVersion",
+            "architecture",
+            "model",
+            "mobile",
+            "bitness",
+            "wow64",
+        ] {
+            assert!(!ios[key].is_null(), "缺字段 {key}: {ios}");
+        }
+
+        let ipad = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 \
+             (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+        );
+        assert_eq!(ipad["brands"].as_array().map(|b| b.len()), Some(0));
+
+        // 反过来钉住：真 Chromium 内核必须仍然送，别把判据写成了「一律全空」
+        let android = super::cdp::user_agent_metadata(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+        );
+        assert_eq!(android["fullVersion"], "120.0.0.0");
+        assert!(android["brands"].to_string().contains("Google Chrome"));
     }
 
     /// `pane:capture` 的尺寸解析（T-263 / BUG-1 的配套设施）。

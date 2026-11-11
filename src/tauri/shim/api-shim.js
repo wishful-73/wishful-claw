@@ -720,8 +720,18 @@
     .catch((err) => console.error('[shell-shim] pane:event 订阅失败', err))
 
   class WishfulWebviewElement extends HTMLElement {
+    /**
+     * `useragent` 必须一起观察（T-270 / BUG-A1）。
+     *
+     * 原来只有 `['src']`，于是 React 传下来的 `useragent` 属性
+     * （`BrowserPanel.tsx:93` 的 `effectiveUserAgent`）**一次都没被读过**，
+     * `__ua` 恒为空串。后果：冷启动那次导航用的是 WebView2 宿主原生身份，
+     * client hints 带 `Microsoft Edge WebView2 145, Microsoft Edge 145`；
+     * 只有用户手动切过一次设备、`setUserAgent()` 跑过之后才干净 ——
+     * 这就是「默认 pc」与「切回来的 pc」是两个身份的原因。
+     */
     static get observedAttributes() {
-      return ['src']
+      return ['src', 'useragent']
     }
 
     constructor() {
@@ -768,6 +778,13 @@
     }
 
     attributeChangedCallback(name, _old, value) {
+      if (name === 'useragent') {
+        // 只记下来，建窗时带给壳（见 `__createPane`）。
+        // 已经建好的 pane 直接走 `setUserAgent()`，那是运行时改身份的入口。
+        this.__ua = String(value || '')
+        if (value && this.__created) this.setUserAgent(value)
+        return
+      }
       if (name !== 'src' || !value) return
       this.__url = value
       if (this.isConnected) this.__navigate(value)
@@ -1298,7 +1315,12 @@
         x: bounds.x,
         y: bounds.y,
         width: bounds.width,
-        height: bounds.height
+        height: bounds.height,
+        // T-270：UA 一定要在建窗**之前**给到，`pane:create` 里用
+        // `WebviewBuilder::user_agent()` 装到 Settings 上 —— 那是 wry 在
+        // 首次 Navigate 之前设置的，冷启动那次导航就带着正确身份。
+        // 建完再补 `pane:set-user-agent` 只能改后续导航，首次那份已经发出去了。
+        userAgent: this.__ua || ''
       }).catch((err) => {
         this.__created = false
         console.error('[shell-shim] pane:create 失败', err)

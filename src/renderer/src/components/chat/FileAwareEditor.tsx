@@ -3,7 +3,7 @@
 
 import * as React from 'react'
 import { cn } from '@renderer/lib/utils'
-import { type FileAwareEditorHandle, type FileAwareEditorProps, renderDocument, isSameDocument, parseDomToDocument, getSelectionOffsets, setSelectionFromPoint, setSelectionOffsets, editorDocumentToPlainText } from './file-aware-editor-utils'
+import { type FileAwareEditorHandle, type FileAwareEditorProps, renderDocument, isSameDocument, parseDomToDocument, getSelectionOffsets, setSelectionFromPoint, setSelectionOffsets, editorDocumentToPlainText, deleteAdjacentChip } from './file-aware-editor-utils'
 import { EditorSelectionOffsets } from './file-aware-editor-utils'
 import { isImeTailAheadOfState } from './file-aware-editor-ime'
 import {
@@ -51,6 +51,14 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
     const compositionEndRafRef = React.useRef<number | null>(null)
     const isComposingRef = React.useRef(false)
     const pendingUserInputRef = React.useRef(false)
+    /**
+     * T-269：上一轮「用户输入」时看到的 `document` 引用。
+     *
+     * `pendingUserInputRef` 只说「用户刚打过字」，说不出「这一趟是不是用户打字
+     * 引起的重渲染」。外部驱动的 state 变化（粘贴折叠、程序化插入）也走同一个
+     * `document` prop，用引用比对把它们区分开：数组换新 ⇒ 外部改的，必须渲染。
+     */
+    const lastUserInputDocumentRef = React.useRef<unknown>(null)
     const pendingRenderAfterCompositionRef = React.useRef(false)
     // 仅在 compositionend 之后为 true，用来把 IME 末字符保护限定在结算窗口内。
     // 不设窗口会误伤「发送后清空输入框」这类 state 变短的程序化重置。
@@ -124,14 +132,24 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
       window.document.addEventListener('selectionchange', handleSelectionChange)
       return () => {
         window.document.removeEventListener('selectionchange', handleSelectionChange)
+        // T-269：取消后必须把 ref 归位。`scheduleDocumentSync` 的入口是
+        // `if (documentSyncFrameRef.current !== null) return` —— 只 cancel
+        // 不置 null，那一帧的回调永远不会跑（`pendingUserInputRef = false`
+        // 就在它里面），此后所有 `scheduleDocumentSync` 都被入口挡掉，
+        // `pendingUserInputRef` 永久停在 true。这个组件会随会话切换反复
+        // 重建，实测能稳定复现「粘贴块再也出不来」。
         if (selectionSyncFrameRef.current !== null) {
           window.cancelAnimationFrame(selectionSyncFrameRef.current)
+          selectionSyncFrameRef.current = null
         }
         if (documentSyncFrameRef.current !== null) {
           window.cancelAnimationFrame(documentSyncFrameRef.current)
+          documentSyncFrameRef.current = null
+          pendingUserInputRef.current = false
         }
         if (compositionEndRafRef.current !== null) {
           window.cancelAnimationFrame(compositionEndRafRef.current)
+          compositionEndRafRef.current = null
         }
       }
     }, [scheduleSelectionSync])
@@ -237,9 +255,22 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
         return
       }
 
-      if (pendingUserInputRef.current) {
+      // T-269：`pendingUserInputRef` 的本意是「用户正在打字，DOM 是权威，
+      // 别用 state 覆盖还没上屏的输入」。但它原来**无条件**早退，把
+      // 「外部驱动的 state 变化」也一起挡了 —— 长文本粘贴折叠成粘贴块
+      // （`replaceSelectionWithText` → `setDocumentNodes`）正是这一类：
+      // state 已经换成 pasted 节点，DOM 还是旧的 `<br>`，渲染被挡 ⇒
+      // 用户看到「Ctrl+V 毫无反应」，实测 chipCount 恒为 0。
+      //
+      // 判据用 `document` 的引用：外部驱动的 setState 一定换新数组
+      // （`replaceEditorRange` / `deserializeEditorState` 都返回新数组），
+      // 而用户打字时 state 是从 DOM 解析出来的，DOM 与 state 一致，
+      // 下面 `isSameDocument` 会自己挡住重绘，不会覆盖输入。
+      const documentChangedExternally = lastUserInputDocumentRef.current !== document
+      if (pendingUserInputRef.current && !documentChangedExternally) {
         return
       }
+      lastUserInputDocumentRef.current = document
 
       const currentDocument = parseDomToDocument(root)
       const highlightChanged = lastRenderedHighlightRef.current !== highlightedFileId
@@ -408,6 +439,45 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
       [onCompositionEnd, onUserEdit, scheduleCompositionSettle]
     )
 
+    /**
+     * T-269②：退格 / 删除删不掉 chip。
+     *
+     * ## 为什么不用 `onBeforeInput`
+     *
+     * chip 是 `contenteditable="false"` 的 `<span>`。Chromium 对它只做「把光标
+     * 挪到它前面」，不删 —— 用户必须点 × 才能去掉，粘贴块也一样。
+     *
+     * 原打算在 `handleBeforeInput` 里拦 `deleteContentBackward`，实测**这条
+     * 路走不通**：原生 `beforeinput` 事件确实派发了（探针抓得到），但 React 的
+     * `onBeforeInput` 一次都没进 —— 该合成事件在 contenteditable 上注册得并不可靠。
+     *
+     * `onKeyDown` 是确定能收到的，所以在这里拦。拦下后要 `preventDefault`，
+     * 否则原生退格还会再走一遍。
+     */
+    const handleKeyDownInternal = React.useCallback(
+      (event: React.KeyboardEvent<HTMLDivElement>) => {
+        const isBackspace = event.key === 'Backspace'
+        const isDelete = event.key === 'Delete'
+        if (
+          (isBackspace || isDelete) &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.nativeEvent.isComposing
+        ) {
+          const inputType = isBackspace ? 'deleteContentBackward' : 'deleteContentForward'
+          if (deleteAdjacentChip(event.currentTarget, inputType)) {
+            event.preventDefault()
+            syncLiveContent()
+            scheduleDocumentSync()
+            return
+          }
+        }
+        onKeyDown?.(event)
+      },
+      [onKeyDown, scheduleDocumentSync, syncLiveContent]
+    )
+
     const handleCompositionEndInternal = React.useCallback(
       (event: React.CompositionEvent<HTMLDivElement>) => {
         scheduleCompositionCommit(event)
@@ -461,7 +531,7 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
           style={{ scrollbarGutter: 'stable' }}
           onBeforeInput={handleBeforeInput}
           onInput={handleInput}
-          onKeyDown={onKeyDown}
+          onKeyDown={handleKeyDownInternal}
           onPaste={onPaste}
           onFocus={() => {
             focusedRef.current = true

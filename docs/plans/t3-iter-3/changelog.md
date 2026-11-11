@@ -5,6 +5,42 @@
 
 ---
 
+## 17:20 T-270 浏览器身份撕裂收尾：冷启动 hints / Safari 品牌 / SetDevice / Scroll 量具
+
+**A1 的根因不是 T-265 想的那条。** T-265 判的是「`SetUserAgent` 只改字符串
+不改 hints」，于是补了 `Emulation.setUserAgentOverride` —— 那条修得对，但它**只在
+`setUserAgent()` 被调用时才跑**。而 shim 的 `observedAttributes` 一直是
+`['src']`：`BrowserPanel.tsx:93` 传下来的 `useragent` 属性**从来没被读过**，
+`__ua` 恒为空串。所以冷启动那条真实导航走的是 WebView2 宿主身份，hints 带
+`Microsoft Edge WebView2`；用户切一次设备才装上 override —— 这就是「切回来才干净」。
+
+修法：建窗三段式。`WebviewBuilder::user_agent()` 也只落 Settings、不碰 hints，
+而 builder 内部建完就 `Navigate`（wry `webview2/mod.rs:484` 设 Settings、`:606` 导航），
+所以「建窗时带 user_agent」这条同样会漏掉首次请求。改成：建在 `about:blank` →
+`apply_user_agent()`（Settings + CDP override）→ 导航真实地址。
+配套把 `about:blank` 的 `did-start-loading` / `did-finish-load` 吞掉 ——
+不吞的话渲染层 `waitForLoad` 会把那次当成本次导航落定，脚本跑在白板上，
+正是 T-263 消灭过的「页面漂移」。
+
+**A2**：`user_agent_metadata` 原来只挡 Firefox，iOS Safari 的 UA 没有 `Chrome/`
+就掉进 else 被报成 `Chromium 16 + Google Chrome 16`（版本还从 `Version/16.6`
+截成 `16`）。判据改成「有没有 Chromium 内核 token」。
+**不能返回空对象** —— `userAgentMetadata` 字段是 CDP 必填项，空对象整条被拒，
+UA 与 hints 又撕裂。改成一份全空元数据：`brands: []` / `fullVersion: ""`。
+
+**④ SetDevice 面板未开时半生效**：根因同 A1 —— 属性带 UA 但不碰 hints。
+`syncOnReady`（挂 `dom-ready`）现在除了补视口，也把 UA 按当前设备设一次，同值跳过。
+
+**Scroll amount**：没改执行逻辑。`1500→956` / `200→956` / `3000→1912` 这三个数
+分不清「amount 没传到」和「页面滚不动那么多被截断」（`1912 = 2×956` 更像贴底）。
+回执加 `requestedAmount` + `direction` 当量具，下次实测一眼分开，不再猜。
+
+**验收**：`check:rust` ✅ 3.28s｜`cargo test pane::` 12 passed（含新增
+`user_agent_metadata_is_empty_for_non_chromium_engines`）｜`typecheck:web` ✅。
+CDP 实测待 dev 重编。
+
+---
+
 ## 09:30 开迭代：t3-iter-3 立项
 
 t3-iter-1 从 11-05 用到 11-09，装了 47 个需求单、1039 行 changelog，

@@ -9,6 +9,23 @@
 //!
 //! 面板里的一切导航都放行 —— 这是用户自己的浏览器。主窗口的 `nav::decide`
 //! 挡外链，那是另一个场景，别合并。
+//!
+//! ## 为什么先建在 `about:blank`，再装身份，最后才导航（T-270）
+//!
+//! `WebviewBuilder::user_agent()` 只落 `ICoreWebView2Settings2::SetUserAgent`，
+//! **不碰 client hints**。而 `Emulation.setUserAgentOverride` 只能等 WebView2
+//! 建好之后用 CDP 发 —— 可 builder 内部建完就立刻 `Navigate` 了（wry
+//! `webview2/mod.rs:484` 设 Settings、`:606` 导航）。于是冷启动那条真实请求
+//! 已经带着宿主原生的 `Sec-CH-UA: ..., Microsoft Edge WebView2 145, ...` 发出去，
+//! 事后再 override 只对**后续**导航生效。
+//!
+//! 实测症状（dev 回执 BUG-A1）：面板刚开没碰 SetDevice 时 hints 漏
+//! `Microsoft Edge WebView2`，切一次设备再切回 pc 反而干净 —— 两个「pc」
+//! 是两套身份。
+//!
+//! 所以改成三段：建在 `about:blank` → `apply_user_agent`（Settings + CDP
+//! override 一起装）→ 再导航真实地址。首次真实请求就带着一致的身份，
+//! 不多一次对外请求（`about:blank` 不走网络）。
 
 use rmpv::Value as MpValue;
 use serde_json::json;
@@ -18,12 +35,14 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager};
 use crate::bridge::AppState;
 
 use super::args::{bounds_of, id_of, str_arg};
+use super::cdp::apply_user_agent;
 use super::events::emit_pane_event;
 
 pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
     let id = id_of(args)?;
     let url = str_arg(args, "url").ok_or("pane:create 缺 url")?;
     let (x, y, width, height) = bounds_of(args)?;
+    let user_agent = str_arg(args, "userAgent").unwrap_or_default();
 
     // 同 id 重复创建 = 复用。渲染层 React 严格模式下 effect 会跑两遍，
     // 报错或者建两个都会让组件挂上一个不是自己的句柄。
@@ -55,7 +74,9 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     let app_for_window = app.clone();
 
     let label = format!("pane-{id}");
-    let mut builder = tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(parsed))
+    // 先建在 about:blank：真实地址等身份装好后再导航（见文件头 T-270 那节）。
+    let blank: tauri::Url = "about:blank".parse().expect("about:blank 恒合法");
+    let mut builder = tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(blank))
         // 面板里的一切导航都放行：这是用户自己的浏览器。
         // 与主窗口的 `nav::decide`（挡外链）是两套语义，别合并。
         .on_navigation(move |nav_url| {
@@ -79,6 +100,14 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
             tauri::webview::NewWindowResponse::Allow
         })
         .on_page_load(move |_webview, payload| {
+            // 两段式建窗（T-270）会先加载一次 `about:blank`。那条事件必须吞掉：
+            // 渲染层的 `waitForLoad` 是「等到 did-start-loading 之后的
+            // did-finish-load 才算落定」，`about:blank` 那一发正好满足条件，
+            // 会让 `goto` 在真实页面还没开始时就被判成加载完 ——
+            // 后续脚本跑在白板上，正是 T-263 花大力气消灭的「页面漂移」。
+            if payload.url().as_str() == "about:blank" {
+                return;
+            }
             let name = match payload.event() {
                 tauri::webview::PageLoadEvent::Started => "did-start-loading",
                 tauri::webview::PageLoadEvent::Finished => "did-finish-load",
@@ -120,5 +149,22 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     state.panes.insert(id.clone(), webview.clone());
     // T-247：面板崩了同样是「用户只看到白板、日志一句没有」，跟主窗口一视同仁。
     crate::webview_watch::install(&webview);
+
+    // 两段式身份安装（T-270）：Settings + client hints 一起装好，再导航真实地址。
+    if !user_agent.is_empty() {
+        if let Err(e) = apply_user_agent(&webview, &user_agent) {
+            // 装不上就退回宿主身份导航 —— 用户至少有页面可看，
+            // 且 hints 与 UA 仍是**同源**的（都是宿主自己的），不会自相矛盾。
+            eprintln!("[shell][pane] {id} 装 UA 失败，回落宿主身份: {e}");
+        }
+    }
+    // 导航失败要从表里摘掉：留着一个 about:blank 的空壳，
+    // shim 那侧会以为面板已就绪，后续每一条命令都对着白板发。
+    if let Err(e) = webview.navigate(parsed) {
+        let _ = state.panes.remove(&id);
+        let _ = webview.close();
+        return Err(format!("pane:create 导航 {url} 失败: {e}"));
+    }
+
     Ok(json!({ "id": id, "created": true }))
 }

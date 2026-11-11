@@ -78,8 +78,16 @@ export function useComposerEditor(opts: UseComposerEditorOptions) {
         nextSelectedFiles ?? selectedFilesRef.current,
         replacementState.selectedFiles
       )
+      // T-269：基准文档必须取 **DOM 现值**，不能用 `documentRef.current`。
+      //
+      // 调用方（`handlePaste`）的 `selection` 是从 DOM 算出来的偏移量，而
+      // `documentRef.current` 是上一拍 state —— 「打字 → 立刻粘贴」时 rAF 还没跑，
+      // state 落后于 DOM，两把尺子不同源，替换区间会切错位置（实测刚打的字被整段
+      // 替换掉）。`getDocumentSnapshot()` 走 `parseDomToDocument(root)`，与偏移量
+      // 同源，区间才对得上。
       const nextDocument = replaceEditorRange(
-        documentRef.current, selectedFilesRef.current,
+        opts.editorRef.current?.getDocumentSnapshot() ?? documentRef.current,
+        selectedFilesRef.current,
         selection.start, selection.end, replacementState.document
       )
       const referencedFileIds = new Set(

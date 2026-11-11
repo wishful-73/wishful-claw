@@ -467,43 +467,77 @@ pub fn set_user_agent(state: &AppState, args: &MpValue) -> Result<JsonValue, Str
     let id = id_of(args)?;
     let ua = str_arg(args, "userAgent").unwrap_or_default();
     with_pane(state, args, |wv| {
-        let ua_for_cdp = ua.clone();
-        #[cfg(target_os = "windows")]
-        {
-            call_core(wv, move |core| unsafe {
-                // `put_UserAgent` 不在 `ICoreWebView2Settings` 上，是
-                // `ICoreWebView2Settings2` 加的。`Settings()` 给的是 1 代接口，
-                // 必须 cast —— 直接调会 E0599「no method named put_UserAgent」。
-                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
-                use windows::core::Interface;
-
-                let settings = core
-                    .Settings()
-                    .map_err(|e| format!("CoreWebView2::Settings: {e}"))?
-                    .cast::<ICoreWebView2Settings2>()
-                    .map_err(|e| format!("Settings2 cast: {e}（WebView2 运行时过旧？）"))?;
-                settings
-                    .SetUserAgent(&windows::core::HSTRING::from(ua_for_cdp.as_str()))
-                    .map_err(|e| format!("SetUserAgent: {e}"))
-            })?;
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = ua_for_cdp;
-            return Err("pane:set-user-agent 只实现了 Windows".to_string());
-        }
-
-        // 第二刀：让 client hints 跟字符串一起走（见函数头 BUG-A）。
-        // 空 UA ⇒ 复位到宿主原生身份，hints 也一并复原。
-        let override_params = if ua.is_empty() {
-            json!({ "userAgent": "" }).to_string()
-        } else {
-            let metadata = user_agent_metadata(&ua);
-            json!({ "userAgent": ua, "userAgentMetadata": metadata }).to_string()
-        };
-        call_cdp(wv, "Emulation.setUserAgentOverride", &override_params)?;
-
+        apply_user_agent(wv, &ua)?;
         Ok(json!({ "id": id, "userAgent": ua }))
+    })
+}
+
+/// `set_user_agent` 的实际动作，抽出来给 `pane:create` 复用（T-270）。
+///
+/// 建窗时要**在首次真实导航之前**装好身份，否则冷启动那条导航已经带着
+/// 宿主原生 hints 发出去了，事后再 override 只影响后续导航。
+pub(super) fn apply_user_agent(wv: &tauri::Webview, ua: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        // `call_core` 的闭包要求 `'static`，UA 得搬进去一份。
+        let ua_for_core = ua.to_string();
+        call_core(wv, move |core| unsafe {
+            // `put_UserAgent` 不在 `ICoreWebView2Settings` 上，是
+            // `ICoreWebView2Settings2` 加的。`Settings()` 给的是 1 代接口，
+            // 必须 cast —— 直接调会 E0599「no method named put_UserAgent」。
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
+            use windows::core::Interface;
+
+            let settings = core
+                .Settings()
+                .map_err(|e| format!("CoreWebView2::Settings: {e}"))?
+                .cast::<ICoreWebView2Settings2>()
+                .map_err(|e| format!("Settings2 cast: {e}（WebView2 运行时过旧？）"))?;
+            settings
+                .SetUserAgent(&windows::core::HSTRING::from(ua_for_core.as_str()))
+                .map_err(|e| format!("SetUserAgent: {e}"))
+        })?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (wv, ua);
+        return Err("pane:set-user-agent 只实现了 Windows".to_string());
+    }
+
+    // 第二刀：让 client hints 跟字符串一起走（见 `set_user_agent` 的 BUG-A）。
+    // 空 UA ⇒ 复位到宿主原生身份，hints 也一并复原。
+    let override_params = if ua.is_empty() {
+        json!({ "userAgent": "" }).to_string()
+    } else {
+        let metadata = user_agent_metadata(ua);
+        json!({ "userAgent": ua, "userAgentMetadata": metadata }).to_string()
+    };
+    call_cdp(wv, "Emulation.setUserAgentOverride", &override_params)?;
+
+    Ok(())
+}
+
+/// 非 Chromium 内核用的「不发 UA-CH」元数据。
+///
+/// 为什么不是空对象：`Emulation.setUserAgentOverride` 的 `userAgentMetadata`
+/// 各字段是 CDP 的必填项，缺了整条调用会被拒 —— 那时 UA 字符串和 hints
+/// 又回到撕裂状态，比不改更糟。给一份**全空**的：`Sec-CH-UA` 为空、
+/// `navigator.userAgentData.brands` 为空，没有一个字是假的。
+///
+/// 真 Safari / Firefox 根本不发 UA-CH，全空是对「不发」最接近的表达；
+/// 原来报 `Chromium 16 + Google Chrome 16` 才是自曝伪装（T-270 / BUG-A2）。
+fn empty_user_agent_metadata() -> JsonValue {
+    json!({
+        "brands": [],
+        "fullVersionList": [],
+        "fullVersion": "",
+        "platform": "",
+        "platformVersion": "",
+        "architecture": "",
+        "model": "",
+        "mobile": false,
+        "bitness": "",
+        "wow64": false
     })
 }
 
@@ -517,10 +551,26 @@ pub fn set_user_agent(state: &AppState, args: &MpValue) -> Result<JsonValue, Str
 /// - `mobile` 看有没有 `Mobile` token（iPad 的 `Macintosh` 段算桌面，与 Safari 一致）。
 ///
 /// 版本统一取 UA 里的 `Chrome/<ver>`：即使报 Edge，Chromium 内核版本也是同一串。
+///
+/// ## 非 Chromium 内核一律报「无 hints」（T-270 / BUG-A2）
+///
+/// 原来的判据只挡了 Firefox，于是 iOS Safari 的 UA
+/// （`Version/16.6 Mobile/15E148 Safari/604.1`，**没有** `Chrome/`）掉进 else
+/// 分支，被报成 `Chromium 16 + Google Chrome 16`：
+///
+/// | 维度 | 真 Safari | 改之前我们送的 |
+/// |---|---|---|
+/// | UA-CH | **完全不发** | Chrome 16 / Chromium 16（版本还从 `16.6` 截成了 `16`） |
+///
+/// 判据改成「UA 里有没有 `Chrome/` 或 `Chromium/`」，没有就交
+/// [`empty_user_agent_metadata`]。这条同时覆盖 Firefox、Safari、以及任何
+/// 我们没见过的非 Chromium 客户端。
 pub(super) fn user_agent_metadata(ua: &str) -> JsonValue {
-    let version = regex_ver(ua, "Chrome/")
-        .or_else(|| regex_ver(ua, "Version/"))
-        .unwrap_or_else(|| "0.0.0.0".to_string());
+    if !ua.contains("Chrome/") && !ua.contains("Chromium/") {
+        return empty_user_agent_metadata();
+    }
+
+    let version = regex_ver(ua, "Chrome/").unwrap_or_else(|| "0.0.0.0".to_string());
     let major = version.split('.').next().unwrap_or("0");
 
     // 品牌顺序 Chrome 也是这么报的：先 Chromium 再自家
@@ -530,9 +580,6 @@ pub(super) fn user_agent_metadata(ua: &str) -> JsonValue {
             { "brand": "Chromium", "version": major },
             { "brand": "Microsoft Edge", "version": major }
         ])
-    } else if ua.contains("Firefox/") {
-        // Firefox 没有 UA-CH，送了反而露馅
-        return json!({});
     } else {
         json!([
             { "brand": "Not_A Brand", "version": "99" },

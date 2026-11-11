@@ -17,6 +17,7 @@ export {
 
 export {
   collectTextContent,
+  deleteAdjacentChip,
   isSameDocument,
   parseDomToDocument,
   renderDocument

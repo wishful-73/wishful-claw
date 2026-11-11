@@ -578,8 +578,19 @@ async function executeBrowserScroll(
     scrollHeight?: number
     viewportHeight?: number
   }>(raw)
+  // T-270：把「请求滚多少」也写进回执。
+  //
+  // dev 回执反复报「amount 被完全忽略（1500→956、200→956、3000→1912）」，
+  // 但只看 `scrollY` 分不清两种成因：
+  //   1. `amount` 没传到渲染层 ⇒ 退化成滚一屏（956）；
+  //   2. `amount` 到了，页面滚不动那么多 ⇒ `scrollBy` 被滚到底截断（也是 956）。
+  // 三个数字里 `3000→1912`（= 2×956）恰恰更像是「第二次已经贴底」。
+  // 回执带上 `requestedAmount`，下一次实测就能一眼分开这两件事，
+  // 不用再猜。`0` 表示没传（滚一屏），与行为一致。
   return encodeStructuredToolResult({
     success: true,
+    requestedAmount: amount,
+    direction,
     scrollY: parsed.scrollY,
     scrollHeight: parsed.scrollHeight,
     viewportHeight: parsed.viewportHeight

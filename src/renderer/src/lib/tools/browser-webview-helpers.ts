@@ -235,8 +235,15 @@ async function ensureAttachedWebview(ctx: ToolContext): Promise<BrowserWebview> 
  *
  * ## 判据
  *
- * 没挂上就自己开一个**空白面板**（`openBrowserTab()` 的 url 是可选参数），
- * 后台建、不抢用户的视图。有历史 URL 时照旧带回那个 URL。
+ * 没挂上就自己开一个**空白面板**（`openBrowserTab()` 的 url 是可选参数）。
+ * 有历史 URL 时照旧带回那个 URL。
+ *
+ * **不能用 `{ background: true }`**（T-269 实测）：`ensureBrowserTab` 在
+ * background 分支里提前 return，**不置 `rightPanelOpen`**，面板不渲染 ⇒
+ * webview 元素永远不挂载 ⇒ `waitForWebview` 干等到超时 ⇒ 回执那句
+ * 「错误换了位置，图还是没有」。开面板的写法必须和 `goto` 那条链一致
+ * （`{ keepAliveExplicit: false }`），后台会话仍由 store 里的
+ * `isRightPanelScopeActive` 挡住，不会替用户掀开别的会话。
  */
 async function attachWebviewForScreenshot(ctx: ToolContext): Promise<BrowserWebview> {
   const existing = getWebview(ctx)
@@ -246,7 +253,7 @@ async function attachWebviewForScreenshot(ctx: ToolContext): Promise<BrowserWebv
   const storedUrl = useUIStore.getState().getBrowserState(ctx.sessionId).url
   useUIStore
     .getState()
-    .openBrowserTab(storedUrl || undefined, ctx.sessionId, undefined, { background: true })
+    .openBrowserTab(storedUrl || undefined, ctx.sessionId, undefined, { keepAliveExplicit: false })
 
   // 面板刚建时 DOM 元素晚一拍挂上，等它 —— 与 goto 那条链的超时口径一致（10s）。
   const webview = await waitForWebview(ctx, 10000)

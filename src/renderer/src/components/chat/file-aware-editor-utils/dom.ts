@@ -65,6 +65,69 @@ export function renderDocument(
   }
 }
 
+/**
+ * T-269②：光标紧贴 chip 时按退格 / 删除，把那个 chip 摘掉。
+ *
+ * ## 为什么原生不做
+ *
+ * chip 是 `contenteditable="false"` 的 `<span>`。Chromium 对不可编辑节点
+ * 的原生退格只把光标挪到它前面，不删 —— 用户必须点 × 才能去掉。文件引用、
+ * 粘贴块、插件引用三种 chip 全中招。
+ *
+ * ## 判据
+ *
+ * 只在**折叠光标**下接管；有选区时让原生逻辑走，否则「选中一段文字按退格」
+ * 也会被吃掉。命中时返回 `true`，调用方 `preventDefault` 并同步 state。
+ *
+ * 删除动作交给 DOM（`remove()`）而不是直接改 state：`parseDomToDocument`
+ * 会把结果回读成文档，chip 的 verbatim 文本随 `pastedBlockTextById` 一起
+ * 自然失效，不必在这里重复一遍节点类型的分支。
+ */
+export function deleteAdjacentChip(root: HTMLElement, inputType: string): boolean {
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return false
+
+  const range = selection.getRangeAt(0)
+  if (!root.contains(range.startContainer)) return false
+
+  const CHIP_SELECTOR = '[data-file-ref="true"], [data-plugin-ref="true"], [data-pasted-ref="true"]'
+
+  // 节点内（退化到不可编辑元素的边界）：容器本身就是 chip。
+  const asElement = (node: Node): Element | null =>
+    node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
+  const containerChip = asElement(range.startContainer)?.closest(CHIP_SELECTOR)
+  if (containerChip && root.contains(containerChip)) {
+    containerChip.remove()
+    return true
+  }
+
+  // 兄弟节点边界：找光标前一个 / 后一个非空节点，是不是 chip。
+  const parent = range.startContainer
+  const offset = range.startOffset
+
+  const pick = (index: number): Node | null => {
+    const children = Array.from(parent.childNodes)
+    for (let i = index; i >= 0 && i < children.length; i += inputType === 'deleteContentBackward' ? -1 : 1) {
+      const node = children[i]
+      if (node.nodeType === Node.TEXT_NODE && !(node.textContent ?? '').length) continue
+      return node
+    }
+    return null
+  }
+
+  const backwards = inputType === 'deleteContentBackward'
+  const candidate = pick(backwards ? offset - 1 : offset)
+  if (!candidate) return false
+
+  const candidateElement =
+    candidate.nodeType === Node.ELEMENT_NODE ? (candidate as Element) : candidate.parentElement
+  const chip = candidateElement?.closest(CHIP_SELECTOR)
+  if (!chip || !root.contains(chip)) return false
+
+  chip.remove()
+  return true
+}
+
 export function collectTextContent(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return node.textContent || ''

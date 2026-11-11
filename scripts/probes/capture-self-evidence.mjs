@@ -1,7 +1,7 @@
 /**
- * T-274 §5.1 取证探针：`CaptureAppWindow` 报 "Main window is not available." 的根因。
+ * T-274-A 回归探针：`window:capture-self` 能不能拍到图。
  *
- * ## 根因已定位（2026-11-11 18:5x），本探针现在只做回归复现
+ * ## 这个坑是什么
  *
  * **不是**「窗口不存在」，是 **Tauri 的 `is_webview_window()` 语义**：
  *
@@ -21,23 +21,21 @@
  *
  * **一句话：只要开过内置浏览器面板，主窗口就不再「算」webview window。**
  *
- * ## 对照实验（已实测，可复跑）
+ * ## 判据已经翻转（2026-11-11 19:3x，T-274-A 修完之后）
  *
- * 同一个 dev 壳、同一段代码，唯一变量是有没有开过 pane：
+ * 修之前这个探针是**取证**用的：判据 1 要求「有 pane 时失败」，用「坏」来证明根因。
+ * 四处 `get_webview_window("main")` 换成 `get_window("main")` 之后，
+ * **「有 pane 时失败」不再是预期结果，而是回归** —— 所以判据反过来了：
  *
- * | 状态 | `window:capture-self` |
+ * | 判据 | 期望 |
  * |---|---|
- * | `wv-1` 在 | ❌ `Main window is not available.` |
- * | `pane:close` 掉之后 | ✅ `success: true` |
+ * | 有 pane 时能拍 | `success === true` |
+ * | 关 pane 后能拍 | `success === true` |
  *
- * ## 连带的第二处（同根因，之前没人发现）
- *
- * `boot_window.rs:223` `reveal_main_window` 也查 `get_webview_window("main")`，
- * 查不到时**只记一行日志就 return**，不报错。所以「开过浏览器后点托盘唤不回主窗口」
- * 这个症状被吞掉了 —— 用户只会觉得点了没反应。
+ * 留着旧判据的后果：修好了反而报 FAIL，谁都看不懂。
  *
  * 用法：node scripts/probes/capture-self-evidence.mjs
- *       退出码 0 = 取证完成；1 = 判据不符（预期坏却好了 / 预期好却坏了）；2 = CDP 不通
+ *       退出码 0 = 两条判据都 PASS；1 = 有 FAIL；2 = CDP 不通
  */
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -120,28 +118,40 @@ console.log('① 有 pane 时     :', brief(parsed.withPane))
 console.log('② 关 pane 之后   :', brief(parsed.withoutPane))
 console.log('')
 
-const withPaneFailed = parsed.withPane?.success === false
+const withPaneOk = parsed.withPane?.success === true
 const withoutPaneOk = parsed.withoutPane?.success === true
 
-console.log('判据 1 有 pane 时失败        :', withPaneFailed ? 'PASS（复现根因）' : 'FAIL（没复现）')
-console.log('判据 2 关 pane 后成功        :', withoutPaneOk ? 'PASS' : 'FAIL')
+console.log('判据 1 有 pane 时能拍        :', withPaneOk ? 'PASS' : 'FAIL')
+console.log('判据 2 关 pane 后能拍        :', withoutPaneOk ? 'PASS' : 'FAIL')
 console.log('')
-if (withPaneFailed && withoutPaneOk) {
-  console.log('根因确认：add_child 进来的子 webview 让 is_webview_window() 恒 false，')
-  console.log('get_webview_window("main") 返回 None —— 与窗口是否存在无关。')
-  console.log('修好后本探针两条判据应同时 PASS。')
+
+if (withPaneOk && withoutPaneOk) {
+  console.log('两条都过 ⇒ T-274-A 第一层修复有效：')
+  console.log('  开过内置浏览器之后，window:capture-self 不再报')
+  console.log('  "Main window is not available."')
+  console.log('')
+  console.log('这也是「托盘单击 / 托盘唤醒 / window:* 五条本地通道」')
+  console.log('不再静默失效的同一处修复 —— 那四处共用这个根因。')
   process.exit(0)
 }
-if (withPaneFailed && !withoutPaneOk) {
-  // 2026-11-11 实测就是这个状态：关 pane 后错误变成「is_minimized」。
-  // 说明 pane 的污染已经消失（能查到窗口了），但拿到的 hwnd 不对。
-  console.log('第二层问题：pane 关掉后不再报「窗口不存在」，改报「minimized」。')
-  console.log('但 Win32 对进程主窗口量到 IsIconic=False ⇒ window.hwnd() ≠ MainWindowHandle。')
-  console.log('两层问题叠在一起，先修第一层（get_window 替 get_webview_window），再复测这层。')
-  console.log('详见 docs/plans/t3-iter-3/requirements/T-274-A-capture-self.md §三')
-  process.exit(0)
+
+// 分情况把话说清，不留「反正失败了」这种没法排查的结论。
+if (!withPaneOk && withoutPaneOk) {
+  console.log('有 pane 时失败、关掉后成功 ⇒ **第一层没修上或修漏了**。')
+  console.log('检查这四处是否都换成了 get_window("main")：')
+  console.log('  desktop/capture.rs / boot_window.rs / tray.rs / bridge/local_channel.rs')
+  console.log('详见 docs/plans/t3-iter-3/requirements/T-274-A-capture-self.md')
+  process.exit(1)
 }
-console.log('有 pane 时居然成功了 —— 当前壳状态与 2026-11-11 那次不同，')
-console.log('别套旧结论，重新看 get_webview_window 的调用点。')
+
+if (withPaneOk && !withoutPaneOk) {
+  console.log('有 pane 时反而成功、关 pane 后失败 —— 逻辑上说不通，')
+  console.log('先看回执里的 error 是什么，别套旧结论。')
+  process.exit(1)
+}
+
+console.log('两条都失败 ⇒ 不是 pane 污染那一层的问题。')
+console.log('看回执：报「minimized」是 §三 那个 hwnd 问题；')
+console.log('报别的就先单独查，别往这个根因上套。')
 process.exit(1)
 

@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | **第一层已修（2026-11-11 19:2x），第二层待复测** |
+| 状态 | **第一层已修 + 实测通过（2026-11-11 19:4x）**；第二层未再出现，判定不存在 |
 | 父需求 | T-274 §5.1（dev 盘点时报「根因未定位」） |
-| 量具 | `node scripts/probes/capture-self-evidence.mjs` |
-| 实测 | 2026-11-11 18:5x，dev 壳 9334 |
+| 量具 | `capture-self-evidence.mjs`（已翻转为回归判据）<br>`window-channel-after-pane.mjs`（连带验证） |
+| 实测 | 2026-11-11 18:5x 取证；19:4x 修复后复测 |
 
 ## 一、结论
 
@@ -183,3 +183,70 @@ clientRect      = 0 x 0
 现在第一层修完了，需要重编 dev 壳跑 `capture-self-evidence.mjs` 两条判据。
 
 如果第二层仍在，才动 `GetAncestor(hwnd, GA_ROOT)` 那条备选。
+
+## 九、复测结果（2026-11-11 19:4x，重编后的 dev 壳 PID 24440）
+
+### 第一层：**修好了**
+
+```
+pane            : wv-2
+① 有 pane 时     : {"bounds":{...},"data":"iVBORw0KG..."}   ← success: true
+② 关 pane 之后   : {"bounds":{...},"data":"iVBORw0KG..."}   ← success: true
+
+判据 1 有 pane 时能拍        : PASS
+判据 2 关 pane 后能拍        : PASS
+exit=0
+```
+
+修之前这条探针的判据 1 是「有 pane 时必须失败」（取证用）。
+修好之后如果不翻转判据，就会**修好了反而报 FAIL** —— 已翻转并在脚本头注释写清楚为什么。
+
+### 第二层：**没再出现，判定不存在**
+
+§三 那个 `is_minimized` 报错在修复后**一次都没出现**。
+当时的推断是「`window.hwnd()` ≠ `MainWindowHandle`」，但那是在
+`get_webview_window` 返回的 `WebviewWindow` 上量的 —— 它组装时用的是
+`webview.window()`，可能就是子 webview 的宿主窗口。
+换成 `get_window` 之后拿到的是真正的 top-level window，这个疑点自然消失。
+
+**不需要动 `GetAncestor(hwnd, GA_ROOT)`。**
+
+### 连带验证：`window:*` 五条也通了
+
+新探针 `window-channel-after-pane.mjs`（同样先造 pane 再调）：
+
+```
+window:isMaximized   : false     PASS
+window:maximize      : null      PASS
+window:maximize(还原) : null      PASS
+exit=0
+```
+
+判据是「**没拿到窗口的反面证据**」（抛异常 / 回执带「主窗口不存在」），
+不是「返回 true」，因为这些通道本来就返回 `null` / `bool`。
+
+`window:close` 与 `window:start-drag` 刻意不测：前者会关掉 dev 壳把测试搞死，
+后者要真实鼠标按下。它们与上面三条**共用同一个 `window()` 闭包**，
+闭包能拿到窗口，它们就能拿到。
+
+### 一个日志侧旁证
+
+`~/.wishful-work-dev/logs/2026-11-11.log` 里：
+
+```
+09:14:07  桌面操作 window:capture-self ⇒ success=false error=Main window is not available.
+09:16:25  桌面操作 window:capture-self ⇒ success=false error=Main window is not available.
+```
+
+那是修复前的。修复后全程 `主窗口不存在` 出现 **0 次**。
+
+（注：从渲染层 `window.api.invoke` 调 `window:capture-self` 走 `local_channel`，
+不打上面这条 worker 日志 —— 所以日志里不会出现新的 success 行，
+行为证据以探针回执为准。）
+
+### 探针自己的一个坑（记下来）
+
+`window-channel-after-pane.mjs` 初版判据写的是 `typeof v === 'object'`，
+结果**全 FAIL** —— 但回执 `false` / `null` 明明是成功值。
+判据把正常结果判成了失败，与 T-274-B 那个「假判据」是同一类错误：
+**判据本身必须先被验证一次**，不能写完就信。

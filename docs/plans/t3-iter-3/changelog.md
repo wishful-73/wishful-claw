@@ -5,6 +5,59 @@
 
 ---
 
+## 19:4x T-274-A 复测：**第一层确认修好，第二层不存在**
+
+重编后的 dev 壳（PID 24440）。
+
+### 第一层 PASS
+
+```
+pane     : wv-2
+① 有 pane 时   : {"bounds":{...},"data":"iVBORw0KG..."}   ← success: true
+② 关 pane 之后 : {"bounds":{...},"data":"iVBORw0KG..."}   ← success: true
+判据 1 / 判据 2 都 PASS，exit=0
+```
+
+修之前本探针判据 1 是「**有 pane 时必须失败**」（取证用）。修好之后若不翻转，
+就会「修好了反而报 FAIL」—— 已翻转，并在脚本头注释里写清为什么。
+
+### 第二层判定不存在，不用动 `GetAncestor`
+
+§三 那个 `is_minimized` 报错修复后**一次都没出现**。当时的推断（`window.hwnd()` ≠
+`MainWindowHandle`）是在 `get_webview_window` 返回的 `WebviewWindow` 上量的，
+而它组装时用的是 `webview.window()`，很可能就是子 webview 的宿主窗口。
+换 `get_window` 后拿到的才是真 top-level window，疑点自然消失。
+
+### 连带验证：`window:*` 五条也通了
+
+新探针 `window-channel-after-pane.mjs`（同样先造 pane）：
+
+```
+window:isMaximized    : false   PASS
+window:maximize       : null    PASS
+window:maximize(还原)  : null    PASS
+exit=0
+```
+
+判据是「**没拿到窗口的反面证据**」（抛异常 / 回执带「主窗口不存在」），
+不是「返回 true」—— 这些通道本来就返回 `null` / `bool`。
+`window:close` / `window:start-drag` 刻意不测（一个会关掉 dev 壳，一个要真按鼠标），
+它们与上面三条共用同一个 `window()` 闭包。
+
+### 日志旁证
+
+`~/.wishful-work-dev/logs/2026-11-11.log`：修复前 09:14 / 09:16 两次
+`success=false error=Main window is not available.`；修复后 `主窗口不存在` 出现 **0 次**。
+
+### 探针自己又踩一个坑
+
+`window-channel-after-pane.mjs` 初版判据写 `typeof v === 'object'`，结果**全 FAIL** ——
+但 `false` / `null` 明明是成功值。**判据把正常结果判成了失败。**
+
+这与 T-274-B 那个「假判据」是同一类错误：**判据本身必须先被验证一次**，不能写完就信。
+
+---
+
 ## 19:2x T-274-A 修第一层：四处 `get_webview_window("main")` → `get_window("main")`
 
 根因上一轮就定死了（`is_webview_window()` 的 `all()` 判断），这轮实施。

@@ -110,7 +110,8 @@
     "build:rust": "node scripts/cargo-sandbox.mjs build",
     "test:rust": "node scripts/cargo-sandbox.mjs test",
     "check:exe-lock": "node scripts/check-exe-lock.mjs",
-    "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs"
+    "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs",
+    "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs"
   },
   "dependencies": {
     "@jitsi/robotjs": "^0.6.24",

@@ -109,6 +109,8 @@ function warnInheritedProductionEnv() {
 
 let viteProc = null
 let shellProc = null
+/** 启动前控制台的代码页（`useUtf8Console` 的返回值），退出时还原。null = 无需还原。 */
+let restoreCodepage = null
 
 function log(msg) {
   process.stdout.write(`[dev:tauri] ${msg}\n`)
@@ -140,6 +142,43 @@ function killTree(pid) {
   spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
 }
 
+/**
+ * 把控制台代码页切到 UTF-8（65001），退出时还原。
+ *
+ * ## 为什么必须有这一段
+ *
+ * C# worker 和 Rust 壳都往 stdout 打 **UTF-8**（.NET 的 `Console.Out` 默认 UTF-8，
+ * Rust 的 `println!` 也是）。但 Windows 简体中文控制台默认代码页是 **936 (GBK)**，
+ * 字节流按 GBK 解释 ⇒ 所有中文变成 `锟斤拷` 一类的乱码，**每一行 worker 日志都读不了**。
+ *
+ * 日志文件本身是好的（`~/.wishful-work-dev/logs/*.log` 里正常），
+ * 所以这个问题的坑在于：**看上去是程序在吐乱码，实际是终端解码错了**。
+ * 不去查 `chcp` 就会去 C# 里翻编码设置，翻一天也找不到。
+ *
+ * ## 为什么在这里做而不是让用户手动 `chcp 65001`
+ *
+ * 用户原话：「不能老是认错又犯错，我需要是直接通过脚本或者其它去限制」。
+ * 手动 `chcp` 只对当前那个窗口有效，换一个终端 / 重启就没了；
+ * 写进启动脚本，**`npm run dev:tauri` 这一条命令永远是好的**。
+ *
+ * 只在**有控制台**时切（`stdio: 'inherit'` 才有意义）；重定向到文件时不存在这个问题。
+ * `chcp` 对非 Windows 是空操作。
+ */
+function useUtf8Console() {
+  if (process.platform !== 'win32') return null
+  const probe = spawnSync('cmd', ['/c', 'chcp'], { encoding: 'utf8', windowsHide: true })
+  const previous = (probe.stdout || '').match(/(\d+)/)?.[1] ?? null
+  if (previous === '65001') return null
+  // 只影响本进程及其子进程继承的控制台，不改系统设置、不改注册表。
+  spawnSync('cmd', ['/c', 'chcp 65001'], { stdio: 'ignore', windowsHide: true })
+  return previous
+}
+
+function restoreConsole(previous) {
+  if (!previous || process.platform !== 'win32') return
+  spawnSync('cmd', ['/c', `chcp ${previous}`], { stdio: 'ignore', windowsHide: true })
+}
+
 function shutdown(code) {
   // T-058：壳也要跟着终端一起走。cargo 经 `shell: true` 启动，Ctrl+C / 终端关闭
   // 只能打断 node 与 shell 包装层，壳（wishful-work.exe）和它派生的 worker 会成为
@@ -155,6 +194,8 @@ function shutdown(code) {
     killTree(shellProc.pid)
     shellProc = null
   }
+  // 还原代码页放在最后：前面那些 log 还要靠 UTF-8 才读得出来。
+  restoreConsole(restoreCodepage)
   process.exit(code ?? 0)
 }
 
@@ -162,6 +203,10 @@ process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 
 async function main() {
+  // 0. 控制台编码。**必须最先做** —— 后面每一步都会打中文，
+  //    晚一步就有一批日志以乱码进终端（用户看到的那一屏就是）。
+  restoreCodepage = useUtf8Console()
+
   // ── 1. worker ──
   const workerExe = join(
     REPO, 'src', 'runtime', 'WishfulClaw.Worker', 'bin', WORKER_CONFIG, 'net11.0', 'wishful-work-worker.exe'

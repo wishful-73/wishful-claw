@@ -352,9 +352,11 @@ Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「
 （`process:kill/write/list`、`browser:*-cookies`、`commands:load`），
 **主仓也没实现** —— T-225 / T-206 / T-226，全部已复核为上游继承的死通道。
 
-**遗留**：`ipc-gap-scan` 里 `mainSideTrace()` /「主仓侧有痕迹」这套命名该改成
-`hostSideTrace` /「本仓宿主侧有痕迹」。本轮没动（避免量具改动与功能改动混在一个
-commit），下次动它时一起改。在此之前看那个数字的人必须知道它不是主仓。
+**遗留已清（2026-11-11 复核）**：`mainFiles`/`mainSrc`/`mainLiterals`/`mainSideTrace`
+全套已改 `host*`，输出改成「本仓宿主侧有痕迹 N 条」。
+`git grep mainSideTrace -- scripts` 现在**只剩注释里的历史描述**，无代码标识符。
+（`scripts/probes/main-repo-parity.mjs` 头部那段解释保留 —— 它讲的就是「为什么不能再
+用这个旧名字」，删了反而会有人重新起错名。）
 
 ### 3.9 内置浏览器链路三条（2026-11-11）
 

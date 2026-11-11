@@ -1,4 +1,4 @@
-import type { AIProvider, BuiltinProviderPreset } from '../../../shared/types/provider'
+import type { AIProvider, AIModelConfig, BuiltinProviderPreset } from '../../../shared/types/provider'
 import { builtinProviderPresets } from './providers'
 
 /**
@@ -247,4 +247,85 @@ export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliat
   for (const p of customProviders) providers.push(p)
 
   return { providers }
+}
+
+// ── T-260（主仓 S-359）：挑选服务商 / 模型必须已启用 ──────────────────────
+//
+// 病根是**判据分裂**：输入框横幅（`use-input-area-selectors`）本来就写着
+// `enabled && (免 key || 有 key)`，而 store 侧五处全不看 `enabled`。
+//
+// 具体后果：内置投影默认 `enabled: false`（见 `createProviderFromPreset`），
+// ollama / lmstudio 又带 `requiresApiKey: false` ⇒ 空配置启动必中它们；挑选结果
+// 落盘后 `activeExists` 恒真 ⇒ 永久钉死，用户看到「选了服务商却没有模型」。
+//
+// 所以这里把判据收敛成**一份**纯函数，商店与 UI 都读它。
+
+/**
+ * T-260：服务商可用 = 用户已启用 + 能认证 + 至少有一个启用模型。
+ *
+ * `enabled` 是**硬闸不是排序权重**，两层都是。模型层同样必须判：服务商选对了
+ * 但模型全关，症状一模一样 —— 「选了服务商，没有可用模型」。
+ *
+ * 与 `provider-store.ts` 的 `isProviderAuthReady` 保持一致（那边是 store 侧，
+ * 本文件刻意不 import store 才能从纯 node 回归测试）。
+ */
+export function isProviderUsable(provider: AIProvider | null | undefined): boolean {
+  if (!provider || provider.enabled !== true) return false
+  const authMode = provider.authMode ?? 'apiKey'
+  if (authMode !== 'apiKey') return false
+  if (!(provider.requiresApiKey === false || (provider.apiKey ?? '').trim().length > 0)) return false
+  return provider.models.some((m) => m.enabled)
+}
+
+/**
+ * 挑一个合适的默认模型。
+ *
+ * T-260：只从**已启用**的模型里挑。`defaultModel` 只是 preset 的提示值，不是用户
+ * 选择 —— 用户把那个模型关掉之后，不能每次启动又被拨回来。
+ *
+ * 刻意**不保留** `models[0]` 兜底：一个都没启用时返回 `undefined`，让调用方把
+ * 选择留空，而不是指向一个用户明确关掉的模型。
+ */
+export function pickDefaultModel(provider: AIProvider): AIModelConfig | undefined {
+  return (
+    provider.models.find((m) => m.id === provider.defaultModel && m.enabled) ??
+    provider.models.find((m) => m.enabled && (!m.category || m.category === 'chat')) ??
+    provider.models.find((m) => m.enabled)
+  )
+}
+
+/** 第一个「已启用 + 能认证 + 有启用模型」的服务商，没有就 null。 */
+export function pickActiveProvider(providers: AIProvider[]): AIProvider | null {
+  return providers.find((p) => isProviderUsable(p)) ?? null
+}
+
+export interface ActiveResolution {
+  providerId: string | null
+  /** 只在 `changed` 时有意义：新选中那家的默认模型。 */
+  modelId?: string
+  /** 原选择被换掉了（悬空 / 停用 / 不可用）。 */
+  changed: boolean
+}
+
+/**
+ * T-260：启动时解析 active provider。
+ *
+ * 原选择只在**仍然可用**时保留 —— 不存在（S-318 移除了 preset）、被用户停用、
+ * 没有凭据，任一成立都要重挑。「拿列表第一个」正是把用户钉在停用 ollama 上的
+ * 原因，所以兜底走 `pickActiveProvider`，并且允许返回空：一家都没启用时**不选**
+ * 才是对的，输入框横幅会引导用户去配置。
+ */
+export function resolveActiveProvider(
+  providers: AIProvider[],
+  currentActiveId: string | null | undefined
+): ActiveResolution {
+  const current = currentActiveId
+    ? providers.find((p) => p.id === currentActiveId)
+    : undefined
+  if (current && isProviderUsable(current)) {
+    return { providerId: current.id, changed: false }
+  }
+  const picked = pickActiveProvider(providers)
+  if (!picked) return { providerId: null, modelId: '', changed: true }
+  return { providerId: picked.id, modelId: pickDefaultModel(picked)?.id ?? '', changed: true }
 }

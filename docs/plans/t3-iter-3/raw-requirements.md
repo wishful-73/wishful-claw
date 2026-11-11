@@ -92,6 +92,38 @@ message 里的相对路径失效）。**真正没做完的 4 条已实体搬迁�
 不是通道缺失。**SSH 真缺只有 4 条**。误判根因：探针用了斜杠式 `ssh/connection/list`
 而非冒号式 `ssh:connection:list`，把「方法名写错」当成「功能缺失」。
 
+## 四点五、从主仓同步（2026-11-11 下午）
+
+主仓 11-09 ~ 11-11 的提交逐个核过，**能跟的只有 3 条**：本仓没有 Electron 主进程，
+渠道工具线整个没迁，语音出站缺真凭据 ⇒ S-352 / S-354 / S-355 那几刀**跟不了**。
+
+| 编号 | 标题 | 状态 | 来源 | 正文 |
+|---|---|---|---|---|
+| **T-259** | token 单位 `G` → `B`（Billion 不是 Giga） | ✅ **已实施** | 主仓 `d85053d2`（S-358） | [requirements/T-259.md](./requirements/T-259.md) |
+| **T-260** | 自动挑选服务商 / 模型必须已启用 | ✅ **已实施，待真机验收** | 主仓 `924e76f2`（S-359） | [requirements/T-260.md](./requirements/T-260.md) |
+| **T-261** | 出站媒体读源加固 + 凭据路径黑名单 | ✅ **已实施，待真机验收** | 主仓 `a0b14c2c` / `ebe049fd`（S-355 D-6/D-7） | [requirements/T-261.md](./requirements/T-261.md) |
+
+**T-259**：十亿级 token 原先显示 `1.13G`，中文 UI 里 `G` 读作 GB 存储，
+AI 行业惯例是 `M` / `B` / `T`。一个字符，换算与精度逻辑零改动。
+
+**T-260**：本仓有**和主仓完全相同的 bug** —— `ensureBuiltinPresets` 的挑选用
+`requiresApiKey === false || !!apiKey`，完全不看 `enabled`。内置投影默认
+`enabled: false`、ollama 免 key 且排第 6 ⇒ **空配置启动必中**；
+落盘后 `activeExists` 恒真 ⇒ 永久钉死。判据收敛成 `provider-materialization.ts`
+的四份纯函数，四处调用点统一。
+
+**T-261**：`readBinarySource` 原状是「无上界 + 无超时 + 同步读」，且 `source` 零校验。
+渠道会话里这批文件工具**免审批** ⇒ 群里有人说句话就能把 `~/.ssh/id_rsa` 当图片发出去。
+补 30 MB 上界 / 60 s 超时 / 异步读 / 凭据黑名单。**这条属内存线** ——
+`ChannelSendFile` 语义就是「任意文件」，几百 MB 会直接打在主进程堆上。
+
+**跟不了的**（已逐个核实，非偷懒）：
+
+| 主仓提交 | 为什么跟不了 |
+|---|---|
+| S-352 / S-354 刀 1~3 | 本仓**没有** `src/main/channels/channel-media.ts` / `channel-media-source.ts`；渲染层零渠道工具线；缺 `ChannelSendAudio` / `FeishuSendAudio` / `WeixinSendAudio`（依赖飞书 opus、微信 silk **真凭据**，盲改等于交假功能） |
+| S-356 工具参数一致性 | 只剩 `ChannelSendFile` schema 里的 `fileType` 不生效这一条可动，随渠道线一起做 |
+
 ## 五、长期观察（不排期，条件满足才启动）
 | 编号 | 标题 | 状态 | 为什么挂着 | 正文 |
 |---|---|---|---|---|

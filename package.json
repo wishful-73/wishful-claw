@@ -56,6 +56,7 @@
     "test:browser-keepalive": "esbuild tests/browser-keepalive/program.ts --bundle --platform=node --format=cjs --outfile=tests/browser-keepalive/out/program.cjs && node tests/browser-keepalive/out/program.cjs",
     "test:diagnostics-log-bypass": "esbuild tests/diagnostics-log-bypass/program.ts --bundle --platform=node --format=cjs --outfile=tests/diagnostics-log-bypass/out/program.cjs && node tests/diagnostics-log-bypass/out/program.cjs",
     "test:channel-shell-approval": "esbuild tests/channel-shell-approval/program.ts --bundle --platform=node --format=cjs --outfile=tests/channel-shell-approval/out/program.cjs && node tests/channel-shell-approval/out/program.cjs",
+    "test:channel-outbound-media": "esbuild tests/channel-outbound-media/program.ts --bundle --platform=node --format=cjs --outfile=tests/channel-outbound-media/out/program.cjs && node tests/channel-outbound-media/out/program.cjs",
     "test:browser-user-agent": "esbuild tests/browser-user-agent/program.ts --bundle --platform=node --format=cjs --outfile=tests/browser-user-agent/out/program.cjs && node tests/browser-user-agent/out/program.cjs",
     "test:browser-device": "esbuild tests/browser-device/program.ts --bundle --platform=node --format=cjs --outfile=tests/browser-device/out/program.cjs && node tests/browser-device/out/program.cjs",
     "test:free-chat-tabs": "esbuild tests/free-chat-tabs/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/free-chat-tabs/out/program.cjs && node tests/free-chat-tabs/out/program.cjs",

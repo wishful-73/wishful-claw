@@ -19,6 +19,9 @@ import {
   mergeManagedModelMissingFields,
   normalizeModelKey
 } from './managed-models'
+// T-260（主仓 S-359）：挑选判据一律走 provider-materialization.ts 的纯函数。
+// 该文件不 import 任何 store，所以这里不会形成环。
+import { pickActiveProvider, pickDefaultModel } from './provider-materialization'
 
 export const useProviderStore = create<ProviderState>()(
   persist(
@@ -40,9 +43,13 @@ export const useProviderStore = create<ProviderState>()(
         const found = providers.find((p) => p.id === activeProviderId)
         if (found) return found
         // S-318：activeProviderId 可能指向已被剔除的记录（preset 在公开面移除）。
-        // 直接返回 null 会让所有 inherit 会话连消息都发不出去，所以落一手 ——
-        // 与 `deleteProvider` 删除激活项时的挑选策略保持一致：auth-ready 优先。
-        return providers.find((p) => p.requiresApiKey === false || !!p.apiKey) ?? providers[0] ?? null
+        // 直接返回 null 会让所有 inherit 会话连消息都发不出去，所以落一手。
+        //
+        // T-260（主仓 S-359）：兜底必须走 `pickActiveProvider`（已启用 + 能认证 +
+        // 有启用模型）。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
+        // 会把未启用的 ollama 当成兜底。返回 null 是可接受的 —— 输入框横幅会引导
+        // 用户去配置，比「静默选中一家用不了的」好。
+        return pickActiveProvider(providers)
       },
 
       getProviderById: (id) => get().providers.find((p) => p.id === id) ?? null,
@@ -86,21 +93,20 @@ export const useProviderStore = create<ProviderState>()(
           // Bug fix: when the deleted provider was active, fall back to an
           // auth-ready provider first so the composer doesn't show a stale
           // "no API key" banner while a fully configured provider exists.
+          //
+          // T-260（主仓 S-359）：判据收敛到 `pickActiveProvider` —— 已启用 + 能认证
+          // + 有启用模型。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
+          // 删掉激活项后会落到一家用户根本没启用的服务商上。
           if (state.activeProviderId === id && providers.length > 0) {
-            const authReady =
-              providers.find((p) => p.requiresApiKey === false || !!p.apiKey) ?? null
-            if (authReady) activeProviderId = authReady.id
+            const usable = pickActiveProvider(providers)
+            if (usable) activeProviderId = usable.id
           }
           // Keep activeModelId valid for the new active provider.
           let activeModelId = state.activeModelId
           const nextActive = providers.find((p) => p.id === activeProviderId)
-          if (nextActive && !nextActive.models.some((m) => m.id === activeModelId)) {
-            const fallbackModel =
-              nextActive.models.find((m: AIModelConfig) => m.id === nextActive.defaultModel) ??
-              nextActive.models.find((m: AIModelConfig) => m.enabled && (!m.category || m.category === 'chat')) ??
-              nextActive.models.find((m: AIModelConfig) => m.enabled) ??
-              nextActive.models[0]
-            activeModelId = fallbackModel?.id ?? ''
+          if (nextActive && !nextActive.models.some((m) => m.id === activeModelId && m.enabled)) {
+            // T-260：同样只从已启用模型里挑，不再有 `models[0]` 兜底。
+            activeModelId = pickDefaultModel(nextActive)?.id ?? ''
           }
           return { providers, activeProviderId, activeModelId }
         })

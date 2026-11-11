@@ -11,6 +11,17 @@
  *   2. 服务端 Sec-CH-UA 里没有 `WebView2`
  *   3. 非 Chromium UA（iOS Safari）时，brands 不该出现 `Google Chrome`
  *   4. `edge` 预设时，UA 与 brands 必须**同为 Edge**（关模拟后不许变成 Chrome）
+ *   5. 移动态（android/ios）**不许发空值 UA-CH 头**
+ *
+ * ## 第 5 条为什么单列（T-272）
+ *
+ * 原版只读 `headers['sec-ch-ua'] ?? null`，把「头没发」和「头发了但值为空串」
+ * 读成同一个 `null` —— 判据 2「不含 WebView2」对空串恒真，于是 iOS 那条
+ * 一直报 PASS。dev 端用 httpbin 看到的是**头存在、值为 `""`**，真 Safari
+ * 一个都不发。空值比不发更假：站点一看就知道是仿真器在硬凑。
+ *
+ * 现在把 `sec-ch-ua` / `sec-ch-ua-mobile` / `sec-ch-ua-platform` 的
+ * **存在性**和**值**分开记，`?0` 这种「有值但没意义」的也算发了。
  *
  * 用法：node scripts/probes/browser-identity.mjs [android|ios|edge]
  *       退出码 0 = 判据全过；1 = 有判据 FAIL；2 = CDP 不通。
@@ -40,9 +51,30 @@ const TARGET_UA = UAS[KEY]
 
 /** 服务端收到的请求头，由页面 fetch 回来 —— 这是唯一能看见 Sec-CH-UA 的角度。 */
 let received = null
+
+/**
+ * 三个 UA-CH 头的**存在性 + 值**。
+ *
+ * 键为 `undefined` = 这个头根本没发（真 Safari 就是这个样子）；
+ * 为空串 = 发了但值空 —— 两者语义完全不同，不能合并。
+ */
+function sniffChHeaders(headers) {
+  const keys = ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform']
+  const out = {}
+  for (const k of keys) {
+    const present = Object.prototype.hasOwnProperty.call(headers, k)
+    out[k] = present ? { present: true, value: String(headers[k]) } : { present: false }
+  }
+  return out
+}
+
 const server = createServer((req, res) => {
   if (req.url === '/echo') {
-    received = { ua: req.headers['user-agent'], chUa: req.headers['sec-ch-ua'] ?? null }
+    received = {
+      ua: req.headers['user-agent'],
+      chUa: req.headers['sec-ch-ua'] ?? null,
+      ch: sniffChHeaders(req.headers)
+    }
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(received))
     return
@@ -112,6 +144,11 @@ console.log('页面 UA      :', pageUa)
 console.log('页面 brands  :', brands)
 console.log('服务端 UA    :', serverObj.ua ?? '(未收到)')
 console.log('服务端 CH-UA :', serverObj.chUa ?? '(未收到)')
+const ch = serverObj.ch ?? {}
+for (const k of ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform']) {
+  const h = ch[k] ?? { present: false }
+  console.log(`  ${k.padEnd(20)}:`, h.present ? `发了，值=${JSON.stringify(h.value)}` : '没发')
+}
 console.log('')
 
 const c1 = pageUa === TARGET_UA
@@ -122,6 +159,10 @@ const c4 =
   KEY === 'edge'
     ? /Microsoft Edge/.test(brands) && /Microsoft Edge/.test(String(serverObj.chUa ?? ''))
     : true
+// T-272：移动态一个 UA-CH 头都不该出现。真 Safari 一个都不发；
+// 我们发空值等于自报「这是仿真器」，比不发更假。
+const mobileNoCh = ch['sec-ch-ua']?.present || ch['sec-ch-ua-mobile']?.present || ch['sec-ch-ua-platform']?.present
+const c5 = KEY === 'edge' ? true : !mobileNoCh
 
 console.log('判据 1 页面 UA 与目标一致      :', c1 ? 'PASS' : 'FAIL')
 console.log('判据 2 hints 不含 WebView2     :', c2 ? 'PASS' : 'FAIL')
@@ -129,4 +170,7 @@ console.log('判据 3 iOS 不报 Chrome 品牌    :', c3 ? 'PASS' : 'FAIL')
 if (KEY === 'edge') {
   console.log('判据 4 Edge UA 配 Edge hints   :', c4 ? 'PASS' : 'FAIL')
 }
-process.exit(c1 && c2 && c3 && c4 ? 0 : 1)
+if (KEY !== 'edge') {
+  console.log('判据 5 移动态不发 UA-CH 头     :', c5 ? 'PASS' : 'FAIL')
+}
+process.exit(c1 && c2 && c3 && c4 && c5 ? 0 : 1)

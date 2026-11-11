@@ -1,5 +1,14 @@
 //! WebView2 的 COM / CDP 直调（T-239）。
 //!
+//! 超标待拆分（2026-11-11，行数以实际为准）：按「传输层 vs 命令层」拆成两个文件 ——
+//! `pane/cdp/transport.rs` 放 `call_core` / `call_cdp` / `eval_script` / `capture_png` /
+//! `png_dimensions` / `parse_viewport_size`（只管怎么跟 WebView2 说话，不懂业务语义）；
+//! `pane/cdp/commands.rs` 放 `set_device` / `clear_cache` / `clear_cookies` /
+//! `set_user_agent` / `apply_user_agent` / `user_agent_metadata` / `empty_user_agent_metadata` /
+//! `regex_ver`（只调传输层，不碰 COM 细节）。`cdp.rs` 退化成模块根，只留文档与 re-export。
+//! 未在本轮拆的原因：这两个文件被 dev 壳占用的 exe 锁着，改 Rust 要重编才能验，
+//! 而本轮是文档 + 量具轮，不把未编译验证的 Rust 改动留在树上。
+//!
 //! ## `call_core` 不能在主线程调
 //!
 //! `with_webview` 只接受「无返回值」的闭包，所以结果用 channel 带回来。

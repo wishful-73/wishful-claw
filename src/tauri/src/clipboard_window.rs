@@ -1,5 +1,14 @@
 //! 剪贴板历史面板窗口（T-174）。
 //!
+//! 超标待拆分（2026-11-11，行数以实际为准）：按「窗口 vs 采集」拆成两个文件 ——
+//! `clipboard/window.rs` 放 `toggle` / `show_existing` / `create_and_show` /
+//! `push_refresh` / `notify_changed`（只管那个 420×560 的窗口怎么显隐、怎么把数据推给孩子）；
+//! `clipboard/capture.rs` 放 `install_capture` / `flush_on_exit` / `ClipboardGate` /
+//! `read_clipboard_text` / `clipboard_sequence_number` / `capture_image` /
+//! `hex_lower` / `new_id` / `now_millis`（只管「什么时候、把什么写进历史」）。
+//! 两边的接口只有一个：采集侧算完了调 `notify_changed(app)`。中间层不新增。
+//! 未在本轮拆的原因：同 `pane/cdp.rs`，改动要重编 Rust 才能验，本轮不把未验证改动留树上。
+//!
 //! ## 职责
 //!
 //! 一个**独立的小窗口**，420×560，无边框、不进任务栏、失焦自动隐藏 ——

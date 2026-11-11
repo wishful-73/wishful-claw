@@ -492,7 +492,9 @@ store 的 url 改成了目标值。任何「回执读 store」的写法都会在
 
 | 量具 | 用途 | 退出码 |
 |---|---|---|
-| scripts/probes/browser-identity.mjs [android\|ios\|edge] | 内置浏览器 UA 与 client hints 必须同源 | 0 = 全过 / 1 = 有 FAIL / 2 = CDP 不通 |
+| scripts/probes/browser-identity.mjs [android\|ios\|edge] | 内置浏览器 UA 与 client hints 必须同源（5 条判据） | 0 = 全过 / 1 = 有 FAIL / 2 = CDP 不通 |
+| scripts/probes/device-viewport.mjs | SetDevice 回执/页面 innerWidth 两种口径 | 0 = 全过 / 1 = 有 FAIL / 2 = CDP 不通 |
+| scripts/probes/ua-ch-override-support.mjs | CDP 有没有「真不发 UA-CH」的开关 | 0 = 有零代价方案 / 3 = 只有高代价方案 / 2 = CDP 不通 |
 | scripts/probes/paste-chip-backspace.mjs | 用户原路径「打字→换行→粘贴→退格」 | 0 = 三场景全过 |
 | scripts/probes/paste-chip-backspace-basic.mjs | chip 前后兄弟边界的五种摆法 | 0 = 全对 |
 | scripts/probes/paste-block-verify.js | 长文本粘贴折叠成块 | 0 = 五场景全过 |
@@ -502,4 +504,22 @@ store 的 url 改成了目标值。任何「回执读 store」的写法都会在
 | **T-269** | 粘贴块退格删除 | ✅ 三场景实测通过（用户 15:35 那条已不可复现） |
 | **T-270** | 浏览器身份撕裂 | ✅ 三种身份（android / ios / edge）实测全过，含 BUG-A |
 | **T-271** | 跨进程回来后首次 Ctrl+V 无反应 | ⏸ 已登记，**未修**：时间线与 T-266 不同，先量三条数据再动 |
+| **T-272** | 移动态发空值 UA-CH 头 | ⏸ **决策不改**：CDP 无零代价方案，删头要架请求拦截管线，不值 |
+| **T-273** | SetDevice 尺寸三口径 | ✅ 已查明非回归（390 与 980 都对）；回执统一口径待改 |
+
+### 6.1 T-270 §六 勘误（本轮发现）
+
+那张表把 iOS 写成「服务端 `Sec-CH-UA` 空（头都没有）」，**是错的**。
+探针用了 `?? null`，「没发」和「发空串」读成一样，判据对空串恒真 ⇒ 误报 PASS。
+实测三个头**都存在**、值为 `""` / `?0` / `""`。已改量具并登记 T-272。
+
+### 6.2 三个历史超行文件补标记（本轮顺手，非新问题）
+
+`npm run check:file-size` 本来 **EXIT=1**，三个文件在 HEAD 就超 500 行且无标记
+（`git diff` 对它们是空的，不是本轮改出来的）：`browser-native-ui.ts` 736、
+`pane/cdp.rs` 625、`clipboard_window.rs` 503。
+
+按 AGENTS.md 第 7 条标「超标待拆分」而不是趁这轮硬拆 —— 两个 Rust 文件改完要重编才能验，
+本轮是文档 + 量具轮，不该把未验证的 Rust 改动留在树上。三处都写清了拆分边界
+（传输层/命令层、窗口/采集、按工具实现拆）与未拆的原因。现在 **EXIT=0**，待拆分 3 条。
 

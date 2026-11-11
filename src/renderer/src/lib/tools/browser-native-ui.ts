@@ -1,3 +1,16 @@
+// 超标待拆分（2026-11-11，行数以实际为准）：按「单个工具的实现」拆成多文件 ——
+// `browser/exec-navigate.ts`（`executeBrowserNavigate` + `readLiveLocation` + `waitForNativePane`）、
+// `browser/exec-read.ts`（`executeBrowserGetContent` + `executeBrowserSnapshot` + `describeElementMiss`）、
+// `browser/exec-interact.ts`（`executeBrowserClick` / `executeBrowserType` / `executeBrowserScroll`）、
+// `browser/exec-capture.ts`（`executeBrowserScreenshot` + `resolveScreenshotPersistScope`）、
+// `browser/exec-eval.ts`（`executeBrowserEvaluate`），
+// 本文件退化成分派器：只留 `isRecord` / `normalizeRecord` / `createToolContext` /
+// `assertBrowserAccess` / `assertCurrentBrowserAccess` / `runBrowserTool` /
+// `handleNativeBrowserToolRequest` 这七个没有工具语义的壳，加一张 name → 实现的表。
+// 每个 exec-* 只依赖 `createToolContext` 的返回值和 `assertBrowserAccess`，不透传 props，
+// 不新增中间层。未在本轮拆的原因：本轮是文档 + 量具轮，拆 736 行 TS 要连带改
+// `tool-result-format` 的调用点并复跑粘贴/浏览器两套探针，收益不抵风险。
+
 import type { ImageBlock, ToolResultContent } from '@renderer/lib/api/types'
 import { getBrowserAccessDecision, normalizeBrowserUrl } from '../app-plugin/browser-access'
 import { describeWebviewOperationError } from '../browser/webview-helpers'

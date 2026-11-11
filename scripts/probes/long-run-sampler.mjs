@@ -80,8 +80,16 @@ function snapshotTree() {
     byParent.get(k).push(p)
   }
 
-  // 第一次运行钉住 rootPid；之后只跟这一棵树（壳重启会换 pid，检测到消失就重新找）
-  if (rootPid && !all.some((p) => p.ProcessId === rootPid)) rootPid = null
+  // 第一次运行钉住 rootPid；之后只跟这一棵树。
+  //
+  // ⚠️ 壳重启会换 pid，原来这里只是**静默**重新挑一个 —— 于是一份 CSV 里可能
+  // 混着两个不同进程的数据，事后看着像「连续挂了 4 小时」。2026-11-11 补上
+  // `rootChangedFrom`：换根时必须落进 note，否则「崩了没有」这个问题永远答不上。
+  let rootChangedFrom = null
+  if (rootPid && !all.some((p) => p.ProcessId === rootPid)) {
+    rootChangedFrom = rootPid
+    rootPid = null
+  }
   if (!rootPid) {
     const cands = all.filter((p) => (p.ExecutablePath || '').toLowerCase().endsWith('wishful-work.exe'))
     const pick =
@@ -127,7 +135,7 @@ function snapshotTree() {
     }
   }
 
-  return { rootPid, count: ids.length, ws, priv, workerPids: workers }
+  return { rootPid, rootChangedFrom, count: ids.length, ws, priv, workerPids: workers }
 }
 
 // ── CDP ───────────────────────────────────────────────────────────────
@@ -258,8 +266,16 @@ while (Date.now() < endAt) {
     const now = new Date()
     const notes = []
     if (!tree) notes.push('no-tree')
+    if (tree?.rootChangedFrom) notes.push(`root-changed:${tree.rootChangedFrom}`)
     if (cdp.err) notes.push(cdp.err)
     if (!cdp.worker && !cdp.err) notes.push('no-worker')
+
+    if (tree?.rootChangedFrom) {
+      console.log(
+        `[sampler] ⚠ 壳换根了：${tree.rootChangedFrom} → ${tree.rootPid}。` +
+          `上一棵树已经消失（崩溃或重启），CSV 前后的数据不是同一个进程，别连起来看趋势。`
+      )
+    }
 
     const row = [
       now.toTimeString().slice(0, 8),

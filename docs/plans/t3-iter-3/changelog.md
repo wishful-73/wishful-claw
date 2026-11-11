@@ -5,6 +5,48 @@
 
 ---
 
+## 19:15 T-282 打包版首次端到端验收：release 包能起来，sidecar 独立跑通
+
+用户长期诉求是「我电脑能用当前项目打包的版本」，但手上的产物停在 **11-10 17:31**，
+之后 11-11 一天改了六条，其中 `browser-native-ui.ts` / `pane/cdp.rs` / `api-shim.js`
+全是**壳内运行时**改动 —— 正是「dev 验过 ≠ 包验过」的地方（dev 跑 vite 热更 + debug
+二进制，包跑 dist-renderer + release 二进制 + 自包含 AOT worker，三条链都不同）。
+
+重打一次（`build-tauri.mjs --bundle`，常驻终端跑）：AOT worker ✅ / 前端 124 文件
+16.16 MB ✅ / `cargo build --release` 3m59s ✅ / sidecar 落位 ✅。产物 exe **14.56 MB**、
+NSIS 安装器 **36.88 MiB**。
+
+> 「产物比安装包还小」是正常的：安装器里还要塞 worker 18.7 MB + node.exe 87.2 MB。
+> 这条用户问过一次，记在这里免得再问。
+
+三步验收全过：
+
+1. **包内 sidecar 自检 7/7 PASS** —— 用的是包里那个 `node.exe`（不是系统 node），
+   所以它证明的是「装到没 node 的电脑上渠道也能跑」。`plugin/feishu/install-start`
+   真出二维码。sidecar 自述注册 90+ 方法，`ssh/*` `terminal/*` `mcp/*` 全在。
+2. **release exe 冷启动零报错** —— 日志 `custom-protocol=true`、`tauri::is_dev=false`，
+   证明没回落 devUrl；worker pipe 连通并就绪；托盘 / 主窗口 / 剪贴板捕获 / 三个调度器
+   全起得来；`startup +10s / +20s` trace 齐全。空库基线 total 507.5 MB / 8 进程，
+   worker `loh=0.0 frag=0.0`，与 dev 壳同量级。
+3. **正式库零污染** —— 前后指纹对照，`~/.wishful-work/index.db{,-shm,-wal}`
+   大小与 mtime **一字节没动**。T-165 那道 prod 改写逻辑生效。
+
+**没验的**：装到别的机器、release 下渠道真收发、插件安装、安装器本身（NSIS / 卸载 /
+自启注册表）、长跑内存曲线、签名（私有仓本地打包不签）。这些要真装机，不是代码问题。
+
+单据 [`requirements/T-282.md`](requirements/T-282.md)。
+
+**同轮顺带**：补登记 **T-239**。这个编号在 6 处文档里被当既有事实引用
+（`pane/cdp.rs` 那层 WebView2 COM / CDP 直调），但从来没建过单，
+`check-doc-ids` 每轮报「缺失 1 个」。补单内容**全以代码自身注释为准**（两个死锁坑 +
+为什么清缓存不用 `ClearBrowsingData`），不凭印象写。补完 `缺失 0 个`。
+另修两条坏链（`T-274` → `tauri-ipc-coverage`、`raw-requirements` →
+`project-analysis-2026-11-10`，都少了/多了一层 `../`）。
+剩 24 条断链全在 `docs/archive/main-repo/`（主仓历史档案，链接指向主仓文件）+
+2 条正则误报（文档里写 `./[通道形状]` 当例子），不属本轮。
+
+---
+
 ## 18:25 T-276 / T-277 内置浏览器「面板收起就挂不上、工具吃满 30 秒」
 
 用户原话：「浏览器其实早就开了也访问到了，但是 agent 还在等待工具调用结束」

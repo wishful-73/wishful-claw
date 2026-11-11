@@ -67,6 +67,7 @@ mod terminal;
 mod updater;
 mod tray;
 mod webview_env;
+mod webview_watch;
 mod worker;
 
 use std::sync::Arc;
@@ -193,6 +194,12 @@ fn main() {
                 webview_data_dir,
             )?;
             log::log_line("主窗口已创建");
+
+            // ── 2.5 崩溃观测（T-247）──
+            // 09:32 那次主窗体黑屏是 WebView2 的 browser 进程 `0xc0000005`，
+            // 但应用当时什么也没记，只能事后翻 Crashpad。挂上监听，下次崩在日志里
+            // 就能看到 kind 和退出码。装不上不致命，install 内部自己记日志。
+            webview_watch::install(&_window);
 
             // ── 3. 后台服务（必须在窗口之后，见 boot_services.rs 的模块头）──
             boot_services::start(app, is_dev, hidden_start);

@@ -199,7 +199,10 @@ fn main() {
             // 09:32 那次主窗体黑屏是 WebView2 的 browser 进程 `0xc0000005`，
             // 但应用当时什么也没记，只能事后翻 Crashpad。挂上监听，下次崩在日志里
             // 就能看到 kind 和退出码。装不上不致命，install 内部自己记日志。
-            webview_watch::install(&_window);
+            // 显式标类型：`WebviewWindow` 同时 `AsRef<Window>` 和 `AsRef<Webview>`，
+            // 不标的话 `as_ref()` 有歧义（E0282 / E0283）。
+            let main_webview: &tauri::Webview<_> = _window.as_ref();
+            webview_watch::install(main_webview);
 
             // ── 3. 后台服务（必须在窗口之后，见 boot_services.rs 的模块头）──
             boot_services::start(app, is_dev, hidden_start);

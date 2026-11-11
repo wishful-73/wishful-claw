@@ -42,28 +42,31 @@
 //!
 //! 有了这三样，「是不是 WebView2 运行时自己的 bug」才可能被判断，而不是靠猜。
 
-/// 给一个窗口装上 WebView2 进程失败监听。
+/// 给一个 webview 装上 WebView2 进程失败监听。
 ///
 /// 失败不致命：装不上只记一行日志。监听本身是为了排查，不能因为它让应用起不来。
-pub fn install<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+///
+/// 主窗口和内置浏览器面板都要装：主窗口崩了是黑屏，面板崩了是白板，两种都是
+/// 「用户只看到没好、日志一句没有」。
+pub fn install<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
     #[cfg(target_os = "windows")]
-    install_windows(window);
+    install_windows(webview);
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = window;
+        let _ = webview;
     }
 }
 
 #[cfg(target_os = "windows")]
-fn install_windows<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+fn install_windows<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND,
     };
     use webview2_com::ProcessFailedEventHandler;
     use windows::core::Interface;
 
-    let result = window.with_webview(|platform| unsafe {
+    let result = webview.with_webview(|platform| unsafe {
         let controller = platform.controller();
         let core = match controller.CoreWebView2() {
             Ok(core) => core,

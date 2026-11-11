@@ -117,6 +117,8 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width, height))
         .map_err(|e| format!("pane:create add_child 失败: {e}"))?;
 
-    state.panes.insert(id.clone(), webview);
+    state.panes.insert(id.clone(), webview.clone());
+    // T-247：面板崩了同样是「用户只看到白板、日志一句没有」，跟主窗口一视同仁。
+    crate::webview_watch::install(&webview);
     Ok(json!({ "id": id, "created": true }))
 }

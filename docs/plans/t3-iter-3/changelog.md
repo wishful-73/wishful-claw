@@ -3929,3 +3929,111 @@ npm run dev:tauri
 
 不设变量时完全不做任何事。留着它是因为**下次怀疑取证坏了，能一分钟证伪** ——
 这正是本轮最大的教训：配置看着对 ≠ 生效。
+
+---
+
+## 14:30 T-263 浏览器工具 10 项缺陷：4 个根因家族，不是 10 个 bug
+
+用户跑完 dev 实测，一次性报 BUG-1 ~ BUG-10。逐条挖下去，**7 条归到 4 个家族**。
+
+### 家族 A：通道根本没实现（BUG-1，3/3 稳定失败）
+
+```
+target.capturePage is not a function
+```
+
+`capturePage` 是 **Electron `webContents` 的 API**。`api-shim.js` 从 T-102 迁
+`<webview>` 起就只实现了 `executeJavaScript`，**从来没写过它**；
+Rust 侧也没有对应通道。不是偶发，是方法名没映射 —— 同类错误 T-102 时发生过一次。
+
+**换 `Page.captureScreenshot`，不保留 Electron 的名字。**
+
+| 层 | 改动 |
+|---|---|
+| Rust | `cdp::capture_png` = `Page.captureScreenshot` + `Page.getLayoutMetrics` |
+| Rust | 新通道 `pane:capture` |
+| shim | `capturePage(rect)` 造一个**同步形状**的 `NativeImage` |
+
+两个设计点：
+
+1. **尺寸要单独查一次** —— `captureScreenshot` 回执里只有字节没有宽高，
+   而 `nativeImage.getSize()` 是**同步**调用，等不了异步解码。
+2. **不用 `ICoreWebView2::CapturePreview`** —— 那要自己备 `IStream`、
+   手写 PNG 编码器再读回来，几百行 COM。CDP 一次调用回 base64 PNG，
+   而且 `call_cdp` 里「UI 线程 + 消息泵」那个死锁坑（T-239 趟平的）直接复用。
+
+**有意降级**：`toBitmap()` 给空数组 ⇒ 白图检测不触发。理由见 T-263 §二。
+
+### 家族 B：回执取的是导航前的快照（BUG-2/4/5/6/7）
+
+这一族有个共同的坑，值得单独记：
+
+> **`openBrowserTab(url)` 是乐观更新** —— 导航**还没发生**就把 store 的 url
+> 改成了目标值。
+
+于是任何「回执读 store」的写法都会在这三种情况下报**自相矛盾**的信息：
+
+- `goto` 被站点重定向（`example.com` → `www.example.com`）
+- `goto` 压根失败，但 store 已经「成功」了
+- 标题由壳的另一条回调异步送，还没到
+
+用户实测看到的就是那个自相矛盾：**url 写 github、title 写 Example Domain**。
+
+修法三层：
+
+| 层 | 改动 |
+|---|---|
+| Rust | `pane:nav-state` 补 `title`：同步读 `ICoreWebView2::DocumentTitle` |
+| shim | `did-finish-load` 改成「先要真值 → 写入 → 才 emit」 |
+| shim | 新增 `getLiveLocation()`，回执走它而不是 store |
+
+**`emit` 的顺序是关键**：`did-stop-loading` 一出去 `waitForLoad` 就 resolve，
+回执立刻读 store —— 标题必须在 emit **之前**写进去。
+
+顺手补发一发 `page-title-updated`：SPA 站点的 `document.title` 由脚本改，
+**不触发** WebView2 回调，原来那条路根本不会来。
+
+BUG-6（`scrollY` 读早）另有一半原因：`scroll-behavior: smooth` 下
+`scrollBy` 是**动画**。两个都做了 —— `behavior: 'instant'` + 等两帧。
+
+BUG-7（`SetDevice(pc)` 回 null）：null 是「已取消仿真」的合法语义，
+但工具描述里 `pc` 是与 `iphone` 并列的**设备**，agent 拿到 null 会重试。
+改成现量 `window.innerWidth/innerHeight` 填回实量值，量不到就沿用壳侧那个，**不编数字**。
+
+### 家族 C：脚本与页面不同步（BUG-2 的根、BUG-3、BUG-8）
+
+`waitForLoad` 原来在**发起导航之前**挂监听，只认 `did-stop-loading`。
+上一次加载的残留事件一到就放行 ⇒ 后续脚本跑在旧页面上。
+
+**修法：必须「先见到 `did-start-loading` 再见到 `did-stop-loading`」才算落定。**
+
+只靠前者不够（SPA 锚点跳转只有 `did-navigate-in-page`），
+只靠后者就是原来的 bug。超时仍然 resolve 不 reject，但会打 warn。
+
+BUG-3（明明存在却报 `Element not found`）是它的派生：
+错误信息现在附**当前真实 URL**，一眼能看出页面是不是漂了。
+
+BUG-8（`amount` 被忽略）：`${amount} || window.innerHeight` 里 `0` 是 falsy。
+但 `0` 本身就不该被当成「没传」，改成显式判 `null`。
+
+### 家族 D：契约没写清楚（BUG-9/10）
+
+- BUG-9：`BrowserEvaluate` 的必填参数叫 `code`，描述只写「Execute JavaScript」。
+  **只看描述的 agent 必然踩一次**。现在描述里点名前缀。
+- BUG-10：懒加载站点的真图在 `data-src` / `data-original` / `srcset`，
+  `src` 只是 1×1 占位。按优先级取第一个非空来源。
+
+### 验收
+
+| # | 标准 | 结果 |
+|---|---|---|
+| 1 | `npm run typecheck` 三配置 | ✅ 0 错 |
+| 2 | `npm test -- --ts-only` | ✅ **82/82** |
+| 3 | `cargo test pane` | ✅ **9/9**（新增 3 条覆盖 CDP 回执解析） |
+| 4 | `dotnet build WishfulClaw.Agent` | ✅ 0 警告 0 错误 |
+| 5 | dev 实测 10 条 | ⏳ **待用户复核** |
+
+### T-245 建议结案
+
+用户本轮复核的三件必坏场景（goto 后首读 / reload 后首读 / SetDevice 后首读）**全绿**。
+那个 30 秒兜底是 `waitForLoad` 的问题，不是 T-245 的 `eval` 路径。

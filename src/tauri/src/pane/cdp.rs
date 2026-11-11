@@ -201,6 +201,85 @@ pub(super) fn eval_script(_webview: &tauri::Webview, _script: &str) -> Result<St
     Err("pane:eval 只实现了 Windows（WebView2 CDP）".into())
 }
 
+/// `pane:capture`：把当前视口截成 PNG，交给渲染层（T-263）。
+///
+/// ## 为什么走 CDP 而不是 `ICoreWebView2::CapturePreview`
+///
+/// `CapturePreview` 要自己准备 `IStream`：写 PNG 编码器、写流、读流三件套
+/// 全得手写。CDP 的 `Page.captureScreenshot` 一次调用就回 base64 PNG，
+/// 而且已经在 [`call_cdp`] 里趟平了「UI 线程 + 消息泵」那个死锁坑。
+///
+/// ## 尺寸为什么单独查一次
+///
+/// `captureScreenshot` 的回执里只有图片字节，没有宽高。渲染层
+/// `executeBrowserScreenshot` 拿 `nativeImage.getSize()` 拼文案，那是**同步**
+/// 调用，等不了 shim 异步解码。所以这里顺手取一次 `Page.getLayoutMetrics`。
+///
+/// 给的是 **CSS 像素**（`cssVisualViewport`），不是设备像素。`capturePage`
+/// 在 Electron 上有 DPR 时给设备像素，但那点差异只影响一句文案，不值得为它
+/// 再跑一次 `Runtime.evaluate('devicePixelRatio')`。
+///
+/// ## 白图检测暂时降级
+///
+/// `toBitmap()` 是同步 API，PNG 在这里是编码后的字节，壳侧不解码。
+/// 渲染层那条路径会拿到空位图 ⇒ 白图警告不触发（见 T-263 §五）。
+/// 宁可漏报也不误报 —— 与 `browser-screenshot-blank.ts` 自己的取舍一致。
+pub(super) fn capture_png(webview: &tauri::Webview) -> Result<JsonValue, String> {
+    let shot = call_cdp(
+        webview,
+        "Page.captureScreenshot",
+        r#"{"format":"png","captureBeyondViewport":false}"#,
+    )?;
+    let shot_json: JsonValue = serde_json::from_str(&shot)
+        .map_err(|e| format!("Page.captureScreenshot 回执非 JSON: {e}"))?;
+    // 回执可能只到 `result`，也可能是完整响应 —— 与 `eval_script` 同一个判法：
+    // 认字段不认层数，脚本自己返回一个叫 result 的对象时不会误判。
+    let body = if shot_json.get("data").is_some() {
+        &shot_json
+    } else {
+        shot_json.get("result").unwrap_or(&shot_json)
+    };
+    let data = body
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or("Page.captureScreenshot 回执里没有 data")?;
+
+    // 尺寸拿不到不算失败：图已经在手上了，退回 0×0 让渲染层照常出图。
+    let (width, height) = match call_cdp(webview, "Page.getLayoutMetrics", "{}") {
+        Ok(raw) => parse_viewport_size(&raw).unwrap_or((0.0, 0.0)),
+        Err(e) => {
+            eprintln!("[shell][pane] getLayoutMetrics 失败（截图仍可用）: {e}");
+            (0.0, 0.0)
+        }
+    };
+
+    Ok(json!({ "data": data, "width": width, "height": height }))
+}
+
+/// 从 `Page.getLayoutMetrics` 的回执里取视口宽高。
+///
+/// 优先 `cssVisualViewport`（有它就一定是 CSS 逻辑像素），退回
+/// `cssLayoutViewport`。两个都没有就返回 `None` —— 让调用方决定怎么兜底，
+/// 这里不猜一个默认值出来。
+pub(super) fn parse_viewport_size(raw: &str) -> Option<(f64, f64)> {
+    let parsed: JsonValue = serde_json::from_str(raw).ok()?;
+    let container = parsed.get("result").unwrap_or(&parsed);
+    let metrics = container
+        .get("metrics")
+        .unwrap_or(container);
+    let viewport = ["cssVisualViewport", "cssLayoutViewport"]
+        .iter()
+        .find_map(|key| metrics.get(key))?;
+    let width = viewport.get("clientWidth")?.as_f64()?;
+    let height = viewport.get("clientHeight")?.as_f64()?;
+    Some((width, height))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(super) fn capture_png(_webview: &tauri::Webview) -> Result<JsonValue, String> {
+    Err("pane:capture 只实现了 Windows（WebView2 CDP）".into())
+}
+
 /// `webContentsId` → pane id。
 ///
 /// Electron 的 `webContentsId` 是主进程分配的正整数；WebView2 没有对应物，

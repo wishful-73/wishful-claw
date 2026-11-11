@@ -670,6 +670,32 @@
   const panes = new Map()
   let paneSeq = 0
 
+  /**
+   * 壳回的 `Page.captureScreenshot` 是**裸 base64**，Electron 的
+   * `NativeImage.toDataURL()` 是 complete data URL。`extractBase64ImageData`
+   * 只认后者，少一个 `data:image/png;base64,` 前缀就让整条截图判失败。
+   */
+  const normalizePngDataUrl = (data) => {
+    if (!data || typeof data !== 'string') return ''
+    if (data.startsWith('data:')) return data
+    return 'data:image/png;base64,' + data
+  }
+
+  /**
+   * `capturePage(rect)` 在 Electron 里是「截完再按 rect 裁」。壳侧不做裁剪，
+   * 但**尺寸必须照着裁后的报** —— 文案里那句 `WxH` 是给 agent 判断布局用的，
+   * 报了整幅会让它以为视口比实际大。
+   */
+  const cropSize = (rect, width, height) => {
+    if (!rect || typeof rect !== 'object') return { width, height }
+    const w = Number(rect.width)
+    const h = Number(rect.height)
+    return {
+      width: Number.isFinite(w) && w > 0 ? Math.round(w) : width,
+      height: Number.isFinite(h) && h > 0 ? Math.round(h) : height
+    }
+  }
+
   const paneCall = (channel, payload) =>
     core.invoke('bridge_invoke', { channel, payload: payload === undefined ? null : payload })
 
@@ -866,6 +892,60 @@
       return Promise.resolve()
     }
 
+    /**
+     * 截图（T-263 / BUG-1）。
+     *
+     * Electron 的 `capturePage()` 给一个 `NativeImage`：`isEmpty` /
+     * `toDataURL` / `toBitmap` / `getSize` 全是**同步**方法。壳侧只有异步
+     * 通道，所以这里先把 PNG 和视口尺寸一次取回来，再用闭包造一个同形的
+     * 同步对象。调用方 `executeBrowserScreenshot` 一行都不用改。
+     *
+     * ## `toBitmap()` 为什么给空数组
+     *
+     * 那份唯一的使用者是 `browser-screenshot-blank.ts` 的白图检测：它要
+     * **BGRA 原始像素**。壳侧回的是编码后的 PNG，在 shim 里同步解 PNG
+     * 不现实（`createImageBitmap` 是异步的）。给空数组 ⇒ 检测直接返回
+     * 「不白」⇒ 白图警告不触发。这是**有意降级**，不是漏了：
+     * 宁可漏报也不能误报，与那个模块自己的取舍一致。
+     * 补全路径见 T-263 §五（壳侧解码后回 `toBitmap`）。
+     */
+    capturePage(rect) {
+      return this.__send('pane:capture', { id: this.__paneId }).then((result) => {
+        const png = normalizePngDataUrl(result && result.data)
+        const width = Math.round((result && result.width) || 0)
+        const height = Math.round((result && result.height) || 0)
+        const cropped = cropSize(rect, width, height)
+        return {
+          isEmpty: () => !png,
+          toDataURL: () => png,
+          toBitmap: () => new Uint8Array(0),
+          getSize: () => cropped
+        }
+      })
+    }
+
+    /**
+     * 现取当前页面位置（T-263 / BUG-2 / BUG-5）。
+     *
+     * 为什么不能让调用方读 store：`openBrowserTab(url)` 在**导航发起前**就把
+     * store 的 url 写成了目标值（乐观更新）。于是 `goto` 失败、站点重定向、
+     * 或者页面根本没换过去时，store 与真实页面就是两个世界 ——
+     * 实测出现过「回执 url 写 github、title 写 Example Domain」这种自相矛盾。
+     *
+     * 这里回的是壳侧的同步真值（`wv.url()` + `DocumentTitle`），
+     * 与回执里那个 `title` 同源，不可能打架。
+     */
+    getLiveLocation() {
+      return this.__send('pane:nav-state', { id: this.__paneId })
+        .then((state) => ({
+          url: (state && state.url) || this.__url,
+          title: (state && state.title) || this.__title,
+          canGoBack: !!(state && state.canGoBack),
+          canGoForward: !!(state && state.canGoForward)
+        }))
+        .catch(() => ({ url: this.__url, title: this.__title, canGoBack: false, canGoForward: false }))
+    }
+
     getZoomFactor() {
       return 1
     }
@@ -955,6 +1035,53 @@
         .catch(() => {})
     }
 
+    /**
+     * 加载完成时先向壳要一次**当前**标题和 URL，再补发那一串事件（T-263）。
+     *
+     * 为什么必须先问：`did-finish-load` 之后紧接着就要发 `did-stop-loading`，
+     * 而 `waitForLoad` 只听后者。发出去的那一刻渲染层的回执就会去读 store
+     * ——所以标题和 URL 必须在 emit **之前**写进 `__title` / `__url`。
+     *
+     * 壳那边 `pane:nav-state` 同时给 `url`（`wv.url()`）和 `title`
+     * （`ICoreWebView2::DocumentTitle`），两个都是同步现取的，不存在滞后。
+     *
+     * 这一趟失败**不能吞掉整串事件**：拿不到就退回原来的「用旧值发」，
+     * 至少加载状态是准的。
+     */
+    __refreshTitleThenEmit(payload) {
+      const fallback = () => {
+        this.__emitLoadEvents(payload)
+      }
+      this.__send('pane:nav-state', { id: this.__paneId })
+        .then((state) => {
+          if (state) {
+            this.__nav.canGoBack = !!state.canGoBack
+            this.__nav.canGoForward = !!state.canGoForward
+            // 一直用壳的真值覆盖，别信 `payload.url` —— 那是导航**目标**，
+            // 站点重定向后两者会不一致（`example.com` → `www.example.com`）。
+            if (state.url) this.__url = state.url
+            if (state.title) this.__title = state.title
+          }
+          this.__emitLoadEvents(payload)
+        })
+        .catch(fallback)
+    }
+
+    /** `did-finish-load` 要补发的那一串（顺序与 Electron 一致）。 */
+    __emitLoadEvents(payload) {
+      const merged = { url: this.__url, title: this.__title }
+      this.__emit('did-finish-load', merged)
+      this.__emit('dom-ready', merged)
+      // 标题事件也在这里补一发：`on_document_title_changed` 可能在
+      // 加载完成**之前**就报过（此时监听器已就位），也可能压根没再报
+      // （SPA 站点的 `document.title` 由脚本改，不触发 WebView2 回调）。
+      // 有了这一发，`BrowserPanel` 的标题就一定跟当前文档一致。
+      if (this.__title) this.__emit('page-title-updated', { title: this.__title })
+      this.__emit('did-stop-loading', merged)
+      this.__emit('did-navigate', merged)
+      void this.__refreshNav()
+    }
+
     __paneEvent(payload) {
       const name = payload.name
       if (name === 'eval-result') {
@@ -993,14 +1120,21 @@
           this.__emit('did-start-loading', payload)
           break
         case 'did-finish-load':
-          this.__emit('did-finish-load', payload)
-          this.__emit('dom-ready', payload)
-          this.__emit('did-stop-loading', payload)
-          this.__emit('did-navigate', payload)
-          void this.__refreshNav()
+          // T-263（BUG-4）：`page-title-updated` 是壳的另一条回调，它和
+          // `did-finish-load` **谁先到没有保证**。实测 goto 之后标题常常
+          // 晚一步，于是 `waitForLoad` 已经放行、回执读到的还是上一页的
+          // 标题。这里在补发标题事件前先同步问一次壳 —— `pane:nav-state`
+          // 里的 title 是 `DocumentTitle` 现取的，一定已是当前文档的。
+          //
+          // 顺序必须是「先要标题、再 emit」：`__emit('did-stop-loading')`
+          // 一出去，`waitForLoad` 就会 resolve，回执立刻去读 store。
+          void this.__refreshTitleThenEmit(payload)
           break
         case 'page-title-updated':
-          this.__emit('page-title-updated', payload)
+          if (payload.title) {
+            this.__title = payload.title
+            this.__emit('page-title-updated', payload)
+          }
           break
         case 'will-navigate':
           this.__emit('will-navigate', payload)

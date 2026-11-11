@@ -50,7 +50,15 @@ export const HTML_TO_MD_SCRIPT = `
         if (!href || href === '#') return children
         return '[' + children + '](' + href + ')'
       case 'img':
-        var src = el.getAttribute('src') || ''
+        // T-263（BUG-10）：懒加载站点的真图在 data-src / data-original /
+        // srcset 上，src 只是个 1×1 占位。原样输出 src 会得到一串空地址，
+        // 看起来像「图片全丢了」。按优先级取第一个非空来源。
+        var src = el.getAttribute('src') || el.getAttribute('data-src') ||
+                  el.getAttribute('data-original') || el.getAttribute('data-lazy-src') || ''
+        if (!src) {
+          var srcset = el.getAttribute('srcset') || el.getAttribute('data-srcset') || ''
+          if (srcset) src = (srcset.split(',')[0] || '').trim().split(/\\s+/)[0] || ''
+        }
         var alt = el.getAttribute('alt') || ''
         return '![' + alt + '](' + src + ')'
       case 'ul': case 'ol':

@@ -68,7 +68,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize};
 use crate::bridge::AppState;
 
 use args::{bool_arg, bounds_of, id_of, num_arg, str_arg};
-use cdp::{call_core, eval_script, set_user_agent};
+use cdp::{call_core, capture_png, eval_script, set_user_agent};
 use create::create;
 use events::emit_pane_event;
 
@@ -146,6 +146,10 @@ pub fn handle(
             Ok(json!({ "id": id, "factor": factor }))
         }),
         "pane:set-user-agent" => set_user_agent(state, args),
+        // T-263（BUG-1）：截图整条通道原来不存在 —— 渲染层调 `capturePage()`，
+        // shim 没有这个方法，直接 TypeError。这是 Electron `webContents` 的 API，
+        // WebView2 的对应物是 CDP `Page.captureScreenshot`。
+        "pane:capture" => with_pane(state, args, |wv| capture_png(wv)),
         "pane:devtools" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             // `open_devtools` 只在 `devtools` feature 下存在。默认（含 release）没有这个
@@ -200,6 +204,11 @@ pub fn handle(
             Ok(json!({
                 "id": id,
                 "url": wv.url().map(|u| u.to_string()).unwrap_or_default(),
+                // T-263：标题也现取。`page-title-updated` 事件是**异步**送的，
+                // 常与 `did-stop-loading` 抢先后 —— 回执如果读渲染层 store，
+                // 拿到的可能还是上一页的标题（BUG-4）。WebView2 的
+                // `DocumentTitle` 是同步属性，此刻一定已是当前文档的。
+                "title": document_title(wv).unwrap_or_default(),
                 "canGoBack": can_back,
                 "canGoForward": can_forward,
             }))
@@ -260,6 +269,40 @@ pub fn handle(
         },
         _ => return None,
     })
+}
+
+/// 同步读当前文档标题（T-263，修 BUG-4）。
+///
+/// `ICoreWebView2::DocumentTitle` 是**立即返回的属性**，不像
+/// `page-title-updated` 那样要等 WebView2 派发回调 —— 所以它在
+/// `did-stop-loading` 之后立刻读，拿到的就是当前文档的标题，不会是上一页的。
+///
+/// 读不到（面板已销毁 / COM 失败）返回 `None`，调用方退化成空串。
+/// 这里**不 panic 也不报错**：标题只是个附加信息，取不到不该把整条
+/// `pane:nav-state` 拖下水 —— 它同时还在回 URL 和前进后退状态。
+fn document_title(webview: &tauri::Webview) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        call_core(webview, |core| unsafe {
+            // `DocumentTitle` 是 out-param 风格（`Result<()>` + `*mut PWSTR`），
+            // 不是返回值 —— 与 `CanGoBack` 同一类签名，别照返回值写。
+            let mut raw = windows::core::PWSTR::null();
+            core.DocumentTitle(&mut raw)
+                .map_err(|e| format!("DocumentTitle: {e}"))?;
+            if raw.is_null() {
+                return Ok(String::new());
+            }
+            // `take_pwstr` 会连同 CoTaskMemFree 一起做掉 —— 手写 `to_string`
+            // 再加 `CoTaskMemFree` 要引 `Win32_System_Com` feature，白加一个依赖项。
+            Ok(webview2_com::take_pwstr(raw))
+        })
+        .ok()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = webview;
+        None
+    }
 }
 
 /// 取面板 → 执行 → 包一层统一的「面板不存在」错误。

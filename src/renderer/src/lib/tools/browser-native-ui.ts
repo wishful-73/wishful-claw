@@ -16,6 +16,7 @@ import {
   TYPE_SCRIPT
 } from './browser-scripts'
 import {
+  type BrowserWebview,
   type NativeImageLike,
   acquireBrowserLease,
   ensureAttachedWebview,
@@ -72,6 +73,41 @@ function assertCurrentBrowserAccess(ctx?: ToolContext): void {
   if (url) assertBrowserAccess(url)
 }
 
+/**
+ * 回执里的 `url` / `title`（T-263 / BUG-2 / BUG-4 / BUG-5）。
+ *
+ * **不能读 store。** `openBrowserTab(url)` 是乐观更新：导航还没发生就把
+ * store 的 url 改成了目标值。于是三件事会打架：
+ *   - goto 被站点重定向（`example.com` → `www.example.com`）时 store 是旧的；
+ *   - goto 压根失败时 store 已经「成功」了；
+ *   - 标题由壳的另一条回调异步送，可能还没到（BUG-4）。
+ *
+ * 真值只有壳知道。所以每次回执现问一次 `getLiveLocation()`
+ * （shim 侧落到 `pane:nav-state`，取 `wv.url()` + `DocumentTitle`）。
+ * 面板不是 shim 实现（Electron 主仓）时没有这个方法，退回 store ——
+ * 主仓那边本来就是准的，不需要为它多一次 IPC。
+ */
+async function readLiveLocation(
+  webview: WebviewWithLiveLocation,
+  ctx: ToolContext
+): Promise<{ url: string; title: string }> {
+  if (typeof webview.getLiveLocation === 'function') {
+    try {
+      const live = await webview.getLiveLocation()
+      return { url: live.url, title: live.title }
+    } catch {
+      /* 问不到就退回 store，别让一次诊断查询把工具打成失败 */
+    }
+  }
+  const state = useUIStore.getState().getBrowserState(ctx.sessionId)
+  return { url: state.url, title: state.pageTitle }
+}
+
+/** `webview.getLiveLocation()` 只在本仓的 shim 里有；主仓（Electron）没有。 */
+type WebviewWithLiveLocation = BrowserWebview & {
+  getLiveLocation?: () => Promise<{ url: string; title: string }>
+}
+
 // ── Tool executors ──
 //
 // Convention: all execute* functions throw on error (never return encodeToolError).
@@ -107,11 +143,13 @@ async function executeBrowserNavigate(
       target.src = url
     })
     await loadPromise
-    const browserState = useUIStore.getState().getBrowserState(ctx.sessionId)
+    // T-263（BUG-4）：title 必须现取。store 里那个由 `page-title-updated`
+    // 异步写入，`waitForLoad` 一放行就读它必然是上一页的。
+    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
     return encodeStructuredToolResult({
       success: true,
-      url,
-      title: browserState.pageTitle
+      url: live.url,
+      title: live.title
     })
   }
 
@@ -145,11 +183,11 @@ async function executeBrowserNavigate(
     await runWebviewCommand(webview, 'refresh', (target) => target.reload())
   }
   await loadPromise
-  const browserState = useUIStore.getState().getBrowserState(ctx.sessionId)
+  const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
   return encodeStructuredToolResult({
     success: true,
-    url: browserState.url,
-    title: browserState.pageTitle
+    url: live.url,
+    title: live.title
   })
 }
 
@@ -175,8 +213,9 @@ async function executeBrowserGetContent(
     const parsed = parseWebviewJson<{ error?: string; title?: string; content?: string }>(raw)
     if (parsed.error) throw new Error(parsed.error)
     const content = (parsed.content ?? '').slice(0, 80000)
+    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
     return encodeStructuredToolResult({
-      url: useUIStore.getState().getBrowserState(ctx.sessionId).url,
+      url: live.url,
       title: parsed.title,
       type: 'html',
       content
@@ -191,8 +230,9 @@ async function executeBrowserGetContent(
   const parsed = parseWebviewJson<{ error?: string; title?: string; content?: string }>(raw)
   if (parsed.error) throw new Error(parsed.error)
   const content = (parsed.content ?? '').slice(0, 80000)
+  const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
   return encodeStructuredToolResult({
-    url: useUIStore.getState().getBrowserState(ctx.sessionId).url,
+    url: live.url,
     title: parsed.title,
     type: 'markdown',
     content
@@ -288,8 +328,9 @@ async function executeBrowserSnapshot(
   const lines = elements
     .map((item, index) => `[${index}] ${item.description}\n    selector: ${item.selector}`)
     .join('\n')
+  const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
   return encodeStructuredToolResult({
-    url: useUIStore.getState().getBrowserState(ctx.sessionId).url,
+    url: live.url,
     title: parsed.title,
     elementCount: parsed.count ?? elements.length,
     elements: lines
@@ -308,7 +349,12 @@ async function executeBrowserClick(
     target.executeJavaScript(`${CLICK_SCRIPT}(${JSON.stringify(selector)})`)
   )
   const parsed = parseWebviewJson<{ error?: string; tag?: string; text?: string }>(raw)
-  if (parsed.error) throw new Error(parsed.error)
+  if (parsed.error) {
+    // T-263（BUG-3）：页面漂走了的时候，报「选择器写错了」会把排查方向带偏。
+    // 附上**当前真实 URL**，一眼就能看出是不是页面换了。
+    const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
+    throw new Error(`${parsed.error} (current page: ${live.url || 'unknown'})`)
+  }
   await new Promise((resolve) => setTimeout(resolve, 300))
   return encodeStructuredToolResult({
     success: true,
@@ -350,15 +396,29 @@ async function executeBrowserScroll(
   const webview = await ensureAttachedWebview(ctx)
   const direction = (input.direction as string) || 'down'
   const amount = typeof input.amount === 'number' ? input.amount : 0
+  // T-263（BUG-6 / BUG-8）：
+  //   BUG-8：`${amount} || window.innerHeight` 里 `0` 是 falsy —— 但 0 本身
+  //          就不该被当成「没传」。改成在 JS 里显式判 `null/undefined`。
+  //   BUG-6：`scrollBy` 在带 `scroll-behavior: smooth` 的站点上是**动画**，
+  //          紧跟着读 `scrollY` 读到的是滚动**前**的值（实测 0→实际 956）。
+  //          两种修法：强制 `behavior: 'instant'`，或等一帧再读。
+  //          这里两个都做 —— `instant` 让行为确定，`await` 两帧保证拿尾值。
   const raw = await runWebviewCommand(webview, 'scroll page', (target) =>
     target.executeJavaScript(`
       (function() {
-        var amt = ${amount} || window.innerHeight
-        window.scrollBy(0, ${direction === 'up' ? '-' : ''}amt)
-        return JSON.stringify({
-          scrollY: Math.round(window.scrollY),
-          scrollHeight: document.documentElement.scrollHeight,
-          viewportHeight: window.innerHeight
+        var amt = ${Number.isFinite(amount) && amount > 0 ? amount : 'null'}
+        if (amt === null) amt = window.innerHeight
+        window.scrollBy({ top: ${direction === 'up' ? '-' : ''}amt, behavior: 'instant' })
+        return new Promise(function(resolve) {
+          requestAnimationFrame(function() {
+            requestAnimationFrame(function() {
+              resolve(JSON.stringify({
+                scrollY: Math.round(window.scrollY),
+                scrollHeight: document.documentElement.scrollHeight,
+                viewportHeight: window.innerHeight
+              }))
+            })
+          })
         })
       })()
     `)
@@ -422,9 +482,10 @@ async function executeBrowserEvaluate(
   if (parsed.error) {
     throw new Error(parsed.stack ? `${parsed.error}\n${parsed.stack}` : parsed.error)
   }
+  const live = await readLiveLocation(webview as WebviewWithLiveLocation, ctx)
   return encodeStructuredToolResult({
     success: true,
-    url: useUIStore.getState().getBrowserState(ctx.sessionId).url,
+    url: live.url,
     resultType: parsed.result?.type,
     result: parsed.result?.value
   })

@@ -45,6 +45,33 @@ async function runWebviewCommand<T>(
   return isPromiseLike<T>(result) ? await result : result
 }
 
+/**
+ * 等到这次导航真正落定（T-263，修 BUG-2 / BUG-3 的根因）。
+ *
+ * ## 原来的写法为什么会让页面「漂移」
+ *
+ * 老实现只做一件事：挂上 `did-stop-loading` 监听，谁先来就 resolve。
+ * 但 `waitForLoad` 是在**发起导航之前**挂的，而此刻可能还残留着
+ * **上一次**加载的 `did-stop-loading`（尤其是刚 goto 完、页面还在跑子资源
+ * 的时候）。那一发一到就立刻放行 ⇒ 后续脚本跑在**旧页面**上 ⇒
+ * 实测出现过「回执说在 github、脚本实际跑在 example.com」。
+ *
+ * ## 现在怎么判
+ *
+ * 两个条件**同时**成立才算落定：
+ *   1. 收到 `did-start-loading`（确认这次导航真的启动了，旧事件被跳过）；
+ *   2. 之后收到 `did-stop-loading` / `did-fail-load`。
+ *
+ * 只靠 (1) 不够：SPA 站点的锚点跳转只有 `did-navigate-in-page`。
+ * 只靠 (2) 就是原来的 bug。
+ *
+ * ## 超时行为没变
+ *
+ * 超时仍然 resolve（不 reject）—— 调用方的语义是「尽力等一下再操作」，
+ * 抛出去会让一次慢加载变成工具失败，agent 会重试，更糟。
+ * 但此时会打一条 warn：**超时放行是页面漂移的另一个来源**，
+ * 真遇到了得能从日志里看出来。
+ */
 async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<void> {
   return new Promise<void>((resolve) => {
     if (!isWebviewConnected(webview)) {
@@ -53,21 +80,42 @@ async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<
     }
 
     let resolved = false
+    let started = false
     const timers: { timeout?: number; detach?: number } = {}
-    const done = (): void => {
-      if (resolved) return
-      resolved = true
+    const cleanup = (): void => {
       if (timers.timeout !== undefined) window.clearTimeout(timers.timeout)
       if (timers.detach !== undefined) window.clearInterval(timers.detach)
-      webview.removeEventListener('did-stop-loading', done)
-      webview.removeEventListener('did-fail-load', done)
+      webview.removeEventListener('did-start-loading', onStart)
+      webview.removeEventListener('did-stop-loading', onStop)
+      webview.removeEventListener('did-fail-load', onStop)
+    }
+    const done = (reason: string): void => {
+      if (resolved) return
+      resolved = true
+      if (reason === 'timeout') {
+        console.warn(
+          `[browser] waitForLoad 超时 ${timeoutMs}ms（started=${started}），` +
+            '放行后脚本可能跑在旧页面上'
+        )
+      }
+      cleanup()
       resolve()
     }
-    webview.addEventListener('did-stop-loading', done)
-    webview.addEventListener('did-fail-load', done)
-    timers.timeout = window.setTimeout(done, timeoutMs)
+    const onStart = (): void => {
+      started = true
+    }
+    const onStop = (): void => {
+      // 没等到 `did-start-loading` 就来的 stop 是**上一次**的残留，跳过。
+      if (!started) return
+      done('loaded')
+    }
+
+    webview.addEventListener('did-start-loading', onStart)
+    webview.addEventListener('did-stop-loading', onStop)
+    webview.addEventListener('did-fail-load', onStop)
+    timers.timeout = window.setTimeout(() => done('timeout'), timeoutMs)
     timers.detach = window.setInterval(() => {
-      if (!isWebviewConnected(webview)) done()
+      if (!isWebviewConnected(webview)) done('detached')
     }, 100)
   })
 }

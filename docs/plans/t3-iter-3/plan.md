@@ -448,3 +448,39 @@ agent 就能把 `~/.ssh/id_rsa` 当图片发到群里。
 ⇒ WER 在本机不可依赖，自带落盘是唯一路径。
 
 `0xC0000374` 走 `RaiseFailFastException`，panic hook 和 SEH filter **都接不住**，机制上无解。
+
+---
+
+## 5. 内置浏览器 10 项缺陷（2026-11-11 晚）
+
+用户跑完 dev 实测，一次性报了 10 条浏览器工具缺陷。详细结论见
+[`requirements/T-263.md`](requirements/T-263.md)。
+
+| 需求 | 内容 | 状态 |
+|---|---|---|
+| **T-263** | 浏览器工具 10 项缺陷（BUG-1 ~ BUG-10） | ✅ **已实施**，待 dev 复核 |
+
+**关键判断：10 条不是 10 个 bug，是 4 个根因家族。**
+
+| 家族 | 条目 | 共同点 |
+|---|---|---|
+| A. 通道根本没实现 | BUG-1 | `capturePage` 是 Electron API，shim 里没有 |
+| B. 回执取导航前的快照 | BUG-2/4/5/6/7 | 全在信渲染层 store 的**乐观值** |
+| C. 脚本与页面不同步 | BUG-3/8 | `waitForLoad` 放行太早 + `amount` 被 `\|\|` 吞掉 |
+| D. 契约没写清楚 | BUG-9/10 | 参数名不可发现；懒加载图取错属性 |
+
+**最值得记的一条**：`openBrowserTab(url)` 是乐观更新 —— 导航**还没发生**就把
+store 的 url 改成了目标值。任何「回执读 store」的写法都会在
+「重定向 / 导航失败 / 标题异步到达」这三种情况下报错误信息，
+而且错误是**自相矛盾**的那种（url 写 github、title 写 Example Domain）。
+修法是回执一律现问壳（`getLiveLocation` → `pane:nav-state`）。
+
+**第二值得记的**：`waitForLoad` 原来在**发起导航之前**挂监听，只认
+`did-stop-loading`。上一次加载的残留事件一到就放行 ⇒ 后续脚本跑在旧页面上。
+这是 BUG-2「页面漂移」的直接根因，也是 BUG-3「明明存在却报找不到」的来源。
+修法：必须**先见到 `did-start-loading` 再见到 `did-stop-loading`** 才算落定。
+
+**第三**：`page-title-updated` 是壳的另一条回调，与 `did-finish-load`
+**谁先到没有保证**。所以标题不能等事件 —— 在 emit 之前先同步问一次
+`ICoreWebView2::DocumentTitle`。
+

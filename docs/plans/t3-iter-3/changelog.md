@@ -3678,3 +3678,72 @@ process.status = 'error'
 都属方向性选择，按规矩先问，不自己拍。
 
 
+
+---
+
+## 12:40 T-258 探针假阴性：/@fs/ 路径导入拿到第二份 store
+
+**产品没有缺陷。这一轮是我的量具坏了。**
+
+### 假象
+
+排查右面板时拿到一组"铁证"：store ightPanelOpen=true、RightPanel fiber 的
+hook #15 是 alse、DOM inline width: 0px、React props style.width 也是  。
+干净 Page.reload 后重测，照样复现。
+
+按这条证据链，结论只能是"订阅断了"。我差点去改 RightPanel.tsx。
+
+### 分叉
+
+用三个路径 import() 同一个文件：
+
+| 路径 | 与第一个同实例 |
+|---|---|
+| /@fs/D:/.../ui-store.ts | true |
+| /src/stores/ui-store.ts | **false** |
+| /@fs/D:/.../ui-store.ts?v=1 | **false** |
+
+**组件用的是第二个。** 换过去之后：
+
+| 阶段 | store | hook #15 | DOM |
+|---|---|---|---|
+| 初始 | false | false | width: 0px |
+| setRightPanelOpen(true) | true | true | **width: 384px** |
+
+三者同步翻转。右面板从来没坏。
+
+### 为什么
+
+ite.renderer.config.mts 里 oot = src/renderer、别名 @renderer -> src/renderer/src。
+应用写 import { useUIStore } from '@renderer/stores/ui-store'，Vite 归一成一个 module id；
+我写 /@fs/D:/claw/.../ui-store.ts，Vite 当成**另一个** id，源码求值两次 ⇒
+两个独立 zustand store。我操作 A，组件订阅 B。
+
+sameInstance: false 不是缺陷证据，是**探针 bug 的指纹**。
+
+### 判据（写死）
+
+探针 import() 的路径只要和应用源码写法不一致，必须先证明拿到同一份：
+先在探针内部造一次**已知会成功**的变化，确认 DOM 真的跟着动，再开始测量。
+?v=1 这类 cache-bust 参数**永远**造新实例，只能验同源、不能拿来操作状态。
+
+### 顺带确认（干净壳，PID 33448）
+
+| 探针 | 结果 |
+|---|---|
+| <wishful-webview> 六个事件 | did-finish-load **264 ms**，整轮 770 ms |
+| BrowserNavigate goto（面板开着） | **149 ms** success:true |
+| 同上，面板先关掉（后台） | **149 ms** success:true |
+
+⇒ T-256 的修复确实生效，浏览器工具不再吃满 30 s 兜底。
+
+### 环境坑
+
+排查开头 CDP 9334 连得上、Page.reload 也成功，但 Get-Process wishful-work 是空的 ——
+端口被**孤立的 msedgewebview2（PID 34940）**占着，主进程早退了。
+判断壳活着要看 
+etstat 的 LISTENING 进程名，不是 CDP 通不通。
+
+### 产出
+
+docs/browser-tool-investigation-2026-11-11.md、equirements/T-258.md。

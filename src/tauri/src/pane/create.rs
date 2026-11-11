@@ -55,7 +55,7 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     let app_for_window = app.clone();
 
     let label = format!("pane-{id}");
-    let builder = tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(parsed))
+    let mut builder = tauri::webview::WebviewBuilder::new(&label, tauri::WebviewUrl::External(parsed))
         // 面板里的一切导航都放行：这是用户自己的浏览器。
         // 与主窗口的 `nav::decide`（挡外链）是两套语义，别合并。
         .on_navigation(move |nav_url| {
@@ -92,7 +92,26 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
         })
         .on_document_title_changed(move |_webview, title| {
             emit_pane_event(&app_for_title, &id_for_title, "page-title-updated", json!({ "title": title }));
-        });
+        })
+        // 与主窗口共享同一个 WebView2 用户数据目录（T-249）。
+        //
+        // 不设的话 Tauri 会回落到 `app_local_data_dir()` =
+        // `%LOCALAPPDATA%\com.wishfulwork.desktop`，而主窗口用的是
+        // `<数据目录>\webview\EBWebView` —— **两个不同的 user data folder
+        // 就是两套完整的浏览器进程组**。实测：建第一个 pane 就多出 6 个进程 /
+        // 303 MB（browser + gpu + network + storage + crashpad + renderer），
+        // 后续每个只加 1 个进程 / 52 MB。
+        //
+        // 同一个坑 `clipboard_window.rs:75-99` 已经踩过一遍，那里写着
+        // 「隔离数据目录就废了」。pane 这里是同一个错。
+        .data_directory(state.data_dir.join("webview"));
+
+    // 参数也必须与主窗口一致：同目录 + 参数漂移 ⇒ `HRESULT(0x8007139F)`，
+    // 面板直接建不出来，日志里只有一句看不懂的「组或资源的状态不是执行请求
+    // 操作的正确状态」。SSoT 在 `webview_env.rs`，别在这里自己拼。
+    if let Some(args) = crate::webview_env::additional_browser_args() {
+        builder = builder.additional_browser_args(&args);
+    }
 
     let webview = window
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width, height))

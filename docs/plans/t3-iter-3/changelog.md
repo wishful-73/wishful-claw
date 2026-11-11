@@ -5,6 +5,90 @@
 
 ---
 
+## 17:50 T-269 / T-270 验收实测：量具进仓，粘贴块退格三场景全过
+
+本轮**不新增修复**，只做一件之前没做的事：把「已验证」从嘴上落到量具上。
+
+### 为什么之前不算验过
+
+T-269 / T-270 的验收列写的是「CDP 实测待 dev 重编」。等 dev 编完了，那几份
+临时探针还躺在 `.wishful-claw/notes/`，名字叫 `probe-t269-bs5.mjs` /
+`probe-t270-hints.mjs` —— 一次性文件，下次想复验就得重写一遍。
+用户明确说过「不能老是认错又犯错」，所以这轮把它们**移进 `scripts/probes/` 改名**，
+变成能反复跑、有退出码的量具。
+
+| 原文件 | 新位置 | 判据 |
+|---|---|---|
+| `.wishful-claw/notes/probe-t269-bs5.mjs` | `scripts/probes/paste-chip-backspace-basic.mjs` | 五场景（手工摆光标） |
+| `.wishful-claw/notes/probe-t269-bs6.mjs` | `scripts/probes/paste-chip-backspace.mjs` | 三场景（真实交互） |
+| `.wishful-claw/notes/probe-t269-verify.js` | `scripts/probes/paste-block-verify.js` | 粘贴折叠五场景 |
+| `.wishful-claw/notes/probe-t270-hints.mjs` | `scripts/probes/browser-identity.mjs` | 身份一致性，退出码 0/1/2 |
+
+### T-269 用户那条路径补验：`paste-chip-backspace.mjs`
+
+基础探针是**手工 `setStartAfter(chip)`** 摆光标的，而用户报的是
+「打字 → 换行 → 粘贴 → 退格」——多一个 `<br>`，光标也是编辑器自己放的。
+两者验的不是同一个入口，所以另写一份**全程只走 `execCommand` / `dispatchEvent`、
+不碰 selection** 的：
+
+| 场景 | 结果 |
+|---|---|
+| F1 打字 → 回车 → 粘贴 → 退格一次 | chip 归零，DOM 空 ✅ |
+| F2 同上再打 `XX` 后退格三次 | chip 归零 ✅ |
+| F3 粘贴完连按两次退格 | 第一次即归零 ✅ |
+
+三场景 PASS，退出码 0。**用户 15:35 那条在当前包里已不可复现。**
+
+F1 的落点值得记：粘贴后光标 `startContainer` 是**元素节点**、`offset=2`、
+`prevSibling=null` —— 块后面那个空文本节点。基础探针手工摆的恰好也是这个位置，
+所以两份探针结论一致，但它们各自覆盖的入口不同，不能互相代替。
+
+### T-270 身份一致性补三条实测（`browser-identity.mjs`）
+
+加了个 `edge` 预设，专门钉 dev 回执里的 **BUG-A**（关模拟后 UA 变 Chrome、
+brands 还报 Edge 的缝合身份）。三种身份实测：
+
+| 预设 | 页面 UA | 页面 brands | 服务端 `Sec-CH-UA` | 结论 |
+|---|---|---|---|---|
+| android 14 | 一致 | `Chromium 120 / Google Chrome 120` | 同 brands，**无 WebView2** | PASS |
+| ios 16.6 Safari | 一致 | `[]` | **空**（头都不发） | PASS |
+| edge 145（关模拟） | 一致，带 `Edg/145` | `Microsoft Edge 145` | 同 brands | PASS |
+
+**量具自身三个坑**（都已踩过并写进文件头，免得下次重来）：
+
+1. `about:blank` **不是安全上下文**，`navigator.userAgentData` 压根不存在 ——
+   第一版探针拿它验 hints，得到的是假阴性（`brands: null`）。
+   所以起一个 `127.0.0.1` 服务（localhost 算 potentially trustworthy origin）。
+2. **`spawnSync` 会阻塞本进程 event loop**，本地 HTTP 服务再不 accept，
+   页面一直加载中 ⇒ 取值全超时。必须用异步 `spawn`。
+3. `wishful-webview` 没有 `src` 就**不建窗**（`__tick` 里 `!this.__url` 早退），
+   漏设 `src` 会拿到 `created:false` 的假阴性。
+
+### 顺带核对：回执里「次一级」四条在源码里的状态
+
+dev 13:45 那份回执的其余条目，逐条对源码：
+
+| 条目 | 状态 |
+|---|---|
+| 截图口径 369×956 vs 实际 576×1434 | 已修：`capture_png` 直接读 PNG IHDR，与图自身同源 |
+| Evaluate 漏 `return` 静默 null | 已修：`resultType==='undefined'` 时把「可能漏了 return」写进回执文本 |
+| 冷启动截图 `pane 不存在: wv-1` | 已修：`waitForNativePane` 改走 `pane:state` 的 `exists` 字段 |
+| `Element not found` 不带上下文 | 已修：Click / GetContent 统一走 `describeElementMiss` |
+| BUG-B 并发 goto 回执串台 | 已修：`serializeNavigation` 按会话串行化 |
+
+### 未定案的一条
+
+**「必须先 Ctrl+C 才能粘贴」**没查出来（用户 15:05：先复制、过去粘贴；
+已经做过其它操作就正常）。它与 T-266 剪贴板抢锁同片区域，但 T-266 的
+「序列号闸 + 150 ms 静默期」只在**窗口内**那条时间线上生效；
+「切出去复制 → 切回来粘贴」跨的是进程级焦点与输入法状态，机制不同。
+本轮只登记（**T-271**），**不盲改** —— 改错会把已经修好的 T-266 又吵醒。
+
+**验收**：`check:mojibake` ✅ 2765 文件｜`check:script-tracking` ✅ 16/16｜
+`typecheck:web` ✅｜`paste-chip-backspace` ✅ 三场景｜`browser-identity` ✅ 三预设。
+
+---
+
 ## 17:20 T-270 浏览器身份撕裂收尾：冷启动 hints / Safari 品牌 / SetDevice / Scroll 量具
 
 **A1 的根因不是 T-265 想的那条。** T-265 判的是「`SetUserAgent` 只改字符串

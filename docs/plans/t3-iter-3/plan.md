@@ -484,3 +484,22 @@ store 的 url 改成了目标值。任何「回执读 store」的写法都会在
 **谁先到没有保证**。所以标题不能等事件 —— 在 emit 之前先同步问一次
 `ICoreWebView2::DocumentTitle`。
 
+
+## 6. 内置浏览器 / 输入框验收量具（2026-11-11 17:50）
+
+本轮**不新增修复**，把已经写过的一次性探针变成可复跑的量具，
+并补验了两条用户实报的路径。详细结论见 changelog「17:50」那条。
+
+| 量具 | 用途 | 退出码 |
+|---|---|---|
+| scripts/probes/browser-identity.mjs [android\|ios\|edge] | 内置浏览器 UA 与 client hints 必须同源 | 0 = 全过 / 1 = 有 FAIL / 2 = CDP 不通 |
+| scripts/probes/paste-chip-backspace.mjs | 用户原路径「打字→换行→粘贴→退格」 | 0 = 三场景全过 |
+| scripts/probes/paste-chip-backspace-basic.mjs | chip 前后兄弟边界的五种摆法 | 0 = 全对 |
+| scripts/probes/paste-block-verify.js | 长文本粘贴折叠成块 | 0 = 五场景全过 |
+
+| 需求 | 内容 | 状态 |
+|---|---|---|
+| **T-269** | 粘贴块退格删除 | ✅ 三场景实测通过（用户 15:35 那条已不可复现） |
+| **T-270** | 浏览器身份撕裂 | ✅ 三种身份（android / ios / edge）实测全过，含 BUG-A |
+| **T-271** | 跨进程回来后首次 Ctrl+V 无反应 | ⏸ 已登记，**未修**：时间线与 T-266 不同，先量三条数据再动 |
+

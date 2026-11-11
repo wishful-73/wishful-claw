@@ -3299,3 +3299,77 @@ agent 一直计时 → 主窗体重建失败黑屏。
 
 - `wire` 积压是否归零（要求长链 10 次 eval 后不增长）
 - T-247（`0xc0000374`）是否受影响 —— **不能假设**，得壳长跑 + 用户真用内置浏览器
+
+---
+
+## 11:05 内置浏览器两刀：pane 共享 UDF（T-249）+ 崩溃终于有日志（T-247）
+
+两件事都从「主窗体黑屏、只剩浏览器亮」这条现象挖出来，但挖下去发现是
+**两个不同的问题**，之前一直混着。
+
+### T-249：一个 pane 白烧 6 个进程 / 303 MB
+
+`pane:create` 从来没设 `data_directory`，Tauri 在 Windows 上兜底到
+`%LOCALAPPDATA%\com.wishfulwork.desktop`（`tauri-2.12.5/src/manager/webview.rs:559-565`）。
+后果两个：
+
+1. 那个目录跟主窗口的 `<data_dir>/webview/EBWebView` 不同 ⇒ **多一整套 WebView2 进程组**
+2. **dev 和正式版共用这个兜底目录** ⇒ 数据目录的隔离是假的
+
+而 `webview_env.rs:23-25` 原来写的是「内置浏览器分区各有自己的 data_directory，为的是
+登录态不串」—— **那句话从来就没成立过**。
+
+改法：`pane/create.rs` 的 builder 补 `.data_directory(<主窗口 UDF>)` + `additional_browser_args`
+（只补目录不补参数会撞 `0x8007139F`）。
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 建第 1 个 pane | **+6 进程 / +302.9 MB** | **+1 进程 / +21.8 MB** |
+| 建第 2、3 个 | +1 / +52 MB（共享同一套） | 同左 |
+| close 之后 | 完全回收 | 完全回收（受控实验 `wv` 6→5） |
+
+**放弃了「独立分区」**：Electron 能用 `partition` 做「同进程不同存储」，WebView2 没等价物
+—— UDF 就是环境边界，独立存储必然 = 独立进程组。要隔离就得把那 300 MB 付回去，权衡写进
+`webview_env.rs` 和 `T-249.md §三之二`，回退点也留了。
+
+### T-247：崩在 `msedge.dll` 的 browser 进程，不是我们的代码
+
+Crashpad 翻出真实现场（`~/.wishful-work-dev/webview/EBWebView/Crashpad/reports/`，11.1 MB
+dump + `watson_metadata`）：
+
+```
+ApplicationName=msedgewebview2.exe   ModuleName=msedge.dll
+ModuleOffset=184127883               ProcessType=browser
+SubCode=0xc0000005                   WV_V=1.0.6
+```
+
+三件事：
+
+1. **`ProcessType=browser`** —— 死的是 browser 进程，挂在它下面的 renderer / GPU 全没。
+   这就是黑屏的机制，跟渲染层代码无关。
+2. **崩在 `msedge.dll`** —— WebView2 运行时自己的 AV，不是 `wishful-work.exe`。
+3. **`0xc0000005` ≠ 08:50 那次 `0xC0000374`** —— 那是壳进程的堆损坏，完全两回事。
+
+**为什么当时「只剩浏览器还亮」**：pane 挂在另一套 UDF（T-249 之前的兜底目录），browser
+进程不是同一个，所以它活着。顺带一个反讽 —— T-249 共享 UDF 之后 pane 也会跟着一起崩，
+这正是那条权衡里的唯一实质损失。
+
+这条时间线跟 T-245 严丝合缝：09:31:48 全部 `msedgewebview2` 重建、`wire=266` 积压、
+09:32:12 dump 落盘。T-245 修了首调用超时能大幅减少这种堆积，但**不能宣称能杜绝
+`msedge.dll` 里的 AV**。
+
+### 崩溃不再只能事后翻 dump
+
+新增 `src/tauri/src/webview_watch.rs`，挂 `ICoreWebView2::add_ProcessFailed`，主窗口和每个
+内置浏览器面板都装。崩的瞬间写一行：
+
+```
+[crash] [webview2] 进程失败 kind=BROWSER_PROCESS_EXITED(7) exitCode=0xC0000005 —— browser 进程没了，整个 WebView 报废，窗口会黑屏
+```
+
+**只观测不自愈**：renderer 崩了不自动 `Reload()` —— 输入框里没发出去的草稿会没，
+而 WebView2 自己会重建 renderer，壳插手只会更糟。
+
+### 提交
+
+`07a336b`（T-249 权衡文档）→ `1c49228`（崩溃观测 + 两个崩溃分开记账）→ `9d53cbe`（pane 也挂）。

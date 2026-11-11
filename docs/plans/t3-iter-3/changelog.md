@@ -3454,3 +3454,77 @@ WebView2 从 509 掉到 416 —— 一开始怀疑壳崩了重启，查 PID 发�
 
 > 顺带一个副产品：**收进托盘能省 ~125 MB 壳内存 + ~93 MB WebView2** ——
 > 这比任何 GC 调优都实在。长期挂机想要省内存，让人把窗口收起来就行。
+
+## 10:49 T-254 worker 断连后不重连：死掉的「第二次」才真正要命
+
+T-253 把「断连那一刻」做完了 —— 在途请求立即失败、界面立即收到 `disconnected`。
+但**断连之后**没有任何下文，这是两个不同的问题，T-253 那篇 §五 自己写着「另立 T-254」。
+
+### 缺陷
+
+`AppState.worker` 是**不可变**的 `Arc<Worker>`：`writer` / `pending` / `child`
+全是建连时一次性定下的。读循环退出后，这套东西**再也不会被换掉**。
+
+用户感知分两段：
+
+| 时刻 | 表现 |
+|---|---|
+| worker 崩掉当下 | T-253 生效，界面收到断连通知 ✅ |
+| 之后每次点走 worker 的功能 | 写进一根已关闭的管道 ⇒ `写 pipe 失败` ❌ **永远** |
+
+必须重启整个壳才能恢复 —— 而重启会丢掉正在跑的 agent。这比「断连」本身更贵。
+
+### 判据是主仓的 `ensureStarted()`
+
+```ts
+async request(method, params, timeout) {
+  await this.ensureStarted()   // ← 每次请求都先确保连接活着
+}
+```
+
+**关键在设计语义，不在代码量**：重连是**请求驱动的惰性重连**，不是后台定时器。
+没人用的时候不 spawn 任何东西 —— 主动重试要额外处理退避、上限、失败提示，
+而惰性重连天然只有「用户真的要操作」才发生。
+
+### 改法里三处「顺序不能错」
+
+1. **`pending` / `alive` / `child` 必须每连接一份**，不能提到 `Worker` 上：
+   共用表 ⇒ 新旧读循环互相 `drain`；共用 `alive` ⇒ 旧循环把新连接标死，无限重连；
+   `child` 不跟着走 ⇒ 每次重连留一个孤儿 worker，还占着 `index.db`。
+2. **先 `ensure_conn` 再插 pending 表**：反过来，旧读循环收尾的 `drain` 会把
+   刚插进去的请求「连坐」失败 —— 明明重连成功了却报断连。
+3. **写帧后就放锁**，不要攥着锁等回包：等回包最长 180 秒，攥锁会拖死所有请求。
+
+另外 `spawn_conn` **显式重喂** `WISHFULCLAW_DATA_DIR` / `PROJECT_DIR` / `INSTANCE_KIND`。
+这条不是顺手加的：重连走同一个 `spawn_conn`，靠「父进程设过子进程自然继承」
+这个假设，重连出来的 worker 未必和首启一致 —— T-165 就是被这个假设咬的
+（prod 分支没 `set_var` ⇒ worker 落到正式库，全程静默）。
+
+顺手把 `worker.rs` 拆了（早超 500 行门禁）：`worker/pending.rs`（在途表 + 断连收尾）、
+`worker/stream.rs`（帧窥探，零状态）。`worker.rs` 只留连接生命周期。
+
+### 验证：三层，每层单独都能骗人
+
+| 层 | 判据 | 为什么不能省 |
+|---|---|---|
+| ① 断连被感知 | `early eof` + 广播 `disconnected` | 否则后面的「重连」可能是别的原因 |
+| ② 真的重连了 | `spawning worker` + `pipe 已连接`，**PID 变了** | 只看到「已连接」可能复用了旧的 |
+| ③ **重连后真能应答** | CDP `workerRequest('persona/list')` → `n:7` | 「连上了」≠「能用」 |
+
+```text
+02:49:27 [worker] pipe 读头结束: early eof
+02:49:27 [worker] worker 断连：在途请求 0 条已失败，已广播 sidecar:lifecycle=disconnected
+02:49:31 [worker] worker 连接已断开，正在重新拉起
+02:49:31 [worker] spawning worker: ...\wishful-work-worker.exe --ipc \\.\pipe\wishful-claw-18e6ddcc4c2fb9d082a8
+02:49:31 [worker] worker pipe 已连接
+```
+
+worker `21612` → `29020`，壳 PID 33448 **全程存活**。
+
+第 ③ 层最关键：`n:7` 同时证明「管道通」和「数据目录对」。只验 ①② 的话，
+一个「连上了但库里指向别处」的实现也能通过。
+
+### 没做
+
+- **没加主动健康检查**：主仓也没有。空闲时 worker 崩了就是不拉起来，等下一次操作。
+- **没加重连上限 / 退避**：惰性重连下，失败原因直接冒到界面，不会空转。

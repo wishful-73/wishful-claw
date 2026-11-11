@@ -1,6 +1,10 @@
-// 超标待拆分（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。`Worker` impl（约 123 行连接管理）、MessagePack 流解析（`skip_value` / `peek_event_name`，约 156 行）、`dispatch`（在途请求与应答配对）、`resolve_worker_path`。
-// 拆分方向：`worker/stream.rs`（skip_value / peek_event_name，纯字节处理）、`worker/pending.rs`（在途表）、`worker/locate.rs`（找可执行），本文件只留连接与读写循环。
-// 未拆原因：流解析直接操作读循环的缓冲区偏移，先把它抽成无状态函数才能搬。
+// 行数与拆分（2026-11-11，AGENTS.md §大文件拆分 第 7 条）。
+//
+// 已拆出：`worker/stream.rs`（skip_value / peek_event_name）、`worker/pending.rs`（在途表 + 断连收尾）、
+// `worker/locate.rs`（找可执行 + 端点名）。本文件只留**连接槽、请求、读循环、分发**。
+//
+// T-254 之后本文件比原来长了一点（多了一个可重连的连接槽），但这是「同一件事」——
+// 连接的生命周期就该和请求逻辑写在一起，拆开反而要跨文件读两遍才知道谁在管连接。
 //! C# worker 的 named pipe 客户端。
 //!
 //! 协议照抄 Electron 主进程 `src/main/lib/native-worker.ts`，**不做任何改动** ——
@@ -26,10 +30,26 @@
 //!   本地 channel 秒回、凡是走 worker 的一律卡住」。
 //!
 //! 换成 tokio 的 `NamedPipeClient` 之后读写走重叠 I/O，同一句柄全双工并发，问题消失。
+//!
+//! ## T-254：为什么要有一个可替换的连接槽
+//!
+//! 主仓的 `NativeWorker` 每次 `request()` 都先 `await this.ensureStarted()`，
+//! 所以 worker 挂了之后**下一次请求会把它重新拉起来**。本仓原来没有这一层：
+//! `AppState.worker` 是不可变的 `Arc<Worker>`，读循环一断，后续所有请求都在
+//! 写同一根死管道 —— 用户感知是「点什么都没反应」。
+//!
+//! 现在 `conn` 是一个 `Mutex<Option<Conn>>`：
+//!
+//! - 每个 `Conn` 自带一份**独立的**在途表和 alive 标记（新旧读循环不会互相 drain）；
+//! - 读循环退出时把 alive 置 false，下一次 `request()` 发现后**重新 spawn + 连接**；
+//! - 重连是**惰性**的：断连当下什么都不做，等第一个请求来才动 —— 与主仓一致。
+//!   主动重试要额外处理「连续失败要不要退避」，而惰性重连天然只有「用户真的要用」
+//!   才会发生，不会在 worker 一直起不来时空转重试。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,14 +63,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
 
 mod locate;
+mod pending;
 mod stream;
 
 use locate::{create_endpoint, resolve_worker_path};
+use pending::{notify_disconnected, PendingMap};
 use stream::peek_event_name;
-
-
-/// 等响应的一方：读线程解出回包就 send 唤醒。
-type PendingMap = HashMap<u64, tokio::sync::oneshot::Sender<Result<Value, String>>>;
 
 /// 事件回调：worker 主动推上来的帧（`agent/stream` 等）走这里。
 ///
@@ -65,28 +83,61 @@ type PendingMap = HashMap<u64, tokio::sync::oneshot::Sender<Result<Value, String
 /// 全量编码。有了它，`agent/stream` 这条热路径变成零重编码。
 pub type EventSink = Arc<dyn Fn(String, Value, &[u8]) + Send + Sync>;
 
-pub struct Worker {
-    /// 写半必须串起来：帧是变长、多线程并发写会撕裂字节流。
-    writer: tokio::sync::Mutex<WriteHalf<NamedPipeClient>>,
+/// 一次连接的全部家当。
+///
+/// **必须每连接一份**：`pending` 和 `alive` 跟着它一起换。共用一张在途表时，
+/// 新旧两个读循环会互相 drain 对方还没回包的请求 —— 表现是重连之后
+/// 随机报「worker 通道断开」，且查询明明有回包。
+struct Conn {
+    /// 写半。**不需要单独的锁**：所有写都发生在 `Worker::conn` 那把锁里，
+    /// 天然串行 —— 帧是变长，并发写会撕裂字节流。
+    writer: WriteHalf<NamedPipeClient>,
     pending: Arc<Mutex<PendingMap>>,
+    /// 读循环还活着吗。一旦置 false，下一次 `request()` 就会重建连接。
+    alive: Arc<AtomicBool>,
+    /// 活着就行 —— 不主动 kill；换连接/Drop 时在 `Drop` 里收尾。
+    child: Child,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // 旧连接被换掉 ⇒ 那个 worker 进程已经没有读者了，必须杀。
+        // 不杀的话每重连一次就在机器上留一个孤儿 worker（还占着 index.db）。
+        if let Err(error) = self.child.kill() {
+            log_line(&format!("回收旧 worker 进程失败: {error}"));
+        }
+    }
+}
+
+pub struct Worker {
+    /// 连接槽。`None` = 还没连过或上一次被换掉；`Some` 也可能已经死（看 `Conn::alive`）。
+    conn: tokio::sync::Mutex<Option<Conn>>,
     next_id: AtomicU64,
-    /// 活着就行 —— 不主动 kill，Drop 时由 `Child` 的默认行为收尾。
-    _child: Mutex<Child>,
-    /// 本次会话的 pipe 端点名（`\\.\pipe\wishful-claw-<pid>-<串>`）。
+    /// 启动时结算一次路径，重连时不用再找一遍（重连发生得比启动频繁）。
+    worker_path: PathBuf,
+    /// 读循环每条事件都要用，所以存在 `Worker` 上而不是跟着 `Conn` 走。
+    sink: EventSink,
+    /// 最近一次**成功**连接的端点名。
     ///
-    /// 没有 getter 就是死字段。留着它是因为排查「worker 连不上 / 连错实例」时，
-    /// 唯一能定位的就是这条字符串——机器上同时跑 Electron 版和 Tauri 版时，
-    /// 两个 worker 的 pipe 名不同，日志里没有它就分不清谁连了谁。
-    pub endpoint: String,
+    /// 排查「worker 连不上 / 连错实例」时唯一能定位的就是这条字符串 ——
+    /// 机器上同时跑 Electron 版和 Tauri 版时，两个 worker 的 pipe 名不同，
+    /// 日志里没有它就分不清谁连了谁。断连后保留旧值，方便看出「最后连的是哪根」。
+    endpoint_name: Mutex<String>,
 }
 
 impl Worker {
-    /// 当前连接的 pipe 端点名。用于诊断日志与错误文案。
-    pub fn endpoint(&self) -> &str {
-        &self.endpoint
+    /// 最近一次成功连接时的 pipe 端点名。用于诊断日志与错误文案。
+    pub fn endpoint(&self) -> String {
+        self.endpoint_name
+            .lock()
+            .map(|name| name.clone())
+            .unwrap_or_default()
     }
 
     /// 启动 worker 并连上 pipe。`event_sink` 会被读任务长期调用。
+    ///
+    /// 首连失败**必须**冒泡出去：`boot_worker` 会把窗口照常开出来并显示「连接失败」，
+    /// 比一个连不上还假装正常的界面强。
     pub fn start(event_sink: EventSink) -> Result<Arc<Self>, String> {
         let worker_path = resolve_worker_path().ok_or_else(|| {
             format!(
@@ -94,11 +145,108 @@ impl Worker {
                 crate::brand::WORKER_EXE_NAME
             )
         })?;
+
+        let worker = Arc::new(Self {
+            conn: tokio::sync::Mutex::new(None),
+            next_id: AtomicU64::new(1),
+            worker_path,
+            sink: event_sink,
+            endpoint_name: Mutex::new(String::new()),
+        });
+
+        // setup() 是同步上下文，这里借 Tauri 的 runtime 把异步连接跑完。
+        let worker_for_boot = Arc::clone(&worker);
+        tauri::async_runtime::block_on(async move {
+            let mut slot = worker_for_boot.conn.lock().await;
+            worker_for_boot.ensure_conn(&mut slot).await
+        })?;
+
+        Ok(worker)
+    }
+
+    /// 发一个请求并等响应。`params` 必须是 MessagePack 的 Map（worker 侧按对象解析）。
+    ///
+    /// 连接不可用时（首次没连上、或读循环已经退出）会**先重连再发** —— 这就是
+    /// 主仓 `ensureStarted()` 的等价物。断连后不会主动重试：用户不发请求，
+    /// 就没有理由每 5 秒去 spawn 一个起不来的进程。
+    pub async fn request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        // 先在锁外把帧编好：编码失败没道理占着连接锁。
+        let frame = encode_request(id, method, params)?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        // 插表**必须在拿到活连接之后**：读循环一退出会把表里剩下的全部叫醒，
+        // 先插后连的话，这条刚插进去的请求会被上一代的收尾「连坐」。
+        let pending = {
+            let mut slot = self.conn.lock().await;
+            self.ensure_conn(&mut slot).await?;
+            let Some(conn) = slot.as_mut() else {
+                return Err(format!("worker 不可用: {method}"));
+            };
+            let pending = Arc::clone(&conn.pending);
+            {
+                let mut map = pending.lock().map_err(|_| "pending 表被毒化".to_string())?;
+                map.insert(id, tx);
+            }
+
+            if let Err(e) = conn.writer.write_all(&frame).await {
+                discard_pending(&pending, id);
+                conn.alive.store(false, Ordering::SeqCst);
+                return Err(format!("写 pipe 失败: {e}"));
+            }
+            if let Err(e) = conn.writer.flush().await {
+                discard_pending(&pending, id);
+                conn.alive.store(false, Ordering::SeqCst);
+                return Err(format!("flush pipe 失败: {e}"));
+            }
+            // 锁在这里释放：等回包期间不能让别的请求排在这把锁后面。
+            pending
+        };
+
+        match tokio::time::timeout(timeout.unwrap_or(DEFAULT_TIMEOUT), rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(format!("worker 通道断开: {method}")),
+            Err(_) => {
+                discard_pending(&pending, id);
+                Err(format!("worker 请求超时: {method}"))
+            }
+        }
+    }
+
+    /// 确保槽里是一个**活**连接，否则重建。调用方必须持有 `conn` 锁。
+    async fn ensure_conn(&self, slot: &mut Option<Conn>) -> Result<(), String> {
+        let alive = slot
+            .as_ref()
+            .is_some_and(|conn| conn.alive.load(Ordering::SeqCst));
+        if alive {
+            return Ok(());
+        }
+        if slot.is_some() {
+            log_line("worker 连接已断开，正在重新拉起");
+        }
+        // 先丢掉旧的（`Drop` 里会 kill 掉那个已经没有读者的 worker 进程）。
+        *slot = None;
+        *slot = Some(self.spawn_conn().await?);
+        Ok(())
+    }
+
+    /// 起一个 worker 进程并连上它的 pipe。
+    async fn spawn_conn(&self) -> Result<Conn, String> {
         let endpoint = create_endpoint();
+        let worker_path = &self.worker_path;
 
-        log_line(&format!("spawning worker: {} --ipc {}", worker_path.display(), endpoint));
+        log_line(&format!(
+            "spawning worker: {} --ipc {}",
+            worker_path.display(),
+            endpoint
+        ));
 
-        let mut cmd = Command::new(&worker_path);
+        let mut cmd = Command::new(worker_path);
         cmd.arg("--ipc")
             .arg(&endpoint)
             .current_dir(worker_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
@@ -117,6 +265,9 @@ impl Worker {
         // 现在从本进程环境读回来再显式 env 一次：值仍来自 main.rs 的统一结算点，
         // 但「worker 到底拿到了什么」在这一行是一目了然的，不用跨文件推断。
         // 缺了就记一条 —— 宁可日志吵，也不要静默落到别的库上。
+        //
+        // 重连走的也是这里，所以**重连出来的 worker 与首次启动环境完全一致**，
+        // 不会出现「重启后忽然连到正式库」这种事。
         for key in [
             "WISHFULCLAW_DATA_DIR",
             "WISHFULCLAW_PROJECT_DIR",
@@ -136,72 +287,51 @@ impl Worker {
             .spawn()
             .map_err(|e| format!("启动 worker 失败: {e}"))?;
 
-        // setup() 是同步上下文，这里借 Tauri 的 runtime 把异步连接跑完。
-        let client = tauri::async_runtime::block_on(connect(&endpoint))?;
+        let client = match connect(&endpoint).await {
+            Ok(client) => client,
+            Err(e) => {
+                // 连不上要把它收掉，否则这个进程会在后台一直等一根没人连的管子。
+                let mut child = child;
+                let _ = child.kill();
+                return Err(e);
+            }
+        };
         let (reader, writer) = tokio::io::split(client);
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
+        let alive = Arc::new(AtomicBool::new(true));
 
         // ── 读任务：切帧 → 响应唤醒 pending / 事件交给 sink ──
-        let pending_for_reader = Arc::clone(&pending);
-        let sink_for_reader = Arc::clone(&event_sink);
-        tauri::async_runtime::spawn(async move {
-            read_loop(reader, pending_for_reader, sink_for_reader).await;
-        });
+        {
+            let pending_for_reader = Arc::clone(&pending);
+            let sink_for_reader = Arc::clone(&self.sink);
+            let alive_for_reader = Arc::clone(&alive);
+            tauri::async_runtime::spawn(async move {
+                read_loop(reader, pending_for_reader, sink_for_reader, alive_for_reader).await;
+            });
+        }
 
+        if let Ok(mut name) = self.endpoint_name.lock() {
+            *name = endpoint;
+        }
         log_line("worker pipe 已连接");
 
-        Ok(Arc::new(Self {
-            writer: tokio::sync::Mutex::new(writer),
+        Ok(Conn {
+            writer,
             pending,
-            next_id: AtomicU64::new(1),
-            _child: Mutex::new(child),
-            endpoint,
-        }))
+            alive,
+            child,
+        })
     }
+}
 
-    /// 发一个请求并等响应。`params` 必须是 MessagePack 的 Map（worker 侧按对象解析）。
-    pub async fn request(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Option<Duration>,
-    ) -> Result<Value, String> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-
-        {
-            let mut pending = self.pending.lock().map_err(|_| "pending 表被毒化".to_string())?;
-            pending.insert(id, tx);
-        }
-
-        let frame = encode_request(id, method, params)?;
-        {
-            let mut writer = self.writer.lock().await;
-            if let Err(e) = writer.write_all(&frame).await {
-                if let Ok(mut p) = self.pending.lock() {
-                    p.remove(&id);
-                }
-                return Err(format!("写 pipe 失败: {e}"));
-            }
-            if let Err(e) = writer.flush().await {
-                if let Ok(mut p) = self.pending.lock() {
-                    p.remove(&id);
-                }
-                return Err(format!("flush pipe 失败: {e}"));
-            }
-        }
-
-        match tokio::time::timeout(timeout.unwrap_or(DEFAULT_TIMEOUT), rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(format!("worker 通道断开: {method}")),
-            Err(_) => {
-                if let Ok(mut p) = self.pending.lock() {
-                    p.remove(&id);
-                }
-                Err(format!("worker 请求超时: {method}"))
-            }
-        }
+/// 把一条还没等到回包的请求从表里摘掉。
+///
+/// 摘不到不算错：读循环可能已经把它 drain 走并叫醒过（那条路径会 send 一个 Err），
+/// 这时 `oneshot` 的另一端已经收到了结果，这里再来一次是空操作。
+fn discard_pending(pending: &Arc<Mutex<PendingMap>>, id: u64) {
+    if let Ok(mut map) = pending.lock() {
+        map.remove(&id);
     }
 }
 
@@ -230,6 +360,7 @@ async fn read_loop(
     mut reader: ReadHalf<NamedPipeClient>,
     pending: Arc<Mutex<PendingMap>>,
     sink: EventSink,
+    alive: Arc<AtomicBool>,
 ) {
     let mut header = [0u8; FRAME_HEADER_BYTES];
     loop {
@@ -252,54 +383,9 @@ async fn read_loop(
     }
 
     // 循环退出 = worker 那头没了（进程崩、管道被关、帧长度异常）。
+    // 顺序：先标死让下一次 `request()` 知道要重连，再唤醒在途请求 + 通知界面。
+    alive.store(false, Ordering::SeqCst);
     notify_disconnected(&pending, &sink);
-}
-
-/// worker 断连后的收尾：唤醒在途请求 + 广播 `sidecar:lifecycle`。
-///
-/// ## 为什么两件事都必须做
-///
-/// **① 在途请求不唤醒，界面就会「点什么都没反应，三分钟后一起报错」。**
-/// `request()` 只靠 `oneshot` 或自身超时叫醒，而 `DEFAULT_TIMEOUT` 是 180 秒。
-/// 读循环一断，那些 `tx` 就再也没人会 send —— 每条请求都得自己耗满超时。
-///
-/// **② 不广播 `sidecar:lifecycle`，右侧的 spinner 会永远转下去。**
-/// 渲染端 `App.tsx` 收到 `disconnected` 才会调 `abortOrphanedSubAgents()`
-/// 把还挂着「工作中」的子 agent 收敛为 aborted（主仓 S-191 的口径）。
-///
-/// 而这条路在本仓**此前从来没通过**：`events.rs` 的 `MESSAGEPACK_EVENTS`
-/// 名单里有 `sidecar:lifecycle`，渲染层两处都在订阅，壳侧却**没有任何一处
-/// emit 过它**（`git grep 'sidecar:lifecycle' -- src/tauri/src` 只命中名单
-/// 本身和渠道注释）。名单里挂着但没有发送方，比没列进去更坏 ——
-/// 它让人以为这条链是通的。
-///
-/// 走 `sink` 而不是直接 `app.emit`：命名规则（`:msgpack` 后缀）和
-/// `{__mpBin}` 包装都在 `boot_worker` 的 sink 里，绕过去等于再实现一遍，
-/// 迟早会漏掉一处。
-fn notify_disconnected(pending: &Arc<Mutex<PendingMap>>, sink: &EventSink) {
-    let waiting: Vec<_> = match pending.lock() {
-        Ok(mut p) => p.drain().map(|(_, tx)| tx).collect(),
-        // 表被毒化说明之前有线程 panic 在锁里。此时没人还指望被唤醒，
-        // 记一条日志就够，不要在这里再 panic 一次。
-        Err(_) => {
-            log_line("pending 表已毒化，在途请求无法唤醒");
-            Vec::new()
-        }
-    };
-    let count = waiting.len();
-    for tx in waiting {
-        let _ = tx.send(Err("worker 通道断开".to_string()));
-    }
-
-    let payload = Value::Map(vec![(
-        Value::from("params"),
-        Value::Map(vec![(Value::from("state"), Value::from("disconnected"))]),
-    )]);
-    sink("sidecar/lifecycle".to_string(), payload, &[]);
-
-    log_line(&format!(
-        "worker 断连：在途请求 {count} 条已失败，已广播 sidecar:lifecycle=disconnected"
-    ));
 }
 
 fn dispatch(body: Vec<u8>, pending: &Arc<Mutex<PendingMap>>, sink: &EventSink) {
@@ -389,118 +475,3 @@ async fn connect(endpoint: &str) -> Result<NamedPipeClient, String> {
 pub fn log_line(message: &str) {
     crate::log::log_from("worker", message);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 收下来的事件：(事件名, params.state)。
-    type Seen = Arc<Mutex<Vec<(String, String)>>>;
-
-    fn recording_sink() -> (EventSink, Seen) {
-        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
-        let seen_for_sink = Arc::clone(&seen);
-        let sink: EventSink = Arc::new(move |event: String, frame: Value, _raw: &[u8]| {
-            // 只关心 `params.state`，其它事件不参与断言。
-            let state = match &frame {
-                Value::Map(entries) => entries
-                    .iter()
-                    .find(|(k, _)| k.as_str() == Some("params"))
-                    .and_then(|(_, params)| match params {
-                        Value::Map(p) => p
-                            .iter()
-                            .find(|(k, _)| k.as_str() == Some("state"))
-                            .and_then(|(_, v)| v.as_str().map(|s| s.to_string())),
-                        _ => None,
-                    })
-                    .unwrap_or_default(),
-                _ => String::new(),
-            };
-            if let Ok(mut list) = seen_for_sink.lock() {
-                list.push((event, state));
-            }
-        });
-        (sink, seen)
-    }
-
-    /// **断连必须广播 `sidecar:lifecycle=disconnected`。**
-    ///
-    /// 这条链在本仓曾经是断的：`events.rs` 的白名单里有这个事件，渲染层
-    /// `App.tsx` / `agent-bridge.ts` 两处都在订阅，壳侧却一处都没发过。
-    /// 后果是 worker 一断，右侧面板的子 agent 卡片永远停在「工作中」。
-    ///
-    /// 判据不能只测「函数没 panic」—— 名字写错、state 写错都会「成功返回但没人认」。
-    #[test]
-    fn disconnect_broadcasts_lifecycle_event() {
-        let (sink, seen) = recording_sink();
-        let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
-
-        notify_disconnected(&pending, &sink);
-
-        let list = seen.lock().expect("seen 不该被毒化").clone();
-        assert_eq!(list.len(), 1, "断连只该广播一条事件，实际 {list:?}");
-        assert_eq!(
-            list[0].0, "sidecar/lifecycle",
-            "事件名必须是 worker 侧的 `/` 形式，交给 sink 后才会变成 `sidecar:lifecycle:msgpack`"
-        );
-        assert_eq!(
-            list[0].1, "disconnected",
-            "state 必须是 disconnected —— 渲染端只认这个字面量"
-        );
-    }
-
-    /// **断连必须唤醒所有在途请求，否则每条都要空耗 180 秒超时。**
-    ///
-    /// `request()` 的默认超时是 `DEFAULT_TIMEOUT`（180 秒）。读循环一断，
-    /// 挂在 `PendingMap` 里的 `tx` 再也没人会 send —— 用户看到的是
-    /// 「点什么都没反应，三分钟之后一起报错」。主仓 `closeWorker()`
-    /// 干的就是这件事（`for (const pending of this.pending.values()) reject`）。
-    #[test]
-    fn disconnect_fails_all_in_flight_requests() {
-        let (sink, _seen) = recording_sink();
-        let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
-
-        let mut receivers = Vec::new();
-        {
-            let mut map = pending.lock().expect("pending 不该被毒化");
-            for id in 1..=3u64 {
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                map.insert(id, tx);
-                receivers.push(rx);
-            }
-        }
-
-        notify_disconnected(&pending, &sink);
-
-        assert!(
-            pending.lock().expect("pending 不该被毒化").is_empty(),
-            "在途表必须清空，否则泄漏的 tx 会一直占着内存"
-        );
-        for (i, rx) in receivers.into_iter().enumerate() {
-            // `blocking_recv` 返回 `Result<Result<Value, String>, RecvError>`：
-            // 外层是「通道还在不在」，内层才是我们发过去的 `Err("worker 通道断开")`。
-            let got = rx.blocking_recv();
-            assert!(
-                matches!(got, Ok(Err(_))),
-                "第 {} 条在途请求必须被唤醒成 Err，实际 {got:?}",
-                i + 1
-            );
-        }
-    }
-
-    /// 断连时表本来就是空的，也必须广播 —— 壳空闲时 worker 崩掉同样要让界面知道。
-    #[test]
-    fn disconnect_broadcasts_even_with_no_in_flight() {
-        let (sink, seen) = recording_sink();
-        let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
-
-        notify_disconnected(&pending, &sink);
-
-        assert_eq!(
-            seen.lock().expect("seen 不该被毒化").len(),
-            1,
-            "没有在途请求不代表界面不需要知道 worker 断了"
-        );
-    }
-}
-

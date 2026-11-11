@@ -3747,3 +3747,67 @@ hook #15 是 `false`、DOM inline `width: 0px`、React props `style.width` 也�
 ### 产出
 
 `docs/browser-tool-investigation-2026-11-11.md`、`requirements/T-258.md`。
+
+---
+
+## 2026-11-11 下午：同步主仓三条（T-259 / T-260 / T-261）
+
+主仓 11-09 ~ 11-11 共 9 个提交，逐个核过，**能跟的只有 3 条**。
+
+### 跟不了的（不是偷懒）
+
+| 主仓提交 | 为什么 |
+|---|---|
+| S-352 / S-354 刀 1~3 | 本仓**没有** \src/main/channels/channel-media.ts\ / \channel-media-source.ts\；渲染层零渠道工具线；缺 \ChannelSendAudio\ 三件套（飞书 opus / 微信 silk 真凭据） |
+| S-356 工具参数一致性 | 只剩 \ChannelSendFile\ 的 \ileType\ 不生效可动，随渠道线一起做 |
+
+### T-259 token 单位 G -> B
+
+十亿级原先 .13G\，中文 UI 里 \G\ 读作 GB 存储。一个字符 + docstring 示例，
+换算与精度零改动。测试 4 处期望值同步 + 1 条「不得出现 G」防回退。
+
+### T-260 自动挑选必须 enabled
+
+**本仓有和主仓完全相同的 bug。** \ensureBuiltinPresets\ 判据是
+equiresApiKey === false || !!apiKey\，不看 \enabled\；内置投影默认
+\enabled: false\、ollama 免 key 排第 6 => 空配置启动必中；落盘后
+\ctiveExists\ 恒真 => 永久钉死。
+
+病根是**判据分裂**：输入框横幅写对了，store 侧五处全漏。所以收敛成
+\provider-materialization.ts\ 四份纯函数。\pickDefaultModel\ 删掉
+\models[0]\ 兜底 —— 指向用户明确关掉的模型等于藏 bug。
+
+## 测试：\ctive-selection-suite\ 25 条，provider-presets **557 -> 582**。
+
+### T-261 出站媒体读源加固
+
+本仓 eadBinarySource\ 原状：**fetch 无超时 + buffer 无上界 + readFileSync
+同步阻塞**，且 \source\ 零校验。
+
+最要命的是第三条：渠道会话里这批文件工具**免审批**（渠道弹不出审批框），
+所以「群里有人说句话，agent 就把 \~/.ssh/id_rsa\ 当图片发到群里」是可达的。
+
+补四样：30 MB 上界、60 s 超时、异步读、凭据路径黑名单。
+两个「不能只做一半」：远端**流式累加不信 content-length**（可能缺失或瞒报）；
+本地 **stat 之后按实际字节再判一次**（TOCTOU）。黑名单在 \stat\ **之前**调用。
+
+**不做白名单**：会挡掉「把刚生成的图发出去」主场景。
+黑名单之外的任意文件仍可被发出 —— 这是**已知风险，不是设计意图**。
+推论：渠道会话里的 agent 等价于「拿着这个账号的读权限」，给渠道配的账号权限越小越好。
+
+测试 46 条，其中 **9 条盯「不得误伤」**（\.pub\ / \.envrc\ / \.cache\ / URL）—— 误伤比漏拦更要命。
+
+### 一个测试架构坑
+
+新测试导入 \channel-handler-utils\ 后，\	ypecheck:test\ 冒出 2 个
+\process.resourcesPath\ 错误。不是产品代码的问题：沿 import 链把 \src/host\ 拉进
+web 侧编译，而 \	sconfig.web.json\ 没有 \@types/node\。
+修法：\	sconfig.test.json\ 的 include 补 \src/host/env.d.ts\（那个声明文件本来就存在）。
+
+### 门禁
+
+\	ypecheck\ 三配置 **0 错**｜pm test -- --ts-only\ **82/82**
+
+### 提交
+
+8f9c4d

@@ -41,7 +41,7 @@
  * 默认 5/3/10 × 3 轮 ≈ 44 分钟。
  */
 import { execFileSync } from 'node:child_process'
-import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs'
+import { writeFileSync, appendFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -164,11 +164,34 @@ writeFileSync(
 const blankUrl = 'file:///' + blankHtml.replace(/\\/g, '/')
 
 // ── 采样循环 ──────────────────────────────────────────
+// T-251：原来只在**跑完**时一次性落盘（见文件末尾），中途壳崩了、脚本被 Ctrl+C
+// 就一行数据都不剩。这台机器的壳本来就不稳，把 40 分钟的数据押在「最后一秒不崩」
+// 上不划算。改成每采到一个点就 append 一行 —— 崩了也有残表可看。
+const outPath = join(process.cwd(), '.wishful-claw', 'tmp', 'pane-process-cost.csv')
+const csvHeader = 'time,label,webviewCount,webviewRoots,webviewWsMB,shellCount,shellWsMB'
+try {
+  writeFileSync(outPath, csvHeader + '\n', 'utf8')
+} catch {
+  /* 目录不存在之类 —— 末尾还有一次全量写兜底 */
+}
+
+function appendRow(r) {
+  const line =
+    `${r.t},${r.label},${r.webviewCount ?? ''},${r.webviewRoots ?? ''},${r.webviewWsMB ?? ''},` +
+    `${r.shellCount ?? ''},${r.shellWsMB ?? ''}`
+  try {
+    appendFileSync(outPath, line + '\n', 'utf8')
+  } catch {
+    /* 单行写失败不该把采样中断掉 */
+  }
+}
+
 const rows = []
 function sample(label) {
   const s = sampleProcs()
   const row = { t: new Date().toISOString().slice(11, 19), label, ...s }
   rows.push(row)
+  appendRow(row)
   console.log(
     `${row.t}  ${label.padEnd(14)}  wv=${String(row.webviewCount ?? '-').padStart(3)}个/${String(
       row.webviewWsMB ?? '-'
@@ -254,7 +277,7 @@ if (monotonic) {
   console.log(`  · 末轮残差 ${last.closeResidualMB.toFixed(1)} MB，落在 20~50 区间，判定为迟滞但需复查`)
 }
 
-// ── 落盘 ──────────────────────────────────────────────
+// ── 落盘（全量重写一遍，把 append 期间可能漏掉的补全）──────
 const header = 'time,label,webviewCount,webviewRoots,webviewWsMB,shellCount,shellWsMB'
 const lines = rows.map(
   (r) =>
@@ -262,7 +285,6 @@ const lines = rows.map(
       r.shellCount ?? ''
     },${r.shellWsMB ?? ''}`
 )
-const outPath = join(process.cwd(), '.wishful-claw', 'tmp', 'pane-process-cost.csv')
 try {
   writeFileSync(outPath, [header, ...lines].join('\n') + '\n', 'utf8')
   console.log(`\n采样落盘 ${outPath}（${rows.length} 行）`)

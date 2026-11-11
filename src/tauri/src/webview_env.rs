@@ -20,9 +20,37 @@
 //! - data directory 统一取 `AppState.data_dir.join("webview")`（隔离逻辑只在
 //!   `main.rs` 有一份，别处不要重算）
 //!
-//! **不共享目录的窗口不要接这里**：插件视图（`plugin_view.rs`）和内置浏览器分区
-//! （`pane.rs`）各有自己的 data_directory，为的是「登录态不串」。它们自己建环境，
-//! 参数怎么给都无所谓 —— 目录不同就是两份独立环境，不会撞上面那个错。
+//! **不共享目录的窗口不要接这里**：插件视图（`plugin_view.rs`）每个插件一个
+//! `data_directory`，为的是「登录态不串」。它们自己建环境，参数怎么给都无所谓
+//! —— 目录不同就是两份独立环境，不会撞上面那个错。
+//!
+//! ## 内置浏览器（`pane.rs`）为什么改成共享，而不是当初设想的独立分区
+//!
+//! 这里原来写的是「内置浏览器分区各有自己的 data_directory，为的是登录态不串」。
+//! 2026-11-11 实测发现两件事，那句话站不住：
+//!
+//! 1. 它**从来没真的独立过** —— `pane:create` 没设 `data_directory`，Tauri 在
+//!    Windows 上兜底到 `app_local_data_dir()` = `%LOCALAPPDATA%\com.wishfulwork.desktop`。
+//!    也就是说 dev 和正式版**共用同一个目录**，隔离是假的（T-249）。
+//! 2. 那个兜底目录跟主窗口的 `<data_dir>/webview/EBWebView` 不同 ⇒ **多出一整套
+//!    WebView2 进程组**，首个 pane 白烧 6 个进程 / 303 MB。
+//!
+//! Electron 可以用 `partition` 做到「同一个 browser 进程 + 不同存储分区」，
+//! WebView2 **没有等价物**：UDF 就是环境边界，独立存储必然= 独立进程组。
+//! 所以这是一个真实的二选一，不存在两全：
+//!
+//! | 方案 | 进程组 | 常驻代价 | 站点存储 |
+//! |---|---:|---:|---|
+//! | 共享主窗口 UDF（当前选择） | 1 | 0 | 写进应用 UDF |
+//! | 独立 `<data_dir>/webview-browser` | 2 | **+300 MB** | 完全隔离 |
+//!
+//! **选了共享**：用户的核心痛点是内存面积，而应用 UI 是 `http://127.0.0.1:…`
+//! （本地 origin），与外部站点在 cookie / localStorage 上天然不冲突。
+//! 唯一实质损失是「主窗体 WebView2 崩会连带 pane 一起崩」—— 但那是 T-247 要解决的
+//! 问题，不是靠多一套进程组能躲掉的。
+//!
+//! 要改回隔离只需把 `pane/create.rs` 那一行换成
+//! `state.data_dir.join("webview-browser")`，**代价就是那 300 MB 回来**。
 
 /// WebView2 的额外启动参数。
 ///

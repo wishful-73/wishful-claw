@@ -355,3 +355,22 @@ Node 沿父目录找到了仓库的 `node_modules/`。于是**探针验的是「
 **遗留**：`ipc-gap-scan` 里 `mainSideTrace()` /「主仓侧有痕迹」这套命名该改成
 `hostSideTrace` /「本仓宿主侧有痕迹」。本轮没动（避免量具改动与功能改动混在一个
 commit），下次动它时一起改。在此之前看那个数字的人必须知道它不是主仓。
+
+### 3.9 内置浏览器链路三条（2026-11-11）
+
+用户实测「让 dev 用内置浏览器打开 GitHub，页面早加载完了 agent 还在计时调
+`BrowserNavigate`，最后主窗体黑屏只剩子浏览器亮着」，顺着这条往下挖出三条：
+
+| 需求 | 性质 | 根因 | 状态 |
+|---|---|---|---|
+| **T-245** | 导航后首次 `pane:eval-async` 必超时 ~5 秒 → 重试积压 → **WebView2 进程组崩 + 主窗体黑屏**（P0） | wry 的 `eval_with_callback` 走 `ICoreWebView2::ExecuteScript`，新文档未就绪时脚本进不去渲染进程，回调要等固定窗口。失配的回调不释放 ⇒ `wire` 积到 266 | ✅ **已修复**。`pane:eval` / `pane:eval-async` / `pane:stop` 三处改走 CDP `Runtime.evaluate`；shim 的 `eval-result` 加 `error` 走 reject。`navswitch` 11/11（原 1/2+4/5+0/1）、`roundtrip` 10/10、`real-site` 9/9、`stress` 30/30，全部 9~39ms |
+| **T-249** | 首个子 WebView 白烧 6 进程 / 303 MB（P1） | `pane:create` 没设 `data_directory` ⇒ Tauri 在 Windows 兜底到 `%LOCALAPPDATA%\com.wishfulwork.desktop`，主窗口用的是 `<数据目录>\webview\EBWebView` ⇒ **两套 WebView2 环境**。剪贴板面板 11-09 踩过同一个坑，SSoT 一直在，pane 没跟上 | ✅ **已修复**。补 `data_directory` + `additional_browser_args` 两样（只补目录会撞 `0x8007139F`）。实测 **+6/303MB → +1/21.8MB**，根进程组 2 → 1 |
+| **T-246** | 子 WebView 关闭后进程是否滞留 | 08:39 那次 `procCount 9 → 15` 夹在其它负载里，增量拆不开 | 🔬 受控实验中（`pane-process-cost.mjs`）。**已知**：单轮 close 后完全回落，残差 0 进程 |
+| **T-247** | `0xc0000374 STATUS_HEAP_CORRUPTION` | **未定位**。T-185 查过一轮（7 次崩 3 次、启动后 70~138 秒无交互）；本轮形态不同（~25 分钟、崩前刚跑完 agent run） | 🔴 等 AppVerifier 提权开堆检查。**`0xC0000374` 是 fastfail，不抓 dump** |
+
+**一条要记住的方法论**：这三条全部来自**同一批 8 月的旧观测**，但只有把负载拆干净
+（受控探针）才看出「第一个 pane 300 MB、后面的 22 MB」这种阶梯 —— 夹在别的负载里量，
+永远得到「大概几百 MB」这种没法行动的结论。
+
+**另一条**：T-249 是**尺寸大**，不是**漏**。开着的时候贵，关掉能回收。
+所以「pane 是不是内存泄漏源」这个假设，到目前**不成立**。

@@ -680,7 +680,16 @@
       const payload = evt && evt.payload
       if (!payload || typeof payload.id !== 'string') return
       const element = panes.get(payload.id)
-      if (element) element.__paneEvent(payload)
+      if (!element) return
+      // 必须逐条兜住（T-256 的同源教训）：`__paneEvent` 里一次 `did-finish-load`
+      // 会连续 emit 四个事件，`dispatchEvent` 跑的是**用户监听器**。
+      // 任何一个监听器抛异常，都会把后面的 emit 一起带走 ——
+      // 而且异常会冒泡到这个全局订阅回调里，连这条订阅本身都受影响。
+      try {
+        element.__paneEvent(payload)
+      } catch (err) {
+        console.error('[shell-shim] pane 事件处理失败', payload.name, err)
+      }
     })
     .catch((err) => console.error('[shell-shim] pane:event 订阅失败', err))
 
@@ -1021,7 +1030,12 @@
       // `event.target = this` 会无条件抛 TypeError（T-256）。抛在 dispatchEvent 之前，
       // 等于**所有** pane 事件都被吞掉，浏览器工具每次吃满 30 秒兜底超时。
       // dispatchEvent 派发前会把 target 设成本元素，监听器里读到的就是它。
-      this.dispatchEvent(event)
+      try {
+        this.dispatchEvent(event)
+      } catch (err) {
+        // 监听器自己抛，不该连累同批后续事件（`did-finish-load` 之后还有三发）。
+        console.error('[shell-shim] pane 事件监听器抛错', name, err)
+      }
     }
 
     /** 可见性：CSS 隐了、尺寸太小、滚出视口、被别的元素盖住 —— 一律隐藏。 */

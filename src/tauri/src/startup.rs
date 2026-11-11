@@ -20,6 +20,7 @@
 use std::path::PathBuf;
 
 use crate::brand;
+use crate::crash_guard;
 use crate::data_dir::{
     home_dir, is_prod_library, resolve_data_dir, resolve_is_dev, DATA_DIR_NAME,
     DEV_DATA_DIR_NAME,
@@ -156,10 +157,33 @@ std::env::set_var("WISHFULCLAW_PROJECT_DIR", project_dir);
 // 晚一步就等于把失败现场丢了。
 log::init(&data_dir);
 
+// T-262：崩溃取证。位置**紧贴 `log::init` 之后**，理由有两层：
+//
+// 1. 崩溃目录要用 `data_dir`，所以不能更早；
+// 2. 它必须在下面那句「启动」日志**之前** —— 那句日志本身就在拼一堆格式化字符串，
+//    而 08:50 那次崩溃恰好落在 agent 跑完、大量对象刚释放的时刻。取证装晚了，
+//    万一崩在启动阶段就是零现场。
+//
+// 装的是 panic hook + SEH filter 两套，理由见 `crash_guard` 模块头：
+// `0xC0000374` 走 RaiseFailFastException，两套都接不住，但**其余类型**都能接住。
+crash_guard::init(&data_dir);
+
 // T-185：启动期打点。必须在 `log::init` 之后 —— 打点唯一的价值是落盘，
 // 只在 stdout 上等于关掉终端就没了。装在这里能覆盖到「建窗口 / 连 worker /
 // 首屏 IPC」全部阶段，而这三段正是崩溃窗口（+70~80s）所在。
 startup_trace::install();
+
+// 上一次运行如果是异常退出，日志里要有一句明确的提醒。
+// 不靠人去 `crash/` 目录里翻 —— 那句话会出现在每次启动的头部。
+if let Some(path) = crash_guard::last_crash_archive() {
+    log::log_from(
+        "crash",
+        &format!(
+            "⚠ 上次运行异常退出，崩溃现场: {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ),
+    );
+}
 
 if std::env::var("WISHFUL_CLAW_LOG_LEVEL").is_err() {
     // 与 Electron 一致：dev 用 info，打包版用 warn

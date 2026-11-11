@@ -3856,3 +3856,76 @@ web 侧编译，而 \	sconfig.web.json\ 没有 \@types/node\。
 
 T-262 的修复**未开始**。验收要求：故意 panic + 故意 SEH 各一次都能落盘，
 且正常退出不产生任何 crash 文件 —— 做不到就不算修好。
+
+
+---
+
+## 2026-11-11 13:50 · T-262 实施完成：崩溃取证打通
+
+### 结论先说
+
+**两条落盘路径都实测通过。** 崩溃根因还没定位，但从这一轮起，崩了会有现场。
+
+### 一个被实测推翻的假设
+
+原本的判断是「`WerSvc` 没启动 ⇒ 所以没有 dump」。实测把 `WerSvc` 弄到 **Running**，
+`LocalDumps` 配置逐项确认（`DumpFolder` 正确、目录实测可写、`DumpType=2`、
+HKLM/HKCU 均无 `Disabled`），然后跑一次**已知会崩**的程序（空指针写）：
+
+**dump 依然一个都没有。**
+
+所以 WER 这条路在本机不可依赖。`Set-Service WerSvc -StartupType Automatic` 需要管理员
+权限（`Access is denied`），但**已经不重要了** —— 服务在跑也不产出。
+
+### 实施内容
+
+新建 `src/tauri/src/crash_guard.rs`：
+
+| 崩溃类型 | 接住它 | 实测 |
+|---|---|---|
+| Rust `panic!` | `std::panic::set_hook` | ✅ **3570 字节**，17 层栈 |
+| SEH（`0xC0000005` 等） | `SetUnhandledExceptionFilter` | ✅ **4228 字节**，异常码 + 地址 + 栈 |
+| `0xC0000374` 堆损坏 | **都接不住** | 走 `RaiseFailFastException`，机制上无解 |
+
+三个设计要点：
+
+1. **常驻句柄**而不是崩溃时 open —— 现场可能发生在堆已脏的时刻，
+   只做一次 `write_all`，不分配。
+2. **独立目录** `crash/`，不混进 `logs/` —— 后者有按天清理逻辑。
+3. **每次启动归档上次现场** ⇒ `crash-live.txt` **非空即代表上次异常退出**，
+   启动日志主动打一行提醒，不用人去翻目录。
+
+### 附带改动
+
+- `log.rs`：抽出 `utc_parts()`，新增 `iso_stamp()` / `file_stamp()`
+  （正文用 `T` 分隔 ISO，文件名用 `-` 分隔，因为 Windows 文件名不能有 `:`）
+- `startup.rs`：`crash_guard::init` 紧贴 `log::init` 之后 —— 必须在启动日志**之前**，
+  否则启动阶段崩溃就是零现场
+- `Cargo.toml`：补 `Win32_System_Diagnostics_Debug` feature
+
+### 踩到的两个编译坑（windows 0.62.2）
+
+1. `EXCEPTION_CONTINUE_SEARCH` **不在** `Foundation` 下，在 `System::Diagnostics::Debug`
+   下，且类型是 **`i32`**（`Debug/mod.rs:3305`）
+2. `EXCEPTION_RECORD::ExceptionCode` 是 **`NTSTATUS`**（newtype），不是裸 `u32`，
+   要取 `.0`（`Debug/mod.rs:3331`）
+
+### 验收
+
+| # | 标准 | 结果 |
+|---|---|---|
+| 1 | 故意 panic，落盘带栈现场 | ✅ 3570 字节，含 `crash_guard.rs:148 → startup.rs:169 → main.rs:93` |
+| 2 | 故意 SEH，落盘带异常码现场 | ✅ 4228 字节，`0xC0000005` / `写入 地址 0x0` |
+| 3 | 正常退出不产生 crash 文件 | ✅ `crash-live.txt` = 0 字节 |
+| 4 | 上次崩溃能在下次启动被识别 | ✅ 自动归档 + 启动日志提示 |
+| 5 | 门禁 | ✅ `typecheck` 三配置 0 错｜`npm test -- --ts-only` **82/82** |
+
+### 留了一个自检入口
+
+```powershell
+$env:WISHFUL_CLAW_CRASH_SELFTEST = 'panic'   # 或 'seh'
+npm run dev:tauri
+```
+
+不设变量时完全不做任何事。留着它是因为**下次怀疑取证坏了，能一分钟证伪** ——
+这正是本轮最大的教训：配置看着对 ≠ 生效。

@@ -60,6 +60,10 @@ windows = { version = "0.62", features = [
     # `cfg(all(feature = "Win32_Storage_FileSystem", ...))` 门控 —— 缺这个 feature
     # 整条函数不编译，`FILE_ATTRIBUTE_NORMAL` 也一起拿不到。
     "Win32_Storage_FileSystem",
+    # T-262：崩溃取证要 `SetUnhandledExceptionFilter` + `EXCEPTION_POINTERS`
+    # （`Win32_System_Diagnostics_Debug`），以及 `EXCEPTION_CONTINUE_SEARCH`。
+    # 缺这个 feature 整条 SEH 分支不编译。
+    "Win32_System_Diagnostics_Debug",
 ] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

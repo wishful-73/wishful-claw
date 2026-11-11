@@ -72,19 +72,46 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn timestamp() -> String {
+/// 把当前 UTC 时刻拆成 `(Y, M, D, h, m, s, ms)`。
+///
+/// 抽出来是因为崩溃现场要两种格式：正文用 `T` 分隔的 ISO（与日志行一致），
+/// 文件名用 `-` 分隔（`:` 不能出现在 Windows 文件名里）。
+fn utc_parts() -> (i64, u32, u32, u64, u64, u64, u32) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     let secs = now.as_secs();
     let millis = now.subsec_millis();
     let secs_of_day = secs % 86_400;
-    let h = secs_of_day / 3600;
-    let mi = (secs_of_day % 3600) / 60;
-    let s = secs_of_day % 60;
-    let days = secs / 86_400;
-    let (y, mo, d) = civil_from_days(days as i64);
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{millis:03}Z")
+    let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
+    (
+        y,
+        mo,
+        d,
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60,
+        millis,
+    )
+}
+
+fn timestamp() -> String {
+    let (y, mo, d, h, mi, s, ms) = utc_parts();
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z")
+}
+
+/// 供崩溃现场正文用：与日志行完全一致的 ISO 时间戳。
+pub fn iso_stamp() -> String {
+    timestamp()
+}
+
+/// 供崩溃现场**文件名**用：`2026-11-11T05-34-26-123Z`。
+///
+/// 秒级精度不够区分「同一秒内连续崩两次」，但文件名冲突会让 `rename` 覆盖现场，
+/// 所以带上毫秒。分隔符全用 `-`：Windows 文件名不允许 `:`。
+pub fn file_stamp() -> String {
+    let (y, mo, d, h, mi, s, ms) = utc_parts();
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}-{mi:02}-{s:02}-{ms:03}Z")
 }
 
 fn append(level: &str, source: &str, message: &str) {

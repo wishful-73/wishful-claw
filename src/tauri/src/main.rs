@@ -24,6 +24,7 @@ mod channel;
 mod clipboard;
 mod clipboard_history;
 mod clipboard_window;
+mod crash_guard;
 mod cron;
 mod data_dir;
 mod cron_scheduler;

@@ -160,13 +160,24 @@ pub(super) fn screen_with_dir(data_dir: &Path, args: &JsonValue) -> JsonValue {
 }
 
 /// `window:capture-self` —— 只拍本应用窗口，含内容区在屏幕上的 DIP 位置。
+///
+/// ## 为什么是 `get_window` 不是 `get_webview_window`（T-274-A）
+///
+/// 开过内置浏览器之后这条**恒报 `Main window is not available.`** ——
+/// `pane/create.rs` 往主窗口塞了 label 不同的子 webview，触发了 Tauri
+/// `is_webview_window()` 的 `all()` 判断（详见 `tray::toggle_main_window` 的注释）。
+///
+/// 这是本需求的取证起点：agent 用「截自己」看界面时，一开过浏览器就永远拿不到图，
+/// 而错误文案说的是「窗口不存在」，把排查引向了完全错误的方向。
+///
+/// 下面只用 `is_minimized` / `hwnd` / `inner_position` 这类 `Window` 的方法 ⇒ 用 `get_window`。
 pub fn window_self(app: &AppHandle, args: &JsonValue) -> JsonValue {
     let Some(state) = app.try_state::<crate::bridge::AppState>() else {
         return json!({ "success": false, "error": "壳尚未就绪：AppState 未初始化。" });
     };
     let data_dir = state.data_dir.clone();
 
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_window("main") else {
         return json!({ "success": false, "error": "Main window is not available." });
     };
     if window.is_minimized().unwrap_or(false) {

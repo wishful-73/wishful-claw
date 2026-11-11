@@ -30,7 +30,16 @@ pub(super) fn local_channel(
 ) -> Option<Result<JsonValue, String>> {
     use tauri::Manager;
 
-    let window = || app.get_webview_window("main").ok_or("主窗口不存在".to_string());
+    // ## 为什么是 `get_window` 不是 `get_webview_window`（T-274-A）
+    //
+    // 开过内置浏览器之后 `get_webview_window("main")` 恒 `None` ⇒
+    // `window:minimize` / `window:maximize` / `window:isMaximized` / `window:close` /
+    // `window:start-drag` **全部报「主窗口不存在」**，用户看到的是最小化点了没反应。
+    //
+    // 根因见 `tray::toggle_main_window` 的注释（`is_webview_window()` 的 `all()` 判断）。
+    // 下面这些都只用 `Window` 的方法（`minimize` / `maximize` / `is_maximized` /
+    // `close` / `start_dragging`），不需要 webview 句柄 ⇒ 用 `get_window` 绕开。
+    let window = || app.get_window("main").ok_or("主窗口不存在".to_string());
 
     let result: Result<JsonValue, String> = match channel {
         // ── 环境判定（`WorkspaceSidebar` 用它决定显示「Wishful Claw」还是「开发版」）──

@@ -5,6 +5,103 @@
 
 ---
 
+## 19:2x T-274-A 修第一层：四处 `get_webview_window("main")` → `get_window("main")`
+
+根因上一轮就定死了（`is_webview_window()` 的 `all()` 判断），这轮实施。
+
+| 文件 | 函数 | 换掉之后该正常的行为 |
+|---|---|---|
+| `desktop/capture.rs:169` | `window_self` | `CaptureAppWindow` 开过浏览器也能拍 |
+| `boot_window.rs:223` | `reveal_main_window` | 托盘唤醒不再静默失败 |
+| `tray.rs:109` | `toggle_main_window` | 托盘单击不再「点了没反应」 |
+| `bridge/local_channel.rs:33` | 本地通道取窗口 | `window:minimize` / `maximize` / `isMaximized` / `close` / `start-drag` 五条 |
+
+四处都只用 `Window` 的方法，不用 `eval` / `navigate`，所以 `Window<R>` 完全够。
+
+**调用点上方都写了「为什么」**，不是只改代码 —— 否则下一个读代码的人看到
+`get_window` 和 `get_webview_window` 混用，很可能「顺手统一」回带 webview 的版本，
+把坑重新埋上。
+
+### 这不止修截图
+
+`pane/create.rs` 当初用 `get_window` 已经绕开了这个坑（所以面板能建出来），
+但另外四处没绕。**T-056 / T-057 反复报「点任务栏/托盘行为不对」，病灶就在这里** ——
+那几轮一直在调最小化/隐藏的状态机，根子却是「开过浏览器之后主窗口根本查不到」。
+
+### 仍未做
+
+第二层（`IsIconic=False` 但 `windowRect=15×15`）**还没定死**。
+原计划就是「先修第一层再复测，不要两处一起改」——现在需要重编 dev 壳跑
+`capture-self-evidence.mjs` 两条判据才能知道第二层还在不在。
+
+---
+
+## 19:1x T-274-B 工具面静态对账：dev 只测了 22/84，剩下的用判据全扫
+
+T-274 那份盘点 84 个能力实测 22 项，其余 58 项写「通路已由同类证明，边际收益低」跳过。
+**未测 ≠ 通过。** 但逐个点按钮既慢又只覆盖点过的那几个 —— 需要一条能全扫的判据。
+
+### 判据
+
+> 每个工具在 C# executor 里发一个方法名 → 壳侧必须有一条路径接住它。
+
+接不住就掉进 `reverse.rs` 兜底，回「Tauri 壳尚未实现该反向请求」。
+**每跑一次就是一次「声明 ready、实际炸」**，而 agent 拿到它只会以为工具本身坏了。
+
+新量具 `npm run check:tool-routing`（`scripts/probes/tool-routing-parity.mjs`）：
+
+```
+修前：有落点 29 / 落兜底 3
+修后：有落点 32 / 落兜底 0
+```
+
+### 三条缺口里两条是纯路由
+
+| 方法 | 真相 |
+|---|---|
+| `ssh:exec` | sidecar `ssh-handlers.ts:121` **早就注册了** |
+| `ssh:connection:list` | sidecar `ssh-handlers.ts:80` **早就注册了** |
+| `extension:execute-js-tool` | **主仓自己也是 stub** |
+
+`ssh.rs` 从 T-181 起就整域透传，但只挂在**正向** `bridge.rs::handle` 上，反向一条都没路由。
+`AgentRuntimeSshToolExecutor.cs` 的 `SshExec` / `SshListConnections` 两个工具从头到尾没通过过。
+
+第三条照抄主仓 stub 文案：**「壳没实现」和「这个扩展没有 JS 运行时」对 agent 是两种完全不同的信号** ——
+前者会让它换办法、反复重试、或向用户报「这版本没有」，后者它知道是扩展自己的事。
+
+### 量具三个坑（都踩了）
+
+**坑 1：误抓非请求字面量。** 初版抠所有 `a:b` 字面量，39 个里 7 个是假的：
+`goal:run-state` 是 `EmitEventAsync`（发事件，不回执）、`project:cowork` 是可见性标签、
+`plugin:feishu:*` 走 `plugin:exec` 转 sidecar。
+改成只认 `AgentRuntimeReverseRequests.RequestAsync(ctx, "<方法>", …)` 一种调用形态 ⇒ 32 个。
+
+**坑 2（最值钱）：初版是假判据。** 分支表只写 `{kind, value}`，判「方法名能不能匹配上表」——
+把 `if method.starts_with("ssh:")` 整行删掉，表里还留着 `ssh:`，照样报 **0 缺口、exit=0**。
+实测：故意把分支改成 `zzz-disabled:` 后跑，仍然全绿。
+
+**一个删了代码还不报警的量具，比没有量具更坏 —— 它会让人相信已经修好了。**
+
+修法：每条分支必须先在源码里找到自己（`present: /if method\.starts_with\("ssh:"\)/`），
+找不到就作废、算落兜底、单独报「量具表与源码不符」、退出码 1。修后再破坏，立刻 `exit=1`。
+
+**坑 3：自检正则误报 8 条。** `^\s*if` 会连 `spawn_blocking` / `and_then` 闭包里的嵌套 `if let` 一起抓，
+把「有 0 个新分支」说成「有 8 个」，自检本身就不敢信了。
+改成只扫分派函数体内（`// ── 渲染端这一路 ──` 到 `// ── 其余两路 ──` 之间）的 4 空格缩进 `if`。
+
+### 门禁
+
+`check:mojibake` ✅ 2774 文件｜`check:file-size` ✅ 待拆分 3 / 无标记 0｜
+`check:script-tracking` ✅ 16/16｜`typecheck:web` ✅｜`check:rust` ✅｜`check:tool-routing` ✅ 32/32
+
+### 仍未覆盖
+
+静态对账只能证明「有落点」，**不能证明「落点行为正确」**。
+`is_renderer_method` 那 17 条（`ask-user/request`、`browser/tool-request` 等）量具只验了在白名单里，
+**没验渲染层真的注册了对应处理** —— 那还得要一次真跑的运行时验证。
+
+---
+
 ## 19:0x T-274-A `CaptureAppWindow` 根因定位：Tauri `is_webview_window()` 语义坑
 
 dev 交了一份 80 能力的工具面盘点（T-274），其中 P0 写「根因未定位」。

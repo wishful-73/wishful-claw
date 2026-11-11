@@ -219,8 +219,17 @@ tray::install_close_guard(&window);
 ///
 /// 失败只记日志：这几个操作在窗口已销毁时会返回 Err，而窗口销毁本就意味着
 /// 不该再有人来叫它。
+///
+/// ## 为什么是 `get_window` 不是 `get_webview_window`（T-274-A）
+///
+/// 开过内置浏览器之后，`get_webview_window("main")` 恒返回 `None` ——
+/// `pane/create.rs` 往主窗口塞了 label 不同的子 webview，触发了 Tauri
+/// `is_webview_window()` 的 `all()` 判断（详见 `tray::toggle_main_window` 的注释）。
+///
+/// 表现：**唤醒请求（`app:reveal-main-window`）静默失败**，只在这行日志里留一句
+/// 「主窗口不存在」，用户看到的是窗口不出来。这里只需要 `Window` 的方法，用 `get_window` 即可。
 pub fn reveal_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_window("main") else {
         log::log_line("唤醒请求到达，但主窗口不存在");
         return;
     };

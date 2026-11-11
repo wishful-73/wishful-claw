@@ -105,8 +105,23 @@ pub fn decide_toggle(visible: bool, minimized: bool) -> TrayToggle {
 ///
 /// T-177：提升为 `pub` —— 主窗口全局快捷键（`shortcuts.rs`）要复用这同一个判定，
 /// 不许另写一套。托盘单击、托盘菜单、快捷键三个入口共用它，行为才不会分叉。
+///
+/// ## 为什么是 `get_window` 不是 `get_webview_window`（T-274-A）
+///
+/// `get_webview_window("main")` 多一层判断：`is_webview_window()` 要求
+/// **这个 window 下的所有 webview 的 label 都等于 window 的 label**
+/// （`tauri/src/window/mod.rs:1257`）。而 `pane/create.rs:146` 用 `add_child`
+/// 往主窗口里塞了 `label = pane-wv-N` 的子 webview，
+/// 于是 `all()` 恒为 false，主窗口就**不再「算」webview window**。
+///
+/// 症状：**只要开过一次内置浏览器，点托盘图标就再也没反应了** ——
+/// 这里只 `log::log_line` 就 return，用户看到的是一颗死了的托盘图标。
+/// 这正是 T-056 / T-057 反复报「点托盘没反应」的病灶。
+///
+/// 本函数只用到 `is_minimized` / `is_visible` / `hide` / `show` / `unminimize` /
+/// `set_focus`，全是 `Window` 的方法，根本不需要 webview ⇒ 用 `get_window` 绕开那层判断。
 pub fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
-    match app.get_webview_window("main") {
+    match app.get_window("main") {
         Some(window) => {
             // 取不到就按「未可见」处理 —— 宁可多恢复一次，也不要误把一个
             // 正在用的窗口藏掉。

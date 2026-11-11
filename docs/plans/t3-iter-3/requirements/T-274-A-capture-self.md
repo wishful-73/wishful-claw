@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | **根因已定位，未修**（本轮只取证，不动代码） |
+| 状态 | **第一层已修（2026-11-11 19:2x），第二层待复测** |
 | 父需求 | T-274 §5.1（dev 盘点时报「根因未定位」） |
 | 量具 | `node scripts/probes/capture-self-evidence.mjs` |
 | 实测 | 2026-11-11 18:5x，dev 壳 9334 |
@@ -153,3 +153,33 @@ clientRect      = 0 x 0
 
 教训：**探针里当对照组的调用，必须先确认通道名真实存在**，
 否则「对照组失败」会被当成证据用。
+
+## 八、修复记录（2026-11-11 19:2x）
+
+### 已做：四处 `get_webview_window("main")` → `get_window("main")`
+
+| 文件 | 函数 | 换掉之后该正常的行为 |
+|---|---|---|
+| `desktop/capture.rs:169` | `window_self` | `CaptureAppWindow` 开过浏览器也能拍 |
+| `boot_window.rs:223` | `reveal_main_window` | `app:reveal-main-window`（托盘唤醒）不再静默失败 |
+| `tray.rs:109` | `toggle_main_window` | 托盘单击不再「点了没反应」 |
+| `bridge/local_channel.rs:33` | 本地通道取窗口闭包 | `window:minimize` / `maximize` / `isMaximized` / `close` / `start-drag` 五条 |
+
+四处都只用 `Window` 的方法（`is_minimized` / `is_visible` / `hide` / `show` /
+`unminimize` / `set_focus` / `maximize` / `is_maximized` / `close` / `start_dragging` /
+`hwnd`），不用 `eval` / `navigate` 这类 webview 专属能力，所以 `Window<R>` 完全够。
+
+### 文档里补了「为什么」而不是只改代码
+
+四处都在调用点上方写清了 Tauri `is_webview_window()` 的 `all()` 判断，
+以及「**开过内置浏览器之后**」这个触发条件 —— 否则下一个读代码的人
+看到 `get_window` 和 `get_webview_window` 混用，很可能「顺手统一」回带 webview 的版本，
+把这个坑重新埋上。
+
+### 待复测（第二层）
+
+§三 那个 `IsIconic=False` 但 `windowRect=15×15` 的疑点**还没定死**。
+原计划就是「**先修第一层再复测，不要两处一起改**」——
+现在第一层修完了，需要重编 dev 壳跑 `capture-self-evidence.mjs` 两条判据。
+
+如果第二层仍在，才动 `GetAncestor(hwnd, GA_ROOT)` 那条备选。

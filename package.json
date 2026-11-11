@@ -109,7 +109,8 @@
     "check:rust": "node scripts/cargo-sandbox.mjs check",
     "build:rust": "node scripts/cargo-sandbox.mjs build",
     "test:rust": "node scripts/cargo-sandbox.mjs test",
-    "check:exe-lock": "node scripts/check-exe-lock.mjs"
+    "check:exe-lock": "node scripts/check-exe-lock.mjs",
+    "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs"
   },
   "dependencies": {
     "@jitsi/robotjs": "^0.6.24",

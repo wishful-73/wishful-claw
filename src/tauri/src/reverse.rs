@@ -478,6 +478,88 @@ pub fn handle_reverse_request(
         return;
     }
 
+    // ── SSH（反向 `ssh:exec` / `ssh:connection:list`，T-274-B）──
+    //
+    // `ssh.rs` 从 T-181 起就是**整域透传**（`ssh:` 前缀一律冒号换斜杠交给 sidecar），
+    // 但只挂在**正向**入口 `bridge.rs::handle` 上，反向一条都没路由。
+    //
+    // 结果：agent 的 `SshExec` / `SshListConnections` 两个工具拿到上面那句
+    // 「Tauri 壳尚未实现该反向请求」，而 sidecar 里 `ssh:exec`（`ssh-handlers.ts:121`）
+    // 和 `ssh:connection:list`（`:80`）**早就注册好了** —— 这是纯路由缺口，不是没实现。
+    //
+    // 与 `mcp:` 那条同一形状：整份参数透传给 sidecar，冒号换斜杠。
+    // **不剥 `input`**：worker 的 `AgentRuntimeSshToolExecutor.cs:205-215` 把
+    // `connectionId` / `command` / `timeoutMs` / `execId` 全写在顶层，
+    // 而 `ssh-handlers.ts:121` 读的也是顶层，套一层反而会全变 undefined。
+    if method.starts_with("ssh:") {
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let sidecar = Arc::clone(&state.sidecar);
+        let worker = Arc::clone(&state.worker);
+        let slot = Arc::clone(worker_slot);
+        let channel = method.clone();
+        let args = request_params.clone();
+        tauri::async_runtime::spawn(async move {
+            let live = match sidecar.ensure(worker).await {
+                Ok(live) => live,
+                Err(error) => {
+                    respond_error(&slot, worker_id, &format!("SSH 运行时进程起不来：{error}"));
+                    return;
+                }
+            };
+            let target = channel.replace(':', "/");
+            match live.invoke(&target, args).await {
+                Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
+                // `ssh-handlers.ts` 的业务失败（连接不存在、命令超时）自己包成
+                // `{ error }` 走成功回执；这里的 `Err` 只可能是帧层故障。
+                Err(error) => respond_error(&slot, worker_id, &error),
+            }
+        });
+        return;
+    }
+
+    // ── 扩展 JS 工具（反向 `extension:execute-js-tool`，T-274-B）──
+    //
+    // 与上面几条不同：**主仓自己也没实现这条**。
+    // `reverse-handlers/stub-reverse-handler.ts:14-20` 就是一句固定失败：
+    //
+    // ```ts
+    // return { success: false, error: `Extension tool "${toolName}" failed:
+    //   no extension runtime configured. Install extensions first.` }
+    // ```
+    //
+    // 那这里为什么还要接？因为**两种失败的语义完全不同**：
+    //
+    // - 落兜底 ⇒ agent 看到「Tauri 壳尚未实现该反向请求」⇒ 它以为**壳瘸了**，
+    //   会去换别的办法、反复重试、或者向用户报告「这个功能在这个版本没有」。
+    // - 回业务失败 ⇒ agent 看到「这个扩展没有 JS 运行时」⇒ 它知道**是扩展本身的事**。
+    //
+    // 照抄主仓那句文案，保持两个仓对 agent 的说法一致。
+    if method == "extension:execute-js-tool" {
+        let tool_name = request_params
+            .as_map()
+            .and_then(|entries| {
+                entries.iter().find_map(|(k, v)| {
+                    if k.as_str() == Some("toolName") {
+                        v.as_str().map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or_default();
+        let result = serde_json::json!({
+            "success": false,
+            "error": format!(
+                "Extension tool \"{tool_name}\" failed: no extension runtime configured. Install extensions first."
+            )
+        });
+        respond_result(worker_slot, worker_id, result);
+        return;
+    }
+
     // ── 其余两路（主进程 method）尚未实现 ──
     //
     // 日志里带完整 method 名，是为了让「哪个工具在 Tauri 版上还瘸着」一眼能查，

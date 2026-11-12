@@ -18,8 +18,16 @@
  *
  * ## 判据
  *
- * 从 `package.json` 的每个 script 文本里抠出 `node scripts/<path>`，与实际被 git 跟踪的
- * 文件集合比对。任何一条没被跟踪就报错，并直接给出该往 `.gitignore` 补的那一行。
+ * 从**两处**引用里抠出 `node scripts/<path>`：
+ *
+ * 1. `package.json` 的每个 script 文本；
+ * 2. `scripts/ci-checks.mjs` 的 `STEPS` 表 —— T-301 补这一处。前面两次漏网
+ *    （`check-mojibake` / `check-provider-parity`）都是经 `ci-checks` 引用的，
+ *    而这个脚本当时只看 `package.json`，等于**门禁自己有个洞**：
+ *    `check-nsis-template.mjs` 就是这么第三次被 `.gitignore` 挡在门外的。
+ *
+ * 与实际被 git 跟踪的文件集合比对。任何一条没被跟踪就报错，并直接给出该往
+ * `.gitignore` 补的那一行。
  *
  * ## 无 git 时
  *
@@ -53,24 +61,38 @@ if (!tracked) {
 }
 
 const pkg = JSON.parse(readFileSync(resolve(projectRoot, 'package.json'), 'utf8'))
-const refs = new Map() // 文件 → 引用它的 npm script 名（报错时好定位）
+const refs = new Map() // 文件 → 引用它的来源（报错时好定位）
 for (const [name, cmd] of Object.entries(pkg.scripts || {})) {
   for (const m of String(cmd).matchAll(/node\s+(scripts[/\\][^\s"']+)/g)) {
     const rel = m[1].replace(/\\/g, '/')
-    if (!refs.has(rel)) refs.set(rel, name)
+    if (!refs.has(rel)) refs.set(rel, `npm script: ${name}`)
   }
+}
+
+// ci-checks.mjs 的 STEPS 表也引用脚本，而且它才是一键门禁真正跑的那一批。
+// 只看 package.json 就等于给自己留了个洞 —— T-301 的 check-nsis-template.mjs
+// 正是从这个洞里漏出去的（第三次同类事故）。
+const ciChecksPath = resolve(projectRoot, 'scripts', 'ci-checks.mjs')
+try {
+  const ciChecks = readFileSync(ciChecksPath, 'utf8')
+  for (const m of ciChecks.matchAll(/node\s+(scripts[/\\][^\s"']+)/g)) {
+    const rel = m[1].replace(/\\/g, '/')
+    if (!refs.has(rel)) refs.set(rel, 'ci-checks.mjs STEPS')
+  }
+} catch {
+  // 没有 ci-checks 不算错，可能被人临时挪走了
 }
 
 const missing = [...refs.keys()].filter((f) => !tracked.has(f)).sort()
 
 if (missing.length) {
-  console.error(`[script-tracking] FAIL ${missing.length} 个被 package.json 引用的脚本没进仓库：`)
+  console.error(`[script-tracking] FAIL ${missing.length} 个被 package.json / ci-checks 引用的脚本没进仓库：`)
   for (const f of missing) {
-    console.error(`    ${f}   （npm script: ${refs.get(f)}）`)
+    console.error(`    ${f}   （引用来源：${refs.get(f)}）`)
   }
   console.error('\n  修：往 .gitignore 补一行放行，然后 git add 它')
   for (const f of missing) console.error(`    !${f}`)
   process.exit(1)
 }
 
-console.log(`[script-tracking] package.json 引用的 ${refs.size} 个脚本全部在仓库里`)
+console.log(`[script-tracking] package.json + ci-checks 引用的 ${refs.size} 个脚本全部在仓库里`)

@@ -26,7 +26,8 @@
         "languages": ["SimpChinese"],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
-        "startMenuFolder": "Wishful Work"
+        "startMenuFolder": "Wishful Work",
+        "template": "../nsis/installer.nsi"
       }
     },
     "resources": {

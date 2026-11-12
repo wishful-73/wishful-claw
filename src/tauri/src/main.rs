@@ -58,6 +58,7 @@ mod plugin_view;
 mod proc;
 mod reverse;
 mod shim;
+mod shortcut_hook;
 mod shortcuts;
 mod single_instance;
 mod sidecar;
@@ -224,6 +225,9 @@ fn main() {
                 // T-174：退出前把剪贴板历史刷盘。
                 // 不刷的话最后 30 秒（定时刷间隔）内复制的东西会丢。
                 clipboard_window::flush_on_exit(app);
+                // T-308：显式卸掉低级键盘钩子。进程结束时系统也会收，但显式清理
+                // 能让「钩子线程是否卡住」这类问题在日志里留痕，不必靠猜。
+                shortcut_hook::uninstall();
                 if let Some(state) = app.try_state::<AppState>() {
                     // 同步等待：run 回调不是 async 上下文，用 block_on 把它跑完。
                     // 有 3 秒上限（`Sidecar::shutdown` 内部），不会卡住退出。

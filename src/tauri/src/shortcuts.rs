@@ -39,12 +39,19 @@ pub struct ApplyResult {
 ///
 /// 失败**不致命**：`Ctrl+Shift+V` 常被输入法 / 其它工具占用，注册失败时用户至少
 /// 还能从托盘或设置里换一个键，不能因为注册不上就让启动失败。
+///
+/// ## T-308：优先走低级键盘钩子，失败才回退 `RegisterHotKey`
+///
+/// `Alt+Space` 是系统菜单的硬编码快捷键，`RegisterHotKey` 的判定在消息投递之后，
+/// 抢不过 `DefWindowProc` —— 而且它还会**返回成功**，界面显示「已注册」而按下去
+/// 没反应。钩子（`shortcut_hook`）在按键进消息队列之前就吞掉，才真正赢。
+///
+/// 回退路径保留：安全软件可能拦 `SetWindowsHookExW`。那种情况下 `Ctrl+Shift+V`
+/// 这类不冲突的键位仍应可用，只有 `Alt+Space` 会失效 —— 比整组全废好。
 pub fn apply(app: &AppHandle) -> ApplyResult {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-
     let Some(state) = app.try_state::<AppState>() else {
         // 理论上不会发生（setup 里 AppState 先 manage 再调用）。真发生了就返回
-        // 全 true —— 报 false 会让设置面板显示「注册失败」，而实际是没注册过。
+        // 全 false —— 报 true 会让设置面板显示「已注册」，而实际是没注册过。
         crate::log::log_from("shortcut", "AppState 未就绪，快捷键未注册");
         return ApplyResult {
             clipboard_ok: false,
@@ -53,25 +60,12 @@ pub fn apply(app: &AppHandle) -> ApplyResult {
         };
     };
 
-    // 全清一次。两个模块共用这一条，见模块头。
-    let _ = app.global_shortcut().unregister_all();
-
     let clipboard = state.clipboard.config();
     let clipboard_list = if clipboard.enabled {
         clipboard.accelerators.clone()
     } else {
         Vec::new()
     };
-    let clipboard_ok = register_toggle(
-        app,
-        &clipboard_list,
-        "clipboard",
-        |app| {
-            if let Err(error) = crate::clipboard_window::toggle(app) {
-                crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
-            }
-        },
-    );
 
     let main_window = state.main_window.config();
     let main_list = if main_window.enabled {
@@ -79,9 +73,6 @@ pub fn apply(app: &AppHandle) -> ApplyResult {
     } else {
         Vec::new()
     };
-    let main_window_ok = register_toggle(app, &main_list, "main-window", |app| {
-        crate::tray::toggle_main_window(app);
-    });
 
     // T-175：快捷启动。默认 `Alt+Space`（有默认值，与主窗口相反 ——
     // 启动器没键位等于没功能，见 `launcher/config.rs` 模块头）。
@@ -91,7 +82,138 @@ pub fn apply(app: &AppHandle) -> ApplyResult {
     } else {
         Vec::new()
     };
-    let launcher_ok = register_toggle(app, &launcher_list, "launcher", |app| {
+
+    if hook_ready(app) {
+        return apply_via_hook(app, &clipboard_list, &main_list, &launcher_list);
+    }
+
+    apply_via_plugin(app, &clipboard_list, &main_list, &launcher_list)
+}
+
+/// 钩子是否已装上；没装就装一次。
+///
+/// 进程内只能装一个 `WH_KEYBOARD_LL` 钩子（每装一个就多一层回调），所以这里做成
+/// **惰性单例**：第一次 `apply()` 时装，之后只查标志。
+///
+/// 动作从钩子线程投回来后，用 `run_on_main_thread` 回到主线程执行 —— 回调里
+/// 直接调 Tauri 会阻塞全系统按键输入（见 `shortcut_hook` 模块头）。
+fn hook_ready(app: &AppHandle) -> bool {
+    use std::sync::OnceLock;
+
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+
+    *INSTALLED.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+        if !crate::shortcut_hook::install(tx) {
+            return false;
+        }
+
+        let handle = app.clone();
+        // 专职收件线程：只做转发，不碰配置。
+        std::thread::Builder::new()
+            .name("shortcut-dispatch".into())
+            .spawn(move || {
+                for id in rx {
+                    let handle = handle.clone();
+                    let inner = handle.clone();
+                    // 主线程执行动作。投递失败（窗口已销毁）就忽略。
+                    let _ = handle.run_on_main_thread(move || dispatch(&inner, id));
+                }
+            })
+            .ok();
+
+        true
+    })
+}
+
+/// 执行一个快捷键动作。**在主线程调用**。
+fn dispatch(app: &AppHandle, id: &'static str) {
+    match id {
+        "clipboard" => {
+            if let Err(error) = crate::clipboard_window::toggle(app) {
+                crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
+            }
+        }
+        "main-window" => crate::tray::toggle_main_window(app),
+        "launcher" => crate::launcher::toggle_from_shortcut(app),
+        other => crate::log::log_from("shortcut", &format!("未知快捷键动作: {other}")),
+    }
+}
+
+/// 钩子车道：把三组键位交给 `shortcut_hook`。
+///
+/// 钩子命中后只把 id 投回来，**动作必须在主线程执行** —— 钩子回调里不能碰 Tauri
+/// （见 `shortcut_hook` 模块头最后一段）。
+fn apply_via_hook(
+    app: &AppHandle,
+    clipboard_list: &[String],
+    main_list: &[String],
+    launcher_list: &[String],
+) -> ApplyResult {
+    let mut specs = Vec::new();
+    let mut clipboard_ok = true;
+    let mut main_window_ok = true;
+    let mut launcher_ok = true;
+
+    // 解析失败要分别记账：某个键写错了不该拖累别的组。
+    let mut collect = |list: &[String], tag: &str, id: &'static str, ok: &mut bool| {
+        for raw in list {
+            match crate::shortcut_hook::parse(id, raw) {
+                Some(spec) => specs.push(spec),
+                None => {
+                    crate::log::log_from(tag, &format!("快捷键 `{raw}` 解析失败，已跳过"));
+                    *ok = false;
+                }
+            }
+        }
+    };
+    collect(clipboard_list, "clipboard", "clipboard", &mut clipboard_ok);
+    collect(main_list, "main-window", "main-window", &mut main_window_ok);
+    collect(launcher_list, "launcher", "launcher", &mut launcher_ok);
+
+    if !crate::shortcut_hook::set_hotkeys(specs) {
+        // 理论上不会发生：`hook_ready` 已确认装上了。真发生了当回退处理。
+        crate::log::log_from("shortcut", "钩子键位表更新失败，回退到 RegisterHotKey");
+        return apply_via_plugin(app, clipboard_list, main_list, launcher_list);
+    }
+
+    // 钩子不存在「某键被别的程序占用」的概念 —— 除非安全软件拦了钩子本身，
+    // 否则注册就是成功。这里如实返回：只有解析失败才算失败。
+    ApplyResult {
+        clipboard_ok,
+        main_window_ok,
+        launcher_ok,
+    }
+}
+
+/// 插件车道（回退路径）：原来的 `RegisterHotKey` 实现，行为不变。
+fn apply_via_plugin(
+    app: &AppHandle,
+    clipboard_list: &[String],
+    main_list: &[String],
+    launcher_list: &[String],
+) -> ApplyResult {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    // 全清一次。两个模块共用这一条，见模块头。
+    let _ = app.global_shortcut().unregister_all();
+
+    let clipboard_ok = register_toggle(
+        app,
+        clipboard_list,
+        "clipboard",
+        |app| {
+            if let Err(error) = crate::clipboard_window::toggle(app) {
+                crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
+            }
+        },
+    );
+
+    let main_window_ok = register_toggle(app, main_list, "main-window", |app| {
+        crate::tray::toggle_main_window(app);
+    });
+
+    let launcher_ok = register_toggle(app, launcher_list, "launcher", |app| {
         crate::launcher::toggle_from_shortcut(app);
     });
 

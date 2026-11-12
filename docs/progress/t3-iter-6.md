@@ -21,7 +21,13 @@
 
 ## 本迭代新增需求
 
-暂无。等实测。
+| 编号 | 一句话 | 状态 |
+|---|---|---|
+| [T-300](../plans/t3-iter-6/requirements/T-300.md) | 产品版本改本仓独立序列（`1.0.7` → `2.0.0`） | ✅ 完成（`577ef85`） |
+| [T-301](../plans/t3-iter-6/requirements/T-301.md) | 安装流程按「首装 / 更新」分流：更新只点一次完成 | 📝 已登记 · 待实施（两次裁定已拍板，无悬空项） |
+| [T-302](../plans/t3-iter-6/requirements/T-302.md) | SSH 执行把本地 `workingFolder` 当远端目录，远端命令整条失败 | 📝 已登记 · 待实施（两处待拍板，见单 §4.5） |
+| [T-303](../plans/t3-iter-6/requirements/T-303.md) | SSH 执行不发 `ssh:exec-output`，常驻终端看不到过程 | 📝 已登记 · 待实施（发送端为零，修复面 3 行） |
+| [T-304](../plans/t3-iter-6/requirements/T-304.md) | `terminal:start` 把 shell 存活当命令状态，同一命令第二次跑不起来 | 📝 已登记 · 待实施（已实测复现，三处待拍板） |
 
 ## 相关提交
 

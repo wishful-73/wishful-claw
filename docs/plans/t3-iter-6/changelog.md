@@ -5,6 +5,389 @@
 
 ---
 
+## 16:05 补漏：T-302 / T-303 / T-304 也还有 7 项待裁定
+
+扫残留时发现的 —— 这三张单**不在**刚才那批里，各自还挂着「待裁定（2/2/3 项）」。已一并拍板，**迭代现在真的零悬念了**。
+
+| 单 | 项 | 裁定 |
+|---|---|---|
+| **T-302** | SSH 下显式 `cwd` 算本地还是远端 | **远端** —— `sshConnectionId` 已标明了目的地，`cwd` 必须跟着走同一个世界 |
+| **T-302** | `defaultDirectory` 为空时落 home 还是报错 | **落 home**，但**必须打日志** —— 静默回落等于把配置错误藏起来 |
+| **T-303** | chunk 要不要合并/节流 | **先不加**，但**必须实测记录一次 postMessage 次数**写进单子。将来加节流得有依据，不能凭感觉 |
+| **T-303** | 流式推送是否也受 1MB 上限 | **受**，且**与最终结果共用同一个预算** —— 一边截一边继续推更误导 |
+| **T-304** | 一个常驻 shell 还是每条命令一个 tab | **一个常驻 shell** |
+| **T-304** | 哨兵 token 是否对用户可见 | **不可见，两边都过滤**（渲染层 + agent）。只做一边等于没做 |
+| **T-304** | 退出码要不要随哨兵带回 | **要**，`(<command>) ; echo "__WC_DONE__:$?"` |
+
+**这笔账值得记下来**：我刚才给老大列"还剩四张单待裁定"时，只看了 T-301/306/307/308/309 —— **T-302/303/304 一直是"已登记"状态，我把它们当成"没有裁定格"混过去了**。是扫 `待裁定` 关键字才炸出来的，不是我主动想起的。
+
+**规则记下**：以后报"还剩几项"之前，先 `Select-String '待裁定'` 扫一遍，**不许凭印象报数**。
+
+## 16:00 裁定清零：T-301 / T-306 / T-307 / T-308 / T-309 一次性拍板
+
+老大 16:00「可以」—— 按推荐全部定案。**本迭代当前没有任何悬而未决的裁定点。**
+
+| 单 | 裁定 |
+|---|---|
+| **T-301** | 删掉「先卸载再装」；首装**问**路径、更新**不问**（复用历史目录）；**不要欢迎页、不要开始菜单文件夹**；更新点 1 次、首装点 2 次；降级 `MessageBox + Abort`。**视觉另立 T-310，不许和流程合成一刀** |
+| **T-306** | 那 6 个零调用方法**留到下次**。理由是「改公共接口」与「删死引用」风险不同源，且它们不害人 —— 真正骗人的 40 处 `register` 和 29 份 `definition` 本单已经全清 |
+| **T-307** | 走方案 A；**加 `Win32_Graphics_Dwm`**；抽 `--overlay-radius`（值仍是 16px，不改视觉）。两条 DWM 属性**必须一起设**，只设 `DONOTROUND` 会留一圈灰线 |
+| **T-308** | 三组键位**全接管**；`tauri-plugin-global-shortcut` **保留一拍做 fallback**；`caretRect`/`mousePoint` 不动 |
+| **T-309** | 抽共用组件（倾向独立文件，那个 `workspace-sidebar-nav.tsx` 装握手柄名不副实）；命中区 **12px 骑在分界线上**；视觉线**常显 1px**；底部终端 8px **一并统一到 12px** |
+
+**T-301 补了一笔历史欠账**：14:01 / 14:06 / 14:10 / 14:13 四条口径之前只散在正文里，裁定表只有 14:13 那两条。**散在正文里的决定等于没决定** —— 实施时会被当成"待议"重新讨论一遍。这次全部归表了。
+
+**T-309 顺手记一个判断**：`InputArea/index.tsx:356` 的 `composer-drag-handle` 是聊天气泡的拖拽条，**语义和分割线不同**。裁定只统一尺寸，不强行合并逻辑 —— 长得像不等于是一回事。
+
+## 15:54 T-305 六项裁定全部拍板 —— 按推荐，分两刀
+
+老大 15:54：「这里的我不太明白，所以我倾向于根据你的推荐来裁定」⇒ 全部按单里既有倾向定案，**不再留「倾向」二字**。
+
+| # | 裁定 |
+|---|---|
+| 1 | revision 用**全文 SHA-256**（不是 `size+mtime`） |
+| 2 | `replace_all` **只留兼容层**，不进 `edits[]` |
+| 3 | `edits[]` 上限 **100** |
+| 4 | 批量读 **不做**，另立单 |
+| 5 | `Write` 收 `expectedRevision` 但**选填**（§4.4 的 ②）+ 描述改诚实版 |
+| 6 | **分两刀**：先 CAS（`Read` 出 revision + `Edit`/`Write` 校验），再 `edits[]` |
+
+**分两刀的理由写进 §4.5.1 了**：CAS 是「防止改错」，`edits[]` 是「省 token」—— 性质不同、失败后果不同、回滚粒度也不同。合起来的话，`edits[]` 里任何一个原子性 bug 都会把已经验证通过的 CAS 一起拖回炉。代价是 schema 改两次，但两次都向后兼容（A-3 兼容层），不打断存量会话。
+
+**`Write` 选填的附件条件不许省**：能力可以弱，描述必须真。现在 `FileWriteTool.cs:22` 那句是空话，必须改成「不传 revision 的覆盖无法检测并发冲突」。选填不等于可以不说话。
+
+顺带确认三件不再讨论的：`expectedRevision` 缺省降级 + `WARNING_NO_REVISION` 不硬失败；老三参数保留为语法糖；`VisibilitySnapshotDump.cs` 提示词快照**必然失败**属预期，不是 bug。
+
+## 15:50 T-309 登记：分割线命中区 4–6px，且不悬停看不见
+
+老大：「拖动的选中区域太小了，鼠标移动上去找到可以拖动的条不容易」。**一句话里两个问题**，单里分开治：尺寸 / 发现性。
+
+实测三处太窄：
+
+| 位置 | 文件:行 | 宽度 |
+|---|---|---:|
+| 左栏 | `workspace-sidebar-nav.tsx:42` | `w-1` = **4px** |
+| 右栏 | `RightPanel.tsx:319` | `w-1.5` = **6px** |
+| 预览 | `PreviewPanel.tsx:279` | `w-1` = **4px** |
+
+**关键发现不是它们窄，是它们不该窄**：同一个交互在别处已经做对了 —— `BottomTerminalDock.tsx:232` 是 `h-2`（8px）且 `-top-1` **骑在分界线上各占一半**，`InputArea/index.tsx:356` 是 `h-3`（12px）。⇒ **5 处分割线两套标准，根因是没统一，不是不会做。**
+
+`BottomTerminalDock.tsx:232` 的 `-top-1` 就是解法本身，左右栏没跟上而已。
+
+另记两个坑：①三处都是 `absolute right-0` / `left-0`，**命中的几像素全压在面板自己的内容上**，加宽会吃点击，所以方案 A 要求「外侧扩、内侧收」并专门验证误触；②拖拽中光标有两种实现（左栏 `:35` 设 `document.body.style.cursor`，右栏靠 `:384` 覆盖层），统一时得取一种。
+
+Fitts：W=4px 已接近人手抖动精度（2–4px），不是「手笨」，是目标比人手还窄。
+
+## 15:46 T-307 根因实测确认：DWM 的小半径圆角，不是 body 底色
+
+老大贴了现场截图。把右上、右下两个角各裁出来放大 4 倍 —— **两条弧并排站在一起**：浅灰细线走 4–6px，白色面板走 16px（`rounded-2xl`）。起点同、半径不同，四个角互相岔开。就是它。
+
+**判定 DWM 的两条理由**：①`transparent(true)` 让的是客户区像素，不是窗口轮廓，DWM 仍按 `DWMWCP_ROUND` 裁系统圆角 + 画 1px `DWMWA_BORDER_COLOR`（截图里那条灰线）；②系统半径随 DPI 变、16px 是死的，CSS 再怎么调都追不平。
+
+**两个假线索记进单里，免得以后重查**：
+
+- `main.css:275` `body { background: var(--app-background) }` 看着像罪魁，但 `clipboard.html:8` / `launcher.html:14` 都压了 `background: transparent !important`，优先级压得过 `@layer base`。**透明链是通的。**
+- 原候选 B「1px 描边抗锯齿」排除 —— 解释不了半径差。
+
+**方案收口到 A**：`DwmSetWindowAttribute` 两条一起上，`DWMWCP_DONOTROUND` 治小半径弧、`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` 治灰线，缺一不可（关了圆角灰线还在）。代价是 `Cargo.toml` 加 `Win32_Graphics_Dwm`；Win10 上返回 `E_INVALIDARG`，**必须忽略返回值**。
+
+§4.4「16px 抽成 `--overlay-radius`」据此降级为顺手整洁，不阻塞收口。
+
+## 15:39 T-308 登记：`Alt+Space` 被系统菜单抢走，是层级问题不是键位冲突
+
+老大：「这个快捷键被窗体本身的关闭还原触发了」「主仓是搞定了的」。查主仓 `src/main/priority-hotkey-bridge-script.ts`，机制是 **`WH_KEYBOARD_LL` 低级键盘钩子**（`:340` 装、`:386-458` 回调），命中后 `return new IntPtr(1)`（`:454`）在按键进入系统消息队列**之前**吞掉 —— 所以 `DefWindowProc` 没机会把它解释成 `SC_KEYMENU`。
+
+本仓 `shortcuts.rs` 走 `tauri-plugin-global-shortcut`（底层 `RegisterHotKey`），判定在消息投递之后，**赢不了**这条路径。而且它返回 `true`，设置面板会显示「已注册」—— **状态位是骗人的**，这条写进单里了。
+
+**本仓比主仓好解**：主仓是 Electron，只能再拉一个 PowerShell 进程编 C# 进程外桥接；本仓是 Rust 常驻壳，进程内挂钩子即可，且 `SetWindowsHookExW` 需要的 `Win32_UI_WindowsAndMessaging` 已在 `Cargo.toml:57`，**不用加 feature**。
+
+照抄主仓的三个坑都写进单了：过滤 `LLKHF_INJECTED`（否则 `SendInput` 回环递归）、合成修饰键 KEYUP 并吞掉真实 UP（否则 Chrome 停在菜单模式）、钩子线程必须有消息循环。
+
+## 15:39 T-307 登记：浮层圆角两层叠在一起
+
+老大：「剪贴板增强以及快捷唤起窗体边框跟内部绘制的圆角对应不上」。
+
+壳这边写得很清楚是**故意不画**圆角（`clipboard_window.rs:131-133` / `launcher/window.rs:137-139`，两处注释都写着「圆角与阴影由前端 CSS 画」），前端 4 处根节点用 `rounded-2xl`（16px）+ `border border-border`。
+
+两个候选根因：**A** DWM 在 Win11 上仍按自己的半径（4–8px）裁窗口轮廓，与 CSS 的 16px 错开；**B** 1px 描边抗锯齿露白。B 解释不了「半径明显不同」，倾向 A，但**单里明确要求先实测再动手，不许猜**。
+
+顺带查了主仓 —— 全仓 0 命中 `DwmSetWindowAttribute|CORNER_PREFERENCE|roundedCorners`，说明主仓没显式处理，是 Electron 的 `frame:false` 宿主替它接管了轮廓。**这是换壳带过来的问题，不是老 bug。**
+
+## 15:28 T-306 裁定：只清理，不重构（撤回方案 A）
+
+老大 15:23：「**只是清理没有使用的**」。⇒ 我原本倾向的「`ToolHandler` 只留 `execute`、`ToolRegistry` 整个删、`list_installed_skills` 改直接 import」**当场撤回**，降级为「将来若要彻底去机制化，另立单」。
+
+**本单只剩删除：**
+
+删 —— 29 个空壳 handler 的注册与对象体、`nativeOnlyResult` 系列兜底函数（4 份重复）、因此变空的 `registerXxx()` 与 `index.ts` 里的调用。
+
+留 —— `ToolRegistry` 类、`ToolHandler` 接口（`definition`/`requiresApproval` 字段照留，`skill-management-tool.ts:17-30` 还要填）、`list_installed_skills` 的 `get()` 路径、`Task` 的 `has('Task')`、四个桥接文件本体。
+
+**顺带记一个边界决定**：`ToolRegistry` 里 6 个零调用方法（`getDefinitions` / `getStableDefinitions` / `getNames` / `getStableNames` / `execute` / `checkRequiresApproval`）**本单也不动**。它们严格讲也算「没使用的」，但删它们是改公共接口，不是删死引用，**风险不同源**，按规矩不许合成一刀。而且它们不害人 —— 真正骗人去改错地方的是那 40 处 `register` 和 29 份 `definition`。
+
+**待裁定从 3 项降到 1 项**（那 6 个死方法跟不跟这刀）。
+
+## 15:25 T-306 登记：29 个空壳工具、9 个文件，全是换壳遗留
+
+老大 15:18「专门建立一个需求去清理，应该不止这些」。**确实不止** —— 按同一判据（`execute` 直接返回一句写死的 "has migrated to .NET Native Worker."）实测扫出 **29 个工具、9 个文件**：
+
+`fs-tool`(5) / `cron-tool`(6) / `memory-tool`(5) / `todo-tool`(4) / `goal-tool`(3) / `search-tool`(2) / `code-compatible-tool`(2) / `bash-tool`(1) / `notify-tool`(1)。另有 4 处同性质待核（`ask-user-tool` / `mcp-tools` / `image-tool` / `create-tool` 的 Task）。
+
+**判据是读端，不是 import 图。** 先排除了一个错误方向：`lib/tools/*.ts` 每个模块都至少被 `index.ts` import 一次，所以「零 import」根本不成立。真正死的是下游 —— `ToolRegistry` 七个出口里五个零调用：
+
+| 死 | 活 |
+|---|---|
+| `getDefinitions` / `getStableDefinitions` / `getNames` / `getStableNames` / `execute` / `checkRequiresApproval` 全 0 | `get` 1 次（只服务 `list_installed_skills`）、`has` 2 次（只判 `Task` 要不要重注册）、`register` 40 次 |
+
+⇒ `ToolHandler` 三个字段里，`definition` 和 `requiresApproval` **彻底没人读**，`execute` 只有 `skill-management-tool.ts:31-57` 一处是真实现（真调 `ipc.invoke('skills:list')`）。**Task 的 `execute` 也从不调用，`has('Task')` 只是个注册标记。**
+
+**为什么值得清，不是因为占地方，是因为会骗人**：T-305 第一版我就是被它骗的（把死文件里的 description 当成模型看得到的）。而且 `ToolHandler` 长得很像「加工具的地方」，四十处 `register` 摆在那儿，后来者一定会往坑里跳。
+
+**倾向方案 A**：`ToolHandler` 只留 `execute`，`ToolRegistry` 整个删，`list_installed_skills` 改成直接 import，`Task` 的标记换成模块内布尔。**清死代码不清死模式，等于没清。**
+
+**一条红线写进单里**：不能按目录删文件。`browser-tool.ts` / `plan-tool.ts` / `widget-tool.ts` / `ask-user-tool.ts` 里除 `definition`+`execute` 之外**全是活的** —— 它们走 `renderer-tool-bridge.ts` 的 method 字符串路由，不经过 registry。按文件名删必误伤。
+
+## 15:20 T-305 修正：`fs-tool.ts` 是死壳，我上一版单据写错了三处
+
+老大 15:13 追问「`fs-tool.ts`（手抄 schema）是什么？为什么这么多依赖」。追下去发现是**我把死代码当活代码**，三处要改。
+
+**实测统计**（全渲染层对 `toolRegistry` 的访问）：`register` 40 次、`unregister` 4 次、`has` 2 次、`get` 1 次。**`getDefinitions()` / `getStableDefinitions()` / `getNames()` / `execute()` 全是 0 次。**
+
+⇒ 渲染层 `fs-tool.ts` / `search-tool.ts` 的 `description` + `inputSchema` + `execute` **从头到尾没有任何消费者**。是 Electron 时代「工具在渲染层执行」的遗留壳，换 C# Native Worker 之后没删干净。
+
+**工具定义的唯一出口是 C#**，且三路直读 `executor.Description` / `executor.InputSchema`：`AnthropicMessagesInputWriter.cs:451-456`、`OpenAIChatRequestBuilder.Messages.cs:373-379`、`OpenAIResponsesInputWriter.cs:421-427`；`ToolModule.cs:83-108` 的 `tool/list` 只供 UI 展示。
+
+**三处修正：**
+
+1. **影响面 6 处 → 5 处**。`fs-tool.ts` 从名单里删掉，剩下四处要改的理由也不是「schema 有两份」，是 `tool-input-sanitizer.ts` / `live-tool-input-summary.ts` / `FileChangeCard/utils.ts` **硬编码了 `old_string` 等字段名**。
+2. **「Write 空头承诺」指控撤回**。那句「This tool will fail if you did not read first」写在死文件 `fs-tool.ts:43` 里，模型从没看到过。真实的 `FileWriteTool.cs:22` 描述只有三个事实，**连一句提醒都没有** —— 问题比原来写的更朴素。
+3. **新增一条更值钱的发现（§2.2）**：`fs-tool.ts:43,64` 里那两段长说明——「行号前缀别抄进 old_string」「old_string 必须唯一否则失败」——**模型一个字都没见过**。现在 C# 里 Edit 的描述只有一句「exact string replacement」。**Edit 反复踩「不唯一」「带行号」这两个坑，很可能不是模型不听话，是没告诉它。**
+
+**教训记一笔**：`execute` 是空壳这件事我一看到就下了「实现搬走了、schema 还在用」的结论，没去数调用次数。**空壳本身不能证明「只剩声明有用」——得看声明有没有人读。** 以后遇到"迁移到别处"的注释，先 grep 消费者，再下笔。
+
+## 15:08 T-305 登记：核心文件工具缺「版本」概念（参照 dsh-ops，改内置不走插件）
+
+老大 15:05 定死形式：「直接更改我们的工具，因为这些都是常见的核心工具，所以不希望走插件形式」。⇒ 本单只改 `Read`/`Write`/`Edit` 的内置实现，**不碰 T-297 的插件运行时**，两条线互不覆盖。
+
+参照 `dsh-ops@0.5.4`（MIT，15:04 从 npm 华为云镜像拉到，取证路径 `.wishful-work/notes/dsh-ops/package/`，不提交）。
+
+**我们的缺口，三条都是静态核到行的：**
+
+- `FileEditTool.cs:57-59` 读全文 → `:79-81` 匹配替换 → `:89` 落盘，**全程没有 `expectedRevision`**。唯一守卫是 `ToolHelpers.cs:185-197` 的进程内 `SemaphoreSlim` —— 挡本进程并发，挡不住外部编辑器 / 另一个 worker / `git checkout`。
+- `FileReadTool.cs:130-157` 用 `StreamReader.ReadLine()` 输出「行号 + Tab + 原文」，**行尾天然被丢掉**，也不给 revision / 字节 / 行尾类型 ⇒ 模型手里没有任何版本锚点。
+- `fs-tool.ts:43` 的 `Write` 描述写着「This tool will fail if you did not read the file first」，而 `FileWriteTool.cs:30-81` **一行校验都没有** —— 全面空头承诺。
+
+**值得记的一条**：`ToolHelpers.cs:176-183` 的注释已经写明了缺 CAS 的后果（「两个 Edit 各自读到旧内容，后写胜出、先写静默消失」），当时的解法是**把锁的粒度放大到「读→改→写」整段**，而不是引入版本。粒度放大治同进程，治不了外部写入 —— 这就是为什么现在测不出问题。
+
+倾向方案 A：`Read` 出 SHA-256 revision（含 BOM 与行尾），`Edit` 收 `edits[]`（1–100 条、单文件原子）+ `expectedRevision`，兼容层保留 `old_string` 三参数并回 `WARNING_NO_REVISION` 软降级。B（只加 revision）作为第一刀单独可回滚。
+
+**取证时修正的一个误判**：我一开始以为编辑会丢 UTF-8 BOM，查 `ToolHelpers.cs:160-167` 后发现是 iter-32 S-80 的刻意决策（默认不写 BOM，仅 `BomSensitiveExtensions` 例外），**不是 bug**，已从单据里撤掉这条指控。
+
+**另记一笔静态推导（未实测）**：`FileEditTool.cs:63-64` 只归一化 `content` 与 `old_string`，**没归一化 `new_string`**；`:84-87` 又把整份 `\n` → `\r\n` ⇒ `new_string` 自身含 CRLF 时会产出 `\r\r\n`。混合行尾文件也会被整体拉平。方案 A 重写这段时一并覆盖，不单独立单。
+
+## 14:56 T-304 登记：常驻终端里同一条命令第二次永远跑不起来（实测复现）
+
+老大 14:48：「我们常驻终端，正常执行完命令后 好像就不能二次使用了」。这次不读代码，直接用 `Terminal` 工具真跑。
+
+**复现三分钟，铁证：**
+
+```
+start  echo first-run-ok   → term-aabb37ae-…，tail 有回显
+read   同一个              → first-run-ok + 新提示符，status: running
+start  echo first-run-ok   → 复用同一 term，tail = ""
+                             note: "Attached to the terminal already running this command"
+read   同一个              → text = ""
+start  echo second-…       → 新建 term-5eb85991-…，正常
+```
+
+第二条命令的提示符都回来了，第三次还被判定"还在运行"——**同一条命令在一个 session 内只会真正执行一次**。
+
+**根因，而且是代码自己招的**：
+
+- `terminal-reverse-handler.ts:103-108` 用 `record.exitCode === undefined` 判"命令还在跑"；
+- 但 `exitCode` 的唯一写入点是 `terminal-handlers.ts:456 pty.onExit` —— 那是**shell 进程**的退出码。交互 shell 跑完 `echo` 不退出 ⇒ 恒 `undefined` ⇒ 永远命中 `running`；
+- 另一条判据 `interrupted` 只在按 Ctrl+C 时置真（`:613`）。
+
+⇒ **"命令已结束、shell 仍活着"——最常见的那一种状态，系统里根本不存在。**
+
+而 `terminal-handlers.ts:96-101` 的注释早就写了：「There is deliberately no "is a command running" field… a second source of truth could only ever be a guess (node-pty does not expose the foreground process on Windows)」。**问题承认了，但解法只覆盖了 Ctrl+C 一条路径。**
+
+返回空而不是旧输出，是因为 `read` 的游标已经消费完了 —— 空让"没执行"看起来像"没输出"，更难查。
+
+倾向方案 A：给命令包一层哨兵 `cmd ; echo "__WC_DONE_:$?"`，`appendSessionOutput` 见到 token 就把 `commandRunning` 置假。跨平台、不依赖 node-pty 前台进程，且长驻命令（`npm run dev`）永远不出 token，正好能正确判定"还在跑"。B（删 attach 分支）只当止血，因为它会往运行中的服务 stdin 塞东西；C（猜提示符）否决——用户自定义提示符就废。
+
+## 14:48 T-303 登记：SSH 执行的输出从来没发给过前端，终端当然是空的
+
+老大 14:41：「正常使用ssh 理论上会启动常驻终端 并且我能看到你的执行和结果才对，刚刚你的测试我都没有看到」。
+
+**老大判断是对的，UI 侧完全无辜。** 逐层查下来，四层里三层齐备、只断在中间：
+
+| 层 | 状态 |
+|---|---|
+| C# | ✅ `AgentRuntimeSshToolExecutor.cs:150` 送了 `execId`，`:148-149` 注释明写"给前端关联流式 chunk 用" |
+| sidecar 能力 | ✅ `ssh-exec.ts:38` 有 `onOutput` 回调，`:61-68` 每个 chunk 都会调 |
+| sidecar 调用点 | ❌ **`ssh-handlers.ts:121-127` 解构漏了 `execId`，`:137` 不传 `onOutput`** |
+| 前端 | ✅ `terminal-store.ts:91-109` 收事件建 tab、`AgentSshTerminal.tsx:85-98` 渲染、`BottomTerminalDock.tsx:99-104` 注释“SSH 靠事件建 tab，不自动建” |
+
+全仓 grep `ssh:exec-output`：**四处引用全是消费端**（channels 定义 / msgpack 白名单 / store 监听 / 组件渲染），**发送端为零**。而正规出口就摆在那儿——`terminal-handlers.ts:202-205 createWindowEvent` → `safeSendMessagePackToAllWindows`，本地终端一直在用。
+
+**这个 bug 的骗术在于**：前端有监听、有专用组件、有 dock 注释替它背书，看起来"生态完整"。而缺口在没人会去 grep 的方向——大家查"谁在听"，不会查"谁在发"。
+
+修法只有一条：方案 A，`ssh:exec` 补三行（解构 `execId`、传 `onOutput`、调 `safeSendMessagePackToAllWindows`）。B（C# 发）否决——反向请求拿不到流式 chunk；C（前端轮询）否决——`ssh:output:buffer` 是返回空串的桩，要环形队列，复杂十倍。
+
+与 T-302 的关系：同一次实测撞出来的两个独立 bug，**可并行、不阻塞**。T-302 让命令跑得起来，T-303 让过程看得见。T-302 §7.3 第 8 条已标注"T-303 不落地则必失败"。
+
+## 14:35 T-302 登记：SSH 执行把本地 `workingFolder` 当远端目录
+
+老大 14:29 只说了一句「我只是想确认我们这里 ssh 是否是好的」，14:31 补了一句「我希望 ssh 的和本地命令的两条路都是可以跑通的，我不希望刚刚是你自己误调用导致的哈」。
+
+**先回答那个问题：SSH 链路是好的。** `executionEngine: "ssh"`，`uptime` / `df -h` 都是远端真实输出，常驻终端回显正常。我 14:23 用 node 直连那一步只是探路，不算证据；真正走软件自己链路的验证是 14:29 这次。
+
+**但顺手撞出一个真 bug，用三组对照钉死：**
+
+| 调用 | 结果 |
+|---|---|
+| 本地 `Get-Location; whoami` | ✅ `D:\claw\wishful-work` / `gy-pc\龚翼` |
+| 远端 `whoami`，不传 cwd | ❌ exit 1，stdout 空，`cd: D:\claw\wishful-work: No such file or directory` |
+| 远端 `pwd; whoami`，`cwd=/home/ubuntu` | ✅ 三行全出 |
+
+唯一变量就是有没有 `sshConnectionId` ⇒ **不是我误调用**，是缺省值选错了源。
+
+根因三处叠加（`AgentRuntimeSshToolExecutor.cs:120-129`）：`input.cwd` 空 → 退回 `runParameters.workingFolder`（**本地**项目目录）→ 拼成 `cd <本地路径> && <命令>` → `&&` 短路导致**整条命令不跑、且吃掉第一段**。而连接自己的 `default_directory` 明明在库里（`repository.ts:29`），却被 T-299 那处六元组压缩（`:229` / `:262-268`）丢掉了，C# 想用也用不上。
+
+**两单是同一处缺口的上下游，但不互相阻塞**：本单方案 A 让 sidecar 直接读库，绕开 list 压缩。
+
+倾向方案 A（`ssh:exec` 收口，C# 不再拼 `cd`），B 是它的第一步，C 记为刻意不做。两处待拍板写在 §4.5：SSH 场景下 `cwd` 算远端（判）、`defaultDirectory` 空则落 home（判）。
+
+**实测细节**：库里那条 `云服务器` 连接 `default_directory` 就是 `null`，所以修好之后它**也应该**落 home，`pwd` 出 `/home/ubuntu` 才对。
+
+## 14:22 T-299 复查订正：明文 `password` 不能顺手删，我 11:46 的结论是错的
+
+老大 14:20：「我们主仓是可以直接用 ssh 的，我不确定明文这些删了 我们当前仓库还能用么」。
+
+**这一问问出了我的一条错账。** 11:46 我写附带裁定点时只核了「C# 不读」，就推成「没人用」，倾向摘掉。**只查了一层就下结论，是错的。**
+
+重查全链路，结论分成两半：
+
+**① SSH 能不能用 —— 不受影响。** 建连有独立路径，压根不经过 `ssh:connection:list`：
+```
+ssh:exec（ssh-handlers.ts:121）→ connection-pool.ts:108  getConnectionWithSecrets(handle.connectionId)
+ssh:connection:test（:112）   → ssh-test.ts:20           getConnectionWithSecrets(connectionId)
+凭据注入：auth.ts:28-32 / :46 / :50-51
+```
+两条都是**直接读 DB**。所以 agent 远程执行、设置面板测试连接，全都不受影响。
+
+**② 但渲染层在读** —— 这是 11:46 漏掉的：
+- `stores/ssh/types.ts:254-255` `rowToConnection` 搬 `row.password` / `row.passphrase`
+- `components/settings/SshPanel.tsx:70` **`openEdit` 用它回填编辑对话框的密码框**
+- `SshConnectionDialog.tsx:197` `value={form.password}`
+- `connections-slice.ts:207-210` 创建/更新响应同样读
+
+删了不会丢密码（`SshPanel.tsx:105` 是 `form.password || undefined`，空串转 `undefined`、不覆盖库），但**编辑时密码框会变成空的，用户会以为密码没了**。
+
+**③ 改动面也比我估的大**：`create`（`:88-96`）和 `update`（`:97-104`）也走 `toMeta(withSecrets,…)`，要删得三处一起删。
+
+**建议：本单不动，另开单。** 三条理由写进 T-299 了——本单是修字段错位，塞"收紧明文通道"属于扩大范围；收益是未来的（T-297 插件执行面还没落地）；成本要重打包 + 前端回填回归，而现在这条链路是好的。
+
+**T-299 现在只剩一处待拍板**（摘要键名 snake_case 还是 camelCase，我倾向 snake_case）。文档已改：§附带裁定点整段重写为查证记录，§六 / §七 相应订正。
+
+## 14:18 T-301 定稿：欢迎页、开始菜单页一起删；发现「只点一次」还差一个 define
+
+老大 14:13 两处裁定：「不需要开始菜单，越简单越好，欢迎页不要」。两处待拍板全部收口，**本单不再有悬空裁定**。
+
+终态：
+
+| 场景 | 页面 | 点击 |
+|---|---|---|
+| 首装 | 目录 → 进度 → 完成 | 2 次 |
+| 更新 | 进度 → 完成 | **1 次** |
+
+**本轮查出一个真问题，前一版漏了**：砍到只剩「进度 + 完成」也达不到"只点一次"，因为——
+
+```
+:426-428  ; Don't auto jump to finish page after installation page,
+          ; because the installation page has useful info that can be used debug any issues.
+          !define MUI_FINISHPAGE_NOAUTOCLOSE
+```
+
+这条 define 让装完**停在进度页**，用户还得点一次「下一步」。必须一并删掉（§4.2-③），否则老大 14:06 那句「只需要点击完成确认」兑现不了。该注释的理由（进度页信息可调试）在本仓不成立——自用装机出问题直接看 `%TEMP%` 日志。
+
+**另有一处因"两个场景都跳过"而变简单**：`$AppStartMenuFolder` 只有 `:419` 一个赋值点，删页后恒为空串 ⇒ `:1065` 会在 `$SMPROGRAMS` 根下建快捷方式，与现有的 `Wishful Work\` 子文件夹并存（更新后多一个入口）。既然两场景都跳过页面，就不必再从注册表读回，`.onInit` 里无条件 `StrCpy $AppStartMenuFolder "${STARTMENUFOLDER}"` 即可（§4.1-③）。
+
+**改动收敛为 9 处**：加 3（`$IsUpgrade` / `SkipIfPassiveOrUpgrade` / 文件夹名赋值）、改 3（目录页钩子 / 降级守卫去条件 / 删 `NOAUTOCLOSE`）、删 3（欢迎页 / 开始菜单页 / 重装页及四个函数）。
+
+**明确按「去掉页面、保留快捷方式」执行**（§1.3 写明歧义与理由）——老大那句「不需要开始菜单」若指的是连快捷方式也不要，需当场打断。
+
+**仍未动代码**，老大 14:10 已明确「当前是登记需求阶段」。
+
+## 14:16 T-301 第三次定稿：首装要选，更新不选
+
+老大 14:10 纠正：「新安装肯定是有的，只是更新就不需要去选了」。**我 14:12 那版删过头了**——把"首装也让用户选"一起删了，而他 14:06 那段话描述的其实只是更新场景。
+
+方案从「全砍到进度+完成」改为**按安装类型分流**：
+
+| 场景 | 页面 | 点击 |
+|---|---|---|
+| 首装 | 目录 → 开始菜单 → 进度 → 完成 | 3 次 |
+| 更新 | 进度 → 完成 | **1 次** |
+
+**核心技术事实**：模板里**根本没有"已安装 = 更新"的分叉**。`$UpdateMode` 只从命令行 `/UPDATE` 来（`:511-513`），双击安装包永远是 `0`，所以首装和更新走同一条 6 页路径。这个分叉要我们自己加。
+
+**做法**（§4）：`.onInit` 里按 `:222-224` 同一判据算出 `$IsUpgrade` → 新增 `SkipIfPassiveOrUpgrade` 钩子挂到欢迎/目录/开始菜单三页 → **删掉重装页**（它只在已安装时出现，"已安装"在本单定义里就等于"更新"，留着是死代码）。
+
+**三处连带风险，都写进 §4**：
+1. 删重装页后降级无人拦截 ⇒ `:548-578` 的守卫必须去掉 silent/passive/update 条件，改无条件；
+2. 跳过开始菜单页会让 `$AppStartMenuFolder` 变空串 ⇒ 更新时须用 `:944` 那招 `MUI_STARTMENU_GETFOLDER` 从注册表读回，否则 `:1065` 会在 `$SMPROGRAMS` 根下多建一个入口；
+3. `:540 Call RestorePreviousInstallLocation` 保持不动 —— 跳过目录页后它是唯一路径来源（本机实测注册表里已经是 `D:\tools\WishfulWork`，零开发量）。
+
+**待拍板两处**：欢迎页首装是否保留（倾向去掉）；首装是否也跳过开始菜单页（倾向保留，那是唯一能改它的时机）。
+
+**本轮只登记，不动代码**——老大明确「当前是登记需求阶段」。
+
+## 14:12 T-301 方案改写：不是修默认项，是把流程砍到只剩「进度 + 完成」
+
+老大 14:06 推翻 14:05 那版：「这些流程我都不想要。我希望安装就是双击安装，检测是否历史安装过，安装到历史目录，用户只需要点击完成确认就行」。
+
+**不是"改默认勾选项"，是"根本不该问"。** 方案从 A/B 二选一改成单一方案：收一份 `installer.nsi` 进仓库（`tauri.conf.json` 目前无 `template` 字段，schema `:3144` 确认支持），删 4 页、补 3 处。
+
+**查页面时发现一条好消息**——老大第 2 条诉求「检测历史安装 + 装到历史目录」**已经实现了，不用开发**：
+- `:82 InstallDir "${PLACEHOLDER_INSTALL_DIR}"` → `:522-541` `.onInit` 里调 `:1014 RestorePreviousInstallLocation`
+- 它读 `HKCU\Software\wishfulwork\WishfulWork` 默认值，`:757` 每次安装写回
+- **本机实测**：该值 = `D:\tools\WishfulWork`（当前安装路径）⇒ 目录页上显示的本来就是历史路径，那页只给了改错的机会
+
+**当前是 6 页、点 5 次下一步**：欢迎(`:165`) → 重装(`:182`) → 目录(`:409`) → 开始菜单(`:419`) → 进度(`:422`) → 完成(`:437`)。目标是只留后两页。
+
+**三处补丁漏了会出事**（已写进 §4.2）：
+1. 删开始菜单页后 `$AppStartMenuFolder` 变空串，会污染卸载器 `:950 RMDir "$SMPROGRAMS\$AppStartMenuFolder"`——空串等于试图删 `$SMPROGRAMS` 本身，必须显式赋值 `${STARTMENUFOLDER}`；
+2. 降级守卫 `:548-578` 原条件只覆盖 silent/passive/update，删页后**所有模式都跳过页面**，必须去掉条件改无条件，否则降级被静默放行；
+3. `:540 Call RestorePreviousInstallLocation` 保持不动——删目录页后它是唯一路径来源。
+
+**待拍板一处**：删目录页后换安装盘只能靠命令行 `/D=E:\xxx`，接受还是不接受（不接受则留目录页、点两次）。
+
+代价写清进 §五：47KB 模板副本要长期维护，tauri-cli 升级后必须 diff 官方模板，并拟在 `ci:checks` 加 `!define` 集合一致性守卫。
+
+## 14:05 T-301 登记：升级安装时默认选中「安装前卸载」
+
+老大装 `WishfulWork-2.0.0-x64-setup.exe` 时撞见：「让停止之前版本运行我是理解的，但是让卸载是特么什么逆天玩法」。
+
+**拆成两件事，只有第二件是问题**：
+- 「请先关闭 WishfulWork」= `installer.nsi:680` `CheckIfAppIsRunning` → **该有，不动**（文件占用时覆盖必失败）；
+- 「已安装 —— ◉ 安装前卸载 / ○ 请勿卸载」= 升级时出现且**默认勾卸载** → 本单要修。
+
+**核到行（全部进 T-301 §二）**：
+- `installer.nsi:252-257` 升级分支（`$R0 = 1`）：`$R2`="安装前卸载"、`$R3`="请勿卸载"；
+- `:303-304` **默认 `BM_SETCHECK` 打在 `$R2` 上** —— 写死勾第一个；
+- `:344-346` 升级 + 选第一个 → `Goto reinst_uninstall` → `:358-370` **真跑旧版卸载器**；
+- `:511-513` `UpdateMode` 只有命令行带 `/UPDATE` 才置 1 ⇒ 双击安装包永远逃不掉这一页。
+
+**根因不是写错代码**，是接受了上游一个不适合本仓的默认值：模板为「改安装模式 / 清残留」留的选项，而本仓自用、单用户、`currentUser`、升级即覆盖，这个选项没有对应需求。
+
+**顺带核清老大担心的数据问题**：卸载器的「删除应用程序数据」勾选框（`:449-477`）创建后**没有任何 `BM_SETCHECK`，默认未勾**；且只删 `$APPDATA\${BUNDLEID}` / `$LOCALAPPDATA\${BUNDLEID}`（`:999-1000`），本仓真数据在 `~/.wishful-work`（`data_dir.rs:33`），**不在删除范围内**。本次实测基线：`~/.wishful-work` **751 文件 / 260.6MB**。
+
+**方案**：A 只改默认勾选（2 行）／**B 升级时整页跳过（倾向）**／C 不改只写文档（否决）。实现前提：`tauri.conf.json` 目前无 `bundle.windows.nsis.template`（schema `:3144` 确认支持），需收一份 `installer.nsi` 进仓库再指过去；维护成本与 tauri-cli 升级对齐流程已写进 §五。
+
+**没改任何代码**，只登记 `requirements/T-301.md`，7 段齐全，一处待拍板（A 还是 B）。
+
 ## 13:45 T-300 产品版本改本仓独立序列：`1.0.7` → `2.0.0`
 
 兄弟口径："本仓不跟着主仓的版本号走了，改成 2.0.0。"

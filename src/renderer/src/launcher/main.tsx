@@ -251,7 +251,7 @@ function QuickLauncher(): React.JSX.Element {
 
   // ── List View ──
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95">
+    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95">
       <div className="flex items-center gap-3 border-b border-border px-4 py-3">
         <Search className="size-4 shrink-0 text-muted-foreground" />
         <input
@@ -444,7 +444,7 @@ function LauncherSettings({ onBack }: { onBack: () => void }): React.JSX.Element
   }, [])
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95">
+    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95">
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-border px-4 py-3">
         <button

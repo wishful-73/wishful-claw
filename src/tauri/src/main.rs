@@ -52,6 +52,7 @@ mod memory;
 mod memory_organization;
 mod nav;
 mod notify;
+mod overlay_window;
 mod pane;
 mod plugin_view;
 mod proc;

@@ -151,6 +151,11 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
 
     let window = builder.build().map_err(|e| e.to_string())?;
 
+    // T-307：把窗口轮廓的所有权从 DWM 收回来（系统圆角 + 1px 边框色都与 CSS 的
+    // 16px 圆弧岔开）。必须在 `build()` 之后、`show()` 之前 —— 亮出来再改会看到
+    // 一帧系统圆角。
+    crate::overlay_window::square_off(&window);
+
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     // 首帧渲染完成前推事件会丢（渲染层的 useEffect 还没挂监听）。

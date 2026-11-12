@@ -5,6 +5,24 @@
 
 ---
 
+## 16:2x T-307 落地：轮廓所有权收回，DWM 不再插嘴
+
+**新文件 `src/tauri/src/overlay_window.rs`**，只做一件事：`square_off(&window)`。
+
+为什么抽出来而不是在两处各写一遍：以后再有浮层窗口（现在已经有四个了），少一个地方漏设就少一圈灰线。这是**同一个视觉契约**，不该有两份实现。
+
+三条实装要点：
+
+1. **两条属性必须一起设**。`DWMWCP_DONOTROUND` 治小半径弧，`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` 治那条 1px 灰线。**只设前一条会留灰线** —— 圆角没了边还在，看起来更怪。
+2. **返回值一律忽略**。`DwmSetWindowAttribute` 在 Win10 上返回 `E_INVALIDARG`，硬解会让 Win10 用户直接打不开浮层。两个都失败才记一条日志（多半是 Win10），不重复刷屏。
+3. **调用位置在 `build()` 之后、`show()` 之前**（`clipboard_window.rs:152` 后 / `launcher/window.rs:150` 后）。亮出来再改会闪一帧系统圆角 —— 而浮层是「按快捷键立刻出现」的东西，那一帧逃不掉。
+
+前端：`--overlay-radius: 1rem` 进 `main.css` 变量区，4 处 `rounded-2xl` 改 `rounded-[var(--overlay-radius)]`。**值不变，仍是 16px** —— 本单不改视觉尺寸，只把硬编码收成一处。
+
+一个小坑记下来：`replace_all` 只命中了 3 处，不是 4 处 —— 剪贴板那两套版式的缩进不同（`:196` 多 4 个空格），文本不完全一致就不匹配。**批量替换之后必须回头数一遍总数**，不能看「成功」就当全改了。
+
+**验证**：`cargo check` exit 0 无告警（走 `scripts/cargo-sandbox.mjs`，独立 target 目录，不碰正在跑的 exe）；`typecheck:web` exit 0；`check:file-size` 无无标记超行；`check:mojibake` 2832 文件干净。**四角实际效果待真机确认 —— 这一条我自己签不了字。**
+
 ## 16:05 补漏：T-302 / T-303 / T-304 也还有 7 项待裁定
 
 扫残留时发现的 —— 这三张单**不在**刚才那批里，各自还挂着「待裁定（2/2/3 项）」。已一并拍板，**迭代现在真的零悬念了**。

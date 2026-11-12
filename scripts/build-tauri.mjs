@@ -37,9 +37,13 @@
  *
  * 产物
  * ----
- *   exe        .wishful-claw/build-check/release/wishful-work.exe
- *   安装器     src/tauri/target/release/bundle/nsis/*.exe
- *              （CARGO_TARGET_DIR 被设成 .wishful-claw/build-check 时是同目录下的 bundle/）
+ * 全部归集到**项目根目录的 `release/`**（收尾自动拷贝，见文末「产物归集」）：
+ *   release/wishful-work.exe                       壳本体
+ *   release/<产品名>_<版本>_x64-setup.exe           NSIS 安装器（--bundle 时）
+ *   release/<同上>.sig / latest.json                仅在签了名时
+ *
+ * 编译中途落在 CARGO_TARGET_DIR（默认 `.wishful-claw/build-check`）——
+ * 那是增量产物堆，不是给人找包的地方；之所以不直接输出到 release/ 见文末说明。
  */
 
 import { spawnSync } from 'node:child_process'
@@ -72,6 +76,35 @@ const CARGO_TARGET_DIR =
 
 const wantBundle = process.argv.includes('--bundle')
 const skipWorker = process.argv.includes('--skip-worker')
+
+// ── 产物归集目录 ──────────────────────────────────────────────────────
+//
+// 编译中途的产物在 CARGO_TARGET_DIR（`.wishful-claw/build-check`）——
+// 那是**隐藏目录下的增量产物堆**，找安装包要翻两层隐藏文件夹。
+// 用户口径：产物要能直接在项目根目录找到 ⇒ 收尾统一拷到 `<repo>/release`。
+//
+// 为什么不把 CARGO_TARGET_DIR 直接改成 release/：
+//   1. target 目录里除 exe 还有几万个增量文件，全混进去就没人找得到包了；
+//   2. 运行中的 exe 会锁住自己的输出文件。挪开才有「dev 壳开着也能构建」（T-267）。
+// 所以：编译照旧在 build-check，**只在最后拷成品**。
+const RELEASE_DIR = join(REPO, 'release')
+const collected = []
+
+function collect(src, name) {
+  const dst = join(RELEASE_DIR, name)
+  try {
+    copyFileSync(src, dst)
+  } catch (err) {
+    if (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') {
+      fail(
+        `release/${name} 正被占用（多半是它正开着）。\n` +
+          '  先关掉 release/ 里跑着的那个实例再打包 —— 本脚本不替你杀进程（T-267）。'
+      )
+    }
+    fail(`拷贝 ${name} 到 release/ 失败：${err.message}`)
+  }
+  collected.push(`${name}  ${(statSync(dst).size / 1024 / 1024).toFixed(2)} MB`)
+}
 
 function log(msg) {
   process.stdout.write(`[build:tauri] ${msg}\n`)
@@ -374,6 +407,10 @@ if (!existsSync(join(ptyShipped, 'pty.node')) && !existsSync(join(ptyShipped, 'c
 }
 log('sidecar 已随 exe 落位（含 node-pty 原生载荷）')
 
+// 归集：先建目录再拷，release/ 不存在时（首次构建 / 被清过）也能跑。
+mkdirSync(RELEASE_DIR, { recursive: true })
+collect(exePath, 'wishful-work.exe')
+
 if (wantBundle) {
   const nsisDir = join(CARGO_TARGET_DIR, 'release', 'bundle', 'nsis')
   if (!existsSync(nsisDir)) {
@@ -428,7 +465,20 @@ if (wantBundle) {
     log('本次安装包未签名，不产出 latest.json（私有仓本地打包不需要自动更新）')
   }
 
+  // 安装器本体 + 签名 + 更新清单都归集过去：只拷 .exe 会留下一堆
+  // 指向错误位置的文件（.sig / latest.json 里写着 URL，但用户手里没有配对的包）。
+  for (const installer of installers) {
+    collect(join(nsisDir, installer), installer)
+    const sigSrc = join(nsisDir, `${installer}.sig`)
+    if (existsSync(sigSrc)) collect(sigSrc, `${installer}.sig`)
+  }
+  const manifestSrc = join(nsisDir, 'latest.json')
+  if (existsSync(manifestSrc)) collect(manifestSrc, 'latest.json')
+
   log(`安装器目录：${nsisDir}`)
 }
+
+log(`产物已归集到 ${RELEASE_DIR}`)
+for (const row of collected) log(`  ${row}`)
 
 log('构建完成')

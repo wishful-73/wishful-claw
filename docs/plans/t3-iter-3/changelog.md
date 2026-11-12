@@ -5,6 +5,31 @@
 
 ---
 
+## 08:32 T-283 成品归集到项目根 `release/`：别再去隐藏目录里翻安装器
+
+用户原话：「安装器位置不对吧。需要在项目根目录下增加一个 `release` 文件夹，
+而不是放到这么偏远的位置。」原产地是 `.wishful-claw/build-check/release/bundle/nsis/` ——
+两层隐藏目录、且同目录里躺着几万个增量编译产物，找 36 MB 的安装器靠碰运气。
+
+**不能直接把输出目录改到 `release/`**：`CARGO_TARGET_DIR` 之所以挪进 `build-check`，
+是因为运行中的 exe 会锁住自己的输出文件 —— 挪回去等于把「dev 壳开着也能打包」退掉
+（T-267 的配套），而且几万个中间产物会跟成品混一起。
+
+⇒ 改为**编译照旧、成品归集**：`build-tauri.mjs` 收尾新增 `collect()`，把
+`wishful-work.exe` / 安装器 / `.sig` / `latest.json` 拷到 `<repo>/release/`。
+`.sig` 和 `latest.json` 必须跟安装器一起走，否则签名件变孤儿（清单里的 URL 还在，
+配对的 sig 没了，验签失败且看不出是拷漏）。`release/` 在 `.gitignore:56` 已有，不入库。
+
+被占用时**直接 fail 并提示先关实例，不替用户杀进程** —— T-267 就是杀用户正在测的壳
+被当成「测着崩了」。
+
+实测（常驻终端跑，`--bundle --skip-worker`）：`Finished release in 3m 09s` →
+`Finished 1 bundle ... 36.88 MiB` → `产物已归集到 D:\claw\wishful-work\release`，
+两个文件时间戳 8:32 齐落；`git check-ignore` 确认被忽略。
+`docs/tauri-build-guide.md` §1 产物表与 §4.1 静默安装命令已同步；T-282 表格顶部注明历史路径。
+
+---
+
 ## 19:15 T-282 打包版首次端到端验收：release 包能起来，sidecar 独立跑通
 
 用户长期诉求是「我电脑能用当前项目打包的版本」，但手上的产物停在 **11-10 17:31**，

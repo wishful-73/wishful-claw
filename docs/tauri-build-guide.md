@@ -15,15 +15,19 @@ npm run build:tauri          # 只出 exe，快速验证
 npm run build:tauri:bundle   # 出 NSIS 安装器
 ```
 
-产物：
+产物（T-283 起全部归集到**项目根目录 `release/`**）：
 
 | 产物 | 路径 |
 |---|---|
-| exe | `.wishful-claw/build-check/release/wishful-work.exe`（10.72 MB） |
-| 安装器 | `.wishful-claw/build-check/release/bundle/nsis/Wishful Work_1.0.6_x64-setup.exe`（11.85 MB） |
+| exe | `release/wishful-work.exe`（14.56 MB） |
+| 安装器 | `release/Wishful Work_1.0.6_x64-setup.exe`（36.88 MB） |
 | 安装后布局 | `<安装目录>\wishful-work.exe` + `<安装目录>\worker\WishfulClaw.Worker.exe` |
 
-> 安装器 11.85 MB < worker 18.47 MB 是**正常的**：AOT 原生码可压缩性好。别拿体积判断 worker 有没有打进去 —— 要验证就静默安装后看文件（见 §4）。
+> 编译中途仍落在 `CARGO_TARGET_DIR`（默认 `.wishful-claw/build-check`）——那里是增量产物堆，
+> 且这样 dev 壳开着也能构建。成品由 `build-tauri.mjs` 收尾**拷贝**到 `release/`，不用去隐藏目录里翻。
+>
+> 安装器 36.88 MB > exe 14.56 MB 是**正常的**：包里还要塞 AOT worker 18.7 MB + node.exe 87.2 MB（压缩后）。
+> 别拿体积判断 worker 有没有打进去 —— 要验证就静默安装后看文件（见 §4）。
 
 ---
 
@@ -137,7 +141,7 @@ error=TypeInitializationException: TypeInitialization_Type_NoTypeAvailable
 ```powershell
 # 装到系统临时目录，别污染仓库
 $target = "$env:TEMP\wishful-work-install-test"
-& "$PWD\.wishful-claw\build-check\release\bundle\nsis\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
+& "$PWD\release\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
 ```
 
 装完**必须亲眼看到这四个文件**：

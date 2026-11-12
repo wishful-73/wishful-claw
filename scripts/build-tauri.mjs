@@ -37,13 +37,14 @@
  *
  * 产物
  * ----
- * 全部归集到**项目根目录的 `release/`**（收尾自动拷贝，见文末「产物归集」）：
+ * 全部归集到**项目根目录的 `release/`** —— 那就是本仓的发布目录：
  *   release/wishful-work.exe                       壳本体
+ *   release/worker/ + sidecar/ + es/               运行时要的整套资源
  *   release/<产品名>_<版本>_x64-setup.exe           NSIS 安装器（--bundle 时）
  *   release/<同上>.sig / latest.json                仅在签了名时
  *
- * 编译中途落在 CARGO_TARGET_DIR（默认 `.wishful-claw/build-check`）——
- * 那是增量产物堆，不是给人找包的地方；之所以不直接输出到 release/ 见文末说明。
+ * 编译中间物在 cargo 的默认位置 `src/tauri/target`（已 gitignore）——
+ * 那是几万个增量文件的产物堆，**不是**发布目录，别混。
  */
 
 import { spawnSync } from 'node:child_process'
@@ -69,31 +70,37 @@ const WORKER_EXE = join(REPO, 'resources', 'worker', 'wishful-work-worker.exe')
 const SIDECAR_DIST = join(REPO, 'src', 'sidecar', 'dist', 'runtime.mjs')
 const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 
-// 运行中的 exe 会锁住输出文件。默认把产物挪到 .wishful-claw/build-check，
-// 这样 dev 壳开着也能构建（否则 cargo 报「文件正由另一进程使用」）。
-const CARGO_TARGET_DIR =
-  process.env.CARGO_TARGET_DIR || join(REPO, '.wishful-claw', 'build-check')
+// 编译中间物放 cargo 的**默认位置** `<src/tauri>/target`。
+//
+// 曾经为了绕开「运行中的 exe 锁住输出文件」把它挪进 `.wishful-claw/build-check`，
+// 结果长出一个怪东西：发布物躺在「检查目录」里的 `release/` 子目录下（T-283 用户原话
+// 「不能给我的发布还放到检查里面去」）。
+//
+// 现在那个权宜之计不需要了：成品由 collect() 拷到 `<repo>/release/`，用户从 release/
+// 启动，`target/release/wishful-work.exe` 就没人占用 —— 锁的问题从源头消失。
+// 于是中间物回标准位置，发布物只认 `release/`，两个概念不再打架。
+const CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR || join(TAURI_DIR, 'target')
 
 const wantBundle = process.argv.includes('--bundle')
 const skipWorker = process.argv.includes('--skip-worker')
 
-// ── 产物归集目录 ──────────────────────────────────────────────────────
+// ── 发布目录 ──────────────────────────────────────────────────────────
 //
-// 编译中途的产物在 CARGO_TARGET_DIR（`.wishful-claw/build-check`）——
-// 那是**隐藏目录下的增量产物堆**，找安装包要翻两层隐藏文件夹。
-// 用户口径：产物要能直接在项目根目录找到 ⇒ 收尾统一拷到 `<repo>/release`。
-//
-// 为什么不把 CARGO_TARGET_DIR 直接改成 release/：
-//   1. target 目录里除 exe 还有几万个增量文件，全混进去就没人找得到包了；
-//   2. 运行中的 exe 会锁住自己的输出文件。挪开才有「dev 壳开着也能构建」（T-267）。
-// 所以：编译照旧在 build-check，**只在最后拷成品**。
+// `release/` 是**唯一的发布出口**：可直接运行的目录树 + 安装器都在这里。
+// 中间物在 `src/tauri/target`，两者不混。
 const RELEASE_DIR = join(REPO, 'release')
 const collected = []
 
+// 单件收集：文件直接拷，目录整棵替换（避免上一次构建的残留混进新发布）。
 function collect(src, name) {
   const dst = join(RELEASE_DIR, name)
   try {
-    copyFileSync(src, dst)
+    if (statSync(src).isDirectory()) {
+      rmSync(dst, { recursive: true, force: true })
+      cpSync(src, dst, { recursive: true })
+    } else {
+      copyFileSync(src, dst)
+    }
   } catch (err) {
     if (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') {
       fail(
@@ -103,7 +110,17 @@ function collect(src, name) {
     }
     fail(`拷贝 ${name} 到 release/ 失败：${err.message}`)
   }
-  collected.push(`${name}  ${(statSync(dst).size / 1024 / 1024).toFixed(2)} MB`)
+  const bytes = statSync(dst).isDirectory() ? dirSize(dst) : statSync(dst).size
+  collected.push(`${name}${statSync(dst).isDirectory() ? '/' : ''}  ${(bytes / 1024 / 1024).toFixed(2)} MB`)
+}
+
+function dirSize(dir) {
+  let total = 0
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    total += e.isDirectory() ? dirSize(p) : statSync(p).size
+  }
+  return total
 }
 
 function log(msg) {
@@ -365,7 +382,9 @@ if (wantBundle && !signedBuild) {
   // （所以 spawnSync 一直报 DEP0190）。内联 JSON 的双引号会被 shell 吃掉，
   // CLI 收到 `{bundle:{createUpdaterArtifacts:false}}` 直接报
   // `key must be a string`。写文件传路径，就没有任何需要转义的字符。
-  const overridePath = join(CARGO_TARGET_DIR, 'tauri-build-override.json')
+  // 放在 `.wishful-claw/`（gitignore）而不是 target 里：target 可能还不存在，
+  // 而且构建前就要写这个文件。
+  const overridePath = join(REPO, '.wishful-claw', 'tauri-build-override.json')
   mkdirSync(dirname(overridePath), { recursive: true })
   writeFileSync(
     overridePath,
@@ -407,9 +426,22 @@ if (!existsSync(join(ptyShipped, 'pty.node')) && !existsSync(join(ptyShipped, 'c
 }
 log('sidecar 已随 exe 落位（含 node-pty 原生载荷）')
 
-// 归集：先建目录再拷，release/ 不存在时（首次构建 / 被清过）也能跑。
+// ── 归集成品到 release/ ───────────────────────────────────────────────
+//
+// release/ 不做「只放个 exe」的半成品目录 —— 那会让人以为能直接跑，实际缺
+// worker / sidecar / es 就一开就废。整棵运行时目录一起过去，`release/` 才真是
+// 「能直接双击运行的那份」，`verify-packaged.mjs` 也能直接以它为源做真机验证。
 mkdirSync(RELEASE_DIR, { recursive: true })
-collect(exePath, 'wishful-work.exe')
+const RUNTIME_ARTIFACTS = ['wishful-work.exe', 'worker', 'sidecar', 'es']
+for (const name of RUNTIME_ARTIFACTS) {
+  const src = join(exeDir, name)
+  if (!existsSync(src)) {
+    // es/ 是可选的（内置 Everything 命令行，缺了只是那个功能没有）
+    if (name === 'es') continue
+    fail(`target 里缺 ${name}（期望 ${src}）—— 打包不完整，拒绝产出半成品。`)
+  }
+  collect(src, name)
+}
 
 if (wantBundle) {
   const nsisDir = join(CARGO_TARGET_DIR, 'release', 'bundle', 'nsis')

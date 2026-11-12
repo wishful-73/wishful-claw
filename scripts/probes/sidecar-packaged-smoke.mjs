@@ -31,7 +31,7 @@
  *
  * 用法
  * ----
- *   node scripts/probes/sidecar-packaged-smoke.mjs                    默认找 .wishful-claw/build-check/release
+ *   node scripts/probes/sidecar-packaged-smoke.mjs                    默认找项目根 `release/`
  *   node scripts/probes/sidecar-packaged-smoke.mjs <exe目录>
  *   node scripts/probes/sidecar-packaged-smoke.mjs <exe目录> --offline  跳过飞书那步（不出网）
  *
@@ -49,9 +49,7 @@ const TIMEOUT_MS = 45_000
 
 const args = process.argv.slice(2)
 const offline = args.includes('--offline')
-const exeDir = resolve(
-  args.find((a) => !a.startsWith('--')) ?? join('.wishful-claw', 'build-check', 'release')
-)
+const exeDir = resolve(args.find((a) => !a.startsWith('--')) ?? 'release')
 
 let failures = 0
 function check(name, ok, detail) {

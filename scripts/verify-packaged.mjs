@@ -7,8 +7,8 @@
  * `src/runtime/WishfulClaw.sln`，找到就把身份从 prod 降成 dev，并把
  * `~/.wishful-work` 改写成 `~/.wishful-work-dev`。
  *
- * release 产物在 `.wishful-claw/build-check/release/` 里 —— 正好在源码树内，
- * 于是打包版和 dev 壳**共用同一个库**。后果：
+ * release 产物本来在 `<repo>/release/` —— 正好在源码树内，于是打包版和 dev 壳
+ * **共用同一个库**。后果：
  *   ① 验证结论不可信：测出来的不是装机后的路径
  *   ② 两个 worker 同写一个 SQLite，锁竞争 + 状态互相污染
  *
@@ -45,7 +45,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
-const DEFAULT_RELEASE = join(REPO, '.wishful-claw', 'build-check', 'release')
+const DEFAULT_RELEASE = join(REPO, 'release')
 const DEST = join(tmpdir(), 'wishful-work-verify')
 
 const argValue = (flag) => {
@@ -105,7 +105,7 @@ const WRITE_PROBES = [
 
 // 这些探针不依赖 CDP，自己起进程 / 自己找端口
 // sidecar-packaged-smoke 接受 `<exe目录>` 位置参数 —— **必须显式喂 DEST**。
-// 不喂时它回落到 `.wishful-claw/build-check/release`（源码树内），
+// 不喂时它回落到项目根 `release/`（源码树内），
 // 于是 `--release` 指向别处（比如真实安装目录）时，它验的还是旧的 release 目录，
 // 结论对不上被测对象。
 const SELF_CONTAINED = [{ id: 'sidecar-packaged-smoke', args: () => [DEST] }]

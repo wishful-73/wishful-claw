@@ -5,6 +5,44 @@
 
 ---
 
+## 09:30 T-283（重做）发布目录定为 `release/`，中间物回 cargo 默认 target
+
+第一版把成品从 `.wishful-claw/build-check/release/` **拷**到 `release/`，被用户否掉：
+「正常发布目录肯定是 release，至于检查可以放到其它目录，你不能给我的发布还放到检查里面去。」
+他说得对 —— 发布物不该以「检查目录」为产地，拷一份出来只是遮丑。
+
+根因是一个**过时的权宜之计**：`CARGO_TARGET_DIR` 当初挪进 `build-check`，是为了绕开
+「运行中 exe 锁住输出文件」（T-267 配套）。但成品归集到 `release/` 之后，用户从
+`release/` 启动，`target/release/wishful-work.exe` 就没人占用 —— 锁从源头消失，
+权宜之计可以撤。留着它反而把 target 掰成「检查」，两个词都不对了。
+
+⇒ 三个概念彻底分开：
+
+| 概念 | 位置 |
+|---|---|
+| 编译中间物 | `src/tauri/target/`（cargo 默认，gitignore） |
+| **发布物** | `<repo>/release/`（唯一发布出口） |
+| Rust 检查产物 | `.wishful-claw/cargo-check/`（`cargo-sandbox.mjs` 专用） |
+
+`release/` **不做「只放个 exe」的半成品** —— 缺 worker / sidecar 时双击能开界面、一发消息就废，
+比没有目录更坏。整棵运行时目录一起过去：`wishful-work.exe` 14.56 MB + `worker/` 20.58 MB +
+`sidecar/` 97.59 MB + `es/` 0.25 MB + 安装器 36.88 MB。`collect()` 对目录先删后拷，不累加残留；
+被占用时 fail 并提示关实例，不杀进程（T-267）。`--config` 覆盖文件从 target 挪到
+`.wishful-claw/tauri-build-override.json`（构建前就要写，那时 target 可能还没有）。
+
+连带同步：`verify-packaged.mjs` 默认源 → `release/`、`sidecar-packaged-smoke.mjs` 默认目录 →
+`release`、`check-mojibake.mjs` 的 `SKIP_DIR` 里 `build-check` → `release`、`cargo-sandbox.mjs`
+与 `pkg-functional-check.mjs` 注释更新。
+
+实测：`Finished release in 4m 33s` → 归集日志四行 + 安装器齐落。**自包含验证**用
+`sidecar-packaged-smoke.mjs release --offline` 直接拿 `release/` 当源：6/6 PASS
+（用的是包内 node.exe，证明装到没 node 的机器上也能跑）。
+
+清理：旧 `.wishful-claw/build-check` **30.5 GB**，删前 grep 全仓只剩两处注释里的历史说明，
+零处可执行引用 ⇒ 已整目录删除。
+
+---
+
 ## 08:32 T-283 成品归集到项目根 `release/`：别再去隐藏目录里翻安装器
 
 用户原话：「安装器位置不对吧。需要在项目根目录下增加一个 `release` 文件夹，

@@ -21,7 +21,8 @@
  * 原因在 worker 那一侧：`WishfulClawDataDir` 有一条「源码树判据」——
  * 从 `AppContext.BaseDirectory` 上溯 12 层找 `src/runtime/WishfulClaw.sln`，
  * 找到就把身份从 prod 降成 dev，并把 `~/.wishful-work` 改写成 `~/.wishful-work-dev`。
- * 打包版 exe 放在 `.wishful-claw/build-check/release/` 里，正好在源码树内 ⇒ 被判 dev。
+ * 打包版 exe 放在 `<repo>/release/` 里，也在源码树内 ⇒ 同样被判 dev
+ * （所以 `verify-packaged.mjs` 会先把它拷到 `%TEMP%` 再跑，那里在树外）。
  *
  * 那个降级是**对的**（源码树里跑出来的东西不可能是真正的发布版），
  * 错的是探针「壳用哪个库」这件事去猜。所以改成黑盒观测：

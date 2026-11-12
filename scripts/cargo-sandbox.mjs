@@ -14,8 +14,11 @@
  * * 事件日志 15:06 **零条 Error** —— 杀进程不产生 WER 记录
  * * 用户 15:05:54 还在发工具调用，壳死在 15:06:02
  *
- * `scripts/build-tauri.mjs:68-71` 早就知道这件事，所以把产物挪到了
- * `.wishful-claw/build-check`。**是我手动 `cargo build` 绕过了这条保护。**
+ * 本仓以前靠「把 build-tauri.mjs 的产物挪进 `.wishful-claw/build-check`」绕开这个锁，
+ * 现在那条路已经撤了：build 用 cargo 默认 target（`src/tauri/target`），成品归集到
+ * `<repo>/release/`（T-283），正常打包不会再撞锁。
+ * **但手动 `cargo build` 仍然会**撞上 dev 正在运行的 `target/debug/wishful-work.exe` ——
+ * 这正是本脚本存在的理由。
  *
  * ## 判据
  *

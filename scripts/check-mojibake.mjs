@@ -85,7 +85,7 @@ const SCAN_ROOTS = ['src', 'scripts', 'tests', 'docs']
 const ROOT_FILES = ['package.json', 'tauri.conf.json', 'README.md']
 
 /** 不进的目录 */
-const SKIP_DIR = /(^|[\\/])(node_modules|dist-renderer|dist|target|build-check|\.git|\.wishful-claw|archive)([\\/]|$)/
+const SKIP_DIR = /(^|[\\/])(node_modules|dist-renderer|dist|target|release|\.git|\.wishful-claw|archive)([\\/]|$)/
 
 /** 当文本看的扩展名 */
 const TEXT_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|css|scss|json|md|rs|cs|csproj|sln|html|toml|ya?ml)$/

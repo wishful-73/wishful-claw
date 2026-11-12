@@ -20,11 +20,13 @@ npm run build:tauri:bundle   # 出 NSIS 安装器
 | 产物 | 路径 |
 |---|---|
 | exe | `release/wishful-work.exe`（14.56 MB） |
+| 运行时资源 | `release/worker/`（20.58 MB）+ `release/sidecar/`（97.59 MB）+ `release/es/`（0.25 MB） |
 | 安装器 | `release/Wishful Work_1.0.6_x64-setup.exe`（36.88 MB） |
 | 安装后布局 | `<安装目录>\wishful-work.exe` + `<安装目录>\worker\WishfulClaw.Worker.exe` |
 
-> 编译中途仍落在 `CARGO_TARGET_DIR`（默认 `.wishful-claw/build-check`）——那里是增量产物堆，
-> 且这样 dev 壳开着也能构建。成品由 `build-tauri.mjs` 收尾**拷贝**到 `release/`，不用去隐藏目录里翻。
+> **目录语义**：`release/` 是唯一的发布出口，里面是**可整棵直接运行/打包的目录**，不是单个 exe。
+> 编译中间物在 cargo 默认位置 `src/tauri/target/`（几万个增量文件，gitignore），别去那里找包。
+> 成品由 `build-tauri.mjs` 收尾归集，`release/` 里正跑着实例时会构建失败并提示 —— 脚本不替你杀进程。
 >
 > 安装器 36.88 MB > exe 14.56 MB 是**正常的**：包里还要塞 AOT worker 18.7 MB + node.exe 87.2 MB（压缩后）。
 > 别拿体积判断 worker 有没有打进去 —— 要验证就静默安装后看文件（见 §4）。

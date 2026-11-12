@@ -288,42 +288,60 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 - **老大唯一的裁定点是迭代收尾**：即他手动说"进行 xxx 迭代收尾"、把分支合并 main 的那一刻。Plan 内的需求提交与验证结论不构成停等门，照实报告即可
 - **迭代内一律不 push**：本地 commit 就是防误操作的检查点，一个迭代从开工到收尾之间可以一次都不推
 - **只在迭代收尾 push**：老大确认收尾、合并 `main` + 打 tag 时，一次性 `push main + tags`（提交和推送是两回事）
-- **Push 默认走代理，不要先试直连**：本机直连 GitHub 必定失败（`Recv failure: Connection was reset`），而且会白等 20~25s 超时。代理已固化在 `~/.gitconfig`，见下方「推送与远程」
+- **Push 默认直连，一次不通立即转代理**：实测直连要硬等 **21.3s** 才报 `Could not connect to server`，**别反复试直连** —— 第一次失败就直接带代理重来，写法见下方「推送与远程」
 
 > 各阶段的具体提交动作见 `docs/dev-workflow.md`「提交节奏 / 防误操作规则」，两份口径必须一致。
 
 ### 推送与远程
 
-**口径来源：2026-11-12 实证。远程 `main` 从 11-04 到 11-12 累积 281 个提交没推上去，全程误判成「没权限」。**
+**口径来源：2026-11-12 实证。远程 `main` 从 11-04 到 11-12 累积 281 个提交没推上去，当时误判成「没权限」。**
 
-**根因（必须记住）**：git **不继承 Windows 系统代理**。系统代理设的是 `127.0.0.1:7897`（Clash Verge，平时**开着**），但 git 只认自己的 `http.proxy` 配置或 `HTTP(S)_PROXY` 环境变量，两者都空 ⇒ git 直连 GitHub ⇒ 被 reset。
+**实测数据（同一台机、同一分钟）**：
 
-**配置已固化（只对 GitHub 生效，不污染其它仓库）**：
+| 方式 | 耗时 | 结果 |
+|---|---|---|
+| 纯直连 | **21.3s** | `Failed to connect to github.com port 443 after 21073 ms: Could not connect to server` |
+| 走 `127.0.0.1:7897` | **~2s** | 成功 |
+
+**根因**：git **不继承 Windows 系统代理**。系统代理设了 `127.0.0.1:7897`，git 只认自己的 `http.proxy` 配置或 `HTTP(S)_PROXY` 环境变量 —— 两者都空 ⇒ git 走真直连 ⇒ 21s 后失败。浏览器走系统代理所以正常，这个差异容易让人以为「网是通的」。
+
+**约定：默认直连，一次不通立即转代理。不要配 `--global` 的 proxy** —— 配了就永远走代理，「默认直连」名存实亡。要推时临时带：
 
 ```bash
-git config --global http.https://github.com/.proxy http://127.0.0.1:7897
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>
 ```
 
-改动前先 `git config --global --get http.https://github.com/.proxy` 确认还在（换机器 / 换代理软件端口会失效）。
+**代理在哪（关键，容易误判）**：
+
+- 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），另有 `clash-verge-service`
+- **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听
+- 判断代理是否可用，只看端口有没有人听，不看 GUI：
+  ```powershell
+  Get-NetTCPConnection -LocalPort 7897 -State Listen | ForEach-Object {
+      Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
+  }
+  ```
+  没输出 ⇒ 代理真没起，那才需要让老大启动 Clash Verge
 
 **四条硬规矩**：
 
-1. **不要「先试直连、失败再转代理」** —— 直连必失败，每次白等 20~25s。默认就走代理。
-2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可，别去改配置。实测重试第一次就好。
-3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。大推送（首次全量）会连跑几分钟，别中途 Ctrl+C。
-4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周至少核一次远程实际状态：`git ls-remote --heads origin`。
+1. **直连失败一次就转代理，别重试直连** —— 每次白等 21s，试三次一分钟没了。
+2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
+3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
+4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
 
-**排查顺序（下次直接照这个走，别猜权限）**：
+**排查顺序（照这个走，别猜权限）**：
 
-```bash
-git config --get-regexp '^(http|https)\.'                       # 1. 有没有 proxy 配置
-echo $env:HTTPS_PROXY                                            # 2. 环境变量是否为空
-Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' | Select ProxyEnable,ProxyServer   # 3. 系统代理端口
-Get-NetTCPConnection -State Listen | Where LocalPort -eq 7897    # 4. 端口是否真在监听
-$env:HTTPS_PROXY='http://127.0.0.1:7897'; git ls-remote --heads origin   # 5. 临时验证，通了再写持久配置
+```powershell
+git config --get-regexp 'proxy'                    # 1. 有没有 proxy 配置
+echo $env:HTTPS_PROXY                              # 2. 环境变量是否为空
+Get-NetTCPConnection -LocalPort 7897 -State Listen # 3. 代理端口有没有人在听（关键）
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-remote --heads origin   # 4. 验证
 ```
 
-**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面五步**。这次直接下了「推不上去」的结论，实际是代理没配 —— 老大一句「仓库是你建的，怎么会推不上」就把我点醒了。**权限和网络是两码事，别混着归因。**
+端口没人听 ⇒ 代理没起（找老大开 Clash Verge）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
+
+**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「GUI 关了」和「代理停了」也是两码事，别混着看。**
 
 ### 知识库（Obsidian）
 
@@ -400,7 +418,7 @@ docs/progress/t3-iter-3.md    # 进度明细
 - **迭代代际**：`v1` = MVP 迭代 1~15、`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正）、**`v3` = 正式版**（自 `v1.0.1` 起）。换代际的判据是**产品主版本进位**：产品进 `2.x` 即开 `v4`
 - **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag → 推送 → 删除迭代分支 → 更新进度文档 → 发布 GitHub Release
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
-- **网络**：GitHub 推送**默认走代理 `127.0.0.1:7897`**（Clash Verge，平时就开着），配置已固化在 `~/.gitconfig`；不要试直连，详见上方「推送与远程」
+- **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
 
 ## 异常日志
 

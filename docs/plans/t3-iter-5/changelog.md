@@ -15,15 +15,17 @@
 
 **远程修复**（这才是本轮真正的坑）：
 
-远程 `main` 从 11-04 到 11-12 **8 天 281 个提交没推上去**，我此前误判成「私仓没权限」。真因是 **git 不继承 Windows 系统代理** —— 系统代理 `127.0.0.1:7897` 开着，但 git 只认 `http.proxy` 配置或 `HTTP(S)_PROXY` 环境变量，两者都空 ⇒ 直连 GitHub 被 reset。
+远程 `main` 从 11-04 到 11-12 **8 天 281 个提交没推上去**，我此前误判成「私仓没权限」。真因是 **git 不继承 Windows 系统代理**，而 git 自己的 `http.proxy` 和 `HTTP(S)_PROXY` 环境变量都空 ⇒ 走真直连 ⇒ 21s 后 `Could not connect to server`。
 
-修法（只对 GitHub 生效）：
+**约定仍是「默认直连，一次不通立即转代理」**（老大 10:21 纠正），因此**不写全局 proxy 配置** —— 写了「默认直连」就名存实亡。要推时临时带：
 
 ```bash
-git config --global http.https://github.com/.proxy http://127.0.0.1:7897
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>
 ```
 
 结果 `bbd99db..db30dc3` 一次推完（22 MiB / 129s，pre-push 门禁 83 条 TS 测试全绿），远程确认 `refs/heads/main = db30dc3`。教训已固化进 `AGENTS.md`「推送与远程」小节。
+
+**另一个纠正**：我一度写「Clash Verge 平时就开着」，老大说「Clash 并没有开」。查进程发现 **GUI 关了但 `verge-mihomo` 内核 + `clash-verge-service` 都还常驻，7897 端口照样在听** —— 所以「GUI 关了」和「代理停了」是两码事，判断代理可用只看端口有没有人听。
 
 **为什么这一刀不排刀序**：
 

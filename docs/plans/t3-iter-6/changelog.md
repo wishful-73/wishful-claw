@@ -62,6 +62,36 @@
 
 **没做**：`｜｜DSML｜｜` 全角分隔符不在流式拦截范围内（只由 Parser 在回合末剥）。它不是 `<tag>` 形态、变体多，在流里猜着吞容易把正文一起吃进去。这是有意的不对称，测试里写了注释钉住。
 
+## 19:3x T-305 文件工具 revision CAS + `edits[]` —— 补测试时抓出「批量改一直是假功能」
+
+**两刀代码早就写了，可是一条断言都没有。** 补测试第一轮就红，回执是 `old_string must be non-empty`：
+
+`FileEditTool.ExecuteAsync` 的前置校验按老路径写死了 `if (oldString.Length == 0) return 错误`，而 `edits[]` 的调用**根本不带** `old_string`。所以从落笔那天起，每一条批量调用都在进门处被拒，后面 `ReadEdits` / `ApplyEdits` 那一百多行一次都没执行过。第二处同源问题在 schema：`required` 还是 `["file_path","old_string","new_string"]`，会读 schema 的模型压根不会去用 `edits[]`。
+
+**改法**：先算 `ReadEdits(input)` 决定走哪条路，`old_string` 的两条校验挪进 `batch is null` 分支；`required` 收到只有 `file_path`，`edits` 声明 `items` + `maxItems: 100`，老三参数标注 `Legacy ... Ignored when edits is given`。
+
+**`tests/WishfulClaw.FileRevisionRegressionTests` 58 条断言**，按单据 §七 分组：
+
+- §7.1 CAS 挡住丢更新 —— 关键在**第 2 步必须用外部写入**（这里 `File.WriteAllText`）改文件。走自己的 `Write` 会撞同一把路径锁，测出来永远是绿的，那正是这条 bug 一直没被发现的原因
+- §7.2 一次多处原子 —— 3 条全落地 `changed:3`；有歧义/找不到/重叠 ⇒ 整单拒绝，**第 1、3 条也不许落盘**
+- §7.3 行尾不被误伤 —— 混合行尾只动选中段、其余字节逐字节比对；`newText` 自带 `\r\n` 不产生 `\r\r\n`（§2.5 的坑）；无 BOM 仍无 BOM
+- §7.4 兼容不破 —— 老调用可用 + `WARNING_NO_REVISION`；`replace_all` 不变；歧义仍拒绝
+- §4.4 `Write` 选填 revision —— 陈旧拒绝、正确通过、不传即覆盖、文件已消失按冲突不静默新建
+
+**没做**：`dryRun`（§4.5 六项裁定没提，加一个没人验证过的开关更危险）、`replace_all` 与 `edits[]` 同时给时的警告（裁定已明确优先级，真撞到再加）。
+
+**真机未验**：判据 7.5 的 16/17 条（抓真实请求体核 description 来源）、以及 agent 是否真的开始用 `edits[]`。
+
+## 19:4x T-301 安装器模板收仓 + `!include` 落位 + 一致性门禁
+
+**背景**：`src/tauri/nsis/installer.nsi` 里 `!include "utils.nsh"`，但 makensis 只认 `%LOCALAPPDATA%\tauri\NSIS\Include\`，那里没有 `utils.nsh` —— 于是 bundler 在生成 installer.nsi 阶段抛 `os error 3`，报错位置极具误导性（看起来像 tauri 内部坏了）。
+
+**改法**：模板收进 `src/tauri/nsis/`（`installer.nsi` + `utils.nsh`），`build-tauri.mjs` 在 `--bundle` 前把 `*.nsh` 拷进那个 Include 目录。放在脚本里而不是让人手拷：换机器 / 重装 NSIS 都会丢，一丢又是同一个谜语报错。
+
+**新增 `scripts/check-nsis-template.mjs`** 接进 `ci-checks.mjs`：比对官方模板里有哪些 `!define` 是我们副本缺的（tauri-cli 升级后官方模板增删变量，我们的副本照样编译得过但缺新逻辑）。
+
+**顺手补一个陈年坑**：这个门禁脚本本身被 `.gitignore` 的 `scripts/*` 白名单挡住了 —— **同一个坑第三次**（`check-mojibake.mjs`、`check-script-tracking.mjs` 各一次）。已加白名单，并在 `.gitignore` 里写清「接进 ci-checks 的脚本必须同时进白名单」。
+
 ## 17:0x T-311 免费对话页 UA 洗成普通 Chrome（代码已落，待真机）
 
 **现象**：点开免费对话，未登录时站点弹「使用环境异常 / 当前页面的使用环境可能存在数据和隐私泄露风险」。

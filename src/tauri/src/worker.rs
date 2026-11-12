@@ -1,10 +1,12 @@
-// 行数与拆分（2026-11-11，AGENTS.md §大文件拆分 第 7 条）。
+// 超标待拆分（2026-11-12，行数以实际为准）：T-284 的隐藏控制台 + stderr 转存把它推过了 500 行。
 //
 // 已拆出：`worker/stream.rs`（skip_value / peek_event_name）、`worker/pending.rs`（在途表 + 断连收尾）、
-// `worker/locate.rs`（找可执行 + 端点名）。本文件只留**连接槽、请求、读循环、分发**。
+// `worker/locate.rs`（找可执行 + 端点名）。本文件留**连接槽、请求、读循环、分发**。
 //
-// T-254 之后本文件比原来长了一点（多了一个可重连的连接槽），但这是「同一件事」——
-// 连接的生命周期就该和请求逻辑写在一起，拆开反而要跨文件读两遍才知道谁在管连接。
+// 剩下的拆分方向（两步都不需要新增中间层，属「拆得动、这轮没排上」，**不是豁免**）：
+//   ① `spawn_conn`（起进程 + `hide_console` + stderr 转存线程 + 握手）整体搬到 `worker/spawn.rs`
+//      —— 它只跟「怎么把进程拉起来并连上」有关，与请求分发无数据依赖；
+//   ② `encode_request` / `frame` 搬到 `worker/frame.rs`，本文件只剩 连接槽 + `request` + `read_loop` + `dispatch`。
 //! C# worker 的 named pipe 客户端。
 //!
 //! 协议照抄 Electron 主进程 `src/main/lib/native-worker.ts`，**不做任何改动** ——
@@ -247,13 +249,22 @@ impl Worker {
         ));
 
         let mut cmd = Command::new(worker_path);
+        // T-284：worker 是 console 子系统程序，不隐藏就会弹一个 cmd 窗口（每次重连都弹）。
+        crate::proc::hide_console(&mut cmd);
         cmd.arg("--ipc")
             .arg(&endpoint)
             .current_dir(worker_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
-            // stdio 与 Electron 侧一致：stdin/stdout 丢掉，stderr 保留给日志
+            // stdout 丢掉（worker 的业务输出全走管道帧）。**窗口消失靠的是上面那句
+            // `hide_console`（CREATE_NO_WINDOW），不是这里的重定向** —— 2026-11-12 的
+            // 对照实验（T-284 第八节）实测：不设 flag 时，无论 stream 是否重定向，
+            // 都会出现一个可见的 `PseudoConsoleWindow`。
+            //
+            // stderr 仍然接成管道：壳是 windows 子系统（无控制台），worker 的
+            // `Console.Error` 没有窗口可写就只能白丢。接管道后逐行转存壳日志
+            // （下面 `spawn_stderr_pump`），设置 → 日志里能看，dev 终端也照旧看得见。
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
 
         // T-165（2026-11-08）：**显式**喂环境，不再靠「父进程设过、子进程自然继承」这个假设。
         //
@@ -283,9 +294,26 @@ impl Worker {
             }
         }
 
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 worker 失败: {e}"))?;
+
+        // T-284：把 worker 的 stderr 逐行转进壳日志。
+        //
+        // 独立线程而不是 tokio task：这里读的是**阻塞** pipe，占一个 task 会把
+        // 调度器线程按在 `read` 上。线程在 stderr EOF（worker 退出）时自然结束。
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                use std::io::{BufRead, BufReader};
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if !line.trim().is_empty() {
+                        // 原样保留 worker 自己的前缀（`[WishfulClawWorker][…][WARN]`）——
+                        // 那是排障时唯一的来源信息，别在壳里改写它。
+                        crate::log::log_from("worker", &line);
+                    }
+                }
+            });
+        }
 
         let client = match connect(&endpoint).await {
             Ok(client) => client,

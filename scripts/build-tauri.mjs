@@ -1,6 +1,15 @@
 /*
  * Tauri 壳的生产构建入口 —— 唯一入口。
  *
+ * 超标待拆分（2026-11-12，行数以实际为准）：T-283 的发布物归集把它推过了 500 行。
+ * 拆分方向 —— 它是**线性步骤脚本**，每步之间只靠 `log/fail/run` 共享，拆开不需要新增中间层，
+ * 所以不算豁免，属「拆得动、这轮没排上」：
+ *   scripts/build/lib.mjs      log / fail / run / dirSize / collect / cpSyncSize
+ *   scripts/build/worker.mjs   步骤 1（AOT worker）+ resources 映射硬校验
+ *   scripts/build/sidecar.mjs  步骤 2 / 2b（sidecar + node-pty 原生载荷）+ bare import 黑名单校验
+ *   scripts/build/bundle.mjs   步骤 3 / 4（tauri build + NSIS + 归集到 release/）
+ *   本文件只剩参数解析（--bundle / --skip-worker）与按序调用。
+ *
  * 为什么必须有这个脚本
  * --------------------
  * 本仓到 2026-11-07 为止**从来没打出过一次安装包**：所有验证都是

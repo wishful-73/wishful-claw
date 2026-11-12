@@ -5,6 +5,73 @@
 
 ---
 
+## 09:25 T-285 引导页顶部标题栏去掉底部分隔线
+
+兄弟：「引导页面顶部的底部边框需要去掉一下」。`PersonaSelectPage.tsx:126` 与
+`SplashPage.tsx:31` 的 `<header>` 都写了 `border-b`，去掉；`h-10` / `bg-background/90` /
+`backdrop-blur` 全部保留（还是半透明标题栏，只是不画线）。步骤 2 里分段 tab 的
+`border-b`（`PersonaSelectPage.tsx:335`）是控件自身的下划线，不属于窗口装饰，保留。
+`T-285.md` 已建。
+
+## 09:35 T-284 复验（第二版）：黑窗**已复现并证实**，第一版是探针假阴
+
+第一版实验报「三组都无可见窗口」，兄弟肉眼看到实验过程弹了两次窗 —— 探针坏了。两个坑：
+① `EnumWindows` 回调跑在 .NET 委托线程，PowerShell 作用域隔离，里面读函数参数恒为 `$null`
+⇒ `-contains` 恒假 ⇒ 静默报「无窗口」；② 无 BOM UTF-8 里写中文注释，PS 5.1 按 ANSI 解码直接
+解析失败。修掉后重跑（self-check 全机 17 个可见窗口）：
+
+| 模式 | CreateNoWindow | 重定向 | 可见窗口 |
+|---|---|---|---|
+| nohide（旧行为） | false | 否 | ✅ `PseudoConsoleWindow` |
+| nohide-r | false | 是 | ✅ `PseudoConsoleWindow` |
+| hide（现状） | true | 是 | 无 |
+
+**结论修正**：让窗口消失的是 `hide_console`（`CREATE_NO_WINDOW`），**不是** stderr 转管道；
+三组都会创建 conhost，所以「有没有 conhost」不是判据，判据是「可见窗口 + `PseudoConsoleWindow`」。
+`worker.rs` 里那段错误的因果注释已改。真机复测（08:59 构建）：conhost 在但 `MainWindowHandle=0`
+⇒ 修复生效，兄弟 8:49 看到的黑窗来自 9:01 前的旧安装包。
+
+## 09:30 门禁：两个超 500 行文件按 AGENTS.md 第 7 条标「超标待拆分」
+
+`src/tauri/src/worker.rs`（T-284 推过线）与 `scripts/build-tauri.mjs`（T-283 归集推过线）
+都没标记，`check-file-size` EXIT=1。按规则第 7 条标欠账而不是硬编豁免，各写清拆分方向：
+worker.rs → `worker/spawn.rs`（起进程 + 握手）+ `worker/frame.rs`（帧编解码）；
+build-tauri.mjs → `scripts/build/{lib,worker,sidecar,bundle}.mjs`。
+两个都不需要新增中间层，属「拆得动、这轮没排上」。现在 超行 60 / 豁免 55 / 待拆分 5 / 无标记 0。
+
+## 09:15 T-284 执行中弹 cmd 黑窗，里面全是 worker 日志
+
+用户报「执行过程中老是弹 cmd 命令窗」，并且贴了黑窗里的内容 —— **就是 worker 的
+`[WishfulClawWorker][…][WARN]` 日志**。这条把范围直接锁死在 worker 一个进程上。
+
+先查跑的是哪个壳：`Win32_Process` 显示 `D:\software\Wishful Work\wishful-work.exe`
+（**安装版**）+ 它的子进程 `worker\wishful-work-worker.exe`。所以这是「只有 release 才有」
+的问题 —— dev 壳从终端启动自带控制台，子进程继承同一个，永远复现不出来。
+
+根因是 Windows 的进程 subsytem 规则：壳的 release 二进制是 `windows` 子系统（无控制台），
+它 spawn 一个 **console** 子系统程序（C# AOT worker）时，系统会给子进程**新建控制台窗口**。
+worker 的 .NET `Console` 一发现「自己有控制台」就把 `Console.Error` 写进去；壳原来用的是
+`.stderr(Stdio::inherit())`，而 GUI 父进程的 stderr 句柄无效，.NET 只能回落 `CONOUT$`
+⇒ 黑窗里刷满 worker 日志。worker 断线重连（T-254）每拉一次弹一次，所以「老是弹」。
+
+修法两处，缺一不可：
+
+1. 新增 `src/tauri/src/proc.rs`，`CREATE_NO_WINDOW`（`0x0800_0000`）统一入口，
+   用在 `worker.rs` 与 `sidecar/spawn.rs`（sidecar 是 `node.exe`，同病，只是 stdio
+   早就 pumped 所以只闪一下）。
+2. **只隐藏窗口会把日志一起弄丢**，所以 worker 的 stderr 从 `inherit` 改成 `piped`，
+   独立线程逐行 `log_from("worker", …)` 转存壳日志 —— 进 `logs/YYYY-MM-DD.log`，
+   dev 终端带 `[shell][worker]` 前缀照旧可见。用独立线程不用 tokio task：阻塞 pipe 读
+   会把调度器线程按在 `read` 上。
+
+`launcher/launch.rs` 的 `spawn_detached` **故意不隐藏** —— 那是用户在快捷启动里主动选的
+程序，选 `.bat` 就是要那个窗口。`bridge/external.rs` 的 rundll32/explorer 是 GUI 程序，
+本身不分配控制台。
+
+`cargo check` 0 error。行为验证要装完包才看得见（见 T-284 §六）。
+
+---
+
 ## 09:30 T-283（重做）发布目录定为 `release/`，中间物回 cargo 默认 target
 
 第一版把成品从 `.wishful-claw/build-check/release/` **拷**到 `release/`，被用户否掉：

@@ -160,6 +160,9 @@ pub async fn start(worker: Arc<Worker>) -> Result<Arc<Sidecar>, String> {
     log_line(&format!("启动 sidecar: {node} {}", entry.display()));
 
     let mut command = Command::new(&node);
+    // T-284：node.exe 是 console 子系统程序，不隐藏就会弹一个 cmd 窗口
+    // （渠道重载 / sidecar 重启各弹一次）。标准流已经全部走管道，不需要控制台。
+    crate::proc::hide_console_async(&mut command);
     command
         .arg(&entry)
         .stdin(Stdio::piped())

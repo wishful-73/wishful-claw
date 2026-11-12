@@ -54,6 +54,7 @@ mod nav;
 mod notify;
 mod pane;
 mod plugin_view;
+mod proc;
 mod reverse;
 mod shim;
 mod shortcuts;

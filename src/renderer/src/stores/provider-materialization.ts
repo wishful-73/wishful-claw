@@ -26,14 +26,32 @@ function clonePlain<T>(value: T): T {
  *
  * 这份清单是**唯一来源**：投影与「已物化记录补缺」都读它，免得两处手抄字段名漂移。
  */
+/**
+ * S-229: protocol fields the projection used to drop.
+ *
+ * They are what makes an account-based provider work at all: `authMode` + `oauthConfig`
+ * decide whether the provider shows up in「授权 AI 服务商」and whether sign-in / token
+ * refresh can run, while `userAgent` and `requestOverrides` carry the headers the
+ * endpoint rejects requests without (WorkBuddy answers 10085). Records written before
+ * R-9 kept them because they were persisted whole; projections only started dropping
+ * them when R-9 replaced the whole record with this function's return value.
+ *
+ * 这份清单是**唯一来源**：投影与「已物化记录补缺」都读它，免得两处手抄字段名漂移。
+ */
 function protocolFieldsOf(preset: BuiltinProviderPreset): Partial<AIProvider> {
   return {
     ...(preset.authMode !== undefined ? { authMode: preset.authMode } : {}),
+    // T-298：恢复。T-213 跟随主仓 S-318 把这一行删了 —— 删掉的后果不是「少的是一份端点
+    // 配置」，而是 `ProviderAuthPanel` 的 `isServerPollProvider` 判 `oauthConfig.flowType`，
+    // 投影不带 oauthConfig ⇒ 判据恒 false ⇒ **授权页永远空列表**（恢复 preset 注册也救不回来）。
+    ...(preset.oauthConfig ? { oauthConfig: clonePlain(preset.oauthConfig) } : {}),
     ...(preset.channelConfig ? { channelConfig: clonePlain(preset.channelConfig) } : {}),
     ...(preset.userAgent !== undefined ? { userAgent: preset.userAgent } : {}),
     ...(preset.useSystemProxy !== undefined ? { useSystemProxy: preset.useSystemProxy } : {}),
     ...(preset.requestOverrides ? { requestOverrides: clonePlain(preset.requestOverrides) } : {}),
     ...(preset.instructionsPrompt !== undefined ? { instructionsPrompt: preset.instructionsPrompt } : {}),
+    // T-298：恢复（同上，T-213 删）。
+    ...(preset.ui ? { ui: clonePlain(preset.ui) } : {}),
     ...(preset.websocketUrl !== undefined ? { websocketUrl: preset.websocketUrl } : {}),
     ...(preset.websocketMode !== undefined ? { websocketMode: preset.websocketMode } : {})
   }
@@ -169,25 +187,19 @@ export interface ProviderReconciliation {
  *   survive as-is — no migration, no user data rewritten.
  */
 /**
- * S-318：公开面移除的 preset（订阅额度 OAuth 冒充）。
+ * 已移除的内置服务商黑名单。
  *
- * 光靠「preset 不存在就不会被投影」清不干净 —— 同一 preset 的第二、三条记录（官方 +
- * 中转，见 R-9.C.7）在主循环里拿不到 preset，会走 :224 那条 `preset ? ... : p` 分支
- * **原样进列表**，变成「名字还在、能选中、token 过期即死」的僵尸服务商。所以按
- * `builtinId` 显式剔除，连 extraBuiltinRecords 一起丢。
+ * **T-298：本仓清空。** 原由主仓 S-318 引入（`workbuddy` / `workbuddy-ai` /
+ * `codex-oauth` / `copilot-oauth` / `moonshot-coding`），理由是公开分发时的
+ * 「订阅额度 OAuth 冒充」合规风险。本仓 `wishful-work` 是私有自用仓库、
+ * 不对外分发，兄弟明确要求把「授权 AI 服务商」这条链还原回来。
  *
- * 悬空引用的兜底在 `ensureBuiltinPresets`（拨正 activeProviderId）与
- * `getActiveProvider`（运行时回落）里，两者配合才能保证会话照常发得出去。
+ * 留着这份名单的后果不是「少几家服务商」，而是**授权页永远空列表**：
+ * `ProviderAuthPanel` 的数据源就是这批 `authMode: 'oauth'` 的 preset。
  *
- * 分刀：刀 1 收 A 段两家，刀 2 收 B 段三家，此后这份清单即全部已下线的内置服务商。
+ * 机制本身保留 —— 以后真要再下架某家，把 builtinId 加进来即可（注释见下方原说明）。
  */
-const REMOVED_BUILTIN_IDS = new Set([
-  'workbuddy',
-  'workbuddy-ai',
-  'codex-oauth',
-  'copilot-oauth',
-  'moonshot-coding'
-])
+const REMOVED_BUILTIN_IDS = new Set<string>()
 
 export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliation {
   const persistedByBuiltinId = new Map<string, AIProvider>()
@@ -268,12 +280,24 @@ export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliat
  *
  * 与 `provider-store.ts` 的 `isProviderAuthReady` 保持一致（那边是 store 侧，
  * 本文件刻意不 import store 才能从纯 node 回归测试）。
+ *
+ * T-298：`authMode` 要按类型分派，不能一句话 `!== 'apiKey' → false`。
+ * 原来那行是主仓 OAuth 已下架语境下的简化；本仓恢复 OAuth 后留着它，
+ * 后果是**登录成功也选不到** —— `pickActiveProvider` / `resolveActiveProvider`
+ * 从这道闸跳过所有 OAuth 服务商，用户看到「已连接」但模型选择器里没有它。
  */
 export function isProviderUsable(provider: AIProvider | null | undefined): boolean {
   if (!provider || provider.enabled !== true) return false
   const authMode = provider.authMode ?? 'apiKey'
-  if (authMode !== 'apiKey') return false
-  if (!(provider.requiresApiKey === false || (provider.apiKey ?? '').trim().length > 0)) return false
+  if (authMode === 'apiKey') {
+    if (!(provider.requiresApiKey === false || (provider.apiKey ?? '').trim().length > 0)) return false
+  } else if (authMode === 'oauth') {
+    const authed = Boolean(provider.oauth?.accessToken) || (provider.oauthAccounts?.length ?? 0) > 0
+    if (!authed) return false
+  } else {
+    // channel 走渠道凭据，不参与模型选择判定。
+    return false
+  }
   return provider.models.some((m) => m.enabled)
 }
 

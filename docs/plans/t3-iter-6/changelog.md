@@ -25,16 +25,14 @@ base = t3-iter-5 收尾提交（`v1.0.7`），分支 `dev/t3-iter-6`，新增需
 接手 6 条（T-248 / T-297 / T-299 / T-284 / T-271 / T-265），顺位见 plan §三：
 先把最确定的 T-299 清掉，再收口 T-297 的四个裁定点，然后才动 T-248 的代码。
 
-### 上一迭代的尾巴：推送没推上去
+### 上一迭代的尾巴：推送已补上
 
-t3-iter-5 收尾时 `main` 合并（`885f798`）和 tag（`work-auth-restore-20261112`）都已在本地完成，
-但**推送失败**：直连 `Connection was reset`，代理 `127.0.0.1:7897` 未监听（`Test-NetConnection` 为 False）。
+t3-iter-5 收尾时 `main` 合并（`885f798`）和 tag（`work-auth-restore-20261112`）本地都完成了，但推送当时失败：直连 `Connection was reset`、代理 `127.0.0.1:7897` 未监听。
 
-网络恢复后补两刀：
+13:53 自己拉起 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，PID 27656 + `verge-mihomo` 12848）后补推成功：
 
-```
-git push origin main
-git push origin work-auth-restore-20261112
-```
+- `refs/heads/main` = `885f798`
+- `refs/tags/work-auth-restore-20261112` = `63545a4`（annotated tag 对象）
+- `main` 与 `origin/main` 已同步，`main_ahead=0`
 
-`origin/main` 当前落后 **11 个提交**。这不是第一次 —— AGENTS.md「推送与远程」那节就是为这件事写的。
+**教训**：代理没开就自己开 —— `Start-Process` 起来、等 10 秒、`Get-NetTCPConnection` 确认 7897 在听，再推。先前「推不上去 → 记成待办等兄弟」是偷懒，不是没办法。

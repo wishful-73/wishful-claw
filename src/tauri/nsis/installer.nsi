@@ -62,7 +62,7 @@ ${StrLoc}
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND ""
 !define ESTIMATEDSIZE "136184"
-!define STARTMENUFOLDER "Wishful Work"
+!define STARTMENUFOLDER "WishfulWork"
 
 Var PassiveMode
 Var UpdateMode

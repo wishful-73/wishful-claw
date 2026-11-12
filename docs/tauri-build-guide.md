@@ -21,8 +21,8 @@ npm run build:tauri:bundle   # 出 NSIS 安装器
 |---|---|
 | exe | `release/wishful-work.exe`（14.56 MB） |
 | 运行时资源 | `release/worker/`（20.58 MB）+ `release/sidecar/`（97.59 MB）+ `release/es/`（0.25 MB） |
-| 安装器 | `release/Wishful Work_1.0.6_x64-setup.exe`（36.88 MB） |
-| 安装后布局 | `<安装目录>\wishful-work.exe` + `<安装目录>\worker\WishfulClaw.Worker.exe` |
+| 安装器 | `release/WishfulWork_1.0.6_x64-setup.exe`（T-294 起无空格；之前的包叫 `Wishful Work_...`） |
+| 安装后布局 | `<安装目录>\wishful-work.exe` + `<安装目录>\worker\wishful-work-worker.exe` |
 
 > **目录语义**：`release/` 是唯一的发布出口，里面是**可整棵直接运行/打包的目录**，不是单个 exe。
 > 编译中间物在 cargo 默认位置 `src/tauri/target/`（几万个增量文件，gitignore），别去那里找包。
@@ -143,7 +143,7 @@ error=TypeInitializationException: TypeInitialization_Type_NoTypeAvailable
 ```powershell
 # 装到系统临时目录，别污染仓库
 $target = "$env:TEMP\wishful-work-install-test"
-& "$PWD\release\Wishful Work_1.0.6_x64-setup.exe" /S "/D=$target"
+& "$PWD\release\WishfulWork_1.0.6_x64-setup.exe" /S "/D=$target"
 ```
 
 装完**必须亲眼看到这四个文件**：
@@ -239,7 +239,8 @@ CDP 直连读数（`scripts/probes/cdp-eval.mjs --port 9336`）：
 **worker 25.0 MB 是 AOT 自包含的标志**。Debug JIT 是 139~162 MB，差 6 倍 ——
 装机版走的是源码树之外的独立产物，没退回 `bin/Release`。
 
-安装器产物：`Wishful Work_1.0.6_x64-setup.exe` **33.78 MiB**。
+安装器产物：`Wishful Work_1.0.6_x64-setup.exe` **33.78 MiB**（当时 `productName` 还带空格；
+T-294 之后叫 `WishfulWork_...`）。
 
 ### 4.5 2026-11-08 补验：功能链路（发消息 → 回复 → 落库）
 

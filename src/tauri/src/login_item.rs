@@ -35,8 +35,9 @@
 //!
 //! **顺手修掉插件的一个 bug**：`auto-launch 0.6.0` 用
 //! `format!("{} {}", app_path, args)` 拼值，**路径不加引号**。装到
-//! `C:\Program Files\Wishful Work\` 这类带空格的路径下，Windows 解析命令行
-//! 时会把 `C:\Program` 当 exe、`Files\Wishful` 当第一个参数 —— 开机什么都不启动。
+//! `C:\Program Files\Some App\` 这类带空格的路径下（T-294 之后我们的默认目录
+//! 不带空格了，但用户可以自己装到任何地方），Windows 解析命令行
+//! 时会把 `C:\Program` 当 exe、`Files\Some` 当第一个参数 —— 开机什么都不启动。
 //! 这里一律加引号。
 //!
 //! ## 写入只有一个入口
@@ -50,8 +51,12 @@
 //! 本仓现在是两个写入方：`app:set-login-item-settings`（T-070）与
 //! `main-window:update-config`（T-177），都走 `apply_login_item`。
 //!
-//! 注册表值名取 `productName`（`tauri.conf.json` = `Wishful Work`），与正式版
-//! `WishfulClaw` 天然分开 —— T-053 的改名在这里顺带把两个仓的开机项隔离了。
+//! 注册表值名取 `productName`（`tauri.conf.json` = `WishfulWork`，T-294 去掉了
+//! 空格），与正式版 `WishfulClaw` 天然分开 —— T-053 的改名在这里顺带把两个仓的
+//! 开机项隔离了。
+//!
+//! ⚠️ 值名从 `Wishful Work` 改成 `WishfulWork` 之前写过的项会成孤儿（不会自己
+//! 消失，但也不再被读取）。本机实测改名前没写过，没有历史遗留。
 
 use serde_json::{json, Value as JsonValue};
 use tauri::AppHandle;

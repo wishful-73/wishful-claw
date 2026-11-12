@@ -23,8 +23,17 @@
 /// 哪个是实验壳」。同步主仓代码时**不要**把这个文件改回去。
 pub const WINDOW_TITLE: &str = "Wishful Work";
 
-/// 产品名：exe 的 `FileDescription` / `ProductName`、安装包显示名。
-pub const PRODUCT_NAME: &str = "Wishful Work";
+/// 产品标识：exe 的 `FileDescription` / `ProductName`、安装包文件名、**安装目录名**、
+/// 开机自启的注册表值名。
+///
+/// ⚠️ **绝不能带空格**（T-294，2026-11-12）。NSIS 的默认安装目录直接取它 ——
+/// `currentUser` 落 `%LOCALAPPDATA%\<productName>`、`perMachine` 落
+/// `%PROGRAMFILES%\<productName>`。带空格就是 `...\Wishful Work\`，
+/// 兄弟的原话：「安装目录我不希望有空格，这样让人很难接受。」
+///
+/// **要好看的名字用 [`WINDOW_TITLE`]**，两者故意分开：一个是文件系统的标识，
+/// 一个是给人看的标题。
+pub const PRODUCT_NAME: &str = "WishfulWork";
 
 /// 运行时显示名：按 dev/prod 区分，对齐 Electron 侧
 /// `isPackaged ? WISHFUL_CLAW_DISPLAY_NAME : WISHFUL_CLAW_DEV_DISPLAY_NAME`。
@@ -32,13 +41,16 @@ pub const PRODUCT_NAME: &str = "Wishful Work";
 /// 用于窗口标题与托盘 tooltip —— 兄弟指出的问题：托盘里看不出是不是开发版。
 /// dev 与 prod 在托盘里混着时（正式版 + 实验壳同时跑），靠这个区分。
 ///
+/// prod 分支返回 [`WINDOW_TITLE`] 而**不是** [`PRODUCT_NAME`]（T-294）：
+/// 产品标识为了安装目录去掉了空格，给人看的地方不该跟着变丑。
+///
 /// 注意：窗口标题改了之后，前端 TitleBar 组件画的还是自己的文案（那是渲染层
 /// 的事，`brand` 够不着）；这里管的是 OS 级标题（Alt-Tab / 任务栏 / 托盘悬停）。
 pub fn display_name(is_dev: bool) -> &'static str {
     if is_dev {
         "Wishful Work (开发版)"
     } else {
-        PRODUCT_NAME
+        WINDOW_TITLE
     }
 }
 
@@ -156,11 +168,22 @@ mod tests {
     }
 
     /// 运行时显示名必须区分 dev/prod（T-054 追加）：托盘悬停 / Alt-Tab 里
-    /// 一眼认出开发版。dev 名必须含「开发版」三个字，prod 名与 PRODUCT_NAME 一致。
+    /// 一眼认出开发版。dev 名必须含「开发版」三个字，prod 名与 WINDOW_TITLE 一致
+    /// （T-294：不再用 PRODUCT_NAME，那个为了安装目录去掉了空格）。
     #[test]
     fn display_name_distinguishes_dev() {
         assert!(display_name(true).contains("开发版"));
-        assert_eq!(display_name(false), PRODUCT_NAME);
+        assert_eq!(display_name(false), WINDOW_TITLE);
+    }
+
+    /// T-294：产品标识不能带空格 —— NSIS 默认安装目录直接取它，
+    /// 带空格就落到 `...\Wishful Work\`，兄弟明确不接受。
+    #[test]
+    fn product_name_has_no_spaces() {
+        assert!(
+            !PRODUCT_NAME.contains(char::is_whitespace),
+            "PRODUCT_NAME 不能含空白字符，否则安装目录里带空格"
+        );
     }
 
     /// T-059 遗留（方案被 T-060 取代）：位运算本身仍须只碰两个 box 位。

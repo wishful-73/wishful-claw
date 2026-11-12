@@ -5,7 +5,34 @@
 
 ---
 
-## 10:0x T-293 安装向导中文化：`bundle` 里原来一个 `windows` 键都没有
+## 09:25 T-294 安装目录带空格：`productName` 一个字段兼了四职
+
+兄弟：「安装目录我不希望有空格，这样让人很难接受。」
+
+根因：`productName` = `"Wishful Work"`，而 NSIS 默认安装目录**直接取它**
+（`currentUser` → `%LOCALAPPDATA%\<productName>`）。兄弟装到 `D:\software\Wishful Work`，
+目录名那节仍带空格。
+
+更麻烦的是这名字兼着四处：`FileDescription`/`ProductName`（任务管理器组名）、
+安装包文件名、控制面板显示名、开机自启注册表值名。
+
+**改法是把「标识」与「显示名」拆开**，原来 `brand::PRODUCT_NAME` 一个常量管两件事：
+
+| 常量 | 新值 | 管什么 |
+|---|---|---|
+| `PRODUCT_NAME` | `WishfulWork` | 安装目录 / 安装包名 / `FileDescription` / 自启值名 |
+| `WINDOW_TITLE` | `Wishful Work`（不变） | 窗口标题 / Alt-Tab / 托盘悬停 |
+
+`display_name(false)` 从 `PRODUCT_NAME` 改指 `WINDOW_TITLE` ⇒ **prod 的标题和托盘一个字没变**。
+
+新增测试 `product_name_has_no_spaces` 防手滑改回去。
+
+历史遗留查过：`HKCU\...\Run` 里从来没有 `Wishful Work` 项，自启值名改名无孤儿。
+旧目录 `D:\software\Wishful Work` 不会被覆盖，要手动删。
+
+验证：`cargo test` **505 tests / 504 passed / 1 ignored / 0 failed**。真机待装包验。
+
+## 09:15 T-293 安装向导中文化：`bundle` 里原来一个 `windows` 键都没有
 
 兄弟：「安装步骤有点繁琐」。
 

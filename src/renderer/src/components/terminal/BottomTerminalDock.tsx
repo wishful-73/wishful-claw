@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { cn } from '@renderer/lib/utils'
+import { PaneResizeHandle } from '@renderer/components/layout/PaneResizeHandle'
 import { useTerminalStore, type TerminalTab } from '@renderer/stores/terminal-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 
@@ -228,9 +229,11 @@ export function BottomTerminalDock({
     >
       {/* Resize handle */}
       {!fullscreen && (
-        <div
-          className="absolute -top-1 left-0 right-0 z-10 h-2 cursor-row-resize"
-          onMouseDown={startResize}
+        <PaneResizeHandle
+          orientation="horizontal"
+          anchor="top"
+          zIndex="z-10"
+          onMouseDown={(e) => startResize(e as React.MouseEvent<HTMLDivElement>)}
         />
       )}
 

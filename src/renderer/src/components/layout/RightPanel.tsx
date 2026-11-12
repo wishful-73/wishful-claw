@@ -9,6 +9,7 @@ import { useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { BROWSER_PLUGIN_ID } from '@renderer/lib/app-plugin/types'
 import { cn } from '@renderer/lib/utils'
 import { RightPanelHeader } from './RightPanelHeader'
+import { PaneResizeHandle } from './PaneResizeHandle'
 import { ActivityPanel } from '@renderer/components/activity/ActivityPanel'
 import { MemoryPanel } from '@renderer/components/memory/MemoryPanel'
 import { SubAgentsPanel } from '@renderer/components/layout/SubAgentsPanel'
@@ -315,10 +316,7 @@ export function RightPanel(): React.JSX.Element {
               </AnimatePresence>
             </div>
 
-            <div
-              className="absolute left-0 top-0 bottom-0 z-[60] w-1.5 cursor-col-resize transition-colors hover:bg-primary/30"
-              onMouseDown={startResize}
-            />
+            <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />
           </>
         ) : null}
 

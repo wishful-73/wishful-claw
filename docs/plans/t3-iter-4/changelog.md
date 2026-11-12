@@ -5,6 +5,28 @@
 
 ---
 
+## 09:45 T-293 / T-294 出包验证：产物名与版本资源都对上了
+
+`npm run build:tauri:bundle` 跑完（AOT worker 约 2 分钟 + Rust release 3m11s + NSIS）。
+
+**产物名**：`WishfulWork_1.0.6_x64-setup.exe`（37.06 MiB）—— 无空格。
+**新 exe 版本资源**：`FileDescription = WishfulWork`、`ProductName = WishfulWork`。
+
+**踩到一个坑，顺手清了**：`build-tauri.mjs` 的归集逻辑是
+`readdirSync(nsisDir).filter(endsWith('.exe'))` 然后逐个 `collect` —— **只拷不删**。
+所以改名后 `release/` 里同时躺着新旧两个包：
+
+```
+Wishful Work_1.0.6_x64-setup.exe   36.88 MB   ← 旧（带空格）
+WishfulWork_1.0.6_x64-setup.exe    37.06 MB   ← 新
+```
+
+手工删掉旧的。**这是个会反复踩的坑**：以后每改一次 `productName` / 每出一个版本，
+`release/` 就多一个包，装错的风险一直累积。已登记 **T-295**（构建收尾清理非本次产物），
+不在本轮改代码 —— 脚本改动要重跑一遍构建才敢说验过。
+
+`release/` 不进 git（已 gitignore），仓库无产物污染。
+
 ## 09:25 T-294 安装目录带空格：`productName` 一个字段兼了四职
 
 兄弟：「安装目录我不希望有空格，这样让人很难接受。」

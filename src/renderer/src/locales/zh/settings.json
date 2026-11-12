@@ -54,7 +54,7 @@
       "desc": "配置 API Key、Base URL，测试连通性"
     },
     "providerAuth": {
-      "label": "授权 AI 服务商",
+      "label": "三方授权",
       "desc": "用你自己的账号登录，消耗已有套餐额度"
     },
     "modelManagement": {

@@ -5,6 +5,28 @@
 
 ---
 
+## 11:36 T-298 菜单改名：授权 AI 服务商 → 三方授权
+
+老大 11:35：「授权AI服务商 菜单改名为 三方授权」。
+
+改的是**显示名**，不动一切内部标识（`providerAuth` tab id、`ProviderAuthPanel` 组件名、`providerAuthRiskAccepted` 存储键都保持原样）——
+改这些要走迁移，而且会让这次改动从「改个文案」变成「动数据」。
+
+四处：
+
+| 位置 | 原值 | 新值 |
+|---|---|---|
+| `locales/zh/settings.json` `tabs.providerAuth.label` | 授权 AI 服务商 | 三方授权 |
+| `locales/en/settings.json` `tabs.providerAuth.label` | Authorized AI Providers | Third-Party Auth |
+| `SettingsPage.tsx` tab 定义 `defaultValue` | 授权 AI 服务商 | 三方授权 |
+| `ProviderAuthPanel.tsx` 面板标题 `defaultValue` | 授权 AI 服务商 | 三方授权 |
+
+面板标题复用同一个 i18n key（`tabs.providerAuth.label`），所以左侧菜单和面板内标题一处改、两处生效。
+
+注释里指代当前 UI 的两处也跟着改了；`provider-materialization.ts` 里那句「兄弟明确要求把『授权 AI 服务商』这条链还原回来」是**历史引用**，保留原词不改。
+
+验证：`test:i18n-coverage` 通过（key 未增删，只改值）；面板正文文案（`description` / `empty` 等）不含旧名，无需连带。
+
 ## 11:18 T-298 私有仓还原「授权 AI 服务商」全链
 
 **为什么**：老大 11:13「318 是主仓的内容。我早就明确说过主仓需要下，但是本仓是我个人使用的，需要还原给我找回来」。

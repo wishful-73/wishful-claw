@@ -1,5 +1,5 @@
 /**
- * 授权 AI 服务商（S-218）。
+ * 三方授权（S-218）。
  *
  * 独立于「服务商」页：那里的服务商靠 API Key 计费，这里的是用你自己的账号登录、
  * 消耗你已有的套餐额度 —— 登录走 server_poll 流程，不用填 Key，也不用做客户端注册。
@@ -293,7 +293,7 @@ function ProviderAuthPanel(): React.JSX.Element {
         <header className="mb-6">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <UserCheck className="size-4 text-muted-foreground" />
-            {t('tabs.providerAuth.label', { defaultValue: '授权 AI 服务商' })}
+            {t('tabs.providerAuth.label', { defaultValue: '三方授权' })}
           </h2>
           <p className="mt-1.5 text-sm text-muted-foreground">
             {t('providerAuth.description', {

@@ -30,7 +30,7 @@ function clonePlain<T>(value: T): T {
  * S-229: protocol fields the projection used to drop.
  *
  * They are what makes an account-based provider work at all: `authMode` + `oauthConfig`
- * decide whether the provider shows up in「授权 AI 服务商」and whether sign-in / token
+ * decide whether the provider shows up in「三方授权」and whether sign-in / token
  * refresh can run, while `userAgent` and `requestOverrides` carry the headers the
  * endpoint rejects requests without (WorkBuddy answers 10085). Records written before
  * R-9 kept them because they were persisted whole; projections only started dropping

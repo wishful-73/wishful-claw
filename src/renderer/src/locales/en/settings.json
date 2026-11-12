@@ -54,7 +54,7 @@
       "desc": "Configure API keys, base URLs, test connectivity"
     },
     "providerAuth": {
-      "label": "Authorized AI Providers",
+      "label": "Third-Party Auth",
       "desc": "Sign in with your own account and use your existing plan quota"
     },
     "modelManagement": {

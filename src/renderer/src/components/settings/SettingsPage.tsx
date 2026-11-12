@@ -91,7 +91,7 @@ function SettingsPage(): React.JSX.Element {
       label: t('tabs.groups.aiService'),
       items: [
         { id: 'provider', icon: <Server className="size-4" />, label: t('tabs.provider.label') },
-        { id: 'providerAuth', icon: <UserCheck className="size-4" />, label: t('tabs.providerAuth.label', { defaultValue: '授权 AI 服务商' }) },
+        { id: 'providerAuth', icon: <UserCheck className="size-4" />, label: t('tabs.providerAuth.label', { defaultValue: '三方授权' }) },
         { id: 'modelManagement', icon: <Bot className="size-4" />, label: t('tabs.modelManagement.label') },
         { id: 'runtime', icon: <Gauge className="size-4" />, label: t('tabs.runtime.label') },
         { id: 'memory', icon: <Brain className="size-4" />, label: t('tabs.memory.label', { defaultValue: '记忆' }) },

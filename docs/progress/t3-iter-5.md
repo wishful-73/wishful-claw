@@ -57,7 +57,12 @@ T-298 的分量在这里：主仓 `wishful-claw` 公开分发，下架 OAuth 类
 | `e50ad9c` | **T-298** 私有仓还原「授权 AI 服务商」全链 |
 | `85d3b00` | **T-298** 菜单名「授权 AI 服务商」→「三方授权」 |
 | `daec846` | 发布口径收归本仓：不往官网 / GitHub Release 发 |
-| 收尾刀 | T-298 验证 + 删官网残留 + 日志路径订正 + 探针补 tab + 版本 1.0.7 |
+| `d2552dd` | 收尾刀：T-298 验证 + 删官网残留 + 日志路径订正 + 探针补 tab + 版本 1.0.7 |
+| `885f798` | `merge --no-ff` 合并进 `main`；tag `work-auth-restore-20261112` |
+
+> ⚠️ **推送未完成**（2026-11-12 12:4x）：直连 `Connection was reset`，代理 `127.0.0.1:7897` 未监听。
+> `main` 与 tag 都已在本地，网络恢复后执行：
+> `git push origin main` + `git push origin work-auth-restore-20261112`。
 
 ## 门禁
 

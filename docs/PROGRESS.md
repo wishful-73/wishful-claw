@@ -25,8 +25,14 @@
 > 271 个提交全数并入，零冲突 —— 因为 `main` 一直是 dev 分支的严格祖先，历史上从没真分叉过。
 > `dev/t3-iter-1` / `dev/t3-iter-3` / `dev/t3-iter-4` 三个分支**已删除**（删前逐条
 > `merge-base --is-ancestor` 验证过全部并入）。
-> ⚠️ `origin` = `github.com/wishful-73/wishful-work`（私有），**本机直连被 reset，推不上去**，
-> 所以 `main` 本地领先 `origin/main` **281 个提交** —— 这是长期积累的结果，不是这次造成的。
+> **远程状态（2026-11-12 10:20 核对）**：`origin` = `github.com/wishful-73/wishful-work`（私有），
+> `main` 已推送到 `db30dc3`，远程确认 `refs/heads/main = db30dc367115eac18c2088800a9ea057201ff622`。
+> 此前远程停在 `bbd99db`（2026-11-04 15:19 之后 8 天没推进过一个提交），**根因不是没权限，是 git 不走系统代理**：
+> Windows 的 `127.0.0.1:7897` 是系统级代理设置，git 不继承它，而环境变量 `HTTPS_PROXY` 又是空的
+> ⇒ 直连 GitHub 被 reset。修法：
+> `git config --global http.https://github.com/.proxy http://127.0.0.1:7897`
+> （只对 GitHub 生效，不影响其它仓库）。⚠️ 代理抖动时 `ls-remote` 会报
+> `schannel: failed to receive handshake`，重试即可，不是配置问题。
 
 > **跑通期的需求登记（2026-11-04）**：这几项属于「壳跑通」范围内，不占迭代号，直接记在本表下方。
 

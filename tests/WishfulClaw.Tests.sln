@@ -95,6 +95,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.ProtocolLeakReg
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.SshConnectionMetaRegressionTests", "WishfulClaw.SshConnectionMetaRegressionTests\WishfulClaw.SshConnectionMetaRegressionTests.csproj", "{3947001D-0FF3-4E1B-B108-641B80019432}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.FileRevisionRegressionTests", "WishfulClaw.FileRevisionRegressionTests\WishfulClaw.FileRevisionRegressionTests.csproj", "{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -657,6 +659,18 @@ Global
 		{3947001D-0FF3-4E1B-B108-641B80019432}.Release|x64.Build.0 = Release|Any CPU
 		{3947001D-0FF3-4E1B-B108-641B80019432}.Release|x86.ActiveCfg = Release|Any CPU
 		{3947001D-0FF3-4E1B-B108-641B80019432}.Release|x86.Build.0 = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|x64.Build.0 = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Debug|x86.Build.0 = Debug|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|x64.ActiveCfg = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|x64.Build.0 = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|x86.ActiveCfg = Release|Any CPU
+		{B0E87EAB-87BF-4EF0-9CE0-77B12DB7903C}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

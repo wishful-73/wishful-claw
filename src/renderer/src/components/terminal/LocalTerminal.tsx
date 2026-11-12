@@ -25,6 +25,7 @@ import {
   ContextMenuTrigger
 } from '@renderer/components/ui/context-menu'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { stripSentinel } from '@shared/terminal-sentinel'
 import { Clipboard, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -150,7 +151,9 @@ export function LocalTerminal({
       const seq = typeof chunk.seq === 'number' ? chunk.seq : lastSeqRef.current + 1
       if (seq <= lastSeqRef.current) return
       lastSeqRef.current = seq
-      term.write(chunk.data)
+      // T-304 裁定 2：哨兵行两边都过滤，且用 host 那侧同一个 `stripSentinel`。
+      // 这里剥是为了终端窗里看不见 `__WC_DONE_...`；host 那边剥是为了模型看不见。
+      term.write(stripSentinel(chunk.data))
     }
 
     const selectionDisposable = term.onSelectionChange(() => {

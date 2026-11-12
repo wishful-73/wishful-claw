@@ -80,6 +80,10 @@ function describe(
     terminalId,
     status: view.status,
     ...(view.exitCode !== undefined ? { exitCode: view.exitCode } : {}),
+    // T-304：命令自己的退出码跟 shell 的 `exitCode` 分开报，免得模型把
+    // "命令返回 1" 读成 "终端挂了"。
+    ...(view.commandExitCode !== undefined ? { commandExitCode: view.commandExitCode } : {}),
+    ...(view.commandRunning !== undefined ? { commandRunning: view.commandRunning } : {}),
     [textField]: view.text
   }
 }
@@ -105,7 +109,10 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
       record.exitCode === undefined && record.sessionId === sessionId && record.command === command
   )
 
-  const running = sameCommand.find((record) => !record.interrupted)
+  // T-304：判据必须认 `commandRunning`。原来只判 `!interrupted`，而正常跑完的命令
+  // `interrupted` 也是 false，于是它在哨兵带回退出码之后**仍然**先命中这里，
+  // 下面 `idle` 分支永远不可达 —— 复用只会 attach 到空回。
+  const running = sameCommand.find((record) => record.commandRunning === true)
   if (running) {
     const view = await readTerminalOutput(running.id)
     return {
@@ -122,7 +129,13 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
   // Attaching would hand back a bare prompt as if it were the answer; type the command into the same
   // shell instead — same tab, new run. `read` returning only what is new is what makes this honest:
   // the model sees the echoed command and the new output, not the previous run's log.
-  const idle = sameCommand.find((record) => record.interrupted)
+  // T-304：`interrupted` 只覆盖 Ctrl+C，跑完的命令从前不在这个集合里 ——
+  // 于是它既不算 running、也不算 idle，一路掉到下面"开新 pty"，
+  // 一个 session 攒出一堆 shell。哨兵现在把"跑完了"也变成可判定的事实，一并收进来。
+  //
+  // 判据：`exitCode === undefined`（shell 还活着）且命令已不在跑 ——
+  // 要么被 Ctrl+C，要么哨兵已带回退出码。
+  const idle = sameCommand.find((record) => record.interrupted || record.commandRunning === false)
   if (idle) {
     const submitted = await submitTerminalCommand(idle.id, command)
     if (submitted.error || !submitted.view) {
@@ -132,7 +145,9 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
       success: true,
       ...describe(idle.id, submitted.view, 'tail'),
       reused: true,
-      note: 'The command was no longer running in this terminal (it had been interrupted), so it was typed into the existing shell again.'
+      note: idle.interrupted
+        ? 'The command was no longer running in this terminal (it had been interrupted), so it was typed into the existing shell again.'
+        : 'The command had finished in this terminal, so it was typed into the existing shell again.'
     }
   }
 

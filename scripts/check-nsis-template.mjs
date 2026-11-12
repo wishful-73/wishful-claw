@@ -1,0 +1,104 @@
+/*
+ * NSIS 模板一致性门禁（T-301）。
+ *
+ * ## 为什么要有这个
+ *
+ * `src/tauri/nsis/installer.nsi` 不是我们从头写的，而是把 tauri-cli 构建时生成的那份
+ * **收进仓库再改**。这么做换来「安装流程可以按首装/更新分流」，代价是**从此不随
+ * tauri-cli 自动更新**。
+ *
+ * 危险的地方在于：升级 tauri-cli 后，官方模板可能新增 `!define` / `Var` / 页面宏，
+ * 而我们这份副本**照样能编译通过** —— 只是悄悄少了新逻辑。这种失配不会报错，
+ * 只会在某次升级后表现为「安装器行为和预期不一样」，且极难联想到模板。
+ *
+ * 这个脚本把「副本是否已经落后于官方模板」变成机器判据。
+ *
+ * ## 判据
+ *
+ * 官方模板取自 `src/tauri/target/release/nsis/x64/installer.nsi`（tauri-cli 生成物，
+ * 由构建过程刷新）。比对两者出现过的 `!define 名字` / `!insertmacro MUI_PAGE_xxx`：
+ *
+ *  - 官方有、副本没有 ⇒ **报错**（多半是升级后新增的，需要人工判断要不要并进来）
+ *  - 副本有、官方没有 ⇒ 只在它是**手工新增**时允许（见 HAND_ADDED 白名单）
+ *
+ * ## 官方模板不存在时
+ *
+ * 干净 clone 且没构建过就没有这个文件。那种情况**跳过并提示**，不判失败 ——
+ * 判据只有在「本机有生成物」时才有意义，而 CI 里 `ci:checks` 不跑打包。
+ */
+import { readFileSync, existsSync } from 'node:fs'
+import { resolve, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const OFFICIAL = resolve(projectRoot, 'src/tauri/target/release/nsis/x64/installer.nsi')
+const COPY = resolve(projectRoot, 'src/tauri/nsis/installer.nsi')
+
+/**
+ * 副本里由我们手工新增、官方模板本来就没有的符号。
+ *
+ * 加进来的东西必须写清用途，否则半年后没人敢删。反过来：官方模板里出现同名符号时，
+ * 说明上游也加了，要按上游的实现重新对齐，而不是继续留在白名单里。
+ */
+const HAND_ADDED = new Set([
+  'Var IsUpgrade', // T-301：.onInit 里判「首装 / 更新」，重装页删除后由它接管跳过逻辑
+])
+
+function collectNames(text) {
+  const names = new Set()
+  for (const line of text.split('\n')) {
+    const define = line.match(/^\s*!define\s+(?:\/ifndef\s+)?([A-Za-z_][\w]*)/)
+    if (define) names.add(`!define ${define[1]}`)
+    const macro = line.match(/^\s*!insertmacro\s+(MUI_(?:UN)?PAGE_\w+)/)
+    if (macro) names.add(`!insertmacro ${macro[1]}`)
+    const v = line.match(/^\s*Var\s+([A-Za-z_]\w*)/)
+    if (v) names.add(`Var ${v[1]}`)
+  }
+  return names
+}
+
+if (!existsSync(OFFICIAL)) {
+  console.log('[nsis-template] 跳过：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/')
+  process.exit(0)
+}
+if (!existsSync(COPY)) {
+  console.error(`[nsis-template] 失败：找不到仓库副本 ${COPY}`)
+  process.exit(1)
+}
+
+const official = collectNames(readFileSync(OFFICIAL, 'utf8'))
+const copy = collectNames(readFileSync(COPY, 'utf8'))
+
+// 副本里**故意删掉**的符号：删了页面就会删掉它的宏引用，这是预期差异。
+const DELIBERATELY_REMOVED = new Set([
+  '!insertmacro MUI_PAGE_WELCOME', // T-301：欢迎页不要
+  '!insertmacro MUI_PAGE_STARTMENU', // T-301：不要开始菜单选择页
+  'Var ReinstallPageCheck', // T-301：重装页整页删除
+  '!define MUI_FINISHPAGE_NOAUTOCLOSE', // T-301：删掉才会自动跳完成页
+  '!define MUI_STARTMENUPAGE_DEFAULTFOLDER', // T-301：随开始菜单页一起走
+])
+
+const missing = [...official].filter(
+  (n) => !copy.has(n) && !DELIBERATELY_REMOVED.has(n)
+)
+const unexpected = [...copy].filter((n) => !official.has(n) && !HAND_ADDED.has(n))
+
+let failed = false
+if (missing.length > 0) {
+  failed = true
+  console.error('[nsis-template] 官方模板有、副本没有（多半是 tauri-cli 升级新增，需要人工并进来）：')
+  for (const n of missing) console.error(`  - ${n}`)
+}
+if (unexpected.length > 0) {
+  failed = true
+  console.error('[nsis-template] 副本有、官方没有，且不在手工新增白名单（HAND_ADDED）里：')
+  for (const n of unexpected) console.error(`  - ${n}`)
+}
+if (failed) {
+  console.error('\n改完请同步更新 scripts/check-nsis-template.mjs 的两张名单，再跑一次。')
+  process.exit(1)
+}
+
+console.log(
+  `[nsis-template] 通过：官方 ${official.size} 个符号，副本 ${copy.size} 个，差异均在白名单内`
+)

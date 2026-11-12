@@ -96,6 +96,42 @@ const CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR || join(TAURI_DIR, 'target
 const wantBundle = process.argv.includes('--bundle')
 const skipWorker = process.argv.includes('--skip-worker')
 
+// ── NSIS 自定义 include 落位（T-301）────────────────────────────────────
+//
+// `src/tauri/nsis/installer.nsi` 用了 `!include "utils.nsh"`，但 makensis 的
+// `!include` 只认 `%LOCALAPPDATA%\tauri\NSIS\Include\` —— tauri 自带的那个目录里
+// 没有 utils.nsh（它是品牌模板私有的），于是 bundler 在生成 installer.nsi 阶段
+// 直接抛 `os error 3`（系统找不到指定的路径），整轮打包失败且报错位置极具误导性
+// （看起来像 tauri 内部坏了）。
+//
+// 解决：打包前把仓库里的 `src/tauri/nsis/*.nsh` 拷进那个 Include 目录。
+// 放在这里而不是让人手工拷：换机器 / CI 上重装 NSIS 都会丢，一旦丢了又是同一个
+// 谜语报错。只在 --bundle 时做，普通 exe 构建无关。
+function installNsisIncludes() {
+  const srcDir = join(TAURI_DIR, 'nsis')
+  if (!existsSync(srcDir)) return
+  const includes = readdirSync(srcDir).filter((f) => f.toLowerCase().endsWith('.nsh'))
+  if (includes.length === 0) return
+
+  const nsisIncludeDir = join(
+    process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    'tauri',
+    'NSIS',
+    'Include'
+  )
+  if (!existsSync(nsisIncludeDir)) {
+    fail(
+      `NSIS Include 目录不存在：${nsisIncludeDir}\n` +
+        '  tauri 的 NSIS 工具链还没下载过。先跑一次 `npx tauri build` 让它自动下载，再重试。'
+    )
+  }
+  for (const name of includes) {
+    copyFileSync(join(srcDir, name), join(nsisIncludeDir, name))
+  }
+  log(`NSIS include 已落位：${includes.join('、')} → ${nsisIncludeDir}`)
+}
+
+
 // ── 发布目录 ──────────────────────────────────────────────────────────
 //
 // `release/` 是**唯一的发布出口**：可直接运行的目录树 + 安装器都在这里。

@@ -39,6 +39,10 @@ const STEPS = [
   // T-244：`scripts/` 是 .gitignore 白名单制，新脚本忘了加一行就「本机跑得好、仓库里没有」。
   // `check-mojibake.mjs` 就这样整整没进过仓库，而它是本文件的第一步。0.1 s。
   { name: '脚本入库检查', cmd: 'node scripts/check-script-tracking.mjs', always: true },
+  // T-301：`src/tauri/nsis/installer.nsi` 是从 tauri-cli 生成物收进仓库的副本，
+  // 升级 tauri-cli 后官方模板可能增删变量，我们的副本照样编译得过但缺新逻辑。
+  // 这里比对「官方模板里有、副本里没有的 !define」以及手工修改白名单，静态扫描 0.1 s。
+  { name: 'NSIS 模板一致性', cmd: 'node scripts/check-nsis-template.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

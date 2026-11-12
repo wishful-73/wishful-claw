@@ -5,6 +5,52 @@
 
 ---
 
+## 10:10 T-295 / T-296 安装包命名与清理：第一版修法被自己证伪
+
+兄弟两条：「安装包能统一成 `WishfulWork-1.0.6-x64-setup.exe` 么」+ 上一轮那个包名带空格的老包问题。
+
+**T-296 改名**：Tauri 的 NSIS 产物名在 `bundler/nsis/mod.rs` 里是
+`format!("{product_name}_{version}_{arch}-setup.exe")`，**写死，无配置项**
+（`bundle.windows.nsis` 十几个键没有一个能改文件名）。所以在归集到 `release/` 时改：
+
+```js
+function deliveryInstallerName(tauriName) {
+  const m = /^(.+?)_([^_]+)_([^_]+-setup\.exe)$/i.exec(tauriName)
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : tauriName
+}
+```
+
+只换前两个下划线，不全局替换；匹配不上原样返回。连带改了 `.sig` 名和
+`latest.json` 里的下载 URL —— 后者最容易漏：文件名改了清单没改，签名构建才会暴露成 404。
+
+**T-295 清理，第一版是错的，值得记**：
+
+第一版只做了「归集完删掉 `release/` 里不在本次名单的 `*-setup.exe`」。
+跑完一看，`release/` 里躺着**三个**包 —— 旧包因为也被归集了（还跟着改了名），
+它**在本次名单里**，「不是本次产物」这条判据对它自己失效。
+
+第二版才想明白：**判据必须收在归集入口，不能收在出口**。出口只能看见「拷了什么」，
+而错的是「拷了不该拷的」。改成按 `<productName>_<version>_` 前缀过滤，匹配不到硬失败
+（不 fallback 到全量收 —— 静默兜底正是这个坑的成因）。
+
+**验证**：`bundle/nsis/` 里故意留着改名前那个 `Wishful Work_1.0.6_x64-setup.exe`，
+重跑 `--bundle --skip-worker`，日志打 `清理旧产物：Wishful Work-1.0.6-x64-setup.exe`，
+`release/` 里只剩 `WishfulWork-1.0.6-x64-setup.exe`（37.04 MB）。
+
+门禁：mojibake 2800 文件全绿 / file-size 60 超行 55 豁免 5 待拆分 0 无标记。
+
+**附：WebView2 那 6 个进程为什么不在我们组下（结论，别再查）**
+
+抓了现役 `msedgewebview2.exe` 的命令行，`--webview-exe-name=wishful-work.exe` ——
+身份是绑着我们的，但**任务管理器按 exe 文件归组**，`msedgewebview2.exe` 是微软的 exe，
+结构上就分不进去。同一份命令行里 SearchHost.exe、wetype_update.exe、BingWallpaper.exe
+三家的 WebView2 进程也各自独立成组，不是我们做错了。
+
+名字里那个 `WebView2: <AppName>` 读的是**宿主 exe 的 `FileDescription`**，
+T-294 把 `productName` 改成 `WishfulWork` 之后自动跟着变，重装即生效。
+剩下 `WebView2 管理器` / `GPU 进程` / `实用工具: xxx` / `Crashpad` 不带应用名 ——
+那是 `msedgewebview2.exe` 自己的文件描述，没有开关。
+
 ## 09:45 T-293 / T-294 出包验证：产物名与版本资源都对上了
 
 `npm run build:tauri:bundle` 跑完（AOT worker 约 2 分钟 + Rust release 3m11s + NSIS）。

@@ -49,8 +49,11 @@
  * 全部归集到**项目根目录的 `release/`** —— 那就是本仓的发布目录：
  *   release/wishful-work.exe                       壳本体
  *   release/worker/ + sidecar/ + es/               运行时要的整套资源
- *   release/<产品名>_<版本>_x64-setup.exe           NSIS 安装器（--bundle 时）
+ *   release/<产品名>-<版本>-x64-setup.exe           NSIS 安装器（--bundle 时）
  *   release/<同上>.sig / latest.json                仅在签了名时
+ *
+ * 安装器在 target 里是下划线（Tauri 写死 `{产品名}_{版本}_{arch}-setup.exe`），
+ * 归集时改成连字符（T-296）；`release/` 里不属于本次构建的旧安装包会被删掉（T-295）。
  *
  * 编译中间物在 cargo 的默认位置 `src/tauri/target`（已 gitignore）——
  * 那是几万个增量文件的产物堆，**不是**发布目录，别混。
@@ -131,6 +134,20 @@ function dirSize(dir) {
   }
   return total
 }
+
+// 交付文件名（T-296）—— `WishfulWork_1.0.6_x64-setup.exe` → `WishfulWork-1.0.6-x64-setup.exe`。
+//
+// Tauri 的 NSIS 产物名在 bundler/nsis 里是 `format!("{product_name}_{version}_{arch}-setup.exe")`，
+// **写死的，没有任何配置项**（`bundle.windows.nsis` 那十几个键里没有 filename）。
+// 所以只能在这一步改名 —— 好在 `release/` 才是用户拿到的东西，target 里叫什么无所谓。
+//
+// 只把前两个下划线换成连字符，不用全局替换：productName 里将来若带下划线（`Wishful_Work`）
+// 不该被动到。匹配不上就原样返回，绝不擅自改一个看不懂的名字。
+function deliveryInstallerName(tauriName) {
+  const m = /^(.+?)_([^_]+)_([^_]+-setup\.exe)$/i.exec(tauriName)
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : tauriName
+}
+
 
 function log(msg) {
   process.stdout.write(`[build:tauri] ${msg}\n`)
@@ -462,8 +479,29 @@ if (wantBundle) {
   //
   // 只在**签了名**时才校验并产出 `latest.json`。没私钥的本地包照样能装能用，
   // 只是不能自动更新 —— 那是私有仓刻意接受的取舍，不是缺陷。
-  const installers = readdirSync(nsisDir).filter((name) => name.toLowerCase().endsWith('.exe'))
-  if (installers.length === 0) fail(`安装器目录里没有 .exe：${nsisDir}`)
+  // ── 只认「本次 productName + version」那一个（T-295）──────────────────
+  //
+  // `bundle/nsis/` 里的旧产物 **Tauri 从不清理**：改过 productName 或版本号之后，
+  // 目录里会同时躺着历史包。照单全收就又回到老毛病 —— `release/` 里出现一个
+  // 「名字很像、内容却是上一版」的安装包，用户装错。
+  //
+  // 实测（2026-11-12）：改名前那次留下的 `Wishful Work_1.0.6_x64-setup.exe` 一直在，
+  // 归集时会被一起拷走并改名成 `Wishful Work-1.0.6-x64-setup.exe`，于是「不是本次
+  // 产物」这条清理判据自己也失效了 —— 它在名单里。所以判据必须收在**归集入口**。
+  const bundleConf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+  const expectedPrefix = `${bundleConf.productName}_${bundleConf.version}_`
+  const allInstallers = readdirSync(nsisDir).filter((name) => name.toLowerCase().endsWith('.exe'))
+  const installers = allInstallers.filter((name) => name.startsWith(expectedPrefix))
+
+  if (installers.length === 0) {
+    // 硬失败，不 fallback 到「全量收」—— 静默兜底正是上面这个坑的成因。
+    fail(
+      `安装器目录里没有匹配 \`${expectedPrefix}\` 的 .exe：${nsisDir}\n` +
+        `  目录里现有：${allInstallers.join('、') || '（空）'}\n` +
+        '  Tauri 的产物名模板是 <productName>_<version>_<arch>-setup.exe；' +
+        '若上游改了规则，要同步改 build-tauri.mjs 这段与 deliveryInstallerName()。'
+    )
+  }
 
   if (signedBuild) {
     for (const installer of installers) {
@@ -490,7 +528,7 @@ if (wantBundle) {
     for (const installer of installers) {
       platforms['windows-x86_64'] = {
         signature: readFileSync(join(nsisDir, `${installer}.sig`), 'utf8').trim(),
-        url: `${base}/releases/download/v${version}/${encodeURIComponent(installer)}`
+        url: `${base}/releases/download/v${version}/${encodeURIComponent(deliveryInstallerName(installer))}`
       }
     }
     const manifest = {
@@ -508,13 +546,34 @@ if (wantBundle) {
 
   // 安装器本体 + 签名 + 更新清单都归集过去：只拷 .exe 会留下一堆
   // 指向错误位置的文件（.sig / latest.json 里写着 URL，但用户手里没有配对的包）。
+  const deliveredInstallers = []
   for (const installer of installers) {
-    collect(join(nsisDir, installer), installer)
+    const name = deliveryInstallerName(installer)
+    collect(join(nsisDir, installer), name)
+    deliveredInstallers.push(name)
     const sigSrc = join(nsisDir, `${installer}.sig`)
-    if (existsSync(sigSrc)) collect(sigSrc, `${installer}.sig`)
+    if (existsSync(sigSrc)) {
+      collect(sigSrc, `${name}.sig`)
+      deliveredInstallers.push(`${name}.sig`)
+    }
   }
   const manifestSrc = join(nsisDir, 'latest.json')
   if (existsSync(manifestSrc)) collect(manifestSrc, 'latest.json')
+
+  // 清掉 release/ 里不属于本次构建的安装包（T-295）。
+  //
+  // 起因：改 `productName` 后 `release/` 里新旧两个包并存（`Wishful Work_1.0.6...` 和
+  // `WishfulWork_1.0.6...`），**用户装了错的那个**。根子是 `bundle/nsis/` 里上一次的产物
+  // Tauri 不清理，上面的 readdirSync 照单全拷，只增不减。
+  //
+  // 只删 `*-setup.exe` 和它的 `.sig`：那是纯产物，删了零风险。不碰 `wishful-work.exe`
+  // / `worker/` / `sidecar/` / `es/` —— 那些是覆盖写，天然幂等，而且用户可能正开着。
+  for (const f of readdirSync(RELEASE_DIR)) {
+    if (!/[-_]setup\.exe(\.sig)?$/i.test(f)) continue
+    if (deliveredInstallers.includes(f)) continue
+    rmSync(join(RELEASE_DIR, f), { force: true })
+    log(`清理旧产物：${f}`)
+  }
 
   log(`安装器目录：${nsisDir}`)
 }

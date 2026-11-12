@@ -313,8 +313,15 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 **代理在哪（关键，容易误判）**：
 
-- 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），另有 `clash-verge-service`
-- **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听
+- **⚠️ 现状（2026-11-12 10:26 起）：代理已全关** —— 服务 `clash_verge_service` 已 **Stop 并改 StartupType = Manual**，`verge-mihomo` 已结束，7897 没人听，系统代理 `ProxyEnable = 0`。**结论：GitHub 推送现在完全不通**（直连 21s 失败，代理也没有）。要推必须先让老大手动启动，**不要自己去拉服务**：
+  ```powershell
+  # 管理员 PowerShell
+  Start-Service clash_verge_service
+  # 等 5~10s 内核起来，确认 7897 在听再推
+  Get-NetTCPConnection -LocalPort 7897 -State Listen
+  ```
+- 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
+- **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听。这就是「我看不到结果又在翻墙」的来源
 - 判断代理是否可用，只看端口有没有人听，不看 GUI：
   ```powershell
   Get-NetTCPConnection -LocalPort 7897 -State Listen | ForEach-Object {

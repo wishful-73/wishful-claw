@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { cn } from '@renderer/lib/utils'
-import { BUILTIN_BROWSER_PARTITION, stripElectronFromUserAgent } from '@shared/browser-plugin'
+import { BUILTIN_BROWSER_PARTITION, toPlainChromeUserAgent } from '@shared/browser-plugin'
 import { FreeChatSitesDialog } from './FreeChatSitesDialog'
 import {
   closeFreeChatTab,
@@ -43,8 +43,10 @@ export function FreeChatPage(): React.JSX.Element {
     if (restored.openIds.length > 0) return restored
     return availableIds[0] ? openFreeChatTab(restored, availableIds[0]) : restored
   })
-  // UA 在外壳里必须洗成普通 Chromium，否则站点会把内置浏览器认成非标准客户端并拒绝登录。
-  const [userAgent] = useState<string>(() => stripElectronFromUserAgent(navigator.userAgent))
+  // UA 必须洗成普通桌面 Chrome，否则站点会判「使用环境异常」直接拦登录。
+  // T-311：这里刻意用 toPlainChromeUserAgent 而非 stripElectronFromUserAgent ——
+  // WebView2 的 UA 带 `Edg/`，后者不带 Electron token 时会原样放行（那是给浏览器面板留的真实身份）。
+  const [userAgent] = useState<string>(() => toPlainChromeUserAgent(navigator.userAgent))
   // 站点清单的配置入口就在这一页：工具栏右侧的齿轮。
   const [sitesDialogOpen, setSitesDialogOpen] = useState(false)
 

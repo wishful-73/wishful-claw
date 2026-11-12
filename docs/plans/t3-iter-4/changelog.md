@@ -5,6 +5,20 @@
 
 ---
 
+## 10:0x T-293 安装向导中文化：`bundle` 里原来一个 `windows` 键都没有
+
+兄弟：「安装步骤有点繁琐」。
+
+查下来根因不是步骤多（一共就 4 页），是 **`bundle.windows.nsis` 从来没配过**，
+走 Tauri 默认 `languages: ["English"]` ⇒ 中文系统上向导**全程英文**。
+
+`tauri.conf.json` 补 `windows.nsis` 五键：`installMode: currentUser`（显式写死，防默认变更后弹 UAC）、
+`languages: ["SimpChinese"]`、`displayLanguageSelector: false`、`installerIcon`、`startMenuFolder`。
+
+**没去掉目录选择页** —— 兄弟自己把新壳装到了 `D:\software\Wishful Work`，那个页有用。
+
+验证：`JSON.parse` 通过；`cargo-sandbox check` → `Finished dev profile in 2.05s`。真机待装包验。
+
 ## 09:5x 迭代开张：只建骨架，没动代码
 
 从 `dev/t3-iter-3` 切出 `dev/t3-iter-4`（base `41e1e71`）。

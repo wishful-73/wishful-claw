@@ -20,6 +20,15 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
     "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "startMenuFolder": "Wishful Work"
+      }
+    },
     "resources": {
       "../../resources/worker/wishful-work-worker.exe": "worker/wishful-work-worker.exe",
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",

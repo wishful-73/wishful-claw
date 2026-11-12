@@ -116,17 +116,14 @@ public static class AgentRuntimeSshToolExecutor
             return (EncodeError("No SSH connection specified. Pass sshConnectionId in the tool call or bind a connection at the project level."), true);
         }
 
-        // Resolve working directory
+        // T-302 裁定 1：`sshConnectionId` 一旦存在，`cwd` 的解释权全部归远端。
+        // 以前这里在 `input.cwd` 为空时退回 `runParameters.workingFolder`（**本地**项目
+        // 目录），再拼成 `cd D:\claw\wishful-work && <command>` 发到远端 —— 远端根本没有
+        // 这个路径，`cd` 失败，而 `&&` 又让整条命令短路，连用户的命令都不执行。
+        //
+        // 现在只透传 `input.cwd`（若无则不传），`cd` 的拼接改由 sidecar 的 `ssh:exec`
+        // 收口：它能读到连接的 `defaultDirectory`，C# 这边读不到（T-299 的压缩丢了它）。
         var cwd = JsonHelpers.GetString(input, "cwd")?.Trim();
-        if (string.IsNullOrWhiteSpace(cwd))
-        {
-            cwd = JsonHelpers.GetString(runParameters, "workingFolder")?.Trim();
-        }
-
-        // Build remote command: cd to working dir first if specified
-        var remoteCommand = string.IsNullOrWhiteSpace(cwd)
-            ? command
-            : $"cd {ShellQuote(cwd)} && {command}";
 
         var timeoutMs = Math.Clamp(
             JsonHelpers.GetInt(input, "timeout", ShellDefaultTimeoutMs),
@@ -143,11 +140,16 @@ public static class AgentRuntimeSshToolExecutor
         var request = CreateJsonObject(writer =>
         {
             writer.WriteString("connectionId", connectionId);
-            writer.WriteString("command", remoteCommand);
+            writer.WriteString("command", command);
             writer.WriteNumber("timeoutMs", timeoutMs);
             // execId lets the frontend correlate real-time output chunks
             // (ssh:exec-output events) with this specific tool call.
             writer.WriteString("execId", call.Id);
+            // 只有调用方真的给了才写：空串会让 sidecar 以为"显式要求落根目录"。
+            if (!string.IsNullOrWhiteSpace(cwd))
+            {
+                writer.WriteString("cwd", cwd);
+            }
         });
 
         JsonElement response;
@@ -203,7 +205,11 @@ public static class AgentRuntimeSshToolExecutor
 
     /// <summary>
     /// Lists all available SSH connections by reverse-requesting the Main process.
-    /// Returns a JSON array of connection metadata (id, name, host, port, username, authType).
+    /// Returns a JSON array of connection metadata. Field names are **snake_case**
+    /// (T-299) — the sidecar's `ssh:connection:list` and the renderer's
+    /// `SshConnectionRow` both use that convention, and a mismatch here fails
+    /// silently: `JsonElement.TryGetProperty` is case-sensitive and every read is
+    /// `?? ""`, so nothing throws and nothing logs.
     /// </summary>
     public static async Task<(string Output, bool IsError)> ExecuteListConnectionsAsync(
         IWorkerRequestContext context,
@@ -226,21 +232,7 @@ public static class AgentRuntimeSshToolExecutor
         }
 
         // Build a compact summary for the Agent
-        var connections = new List<(string Id, string Name, string Host, int Port, string Username, string AuthType)>();
-
-        if (response.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var conn in response.EnumerateArray())
-            {
-                var id = JsonHelpers.GetString(conn, "id") ?? "";
-                var name = JsonHelpers.GetString(conn, "name") ?? "";
-                var host = JsonHelpers.GetString(conn, "host") ?? "";
-                var port = JsonHelpers.GetInt(conn, "port", 22);
-                var username = JsonHelpers.GetString(conn, "username") ?? "";
-                var authType = JsonHelpers.GetString(conn, "authType") ?? "";
-                connections.Add((id, name, host, port, username, authType));
-            }
-        }
+        var connections = ParseConnectionList(response);
 
         WorkerLog.Debug($"agent ssh list-connections done count={connections.Count}");
 
@@ -254,26 +246,108 @@ public static class AgentRuntimeSshToolExecutor
             }), false);
         }
 
-        var output = EncodeJsonObject(writer =>
+        return (BuildConnectionListOutput(connections), false);
+    }
+
+    /// <summary>
+    /// 把 `ssh:connection:list` 的原始响应解析成摘要（T-299）。
+    ///
+    /// 字段名一律 snake_case —— sidecar 的 `toMeta` 就是这套命名（`ssh-handlers.ts` 里
+    /// 写着 `Returns snake_case fields to match SshConnectionRow / rowToConnection`），
+    /// 渲染层读的也是 `row.auth_type`。C# 这边以前按自己的习惯写成 camelCase，
+    /// 而 `JsonHelpers.GetString` 走 `JsonElement.TryGetProperty`（序数、大小写敏感），
+    /// 读不到就 `?? ""` 兜住 —— 错位永远静默：不抛异常、不进日志、永远是空串。
+    ///
+    /// 抽成 internal 静态方法是为了能单测：这条链路的错位**没有任何运行时信号**，
+    /// 只能靠断言钉住「snake_case 读得到 / camelCase 读不到」。
+    /// </summary>
+    internal static List<SshConnectionSummary> ParseConnectionList(JsonElement response)
+    {
+        var connections = new List<SshConnectionSummary>();
+        if (response.ValueKind != JsonValueKind.Array)
+        {
+            return connections;
+        }
+
+        foreach (var conn in response.EnumerateArray())
+        {
+            connections.Add(new SshConnectionSummary(
+                Id: JsonHelpers.GetString(conn, "id") ?? "",
+                GroupId: JsonHelpers.GetString(conn, "group_id") ?? "",
+                Name: JsonHelpers.GetString(conn, "name") ?? "",
+                Host: JsonHelpers.GetString(conn, "host") ?? "",
+                Port: JsonHelpers.GetInt(conn, "port", 22),
+                Username: JsonHelpers.GetString(conn, "username") ?? "",
+                AuthType: JsonHelpers.GetString(conn, "auth_type") ?? "",
+                PrivateKeyPath: JsonHelpers.GetString(conn, "private_key_path") ?? "",
+                StartupCommand: JsonHelpers.GetString(conn, "startup_command") ?? "",
+                DefaultDirectory: JsonHelpers.GetString(conn, "default_directory") ?? "",
+                // has_* 是布尔摘要，agent 靠它判断「这条能免密吗」，且不泄密。
+                HasPassword: JsonHelpers.GetBool(conn, "has_password", false),
+                HasPassphrase: JsonHelpers.GetBool(conn, "has_passphrase", false)));
+        }
+
+        return connections;
+    }
+
+    /// <summary>
+    /// 把摘要重建成工具输出（T-299）。键名与 sidecar 的 `ssh:connection:list` 一致
+    /// （snake_case），这样 agent 在工具输入里看到的名字和内部契约不会打架。
+    ///
+    /// **明文 `password` / `passphrase` 不在这里出现** —— sidecar 会回传，但那是给设置面板
+    /// 回填编辑框用的；工具输出没有理由把秘密递给模型。
+    /// </summary>
+    internal static string BuildConnectionListOutput(IReadOnlyList<SshConnectionSummary> connections)
+    {
+        return EncodeJsonObject(writer =>
         {
             writer.WriteStartArray("connections");
             foreach (var c in connections)
             {
                 writer.WriteStartObject();
                 writer.WriteString("id", c.Id);
+                writer.WriteString("group_id", c.GroupId);
                 writer.WriteString("name", c.Name);
                 writer.WriteString("host", c.Host);
                 writer.WriteNumber("port", c.Port);
                 writer.WriteString("username", c.Username);
-                writer.WriteString("authType", c.AuthType);
+                writer.WriteString("auth_type", c.AuthType);
+                writer.WriteString("private_key_path", c.PrivateKeyPath);
+                writer.WriteString("startup_command", c.StartupCommand);
+                writer.WriteString("default_directory", c.DefaultDirectory);
+                writer.WriteBoolean("has_password", c.HasPassword);
+                writer.WriteBoolean("has_passphrase", c.HasPassphrase);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
             writer.WriteString("hint", "Use the 'id' value as the sshConnectionId parameter in the Bash tool to execute commands on the remote server.");
         });
-
-        return (output, false);
     }
+
+    /// <summary>
+    /// 一条 SSH 连接的摘要（T-299）。
+    ///
+    /// 为什么是 12 个字段而不是原来的 6 个：旧摘要按「agent 只需要知道有哪几条连接」截的，
+    /// 但实际决策要的就是被截掉的那些 —— 「这条能免密吗」（`auth_type` + `has_password`）、
+    /// 「密钥在哪」（`private_key_path`）、「进去先 cd 到哪」（`startup_command` /
+    /// `default_directory`）。装不下这些，agent 只能猜。
+    ///
+    /// 明文 `password` / `passphrase` **不在**摘要里（sidecar 会回传，这里不读不退）：
+    /// 渲染层的设置面板靠它们回填编辑框，那是另一条通道；收紧它是单独一单的事。
+    /// </summary>
+    internal sealed record SshConnectionSummary(
+        string Id,
+        string GroupId,
+        string Name,
+        string Host,
+        int Port,
+        string Username,
+        string AuthType,
+        string PrivateKeyPath,
+        string StartupCommand,
+        string DefaultDirectory,
+        bool HasPassword,
+        bool HasPassphrase);
 
     // ── Helpers ──
 

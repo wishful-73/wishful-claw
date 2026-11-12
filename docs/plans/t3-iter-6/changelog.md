@@ -5,6 +5,28 @@
 
 ---
 
+## 19:0x T-299 SSH 连接摘要：`auth_type` 读得到 + 12 个字段补齐
+
+**这条 bug 从来不报错，所以只能靠断言钉死。** `ssh:connection:list` 的 sidecar 按前端约定回 snake_case（`ssh-handlers.ts` 的 `toMeta` 注释就写着 `Returns snake_case fields to match SshConnectionRow / rowToConnection`），C# 侧按自己的习惯读 `authType`。`JsonHelpers.GetString` 走 `JsonElement.TryGetProperty`（序数、大小写敏感），读不到就 `?? ""` —— **不抛异常、不进日志、永远空串**。
+
+另一半是摘要按旧假设截成六个字段：`private_key_path` / `startup_command` / `default_directory` / `group_id` 全丢，agent 分不清哪条能免密、进去该 `cd` 到哪。
+
+**改法**（方案 A）：`SshConnectionSummary` 换成 12 字段记录，键名统一 snake_case；`has_password` / `has_passphrase` 也透传 —— 那是 agent 判断「能不能免密」的依据，且不泄密。工具描述补上值域说明。
+
+**拍板了原文悬着的一件事**：键名用 snake_case 还是 camelCase。定 snake_case，理由是权威在 sidecar（两处前端都在吃它），C# 跟着走是顺流；反过来要改两处前端 + 撕掉那条注释。
+
+**把解析和重建抽成 internal static** —— 内联在反向请求里就没法单测，等于继续赌。`tests/WishfulClaw.SshConnectionMetaRegressionTests` **45 条断言**：
+
+- sidecar 真实形态（20 字段含明文）逐字段核对，port=2222 非默认
+- 三条不同 `auth_type` 一起验（防「把默认值写死」），`agent` 不被兜成 `password`
+- 输出里没有 `password` / `passphrase` 键（秘密不进工具输出）
+- 13 条空 `name`/`host` 历史记录照样返回（老大的数据，不吞）
+- **反向断言**：喂 camelCase 响应时 `auth_type` 必须是空串 —— 钉住「错位必须显式发生」，谁加「兼容双读」这条会红
+
+**没做**：明文通道（`SshPanel.tsx:70` 靠它回填编辑框，删了 SSH 照常能用但用户以为密码丢了）、通用命名转换层（只有这一处错位，造框架成本大于收益）。
+
+**真机未验**：判据 6「与设置面板显示一致」要真实连接，我签不了字。
+
 ## 18:5x T-312 协议标签泄漏：正文里的调用救回成真调用 + 两侧拦截
 
 **这条不是「显示难看」，是工具根本没执行。** 库里捞出来的原文（`~/.wishful-work/index.db`，`content like '%<invoke name=%'` 命中 1 条，len=2245）末尾就是：

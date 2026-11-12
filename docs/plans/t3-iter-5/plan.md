@@ -41,7 +41,7 @@
 |---|---|---|---|
 | [T-297](requirements/T-297.md) | 工具插件运行时体系（含 dsh 插件市场） | 方案四轮纠偏，未改源码 | 结转 t3-iter-6（待四个裁定点） |
 | [T-298](requirements/T-298.md) | 私有仓还原「授权 AI 服务商」全链 + 改名「三方授权」 | **✅ 完成**，判据全过 | 已随 v1.0.7 交付 |
-| [T-299](requirements/T-299.md) | `SshListConnections` 字段错位 | 登记，代码已核对，未改 | 结转 t3-iter-6（两处待拍板） |
+| [T-299](requirements/T-299.md) | `SshListConnections` 字段错位 | ✅ 结转 t3-iter-6 并修完（方案 A，45 条断言） | 需求单已移到 `../t3-iter-6/requirements/T-299.md` |
 
 ## 三、推进方式
 

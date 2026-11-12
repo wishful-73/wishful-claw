@@ -1,5 +1,7 @@
 # 静默失败清单（T-118）
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > 2026-11-07 · 本仓 `wishful-work`
 > 量具：`scripts/probes/soft-fail-scan.mjs` + `soft-fail-reverse.mjs`（CDP 9334，逐通道 invoke）
 

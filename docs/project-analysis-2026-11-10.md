@@ -1,5 +1,7 @@
 # Wishful Work 全面分析（2026-11-10）
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > 分析时间：**2026-11-10 11:41 – 12:10**｜分支 `dev/t3-iter-3`｜HEAD `db38670`｜版本 `1.0.6`
 > 分析对象：`D:\claw\wishful-work`（本仓），对照主仓 `D:\claw\wishful-claw`
 > 方法：**全部数字来自正在运行的 dev 壳实测**（PID 10008，CDP 9334），不引用旧文档结论。

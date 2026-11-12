@@ -1,5 +1,7 @@
 # Tauri 壳可用性验收实测
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > 2026-11-09 18:00 首轮 · 18:30 补 T-185 / T-040 · 19:30 补四条真链路
 > 本仓 `wishful-work`
 > 量具：`scripts/probes/` 下 11 个探针，全部走 CDP 真实调用（不是静态扫描）

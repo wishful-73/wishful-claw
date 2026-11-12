@@ -1,5 +1,7 @@
 # Wishful Claw 全面分析（Tauri 换壳与内存专项）
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > **这份文档回答什么**：当前仓库整体是怎么搭的、Tauri 壳处在什么进度、内存问题到底出在哪、哪些结论有实测支撑、哪些还只是推测。
 > **与 [project-analysis.md](./archive/main-repo/project-analysis.md) 的分工**：那份是「架构通识版」，讲通用设计；这份聚焦本仓两条主线 —— **Rust 壳跑通** 与 **内存排查**，并且所有数字都是 2026-11-04 当天实测。
 >

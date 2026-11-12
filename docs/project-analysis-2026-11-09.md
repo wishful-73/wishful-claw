@@ -1,5 +1,7 @@
 # Wishful Work 全面分析
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > ⚠️ **本文部分结论已被推翻，先读 [project-analysis-2026-11-10.md](./project-analysis-2026-11-10.md)。**
 >
 > 2026-11-10 复核确认两处错误：

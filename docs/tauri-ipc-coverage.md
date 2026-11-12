@@ -1,5 +1,7 @@
 # Tauri 壳 IPC 覆盖率终审（T-068）
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > 2026-11-07 · 本仓 `wishful-work`
 > 量具：`scripts/probes/ipc-gap-scan.mjs`（自检 `ipc-gap-verify.mjs`，8/8 通过）
 

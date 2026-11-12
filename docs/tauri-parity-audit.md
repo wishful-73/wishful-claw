@@ -1,5 +1,7 @@
 # Tauri 壳功能对等审查（T-173）
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > WARNING 2026-11-10 勘误：本文 §9.5 关于 SSH / 终端的判断是**错的**，见下方就地订正。
 > 最新全面分析见 [project-analysis-2026-11-10.md](./project-analysis-2026-11-10.md)。
 

@@ -1,5 +1,7 @@
 # Wishful Work 全量审查报告
 
+> **状态：一次性快照，勿当现状。** 数字全部产生于写作当天；后续迭代已多次推翻其中的结论。当前进度看 [PROGRESS.md](./PROGRESS.md) 与 [t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)，文档地图见 [README.md](./README.md)。
+
 > 审查时间：**2026-11-09 14:30 – 15:10**｜分支 `dev/t3-iter-3`｜版本 `1.0.6`
 > 审查对象：`D:\claw\wishful-work`（主仓 `wishful-73/wishful-claw` 的 Tauri 壳实验仓）
 > 方法：**代码级逐层核对 + 真机 CDP 实测 + 静态覆盖扫描**，三者交叉验证

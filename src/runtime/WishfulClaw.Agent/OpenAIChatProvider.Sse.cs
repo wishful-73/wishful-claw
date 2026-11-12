@@ -28,6 +28,7 @@ internal static partial class OpenAIChatProvider
         StringBuilder reasoningContent,
         List<ReasoningDetailAccumulator> reasoningDetails,
         StreamSegmentBoundary boundary,
+        ProtocolLeakStreamFilter leakFilter,
         long startedAt,
         Action<long> markFirstTokenMs,
         Action<int> addEstimatedOutputTokens,
@@ -67,7 +68,7 @@ internal static partial class OpenAIChatProvider
                     var shouldStop = await ProcessSseDataAsync(
                         dataBuilder.ToString(),
                         toolBuffers, toolCalls, assistantText, reasoningContent, reasoningDetails,
-                        state, context, boundary, startedAt,
+                        state, context, boundary, leakFilter, startedAt,
                         markFirstTokenMs, addEstimatedOutputTokens, setUsage, setStopReason,
                         setNativeStopReason);
                     dataBuilder.Clear();
@@ -98,7 +99,7 @@ internal static partial class OpenAIChatProvider
             await ProcessSseDataAsync(
                 dataBuilder.ToString(),
                 toolBuffers, toolCalls, assistantText, reasoningContent, reasoningDetails,
-                state, context, boundary, startedAt,
+                state, context, boundary, leakFilter, startedAt,
                 markFirstTokenMs, addEstimatedOutputTokens, setUsage, setStopReason,
                 setNativeStopReason);
         }
@@ -139,6 +140,7 @@ internal static partial class OpenAIChatProvider
         AgentRuntimeRunState state,
         IWorkerRequestContext context,
         StreamSegmentBoundary boundary,
+        ProtocolLeakStreamFilter leakFilter,
         long startedAt,
         Action<long> markFirstTokenMs,
         Action<int> addEstimatedOutputTokens,
@@ -191,14 +193,20 @@ internal static partial class OpenAIChatProvider
             {
                 markFirstTokenMs(AgentLoop.ElapsedMs(startedAt));
                 addEstimatedOutputTokens(AgentLoop.EstimateTokenCount(text));
+                // T-312: assistantText 收原文（回合结束统一剥离并解析回真调用），
+                // 但发到 UI 的必须是过滤后的 —— 一片片吐标签、再让标签消失，比不吐更糟。
                 assistantText.Append(text);
-                // S-142: boundary before the first delta of a text block.
-                await StreamSegmentBoundary.EmitAsync(
-                    state, context,
-                    boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
-                await AgentRuntimeTools.EmitAsync(
-                    state, context,
-                    new AgentRuntimeStreamEvent("text_delta", Text: text));
+                var visible = leakFilter.Feed(text);
+                if (visible.Length > 0)
+                {
+                    // S-142: boundary before the first delta of a text block.
+                    await StreamSegmentBoundary.EmitAsync(
+                        state, context,
+                        boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
+                    await AgentRuntimeTools.EmitAsync(
+                        state, context,
+                        new AgentRuntimeStreamEvent("text_delta", Text: visible));
+                }
             }
 
             if (delta.TryGetProperty("tool_calls", out var toolCallsElement) &&

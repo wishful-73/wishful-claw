@@ -5,7 +5,85 @@
 
 ---
 
-## 16:2x T-307 落地：轮廓所有权收回，DWM 不再插嘴
+## 18:5x T-312 协议标签泄漏：正文里的调用救回成真调用 + 两侧拦截
+
+**这条不是「显示难看」，是工具根本没执行。** 库里捞出来的原文（`~/.wishful-work/index.db`，`content like '%<invoke name=%'` 命中 1 条，len=2245）末尾就是：
+
+```
+<行动名称=read_terminal>
+<invoke name="Terminal"><parameter name="action">read</parameter>…</invoke>
+```
+
+`AgentLoop` 只看 `turn.ToolCalls`，正文里的调用它不认 ⇒ 整轮按纯文本结束 ⇒ 工具没跑。所以那段「agent 一直说继续等」不是它懒，是它每轮都想读终端、每轮都被吞。
+
+**三处落点，缺一不可**：
+
+| 层 | 文件 | 做的事 |
+|---|---|---|
+| 解析 | `ProtocolLeakParser.cs`（新） | 认出 `<invoke>` + `<parameter>` 块，转成 `AgentRuntimeNativeToolCall` 合进本轮 `toolCalls`；参数值做 JSON 字面量判定（`5000`→数字、`007`/`0x1f` 留字符串） |
+| 流式 | `ProtocolLeakStreamFilter.cs`（新） | 发 UI 前拦：`<` 之后挂起判前缀，命中就吞到块结束，不是标签就原样吐 |
+| 兜底 | `protocol-leak-render.ts`（新） | 已落库的脏消息换一种展示：说明 + 原文折叠进代码块，不摊在正文里 |
+
+`OpenAIChatProvider` 里救回的调用**必须自己补 `tool_use` 事件** —— `AgentLoop` 不发这两个事件，全仓只有 provider 层发，不补就是「工具跑了但界面没卡片」。`finish_reason` 也要跟着改成 `tool_calls`，否则下游当「说完就完」。
+
+**过滤器的状态机重写了两轮，原因值得记**：第一版只有「普通 / 标签内」两态，结果 `<parameter name="action">read</parameter>` 里的值 `read` 被当块外正文吐出去了 —— 用户看到半截调用。加了 `InParameterValue` 态（吞到 `</parameter>`）和 `AfterTag` 态（吃标签之间的空白，否则正文里留空行）才对。
+
+**标签前缀表抽成 `ProtocolLeakTags` 单一来源**：剥离器和拦截器各存一份，早晚会不同步，同步一漏就是「拦住了但没剥」或者反过来。
+
+**补了一个漏点**：上游截断时标签只剩半截（`<invoke name="Term`），完整块正则匹配不到，会留在正文里。`TrimUnclosedTrailingTag` 只砍已知前缀的未闭合尾巴 —— 正文里 `a < b` 这种裸尖括号不动。
+
+**验证**：
+- `tests/WishfulClaw.ProtocolLeakRegressionTests` **78 条断言**（跨分片、逐字符喂、参数值含尖括号、伪数字、半截标签、孤立标记）
+- `tests/protocol-leak-render` **29 条断言**（含「十个块只折叠三段 + 报数」的上限）
+- `npm test` **123/123 通过**；`npm run typecheck` node/web/test 三侧 exit 0
+- **真机未验**：得等下一次模型真把调用写成文本才知道救回是否生效 —— 这属于偶发缺陷，我签不了字
+
+**没做**：`｜｜DSML｜｜` 全角分隔符不在流式拦截范围内（只由 Parser 在回合末剥）。它不是 `<tag>` 形态、变体多，在流里猜着吞容易把正文一起吃进去。这是有意的不对称，测试里写了注释钉住。
+
+## 17:0x T-311 免费对话页 UA 洗成普通 Chrome（代码已落，待真机）
+
+**现象**：点开免费对话，未登录时站点弹「使用环境异常 / 当前页面的使用环境可能存在数据和隐私泄露风险」。
+
+**根因不是 UA 没洗，是洗的函数按另一个场景的规矩写的。** `src/shared/browser-plugin.ts` 的 `stripElectronFromUserAgent` 有一条前置判据：不带 `Electron/` 就**原样返回**。这条判据是 T-265 为浏览器面板加的 —— 面板关掉设备模拟时，用户要回到宿主真实身份，硬改就成「UA 说 Chrome、client hints 说 Edge」的缝合身份。
+
+但免费对话页不是这个场景。它开的 webview 在 WebView2 宿主里 UA 形如 `... Chrome/145.0.0.0 Edg/145.0.0.0 Safari/537.36`，**没有 Electron token，于是原函数直接放行**，`Edg/` 原样递给站点，站点据此判非标准客户端。
+
+**改法**：不碰原函数（会误伤浏览器面板那条真实身份的路径），新增 `toPlainChromeUserAgent` 专供嵌入式站点用，**只做减法** —— 削掉 `Edg/<版本>`、`Electron/<版本>`、`wishful-(claw|work)/<版本>` 三类 token，平台段与 Chrome/Safari 段原样保留。
+
+**为什么只减不重建**：重建会连带让 `navigator.userAgentData.brands` 与 UA 对不上，正是 T-265 踩过的坑。这里刻意不重写整串。
+
+`FreeChatPage.tsx:46-48` 换成新函数，注释写明「这个页面为什么不能用另一个」。
+
+**验证**：`npm run typecheck` exit 0。**弹窗是否消失待真机** —— 这条我自己签不了字。
+
+## 17:0x T-309 面板拖拽命中区 12px 骑线（代码已落，待真机）
+
+**现象**：左侧栏、右侧面板、预览面板的分界条太细，鼠标不容易找到可拖的选区。
+
+**实测根因**：四处实现各写各的，命中区宽度分别是 `w-1`（4px，`workspace-sidebar-nav.tsx:42`、`PreviewPanel.tsx:279`）、`w-1.5`（6px，`RightPanel.tsx:319`），底部终端 `h-2`（8px，`BottomTerminalDock.tsx:232`）。而且全是**单边长**，不是骑在线上。
+
+**改法**：新增 `components/layout/PaneResizeHandle.tsx`，三处统一接进来（底部终端一并统一，按裁定）。
+
+1. 命中区 **12px**，`-translate-x-1/2` 居中骑在分界线上，两侧各 6px，谁都不用猜线在哪边。
+2. 视觉线**常显 1px**，不再 hover 才出现 —— 有参照物才好瞄准。
+3. hover / active 只染色不加宽，避免命中区随状态跳动。
+
+**一个类型坑**：`BottomTerminalDock` 的 `startResize` 签名是 `React.MouseEvent<HTMLDivElement>`，比组件的 `HTMLElement` 窄，直接传过不去（TS2322）。在调用处包一层窄化，没有为了迁就它把组件签名放宽成 `any`。
+
+**验证**：`npm run typecheck`（node/web/test）exit 0 —— 期间自己踩了两个错（漏 import、事件类型），都已修。**实际手感待真机**。
+
+## 17:0x T-306 29 个空壳工具清仓（9 个文件，代码已落）
+
+**做了什么**：`fs-tool` / `search-tool` / `memory-tool` / `cron-tool` / `todo-tool` / `goal-tool` / `bash-tool` / `notify-tool` / `code-compatible-tool` 九个文件里的空壳 handler（`definition` + 返回 "migrated to .NET Native Worker." 的 `execute` + `requiresApproval`）全删，只留 `registerXxxTools()` 空实现与说明注释。
+
+**为什么留空函数而不是连函数带调用点一起删**：`lib/tools/index.ts:30-55` 仍在调用它们。删调用点是改 `registerAllTools` 的行为边界，属于重构，与本单「只清理没使用的」不同源，按裁定不合刀。
+
+**没碰的**：`ask-user-tool.ts` / `plan-tool.ts` / `widget-tool.ts` / `browser-tool.ts` 本体（桥接逻辑是活的）、`bash-output.ts`（`tool-call-utils.ts:3` 在读 `compactBashToolResultContent`）、`skill-management-tool.ts`（唯一真 execute）、`ToolRegistry` 那 6 个零调用方法（裁定留到下次）。
+
+**验证**：`npm run typecheck` exit 0。编译器没报任何「活消费者」错误 —— 即 §2.1 的零读者统计成立，没漏读者。**真功能回归待真机**（skill 面板、子代理、浏览器工具、ask_user 四路）。
+
+---
+
 
 **新文件 `src/tauri/src/overlay_window.rs`**，只做一件事：`square_off(&window)`。
 

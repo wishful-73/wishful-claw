@@ -400,7 +400,13 @@ export function isProviderAuthReady(provider: AIProvider | null | undefined): bo
   if (authMode === 'apiKey') {
     return provider.requiresApiKey === false || provider.apiKey.trim().length > 0
   }
-  // S-318：OAuth 授权链已整体下线，只剩 apiKey / channel 两种模式；
+  // S-229: 投影补上 `authMode` 之后，OAuth 服务商才会真的带着 `authMode: 'oauth'` 走这里。
+  // 判据与授权页一致：有任一账号的 accessToken 即可用。
+  // T-298：本仓恢复这条分支 —— T-213 曾跟随主仓把它改成恒 `false`，那是公开面
+  // 下线 OAuth 的配套；私有仓保留 OAuth，恒 `false` 会让登录过的服务商在模型选择器里消失。
+  if (authMode === 'oauth') {
+    return Boolean(provider.oauth?.accessToken) || (provider.oauthAccounts?.length ?? 0) > 0
+  }
   // channel 走渠道凭据，不参与模型选择判定。
   return false
 }

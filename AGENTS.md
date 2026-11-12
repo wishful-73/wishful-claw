@@ -288,9 +288,67 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 - **老大唯一的裁定点是迭代收尾**：即他手动说"进行 xxx 迭代收尾"、把分支合并 main 的那一刻。Plan 内的需求提交与验证结论不构成停等门，照实报告即可
 - **迭代内一律不 push**：本地 commit 就是防误操作的检查点，一个迭代从开工到收尾之间可以一次都不推
 - **只在迭代收尾 push**：老大确认收尾、合并 `main` + 打 tag 时，一次性 `push main + tags`（提交和推送是两回事）
-- **Push 优先直连，一次不通立即转代理**：直连失败会硬等 20s+，不要反复重试直连；代理写法 `git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>`
+- **Push 默认直连，一次不通立即转代理**：实测直连要硬等 **21.3s** 才报 `Could not connect to server`，**别反复试直连** —— 第一次失败就直接带代理重来，写法见下方「推送与远程」
 
 > 各阶段的具体提交动作见 `docs/dev-workflow.md`「提交节奏 / 防误操作规则」，两份口径必须一致。
+
+### 推送与远程
+
+**口径来源：2026-11-12 实证。远程 `main` 从 11-04 到 11-12 累积 281 个提交没推上去，当时误判成「没权限」。**
+
+**实测数据（同一台机、同一分钟）**：
+
+| 方式 | 耗时 | 结果 |
+|---|---|---|
+| 纯直连 | **21.3s** | `Failed to connect to github.com port 443 after 21073 ms: Could not connect to server` |
+| 走 `127.0.0.1:7897` | **~2s** | 成功 |
+
+**根因**：git **不继承 Windows 系统代理**。系统代理设了 `127.0.0.1:7897`，git 只认自己的 `http.proxy` 配置或 `HTTP(S)_PROXY` 环境变量 —— 两者都空 ⇒ git 走真直连 ⇒ 21s 后失败。浏览器走系统代理所以正常，这个差异容易让人以为「网是通的」。
+
+**约定：默认直连，一次不通立即转代理。不要配 `--global` 的 proxy** —— 配了就永远走代理，「默认直连」名存实亡。要推时临时带：
+
+```bash
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>
+```
+
+**代理在哪（关键，容易误判）**：
+
+- **⚠️ 现状（2026-11-12 10:26 起）：代理已全关** —— 服务 `clash_verge_service` 已 **Stop 并改 StartupType = Manual**，`verge-mihomo` 已结束，7897 没人听，系统代理 `ProxyEnable = 0`。**结论：GitHub 推送现在完全不通**（直连 21s 失败，代理也没有）。要推必须先让老大手动启动，**不要自己去拉服务**：
+  ```powershell
+  # 管理员 PowerShell
+  Start-Service clash_verge_service
+  # 等 5~10s 内核起来，确认 7897 在听再推
+  Get-NetTCPConnection -LocalPort 7897 -State Listen
+  ```
+- 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
+- **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听。这就是「我看不到结果又在翻墙」的来源
+- 判断代理是否可用，只看端口有没有人听，不看 GUI：
+  ```powershell
+  Get-NetTCPConnection -LocalPort 7897 -State Listen | ForEach-Object {
+      Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
+  }
+  ```
+  没输出 ⇒ 代理真没起，那才需要让老大启动 Clash Verge
+
+**四条硬规矩**：
+
+1. **直连失败一次就转代理，别重试直连** —— 每次白等 21s，试三次一分钟没了。
+2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
+3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
+4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
+
+**排查顺序（照这个走，别猜权限）**：
+
+```powershell
+git config --get-regexp 'proxy'                    # 1. 有没有 proxy 配置
+echo $env:HTTPS_PROXY                              # 2. 环境变量是否为空
+Get-NetTCPConnection -LocalPort 7897 -State Listen # 3. 代理端口有没有人在听（关键）
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-remote --heads origin   # 4. 验证
+```
+
+端口没人听 ⇒ 代理没起（找老大开 Clash Verge）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
+
+**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「GUI 关了」和「代理停了」也是两码事，别混着看。**
 
 ### 知识库（Obsidian）
 
@@ -358,16 +416,49 @@ docs/progress/t3-iter-3.md    # 进度明细
 - **标准流程**：`git checkout main` → `git pull origin main` → `git checkout -b dev/v3-iter-{M}` → 开发（**只 commit，不 push**）→ 确认收尾 → 合并 main → 打 tag → `push main + tags` → 删除分支 → 下一个迭代从 main 重新拆出
   - **本仓**：把 `dev/v3-iter-{M}` 换成 **`dev/t3-iter-{M}`**（保留 `dev/` 前缀，只改前缀字母与大写）。
 
-### 迭代收尾与发布
+### 迭代收尾与发布（本仓）
 
-**完整流程见 `docs/archive/main-repo/release-workflow.md`**（触发条件 / 版本规则 / 版本号改动清单 / git 收尾步骤 / 进度文档 / GitHub Release 发布 / 发布后核验，全在那份文档；本节不再维护副本）。
+**本仓不对外发布。** 没有官网、下载区、app 内更新源 —— `website/` `server/` `deploy/` 是从主仓带过来的源码，本仓**不构建、不部署、不发版**。
+
+> `docs/archive/main-repo/release-workflow.md` 是**主仓** `v1.0.x` 的发布 SOP。它的「§四 4.2 上传官网下载目录（必做）/ 4.3 建 Release / 4.4 传资产」本仓**一律不执行**，只当历史参考留着。
 
 - **迭代是否完结由用户确认，且由用户手动发起**（原话口径："进行 xxx 迭代收尾"）。Agent 不得自行判定迭代完成，也不得提前催收尾
-- **版本规则**：`v3-iter-{M}` 是迭代编号，不是产品主版本号 —— 两条序列各自独立编号。产品版本从 `1.0.0` 起走 `1.0.{N}`，Git tag `v1.0.{N}`（`1.0.0` 前的 `0.2.{N}` 系列已随 `v0.2.39` 结束）
-- **迭代代际**：`v1` = MVP 迭代 1~15、`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正）、**`v3` = 正式版**（自 `v1.0.1` 起）。换代际的判据是**产品主版本进位**：产品进 `2.x` 即开 `v4`
-- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag → 推送 → 删除迭代分支 → 更新进度文档 → 发布 GitHub Release
+- **版本规则**：`t3-iter-{M}` 是迭代编号，不是产品版本号 —— 两条序列各自独立。产品版本走 `1.0.{N}`（当前 `1.0.6`），**tag 用 `work-{描述}-{YYYYMMDD}`**，不用 `v1.0.{N}`（那是主仓的，两仓 tag 必须一眼分得开）
+- **版本号同步 4 处**（漏一处就会出现「装的是新版、属性显示旧版」）：
+
+  | 文件 | 位置 |
+  |---|---|
+  | `package.json` | 顶层 `"version"` |
+  | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏；驻留守卫不核它，但语义上必须同步） |
+  | `src/tauri/Cargo.toml` | `[package] version` |
+  | `src/tauri/Cargo.lock` | `name = "wishful-work"` 那一条的 `version`（`cargo` 会自动改，但**守卫跑在 `test:rust` 之前**——手改完直接跑门禁会红在这一处） |
+  | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前几处改这处不改，装进来的还是旧版本号 |
+
+  `scripts/check-version.mjs` 核的是 `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` **四处一致**，
+  挂在 `npm test` 的「守卫:版本号」，不一致直接红。
+
+  外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
+- **打包（唯一的发布出口）**：
+
+  ```
+  npm run build:tauri:bundle
+  ```
+
+  AOT worker → sidecar(+node-pty) → 前端 → `tauri build` → NSIS → 全部归集到**项目根 `release/`**：
+
+  ```
+  release/wishful-work.exe                        壳本体，免装可直接跑
+  release/worker/  sidecar/  es/                  运行时要的整套资源
+  release/WishfulWork-1.0.{N}-x64-setup.exe       NSIS 安装器
+  ```
+
+  - 中间物在 `src/tauri/target`（已 gitignore），**不是**发布目录，别从那儿拿包
+  - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
+  - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
+- **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
+- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
-- **网络**：优先直连，失败再走代理 `127.0.0.1:7897`（Clash Verge 平时关着，直连完全不通时可自行启动）
+- **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
 
 ## 异常日志
 
@@ -375,12 +466,14 @@ docs/progress/t3-iter-3.md    # 进度明细
 
 **日志位置**：本实例数据根下的 `logs/` 目录，按日期命名，如 `2026-08-05.log`。
 
-数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰：
+数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰（唯一真源是 `src/tauri/src/data_dir.rs:33-34`）：
 
-- 开发版（`npm run dev`）：`~/.wishful-claw-dev/logs/`
-- 打包版（安装后运行）：`~/.wishful-claw/logs/`
+- 开发版（`npm run dev:tauri`）：`~/.wishful-work-dev/logs/`
+- 打包版 / 从 `release/` 直接跑的：`~/.wishful-work/logs/`
 
-`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的状态去解释打包版的现象。
+`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的日志去解释打包版的现象。
+
+> ⚠️ **别和主仓混**：主仓是 `~/.wishful-claw` / `~/.wishful-claw-dev`（`claw` 结尾），本仓是 `.wishful-work` / `.wishful-work-dev`（`work` 结尾）。两仓实例经常同时开着，按旧名找日志会摸到主仓头上，然后拿着一份不相干的日志排查。
 
 **沙箱**：沙箱模式开着时，本实例数据根始终在允许范围内 —— agent 读日志、读写记忆不必额外放行。
 

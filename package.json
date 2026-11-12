@@ -1,6 +1,6 @@
 {
   "name": "wishful-work",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Wishful Work - Agent 编程软件（Tauri 壳实验仓）",
   "author": "Wishful Claw",
   "scripts": {
@@ -36,6 +36,7 @@
     "test:channel-cancel-commands": "esbuild tests/channel-cancel-commands/program.ts --bundle --platform=node --format=cjs --outfile=tests/channel-cancel-commands/out/program.cjs && node tests/channel-cancel-commands/out/program.cjs",
     "test:updater-release-notes": "esbuild tests/updater-release-notes/program.ts --bundle --platform=node --format=cjs --outfile=tests/updater-release-notes/out/program.cjs && node tests/updater-release-notes/out/program.cjs",
     "test:provider-presets": "esbuild tests/provider-presets/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-presets/out/program.cjs && node tests/provider-presets/out/program.cjs",
+    "test:provider-oauth-projection": "esbuild tests/provider-oauth-projection/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-oauth-projection/out/program.cjs && node tests/provider-oauth-projection/out/program.cjs",
     "test:provider-fallback": "esbuild tests/provider-fallback/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-fallback/out/program.cjs && node tests/provider-fallback/out/program.cjs",
     "test:provider-payload": "esbuild tests/provider-payload/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-payload/out/program.cjs && node tests/provider-payload/out/program.cjs",
     "test:session-model-resolution": "esbuild tests/session-model-resolution/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/session-model-resolution/out/program.cjs && node tests/session-model-resolution/out/program.cjs",
@@ -71,7 +72,6 @@
     "test:subagent-concurrency": "esbuild tests/subagent-concurrency/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/subagent-concurrency/out/program.cjs && node tests/subagent-concurrency/out/program.cjs",
     "test:session-permission-mode": "esbuild tests/session-permission-mode/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/session-permission-mode/out/program.cjs && node tests/session-permission-mode/out/program.cjs",
     "test:stream-segments": "esbuild tests/stream-segments/program.ts --bundle --platform=node --format=cjs --outfile=tests/stream-segments/out/program.cjs && node tests/stream-segments/out/program.cjs",
-    "test:latest-yml": "esbuild tests/latest-yml/program.ts --bundle --platform=node --format=cjs --outfile=tests/latest-yml/out/program.cjs && node tests/latest-yml/out/program.cjs",
     "test:video-frames": "esbuild tests/video-frames/program.ts --bundle --platform=node --format=cjs --outfile=tests/video-frames/out/program.cjs && node tests/video-frames/out/program.cjs",
     "test:scroll-collapse-gate": "esbuild tests/scroll-collapse-gate/program.ts --bundle --platform=node --format=cjs --outfile=tests/scroll-collapse-gate/out/program.cjs && node tests/scroll-collapse-gate/out/program.cjs",
     "test:scroll-watermark": "esbuild tests/scroll-watermark/program.ts --bundle --platform=node --format=cjs --outfile=tests/scroll-watermark/out/program.cjs && node tests/scroll-watermark/out/program.cjs",
@@ -91,7 +91,6 @@
     "test:tool-call-summary": "esbuild tests/tool-call-summary/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --alias:@renderer/lib/tools/ask-user-tool=./tests/tool-call-summary/stubs/ask-user-tool.ts --outfile=tests/tool-call-summary/out/program.cjs && node tests/tool-call-summary/out/program.cjs",
     "test:image-payload": "esbuild tests/image-payload/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-payload/out/program.cjs && node tests/image-payload/out/program.cjs",
     "test:right-panel-scope": "esbuild tests/right-panel-scope/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@renderer/stores/chat-store=./tests/right-panel-scope/stubs/chat-store.ts --outfile=tests/right-panel-scope/out/program.cjs && node tests/right-panel-scope/out/program.cjs",
-    "test:feedback-api": "node tests/feedback-api/program.mjs",
     "test:clean": "node -e \"require('fs').rmSync('.wishful-claw/tmp',{recursive:true,force:true});console.log('cleaned .wishful-claw/tmp')\"",
     "test:image-lightbox": "esbuild tests/image-lightbox/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-lightbox/out/program.cjs && node tests/image-lightbox/out/program.cjs",
     "test:global-dispatch-meta": "esbuild tests/global-dispatch-meta/program.ts --bundle --platform=node --format=cjs --alias:@renderer/lib/project-data-dir=./tests/global-dispatch-meta/stubs/project-data-dir.ts --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/global-dispatch-meta/out/program.cjs && node tests/global-dispatch-meta/out/program.cjs",

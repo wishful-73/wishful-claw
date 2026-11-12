@@ -31,7 +31,6 @@ wishful-work/
 ├── scripts/                              # 构建、探针、守卫脚本
 ├── tests/                                # 各功能的自检程序
 ├── experiments/                          # 早期壳实验（avalonia-shell / tauri-shell，不参与构建）
-├── website/  server/  deploy/            # 官网与反馈服务（主仓带过来的，本仓不发布）
 └── docs/
 ```
 

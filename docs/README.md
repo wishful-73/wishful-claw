@@ -8,7 +8,7 @@
 | 想知道 | 看 |
 |---|---|
 | 项目现在到哪一步 | [PROGRESS.md](./PROGRESS.md) —— 跨迭代进度总账 |
-| 当前迭代做什么、做到哪 | [plans/t3-iter-4/plan.md](./plans/t3-iter-4/plan.md)（✅ 已收口） |
+| 当前迭代做什么、做到哪 | [plans/t3-iter-5/plan.md](./plans/t3-iter-5/plan.md)（🔧 进行中，实测驱动、不排刀序） |
 | 上个迭代干了什么 | [plans/t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)（✅ 已收口，T-174 ~ T-285 共 112 条） |
 | 某条需求为什么这么做 | `plans/t3-iter-<N>/requirements/T-<NNN>.md` |
 | 某天改了什么、怎么验的 | `plans/t3-iter-<N>/changelog.md` |

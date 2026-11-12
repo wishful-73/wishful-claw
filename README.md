@@ -1,6 +1,6 @@
 # wishful-work
 
-**WishfulClaw 的完整项目副本 + Tauri 换壳线。** 这不是一个只有壳子的仓库 —— 前端（`src/renderer`）、主进程（`src/main`）、C# 运行时（`src/runtime`）、测试（`tests`）、构建脚本、官网（`website`）、反馈服务（`server`）全在，`npm install` 之后能独立构建、独立跑起来。
+**WishfulClaw 的完整项目副本 + Tauri 换壳线。** 这不是一个只有壳子的仓库 —— 前端（`src/renderer`）、Rust 壳（`src/tauri`）、C# 运行时（`src/runtime`）、测试（`tests`）、构建脚本全在，`npm install` 之后能独立构建、独立跑起来。
 
 > 产品定位与功能说明见 [README.product.md](./README.product.md)（就是主仓那份 README 原文）。
 
@@ -25,8 +25,7 @@
 | `src/tauri/` | **完整 Rust 壳（Tauri 2）**：多窗口、反向请求、worker 拉起、renderer 注入 shim |
 | `experiments/tauri-shell/` | 最早的样张：多 webview / HMR / 浮层 airspace 六项验证 + `.probe` 诊断脚本 |
 | `experiments/avalonia-shell/` | Avalonia 原型（**已否决**，存档保留，数据见 `docs/plans/`） |
-| `docs/` | 全部需求与迭代文档（S-2xx / S-3xx 编号体系） |
-| `website/` `server/` | 官网与官网反馈服务端 |
+| `docs/` | 全部需求与迭代文档（本仓 `T-xxx`；主仓历史在 `docs/archive/`） |
 | `scripts/` | 构建、测试、打包、发布脚本 |
 
 ## 怎么跑

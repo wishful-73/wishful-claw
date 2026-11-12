@@ -416,14 +416,43 @@ docs/progress/t3-iter-3.md    # 进度明细
 - **标准流程**：`git checkout main` → `git pull origin main` → `git checkout -b dev/v3-iter-{M}` → 开发（**只 commit，不 push**）→ 确认收尾 → 合并 main → 打 tag → `push main + tags` → 删除分支 → 下一个迭代从 main 重新拆出
   - **本仓**：把 `dev/v3-iter-{M}` 换成 **`dev/t3-iter-{M}`**（保留 `dev/` 前缀，只改前缀字母与大写）。
 
-### 迭代收尾与发布
+### 迭代收尾与发布（本仓）
 
-**完整流程见 `docs/archive/main-repo/release-workflow.md`**（触发条件 / 版本规则 / 版本号改动清单 / git 收尾步骤 / 进度文档 / GitHub Release 发布 / 发布后核验，全在那份文档；本节不再维护副本）。
+**本仓不对外发布。** 没有官网、下载区、app 内更新源 —— `website/` `server/` `deploy/` 是从主仓带过来的源码，本仓**不构建、不部署、不发版**。
+
+> `docs/archive/main-repo/release-workflow.md` 是**主仓** `v1.0.x` 的发布 SOP。它的「§四 4.2 上传官网下载目录（必做）/ 4.3 建 Release / 4.4 传资产」本仓**一律不执行**，只当历史参考留着。
 
 - **迭代是否完结由用户确认，且由用户手动发起**（原话口径："进行 xxx 迭代收尾"）。Agent 不得自行判定迭代完成，也不得提前催收尾
-- **版本规则**：`v3-iter-{M}` 是迭代编号，不是产品主版本号 —— 两条序列各自独立编号。产品版本从 `1.0.0` 起走 `1.0.{N}`，Git tag `v1.0.{N}`（`1.0.0` 前的 `0.2.{N}` 系列已随 `v0.2.39` 结束）
-- **迭代代际**：`v1` = MVP 迭代 1~15、`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正）、**`v3` = 正式版**（自 `v1.0.1` 起）。换代际的判据是**产品主版本进位**：产品进 `2.x` 即开 `v4`
-- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag → 推送 → 删除迭代分支 → 更新进度文档 → 发布 GitHub Release
+- **版本规则**：`t3-iter-{M}` 是迭代编号，不是产品版本号 —— 两条序列各自独立。产品版本走 `1.0.{N}`（当前 `1.0.6`），**tag 用 `work-{描述}-{YYYYMMDD}`**，不用 `v1.0.{N}`（那是主仓的，两仓 tag 必须一眼分得开）
+- **版本号同步 4 处**（漏一处就会出现「装的是新版、属性显示旧版」）：
+
+  | 文件 | 位置 |
+  |---|---|
+  | `package.json` | 顶层 `"version"` |
+  | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏） |
+  | `src/tauri/Cargo.toml` | `[package] version` |
+  | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前两处改这处不改，装进来的还是旧版本号 |
+
+  外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
+- **打包（唯一的发布出口）**：
+
+  ```
+  npm run build:tauri:bundle
+  ```
+
+  AOT worker → sidecar(+node-pty) → 前端 → `tauri build` → NSIS → 全部归集到**项目根 `release/`**：
+
+  ```
+  release/wishful-work.exe                        壳本体，免装可直接跑
+  release/worker/  sidecar/  es/                  运行时要的整套资源
+  release/WishfulWork-1.0.{N}-x64-setup.exe       NSIS 安装器
+  ```
+
+  - 中间物在 `src/tauri/target`（已 gitignore），**不是**发布目录，别从那儿拿包
+  - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
+  - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
+- **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
+- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
 - **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
 

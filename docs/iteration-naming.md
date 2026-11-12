@@ -254,7 +254,7 @@ cherry-pick 主仓提交时：
 | 主仓文档 | 本仓是否适用 | 说明 |
 |---|---|---|
 | `docs/dev-workflow.md` | **适用**（编号部分除外） | 六阶段、提交节奏、分支策略、文档组织全部照用 |
-| `docs/archive/main-repo/release-workflow.md` | **不适用** | 对外发布流程，本仓不发布 |
+| `docs/archive/main-repo/release-workflow.md` | **不适用** | 主仓对外发布流程（含官网下载目录 / GitHub Release）。本仓不发布，产物只出 `release/`，口径见 `AGENTS.md`「迭代收尾与发布（本仓）」 |
 | `AGENTS.md` | **适用** | 分层约定、AOT 规范、大文件拆分等硬规则照用 |
 | `docs/plans/iter-v3-*` | **只读归档** | 主仓历史，不续写、不改编号 |
 

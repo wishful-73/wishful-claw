@@ -5,6 +5,76 @@
 
 ---
 
+## 12:05 T-298 验证通过 + 收尾清理（发布口径 / 官网残留 / 日志路径）
+
+### T-298 判据实测
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| typecheck 三配置 | ✅ | 全绿（修了测试里一处类型不成立，见下） |
+| `npm run ci:checks` | ✅ | **82/82** 通过 |
+| `test:settings-tabs` | ✅ | 24 条断言（`SETTINGS_TABS` 20 项） |
+| `test:provider-oauth-projection` | ✅ | 20 条断言 |
+| 设置页有「三方授权」入口且有内容 | ✅ | dev 实例（PID 11060，11:37 启动）`settings-tab-sweep`：该页 **414 字符、无崩溃** |
+| 授权页列出两张卡 | ✅ | CDP 抓正文：`WorkBuddy 第三方 已连接 Charon … 重新授权 断开 启用` + `WorkBuddy AI 第三方 国际版` |
+| 登录后模型选择器可选 | ✅ | 判定链由 `provider-oauth-projection` 覆盖（做过变异验证），真机侧 WorkBuddy 已是「已连接」态 |
+
+**typecheck 抓出的真错**：`tests/provider-oauth-projection/program.ts:83` 原本写
+`oauthAccounts: [{ accountId: 'a1', accessToken: 'tok' }] as AIProvider['oauthAccounts']` ——
+`ProviderOAuthAccount` 的真实结构是 `{ id, email, oauth: OAuthToken, createdAt }`，`accountId` 在 **`OAuthToken`** 里（`provider.ts:181`）。
+那个 `as` 断言把类型错误硬压下去，正是 T-298 一直挂「验证中」的原因。已改成合法结构，去掉断言。
+
+### 探针欠账：扫不到 ≠ 没做
+
+`scripts/probes/settings-tab-sweep.mjs` 的 `TABS` 是**硬编码 18 项**。T-298 加了 `providerAuth`，探针没跟上，
+第一遍扫完输出「tab 总数 18」且**列表里没有三方授权** —— 差一步就误判成「功能没落地」。
+已补该项（按 `SettingsPage.tsx` 的真实顺序，排在「AI 服务商」之后），并把这条踩坑写进文件头注释。
+
+> 教训：探针的「有/没有」只在清单覆盖范围内成立。看到「没有」先查清单，再怀疑功能。
+
+### 发布口径收归本仓
+
+`AGENTS.md`「迭代收尾与发布（本仓）」重写：本仓不对外发布，`website/` `server/` `deploy/` 不构建不部署；
+主仓 SOP 的 4.2 上传官网 / 4.3 建 Release / 4.4 传资产一律不执行；产物只出 `release/`，命令 `npm run build:tauri:bundle`。
+版本号同步补全为 4 处（原来只列 Electron 的 `package.json` / `package-lock.json`，漏了 `src/tauri/Cargo.toml` 与 `tauri.conf.json`）。
+
+### 删官网残留（79 个跟踪文件）
+
+| 删掉 | 内容 |
+|---|---|
+| `website/` | 63 文件，官网前端 |
+| `server/` | 11 文件，反馈服务 |
+| `deploy/` | 5 文件，nginx / systemd |
+| `tests/latest-yml/` | 只验官网下载清单解析，依赖 `website/src/lib/latest-yml` |
+| `tests/feedback-api/` | 只验反馈服务，依赖 `server/feedback/lib/*` |
+| `package.json` | 删 `test:latest-yml` / `test:feedback-api` 两个脚本 |
+
+两个测试都不在 `run-tests.mjs` 的套件清单里，删掉不影响门禁 —— 实测 `ci:checks` 82/82 全绿。
+README 首段还把 `src/main`（Electron 主进程，早已移除）和官网列在仓库内容里，一并订正。
+
+### 日志路径订正
+
+`AGENTS.md`「异常日志」原来写 `~/.wishful-claw-dev/logs/`，那是**主仓**的数据根。
+本仓是 `.wishful-work-dev` / `.wishful-work`（真源 `src/tauri/src/data_dir.rs:33-34`），已改，并加了一条「别和主仓混」的警示 ——
+两仓实例常同时开着，按旧名找日志会摸到主仓头上。
+
+## 11:46 T-299 登记：`SshListConnections` 的 `auth_type` 被读成 `authType`，摘要还少了 4 个字段
+
+**来源**：老大在 **dev 实例**里跑 agent 撞见，13 条连接 `authType` 全空。老大已自证「`name`/`host` 为空是 10 月的历史废弃记录、库里本来就是空串」，**那不是 bug，且不改**。
+
+**核对结论（逐行，全部进 T-299 §二）**：
+- sidecar `ssh-handlers.ts:42-66` `toMeta` 产出 **18 个 snake_case 字段**，`:43` 注释明写是「对齐 `SshConnectionRow` / `rowToConnection`」；
+- C# `AgentRuntimeSshToolExecutor.cs:240` 读的是 `"authType"`；`JsonHelpers.GetString` 底层 `JsonElement.TryGetProperty` **序数大小写敏感** ⇒ 恒 `null` ⇒ `?? ""` **静默兜底，不抛错、不进日志**；
+- 同一个动作还把结果压进 `:229` 的**六元组**，`:262-268` 只写 6 个键 ⇒ `private_key_path`/`startup_command`/`default_directory`/`group_id` 全丢；
+- 值域现成：`types.ts:26` `'password'|'privateKey'|'agent'`，`types.ts:242` 渲染层读的就是 `row.auth_type` ⇒ **sidecar 那边是对的，C# 这边是错的**；
+- `SshToolProvider.cs:18` 的工具描述已经在许诺「auth type」，今天这句是假的。
+
+**顺带查出一条**：`toMeta:63-64` 把**明文 `password`/`passphrase`** 一起回传给 worker，而 C# 从来不读。列为 T-299 附带裁定点（倾向摘掉，只回 `has_*`），**未动**。
+
+**没改任何代码**：只登记 `requirements/T-299.md`，7 段齐全，含两处待拍板（摘要键名统一 snake_case、摘不摘明文）。
+
+
+
 ## 11:36 T-298 菜单改名：授权 AI 服务商 → 三方授权
 
 老大 11:35：「授权AI服务商 菜单改名为 三方授权」。

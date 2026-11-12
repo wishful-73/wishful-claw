@@ -429,9 +429,13 @@ docs/progress/t3-iter-3.md    # 进度明细
   | 文件 | 位置 |
   |---|---|
   | `package.json` | 顶层 `"version"` |
-  | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏） |
+  | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏；驻留守卫不核它，但语义上必须同步） |
   | `src/tauri/Cargo.toml` | `[package] version` |
-  | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前两处改这处不改，装进来的还是旧版本号 |
+  | `src/tauri/Cargo.lock` | `name = "wishful-work"` 那一条的 `version`（`cargo` 会自动改，但**守卫跑在 `test:rust` 之前**——手改完直接跑门禁会红在这一处） |
+  | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前几处改这处不改，装进来的还是旧版本号 |
+
+  `scripts/check-version.mjs` 核的是 `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` **四处一致**，
+  挂在 `npm test` 的「守卫:版本号」，不一致直接红。
 
   外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
 - **打包（唯一的发布出口）**：
@@ -462,12 +466,14 @@ docs/progress/t3-iter-3.md    # 进度明细
 
 **日志位置**：本实例数据根下的 `logs/` 目录，按日期命名，如 `2026-08-05.log`。
 
-数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰：
+数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰（唯一真源是 `src/tauri/src/data_dir.rs:33-34`）：
 
-- 开发版（`npm run dev`）：`~/.wishful-claw-dev/logs/`
-- 打包版（安装后运行）：`~/.wishful-claw/logs/`
+- 开发版（`npm run dev:tauri`）：`~/.wishful-work-dev/logs/`
+- 打包版 / 从 `release/` 直接跑的：`~/.wishful-work/logs/`
 
-`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的状态去解释打包版的现象。
+`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的日志去解释打包版的现象。
+
+> ⚠️ **别和主仓混**：主仓是 `~/.wishful-claw` / `~/.wishful-claw-dev`（`claw` 结尾），本仓是 `.wishful-work` / `.wishful-work-dev`（`work` 结尾）。两仓实例经常同时开着，按旧名找日志会摸到主仓头上，然后拿着一份不相干的日志排查。
 
 **沙箱**：沙箱模式开着时，本实例数据根始终在允许范围内 —— agent 读日志、读写记忆不必额外放行。
 

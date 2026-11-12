@@ -80,7 +80,18 @@ assert(
 )
 assert(
   isProviderUsable(
-    base({ authMode: 'oauth', oauthAccounts: [{ accountId: 'a1', accessToken: 'tok' }] as AIProvider['oauthAccounts'] })
+    base({
+      authMode: 'oauth',
+      oauthAccounts: [
+        {
+          id: 'a1',
+          email: 'a1@example.invalid',
+          // accountId 属于 OAuthToken，不在账户对象上（provider.ts:181）
+          oauth: { accessToken: 'tok', accountId: 'a1' },
+          createdAt: 0
+        }
+      ]
+    })
   ),
   '仅有 oauthAccounts 记录也应算已登录'
 )

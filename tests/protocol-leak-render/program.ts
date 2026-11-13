@@ -5,10 +5,11 @@
 // `<invoke name="Terminal"><parameter name="action">read</parameter></invoke>`。
 //
 // 摊在正文里不只是难看：markdown 会把尖括号当 HTML，吞掉一部分、留下碎片，
-// 看上去像软件渲染坏了。而这轮的真相是「工具调用被模型写成文本、根本没执行」——
-// 必须让用户看到这个事实，同时原文还得留档。
+// 看上去像软件渲染坏了。而这轮的真相是「工具调用被模型写成文本、根本没执行」。
 //
-// 判据：不崩、不乱布局、不把原始 XML 摊在正文里。
+// 判据（2026-11-13 修订）：不崩、不乱布局、**正文与提示里都不出现协议标签**，
+// 且**不再把原始 XML 折叠进代码块** —— 上一版留档的结果是气泡里框着一大坨
+// XML，比脏数据本身还丑，而且那些调用没执行，参数值没有查的价值。
 
 import assert from 'node:assert/strict'
 import { softenProtocolLeak } from '../../src/renderer/src/components/chat/AssistantMessage/protocol-leak-render'
@@ -23,6 +24,15 @@ function check(condition: unknown, message: string): asserts condition {
 function eq(actual: unknown, expected: unknown, message: string): void {
   checks++
   assert.strictEqual(actual, expected, message)
+}
+
+/** 泄漏处理后的文本里，这几样一个都不许有。 */
+function assertNoTags(text: string, where: string): void {
+  check(!text.includes('<invoke'), `${where}：不许出现 invoke 标签`)
+  check(!text.includes('<parameter'), `${where}：不许出现 parameter 标签`)
+  check(!text.includes('<行动名称'), `${where}：不许出现中文前缀`)
+  check(!text.includes('DSML'), `${where}：不许出现 DSML 分隔符`)
+  check(!text.includes('```'), `${where}：不许再框代码块留档原文`)
 }
 
 // ── 普通正文：一个字都不许动 ────────────────────────────────────────────────
@@ -47,7 +57,7 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   eq(result.leaked, false, '数学比较不算泄漏')
 }
 
-// ── 完整调用块：换成说明 + 折叠原文 ─────────────────────────────────────────
+// ── 完整调用块：摘干净 + 一句说明，不留原文 ────────────────────────────────
 
 {
   const live = [
@@ -61,17 +71,11 @@ function eq(actual: unknown, expected: unknown, message: string): void {
 
   const result = softenProtocolLeak(live)
 
-  // 代码块之前的正文部分才是「摊在正文里」的那段 —— 代码块里是留档原文，本来就该有标签。
-  const prose = result.text.split('```text')[0]
-
   eq(result.leaked, true, '现场原文算泄漏')
-  check(!prose.includes('<invoke'), '正文里不许再出现 invoke 标签')
-  check(!prose.includes('<parameter'), '正文里不许再出现 parameter 标签')
-  check(!prose.includes('<行动名称'), '正文里不许再出现中文前缀')
+  assertNoTags(result.text, '完整调用块')
   check(result.text.includes('我继续等打包结果。'), '调用块前面的正文必须保留')
-  check(result.text.includes('没有真正执行'), '必须明确告知这一轮工具没执行')
-  check(result.text.includes('```text'), '原文进代码块，保留可查性')
-  check(result.text.includes('term-7f9b8883'), '原文代码块里带着原始参数值')
+  check(result.text.includes('1 处工具调用未执行'), '必须告知这一轮工具没执行，并报出块数')
+  check(!result.text.includes('term-7f9b8883'), '原始参数值不再留档（那些调用本来就没执行）')
 }
 
 {
@@ -87,18 +91,16 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   ].join('\n')
 
   const result = softenProtocolLeak(dsml)
-  const prose = result.text.split('```text')[0]
 
   eq(result.leaked, true, 'DSML 形态算泄漏')
-  check(!prose.includes('DSML'), 'DSML 分隔符不许留在正文里')
-  check(!prose.includes('calls'), 'calls 外壳不许留在正文里')
-  check(!prose.includes('parameter'), 'parameter 标签不许留在正文里')
+  assertNoTags(result.text, 'DSML 形态')
   check(result.text.includes('我先跑一条命令。'), 'DSML 形态下的正文保留')
-  check(result.text.includes('ls -la'), 'DSML 形态下的原始参数值进代码块')
+  check(result.text.includes('1 处工具调用未执行'), 'DSML 形态同样报块数')
+  check(!result.text.includes('ls -la'), 'DSML 形态下的参数值也不留档')
 }
 
 {
-  // 多个调用块：各自折叠，不许互相吞并。
+  // 多个调用块：各自摘掉，块数准确，不许互相吞并。
   const two = [
     '<invoke name="Read"><parameter name="file_path">a.cs</parameter></invoke>',
     '<invoke name="Bash"><parameter name="command">ls</parameter></invoke>'
@@ -107,9 +109,8 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   const result = softenProtocolLeak(two)
 
   eq(result.leaked, true, '两个块算泄漏')
-  check(!result.text.split('```text')[0].includes('<invoke'), '两个块都被摘干净')
-  check(result.text.includes('a.cs'), '第一个块的原文保留')
-  check(result.text.includes('ls'), '第二个块的原文保留')
+  assertNoTags(result.text, '两个块')
+  check(result.text.includes('2 处工具调用未执行'), '两个块要报 2')
 }
 
 {
@@ -117,10 +118,11 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   const onlyBlock = '<invoke name="Read"><parameter name="file_path">x</parameter></invoke>'
   const result = softenProtocolLeak(onlyBlock)
   check(result.text.trim().length > 0, '整条都是调用块时仍有可见提示')
-  check(!result.text.startsWith('```'), '提示在原文之前，不是一上来就代码块')
+  check(!result.text.startsWith('```'), '不许一上来就是代码块')
+  assertNoTags(result.text, '纯调用块')
 }
 
-// ── 残缺标记：删壳，不留折叠块 ─────────────────────────────────────────────
+// ── 残缺标记：删壳，同样不留档 ─────────────────────────────────────────────
 
 {
   // 模型写到一半断了：只有前缀和孤立闭标签，没有可折叠的完整块。
@@ -128,8 +130,7 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   const result = softenProtocolLeak(stray)
 
   eq(result.leaked, true, '残缺标记算泄漏')
-  check(!result.text.includes('<行动名称'), '中文前缀被清')
-  check(!result.text.includes('</invoke>'), '孤立闭标签被清')
+  assertNoTags(result.text, '残缺标记')
   check(result.text.includes('我先看看。'), '前缀正文保留')
   check(result.text.includes('残缺'), '明确说明这是残缺标记')
 }
@@ -140,10 +141,10 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   check(result.text.trim().length > 0, '只剩孤立标记时仍有可见提示')
 }
 
-// ── 上限：病态数据不许把气泡撑爆 ───────────────────────────────────────────
+// ── 病态数据：只报数，不逐条展开，气泡不许被撑爆 ───────────────────────────
 
 {
-  // 模型抽风连吐 10 个调用块：只折叠 3 个，剩下的计数说明，不能让气泡无限长。
+  // 模型抽风连吐 10 个调用块：一句「10 处」带过，长度必须远小于原文。
   const many = Array.from(
     { length: 10 },
     (_, i) => `<invoke name="Read"><parameter name="file_path">f${i}</parameter></invoke>`
@@ -152,8 +153,9 @@ function eq(actual: unknown, expected: unknown, message: string): void {
   const result = softenProtocolLeak(many)
 
   eq(result.leaked, true, '十个块算泄漏')
-  check(!result.text.split('```text')[0].includes('<invoke'), '十个块都被摘干净')
-  check(result.text.includes('另有 7 段未展示'), '超出的块只报数，不逐条展开')
+  assertNoTags(result.text, '十个块')
+  check(result.text.includes('10 处工具调用未执行'), '超出的块只报数，不逐条展开')
+  check(result.text.length < many.length / 2, '渲染长度必须远小于原文，否则等于没收拾')
 }
 
 console.log(`protocol-leak-render checks passed: ${checks}`)

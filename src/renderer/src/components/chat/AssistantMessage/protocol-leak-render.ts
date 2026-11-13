@@ -13,8 +13,12 @@
 // 剩下的碎片看上去像是软件渲染坏了 —— 用户第一反应是「这软件有 bug」，
 // 而真相是模型把工具调用写成了正文、那一轮工具根本没执行。
 //
-// 处置口径：**不篡改历史，只换一种展示**。正文换成一句说明，原文收进代码块
-// 保留可查性。判据是「不崩、不乱布局、不把原始 XML 直接摊在正文里」。
+// 处置口径（2026-11-13 修订）：**摘掉就不留档**。
+// 上一版把原文收进 ```text 代码块「保留可查性」，实测界面上就是一大坨 XML
+// 框在气泡里，比原来的脏数据还丑，而且没有任何查的价值 —— 这些调用本来
+// 就没执行，参数值不是答案。现在只留一句斜体提示交代「这一轮没执行」。
+//
+// 判据：不崩、不乱布局、不出现任何协议标签、不留可折叠的原始 XML。
 
 /**
  * 标签名前的可选全角分隔符 —— 与 worker 侧 `ProtocolLeakParser.DsmlPrefix` 同构。
@@ -40,8 +44,8 @@ const STRAY_MARKER = new RegExp(
   'gi'
 )
 
-/** 一条正文里最多展示几个折叠块，防止病态数据把气泡撑爆。 */
-const MAX_COLLAPSED_BLOCKS = 3
+/** 正文尾部多余空行的收口。 */
+const TRAILING_BLANK = /[ \t]*\n(?:[ \t]*\n)+\s*$/
 
 export interface ProtocolLeakRenderResult {
   /** 替换后的可渲染 Markdown。 */
@@ -51,7 +55,7 @@ export interface ProtocolLeakRenderResult {
 }
 
 /**
- * 把正文里的协议标签块换成「一句说明 + 原文代码块」。
+ * 把正文里的协议标签块摘干净，只在末尾留一句说明。
  *
  * 纯函数，无副作用；绝大多数消息不含 `<`，走快速通道直接原样返回。
  */
@@ -60,52 +64,30 @@ export function softenProtocolLeak(text: string): ProtocolLeakRenderResult {
     return { text, leaked: false }
   }
 
-  const blocks: string[] = []
-  let dropped = 0
-
-  const withoutBlocks = text.replace(INVOKE_BLOCK, (whole) => {
-    if (blocks.length < MAX_COLLAPSED_BLOCKS) {
-      blocks.push(whole)
-    } else {
-      dropped++
-    }
+  let calls = 0
+  const withoutBlocks = text.replace(INVOKE_BLOCK, () => {
+    calls++
     return ''
   })
 
-  // 完全没有调用块，只有孤立标记：说明模型写到一半断了（或者库里存的就是残缺片段）。
-  // 这种情况没有值得折叠的原文，直接把壳删掉。
   const cleaned = withoutBlocks
     .replace(ACTION_NAME_MARKER, '')
     .replace(STRAY_MARKER, '')
-    .replace(/[ \t]*\n(?:[ \t]*\n)+\s*$/, '\n')
+    .replace(TRAILING_BLANK, '\n')
     .trimEnd()
 
-  if (blocks.length === 0 && cleaned === text) {
+  // 既没有调用块、壳也没删动：说明尖括号只是正常文本（数学比较之类），别碰。
+  if (calls === 0 && cleaned === text) {
     return { text, leaked: false }
   }
 
-  if (blocks.length === 0) {
-    return {
-      text: appendNotice(cleaned, '本轮模型输出了残缺的工具调用标记，那一轮工具没有执行。'),
-      leaked: true
-    }
-  }
-
-  const collapsed = blocks.map((block) => '```text\n' + block.trim() + '\n```').join('\n\n')
-  const suffix = dropped > 0 ? `\n\n（另有 ${dropped} 段未展示）` : ''
-  const notice = cleaned
-    ? `${cleaned}\n\n${LEAK_NOTICE}`
-    : LEAK_NOTICE
+  const notice =
+    calls > 0
+      ? `本轮有 ${calls} 处工具调用未执行（模型把它们写成了正文）。`
+      : '本轮有残缺的工具调用标记，那一轮工具没有执行。'
 
   return {
-    text: `${notice}${suffix}\n\n${collapsed}`,
+    text: cleaned ? `${cleaned}\n\n*${notice}*` : `*${notice}*`,
     leaked: true
   }
-}
-
-const LEAK_NOTICE =
-  '> ⚠️ 这一轮的工具调用被模型写成了正文，没有真正执行。下面的原文已折叠为代码块，仅作留档。'
-
-function appendNotice(text: string, notice: string): string {
-  return text ? `${text}\n\n> ⚠️ ${notice}` : `> ⚠️ ${notice}`
 }

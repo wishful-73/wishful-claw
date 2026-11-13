@@ -1,4 +1,4 @@
-// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
+﻿// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define UNICODE
@@ -105,12 +105,12 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
 
 static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     if (width <= 0) return;
-    if (width < 4) { graphics.FillRectangle(&brush, 64.0f, 482.0f, width, 6.0f); return; }
+    if (width < 4) { graphics.FillRectangle(&brush, 64.0f, 380.0f, width, 6.0f); return; }
     GraphicsPath path;
-    path.AddArc(64.0f, 482.0f, 4.0f, 4.0f, 180.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 482.0f, 4.0f, 4.0f, 270.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 484.0f, 4.0f, 4.0f, 0.0f, 90.0f);
-    path.AddArc(64.0f, 484.0f, 4.0f, 4.0f, 90.0f, 90.0f);
+    path.AddArc(64.0f, 380.0f, 4.0f, 4.0f, 180.0f, 90.0f);
+    path.AddArc(64.0f + width - 4, 380.0f, 4.0f, 4.0f, 270.0f, 90.0f);
+    path.AddArc(64.0f + width - 4, 382.0f, 4.0f, 4.0f, 0.0f, 90.0f);
+    path.AddArc(64.0f, 382.0f, 4.0f, 4.0f, 90.0f, 90.0f);
     path.CloseFigure();
     graphics.FillPath(&brush, &path);
 }
@@ -139,14 +139,14 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(window, &paint);
         {
-            Bitmap buffer(MulDiv(600, page->dpi, 96), MulDiv(600, page->dpi, 96), PixelFormat32bppPARGB);
+            Bitmap buffer(MulDiv(600, page->dpi, 96), MulDiv(500, page->dpi, 96), PixelFormat32bppPARGB);
             Graphics graphics(&buffer);
             graphics.ScaleTransform(page->dpi / 96.0f, page->dpi / 96.0f);
             graphics.Clear(page->dark ? Color(255, 21, 21, 23) : Color(255, 255, 255, 255));
             graphics.SetSmoothingMode(SmoothingModeAntiAlias);
             graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
             graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
-            graphics.DrawImage(page->brand, Rect(0, 174, 600, 196));
+            graphics.DrawImage(page->brand, Rect(0, 84, 600, 196));
             const int stage = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(GetParent(window), L"HarnessInstaller.Stage")));
             const double fraction = reinterpret_cast<UINT_PTR>(GetPropW(GetParent(window), L"HarnessInstaller.ExtractProgress")) / 100.0;
             page->progress.Advance(stage, fraction, GetTickCount64());
@@ -163,7 +163,7 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             WCHAR caption[160];
             wsprintfW(caption, page->captions[page->progress.CaptionStage()], percent);
             SetWindowTextW(window, caption);
-            graphics.DrawString(caption, -1, &font, RectF(48, 512, 504, 22), &centered, &ink);
+            graphics.DrawString(caption, -1, &font, RectF(48, 408, 504, 22), &centered, &ink);
             Font controls(&family, 16, FontStyleRegular, UnitPixel);
             graphics.DrawString(L"\x2212", -1, &controls, RectF(504, 8, 40, 32), &centered, &ink);
             graphics.DrawString(L"\x00d7", -1, &controls, RectF(548, 8, 40, 32), &centered, &ink);
@@ -212,7 +212,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
         delete page->brand; GdiplusShutdown(page->gdiplus); delete page; return nullptr;
     }
     HWND window = CreateWindowExW(0, type.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
-        0, 0, MulDiv(600, dpi, 96), MulDiv(600, dpi, 96), parent, nullptr, module, page);
+        0, 0, MulDiv(600, dpi, 96), MulDiv(500, dpi, 96), parent, nullptr, module, page);
     if (!window) { delete page->brand; GdiplusShutdown(page->gdiplus); delete page; }
     return window;
 }

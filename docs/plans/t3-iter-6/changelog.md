@@ -5,6 +5,72 @@
 
 ---
 
+---
+
+## 12:05 T-317 安装器 600×500 收口 + 修掉「正在运行」恒误报
+
+**老大拿包实测回了三句**：「高度有点太高了，页面显得有点空旷」「原来的在运行中的提示还是默认行为，并且是在进度页才出来，理论上首个页面就该出来」「一直在弹窗，实际上并没有运行啊」。
+
+**第三条是真 bug，而且每次必现。** `window-frame.cpp` 的 `InstallerFindProcess` 注释写着 `Returns 0 while running, 1 when absent, -1 if the list cannot be read`；`ui-lifecycle.nsh` 却按 `> 0` 判「在跑」，注释也写反了。程序没跑时返回 `1`，`1 > 0` 恒成立 ⇒ 装什么包都弹「正在运行」然后 `Quit`。而且这句挂在 `.onInit`，窗口还没画出来先弹原生 MessageBox —— 老大说的「默认行为」观感就是这里来的。
+
+**尺寸是 T-315 只改了一半。** 上一轮把 `INSTALLER_WINDOW_SIZE 600` 拆成宽高两个宏、高度改 500，但 `ui-pages.nsh` 三处仍引用已删的 `INSTALLER_WINDOW_SIZE`，`ui-lifecycle.nsh` 按正方形居中，`window-frame.cpp` 建窗和离屏位图也还是 600×600，品牌条/进度轨/说明文字仍按 600 高排在 `y = 174/482/512`。等于改了个没人读的常量。
+
+**改法**：
+
+- `ui-theme.nsh` 把 `INSTALLER_BRAND_Y 174 → 84`、`INSTALLER_BUTTON_Y 490 → 388`、`INSTALLER_PROGRESS_Y 482 → 380`，新增 `INSTALLER_STATUS_Y/HEIGHT`、`INSTALLER_PATH_Y/HEIGHT`；
+- `ui-pages.nsh` 全部改读宏（窗口、品牌条、路径行、浏览按钮、状态行、勾选框、编辑框文字度量），不再留 `434/438/542` 这类字面量；
+- `ui-lifecycle.nsh` 按宽高分别居中，删掉只够正方形用的 `$InstallerSize`；
+- `window-frame.cpp` 建窗与离屏位图 600×500，品牌 `Rect(0,84,600,196)`，进度轨 `380/382`，说明文字 `RectF(48,408,504,22)`；
+- 新增 `InstallerProbeAppRunning` 按 DLL 真实契约落映射（`0→在跑`、`1→没跑`、负→查不到），欢迎页渲染完立刻探一次并把提示写进**页内状态标签**，`InstallerWelcomeLeave` 再探一次决定放不放行；`.onInit` 那句删掉；进度页只留一道静默兜底闸；路径错误也改成内联文案，不再 `MessageBox`。
+
+**验证**：`window-frame.dll` 重编 152 576 B（跟 HEAD 同尺寸，常量折叠没变结构）；完整 `npm run build:tauri:bundle` 出 `release/WishfulWork-2.0.0-x64-setup.exe` 39 008 057 B（37.20 MiB）。沙箱 `LOCALAPPDATA` 起安装器，`PrintWindow` 拍首屏 **900×750 = 600×500 @150%**，无任何弹窗、无「正在运行」文案，点「立即安装」正常进进度页（进度轨 y=382、说明文字 y=410）。静默安装 `/S /D=D:\temp\ww-probe-install` → 8 秒装完、64 个文件、`wishful-work.exe` 15 291 904 B、`uninstall.exe` 在。
+
+**踩的坑（值得记）**：截图脚本第一版用 `CopyFromScreen` + 未声明 DPI 感知 ⇒ 只截到窗口左上 2/3（600×500 逻辑被当成物理）；改 `PrintWindow` 后能截到被挡在后面的窗口，但**脚本里不要写中文字面量** —— PS 5.1 会把无 BOM 的 `.ps1` 当 GBK 读，「立即安装」变乱码永远匹配不上，必须存成 UTF-8 BOM。
+
+**更该记的教训**：GUI 点「立即安装」时 `$INSTDIR` 是注册表里的老路径 `D:\tools\WishfulWork`，直接把**已装好那份的 exe 截成 0 字节**（进程被我 kill 在中途）。已从 `release\wishful-work.exe` 还原（同为 2.0.0 构建）。**以后验安装器只许 `/D=` 指沙箱目录，禁止对真实安装目录点安装。**
+
+**没验的**：覆盖升级实测、卸载器、真实「应用在跑」时的拦截（现在跑了也不误报，反向那条要用沙箱目录里起一份同名 exe 才测得出来，留一条给老大）。
+
+## 11:2x T-315 安装器三页完全自绘：不换路线，换画法
+
+**老大的原话是「有种劣质拼凑的感觉」，还追问了一句「我们是 tauri 纯 rust 的，不应该重绘会更简单么」。** 先回这个问题，再动手。
+
+**为什么不改成自建 Tauri 安装器**：难的不是画界面，是装机机制。NSIS 白送的东西 —— 解压 136 MB payload 带进度、开始菜单与桌面快捷方式、`UninstallString` 注册、「程序和功能」里的版本号、静默安装、覆盖升级、卸载器本体 —— 换 Rust 全得自己写，而卸载器无论如何还是要一个独立 exe。**画界面只占这条链路的三成，把它换成 HTML/CSS 换来另外七成从零写，是亏的。** 而且参照物 dsh-harness 自己就是 NSIS + C++ DLL，照抄等于照抄它已经付过的代价。
+
+**真问题是画的地方不对**：MUI2 把页面骨架焊死，T-310 只能换两块矩形位图，所以出来的是「Win95 骨架 + 新皮肤」。改成 `Page custom` + NsDialogs + GDI+ 自绘，窗口由 `window-frame.dll` 去标题栏（`WM_NCCALCSIZE` 返 0、`WM_NCHITTEST` 把八向缩放压成 `HTCLIENT`），自己做圆角背景与最小化/关闭。
+
+**移植清单**：`ui-theme` / `ui-drawing` / `ui-pages` / `ui-path` / `ui-lifecycle` / `ui-strings` 六个 `.nsh`，加 `ui/window-frame.cpp` 与 5 个头文件、编译脚本、位图生成脚本。`window-frame.dll` 152 576 B 入仓（`.gitignore` 的 `*.dll` 全局规则开了例外，`cl` 的 `.obj`/`.lib`/`.exp` 不入）。
+
+**逐条剥掉 electron-builder 的挂载假设**：`${APP_EXECUTABLE_FILENAME}`→`${MAINBINARYNAME}`、`${APP_64_UNPACKED_SIZE}`→`${ESTIMATEDSIZE}`、`${isUpdated}`（升级分流已由 T-301 在 `.onInit` 做）、`UAC_IsAdmin` + `StdUtils::ExecShellAsUser`（本仓 per-user，进程已是用户完整性级别，`Exec` 直接能起）、全部 `LANG_ENGLISH` 分支。`uninstall.nsh` 那 37 行依赖 4 个 electron-builder 变量，**不移植**。
+
+**顺手加的两个能力**：`/THEME=light|dark|auto`（非法值 `SetErrorLevel 2` + `Quit`，不再静默忽略），`InstallerCheckAppRunning`（安装前查同名进程）。
+
+**踩到的坑**：`cl` 参数顺序必须「源文件 → `/Fo` → `/link`」，反了报 `D8003 缺少源文件名`；只搬 `.nsh` 会 `C1083 progress.h`，5 个头文件要一起搬；`installer.nsi` 必须保持纯 ASCII —— 现在唯一的非 ASCII 是 L94 `ADDITIONALPLUGINSPATH` 里含用户名「龚翼」，属 T-313 遗留，`tauri` 渲染模板丢 BOM 时这行就是定时炸弹。
+
+**验证到哪一步**：`makensis /V2 /INPUTCHARSET UTF8` → exit 0，出包 37.2 MB；欢迎页实拍 `.wishful-claw/notes/installer-welcome.png` 确认无边框圆角窗口、自绘最小化/关闭、橙色圆角主按钮、**一个系统标准按钮都不剩**。A/B 反证：拿 `git show HEAD:` 的旧 `installer.nsi` 同样编译会报 `SetContext not found` —— 旧失败是编译目录选错（必须在 `target/release/nsis/x64`，`SetContext` 宏只在 tauri 内置的 `utils.nsh` 里），与本次改动无关。
+
+**没验的**：完整 `npm run build:tauri:bundle` 链路、装机、覆盖升级。等老大拿包。
+
+## 11:1x T-314 MUI2 没有字体宏：结论型，不产出代码
+
+**起因**：T-310 想给安装器换字体，`!define MUI_FONT` / `MUI_CAPTION_FONT` 全部无效，也没报错。
+
+**查清**：把 `%LOCALAPPDATA%\tauri\NSIS\Include` 下每个 `.nsh` 全 grep 一遍 `FONT`，只有 `WM_SETFONT` 和 `ICC_NATIVEFNTCTL_CLASS` 两条 Win32 常量命中 —— MUI2 里**根本不存在**字体 define。这类符号是纯静默陷阱：写了不报错，也不生效。
+
+**为什么不去硬塞**：能改，唯一的路是 `CreateFont` + 遍历子窗口 `FindWindowEx` + 逐个 `WM_SETFONT`。代价是铲平 MUI 自己的字号层级（它靠默认字号区分标题/说明/小字）、多语言下固定布局挤字、以及 Tauri 升级后控件树一变就静默失效。
+
+**正解**：要控字体就自己画那页 —— 已被 T-315 覆盖，字体由 `InstallerPixelFont` 按 DPI 造 `Microsoft YaHei UI` 两档，完全不碰 MUI。
+
+**登记成单而不是记在脑子里**：这坑我没踩过一次，是踩了半小时才查到同一个结论，下次换个新上下文还会再踩。
+
+## 11:0x 拆掉 T-312 留下的 500 行门禁欠账
+
+`ProtocolLeakStreamFilter.cs` 530 行且没有任何标记，`check-file-size` 从 T-312 那刀起就是红的。
+
+**能真拆，不是豁免**：`Classify` / `StripDsmlPrefix` / `PrefixCandidates` / `IsDsmlPartial` / `SkipBars` / `MatchesLower(string,…)` 这一坨**不碰 `_pending`、不写状态**，只是吃一个已小写化的探测串吐结论。抽到 `ProtocolLeakPrefixes.cs`（196 行），`PrefixVerdict` 一并搬过去与结论放一起；缓冲区版 `SkipDsmlPrefixAt` 和 `MatchesLower(int,string)` 留在状态机（360 行）。
+
+**验证**：`dotnet build src/runtime/WishfulClaw.sln` 0 警告 0 错误；`ProtocolLeakRegressionTests` **96 条全过**；无标记超行 1 → 0。
+
 ## 19:0x T-299 SSH 连接摘要：`auth_type` 读得到 + 12 个字段补齐
 
 **这条 bug 从来不报错，所以只能靠断言钉死。** `ssh:connection:list` 的 sidecar 按前端约定回 snake_case（`ssh-handlers.ts` 的 `toMeta` 注释就写着 `Returns snake_case fields to match SshConnectionRow / rowToConnection`），C# 侧按自己的习惯读 `authType`。`JsonHelpers.GetString` 走 `JsonElement.TryGetProperty`（序数、大小写敏感），读不到就 `?? ""` —— **不抛异常、不进日志、永远空串**。

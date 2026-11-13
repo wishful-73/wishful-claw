@@ -7,15 +7,15 @@ Function InstallerGuiInit
     System::Call 'gdi32::GetDeviceCaps(p r0, i 88) i.s'
     Pop $InstallerDpi
     System::Call 'user32::ReleaseDC(p $HWNDPARENT, p r0)'
-    System::Call 'kernel32::MulDiv(i 600, i $InstallerDpi, i 96) i.s'
-    Pop $InstallerSize
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_WINDOW_WIDTH}, i $InstallerDpi, i 96) i.r2'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_WINDOW_HEIGHT}, i $InstallerDpi, i 96) i.r3'
     System::Call 'user32::GetSystemMetrics(i 0) i.r0'
     System::Call 'user32::GetSystemMetrics(i 1) i.r1'
-    IntOp $0 $0 - $InstallerSize
+    IntOp $0 $0 - $2
     IntOp $0 $0 / 2
-    IntOp $1 $1 - $InstallerSize
+    IntOp $1 $1 - $3
     IntOp $1 $1 / 2
-    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i r0, i r1, i $InstallerSize, i $InstallerSize, i 0x34)'
+    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i r0, i r1, i r2, i r3, i 0x34)'
     System::Call '$PLUGINSDIR\window-frame.dll::InstallerApplyFrame(p $HWNDPARENT) i.r0 ?c'
     ${If} $0 < 0
         MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_UI_ERROR)"
@@ -80,31 +80,27 @@ FunctionEnd
 
 ; electron-builder exposed this as the customCheckAppRunning macro; the Tauri template has
 ; no such hook, so it is a plain function called from InstallerBeforeInstall.
-; InstallerFindProcess returns > 0 when the executable is running, 0 when it is not,
-; and a negative value when the query itself failed.
-Function InstallerCheckAppRunning
+; window-frame.dll returns 0 while the executable runs, 1 when it is absent, and a negative
+; value when the process list cannot be read. Reading that as "> 0 means running" inverted
+; the whole check and made every install claim the app was up.
+Function InstallerProbeAppRunning
+    StrCpy $InstallerAppRunning 0
     System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcess(w "$INSTDIR\${MAINBINARYNAME}.exe") i.R0 ?c'
     ${If} $R0 < 0
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_UI_ERROR)" /SD IDOK
+        StrCpy $InstallerAppRunning -1
+    ${ElseIf} $R0 == 0
+        StrCpy $InstallerAppRunning 1
+    ${EndIf}
+FunctionEnd
+
+; Last-chance guard on the install page: the welcome page already warned and refused to
+; leave, so reaching here with a running copy means it was started in between.
+Function InstallerCheckAppRunning
+    Call InstallerProbeAppRunning
+    ${If} $InstallerAppRunning != 0
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_RUNNING)" /SD IDOK
         SetErrorLevel 2
         Quit
-    ${EndIf}
-    ${If} $R0 > 0
-        ; Give the user up to ten seconds to quit it from the tray before refusing.
-        StrCpy $R1 0
-        ${DoWhile} $R0 > 0
-            Sleep 250
-            System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcess(w "$INSTDIR\${MAINBINARYNAME}.exe") i.R0 ?c'
-            IntOp $R1 $R1 + 1
-            ${If} $R1 >= 40
-                ${ExitDo}
-            ${EndIf}
-        ${Loop}
-        ${If} $R0 > 0
-            MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_RUNNING)" /SD IDOK
-            SetErrorLevel 2
-            Quit
-        ${EndIf}
     ${EndIf}
 FunctionEnd
 

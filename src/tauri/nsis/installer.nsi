@@ -484,10 +484,10 @@ Function .onInit
   !endif
 
   ; ---- Custom installer UI ----
-  ; The welcome page seeds its path field from whatever $INSTDIR resolved to above, and
-  ; refuses to overwrite an installation whose app is still running.
+  ; The welcome page seeds its path field from whatever $INSTDIR resolved to above. A copy
+  ; that is still running is reported in place on that page, so nothing pops a message box
+  ; before the window exists; InstallerWelcomeLeave re-probes before letting the user out.
   StrCpy $InstallerPath $INSTDIR
-  Call InstallerCheckAppRunning
 FunctionEnd
 
 Section WebView2

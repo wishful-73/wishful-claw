@@ -42,22 +42,26 @@ New-Item -ItemType Directory -Force -Path $assets | Out-Null
 # The JSON carries the CJK copy so this script can stay ASCII.
 $copy = Get-Content -LiteralPath $textPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $wordmark = [string]$copy.headerTitle
-$tagline = [string]$copy.sidebarSubtitle
+# T-325: the tagline is NOT baked in any more. Every installer page carries its own line
+# (ui-strings.nsh INSTALLER_TAGLINE_*), drawn by GDI as a real label, so welcome / progress /
+# finish stop reading as three copies of the same screen. The block height stays 196 because
+# the tagline label sits in the space the bitmap used to paint.
 
 # Drawing the same Image four times keeps one decoded copy for the whole run.
 $script:logo = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $logoPath).Path)
 
-# Logical geometry of the 600x196 block, before the 2x multiplier.
+# Logical geometry of the 600x158 block, before the 2x multiplier.
+# T-325: the block stops at the wordmark. Anything drawn under it would be invisible: the
+# bitmap is handed to a stock SS_BITMAP static that covers the whole rect, and a sibling
+# label placed inside that rect is painted but never seen (proven by moving the label at
+# runtime). So the per-page tagline lives in a label BELOW the block, not inside it.
 $BlockWidth = 600
-$BlockHeight = 196
+$BlockHeight = 158
 $MarkSize = 88
 $MarkTop = 26
 $TitleTop = 124
 $TitleHeight = 30
 $TitlePx = 22
-$TagTop = 158
-$TagHeight = 20
-$TagPx = 13
 
 $LightBg = [System.Drawing.Color]::White
 $DarkBg = [System.Drawing.Color]::FromArgb(21, 21, 23)
@@ -120,14 +124,14 @@ function Save-Brand(
 
     Add-CenteredText $g $wordmark $scale $TitleTop $TitleHeight $TitlePx ([System.Drawing.FontStyle]::Bold) `
         $(if ($dark) { $DarkInk } else { $LightInk })
-    Add-CenteredText $g $tagline $scale $TagTop $TagHeight $TagPx ([System.Drawing.FontStyle]::Regular) `
-        $(if ($dark) { $DarkMuted } else { $LightMuted })
 
     $g.Dispose()
     $out = Join-Path $assets $fileName
+    $width = $bitmap.Width
+    $height = $bitmap.Height
     $bitmap.Save($out, [System.Drawing.Imaging.ImageFormat]::Bmp)
     $bitmap.Dispose()
-    Write-Host ("  {0}  {1}x{2}" -f $fileName, $bitmap.Width, $bitmap.Height)
+    Write-Host ("  {0}  {1}x{2}" -f $fileName, $width, $height)
     return $out
 }
 

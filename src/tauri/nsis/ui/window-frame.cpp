@@ -1,4 +1,4 @@
-﻿// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
+// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define UNICODE
@@ -163,6 +163,9 @@ struct ProgressPage {
     Image* brand;
     HWND bar;
     WCHAR captions[5][128];
+    // T-325: the brand bitmap no longer carries the tagline, so the progress page draws its own
+    // line in the empty strip at the bottom of the lockup.
+    WCHAR tagline[128];
     // Repaint only when the painted state actually moves: the GDI+ buffer is 600x500 at 96 DPI
     // and redrawing it 60 times a second bought nothing while the percent was pinned anyway.
     int paintedPercent = -1;
@@ -197,13 +200,15 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
 }
 
 // The progress page is its own overlay window, so its layout lives here rather than in
-// ui-theme.nsh. The brand image is the full 600x196 lockup (mark + wordmark + tagline, see
-// make-ui-assets.ps1), so it is drawn at its natural size: stacking a separate title label
-// under a logo-only strip is what made this page look cramped on top and empty below.
+// ui-theme.nsh. The brand image is the 600x158 lockup (mark + wordmark, see make-ui-assets.ps1)
+// and this page draws its own tagline underneath it -- the wizard pages do the same with a
+// label, because a label placed inside the bitmap rect gets covered by the bitmap's static.
 // Track and caption sit under the lockup at the same offsets as the wizard pages.
 static constexpr INT kBrandTop = 110;
 static constexpr INT kBrandWidth = 600;
-static constexpr INT kBrandHeight = 196;
+static constexpr INT kBrandHeight = 158;
+// Matches INSTALLER_TAGLINE_Y in ui-theme.nsh.
+static constexpr REAL kTaglineY = 276.0f;
 static constexpr REAL kTrackX = 64.0f;
 static constexpr REAL kTrackY = 396.0f;
 static constexpr REAL kTrackWidth = 472.0f;
@@ -271,6 +276,7 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             const int percent = SampleProgress(page, window);
             SolidBrush track(page->dark ? Color(255, 97, 102, 107) : Color(255, 233, 236, 242));
             SolidBrush ink(page->dark ? Color(255, 255, 255, 255) : Color(255, 15, 17, 21));
+            SolidBrush muted(page->dark ? Color(255, 161, 161, 170) : Color(255, 107, 114, 128));
             // The filled part of the track is the brand accent, not ink: a near-black nub at
             // 1% reads as a rendering fault.
             SolidBrush accent(page->dark ? Color(255, 249, 115, 22) : Color(255, 234, 88, 12));
@@ -281,6 +287,9 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             StringFormat centered;
             centered.SetAlignment(StringAlignmentCenter);
             centered.SetLineAlignment(StringAlignmentCenter);
+            Font taglineFont(&family, 13, FontStyleRegular, UnitPixel);
+            graphics.DrawString(page->tagline, -1, &taglineFont, RectF(48, kTaglineY, 504, 20),
+                                &centered, &muted);
             WCHAR caption[160];
             wsprintfW(caption, page->captions[page->progress.CaptionStage()], percent);
             SetWindowTextW(window, caption);
@@ -306,8 +315,9 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
 
 // Runs on the NSIS UI thread; the stock installation section runs on its worker.
 extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent, HWND source,
-        BOOL dark, UINT dpi, const WCHAR* brand, const WCHAR* preparing, const WCHAR* extracting,
-        const WCHAR* copying, const WCHAR* registering, const WCHAR* cleaning) {
+        BOOL dark, UINT dpi, const WCHAR* brand, const WCHAR* tagline, const WCHAR* preparing,
+        const WCHAR* extracting, const WCHAR* copying, const WCHAR* registering,
+        const WCHAR* cleaning) {
     // NSIS frees every plugin it loads as soon as the call returns, but this call leaves a live
     // window whose WndProc lives in this module, so the class would outlive its own code and the
     // first message to that window would fault. Pin the module for the installer's lifetime.
@@ -335,6 +345,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
     page->bar = source;
     const WCHAR* captions[] = {preparing, extracting, copying, registering, cleaning};
     for (int i = 0; i < 5; ++i) lstrcpynW(page->captions[i], captions[i], 128);
+    lstrcpynW(page->tagline, tagline ? tagline : L"", 128);
     page->brand = new Image(brand);
     if (page->brand->GetLastStatus() != Ok) {
         delete page->brand; GdiplusShutdown(page->gdiplus); delete page; return nullptr;

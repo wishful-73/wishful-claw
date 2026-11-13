@@ -5,7 +5,25 @@
 
 ---
 
-## 15:40 T-323 安装器四项收口：540 高、去边框、品牌图 1:1、运行中可直接结束
+## 17:40 T-325 安装器三页文案各不相同：标语从位图里拿出来逐页绘制
+
+**老大原话**：「启动页 进度页 完成页，每页的词都是一样的，可以去官网找点词嘛。。又不是没有可以描述的」「https://www.wishful-claw.work/ 这是我们自己的官网」。也问了「为什么一定要画图呢，毕竟我这个就是加文字呀」——问得对，标语本来就不该在图里。
+
+**根因**：不是文案没配，是**那句话根本不在代码里**。`make-ui-assets.ps1:45` 把 `branding-text.json` 的 `sidebarSubtitle` 用 `DrawString` 画进 `brand.bmp`，三页共用这几张位图 ⇒ 一套像素，一句话。要改词就得重跑脚本重新出图。
+
+**第二层坑（花了最多时间）**：第一版把标语拆成 `${NSD_CreateLabel}`，落在 196px 品牌块底部留白（158..178）。**改完不显示**，但控件树探针证明文字是对的：`child class=Static visible=True text='跑在你自己电脑上的 AI 工作台'`。定性实验（`probe-tagline-move.ps1`）在运行时把该 label 提到 z-order 顶端，文字立刻出现 ⇒ 品牌图是 `SS_BITMAP` 原生 static，**铺满自己的整个矩形**，落在该矩形内的兄弟 label 全被它盖住：控件可见、文本正确、就是看不见。**所以标语不能进品牌块的矩形**。
+
+**改法**：品牌块 `196 → 158`，只留 logo + 字标（`mark 26..114`、字标 `124..154`），标语站到块**下方** `Y=276`。位图输出改 `600×158` / `1200×316`。
+
+**三句文案（全部取自官网原文）**：欢迎 `跑在你自己电脑上的 AI 工作台` / 进度 `读文件、敲命令、开网页、控软件——都在本机跑` / 完成 `不止于聊，更在于行`。原先的 `INSTALLER_SUBTITLE` 删除，换成三条 `INSTALLER_TAGLINE_*`。
+
+**落点**：`ui-pages.nsh` 加 `$InstallerTagline` label，`InstallerRender` 按 phase 换词（`success` → FINISH，否则 WELCOME）；进度页由 `window-frame.cpp` 自绘，`ProgressPage` 加 `tagline[128]`、`InstallerShowProgress` 多收一个 `const WCHAR* tagline`、绘制段加 muted 色 13px `DrawString`。顺手删掉死变量 `$InstallerMutedColorref`（只赋值无人读，宏用的是编译期颜色）。
+
+**验证**：`make-ui-assets.ps1` 出 600×158；`build-window-frame.ps1` → 153 600 bytes；`makensis` exit=0。三页截图 `t325-welcome-2.png` / `t325-progress-2.png`（落屏 2520×1680）/ `t325-finish.png`，三句各不相同，标语都不压图。`release\WishfulWork-2.0.0-x64-setup.exe` = 39 046 328 B。
+
+**验证踩的坑**：① 探针不 `SetProcessDPIAware()` 就是虚拟化 600×540 矩形配 900×810 的 `PrintWindow`，截图悄悄裁到左上角（`e2e-3-finish.png` 一度 237×39）；② `.ps1` 里写 CJK 字面量被 PowerShell 5.1 按 GBK 读，`-like '*工作台*'` 永不匹配，改码位拼接 `[char]0x7ACB`；③ 验安装器只能用 `/D=<沙箱>`，事后 `SetWindowText` 改路径框会被页面 EN_CHANGE 回滚到注册表里的 `InstallLocation`；④ 自绘的 `HarnessInstallerProgress` 子窗口 `PrintWindow` 抓不到，落屏兜底最可靠；⑤ 完事后清 `D:\temp\ww-*`。
+
+---
 
 **老大原话**：「1.高度需要收一下 2.安装页面的都不要边框 3.本地优先的AI工作台 这几个字只有进度页面的正常，启动和结束页面都是失真 4.启动安装时，如果正在运行应该是有个停止当前应用选项，而不是让用户自己去关，也不是只有一个提示」。
 

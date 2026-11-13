@@ -13,6 +13,7 @@ Var InstallerButton
 Var InstallerStatus
 Var InstallerFont
 Var InstallerSmallFont
+Var InstallerTagline
 Var InstallerEdit
 Var InstallerEditFrame
 Var InstallerBrowse
@@ -94,6 +95,16 @@ Function InstallerCreate
     ${EndIf}
     System::Call '$PLUGINSDIR\window-frame.dll::InstallerScaleBrand(w "$PLUGINSDIR\$5.bmp", w "$PLUGINSDIR\brand-fit.bmp", i ${INSTALLER_WINDOW_WIDTH}, i ${INSTALLER_BRAND_HEIGHT}, i $InstallerDpi, i r6) ?c'
     ${NSD_SetImage} $4 "$PLUGINSDIR\brand-fit.bmp" $InstallerImage
+
+    ; T-325: the tagline is its own label so welcome and finish can say different things.
+    ; It sits BELOW the brand block on purpose: the block is a stock SS_BITMAP static covering
+    ; its whole rect, and a label placed inside that rect is painted but never seen.
+    ${NSD_CreateLabel} 0 0 0 0 ""
+    Pop $InstallerTagline
+    !insertmacro InstallerPlace $InstallerTagline 48 ${INSTALLER_TAGLINE_Y} 504 ${INSTALLER_TAGLINE_HEIGHT}
+    ${NSD_AddStyle} $InstallerTagline ${SS_CENTER}|${SS_CENTERIMAGE}
+    SendMessage $InstallerTagline ${WM_SETFONT} $InstallerSmallFont 1
+    !insertmacro InstallerTaglineColors $InstallerTagline
 
     ${NSD_CreateLabel} 0 0 0 0 ""
     Pop $InstallerStatus
@@ -217,6 +228,13 @@ Function InstallerRender
     ShowWindow $InstallerBrowse 0
     ShowWindow $InstallerLaunch 0
     ShowWindow $InstallerStatus 0
+    ; T-325: one line per page. The wizard only ever renders "welcome" and "success"; the
+    ; progress page draws its own caption inside window-frame.dll.
+    ${If} $InstallerPhase == "success"
+        ${NSD_SetText} $InstallerTagline "$(INSTALLER_TAGLINE_FINISH)"
+    ${Else}
+        ${NSD_SetText} $InstallerTagline "$(INSTALLER_TAGLINE_WELCOME)"
+    ${EndIf}
     ${If} $InstallerPhase == "success"
         ${NSD_SetText} $InstallerButton "$(INSTALLER_FINISH)"
         ShowWindow $InstallerLaunch 5

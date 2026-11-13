@@ -8,7 +8,11 @@ LangString INSTALLER_PROGRESS_REGISTER ${LANG_SIMPCHINESE} "正在完成安装�
 LangString INSTALLER_PROGRESS_CLEAN ${LANG_SIMPCHINESE} "正在清理临时文件… %d%%"
 LangString INSTALLER_CHOOSE_PATH ${LANG_SIMPCHINESE} "选择安装位置"
 LangString INSTALLER_TITLE ${LANG_SIMPCHINESE} "WishfulWork"
-LangString INSTALLER_SUBTITLE ${LANG_SIMPCHINESE} "本地优先的 AI 工作台"
+; T-325: one line per page, taken from the copy on https://www.wishful-claw.work/.
+; These used to be a single string baked into the brand bitmap, so all three pages read alike.
+LangString INSTALLER_TAGLINE_WELCOME ${LANG_SIMPCHINESE} "跑在你自己电脑上的 AI 工作台"
+LangString INSTALLER_TAGLINE_PROGRESS ${LANG_SIMPCHINESE} "读文件、敲命令、开网页、控软件——都在本机跑"
+LangString INSTALLER_TAGLINE_FINISH ${LANG_SIMPCHINESE} "不止于聊，更在于行"
 LangString INSTALLER_CHANGE_PATH ${LANG_SIMPCHINESE} "更改位置"
 LangString INSTALLER_BROWSE ${LANG_SIMPCHINESE} "选择"
 LangString INSTALLER_LAUNCH ${LANG_SIMPCHINESE} "立即启动"

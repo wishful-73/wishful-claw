@@ -6,7 +6,13 @@
 !define INSTALLER_WINDOW_WIDTH 600
 !define INSTALLER_WINDOW_HEIGHT 540
 !define INSTALLER_BRAND_Y 110
-!define INSTALLER_BRAND_HEIGHT 196
+; T-325: 158, not 196. The tagline used to be painted inside the brand bitmap, so the block had
+; to reserve room for it. Now that each page owns its own line, the block ends at the wordmark
+; and the tagline label sits BELOW it -- a label inside the bitmap rect is covered by the
+; bitmap's static control and never appears.
+!define INSTALLER_BRAND_HEIGHT 158
+!define INSTALLER_TAGLINE_Y 276
+!define INSTALLER_TAGLINE_HEIGHT 22
 !define INSTALLER_BUTTON_X 240
 !define INSTALLER_BUTTON_Y 452
 !define INSTALLER_BUTTON_WIDTH 120
@@ -82,6 +88,16 @@ Var InstallerField
         SetCtlColors ${HANDLE} FFFFFF 212125
     ${Else}
         SetCtlColors ${HANDLE} 0F1115 F2F4F7
+    ${EndIf}
+!macroend
+
+; T-325: the per-page tagline is subordinate copy, so it gets the muted ink instead of the
+; page ink. SetCtlColors needs compile-time colours, hence a third macro rather than a var.
+!macro InstallerTaglineColors HANDLE
+    ${If} $InstallerTheme == "dark"
+        SetCtlColors ${HANDLE} A1A1AA 151517
+    ${Else}
+        SetCtlColors ${HANDLE} 6B7280 FFFFFF
     ${EndIf}
 !macroend
 

@@ -25,14 +25,21 @@ Add-Type -Namespace Win32 -Name Dpi -MemberDefinition @'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $assets = Join-Path $here 'assets'
 $textPath = Join-Path $here '..\branding\branding-text.json'
+# The real product mark, not a drawn stand-in: the 256px frame of the app icon.
+$logoPath = Join-Path $here '..\..\..\host\assets\icon-256.png'
 
 if (-not (Test-Path -LiteralPath $textPath)) {
     throw "Missing branding copy: $textPath"
 }
+if (-not (Test-Path -LiteralPath $logoPath)) {
+    throw "Missing product logo: $logoPath"
+}
 $text = Get-Content $textPath -Encoding UTF8 -Raw | ConvertFrom-Json
 New-Item -ItemType Directory -Force -Path $assets | Out-Null
 
-$Brand = [System.Drawing.Color]::FromArgb(234, 88, 12)
+# Drawing the same Image four times keeps one decoded copy for the whole run.
+$script:logo = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $logoPath).Path)
+
 $White = [System.Drawing.Color]::White
 # Light theme canvas matches the window background painted by InstallerControlColors.
 $LightBg = [System.Drawing.Color]::White
@@ -50,6 +57,8 @@ function Get-Graphics([System.Drawing.Bitmap]$bitmap) {
     $g = [System.Drawing.Graphics]::FromImage($bitmap)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    # The mark is downscaled from 256px; without bicubic the gradient edges get jagged.
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     # AntiAlias (not ClearType): greyscale coverage survives DPI scaling, ClearType bakes
     # RGB subpixel fringes into the pixels and the text gains blue/orange halos.
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
@@ -76,29 +85,16 @@ function New-RoundedPath([single]$x, [single]$y, [single]$w, [single]$h, [single
     return $path
 }
 
-function Add-BrandBlock(
+# Draws the product mark at the requested size. The mark is the app icon: a rounded
+# gradient square, so it must not be re-drawn as a letter inside a coloured block.
+function Add-BrandMark(
     [System.Drawing.Graphics]$g,
     [single]$x,
     [single]$y,
-    [single]$size,
-    [single]$fontSize,
-    [single]$scale
+    [single]$size
 ) {
-    $radius = [Math]::Round($size * 0.26, 0)
-    $path = New-RoundedPath $x $y $size $size $radius
-    $g.FillPath((New-Brush $Brand), $path)
-    $path.Dispose()
-
-    $font = New-Font 'Segoe UI' $fontSize $true
-    $format = New-Object System.Drawing.StringFormat
-    $format.Alignment = [System.Drawing.StringAlignment]::Center
-    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
     $box = New-Object System.Drawing.RectangleF $x, $y, $size, $size
-    # The cap-height of "W" sits visually low inside its em box.
-    $box.Y = $y - $scale
-    $g.DrawString('W', $font, (New-Brush $White), $box, $format)
-    $format.Dispose()
-    $font.Dispose()
+    $g.DrawImage($script:logo, $box)
 }
 
 # Draws the centreed brand lockup: orange block, product name, tagline.
@@ -116,7 +112,7 @@ function Save-Brand(
     $iconSize = 48 * $scale
     $iconX = ($w - $iconSize) / 2
     $iconY = 34 * $scale
-    Add-BrandBlock $g $iconX $iconY $iconSize (26 * $scale) $scale
+    Add-BrandMark $g $iconX $iconY $iconSize
 
     $titleFont = New-Font 'Microsoft YaHei UI' (30 * $scale) $true
     $titleBrush = New-Brush $(if ($dark) { $White } else { $Ink })
@@ -150,4 +146,5 @@ Write-Host 'Generating installer brand bitmaps:'
 [void](Save-Brand 'brand-2x.bmp' 2 $false)
 [void](Save-Brand 'brand-dark.bmp' 1 $true)
 [void](Save-Brand 'brand-dark-2x.bmp' 2 $true)
+$script:logo.Dispose()
 Write-Host ("Done: " + $assets)

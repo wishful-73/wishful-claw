@@ -41,7 +41,7 @@ internal sealed class ProtocolLeakStreamFilter
     private const int ProbeLength = 24;
 
     /// <summary>参数值状态的结束标记（小写，比较时两侧都小写化）。</summary>
-    private const string CloseParameter = "</parameter";
+    private const string TagParameter = "parameter";
 
     private readonly StringBuilder _pending = new();
 
@@ -67,7 +67,7 @@ internal sealed class ProtocolLeakStreamFilter
             {
                 case FilterState.InParameterValue:
                 {
-                    var close = IndexOfSequence(CloseParameter);
+                    var close = IndexOfCloseParameterTag();
                     if (close < 0)
                     {
                         // 参数值里允许一切字符，包括尖括号和换行 —— 只等闭标签。
@@ -160,7 +160,9 @@ internal sealed class ProtocolLeakStreamFilter
                     {
                         _pending.Remove(0, 1); // 吃掉 '<'
                         _state = FilterState.InTag;
-                        _tagOpensParameter = probe.StartsWith("parameter", StringComparison.Ordinal);
+                        // DSML 形态下 probe 以分隔符开头，剥掉之后才看得见标签名。
+                        _tagOpensParameter = StripDsmlPrefix(probe)
+                            .StartsWith(TagParameter, StringComparison.Ordinal);
                         continue;
                     }
 
@@ -244,23 +246,26 @@ internal sealed class ProtocolLeakStreamFilter
         return -1;
     }
 
-    /// <summary><paramref name="value"/> 必须是小写；比较时逐字符小写化。</summary>
-    private int IndexOfSequence(string value)
+    /// <summary>
+    /// 找参数值的闭标签 `&lt;/parameter`（T-312 补）。
+    ///
+    /// 不能直接找字面 `&lt;/parameter`：DSML 形态下闭标签是
+    /// `&lt;/｜｜DSML｜｜ parameter&gt;`，中间夹着分隔符。只认字面量就永远等不到闭合，
+    /// 参数值会被当正文整段吐到界面上（半截命令），状态机也跟着错位。
+    ///
+    /// 返回 `&lt;` 的下标；没找到返回 -1（含「分隔符还没收全」这种暂时判不准的情形）。
+    /// </summary>
+    private int IndexOfCloseParameterTag()
     {
-        var max = _pending.Length - value.Length;
-        for (var i = 0; i <= max; i++)
+        for (var i = 0; i + 1 < _pending.Length; i++)
         {
-            var matched = true;
-            for (var j = 0; j < value.Length; j++)
+            if (_pending[i] != '<' || _pending[i + 1] != '/')
             {
-                if (char.ToLowerInvariant(_pending[i + j]) != value[j])
-                {
-                    matched = false;
-                    break;
-                }
+                continue;
             }
 
-            if (matched)
+            var after = i + 2;
+            if (MatchesLower(after, TagParameter) || MatchesLower(SkipDsmlPrefixAt(after), TagParameter))
             {
                 return i;
             }
@@ -269,23 +274,236 @@ internal sealed class ProtocolLeakStreamFilter
         return -1;
     }
 
+    /// <summary>
+    /// 剥掉 `&lt;` 之后的**可选**全角分隔符，返回剩下的部分（入参必须已是小写）。
+    ///
+    /// 只剥 `｜｜DSML｜｜` / `|DSML|` 这一类；不是这个形态原样返回 —— 正文里真出现
+    /// 竖线（表格、Markdown）时不能动。
+    /// </summary>
+    private static string StripDsmlPrefix(string value)
+    {
+        var i = SkipBars(value, 0);
+        if (i == 0)
+        {
+            return value;
+        }
+
+        while (i < value.Length && char.IsWhiteSpace(value[i]))
+        {
+            i++;
+        }
+
+        if (!MatchesLower(value, i, "dsml"))
+        {
+            return value;
+        }
+
+        i += 4;
+        var afterBars = SkipBars(value, i);
+        if (afterBars == i)
+        {
+            return value;
+        }
+
+        i = afterBars;
+        while (i < value.Length && char.IsWhiteSpace(value[i]))
+        {
+            i++;
+        }
+
+        return value[i..];
+    }
+
+    /// <summary>`SkipDsmlPrefixAt` 的字符串版：判前缀用，值已小写。</summary>
+    private static int SkipBars(string value, int start)
+    {
+        var i = start;
+        var bars = 0;
+        while (i < value.Length && (value[i] == '｜' || value[i] == '|') && bars < 2)
+        {
+            i++;
+            bars++;
+        }
+
+        return bars > 0 ? i : start;
+    }
+
+    /// <summary>
+    /// 缓冲区版：从 <paramref name="start"/> 起跳过可选分隔符，返回跳过后的位置。
+    /// 没命中分隔符原样返回（调用方靠「返回值是否变化」判断）。
+    /// </summary>
+    private int SkipDsmlPrefixAt(int start)
+    {
+        var i = start;
+        var bars = 0;
+        while (i < _pending.Length && (_pending[i] == '｜' || _pending[i] == '|') && bars < 2)
+        {
+            i++;
+            bars++;
+        }
+
+        if (bars == 0)
+        {
+            return start;
+        }
+
+        while (i < _pending.Length && char.IsWhiteSpace(_pending[i]))
+        {
+            i++;
+        }
+
+        if (!MatchesLower(i, "dsml"))
+        {
+            return start;
+        }
+
+        i += 4;
+        bars = 0;
+        while (i < _pending.Length && (_pending[i] == '｜' || _pending[i] == '|') && bars < 2)
+        {
+            i++;
+            bars++;
+        }
+
+        if (bars == 0)
+        {
+            return start;
+        }
+
+        while (i < _pending.Length && char.IsWhiteSpace(_pending[i]))
+        {
+            i++;
+        }
+
+        return i;
+    }
+
+    /// <summary>缓冲区里从 <paramref name="index"/> 起是否匹配 <paramref name="value"/>（小写，忽略大小写）。</summary>
+    private bool MatchesLower(int index, string value)
+    {
+        if (index < 0 || index + value.Length > _pending.Length)
+        {
+            return false;
+        }
+
+        for (var j = 0; j < value.Length; j++)
+        {
+            if (char.ToLowerInvariant(_pending[index + j]) != value[j])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesLower(string source, int index, string value)
+    {
+        if (index < 0 || index + value.Length > source.Length)
+        {
+            return false;
+        }
+
+        for (var j = 0; j < value.Length; j++)
+        {
+            if (char.ToLowerInvariant(source[index + j]) != value[j])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static PrefixVerdict ClassifyPrefix(string probe)
     {
-        var inconclusive = false;
-        foreach (var prefix in ProtocolLeakTags.Prefixes)
+        // 分隔符本身还没收全（`｜｜dsml` 这种）、或者分隔符收全了但后面**还没出现标签名**
+        // （`｜｜dsml｜｜ `）时，**都必须先等**：这时判 Match 就进了 InTag，
+        // `_tagOpensParameter` 只能拿到空串、判成 false ⇒ 紧接着的参数值被当正文吐到界面上。
+        var body = probe.StartsWith('/') ? probe[1..] : probe;
+        if (IsDsmlPartial(body) || (body.Length > 0 && StripDsmlPrefix(body).Length == 0))
         {
-            if (probe.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return PrefixVerdict.Match;
-            }
+            return PrefixVerdict.Inconclusive;
+        }
 
-            if (prefix.StartsWith(probe, StringComparison.Ordinal))
+        var inconclusive = false;
+        foreach (var candidate in PrefixCandidates(probe))
+        {
+            foreach (var prefix in ProtocolLeakTags.Prefixes)
             {
-                inconclusive = true;
+                if (candidate.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return PrefixVerdict.Match;
+                }
+
+                if (prefix.StartsWith(candidate, StringComparison.Ordinal))
+                {
+                    inconclusive = true;
+                }
             }
         }
 
         return inconclusive ? PrefixVerdict.Inconclusive : PrefixVerdict.NotMatch;
+    }
+
+    /// <summary>
+    /// <paramref name="probe"/> 是不是 `｜｜DSML｜｜` 的**未收全**前缀（含半角竖线写法）。
+    /// 是 ⇒ 现在还不能判，等标签名进来再说。
+    /// </summary>
+    private static bool IsDsmlPartial(string probe)
+    {
+        if (probe.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var marker in DsmlMarkers)
+        {
+            if (marker.StartsWith(probe, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>全角 / 半角两种分隔符写法（已小写）。</summary>
+    private static readonly string[] DsmlMarkers = ["｜｜dsml｜｜", "||dsml||"];
+
+    /// <summary>
+    /// `<` 之后可能出现的几种「标签开头」写法。
+    ///
+    /// 闭合标签 `&lt;/…` 和 DSML 形态都要在这里归一，否则会漏判：
+    /// `&lt;/｜｜DSML｜｜ invoke&gt;` 裸着比，既不以 `/invoke` 开头，也不以 `｜｜dsml` 开头
+    /// —— 一个前缀都不命中，整块收尾标签就被吐到正文里了。
+    /// </summary>
+    private static string[] PrefixCandidates(string probe)
+    {
+        if (probe.Length == 0)
+        {
+            return [probe];
+        }
+
+        var body = probe[0] == '/' ? probe[1..] : probe;
+        if (body.Length == 0)
+        {
+            return [probe];
+        }
+
+        var stripped = StripDsmlPrefix(body);
+
+        // 剥得动 ⇒ 后面确实是一层分隔符，此时**只认剥出来的标签名**。
+        // 拿原文去比会命中前缀表里的 `｜｜dsml`（那条是给文末半截标签用的），
+        // 于是 `｜｜dsml｜｜ i` 被当成完整标签提前 Match —— 标签名还没到就进了 InTag。
+        if (!string.Equals(stripped, body, StringComparison.Ordinal))
+        {
+            return [stripped];
+        }
+
+        return string.Equals(body, probe, StringComparison.Ordinal)
+            ? [probe]
+            : [probe, body];
     }
 
     private enum FilterState

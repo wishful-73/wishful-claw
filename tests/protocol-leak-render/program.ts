@@ -75,6 +75,29 @@ function eq(actual: unknown, expected: unknown, message: string): void {
 }
 
 {
+  // DSML 全角分隔符包住每个标签的形态（DeepSeek 原生协议没剥干净）：
+  // `<` 后面不是 `invoke` 而是分隔符，按 `<invoke` 写的正则一个都匹配不到。
+  const dsml = [
+    '我先跑一条命令。',
+    '<｜｜DSML｜｜ calls>',
+    '<｜｜DSML｜｜ invoke name="Bash">',
+    '<｜｜DSML｜｜ parameter name="command">ls -la</｜｜DSML｜｜ parameter>',
+    '</｜｜DSML｜｜ invoke>',
+    '</｜｜DSML｜｜ calls>'
+  ].join('\n')
+
+  const result = softenProtocolLeak(dsml)
+  const prose = result.text.split('```text')[0]
+
+  eq(result.leaked, true, 'DSML 形态算泄漏')
+  check(!prose.includes('DSML'), 'DSML 分隔符不许留在正文里')
+  check(!prose.includes('calls'), 'calls 外壳不许留在正文里')
+  check(!prose.includes('parameter'), 'parameter 标签不许留在正文里')
+  check(result.text.includes('我先跑一条命令。'), 'DSML 形态下的正文保留')
+  check(result.text.includes('ls -la'), 'DSML 形态下的原始参数值进代码块')
+}
+
+{
   // 多个调用块：各自折叠，不许互相吞并。
   const two = [
     '<invoke name="Read"><parameter name="file_path">a.cs</parameter></invoke>',

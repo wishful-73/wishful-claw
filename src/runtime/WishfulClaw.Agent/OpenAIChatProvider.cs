@@ -161,7 +161,8 @@ internal static partial class OpenAIChatProvider
                 new AgentRuntimeStreamEvent("text_delta", Text: leakTail));
         }
 
-        var leaked = ProtocolLeakParser.Extract(assistantText.ToString());
+        var rawAssistantText = assistantText.ToString();
+        var leaked = ProtocolLeakParser.Extract(rawAssistantText);
         if (leaked.Leaked)
         {
             var providerStopReason = finalStopReason;
@@ -204,7 +205,13 @@ internal static partial class OpenAIChatProvider
                 $"openai-chat protocol leak recovered runId={state.RunId} model={model} " +
                 $"recoveredCalls={leaked.Calls.Count} " +
                 $"names=[{string.Join(",", leaked.Calls.Select(call => call.Name))}] " +
-                $"cleanedTextLength={assistantText.Length} providerStopReason={providerStopReason}");
+                $"cleanedTextLength={assistantText.Length} providerStopReason={providerStopReason}" +
+                // recoveredCalls=0 是**最坏**那种：标签被剥了、但一个调用都没救回来 ⇒
+                // AgentLoop 只看 turn.ToolCalls，这一轮按纯文本收尾 ⇒ 工具不跑、loop 直接停。
+                // 光记数字看不出是哪种标签形态漏了，把原文尾巴留一份，下次换形立刻能定位。
+                (leaked.Calls.Count == 0
+                    ? $" rawTail=[{TruncateTail(rawAssistantText, 400)}]"
+                    : string.Empty));
         }
 
         // Dump the raw provider response when the turn produced nothing usable,
@@ -383,7 +390,10 @@ internal static partial class OpenAIChatProvider
                     WorkerLog.Warn(
                         $"openai-chat protocol leak recovered (json) runId={state.RunId} " +
                         $"recoveredCalls={leakedInline.Calls.Count} " +
-                        $"cleanedTextLength={leakedInline.CleanText.Length}");
+                        $"cleanedTextLength={leakedInline.CleanText.Length}" +
+                        (leakedInline.Calls.Count == 0
+                            ? $" rawTail=[{TruncateTail(text, 400)}]"
+                            : string.Empty));
                 }
 
                 if (leakedInline.CleanText.Length > 0)
@@ -424,5 +434,24 @@ internal static partial class OpenAIChatProvider
         }
 
         setStopReason(AgentLoop.ReadString(choiceValue, "finish_reason") ?? "stop");
+    }
+
+    /// <summary>
+    /// 日志用的一份正文尾巴（T-312）：换行压成 `⏎`、超长只留末尾。
+    ///
+    /// 只在「认出了泄漏标签、但一个调用都没救回来」时打 —— 那种轮次会按纯文本静默收尾，
+    /// 现场只剩一行日志。没有原文样本，下次换一种标签形态又得从头查一遍。
+    /// </summary>
+    private static string TruncateTail(string text, int max)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return "<empty>";
+        }
+
+        var tail = text.Length <= max ? text : text[^max..];
+        return tail
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", "⏎", StringComparison.Ordinal);
     }
 }

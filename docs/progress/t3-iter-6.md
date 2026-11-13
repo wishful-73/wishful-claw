@@ -29,6 +29,7 @@
 | [T-303](../plans/t3-iter-6/requirements/T-303.md) | SSH 执行不发 `ssh:exec-output`，常驻终端看不到过程 | 📝 已登记 · 待实施（发送端为零，修复面 3 行） |
 | [T-304](../plans/t3-iter-6/requirements/T-304.md) | `terminal:start` 把 shell 存活当命令状态，同一命令第二次跑不起来 | 📝 已登记 · 待实施（已实测复现，三处待拍板） |
 | [T-310](../plans/t3-iter-6/requirements/T-310.md) | 安装器视觉：品牌位图 + 模板接线 + 版本号门禁 | ✅ 已实施（打包验证通过，等肉眼验收） |
+| [T-312](../plans/t3-iter-6/requirements/T-312.md) | 协议标签漏进正文：工具调用被吞、agent loop 静默终止 | ✅ 已修 · 真机待验（2026-11-13 补修 DSML 包裹形态，C# 96 + TS 35 断言） |
 | [T-313](../plans/t3-iter-6/requirements/T-313.md) | NSIS 模板是渲染产物收仓，重构路径即失配 | 📋 已登记 · 待实施（建议先做方案 B 止血） |
 
 ## 相关提交

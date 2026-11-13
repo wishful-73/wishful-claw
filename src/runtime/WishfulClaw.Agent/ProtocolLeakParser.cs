@@ -25,8 +25,12 @@ internal static class ProtocolLeakTags
         "/function_calls",
         "function_call",
         "/function_call",
+        // DSML 的外壳，包着整组调用块：`<｜｜DSML｜｜ calls> … </｜｜DSML｜｜ calls>`。
+        "calls",
+        "/calls",
         "行动名称",
         "｜｜dsml",
+        "｜dsml",
         "|dsml",
         "antml:"
     ];
@@ -57,24 +61,42 @@ internal static class ProtocolLeakTags
 internal static class ProtocolLeakParser
 {
     /// <summary>
+    /// 标签名前的**可选**全角分隔符（T-312 补）：DeepSeek 的原生协议没被上游剥干净时，
+    /// 每个标签都会被它整个包住 —— `&lt;｜｜DSML｜｜ invoke name="Bash"&gt;`。
+    ///
+    /// 这是比原生形态危险得多的变种：`&lt;` 后面不进 `invoke` 而是进分隔符，按 `<invoke` 写的
+    /// 正则**一个都匹配不到** ⇒ `Calls` 为空 ⇒ `AgentLoop` 当纯文本回合收尾 ⇒ **loop 直接停**。
+    /// 同时流式过滤器认得 `｜｜dsml` 前缀、把整块吞掉 ⇒ 界面干干净净，光看显示发现不了。
+    ///
+    /// 竖线半角全角都收，1~2 个，两侧空白随意。
+    /// </summary>
+    private const string DsmlPrefix = @"(?:[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*)?";
+
+    /// <summary>
     /// `<invoke name="X"> … </invoke>`。工具名限定 ASCII 标识符 —— 本仓工具名全是
     /// `Terminal` / `Bash` / `Read` 这种形态，放宽会误吃正文里正常的尖括号文本。
     /// </summary>
     private static readonly Regex InvokeBlock = new(
-        @"<invoke\s+name\s*=\s*[""']?([A-Za-z0-9_\-\.]+)[""']?\s*>(?<body>.*?)</invoke\s*>",
-        RegexOptions.Singleline | RegexOptions.Compiled);
+        @"<" + DsmlPrefix + @"invoke\s+name\s*=\s*[""']?([A-Za-z0-9_\-\.]+)[""']?\s*>(?<body>.*?)</" + DsmlPrefix + @"invoke\s*>",
+        RegexOptions.Singleline | RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex ParameterTag = new(
-        @"<parameter\s+name\s*=\s*[""']?([A-Za-z0-9_\-\.]+)[""']?\s*>(?<value>.*?)</parameter\s*>",
-        RegexOptions.Singleline | RegexOptions.Compiled);
+        @"<" + DsmlPrefix + @"parameter\s+name\s*=\s*[""']?([A-Za-z0-9_\-\.]+)[""']?\s*>(?<value>.*?)</" + DsmlPrefix + @"parameter\s*>",
+        RegexOptions.Singleline | RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// 残留清理：调用块被摘掉之后，这些孤立标记不该留在正文里。
-    /// `<行动名称=…>` 是模型自造的中文前缀（跟真工具名无关，所以只删不解析）。
+    ///
+    /// - `<行动名称=…>` 是模型自造的中文前缀（跟真工具名无关，所以只删不解析）；
+    /// - `calls` 是 DSML 的外壳，包着整组调用块，块被摘走后壳子还在；
+    /// - 散落的分隔符本身也要清。
     /// </summary>
     private static readonly Regex StrayMarkers = new(
-        @"(<行动名称\s*=[^>\r\n]*>|</?invoke\s*>|</?parameter\s*>|</?function_calls\s*>|</?function_call\s*>|</?antml:[a-z_]+\s*>|｜｜DSML｜｜|<\|DSML\|>)",
-        RegexOptions.Compiled);
+        @"(<行动名称\s*=[^>\r\n]*>" +
+        @"|</?" + DsmlPrefix + @"(?:invoke|parameter|function_calls?|calls)\b[^>\r\n]*>" +
+        @"|</?antml:[a-z_]+\s*>" +
+        @"|｜｜DSML｜｜|<\|DSML\|>)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// 剥掉协议标签，并把其中的调用解析回来。

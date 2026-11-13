@@ -1,4 +1,4 @@
-// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
+﻿// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define UNICODE
@@ -83,6 +83,78 @@ extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR execut
     return result;
 }
 
+// Resamples the 2x lockup to the exact device size before it reaches the installer pages.
+// NSD_SetImage/NSD_SetStretchedImage hand the file to a stock SS_BITMAP control, which scales
+// with COLORONCOLOR (nearest neighbour); at 150% that is what left the wordmark on the welcome
+// and finish pages looking blurry while the GDI+ drawn progress page was crisp (T-323).
+// The target is 24bpp so the blit needs no alpha handling.
+extern "C" __declspec(dllexport) int __cdecl InstallerScaleBrand(
+    LPCWSTR source, LPCWSTR destination, int width, int height, UINT dpi, BOOL dark) {
+    GdiplusStartupInput startup;
+    ULONG_PTR token = 0;
+    if (GdiplusStartup(&token, &startup, nullptr) != Ok) return 0;
+    int saved = 0;
+    {
+        Image image(source);
+        if (image.GetLastStatus() == Ok) {
+            const int pixels = MulDiv(width, static_cast<int>(dpi), 96);
+            const int rows = MulDiv(height, static_cast<int>(dpi), 96);
+            Bitmap target(pixels, rows, PixelFormat24bppRGB);
+            if (target.GetLastStatus() == Ok) {
+                Graphics graphics(&target);
+                graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                graphics.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+                graphics.SetSmoothingMode(SmoothingModeHighQuality);
+                graphics.Clear(dark ? Color(255, 21, 21, 23) : Color(255, 255, 255, 255));
+                graphics.DrawImage(&image, Rect(0, 0, pixels, rows));
+                static const CLSID kBmp = {0x557cf400, 0x1a04, 0x11d3,
+                                           {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+                saved = target.Save(destination, &kBmp, nullptr) == Ok ? 1 : 0;
+            }
+        }
+    }
+    GdiplusShutdown(token);
+    return saved;
+}
+
+// Terminates every running copy of the given executable. NSIS cannot do this itself, and the
+// installer used to stop at "please quit from the tray" -- the user had to go do that and then
+// start over (T-323). Returns the number of processes ended, or -1 when the process list or the
+// executable path cannot be read.
+extern "C" __declspec(dllexport) int __cdecl InstallerStopProcess(LPCWSTR executable) {
+    WCHAR target[32768];
+    DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
+    LPCWSTR expected = length > 0 && length < ARRAYSIZE(target) ? target : executable;
+    LPCWSTR filename = wcsrchr(expected, L'\\');
+    filename = filename ? filename + 1 : expected;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    int ended = 0;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        if (_wcsicmp(entry.szExeFile, filename) == 0) {
+            HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                         FALSE, entry.th32ProcessID);
+            if (process) {
+                WCHAR path[32768];
+                DWORD count = ARRAYSIZE(path);
+                if (QueryFullProcessImageNameW(process, 0, path, &count) && _wcsicmp(path, expected) == 0) {
+                    if (TerminateProcess(process, 1)) {
+                        ++ended;
+                        WaitForSingleObject(process, 5000);
+                    }
+                }
+                CloseHandle(process);
+            }
+        }
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return ended;
+}
+
 struct ProgressPage {
     InstallProgress progress{GetTickCount64()};
     bool dark;
@@ -125,17 +197,18 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
 }
 
 // The progress page is its own overlay window, so its layout lives here rather than in
-// ui-theme.nsh. The brand strip only carries the mark now, so it is drawn at its own
-// aspect ratio: stretching a 600x56 strip into the old 600x196 slot turned the logo into
-// a tall smear. Logo, track and caption are centred as one block.
-static constexpr INT kBrandTop = 166;
+// ui-theme.nsh. The brand image is the full 600x196 lockup (mark + wordmark + tagline, see
+// make-ui-assets.ps1), so it is drawn at its natural size: stacking a separate title label
+// under a logo-only strip is what made this page look cramped on top and empty below.
+// Track and caption sit under the lockup at the same offsets as the wizard pages.
+static constexpr INT kBrandTop = 110;
 static constexpr INT kBrandWidth = 600;
-static constexpr INT kBrandHeight = 56;
+static constexpr INT kBrandHeight = 196;
 static constexpr REAL kTrackX = 64.0f;
-static constexpr REAL kTrackY = 286.0f;
+static constexpr REAL kTrackY = 396.0f;
 static constexpr REAL kTrackWidth = 472.0f;
 static constexpr REAL kTrackHeight = 6.0f;
-static constexpr REAL kCaptionY = 314.0f;
+static constexpr REAL kCaptionY = 420.0f;
 
 static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     if (width <= 0) return;
@@ -184,13 +257,16 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(window, &paint);
         {
-            Bitmap buffer(MulDiv(600, page->dpi, 96), MulDiv(500, page->dpi, 96), PixelFormat32bppPARGB);
+            Bitmap buffer(MulDiv(600, page->dpi, 96), MulDiv(540, page->dpi, 96), PixelFormat32bppPARGB);
             Graphics graphics(&buffer);
             graphics.ScaleTransform(page->dpi / 96.0f, page->dpi / 96.0f);
             graphics.Clear(page->dark ? Color(255, 21, 21, 23) : Color(255, 255, 255, 255));
             graphics.SetSmoothingMode(SmoothingModeAntiAlias);
             graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
             graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
+            // GDI+ defaults to SystemDefault hinting, which renders small CJK glyphs mushy;
+            // grid-fit keeps the caption as crisp as the GDI-drawn wizard labels.
+            graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
             graphics.DrawImage(page->brand, Rect(0, kBrandTop, kBrandWidth, kBrandHeight));
             const int percent = SampleProgress(page, window);
             SolidBrush track(page->dark ? Color(255, 97, 102, 107) : Color(255, 233, 236, 242));
@@ -264,7 +340,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
         delete page->brand; GdiplusShutdown(page->gdiplus); delete page; return nullptr;
     }
     HWND window = CreateWindowExW(0, type.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
-        0, 0, MulDiv(600, dpi, 96), MulDiv(500, dpi, 96), parent, nullptr, module, page);
+        0, 0, MulDiv(600, dpi, 96), MulDiv(540, dpi, 96), parent, nullptr, module, page);
     if (!window) { delete page->brand; GdiplusShutdown(page->gdiplus); delete page; }
     return window;
 }
@@ -311,7 +387,9 @@ extern "C" __declspec(dllexport) HRESULT __cdecl InstallerApplyFrame(HWND window
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                            reinterpret_cast<LPCWSTR>(&FrameProc), &module)) return E_FAIL;
     if (!SetWindowSubclass(window, FrameProc, 1, 0)) return E_FAIL;
-    const int stockControls[] = {1, 2, 3, 1028, 1256, 1034, 1035, 1036, 1037, 1038, 1039};
+    // 1046 is MUI's header bitmap (a 150x57 Static pinned at 0,0). Every page we show is
+    // self-painted, so all it did was paste a white rectangle over the rounded top-left corner.
+    const int stockControls[] = {1, 2, 3, 1028, 1046, 1256, 1034, 1035, 1036, 1037, 1038, 1039};
     for (int id : stockControls) {
         HWND child = GetDlgItem(window, id);
         if (child) {

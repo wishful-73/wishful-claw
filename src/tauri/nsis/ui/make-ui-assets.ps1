@@ -1,18 +1,16 @@
 ﻿# Generates the installer brand artwork used by the custom NSIS UI.
 #
-# The custom pages (src/tauri/nsis/ui/pages.nsh) paint a 600x56 brand strip and
-# load it from $PLUGINSDIR\brand.bmp or brand-dark.bmp, with the -2x variants used
-# when the system DPI exceeds 96. NSD_SetStretchedImage only accepts bitmaps, so the
-# output here is BMP rather than PNG.
+# T-322: layout and artwork follow deepseek-harness (apps/desktop/installer/assets/brand.png)
+# -- one 600x196 block holding the mark, the wordmark and the tagline, instead of a 600x56
+# strip of just the mark. The taller block is what gives the page its vertical rhythm.
 #
-# The strip holds the product mark ONLY. The wordmark and tagline used to be drawn
-# into these bitmaps and always came out soft: a bitmap has one pixel grid, so at
-# 125/150/175% Windows resamples the baked-in glyphs. Text now lives in real static
-# labels (ui-pages.nsh) and is rasterised by GDI at the live DPI, which is sharp at
-# every scale.
+# Sharpness: the wordmark IS baked into these bitmaps, but every draw is done on the 2x canvas
+# and NSD_SetStretchedImage always consumes brand-2x.bmp, so Windows only ever downscales
+# (1200 -> 900 at 150%). Downscaling a 2x raster stays crisp; upscaling a 1x raster is what
+# used to look soft (T-318).
 #
 # Pure ASCII on purpose: Windows PowerShell 5.1 reads a BOM-less UTF-8 script as GBK,
-# which corrupts CJK literals and breaks quote pairing.
+# which corrupts CJK literals and breaks quote pairing. The copy comes from branding-text.json.
 #
 # Usage (from repo root):
 #   powershell -ExecutionPolicy Bypass -File src/tauri/nsis/ui/make-ui-assets.ps1
@@ -31,18 +29,42 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $assets = Join-Path $here 'assets'
 # The real product mark, not a drawn stand-in: the 256px frame of the app icon.
 $logoPath = Join-Path $here '..\..\..\host\assets\icon-256.png'
+$textPath = Join-Path $here '..\branding\branding-text.json'
 
 if (-not (Test-Path -LiteralPath $logoPath)) {
     throw "Missing product logo: $logoPath"
 }
+if (-not (Test-Path -LiteralPath $textPath)) {
+    throw "Missing branding copy: $textPath"
+}
 New-Item -ItemType Directory -Force -Path $assets | Out-Null
+
+# The JSON carries the CJK copy so this script can stay ASCII.
+$copy = Get-Content -LiteralPath $textPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$wordmark = [string]$copy.headerTitle
+$tagline = [string]$copy.sidebarSubtitle
 
 # Drawing the same Image four times keeps one decoded copy for the whole run.
 $script:logo = [System.Drawing.Image]::FromFile((Resolve-Path -LiteralPath $logoPath).Path)
 
-# Light theme canvas matches the window background painted by InstallerControlColors.
+# Logical geometry of the 600x196 block, before the 2x multiplier.
+$BlockWidth = 600
+$BlockHeight = 196
+$MarkSize = 88
+$MarkTop = 26
+$TitleTop = 124
+$TitleHeight = 30
+$TitlePx = 22
+$TagTop = 158
+$TagHeight = 20
+$TagPx = 13
+
 $LightBg = [System.Drawing.Color]::White
 $DarkBg = [System.Drawing.Color]::FromArgb(21, 21, 23)
+$LightInk = [System.Drawing.Color]::FromArgb(27, 30, 36)
+$DarkInk = [System.Drawing.Color]::FromArgb(245, 246, 247)
+$LightMuted = [System.Drawing.Color]::FromArgb(107, 114, 128)
+$DarkMuted = [System.Drawing.Color]::FromArgb(161, 161, 170)
 
 function New-Canvas([int]$width, [int]$height) {
     # 24bpp has no alpha channel: makensis and NsDialogs both reject 32bpp bitmaps.
@@ -53,43 +75,59 @@ function Get-Graphics([System.Drawing.Bitmap]$bitmap) {
     $g = [System.Drawing.Graphics]::FromImage($bitmap)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    # Grayscale antialiasing, not ClearType: subpixel edges survive the later downscale as
+    # coloured fringes.
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
     # The mark is downscaled from 256px; without bicubic the gradient edges get jagged.
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     return $g
 }
 
-# Draws the product mark at the requested size. The mark is the app icon: a rounded
-# gradient square, so it must not be re-drawn as a letter inside a coloured block.
-function Add-BrandMark(
+function Add-CenteredText(
     [System.Drawing.Graphics]$g,
-    [single]$x,
-    [single]$y,
-    [single]$size
+    [string]$text,
+    [single]$scale,
+    [single]$top,
+    [single]$height,
+    [single]$px,
+    [System.Drawing.FontStyle]$style,
+    [System.Drawing.Color]$colour
 ) {
-    $box = New-Object System.Drawing.RectangleF $x, $y, $size, $size
-    $g.DrawImage($script:logo, $box)
+    $font = New-Object System.Drawing.Font 'Microsoft YaHei UI', ($px * $scale), $style, ([System.Drawing.GraphicsUnit]::Pixel)
+    $brush = New-Object System.Drawing.SolidBrush $colour
+    $format = New-Object System.Drawing.StringFormat
+    $format.Alignment = [System.Drawing.StringAlignment]::Center
+    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $rect = New-Object System.Drawing.RectangleF 0, ($top * $scale), ($BlockWidth * $scale), ($height * $scale)
+    $g.DrawString($text, $font, $brush, $rect, $format)
+    $brush.Dispose()
+    $font.Dispose()
+    $format.Dispose()
 }
 
-# Draws the centreed brand strip: the mark only, no baked-in text.
 function Save-Brand(
     [string]$fileName,
     [single]$scale,
     [bool]$dark
 ) {
-    $w = [int](600 * $scale)
-    $mark = 56 * $scale
-    $h = [int]$mark
-    $bitmap = New-Canvas $w $h
+    $bitmap = New-Canvas ([int]($BlockWidth * $scale)) ([int]($BlockHeight * $scale))
     $g = Get-Graphics $bitmap
     $g.Clear($(if ($dark) { $DarkBg } else { $LightBg }))
 
-    Add-BrandMark $g (($w - $mark) / 2) 0 $mark
+    $mark = $MarkSize * $scale
+    $box = New-Object System.Drawing.RectangleF (($BlockWidth * $scale - $mark) / 2), ($MarkTop * $scale), $mark, $mark
+    $g.DrawImage($script:logo, $box)
+
+    Add-CenteredText $g $wordmark $scale $TitleTop $TitleHeight $TitlePx ([System.Drawing.FontStyle]::Bold) `
+        $(if ($dark) { $DarkInk } else { $LightInk })
+    Add-CenteredText $g $tagline $scale $TagTop $TagHeight $TagPx ([System.Drawing.FontStyle]::Regular) `
+        $(if ($dark) { $DarkMuted } else { $LightMuted })
 
     $g.Dispose()
     $out = Join-Path $assets $fileName
     $bitmap.Save($out, [System.Drawing.Imaging.ImageFormat]::Bmp)
     $bitmap.Dispose()
-    Write-Host ("  {0}  {1}x{2}" -f $fileName, $w, $h)
+    Write-Host ("  {0}  {1}x{2}" -f $fileName, $bitmap.Width, $bitmap.Height)
     return $out
 }
 

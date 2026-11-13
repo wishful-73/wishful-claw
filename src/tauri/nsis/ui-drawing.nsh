@@ -25,24 +25,25 @@ Var InstallerEditFrameBitmap
 Function InstallerDrawEditFrame
     System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_WIDTH}, i $InstallerDpi, i 96) i.R7'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_HEIGHT}, i $InstallerDpi, i 96) i.R8'
-    System::Call 'kernel32::MulDiv(i 10, i $InstallerDpi, i 96) i.R3'
+    System::Call 'kernel32::MulDiv(i 12, i $InstallerDpi, i 96) i.R3'
     System::Call 'gdiplus::GdipCreateBitmapFromScan0(i R7, i R8, i 0, i 0x26200A, p 0, *p .R5)'
     System::Call 'gdiplus::GdipGetImageGraphicsContext(p R5, *p .R4)'
+    ; The bitmap is a rectangle but the field is a rounded pill, so the corners have to be
+    ; filled with the page background before the pill goes down.
     System::Call 'gdiplus::GdipGraphicsClear(p R4, i $InstallerBgArgb)'
     System::Call 'gdiplus::GdipSetSmoothingMode(p R4, i 4)'
     IntOp $R7 $R7 - 1
     IntOp $R8 $R8 - 1
     !insertmacro InstallerRoundPath $R6 $R7 $R8 $R3
-    ; Tinted interior first: on a white page a white field has no edge to read as an input.
+    ; T-323: borderless. A 1px outline plus the edit's own edge still read as "a box inside a
+    ; box" no matter how the two colours were matched, so the field is now one soft fill that
+    ; the edit sits in seamlessly.
     System::Call 'gdiplus::GdipCreateSolidFill(i $InstallerField, *p .R1)'
     System::Call 'gdiplus::GdipFillPath(p R4, p R1, p R6)'
-    System::Call 'gdiplus::GdipDeleteBrush(p R1)'
-    System::Call 'gdiplus::GdipCreatePen1(i $InstallerBorder, i 0x40000000, i 2, *p .R1)'
-    System::Call 'gdiplus::GdipDrawPath(p R4, p R1, p R6)'
     System::Call 'gdiplus::GdipCreateHBITMAPFromBitmap(p R5, *p .s, i $InstallerBgArgb)'
     Pop $InstallerEditFrameBitmap
     SendMessage $InstallerEditFrame ${STM_SETIMAGE} ${IMAGE_BITMAP} $InstallerEditFrameBitmap
-    System::Call 'gdiplus::GdipDeletePen(p R1)'
+    System::Call 'gdiplus::GdipDeleteBrush(p R1)'
     System::Call 'gdiplus::GdipDeletePath(p R6)'
     System::Call 'gdiplus::GdipDeleteGraphics(p R4)'
     System::Call 'gdiplus::GdipDisposeImage(p R5)'

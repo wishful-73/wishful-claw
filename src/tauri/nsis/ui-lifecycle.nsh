@@ -93,12 +93,33 @@ Function InstallerProbeAppRunning
     ${EndIf}
 FunctionEnd
 
-; Last-chance guard on the install page: the welcome page already warned and refused to
-; leave, so reaching here with a running copy means it was started in between.
+; T-323: the installer used to stop at "quit from the tray and try again". Now it offers to end
+; the running copy itself: the app and its worker are the only two processes that hold files in
+; $INSTDIR, and both are per-user, so TerminateProcess is safe here.
+Function InstallerConfirmStopApp
+    MessageBox MB_YESNO|MB_ICONQUESTION "$(INSTALLER_RUNNING_STOP)" /SD IDNO IDNO done
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcess(w "$INSTDIR\${MAINBINARYNAME}.exe") i.r0 ?c'
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcess(w "$INSTDIR\worker\${MAINBINARYNAME}-worker.exe") i.r0 ?c'
+    ; The process list needs a moment before the executable handle is really gone.
+    Sleep 800
+    Call InstallerProbeAppRunning
+    done:
+FunctionEnd
+
+; Last-chance guard on the install page: the welcome page already handled it, so reaching here
+; with a running copy means it was started in between.
 Function InstallerCheckAppRunning
     Call InstallerProbeAppRunning
+    ${If} $InstallerAppRunning == 0
+        Return
+    ${EndIf}
+    ${If} $InstallerAppRunning < 0
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_UI_ERROR)" /SD IDOK
+        SetErrorLevel 2
+        Quit
+    ${EndIf}
+    Call InstallerConfirmStopApp
     ${If} $InstallerAppRunning != 0
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_RUNNING)" /SD IDOK
         SetErrorLevel 2
         Quit
     ${EndIf}

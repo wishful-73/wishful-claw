@@ -5,9 +5,52 @@
 
 ---
 
+## 15:40 T-323 安装器四项收口：540 高、去边框、品牌图 1:1、运行中可直接结束
+
+**老大原话**：「1.高度需要收一下 2.安装页面的都不要边框 3.本地优先的AI工作台 这几个字只有进度页面的正常，启动和结束页面都是失真 4.启动安装时，如果正在运行应该是有个停止当前应用选项，而不是让用户自己去关，也不是只有一个提示」。
+
+**① 高度**：`600×600` → `600×540`，整列上移 64（`BRAND_Y 174→110`、`PROGRESS_Y 482→396`、`BUTTON_Y 490→452`、`STATUS_Y 512→420`）。`window-frame.cpp` 的 `kBrandTop` / `kTrackY` / `kCaptionY` 与两处 GDI+ 缓冲区同步改 `540`。
+
+**② 去边框**：`InstallerDrawEditFrame` 从「1px 描边 + 页面底色」改成**实心填充**（亮 `#F2F4F7` / 暗 `#212125`，圆角 12），内缩 12→14、行高 34→44、字号 14。`EM_SETBKGNDCOLOR` 仍然必需：只改 `SetCtlColors` 时 Edit 擦背景用自己缓存的刷子，第一次输入就在填充上刷白条。
+
+**③ 字标失真的真根因找到了**：不是字体、不是 2x 图不够大，是**交给谁缩放**。欢迎页/完成页走 `${NSD_SetStretchedImage}` → stock `SS_BITMAP` 控件，内部 `StretchBlt` 用 `COLORONCOLOR`（最近邻），把 1200 宽压到 900 就掉笔画；进度页走 GDI+ `HighQualityBicubic`，所以只有它清楚。新增 DLL 导出 `InstallerScaleBrand(src,dst,w,h,dpi,dark)`：GDI+ 先把 2x 图 bicubic 缩到设备像素尺寸存成 24bpp BMP，NSIS 侧改 `${NSD_SetImage}` **1:1 贴**，`StretchBlt` 彻底退出链路。亮/暗色先填页面底色，24bpp 不带 alpha 闪不出黑边。
+
+**④ 运行中给「结束它并继续」**：新增 `InstallerConfirmStopApp`（`MB_YESNO|MB_ICONQUESTION`，`/SD IDNO`）。新增 DLL 导出 `InstallerStopProcess(path)`，按**完整路径**匹配（不是按文件名，避免误杀另一份安装），`TerminateProcess` 后 `WaitForSingleObject` 等它真退。两个入口都接：欢迎页点「立即安装」、进度页开跑前最后一道。拒绝时保持原行为（欢迎页留原地提示、进度前 `Quit`）。
+
+**验证**：`build-window-frame.ps1 -Force` → 153088 bytes；`makensis` exit=0；四项逐条眼验（`t323-welcome.png` / `t323-done.png` / `t323-running-2.png` / `t323-running-3.png`）。
+
+**验证踩坑**：验「运行中被结束」不能拿正式版开刀 —— 用 `cmd.exe` 改名叫沙箱里的 `wishful-work.exe` 做替身（判据是完整路径+exe 名，能对上，又碰不到真安装）。且 `SendKeys` 与 `BM_CLICK` 都驱不动那个 MessageBox，**必须真实鼠标事件**（`SetCursorPos` + `LEFTDOWN`/`LEFTUP`）。点「是」后替身进程数归零、安装器继续到完成页，实锤。
+
+**出包**：`node scripts/build-tauri.mjs --bundle --skip-worker` 一次跑通（先清掉残留 `nsis-output.exe`，否则 `os error 32`），`release\WishfulWork-2.0.0-x64-setup.exe` 37.24 MB，用**发布目录里那个包**重开一次首屏眼验，确认带的是新 UI。
+
 ---
 
-## 13:55 T-318 / T-319 安装器首屏字改系统绘制 + 安装位置常显；进度页改读 stock 进度条
+## 14:45 T-322 安装器版式照抄 dsh-harness：600×600 画布 + 600×196 锁图
+
+**老大原话**：「你现在弄出来的还是太丑了，要不还是抄 dsh-harness 彻底点把」。抄之前先量了参考实现（`D:\claw\deepseek-harness\apps\desktop\installer`）：它 `INSTALLER_WINDOW_SIZE 600` 宽高共用（正方），`BRAND_Y 174` / `BRAND_HEIGHT 196` / `PROGRESS_Y 482` / `STATUS_Y 512` / `BUTTON_Y 490`。
+
+**承认方向反了一次。** T-318 把字标做成真静态标签，理由是「字画进位图 150% 缩放会糊」。但 dsh 的 brand 是**一整张 600×196 锁图**（logo + 字 + 标语全在图里）——它不糊是因为出了 2x 版（1200×392），150% 下 1:1 上屏不重采样。我们的问题是「56 矮条 + 下面堆两个 label」，字号配比全靠手调，怎么调都不像设计稿。所以字标回位图，但必须是 2x。
+
+**画布 600×500 → 600×600**（宽高同值），品牌区 56 → 196，轨道 286 → 482，状态文字 314 → 512，与 dsh 逐项对齐。`INSTALLER_FIELD_ARGB` / `Var InstallerField` 一并删掉：新输入框是白底 + 1px 描边，T-320 的「框底」概念作废。
+
+**进度页（`window-frame.cpp`）跟着改**：`kBrandTop 174` / `kBrandHeight 196` / `kTrackY 482` / `kCaptionY 512`，缓冲区也从 `500` 抬到 `600`——否则新品牌图下半截被裁。文案字体 14px 并加 `TextRenderingHintAntiAliasGridFit`：GDI+ 默认 `SystemDefault` hinting 中文小字发糊，这是「文字失真」在进度页上的那一半。
+
+**截图工具踩的三个坑（写进文档了）**：① `PrintWindow(PW_RENDERFULLCONTENT)` **画不出进度页**——它是子窗口，只处理 `WM_PAINT` 不处理 `WM_PRINTCLIENT`；② `CopyFromScreen` 能拿到，但必须先 `SetWindowPos(HWND_TOPMOST)` + `BringWindowToTop`，否则截到挡在前面的微信；③ `IsVisible` 不是 user32 导出名（是 `IsWindowVisible`），`Add-Type` 里写错导致整个 P/Invoke 类编译失败、症状是「TypeNotFound」而不是「函数找不到」。
+
+**验证**：`build-window-frame.ps1` → 152576 bytes；`makensis` exit=0（5 条老 warning）；截图欢迎页 / 进度页都干净。**余账**：94% 停约 6 秒（87 MB `sidecar\node.exe` 解压时 stock 进度条不动），未做「无进展平滑爬行」——那是对真实进度撒谎。
+
+---
+## 14:30 T-320 / T-321 输入框里嵌白方块 + 左上角白块盖圆角
+
+**老大原话**：「最大的问题是输入框。你看不到么」。图里两处：灰圆角框里嵌一块**纯白方角**，右侧还多一截灰；左上角贴着一块白方块压在圆角上。
+
+**输入框（T-320）**：几何是对的（外框 `96,438 576×57`，Edit `117,452 534×28`，左右各缩 21），问题是**颜色**——Edit 走通用宏刷成纯白 `FFFFFF`，框底是 `#F2F4F7`。白方角坐进灰圆角，怎么算内缩都会破角。新增 `InstallerFieldColors`：背景跟框同色 + 一条 `EM_SETBKGNDCOLOR`（只改 `SetCtlColors` 不够，Windows 擦背景用自己缓存的刷子）。`EM_SETBKGNDCOLOR` 由 `WinMessages.nsh` 提供，自己 `!define` 直接 already defined 报错。
+
+**左上角白块（T-321）**：窗口树里 `id=1046 rect=0,0 225×79 SS_BITMAP parent=主对话框` = MUI 的 header 位图（`branding\header.bmp` 150×57，**整张纯白**）。我们三页全是自绘，它只剩副作用。删掉 `MUI_HEADERIMAGE` 定义**不够**（控件照建），真正生效的是把 `1046` 补进 `stockControls` 白名单。
+
+**顺带**：探针 `GetWindow($h,4)` 是 `GW_OWNER`，一直打成 `parent=0x0`，改用 `GetParent` 才看出 1046 挂主对话框；补 `GetDlgCtrlID` 才不用靠尺寸猜。新探针 `probe-welcome-shot.ps1` 用 `PrintWindow(PW_RENDERFULLCONTENT)`，不再把桌面残影拍进来。
+
+---
 
 **两条来自老大的原话**：「文字还是失真」「点击选择安装位置后才出来输入框和选择，我希望直接就是出来安装位置 + 文字按钮『更改位置』，输入框能不能美化一下」。**第三条是自查发现的**：点「立即安装」后叠加层一直「正在准备安装… 1%」，而文件其实在落盘、安装也会成功。
 

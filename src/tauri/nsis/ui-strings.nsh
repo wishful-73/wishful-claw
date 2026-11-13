@@ -1,4 +1,4 @@
-﻿; NSIS owns installer localization independently of the Electron application locale.
+; NSIS owns installer localization independently of the Electron application locale.
 LangString INSTALLER_INSTALL ${LANG_SIMPCHINESE} "立即安装"
 LangString INSTALLER_FINISH ${LANG_SIMPCHINESE} "完成"
 LangString INSTALLER_NATIVE_PROGRESS ${LANG_SIMPCHINESE} "正在准备安装… %d%%"
@@ -16,7 +16,8 @@ LangString INSTALLER_LAUNCH_FAILED ${LANG_SIMPCHINESE} "无法启动 WishfulWork
 LangString INSTALLER_UI_ERROR ${LANG_SIMPCHINESE} "无法初始化安装窗口，请关闭后重试。"
 LangString INSTALLER_THEME_ERROR ${LANG_SIMPCHINESE} "主题参数须为 /THEME=auto、/THEME=light 或 /THEME=dark。"
 LangString INSTALLER_FAILED ${LANG_SIMPCHINESE} "安装未完成，请关闭安装程序后重试。如仍然失败，请重新下载安装包。"
-LangString INSTALLER_RUNNING ${LANG_SIMPCHINESE} "WishfulWork 正在运行，请先在系统托盘中退出应用后重试。"
+LangString INSTALLER_RUNNING ${LANG_SIMPCHINESE} "WishfulWork 正在运行，点击「立即安装」会先结束正在运行的实例。"
+LangString INSTALLER_RUNNING_STOP ${LANG_SIMPCHINESE} "检测到 WishfulWork 正在运行。是否结束正在运行的实例并继续安装？"
 LangString INSTALLER_PATH_INVALID ${LANG_SIMPCHINESE} "请选择本地磁盘上的完整文件夹路径，不能使用磁盘根目录、系统目录、链接目录或包含特殊字符的路径。"
 LangString INSTALLER_PATH_OWNERSHIP ${LANG_SIMPCHINESE} "请选择空文件夹，或 WishfulWork 原来的安装目录。"
 LangString INSTALLER_PATH_WRITABLE ${LANG_SIMPCHINESE} "无法写入此位置。请选择当前用户可写入的文件夹；安装程序不会申请管理员权限。"

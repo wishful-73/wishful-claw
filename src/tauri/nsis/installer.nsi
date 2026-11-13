@@ -179,21 +179,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !endif
 
 ; Enable header images for installer and uninstaller pages when either image is configured.
-!if "${HEADERIMAGE}" != ""
-  !define MUI_HEADERIMAGE
-!else if "${UNINSTALLERHEADERIMAGE}" != ""
-  !define MUI_HEADERIMAGE
-!endif
-
-; Installer header image
-!if "${HEADERIMAGE}" != ""
-  !define MUI_HEADERIMAGE_BITMAP "${HEADERIMAGE}"
-!endif
-
-; Uninstaller header image
-!if "${UNINSTALLERHEADERIMAGE}" != ""
-  !define MUI_HEADERIMAGE_UNBITMAP "${UNINSTALLERHEADERIMAGE}"
-!endif
+; T-321: not wired up. MUI_HEADERIMAGE creates a 150x57 Static at (0,0) on every page; the
+; welcome / finish / progress pages are painted by us, so it survived only as a white rectangle
+; covering the window's rounded top-left corner. branding\header.bmp is a blank white bitmap,
+; so dropping it loses nothing.
 
 ; Uninstaller icon
 !if "${UNINSTALLERICON}" != ""

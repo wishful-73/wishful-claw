@@ -13,9 +13,6 @@ Var InstallerButton
 Var InstallerStatus
 Var InstallerFont
 Var InstallerSmallFont
-Var InstallerTitleFont
-Var InstallerTitle
-Var InstallerSubtitle
 Var InstallerEdit
 Var InstallerEditFrame
 Var InstallerBrowse
@@ -49,7 +46,6 @@ Function InstallerCreate
     !insertmacro InstallerControlColors $InstallerDialog
     !insertmacro InstallerPixelFont $InstallerFont ${INSTALLER_BUTTON_FONT_SIZE} 500
     !insertmacro InstallerPixelFont $InstallerSmallFont ${INSTALLER_STATUS_FONT_SIZE} 400
-    !insertmacro InstallerPixelFont $InstallerTitleFont ${INSTALLER_TITLE_FONT_SIZE} 600
     System::Call '*(i 1, p 0, i 0, i 0) p.r0'
     System::Call 'gdiplus::GdiplusStartup(*p .r1, p r0, p 0) i.r2'
     StrCpy $InstallerGdiToken $1
@@ -80,30 +76,24 @@ Function InstallerCreate
     ${NSD_CreateBitmap} 0 0 0 0 ""
     Pop $4
     !insertmacro InstallerPlace $4 0 ${INSTALLER_BRAND_Y} ${INSTALLER_WINDOW_WIDTH} ${INSTALLER_BRAND_HEIGHT}
-    ; Always hand NSIS the 2x artwork: the control lives in device pixels, so at 96 DPI the
-    ; 1200px source is halved and at 150% it lands on 900 exactly.
+    ; Always hand NSIS the 2x artwork; the scaled copy below is what actually gets shown.
     StrCpy $5 "brand-2x"
     ${If} $InstallerTheme == "dark"
         StrCpy $5 "brand-dark-2x"
     ${EndIf}
-    ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5.bmp" $InstallerImage
-
-    ; Wordmark and tagline are real labels, not pixels baked into the bitmap above: a bitmap
-    ; has one pixel grid, so Windows resampled the glyphs at any DPI above 100% and the text
-    ; always looked soft. Static labels are rasterised by GDI at the live DPI.
-    ${NSD_CreateLabel} 0 0 0 0 "$(INSTALLER_TITLE)"
-    Pop $InstallerTitle
-    !insertmacro InstallerPlace $InstallerTitle 0 ${INSTALLER_TITLE_Y} ${INSTALLER_WINDOW_WIDTH} ${INSTALLER_TITLE_HEIGHT}
-    ${NSD_AddStyle} $InstallerTitle ${SS_CENTER}
-    SendMessage $InstallerTitle ${WM_SETFONT} $InstallerTitleFont 1
-    !insertmacro InstallerControlColors $InstallerTitle
-
-    ${NSD_CreateLabel} 0 0 0 0 "$(INSTALLER_SUBTITLE)"
-    Pop $InstallerSubtitle
-    !insertmacro InstallerPlace $InstallerSubtitle 0 ${INSTALLER_SUBTITLE_Y} ${INSTALLER_WINDOW_WIDTH} ${INSTALLER_SUBTITLE_HEIGHT}
-    ${NSD_AddStyle} $InstallerSubtitle ${SS_CENTER}
-    SendMessage $InstallerSubtitle ${WM_SETFONT} $InstallerSmallFont 1
-    !insertmacro InstallerControlColors $InstallerSubtitle
+    ; T-322: the wordmark and tagline live inside the brand bitmap again, the way
+    ; deepseek-harness does it, so the 196px block reads as one centred object instead of
+    ; a small mark with oversized labels stacked under it.
+    ; T-323: NSD_SetStretchedImage hands the bitmap to a stock SS_BITMAP control, which
+    ; scales it with COLORONCOLOR (nearest neighbour) -- that is why the wordmark on the
+    ; welcome and finish pages looked blurry while the progress page (GDI+ bicubic) was
+    ; crisp. Resample to the exact device size once, then blit 1:1.
+    StrCpy $6 0
+    ${If} $InstallerTheme == "dark"
+        StrCpy $6 1
+    ${EndIf}
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerScaleBrand(w "$PLUGINSDIR\$5.bmp", w "$PLUGINSDIR\brand-fit.bmp", i ${INSTALLER_WINDOW_WIDTH}, i ${INSTALLER_BRAND_HEIGHT}, i $InstallerDpi, i r6) ?c'
+    ${NSD_SetImage} $4 "$PLUGINSDIR\brand-fit.bmp" $InstallerImage
 
     ${NSD_CreateLabel} 0 0 0 0 ""
     Pop $InstallerStatus
@@ -151,7 +141,15 @@ Function InstallerCreate
     System::Call 'user32::MoveWindow(p $InstallerEdit, i r0, i r1, i r2, i r7, i 1)'
     System::Call 'user32::SetWindowPos(p $InstallerEdit, p 0, i 0, i 0, i 0, i 0, i 0x33)'
     SendMessage $InstallerEdit ${EM_SETLIMITTEXT} 180 0
-    !insertmacro InstallerControlColors $InstallerEdit
+    !insertmacro InstallerFieldColors $InstallerEdit
+    ; SetCtlColors only changes the text/background brushes for painting; the edit erases
+    ; itself with a brush it cached at creation, so the fill has to be set separately or the
+    ; first keystroke paints a white stripe inside the grey pill.
+    ${If} $InstallerTheme == "dark"
+        SendMessage $InstallerEdit ${EM_SETBKGNDCOLOR} 0 0x252521
+    ${Else}
+        SendMessage $InstallerEdit ${EM_SETBKGNDCOLOR} 0 0xF7F4F2
+    ${EndIf}
     ${NSD_OnChange} $InstallerEdit InstallerPathChanged
     ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_CHANGE_PATH)"
     Pop $InstallerBrowse
@@ -174,7 +172,10 @@ Function InstallerCreate
     System::Call 'user32::ReleaseDC(p $InstallerLaunch, p r4)'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_BOX}, i $InstallerDpi, i 96) i.r2'
     IntOp $2 $2 + $7
-    IntOp $0 ${INSTALLER_WINDOW_WIDTH} - $2
+    ; Centre on the physical width: $2 above is already device pixels, so subtracting the
+    ; logical constant put the row off-centre at 125% and above.
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_WINDOW_WIDTH}, i $InstallerDpi, i 96) i.R0'
+    IntOp $0 $R0 - $2
     IntOp $0 $0 / 2
     System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_Y}, i $InstallerDpi, i 96) i.r1'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_HEIGHT}, i $InstallerDpi, i 96) i.r3'
@@ -260,12 +261,15 @@ Function InstallerWelcomeLeave
         Call InstallerShowNotice
         Abort
     ${EndIf}
-    ; Re-probe here so a copy started after the page opened still blocks the install
-    ; instead of failing on top of locked files.
+    ; Re-probe here so a copy started after the page opened still gets handled instead of
+    ; failing on top of locked files.
     Call InstallerProbeAppRunning
     ${If} $InstallerAppRunning != 0
-        Call InstallerShowRunningNotice
-        Abort
+        Call InstallerConfirmStopApp
+        ${If} $InstallerAppRunning != 0
+            Call InstallerShowRunningNotice
+            Abort
+        ${EndIf}
     ${EndIf}
 FunctionEnd
 

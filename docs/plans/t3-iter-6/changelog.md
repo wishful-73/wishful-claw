@@ -17,7 +17,7 @@
 
 **④ 运行中给「结束它并继续」**：新增 `InstallerConfirmStopApp`（`MB_YESNO|MB_ICONQUESTION`，`/SD IDNO`）。新增 DLL 导出 `InstallerStopProcess(path)`，按**完整路径**匹配（不是按文件名，避免误杀另一份安装），`TerminateProcess` 后 `WaitForSingleObject` 等它真退。两个入口都接：欢迎页点「立即安装」、进度页开跑前最后一道。拒绝时保持原行为（欢迎页留原地提示、进度前 `Quit`）。
 
-**验证**：`build-window-frame.ps1 -Force` → 153088 bytes；`makensis` exit=0；四项逐条眼验（`t323-welcome.png` / `t323-done.png` / `t323-running-2.png` / `t323-running-3.png`）。
+**验证（自测，等兄弟装机验收）**：`build-window-frame.ps1 -Force` → 153088 bytes；`makensis` exit=0；四项逐条在沙箱里自测（`t323-welcome.png` / `t323-done.png` / `t323-running-2.png` / `t323-running-3.png`）。
 
 **验证踩坑**：验「运行中被结束」不能拿正式版开刀 —— 用 `cmd.exe` 改名叫沙箱里的 `wishful-work.exe` 做替身（判据是完整路径+exe 名，能对上，又碰不到真安装）。且 `SendKeys` 与 `BM_CLICK` 都驱不动那个 MessageBox，**必须真实鼠标事件**（`SetCursorPos` + `LEFTDOWN`/`LEFTUP`）。点「是」后替身进程数归零、安装器继续到完成页，实锤。
 

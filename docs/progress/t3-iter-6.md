@@ -41,7 +41,7 @@
 | [T-320](../plans/t3-iter-6/requirements/T-320.md) | 路径输入框：浅灰圆角框里嵌一块纯白方角 | ✅ 已修（Edit 背景跟框同色 + `EM_SETBKGNDCOLOR`） |
 | [T-321](../plans/t3-iter-6/requirements/T-321.md) | 左上角白块盖住圆角：MUI header 位图控件 id=1046 没人管 | ✅ 已修（补进 `stockControls` 白名单） |
 | [T-322](../plans/t3-iter-6/requirements/T-322.md) | 安装器版式照抄 dsh-harness：600×600 画布 + 600×196 锁图 + 进度页跟随 | ✅ 已修（欢迎页/进度页截图确认；94% 停 6 秒留账） |
-| [T-323](../plans/t3-iter-6/requirements/T-323.md) | 安装器四项：540 高 / 去边框 / 品牌图 1:1 / 运行中可直接结束 | ✅ 已修（四项眼验通过，2026-11-13 15:40） |
+| [T-323](../plans/t3-iter-6/requirements/T-323.md) | 安装器四项：540 高 / 去边框 / 品牌图 1:1 / 运行中可直接结束 | 🔧 已改 · **待兄弟验收**（自测四项通过，2026-11-13 15:40） |
 | [T-324](../plans/t3-iter-6/requirements/T-324.md) | `build-tauri --bundle` 报 `os error 32`，安装器只能手动 makensis | 📝 已登记 · 成因已定位，待加 `--nsis-only` |
 
 ## 相关提交

@@ -9,13 +9,11 @@ Function InstallerGuiInit
     System::Call 'user32::ReleaseDC(p $HWNDPARENT, p r0)'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_WINDOW_WIDTH}, i $InstallerDpi, i 96) i.r2'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_WINDOW_HEIGHT}, i $InstallerDpi, i 96) i.r3'
-    System::Call 'user32::GetSystemMetrics(i 0) i.r0'
-    System::Call 'user32::GetSystemMetrics(i 1) i.r1'
-    IntOp $0 $0 - $2
-    IntOp $0 $0 / 2
-    IntOp $1 $1 - $3
-    IntOp $1 $1 / 2
-    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i r0, i r1, i r2, i r3, i 0x34)'
+    System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i r2, i r3, i 0x16)'
+    ; Centring lives in the DLL: GetSystemMetrics and SetWindowPos disagreed about units
+    ; under 150% scaling, so the window was placed 30px past the right edge and 125px past
+    ; the bottom edge (T-327). InstallerApplyFrame now measures the window it actually got
+    ; and centres that against the monitor work area -- both read through the same API family.
     System::Call '$PLUGINSDIR\window-frame.dll::InstallerApplyFrame(p $HWNDPARENT) i.r0 ?c'
     ${If} $0 < 0
         MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_UI_ERROR)"

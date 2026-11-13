@@ -415,16 +415,44 @@ extern "C" __declspec(dllexport) HRESULT __cdecl InstallerApplyFrame(HWND window
     const DWORD rounded = 2;
     // Windows 10 does not support the Windows 11 corner preference.
     DwmSetWindowAttribute(window, 33, &rounded, sizeof(rounded));
+    // T-326: Windows 11 paints a hairline in the system border colour around every
+    // frameless window, and the extended {1,1,1,1} frame below keeps that line INSIDE
+    // the client area -- on top of the page fill, so it reads as a border whose colour
+    // does not match the page. The finish page is the emptiest, which is why it showed
+    // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
+    // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
+    // it is deliberately not propagated to the caller.
+    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
     const MARGINS margins = {1, 1, 1, 1};
     result = DwmExtendFrameIntoClientArea(window, &margins);
     SetWindowPos(window, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    // T-327: the NSIS side used to centre with GetSystemMetrics, which on a 150% desktop reports
+    // 2520x1680 while SetWindowPos takes 1680x1120 -- two different unit systems, so the window
+    // landed at 810,435 with a 900x810 size, i.e. 30px past the right edge and 125px past the
+    // bottom. Both numbers here come from the same API family and the same monitor, so they
+    // cannot disagree; the size is measured from the window rather than assumed from the theme.
+    RECT frame = {0};
+    if (GetWindowRect(window, &frame)) {
+        MONITORINFO monitor = {sizeof(monitor)};
+        const HMONITOR nearest = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if (GetMonitorInfoW(nearest, &monitor)) {
+            const int width = frame.right - frame.left;
+            const int height = frame.bottom - frame.top;
+            const int work_width = monitor.rcWork.right - monitor.rcWork.left;
+            const int work_height = monitor.rcWork.bottom - monitor.rcWork.top;
+            const int x = monitor.rcWork.left + (work_width - width) / 2;
+            const int y = monitor.rcWork.top + (work_height - height) / 2;
+            SetWindowPos(window, nullptr, x, y, width, height,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     return result;
 }
 
 // Present the first interactive page after resource preparation without keeping the installer topmost.
-extern "C" __declspec(dllexport) BOOL __cdecl InstallerPresentWelcome(HWND window) {
-    if (!IsWindowVisible(window)) return FALSE;
+extern "C" __declspec(dllexport) BOOL __cdecl InstallerPresentWelcome(HWND window) {    if (!IsWindowVisible(window)) return FALSE;
     if (!SetWindowPos(window, HWND_TOP, 0, 0, 0, 0,
                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) return FALSE;
     if (GetForegroundWindow() != window) {

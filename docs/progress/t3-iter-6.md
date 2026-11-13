@@ -44,6 +44,8 @@
 | [T-323](../plans/t3-iter-6/requirements/T-323.md) | 安装器四项：540 高 / 去边框 / 品牌图 1:1 / 运行中可直接结束 | 🔧 已改 · **待兄弟验收**（自测四项通过，2026-11-13 15:40） |
 | [T-324](../plans/t3-iter-6/requirements/T-324.md) | `build-tauri --bundle` 报 `os error 32`，安装器只能手动 makensis | 📝 已登记 · 成因已定位，待加 `--nsis-only` |
 | [T-325](../plans/t3-iter-6/requirements/T-325.md) | 安装器三页文案各不相同：标语从位图里拿出来逐页绘制 | 🔧 已改 · **待兄弟验收**（三页截图各不相同，2026-11-13 17:40） |
+| [T-326](../plans/t3-iter-6/requirements/T-326.md) | 安装器窗口仍有 1px 边框：DWM 边框色压在页面白底上 | ✅ 已修 · 已验证（before/after 逐像素比对，灰带消失、阴影圆角保留） |
+| [T-327](../plans/t3-iter-6/requirements/T-327.md) | 安装器窗口跑出屏幕：居中用了两套坐标系 | ✅ 已修 · 已验证（`centred=True fully-on-screen=True`） |
 
 ## 相关提交
 

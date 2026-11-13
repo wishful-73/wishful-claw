@@ -5,6 +5,43 @@
 
 ---
 
+## 19:05 T-326 / T-327 安装器：去掉窗口 1px 边框 + 修好居中跑出屏幕
+
+**老大原话**：「边框目前看着还是不安逸，要是能去掉就好了，特别是安装完成页面，边框跟内部的有差异看着非常别扭」。
+
+**T-326 根因**：页面本身没有描边。`InstallerApplyFrame` 的 `DwmExtendFrameIntoClientArea`
+用 `MARGINS{1,1,1,1}` 把 frame 压进客户区（去掉它阴影就没了），再叠 Win11 默认的
+`DWMWA_BORDER_COLOR`，两层都用系统边框色 —— 就是那道线。改一行：
+`DwmSetWindowAttribute(window, 34, &DWMWA_COLOR_NONE, 4)`。阴影、圆角、`margins` 全不动。
+
+**为什么 T-325 及更早的截图看不见它**：`PrintWindow` 抓的是客户区，DWM 画的边框从来不进图。
+这次改用桌面抓帧（`CopyFromScreen`，窗口外多抓 24px）才看见。before/after 逐像素比对：
+左边 `#343537`、上边 `#B1B3B5` 的灰带 → 纯白，`x≤23`（窗口外）仍是桌面底色。
+
+**T-327：截图时发现的连带 bug**。窗口落在 `810,399 · 900×810`，看着像越界，其实是
+`GetSystemMetrics`（物理 2520×1608）和 `MulDiv`（`GetDeviceCaps` 太早返回 96 ⇒ 尺寸停在逻辑
+600×540）两套单位混算。居中整段从 `ui-lifecycle.nsh` 挪进 `InstallerApplyFrame`：
+尺寸用 `GetWindowRect` 实测，基准用 `MonitorFromWindow` + `GetMonitorInfo` 的 `rcWork`，
+同一套 API 体系，不可能再打架。
+
+**验证**（新探针 `probe-window-rect.ps1`，只读位置不挪窗口）：
+
+```
+window  = 810,399  900x810
+work    = 0,0      2520x1608
+margins left=810 right=810 top=399 bottom=399
+centred=True fully-on-screen=True
+```
+
+**踩的坑（记下来别再犯）**：
+- `SetForegroundWindow` 有前台锁，靠它 + 真实鼠标点击推不动安装器 —— 两次都卡在
+  欢迎页、沙箱 0 文件。改成直接给父窗口发 `WM_NOTIFY_OUTER_NEXT(0x0408)` wParam=1，
+  等价于点「立即安装」，且照样走页面 leave 回调。
+- 抓图前必须 `SetWindowPos(HWND_TOPMOST)`，否则 `CopyFromScreen` 抓到的是压在下面的开始菜单。
+- 不能用 `probe-finish-nomouse.ps1` 报的 `window 60,60` 当结论 —— 它自己会把窗口挪去截图。
+
+**产物**：`release\WishfulWork-2.0.0-x64-setup.exe` = **39,039,547 B**（19:05:10，含 T-326+T-327）。
+
 ## 17:40 T-325 安装器三页文案各不相同：标语从位图里拿出来逐页绘制
 
 **老大原话**：「启动页 进度页 完成页，每页的词都是一样的，可以去官网找点词嘛。。又不是没有可以描述的」「https://www.wishful-claw.work/ 这是我们自己的官网」。也问了「为什么一定要画图呢，毕竟我这个就是加文字呀」——问得对，标语本来就不该在图里。

@@ -7,6 +7,42 @@
 
 ---
 
+## 13:55 T-318 / T-319 安装器首屏字改系统绘制 + 安装位置常显；进度页改读 stock 进度条
+
+**两条来自老大的原话**：「文字还是失真」「点击选择安装位置后才出来输入框和选择，我希望直接就是出来安装位置 + 文字按钮『更改位置』，输入框能不能美化一下」。**第三条是自查发现的**：点「立即安装」后叠加层一直「正在准备安装… 1%」，而文件其实在落盘、安装也会成功。
+
+**文字失真的根因不是字体，是「字画进位图」。** `make-ui-assets.ps1` 之前把 `WishfulWork` 和标语用 `TextRenderingHint::ClearTypeGridFit` 合成进 `brand.bmp`，一张 600×196 的品牌条。位图只有一套像素栅格，125%/150% 缩放时 Windows 重采样整张图，字形边缘就糊。改法：**位图只留 logo**（600×56 / 1200×112），标题与标语改成 `${NSD_CreateLabel}` 真静态标签，由 GDI 按实时 DPI 栅格化。30 行绘图代码删掉，问题消失。
+
+**安装位置从「二级步骤」变常显。** 删掉 `$InstallerChoose` / `$InstallerExpanded` / `InstallerExpandPath` 和 `InstallerPaintButton` 里那个分支，`$InstallerBrowse` 直接是文字链接「更改位置」，路径框永远在页面上。输入框不再是裸 `CreateText`：`InstallerDrawEditFrame` 画离屏位图（圆角 10 + 1px 描边 + `0xFFF2F4F7` 底），编辑框内缩 14px 塞进框里。
+
+**顺手修掉 GDI 颜色 R/B 互换**：`SetTextColor` 要 COLORREF（`0x00BBGGRR`），之前传 ARGB，橙 `#EA580C` 被画成蓝。新增 `INSTALLER_PRIMARY_COLORREF 0x0C58EA`；另把启动勾选框那三处字面量（`42/339/32`）收成宏，`$InstallerField` 亮色分支改回读 `INSTALLER_FIELD_ARGB`。
+
+**1% 是读了一个永远没人写的属性。** `ProgressProc` 只读 `HarnessInstaller.Stage` / `HarnessInstaller.ExtractProgress`，但全仓 `SetPropW` 只有 `HarnessInstaller.Ready`（`ui-lifecycle.nsh:71`、`ui-pages.nsh:193`）—— 那两个属性零写入方，于是恒 0，进度钉在建制时的 1%，直到 `InstallerFinishProgress` 直接跳完成。改成 `SampleProgress()`：先读属性，为 0 时退到 **`PBM_GETPOS` 读 stock 进度条**（`page->bar = source`）。另外 `WM_TIMER` 从「每 16 ms 无条件 `InvalidateRect`」改成 33 ms 且**只在 percent/caption 变化时重绘**，600×500 的 GDI+ 缓冲不再每秒画 60 次。模块加 `GET_MODULE_HANDLE_EX_FLAG_PIN`（NSIS 每次插件调用后卸载 DLL，窗口还活着，类不能比代码活得久）。进度条填色改品牌橙，1% 时不再是个黑疙瘩。
+
+**验证**（`probe-final-verify.ps1`，真鼠标点按钮 + 沙箱 `/D=`，包是 `release/WishfulWork-2.0.0-x64-setup.exe` 38 992 598 B @13:45）：
+
+```
+shot final-1-welcome.png 900x750        ← 150% DPI，logo 居中、标题/标语锐利、路径框常显、更改位置、立即安装
+click attempt 1: left welcome=True
+t=1500ms overlay=True caption='正在解压文件… 94%'   ← shot final-2-progress-1500ms.png：橙色进度轨 94%
+t=6000ms overlay=True caption='正在解压文件… 94%'
+（完成页）clicked finish → exit code=0
+installed files=53 mb=133 exe=True
+```
+
+全程 **7–8 秒**（133 MB / 53 文件），比「卡一分钟」快一个量级。
+
+**踩的坑（三个，都值得记）**：
+
+1. **安装器 include 目录是全局的**（`%LOCALAPPDATA%\tauri\NSIS\Include`），`build-tauri.mjs` 在 `tauri build` **之前**就拷过去。本轮先 `makensis` 再改 nsh，差点让包和源码不一致 —— 改完 nsh 必须重跑整条 bundle。
+2. **探测脚本不声明 DPI 感知 = 坐标全错**：150% 下 900×750 的窗口报 600×500，`PrintWindow` 把整窗塞进 600×500 的 DC，控件位置全偏，我一度以为 logo 没居中。
+3. **`PrintWindow` 不合成部分 Static 标签**：标题/标语在窗口树里 `vis=True`、rect 正确，截图里却是空白，害我以为标签没建出来。真相要用 `CopyFromScreen`（前景窗口）拍才有。
+4. 附带：`GetClassNameW` 在本机 PowerShell 探测里对部分窗口返回空串，按类名找 `HarnessInstallerProgress` 永远找不到，改按窗口文本判断立刻对上。
+
+**沙箱装完要清注册表**：沙箱只重定向 `LOCALAPPDATA`，`HKCU\…\Uninstall\WishfulWork` 会被写成 `D:\temp\ww-*`，不清掉下次安装器默认目录就跑到临时目录去。本轮清过一次。
+
+**没做**：94% 会停约 6 s（stock 条按 `File` 逐条推进，最后那个 87 MB 的 `sidecar\node.exe` 期间不动）。想更平滑要解析 stock 详情行里的逐块百分比，全程才 7 s，不值当。
+
 ## 12:05 T-317 安装器 600×500 收口 + 修掉「正在运行」恒误报
 
 **老大拿包实测回了三句**：「高度有点太高了，页面显得有点空旷」「原来的在运行中的提示还是默认行为，并且是在进度页才出来，理论上首个页面就该出来」「一直在弹窗，实际上并没有运行啊」。

@@ -1,4 +1,4 @@
-﻿// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
+// Keeps the DWM frame and shadow while the NSIS page owns the entire client area.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define UNICODE
@@ -89,8 +89,29 @@ struct ProgressPage {
     UINT dpi;
     ULONG_PTR gdiplus;
     Image* brand;
+    HWND bar;
     WCHAR captions[5][128];
+    // Repaint only when the painted state actually moves: the GDI+ buffer is 600x500 at 96 DPI
+    // and redrawing it 60 times a second bought nothing while the percent was pinned anyway.
+    int paintedPercent = -1;
+    int paintedStage = -1;
 };
+
+// Samples the stock progress bar, which NSIS already drives from the archive it extracts.
+// Nothing ever writes a stage/extract property, so reading only those left the overlay frozen
+// on "preparing 1%" for the whole install while the files were landing on disk.
+static int SampleProgress(ProgressPage* page, HWND window) {
+    HWND parent = GetParent(window);
+    int stage = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(parent, L"HarnessInstaller.Stage")));
+    int raw = static_cast<int>(reinterpret_cast<UINT_PTR>(GetPropW(parent, L"HarnessInstaller.ExtractProgress")));
+    if (raw <= 0 && page->bar && IsWindow(page->bar)) {
+        // PBM_GETPOS; the stock bar is hidden with its page but still tracks extraction.
+        raw = static_cast<int>(SendMessageW(page->bar, 0x0408, 0, 0));
+        if (raw > 0 && stage == 0) stage = 1;
+    }
+    page->progress.Advance(stage, raw / 100.0, GetTickCount64());
+    return static_cast<int>(page->progress.value);
+}
 
 // NSIS shows its page after MUI's SHOW callback; keep its controls off screen.
 static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
@@ -103,14 +124,29 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
     return DefSubclassProc(window, message, wparam, lparam);
 }
 
+// The progress page is its own overlay window, so its layout lives here rather than in
+// ui-theme.nsh. The brand strip only carries the mark now, so it is drawn at its own
+// aspect ratio: stretching a 600x56 strip into the old 600x196 slot turned the logo into
+// a tall smear. Logo, track and caption are centred as one block.
+static constexpr INT kBrandTop = 166;
+static constexpr INT kBrandWidth = 600;
+static constexpr INT kBrandHeight = 56;
+static constexpr REAL kTrackX = 64.0f;
+static constexpr REAL kTrackY = 286.0f;
+static constexpr REAL kTrackWidth = 472.0f;
+static constexpr REAL kTrackHeight = 6.0f;
+static constexpr REAL kCaptionY = 314.0f;
+
 static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     if (width <= 0) return;
-    if (width < 4) { graphics.FillRectangle(&brush, 64.0f, 380.0f, width, 6.0f); return; }
+    // Anything under the corner diameter renders as a rectangular stub, which reads as a
+    // glitch next to the rounded track. Keep a minimum pill instead.
+    if (width < kTrackHeight) width = kTrackHeight;
     GraphicsPath path;
-    path.AddArc(64.0f, 380.0f, 4.0f, 4.0f, 180.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 380.0f, 4.0f, 4.0f, 270.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 382.0f, 4.0f, 4.0f, 0.0f, 90.0f);
-    path.AddArc(64.0f, 382.0f, 4.0f, 4.0f, 90.0f, 90.0f);
+    path.AddArc(kTrackX, kTrackY, kTrackHeight, kTrackHeight, 180.0f, 90.0f);
+    path.AddArc(kTrackX + width - kTrackHeight, kTrackY, kTrackHeight, kTrackHeight, 270.0f, 90.0f);
+    path.AddArc(kTrackX + width - kTrackHeight, kTrackY + kTrackHeight / 2, kTrackHeight, kTrackHeight, 0.0f, 90.0f);
+    path.AddArc(kTrackX, kTrackY + kTrackHeight / 2, kTrackHeight, kTrackHeight, 90.0f, 90.0f);
     path.CloseFigure();
     graphics.FillPath(&brush, &path);
 }
@@ -120,10 +156,19 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
     if (message == WM_CREATE) {
         page = static_cast<ProgressPage*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(page));
-        SetTimer(window, 1, 16, nullptr);
+        SetTimer(window, 1, 33, nullptr);
     }
     if (message == WM_ERASEBKGND) return 1;
-    if (message == WM_TIMER) { InvalidateRect(window, nullptr, FALSE); return 0; }
+    if (message == WM_TIMER && page) {
+        const int percent = SampleProgress(page, window);
+        const int stage = page->progress.CaptionStage();
+        if (percent != page->paintedPercent || stage != page->paintedStage) {
+            page->paintedPercent = percent;
+            page->paintedStage = stage;
+            InvalidateRect(window, nullptr, FALSE);
+        }
+        return 0;
+    }
     if (message == WM_LBUTTONDOWN && page) {
         const int x = LOWORD(lparam) * 96 / page->dpi;
         const int y = HIWORD(lparam) * 96 / page->dpi;
@@ -146,15 +191,15 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             graphics.SetSmoothingMode(SmoothingModeAntiAlias);
             graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
             graphics.SetPixelOffsetMode(PixelOffsetModeHalf);
-            graphics.DrawImage(page->brand, Rect(0, 84, 600, 196));
-            const int stage = static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(GetParent(window), L"HarnessInstaller.Stage")));
-            const double fraction = reinterpret_cast<UINT_PTR>(GetPropW(GetParent(window), L"HarnessInstaller.ExtractProgress")) / 100.0;
-            page->progress.Advance(stage, fraction, GetTickCount64());
-            const int percent = static_cast<int>(page->progress.value);
+            graphics.DrawImage(page->brand, Rect(0, kBrandTop, kBrandWidth, kBrandHeight));
+            const int percent = SampleProgress(page, window);
             SolidBrush track(page->dark ? Color(255, 97, 102, 107) : Color(255, 233, 236, 242));
             SolidBrush ink(page->dark ? Color(255, 255, 255, 255) : Color(255, 15, 17, 21));
-            FillProgress(graphics, track, 472.0f);
-            FillProgress(graphics, ink, 472.0f * static_cast<REAL>(page->progress.value) / 100);
+            // The filled part of the track is the brand accent, not ink: a near-black nub at
+            // 1% reads as a rendering fault.
+            SolidBrush accent(page->dark ? Color(255, 249, 115, 22) : Color(255, 234, 88, 12));
+            FillProgress(graphics, track, kTrackWidth);
+            FillProgress(graphics, accent, kTrackWidth * static_cast<REAL>(page->progress.value) / 100);
             FontFamily family(L"Microsoft YaHei UI");
             Font font(&family, 14, FontStyleRegular, UnitPixel);
             StringFormat centered;
@@ -163,7 +208,7 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             WCHAR caption[160];
             wsprintfW(caption, page->captions[page->progress.CaptionStage()], percent);
             SetWindowTextW(window, caption);
-            graphics.DrawString(caption, -1, &font, RectF(48, 408, 504, 22), &centered, &ink);
+            graphics.DrawString(caption, -1, &font, RectF(48, kCaptionY, 504, 22), &centered, &ink);
             Font controls(&family, 16, FontStyleRegular, UnitPixel);
             graphics.DrawString(L"\x2212", -1, &controls, RectF(504, 8, 40, 32), &centered, &ink);
             graphics.DrawString(L"\x00d7", -1, &controls, RectF(548, 8, 40, 32), &centered, &ink);
@@ -187,7 +232,13 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
 extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent, HWND source,
         BOOL dark, UINT dpi, const WCHAR* brand, const WCHAR* preparing, const WCHAR* extracting,
         const WCHAR* copying, const WCHAR* registering, const WCHAR* cleaning) {
-    HINSTANCE module = GetModuleHandleW(nullptr);
+    // NSIS frees every plugin it loads as soon as the call returns, but this call leaves a live
+    // window whose WndProc lives in this module, so the class would outlive its own code and the
+    // first message to that window would fault. Pin the module for the installer's lifetime.
+    // (Not the cause of the frozen 1% - that was SampleProgress reading properties nobody writes.)
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&ProgressProc), &module)) return nullptr;
     WNDCLASSW type = {};
     type.lpfnWndProc = ProgressProc;
     type.hInstance = module;
@@ -205,6 +256,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
     ShowWindow(stockPage, SW_HIDE);
     page->dark = dark != FALSE;
     page->dpi = dpi;
+    page->bar = source;
     const WCHAR* captions[] = {preparing, extracting, copying, registering, cleaning};
     for (int i = 0; i < 5; ++i) lstrcpynW(page->captions[i], captions[i], 128);
     page->brand = new Image(brand);

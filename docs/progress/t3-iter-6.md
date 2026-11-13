@@ -29,8 +29,15 @@
 | [T-303](../plans/t3-iter-6/requirements/T-303.md) | SSH 执行不发 `ssh:exec-output`，常驻终端看不到过程 | 📝 已登记 · 待实施（发送端为零，修复面 3 行） |
 | [T-304](../plans/t3-iter-6/requirements/T-304.md) | `terminal:start` 把 shell 存活当命令状态，同一命令第二次跑不起来 | 📝 已登记 · 待实施（已实测复现，三处待拍板） |
 | [T-310](../plans/t3-iter-6/requirements/T-310.md) | 安装器视觉：品牌位图 + 模板接线 + 版本号门禁 | ✅ 已实施 · **2026-11-13 09:54 返工**（位图重绘 + 底部署名；MUI2 无字体开关，见单 §10.3） |
+| [T-311](../plans/t3-iter-6/requirements/T-311.md) | 内嵌浏览器被站点判「使用环境异常」：UA 去 Edg 标记 | 🔧 已实施 · 待真机验收 |
 | [T-312](../plans/t3-iter-6/requirements/T-312.md) | 协议标签漏进正文：工具调用被吞、agent loop 静默终止 | ✅ 已修 · 真机待验（2026-11-13 补修 DSML 包裹形态，C# 96 + TS 35 断言） |
 | [T-313](../plans/t3-iter-6/requirements/T-313.md) | NSIS 模板是渲染产物收仓，重构路径即失配 | 📋 已登记 · 待实施（建议先做方案 B 止血） |
+| [T-314](../plans/t3-iter-6/requirements/T-314.md) | MUI2 没有字体宏，安装器字体只能自绘 | 🔍 已定性 · 不做（T-315 绕开） |
+| [T-315](../plans/t3-iter-6/requirements/T-315.md) | 安装器三页完全自绘（NsDialogs + GDI+） | 🔧 已实施 · 待真机验收 |
+| [T-316](../plans/t3-iter-6/requirements/T-316.md) | `nsis/utils.nsh` 是过期副本，还被拷进全局 Include | ✅ 已修 |
+| [T-317](../plans/t3-iter-6/requirements/T-317.md) | 安装器 600×500 收口 + 「正在运行」恒误报 | ✅ 已修 |
+| [T-318](../plans/t3-iter-6/requirements/T-318.md) | 安装器首屏：文字失真（字画进位图）+ 安装位置要常显 | ✅ 已修（字改系统 label；去掉二级步骤，改「更改位置」文字按钮） |
+| [T-319](../plans/t3-iter-6/requirements/T-319.md) | 进度页百分比从不推进：没人写 `Stage`/`ExtractProgress`，DLL 却在读 | ✅ 已修（改读 stock `PBM_GETPOS`；全程 7–8 s） |
 
 ## 相关提交
 

@@ -1,4 +1,4 @@
-; NSIS owns installer localization independently of the Electron application locale.
+﻿; NSIS owns installer localization independently of the Electron application locale.
 LangString INSTALLER_INSTALL ${LANG_SIMPCHINESE} "立即安装"
 LangString INSTALLER_FINISH ${LANG_SIMPCHINESE} "完成"
 LangString INSTALLER_NATIVE_PROGRESS ${LANG_SIMPCHINESE} "正在准备安装… %d%%"
@@ -7,6 +7,9 @@ LangString INSTALLER_PROGRESS_COPY ${LANG_SIMPCHINESE} "正在安装文件… %d
 LangString INSTALLER_PROGRESS_REGISTER ${LANG_SIMPCHINESE} "正在完成安装… %d%%"
 LangString INSTALLER_PROGRESS_CLEAN ${LANG_SIMPCHINESE} "正在清理临时文件… %d%%"
 LangString INSTALLER_CHOOSE_PATH ${LANG_SIMPCHINESE} "选择安装位置"
+LangString INSTALLER_TITLE ${LANG_SIMPCHINESE} "WishfulWork"
+LangString INSTALLER_SUBTITLE ${LANG_SIMPCHINESE} "本地优先的 AI 工作台"
+LangString INSTALLER_CHANGE_PATH ${LANG_SIMPCHINESE} "更改位置"
 LangString INSTALLER_BROWSE ${LANG_SIMPCHINESE} "选择"
 LangString INSTALLER_LAUNCH ${LANG_SIMPCHINESE} "立即启动"
 LangString INSTALLER_LAUNCH_FAILED ${LANG_SIMPCHINESE} "无法启动 WishfulWork。请重试，或取消勾选立即启动后关闭安装程序。"

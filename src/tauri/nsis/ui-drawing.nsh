@@ -23,9 +23,9 @@ Var InstallerEditFrameBitmap
 !macroend
 
 Function InstallerDrawEditFrame
-    System::Call 'kernel32::MulDiv(i 384, i $InstallerDpi, i 96) i.R7'
-    System::Call 'kernel32::MulDiv(i 34, i $InstallerDpi, i 96) i.R8'
-    System::Call 'kernel32::MulDiv(i 12, i $InstallerDpi, i 96) i.R3'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_WIDTH}, i $InstallerDpi, i 96) i.R7'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_HEIGHT}, i $InstallerDpi, i 96) i.R8'
+    System::Call 'kernel32::MulDiv(i 10, i $InstallerDpi, i 96) i.R3'
     System::Call 'gdiplus::GdipCreateBitmapFromScan0(i R7, i R8, i 0, i 0x26200A, p 0, *p .R5)'
     System::Call 'gdiplus::GdipGetImageGraphicsContext(p R5, *p .R4)'
     System::Call 'gdiplus::GdipGraphicsClear(p R4, i $InstallerBgArgb)'
@@ -33,6 +33,10 @@ Function InstallerDrawEditFrame
     IntOp $R7 $R7 - 1
     IntOp $R8 $R8 - 1
     !insertmacro InstallerRoundPath $R6 $R7 $R8 $R3
+    ; Tinted interior first: on a white page a white field has no edge to read as an input.
+    System::Call 'gdiplus::GdipCreateSolidFill(i $InstallerField, *p .R1)'
+    System::Call 'gdiplus::GdipFillPath(p R4, p R1, p R6)'
+    System::Call 'gdiplus::GdipDeleteBrush(p R1)'
     System::Call 'gdiplus::GdipCreatePen1(i $InstallerBorder, i 0x40000000, i 2, *p .R1)'
     System::Call 'gdiplus::GdipDrawPath(p R4, p R1, p R6)'
     System::Call 'gdiplus::GdipCreateHBITMAPFromBitmap(p R5, *p .s, i $InstallerBgArgb)'

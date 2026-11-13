@@ -13,12 +13,13 @@ Var InstallerButton
 Var InstallerStatus
 Var InstallerFont
 Var InstallerSmallFont
-Var InstallerChoose
+Var InstallerTitleFont
+Var InstallerTitle
+Var InstallerSubtitle
 Var InstallerEdit
 Var InstallerEditFrame
 Var InstallerBrowse
 Var InstallerLaunch
-Var InstallerExpanded
 !include "${__FILEDIR__}\ui-path.nsh"
 !include "${__FILEDIR__}\ui-drawing.nsh"
 
@@ -48,6 +49,7 @@ Function InstallerCreate
     !insertmacro InstallerControlColors $InstallerDialog
     !insertmacro InstallerPixelFont $InstallerFont ${INSTALLER_BUTTON_FONT_SIZE} 500
     !insertmacro InstallerPixelFont $InstallerSmallFont ${INSTALLER_STATUS_FONT_SIZE} 400
+    !insertmacro InstallerPixelFont $InstallerTitleFont ${INSTALLER_TITLE_FONT_SIZE} 600
     System::Call '*(i 1, p 0, i 0, i 0) p.r0'
     System::Call 'gdiplus::GdiplusStartup(*p .r1, p r0, p 0) i.r2'
     StrCpy $InstallerGdiToken $1
@@ -86,6 +88,23 @@ Function InstallerCreate
     ${EndIf}
     ${NSD_SetStretchedImage} $4 "$PLUGINSDIR\$5.bmp" $InstallerImage
 
+    ; Wordmark and tagline are real labels, not pixels baked into the bitmap above: a bitmap
+    ; has one pixel grid, so Windows resampled the glyphs at any DPI above 100% and the text
+    ; always looked soft. Static labels are rasterised by GDI at the live DPI.
+    ${NSD_CreateLabel} 0 0 0 0 "$(INSTALLER_TITLE)"
+    Pop $InstallerTitle
+    !insertmacro InstallerPlace $InstallerTitle 0 ${INSTALLER_TITLE_Y} ${INSTALLER_WINDOW_WIDTH} ${INSTALLER_TITLE_HEIGHT}
+    ${NSD_AddStyle} $InstallerTitle ${SS_CENTER}
+    SendMessage $InstallerTitle ${WM_SETFONT} $InstallerTitleFont 1
+    !insertmacro InstallerControlColors $InstallerTitle
+
+    ${NSD_CreateLabel} 0 0 0 0 "$(INSTALLER_SUBTITLE)"
+    Pop $InstallerSubtitle
+    !insertmacro InstallerPlace $InstallerSubtitle 0 ${INSTALLER_SUBTITLE_Y} ${INSTALLER_WINDOW_WIDTH} ${INSTALLER_SUBTITLE_HEIGHT}
+    ${NSD_AddStyle} $InstallerSubtitle ${SS_CENTER}
+    SendMessage $InstallerSubtitle ${WM_SETFONT} $InstallerSmallFont 1
+    !insertmacro InstallerControlColors $InstallerSubtitle
+
     ${NSD_CreateLabel} 0 0 0 0 ""
     Pop $InstallerStatus
     !insertmacro InstallerPlace $InstallerStatus 48 ${INSTALLER_STATUS_Y} 504 ${INSTALLER_STATUS_HEIGHT}
@@ -93,14 +112,9 @@ Function InstallerCreate
     SendMessage $InstallerStatus ${WM_SETFONT} $InstallerSmallFont 1
     !insertmacro InstallerControlColors $InstallerStatus
 
-    ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_CHOOSE_PATH)"
-    Pop $InstallerChoose
-    !insertmacro InstallerPlace $InstallerChoose 232 335 136 28
-    ${NSD_OnClick} $InstallerChoose InstallerExpandPath
-    ${NSD_OnNotify} $InstallerChoose InstallerPaintButton
     ${NSD_CreateBitmap} 0 0 0 0 ""
     Pop $InstallerEditFrame
-    !insertmacro InstallerPlace $InstallerEditFrame 64 ${INSTALLER_PATH_Y} 384 ${INSTALLER_PATH_HEIGHT}
+    !insertmacro InstallerPlace $InstallerEditFrame ${INSTALLER_PATH_X} ${INSTALLER_PATH_Y} ${INSTALLER_PATH_WIDTH} ${INSTALLER_PATH_HEIGHT}
     Call InstallerDrawEditFrame
     ${NSD_CreateText} 0 0 0 0 "$InstallerPath"
     Pop $InstallerEdit
@@ -121,10 +135,16 @@ Function InstallerCreate
     System::Free $6
     System::Call 'gdi32::SelectObject(p r4, p r5)'
     System::Call 'user32::ReleaseDC(p $InstallerEdit, p r4)'
-    System::Call 'kernel32::MulDiv(i 76, i $InstallerDpi, i 96) i.r0'
+    ; System.dll takes literals, not arithmetic: resolve the padded box into registers first.
+    StrCpy $8 ${INSTALLER_PATH_X}
+    IntOp $8 $8 + ${INSTALLER_PATH_INSET}
+    StrCpy $9 ${INSTALLER_PATH_WIDTH}
+    IntOp $9 $9 - ${INSTALLER_PATH_INSET}
+    IntOp $9 $9 - ${INSTALLER_PATH_INSET}
+    System::Call 'kernel32::MulDiv(i r8, i $InstallerDpi, i 96) i.r0'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_Y}, i $InstallerDpi, i 96) i.r1'
-    System::Call 'kernel32::MulDiv(i 360, i $InstallerDpi, i 96) i.r2'
-    System::Call 'kernel32::MulDiv(i 34, i $InstallerDpi, i 96) i.r3'
+    System::Call 'kernel32::MulDiv(i r9, i $InstallerDpi, i 96) i.r2'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_PATH_HEIGHT}, i $InstallerDpi, i 96) i.r3'
     IntOp $3 $3 - $7
     IntOp $3 $3 / 2
     IntOp $1 $1 + $3
@@ -133,9 +153,10 @@ Function InstallerCreate
     SendMessage $InstallerEdit ${EM_SETLIMITTEXT} 180 0
     !insertmacro InstallerControlColors $InstallerEdit
     ${NSD_OnChange} $InstallerEdit InstallerPathChanged
-    ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_BROWSE)"
+    ${NSD_CreateButton} 0 0 0 0 "$(INSTALLER_CHANGE_PATH)"
     Pop $InstallerBrowse
-    !insertmacro InstallerPlace $InstallerBrowse 456 ${INSTALLER_PATH_Y} 80 ${INSTALLER_PATH_HEIGHT}
+    !insertmacro InstallerPlace $InstallerBrowse ${INSTALLER_CHANGE_X} ${INSTALLER_PATH_Y} ${INSTALLER_CHANGE_WIDTH} ${INSTALLER_PATH_HEIGHT}
+    SendMessage $InstallerBrowse ${WM_SETFONT} $InstallerSmallFont 1
     ${NSD_OnClick} $InstallerBrowse InstallerBrowsePath
     ${NSD_OnNotify} $InstallerBrowse InstallerPaintButton
     ${NSD_CreateCheckbox} 0 0 0 0 "$(INSTALLER_LAUNCH)"
@@ -151,12 +172,12 @@ Function InstallerCreate
     System::Free $6
     System::Call 'gdi32::SelectObject(p r4, p r5)'
     System::Call 'user32::ReleaseDC(p $InstallerLaunch, p r4)'
-    System::Call 'kernel32::MulDiv(i 42, i $InstallerDpi, i 96) i.r2'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_BOX}, i $InstallerDpi, i 96) i.r2'
     IntOp $2 $2 + $7
-    IntOp $0 $InstallerSize - $2
+    IntOp $0 ${INSTALLER_WINDOW_WIDTH} - $2
     IntOp $0 $0 / 2
-    System::Call 'kernel32::MulDiv(i 339, i $InstallerDpi, i 96) i.r1'
-    System::Call 'kernel32::MulDiv(i 32, i $InstallerDpi, i 96) i.r3'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_Y}, i $InstallerDpi, i 96) i.r1'
+    System::Call 'kernel32::MulDiv(i ${INSTALLER_LAUNCH_HEIGHT}, i $InstallerDpi, i 96) i.r3'
     System::Call 'user32::MoveWindow(p $InstallerLaunch, i r0, i r1, i r2, i r3, i 1)'
     !insertmacro InstallerControlColors $InstallerLaunch
     ${NSD_OnNotify} $InstallerLaunch InstallerPaintCheckbox
@@ -190,7 +211,6 @@ Function InstallerCreate
 FunctionEnd
 
 Function InstallerRender
-    ShowWindow $InstallerChoose 0
     ShowWindow $InstallerEdit 0
     ShowWindow $InstallerEditFrame 0
     ShowWindow $InstallerBrowse 0
@@ -201,13 +221,11 @@ Function InstallerRender
         ShowWindow $InstallerLaunch 5
     ${Else}
         ${NSD_SetText} $InstallerButton "$(INSTALLER_INSTALL)"
-        ${If} $InstallerExpanded == 1
-            ShowWindow $InstallerEditFrame 5
-            ShowWindow $InstallerEdit 5
-            ShowWindow $InstallerBrowse 5
-        ${Else}
-            ShowWindow $InstallerChoose 5
-        ${EndIf}
+        ; The install path is editable up front. It used to hide behind a
+        ; "choose install location" button, which read as a required first step.
+        ShowWindow $InstallerEditFrame 5
+        ShowWindow $InstallerEdit 5
+        ShowWindow $InstallerBrowse 5
     ${EndIf}
 FunctionEnd
 
@@ -266,14 +284,6 @@ Function InstallerFinishLeave
             Abort
         ${EndIf}
     ${EndIf}
-FunctionEnd
-
-Function InstallerExpandPath
-    Pop $0
-    StrCpy $InstallerExpanded 1
-    Call InstallerRender
-    SendMessage $InstallerEdit ${EM_SETSEL} 0 0
-    System::Call 'user32::SetFocus(p $InstallerEdit)'
 FunctionEnd
 
 Function InstallerPathChanged
@@ -351,32 +361,25 @@ Function InstallerPaintButton
     System::Call 'gdiplus::GdipSetSmoothingMode(p R5, i 4)'
     System::Call 'gdiplus::GdipSetPixelOffsetMode(p R5, i 4)'
     System::Call 'kernel32::MulDiv(i ${INSTALLER_BUTTON_DIAMETER}, i $InstallerDpi, i 96) i.R3'
-    ; The choose-path link and the browse button are secondary controls: without an outline
-    ; they read as plain text and the user cannot tell they are clickable.
     ${If} $R0 == $InstallerBrowse
-    ${OrIf} $R0 == $InstallerChoose
         System::Call 'kernel32::MulDiv(i 12, i $InstallerDpi, i 96) i.R3'
     ${EndIf}
     !insertmacro InstallerRoundPath $R6 $R7 $R8 $R3
     System::Call 'gdiplus::GdipFillPath(p R5, p R1, p R6)'
-    ${If} $R0 == $InstallerBrowse
-    ${OrIf} $R0 == $InstallerChoose
-        System::Call 'gdiplus::GdipCreatePen1(i $InstallerBorder, i 0x40000000, i 2, *p .r2)'
-        System::Call 'gdiplus::GdipDrawPath(p R5, p r2, p R6)'
-        System::Call 'gdiplus::GdipDeletePen(p r2)'
-    ${EndIf}
     System::Call 'gdiplus::GdipDeletePath(p R6)'
     System::Call 'gdiplus::GdipDeleteGraphics(p R5)'
     System::Call 'gdiplus::GdipDeleteBrush(p R1)'
     System::Call 'gdi32::SetBkMode(p R4, i 1)'
     ${If} $R0 == $InstallerButton
         System::Call 'gdi32::SetTextColor(p R4, i $InstallerButtonText)'
+    ${ElseIf} $R0 == $InstallerBrowse
+        ; A text link, not a boxed secondary button: the accent ink is the affordance.
+        System::Call 'gdi32::SetTextColor(p R4, i $InstallerPrimaryText)'
     ${Else}
         System::Call 'gdi32::SetTextColor(p R4, i $InstallerTextColorref)'
     ${EndIf}
     System::Call 'gdi32::SelectObject(p R4, p $InstallerFont)'
-    ${If} $R0 == $InstallerChoose
-    ${OrIf} $R0 == $InstallerBrowse
+    ${If} $R0 == $InstallerBrowse
         System::Call 'gdi32::SelectObject(p R4, p $InstallerSmallFont)'
     ${EndIf}
     ${NSD_GetText} $R0 $R3

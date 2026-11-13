@@ -5,6 +5,38 @@
 
 ---
 
+## 19:21 T-324 `--nsis-only`：改模板不必再等 6m49s 的 cargo
+
+**起因**：T-323/T-326/T-327 都是「只动 NSIS 模板」的活，每改一行都要走完整
+`--bundle`，其中 6 分半的 cargo 编译跟安装器毫无关系。外加 `os error 32` 一撞，
+只能退回去手工敲 makensis，而手工产物**进不了 `release/`** —— 用户装到旧包还以为是新改的。
+
+**做法**：`scripts/build-tauri.mjs` 加 `--nsis-only`（npm：`build:tauri:nsis`）。
+只替换 `tauri build` 那一步，前后流程（worker 检查、sidecar 校验、签名判定、归集、
+旧产物清理）全部照旧。关键是不绕归集：makensis 出的 `nsis-output.exe` 先拷成
+`bundle/nsis/<productName>_<version>_x64-setup.exe`，让 `expectedPrefix` 那套判据认出它。
+
+模板以**仓库**为准覆盖回 `target/release/nsis/x64/installer.nsi` —— 这条路径的全部价值
+就是「改完模板立刻看到效果」，用 target 里那份旧的等于什么都没改。
+
+`nsis-output.exe` 被占用时硬失败并说清「关掉安装器窗口再重试」，不替你杀进程（T-267）。
+
+**实测**（2026-11-13 19:21）：
+
+| | 完整 `--bundle` | `--nsis-only` |
+|---|---|---|
+| 耗时 | 6m49s（cargo）+ 约 94 s | **66.8 s** |
+| cargo / 前端 | 编 | 跳过 |
+| 归集 `release/` | 做 | 做（同一段） |
+
+产物 `WishfulWork-2.0.0-x64-setup.exe` 39,039,014 B，落位正常。
+
+**顺带修的埋雷**：`homedir()` 在 `installNsisIncludes()` 里用，但 `node:os` 从来没导入 ——
+只有 `LOCALAPPDATA` 缺失（CI / 非标准会话）时才炸。
+
+makensis 那 5 条 `warning 6010/6001`（`FindWixInstall`/`Skip`/`WixMode` 未引用）来自
+tauri 自带 MultiUser 宏，改动前就有，与本需求无关。
+
 ## 19:05 T-326 / T-327 安装器：去掉窗口 1px 边框 + 修好居中跑出屏幕
 
 **老大原话**：「边框目前看着还是不安逸，要是能去掉就好了，特别是安装完成页面，边框跟内部的有差异看着非常别扭」。

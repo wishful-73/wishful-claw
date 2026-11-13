@@ -72,6 +72,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { builtinModules } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -93,8 +94,14 @@ const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 // 于是中间物回标准位置，发布物只认 `release/`，两个概念不再打架。
 const CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR || join(TAURI_DIR, 'target')
 
-const wantBundle = process.argv.includes('--bundle')
+// T-324：只重打安装器。改一行 NSIS 模板也要等 cargo 编 6m49s，纯浪费。
+// 实现方式是**替换掉 tauri build 那一步**，前后流程（worker 检查、exe/sidecar 校验、
+// 归集、旧产物清理）全部照旧 —— 尤其是归集不能绕过，否则又回到「手工 makensis 的
+// 产物进不了 release/」那个坑。
+const wantNsisOnly = process.argv.includes('--nsis-only')
 const skipWorker = process.argv.includes('--skip-worker')
+// --nsis-only 天然是「要安装包」，后面的签名判定与归集都由这一个标志驱动。
+const wantBundle = process.argv.includes('--bundle') || wantNsisOnly
 
 // ── NSIS 自定义 include 落位（T-301）────────────────────────────────────
 //
@@ -211,9 +218,18 @@ function run(cmd, args, opts = {}) {
 }
 
 // ── 步骤 1：AOT worker ────────────────────────────────────────────────
-if (skipWorker) {
-  log('跳过 worker 编译（--skip-worker）')
-  if (!existsSync(WORKER_EXE)) fail('--skip-worker 但 resources/worker 里没有产物')
+if (skipWorker || wantNsisOnly) {
+  log(
+    wantNsisOnly
+      ? '跳过 worker 编译（--nsis-only 复用上一次的产物）'
+      : '跳过 worker 编译（--skip-worker）'
+  )
+  if (!existsSync(WORKER_EXE)) {
+    fail(
+      `--${wantNsisOnly ? 'nsis-only' : 'skip-worker'} 但 resources/worker 里没有产物\n` +
+        '  它本该由上一次完整构建产出的。先跑一次 `npm run build:tauri:bundle`。'
+    )
+  }
 } else {
   log('步骤 1/4：AOT 编译 worker')
   run('node', [join(REPO, 'scripts', 'publish-aot-worker.mjs')], { cwd: REPO })
@@ -431,9 +447,77 @@ if (wantBundle) {
   }
 }
 
+// ── --nsis-only：跳过 cargo，直接重打安装器（T-324）────────────────────
+//
+// 为什么值得单独做一条路径：改 NSIS 模板一行（T-323 收高度、T-326 去边框这种）
+// 走完整 `--bundle` 要等 cargo 链路 6m49s，其中 6 分半跟安装器毫无关系。
+//
+// 为什么不自己拼一条 `makensis` 短命令而要走这个脚本：手工跑 makensis 的产物落在
+// `target/release/nsis/x64/nsis-output.exe`，**归集逻辑收不到** ⇒ `release/` 里是
+// 上一版，用户装到旧的还以为是新改的。所以这里必须把产物按 bundler 的形状
+// 落到 `bundle/nsis/<productName>_<version>_<arch>-setup.exe`，让下面那段归集原样复用。
+function buildNsisOnly() {
+  const nsisWorkDir = join(CARGO_TARGET_DIR, 'release', 'nsis', 'x64')
+  const generatedNsi = join(nsisWorkDir, 'installer.nsi')
+  const simpChinese = join(nsisWorkDir, 'SimpChinese.nsh')
+
+  // 这两样都是**上一次完整 bundle 的产物**（tauri 生成的语言文件等）。
+  // 缺了说明从没跑过完整构建，直接说清楚，别让 makensis 报谜语错。
+  if (!existsSync(generatedNsi) || !existsSync(simpChinese)) {
+    fail(
+      `--nsis-only 需要上一次完整构建留下的工作目录：${nsisWorkDir}\n` +
+        '  缺 installer.nsi 或 SimpChinese.nsh。先跑一次 `npm run build:tauri:bundle`。'
+    )
+  }
+
+  // 模板以仓库为准覆盖回去：--nsis-only 的价值就在「改完模板立刻看到效果」，
+  // 用 target 里那份旧的等于什么都没改。
+  copyFileSync(join(TAURI_DIR, 'nsis', 'installer.nsi'), generatedNsi)
+
+  // 上一次的产物占着输出路径 ⇒ `os error 32`（T-324 的成因之一）。
+  // 不静默续跑：占着就是占着，让兄弟去关掉那个安装器窗口。
+  const rawOutput = join(nsisWorkDir, 'nsis-output.exe')
+  if (existsSync(rawOutput)) {
+    try {
+      rmSync(rawOutput)
+    } catch {
+      fail(
+        `${rawOutput} 被占用，删不掉（多半是上一次的安装器窗口还开着）。\n` +
+          '  关掉它再重试 —— 本脚本不替你杀进程（T-267）。'
+      )
+    }
+  }
+
+  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+  const makensis = join(
+    process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    'tauri',
+    'NSIS',
+    'makensis.exe'
+  )
+  if (!existsSync(makensis)) {
+    fail(`找不到 makensis：${makensis}\n  先跑一次 \`npx tauri build\` 让它下载 NSIS 工具链。`)
+  }
+
+  run(makensis, ['/V2', '/INPUTCHARSET', 'UTF8', 'installer.nsi'], { cwd: nsisWorkDir })
+
+  if (!existsSync(rawOutput)) fail(`makensis 声称成功但没产出 ${rawOutput}`)
+
+  // 落到归集认的位置与命名（deliveryInstallerName 负责再改成发行名）。
+  const bundleNsisDir = join(CARGO_TARGET_DIR, 'release', 'bundle', 'nsis')
+  mkdirSync(bundleNsisDir, { recursive: true })
+  const staged = join(bundleNsisDir, `${conf.productName}_${conf.version}_x64-setup.exe`)
+  copyFileSync(rawOutput, staged)
+  log(`安装器已重打：${staged}`)
+}
+
 // ── 步骤 3 + 4：前端 + tauri build ────────────────────────────────────
 // beforeBuildCommand 会调 build:frontend:tauri，所以这里不重复编前端。
-log(`步骤 3-4/4：tauri build${wantBundle ? '（含 NSIS 安装器）' : '（仅 exe）'}`)
+log(
+  wantNsisOnly
+    ? '步骤 3-4/4：--nsis-only 直接重打安装器（跳过前端与 cargo）'
+    : `步骤 3-4/4：tauri build${wantBundle ? '（含 NSIS 安装器）' : '（仅 exe）'}`
+)
 
 // NSIS 的 include 必须在 tauri 调 makensis **之前**落位。之前 installNsisIncludes
 // 只定义、从没被调用过 —— 典型的「写了但没人跑」，于是 T-301 那条 include 落位
@@ -471,7 +555,13 @@ if (!wantBundle) tauriArgs.push('--no-bundle')
 // `--features custom-protocol` 必须在 `--` 之后，它本来就是要交给 cargo 的。
 tauriArgs.push('--', '--features', 'custom-protocol')
 
-run('npx', tauriArgs, { cwd: TAURI_DIR })
+if (wantNsisOnly) {
+  // 不碰 cargo：exe/sidecar/worker 全部复用上一次的产物，
+  // 只把安装器按仓库里的 NSIS 模板重打一遍。
+  buildNsisOnly()
+} else {
+  run('npx', tauriArgs, { cwd: TAURI_DIR })
+}
 
 // ── 结果核对 ──────────────────────────────────────────────────────────
 const exePath = join(CARGO_TARGET_DIR, 'release', 'wishful-work.exe')

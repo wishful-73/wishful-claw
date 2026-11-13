@@ -15,6 +15,7 @@
     "dev:tauri": "node scripts/dev-tauri.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",
     "build:tauri:bundle": "node scripts/build-tauri.mjs --bundle",
+    "build:tauri:nsis": "node scripts/build-tauri.mjs --nsis-only",
     "init:packaged-data": "node scripts/init-packaged-data.mjs",
     "mem:check": "node scripts/memory-regression.mjs",
     "build:frontend:tauri": "node scripts/build-frontend-tauri.mjs",

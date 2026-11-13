@@ -131,6 +131,11 @@ function installNsisIncludes() {
   log(`NSIS include 已落位：${includes.join('、')} → ${nsisIncludeDir}`)
 }
 
+// 位图**不需要**落位：tauri 每次 bundle 都会清空 `target/release/nsis/<arch>/`，
+// 拷进去必被删。模板直接从仓库 `src/tauri/nsis/branding/` 取（见 installer.nsi 的
+// BRANDINGDIR），所以这里什么都不用做。
+
+
 
 // ── 发布目录 ──────────────────────────────────────────────────────────
 //
@@ -429,6 +434,13 @@ if (wantBundle) {
 // ── 步骤 3 + 4：前端 + tauri build ────────────────────────────────────
 // beforeBuildCommand 会调 build:frontend:tauri，所以这里不重复编前端。
 log(`步骤 3-4/4：tauri build${wantBundle ? '（含 NSIS 安装器）' : '（仅 exe）'}`)
+
+// NSIS 的 include 必须在 tauri 调 makensis **之前**落位。之前 installNsisIncludes
+// 只定义、从没被调用过 —— 典型的「写了但没人跑」，于是 T-301 那条 include 落位
+// 一直靠本机手工拷贝撑着（T-310 接上）。
+if (wantBundle) {
+  installNsisIncludes()
+}
 
 // ⚠️ 顺序有讲究（T-240）：`--` 之后是**原样转发给 cargo** 的参数，tauri CLI 不解析。
 // 所以 `--no-bundle` / `--config` 必须排在 `--` **前面**，否则 CLI 会把

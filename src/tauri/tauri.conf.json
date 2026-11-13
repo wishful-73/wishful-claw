@@ -27,7 +27,7 @@
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "startMenuFolder": "WishfulWork",
-        "template": "../nsis/installer.nsi"
+        "template": "nsis/installer.nsi"
       }
     },
     "resources": {

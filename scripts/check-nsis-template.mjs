@@ -66,6 +66,49 @@ if (!existsSync(COPY)) {
   process.exit(1)
 }
 
+/*
+ * 版本号一致性（T-310）。
+ *
+ * 安装包的**文件名**来自 `tauri.conf.json` 的 version，而安装器**元数据**（"程序和功能"
+ * 里显示的版本、注册表 UninstallString 旁边那个号）来自副本里的 `!define VERSION`。
+ * 这两处是**两个独立来源**：tauri 渲染模板时不会替换 `!define VERSION`，因为副本里
+ * 已经是渲染后的纯文本，没有占位符。
+ *
+ * 于是版本号一升，如果只改 conf 不改模板，就会出现「文件名 `..._2.0.1_x64-setup.exe`，
+ * 装完显示 2.0.0」—— 不报错、不失败，只在下次比对版本时把人坑住。
+ * 这条检查放在「官方生成物是否存在」之前，所以干净 clone 也能跑到。
+ */
+function checkVersionParity() {
+  const confPath = resolve(projectRoot, 'src/tauri/tauri.conf.json')
+  const pkgPath = resolve(projectRoot, 'package.json')
+  const conf = JSON.parse(readFileSync(confPath, 'utf8'))
+  const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')) : {}
+  const expected = conf.version || pkg.version
+  const found = readFileSync(COPY, 'utf8').match(/^\s*!define\s+VERSION\s+"([^"]*)"/m)
+  if (!found) {
+    console.error('[nsis-template] 失败：副本里找不到 !define VERSION')
+    return false
+  }
+  if (found[1] !== expected) {
+    console.error(
+      `[nsis-template] 失败：版本号不同步 —— 模板 !define VERSION "${found[1]}"，` +
+        `tauri.conf.json/package.json 是 "${expected}"。\n` +
+        `  改模板 src/tauri/nsis/installer.nsi 第 36、37 两行（VERSION 与 VERSIONWITHBUILD）。`
+    )
+    return false
+  }
+  return true
+}
+
+const versionOk = checkVersionParity()
+
+if (!existsSync(OFFICIAL)) {
+  console.log(
+    '[nsis-template] 跳过符号比对：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/'
+  )
+  process.exit(versionOk ? 0 : 1)
+}
+
 const official = collectNames(readFileSync(OFFICIAL, 'utf8'))
 const copy = collectNames(readFileSync(COPY, 'utf8'))
 
@@ -98,6 +141,7 @@ if (failed) {
   console.error('\n改完请同步更新 scripts/check-nsis-template.mjs 的两张名单，再跑一次。')
   process.exit(1)
 }
+if (!versionOk) process.exit(1)
 
 console.log(
   `[nsis-template] 通过：官方 ${official.size} 个符号，副本 ${copy.size} 个，差异均在白名单内`

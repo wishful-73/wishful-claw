@@ -35,6 +35,16 @@ ManifestDPIAwareness PerMonitorV2
 ${StrCase}
 ${StrLoc}
 
+; ---- Custom installer UI ----
+; Ported from the dsh-harness NSIS installer (T-315): NsDialogs + GDI+ painting over a
+; borderless 600x600 window drawn by window-frame.dll. The includes sit further down,
+; because the UI references ${MAINBINARYNAME}, ${ESTIMATEDSIZE} and $mui.InstFilesPage,
+; and NSIS resolves those at the point of definition, not at the end of the script.
+;
+; Paths go up four levels because makensis runs on the rendered copy in
+; target/release/nsis/x64, next to the built binary. Tauri uses the same convention for
+; BRANDINGDIR. See the "Custom installer UI" blocks below.
+
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -195,9 +205,18 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
 
+; ---- Custom installer UI: theme + pages ----
+; MUI_CUSTOMFUNCTION_GUIINIT must be defined before MUI_LANGUAGE is inserted, and the
+; pages depend on ${MAINBINARYNAME} / ${ESTIMATEDSIZE} defined above.
+!define MUI_CUSTOMFUNCTION_GUIINIT InstallerGuiInit
+!include "${__FILEDIR__}\..\..\..\..\nsis\ui-theme.nsh"
+!include "${__FILEDIR__}\..\..\..\..\nsis\ui-pages.nsh"
+
 ; Installer pages, must be ordered as they appear
-; 1. Welcome Page
-; T-301: welcome page removed entirely - never shown on first install or update.
+; 1. Welcome page
+; T-315: self-painted (ui-pages.nsh). It also owns the install-path field, so the stock
+; MUI directory page is gone - InstallerWelcomeLeave runs InstallerPreflight instead.
+Page custom InstallerWelcome InstallerWelcomeLeave
 
 ; 2. License Page (if defined)
 !if "${LICENSE}" != ""
@@ -249,11 +268,9 @@ Function FindWixInstall
 FunctionEnd
 
 
-; 5. Choose install directory page
-; T-301: ask for a path only on first install; on upgrade reuse the historical directory
-; recorded in the registry (see RestorePreviousInstallLocation in .onInit).
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassiveOrUpgrade
-!insertmacro MUI_PAGE_DIRECTORY
+; 5. Choose install directory page - removed.
+; T-315: the self-painted welcome page above holds the path field, so this would be a
+; second, redundant step. RestorePreviousInstallLocation in .onInit still seeds $INSTDIR.
 
 ; 6. Start menu shortcut page
 ; T-301: start menu folder page removed entirely - keep it as simple as possible.
@@ -263,26 +280,23 @@ FunctionEnd
 Var AppStartMenuFolder
 
 ; 7. Installation page
+; T-315: InstallerProgressShow hides the stock InstFilesPage and paints the custom
+; progress overlay through window-frame.dll. InstallerBeforeInstall runs the path
+; preflight and the "app is still running" guard before a single file is written.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE InstallerBeforeInstall
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW InstallerProgressShow
 !insertmacro MUI_PAGE_INSTFILES
 
-; 8. Finish page
-;
-; T-301: removed MUI_FINISHPAGE_NOAUTOCLOSE. It kept the installer on the progress page
-; after finishing, forcing one extra "Next" click before reaching the finish page.
-; Without removing it we cannot get the "update needs exactly one click" behaviour.
-; Use show readme button in the finish page as a button create a desktop shortcut
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
-; Show run app after installation.
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
-!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-!insertmacro MUI_PAGE_FINISH
+; ---- Custom installer UI: lifecycle ----
+; InstallerProgressShow reads $mui.InstFilesPage and $mui.InstFilesPage.ProgressBar,
+; which only exist after MUI_PAGE_INSTFILES has been inserted above.
+!include "${__FILEDIR__}\..\..\..\..\nsis\ui-lifecycle.nsh"
 
-Function RunMainBinary
-  nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
-FunctionEnd
+; 8. Finish page - self-painted (ui-pages.nsh), replaces MUI_PAGE_FINISH.
+; CreateOrUpdateDesktopShortcut is called unconditionally inside the Install section,
+; so dropping MUI_FINISHPAGE_SHOWREADME loses no functionality; the custom page keeps
+; the "launch now" checkbox instead.
+Page custom InstallerFinish InstallerFinishLeave
 
 ; Uninstaller Pages
 ; 1. Confirm uninstall page
@@ -337,11 +351,42 @@ FunctionEnd
 ; text. `0` as the language id means the language inserted right above.
 ; TODO: remove the `choowHowToInstall` fallback in a future major version
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+; ---- Custom installer UI: strings ----
+; LangString requires the language to be registered by MUI_LANGUAGE first.
+!include "${__FILEDIR__}\..\..\..\..\nsis\ui-strings.nsh"
 LangString choowHowToInstall 0 ""
 !insertmacro MUI_RESERVEFILE_LANGDLL
   !include "D:\claw\wishful-work\src\tauri\target\release\nsis\x64\SimpChinese.nsh"
 
 Function .onInit
+  ; ---- Custom installer UI: theme ----
+  ; /THEME=light|dark|auto overrides the palette; "auto" follows the Windows app theme
+  ; (HKCU AppsUseLightTheme). An unrecognised value is a hard error so a typo is loud.
+  StrCpy $InstallerTheme "auto"
+  ${GetOptions} $CMDLINE "/THEME=" $0
+  ${IfNot} ${Errors}
+    ${If} $0 == "light"
+    ${OrIf} $0 == "dark"
+    ${OrIf} $0 == "auto"
+      StrCpy $InstallerTheme $0
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(INSTALLER_THEME_ERROR)" /SD IDOK
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+  ${EndIf}
+  Call InstallerResolveTheme
+
+  ; T-315: the custom UI needs its helper DLL and brand bitmaps on disk before
+  ; .onGUIInit runs InstallerGuiInit, so they are unpacked here rather than in a section.
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\window-frame.dll "${__FILEDIR__}\..\..\..\..\nsis\ui\build\window-frame.dll"
+  File /oname=$PLUGINSDIR\brand.bmp "${__FILEDIR__}\..\..\..\..\nsis\ui\assets\brand.bmp"
+  File /oname=$PLUGINSDIR\brand-2x.bmp "${__FILEDIR__}\..\..\..\..\nsis\ui\assets\brand-2x.bmp"
+  File /oname=$PLUGINSDIR\brand-dark.bmp "${__FILEDIR__}\..\..\..\..\nsis\ui\assets\brand-dark.bmp"
+  File /oname=$PLUGINSDIR\brand-dark-2x.bmp "${__FILEDIR__}\..\..\..\..\nsis\ui\assets\brand-dark-2x.bmp"
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -437,6 +482,12 @@ Function .onInit
       Abort
     ${EndIf}
   !endif
+
+  ; ---- Custom installer UI ----
+  ; The welcome page seeds its path field from whatever $INSTDIR resolved to above, and
+  ; refuses to overwrite an installation whose app is still running.
+  StrCpy $InstallerPath $INSTDIR
+  Call InstallerCheckAppRunning
 FunctionEnd
 
 Section WebView2

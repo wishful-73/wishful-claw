@@ -151,3 +151,10 @@ experiments/**/.probe/
 
 # 主仓同步审计的中间产物（scripts/probes/s-index.mjs 生成，可随时重建）
 scripts/probes/*.tsv
+
+# T-315 安装器自绘 UI：window-frame.dll 必须入仓（makensis 的 File 指令直接取它），
+# 但 cl 的编译中间物不入。`*.dll` 在文件开头是全局忽略，所以这里要开一个例外。
+!src/tauri/nsis/ui/build/window-frame.dll
+src/tauri/nsis/ui/build/*.obj
+src/tauri/nsis/ui/build/*.lib
+src/tauri/nsis/ui/build/*.exp

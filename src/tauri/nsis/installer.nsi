@@ -16,6 +16,13 @@ ManifestDPIAwareness PerMonitorV2
 ; Keep above !include to stay ahead of any plugin command
 ; see https://github.com/tauri-apps/tauri/pull/15422#discussion_r3289239624
 
+; T-314: there is NO font switch in MUI2. Grepping every .nsh under
+; %LOCALAPPDATA%\tauri\NSIS\Include for FONT yields only Win32 message constants
+; (WM_SETFONT, ICC_NATIVEFNTCTL_CLASS) - MUI_FONT / MUI_CAPTION_FONT do not exist, so a
+; !define for them is silently inert. The wizard keeps the stock 8pt MS Shell Dlg font.
+; Changing it would mean CreateFont + FindWindowEx + WM_SETFONT across every page, which
+; flattens MUI's own title/small-text hierarchy and breaks on language or Tauri upgrades.
+
 !include MUI2.nsh
 !include FileFunc.nsh
 !include x64.nsh
@@ -99,7 +106,9 @@ Var OldMainBinaryName
 Var IsUpgrade
 
 Name "${PRODUCTNAME}"
-BrandingText "${COPYRIGHT}"
+; T-314: was "${COPYRIGHT}", which is empty in this build -> NSIS falls back to stamping
+; "Nullsoft Install System v3.13" into the bottom-right corner of every page.
+BrandingText "${PRODUCTNAME} ${VERSION}"
 OutFile "${OUTFILE}"
 
 ; We don't actually use this value as default install path,

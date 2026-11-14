@@ -5,6 +5,44 @@
 
 ---
 
+## 08:54 T-328 安装器删最小化，安装中的 × 从「没反应」改成「确认 → 真中止」
+
+**起因**：兄弟三问——标题栏这两颗按钮该不该有、安装中点关闭应该怎么办、为什么点了没反应。
+
+**取证**（四条路，全部在 `D:\temp` 沙箱，没碰真实安装目录）：
+
+| 打法 | 结果 |
+|---|---|
+| `WM_CLOSE` 到顶层（安装中） | ALIVE，消息被丢弃 |
+| `WM_COMMAND IDCANCEL` | ALIVE，同样被丢弃 |
+| `BM_CLICK` stock 取消按钮（当时 `enabled=False`） | ALIVE —— **假阴性** |
+| `EnableWindow(TRUE)` 后再 `BM_CLICK` | **EXITED —— 真能中止** |
+
+第三条最关键：它证伪了「NSIS 锁死了」这个假设。不是不能中止，是按钮被禁用了。
+
+**改法**：
+1. **最小化整个删掉**。它只是让窗口消失、让人以为装完了。三处一起动：
+   `ui-pages.nsh` 的 `−` 按钮块 + `InstallerMinimize` 函数；`ui-lifecycle.nsh` 的
+   `0x800A0000 → 0x80080000`（去掉 `WS_MINIMIZEBOX`）；C++ 里 `x >= 504` 的命中分支和
+   `−` 的 GDI+ 绘制。拖拽热区顺手从 504 放宽到 548，把腾出的位置并进去。
+2. **安装中的 × 改成「确认 → 中止」**。`ProgressProc` 里先 `MessageBoxW` 问一句，
+   选「是」才走 `GetDlgItem(parent, 2)` → `EnableWindow(TRUE)` → `BM_CLICK`，也就是上表第四条。
+   文案走 `LangString INSTALLER_ABORT_CONFIRM`，经 `InstallerShowProgress` 新增参数传进 DLL，
+   不在 C++ 里硬编码中文。
+
+**验证**：欢迎页按钮列表已无 `−`，点 `×` → EXITED；安装中点 `×` 弹出
+`caption='WishfulWork'` 的确认框（`是(&Y)` / `否(&N)`）；选「否」框关闭、装到完成页；
+选「是」→ **`+0.7s -> EXITED`**；窗口样式 `style=0x940C0000 minimizeBox=False sysMenu=True`。
+
+**探针踩了两个坑，记下来免得下次再掉**：
+- `SendMessageW` 是同步的，覆盖窗的 `WM_LBUTTONDOWN` 一进模态 `MessageBoxW` 就阻塞，
+  发送端永远等不到返回，探针挂死 300 秒。改 `PostMessageW` 就好。
+- **NSIS 主窗口的 class 也是 `#32770`**。第一版按「可见的 `#32770`」找确认框，抓到的是
+  主窗口自己，把「上一步/下一步/取消」当成了 MessageBox 按钮，得出一份完全相反的结论。
+  判据得是「含 `是`/`否` 按钮对」。
+
+---
+
 ## 19:21 T-324 `--nsis-only`：改模板不必再等 6m49s 的 cargo
 
 **起因**：T-323/T-326/T-327 都是「只动 NSIS 模板」的活，每改一行都要走完整

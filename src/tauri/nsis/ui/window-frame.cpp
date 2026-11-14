@@ -166,6 +166,10 @@ struct ProgressPage {
     // T-325: the brand bitmap no longer carries the tagline, so the progress page draws its own
     // line in the empty strip at the bottom of the lockup.
     WCHAR tagline[128];
+    // T-328: closing mid-install has to ask first -- the files already unpacked stay behind.
+    WCHAR abortConfirm[256];
+    // The message box runs its own modal loop, so a second click could stack a second prompt.
+    bool aborting = false;
     // Repaint only when the painted state actually moves: the GDI+ buffer is 600x500 at 96 DPI
     // and redrawing it 60 times a second bought nothing while the percent was pinned anyway.
     int paintedPercent = -1;
@@ -229,6 +233,16 @@ static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     graphics.FillPath(&brush, &path);
 }
 
+// T-328: the only abort path NSIS honours while the section runs. WM_CLOSE and
+// WM_COMMAND/IDCANCEL are both dropped because the wizard window is disabled, but the stock
+// Cancel button still aborts once it is re-enabled -- measured both ways before wiring this up.
+static void abortViaStockCancel(HWND parent) {
+    HWND cancel = GetDlgItem(parent, 2);
+    if (!cancel) return;
+    EnableWindow(cancel, TRUE);
+    SendMessageW(cancel, BM_CLICK, 0, 0);
+}
+
 static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* page = reinterpret_cast<ProgressPage*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (message == WM_CREATE) {
@@ -252,9 +266,22 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
         const int y = HIWORD(lparam) * 96 / page->dpi;
         if (y < 48) {
             HWND parent = GetParent(window);
-            if (x >= 548) PostMessageW(parent, WM_CLOSE, 0, 0);
-            else if (x >= 504) ShowWindow(parent, SW_MINIMIZE);
-            else { ReleaseCapture(); SendMessageW(parent, WM_NCLBUTTONDOWN, HTCAPTION, 0); }
+            if (x >= 548) {
+                // T-328: WM_CLOSE is silently dropped here -- NSIS disables the wizard window
+                // while the section runs, so the close used to do nothing at all. The one path
+                // that does abort is the stock Cancel button, which NSIS also disabled; probing
+                // showed EnableWindow(TRUE) + BM_CLICK stops the install. Ask first, because the
+                // files already unpacked are left on disk.
+                if (!page->aborting &&
+                    MessageBoxW(parent, page->abortConfirm, L"WishfulWork",
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                    page->aborting = true;
+                    abortViaStockCancel(parent);
+                }
+            } else {
+                ReleaseCapture();
+                SendMessageW(parent, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+            }
         }
         return 0;
     }
@@ -294,8 +321,9 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             wsprintfW(caption, page->captions[page->progress.CaptionStage()], percent);
             SetWindowTextW(window, caption);
             graphics.DrawString(caption, -1, &font, RectF(48, kCaptionY, 504, 22), &centered, &ink);
+            // T-328: only the close glyph is drawn now. The minimise button is gone, so the
+            // strip up to x=548 is drag area and nothing else.
             Font controls(&family, 16, FontStyleRegular, UnitPixel);
-            graphics.DrawString(L"\x2212", -1, &controls, RectF(504, 8, 40, 32), &centered, &ink);
             graphics.DrawString(L"\x00d7", -1, &controls, RectF(548, 8, 40, 32), &centered, &ink);
             Graphics screen(dc);
             screen.DrawImage(&buffer, 0, 0);
@@ -317,7 +345,7 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
 extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent, HWND source,
         BOOL dark, UINT dpi, const WCHAR* brand, const WCHAR* tagline, const WCHAR* preparing,
         const WCHAR* extracting, const WCHAR* copying, const WCHAR* registering,
-        const WCHAR* cleaning) {
+        const WCHAR* cleaning, const WCHAR* abortConfirm) {
     // NSIS frees every plugin it loads as soon as the call returns, but this call leaves a live
     // window whose WndProc lives in this module, so the class would outlive its own code and the
     // first message to that window would fault. Pin the module for the installer's lifetime.
@@ -346,6 +374,7 @@ extern "C" __declspec(dllexport) HWND __cdecl InstallerShowProgress(HWND parent,
     const WCHAR* captions[] = {preparing, extracting, copying, registering, cleaning};
     for (int i = 0; i < 5; ++i) lstrcpynW(page->captions[i], captions[i], 128);
     lstrcpynW(page->tagline, tagline ? tagline : L"", 128);
+    lstrcpynW(page->abortConfirm, abortConfirm ? abortConfirm : L"", 256);
     page->brand = new Image(brand);
     if (page->brand->GetLastStatus() != Ok) {
         delete page->brand; GdiplusShutdown(page->gdiplus); delete page; return nullptr;

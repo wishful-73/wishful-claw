@@ -20,6 +20,8 @@ LangString INSTALLER_LAUNCH_FAILED ${LANG_SIMPCHINESE} "无法启动 WishfulWork
 LangString INSTALLER_UI_ERROR ${LANG_SIMPCHINESE} "无法初始化安装窗口，请关闭后重试。"
 LangString INSTALLER_THEME_ERROR ${LANG_SIMPCHINESE} "主题参数须为 /THEME=auto、/THEME=light 或 /THEME=dark。"
 LangString INSTALLER_FAILED ${LANG_SIMPCHINESE} "安装未完成，请关闭安装程序后重试。如仍然失败，请重新下载安装包。"
+; T-328: closing the window mid-install now aborts, so it asks first.
+LangString INSTALLER_ABORT_CONFIRM ${LANG_SIMPCHINESE} "安装正在进行中。中止会留下已解压的文件，之后需要重新安装。确定要中止吗？"
 LangString INSTALLER_RUNNING ${LANG_SIMPCHINESE} "WishfulWork 正在运行，点击「立即安装」会先结束正在运行的实例。"
 LangString INSTALLER_RUNNING_STOP ${LANG_SIMPCHINESE} "检测到 WishfulWork 正在运行。是否结束正在运行的实例并继续安装？"
 LangString INSTALLER_PATH_INVALID ${LANG_SIMPCHINESE} "请选择本地磁盘上的完整文件夹路径，不能使用磁盘根目录、系统目录、链接目录或包含特殊字符的路径。"

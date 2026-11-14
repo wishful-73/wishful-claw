@@ -2,7 +2,10 @@ Var InstallerProgressWindow
 
 Function InstallerGuiInit
     HideWindow
-    System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -16, i 0x800A0000)'
+    ; T-328: WS_MINIMIZEBOX dropped (0x800A0000 -> 0x80080000). Both title-bar buttons are
+    ; self-drawn, so the style only gates what the system menu and Alt+Space offer -- minimise
+    ; there was the last way to lose the installer window. Close (WS_SYSMENU) stays usable.
+    System::Call 'user32::SetWindowLongW(p $HWNDPARENT, i -16, i 0x80080000)'
     System::Call 'user32::GetDC(p $HWNDPARENT) p.r0'
     System::Call 'gdi32::GetDeviceCaps(p r0, i 88) i.s'
     Pop $InstallerDpi
@@ -60,7 +63,7 @@ Function InstallerProgressShow
         StrCpy $1 "$PLUGINSDIR\brand-dark-2x.bmp"
     ${EndIf}
     ; T-325: the tagline is no longer part of the bitmap, so the page passes its own line in.
-    System::Call '$PLUGINSDIR\window-frame.dll::InstallerShowProgress(p $HWNDPARENT, p $mui.InstFilesPage.ProgressBar, i r0, i $InstallerDpi, w r1, w "$(INSTALLER_TAGLINE_PROGRESS)", w "$(INSTALLER_NATIVE_PROGRESS)", w "$(INSTALLER_PROGRESS_EXTRACT)", w "$(INSTALLER_PROGRESS_COPY)", w "$(INSTALLER_PROGRESS_REGISTER)", w "$(INSTALLER_PROGRESS_CLEAN)") p.s ?c'
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerShowProgress(p $HWNDPARENT, p $mui.InstFilesPage.ProgressBar, i r0, i $InstallerDpi, w r1, w "$(INSTALLER_TAGLINE_PROGRESS)", w "$(INSTALLER_NATIVE_PROGRESS)", w "$(INSTALLER_PROGRESS_EXTRACT)", w "$(INSTALLER_PROGRESS_COPY)", w "$(INSTALLER_PROGRESS_REGISTER)", w "$(INSTALLER_PROGRESS_CLEAN)", w "$(INSTALLER_ABORT_CONFIRM)") p.s ?c'
     Pop $InstallerProgressWindow
     ${If} $InstallerProgressWindow == 0
         MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_UI_ERROR)"

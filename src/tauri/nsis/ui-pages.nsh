@@ -59,15 +59,13 @@ Function InstallerCreate
 
     ${NSD_CreateLabel} 0 0 0 0 ""
     Pop $4
-    !insertmacro InstallerPlace $4 0 0 504 48
+    ; T-328: the minimise button is gone. An installer is a one-shot eight-second flow, so
+    ; minimising only hid the window and made people think it had finished. The hotzone now
+    ; runs right up to the close button, so the empty strip still drags.
+    !insertmacro InstallerPlace $4 0 0 548 48
     ${NSD_AddStyle} $4 ${SS_NOTIFY}
     ${NSD_OnClick} $4 InstallerDrag
     !insertmacro InstallerControlColors $4
-    ${NSD_CreateButton} 0 0 0 0 "−"
-    Pop $4
-    !insertmacro InstallerPlace $4 504 8 40 32
-    ${NSD_OnClick} $4 InstallerMinimize
-    ${NSD_OnNotify} $4 InstallerPaintButton
     ${NSD_CreateButton} 0 0 0 0 "×"
     Pop $4
     !insertmacro InstallerPlace $4 548 8 40 32
@@ -414,11 +412,6 @@ Function InstallerPaintButton
     System::Call 'gdi32::RestoreDC(p R4, i -1)'
     System::Free $R2
     ${NSD_Return} 4
-FunctionEnd
-
-Function InstallerMinimize
-    Pop $0
-    ShowWindow $HWNDPARENT 6
 FunctionEnd
 
 Function InstallerClose

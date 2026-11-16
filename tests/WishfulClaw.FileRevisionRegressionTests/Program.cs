@@ -20,7 +20,7 @@ namespace WishfulClaw.FileRevisionRegressionTests;
 /// 第 7.1 第 2 步「用另一个进程改文件」这里用 `File.WriteAllText` 直接落盘模拟 ——
 /// 它绕开了工具的路径锁，正是判据要的那个效果。
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _passed;
 
@@ -35,6 +35,8 @@ internal static class Program
             RunCasSuite(root);
             RunBatchAtomicitySuite(root);
             RunLineEndingSuite(root);
+            RunLineEndingEquivalenceSuite(root);
+            RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);
 

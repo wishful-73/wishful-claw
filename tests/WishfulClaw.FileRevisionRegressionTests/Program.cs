@@ -37,6 +37,7 @@ internal static partial class Program
             RunLineEndingSuite(root);
             RunLineEndingEquivalenceSuite(root);
             RunLineNumberPrefixSuite(root);
+            RunMissDiagnosticsSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

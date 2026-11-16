@@ -169,7 +169,7 @@ struct State {
 /// T-330：捕获模式里已按下、还没松开的键（按加速键串顺序记名字，如 `Ctrl`、`Space`）。
 /// 单独放 `STATE` 外面，因为 `hook_proc` 里 `STATE` 的锁要尽快放掉，
 /// 而这份记录在同一个回调里还要连续读写。
-static CAPTURING_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CAPTURING_KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -286,9 +286,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         // T-330：捕获模式下松键只从累积集合里划掉，不吞。
         if state.capture {
             drop(guard);
-            let name = key_name(vk);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            keys.retain(|k| k != &name);
+            keys.retain(|k| *k != vk);
             return CallNextHookEx(None, code, wparam, lparam);
         }
         return CallNextHookEx(None, code, wparam, lparam);
@@ -314,15 +313,37 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         if is_modifier(vk) {
             drop(guard);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            let name = key_name(vk);
-            if !keys.iter().any(|k| k == &name) {
-                keys.push(name);
+            if !keys.contains(&vk) {
+                keys.push(vk);
             }
             return LRESULT(1);
         }
 
         let name = key_name(vk);
-        let accelerator = build_accelerator(ctrl, alt, shift, win, &name);
+
+        // T-330 第二版：修饰键**只能信 `CAPTURING_KEYS`，不能信 `is_pressed`**。
+        //
+        // 原来的写法用 `is_pressed(VK_MENU)` 现查 `GetAsyncKeyState`，结果老
+        // 大实测只能录到 `Space`，`Alt` 丢了。原因：捕获模式下修饰键的 DOWN
+        // 已经被我们 `return LRESULT(1)` 吞掉，**系统层面它从未处于按下状态**，
+        // `GetAsyncKeyState` 自然是 0。`LLKHF_ALTDOWN` 也不可靠 —— 它靠的是
+        // 内核看到过这次 DOWN，而 DOWN 没进内核。
+        //
+        // 唯一知道「用户按过 Alt」的地方，就是 L313-322 那个累积集合。
+        let held = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        let hold_alt = held.contains(&(VK_MENU as u32));
+        let hold_ctrl = held.contains(&(VK_CONTROL as u32));
+        let hold_shift = held.contains(&(VK_SHIFT as u32));
+        let hold_win = held.contains(&(VK_LWIN as u32)) || held.contains(&(VK_RWIN as u32));
+        drop(held);
+
+        let accelerator = build_accelerator(
+            ctrl || hold_ctrl,
+            alt || hold_alt,
+            shift || hold_shift,
+            win || hold_win,
+            &name,
+        );
         state.capture = false;
         state.suppressed.push(vk);
         state.released_mods.clear();

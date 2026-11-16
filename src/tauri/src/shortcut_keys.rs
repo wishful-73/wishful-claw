@@ -174,3 +174,54 @@ pub fn build_accelerator(ctrl: bool, alt: bool, shift: bool, win: bool, main: &s
 pub fn is_modifier(vk: u32) -> bool {
     matches!(vk as i32, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN)
 }
+
+/// T-338：进入捕获前就已经按着的修饰键，按固定顺序返回它们的 VK 码。
+///
+/// 抽成纯函数是因为这段**固定错过两次**：T-330 第一版没记（只看 `is_pressed`，
+/// 而捕获模式下修饰键的 DOWN 已被吞、系统侧没按过）；T-330 第二版记了，
+/// 但紧接着被 `start_capture` 末尾的 `clear()` 抹掉。
+/// 给它一条单测，比再看一遍注释可靠。
+pub fn preheld_modifiers(pressed: impl Fn(i32) -> bool) -> Vec<u32> {
+    [VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_MENU]
+        .into_iter()
+        .filter(|vk| pressed(*vk))
+        .map(|vk| vk as u32)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preheld_lists_only_pressed_modifiers() {
+        // T-338 的真机场景：点「录入」时手已经在 Alt 上，别的都没有
+        assert_eq!(preheld_modifiers(|vk| vk == VK_MENU), vec![VK_MENU as u32]);
+        assert!(preheld_modifiers(|_| false).is_empty());
+    }
+
+    #[test]
+    fn preheld_keeps_every_modifier() {
+        let held = preheld_modifiers(|_| true);
+        assert_eq!(held.len(), 5);
+        for vk in [VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_MENU] {
+            assert!(held.contains(&(vk as u32)), "缺了 VK {vk:#x}");
+        }
+    }
+
+    #[test]
+    fn preheld_alt_plus_space_builds_alt_space() {
+        // 主判据 6 的纯逻辑那一段：Alt 进集合、主键是 Space，拼串不能丢掉 Alt
+        let held = preheld_modifiers(|vk| vk == VK_MENU);
+        let hold_alt = held.contains(&(VK_MENU as u32));
+        assert_eq!(
+            build_accelerator(false, hold_alt, false, false, "Space"),
+            "Alt+Space"
+        );
+        // 反证：没记下来时就只能得到 Space —— 这正是 T-338 的现象
+        assert_eq!(
+            build_accelerator(false, false, false, false, "Space"),
+            "Space"
+        );
+    }
+}

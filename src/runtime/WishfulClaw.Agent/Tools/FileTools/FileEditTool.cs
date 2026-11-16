@@ -57,6 +57,24 @@ public sealed partial class FileEditTool : IToolExecutor
         // 这里必须先判走哪条 —— 之前 `old_string must be non-empty` 写在前面，
         // 结果任何 `edits[]` 调用都在进门处被拒，整条批量路径等于不存在（T-305 回归测试 #batch1 抓到的）。
         var batch = lineRange ? null : ReadEdits(input);
+
+        // T-349：`edits[]` 与老三参数同时给出 = 语义歧义。静默只认 `edits[]` 会让模型以为
+        // 另一处也改了（回执 success:true），实际一个字节没动 —— 与 `LineRangeEdit.TryRead`
+        // 里那条「行号 × 内容寻址」的硬拒同一个道理：歧义比报错危险得多。
+        if (batch is not null)
+        {
+            var legacy = new[] { "old_string", "new_string", "replace_all" }
+                .Where(name => input.TryGetProperty(name, out _))
+                .ToArray();
+            if (legacy.Length > 0)
+            {
+                return new ToolResult(
+                    $"edits[] cannot be combined with {string.Join("/", legacy)}. Nothing was written. " +
+                    "Use one form per call: either edits[] (batch, disjoint changes in one go) or " +
+                    "old_string/new_string (single change).",
+                    true);
+            }
+        }
         if (!lineRange && batch is null)
         {
             if (oldString.Length == 0)

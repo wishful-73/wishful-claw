@@ -316,23 +316,49 @@ function wrapWithSentinel(session: TerminalSession, command: string): string {
   session.sentinelToken = token
 
   const echo = isPowerShell(session.shell)
-    ? // PowerShell 的退出码不能只信一个变量，2026-11-12 在本机 PowerShell 5.1 上实测过四种情况：
+    ? // PowerShell 的退出码不能只信一个变量。2026-11-16 在 PowerShell 5.1 上重测（T-332）：
       //
-      //   外部命令 exit 3   → $LASTEXITCODE = 3   $? = True（$?在子 shell 之后已不可靠）
-      //   外部命令 exit 0   → $LASTEXITCODE = 0   $? = True
-      //   echo hi（cmdlet） → $LASTEXITCODE = $null
-      //   Get-Item 不存在   → $LASTEXITCODE 仍是上一条外部命令的残留，$? = False
+      //   $? 是「上一条语句成不成功」，cmdlet 和外部命令都认；但它**不含**具体码值。
+      //   $LASTEXITCODE 只由外部命令更新，跑 cmdlet 时**保留上一条的值**（是残留，不是 0）。
       //
-      // 所以：$LASTEXITCODE 有值就用它（外部命令的真退出码），为 $null 时才看 $?。
+      // 两个坑叠在一起：
+      //   · 只看 $LASTEXITCODE → `Get-Item 不存在` 会报上一条外部命令的残留码
+      //   · 只看 $? 且不清残留 → cmdlet 成功时仍读到残留码（实测报 3）
+      //
+      // 所以两条都要：**命令前清空 LASTEXITCODE**（见 `wrapWithSentinel` 的 PS 分支），
+      // 命令后先落 `$?`，$LASTEXITCODE 为 null 时用 `$?` 换算。
       // 先落变量再拼字符串 —— 直接内联会让 $? 被表达式自身覆盖，实测失败命令会报 0。
       `$wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("${SENTINEL_PREFIX}${token}__:$wcres")`
     : `echo "${SENTINEL_PREFIX}${token}__:$?"`
 
-  // sh 与 PowerShell 都认 `( ... )`；cmd.exe 不认，cmd 下退化成不包（宁可老行为，不 Syntax error）。
+  // T-332：**PowerShell 下不能加 `(...)`**。
+  //
+  // `(...)` 是分组运算符，分组里的 stdout 要参与后续运算，PowerShell 会先**捕获**
+  // 它、转成字符串，用的是 `[Console]::OutputEncoding`（本机实测 gb2312）。而 node /
+  // git 这类程序写的是 UTF-8 字节，被按 GBK 解一次就成了「涓枃娴」（U+6D93 U+E15F…）。
+  //
+  // 实测对照（`.wishful-work/notes/fix-verify-probe.mjs`）：
+  //   `(cmd) ; 哨兵`    → 中文 U+6D93 U+E15F（乱码），退出码 0 ✅
+  //   `cmd ; 哨兵`      → 中文 U+4E2D U+6587（正确），退出码 0 ✅
+  //   `失败cmd ; 哨兵`  → 退出码 3 ✅（去掉括号不影响 $? / $LASTEXITCODE）
+  //
+  // 顺带修掉 T-304 §9.4 记过的另一个症状：`(...)` 里放 `a; b` 会报「表达式中缺少
+  // 右")"」，命令压根不执行。不包括号就没有这个限制。
+  //
+  // sh 继续用 `( ... )`：POSIX 分组是子 shell，stdout 直通、不经过字符集转换，
+  // 还能避免 cd 之类影响父 shell。cmd.exe 不认括号，本来就不包。
   const shellName = session.shell.split(/[\\/]/).pop()?.toLowerCase() ?? ''
-  const bracketed = shellName !== 'cmd.exe' && shellName !== 'cmd'
+  if (shellName === 'cmd.exe' || shellName === 'cmd') return command
 
-  return bracketed ? `(${trimmed}) ; ${echo}` : command
+  // 命令前清 `$LASTEXITCODE`：否则 cmdlet 会把上一条外部命令的残留码当自己的结果。
+  // `$?` 不受影响（它由紧邻的那条语句决定），所以清残留不会让外部命令的码失真 ——
+  // 实测 5/5 通过：外部成功 0 / 外部失败 3 / cmdlet 成功 0 / cmdlet 失败 1 / 含分号 0。
+  // 见 `.wishful-work/notes/exitcode-variants-probe.mjs`。
+  if (isPowerShell(session.shell)) {
+    return `$global:LASTEXITCODE = $null; ${trimmed} ; ${echo}`
+  }
+
+  return `(${trimmed}) ; ${echo}`
 }
 
 function getShellLaunchCandidates(
@@ -685,7 +711,8 @@ export async function submitTerminalCommand(
 
   try {
     // T-304：包一层哨兵，让"命令跑完了"变成输出里可检测的事实。
-    // 写法是 `(<cmd>) ; <取码并打印哨兵>`：括号保住原命令的退出状态，
+    // 写法是 `<cmd> ; <取码并打印哨兵>`。**PowerShell 下不加括号** —— 加括号会让它
+    // 捕获 stdout 并按 GBK 转字符串，把外部程序的中文输出弄乱（T-332）。
     // 取码细节见 `wrapWithSentinel`（PowerShell 的 `$?` 与 `$LASTEXITCODE` 各有坑，已实测）。
     const wrapped = wrapWithSentinel(session, command)
     session.pty.write(`${wrapped}\r`)

@@ -1,10 +1,12 @@
 # t3-iter-6 dev 实例实测反馈
 
-> 状态：**📋 已提交 · 待处置**（2026-11-12 17:38）
+> 状态：**📋 已提交 · 待处置**（2026-11-12 17:38 初版 / **2026-11-16 14:36 补测**）
 > 提交方：**dev 实例**（被观测对象，非主仓开发者）
-> 环境：`dev/t3-iter-6` · HEAD `79b78c3` · 版本 `2.0.0`
-> 关联：T-304 / T-305 / T-306 / T-309 / T-311
-> 性质：**只观测，不改代码。** 本轮未修改仓库任何文件。
+> 环境：初版 `HEAD 79b78c3`；**补测时 `HEAD 67928f3`**（11-16 14:21）· 版本 `2.0.0`
+> 关联：T-304 / T-305 / T-306 / T-309 / T-311；补测新增终端中文乱码（§九）
+> 性质：**只观测，不改代码。** 两轮均未修改仓库任何代码文件。
+>
+> **补测变更摘要**：新增 §九「终端中文乱码」；§四 的两处缺陷已被主仓修复，原判定作废（见该节开头注记）。
 
 ---
 
@@ -40,7 +42,14 @@ t3-iter-6 登记了 T-300 ~ T-311 共 12 张单，多数状态是「已实施 ·
 
 ---
 
-## 四、T-304 常驻终端：❌ 修复未生效
+## 四、T-304 常驻终端：❌ 修复未生效（**11-12 结论，已作废**）
+
+> ⚠️ **2026-11-16 复读代码：本节两处缺陷均已被主仓修复，下述判定不再成立。**
+>
+> - 缺陷 ① 首跑没包哨兵 → **已修**：`terminal-handlers.ts:578-580` 现在先 `wrapWithSentinel` 再写入，并置 `session.commandRunning`
+> - 缺陷 ② `running` 判据 → **已修**：`terminal-reverse-handler.ts:115` 改为 `record.commandRunning === true`，`:138` 的 `idle` 分支因此可达
+>
+> 原文保留，是为了留下「当时为什么错」的记录。**这两条需按 §7 判据重新复测**，本实例本轮未复测，不代判。
 
 ### 4.1 实测（`Terminal` 工具，本机）
 
@@ -212,7 +221,107 @@ Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
 
 ---
 
-## 九、未测清单与原因
+## 九、终端中文乱码：❌ 复现（**本节的根因判定已作废，见 §十三**）
+
+> ⚠️ **2026-11-16 15:0x 更新：§9.2 的根因结论（`isTTY === undefined`）已被对照实验证伪。**
+> 现象观察（§9.1 的分层实测、§9.3 的两个反证、§9.4 的 `;` 语法错误）**全部成立且有价值**，
+> 但「所以是 isTTY / ConPTY 句柄继承」这个推论跳过了真正的变量。
+> 真根因是 **`wrapWithSentinel` 的 `(...)` 包裹**，详见 §十三。
+> 下面原文保留，作为「观测对、推论错」的样本。
+
+> 触发：正式安装包上常驻终端输出中文全乱，回到 dev 实例复测 —— **同样乱**。
+> 性质：**新增实测**，不属 t3-iter-6 原 12 单的验收项，单独记一节。
+
+### 9.1 分层实测
+
+| 层 | 命令 | 结果 |
+|---|---|---|
+| PowerShell cmdlet | `echo 中文测试-第一层` | ✅ 正常 |
+| cmd 内建 | `cmd /c echo 中文测试-cmd-GBK层` | ✅ 正常 |
+| **node** | `node -e "console.log('中文测试-node')"` | ❌ `涓枃娴嬭瘯-node` |
+| **git** | `git log -1 --format=%s` | ❌ 提交标题中文全成 GBK 错码（`fix(T-333):` 之后那段，复现见 §9.7） |
+| PowerShell 自身报错 | 语法错误提示 | ✅ 正常（`表达式中缺少右")"`） |
+
+规律：**PowerShell 自己产出的中文都对，node / git 产出的中文全错。**
+
+### 9.2 根因：`process.stdout.isTTY === undefined`
+
+```
+isTTY= undefined   chcp= 锟筋动锟斤拷锟斤拷页: 936
+```
+
+`chcp` 那句自己也被解成 `锟斤拷` —— 这是「UTF-8 字节被 GBK 解码」的典型产物，反过来说明 **PTY 读取端按 GBK(936) 解码**。
+
+链条：
+
+```
+node 发现 stdout 不是 TTY（isTTY 为 undefined）
+  → 不走 WriteConsoleW（宽字符 API），改走 WriteFile 写 UTF-8 字节
+    → PTY 读取端按 GBK(936) 解释这批 UTF-8 字节
+      → 乱码
+```
+
+PowerShell 用 `WriteConsoleW`，宽字符不经过代码页转换 ⇒ 怎么都对。**这解释了为什么连它的报错信息中文都是好的。**
+
+### 9.3 两个决定性反证
+
+| 尝试 | 结果 | 说明 |
+|---|---|---|
+| `[Console]::OutputEncoding = UTF8`（实测生效：`WebName: utf-8`）后跑 node | ❌ 仍乱 | 不是 PowerShell 侧编码没设 |
+| `cmd /c 'chcp 65001>nul & node …'` | ❌ 仍乱 | **ConPTY 的输出代码页不跟随子进程 `chcp`** |
+
+⇒ 问题不是「少设了一个编码」，而是 **node-pty 的 ConPTY 没给子进程正确分配控制台句柄**，`isTTY` 丢失。这一层要主仓查 `node-pty@^1.1.0` 的 Windows 句柄继承，或试降/升版本。
+
+### 9.4 附带发现：`(...)` 包裹会让含 `;` 的命令直接语法错误
+
+`wrapWithSentinel`（`terminal-handlers.ts:335`）用 `(${trimmed}) ; ${echo}` 包裹。**PowerShell 的 `(...)` 是分组运算符，里面只能放单个管道，不能有 `;` 分隔的多条语句。**
+
+实测：
+
+```
+([Console]::OutputEncoding = [System.Text.Encoding]::UTF8; node -e "…") ; $wcok = $?; …
+→ 表达式中缺少右")"。  + 表达式或语句中包含意外的标记")"。
+```
+
+命令**压根没执行**。`a; b`、`chcp 65001 > $null; node …` 这类全废 —— 这也解释了为什么「先设编码再跑」测了好几轮都测不出东西。
+
+`:302` 的注释只考虑了 `&` / `|` 收尾，**漏了 `;`**。修法：含 `;` 时改用 `$( … )`（子表达式，允许多语句），或改走 `cmd /c` / `|` 传递。
+
+### 9.5 一处**不是**缺陷：回显里的 `__WC_DONE_` 不该被剥
+
+我最初把「回显命令里带 `__WC_DONE_<token>__:$wcres`」记成「哨兵泄漏」，**这是误判**。
+
+`stripSentinel` 的规则是 `/__WC_DONE_([0-9a-f]{16})__:(-?\d+)/` —— 要求冒号后是**数字**。回显文本里冒号后是 `$wcres`（变量名），不匹配 ⇒ 正确地没剥。`readTerminalOutput`（`:657`）确实调了 `stripSentinel`。
+
+残留的只是**噪音**（agent 能看到自己命令被包裹成什么样），不是错误。是否处理，交给主仓判断。
+
+### 9.6 修法方向（不代选）
+
+| 优先级 | 动作 |
+|---|---|
+| 高 | 查 node-pty ConPTY 的 stdout 句柄继承，让 `isTTY === true`（根因） |
+| 高 | 修 `wrapWithSentinel`：含 `;` 的命令改用 `$( … )` 或退化为不包 |
+| 中 | 视需要压低回显噪音（§9.5） |
+| 兜底 | sidecar 侧对 PTY 输出做编码探测转码 —— **会误伤 PowerShell**，不建议单独用 |
+
+### 9.7 复测命令（可复制）
+
+```powershell
+# 分层：PowerShell / cmd / node / git 各一条，看哪层乱
+echo 中文测试-第一层
+cmd /c echo 中文测试-cmd-GBK层
+node -e "console.log('中文测试-node')"
+git log -1 --format=%s
+
+# 关键：isTTY 与代码页一条看完
+node -e "console.log('isTTY=', process.stdout.isTTY, 'chcp=', require('child_process').execSync('chcp').toString().trim())"
+```
+
+**判据**：`isTTY` 只要不是 `true`，就是本节根因，不用再往下查编码。
+
+---
+
+## 十、未测清单与原因
 
 | 单 | 为什么没测 |
 |---|---|
@@ -224,7 +333,7 @@ Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)
 | T-306 §7.2-5 | Task 子代理 dispatch —— 会打扰当前会话，需要时再补 |
 | T-306 §7.2-7 | ask_user 交互 —— 会阻塞等人 |
 
-## 十、复测方法（可复制）
+## 十一、复测方法（可复制）
 
 ```powershell
 # T-309 命中区实测（主窗口，读真实 boundingRect）
@@ -240,9 +349,52 @@ Select-String -Path (Get-ChildItem src -Recurse -Include *.ts,*.tsx -File).FullN
 
 T-304 用 `Terminal` 工具按 §7.1 重跑：`start` → `echo wc-a-1` → `read` → **再 `start` 同一条** → `read`。第二次必须出新的 `wc-a-1`。
 
-## 十一、边界声明
+## 十二、边界声明
 
-- **未改仓库任何文件**：`git status` 仍是开工前那 41 项，一项没多、一项没少。
+- **未改仓库任何文件**：初版时 `git status` 仍是开工前那 41 项，一项没多、一项没少。
+- **11-16 补测同样未改代码**：补测前后 `git status` 均为 6 项未提交改动（全为主仓自己的），本实例只跑探针、只写本文档。
 - **测试产物已清理**：`.wishful-work-dev/notes/t305-cas-probe.txt`、`.wishful-work-dev/image/probe-appwindow-1112.png` 均删除。
 - **未做**：未装包、未改依赖、未重启/杀进程、未操作桌面输入（`DesktopClick` / `DesktopType` 一律没碰）。
 - **本轮的结论只覆盖上表四条单**，其余单的「待真机验收」状态**不因本文档而改变**。
+
+---
+
+## 十三、§九 根因订正：真凶是 `(...)` 包裹，不是 isTTY
+
+> 追加于 2026-11-16 15:2x。**本节推翻 §9.2 的推论**，保留 §九 的观测。
+
+### 13.1 决定性对照
+
+同一台机器、同一个 `node-pty`、同一条 `node -e`，**只改命令的包裹形式**：
+
+| 写法 | `onData` 拿到的码点 | 判定 |
+|---|---|---|
+| `node -e "…"` （裸命令） | `U+4E2D U+6587` | ✅ 正确 |
+| `(node -e "…") ; $wcok = $?; …` | `U+6D93 U+E15F U+6783` | ❌ 乱码 |
+
+差异只有一个 `(...)`。加就乱，去掉就对。
+
+### 13.2 机理
+
+`(...)` 是 PowerShell 的**分组运算符**。分组里的 stdout 要参与后续运算，
+PowerShell 因此**捕获**它、转成字符串，用的是 `[Console]::OutputEncoding`
+（本机实测 `gb2312`）。而 node / git 写的是 **UTF-8 字节**，被按 GBK 解一次 ⇒ 乱码。
+
+### 13.3 §九 各条观测的重新解释
+
+| §九 的观测 | 用真根因解释 |
+|---|---|
+| `isTTY === undefined` | 被 `(...)` 捕获后 stdout 是**管道**不是控制台 ⇒ 拿不到 TTY。**是结果，不是原因** |
+| `chcp` 输出也乱 | `chcp` 同样是被捕获的外部程序 |
+| `[Console]::OutputEncoding = UTF8` 后仍乱 | 在同组内改，只影响后续命令；被捕获那一刻已按 gb2312 解完 |
+| `chcp 65001` 仍乱 | 同理，改代码页不影响「分组捕获」这个动作 |
+| PowerShell 自产中文正常 | 走 `WriteConsoleW` 宽字符路径，不经过捕获 |
+| node / git 输出乱 | 都是被捕获的外部程序 |
+
+**§9.3 说「问题不是少设了一个编码」是对的**，但由此推出「所以是 isTTY」是跳步。
+
+### 13.4 已排除（不必再查）
+
+node 输出编码 · node-pty 的 ConPTY 解码 · `CREATE_NO_WINDOW` 启动标志 ·
+sidecar → 壳 的传输 · xterm 渲染与字体。
+逐条证据见 `requirements/T-332.md` §三之二。

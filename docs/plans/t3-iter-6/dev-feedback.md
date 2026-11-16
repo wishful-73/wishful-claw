@@ -40,6 +40,8 @@ t3-iter-6 登记了 T-300 ~ T-311 共 12 张单，多数状态是「已实施 ·
 | **T-309** | 分隔线命中区 4–6px | ✅ **静态 + 主窗口实测均通过**（§七） |
 | **T-311** | 免费对话页 UA 洗成普通 Chrome | ⏳ 变换正确，**最终判据（弹窗消失）未验**（§八） |
 
+> **本表是 11-12 的判定，已过时。** 终端相关结论见 §十三（根因订正）与 **§十四（修复后复测）**。
+
 ---
 
 ## 四、T-304 常驻终端：❌ 修复未生效（**11-12 结论，已作废**）
@@ -398,3 +400,96 @@ PowerShell 因此**捕获**它、转成字符串，用的是 `[Console]::OutputE
 node 输出编码 · node-pty 的 ConPTY 解码 · `CREATE_NO_WINDOW` 启动标志 ·
 sidecar → 壳 的传输 · xterm 渲染与字体。
 逐条证据见 `requirements/T-332.md` §三之二。
+
+---
+
+## 十四、修复后复测：中文 4/4 通过，退出码仍断在 .NET 层
+
+> 追加于 2026-11-16 15:0x。dev 实例已按主仓要求**重启**后再测。
+> 环境：`dev/t3-iter-6` · HEAD `9ed2559`（`docs(T-332): 回填真机验收结果`）· 修复提交 `05043fb`（14:57）。
+> 性质：只跑探针，未改代码。
+
+### 14.1 中文分层：4/4 通过
+
+| 层 | 修复前（§9.1） | 修复后实测 | 判定 |
+|---|---|---|---|
+| PowerShell cmdlet | ✅ | ✅ `中文测试-第一层-PowerShell` | ✅ |
+| cmd 内建 | ✅ | ✅ `中文测试-第二层-cmd` | ✅ |
+| **node** | ❌ `涓枃娴嬭瘯` | ✅ `中文测试-第三层-node` | **✅ 已修** |
+| **git** | ❌ 提交标题中文成 GBK 错码（见 §9.1） | ✅ `fix(T-332): 常驻终端中文乱码 —— PowerShell 不再用 (...) 包裹命令` | **✅ 已修** |
+
+正式安装包上「常驻终端中文全乱」的现象，在 dev 实例上已无法复现。
+
+### 14.2 `isTTY` 同步变真 —— 反向坐实 §十三 的因果方向
+
+```
+修复前：isTTY= undefined
+修复后：isTTY= true   enc= undefined
+```
+
+去括号后子进程直接继承控制台句柄 ⇒ 拿得到 TTY。
+**§13.3 说「isTTY 是结果不是原因」，这次是双向验证：根因一去掉，结果自己就恢复了。**
+（`enc= undefined` 属正常：`process.stdout.encoding` 只在 `setEncoding()` 后才有值，与乱码无关。）
+
+### 14.3 多语句 `;`：✅ 从语法错误变为可执行
+
+`echo 多语句A; echo 多语句B` → 输出 `多语句A` / `多语句B` 两行。
+修复前这一条报「表达式中缺少右")"」，命令压根不执行（§9.4）。
+
+### 14.4 T-304 判据 10（命令退出码）：❌ 仍不回传，**但病灶已换层**
+
+判据：`start` → `cmd /c exit 3` 应带回命令退出码。
+实测：agent 拿到的回传体仍只有 `terminalId` / `status` / `text`，**没有退出码字段**。
+
+**但 host 侧已经是对的**，断点在 .NET 投影：
+
+| 层 | 位置 | 状态 |
+|---|---|---|
+| host 产出 | `terminal-handlers.ts:688-690` | ✅ 已产出 `commandExitCode` |
+| host 转发 | `terminal-reverse-handler.ts:85` | ✅ 已转发 |
+| **.NET 投影** | `AgentRuntimeTerminalExecutor.cs:156-168`（start）· `:209-216`（read） | ❌ **只写 `terminalId`/`status`/`exitCode`/`command`\|`text`/`note`，丢了 `commandExitCode` 与 `commandRunning`** |
+
+⇒ **host 说得出，.NET 侧没往下传。** 后果是 agent 既看不见「上一条命令返回 3」，也看不见「还在跑」——
+T-304 把这两个字段做成「可判定的事实」的努力，在最后一跳被抹掉了。
+
+修法（两行级，本实例不改）：`start` 与 `read` 的 `EncodeJsonObject` 各补
+`commandExitCode`（`>= 0` 时写）与 `commandRunning`（非 null 时写）。
+
+### 14.5 T-304 判据 2 / 4：输出有了，但没复用同一个 shell
+
+| 判据 | 修复前 | 修复后 |
+|---|---|---|
+| 2 二次 `start` 同命令要有输出 | ❌ `reused:true` + `tail:""` | **✅** 首次 `term-2d3d0fa4…` 出 `wc-rerun-1`；二次 `term-787a25b2…` 也出 `wc-rerun-1` |
+| 4 复用同一个常驻 shell | ❌ 新开 pty | ❌ **两次 `terminalId` 不同，仍是新开 pty** |
+
+判据 2 转绿说明哨兵链路（包哨兵 → 收哨兵 → 置 `commandRunning=false`）已经通了。
+
+判据 4 不成立的可能原因（**推测，未取到实值**）：
+`terminal-reverse-handler.ts:107-110` 的 `sameCommand` 要求 `record.sessionId === sessionId`；
+若每次 `start` 带的 `sessionId` 不同，`sameCommand` 恒空 ⇒ `idle` 分支（`:138`）永不命中 ⇒ 落到 `:156` 新开 pty。
+需主仓加一行日志打印 `sessionId` 与 `sameCommand.length` 即可定位，我不代判。
+
+### 14.6 复测命令（可复制）
+
+```powershell
+# 14.1 四层中文
+echo 中文测试-第一层-PowerShell
+cmd /c echo 中文测试-第二层-cmd
+node -e "console.log('中文测试-第三层-node')"
+git log -1 --format=%s
+
+# 14.2 因果验证：应为 true
+node -e "console.log('isTTY=', process.stdout.isTTY)"
+
+# 14.3 多语句（修复前报语法错误）
+echo 多语句A; echo 多语句B
+
+# 14.4 退出码：看回传体里有没有 commandExitCode
+cmd /c exit 3
+```
+
+### 14.7 边界
+
+- **未改代码**：本节只跑 `Terminal` 探针与只读代码，`git status` 前后一致（仍是主仓那 6 项 `experiments/tauri-shell/`）。
+- **只测终端面**：T-305 / T-306 / T-309 / T-311 的判定不因本节而改变。
+- **14.5 判据 4 的原因是推测**，已标明；未据此下结论。

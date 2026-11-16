@@ -455,6 +455,11 @@ function toSessionRecord(
     ...(session.sessionId ? { sessionId: session.sessionId } : {}),
     ...(session.projectId ? { projectId: session.projectId } : {}),
     ...(session.interrupted ? { interrupted: true } : {}),
+    // T-304：`commandRunning` 必须在这里也投影出去。`start` 的复用判据
+    // （`terminal-reverse-handler.ts:115/138`）读的是这份记录，不是 `read` 的 view ——
+    // 这里漏一个字段，两条判据就恒不成立，每次 `start` 都掉到最后新建 pty，
+    // 一个会话攒出一堆 shell（判据 4 失败的真因，不是 sessionId 不匹配）。
+    ...(session.commandRunning !== undefined ? { commandRunning: session.commandRunning } : {}),
     ...(includeBuffer ? { buffer: session.buffer.slice() } : {})
   }
 }

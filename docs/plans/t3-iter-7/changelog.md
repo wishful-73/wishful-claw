@@ -7,6 +7,34 @@
 
 ---
 
+---
+
+## 23:55 T-348 Read 截断/越界/空文件一律不说实话
+
+查 `Read` 的边界，之前没人碰过。一个 5000 行的文件，`limit` 默认 2000，读完就 break，
+尾部只有 `[revision: …]` —— **没有一句话说还有 3000 行**。模型看到的就是「2000 行 + revision」，
+它会合理地以为文件就这么长。`offset` 超出末尾时更糟：输出只剩 revision 行，看起来像空文件。
+
+三种情形，三种沉默：
+
+| 情形 | 修前 | 修后 |
+|---|---|---|
+| 5000 行、默认读 | 2000 行，无提示 | `[showing lines 1-2000 of 5000; continue with offset=2001]` |
+| `offset=999` 于 3 行文件 | 只剩 revision | 错误：`the file has 3 line(s). Nothing was read.` |
+| 空文件 | 只剩 revision | `[empty file]` |
+
+`[revision: …]` 仍固定最后一行（T-305 的契约），只在它前面多一行说明。
+截断时才把剩下的行数数完 —— 小文件一次额外读都没有，`#t348-9` 反向锁死「读完不许加噪音」。
+
+连带：`FileReadTool.cs` 525 行超门禁，按 `FileEditTool` 的既有做法拆 partial，
+图像/视频分支搬到 `FileReadTool.Media.cs`（主体 269 / 媒体 227）。
+
+### 验证
+
+- `FileRevision regression checks passed: 196`（185 + `T348Suites.cs` 11 条；修前 `#t348-3` 红）
+
+真机待下个包。
+
 ## 23:40 T-347 回执里的 `revision` 与落盘字节对不上
 
 自查出来的，不是谁报的。顺着「BOM 一直是坑」这条线，把 `FileEditTool` 的 CAS 基准和回执

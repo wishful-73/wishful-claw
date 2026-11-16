@@ -40,6 +40,7 @@ internal static partial class Program
             RunMissDiagnosticsSuite(root);
         RunTrailingWhitespaceSuite(root);
         RunBomRevisionSuite(root);
+        RunReadBoundsSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

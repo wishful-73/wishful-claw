@@ -181,6 +181,25 @@ const midGhost = stripSentinel(`echo hi ; $> Write-Output ("__WC_DONE_${TOKEN}__
 check(!midGhost.includes('__WC_DONE_'), '⑦ 行中残影：哨兵被删')
 check(midGhost.includes('echo hi'), '⑦ 行中残影：用户命令本体保留')
 
+// ── ⑧ T-346 提示符行里的假提示符 `>$> ` ────────────────────────────────
+//
+// T-345 把哨兵剥干净后，dev 那句「还带个 `$> ` 残渣」还在：假定符后面留着一截重绘孤儿。
+// 限定「行首是 `PS …>`」才剥，所以边界是「不误删用户输出」——下面两条反向用例就是钉它。
+const ghostPs = stripSentinel(`PS D:\\claw\\wishful-work>$> echo wc-reuse-A\n__WC_DONE_${TOKEN}__:0\n`)
+check(!ghostPs.includes('$> '), '⑧ 提示符行里的 `$>` 被剥')
+check(ghostPs.includes('echo wc-reuse-A'), '⑧ 命令本体仍在')
+check(ghostPs.includes('PS D:\\claw\\wishful-work>'), '⑧ 真提示符保留')
+
+// 40 列的残影是 `$g>`（T-339 实测），同一路
+check(
+  !stripSentinel(`PS D:\\ws>$g> echo x\n__WC_DONE_${TOKEN}__:0\n`).includes('$g> '),
+  '⑧ 40 列的 `$g>` 假定符被剥'
+)
+
+// 反向：用户自己打印的 `$>` 不许动（没带 `PS …>` 前缀就不剥）
+const userDollar = stripSentinel(`a > b $> c\n__WC_DONE_${TOKEN}__:0\n`)
+check(userDollar.includes('$> c'), '⑧ 用户输出里的 `$>` 不删（没 PS 提示符就不碰）')
+
 // ── ⑥ T-336 真机抽取（40 列 pty，2026-11-16 第三轮取证） ───────────────────
 //
 // 下面两段是从真实 pty 缓冲里原样拷出来的（`.wishful-work/notes/t336-raw2.json`），

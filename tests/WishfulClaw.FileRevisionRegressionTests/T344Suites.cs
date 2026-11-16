@@ -75,6 +75,14 @@ internal static partial class Program
         Check(!r5.Content.Contains("matchedIgnoringTrailingWhitespace", StringComparison.Ordinal),
             "#t344-5 精确命中的回执里不能带宽松标记（否则没人能区分两种路径）");
 
+        // 判据 7：newText 自带 CRLF 时不能拼出 `\r\r\n`（T-334 踩过这个坑，本单的兜底路径同样要守）。
+        var p7 = NewFile(root, "t344-7.txt", "keep\r\n    spaced line   \r\nend\r\n");
+        var r7 = RunEdit(p7, oldString: "    spaced line\nend", newString: "    spaced line crlf\r\nend").Result;
+        Check(!r7.IsError, "#t344-7 newText 带 CRLF：能改");
+        var after7 = File.ReadAllText(p7);
+        Check(!after7.Contains("\r\r\n", StringComparison.Ordinal),
+            "#t344-7 不许拼出 \\r\\r\\n（两套换行叠在一起）");
+
         // 判据 6：CRLF 文件里同样成立（折叠视图里数、原始字节上改，T-334 的约束不破）。
         var p6 = NewFile(root, "t344-6.txt", "keep\r\n    spaced line   \r\nend\r\n");
         var r6 = RunEdit(p6, oldString: "    spaced line\nend", newString: "    spaced line crlf\nend").Result;

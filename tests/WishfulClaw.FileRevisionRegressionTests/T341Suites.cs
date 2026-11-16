@@ -84,15 +84,18 @@ internal static partial class Program
         Check(File.ReadAllText(p4) == "line one\n    four\n        eight\ntail\n",
             "#t341-4 只改目标两行");
 
-        // 判据 4b：行尾空格差异也能显形（行尾 ·）
-        // 注意必须是**中间行**：匹配是子串匹配，末行多几个空格不影响命中（实测踩到）
+        // 判据 4b：行尾空格差异曾经是「必错」，T-344 把它改成「能改」。
+        //
+        // 这条的期望值在 T-344 被**故意翻掉**：以前钉的是「不匹配」，现在钉的是
+        // 「能改，而且回执里说清楚是忽略行尾空白才匹配上的」。翻的理由见 `T-344.md` §一：
+        // 模型看不见自己少抄了行尾空格，报错里两个字符串人眼也看不出差别 ——
+        // 同读错误会无限重试。行尾空白本身不承载语义，放宽它比让模型重抄一百遍强。
+        // 但**诊断本身仍要留着**：兜底不唯一时（见 `T344Suites` 判据 4）还得靠它显形。
         var p5 = NewFile(root, "t341-5.txt", "alpha  \nbeta\n");
         var r5 = RunEdit(p5, oldString: "alpha\nbeta", newString: "a\nb").Result;
-        Check(r5.IsError, "#t341-4b 中间行行尾空格不同 ⇒ 不匹配");
-        Check(r5.Content.Contains("  file : alpha··", StringComparison.Ordinal),
-            "#t341-4b 行尾两个空格显形为 ··");
-        Check(r5.Content.Contains("your line 1", StringComparison.Ordinal),
-            "#t341-4b 定位到 oldText 第 1 行");
+        Check(!r5.IsError, "#t341-4b 行尾空格不同 ⇒ T-344 起能改（以前必错）");
+        Check(r5.Content.Contains("matchedIgnoringTrailingWhitespace", StringComparison.Ordinal),
+            "#t341-4b 回执里标出「忽略行尾空白」");
 
         // 判据 5：oldText 比文件长 ⇒ 明确说「文件先到头了」
         var p6 = NewFile(root, "t341-6.txt", "a\nb\n");

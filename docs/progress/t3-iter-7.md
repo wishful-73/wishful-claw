@@ -23,8 +23,8 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-323](../plans/t3-iter-6/requirements/T-323.md) | 安装器四项（收高度、去边框、品牌图、运行中直接停） | ✅ 已验（2026-11-16） |
 | [T-325](../plans/t3-iter-6/requirements/T-325.md) | 安装器三页文案各不相同 | ✅ 已验（2026-11-16） |
 | [T-328](../plans/t3-iter-6/requirements/T-328.md) | 标题栏：删最小化、安装中关闭要能真中止 | ✅ 已验（2026-11-16） |
-| [T-307](../plans/t3-iter-6/requirements/T-307.md) | 浮层窗口圆角对不上 | 待真机验收 |
-| [T-309](../plans/t3-iter-6/requirements/T-309.md) | 面板分割线命中区太小 | 待真机验收：鼠标移上去要好抓 |
+| [T-307](../plans/t3-iter-6/requirements/T-307.md) | 浮层窗口圆角对不上 | ✅ 已验（2026-11-16） |
+| [T-309](../plans/t3-iter-6/requirements/T-309.md) | 面板分割线命中区太小 | ✅ 已验（2026-11-16） |
 | [T-330](../plans/t3-iter-6/requirements/T-330.md) | 设置页录不进 `Alt+Space` | 待真机验收：设置页只录入，不该唤出系统菜单 |
 | [T-331](../plans/t3-iter-6/requirements/T-331.md) | 僵尸终端：旧 PTY 已死但面板仍 `running` | 待真机验收 |
 

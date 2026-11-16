@@ -89,6 +89,10 @@ public sealed class FileWriteTool : IToolExecutor
 
             await WriteAndFlushAsync(path, content, context.CancellationToken);
 
+            // T-347：写完回读一次，把新 revision 一并报回去 —— 否则模型要再 Read 一次
+            // 才能拿它改下一处，而 Read 的整文件流式枚举比这一趟回读贵得多。
+            var writtenRevision = await ReadBackRevisionAsync(path, context.CancellationToken);
+
             // Record change for tracking/rollback
             if (!string.IsNullOrEmpty(context.RunId))
             {
@@ -101,7 +105,7 @@ public sealed class FileWriteTool : IToolExecutor
                     content);
             }
 
-            return new ToolResult($"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"op\":\"{(existed ? "modify" : "create")}\"}}");
+            return new ToolResult($"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"op\":\"{(existed ? "modify" : "create")}\",\"revision\":\"{writtenRevision}\"}}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

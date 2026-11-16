@@ -39,6 +39,7 @@ internal static partial class Program
             RunLineNumberPrefixSuite(root);
             RunMissDiagnosticsSuite(root);
         RunTrailingWhitespaceSuite(root);
+        RunBomRevisionSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

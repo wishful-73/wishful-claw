@@ -5,6 +5,40 @@
 
 ---
 
+---
+
+## 23:40 T-347 回执里的 `revision` 与落盘字节对不上
+
+自查出来的，不是谁报的。顺着「BOM 一直是坑」这条线，把 `FileEditTool` 的 CAS 基准和回执
+分别看了一遍 —— 两边不是同一个 hash：
+
+| 位置 | 算的是什么 | 含 BOM |
+|---|---|---|
+| Read / CAS 基准 | 磁盘原始字节 | 含 |
+| Edit 四处回执 | `GetBytes(内存里的字符串)` | **不含** |
+| `WriteOnceAsync` | `.ps1/.bat/.cmd` 把 BOM **写回去**（T-334 的裁定） | 写回 |
+
+于是 `.ps1` 改一次之后，回执给的 revision 已经错了 3 个字节。模型拿它去改第二处，
+必报 `REVISION_CONFLICT`，而文案说的是「文件在你读之后被改过」—— **它没有被任何人改过**。
+这正是「oldText 老是失败」的同胞兄弟：报错说得头头是道，原因却是另一码事。
+
+顺手还发现 `Write` 的成功回执里**压根没有 revision**，模型想连写两处只能再 Read 一次整文件。
+
+### 修法
+
+`ToolHelpers.ReadBackRevisionAsync`：写完**回读磁盘字节**再算 hash，全项目只有一个口径。
+`FileEditTool` 四条落盘路径（行号寻址 / 批量 / 行尾空白兜底 / 老三参数）全换成
+`WriteAndReadBackRevisionAsync`；`FileWriteTool` 回执补 `"revision"`。
+
+白名单本身没动 —— `.ps1/.bat/.cmd` 保留 BOM 是 T-334 的裁定（PS 5.1 不看 BOM 就按 ANSI 解，带中文的脚本会乱）。
+
+### 验证
+
+- `FileRevision regression checks passed: 185`（169 + `T347Suites.cs` 16 条；修前 `#t347-5` 红）
+- 判据 6 是痛感本体：拿上一次回执 revision 连改第二处，不许冲突
+
+真机待下个包。
+
 ## 23:10 T-346 提示符行里的假提示符 `>$>`
 
 T-345 把哨兵剥干净了，dev 那句「**还带个 `$>` 残渣**」还在。拿他给的逐字样本一测就到手：

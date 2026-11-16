@@ -119,7 +119,8 @@ public sealed partial class FileEditTool : IToolExecutor
                         return new ToolResult(rangeApplyError!, true);
                     }
 
-                    await WriteWithSharingRetryAsync(path, ranged, context.CancellationToken);
+                    var rangeWrittenRevision = await WriteAndReadBackRevisionAsync(
+                        path, ranged, context.CancellationToken);
 
                     if (!string.IsNullOrEmpty(context.RunId))
                     {
@@ -137,7 +138,7 @@ public sealed partial class FileEditTool : IToolExecutor
                         $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\"," +
                         $"\"lines\":{{\"start\":{rangeRequest.StartLine},\"end\":{rangeRequest.EndLine}}}," +
                         $"\"revisionBefore\":\"{actualRevision}\"," +
-                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(ranged))}\"{warning}}}");
+                        $"\"revision\":\"{rangeWrittenRevision}\"{warning}}}");
                 }
 
                 // T-305 第二刀：edits[] —— 一次调用多处改动，**原子**应用。
@@ -163,7 +164,8 @@ public sealed partial class FileEditTool : IToolExecutor
                         return new ToolResult(applyError, true);
                     }
 
-                    await WriteWithSharingRetryAsync(path, applied, context.CancellationToken);
+                    var batchWrittenRevision = await WriteAndReadBackRevisionAsync(
+                        path, applied, context.CancellationToken);
 
                     if (!string.IsNullOrEmpty(context.RunId))
                     {
@@ -179,7 +181,7 @@ public sealed partial class FileEditTool : IToolExecutor
                     return new ToolResult(
                         $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"changed\":{batch.Count}," +
                         $"\"revisionBefore\":\"{actualRevision}\"," +
-                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(applied))}\"" +
+                        $"\"revision\":\"{batchWrittenRevision}\"" +
                         $"{(batchStripped ? ",\"strippedLineNumbers\":true" : string.Empty)}" +
                         $"{(batchLoose ? ",\"matchedIgnoringTrailingWhitespace\":true" : string.Empty)}{warning}}}");
                 }
@@ -253,7 +255,8 @@ public sealed partial class FileEditTool : IToolExecutor
                             .Remove(looseIndex, looseLength)
                             .Insert(looseIndex, looseStyled);
 
-                        await WriteWithSharingRetryAsync(path, looseUpdated, context.CancellationToken);
+                        var looseWrittenRevision = await WriteAndReadBackRevisionAsync(
+                            path, looseUpdated, context.CancellationToken);
 
                         if (!string.IsNullOrEmpty(context.RunId))
                         {
@@ -270,7 +273,7 @@ public sealed partial class FileEditTool : IToolExecutor
                             $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":false," +
                             $"\"matchedIgnoringTrailingWhitespace\":true," +
                             $"\"revisionBefore\":\"{actualRevision}\"," +
-                            $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(looseUpdated))}\"{warning}}}");
+                            $"\"revision\":\"{looseWrittenRevision}\"{warning}}}");
                     }
 
                     // T-335：报错文案要能自诊 —— 点明「别带行号和 Tab」，并给出最接近的一行。
@@ -288,7 +291,8 @@ public sealed partial class FileEditTool : IToolExecutor
 
                 var updated = ReplaceFolded(content, foldedContent, foldToRaw, foldedOld, newString, replaceAll);
 
-                await WriteWithSharingRetryAsync(path, updated, context.CancellationToken);
+                var singleWrittenRevision = await WriteAndReadBackRevisionAsync(
+                    path, updated, context.CancellationToken);
 
                 // Record change for tracking/rollback
                 if (!string.IsNullOrEmpty(context.RunId))
@@ -305,7 +309,7 @@ public sealed partial class FileEditTool : IToolExecutor
                 return new ToolResult(
                     $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":{replaceAll.ToString().ToLowerInvariant()}," +
                     $"\"revisionBefore\":\"{actualRevision}\"," +
-                    $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(updated))}\"" +
+                    $"\"revision\":\"{singleWrittenRevision}\"" +
                     $"{(strippedLineNumbers ? ",\"strippedLineNumbers\":true" : string.Empty)}{warning}}}");
             }, context.CancellationToken);
         }

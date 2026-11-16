@@ -99,6 +99,10 @@
   --sidebar-border: #d9dbe2;
   --sidebar-ring: oklch(0.648 0.03 260);
   --radius: 0.625rem;
+  /* T-307：浮层（剪贴板面板 / 快捷启动）的圆角。壳侧已用
+     `overlay_window::square_off` 关掉 DWM 系统圆角，所以这里是**唯一**的圆角来源。
+     值等于原来的 `rounded-2xl`（16px），改视觉时只改这一处。 */
+  --overlay-radius: 1rem;
   --app-font-size: 14px;
   --app-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
   --app-background: var(--background);

@@ -10,14 +10,19 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["unstable"] }
 
+# 版本与主程序 `src/tauri/Cargo.toml` 对齐 —— 否则 windows crate 类型不互通。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_LibraryLoader",
+  "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# WebView2 控制器接口：`SetDefaultBackgroundColor` 在 ICoreWebView2Controller2 上。
+webview2-com = "0.39.1"
 
 [profile.release]
 lto = true

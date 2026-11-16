@@ -23,6 +23,7 @@ mod browser_device;
 mod channel;
 mod clipboard;
 mod clipboard_history;
+mod clipboard_image;
 mod clipboard_window;
 mod crash_guard;
 mod cron;
@@ -52,11 +53,14 @@ mod memory;
 mod memory_organization;
 mod nav;
 mod notify;
+mod overlay_window;
 mod pane;
 mod plugin_view;
 mod proc;
 mod reverse;
 mod shim;
+mod shortcut_hook;
+mod shortcut_keys;
 mod shortcuts;
 mod single_instance;
 mod sidecar;
@@ -141,7 +145,11 @@ fn main() {
                 .and_then(|value| value.to_str().ok());
             media::serve(&request.uri().to_string(), origin)
         })
-        .invoke_handler(tauri::generate_handler![bridge::bridge_invoke])
+        .invoke_handler(tauri::generate_handler![
+            bridge::bridge_invoke,
+            shortcuts::shortcut_capture_start,
+            shortcuts::shortcut_capture_stop
+        ])
         .setup(move |app| {
             // ── 0. 单实例锁：必须在起 worker 之前（T-011）──
             boot_worker::claim_instance(app, &data_dir);
@@ -178,6 +186,7 @@ fn main() {
                 panes: pane::Panes::new(),
                 sidecar: Arc::new(sidecar::Slot::new()),
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
+                clipboard_prev_window: Arc::new(std::sync::atomic::AtomicIsize::new(0)),
                 main_window: main_window_config::Store::load(&main_window_dir),
                 launcher: launcher::Store::load(&launcher_dir, is_dev),
                 launcher_index: launcher::Index::new(),
@@ -223,6 +232,9 @@ fn main() {
                 // T-174：退出前把剪贴板历史刷盘。
                 // 不刷的话最后 30 秒（定时刷间隔）内复制的东西会丢。
                 clipboard_window::flush_on_exit(app);
+                // T-308：显式卸掉低级键盘钩子。进程结束时系统也会收，但显式清理
+                // 能让「钩子线程是否卡住」这类问题在日志里留痕，不必靠猜。
+                shortcut_hook::uninstall();
                 if let Some(state) = app.try_state::<AppState>() {
                     // 同步等待：run 回调不是 async 上下文，用 block_on 把它跑完。
                     // 有 3 秒上限（`Sidecar::shutdown` 内部），不会卡住退出。

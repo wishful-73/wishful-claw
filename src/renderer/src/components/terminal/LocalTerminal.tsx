@@ -25,6 +25,7 @@ import {
   ContextMenuTrigger
 } from '@renderer/components/ui/context-menu'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { stripSentinel } from '@shared/terminal-sentinel'
 import { Clipboard, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -150,21 +151,51 @@ export function LocalTerminal({
       const seq = typeof chunk.seq === 'number' ? chunk.seq : lastSeqRef.current + 1
       if (seq <= lastSeqRef.current) return
       lastSeqRef.current = seq
-      term.write(chunk.data)
+      // T-304 裁定 2：哨兵行两边都过滤，且用 host 那侧同一个 `stripSentinel`。
+      // 这里剥是为了终端窗里看不见 `__WC_DONE_...`；host 那边剥是为了模型看不见。
+      term.write(stripSentinel(chunk.data))
     }
 
     const selectionDisposable = term.onSelectionChange(() => {
       setHasSelection(term.getSelection().length > 0)
     })
 
+    // T-331：输入写失败**不能静静吞**。
+    //
+    // 原来这里只有 .catch()：invoke 只在 IPC 抛错时才进 catch，
+    // 而 host 对「会话不存在」「会话已退出」返回的是**正常 resolve 的对象**
+    // （{ error: 'Terminal not found' } / { error: 'Terminal already exited' }，
+    // 见 terminal-handlers.ts:713-714）。那两个结果以前**没人看，直接丢掉** ——
+    // 于是壳换掉、PTY 死掉之后，面板还停在 running，敲什么都没反应也没提示。
+    //
+    // 现在：只要写失败就明确告诉用户这个会话已经结束了，
+    // 而不是让用户对着一具尸体敲键盘。
+    const deadSession = { reported: false }
+    const reportDeadSession = (reason: string): void => {
+      if (deadSession.reported) return
+      deadSession.reported = true
+      toast.error(
+        t('terminal.sessionEnded', {
+          defaultValue: '这个终端会话已经结束，请重新打开一个终端（{{reason}}）',
+          reason
+        })
+      )
+    }
+
     const dataDisposable = readOnly
       ? { dispose: () => {} }
       : term.onData((data) => {
           void ipcClient
             .invoke(IPC.TERMINAL_INPUT, { id: terminalId, data })
+            .then((result) => {
+              // host 明确回了 error：会话已死。第一次提示，之后不重复弹。
+              const error = (result as { error?: string } | undefined)?.error
+              if (error) reportDeadSession(error)
+            })
             .catch((err) => {
-              // Without this, keystrokes die silently on a dead terminal.
+              // IPC 本身抛错（壳崩了 / 通道断了），同样要让用户知道。
               console.warn('[LocalTerminal] Failed to write terminal input:', err)
+              reportDeadSession(err instanceof Error ? err.message : String(err))
             })
         })
 
@@ -281,6 +312,32 @@ export function LocalTerminal({
     term.options.theme = terminalTheme
   }, [terminalTheme])
 
+  // T-331：切 tab 回来时要能直接打字。
+  //
+  // BottomTerminalDock.tsx:353 切 tab 只把非活动 tab 设 display: none，
+  // 组件并不卸载，而 term.focus() 只在挂载时跑一次（:95）。
+  // 切走再切回来，xterm 不会重新获焦，键盘事件根本不进终端 ——
+  // 现象和「终端死了」一模一样（都不回显、Ctrl+C 也没反应，且没有任何日志）。
+  //
+  // 用 display: none 切回来后容器才重新有尺寸，所以 getClientRects() 为空时
+  // 说明当前正被隐藏，不处理；等到真正可见时再聚焦。
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container || readOnly) return
+
+    const focusIfVisible = (): void => {
+      if (container.getClientRects().length === 0) return
+      termRef.current?.focus()
+    }
+
+    focusIfVisible()
+
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) focusIfVisible()
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [readOnly])
   const handleCopy = useCallback(() => {
     const selection = termRef.current?.getSelection()
     if (!selection) return

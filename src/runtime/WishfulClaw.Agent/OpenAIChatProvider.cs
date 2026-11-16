@@ -88,6 +88,8 @@ internal static partial class OpenAIChatProvider
         // S-142: per-attempt text/thinking block tracker — the boundary events it
         // emits are what keep the renderer from merging the two kinds out of order.
         var boundary = new StreamSegmentBoundary();
+        // T-312: 拦正文里的协议标签。跨 chunk 存活，所以建在流读取之外。
+        var leakFilter = new ProtocolLeakStreamFilter();
         string? nativeFinishReason = null;
 
         // Connection aborts (unstable upstreams, e.g. OpenRouter stealth routes)
@@ -99,6 +101,7 @@ internal static partial class OpenAIChatProvider
                 request, provider, state, context,
                 toolBuffers, toolCalls, assistantText, reasoningContent, reasoningDetails,
                 boundary,
+                leakFilter,
                 startedAt,
                 value => firstTokenMs ??= value,
                 value => estimatedOutputTokens += value,
@@ -134,6 +137,81 @@ internal static partial class OpenAIChatProvider
                 HttpStatusCode.BadGateway,
                 $"connection error: {ex.GetBaseException().Message}",
                 retryAfter: null);
+        }
+
+        // ── T-312: 把模型写成文本的工具调用救回来 ──
+        //
+        // 模型偶尔不走原生 tool_calls 通道，而是把调用原样写进 content：
+        //   <行动名称=read_terminal>
+        //   <invoke name="Terminal"><parameter name="action">read</parameter></invoke>
+        // AgentLoop 只看 turn.ToolCalls，正文里的调用它不认 ⇒ 这一轮按纯文本结束 ⇒
+        // 工具从来没执行，agent 只能反复输出「我继续等」。所以这里必须**解析回真调用**，
+        // 只剥离标签是不够的（那样标签藏起来了，工具照样不跑）。
+        //
+        // 先吐出过滤器扣着的尾巴：可能是判不准的普通文本，也可能是被截断的半截标签
+        // （后者 Filter.Flush 已丢弃）。
+        var leakTail = leakFilter.Flush();
+        if (leakTail.Length > 0)
+        {
+            await StreamSegmentBoundary.EmitAsync(
+                state, context,
+                boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
+            await AgentRuntimeTools.EmitAsync(
+                state, context,
+                new AgentRuntimeStreamEvent("text_delta", Text: leakTail));
+        }
+
+        var rawAssistantText = assistantText.ToString();
+        var leaked = ProtocolLeakParser.Extract(rawAssistantText);
+        if (leaked.Leaked)
+        {
+            var providerStopReason = finalStopReason;
+            assistantText.Clear();
+            assistantText.Append(leaked.CleanText);
+
+            foreach (var call in leaked.Calls)
+            {
+                var recovered = new AgentRuntimeNativeToolCall(
+                    "call_leak_" + Guid.NewGuid().ToString("N")[..16],
+                    call.Name,
+                    ProtocolLeakParser.BuildArgumentsJson(call.Arguments));
+                toolCalls.Add(recovered);
+
+                // AgentLoop 自己不 emit tool_use 事件 —— 全仓只有 provider 层发。
+                // 救回的调用不补这两个事件，UI 上就「工具跑了但没卡片」，等于半修。
+                await AgentRuntimeTools.EmitAsync(
+                    state, context,
+                    new AgentRuntimeStreamEvent(
+                        "tool_use_streaming_start",
+                        ToolCallId: recovered.Id,
+                        ToolName: recovered.Name));
+                await AgentRuntimeTools.EmitAsync(
+                    state, context,
+                    new AgentRuntimeStreamEvent(
+                        "tool_use_generated",
+                        ToolCallId: recovered.Id,
+                        ToolUseBlock: new AgentRuntimeToolUseBlock(
+                            recovered.Id, recovered.Name, recovered.Input)));
+            }
+
+            // 救回来就等于这一轮实质上是工具调用轮。finish_reason 若还是 stop，
+            // 下游会把它当「说完就完」，所以要跟着改。
+            if (leaked.Calls.Count > 0)
+            {
+                finalStopReason = "tool_calls";
+            }
+
+            WorkerLog.Warn(
+                $"openai-chat protocol leak recovered runId={state.RunId} model={model} " +
+                $"recoveredCalls={leaked.Calls.Count} " +
+                $"names=[{string.Join(",", leaked.Calls.Select(call => call.Name))}] " +
+                $"cleanedTextLength={assistantText.Length} providerStopReason={providerStopReason}" +
+                // recoveredCalls=0 是**最坏**那种：标签被剥了、但一个调用都没救回来 ⇒
+                // AgentLoop 只看 turn.ToolCalls，这一轮按纯文本收尾 ⇒ 工具不跑、loop 直接停。
+                // 光记数字看不出是哪种标签形态漏了，把原文尾巴留一份，下次换形立刻能定位。
+                (leaked.Calls.Count == 0
+                    ? $" rawTail=[{TruncateTail(rawAssistantText, 400)}]"
+                    : string.Empty));
         }
 
         // Dump the raw provider response when the turn produced nothing usable,
@@ -279,14 +357,55 @@ internal static partial class OpenAIChatProvider
             {
                 markFirstTokenMs(AgentLoop.ElapsedMs(startedAt));
                 addEstimatedOutputTokens(AgentLoop.EstimateTokenCount(text));
-                assistantText.Append(text);
-                // S-142: boundary before the first delta of a text block.
-                await StreamSegmentBoundary.EmitAsync(
-                    state, context,
-                    boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
-                await AgentRuntimeTools.EmitAsync(
-                    state, context,
-                    new AgentRuntimeStreamEvent("text_delta", Text: text));
+
+                // T-312: 非流式路径没有分片问题，正文到手就能处理干净 ——
+                // 剥掉标签，并把写进正文的调用救回来（否则工具不执行）。
+                var leakedInline = ProtocolLeakParser.Extract(text);
+                assistantText.Append(leakedInline.CleanText);
+
+                foreach (var call in leakedInline.Calls)
+                {
+                    var recovered = new AgentRuntimeNativeToolCall(
+                        "call_leak_" + Guid.NewGuid().ToString("N")[..16],
+                        call.Name,
+                        ProtocolLeakParser.BuildArgumentsJson(call.Arguments));
+                    completedToolCalls.Add(recovered);
+                    await AgentRuntimeTools.EmitAsync(
+                        state, context,
+                        new AgentRuntimeStreamEvent(
+                            "tool_use_streaming_start",
+                            ToolCallId: recovered.Id,
+                            ToolName: recovered.Name));
+                    await AgentRuntimeTools.EmitAsync(
+                        state, context,
+                        new AgentRuntimeStreamEvent(
+                            "tool_use_generated",
+                            ToolCallId: recovered.Id,
+                            ToolUseBlock: new AgentRuntimeToolUseBlock(
+                                recovered.Id, recovered.Name, recovered.Input)));
+                }
+
+                if (leakedInline.Leaked)
+                {
+                    WorkerLog.Warn(
+                        $"openai-chat protocol leak recovered (json) runId={state.RunId} " +
+                        $"recoveredCalls={leakedInline.Calls.Count} " +
+                        $"cleanedTextLength={leakedInline.CleanText.Length}" +
+                        (leakedInline.Calls.Count == 0
+                            ? $" rawTail=[{TruncateTail(text, 400)}]"
+                            : string.Empty));
+                }
+
+                if (leakedInline.CleanText.Length > 0)
+                {
+                    // S-142: boundary before the first delta of a text block.
+                    await StreamSegmentBoundary.EmitAsync(
+                        state, context,
+                        boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
+                    await AgentRuntimeTools.EmitAsync(
+                        state, context,
+                        new AgentRuntimeStreamEvent("text_delta", Text: leakedInline.CleanText));
+                }
             }
 
             if (message.TryGetProperty("tool_calls", out var toolCallsElement) &&
@@ -315,5 +434,24 @@ internal static partial class OpenAIChatProvider
         }
 
         setStopReason(AgentLoop.ReadString(choiceValue, "finish_reason") ?? "stop");
+    }
+
+    /// <summary>
+    /// 日志用的一份正文尾巴（T-312）：换行压成 `⏎`、超长只留末尾。
+    ///
+    /// 只在「认出了泄漏标签、但一个调用都没救回来」时打 —— 那种轮次会按纯文本静默收尾，
+    /// 现场只剩一行日志。没有原文样本，下次换一种标签形态又得从头查一遍。
+    /// </summary>
+    private static string TruncateTail(string text, int max)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return "<empty>";
+        }
+
+        var tail = text.Length <= max ? text : text[^max..];
+        return tail
+            .Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", "⏎", StringComparison.Ordinal);
     }
 }

@@ -40,7 +40,7 @@ pub(super) fn configured_endpoint(app: &AppHandle) -> Option<String> {
 
 /// 226 行 remarks：`update:check` 在开发构建里直接跳过。
 ///
-/// dev 壳的版本号是 1.0.6，正式版也是 1.0.6 —— 查了也永远「没有更新」。
+/// dev 壳的版本号是 2.0.0，正式版也是 2.0.0 —— 查了也永远「没有更新」。
 /// 更要紧的是：开发时每点一次更新面板就发一次真实网络请求，调样式调十次就发十次。
 fn is_dev_build() -> bool {
     tauri::is_dev()

@@ -13,7 +13,9 @@ import {
 import { execSshCommand, type SshExecResult } from './ssh-exec'
 import { testSshConnection } from './ssh-test'
 import { closeConnection, closeAllSshConnections } from './connection-pool'
+import { errorMessage } from './auth'
 import { logInfo } from '../lib/logger'
+import { safeSendMessagePackToAllWindows } from '../window-ipc'
 
 // SSH IPC handlers: connection CRUD + exec + group stubs + misc.
 //
@@ -39,8 +41,58 @@ async function ensureSshInitialized(): Promise<void> {
   }
 }
 
-function toMeta(meta: SshConnectionMeta, password?: string | null, passphrase?: string | null): Record<string, unknown> {
-  // Returns snake_case fields to match SshConnectionRow / rowToConnection in frontend
+/**
+ * 解析远端工作目录（T-302 裁定 1 + 2）。
+ *
+ * 优先级：调用方显式 `cwd` → 连接配置的 `defaultDirectory` → 不指定（落远端登录用户 home）。
+ *
+ * 裁定 2 要求回落时**必须打日志**：静默回落等于把"没配默认目录"这件事藏起来，
+ * 用户以为命令在 /data 下跑，实际在 home 里，产物落到哪儿都说不清。
+ *
+ * 读的是**数据库原始连接**，不走 C# 那份被压缩成六元组的 list（T-299），
+ * 所以本函数与 T-299 解耦，T-299 没落地也能用。
+ */
+async function resolveRemoteCwd(
+  connectionId: string,
+  explicitCwd: string | undefined
+): Promise<string | null> {
+  const trimmed = explicitCwd?.trim()
+  if (trimmed) return trimmed
+
+  try {
+    const connection = await getConnectionWithSecrets(connectionId)
+    const fallback = connection?.defaultDirectory?.trim()
+    if (fallback) return fallback
+  } catch (err) {
+    // 读不到连接不该让命令失败 —— 落 home 仍能跑，只是没有默认目录。
+    logInfo('ipc', `[SSH] 读取连接默认目录失败（${connectionId}），将回落 home: ${errorMessage(err)}`)
+    return null
+  }
+
+  logInfo(
+    'ipc',
+    `[SSH] 连接 ${connectionId} 未配置 defaultDirectory，已回落远端登录用户 home`
+  )
+  return null
+}
+
+/**
+ * 给命令加上 `cd` 前缀。`cwd` 为空就原样返回 —— 远端 shell 自己落在 home。
+ *
+ * 用 `&&` 而不是 `;`：目录写错时**必须失败**，不能让命令在错误目录里静默跑完
+ * （§六 明确 `|| true` 不做）。这里和以前 C# 那版唯一的区别是：源目录对了。
+ */
+function wrapWithCwd(command: string, cwd: string | null): string {
+  if (!cwd) return command
+  return `cd ${shellQuote(cwd)} && ${command}`
+}
+
+/** 单引号包裹，内部单引号转义成 `'\''`。够用且不会有注入面以外的副作用。 */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function toMeta(meta: SshConnectionMeta, password?: string | null, passphrase?: string | null): Record<string, unknown> {  // Returns snake_case fields to match SshConnectionRow / rowToConnection in frontend
   return {
     id: meta.id,
     group_id: meta.groupId,
@@ -120,10 +172,18 @@ export function registerSshHandlers(): Record<string, (params: unknown) => Promi
 
   registerMessagePackHandler('ssh:exec', async (args) => {
     await ensureSshInitialized()
-    const { connectionId, command, timeoutMs } = args as {
+    // T-303：`execId` 是 C# 侧（`AgentRuntimeSshToolExecutor.cs:147`）送来的关联键，
+    // 前端靠它把流式分块归到具体那次工具调用上。以前这里解构漏了它，
+    // 于是 `ssh:exec-output` 永远没人发，常驻终端也就永远不建 tab。
+    //
+    // T-302：`cwd` 是**远端**目录。C# 不再自己拼 `cd ... &&`，收口到这里 ——
+    // 只有这一层能读到连接的 `defaultDirectory`（C# 侧的 list 压缩丢了它）。
+    const { connectionId, command, timeoutMs, execId, cwd } = args as {
       connectionId: string
       command: string
       timeoutMs?: number
+      execId?: string
+      cwd?: string
     }
     if (!connectionId || !command) {
       return {
@@ -134,7 +194,22 @@ export function registerSshHandlers(): Record<string, (params: unknown) => Promi
         error: 'connectionId and command are required'
       } as SshExecResult
     }
-    return await execSshCommand(connectionId, command, timeoutMs ?? 60_000)
+    const remoteCwd = await resolveRemoteCwd(connectionId, cwd)
+    return await execSshCommand(
+      connectionId,
+      wrapWithCwd(command, remoteCwd),
+      timeoutMs ?? 60_000,
+      (chunk) => {
+        // 没有 execId 就不发：前端 `terminal-store.ts` 收到无 execId 的事件也会丢弃，
+        // 与其发一条没人认领的事件，不如安静跳过，与消费端口径保持一致。
+        if (!execId) return
+        safeSendMessagePackToAllWindows('ssh:exec-output', {
+          execId,
+          stream: chunk.stream,
+          data: chunk.data
+        })
+      }
+    )
   })
 
   // ── Connect / Disconnect ──

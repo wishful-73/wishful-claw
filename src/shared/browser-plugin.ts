@@ -64,3 +64,45 @@ export function stripElectronFromUserAgent(userAgent: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim()
 }
+
+/**
+ * 免费对话页专用：把宿主 UA 洗成一个**普通桌面 Chrome**。
+ *
+ * 与上面 `stripElectronFromUserAgent` 的分工必须分清，两者判据相反：
+ *
+ * - `stripElectronFromUserAgent`：只在**真的带 Electron 标识**时改写，其余原样返回。
+ *   它服务的是内置浏览器面板 —— 那里关闭设备模拟时，用户要回到宿主真实身份。
+ * - 本函数：**无条件**去掉 Edge / Electron 痕迹，对外只留 Chrome。
+ *   它服务的是免费对话页 —— 那几个站点（DeepSeek 等）会对 `Edg/` 直接弹
+ *   「使用环境异常」拦截登录（T-311，2026-11-12 实测弹窗）。
+ *
+ * 所以这两个函数不能合并，也不能互相调用。
+ *
+ * ## 为什么只删 token，不重建整个 UA
+ *
+ * 重建会连带改掉 `navigator.userAgentData.brands`，两边对不上就被判伪装
+ * （T-265 踩过这个坑）。这里只做减法：削掉 `Edg/<版本>`、
+ * `Electron/<版本>`、`<应用名>/<版本>` 三类 token，平台段、Chrome 版本、
+ * AppleWebKit / Safari 段全部保留原样。
+ */
+export function toPlainChromeUserAgent(userAgent: string): string {
+  return (
+    userAgent
+      // Edge token，形如 ` Edg/145.0.0.0`
+      .replace(/\sEdg\/[\d.]+/g, '')
+      // WebView2 token，形如 ` Microsoft Edge WebView2/145.0.0.0`
+      //
+      // T-311 复测漏网的那一段：第一版只删了 `Edg/`，这条留着。
+      // WebView2 的完整 UA 是
+      //   … Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0 Microsoft Edge WebView2/145.0.0.0
+      // 删掉 `Edg/` 之后尾巴还剩 `Microsoft Edge WebView2/...`，站点照样一眼认出宿主。
+      .replace(/\sMicrosoft\s+Edge\s+WebView2\/[\d.]+/gi, '')
+      // Electron token
+      .replace(/\sElectron\/[^\s]+/g, '')
+      // 应用名 token：`wishful-claw/0.2.29` / `wishful-work/2.0.0`
+      .replace(/\swishful-(?:claw|work)\/[\d.]+/gi, '')
+      // 其它 `Xxx/1.2.3` 形态的自定义 token 不碰 —— 宁可漏删，不可误删 Chrome/Safari 段
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  )
+}

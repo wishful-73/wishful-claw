@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>backdrop-filter 对照</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        overflow: hidden;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+
+      .panel {
+        box-sizing: border-box;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        border-radius: 16px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        background: rgba(255, 255, 255, 0.95);
+        font-size: 12px;
+        padding: 10px;
+        color: #111;
+      }
+
+      /* 关键变量：有没有 backdrop-filter */
+      .blur {
+        backdrop-filter: blur(24px);
+        -webkit-backdrop-filter: blur(24px);
+      }
+
+      /* 关键变量二：背景不透明度 */
+      .solid {
+        background: rgb(255, 255, 255);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="panel" id="p">
+      <div id="tag">…</div>
+      <div style="margin-top: 8px; color: #555" id="note"></div>
+    </div>
+    <script>
+      const q = new URLSearchParams(location.search);
+      const p = document.getElementById('p');
+      if (q.get('blur') === '1') p.classList.add('blur');
+      if (q.get('solid') === '1') p.classList.add('solid');
+      document.getElementById('tag').textContent = q.get('tag') || 'panel';
+      document.getElementById('note').innerHTML =
+        'blur=' + (q.get('blur') || '0') + ' solid=' + (q.get('solid') || '0');
+    </script>
+  </body>
+</html>

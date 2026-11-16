@@ -1,197 +1,263 @@
-// WishfulClaw Tauri 2 外壳可行性样张
-// 目标：只用上游 tauri = "2" + features = ["unstable"]，验证同窗口多 webview + 浮层。
+// T-329 圆角实验装置
 //
-// 用法：
-//   tauri-shell-probe            载入 React 页面 + 2~3 个子 webview + 透明浮层
-//   tauri-shell-probe --solo     只开 React 主窗口，零子 webview（真实日常基线）
-//   tauri-shell-probe --empty    只开一个 about:blank 窗口（空窗 RSS 基线）
-
-#![allow(unused_imports)]
-
-mod overlay;
+// 目的：**一次并排看完所有候选修法**，不再在剪贴板面板上反复改。
+//
+// 开四个窗口，窗口参数完全一致（transparent + decorations(false) + 关缩放），
+// 唯一的差别是 WebView2 承载层怎么处理：
+//
+//   A  base    什么都不做                          —— 基线，问题应复现
+//   B  clear   SetDefaultBackgroundColor(A:0)      —— 文档 11:2x 的说法
+//   C  match   SetDefaultBackgroundColor(#FFFFFF)  —— 补丁里的说法
+//   D  glass   DwmExtendFrameIntoClientArea(-1)    —— 文档 §8.5 的说法
+//
+// 四个窗口横排一行，同一张截图里直接比。
 
 use std::io::Write;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewBuilder, WebviewUrl};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-static START: OnceLock<Instant> = OnceLock::new();
+static mut START: Option<Instant> = None;
 
 fn stamp() -> String {
-    let start = START.get().copied().unwrap_or_else(Instant::now);
-    format!("{:>6.1}s", start.elapsed().as_secs_f64())
+    unsafe {
+        let s = START.get_or_insert_with(Instant::now);
+        format!("{:>6.1}s", s.elapsed().as_secs_f64())
+    }
 }
 
 macro_rules! log {
     ($($arg:tt)*) => {{
-        println!("[probe {}] {}", stamp(), format!($($arg)*));
+        println!("[corner {}] {}", stamp(), format!($($arg)*));
         let _ = std::io::stdout().flush();
     }};
 }
 
-#[tauri::command]
-fn ping(tag: String) -> String {
-    log!("IPC ping 收到，来自 {tag}");
-    format!("pong:{tag}")
+struct Probe {
+    label: &'static str,
+    tag: &'static str,
+    note: &'static str,
+}
+
+const PANEL_W: f64 = 280.0;
+const PANEL_H: f64 = 380.0;
+const GAP: f64 = 24.0;
+
+/// 与主程序 `overlay_window.rs::square_off` 逐行对齐的那两个 DWM 调用。
+/// 用来验证：是不是这两条改了几何（造成矩形/客户区偏移）。
+#[cfg(windows)]
+#[allow(dead_code)]
+fn square_off_like_main(window: &tauri::WebviewWindow, label: &str) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+
+    let Ok(raw) = window.hwnd() else { return };
+    let hwnd = windows::Win32::Foundation::HWND(raw.0);
+
+    let corner = DWMWCP_DONOTROUND;
+    let r1 = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const core::ffi::c_void,
+            std::mem::size_of_val(&corner) as u32,
+        )
+    };
+
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    let r2 = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &DWMWA_COLOR_NONE as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+
+    log!(
+        "{label}: square_off 模拟 corner={:?} border={:?}",
+        r1.is_ok(),
+        r2.is_ok()
+    );
+}
+
+/// 窗口建好后再施加原生处理 —— 需要 window 引用才拿得到 WebView2 控制器。
+///
+/// 当前轮次不调用（只验页面 CSS 的影响）。保留以备下一轮对照。
+#[cfg(windows)]
+#[allow(dead_code)]
+fn apply_probe(window: &tauri::WebviewWindow, label: &str) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
+    };
+    use windows::core::Interface;
+
+    match label {
+        "A_base" => {
+            log!("{label}: 不做任何处理（基线）");
+        }
+
+        "B_clear" | "C_match" => {
+            let color = if label == "B_clear" {
+                COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }
+            } else {
+                COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 255,
+                    G: 255,
+                    B: 255,
+                }
+            };
+
+            // `with_webview` 的闭包返回值必须是 `()`，结果用 channel 带回来。
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            let called = window.with_webview(move |platform| {
+                let outcome = unsafe {
+                    let controller = platform.controller();
+                    match controller.cast::<ICoreWebView2Controller2>() {
+                        Ok(c) => c.SetDefaultBackgroundColor(color).map_err(|e| format!("{e}")),
+                        Err(e) => Err(format!("cast 失败: {e}")),
+                    }
+                };
+                let _ = tx.send(outcome);
+            });
+
+            match called {
+                Ok(()) => match rx.recv() {
+                    Ok(Ok(())) => log!("{label}: SetDefaultBackgroundColor 成功"),
+                    Ok(Err(e)) => log!("{label}: SetDefaultBackgroundColor 失败: {e}"),
+                    Err(e) => log!("{label}: 回调丢失: {e}"),
+                },
+                Err(e) => log!("{label}: with_webview 失败: {e}"),
+            }
+        }
+
+        "D_glass" => {
+            use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+            use windows::Win32::UI::Controls::MARGINS;
+
+            let Ok(raw) = window.hwnd() else {
+                log!("{label}: 取 hwnd 失败");
+                return;
+            };
+            let hwnd = windows::Win32::Foundation::HWND(raw.0);
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            match unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) } {
+                Ok(()) => log!("{label}: DwmExtendFrameIntoClientArea(-1) 成功"),
+                Err(e) => log!("{label}: DwmExtendFrameIntoClientArea(-1) 失败: {e}"),
+            }
+        }
+
+        // E：完全照抄剪贴板面板 —— 包括 square_off 与 center()。
+        "E_like_clipboard" => {
+            square_off_like_main(window, label);
+        }
+
+        _ => {}
+    }
 }
 
 fn main() {
-    let _ = START.set(Instant::now());
-    let empty = std::env::args().any(|a| a == "--empty");
-    // --solo：只开 React 主窗口，不加子 webview、不起浮层。
-    // 这是最贴近真实日常的基线 —— 写代码时根本不开内置浏览器。
-    let solo = std::env::args().any(|a| a == "--solo");
+    unsafe {
+        START = Some(Instant::now());
+    }
+
+    let probes = [
+        Probe {
+            label: "A_base",
+            tag: "A 基准",
+            note: "直接 build，可见",
+        },
+        Probe {
+            label: "B_hidden",
+            tag: "B visible(false) 后 show",
+            note: "模仿剪贴板面板的建窗方式",
+        },
+        Probe {
+            label: "C_center",
+            tag: "C hidden + center",
+            note: "再加 center()",
+        },
+        Probe {
+            label: "D_datadir",
+            tag: "D 共用 WebView2 目录",
+            note: "data_directory 指向同一目录",
+        },
+    ];
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ping])
         .setup(move |app| {
-            // 主窗口在 Rust 里建，方便 --empty 时直接挂 about:blank
-            let main = tauri::WebviewWindowBuilder::new(
-                app,
-                "main",
-                if empty {
-                    WebviewUrl::External("about:blank".parse()?)
-                } else {
-                    WebviewUrl::App("index.html".into())
-                },
-            )
-            .title("WishfulClaw Tauri Probe")
-            .inner_size(1280.0, 800.0)
-            .build()?;
-            let window = app.get_window("main").expect("主窗口存在");
-            log!(
-                "主窗口 OK（{}）",
-                if empty { "about:blank 空窗" } else { "React devUrl" }
-            );
+            for (i, p) in probes.iter().enumerate() {
+                let url = format!(
+                    "blurtest.html?tag={}&blur=1&solid=0",
+                    urlencode(p.tag)
+                );
 
-            if empty {
-                return Ok(());
-            }
-            if solo {
-                log!("--solo：跳过子 webview 与浮层，只留 React 主窗口");
-                return Ok(());
-            }
+                let x = 100.0 + (PANEL_W + GAP) * (i % 5) as f64;
+                let y = if i < 5 { 100.0 } else { 100.0 + PANEL_H + GAP };
 
-            // ── 1. 同窗口再加 2 个 webview（第 3 个用来试重叠与 Z 序）──
-            let left = window.add_child(
-                WebviewBuilder::new(
-                    "left",
-                    WebviewUrl::External("http://127.0.0.1:5211/browser.html?side=left".parse()?),
-                ),
-                LogicalPosition::new(24.0, 140.0),
-                LogicalSize::new(600.0, 600.0),
-            )?;
-            log!("add_child(left) 成功");
+                let mut b = WebviewWindowBuilder::new(app, p.label, WebviewUrl::App(url.into()))
+                    .title(p.label)
+                    .inner_size(PANEL_W, PANEL_H)
+                    .position(x, y)
+                    .decorations(false)
+                    .transparent(true)
+                    .resizable(false)
+                    .skip_taskbar(true)
+                    .always_on_top(true)
+                    .shadow(false);
 
-            let right = window.add_child(
-                WebviewBuilder::new(
-                    "right",
-                    WebviewUrl::External("http://127.0.0.1:5211/browser.html?side=right".parse()?),
-                ),
-                LogicalPosition::new(648.0, 140.0),
-                LogicalSize::new(600.0, 600.0),
-            )?;
-            log!("add_child(right) 成功");
-
-            let third = window.add_child(
-                WebviewBuilder::new(
-                    "third",
-                    WebviewUrl::External("http://127.0.0.1:5211/browser.html?side=third".parse()?),
-                ),
-                LogicalPosition::new(320.0, 300.0),
-                LogicalSize::new(320.0, 220.0),
-            )?;
-            log!("add_child(third) 成功 —— 同窗口子 webview 总数 = 3（+ 父 webview）");
-
-            // ── 2. 浮层：独立透明置顶小窗（HTML），浮在子 webview 之上 ──
-            let overlay = tauri::WebviewWindowBuilder::new(
-                app,
-                "overlay",
-                WebviewUrl::App("overlay.html".into()),
-            )
-            .title("probe-overlay")
-            .inner_size(430.0, 120.0)
-            .decorations(false)
-            .transparent(true)
-            .resizable(false)
-            .focused(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .shadow(false)
-            .build();
-
-            match overlay {
-                Ok(w) => {
-                    log!("浮层窗口（透明 HTML）创建成功");
-                    if let (Ok(o), Ok(m)) = (w.hwnd(), main.hwnd()) {
-                        overlay::set_owner(o.0 as isize, m.0 as isize);
+                // 逐个复现剪贴板窗口多出来的那些调用，看哪个改了几何
+                match p.label {
+                    // B：先隐藏再 show（剪贴板就是这么干的）
+                    "B_hidden" => b = b.visible(false),
+                    // C：先隐藏 + center()
+                    "C_center" => b = b.visible(false).center(),
+                    // D：共用 WebView2 数据目录（剪贴板的 .data_directory）
+                    "D_datadir" => {
+                        b = b.data_directory(
+                            std::env::temp_dir().join("probe-webview2-shared"),
+                        )
                     }
-                    let ov = w.clone();
-                    let mw = main.clone();
-                    // 跟随主窗口位置（50ms 轮询；生产应改监听 WM_MOVE/WM_SIZE）
-                    std::thread::spawn(move || {
-                        let mut last = (i32::MIN, i32::MIN);
-                        for _ in 0..7200 {
-                            let pos = mw.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
-                            if (pos.x, pos.y) != last {
-                                last = (pos.x, pos.y);
-                                let _ = ov.set_position(PhysicalPosition::new(
-                                    pos.x + 60,
-                                    pos.y + 300,
-                                ));
-                            }
-                            std::thread::sleep(Duration::from_millis(50));
-                        }
-                    });
+                    _ => {}
                 }
-                Err(e) => log!("浮层窗口创建失败: {e}"),
+
+                let built = b.build();
+                match built {
+                    Ok(w) => {
+                        log!("{} 窗口已建（x={x}）", p.label);
+                        // B/C 是 visible(false) 建出来的，要手动 show
+                        if p.label.starts_with('B') || p.label.starts_with('C') {
+                            let _ = w.show();
+                        }
+                    }
+                    Err(e) => log!("{} 窗口创建失败: {e}", p.label),
+                }
             }
 
-            // ── 3. 各自独立导航 / eval / 动态销毁 / 覆盖层遮挡取证 ──
-            let left2 = left.clone();
-            let right2 = right.clone();
-            let third2 = third.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(6));
-                match right2
-                    .navigate("http://127.0.0.1:5211/browser.html?side=right&nav=2".parse().unwrap())
-                {
-                    Ok(_) => log!("right 被独立导航到 ?side=right&nav=2"),
-                    Err(e) => log!("right 导航失败: {e}"),
-                }
-                let _ = left2.eval(
-                    "document.getElementById('nav-flag').textContent='left: Rust eval 写入 ✓'",
-                );
-                let _ = right2.eval(
-                    "document.getElementById('nav-flag').textContent='right: 已独立导航 ✓'",
-                );
-                let _ = third2.eval(
-                    "document.getElementById('nav-flag').textContent='third: 重叠层 ✓'",
-                );
-                log!("对 3 个子 webview 分别 eval，互不影响");
-
-                std::thread::sleep(Duration::from_secs(8));
-                match third2.close() {
-                    Ok(_) => log!("third 子 webview 已关闭（动态增删可用）"),
-                    Err(e) => log!("关闭 third 失败: {e}"),
-                }
-
-                // 把 left 子 webview 移出可视区，父 webview 里那个红色 HTML 浮层
-                // 就会露出来 —— 这是「HTML 覆盖层被原生 webview 遮住」的直接证据。
-                // 每 30s 一轮，方便截图取证。
-                for _ in 0..20 {
-                    std::thread::sleep(Duration::from_secs(22));
-                    let _ = left2.set_position(LogicalPosition::new(4000.0, 3000.0));
-                    log!("left 已移出可视区 → 父 webview 的红色 HTML 浮层此刻应可见（遮挡取证）");
-                    std::thread::sleep(Duration::from_secs(8));
-                    let _ = left2.set_position(LogicalPosition::new(24.0, 140.0));
-                    log!("left 已移回原位");
-                }
-            });
-
+            log!("四个窗口建完，请截图对比");
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("Tauri 应用启动失败");
+        .expect("实验程序启动失败");
+}
+
+/// 极简 URL 编码（只处理会破坏 query 的字符）。
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }

@@ -822,6 +822,7 @@
     "exitFullscreen": "退出全屏",
     "exited": "终端已退出",
     "ended": "终端已结束",
+    "sessionEnded": "这个终端会话已经结束，请重新打开一个终端（{{reason}}）",
     "selectToStart": "选择一个终端开始",
     "copy": "复制",
     "paste": "粘贴",

@@ -47,31 +47,50 @@ export async function execSshCommand(
           let stderr = ''
           let outputBytes = 0
           let timedOut = false
+          // T-303 §4.5-2：流式与最终结果**共用**这一个预算。以前 `append` 超限直接
+          // return，但 `onOutput` 照推不误 —— 终端会继续刷，而最终结果早就截断了，
+          // 看起来「还在跑」，实际拿到的是残片，比直接停更误导。
+          let truncated = false
           const timer = setTimeout(() => {
             timedOut = true
             try { stream.close() } catch { /* ignore */ }
           }, timeoutMs)
           const append = (target: 'out' | 'err', data: Buffer): void => {
-            if (outputBytes >= MAX_EXEC_OUTPUT_BYTES) return
+            if (outputBytes >= MAX_EXEC_OUTPUT_BYTES) {
+              truncated = true
+              return
+            }
             const text = data.toString('utf-8')
             outputBytes += data.length
             if (target === 'out') stdout += text
             else stderr += text
           }
+
           stream.on('data', (data: Buffer) => {
+            const before = outputBytes
             append('out', data)
+            // 超出预算后不再推流：与最终结果同一口径。
+            if (outputBytes === before && truncated) return
             onOutput?.({ stream: 'stdout', data: data.toString('utf-8') })
           })
+
           stream.stderr.on('data', (data: Buffer) => {
+            const before = outputBytes
             append('err', data)
+            if (outputBytes === before && truncated) return
             onOutput?.({ stream: 'stderr', data: data.toString('utf-8') })
           })
+
           stream.on('close', (code: number | null) => {
             clearTimeout(timer)
+            // 超限时给出和流式停止一致的明确提示，用户不会以为命令还在输出。
+            const truncationNotice = truncated
+              ? `\n[输出超过 ${MAX_EXEC_OUTPUT_BYTES} 字节上限，已截断]`
+              : ''
             resolve({
               success: !timedOut,
               exitCode: timedOut ? 124 : (code ?? 0),
-              stdout,
+              stdout: stdout + (truncated ? truncationNotice : ''),
               stderr,
               error: timedOut ? `Command timed out after ${timeoutMs}ms` : undefined,
               timing: {

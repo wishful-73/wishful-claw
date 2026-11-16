@@ -193,7 +193,7 @@ function ClipboardEnhancer(): React.JSX.Element {
   // ── Settings Panel ──
   if (view === 'settings') {
     return (
-      <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95 backdrop-blur-xl">
+      <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95 backdrop-blur-xl">
         {/* Header */}
         <div className="flex items-center gap-2 border-b border-border px-4 py-3" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
           <button
@@ -299,7 +299,7 @@ function ClipboardEnhancer(): React.JSX.Element {
 
   // ── History List ──
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95 backdrop-blur-xl">
+    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95 backdrop-blur-xl">
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-border px-4 py-3" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
         <Clipboard className="size-4 shrink-0 text-muted-foreground" />

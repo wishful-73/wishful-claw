@@ -10,7 +10,6 @@ import { registerFsTools } from './fs-tool'
 import { registerSearchTools } from './search-tool'
 import { registerBashTools } from './bash-tool'
 import { registerWidgetTools } from './widget-tool'
-import { registerAskUserTools } from './ask-user-tool'
 import { registerPlanTools } from './plan-tool'
 import { registerCronTools } from './cron-tool'
 import { registerNotifyTool } from './notify-tool'
@@ -32,7 +31,6 @@ export async function registerAllTools(): Promise<void> {
   registerSearchTools()
   registerBashTools()
   registerWidgetTools()
-  registerAskUserTools()
   registerPlanTools()
   registerCronTools()
   registerNotifyTool()

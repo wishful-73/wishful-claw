@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Keyboard, Plus, Trash2 } from 'lucide-react'
 
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+
 interface MultiShortcutEditorProps {
   accelerators: string[]
   onChange: (accelerators: string[]) => Promise<void> | void
@@ -69,20 +71,69 @@ function MultiShortcutEditor({
 
   useEffect(() => {
     if (disabled || recordingIndex === null) return
+
+    // —— T-330：先请壳侧钩子接管（捕获模式）——
+    //
+    // `Alt+Space` 这类系统硬编码的键位在进消息队列前就被 `DefWindowProc`
+    // 吃成 `SC_KEYMENU`（弹出窗口菜单），页面根本收不到 keydown ——
+    // 实测现象就是「系统菜单弹出来了，输入框一动不动」。
+    // 所以录制期间改由壳侧底层钩子抓键，抓到后以 `shortcut:captured` 推回来。
+    let released = false
+    let stopShell = (): void => {}
+    const releaseShell = (): void => {
+      if (released) return
+      released = true
+      void Promise.resolve(ipcClient.invoke('shortcut-capture-stop')).catch(() => {})
+    }
+
+    const finish = (accelerator: string): void => {
+      setDraft({ index: recordingIndex, accelerator })
+      setRecordingIndex(null)
+    }
+
+    stopShell = ipcClient.on('shortcut:captured', (raw: unknown) => {
+      const payload = raw as { accelerator?: string; cancel?: boolean } | undefined
+      releaseShell()
+      if (payload?.cancel) {
+        setRecordingIndex(null)
+        return
+      }
+      const accelerator = payload?.accelerator ?? ''
+      // 壳侧拼出 `vk数字` 说明那是我们不收录的键（小键盘等），当没听到。
+      if (!accelerator || /\+vk\d+$/.test(accelerator)) return
+      finish(accelerator)
+    })
+
+    void Promise.resolve(ipcClient.invoke('shortcut-capture-start'))
+      .then((ok) => {
+        // 钩子装不上（安全软件拦了 `SetWindowsHookExW`）：不报错，
+        // 下面的页面级监听还能录普通键位，只是 `Alt+Space` 录不了。
+        if (!ok) releaseShell()
+      })
+      .catch(() => releaseShell())
+
+    // —— 页面级兜底 ——
+    // 钩子车道在上的前提下，这条对普通键位是重复的（钩子会先吞掉）；
+    // 保留它是因为钩子可能装不上，而且它是 Esc 取消的快速路径。
     const handleCapture = (event: KeyboardEvent): void => {
       event.preventDefault()
       event.stopImmediatePropagation()
       if (event.key === 'Escape') {
+        releaseShell()
         setRecordingIndex(null)
         return
       }
       const accelerator = toAccelerator(event)
       if (!accelerator) return
-      setDraft({ index: recordingIndex, accelerator })
-      setRecordingIndex(null)
+      releaseShell()
+      finish(accelerator)
     }
     window.addEventListener('keydown', handleCapture, true)
-    return () => window.removeEventListener('keydown', handleCapture, true)
+    return () => {
+      window.removeEventListener('keydown', handleCapture, true)
+      stopShell()
+      releaseShell()
+    }
   }, [disabled, recordingIndex])
 
   const startCapture = useCallback((index: number): void => {

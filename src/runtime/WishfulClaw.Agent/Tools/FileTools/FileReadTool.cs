@@ -8,6 +8,8 @@ using System.IO;
 
 using System.Text;
 
+using System.Security.Cryptography;
+
 using System.Text.Json;
 
 using System.Threading.Tasks;
@@ -38,6 +40,18 @@ public sealed class FileReadTool : IToolExecutor
 {
 
     private const int DefaultLimit = 2_000;
+
+    /// <summary>
+    /// T-305：文件 revision = 全文字节的 SHA-256（含 BOM、含行尾），小写十六进制。
+    ///
+    /// 为什么是全文 hash 而不是 size+mtime（裁定见 T-305 §4.5-1）：mtime 在 Windows 上精度
+    /// 与语义都不可靠，dsh-ops 也只把它当辅助证据。Read 本来就是顺序读完整个文件，
+    /// 顺路流式计算即可，不需要二次 IO。
+    /// </summary>
+    public static string ComputeRevision(byte[] bytes)
+    {
+        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    }
 
     /// <summary>单张图内联上限（S-145）：超限只回路径与尺寸，不塞 base64。</summary>
     private const long MaxInlineImageBytes = 5 * 1024 * 1024;
@@ -127,6 +141,23 @@ public sealed class FileReadTool : IToolExecutor
 
             var width = Math.Max(6, (offset + limit - 1).ToString(CultureInfo.InvariantCulture).Length);
 
+            // T-305：revision 必须是**整个文件**的 hash，而不是读到的这段窗口 ——
+            // 模型拿着它去 Edit 时，比对的也是整份文件。同一趟顺序读里顺路算，不二次 IO。
+            byte[] fileBytes;
+            using (var hashInput = File.OpenRead(path))
+            {
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = new byte[64 * 1024];
+                int read;
+                while ((read = await hashInput.ReadAsync(buffer, context.CancellationToken)) > 0)
+                {
+                    hasher.AppendData(buffer, 0, read);
+                }
+                fileBytes = hasher.GetHashAndReset();
+            }
+
+            var revision = Convert.ToHexString(fileBytes).ToLowerInvariant();
+
             using (var reader = new StreamReader(path, Encoding.UTF8))
             {
                 string? line;
@@ -156,6 +187,13 @@ public sealed class FileReadTool : IToolExecutor
                     builder.Append(line);
                 }
             }
+
+            // T-305：revision 走正文尾部的一行 meta，而不是混进每一行。
+            // 原因：Read 的输出格式（行号 + Tab + 原文）是 Edit 的匹配依据，
+            // 动它等于让所有存量提示词失效。meta 放前面会让「第一行就是内容」的
+            // 假设（很多模型这么读）失效，所以放**最后**。
+            builder.Append(System.Environment.NewLine);
+            builder.Append($"[revision: {revision}]");
 
             return new ToolResult(builder.ToString());
 
@@ -430,13 +468,13 @@ public sealed class FileReadTool : IToolExecutor
 
     public static JsonElement WriteSchema { get; } = ParseSchema(
 
-        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to write"},"content":{"type":"string","description":"The content to write to the file"}},"required":["file_path","content"]}""");
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to write"},"content":{"type":"string","description":"The content to write to the file"},"expectedRevision":{"type":"string","description":"Optional. The `revision` reported by a previous Read of this file. When given, the write is rejected with REVISION_CONFLICT if the file changed since that read. Omit it only when you intend an unconditional overwrite — an unconditional overwrite cannot detect concurrent changes."}},"required":["file_path","content"]}""");
 
 
 
     public static JsonElement EditSchema { get; } = ParseSchema(
 
-        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to edit"},"old_string":{"type":"string","description":"The exact text to find and replace"},"new_string":{"type":"string","description":"The replacement text"},"replace_all":{"type":"boolean","description":"Replace all occurrences. Default: false","default":false}},"required":["file_path","old_string","new_string"]}""");
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to edit"},"startLine":{"type":"integer","description":"Alternative addressing form. First line to replace, 1-based, using the SAME numbering as the line-numbered Read output. When given, old_string/edits must NOT be given, and expectedRevision is mandatory. Omit endLine to replace just this one line."},"endLine":{"type":"integer","description":"Alternative addressing form. Last line to replace, inclusive. Defaults to startLine. Must be >= startLine and within the file; out-of-range is an error, not a clamp."},"newText":{"type":"string","description":"Alternative addressing form. Replacement text for startLine..endLine. Empty string deletes those lines together with their line endings. Its \\n are rewritten to the line ending of the replaced span."},"old_string":{"type":"string","description":"Legacy single-edit form. The exact text to find and replace. Must come from the file itself, not from the line-numbered Read output — strip the leading spaces, line number and tab. It must occur exactly once outside replace_all. Ignored when `edits` is given. Line endings are matched tolerantly: a \\n here matches a \\r\\n on disk."},"new_string":{"type":"string","description":"Legacy single-edit form. The replacement text. Ignored when `edits` is given."},"replace_all":{"type":"boolean","description":"Legacy single-edit form. Replace all occurrences. Default: false","default":false},"edits":{"type":"array","maxItems":100,"description":"Preferred form: apply several disjoint changes in ONE call, atomically. If any entry is missing, ambiguous (occurs more than once) or overlaps another, the whole call is rejected and nothing is written. Each entry matches exactly once against the file's current bytes; original line endings and BOM outside the matched spans are preserved byte for byte.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace. Must occur exactly once in the file. Line endings are matched tolerantly against the file."},"newText":{"type":"string","description":"Replacement text. Empty string deletes the matched span."}},"required":["oldText","newText"]}},"expectedRevision":{"type":"string","description":"Optional for old_string/edits. The `revision` reported by a previous Read of this file. When given, a stale revision rejects the edit with REVISION_CONFLICT and changes nothing on disk. MANDATORY when using startLine — line numbers drift on any external change."}},"required":["file_path"]}""");
 
     public static JsonElement SaveImageSchema { get; } = ParseSchema(
 

@@ -43,6 +43,19 @@ pub const WINDOW_LABEL: &str = "clipboard";
 const WIDTH: f64 = 420.0;
 const HEIGHT: f64 = 560.0;
 
+/// 隐藏面板（如果开着）。
+///
+/// T-333：双击条目粘贴后必须调一次 —— 主仓 `clipboard-enhancer.ts:419` 是
+/// `clipboardWindow?.hide()`。不隐藏的话面板会盖在刚粘好的内容上面，
+/// 用户还得自己按一下快捷键关掉。
+///
+/// 窗口不存在或本来就不可见时静默返回 —— 这条链路不该因为「面板已经关了」而报错。
+pub fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = window.hide();
+    }
+}
+
 /// 显示面板；已经显示就隐藏（同一个快捷键切换）。
 ///
 /// 返回 `Ok(true)` 表示「现在可见」，`Ok(false)` 表示「刚被隐藏」。
@@ -53,11 +66,30 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
             window.hide().map_err(|e| e.to_string())?;
             return Ok(false);
         }
+        // T-333：**必须在 show 之前记住前台窗口** —— show + set_focus 之后前台就是
+        // 我们自己了，那时再问「刚才用户在哪」只能得到 Wishful Work。
+        remember_previous_window(app);
         show_existing(app, &window)?;
         return Ok(true);
     }
+    // 建窗路径同理，且要放在 `create_and_show` 之前：建窗本身也会抢焦点。
+    remember_previous_window(app);
     create_and_show(app)?;
     Ok(true)
+}
+
+/// 把当前前台窗口存进 `AppState.clipboard_prev_window`（T-333）。
+///
+/// 拿不到就存 0 —— `paste_to_previous_window` 把 0 当成「没有目标」，
+/// 此时只写剪贴板、不发按键。**宁可少做一步，也不往错窗口里打字。**
+fn remember_previous_window(app: &AppHandle) {
+    let Some(state) = app.try_state::<crate::bridge::AppState>() else {
+        return;
+    };
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    state
+        .clipboard_prev_window
+        .store(hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// 让已有窗口重新出现。
@@ -130,6 +162,15 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
             .always_on_top(true)
             // 无系统边框，圆角与阴影都由前端 CSS 画（`main.tsx:196` 的 `rounded-2xl`）。
             .decorations(false)
+            // T-329：`shadow(false)` 必须跟着 `decorations(false)` 一起设。
+            //
+            // 2026-11-16 实测（对照实验窗）：不设这一项时，Windows 仍会给窗口
+            // 留一圈**不可见的阴影边框**，客户区被往里推 —— 本窗口
+            // `rect=435x569` 而 `client=420x560`，多出 15x9（同机器上主窗也是
+            // 这个偏移）。那一圈由 DWM 涂成浅灰，表现出来就是「圆角外还有一层
+            // 灰边、四角有白块」。设了 `shadow(false)` 的实验窗一律
+            // `rect == client`，四角干净。
+            .shadow(false)
             .transparent(true)
             // 与主窗口用同一个 WebView2 用户数据目录。见上面那段说明。
             .data_directory(webview_data_dir)
@@ -150,6 +191,11 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     }
 
     let window = builder.build().map_err(|e| e.to_string())?;
+
+    // T-307：把窗口轮廓的所有权从 DWM 收回来（系统圆角 + 1px 边框色都与 CSS 的
+    // 16px 圆弧岔开）。必须在 `build()` 之后、`show()` 之前 —— 亮出来再改会看到
+    // 一帧系统圆角。
+    crate::overlay_window::square_off(&window);
 
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;

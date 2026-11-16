@@ -43,10 +43,10 @@ npm run dev:full                  # 编 C# worker + electron-vite dev
 
 ```powershell
 npm install
-npm run dev:tauri                 # C# worker + 前端 dev server + Rust 壳，一条命令拉起
+npm run dev:full                  # C# worker + 前端 dev server + Rust 壳，一条命令拉起
 ```
 
-`dev:tauri` 会**复用 5173 上已经在跑的前端服务**，没跑才自己起一个 —— 任何时刻只允许一个前端服务，避免两份渲染层各自占内存。首次运行 `cargo` 会拉很久的依赖。
+`dev:full` 会**复用 5273 上已经在跑的前端服务**，没跑才自己起一个 —— 任何时刻只允许一个前端服务，避免两份渲染层各自占内存。首次运行 `cargo` 会拉很久的依赖。
 
 单独跑壳：
 

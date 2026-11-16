@@ -204,7 +204,24 @@
     return value
   }
 
+  /**
+   * 壳侧命令白名单（T-330）。
+   *
+   * 本 shim 的 `call()` 会把**所有** `ipcClient.invoke` 转给 `bridge_invoke`
+   * （→ worker）。但 `shortcut_capture_start` / `_stop` 是挂在壳上的
+   * `#[tauri::command]`，worker 不认识这两个名字。
+   *
+   * 原来的后果：录制快捷键时 `shortcut-capture-start` 进了 worker 并报错，
+   * 而渲染层那句 `.catch(() => {})` 把它吞了 —— 表现为「钩子没开、
+   * `Alt+Space` 被系统吃掉弹菜单、什么都没录到」。
+   */
+  const SHELL_COMMANDS = new Set(['shortcut-capture-start', 'shortcut-capture-stop'])
+
   async function call(channel, payload) {
+    // T-330：壳侧命令直连 Tauri，不经 worker。
+    if (SHELL_COMMANDS.has(channel)) {
+      return core.invoke(channel.replace(/-/g, '_'), undefined)
+    }
     const result = await core.invoke('bridge_invoke', {
       channel,
       payload: payload === undefined ? null : dehydrate(payload)

@@ -146,6 +146,12 @@ public static class AgentRuntimeTerminalExecutor
         // "typed it in again after an interrupt" are different answers to the same call.
         var note = JsonHelpers.GetString(response, "note") ?? string.Empty;
 
+        // T-304：命令自己的退出码与 shell 的 exitCode 是两件事，Main 侧（terminal-reverse-handler
+        // 的 describe）已经把 commandExitCode / commandRunning 报上来了。原先这里只投影 exitCode，
+        // 这两个字段连同它们的判据一起被抹掉，模型只能看到 shell 还活着。
+        var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
+        var commandRunning = ReadNullableBool(response, "commandRunning");
+
         WorkerLog.Debug($"agent terminal start done terminal={MaskId(terminalId)} reused={reused} status={status}");
 
         if (string.IsNullOrEmpty(terminalId))
@@ -159,6 +165,10 @@ public static class AgentRuntimeTerminalExecutor
             writer.WriteString("status", status);
             if (exitCode >= 0)
                 writer.WriteNumber("exitCode", exitCode);
+            if (commandExitCode.HasValue)
+                writer.WriteNumber("commandExitCode", commandExitCode.Value);
+            if (commandRunning.HasValue)
+                writer.WriteBoolean("commandRunning", commandRunning.Value);
             writer.WriteString("command", command);
             writer.WriteString("tail", tail);
             if (!string.IsNullOrEmpty(note))
@@ -205,6 +215,9 @@ public static class AgentRuntimeTerminalExecutor
         var status = JsonHelpers.GetString(response, "status") ?? "running";
         var text = JsonHelpers.GetString(response, "text") ?? string.Empty;
         var exitCode = JsonHelpers.GetInt(response, "exitCode", -1);
+        // 同 start：这两个字段是 T-304 的判据，read 不报等于判据断在半路。
+        var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
+        var commandRunning = ReadNullableBool(response, "commandRunning");
 
         var output = EncodeJsonObject(writer =>
         {
@@ -212,10 +225,34 @@ public static class AgentRuntimeTerminalExecutor
             writer.WriteString("status", status);
             if (exitCode >= 0)
                 writer.WriteNumber("exitCode", exitCode);
+            if (commandExitCode.HasValue)
+                writer.WriteNumber("commandExitCode", commandExitCode.Value);
+            if (commandRunning.HasValue)
+                writer.WriteBoolean("commandRunning", commandRunning.Value);
             writer.WriteString("text", text);
         });
 
         return (output, false);
+    }
+
+    /// <summary>
+    /// Reads a tri-state boolean. JsonHelpers.GetBool needs a fallback and therefore cannot express
+    /// "the field was absent" — for commandRunning absent and false mean different things: Main only
+    /// reports it when it actually wrapped the command with a sentinel.
+    /// </summary>
+    private static bool? ReadNullableBool(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null
+        };
     }
 
     private static async Task<(string Output, bool IsError)> StopAsync(

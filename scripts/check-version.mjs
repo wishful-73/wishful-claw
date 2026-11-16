@@ -13,7 +13,7 @@
 //   4. src/tauri/Cargo.lock   —— 锁文件里本包那一条（cargo 自动写，但要核）
 //
 // 用法：node scripts/check-version.mjs
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -90,6 +90,37 @@ const sources = []
   }
 }
 
+// 5. 前端产物里 bake 进去的版本（T-337）
+//
+// app-version.ts 编译后长这样（实测 2.0.1 产物）：
+//   const mct="2.0.1",fct={version:mct},fb=fct.version.trim(),OV=fb?`v${fb}`:"",gb="WishfulClaw"
+// 变量名每次构建都会被压缩器改名，所以只按结构匹配：`="x.y.z",<id>={version:<同一 id>}`。
+// 再用紧邻的 WishfulClaw 常量排除第三方库的同形结构（实测 lucide 是 v0.563.0）。
+{
+  const assetsDir = resolve(projectRoot, 'src/tauri/dist-renderer/assets')
+  let baked = null
+  let candidates = []
+  try {
+    candidates = readdirSync(assetsDir).filter((f) => f.endsWith('.js'))
+  } catch {
+    candidates = []
+  }
+
+  if (candidates.length === 0) {
+    sources.push({ file: '前端产物(dist-renderer)', version: null, missing: true })
+  } else {
+    const pattern = /="(\d+\.\d+\.\d+)",\s*[\w$]+=\{version:\s*[\w$]+\}/g
+    for (const file of candidates) {
+      const text = readFileSync(resolve(assetsDir, file), 'utf8')
+      for (const match of text.matchAll(pattern)) {
+        if (!text.slice(match.index, match.index + 400).includes('WishfulClaw')) continue
+        baked = match[1]
+      }
+    }
+    sources.push({ file: '前端产物(dist-renderer)', version: baked })
+  }
+}
+
 // 报告
 const present = sources.filter((s) => !s.missing)
 const missing = sources.filter((s) => s.missing)
@@ -114,8 +145,10 @@ if (withVersion.length !== present.length) {
 
 if (versions.length > 1) {
   console.error(`\nFAIL 版本号不一致：${versions.join(' / ')}`)
-  console.error('  四份必须一样。改了哪一处就四份一起改。')
+  console.error('  五份必须一样。改了哪一处就五份一起改。')
+  console.error('  若只有「前端产物」对不上：版本号或源码改了但前端没重建，')
+  console.error('  重跑 npm run build:tauri:bundle —— 不要用 --nsis-only，它跳过前端与 cargo。')
   process.exit(1)
 }
 
-console.log(`\nok 四处一致：${versions[0]}`)
+console.log(`\nok 全部一致：${versions[0]}`)

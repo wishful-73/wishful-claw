@@ -18,7 +18,9 @@ using static WishfulClaw.Agent.Tools.ToolHelpers;
 /// </summary>
 public sealed class GrepTool : IToolExecutor
 {
-    private const int MaxResultChars = 64 * 1024;
+    // T-352：按**字节**计，且要低于 ToolCallProcessor 的总闸（32KB），否则 Grep 认为「没到上限」、
+    // 上层却从中间砍一刀 —— 模型以为看到的是一份完整结果。留 4KB 给尾部提示。
+    private const int MaxResultBytes = 28 * 1024;
     private const int MaxMatches = 500;
     private const int DefaultContextLines = 0;
 
@@ -94,8 +96,8 @@ public sealed class GrepTool : IToolExecutor
         try
         {
             var results = new List<GrepMatch>();
-            var totalChars = 0;
-            var truncatedByChars = false;
+            var totalBytes = 0;
+            var truncatedByBytes = false;
             var stats = new FileEnumerationStats();
 
             // 单文件模式：展示基准取父目录（Path.GetRelativePath(root, root) 会得到 "."）
@@ -103,7 +105,7 @@ public sealed class GrepTool : IToolExecutor
 
             foreach (var file in isSingleFile ? [root] : EnumerateSearchableFiles(root, filePattern, excludeDirs, stats))
             {
-                if (results.Count >= maxResults || truncatedByChars)
+                if (results.Count >= maxResults || truncatedByBytes)
                 {
                     break;
                 }
@@ -148,16 +150,17 @@ public sealed class GrepTool : IToolExecutor
                     }
 
                     var contextStr = contextBuilder.ToString();
-                    if (totalChars + contextStr.Length > MaxResultChars)
+                    var contextBytes = Encoding.UTF8.GetByteCount(contextStr);
+                    if (totalBytes + contextBytes > MaxResultBytes)
                     {
                         // T-350：只 break 内层会继续枚举剩下的文件（白白扫盘），而且一句提示都不给。
-                        // 置标志让外层也停，尾部说清楚是被字符上限截的。
-                        truncatedByChars = true;
+                        // 置标志让外层也停，尾部说清楚是被字节上限截的。
+                        truncatedByBytes = true;
                         break;
                     }
 
                     results.Add(new GrepMatch(relativePath, i + 1, lines[i], contextStr));
-                    totalChars += contextStr.Length + 1;
+                    totalBytes += contextBytes + 1;
                 }
             }
 
@@ -195,10 +198,10 @@ public sealed class GrepTool : IToolExecutor
             {
                 builder.Append($"\n... (showing first {results.Count} matches)");
             }
-            else if (truncatedByChars)
+            else if (truncatedByBytes)
             {
                 builder.Append(
-                    $"\n... (output truncated at {MaxResultChars / 1024} KB; there are more matches — " +
+                    $"\n... (output truncated at {MaxResultBytes / 1024} KB; there are more matches — " +
                     "narrow path or file_pattern, or add a more specific pattern)");
             }
 

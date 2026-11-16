@@ -52,6 +52,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-349](requirements/T-349.md) | `edits[]` 与 `old_string`/`new_string`/`replace_all` 同时给出时静默只认 `edits[]`，回执仍 success —— 有一处没改而模型以为改了 | ✅ 已修（208 条断言；真机待下个包） |
 | [T-350](requirements/T-350.md) | Grep / Glob 参数边界：`limit=0` 回「No matches found.」（明明有匹配）、`context_lines=-1` 输出空行、超上限静默截断不提示 | ✅ 已修（220 条断言；真机待下个包） |
 | [T-351](requirements/T-351.md) | `LS` 对空目录回空字符串（分不清「目录是空的」和「输出被吞了」）；截断文案声称 `first 100` 但实际是按枚举顺序截完再排序 | ✅ 已修（227 条断言；真机待下个包） |
+| [T-352](requirements/T-352.md) | Grep / Glob 自限按**字符**（64K）、工具输出总闸按**字节**（32K）：中文密集匹配实际 96KB 却被上层从中间砍，Grep 的 truncated 提示根本不出现 | ✅ 已修（231 条断言；真机待下个包） |
 
 ## 三、主线
 

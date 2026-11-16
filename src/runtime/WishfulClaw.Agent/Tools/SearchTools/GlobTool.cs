@@ -36,7 +36,7 @@ public sealed class GlobTool : IToolExecutor
 
     private const int DefaultLimit = 100;
 
-    private const int MaxResultChars = 64 * 1024;
+    private const int MaxResultBytes = 28 * 1024;
 
 
 
@@ -119,7 +119,7 @@ public sealed class GlobTool : IToolExecutor
 
             var excludeDirs = SearchFilter.ParseExcludeDirs(input);
 
-            var totalChars = 0;
+            var totalBytes = 0;
             var truncatedByLimit = false;
             var truncatedByChars = false;
 
@@ -141,7 +141,9 @@ public sealed class GlobTool : IToolExecutor
 
                 var relativePath = Path.GetRelativePath(root, file);
 
-                if (totalChars + relativePath.Length > MaxResultChars)
+                var pathBytes = Encoding.UTF8.GetByteCount(relativePath);
+
+                if (totalBytes + pathBytes > MaxResultBytes)
 
                 {
                     // T-350：与 Grep 同病 —— 默默 break，模型以为就这么多文件。
@@ -154,7 +156,7 @@ public sealed class GlobTool : IToolExecutor
 
                 results.Add(relativePath);
 
-                totalChars += relativePath.Length + 1;
+                totalBytes += pathBytes + 1;
 
             }
 
@@ -196,7 +198,7 @@ public sealed class GlobTool : IToolExecutor
             }
             else if (truncatedByChars)
             {
-                builder.Append($"\n... (output truncated at {MaxResultChars / 1024} KB; there are more files — " +
+                builder.Append($"\n... (output truncated at {MaxResultBytes / 1024} KB; there are more files — " +
                     "narrow the pattern)");
             }
 

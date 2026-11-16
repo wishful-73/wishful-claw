@@ -109,8 +109,7 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 }
 
 /// 送一批事件。返回实际被插入系统输入流的事件数，少于请求数就是被挡了。
-fn send(events: &[INPUT]) -> Result<(), String> {
-    if events.is_empty() {
+fn send(events: &[INPUT]) -> Result<(), String> {    if events.is_empty() {
         return Ok(());
     }
     let mut sent_total = 0usize;
@@ -309,6 +308,40 @@ pub(super) fn unicode_events(text: &str) -> Vec<INPUT> {
         events.push(key_input(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
     events
+}
+
+/// 合成一个组合键（如 `["Ctrl", "V"]`），供壳内部使用（T-333 的剪贴板回填）。
+///
+/// 与 `type_text` 的 `hotkey` 分支同一套事件顺序：修饰键按下 → 主键按下 →
+/// 主键抬起 → 修饰键**逆序**抬起。逆序抬起的原因见 `type_text` 里的注释。
+///
+/// 返回 `Result` 而不是静默忽略：调用方需要知道「到底发出去了没有」。
+/// 剪贴板回填那一侧只关心剪贴板本身写没写成，所以它会忽略返回值，
+/// 但接口不该让调用方以为一定成功了。
+pub fn send_hotkey(keys: &[&str]) -> Result<(), String> {
+    if keys.is_empty() {
+        return Err("Hotkey requires at least one key.".to_string());
+    }
+    let mut resolved: Vec<VIRTUAL_KEY> = Vec::with_capacity(keys.len());
+    for name in keys {
+        let Some(vk) = resolve_key(name) else {
+            return Err(format!("Unsupported key: {name}."));
+        };
+        resolved.push(vk);
+    }
+
+    let main_vk = resolved[resolved.len() - 1];
+    let modifiers = &resolved[..resolved.len() - 1];
+    let mut events = Vec::with_capacity(modifiers.len() * 2 + 2);
+    for vk in modifiers {
+        events.push(key_input(*vk, 0, KEYBD_EVENT_FLAGS(0)));
+    }
+    events.push(key_input(main_vk, 0, KEYBD_EVENT_FLAGS(0)));
+    events.push(key_input(main_vk, 0, KEYEVENTF_KEYUP));
+    for vk in modifiers.iter().rev() {
+        events.push(key_input(*vk, 0, KEYEVENTF_KEYUP));
+    }
+    send(&events)
 }
 
 /// `desktop:input:scroll`。

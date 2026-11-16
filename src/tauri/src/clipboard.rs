@@ -117,15 +117,21 @@ fn raw_id(args: &MpValue) -> String {
     }
 }
 
-/// `clipboard:copy` —— 写系统剪贴板 + 提到最前 + 隐藏面板。
+/// `clipboard:copy` —— 写系统剪贴板 + 提到最前 + 隐藏面板 + 回填到原窗口。
 ///
 /// 返回 `boolean`（`main.tsx:149` 拿它判断成败）。
 ///
-/// **和主仓的差别**：主仓写完剪贴板后调 `pasteToForegroundWindow` 模拟 Ctrl+V 把内容
-/// 打进原来那个窗口。这里**不模拟按键** —— 原因见 `main.rs` 里 `clipboard` 窗口那段的
-/// 注释：Rust 壳没有 `previousForegroundWindow` 这套前景窗口追踪，硬模拟会往错的地方
-/// 打字。当前行为是「写进剪贴板 + 隐藏面板」，用户自己 Ctrl+V。功能上少了自动回填，
-/// 但不会写错窗口。这块已在 T-174 的活文档里记为已知差距。
+/// ## 与主仓的对应（T-333）
+///
+/// 主仓 `clipboard-enhancer.ts:388-421`：写剪贴板 → 提条目到顶 → `hide()` →
+/// `pasteToForegroundWindow(targetWindow, targetFocus, true, clearMenu)`。
+/// 本仓之前少了最后一步（当时壳侧没有前景窗口追踪，注释见 git 历史）。
+/// 现在 `clipboard_window.rs::remember_previous_window` 补上了那个前提，
+/// 所以这条链路可以对齐主仓。
+///
+/// **抄错窗口的代价比不粘大得多**，因此 `paste_to_previous_window` 每一关都
+/// 验不过就不发按键（见它的注释）。这里的返回值语义保持与主仓一致：
+/// 只要剪贴板写成功就算成功，回填是尽力而为。
 async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
     let id = map_str(args, "id")
         .or_else(|| match args {
@@ -140,7 +146,7 @@ async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
     };
     state.clipboard.flush(&state.data_dir);
 
-    if entry.is_image() {
+    let written = if entry.is_image() {
         let Some(file) = entry.image_file.clone() else {
             return json!(false);
         };
@@ -156,6 +162,88 @@ async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
         .await
         .unwrap_or(false);
         json!(ok)
+    };
+
+    // 剪贴板没写成就不要回填 —— 粘出来的会是上一次的旧内容，比不粘更坏。
+    if written == json!(true) {
+        let target = state
+            .clipboard_prev_window
+            .swap(0, std::sync::atomic::Ordering::SeqCst);
+        // 同步阻塞（提权 / 等前台切换），丢 spawn_blocking，别堵住 IPC。
+        tauri::async_runtime::spawn_blocking(move || paste_to_previous_window(target))
+            .await
+            .ok();
+    }
+
+    written
+}
+
+/// 把焦点交回面板打开前的窗口，再模拟一次 `Ctrl+V`（T-333）。
+///
+/// `target` 是 `GetForegroundWindow()` 在面板显示前拿到的裸句柄，`0` 表示当时没取到。
+///
+/// ## 四道闸，任何一道不过就只写剪贴板、不发按键
+///
+/// 1. `target == 0` —— 根本没记到；
+/// 2. `IsWindow` 为假 —— 那个窗口已经关了（句柄可能已被系统回收复用，不能盲用）；
+/// 3. 该窗口是我们自己的 —— 前台本来就在壳里时，Ctrl+V 会粘回壳自己的输入框；
+/// 4. `SetForegroundWindow` 后**复查前台**确实变了 —— 前台锁会让它静默失败，
+///    此时发 `Ctrl+V` 就是把内容打进**当时真正在前台的那个窗口**。
+///
+/// 第 4 条是主仓没有的（Electron 侧 `pasteToForegroundWindow` 只等一小段就发）。
+/// 这里多验一次：宁可多按一次 Ctrl+V，也不能往错窗口里打字。
+fn paste_to_previous_window(target: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsWindow, SetForegroundWindow,
+    };
+
+    if target == 0 {
+        return;
+    }
+    let hwnd = HWND(target as *mut core::ffi::c_void);
+
+    unsafe {
+        // 闸 2：窗口还在吗
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        // 闸 3：别粘回自己
+        if same_process(hwnd) {
+            return;
+        }
+        // 闸 4a：前台切换可能被系统拒绝（用户正在操作别的窗口时不礼貌也不安全）。
+        // 返回 `FALSE` 不直接退 —— 有的窗口会延迟切成功，下面还要复查；
+        // 但 `BOOL` 必须消费掉，这是 warning-free 与「真知道失败」的区别。
+        let _switched = SetForegroundWindow(hwnd).as_bool();
+        // 给系统一点时间真的切过去；这一步照抄主仓 `pasteToForegroundWindow`
+        // 的等待节奏，太短会让复核立刻失败、太长则面板消失后手感发粘。
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        // 闸 4b：**复查**前台真的是目标窗口才发按键。
+        // 这一步才是决定性的 —— `SetForegroundWindow` 说成功也可能被前台锁干掉。
+        if GetForegroundWindow() != hwnd {
+            return;
+        }
+    }
+
+    // Ctrl+V。复用 `desktop::input` 已有的注入能力（同一套 INPUT/key_input/send）。
+    // 失败只记日志：此时剪贴板里已经有内容，用户手动按一次 Ctrl+V 仍能完成粘贴，
+    // 这不是需要弹窗打断用户的错误。
+    if let Err(error) = crate::desktop::input::send_hotkey(&["Ctrl", "V"]) {
+        crate::log::log_from("clipboard", &format!("回填 Ctrl+V 合成失败：{error}"));
+    }
+}
+
+/// 句柄属于本进程吗？
+///
+/// 用 `GetWindowThreadProcessId` 拿 pid 再比 `GetCurrentProcessId`。
+fn same_process(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == GetCurrentProcessId()
     }
 }
 

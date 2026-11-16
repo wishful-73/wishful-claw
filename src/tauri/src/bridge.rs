@@ -107,6 +107,18 @@ pub struct AppState {
     /// 内部是 `Mutex`：面板每次显示只是读一遍整份列表，与写的持锁时长相当，
     /// 用 `RwLock` 省不下什么。
     pub clipboard: Arc<crate::clipboard_history::Store>,
+    /// 「剪贴板面板打开前，前台是哪个窗口」（T-333）。
+    ///
+    /// 主仓叫 `previousForegroundWindow` / `previousFocusWindow`，靠 Electron 的
+    /// `getForegroundWindow()` 拿。壳侧没有那套东西，所以自己在**显示面板之前**
+    /// `GetForegroundWindow()` 存一份。
+    ///
+    /// 为什么必须在显示前存：面板一旦 `show()` + `set_focus()`，前台就是我们自己了，
+    /// 那时候再问「之前的窗口是谁」只能得到 Wishful Work。
+    ///
+    /// 存的是裸句柄（`isize`）。**不能跨很久用** —— 窗口关掉后句柄会被系统回收复用，
+    /// 所以用之前必须 `IsWindow` 再验一次（见 `clipboard.rs::paste_to_previous_window`）。
+    pub clipboard_prev_window: Arc<std::sync::atomic::AtomicIsize>,
     /// 主窗口快捷键配置（T-177，设置 → 快捷键 → **主窗口**）。
     ///
     /// 单独一份而不是塞进剪贴板那份：两个面板各存各的 JSON 文件，字段完全不同

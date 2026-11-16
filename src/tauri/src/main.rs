@@ -184,6 +184,7 @@ fn main() {
                 panes: pane::Panes::new(),
                 sidecar: Arc::new(sidecar::Slot::new()),
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
+                clipboard_prev_window: Arc::new(std::sync::atomic::AtomicIsize::new(0)),
                 main_window: main_window_config::Store::load(&main_window_dir),
                 launcher: launcher::Store::load(&launcher_dir, is_dev),
                 launcher_index: launcher::Index::new(),

@@ -53,11 +53,30 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
             window.hide().map_err(|e| e.to_string())?;
             return Ok(false);
         }
+        // T-333：**必须在 show 之前记住前台窗口** —— show + set_focus 之后前台就是
+        // 我们自己了，那时再问「刚才用户在哪」只能得到 Wishful Work。
+        remember_previous_window(app);
         show_existing(app, &window)?;
         return Ok(true);
     }
+    // 建窗路径同理，且要放在 `create_and_show` 之前：建窗本身也会抢焦点。
+    remember_previous_window(app);
     create_and_show(app)?;
     Ok(true)
+}
+
+/// 把当前前台窗口存进 `AppState.clipboard_prev_window`（T-333）。
+///
+/// 拿不到就存 0 —— `paste_to_previous_window` 把 0 当成「没有目标」，
+/// 此时只写剪贴板、不发按键。**宁可少做一步，也不往错窗口里打字。**
+fn remember_previous_window(app: &AppHandle) {
+    let Some(state) = app.try_state::<crate::bridge::AppState>() else {
+        return;
+    };
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    state
+        .clipboard_prev_window
+        .store(hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// 让已有窗口重新出现。

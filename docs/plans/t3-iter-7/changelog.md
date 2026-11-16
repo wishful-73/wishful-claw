@@ -5,6 +5,51 @@
 
 ---
 
+## 20:10 T-343 宿主报上来的 `reused`，在最后一跳被抹了
+
+同一个 session 连发两次 `Terminal start` 跑同一条命令：宿主确实复用了同一个 `terminalId`，
+也确实在回执里写了 `reused` 和 `note` —— 但模型看到的 JSON 里没有 `reused`。
+
+### 这是第三次
+
+| 单号 | 丢的字段 | 形状 |
+|---|---|---|
+| T-304 | `commandExitCode`、`commandRunning` | 读出来、打日志、`EncodeJsonObject` 里漏 `Write` |
+| T-343 | `reused` | 同上，一字不差 |
+
+不报错、不告警，模型少一个事实就自己猜。所以这次不「就地加一行」，而是把整个 start 投影
+抽成 `public static string ProjectStartResult(JsonElement, string)`，拿真机回执钉测试。
+
+### 为什么这个字段不能省
+
+复用时的 `tail` 是「上次读到之后的新内容」—— 真机上第二轮 `tail` 里躺着**两轮**的输出、
+两轮提示符、两次 echo。不给 `reused`，模型就会把上一轮的 `wc-reuse-A` 读成本轮的。
+
+### 改了什么
+
+- `AgentRuntimeTerminalExecutor.cs`：投影抽成 `ProjectStartResult`，无条件写 `reused`
+  （true / false 都写，缺省会让模型去猜）；`commandExitCode` / `commandRunning` 一并收进同一个函数；
+  `reused` 读取前移到 `terminalId` 空判之前（以前直接 return，连日志都没）。
+- `terminal-reverse-handler.ts`：三条分支的 `note` 补上 tail 边界（复用 / 被打断两条明说
+  「tail 可能以上一轮输出开头」，在跑的那条说明「tail 是上次读之后的新内容」）。
+- `tests/WishfulClaw.TerminalToolRegressionTests`：新增 `AssertStartProjectionKeepsEveryFieldTheHostSends()`，
+  36 条断言，喂两份真机形状回执。
+
+### 顺手被 500 行门禁拦下
+
+T-342 加断言把 `ProtocolLeak/Program.cs` 涨到 **504 行**。按既有分界（原生形态 / DSML 形态）
+拆出 `DsmlWrappedSuites.cs`，`Program.cs` 回到 385 行。拆完 `passed: 98`，一条没丢。
+
+### 验证
+
+- `Terminal tool regression checks passed (36 assertions)`
+- `ProtocolLeak regression checks passed: 98`
+- `npm test` **127/127**；`npm run ci:checks` **84/84**
+
+### 没做
+
+真机没复测 —— 跑着的 2.0.1 不含本单（T-340/341/342 也一样）。
+
 ## 19:15 T-342 跑了全量测试，拖出一个从 T-312 起就红着的套件
 
 `npm test` 给的是 **126/127**。我用 `git stash` 在干净 HEAD 上复现，同样红 —— 与本轮无关。

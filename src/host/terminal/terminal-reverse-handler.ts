@@ -121,7 +121,7 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
         ? describe(running.id, view, 'tail')
         : { terminalId: running.id, status: 'running', tail: '' }),
       reused: true,
-      note: 'Attached to the terminal already running this command in this session.'
+      note: 'Attached to the terminal already running this command in this session. The tail is everything since your last read.'
     }
   }
 
@@ -146,8 +146,8 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
       ...describe(idle.id, submitted.view, 'tail'),
       reused: true,
       note: idle.interrupted
-        ? 'The command was no longer running in this terminal (it had been interrupted), so it was typed into the existing shell again.'
-        : 'The command had finished in this terminal, so it was typed into the existing shell again.'
+        ? 'The command was no longer running in this terminal (it had been interrupted), so it was typed into the existing shell again. The tail starts where your last read stopped, so it may begin with output from the earlier run.'
+        : 'The command had finished in this terminal, so it was typed into the existing shell again. The tail starts where your last read stopped, so it may begin with output from the earlier run.'
     }
   }
 

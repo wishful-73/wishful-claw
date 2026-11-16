@@ -513,6 +513,14 @@ function buildNsisOnly() {
 
 // ── 步骤 3 + 4：前端 + tauri build ────────────────────────────────────
 // beforeBuildCommand 会调 build:frontend:tauri，所以这里不重复编前端。
+if (wantNsisOnly) {
+  // T-337：`--nsis-only` 的名字容易被读成「只出安装包」，实际是「**只重打安装器**」——
+  // 它跳过前端与 cargo，复用上一次的 exe 与 dist-renderer。2026-11-16 就这么出过一次包：
+  // 版本号升到 2.0.1，装进去的却是 11-13 的二进制和 11-13 的前端，左侧面板还显示旧版本号。
+  // 改一行 NSIS 模板时它是对的（省 6 分半），但**源码或版本号改了就必须走 --bundle**。
+  log('⚠️  --nsis-only：只重封安装器，不重建前端与 Rust。')
+  log('    本次产物**不含任何源码改动**。改了代码或版本号请改跑 npm run build:tauri:bundle。')
+}
 log(
   wantNsisOnly
     ? '步骤 3-4/4：--nsis-only 直接重打安装器（跳过前端与 cargo）'

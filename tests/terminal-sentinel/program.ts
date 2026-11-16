@@ -158,6 +158,29 @@ const b4 = stripSentinel(brokenWithCmd)
 check(!b4.includes('__WC_DONE_'), '⑤ 残缺形态：哨兵被删')
 check(b4.includes('npm run build'), '⑤ 残缺形态：用户命令本体保留')
 
+// ── ⑦ T-345 重绘残影 `$> ` 落在行首（2026-11-16 自查，构造四形态） ──────────
+//
+// dev 报的「第二次 start 漏出哨兵，还带个 `$>` 残渣」，用项目自己的 stripSentinel
+// 四种形态一测就定了：决定因素**不是尾巴残不残缺**，而是回显里有没有那截残影。
+// 尾巴**完整**的那种也漏 —— 因为残影在行首，分支 B 的 `^` 落不到包装字面量上。
+check(
+  !stripSentinel(`$> Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`).includes('__WC_DONE_'),
+  '⑦ 残影 + 残缺尾巴：被删'
+)
+check(
+  !stripSentinel(`$> Write-Output ("__WC_DONE_${TOKEN}__:$wcres")`).includes('__WC_DONE_'),
+  '⑦ 残影 + 完整尾巴：被删（决定因素是残影，不是尾巴）'
+)
+// 40 列下残影更长（T-339 实测是 `$g>`），也必须是同一条路
+check(
+  !stripSentinel(`$g> Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`).includes('__WC_DONE_'),
+  '⑦ 40 列的 `$g>` 残影：被删'
+)
+// 行中残影（用户命令回显在前）—— 用户命令本体必须活着
+const midGhost = stripSentinel(`echo hi ; $> Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`)
+check(!midGhost.includes('__WC_DONE_'), '⑦ 行中残影：哨兵被删')
+check(midGhost.includes('echo hi'), '⑦ 行中残影：用户命令本体保留')
+
 // ── ⑥ T-336 真机抽取（40 列 pty，2026-11-16 第三轮取证） ───────────────────
 //
 // 下面两段是从真实 pty 缓冲里原样拷出来的（`.wishful-work/notes/t336-raw2.json`），

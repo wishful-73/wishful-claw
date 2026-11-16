@@ -13,6 +13,21 @@
 
 ---
 
+---
+
+## 00:50 T-351 `LS` 对空目录回空字符串
+
+沿「沉默」这条线扫到 `LS`：空目录 ⇒ `builder` 空 ⇒ `ToolResult("")`。模型分不清「目录是空的」和「输出被吞了」。
+
+顺带一处文案：`showing first 100 entries` 是假的 —— `entries` 是边枚举边累加，到 100 就 break，
+之后才 `Sort`，所以不是字典序前 100。改成 `100 entries shown; the directory has more`。
+
+### 验证
+
+- `FileRevision regression checks passed: 227`（220 + `T351Suites.cs` 7 条）
+
+真机待下个包。
+
 ## 00:35 T-350 Grep / Glob 把「一次都没搜」说成「没有匹配」
 
 T-348 收口后顺着「静默截断」这条线查搜索工具，五处同上毛病：

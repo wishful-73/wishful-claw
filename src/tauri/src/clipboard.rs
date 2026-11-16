@@ -85,7 +85,7 @@ pub async fn handle(
             }
             Some(Ok(history::config_to_json(&next)))
         }
-        "clipboard:copy" => Some(Ok(copy_entry(state, args).await)),
+        "clipboard:copy" => Some(Ok(copy_entry(app, state, args).await)),
         "clipboard:delete" => {
             let id = raw_id(args);
             Some(Ok(history::to_json(&state.clipboard.delete(&id))))
@@ -132,7 +132,7 @@ fn raw_id(args: &MpValue) -> String {
 /// **抄错窗口的代价比不粘大得多**，因此 `paste_to_previous_window` 每一关都
 /// 验不过就不发按键（见它的注释）。这里的返回值语义保持与主仓一致：
 /// 只要剪贴板写成功就算成功，回填是尽力而为。
-async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
+async fn copy_entry(app: &tauri::AppHandle, state: &AppState, args: &MpValue) -> JsonValue {
     let id = map_str(args, "id")
         .or_else(|| match args {
             MpValue::String(s) => s.as_str().map(|s| s.to_string()),
@@ -169,10 +169,16 @@ async fn copy_entry(state: &AppState, args: &MpValue) -> JsonValue {
         let target = state
             .clipboard_prev_window
             .swap(0, std::sync::atomic::Ordering::SeqCst);
+        // 顺序照主仓 `clipboard-enhancer.ts:419-420`：**先 hide 再回填**。
+        // 面板还占着前台的话 `SetForegroundWindow` 会跟它抢，而且用户看到的
+        // 会是「内容粘进去了但面板还盖在上面」。
+        crate::clipboard_window::hide(app);
         // 同步阻塞（提权 / 等前台切换），丢 spawn_blocking，别堵住 IPC。
         tauri::async_runtime::spawn_blocking(move || paste_to_previous_window(target))
             .await
             .ok();
+    } else {
+        crate::log::log_from("clipboard", "copy_entry 写剪贴板失败，不回填");
     }
 
     written
@@ -199,6 +205,7 @@ fn paste_to_previous_window(target: isize) {
     };
 
     if target == 0 {
+        crate::log::log_from("clipboard", "回填跳过：没有记录到前台窗口（target=0）");
         return;
     }
     let hwnd = HWND(target as *mut core::ffi::c_void);
@@ -206,22 +213,30 @@ fn paste_to_previous_window(target: isize) {
     unsafe {
         // 闸 2：窗口还在吗
         if !IsWindow(Some(hwnd)).as_bool() {
+            crate::log::log_from("clipboard", &format!("回填跳过：目标窗口已不存在（{target}）"));
             return;
         }
-        // 闸 3：别粘回自己
-        if same_process(hwnd) {
-            return;
-        }
+        let is_self = same_process(hwnd);
         // 闸 4a：前台切换可能被系统拒绝（用户正在操作别的窗口时不礼貌也不安全）。
         // 返回 `FALSE` 不直接退 —— 有的窗口会延迟切成功，下面还要复查；
         // 但 `BOOL` 必须消费掉，这是 warning-free 与「真知道失败」的区别。
-        let _switched = SetForegroundWindow(hwnd).as_bool();
+        let switched = SetForegroundWindow(hwnd).as_bool();
         // 给系统一点时间真的切过去；这一步照抄主仓 `pasteToForegroundWindow`
         // 的等待节奏，太短会让复核立刻失败、太长则面板消失后手感发粘。
         std::thread::sleep(std::time::Duration::from_millis(120));
         // 闸 4b：**复查**前台真的是目标窗口才发按键。
         // 这一步才是决定性的 —— `SetForegroundWindow` 说成功也可能被前台锁干掉。
-        if GetForegroundWindow() != hwnd {
+        let actual = GetForegroundWindow();
+        if actual != hwnd {
+            // 前台锁把切换拦下了。此时发 Ctrl+V 会把内容打进**当时真正前台的那个窗口**，
+            // 所以只记一条日志就退出 —— 剪贴板里已经有内容，用户手动 Ctrl+V 仍可完成。
+            crate::log::log_from(
+                "clipboard",
+                &format!(
+                    "回填跳过：前台未切换成功（target={target} self={is_self} switched={switched} actual={}）",
+                    actual.0 as isize
+                ),
+            );
             return;
         }
     }
@@ -237,6 +252,11 @@ fn paste_to_previous_window(target: isize) {
 /// 句柄属于本进程吗？
 ///
 /// 用 `GetWindowThreadProcessId` 拿 pid 再比 `GetCurrentProcessId`。
+///
+/// 现在只用于诊断日志 —— **它不参与拦截**。最初拿它当一道闸是本末倒置：
+/// 用户最常用的场景恰恰是「在主窗口聊天框里打字 → 唤出面板 → 双击粘贴回主窗口」，
+/// 那个目标窗口就是我们自己。把它拦住等于把主场景禁掉。
+#[allow(dead_code)]
 fn same_process(hwnd: windows::Win32::Foundation::HWND) -> bool {
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;

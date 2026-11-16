@@ -43,6 +43,19 @@ pub const WINDOW_LABEL: &str = "clipboard";
 const WIDTH: f64 = 420.0;
 const HEIGHT: f64 = 560.0;
 
+/// 隐藏面板（如果开着）。
+///
+/// T-333：双击条目粘贴后必须调一次 —— 主仓 `clipboard-enhancer.ts:419` 是
+/// `clipboardWindow?.hide()`。不隐藏的话面板会盖在刚粘好的内容上面，
+/// 用户还得自己按一下快捷键关掉。
+///
+/// 窗口不存在或本来就不可见时静默返回 —— 这条链路不该因为「面板已经关了」而报错。
+pub fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        let _ = window.hide();
+    }
+}
+
 /// 显示面板；已经显示就隐藏（同一个快捷键切换）。
 ///
 /// 返回 `Ok(true)` 表示「现在可见」，`Ok(false)` 表示「刚被隐藏」。

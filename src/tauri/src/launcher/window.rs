@@ -136,6 +136,9 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
         .always_on_top(true)
         // 圆角与阴影由前端 CSS 画（`launcher/main.tsx` 根节点带 rounded-2xl）。
         .decorations(false)
+        // T-329：理由同 `clipboard_window.rs` —— 不设 `shadow(false)`，DWM 会留一圈
+        // 不可见阴影边框，客户区被往里推，四角出现白块。
+        .shadow(false)
         .transparent(true)
         .data_directory(webview_data_dir)
         .initialization_script(&shim_script)

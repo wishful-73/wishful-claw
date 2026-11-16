@@ -130,6 +130,15 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
             .always_on_top(true)
             // 无系统边框，圆角与阴影都由前端 CSS 画（`main.tsx:196` 的 `rounded-2xl`）。
             .decorations(false)
+            // T-329：`shadow(false)` 必须跟着 `decorations(false)` 一起设。
+            //
+            // 2026-11-16 实测（对照实验窗）：不设这一项时，Windows 仍会给窗口
+            // 留一圈**不可见的阴影边框**，客户区被往里推 —— 本窗口
+            // `rect=435x569` 而 `client=420x560`，多出 15x9（同机器上主窗也是
+            // 这个偏移）。那一圈由 DWM 涂成浅灰，表现出来就是「圆角外还有一层
+            // 灰边、四角有白块」。设了 `shadow(false)` 的实验窗一律
+            // `rect == client`，四角干净。
+            .shadow(false)
             .transparent(true)
             // 与主窗口用同一个 WebView2 用户数据目录。见上面那段说明。
             .data_directory(webview_data_dir)

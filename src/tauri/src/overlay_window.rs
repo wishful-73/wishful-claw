@@ -33,8 +33,8 @@
 /// 关掉窗口的系统圆角与系统边框色。失败静默忽略（见模块头）。
 pub fn square_off(window: &tauri::WebviewWindow) {
     use windows::Win32::Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_DONOTROUND,
     };
 
     // `hwnd()` 在非 Windows 上不存在，但这个 crate 的 Windows 依赖本来就只有
@@ -68,36 +68,11 @@ pub fn square_off(window: &tauri::WebviewWindow) {
         )
     };
 
-    // T-329：上面两条只改了「轮廓」的形状，**没改圆角外那四块小三角由谁填**。
-    //
-    // 现场：CSS `rounded-[16px]` 把四个角切掉，页面在截图里四角是干净的透明
-    // （`html`/`body`/`#root` 的 `background` 实测都是 `rgba(0,0,0,0)`）。
-    // 但真机上那四块显示为**灰白色**，说明颜色不是页面画的，
-    // 是 DWM 在「非玻璃客户区」上刷的底色。
-    //
-    // `DwmExtendFrameIntoClientArea(-1)` 把整个客户区声明成玻璃区：
-    // DWM 不再自己刷底色，页面 alpha=0 的像素就真的透到桌面。
-    // 负边距 = 整窗，这是官方文档里「全窗口透明」的写法。
-    let margins = windows::Win32::UI::Controls::MARGINS {
-        cxLeftWidth: -1,
-        cxRightWidth: -1,
-        cyTopHeight: -1,
-        cyBottomHeight: -1,
-    };
-    let extend_result = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
-
     // 两个都失败通常是 Win10（不支持圆角偏好）。只记一条，不重复刷屏。
     if corner_result.is_err() && border_result.is_err() {
         crate::log::log_from(
             "overlay",
             "DWM 轮廓属性不受支持（多半是 Win10），窗口保持系统默认圆角",
-        );
-    }
-    // T-329 单独记：这条失败了四角依旧会露底色，与上面那两条不是同一个失败模式。
-    if extend_result.is_err() {
-        crate::log::log_from(
-            "overlay",
-            "DwmExtendFrameIntoClientArea 失败，浮层四角可能仍显灰白底色",
         );
     }
 }

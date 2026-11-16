@@ -36,6 +36,7 @@ internal static partial class Program
             RunBatchAtomicitySuite(root);
             RunLineEndingSuite(root);
             RunLineEndingEquivalenceSuite(root);
+            RunLineNumberPrefixSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

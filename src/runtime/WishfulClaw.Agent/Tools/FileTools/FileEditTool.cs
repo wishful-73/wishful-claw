@@ -156,7 +156,7 @@ public sealed class FileEditTool : IToolExecutor
                             true);
                     }
 
-                    var applied = ApplyEdits(content, batch, out var applyError);
+                    var applied = ApplyEdits(content, batch, out var applyError, out var batchStripped);
                     if (applyError is not null)
                     {
                         // 零副作用：原文件未被写过。
@@ -179,7 +179,8 @@ public sealed class FileEditTool : IToolExecutor
                     return new ToolResult(
                         $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"changed\":{batch.Count}," +
                         $"\"revisionBefore\":\"{actualRevision}\"," +
-                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(applied))}\"{warning}}}");
+                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(applied))}\"" +
+                        $"{(batchStripped ? ",\"strippedLineNumbers\":true" : string.Empty)}{warning}}}");
                 }
 
                 // T-334 第二刀：匹配走「折叠视图」（`\r\n` 与 `\n` 视为等价），替换走**原始区间**。
@@ -193,9 +194,37 @@ public sealed class FileEditTool : IToolExecutor
                 var foldedOld = LineEndingAware.Fold(oldString, out _);
 
                 var occurrences = CountOccurrences(foldedContent, foldedOld);
+
+                // T-335：原样找不到时，再试一次「剥掉每行的『行号 + Tab』前缀」。
+                //
+                // 模型唯一的文本来源是 Read 的输出，而那段输出天生带 `     3\t` 前缀（§一实测）。
+                // 先原样匹配、再剥前缀，正常调用**零行为变化**（走不到这一步就返回了）。
+                // 只剥 oldText、绝不剥文件内容；只有全部行都带前缀才剥（见 LineNumberPrefix）。
+                var strippedLineNumbers = false;
                 if (occurrences == 0)
                 {
-                    return new ToolResult($"String to replace not found in file.\nString: {oldString}", true);
+                    foreach (var candidate in LineNumberPrefix.Candidates(oldString))
+                    {
+                        var foldedCandidate = LineEndingAware.Fold(candidate.Text, out _);
+                        var candidateOccurrences = CountOccurrences(foldedContent, foldedCandidate);
+                        if (candidateOccurrences > 0)
+                        {
+                            // 命中了才换用它 —— 否则保持「找不到」，别让剥前缀改变失败语义。
+                            oldString = candidate.Text;
+                            foldedOld = foldedCandidate;
+                            occurrences = candidateOccurrences;
+                            strippedLineNumbers = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (occurrences == 0)
+                {
+                    // T-335：报错文案要能自诊 —— 点明「别带行号和 Tab」，并给出最接近的一行。
+                    return new ToolResult(
+                        $"String to replace not found in file.\n{LineNumberPrefix.DescribeMiss(foldedContent, oldString)}\nString: {oldString}",
+                        true);
                 }
                 if (!replaceAll && occurrences > 1)
                 {
@@ -221,7 +250,11 @@ public sealed class FileEditTool : IToolExecutor
                         afterText: updated);
                 }
 
-                return new ToolResult($"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":{replaceAll.ToString().ToLowerInvariant()},\"revisionBefore\":\"{actualRevision}\",\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(updated))}\"{warning}}}");
+                return new ToolResult(
+                    $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":{replaceAll.ToString().ToLowerInvariant()}," +
+                    $"\"revisionBefore\":\"{actualRevision}\"," +
+                    $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(updated))}\"" +
+                    $"{(strippedLineNumbers ? ",\"strippedLineNumbers\":true" : string.Empty)}{warning}}}");
             }, context.CancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -268,9 +301,14 @@ public sealed class FileEditTool : IToolExecutor
     /// 这里的做法是**只替换被选中的那一段字节**：原文的其余部分原样保留，
     /// newText 只按**这一段自己的**行尾补（`LineEndingAware.StyleOfSpan`）。
     /// </summary>
-    private static string ApplyEdits(string original, List<(string Old, string New)> edits, out string? error)
+    private static string ApplyEdits(
+        string original,
+        List<(string Old, string New)> edits,
+        out string? error,
+        out bool anyStrippedLineNumbers)
     {
         error = null;
+        anyStrippedLineNumbers = false;
 
         // T-334 第二刀：整批共用一份折叠视图 —— 定位在折叠坐标里做，替换在原始坐标里做。
         var folded = LineEndingAware.Fold(original, out var foldToRaw);
@@ -293,10 +331,29 @@ public sealed class FileEditTool : IToolExecutor
 
             // T-334：在**折叠视图**里数 —— 模型给的 oldText 天然是 `\n`，
             // 磁盘上是 `\r\n` 也照样对得上。这是「看着一样却匹配失败」的解法。
-            var occurrences = LineEndingAware.CountInFolded(folded, oldText);
+            var needle = oldText;
+            var occurrences = LineEndingAware.CountInFolded(folded, needle);
+
+            // T-335：与老三参数路径同一套兜底 —— 原样找不到时，再逐个试剥掉行号前缀的候选。
+            // 判据 7 要求两条路径行为一致，所以这里不能只修一边。
             if (occurrences == 0)
             {
-                error = $"oldText not found in file.\noldText: {oldText}";
+                foreach (var candidate in LineNumberPrefix.Candidates(oldText))
+                {
+                    var candidateOccurrences = LineEndingAware.CountInFolded(folded, candidate.Text);
+                    if (candidateOccurrences > 0)
+                    {
+                        needle = candidate.Text;
+                        occurrences = candidateOccurrences;
+                        anyStrippedLineNumbers = true;
+                        break;
+                    }
+                }
+            }
+
+            if (occurrences == 0)
+            {
+                error = $"oldText not found in file.\n{LineNumberPrefix.DescribeMiss(folded, oldText)}\noldText: {oldText}";
                 return original;
             }
             if (occurrences > 1)
@@ -306,7 +363,7 @@ public sealed class FileEditTool : IToolExecutor
             }
 
             // 折叠坐标 → 原始字节区间。
-            var hit = LineEndingAware.FindUnique(folded, oldText)!.Value;
+            var hit = LineEndingAware.FindUnique(folded, needle)!.Value;
             var (rawIndex, rawLength) = LineEndingAware.ToRawSpan(foldToRaw, hit.FoldIndex, hit.FoldLength);
             located.Add((rawIndex, rawLength, newText));
         }

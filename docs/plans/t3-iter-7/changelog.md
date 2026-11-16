@@ -5,6 +5,124 @@
 
 ---
 
+## 18:45 T-341 编辑工具 miss 时说不清差在哪 —— 只比首行，而首行恰好是对的
+
+老大反复说过「oldText 修改频繁报错」。T-334/T-335 修的是**能不能匹配**，
+这单修的是「匹配不上之后**说不说得清差在哪**」—— 两件事，后者一直被当成了前者。
+
+### 现象（真机逐字）
+
+文件：
+
+```
+line one
+    indented four
+        indented eight
+tail
+```
+
+拿「第二行缩进少两格」的 oldText 去改，回的是：
+
+```
+Closest line in the file:     indented four
+Your old_text starts with:     indented four
+```
+
+**两条一模一样。** 一条说「文件里最接近的行」，一条说「你的开头」——
+而多行失配时首行往往**就是对的**（模型从 Read 抄下来，头一行抄对、后面缩进抄错），
+于是报错信息量为零。真正的差异在第二行（8 空格 vs 6 空格），压根没提。
+
+### 改法
+
+`LineNumberPrefix.DescribeMiss` 不再只看首行：
+
+1. 首行在文件里**落点**（宽松：TrimEnd 相等）；
+2. 从落点**逐行往下严格比**，取走得最远的那个候选；
+3. 报**第一个分歧行**：文件行号 + 你那行号 + 两行并排 + 空白可视化（空格→`·`、Tab→`→`）；
+4. 只差空白时直说「the only difference is whitespace」；
+5. oldText 比文件长 ⇒ 「文件先到头，你第 N 行没有对应」。
+
+首行就落不到点时才退回旧的 `ClosestLine` —— 那种情形下它**是有用的**，不许退化。
+
+### 第二处：文案跑题
+
+原来两条分支的句子**都**在念「别抄行号」。可这一例 `lookedStripped = false`（既无行号也无 Tab），
+真实原因是缩进。现在只有**真抄了行号**才说那套。
+
+### 验证
+
+新增 `tests/WishfulClaw.FileRevisionRegressionTests/T341Suites.cs`（13 条，判据 1/1b/2/3/3b/4/4b/5/6）：
+
+```
+FileRevision regression checks passed: 151        （原 138）
+```
+
+真实工具输出（走公开入口 `FileEditTool`，跟模型看到的一字不差）：
+
+```
+Your old_text was not found.
+The first line matches the file, but the next one does not (file line 3, your line 2):
+  file : ········indented eight
+  yours: ······indented eight
+  (the only difference is whitespace — count the leading spaces/Tabs)
+  (· is a space, → is a Tab)
+```
+
+### 刻意不做
+
+不做模糊匹配 —— 诊断能说清差异之后，下一步是「人改对」，不是「工具猜」。
+改错地方比报错危险得多（T-334 §六 的裁定继续有效）。匹配行为一个字节没改。
+
+### 顺带发现（未修，已另开 T-342）
+
+`npm test` 里 **ProtocolLeak 套件是红的，而且在干净 HEAD 上也红**（我用 `git stash` 验过）：
+期望写死 `\n`，而 `.cs` 在 Windows 检出是 CRLF，raw 字符串拿到的是 `\r\n`。
+从 T-312 起就红，因为 `ci:checks` 按设计不含 C# 侧。
+
+---
+
+## 18:35 T-340 常驻终端削掉了用户输出的行尾空格
+
+`stripSentinel` 收尾那句 `/[ \t]+$/gm` 没有范围：只要文本里出现过**一处**哨兵，
+整段就都会过它，于是用户输出的行尾空格全被削平。
+
+### 为什么伤人
+
+| 场景 | 靠什么 | 被削之后 |
+|---|---|---|
+| `git diff` | 行尾空格是**真实变更** | 变更消失，看着像没改 |
+| Markdown | 行尾两空格 = 硬换行 | 硬换行变软 |
+| 对齐表格 / 日志列 | 靠空格撑列 | 列塌掉 |
+
+对模型更糟：它读到的是**被悄悄改过**的事实，而没有任何标记说明改过。
+
+### 为什么以前没发现
+
+判据④「不含哨兵的普通输出一个字节不动」确实有，也确实绿 —— 但它的输入**没有哨兵**，
+走的是早返回。**从来没在「有哨兵」的前提下验过，是假通过。** 已补 `④b` 三条。
+
+### 改法
+
+1. 删掉 `/[ \t]+$/gm`；
+2. 哨兵**独占一行**时连行尾换行一起删（不留下空行）—— 必须先于 `SENTINEL_PATTERN` 跑；
+3. 收尾只压**纯空白行**（`^[ \t]+$`），不咸任何有内容的行。
+
+### 验证
+
+```
+terminal sentinel checks passed: 37            （原 32）
+真机 t340-real-probe：三行行尾空格全保留，哨兵行不留空行
+T-336 复测：漏出 0/6（未回退）
+ci:checks：84/84
+```
+
+### 一条如实记录
+
+行尾 **Tab** 我没验成：raw 流里就已经是 `tabbed\r\n`，控制台宿主把 Tab 当光标移动渲染，
+根本不吐字节。层外，不在本单范围。
+
+---
+
 ## 18:20 T-339 `$>` 残渣 —— T-336 没做完的那一半，而且前提就错了
 
 先把错误前提推翻：我和 dev 都以为 `$>` 只在**二次 `start`** 出现。

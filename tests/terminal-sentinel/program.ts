@@ -83,7 +83,13 @@ check(!semiStripped.includes('__WC_DONE_'), '② 用户命令自带分号：哨�
 
 // ── ③ 真正的哨兵输出行 ────────────────────────────────────────────────────
 
-eq(stripSentinel(`ok\n__WC_DONE_${TOKEN}__:3\n`), 'ok\n\n', '③ 哨兵输出行被删，前后输出保留')
+// T-340：期望从 `'ok\n\n'` 改成 `'ok\n'`。
+// 旧行为把哨兵行删成**空行**留在那里，以前靠 `/[ \t]+$/gm` 收尾——
+// 而那一条会连用户输出的行尾空格一起削（本单要修的缺陷）。
+// 现在哨兵独占一行时连行尾换行一起删，不再留空行。
+eq(stripSentinel(`ok\n__WC_DONE_${TOKEN}__:3\n`), 'ok\n', '③ 哨兵行整行删除，不留空行')
+eq(stripSentinel(`a\n__WC_DONE_${TOKEN}__:0\nb`), 'a\nb', '③ 哨兵行夹在中间：上下文接上，不留空行')
+eq(stripSentinel(`a\n__WC_DONE_${TOKEN}__:0\r\nb`), 'a\nb', '③ CRLF 下同样整行删除')
 eq(extractSentinelCode(`__WC_DONE_${TOKEN}__:3`), 3, '③ 退出码取得出来')
 eq(extractSentinelCode('no sentinel here'), undefined, '③ 没有哨兵 ⇒ undefined')
 
@@ -102,6 +108,25 @@ eq(stripSentinel(plain), plain, '④ 普通输出未变（含 CRLF）')
 // 用户自己打印的普通文本里恰好有 $? 之类，不能被当成包装段。
 const lookalike = 'the answer is $wcok = $?; nothing else'
 check(stripSentinel(lookalike).includes('the answer is'), '④ 形似但不是包装：保留')
+
+// ── ④b T-340：文本里**有**哨兵时，用户输出仍然一个字节不动 ────────────────
+//
+// 上面那条④之所以过，只因为输入里没有哨兵、走了早返回——
+// 从来没在「有哨兵」的前提下验过，是假通过。下面这几条补上。
+const withSentinel = `col1   col2   \n|---|---|  \n__WC_DONE_${TOKEN}__:0\nhard break  `
+eq(
+  stripSentinel(withSentinel),
+  'col1   col2   \n|---|---|  \nhard break  ',
+  '④b 有哨兵时：行尾空格、表格对齐、硬换行全部保留'
+)
+// 末尾就是行尾空格的最后一行（没有换行收尾）
+eq(
+  stripSentinel(`x\n__WC_DONE_${TOKEN}__:0\ntrailing   `),
+  'x\ntrailing   ',
+  '④b 最后一行的行尾空格也不能动'
+)
+// Tab 也不动
+eq(stripSentinel(`a\t\t\n__WC_DONE_${TOKEN}__:0\n`), 'a\t\t\n', '④b 行尾 Tab 保留')
 
 // ── ⑤ T-336：折行重绘把包装尾巴截断（2026-11-16 实测形态） ────────────────
 //

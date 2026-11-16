@@ -471,7 +471,7 @@ docs/progress/t3-iter-3.md    # 进度明细
 
 数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰（唯一真源是 `src/tauri/src/data_dir.rs:33-34`）：
 
-- 开发版（`npm run dev:tauri`）：`~/.wishful-work-dev/logs/`
+- 开发版（`npm run dev:full`）：`~/.wishful-work-dev/logs/`
 - 打包版 / 从 `release/` 直接跑的：`~/.wishful-work/logs/`
 
 `config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的日志去解释打包版的现象。

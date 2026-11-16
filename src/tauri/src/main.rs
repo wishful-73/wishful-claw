@@ -143,7 +143,11 @@ fn main() {
                 .and_then(|value| value.to_str().ok());
             media::serve(&request.uri().to_string(), origin)
         })
-        .invoke_handler(tauri::generate_handler![bridge::bridge_invoke])
+        .invoke_handler(tauri::generate_handler![
+            bridge::bridge_invoke,
+            shortcuts::shortcut_capture_start,
+            shortcuts::shortcut_capture_stop
+        ])
         .setup(move |app| {
             // ── 0. 单实例锁：必须在起 worker 之前（T-011）──
             boot_worker::claim_instance(app, &data_dir);

@@ -155,7 +155,21 @@ struct State {
     released_mods: Vec<u32>,
     /// 动作出口。命中时只往里塞 id，由主线程执行。
     sink: Option<Sender<&'static str>>,
+    /// T-330：设置页录入快捷键时置 `true`。此模式下**不匹配热键表**，
+    /// 而是把按下的组合拼成加速键串，经 `capture_sink` 送回渲染层，并吞掉按键。
+    ///
+    /// 为什么必须在钩子里做：`Alt+Space` 在进系统消息队列前就被 `DefWindowProc`
+    /// 解释成 `SC_KEYMENU`，WebView2 页面根本收不到这次 keydown —— 渲染层
+    /// 再怎么写都等不到事件。只有最底层的钩子看得见它。
+    capture: bool,
+    /// 捕获出口：`(accelerator, is_cancel)`。`is_cancel` 为真表示用户按了 Esc。
+    capture_sink: Option<Sender<(String, bool)>>,
 }
+
+/// T-330：捕获模式里已按下、还没松开的键（按加速键串顺序记名字，如 `Ctrl`、`Space`）。
+/// 单独放 `STATE` 外面，因为 `hook_proc` 里 `STATE` 的锁要尽快放掉，
+/// 而这份记录在同一个回调里还要连续读写。
+static CAPTURING_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -175,6 +189,8 @@ pub fn install(sink: Sender<&'static str>) -> bool {
             suppressed: Vec::new(),
             released_mods: Vec::new(),
             sink: Some(sink),
+            capture: false,
+            capture_sink: None,
         });
     }
 
@@ -267,6 +283,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             state.suppressed.remove(pos);
             return LRESULT(1);
         }
+        // T-330：捕获模式下松键只从累积集合里划掉，不吞。
+        if state.capture {
+            drop(guard);
+            let name = key_name(vk);
+            let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+            keys.retain(|k| k != &name);
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
         return CallNextHookEx(None, code, wparam, lparam);
     }
     if !is_down {
@@ -274,6 +298,42 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
     // 已经吞过按下、正在等 UP 的键，重复的 DOWN（自动重复）也吞掉。
     if state.suppressed.contains(&vk) {
+        return LRESULT(1);
+    }
+
+    // —— T-330：设置页录入中 ——
+    // 不匹配热键表，把组合拼成加速键串送回渲染层，无论如何都吞掉按键，
+    // 否则 Alt+Space 依旧会弹出系统菜单（这就是录入不了它的原因）。
+    if state.capture {
+        let ctrl = is_pressed(VK_CONTROL);
+        let alt = flags.contains(LLKHF_ALTDOWN) || is_pressed(VK_MENU);
+        let shift = is_pressed(VK_SHIFT);
+        let win = is_pressed(VK_LWIN) || is_pressed(VK_RWIN);
+
+        // 纯修饰键：只记下，不当作完成，等真正的主键。
+        if is_modifier(vk) {
+            drop(guard);
+            let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+            let name = key_name(vk);
+            if !keys.iter().any(|k| k == &name) {
+                keys.push(name);
+            }
+            return LRESULT(1);
+        }
+
+        let name = key_name(vk);
+        let accelerator = build_accelerator(ctrl, alt, shift, win, &name);
+        state.capture = false;
+        state.suppressed.push(vk);
+        state.released_mods.clear();
+        let is_escape = vk == 0x1B;
+        if let Some(sink) = state.capture_sink.as_ref() {
+            // 修饰键的 DOWN 已经漏给应用了，收尾要补合成 UP（同坑 2）。
+            let _ = sink.send((accelerator, is_escape));
+        }
+        drop(guard);
+        CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        release_modifiers(ctrl, shift, alt);
         return LRESULT(1);
     }
 
@@ -321,6 +381,118 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     LRESULT(1)
 }
 
+/// 键码 → 加速键串里的名字（T-330 录制用）。与 `key_code` 互为逆向，两边增删要一起改。
+fn key_name(vk: u32) -> String {
+    const NAMED: &[(u32, &str)] = &[
+        (0x20, "Space"),
+        (0x0D, "Return"),
+        (0x1B, "Escape"),
+        (0x09, "Tab"),
+        (0x08, "Backspace"),
+        (0x2E, "Delete"),
+        (0x2D, "Insert"),
+        (0x24, "Home"),
+        (0x23, "End"),
+        (0x21, "PageUp"),
+        (0x22, "PageDown"),
+        (0x26, "Up"),
+        (0x28, "Down"),
+        (0x25, "Left"),
+        (0x27, "Right"),
+    ];
+    for (code, name) in NAMED {
+        if *code == vk {
+            return (*name).to_string();
+        }
+    }
+    // F1..F24 = 0x70..0x87
+    if (0x70..=0x87).contains(&vk) {
+        return format!("F{}", vk - 0x6F);
+    }
+    if (0x30..=0x39).contains(&vk) {
+        return ((vk as u8) as char).to_string();
+    }
+    if (0x41..=0x5A).contains(&vk) {
+        return ((vk as u8) as char).to_string();
+    }
+    // 其它键（小键盘、标点等）不收录：录回去会拼出 `key_code` 解不了的串。
+    format!("vk{vk}")
+}
+
+/// 捕获模式专用：把当前按下的修饰键和主键拼成加速键串。
+///
+/// 顺序与 `parse` 的消费顺序（Ctrl→Super→Alt→Shift）一致，避免同一个组合
+/// 因为顺序差异被当成两个不同键位。
+fn build_accelerator(ctrl: bool, alt: bool, shift: bool, win: bool, main: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if ctrl {
+        parts.push("Ctrl");
+    }
+    if win {
+        parts.push("Super");
+    }
+    if alt {
+        parts.push("Alt");
+    }
+    if shift {
+        parts.push("Shift");
+    }
+    parts.push(main);
+    parts.join("+")
+}
+
+/// 是否为纯修饰键。捕获时单独按下它不算完成（与渲染层 `toAccelerator` 一致）。
+fn is_modifier(vk: u32) -> bool {
+    matches!(vk as i32, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN)
+}
+
+/// T-330：进入捕获模式。
+///
+/// 进入前要求钩子已装上；没装返回 `false`，调用方应提示录不了，
+/// 而不是默默无反应。
+///
+/// `sink` 收到 `(accelerator, is_cancel)`；`is_cancel` 为真表示用户按了 Esc。
+pub fn start_capture(sink: Sender<(String, bool)>) -> bool {
+    if !HOOK_READY.load(Ordering::Acquire) {
+        return false;
+    }
+    // T-330 追加：进入捕获前先把可能已经漏出去的 `Alt` 收拾掉。
+    //
+    // 渲染层点击「录入」到本函数执行之间隔着一次 IPC 往返 + 线程 spawn，
+    // 用户的手往往已经到了 `Alt` 上 —— 那次 DOWN 发生时 `capture` 还是
+    // `false`，被放行给系统，`DefWindowProc` 据此进入窗口菜单模式。
+    // 之后按 `Space` 即便被我们吞掉，系统也已经「在等菜单键」，菜单照弹，
+    // 而录制框因为 `Space` 被吞同样收不到 —— 现象正是「弹菜单 + 录不上」。
+    //
+    // 这里补一发合成 KEYUP 把菜单模式掐掉。`SendInput` 带上
+    // `LLKHF_INJECTED`，钩子自己会过滤，不会触发递归。
+    if is_pressed(VK_MENU) {
+        send_key(VK_MENU as u16, KEYEVENTF_KEYUP);
+    }
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+    state.capture = true;
+    state.capture_sink = Some(sink);
+    // 上一轮遗留的修饰键状态清掉，避免把这轮的主键拼上过期的修饰符。
+    state.suppressed.clear();
+    state.released_mods.clear();
+    drop(guard);
+    CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    true
+}
+
+/// T-330：退出捕获模式（用户点取消、组件卸载）。重复调用无害。
+pub fn stop_capture() {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(state) = guard.as_mut() {
+        state.capture = false;
+        state.capture_sink = None;
+    }
+    CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// 更新键位表。配置改动后调用，**不需要重装钩子**。
 pub fn set_hotkeys(specs: Vec<HotkeySpec>) -> bool {
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -348,6 +520,23 @@ pub fn uninstall() {
 
 fn is_pressed(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) & 0x8000u16 as i16) != 0 }
+}
+
+/// T-330：捕获收尾时把还按着的修饰键补一发合成 KEYUP。
+///
+/// 为什么必须补：修饰键的 DOWN 在捕获模式下被吞掉，真实 UP 到来前系统侧的
+/// 修饰键状态没变。直接返回会让应用停在「修饰键按下中」，下一个字母变成快捷键。
+/// `Alt` 更要命——它的 DOWN 若曾漏给系统，不补 UP 窗口菜单模式就一直在。
+fn release_modifiers(ctrl: bool, shift: bool, alt: bool) {
+    if ctrl && is_pressed(VK_CONTROL) {
+        send_key(VK_CONTROL as u16, KEYEVENTF_KEYUP);
+    }
+    if shift && is_pressed(VK_SHIFT) {
+        send_key(VK_SHIFT as u16, KEYEVENTF_KEYUP);
+    }
+    if alt && is_pressed(VK_MENU) {
+        send_key(VK_MENU as u16, KEYEVENTF_KEYUP);
+    }
 }
 
 fn send_key(vk: u16, flags: KEYBD_EVENT_FLAGS) {

@@ -6,13 +6,9 @@
  */
 
 import i18n from '@renderer/locales'
-import { toolRegistry } from '../agent/tool-registry'
-import type { ToolDefinition } from '../api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useBackgroundSessionStore } from '@renderer/stores/background-session-store'
 import { isSessionForeground } from '@renderer/lib/agent/session-runtime-router'
-import { encodeToolError } from './tool-result-format'
-import type { ToolHandler } from './tool-types'
 
 export interface AskUserOption {
   label: string
@@ -246,12 +242,6 @@ export function clearPendingQuestions(): void {
   answerResolvers.clear()
 }
 
-function nativeOnlyAskUserResult(): string {
-  return encodeToolError(
-    'AskUserQuestion executes in the .NET Native Worker and is unavailable through the renderer boundary.'
-  )
-}
-
 export async function handleNativeAskUserRequest(params: unknown): Promise<AskUserResolvedPayload> {
   const record = isRecord(params) ? params : {}
   const toolUseId = typeof record.toolUseId === 'string' ? record.toolUseId.trim() : ''
@@ -295,148 +285,4 @@ export async function handleNativeAskUserRequest(params: unknown): Promise<AskUs
     if (previous) previous({ answers: {} })
     answerResolvers.set(toolUseId, resolve)
   })
-}
-
-const askUserToolDefinition: Omit<ToolDefinition, 'name'> = {
-  description:
-    'Use this tool when you need to ask the user questions during execution. This allows you to:\n' +
-    '1. Gather user preferences or requirements\n' +
-    '2. Clarify ambiguous instructions\n' +
-    '3. Get decisions on implementation choices as you work\n' +
-    '4. Offer choices to the user about what direction to take.\n\n' +
-    'Usage notes:\n' +
-    '- Users will always be able to select "Other" to provide custom text input\n' +
-    '- Use multiSelect: true to allow multiple answers to be selected for a question\n' +
-    '- If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label\n\n' +
-    'Plan mode note: In plan mode, use this tool to clarify requirements or choose between approaches BEFORE finalizing your plan. Do NOT ask for plan approval here. Do NOT ask "Is my plan ready?" or "Should I proceed?". Use SubmitPlanReview for plan approval instead, and do not reference a plan the user cannot yet see.\n' +
-    '\n' +
-    'Preview feature:\n' +
-    'Use the optional preview field on options when presenting concrete artifacts that users need to visually compare:\n' +
-    '- ASCII mockups of UI layouts or components\n' +
-    '- Code snippets showing different implementations\n' +
-    '- Diagram variations\n' +
-    '- Configuration examples\n\n' +
-    'Preview content is rendered as markdown in a monospace-friendly preview box. Multi-line text with newlines is supported. When any option has a preview, the UI switches to a side-by-side layout with a vertical option list on the left and preview on the right. Do not use previews for simple preference questions where labels and descriptions suffice. Preview is only supported for single-select questions. HTML fragments are accepted for compatibility only; never include <script>, <style>, <html>, <body>, or <!DOCTYPE>.\n',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      questions: {
-        type: 'array',
-        description: 'Questions to ask the user (1-4 questions)',
-        minItems: 1,
-        maxItems: 4,
-        items: {
-          type: 'object',
-          properties: {
-            question: {
-              type: 'string',
-              description:
-                'The complete question to ask the user. Should be clear, specific, and end with a question mark. Example: "Which library should we use for date formatting?" If multiSelect is true, phrase it accordingly, e.g. "Which features do you want to enable?"'
-            },
-            header: {
-              type: 'string',
-              description:
-                'Very short label displayed as a chip/tag (max 12 chars). Examples: "Auth method", "Library", "Approach".'
-            },
-            options: {
-              type: 'array',
-              description:
-                'The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice unless multiSelect is enabled. Do not include an Other option; the UI provides it automatically.',
-              minItems: 2,
-              maxItems: 4,
-              items: {
-                type: 'object',
-                properties: {
-                  label: {
-                    type: 'string',
-                    description:
-                      'The display text for this option that the user will see and select. Should be concise (1-5 words) and clearly describe the choice.'
-                  },
-                  description: {
-                    type: 'string',
-                    description:
-                      'Explanation of what this option means or what will happen if chosen. Useful for context about trade-offs or implications.'
-                  },
-                  preview: {
-                    type: 'string',
-                    description:
-                      'Optional preview content rendered when this option is focused. Use for mockups, code snippets, diagrams, or configuration examples that help users compare options.'
-                  }
-                },
-                required: ['label', 'description'],
-                additionalProperties: false
-              }
-            },
-            multiSelect: {
-              type: 'boolean',
-              default: false,
-              description:
-                'Set to true to allow the user to select multiple options instead of just one. Use when choices are not mutually exclusive.'
-            }
-          },
-          required: ['question', 'header', 'options', 'multiSelect'],
-          additionalProperties: false
-        }
-      },
-      answers: {
-        type: 'object',
-        description: 'User answers collected by the permission component.',
-        propertyNames: {
-          type: 'string'
-        },
-        additionalProperties: {
-          type: 'string'
-        }
-      },
-      annotations: {
-        type: 'object',
-        description:
-          'Optional per-question annotations from the user, such as notes on preview selections. Keyed by question text.',
-        propertyNames: {
-          type: 'string'
-        },
-        additionalProperties: {
-          type: 'object',
-          properties: {
-            preview: {
-              type: 'string',
-              description:
-                'The preview content of the selected option, if the question used previews.'
-            },
-            notes: {
-              type: 'string',
-              description: 'Free-text notes the user added to their selection.'
-            }
-          },
-          additionalProperties: false
-        }
-      },
-      metadata: {
-        type: 'object',
-        description: 'Optional metadata for tracking or analytics. Not shown to the user.',
-        properties: {
-          source: {
-            type: 'string',
-            description: 'Optional identifier for where the question originated.'
-          }
-        },
-        additionalProperties: false
-      }
-    },
-    required: ['questions'],
-    additionalProperties: false
-  }
-}
-
-const askUserQuestionHandler: ToolHandler = {
-  definition: {
-    name: 'AskUserQuestion',
-    ...askUserToolDefinition
-  },
-  execute: async () => nativeOnlyAskUserResult(),
-  requiresApproval: () => false
-}
-
-export function registerAskUserTools(): void {
-  toolRegistry.register(askUserQuestionHandler)
 }

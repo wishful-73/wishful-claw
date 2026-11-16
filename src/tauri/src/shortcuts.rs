@@ -19,7 +19,6 @@
 use tauri::{AppHandle, Manager};
 
 use crate::bridge::AppState;
-
 /// 本次注册的结果。
 ///
 /// 拆成三块而不是一个 bool：每个面板都要回自己的 `shortcutRegistered` 给渲染层
@@ -222,6 +221,53 @@ fn apply_via_plugin(
         main_window_ok,
         launcher_ok,
     }
+}
+
+/// T-330：设置页录入快捷键 —— 让壳侧钩子进入捕获模式。
+///
+/// 为什么非得走壳：`Alt+Space` 在进系统消息队列之前就被 `DefWindowProc`
+/// 解释成 `SC_KEYMENU`（弹窗口菜单），WebView2 页面根本收不到这次 keydown。
+/// 渲染层再怎么写 `onKeyDown` 都等不到它 —— 实测就是系统菜单弹出来、
+/// 输入框一动不动。只有最底层的 `WH_KEYBOARD_LL` 看得见它。
+///
+/// 捕获到第一个完整组合后，钩子自动退出捕获模式（不会一直吞键），
+/// 结果以 `shortcut:captured` 事件推回渲染层。
+#[tauri::command]
+pub async fn shortcut_capture_start(app: AppHandle) -> Result<bool, String> {
+    let (tx, rx) = std::sync::mpsc::channel::<(String, bool)>();
+
+    if !crate::shortcut_hook::start_capture(tx) {
+        return Ok(false);
+    }
+
+    let handle = app.clone();
+    // 钩子回调在钩子线程，emit 也必须在主线程（同 `hook_ready` 的理由）。
+    std::thread::Builder::new()
+        .name("shortcut-capture".into())
+        .spawn(move || {
+            if let Ok((accelerator, is_cancel)) = rx.recv() {
+                let inner = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    crate::events::emit_to_renderer(
+                        &inner,
+                        "shortcut:captured",
+                        serde_json::json!({
+                            "accelerator": accelerator,
+                            "cancel": is_cancel,
+                        }),
+                    );
+                });
+            }
+        })
+        .ok();
+
+    Ok(true)
+}
+
+/// T-330：退出捕获模式（用户点取消、或录制组件卸载）。
+#[tauri::command]
+pub fn shortcut_capture_stop() {
+    crate::shortcut_hook::stop_capture();
 }
 
 /// 注册一组「按下即切换」的键位。返回是否全部成功。

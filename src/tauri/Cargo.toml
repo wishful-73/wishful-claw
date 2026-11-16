@@ -59,6 +59,10 @@ windows = { version = "0.62", features = [
     # T-175：快捷启动用 `ShellExecuteW` 打开 `.lnk` / `.exe` / `ms-settings:`。
     # 不能用 `Command::new` —— `.lnk` 不是可执行映像，只有交给 shell 才等价于双击。
     "Win32_UI_Shell",
+    # T-329：`DwmExtendFrameIntoClientArea` 的形参就是 `*const UI::Controls::MARGINS`，
+    # 缺这个 feature 整条函数不编译（`MARGINS` 定义在 `UI.Controls` 里）。
+    # 用途见 `overlay_window.rs` 里 T-329 那段注释。
+    "Win32_UI_Controls",
     # T-176：`SHGetFileInfoW`（文件搜索的结果图标）在 windows crate 里被
     # `cfg(all(feature = "Win32_Storage_FileSystem", ...))` 门控 —— 缺这个 feature
     # 整条函数不编译，`FILE_ATTRIBUTE_NORMAL` 也一起拿不到。

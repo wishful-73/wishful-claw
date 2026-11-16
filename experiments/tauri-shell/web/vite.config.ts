@@ -10,7 +10,9 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: resolve(__dirname, 'index.html'),
-        browser: resolve(__dirname, 'browser.html')
+        browser: resolve(__dirname, 'browser.html'),
+        corner: resolve(__dirname, 'corner.html'),
+        blurtest: resolve(__dirname, 'blurtest.html')
       }
     }
   }

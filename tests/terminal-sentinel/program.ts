@@ -164,6 +164,34 @@ const r2 = stripSentinel(real2)
 check(!r2.includes('__WC_DONE_'), '⑥ 真机：带用户命令 → 哨兵被删')
 check(r2.includes('echo hi'), '⑥ 真机：带用户命令 → 命令本体保留')
 
+// ── ⑦ T-339 真机：重绘残影把提示符 `>` 插进了命令头部 ───────────────────
+//
+// 输入取自 `.wishful-work/notes/t336b-dollar-raw.json` 的 `toPlainText` 产出，
+// 不是手写。原始字节（80 列）是：
+//   `<ESC>[93m$` `<ESC>[?25l<ESC>[1;24H` `> ` `<ESC>[92m$global:LASTEXITCODE …`
+// 即：先画命令头一个字符，再回退把提示符的 `>` 重画，最后从头整条重画。
+// 剥离时从完整字面量处才匹配得上，留下的就是 `$> ` 那截孤儿。
+
+// 80 / 60 / 120 列的形态：孤儿只有 `$`。
+const residue1 = `$> $global:LASTEXITCODE = $null; echo dollar-probe-80 ; $wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("__WC_DONE_${TOKEN}__:$wcres")\ndollar-probe-80\n`
+const a1 = stripSentinel(residue1)
+check(!a1.includes('$>'), '⑦ 80 列：不以 $> 开头')
+check(a1.startsWith('echo dollar-probe-80'), '⑦ 80 列：剥完直接从用户命令开始')
+
+// 40 列：孤儿长到 `$g`（折行点更靠前）。
+const residue2 = `$g> $global:LASTEXITCODE = $null; echo dollar-probe-40 ; $wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("__WC_DONE_${TOKEN}__:$wcres")\ndollar-probe-40\n`
+const a2 = stripSentinel(residue2)
+check(!a2.includes('$g>'), '⑦ 40 列：不以 $g> 开头')
+check(a2.startsWith('echo dollar-probe-40'), '⑦ 40 列：剥完直接从用户命令开始')
+
+// 反证：用户自己写重定向符号 `>` 时不能被误吃（判据 3）。
+const redirect = 'echo "a > b"\nls > out.txt\nPS D:\\claw> '
+check(stripSentinel(redirect) === redirect, '⑦ 反证：普通输出里的 > 一个字节不动')
+
+// 再一层反证：形如 `$x> ` 但不是我们包装的文本，不得被删。
+const notOurs = '$x> hello there\n'
+check(stripSentinel(notOurs).includes('hello there'), '⑦ 反证：形似残影但不是包装：保留')
+
 // ── 收尾 ──────────────────────────────────────────────────────────────────
 
 console.log(`terminal sentinel checks passed: ${checks}`)

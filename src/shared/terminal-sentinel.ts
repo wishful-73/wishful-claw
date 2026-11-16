@@ -95,9 +95,18 @@ function loosely(literal: string): string {
  * 并包含 T-336 从 40 列 pty 缓冲里**原样拷出来**的残缺 / 折行形态（判据⑤⑥）。
  */
 const ECHO_WRAPPER_PATTERN = new RegExp(
-  '(?:' +
+  '(' +
     // 分支 A：命令**之前**的清理段，与命令之间隔着用户命令，所以必须单独成支。
-    `${loosely('$global:LASTEXITCODE = $null;')}\\s*` +
+    //
+    // T-339：前面可能还挂着一截「重绘残影」。PSReadLine 画长命令时是两遍：
+    // 先把命令头几个字符画出来（黄色 `$` / `$g`），再把光标退回提示符处把 `>`
+    // 重画一遍，最后从头整条重画。明文于是变成 `$> $global:LASTEXITCODE …`，
+    // 而正则从完整字面量处才匹配得上，留下的正好是 `$> ` 那截孤儿。
+    // 实测原始字节（80 列，`.wishful-work/notes/t336b-raw-probe.mjs`）：
+    //   `<ESC>[93m$` `<ESC>[?25l<ESC>[1;24H` `> ` `<ESC>[92m$global:LASTEXITCODE …`
+    // 列宽越窄孤儿越长（40 列是 `$g`），所以允许 0~3 个字母。
+    // 安全：它必须**紧贴**完整字面量才成立，用户输出撞不出这种形状。
+    `(?:\\$[A-Za-z]{0,3}>\\s*)?${loosely('$global:LASTEXITCODE = $null;')}\\s*` +
     '|' +
     // 分支 B：命令**之后**的尾段。起点必须是行首或分号，各碎片全部可选 ——
     // 真机残缺时可能从任意一截开始，甚至直接从 `Write-Output ("` 起。

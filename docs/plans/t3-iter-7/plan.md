@@ -42,6 +42,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-338](requirements/T-338.md) | 设置页录 `Alt+Space` 仍只录到 `Space`：`start_capture` 释放了 `Alt` 却没记进 `CAPTURING_KEYS` | ✅ 已修（待真机） |
 | [T-340](requirements/T-340.md) | 常驻终端削掉用户输出的行尾空格：`/[ \t]+$/gm` 无范围内改全篇，只要出现过一处哨兵就会生效 | ✅ 已修（真机三行空格全保留，测试 37 条） |
 | [T-341](requirements/T-341.md) | 编辑工具 miss 时只比首行，而首行恰好是对的 ⇒ 报错信息量为零 | ✅ 已修（报第一个分歧行 + 空白可视化，测试 151 条） |
+| [T-342](requirements/T-342.md) | ProtocolLeak 套件在 Windows 检出下必红：raw 字符串拿到 CRLF，期望写死 `\n`（自 T-312 起就红，因 `ci:checks` 不含 C#） | ✅ 已修（`npm test` 127/127） |
 
 ## 三、主线
 

@@ -46,6 +46,18 @@ internal static class Program
 
     // ── 正文剥离 + 调用救回 ─────────────────────────────────────────────────
 
+    /// <summary>
+    /// T-342：把 CRLF 归一成 LF，**仅供断言比对用**。
+    ///
+    /// 仓库 `core.autocrlf = true`，`.cs` 检出到 Windows 工作区是 CRLF，
+    /// 而 C# 的 raw string literal **不做行尾归一** —— 字面量里的换行就是 `\r\n`。
+    /// 解析器又原样透传（这是对的，见下），所以期望值必须同样过一道，否则断言必红。
+    ///
+    /// 注意：**不要在解析器里做这个归一**。参数值要原样回传给工具，
+    /// `\r\n` 与 `\n` 在命令行里是不同的东西（同一单 §四「刻意不做」）。
+    /// </summary>
+    private static string Lf(string? text) => (text ?? string.Empty).Replace("\r\n", "\n");
+
     private static void RunExtractSuite()
     {
         // 现场原文的缩小版：中文前缀 + 一个 invoke 块 + 两个参数。
@@ -102,7 +114,16 @@ internal static class Program
             """;
         var bracketResult = ProtocolLeakParser.Extract(withBrackets);
         AssertEqual(1, bracketResult.Calls.Count, "含尖括号的参数值仍能解析");
-        AssertEqual("echo \"<a>\"\nls -la", bracketResult.Calls[0].Arguments[0].Value, "参数值里的尖括号与换行原样保留");
+        // T-342：raw string literal **不做行尾归一** —— Windows 检出（autocrlf=true）里
+        // 它的换行就是 \r\n，而解析器原样透传。两边都过 Lf() 才能比较。
+        AssertEqual(Lf("echo \"<a>\"\nls -la"), Lf(bracketResult.Calls[0].Arguments[0].Value), "参数值里的尖括号与换行原样保留");
+
+        // T-342：钉住「解析器不归一 CRLF」这个**现状**。
+        // 不是希望它坏，而是不希望有人「顺手」把 \r\n 改成 \n —— 那会改到工具真实收到的命令行。
+        var crlf = "<invoke name=\"Bash\"><parameter name=\"command\">a\r\nb</parameter></invoke>";
+        var crlfResult = ProtocolLeakParser.Extract(crlf);
+        AssertEqual(1, crlfResult.Calls.Count, "CRLF 输入也能解析");
+        AssertEqual("a\r\nb", crlfResult.Calls[0].Arguments[0].Value, "参数值里的 CRLF 原样透传（不做行尾归一）");
 
         // 正文里正常的数学比较不能被当成标签吃掉。
         var math = "当 n < 10 且 m > 3 时成立。";
@@ -168,8 +189,8 @@ internal static class Program
         var bracketResult = ProtocolLeakParser.Extract(withBrackets);
         AssertEqual(1, bracketResult.Calls.Count, "DSML 形态含尖括号参数仍能解析");
         AssertEqual(
-            "echo \"<a>\"\nls -la",
-            bracketResult.Calls[0].Arguments[0].Value,
+            Lf("echo \"<a>\"\nls -la"),
+            Lf(bracketResult.Calls[0].Arguments[0].Value),
             "DSML 形态参数字符串里的尖括号与换行原样保留");
 
         // 两种形态混着来（模型一轮里既写原生又写 DSML），两个都得救回来。

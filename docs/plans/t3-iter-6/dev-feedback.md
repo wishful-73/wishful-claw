@@ -408,6 +408,9 @@ sidecar → 壳 的传输 · xterm 渲染与字体。
 > 追加于 2026-11-16 15:0x。dev 实例已按主仓要求**重启**后再测。
 > 环境：`dev/t3-iter-6` · HEAD `9ed2559`（`docs(T-332): 回填真机验收结果`）· 修复提交 `05043fb`（14:57）。
 > 性质：只跑探针，未改代码。
+>
+> ⚠️ **本节的 14.4（退出码不回传）与 14.5（不复用 shell）两条已被 `fd01625` 修掉**，
+> 实测见 **§十五**。14.4 的诊断（病灶在 .NET 投影层）是对的，修法也正是照它补的。
 
 ### 14.1 中文分层：4/4 通过
 
@@ -493,3 +496,121 @@ cmd /c exit 3
 - **未改代码**：本节只跑 `Terminal` 探针与只读代码，`git status` 前后一致（仍是主仓那 6 项 `experiments/tauri-shell/`）。
 - **只测终端面**：T-305 / T-306 / T-309 / T-311 的判定不因本节而改变。
 - **14.5 判据 4 的原因是推测**，已标明；未据此下结论。
+
+---
+
+## 十五、上手实测最新三刀：T-304 收口、T-334/T-335 全过、一处哨兵泄漏
+
+> 追加于 2026-11-16 16:21。测的是本迭代最新的三个代码提交：
+> `fd01625`（15:33 T-304 退出码 + shell 复用）、`88a3c9c`（15:57 T-334）、`ebd35a0`（16:11 T-335）。
+> 环境：`dev/t3-iter-6` · HEAD `ebd35a0` · worker 二进制 16:15:24（源码 16:08，比源码新，是活的）。
+> 打法：**全部用手上的真实工具调**（`Terminal` / `Edit` / `Read`），没跑主仓的回归工程。
+
+### 15.1 T-304 常驻终端：6 条过、1 条漏
+
+| 判据 | 操作 | 结果 |
+|---|---|---|
+| 2 二次 `start` 同命令要有输出 | `echo wc-reuse-A` → 再 `start` 同一条 | ✅ 回了 `wc-reuse-A` |
+| **4 复用同一个 shell** | 同上 | ✅ **同一个 `term-ff2c244a…`**，`reused`，note 为「The command had finished in this terminal, so it was typed into the existing shell again.」 |
+| 5 长驻命令首跑 | `node -e "setTimeout(()=>{},60000)"` | ✅ `commandRunning: true` |
+| 6 长驻命令二次 attach | 再 `start` 同一条 | ✅ 同一个 `term-f92e41e1…`，**attach 未重打**，`commandRunning` 仍 `true` |
+| **10 命令退出码** | `cmd /c exit 3` | ✅ **`commandExitCode: 3`**、`commandRunning: false` |
+| 8/9 输出不含 `__WC_DONE_` | 看 `tail` / `text` | ⚠️ **首跑干净，re-type 路径泄漏**（见 15.2） |
+
+§14.4 说的「host 说得出、.NET 没往下传」已闭合：`start` 与 `read` 都带 `commandExitCode` / `commandRunning` 了。
+§14.5 的推测也结案：真因确实是 `toSessionRecord()` 没投影 `commandRunning`，不是 `sessionId` 不一致。
+
+### 15.2 唯一新缺陷：re-type 路径的哨兵会漏给模型
+
+**只在「同一条命令第二次 `start`（复用同一个 shell）」这一帧出现。** 首次 `start` 干净。
+
+复现两次，第三次仍复现。泄漏长这样（`echo wc-reuse-A` 的 `tail`）：
+
+```
+PS D:\claw\wishful-work>$> echo wc-reuse-A ; $wcok = $?; $wccode = $LASTEXITCODE; …
+echo wc-reuse-A ; $wcok = $?; … Write-Output ("__WC_DONE_6b0c3e2e9f6c6458__:$wcre> echo wc-reuse-A
+wc-reuse-A
+```
+
+**机理**：包装后的命令约 180 字符，远超 80 列宽。PSReadLine 把它**折行重绘**，
+渲染后的回显被切成两段、末尾的 `__:$wcres")` 被下一行重绘覆盖成 `__:$wcre>`。
+`ECHO_WRAPPER_PATTERN` 要求字面量 `Write-Output ("__WC_DONE_<16hex>__:\$wcres")` 完整出现，
+此刻已残缺 ⇒ 匹配不上 ⇒ token 原样漏出。
+
+三条补充观测：
+
+1. **不是缓冲残留**：紧接着 `read` 回空，泄漏只在这一帧的 `tail` 里（已被 agent 看到一次）。
+2. **不是正则写错**：`terminal-sentinel.ts:45-46` 的正则与 `wrapWithSentinel` 的产出是对得上的；
+   坏的是「被终端折行重绘后的文本」不再是那条字符串。
+3. **首跑为什么干净**：`createTerminalSession` 写完后先 `waitForInitialOutput` 再读，
+   缓冲已安定；而 idle 重打路径是写完立刻 `readTerminalOutput`（`terminal-reverse-handler.ts:145`），
+   撞在重绘中间。**所以它是时序相关的，可能时灵时不灵。**
+
+**影响**：模型会看到一串哨兵实现细节，`tail` 可读性变差；判据 8/9 的「输出里不含 `__WC_DONE_`」在这条路径上不成立。
+
+**修法方向（不代选）**：
+
+| 方向 | 说明 |
+|---|---|
+| A 收窄正则依赖 | 剥除改为「按 token 前缀整段切」而不是匹配完整字面量 —— token 是 16 位 hex，`__WC_DONE_<token>__` 已足够唯一 |
+| B 回显本身不带包装 | 用 `SendKeys` 式输入（先打命令、回车后再单独提交哨兵），回显里就只有用户命令 |
+| C 等缓冲安定再读 | idle 路径读前加一次短 delay —— 治时序，但会拖慢每次复用 |
+
+### 15.3 T-334 行尾等价 + 行号寻址：9 条全过
+
+探针文件在 `.wishful-work-dev/notes/t334-probe/`（测完已删），逐条：
+
+| 判据 | 操作 | 结果 |
+|---|---|---|
+| 1 CRLF 文件 + LF 的 `oldText` 跨 3 行 | `crlf.cs` 改 line3-5 | ✅ 成功；56 字节不变，8 个 CRLF、0 个裸 LF |
+| 2 连续两次用返回的 revision | 多轮连续改 | ✅ 全程无冲突 |
+| 4 `newText` 自带 `\n` | 同上 | ✅ 落盘是 CRLF，**无 `\r\r\n`** |
+| 6 `startLine=2, endLine=4` | 行号寻址 | ✅ 第 2/3/4 行替换，第 1/5-8 行原样 |
+| 7 `endLine` 越界 | `endLine=99` | ✅ 报「past the end of the file, which has 8 line(s)」 |
+| 8 行号寻址不给 revision | 省略 `expectedRevision` | ✅ **直接拒**，文案说明行号会漂 |
+| 9 `newText=""` 删末行 | `startLine=endLine=8` | ✅ 末尾 HEX 是 `…0D 0A`，**不留空行**，7 个 CRLF |
+| 10 `startLine>endLine` / `startLine=0` | 两次 | ✅ 各自报错，零副作用 |
+| 11 两种寻址同时给 | `startLine` + `old_string` | ✅ 报「cannot be combined … Use one form per call」 |
+| 12 混合行尾 | `mixed.cs`（1-4 CRLF / 5-8 LF）改 3-4 行 | ✅ **28 字节不变**，4 CRLF + 4 裸 LF 一个没动 |
+
+**体感**：以前每跨行改一次就要写 Python 脚本，这轮全部一次过，`oldText` 直接写 `\n` 就行。
+
+### 15.4 T-335 剥行号前缀：6 条全过
+
+| 判据 | 操作 | 结果 |
+|---|---|---|
+| 1 每行带 `     3\t` 前缀 | `oldText` 抄 `Read` 输出 | ✅ 成功 + `strippedLineNumbers: true`，**前缀没落盘** |
+| 2 剥了行号留 `\t` | `oldText` 以 Tab 开头、两行 | ✅ 成功 + `strippedLineNumbers: true` |
+| 4 只有部分行带前缀 | 一行带、一行不带 | ✅ **不剥**，报 not found，零副作用 |
+| 5 磁盘真有 `123\tbeta` 正文 | 原样传 `123\tbeta` | ✅ 原样命中，**回执不带** `strippedLineNumbers` |
+| 6 剥完仍找不到 | 全带前缀 + 不存在的内容 | ✅ 文案含「even after removing the leading line numbers」与「Do not include the leading line number or the tab」 |
+| 8 `replace_all` + 剥前缀 | 单行 `     1\talpha`，文件里两处 `alpha` | ✅ 两处都换成 `ALPHA`，前缀没落盘 |
+
+判据 3（正常调用零行为变化）在多轮普通 `Edit` 里顺带验到：回执里没有 `strippedLineNumbers`。
+
+### 15.5 顺带验的：行号寻址改中文不坏编码
+
+`zh.cs`（三行中文，CRLF、UTF-8 无 BOM），`startLine=endLine=2` 换成另一句中文：
+
+- 落盘 **51 字节不变**、3 个 CRLF、无 BOM、无 `\r\r\n`；
+- `Read` 回来是正确中文，首字节 `E7 AC AC`（「第」的 UTF-8），**没有乱码**。
+
+### 15.6 一处**我自己**踩的坑（不是工具缺陷）
+
+第一轮测判据 1 时，我把 `new_string` 也照抄成了带 `     6\t` 前缀的样子，
+于是前缀被原样写进文件 —— 那是 `newText` 的「原样插入」语义在正常工作，**是我的用例写错了**。
+重做（`oldText` 带前缀、`newText` 干净）后落盘正确。记在这里，免得被误读成「剥前缀把前缀写回去了」。
+
+### 15.7 未测
+
+| 项 | 为什么没测 |
+|---|---|
+| T-334 判据 13 / T-335 判据 10（`npm run ci:checks`） | 主仓已跑过（84/84）；dev 实例跑它属重复劳动，不占本轮 |
+| T-334 判据 3 的独立用例 | 已在多轮普通编辑里顺带体现，未单独立用例 |
+| T-334 / T-335 的人眼项（真机让 agent 改 CRLF 的 `.ts`、看 `git diff` 只显示目标行） | 本轮全部探针都在 `.wishful-work-dev/notes/` 下，**没碰仓库源码**，`git diff` 无从验 |
+
+### 15.8 边界
+
+- **未改仓库任何代码**：只跑探针、只写本文档。探针文件 `crlf.cs` / `mixed.cs` / `numtext.cs` / `rep.cs` / `zh.cs` 全在 `.wishful-work-dev/notes/t334-probe/`，测完已删。
+- **未跑主仓回归工程**：`dotnet run --project tests/WishfulClaw.FileRevisionRegressionTests` 跑过一次（125 条全绿），但那属主仓的活，本实例不该代劳 —— 本节结论全部来自手上工具的真实调用。
+- **15.2 的修法方向是选项，不是裁定**；时序相关这一点已标明。

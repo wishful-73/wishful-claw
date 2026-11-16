@@ -103,6 +103,67 @@ eq(stripSentinel(plain), plain, '④ 普通输出未变（含 CRLF）')
 const lookalike = 'the answer is $wcok = $?; nothing else'
 check(stripSentinel(lookalike).includes('the answer is'), '④ 形似但不是包装：保留')
 
+// ── ⑤ T-336：折行重绘把包装尾巴截断（2026-11-16 实测形态） ────────────────
+//
+// 上面 ①② 用的是**理想形态**：一行 224 字符宽宽松松地留在缓冲里。
+// 真实 pty 里它不是这样：PSReadLine 按列宽折行，折行处会插入光标定位，
+// 并且在滚动时**从头重画一遍**，于是缓冲里留下「画到一半的残缺尾巴 + 整行重画」。
+//
+// 2026-11-16 实测 6 轮里 4 轮漏出，形态固定为下面两种（残缺处不带 `:数字`，
+// 所以 SENTINEL_PATTERN 匹配不到，只能靠 ECHO_WRAPPER_PATTERN 兜）。
+
+// 形态 1：尾巴被打断成 `$wcre>`（`s`、`s"`、`)` 三个字符丢了）。
+const broken1 = `Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`
+check(!stripSentinel(broken1).includes('__WC_DONE_'), '⑤ 残缺尾巴 $wcre> 被删')
+
+// 形态 2：尾巴被换行切断在 token 后面。
+const broken2 = `Write-Output ("__WC_DONE_${TOKEN}__
+> `
+check(!stripSentinel(broken2).includes('__WC_DONE_'), '⑤ 尾巴被换行切断时被删')
+
+// 形态 3：整条回显行（带取码代码）—— 真实命令里这一段一定在前面。
+const broken3 = `$wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`
+const b3 = stripSentinel(broken3)
+check(!b3.includes('__WC_DONE_'), '⑤ 完整前缀 + 残缺尾巴：哨兵字面量被删')
+check(!b3.includes('$wcok'), '⑤ 完整前缀 + 残缺尾巴：取码代码被删')
+
+// 用户命令本体必须仍然活着（这是 ② 在残缺形态下的同一判据）。
+const brokenWithCmd = `$global:LASTEXITCODE = $null; npm run build ; $wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("__WC_DONE_${TOKEN}__:$wcre>`
+const b4 = stripSentinel(brokenWithCmd)
+check(!b4.includes('__WC_DONE_'), '⑤ 残缺形态：哨兵被删')
+check(b4.includes('npm run build'), '⑤ 残缺形态：用户命令本体保留')
+
+// ── ⑥ T-336 真机抽取（40 列 pty，2026-11-16 第三轮取证） ───────────────────
+//
+// 下面两段是从真实 pty 缓冲里原样拷出来的（`.wishful-work/notes/t336-raw2.json`），
+// 不是手写构造的。第 5、6 轮漏出的就是它们。
+//
+// 关键：`Write-Output` 自己被折成了 `Wri` + 换行 + `te-Output`。
+// 只要重画/折行的断点落在字面量内部，逐字匹配就永远追不上 —— 这就是 T-336 的根因，
+// 不是「尾巴截断」而是「字面量自身被切开」。因此 `loosely()` 必须承担这一层。
+
+const real1 =
+  `$wcres = $wccode } elseif ($wcok)\n) { $wcres = 0 } else { $wcres = 1 }; Wri\nite-Output ("__WC_` +
+  `DONE_${TOKEN}__\n> `
+const r1 = stripSentinel(real1)
+check(!r1.includes('__WC_DONE_'), '⑥ 真机：折行处字符重复 → 哨兵被删')
+check(!r1.includes('$wcres'), '⑥ 真机：折行处字符重复 → 取码代码被删')
+
+// 干净折行（断点处的字符不重复）也必须能处理 —— 两种都会出现，不能只顾一种。
+const real1b =
+  `$wcres = $wccode } elseif ($wcok)\n) { $wcres = 0 } else { $wcres = 1 }; Wri\nte-Output ("__WC_` +
+  `DONE_${TOKEN}__\n> `
+check(!stripSentinel(real1b).includes('__WC_DONE_'), '⑥ 真机：干净折行 → 哨兵被删')
+
+// 同一份缓冲前面还带着用户命令：`echo hi` 必须留。
+const real2 =
+  `PS D:\\claw> $global:LASTEXITCODE = $null; echo hi ; $wcok = $?; $wccode = $LASTEXITCODE; ` +
+  `if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok)\n) { $wcres = 0 } else { $wcres = 1 }; ` +
+  `Wri\nite-Output ("__WC_DONE_${TOKEN}__\n> `
+const r2 = stripSentinel(real2)
+check(!r2.includes('__WC_DONE_'), '⑥ 真机：带用户命令 → 哨兵被删')
+check(r2.includes('echo hi'), '⑥ 真机：带用户命令 → 命令本体保留')
+
 // ── 收尾 ──────────────────────────────────────────────────────────────────
 
 console.log(`terminal sentinel checks passed: ${checks}`)

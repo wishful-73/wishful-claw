@@ -24,26 +24,98 @@ export const SENTINEL_PREFIX = '__WC_DONE_'
 const SENTINEL_PATTERN = /__WC_DONE_([0-9a-f]{16})__:(-?\d+)/g
 
 /**
- * 回显里的**包装尾段**（T-304 判据 8/9，2026-11-16 实测补）。
+ * 把一个字面量转成「容忍内部空白（含换行）」的正则片段。
+ *
+ * 为什么需要：包装后的命令约 224 字符，在 40~80 列下 PSReadLine 必然折行，折点落在
+ * 哪个字符之间是随机的。实测碰到过 `Wri` + 换行 + `te-Output`，也碰到过 `$wc` +
+ * 换行 + `res`。逐字匹配遇到这种就整个失手，而它偏偏是最常见的形态。
+ *
+ * **字面空格要写死**。天真的做法是「每个字符之间插 `\\s*`」，遇到空格就会变成
+ * `\\s*` + 空格 + `\\s*` —— 它要求**至少两个空格**，而模板里只有 1 个，于是
+ * 整条分支恒不命中（实测：`RE=...O\s*D\s*E\s* \s*=\s* \s*\$...` 匹配永远为 null）。
+ * 所以空格直接输出为 `\\s+`（一个或多个），其它字符之间才插可缺省的 `\\s*`。
+ *
+ * 只用在**我们自己写进 pty 的包装模板**上，不拿它匹配用户内容。
+ */
+function loosely(literal: string): string {
+  const escape = (ch: string) => (/[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch)
+
+  // 每个字面字符后面跟一个「允许折行 + 允许该字符再重复一次」的尾巴。
+  //
+  // PSReadLine 在折行处会重绘，实测真实缓冲里出现的是 `Wri` + 换行 + `ite-Output`：
+  // 断点那个字符 `i` **前后各出现一次**。所以不能写成 `i+\s*t+`（那样 `i+` 会
+  // 吃光换行前的 `i`，`\s*` 吃掉换行，`t+` 就撞上多余的那个 `i` 失败），
+  // 而要把「空白与重复字符」当成一个可交替的整体尾巴：`i[\s]*i?`。
+  //
+  // 尾已存在的空白用 `[\s]*` 覆盖，所以不需要再单独插 `\s*`。
+  return literal
+    .split('')
+    .map((ch) => {
+      if (ch === ' ') return '[\\s]+'
+      const e = escape(ch)
+      return `${e}[\\s]*${e}?`
+    })
+    .join('')
+}
+
+/**
+ * 回显里的**包装尾段**（T-304 判据 8/9；T-336 定为「token 锚点 + 向左回溯」）。
  *
  * 为什么需要它：交互 shell 会把写进 pty 的**整条命令**回显出来，那条命令里就带着
  * 哨兵代码的字面量（`Write-Output ("__WC_DONE_…:$wcres")`）。它不含 `:数字`，
  * 上面的 SENTINEL_PATTERN 匹配不到，于是原样漏给模型和用户。
  *
  * 为什么不整行删：回显行里可能同时带着用户真敲的命令（`echo hi ; $global:LASTEXITCODE = …`），
- * 整行删会把用户那句一起吞掉。所以只删「从分号开始的包装段」，用户命令原样保留。
+ * 整行删会把用户那句一起吐掉。所以只删包装段，用户命令原样保留。
  *
- * 两种形态对应 wrapWithSentinel 的两个分支：
+ * ── 为什么不用「固定前缀链」而用「向左回溯」────────────────────────────
  *
- * - PowerShell：`$global:LASTEXITCODE = $null; <cmd> ; $wcok = $?; …; Write-Output ("__WC_DONE_<token>__:$wcres")`
- *   （注意清理段在命令**之前**，`<cmd>` 夹在中间，所以它单独占一条分支）
- * - sh / bash：`(<cmd>) ; echo "__WC_DONE_<token>__:$?"`
+ * 原来写的是「`$global:…` 或 `;` + `$wcok…` + `if…` + `Write-Output (\"` + token」，
+ * 要求包装段**每一环都在**。实测 40 列 pty 里这前提不成立：折行重绘后缓冲里
+ * 留下的是**从半截开始的碎片** —— 比如
  *
- * **护栏**：`tests/terminal-sentinel/program.ts` 拿 wrapWithSentinel 的真实产出过这个正则。
- * 改了包装模板却没改这里，那个测试会红。
+ *   `$wcres = $wccode } elseif ($wcok)\n) { $wcres = 0 } … Wri\nte-Output ("__WC_DONE_<token>__\n> `
+ *
+ * 开头根本没有 `if (`，`Write-Output` 还被折断；甚至只剩 `Write-Output ("__WC_DONE_<token>__:`。
+ * 固定链路对每一种断点都要加一条分支，永远追不完。
+ *
+ * 改用**唯一的确定锚点**：`__WC_DONE_<token>__`。这个 30 字符中 token 是
+ * `randomBytes(8).toString('hex')`，用户输出恰好撞上的概率可以忽略，所以拿它定位安全。
+ * 它前面那些包装碎片（`$wcok = $?`、`$wccode = $LASTEXITCODE`、`if ($null -ne …`、
+ * `Write-Output ("`、`echo "`）逐个写成**可选**，以「向左尽量多吃」的方式套在前面。
+ *
+ * 为什么这样不会吃坏用户输出：这些碎片都带着 `$wc` 前缀或 `Write-Output ("` /
+ * `echo "` + 哨兵字面量这种形状，普通输出里不会出现；而整段必须**紧贴着** token
+ * 才成立（不是「整行里有就删」），所以 `echo hi` 这类用户命令不会被吞。
+ *
+ * **尾巴不参与判定**：`:$wcres` / `:$?` 可能被截成 `:$wcre>` 或整个丢失（实测 6 轮中 4 轮），
+ * 所以尾巴只允许「至多 12 个非换行非引号字符」，不作区分依据。
+ *
+ * **护栏**：`tests/terminal-sentinel/program.ts` 拿 wrapWithSentinel 的真实产出过这个正则，
+ * 并包含 T-336 从 40 列 pty 缓冲里**原样拷出来**的残缺 / 折行形态（判据⑤⑥）。
  */
-const ECHO_WRAPPER_PATTERN =
-  /\$global:LASTEXITCODE\s*=\s*\$null;\s*|;\s*(?:\$wcok\s*=\s*\$\?;\s*)?(?:\$wccode\s*=\s*\$LASTEXITCODE;\s*)?(?:if \(\$null -ne \$wccode\) \{ \$wcres = \$wccode \} elseif \(\$wcok\) \{ \$wcres = 0 \} else \{ \$wcres = 1 \};\s*)?(?:Write-Output \("__WC_DONE_[0-9a-f]{16}__:\$wcres"\)|echo "__WC_DONE_[0-9a-f]{16}__:\$\?")/g
+const ECHO_WRAPPER_PATTERN = new RegExp(
+  '(?:' +
+    // 分支 A：命令**之前**的清理段，与命令之间隔着用户命令，所以必须单独成支。
+    `${loosely('$global:LASTEXITCODE = $null;')}\\s*` +
+    '|' +
+    // 分支 B：命令**之后**的尾段。起点必须是行首或分号，各碎片全部可选 ——
+    // 真机残缺时可能从任意一截开始，甚至直接从 `Write-Output ("` 起。
+    '(?:^\\s*|;\\s*)' +
+    `(?:${loosely('$wcok = $?;')}\\s*)?` +
+    `(?:${loosely('$wccode = $LASTEXITCODE;')}\\s*)?` +
+    `(?:${loosely('if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 };')}\\s*)?` +
+    // 残缺时可能从 if 内部某一截开始（实测 `$wcres = $wccode } elseif ($wcok)`）——
+    // 这些字面量同样用 loosely，容忍内部折行；`\s*` 补上尾部空白。
+    `(?:${loosely('$wcres = $wccode } elseif ($wcok)')}\\s*)?` +
+    `(?:${loosely(') { $wcres = 0 } else { $wcres = 1 };')}\\s*)?` +
+    `(?:${loosely('Write-Output ("')}|${loosely('echo "')})?` +
+    '__WC_DONE_[0-9a-f]{16}__' +
+    '(?::[^\\r\\n"]{0,12})?' +
+    '"?\\)?' +
+    ')',
+  'gim'
+)
 
 /**
  * 剥掉所有哨兵行，返回干净文本。

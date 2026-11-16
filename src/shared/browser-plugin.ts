@@ -86,14 +86,23 @@ export function stripElectronFromUserAgent(userAgent: string): string {
  * AppleWebKit / Safari 段全部保留原样。
  */
 export function toPlainChromeUserAgent(userAgent: string): string {
-  return userAgent
-    // Edge token，形如 ` Edg/145.0.0.0`
-    .replace(/\sEdg\/[\d.]+/g, '')
-    // Electron token
-    .replace(/\sElectron\/[^\s]+/g, '')
-    // 应用名 token：`wishful-claw/0.2.29` / `wishful-work/2.0.0`
-    .replace(/\swishful-(?:claw|work)\/[\d.]+/gi, '')
-    // 其它 `Xxx/1.2.3` 形态的自定义 token 不碰 —— 宁可漏删，不可误删 Chrome/Safari 段
-    .replace(/\s{2,}/g, ' ')
-    .trim()
+  return (
+    userAgent
+      // Edge token，形如 ` Edg/145.0.0.0`
+      .replace(/\sEdg\/[\d.]+/g, '')
+      // WebView2 token，形如 ` Microsoft Edge WebView2/145.0.0.0`
+      //
+      // T-311 复测漏网的那一段：第一版只删了 `Edg/`，这条留着。
+      // WebView2 的完整 UA 是
+      //   … Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0 Microsoft Edge WebView2/145.0.0.0
+      // 删掉 `Edg/` 之后尾巴还剩 `Microsoft Edge WebView2/...`，站点照样一眼认出宿主。
+      .replace(/\sMicrosoft\s+Edge\s+WebView2\/[\d.]+/gi, '')
+      // Electron token
+      .replace(/\sElectron\/[^\s]+/g, '')
+      // 应用名 token：`wishful-claw/0.2.29` / `wishful-work/2.0.0`
+      .replace(/\swishful-(?:claw|work)\/[\d.]+/gi, '')
+      // 其它 `Xxx/1.2.3` 形态的自定义 token 不碰 —— 宁可漏删，不可误删 Chrome/Safari 段
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  )
 }

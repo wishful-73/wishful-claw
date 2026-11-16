@@ -5,7 +5,22 @@
 
 ---
 
-## 08:54 T-328 安装器删最小化，安装中的 × 从「没反应」改成「确认 → 真中止」
+## 08:58 T-313 NSIS 模板写死路径：门禁现在能拦住「仓库搬家 / 换机器」
+
+**方案 B 落地**（单据 §三 明确「先止血，方案 A 排下个迭代」）：`scripts/check-nsis-template.mjs` 新增 `checkPinnedPaths()`，在版本号校验之前跑。
+
+| define | 判据 |
+|---|---|
+| `INSTALLERICON` / `MAINBINARYSRCPATH` | 前缀必须落在本仓库根之下 |
+| `ADDITIONALPLUGINSPATH` | 前缀必须落在本机 `%LOCALAPPDATA%` 之下（非 Windows 跳过，不判失败） |
+
+取前缀而非全等：仓库改名、深浅不变时不误报，只拦真正搬家。报错附四步重新生成流程 —— 这份副本没有占位符，光报错不告诉人怎么办等于没修。
+
+**反向验证抓出真 bug**：把 `INSTALLERICON` 改成 `D:\wrong-place\...` 后，门禁打了完整报错，但 `exit code` 仍是 **0**，还接着打印「通过」。原因是新增的 `pathsOk` 没接进任何退出判断，两处 `process.exit(...)` 用的还是只含 `versionOk` 的表达式 —— **只测正常路径必然漏掉这类缺陷**。修法：两处判断都改成 `pathsOk && versionOk` / `!pathsOk || !versionOk`。
+
+**验证**：正常路径 `exit=0`；错误路径修前 `exit=0`（复现）、修后 `exit=1` 且不打印「通过」；恢复原值 `exit=0`；`npm run ci:checks` 83/83 全绿。
+
+
 
 **起因**：兄弟三问——标题栏这两颗按钮该不该有、安装中点关闭应该怎么办、为什么点了没反应。
 

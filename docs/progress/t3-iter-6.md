@@ -31,7 +31,7 @@
 | [T-310](../plans/t3-iter-6/requirements/T-310.md) | 安装器视觉：品牌位图 + 模板接线 + 版本号门禁 | ✅ 已实施 · **2026-11-13 09:54 返工**（位图重绘 + 底部署名；MUI2 无字体开关，见单 §10.3） |
 | [T-311](../plans/t3-iter-6/requirements/T-311.md) | 内嵌浏览器被站点判「使用环境异常」：UA 去 Edg 标记 | 🔧 已实施 · 待真机验收 |
 | [T-312](../plans/t3-iter-6/requirements/T-312.md) | 协议标签漏进正文：工具调用被吞、agent loop 静默终止 | ✅ 已修 · 真机待验（2026-11-13 补修 DSML 包裹形态，C# 96 + TS 35 断言） |
-| [T-313](../plans/t3-iter-6/requirements/T-313.md) | NSIS 模板是渲染产物收仓，重构路径即失配 | 📋 已登记 · 待实施（建议先做方案 B 止血） |
+| [T-313](../plans/t3-iter-6/requirements/T-313.md) | NSIS 模板是渲染产物收仓，重构路径即失配 | 🔧 方案 B 已实施 · 待换机验收（门禁拦住写死路径；反向验证抓出「报错但 exit 0」并修掉） |
 | [T-314](../plans/t3-iter-6/requirements/T-314.md) | MUI2 没有字体宏，安装器字体只能自绘 | 🔍 已定性 · 不做（T-315 绕开） |
 | [T-315](../plans/t3-iter-6/requirements/T-315.md) | 安装器三页完全自绘（NsDialogs + GDI+） | 🔧 已实施 · 待真机验收 |
 | [T-316](../plans/t3-iter-6/requirements/T-316.md) | `nsis/utils.nsh` 是过期副本，还被拷进全局 Include | ✅ 已修 |

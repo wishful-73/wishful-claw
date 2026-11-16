@@ -100,13 +100,86 @@ function checkVersionParity() {
   return true
 }
 
+/*
+ * 写死路径校验（T-313）。
+ *
+ * 副本是**渲染产物**，渲染时 tauri 把仓库绝对路径直接替换进了 `!define`，所以这三行
+ * 现在是常量，不是占位符：
+ *
+ *   !define INSTALLERICON         "<仓库根>\src\tauri\icons\icon.ico"
+ *   !define MAINBINARYSRCPATH     "<仓库根>\src\tauri\target\release\wishful-work.exe"
+ *   !define ADDITIONALPLUGINSPATH "<本机 LOCALAPPDATA>\tauri\NSIS\Plugins\x86-unicode\additional"
+ *
+ * 两种失配都不会在模板这一层报错，而是以**误导性错误**出现：
+ *
+ *  - 仓库搬家（`D:\claw\wishful-work` → 别处）⇒ makensis 找不到 exe，报 `os error 3`；
+ *  - 换机器 / 换用户名 ⇒ `C:\Users\<用户名>` 失效，报 `Plugin not found`。
+ *
+ * 判据取「前缀必须落在本机对应根之下」，比对比字符串更耐改：仓库改名、深浅不变时不会误报。
+ * 这条放在 official 是否存在之前，干净 clone 也跑得到。
+ */
+function readDefine(name) {
+  const re = new RegExp(`^\\s*!define\\s+${name}\\s+"([^"]*)"`, 'm')
+  const found = readFileSync(COPY, 'utf8').match(re)
+  return found ? found[1] : null
+}
+
+// Windows 路径大小写不敏感，且分隔符在模板里是 `\`、在 node 里可能是 `/`，统一再比。
+function normalisePath(p) {
+  return resolve(p).replace(/\\/g, '/').toLowerCase()
+}
+
+function checkPinnedPaths() {
+  const problems = []
+  const repoRoot = normalisePath(projectRoot)
+
+  for (const name of ['INSTALLERICON', 'MAINBINARYSRCPATH']) {
+    const value = readDefine(name)
+    if (value === null) {
+      problems.push(`副本里找不到 !define ${name}`)
+      continue
+    }
+    if (!normalisePath(value).startsWith(`${repoRoot}/`)) {
+      problems.push(`${name} = "${value}" 不在本仓库根（${projectRoot}）之下`)
+    }
+  }
+
+  const pluginPath = readDefine('ADDITIONALPLUGINSPATH')
+  const localAppData = process.env.LOCALAPPDATA
+  if (pluginPath === null) {
+    problems.push('副本里找不到 !define ADDITIONALPLUGINSPATH')
+  } else if (!localAppData) {
+    // 非 Windows 环境下这条判据无从谈起，跳过而不是判失败。
+    console.log('[nsis-template] 跳过 ADDITIONALPLUGINSPATH 校验：本机没有 LOCALAPPDATA')
+  } else if (!normalisePath(pluginPath).startsWith(`${normalisePath(localAppData)}/`)) {
+    problems.push(
+      `ADDITIONALPLUGINSPATH = "${pluginPath}" 不在本机 LOCALAPPDATA（${localAppData}）之下`
+    )
+  }
+
+  if (problems.length === 0) return true
+
+  console.error('[nsis-template] 失败：模板里的路径是上次渲染时写死的，与本机不符 ——')
+  for (const p of problems) console.error(`  - ${p}`)
+  console.error(
+    '\n这份副本是渲染产物，没有占位符，路径不会自动更新。重新生成：\n' +
+      '  1. 备份 src/tauri/nsis/installer.nsi 里的定制块（T-301 首装/更新分流、T-310 位图接线）；\n' +
+      '  2. 删掉该文件后跑一次 `npm run build:tauri:bundle`，tauri 会在 ' +
+      'src/tauri/target/release/nsis/x64/installer.nsi 重新生成；\n' +
+      '  3. 把它拷回 src/tauri/nsis/installer.nsi，再把第 1 步的定制重新贴上去；\n' +
+      '  4. 重跑 `node scripts/check-nsis-template.mjs`。'
+  )
+  return false
+}
+
+const pathsOk = checkPinnedPaths()
 const versionOk = checkVersionParity()
 
 if (!existsSync(OFFICIAL)) {
   console.log(
     '[nsis-template] 跳过符号比对：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/'
   )
-  process.exit(versionOk ? 0 : 1)
+  process.exit(pathsOk && versionOk ? 0 : 1)
 }
 
 const official = collectNames(readFileSync(OFFICIAL, 'utf8'))
@@ -141,7 +214,7 @@ if (failed) {
   console.error('\n改完请同步更新 scripts/check-nsis-template.mjs 的两张名单，再跑一次。')
   process.exit(1)
 }
-if (!versionOk) process.exit(1)
+if (!pathsOk || !versionOk) process.exit(1)
 
 console.log(
   `[nsis-template] 通过：官方 ${official.size} 个符号，副本 ${copy.size} 个，差异均在白名单内`

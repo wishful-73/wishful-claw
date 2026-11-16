@@ -11,6 +11,31 @@
 
 ---
 
+---
+
+## 00:35 T-350 Grep / Glob 把「一次都没搜」说成「没有匹配」
+
+T-348 收口后顺着「静默截断」这条线查搜索工具，五处同上毛病：
+
+| 位置 | 现状 | 修后 |
+|---|---|---|
+| Grep `limit=0` | `results.Count(0) >= 0` 第一次循环就 break ⇒ **`No matches found.`** | 报错 |
+| Grep `limit=-3` | 同上 | 报错 |
+| Grep `context_lines=-1` | `contextStart=i+1 > contextEnd=i-1` ⇒ 匹配行变空串 ⇒ 输出空行 | 报错 |
+| Grep 64KB 上陉 | 只 break 内层 ⇒ 继续扫剩下的文件 + 零提示 | 外层也停 + 尾部明说 |
+| Glob `limit` 默认 100 | 超过就 break，**一句提示都没有**；`limit=0` ⇒ `No files found` | `limit<1` 报错 + 截断明说 |
+
+`limit=0` 那条最疼：模型会拿着「No matches found.」断言「代码里没有这个东西」—— 它根本没搜。
+
+口径与 T-349 一致：错参硬拒，不静默夹取。`#t350-8` / `#t350-12` 反向锁住「未截断不许加噪音」
+与既有 `file_pattern` 解释文案。
+
+### 验证
+
+- `FileRevision regression checks passed: 220`（208 + `T350Suites.cs` 12 条）
+
+真机待下个包。
+
 ## 00:10 T-349 `edits[]` 与 `old_string` 同时给出时静默只认一个
 
 T-334 把「行号 × 内容寻址」的互斥做成了硬拒，但另一半漏了：`ReadEdits` 只读 `edits[]`，

@@ -42,6 +42,7 @@ internal static partial class Program
         RunBomRevisionSuite(root);
         RunReadBoundsSuite(root);
         RunEditAmbiguitySuite(root);
+        RunGrepBoundsSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

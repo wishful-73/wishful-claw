@@ -109,10 +109,19 @@ public sealed class GlobTool : IToolExecutor
             var results = new List<string>();
 
             var limit = GetInt(input, "limit", DefaultLimit);
+            if (limit < 1)
+            {
+                // T-350：0 会让第一次循环就 break，然后回「No files found」—— 目录里明明有文件。
+                return Task.FromResult(new ToolResult(
+                    $"limit must be at least 1 (got {limit}). Omit it to use the default {DefaultLimit}.",
+                    true));
+            }
 
             var excludeDirs = SearchFilter.ParseExcludeDirs(input);
 
             var totalChars = 0;
+            var truncatedByLimit = false;
+            var truncatedByChars = false;
 
 
 
@@ -123,7 +132,7 @@ public sealed class GlobTool : IToolExecutor
                 if (results.Count >= limit)
 
                 {
-
+                    truncatedByLimit = true;
                     break;
 
                 }
@@ -135,7 +144,8 @@ public sealed class GlobTool : IToolExecutor
                 if (totalChars + relativePath.Length > MaxResultChars)
 
                 {
-
+                    // T-350：与 Grep 同病 —— 默默 break，模型以为就这么多文件。
+                    truncatedByChars = true;
                     break;
 
                 }
@@ -176,6 +186,18 @@ public sealed class GlobTool : IToolExecutor
 
                 builder.Append(path);
 
+            }
+
+            // T-350：截断了就说出来。
+            if (truncatedByLimit)
+            {
+                builder.Append($"\n... (showing first {results.Count} files; there are more — " +
+                    "narrow the pattern or pass a deeper path)");
+            }
+            else if (truncatedByChars)
+            {
+                builder.Append($"\n... (output truncated at {MaxResultChars / 1024} KB; there are more files — " +
+                    "narrow the pattern)");
             }
 
 

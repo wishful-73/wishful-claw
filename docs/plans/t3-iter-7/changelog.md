@@ -21,6 +21,27 @@
 
 ---
 
+## 11:4x T-361 升级丢登录态：换 UDF 路径时没搬旧 profile，现在补上「全新才接管」
+
+老大报「装完新版本免费对话让重新登录，安装位置没变」。安装位置没变 ⇒ 变的是**浏览器 profile 的位置**：
+T-249（`a37bbf8`，11-11 09:52）把 `pane:create` 从 Tauri 兜底目录 `%LOCALAPPDATA%\com.wishfulwork.desktop`
+换到 `<data_dir>/webview`，省掉一整套 300 MB 进程组 —— 这个取舍是对的，错在没把旧目录里的登录态带过来。
+证据对得上：旧目录 `Cookies` 最后写入 11-11 09:34（比换路径早 18 分钟，ASCII 命中 `deepseek` 4 处），
+新目录里免费对话的文件 11-17 10:21 才第一次出现。
+
+**修法**：启动早期（建 WebView2 之前，晚一步文件就被独占锁死）比对两个 UDF，目标 profile 还全新时
+把 `Cookies(-journal)` / `Local Storage` / `IndexedDB` 整份抄过去，落 `legacy-import.txt` 只做一次；
+目标已写过自己的 profile 则**一个字节都不碰**，只记 `skipped:`。
+
+**决定记两笔**：① localStorage 是 LevelDB，文件级合并会坏，所以只有「整目录接管 / 不碰」两种，
+不存在「合并」；② **这一份已经丢了的登录态救不回来**（目标 profile 从 11-08 就被主窗口用着），
+只能重登一次 —— 不粉饰。另：两个 UDF 的 `Local State` 里 `os_crypt.encrypted_key` 实测完全相同，
+所以 cookie 文件本身是能跨 profile 解的，卡住的只有 LevelDB。
+
+`npm run check:rust` 干净；`npm run test:rust -- legacy_webview_profile` → 7/7。
+
+---
+
 ## 11:0x T-359 / T-360 终端选项卡：红点取代 toast，顺带修掉「两条同名 tab」
 
 老大 10:30 说的是「进一个终止的终端会弹窗，我不想看弹窗，标题上的图标变红就行」。改完去 dev 里验，

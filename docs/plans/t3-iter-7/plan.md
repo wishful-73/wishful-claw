@@ -65,6 +65,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-358](requirements/T-358.md) | 搜不到 Windows 内置应用（便笺 / 计算器）：索引只扫 `.lnk` 三源，**没枚举 `shell:AppsFolder`**；T-175 当时判「不做」，理由是「UWP 几乎都有 `.lnk` 代理」—— 便笺这类就不成立 | ✅ 已修（2026-11-17 10:10 真机验：枚举 108 条、便笺/计算器可搜可启动、历史置顶；顺手过滤了 GUID 相对路径的卸载器） |
 | [T-359](requirements/T-359.md) | 终止的终端每进一次就弹 toast（T-331 的提示半截）：改成**选项卡图标/状态点变红**，不再提示 | ✅ 已修（dev CDP 实测：toast 恒 0、终止点 red-500、45 条断言） |
 | [T-360](requirements/T-360.md) | 同一会话出**两条同 id** 的 tab（`terminal:created` 与 `createTab` 抢着加，前者按 `local-agent` 记）：退出时 `find` 到 `local-agent` 判「即关」，把用户自己那条 `local` 一并删掉，停靠栏又自动补一个新空白终端 | ✅ 已修（`upsertTab` + 全 kind 判生死；dev 实测：一条 local、kill 后保留变红、无新终端；45 条断言） |
+| [T-361](requirements/T-361.md) | 升级后免费对话要重新登录：T-249 把 pane 的 WebView2 UDF 从 `%LOCALAPPDATA%\com.wishfulwork.desktop` 换成 `<data_dir>/webview`，**旧目录里的登录态没搬**（旧目录最后写 cookie 是 11-11 09:34，比那次提交早 18 分钟） | ✅ 已修（目标 profile 全新时整份接管 Cookies/LocalStorage/IndexedDB，已占用一律不碰；7 条 Rust 断言 + 空数据目录真机验） |
 
 ## 三、主线
 

@@ -26,10 +26,12 @@ use crate::bridge::mp_to_json;
 use crate::worker::Worker;
 
 mod config;
+mod extension_js;
 mod providers;
 mod runtime;
 
 // `reverse.rs` 与 `handle` 都走 `crate::channel::xxx` 这套路径，保持原符号可见性不变。
+pub(crate) use extension_js::{is_extension_js_channel, runtime_extension_js_tool};
 pub(crate) use runtime::{is_channel_tool, runtime_channel_tool, runtime_exec};
 
 use config::{add, list, remove, settings_get, settings_set, update};
@@ -175,6 +177,16 @@ pub async fn handle(
         // 当成渠道工具转发会走进 `executeFeishuChannelTool` 的 `Unknown channel method`。
         _ if is_channel_tool(channel) => {
             Some(runtime_channel_tool(sidecar, worker, channel, args).await)
+        }
+
+        // ── 扩展 JS 运行时（T-297）──
+        //
+        // 与 `plugin:` / `ssh:` 同一类缺口：没有这条分支，渲染层的
+        // `extension-js:list-tools` 会落到 `_ => None` 交给 `bridge.rs` 兜底，
+        // 兜底把它猜成 `extension-js/list-tools` 发给 **worker**，而 worker 里
+        // 根本没有这个注册 —— 回报会是「壳侧没有实现」，与事实（sidecar 里三条都注册了）相反。
+        _ if is_extension_js_channel(channel) => {
+            Some(runtime_extension_js_tool(sidecar, worker, channel, args).await)
         }
 
         _ => None,

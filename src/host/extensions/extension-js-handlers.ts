@@ -1,0 +1,142 @@
+/**
+ * dsh（Cordis）插件的方法表 —— T-297 落点 2。
+ *
+ * 三条，对应「免重启」要的三件事：看得见（list）、用得动（call）、改了能重新来（reload）。
+ * 键用斜杠风格（`extension-js/list-tools`），与 `mcp/*`、`ssh/*`、`terminal/*` 一致 ——
+ * 壳侧 `channel.rs` 会把 `extension-js:list-tools` 换成斜杠再查表。
+ *
+ * ## 为什么 list 不要求传 extensionId
+ *
+ * `use_capability` 的发现阶段不知道有哪些扩展，它只知道「我要一份能力清单」。
+ * 所以不带 id 时聚合全部已装扩展；带了就只看那一个。两个入口共用一条 handler，
+ * 免得「面板列一个扩展」和「agent 发现能力」两处各写一份聚合逻辑然后漂。
+ */
+
+import { callTool, ensureRuntime, installedExtensionIds, reload, runtimeName } from './extension-js-runtime'
+
+/** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function readString(record: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return ''
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+interface ToolEntry {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  extensionId: string
+  extensionName: string
+}
+
+export const extensionJsHandlers: Record<string, (params: unknown) => Promise<unknown>> = {
+  /**
+   * 回**平铺**的工具清单，每项带 `extensionId`。
+   *
+   * 不按扩展分组成嵌套结构，因为消费方（`use_capability` 的发现层）要的就是一张
+   * 「能调什么」的表；分组信息用 `extensionId`/`extensionName` 两个字段带出去即可，
+   * 面板想分组自己 groupBy，不必让 agent 那一侧也跟着解嵌套。
+   */
+  'extension-js/list-tools': async (params) => {
+    const record = asRecord(params)
+    const onlyId = readString(record, 'extensionId', 'id', 'extension')
+    const ids = onlyId ? [onlyId] : installedExtensionIds()
+
+    const tools: ToolEntry[] = []
+    const errors: { extensionId: string; error: string }[] = []
+    for (const id of ids) {
+      const state = await ensureRuntime(id)
+      // 没有 cordis 工具的扩展（纯 UI / 纯 http）是正常情况，不进 errors。
+      if (state.error) {
+        errors.push({ extensionId: id, error: state.error })
+        continue
+      }
+      for (const tool of state.tools.values()) {
+        tools.push({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          extensionId: id,
+          extensionName: state.name
+        })
+      }
+    }
+    return { success: true, tools, errors }
+  },
+
+  /**
+   * 调一个工具。
+   *
+   * `extensionId` 可以省略，此时按工具名在全部扩展里找唯一匹配 —— agent 只知道工具名
+   * 是常态（模型看到的清单里工具名是主键），逼它记扩展 id 没有道理。
+   * 重名则如实报错，不猜。
+   */
+  'extension-js/call-tool': async (params) => {
+    const record = asRecord(params)
+    const toolName = readString(record, 'toolName', 'tool', 'name')
+    if (!toolName) return { success: false, error: '缺 toolName' }
+
+    const args = asRecord(record.arguments ?? record.args ?? record.input)
+    const explicitId = readString(record, 'extensionId', 'extension')
+
+    let targetId = explicitId
+    if (!targetId) {
+      const owners: string[] = []
+      for (const id of installedExtensionIds()) {
+        const state = await ensureRuntime(id)
+        if (state.tools.has(toolName)) owners.push(id)
+      }
+      if (owners.length === 0) {
+        return { success: false, error: `没有扩展提供工具 ${toolName}` }
+      }
+      if (owners.length > 1) {
+        return {
+          success: false,
+          error: `工具 ${toolName} 由多个扩展提供（${owners.join(', ')}），请显式传 extensionId`
+        }
+      }
+      targetId = owners[0]
+    }
+
+    try {
+      const outcome = await callTool(targetId, toolName, args)
+      // `content` 是给 worker 的 `AgentRuntimeExtensionExecutor` 读的：
+      // 它只认 `JsonHelpers.GetString(response, "content")`，看不见 `result`。
+      // 两条路（`extension__*` 与 `use_capability`）共用这一条 handler，
+      // 所以两个字段都发 —— 从调用方看没有额外成本，不发的后果是工具明明跑了却回空串。
+      const content = !outcome.success
+        ? (outcome.error ?? '')
+        : typeof outcome.result === 'string'
+          ? outcome.result
+          : JSON.stringify(outcome.result ?? null)
+      return { ...outcome, content, extensionId: targetId }
+    } catch (error) {
+      return { success: false, error: errorMessage(error), extensionId: targetId }
+    }
+  },
+
+  /** 重载：改完扩展代码/清单后不必重启壳。 */
+  'extension-js/reload': async (params) => {
+    const record = asRecord(params)
+    const id = readString(record, 'extensionId', 'id', 'extension')
+    if (!id) return { success: false, error: '缺 extensionId' }
+    try {
+      const tools = await reload(id)
+      return { success: true, extensionId: id, extensionName: runtimeName(id), tools }
+    } catch (error) {
+      return { success: false, error: errorMessage(error) }
+    }
+  }
+}

@@ -70,9 +70,10 @@ public static partial class ExtensionManifestStore
             throw new InvalidOperationException("extension must define at least one tool or view");
         }
         var entry = ReadOptionalString(root, "entry");
-        if (ToolsContainKind(tools, "js") && string.IsNullOrWhiteSpace(entry))
+        // T-297：cordis 与 js 一样靠 entry 指向真正的加载入口，缺了就只存了个空壳。
+        if ((ToolsContainKind(tools, "js") || ToolsContainKind(tools, "cordis")) && string.IsNullOrWhiteSpace(entry))
         {
-            throw new InvalidOperationException("extension entry is required for js tools");
+            throw new InvalidOperationException("extension entry is required for js/cordis tools");
         }
 
         var manifest = new JsonObject
@@ -243,9 +244,29 @@ public static partial class ExtensionManifestStore
                     ["http"] = NormalizeHttpDefinition(name, item)
                 };
             }
+            else if (kind == "cordis")
+            {
+                // T-297 裁定点 3(b)：单独一个 kind，面板能一眼看出「这个工具来自哪个 Cordis 插件包」。
+                // 执行不在 C# 侧做，本字段只负责「能被发现、能显示 schema」；真正的 tools.register
+                // 收割在 sidecar 的 extension-js-runtime 里做（见 T-297 落点 1）。
+                tool = new JsonObject
+                {
+                    ["name"] = name,
+                    ["description"] = ReadOptionalString(item, "description") ?? name,
+                    ["inputSchema"] = item.TryGetProperty("inputSchema", out var cordisInputSchema) &&
+                        cordisInputSchema.ValueKind == JsonValueKind.Object
+                            ? CloneElement(cordisInputSchema)
+                            : new JsonObject { ["type"] = "object" },
+                    ["kind"] = "cordis"
+                };
+                if (ReadOptionalString(item, "package") is { Length: > 0 } package)
+                {
+                    tool["package"] = package;
+                }
+            }
             else
             {
-                throw new InvalidOperationException($"tool \"{name}\" kind must be \"http\" or \"js\"");
+                throw new InvalidOperationException($"tool \"{name}\" kind must be \"http\", \"js\" or \"cordis\"");
             }
             if (item.TryGetProperty("readOnly", out var readOnly) &&
                 readOnly.ValueKind is JsonValueKind.True or JsonValueKind.False)

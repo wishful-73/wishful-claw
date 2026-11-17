@@ -6,6 +6,7 @@
  */
 
 import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handlers'
+import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
@@ -127,5 +128,16 @@ Object.assign(runtimeHandlers, sshHandlers)
  * `{kind:"event"}` 帧推给壳。所以这张表里**看不到**这三条，别以为没接上。
  */
 Object.assign(runtimeHandlers, terminalHandlers)
+
+// ── dsh（Cordis）插件运行时（T-297）────────────────────
+
+/**
+ * 3 条 `extension-js/*`：list-tools / call-tool / reload。
+ *
+ * 这里接上就是「免重启」的最后一环 —— 壳的 `reverse.rs` 把
+ * `extension:execute-js-tool` 转发过来，只要扩展目录里装了插件，当场就能列和调。
+ * 键同样是斜杠风格，与壳侧 `channel.replace(':', "/")` 一致。
+ */
+Object.assign(runtimeHandlers, extensionJsHandlers)
 
 export { runtimeHandlers }

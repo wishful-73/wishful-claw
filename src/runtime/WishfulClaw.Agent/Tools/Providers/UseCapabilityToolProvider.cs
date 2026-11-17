@@ -29,13 +29,14 @@ public sealed class UseCapabilityToolProvider : IToolProvider
                         "list | inspect | call",
                         new[] { "list", "inspect", "call" }),
                     ["capability_id"] = ToolSchemaBuilder.String(
-                        "Capability id: mcp-tool:server/tool, mcp-server:name, skill:name, or builtin:toolName. "
+                        "Capability id: mcp-tool:server/tool, mcp-server:name, skill:name, "
+                        + "extension-tool:extensionId/tool, or builtin:toolName. "
                         + "Top-level field — a sibling of \"arguments\", never a key inside it. "
                         + "Not required for action=list."),
                     ["type"] = ToolSchemaBuilder.String(
-                        "Optional action=list filter: mcp-server, mcp-tool, skill, or builtin."),
+                        "Optional action=list filter: mcp-server, mcp-tool, skill, extension-tool, or builtin."),
                     ["category"] = ToolSchemaBuilder.String(
-                        "Optional action=list category filter. Use mcp, skill, or a built-in category named in this tool description."),
+                        "Optional action=list category filter. Use mcp, skill, extension, or a built-in category named in this tool description."),
                     ["query"] = ToolSchemaBuilder.String(
                         "Optional action=list case-insensitive search over capability id, name, and description."),
                     ["cursor"] = ToolSchemaBuilder.String(

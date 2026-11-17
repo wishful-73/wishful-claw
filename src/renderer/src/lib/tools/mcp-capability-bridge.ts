@@ -10,6 +10,7 @@
 
 import { useMcpStore } from '@renderer/stores/mcp-store'
 import { getRegisteredSkills } from '@renderer/lib/tools/skill-tool'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import type { McpTool } from '@renderer/lib/mcp/types'
 
 interface ServerInfo {
@@ -25,12 +26,55 @@ interface SkillInfo {
 }
 
 /**
+ * dsh（Cordis）插件里的工具（T-297）。
+ *
+ * 只带身份不带上 schema —— 清单会被分页、会被反复拉，把几十个工具的 schema 全塞进来
+ * 让「看一眼有什么」变贵。要看 schema 走 `action=inspect`，worker 自己问
+ * `extension:list-js-tools`。
+ */
+interface ExtensionToolInfo {
+  name: string
+  description: string
+  extensionId: string
+  extensionName: string
+}
+
+/**
+ * 列扩展工具。
+ *
+ * 失败回空数组而不是抛：扩展运行时起不来（比如用户装了一个坏插件、或者 sidecar 没拉起来）
+ * 不该让整份能力清单跟着失败 —— MCP 和 Skills 还是要能列出来。
+ * 静默吞掉的是「扩展这一块」，不是「全部能力」。
+ */
+async function loadExtensionTools(): Promise<ExtensionToolInfo[]> {
+  try {
+    const result = await ipcClient.invoke('extension-js:list-tools', {})
+    const record =
+      result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+    const tools = Array.isArray(record.tools) ? record.tools : []
+    return tools
+      .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+      .map((item) => ({
+        name: String(item.name ?? '').trim(),
+        description: String(item.description ?? '').trim(),
+        extensionId: String(item.extensionId ?? '').trim(),
+        extensionName: String(item.extensionName ?? '').trim()
+      }))
+      .filter((tool) => tool.name.length > 0 && tool.extensionId.length > 0)
+  } catch (error) {
+    console.error('[Extensions] 列扩展工具失败:', error)
+    return []
+  }
+}
+
+/**
  * Handle mcp:capability-list — return all MCP servers with their tools
  * and all registered Skills.
  */
 export async function handleMcpCapabilityList(): Promise<{
   servers: ServerInfo[]
   skills: SkillInfo[]
+  extensions: ExtensionToolInfo[]
 }> {
   const store = useMcpStore.getState()
 
@@ -62,7 +106,10 @@ export async function handleMcpCapabilityList(): Promise<{
     description: s.description
   }))
 
-  return { servers, skills }
+  // dsh（Cordis）插件工具（T-297）
+  const extensions = await loadExtensionTools()
+
+  return { servers, skills, extensions }
 }
 
 /**

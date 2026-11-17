@@ -26,6 +26,9 @@ public sealed class MemorySearchTool : IToolExecutor
 
 {
 
+    /// <summary>schema 里声明的 <c>maximum:50</c>，同时也是 <c>MemoryFtsService</c> 的 clamp 上限。</summary>
+    private const int MaxLimit = 50;
+
     private readonly IMemorySearch _search;
 
 
@@ -70,7 +73,19 @@ public sealed class MemorySearchTool : IToolExecutor
 
 
 
+        // T-353：schema 写了 minimum:1 / maximum:50，实现原来一个都不查。
+        // limit<=0 会在 MemoryFtsService:38 直接返回空列表，于是工具回「No matching」——
+        // 跟「真的没搜到」同一句话，调用方永远分不清。超 50 则被 clamp，一句不说。
         var limit = GetInt(input, "limit", 10);
+        if (limit <= 0)
+        {
+            return new ToolResult(
+                $"memory_search: 'limit' must be at least 1 (got {limit}). " +
+                "Omit it to use the default 10, or pass a value between 1 and 50.", true);
+        }
+
+        var limitClamped = limit > MaxLimit;
+        if (limitClamped) limit = MaxLimit;
 
         var scope = MemoryToolHelpers.ResolveScope(context);
 
@@ -89,6 +104,12 @@ public sealed class MemorySearchTool : IToolExecutor
 
 
         var sb = new StringBuilder();
+
+        if (limitClamped)
+        {
+            sb.AppendLine($"(limit clamped to {MaxLimit}; you asked for more)");
+            sb.AppendLine();
+        }
 
         sb.AppendLine($"Matches: {hits.Count}");
 

@@ -53,6 +53,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-350](requirements/T-350.md) | Grep / Glob 参数边界：`limit=0` 回「No matches found.」（明明有匹配）、`context_lines=-1` 输出空行、超上限静默截断不提示 | ✅ 已修（220 条断言；真机待下个包） |
 | [T-351](requirements/T-351.md) | `LS` 对空目录回空字符串（分不清「目录是空的」和「输出被吞了」）；截断文案声称 `first 100` 但实际是按枚举顺序截完再排序 | ✅ 已修（227 条断言；真机待下个包） |
 | [T-352](requirements/T-352.md) | Grep / Glob 自限按**字符**（64K）、工具输出总闸按**字节**（32K）：中文密集匹配实际 96KB 却被上层从中间砍，Grep 的 truncated 提示根本不出现 | ✅ 已修（231 条断言；真机待下个包） |
+| [T-353](requirements/T-353.md) | 记忆工具参数边界静默：`memory_search limit:0` 回「No matching」（实为 FTS 层直接判空）、`limit>50` 静默 clamp；`memory_update` 的 `priority`/`status` enum 一条不查，`status:"archived"` 进库后默认搜不到、召回被降权，回执却说 updated successfully | ✅ 已修（243 条断言；真机待下个包） |
 
 ## 三、主线
 

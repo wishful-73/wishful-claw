@@ -17,6 +17,38 @@
 
 ---
 
+---
+
+## 08:20 T-353 记忆工具的参数边界静默
+
+顺着 T-350 / T-351 那一族往记忆工具里查，schema 声明与实现不符两处：
+
+**① `memory_search` 的 `limit`** —— schema 写着 `minimum:1, maximum:50`，实现只有
+`var limit = GetInt(input, "limit", 10);`。`MemoryFtsService:38` 把 `limit <= 0` 直接判空，
+于是 `limit: 0` 回的是 `No matching memory entries found.` —— 跟「真的没搜到」一字不差。
+`limit: 500` 则被 clamp 到 50，一句不说。
+
+修后：`<=0` 硬拒；`>50` 按 50 查并在结果首行写 `(limit clamped to 50; you asked for more)`。
+
+**② `memory_update` 的 enum** —— `priority` / `status` 的 enum 一个都不查，照抄进库。
+写进 `status='archived'` 之后，读侧两条路都不认识它：
+`MemoryFtsService:53` 默认过滤 `status IN ('active','warm')`（搜不到）、
+`MemoryRecallService:203` `hit.Status=="active"?1.0:WarmScoreWeight`（降权）；
+而回执说 `updated successfully`。`content: ""` 同族：判据是 `content is not null`，空串判真，清空条目。
+
+顺带修一个拼写分裂：`memory_append(priority:"p1")` 写 `lasting`，`memory_update(priority:"p1")`
+写 `p1` —— 同一张表两种写法，读侧 `_ => Standard` 把 `p1` 兜成 standard，优先级悄悄掉了。
+
+校验排在 `var id = GetLong(...)` 与 `DbClient.GetClient()` **之前**，因此整组测试一次不碰真库。
+
+### 验证
+
+- `FileRevision regression checks passed: 243`（231 + `T353Suites.cs` 12 条；修前 `#t353-1` 红）
+- 其中 `#t353-8/9` 是反向判据：只测拒绝挡不住一个把合法值也拒了的实现
+- `npm test` 127/127；`npm run ci:checks` 84/84
+
+真机待下个包。
+
 ## 01:05 T-352 Grep / Glob 的自限按字符、总闸按字节
 
 查工具输出总闸时发现两个上限不同单位：

@@ -259,6 +259,67 @@ check(stripSentinel(redirect) === redirect, '⑦ 反证：普通输出里的 > �
 const notOurs = '$x> hello there\n'
 check(stripSentinel(notOurs).includes('hello there'), '⑦ 反证：形似残影但不是包装：保留')
 
+// ── ⑨ T-365：token 被重绘整段吃掉后的包装残段 ─────────────────────────
+//
+// 下面两帧是从 dev 壳（2026-11-17，同一个 session 连发四次 `Terminal start`）的 `tail`
+// **逐字拷出来的**（`docs/plans/t3-iter-7/dev-feedback.md` §4.3）。第 3、4 次复现。
+//
+// 关键：`__WC_DONE_` 那段在缓冲区里**已经不存在了**（折行重绘把它整段盖掉），
+// 所以 T-336 的锤点正则一个前缀都吃不到 —— 但包装变量自己漏了出来。
+// 这条判据同时是对 T-336 判据 1 的**补丁**：只问「有没有 `__WC_DONE_`」会假通过。
+const leakThird = [
+  'echo reused-probe-A ; $wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif (',
+  'echo reused-probe-A :LASTEXITCODE = $null; echo reused-probe-A ',
+  'reused-probe-A',
+  'PS D:\\claw\\wishful-work>',
+  ''
+].join('\n')
+const third = stripSentinel(leakThird)
+for (const bad of ['$wcok', '$wccode', '$wcres', '$LASTEXITCODE', '__WC_DONE_']) {
+  check(!third.includes(bad), `⑨ 第三次 start 的帧：不含包装内部量 ${bad}`)
+}
+check(third.split('\n')[0] === 'echo reused-probe-A', '⑨ 第三次 start 的帧：回显里的用户命令留下')
+check(third.includes('\nreused-probe-A'), '⑨ 第三次 start 的帧：真正的输出行保留')
+check(third.includes('PS D:\\claw\\wishful-work>'), '⑨ 第三次 start 的帧：提示符保留')
+
+const leakFourth = [
+  'echo reused-probe-A ; $wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif (',
+  'echo reused-probe-A > echo reused-probe-A ',
+  'reused-probe-A',
+  'PS D:\\claw\\wishful-work>',
+  ''
+].join('\n')
+const fourth = stripSentinel(leakFourth)
+for (const bad of ['$wcok', '$wccode', '$wcres', '$LASTEXITCODE', '__WC_DONE_']) {
+  check(!fourth.includes(bad), `⑨ 第四次 start 的帧：不含包装内部量 ${bad}`)
+}
+check(fourth.split('\n')[0] === 'echo reused-probe-A', '⑨ 第四次 start 的帧：回显里的用户命令留下')
+// 第二行 `echo X > echo X` 不去重：两份逐字相同归 PSReadLine 重绘，但 T-346 §6.4 已裁定
+// 不做「同行重绘去重」（可能误伤真实输出），而且它本就不含包装变量，不污染退出码。
+check(fourth.includes('reused-probe-A'), '⑨ 第四次 start 的帧：输出行保留')
+
+// 反向：用户自己打印的包装变量名不许动。
+const userExit = stripSentinel(`echo 'code=$LASTEXITCODE'\n__WC_DONE_${TOKEN}__:0\n`)
+check(userExit.includes('code=$LASTEXITCODE'), '⑨ 用户自己打印的 $LASTEXITCODE 不删')
+// 单个特征（判定阈是 ≥2）
+const oneMarker = stripSentinel(`the answer is $wcok = $?; nothing else\n__WC_DONE_${TOKEN}__:0\n`)
+check(oneMarker.includes('nothing else'), '⑨ 同行只有一个包装特征：整行都不动')
+
+// ── ⑩ T-365：③b 补上「只多画一个 `>`、不画 `$`」的形态 ──────────────────
+check(
+  !stripSentinel(`PS D:\\claw\\wishful-work>> echo reused-probe-A \n__WC_DONE_${TOKEN}__:0\n`).includes('>>'),
+  '⑩ `PS …>> echo`（中间没 `$`）：多出的 `>` 被剥'
+)
+check(
+  stripSentinel(`PS D:\\claw\\wishful-work>> echo reused-probe-A \n__WC_DONE_${TOKEN}__:0\n`).includes(
+    'PS D:\\claw\\wishful-work>echo reused-probe-A'
+  ),
+  '⑩ `PS …>>`：命令本体紧接真提示符保留'
+)
+// 反向：正常提示符后面跟重定向（`PS C:\> echo x > a.txt`）不能被削
+const redirect2 = `PS C:\\ws> echo x > a.txt\n__WC_DONE_${TOKEN}__:0\n`
+check(stripSentinel(redirect2).includes('echo x > a.txt'), '⑩ 提示符后的重定向不受影响')
+
 // ── 收尾 ──────────────────────────────────────────────────────────────────
 
 console.log(`terminal sentinel checks passed: ${checks}`)

@@ -21,6 +21,27 @@
 
 ---
 
+## 15:03 T-365 实施：早返回才是病根 —— 0 行都不处理，只改正则永远救不了
+
+老大 14:48「根据开发工作流开始推进」。选了「必做 + C 宽松丢弃 + ③b 放宽」，A/B 不做。
+
+- **真病根在 `stripSentinel` 的早返回**：`if (!text.includes(SENTINEL_PREFIX)) return text`。token 被重绘盖掉时文本里根本没 `__WC_DONE_`，函数**一行都不处理**直接返回原文 —— 所以 T-336 那套「以 token 为锤点、前面碎片可选」的正则再完美也没机会跑。改成「有 token **或** 有 `$wc*` 痕迹」才进入处理。
+- **新增 ③c `stripWrapperResidue`**（不依赖 token 的兜底）：逐行看，同一行出现 **≥2 个**包装特征（`$wcok`/`$wccode`/`$wcres`/`if ($null -ne`/`} elseif (`/`elseif ($wcok)`）⇒ 从第一个特征（连同 ` ; `）删到行尾；另有一条单独规则吃 `:LASTEXITCODE = $null` 残段（帧A 第二行）。阈值 2 是给「用户自己 echo `$wcok`」留活路。
+- **③b 放宽**：`(?:\$[A-Za-z]{0,3})?` —— `$` 改可选，实测 `PS D:\claw\wishful-work>> echo` 根本没画 `$`。
+- 逐行处理用 `split(/(\r?\n)/)` 保留分隔符，**不碰行尾换行与行尾空白**（T-340 红线）。
+
+**判据**：`tests/terminal-sentinel` 47 → **67 项**，⑨ 把 dev 第三/四次 `start` 的两帧**逐字**喂进去（断言不含四个内部变量、用户命令与输出行还在），⑩ 盖 `PS …>>` 与「提示符后重定向不误伤」。
+
+**真机（dev 壳渲染层 CDP 9334）**：不在测试副本上验，而是 `import('/@fs/D:/claw/wishful-work/src/shared/terminal-sentinel.ts')` 直接拿**正在跑的那份代码**——两帧 `clean:true`，`PS …>> echo x` → `PS D:\claw\wishful-work>echo x `，用户自己的 `code=$LASTEXITCODE` 保留。探针 `.wishful-work/notes/t365-live-check.js`。
+
+**顺手修了 T-364 的一个真 bug**：门禁里 `test:clean-target` 红，查出来是 `newestMtime` 从 `st.mtimeMs` 起算，把**目录自身**的 mtime 也算进了排序 —— 而目录 mtime 只反映「增删条目」，不代表编译时间（注释早这么写着，代码却与注释矛盾）。两个同时创建的目录撞在同一时钟粒度时排序相等，稳定排序留下字典序在前的旧目录。改成目录只看子项，39 项稳定通过。
+
+**已知边界**：用户输出里同行出现 ≥2 个包装变量名（`echo "$wcok $wccode"`）会被当成包装段删到行尾；`echo X > echo X` 的重复帧不去重（不含包装变量，不污染退出码，去重要猜）。
+
+**还剩**：pty 40 列折行现场连发 4 次的复测（需 dev 实例跑真实终端），属老大真机验收。`ci:checks` **86/86**。
+
+---
+
 ## 14:36 T-365 登记：终端回显清理的**验收缺口**（T-336 判据假通过 + T-346 只修一半）
 
 dev 壳第四轮反馈，两条都成立。老大 14:32「修不好感觉也无所谓吧，这些无伤大雅呢」——**只登记，不动代码**。

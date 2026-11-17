@@ -134,6 +134,49 @@ const ECHO_WRAPPER_PATTERN = new RegExp(
 )
 
 /**
+ * 包装段里 **token 之外** 的独有特征（T-365）。
+ *
+ * T-336 把 `__WC_DONE_<token>__` 当唯一锚点、前面碎片全靠「向左吃」。可 PSReadLine 折行
+ * 重绘有时把 token **整段覆盖掉**（2026-11-17 dev 第三/四次 `start` 实测），锚点不存在时
+ * 一个可选前缀都吃不到，整段包装回显漏给模型 —— 而 T-336 判据 1 只问「有没有
+ * `__WC_DONE_`」，于是字面通过。F面这些特征不依赖 token。
+ *
+ * 为什么要求**同一行 ≥2 个**：单个 `$wcok` 完全可能是用户在打印或调试（判据④那条
+ * 「形似但不是包装」的用例就是它）。真正的包装回显一行里至少同时出现 `$wcok` 与
+ * `$wccode`（或 `if ($null -ne` 与 `$wcres`），所以门槛 2 足够区分。
+ */
+const WRAPPER_MARKERS = ['$wcok', '$wccode', '$wcres', 'if ($null -ne', '} elseif (', 'elseif ($wcok)']
+
+/** 早返回用的粗判：这段文本里到底有没有包装痕迹（不靠 token）。 */
+const WRAPPER_TRACE = /\$wc(?:ok|code|res)\b/
+
+/**
+ * `$global:LASTEXITCODE = $null;` 被吃掉前半截后剩下的形状（帧A 第二行）。
+ * 带冒号 + `= $null` 这个组合是包装独有的，正常输出里不会出现。
+ */
+const ORPHAN_LASTEXITCODE = /\s*:LASTEXITCODE\s*=\s*\$null\b.*$/
+
+/** 去掉一行里的包装残段；不属于包装就原样返回。 */
+function stripWrapperResidue(line: string): string {
+  const orphan = ORPHAN_LASTEXITCODE.exec(line)
+  if (orphan) return line.slice(0, orphan.index)
+
+  let cut = -1
+  for (const marker of WRAPPER_MARKERS) {
+    const at = line.indexOf(marker)
+    if (at >= 0 && (cut < 0 || at < cut)) cut = at
+  }
+  if (cut < 0) return line
+
+  let hits = 0
+  for (const marker of WRAPPER_MARKERS) if (line.includes(marker)) hits += 1
+  if (hits < 2) return line
+
+  // 回显里包装段前面挂着 ` ; `，分号属包装起点，一起带走（用户命令本体保留）。
+  return line.slice(0, cut).replace(/[ \t]*;[ \t]*$/, '')
+}
+
+/**
  * 剥掉所有哨兵行，返回干净文本。
  *
  * host 侧剥：模型看不见。渲染层剥：终端窗里看不见。两边用这同一个函数。
@@ -155,7 +198,9 @@ const ECHO_WRAPPER_PATTERN = new RegExp(
  *   ② 空白行压成空行（兜底，基本用不上）。
  */
 export function stripSentinel(text: string): string {
-  if (!text.includes(SENTINEL_PREFIX)) return text
+  // T-365：不能只看 token。token 被 PSReadLine 重绘整段盖掉时，`ECHO_WRAPPER_PATTERN`
+  // 的锤点不存在，一个可选前缀都吃不到 —— 但包装变量还在。
+  if (!text.includes(SENTINEL_PREFIX) && !WRAPPER_TRACE.test(text)) return text
 
   // ① 哨兵独占一行：「行首空白 + 哨兵 + 行尾空白 + 换行」整行删。
   // 必须先于下面那条跑，否则先删掉哨兵文本就只剩空行了。
@@ -181,7 +226,16 @@ export function stripSentinel(text: string): string {
       // 为什么限定 `^PS `：要求行首是一看就认得的 PowerShell 提示符。
       // 不写成「行里任意 `>$> `」—— 那会把用户输出里的 `a > b $> c` 削掉。
       // 自定义提示符不带 `PS ` 时就不剥：宁可不剥，也不误删用户输出（T-340 刚为这个出过事）。
-      .replace(/^(PS [^\r\n]*?>)\$[A-Za-z]{0,3}> /gm, '$1')
+      //
+      // T-365：`$` 变成**可选**。实测 `PS D:\claw\wishful-work>> echo …` —— PSReadLine 有时
+      // 只多画一个 `>`、不画 `$`，旧写法要求中间有 `$`，这种路径整条够不着。
+      .replace(/^(PS [^\r\n]*?>)(?:\$[A-Za-z]{0,3})?> /gm, '$1')
+      // ③c T-365：token 被整段吃掉时的包装残段（不依赖锤点）。
+      //
+      // 逐行做，因为奇偶索引是「内容 / 换行符」，不碰行尾换行也就能保住 CRLF 与行尾空白。
+      .split(/(\r?\n)/)
+      .map((part, i) => (i % 2 === 0 ? stripWrapperResidue(part) : part))
+      .join('')
       // ④ 只把**纯空白行**压成空行（T-340）。不能写 `[ \t]+$`：
       //    那会连用户输出的行尾空格一起削 —— 正是本单要修的缺陷。
       .replace(/^[ \t]+$/gm, '')

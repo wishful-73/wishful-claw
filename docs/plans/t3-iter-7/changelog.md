@@ -19,6 +19,37 @@
 
 ---
 
+---
+
+## 08:50 T-354 `Bash` 的 `cwd` 不存在时静默换目录
+
+`ShellExecuteTool.Helpers.cs` 原第 25 行把 `Directory.Exists` 当**过滤条件**用：
+
+```csharp
+if (!string.IsNullOrWhiteSpace(cwd) && Directory.Exists(cwd))
+```
+
+cwd 打错一个字母 ⇒ 跳过整个分支 ⇒ 落到会话工作目录 ⇒ 再落到用户主目录，
+中间一句提示都没。实测：`Bash(command:"echo hi", cwd:"<不存在>")` 回 `IsError=False`，
+`cwd` 变成了会话目录，**命令真的在那里跑了**。
+
+这直接违反 `PathBoundary` 类注释里那句「越界就显式失败，**绝不静默回退**到工作目录
+（那样用户会以为跑成功了）」。越界那条守住了，存在性这条漏了 —— 而它更容易踩：
+越界要主动配错沙箱，cwd 打错字每天都在发生。
+
+修法：`ResolveCwd` 返回 `(string Cwd, string? Error)`，显式 cwd 不存在直接失败并点名路径，
+`ExecuteAsync` 在起进程前拦住。
+
+顺带确认（没改）：越界 cwd 抛 `PathSandboxViolationException`，由 `ToolDispatchRouter:579`
+原样交给模型 —— 这本来就对，`#t354-6` 把它锁住了，防「修存在性时把越界也改成回 ToolResult」。
+
+### 验证
+
+- `FileRevision regression checks passed: 249`（243 + `T354Suites.cs` 6 条；修前 `#t354-1` 红）
+- `npm test` 127/127；`npm run ci:checks` 84/84
+
+真机待下个包。
+
 ## 08:20 T-353 记忆工具的参数边界静默
 
 顺着 T-350 / T-351 那一族往记忆工具里查，schema 声明与实现不符两处：

@@ -771,6 +771,8 @@
   },
   "fileTree": {
     "selectFolder": "选择工作目录以查看文件",
+    "showHidden": "显示隐藏文件",
+    "showHiddenHint": "列出以 . 开头的文件和文件夹（默认不列）",
     "searchPlaceholder": "搜索文件名或路径",
     "searching": "搜索文件中...",
     "noSearchResults": "没有匹配的文件",

@@ -11,6 +11,7 @@ import type { TreeNode, FileEntry, FileSearchItem } from './file-tree-types'
 import {
   sortEntries, collectExpandedPaths, getErrorMessage, toRelativePath, basename
 } from './file-tree-utils'
+import { filterHiddenEntries } from './file-tree-hidden'
 
 export interface UseFileTreeOptions {
   sessionId?: string | null
@@ -53,6 +54,8 @@ export function useFileTree(options: UseFileTreeOptions) {
   const [searchResults, setSearchResults] = useState<FileSearchItem[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [agentRootExpanded, setAgentRootExpanded] = useState(true)
+  // T-362：默认不列隐藏条目（以 . 开头）；勾上后连 .git / .vscode 也能展开、右键。
+  const [showHidden, setShowHidden] = useState(false)
 
   // --- Edit state for context menu actions ---
   const [renamingPath, setRenamingPath] = useState<string | null>(null)
@@ -70,7 +73,8 @@ export function useFileTree(options: UseFileTreeOptions) {
             | FileEntry[]
             | { error: string })
       if ('error' in result) throw new Error(String(result.error))
-      const sorted = sortEntries(result as FileEntry[])
+      const visible = filterHiddenEntries(result as FileEntry[], showHidden)
+      const sorted = sortEntries(visible)
       return sorted.map((e) => ({
         ...e,
         expanded: false,
@@ -78,7 +82,7 @@ export function useFileTree(options: UseFileTreeOptions) {
         children: e.type === 'directory' ? [] : undefined
       }))
     },
-    [sshConnectionId]
+    [sshConnectionId, showHidden]
   )
 
   useEffect(() => {
@@ -304,7 +308,7 @@ export function useFileTree(options: UseFileTreeOptions) {
     previewPanelState,
     tree, setTree, treeRef, loading, error,
     searchQuery, setSearchQuery, searchResults, searchLoading,
-    agentRootExpanded, setAgentRootExpanded,
+    agentRootExpanded, setAgentRootExpanded, showHidden, setShowHidden,
     renamingPath, setRenamingPath,
     newItemParent, setNewItemParent,
     newItemType, setNewItemType,

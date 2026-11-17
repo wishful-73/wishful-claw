@@ -21,6 +21,22 @@
 
 ---
 
+## 12:10 T-362 文件树：点开头的归「显示隐藏文件」开关，贵的非隐藏目录维持置灰
+
+老大 11:47「根据你的推荐来推进」。一条分界线：**名字是否以 `.` 开头**。
+
+- **新文件** `cowork/file-tree-hidden.ts`（纯函数，可单测）：`IGNORED_DIRS` 只留 8 个**非**点开头贵目录（`node_modules` / `dist` / `build` / `out` / `target` / `coverage` / `__pycache__` / `venv`），`isHiddenName`、`filterHiddenEntries`。旧 17 项名单里的 `.git` / `.next` / `.nuxt` / `.venv` / `.cache` / `.idea` / `.vscode` / `.turbo` / `.parcel-cache` 全部退位给开关。
+- `use-file-tree.ts`：`showHidden`（默认 `false`），`loadDir` 先过滤再排序，依赖加 `showHidden` ⇒ 一勾就重载。
+- 入口：**当前真挂载的只有 agent surface**（`AgentFilesPanel` → `FileTreePanel surface="agent"`），所以勾选加在 `agent-file-tree-toolbar.tsx` 搜索框右侧；`file-tree-header.tsx` 的 card/compact 两个变体同步加了同一个控件（`agent` surface 本来 `return null`）。`tree-item.tsx` 一行没改 —— 点开头不再进名单，`isIgnored` 自然为假。
+- i18n：`fileTree.showHidden` / `showHiddenHint`（zh+en）。
+- 新用例 `tests/file-tree-hidden`：32 项断言（含「黑名单里不许出现点开头名字」这条不变量）+ `test:file-tree-hidden` 脚本 ⇒ 门禁 **84 → 85**。
+
+**dev 壳 CDP 实测**：默认 23 行、点开头 0；勾上 32 行、点开头 9；点 `.wishful-work` 展开出 `image/notes/probes/workflow`（不再弹预览那个「1」），再点收起；取消勾选回 0；`node_modules`/`build` `opacity: 0.4` 照旧。
+
+**未验**：SSH 连接下的同一套判据（代码同一条 `loadDir`，只换 IPC channel，但没在远端实跑）。`npm run ci:checks` **85/85 通过**。
+
+---
+
 ## 11:55 T-363 退役 `experiments/` + 清 `out/`：换壳原型进历史，引用全部改写
 
 **“选 C”，连带 `out/`** —— 换壳早就完事（现在跑的就是 `src/tauri/`），两份结论 `docs/archive/main-repo/S-306-tauri-shell.md`、`.../iter-v3-5/requirements/S-295.md` 里的数与截图都还在，源码继续留着只是历史灰尘。

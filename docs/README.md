@@ -19,6 +19,8 @@
 | 数据库、文件、缓存存在哪 | [data-storage.md](./data-storage.md) |
 | UI 规范、控件约定 | [design-system.md](./design-system.md) |
 | 怎么写 persona / system prompt | [prompt-authoring.md](./prompt-authoring.md) |
+| 某能力在别的平台上还差什么 | [platform-ledger/overview.md](./platform-ledger/overview.md) —— 平台能力台账 |
+| 哪些必须真人过目、看到什么算过 | [manual-verification.md](./manual-verification.md) —— 真人验证清单 |
 
 ## 二、活文档 vs 一次性快照
 
@@ -35,6 +37,8 @@
 | `project-structure.md` | 目录职责 |
 | `design-system.md` / `data-storage.md` / `prompt-authoring.md` | 专题约定 |
 | `tauri-build-guide.md` | 打包步骤与踩坑 |
+| `platform-ledger/` | 平台能力台账：总览 + 一条能力一份明细 + 豁免表（体系说明见其 README） |
+| `manual-verification.md` | 真人验证清单：按平台分节、一条一行勾选框，自动化闸拓不到的判据全在这 |
 
 ### 一次性快照（⚠️ 写死在某一天的实测，**别当现状**）
 

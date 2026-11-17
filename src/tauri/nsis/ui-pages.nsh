@@ -7,6 +7,9 @@ Var InstallerDialog
 Var InstallerPhase
 Var InstallerDpi
 Var InstallerAppRunning
+; T-377: the run-while-installing question is asked at most once; the install page's guard reuses
+; the answer instead of dropping a second message box on top.
+Var InstallerStopConfirmed
 Var InstallerNoticeText
 Var InstallerImage
 Var InstallerButton

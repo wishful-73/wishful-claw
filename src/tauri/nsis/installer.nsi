@@ -349,6 +349,9 @@ LangString choowHowToInstall 0 ""
   !include "D:\claw\wishful-work\src\tauri\target\release\nsis\x64\SimpChinese.nsh"
 
 Function .onInit
+  ; T-377: the run-while-installing question is asked at most once per installer run. Must be an
+  ; explicit "0" -- an unset NSIS variable is an empty string, which never equals "0".
+  StrCpy $InstallerStopConfirmed 0
   ; ---- Custom installer UI: theme ----
   ; /THEME=light|dark|auto overrides the palette; "auto" follows the Windows app theme
   ; (HKCU AppsUseLightTheme). An unrecognised value is a hard error so a typo is loud.

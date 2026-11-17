@@ -53,6 +53,8 @@ extern "C" __declspec(dllexport) DWORD __cdecl UninstallRemoveEmptyParents(LPCWS
 
 // Match the affected executable, not another user's or directory's same-named application.
 // Returns 0 while running, 1 when absent, and -1 if the process list cannot be read.
+// Superseded by InstallerFindProcessUnder() (T-377): matching one executable missed the sidecar's
+// node.exe. Kept exported -- nothing calls it any more, but removing an export is not this task.
 extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR executable) {
     WCHAR target[32768];
     DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
@@ -121,6 +123,7 @@ extern "C" __declspec(dllexport) int __cdecl InstallerScaleBrand(
 // installer used to stop at "please quit from the tray" -- the user had to go do that and then
 // start over (T-323). Returns the number of processes ended, or -1 when the process list or the
 // executable path cannot be read.
+// Superseded by InstallerStopProcessesUnder() (T-377) together with the finder above.
 extern "C" __declspec(dllexport) int __cdecl InstallerStopProcess(LPCWSTR executable) {
     WCHAR target[32768];
     DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
@@ -142,6 +145,115 @@ extern "C" __declspec(dllexport) int __cdecl InstallerStopProcess(LPCWSTR execut
                 DWORD count = ARRAYSIZE(path);
                 if (QueryFullProcessImageNameW(process, 0, path, &count) && _wcsicmp(path, expected) == 0) {
                     if (TerminateProcess(process, 1)) {
+                        ++ended;
+                        WaitForSingleObject(process, 5000);
+                    }
+                }
+                CloseHandle(process);
+            }
+        }
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return ended;
+}
+
+// T-377: ending two hard-coded executables left the sidecar's node.exe running, and that one keeps
+// files under $INSTDIR open. The two helpers below take the directory instead: anything whose image
+// path sits under it counts, whatever it happens to be called -- adding another helper later needs
+// no change here.
+
+// The normalized long path of the candidate, or the input when it cannot be resolved.
+static LPCWSTR NormalizeLongPath(LPCWSTR path, LPWSTR buffer, DWORD size) {
+    const DWORD length = GetLongPathNameW(path, buffer, size);
+    return length > 0 && length < size ? buffer : path;
+}
+
+// True when `path` is `directory` or sits below it: case-insensitive, separator-boundary aware, and
+// tolerant of a trailing separator on the directory.
+static bool PathIsUnder(LPCWSTR path, LPCWSTR directory) {
+    size_t length = wcslen(directory);
+    while (length > 0 && (directory[length - 1] == L'\\' || directory[length - 1] == L'/')) --length;
+    if (length == 0) return false;
+    if (_wcsnicmp(path, directory, length) != 0) return false;
+    const WCHAR next = path[length];
+    return next == L'\0' || next == L'\\' || next == L'/';
+}
+
+// Parent PID taken from a fresh snapshot; 0 when unknown. Used to spare the process that launched
+// the installer, which would otherwise be killed when a setup copy sits inside the install directory.
+static DWORD ParentProcessIdOf(DWORD child) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    DWORD parent = 0;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        if (entry.th32ProcessID == child) {
+            parent = entry.th32ParentProcessID;
+            break;
+        }
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return parent;
+}
+
+// Returns 0 while any process runs from inside the directory, 1 when none does, -1 when the process
+// list cannot be read -- same convention as InstallerFindProcess.
+extern "C" __declspec(dllexport) int __cdecl InstallerFindProcessUnder(LPCWSTR directory) {
+    WCHAR rootBuffer[32768];
+    LPCWSTR root = NormalizeLongPath(directory, rootBuffer, ARRAYSIZE(rootBuffer));
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    int result = 1;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (process) {
+            WCHAR pathBuffer[32768];
+            DWORD count = ARRAYSIZE(pathBuffer);
+            if (QueryFullProcessImageNameW(process, 0, pathBuffer, &count)) {
+                WCHAR longBuffer[32768];
+                LPCWSTR path = NormalizeLongPath(pathBuffer, longBuffer, ARRAYSIZE(longBuffer));
+                if (PathIsUnder(path, root)) result = 0;
+            }
+            CloseHandle(process);
+        }
+        if (result == 0) break;
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
+// Ends every process running from inside the directory, skipping the installer itself and the
+// process that launched it. Returns how many were ended, or -1 when the process list cannot be read.
+extern "C" __declspec(dllexport) int __cdecl InstallerStopProcessesUnder(LPCWSTR directory) {
+    WCHAR rootBuffer[32768];
+    LPCWSTR root = NormalizeLongPath(directory, rootBuffer, ARRAYSIZE(rootBuffer));
+    const DWORD self = GetCurrentProcessId();
+    const DWORD parent = ParentProcessIdOf(self);
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    int ended = 0;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        if (entry.th32ProcessID != self && entry.th32ProcessID != parent) {
+            HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                         FALSE, entry.th32ProcessID);
+            if (process) {
+                WCHAR pathBuffer[32768];
+                DWORD count = ARRAYSIZE(pathBuffer);
+                if (QueryFullProcessImageNameW(process, 0, pathBuffer, &count)) {
+                    WCHAR longBuffer[32768];
+                    LPCWSTR path = NormalizeLongPath(pathBuffer, longBuffer, ARRAYSIZE(longBuffer));
+                    if (PathIsUnder(path, root) && TerminateProcess(process, 1)) {
                         ++ended;
                         WaitForSingleObject(process, 5000);
                     }

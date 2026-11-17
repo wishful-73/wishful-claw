@@ -333,6 +333,30 @@ export async function listTools(id: string): Promise<ExtensionRuntimeTool[]> {
   }))
 }
 
+/**
+ * 扩展往 `systemPrompt` 里 append 的片段 —— T-367。
+ *
+ * 与 `listTools` 同构：采集早就有了（`ctx.provide('systemPrompt', { append })`
+ * 一直把片段写进 `state.sections`），差的就是这个出口。没这步，
+ * 插件说它能改 agent 行为、装了也确实执行了 append，但片段永远进不了请求 ——
+ * 既不报错也没产物，比报错难查得多。
+ *
+ * 不传 id 时聚合全部已装扩展；片段文本原样返回，拼接与去重由消费方负责。
+ */
+export async function promptSections(
+  id?: string
+): Promise<{ extensionId: string; extensionName: string; text: string }[]> {
+  const ids = id ? [id] : installedExtensionIds()
+  const sections: { extensionId: string; extensionName: string; text: string }[] = []
+  for (const extensionId of ids) {
+    const state = await ensureRuntime(extensionId)
+    for (const text of state.sections) {
+      if (text.trim()) sections.push({ extensionId, extensionName: state.name, text })
+    }
+  }
+  return sections
+}
+
 export async function callTool(
   id: string,
   toolName: string,

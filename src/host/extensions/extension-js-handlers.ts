@@ -12,7 +12,14 @@
  * 免得「面板列一个扩展」和「agent 发现能力」两处各写一份聚合逻辑然后漂。
  */
 
-import { callTool, ensureRuntime, installedExtensionIds, reload, runtimeName } from './extension-js-runtime'
+import {
+  callTool,
+  ensureRuntime,
+  installedExtensionIds,
+  promptSections,
+  reload,
+  runtimeName
+} from './extension-js-runtime'
 
 /** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -73,7 +80,9 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
         })
       }
     }
-    return { success: true, tools, errors }
+    // T-367：片段跟 `tools` 一起回，不另开一条 handler ——
+    // 消费者要的就是「这个扩展装了之后能给我什么」，分两次拿迟早一边漏、一边陈旧。
+    return { success: true, tools, errors, sections: await promptSections(onlyId || undefined) }
   },
 
   /**

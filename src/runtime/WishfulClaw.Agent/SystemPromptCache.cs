@@ -61,7 +61,8 @@ public static class SystemPromptCache
         string? pluginId = null,
         string? externalChatId = null,
         bool sandboxEnabled = true,
-        bool memoryFullInjection = false)
+        bool memoryFullInjection = false,
+        string? extensionPromptSections = null)
     {
         return string.Join('|',
             personaId ?? string.Empty,
@@ -77,6 +78,11 @@ public static class SystemPromptCache
             // T-142 补完（主仓 S-313 §6.6）：两种模式产出的提示内容不同，必须分开成键，
             // 否则切换开关后拿到的是另一种模式的旧缓存。
             memoryFullInjection ? "memfull" : "memptr",
+            // T-367：扩展片段进了提示词，就必须进 key —— 否则装/卸/改插件后仍命中旧提示词，
+            // 症状是「装了要重启才生效」，正是这单要消灭的事。
+            // 用长度 + 哈希而不是全文：key 只进内存字典，没必要背一份副本；
+            // 而长度配哈希足够区分「同一段」与「换了内容」，不必自己做全等于比较。
+            ExtensionPromptFingerprint(extensionPromptSections),
             GetPersonaFingerprint(personaId, workingFolder),
             // T-142（主仓 S-314）：上面那段注释早就写着「MEMORY.md mtime rides along
             // so memory hot-writes rebuild on the next session too」，但 key 里从来没有它 ——
@@ -86,6 +92,18 @@ public static class SystemPromptCache
             memoryFullInjection
                 ? GetMemoryFingerprint(sshConnectionId, projectId, workingFolder)
                 : string.Empty);
+    }
+
+    /// <summary>
+    /// T-367：扩展片段的指纹。空 / null 一律归为空串，让「没装插件」与「装了但无片段」同键 ——
+    /// 两者产出的提示词本来就一样，分键只会白白多存一份。
+    /// </summary>
+    private static string ExtensionPromptFingerprint(string? sections)
+    {
+        if (string.IsNullOrWhiteSpace(sections)) return string.Empty;
+        var bytes = System.Text.Encoding.UTF8.GetBytes(sections);
+        var hash = System.Security.Cryptography.SHA256.HashData(bytes);
+        return $"ext{bytes.Length}:{Convert.ToHexString(hash, 0, 8)}";
     }
 
     /// <summary>

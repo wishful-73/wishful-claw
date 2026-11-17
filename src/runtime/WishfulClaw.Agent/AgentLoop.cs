@@ -240,16 +240,21 @@ internal static partial class AgentLoop
             // 必须和 build 用的同一份判定一起进 cacheKey —— 只在一处读参数，两处各自
             // JsonHelpers.GetBool 迟早分叉（沙箱那条就是这么踩过的）。
             var memoryFullInjection = JsonHelpers.GetBool(parameters, "memoryFullInjection", false);
+            // T-367：扩展的 systemPrompt 片段。取不到（无插件 / 链路未就绪）就是 null，
+            // 不编空段，也不阻断主循环 —— 见 AgentRuntimeExtensionPrompts 的注释。
+            var extensionPromptSections = await AgentRuntimeExtensionPrompts.ReadAsync(context);
             var cacheKey = SystemPromptCache.ComputeKey(
                 personaId, workingFolder, language, userRules, sshConnectionId, projectId, sessionMode,
                 JsonHelpers.GetString(parameters, "pluginId"),
                 JsonHelpers.GetString(parameters, "externalChatId"),
                 sandboxEnabled,
-                memoryFullInjection);
+                memoryFullInjection,
+                extensionPromptSections);
             var builtPrompt = SystemPromptCache.GetOrBuild(cacheKey, () =>
                 PromptBuilder.Build(
                     PromptProfile.Main, provider, parameters, personaId, workingFolder, language, userRules,
-                    sandboxEnabled: sandboxEnabled));
+                    sandboxEnabled: sandboxEnabled,
+                    extensionPromptSections: extensionPromptSections));
             provider = InjectSystemPrompt(provider, builtPrompt);
             WorkerLog.Info($"persona system prompt (cached) id={personaId} length={builtPrompt.Length}");
         }

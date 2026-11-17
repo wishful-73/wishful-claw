@@ -5,6 +5,31 @@
 
 ---
 
+## 19:40 T-373 快捷键注册失败要能被看见（Alt+Space 在回退车道上是假成功）
+
+同事机器上按 `Alt+Space` 弹系统菜单，作者本机正常。根因不在注册失败，而在**回退车道会假报成功**：
+`RegisterHotKey` 对 `Alt+Space` 返回成功，但按键在消息队列里先被 `DefWindowProc` 解释成 `SC_KEYMENU`，
+已无可抢（T-308 的注释里就写过这一条）。钩子车道没这个问题——它是按键进队之前就吞掉。
+
+- `shortcuts.rs`：`SYSTEM_OWNED` 表 + `is_system_owned()` / `normalize_accelerator()` /
+  `blocked_by_system()` / `with_blocked()`。`register_toggle` 在回退车道上遇到系统独占键**记失败并跳过**。
+  `SYSTEM_OWNED` 只收实打实确认过的五个（`Alt+Space` / `Alt+Tab` / `Alt+Escape` / `Alt+F4` / `Ctrl+Escape`）——
+  多收一个就多劝退一个本来能用的组合。3 个单测盖住归一化与判定。
+- 三条 `launcher/main-window/clipboard` 的 `*-config` 通道统一回 `shortcutBlocked`（形状一致，前端不用分三套判法）。
+- 设置页新增 `BlockedHint`：黄色提示条 + 列出组合 + 说明「Windows 自己占着这些键，换一个试试」。
+- 诊断开关 `WISHFUL_WORK_NO_SHORTCUT_HOOK=1`：强制走回退车道。没它，「安全软件拦钩子」那类机器没法复现。
+
+真机（dev，带诊断开关构造回退车道）：设 `Alt+Space` → `shortcutRegistered:false`、
+`shortcutBlocked:["Alt+Space"]`，设置页黄色提示真的画出来了；改成 `Ctrl+Alt+Space` → `registered:true`、
+提示消失，**按下后 `EnumWindows` 抓到 VISIBLE 的 `快速搜索` 窗口**。钩子车道上同样配置不误报（`blocked:[]`）。
+
+未验：钩子车道「手按能唤出、不弹菜单」——钩子主动过滤 `LLKHF_INJECTED`（防递归），
+`SendKeys`/`SendInput` 造不出可测按键，自动化到不了这一层，留给作者手验。
+`ci:checks` **86/86**。
+
+附记（未登记）：反复用注入的 `Alt+Space` 触发系统菜单后，dev 渲染层 CDP 连 `1+1` 都超时，
+壳进程与窗口都还在，重启即恢复。
+
 ## 18:05 T-371 左侧栏「插件」入口 + 插件中心弹窗（已安装 / DSH 市场）
 
 左侧栏原来的「搜索」改叫「插件」，点开是弹窗：两个 tab（已安装 / 市场），布局照 dsh 的

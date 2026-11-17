@@ -63,9 +63,10 @@ pub async fn handle(
         // 想"统一"成 `{ id }` 会让 `delete` / `toggle-pin` 静默失败 ——
         // `map_str` 拿不到 `id` 键，得到空串，删不掉也钉不上。
         "clipboard:get-history" => Some(Ok(state.clipboard.snapshot_json())),
-        "clipboard:get-config" => {
-            Some(Ok(history::config_to_json(&state.clipboard.config())))
-        }
+        "clipboard:get-config" => Some(Ok(crate::shortcuts::with_blocked(
+            history::config_to_json(&state.clipboard.config()),
+            &state.clipboard.config().accelerators,
+        ))),
         "clipboard:update-config" => {
             let patch = crate::bridge::mp_to_json(args);
             let now = now_millis();
@@ -83,7 +84,10 @@ pub async fn handle(
             if re_register {
                 crate::shortcuts::apply(app);
             }
-            Some(Ok(history::config_to_json(&next)))
+            Some(Ok(crate::shortcuts::with_blocked(
+                history::config_to_json(&next),
+                &next.accelerators,
+            )))
         }
         "clipboard:copy" => Some(Ok(copy_entry(app, state, args).await)),
         "clipboard:delete" => {

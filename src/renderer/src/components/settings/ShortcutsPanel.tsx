@@ -1,12 +1,19 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AppWindow, Clipboard, Search } from 'lucide-react'
+import { AppWindow, Clipboard, Search, AlertTriangle } from 'lucide-react'
 import { Switch } from '@renderer/components/ui/switch'
 import { MultiShortcutEditor } from './multi-shortcut-editor'
 
 interface ShortcutConfig {
   enabled: boolean
   accelerators: string[]
+  /**
+   * T-373：当前车道下**注定不会生效**的组合（目前只可能是系统独占键）。
+   *
+   * 壳侧返回，不是前端判的 —— `Alt+Space` 能不能抢到取决于低级键盘钩子有没有装上，
+   * 那是壳才知道的事。空数组/缺失表示没有。
+   */
+  shortcutBlocked?: string[]
 }
 
 /** The main-window tab shares the shortcut shape and adds the start-hidden switch. */
@@ -15,6 +22,37 @@ interface MainWindowConfig extends ShortcutConfig {
 }
 
 type TabId = 'clipboard' | 'launcher' | 'main-window'
+
+/**
+ * T-373：把「这组键在本机抢不到」说清楚。
+ *
+ * 不说的话，用户按下去弹系统菜单，只会以为软件坏了 —— 而实际是 Windows 自己
+ * 把这个组合钉死了，换一个就好。
+ */
+function BlockedHint({ blocked }: { blocked?: string[] }): React.JSX.Element | null {
+  const { t } = useTranslation('settings')
+  if (!blocked || blocked.length === 0) return null
+
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-amber-300/70 bg-amber-50 px-4 py-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
+          {t('shortcuts.blockedTitle', { defaultValue: "These won't work on this machine" })}
+        </p>
+        <p className="font-mono text-xs text-amber-900/80 dark:text-amber-200/80">
+          {blocked.join('  ·  ')}
+        </p>
+        <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
+          {t('shortcuts.blockedBody', {
+            defaultValue:
+              "Windows keeps these for itself (Alt+Space opens the window menu), and we can't take them over here — try another combination."
+          })}
+        </p>
+      </div>
+    </div>
+  )
+}
 
 function ShortcutsPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -130,6 +168,8 @@ function ShortcutsPanel(): React.JSX.Element {
               {...shortcutEditorProps}
             />
 
+            <BlockedHint blocked={mainWindowConfig.shortcutBlocked} />
+
             {/* Quiet start at login */}
             <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
               <div>
@@ -193,6 +233,8 @@ function ShortcutsPanel(): React.JSX.Element {
               {...shortcutEditorProps}
             />
 
+            <BlockedHint blocked={clipboardConfig.shortcutBlocked} />
+
             {/* Hint */}
             <div className="rounded-lg border border-border bg-muted/30 px-4 py-3">
               <p className="text-xs text-muted-foreground">{hint}</p>
@@ -240,6 +282,8 @@ function ShortcutsPanel(): React.JSX.Element {
               disabled={!launcherConfig.enabled}
               {...shortcutEditorProps}
             />
+
+            <BlockedHint blocked={launcherConfig.shortcutBlocked} />
 
             {/* Hint */}
             <div className="rounded-lg border border-border bg-muted/30 px-4 py-3">

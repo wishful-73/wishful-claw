@@ -102,6 +102,19 @@ fn hook_ready(app: &AppHandle) -> bool {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
 
     *INSTALLED.get_or_init(|| {
+        // T-373：诊断开关 —— 强制走回退车道。
+        //
+        // 「钩子被安全软件拦掉」那类机器（`Alt+Space` 弹系统菜单的那台）平时没法
+        // 现成复现，设 `WISHFUL_WORK_NO_SHORTCUT_HOOK=1` 就能把同一台机器拉回回退
+        // 车道，验证设置页的提示与判定是不是真的生效。不设它一切照旧。
+        if std::env::var("WISHFUL_WORK_NO_SHORTCUT_HOOK").as_deref() == Ok("1") {
+            crate::log::log_from(
+                "shortcut",
+                "WISHFUL_WORK_NO_SHORTCUT_HOOK=1：按诊断要求跳过钩子，走 RegisterHotKey 回退车道",
+            );
+            return false;
+        }
+
         let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
         if !crate::shortcut_hook::install(tx) {
             return false;
@@ -295,6 +308,22 @@ where
     let manager = app.global_shortcut();
     let mut all_ok = true;
     for raw in accelerators {
+        // T-373：回退车道上、系统独占的组合**必须**记失败。
+        //
+        // 这里以前是直推给 `RegisterHotKey` —— 它对 `Alt+Space` 会一口回「成功」，
+        // 然后按键在消息队列里先被 `DefWindowProc` 解释成 `SC_KEYMENU`，
+        // 轮到注册者时已经没得抢了。界面显示「已生效」、用户按下去弹系统菜单，
+        // 只能怀疑软件坏了。跳过并记失败，至少让设置页有机会说实话。
+        if is_system_owned(raw) {
+            crate::log::log_from(
+                tag,
+                &format!(
+                    "快捷键 `{raw}` 是系统独占组合，回退车道（RegisterHotKey）抢不到 —— 钩子没装上？"
+                ),
+            );
+            all_ok = false;
+            continue;
+        }
         let Ok(shortcut) = raw.parse::<Shortcut>() else {
             crate::log::log_from(tag, &format!("快捷键 `{raw}` 解析失败，已跳过"));
             all_ok = false;
@@ -317,4 +346,125 @@ where
         }
     }
     all_ok
+}
+
+/// T-373：系统独占、`RegisterHotKey` 抢不下来的组合。
+///
+/// 判据是「按下后由系统（`DefWindowProc` / `Win32`）直接处理，不会再派发给注册者」。
+/// 这张表**宁可短**：每多列一个键，就多劝退一个本来能用的组合。
+/// 只有实打实确认过的才放进来，不要凭印象扩充。
+const SYSTEM_OWNED: &[&str] = &[
+    "Alt+Space",   // 窗口系统菜单（SC_KEYMENU）
+    "Alt+Tab",     // 任务切换
+    "Alt+Escape",  // 窗口循环
+    "Alt+F4",      // 关闭当前窗口
+    "Ctrl+Escape", // 开始菜单
+];
+
+/// 把 `alt + space` / `ALT+SPACE` 之类的写法归一成 `Alt+Space`。
+///
+/// 只做修饰键的拼写归一，**不改顺序**：`Space+Alt` 这种反写法本来就不是
+/// 合法 accelerator，归一了也不会变合法。
+fn normalize_accelerator(raw: &str) -> String {
+    raw.split('+')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "alt" | "option" => "Alt".to_string(),
+            "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => "Ctrl".to_string(),
+            "shift" => "Shift".to_string(),
+            "super" | "meta" | "win" | "cmd" | "command" => "Win".to_string(),
+            // 主键只统一首字母：`space` → `Space`、`f12` → `F12`。
+            // 不做全大写 —— `F12` 和 `F1 2` 不是同一个键，别把拼写差异当等价。
+            _ => {
+                let lower = part.to_ascii_lowercase();
+                let mut chars = lower.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// 这个组合是不是系统独占（回退车道上注定抢不到）。
+pub fn is_system_owned(accelerator: &str) -> bool {
+    let normalized = normalize_accelerator(accelerator);
+    SYSTEM_OWNED
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(&normalized))
+}
+
+/// T-373：当前配置里、在**当前车道**下注定不会生效的组合。
+///
+/// 给设置页用的 —— 它要能在用户还没按键之前就说「这个组合在你机器上不行」。
+/// 钩子车道上没有这个概念（钩子比系统早一步吞键），所以一律返回空。
+pub fn blocked_by_system(accelerators: &[String]) -> Vec<String> {
+    if crate::shortcut_hook::is_ready() {
+        return Vec::new();
+    }
+    accelerators
+        .iter()
+        .filter(|raw| is_system_owned(raw))
+        .cloned()
+        .collect()
+}
+
+/// T-373：给配置 JSON 补上 `shortcutBlocked`（给设置页看的「哪些组合注定不生效」）。
+///
+/// 三条 `*:get-config` / `*:update-config` 通道共用一个 helper —— 形状必须一致，
+/// 否则设置页要按通道分三套判法。
+pub fn with_blocked(
+    mut value: serde_json::Value,
+    accelerators: &[String],
+) -> serde_json::Value {
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "shortcutBlocked".into(),
+            serde_json::json!(blocked_by_system(accelerators)),
+        );
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_modifier_spelling() {
+        assert_eq!(normalize_accelerator("alt + space"), "Alt+Space");
+        assert_eq!(normalize_accelerator("ALT+SPACE"), "Alt+Space");
+        assert_eq!(normalize_accelerator("Control+Alt+F12"), "Ctrl+Alt+F12");
+        // 反写不改：不合法就是不合法，归一不能把它变合法。
+        assert_eq!(normalize_accelerator("Space+Alt"), "Space+Alt");
+    }
+
+    #[test]
+    fn detects_system_owned_combinations() {
+        assert!(is_system_owned("Alt+Space"));
+        assert!(is_system_owned("alt+space"));
+        assert!(is_system_owned(" Alt + Space "));
+        assert!(is_system_owned("Alt+F4"));
+        assert!(is_system_owned("Ctrl+Escape"));
+        // 常被输入法占用的组合不是「系统独占」，不应被误杀 ——
+        // 它们注册得上注册不上由 `RegisterHotKey` 自己回答。
+        assert!(!is_system_owned("Ctrl+Shift+V"));
+        assert!(!is_system_owned("Ctrl+Alt+Space"));
+        assert!(!is_system_owned("Alt+Shift+Space"));
+    }
+
+    #[test]
+    fn system_owned_survives_as_is_when_hook_is_up() {
+        // 测试进程里钩子没装，`is_ready()` 为 false —— 这里只验「子集筛选」的正确性。
+        let list = vec![
+            "Alt+Space".to_string(),
+            "Ctrl+Shift+V".to_string(),
+            "Alt+F4".to_string(),
+        ];
+        let blocked = blocked_by_system(&list);
+        assert_eq!(blocked, vec!["Alt+Space".to_string(), "Alt+F4".to_string()]);
+    }
 }

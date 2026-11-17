@@ -137,8 +137,9 @@ pub(super) fn local_channel(
         //   - 只存不重注册 ⇒ 用户把键位从 A 改成 B，按 B 没反应、按 A 还能用；
         //   - 只存不重写自启项 ⇒ 注册表里那条命令行没变，改 `hideWindowOnLaunch`
         //     要等到下次开机才生效，而它恰恰只在下次开机才有意义。
-        "main-window:get-config" => Ok(crate::main_window_config::config_to_json(
-            &state.main_window.config(),
+        "main-window:get-config" => Ok(crate::shortcuts::with_blocked(
+            crate::main_window_config::config_to_json(&state.main_window.config()),
+            &state.main_window.config().accelerators,
         )),
         "main-window:update-config" => {
             let patch = crate::bridge::mp_to_json(args);
@@ -160,7 +161,7 @@ pub(super) fn local_channel(
             if let Some(object) = value.as_object_mut() {
                 object.insert("shortcutRegistered".into(), json!(shortcut_registered));
             }
-            Ok(value)
+            Ok(crate::shortcuts::with_blocked(value, &next.accelerators))
         }
         // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
         // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位

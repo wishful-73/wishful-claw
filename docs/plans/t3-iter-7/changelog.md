@@ -21,6 +21,25 @@
 
 ---
 
+## 14:10 T-364 `src/tauri/target` 32.84 GB → 6.89 GB：断源 + 两轮清理 + 接进打包
+
+老大 13:47「推进吧」。三刀全落地。
+
+- **A 断源** `src/tauri/Cargo.toml:142-154`：新 `[profile.dev]`，`incremental = false` + `debug = "line-tables-only"`。pdb **237.5 → 94.2 MB**；首次全量重编 cargo 侧 **1m37s**；连起两次 `dev:full` 后 `debug/.fingerprint/wishful-work-*` **3 → 3**、mtime 没动（第二次 cargo 直跑 exe 不重编）—— 这就是「不再多一份」的硬凭据。那 3 份是 bin / build-script / run-build-script 三个**不同单元**，不是分叉。
+- **B 清理脚本** `scripts/clean-cargo-junk.mjs`：默认 dry-run，`--apply` 才删，删前卡 `cargo`/`rustc` 占用；规则是「同一个 crate 的多个编译单元只留 mtime 最新的那一份」，`deps` 里同 hash 的 `.exe/.pdb/.d` 整组同留同删；`bundle/nsis` 只留当前版号。两轮真删：**4,201 项 / 25,103 MB**（6.6s）+ **1,277 项 / 2,822 MB**（1.7s）。第二轮是改 profile 引发全依赖重编后的新分叉 —— 说明「断源」不是一次性的，改动 profile/依赖后必须再清一次，这也是它得接进打包流程的理由。
+- **B 补口** `--drop-incremental`：`incremental = false` 后每个 crate 恰好只剩一份旧单元，默认规则永远够不到 —— 实测 **2,025.5 MB 死数据**，其中 `wishful_work-3i0r56mox7j3w` 1,259.6 MB（旧 profile）、`wishful_claw_shell-2npjbez9jcnly` **765.7 MB（已退役 crate，源码随 T-363 删了）**。开关语义：开增量就不许带。
+- **C 接线**：`package.json` 加 `clean:target` / `clean:target:apply` / `test:clean-target`；`build-tauri.mjs` 的 `--bundle` 收尾自动跑 `--apply --drop-incremental`（失败只提示不阻断，`--skip-clean` 可跳）；`tests/clean-cargo-junk` 断言 **33 → 39 项**（新钉「整目录丢 / 只丢增量、指纹与 deps 不跟着走」）；门禁 **85 → 86**。
+
+`npm run ci:checks` **86/86 通过**（`test:rust` 86.9s，总 150.4s）。
+
+**操作前提**：`dev:full` 用 `cargo run`，dev 壳活着 `cargo.exe` 就常驻，清理器会拒绝 `--apply` —— 实测必须「停 dev → 清 → 再起」。没给这个场景开口子，因为「cargo 在跑就不许删」是脚本最重要的安全阀。
+
+**未验**：`build:tauri:bundle` 真跑一遍（接线是读代码 + 单测，没真打)；老大真机验收。
+
+**已知残留**：`debug/wishful-claw-shell.exe`（22.0 MB）+ `.pdb`（152.2 MB），11-05 退役原型的根目录残留，无 hash 后缀不在规则内，为免规则写得太聪明（去猜「哪个 exe 还有源码」）本次不碰。
+
+---
+
 ## 12:10 T-362 文件树：点开头的归「显示隐藏文件」开关，贵的非隐藏目录维持置灰
 
 老大 11:47「根据你的推荐来推进」。一条分界线：**名字是否以 `.` 开头**。

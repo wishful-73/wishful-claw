@@ -100,6 +100,7 @@ const CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR || join(TAURI_DIR, 'target
 // 产物进不了 release/」那个坑。
 const wantNsisOnly = process.argv.includes('--nsis-only')
 const skipWorker = process.argv.includes('--skip-worker')
+const skipClean = process.argv.includes('--skip-clean')
 // --nsis-only 天然是「要安装包」，后面的签名判定与归集都由这一个标志驱动。
 const wantBundle = process.argv.includes('--bundle') || wantNsisOnly
 
@@ -722,6 +723,32 @@ if (wantBundle) {
   }
 
   log(`安装器目录：${nsisDir}`)
+
+  // ── 收尾：清掉 target 里的历史分叉（T-364）─────────────────────────────
+  //
+  // cargo 给每个编译单元一个 `<crate>-<hash>` 目录，hash 一变就多一份，而**旧的它不回收**。
+  // 实测 2026-11-17：`debug/incremental` 19.6 GB，同一个 crate 存了 5 份、每份 ≈1.2 GB；
+  // `bundle/nsis` 里 4 个旧安装包也没人删。
+  //
+  // 这里显式传 `--apply`（脚本默认 dry-run）。本次刚写的产物 mtime 最新，会被判为「留下」的
+  // 那一份，删的只是历史分叉。
+  //
+  // 不用 `run()`：它带 `shell: true`，而 node 自身路径常带空格（Program Files），
+  // 拼成命令行会被拆开。也没有把失败算成构建失败 —— 清理是附加价值，不该阻断发包。
+  //
+  // `--drop-incremental`：dev profile 已关增量编译（T-364-A），`incremental/` 里剩下的
+  // 对 cargo 全是死数据（实测 2 GB，含退役 crate 的），整目录丢。
+  if (!skipClean) {
+    log('收拾 target 历史分叉（每 crate 只留最新一份；增量目录整丢）')
+    const clean = spawnSync(
+      process.execPath,
+      [join(HERE, 'clean-cargo-junk.mjs'), '--apply', '--drop-incremental', '--target', CARGO_TARGET_DIR],
+      { stdio: 'inherit' }
+    )
+    if (clean.status !== 0) {
+      log('⚠️  清理历史分叉未完成（不影响本次产物）；可手动跑 `npm run clean:target` 查原因')
+    }
+  }
 }
 
 log(`产物已归集到 ${RELEASE_DIR}`)

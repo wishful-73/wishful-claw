@@ -124,6 +124,7 @@
 | [T-373](requirements/T-373.md) | 快捷键注册失败要能被看见（Alt+Space 弹系统菜单） | 🔧 实施完成，判据 1/2/5 真机通过，钩子车道手按待验 |
 | [T-374](requirements/T-374.md) | 快速搜索的快捷方式图标带 overlay 箭头 | ✅ 真机判据全绿（改解析 `.lnk` 目标） |
 | [T-375](requirements/T-375.md) | 插件中心市场页：弹窗放大 + 安装来源要能走 GitHub（照 dsh 的 spec 形式） | ✅ 真机判据 1~6（1120×780，`github:owner/repo` 归一化，27 条只有 repo 的也能装） |
+| [T-376](requirements/T-376.md) | 紧凑档工具跑完收起时聊天窗抖动（极简档不复现） | 🔧 取证中（先采 `scrollTop` / `scrollHeight` 序列再改） |
 
 ## 四、明确不做
 

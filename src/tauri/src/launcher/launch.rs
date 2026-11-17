@@ -36,10 +36,23 @@ pub fn launch(target: &str) -> Result<(), String> {
     if let Some(command) = target.strip_prefix(SYS_CMD_PREFIX) {
         return launch_system_command(command);
     }
+    // `shell:` 命名空间（T-358 的 UWP 条目）：不是文件系统路径，
+    // 判存在一定为假 —— 交给 `explorer.exe`，与 `SysCommand::Explorer` 同一条路。
+    if is_shell_namespace(target) {
+        return spawn_detached("explorer.exe", &[target]);
+    }
     if !Path::new(target).exists() {
         return Err(format!("目标不存在: {target}"));
     }
     shell_execute(target)
+}
+
+/// 是不是 `shell:` 命名空间目标（`shell:AppsFolder\<AUMID>` 这类）。
+///
+/// 抽成函数只为了可测：真去 `launch` 一个命名空间目标会弹 Explorer，
+/// 测试里只能断言这个判断本身。
+pub fn is_shell_namespace(target: &str) -> bool {
+    target.to_ascii_lowercase().starts_with("shell:")
 }
 
 /// `ShellExecuteW` 打开任意路径 —— 对 `.lnk` 等价于双击。
@@ -208,6 +221,16 @@ mod tests {
     fn missing_target_is_reported_before_spawn() {
         let error = launch("C:\\definitely\\not\\here.exe").unwrap_err();
         assert!(error.contains("目标不存在"), "实际: {error}");
+    }
+
+    /// T-358：UWP 目标不是文件路径，不能走「目标不存在」那条分支。
+    #[test]
+    fn shell_namespace_targets_are_recognized() {
+        assert!(is_shell_namespace(
+            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
+        assert!(is_shell_namespace("SHELL:AppsFolder\\X!App"));
+        assert!(!is_shell_namespace("C:\\Windows\\notepad.exe"));
     }
 
     /// 分流规则：只断言 [`SysCommand`] 变体，**一个进程都不起**。

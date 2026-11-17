@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::entry::AppEntry;
 use super::scan::scan_shortcuts;
 use super::settings::{SYS_CMD_PREFIX, SYSTEM_SETTINGS};
+use super::uwp::{self, UwpApp};
 use crate::launcher::config::{Config, CustomApp};
 
 /// 合并后应用列表的缓存时长。主仓 `constants.ts:19` 同值（5 分钟）。
@@ -46,7 +47,11 @@ impl Index {
     /// 合并顺序照主仓 `app-list.ts:37-108`：**历史 → 自定义 → 开始菜单 → 系统设置**。
     /// 历史在前不只是排序好看 —— 后面的 `push` 按名字和路径去重，先来的占住位置，
     /// 于是「刚用过的应用」在搜索里天然排前面。
-    pub fn entries(&self, config: &Config) -> Vec<AppEntry> {
+    ///
+    /// `data_dir` 是给 `shell:AppsFolder` 那份 24 小时缓存找地方（T-358）。
+    /// 它**不跟着 5 分钟缓存失效**：枚举一次 PowerShell 要 1~2 秒，而应用装/卸
+    /// 不需要秒级可见。
+    pub fn entries(&self, config: &Config, data_dir: &Path) -> Vec<AppEntry> {
         {
             let guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((stamp, cached)) = guard.as_ref() {
@@ -56,7 +61,8 @@ impl Index {
             }
         }
 
-        let merged = build_entries(config);
+        let uwp_apps = uwp::apps(data_dir);
+        let merged = build_entries(config, &uwp_apps);
         let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some((Instant::now(), merged.clone()));
         merged
@@ -64,7 +70,9 @@ impl Index {
 }
 
 /// 真正做合并的地方（纯函数，好测）。
-fn build_entries(config: &Config) -> Vec<AppEntry> {
+///
+/// UWP 列表由调用方传进来而不是在这里现扫：`cargo test` 不该拉起 PowerShell。
+fn build_entries(config: &Config, uwp_apps: &[UwpApp]) -> Vec<AppEntry> {
     let mut history_entries: Vec<AppEntry> = Vec::new();
     let mut rest: Vec<AppEntry> = Vec::new();
     let mut seen_names: HashSet<String> = HashSet::new();
@@ -107,6 +115,13 @@ fn build_entries(config: &Config) -> Vec<AppEntry> {
         push(&mut rest, entry);
     }
 
+    // 3.5) `shell:AppsFolder`：便签 / 计算器这类没有 `.lnk` 的内置应用（T-358）。
+    // 排在快捷方式之后、系统条目之前，与主仓 `app-list.ts` 的位置一致；
+    // 同名同路径会被上面的 `push` 去重丢掉，所以和 `.lnk` 代理重合不会出两条。
+    for app in uwp_apps {
+        push(&mut rest, AppEntry::new(&app.name, &app.path, false, false));
+    }
+
     // 4) 系统设置 / 工具。`syscmd:` 是哨兵前缀，不能当路径判存在。
     for (name, command) in SYSTEM_SETTINGS {
         push(
@@ -129,9 +144,14 @@ fn build_entries(config: &Config) -> Vec<AppEntry> {
 
 /// 启动目标是否还在。
 ///
-/// `syscmd:` 一律算存在（命令是内置表，不由文件系统决定）；其余按路径判。
+/// `syscmd:` 一律算存在（命令是内置表，不由文件系统决定）；`shell:` 命名空间同理 ——
+/// `shell:AppsFolder\<AUMID>` 不是文件路径，`Path::exists` 一定为假，照文件判会把
+/// 整批 UWP 条目在第二次读取时抹掉（T-358）。其余按路径判。
 fn launch_target_exists(path: &str) -> bool {
     if path.starts_with(SYS_CMD_PREFIX) {
+        return true;
+    }
+    if path.to_ascii_lowercase().starts_with("shell:") {
         return true;
     }
     Path::new(path).exists()
@@ -161,7 +181,7 @@ mod tests {
             }],
             ..Config::default()
         };
-        let merged = build_entries(&config);
+        let merged = build_entries(&config, &[]);
         assert_eq!(merged[0].name, "Zed");
         assert!(merged[0].is_history);
         // 系统条目按建表顺序存在于 rest 中（会被 sort 打乱位置，但一定在）。
@@ -182,29 +202,78 @@ mod tests {
             }],
             ..Config::default()
         };
-        let merged = build_entries(&config);
+        let merged = build_entries(&config, &[]);
         assert!(!merged.iter().any(|e| e.name == "Gone"));
     }
 
-    /// `syscmd:` 不能被当成路径判存在，否则整批系统条目都会消失。
+    /// `syscmd:` / `shell:` 都不能被当成路径判存在，否则整批条目都会消失。
     #[test]
     fn system_prefix_counts_as_existing() {
         assert!(launch_target_exists("syscmd:ms-settings:display"));
+        // T-358：UWP 目标不是文件路径
+        assert!(launch_target_exists(
+            "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        ));
         assert!(!launch_target_exists("C:\\definitely\\not\\here.exe"));
     }
 
+    /// T-358：UWP 条目要进合并列表，并且照常参与后续搜索。
+    #[test]
+    fn uwp_entries_are_merged() {
+        let uwp_apps = vec![UwpApp {
+            name: "便签".into(),
+            path: "shell:AppsFolder\\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App".into(),
+        }];
+        let merged = build_entries(&Config::default(), &uwp_apps);
+        let found = merged
+            .iter()
+            .find(|entry| entry.name == "便签")
+            .expect("UWP 条目必须在列表里");
+        assert!(!found.is_history);
+        assert!(!found.is_system, "UWP 是应用不是系统入口，不该带系统标");
+    }
+
+    /// 同一个应用既有 `.lnk` 又有 UWP 条目（名字相同）时只留一条。
+    #[test]
+    fn uwp_duplicates_by_name_are_dropped() {
+        let config = Config {
+            custom_apps: vec![CustomApp {
+                name: "便签".into(),
+                path: "C:\\Windows\\System32\\cmd.exe".into(),
+            }],
+            ..Config::default()
+        };
+        let uwp_apps = vec![UwpApp {
+            name: "便签".into(),
+            path: "shell:AppsFolder\\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App".into(),
+        }];
+        let merged = build_entries(&config, &uwp_apps);
+        assert_eq!(
+            merged.iter().filter(|entry| entry.name == "便签").count(),
+            1
+        );
+    }
+
     /// 缓存要能在失效后重建（`invalidate` 之后重扫能看到新条目）。
+    ///
+    /// 走完整 `Index::entries`（含 UWP 枚举），但数据目录用的是临时目录：
+    /// 不会污染真实 `~/.wishful-work[-dev]\uwp-apps.json`，也不用依赖本机装了什么。
     #[test]
     fn index_cache_can_be_invalidated() {
+        let dir = std::env::temp_dir().join(format!("wc-index-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
         let index = Index::new();
         let config = Config::default();
-        let first = index.entries(&config);
-        // 同一份配置第二次走缓存，内容一致。
-        let second = index.entries(&config);
+        let first = index.entries(&config, &dir);
+        // 第二次走 5 分钟缓存，内容一致。
+        let second = index.entries(&config, &dir);
         assert_eq!(first.len(), second.len());
         index.invalidate();
-        let third = index.entries(&config);
+        let third = index.entries(&config, &dir);
         assert_eq!(first.len(), third.len());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 最近使用最多 8 条。

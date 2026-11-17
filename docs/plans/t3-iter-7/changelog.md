@@ -21,7 +21,52 @@
 
 ---
 
-## 09:40 T-356 把 workbuddy 自动签到按方案 A 装回 Rust 壳
+## 10:12 T-357 / T-358 落地：条目图标 + `shell:AppsFolder` 枚举，dev 真机实证
+
+两条一锅做完，因为它们动的是同一段链条（索引 → JSON → 渲染）。
+
+**T-357（图标）**：`launcher/icons.rs` 拆出按尺寸取图标的路，`launcher:search` / `get-recent` 统一走 `to_json_list_with_icons`；`syscmd:` 与 `shell:AppsFolder\` 两种目标不取（前者是命令不是文件，后者 `SHGetFileInfoW` 解析不了命名空间路径）。顺手删掉了没人再调的 `to_json_list` —— 它一直是 `dead_code` 警告，编译不干净。
+
+**T-358（UWP）**：新增 `launcher/index/uwp.rs`，PowerShell 枚举 `shell:AppsFolder` → **落 UTF-8 文件**（不读管道，主仓就是栽在 GBK 上两轮）→ Rust 读字节解析 → 24h 文件缓存 `uwp-apps.json`。合并顺序插在快捷方式之后、`syscmd:` 之前；`shell:` 目标在 `launch()` 里走 `explorer.exe`，在 `launch_target_exists` 里算存在（否则历史里的 UWP 条目会被当死项抹掉）。
+
+真机（dev 壳 + CDP 直调 `launcher:search`）结果：
+
+- 枚举 **108 条**，缓存落在 `~/.wishful-work-dev/uwp-apps.json`；
+- 「便笺」「bianjian」「计算器」「jisuanqi」「截图工具」「jietu」全部命中，路径是 `shell:AppsFolder\...`；
+- `launcher:launch` 真拉起计算器（`CalculatorApp` 进程出现，验完已关）；再搜「计算器」带 `*` 历史标并排最前；
+- 「微信」两条都带真实图标，「显示设置」仍是首字母方块（按设计）。
+
+**真机才暴露的一个缺口**：AppsFolder 里还摆着大批桌面应用，连卸载器都在，路径是**已知文件夹 GUID 相对路径**（`{6D809377-...}\Tencent\Weixin\Uninstall.exe`）
+—— 既判不出存在，也打不开，搜出来点一下只会弹「目标不存在」。已在解析层加 `is_launchable` 过滤（`shell:` 放行，其余要求文件真存在），复测「卸载微信」从 2 条变 0 条、「微信」从 4 条变 2 条。
+
+判据与边界写进两张需求单的新章节。`cargo test` 540 通过、无警告。
+
+---
+
+## 09:55 T-357 / T-358 快速搜索缺两样：条目图标、Windows 内置应用
+
+老大 09:51：「搜索的项没有图片，以及需要搜索系统内置的功能这些，具体可以去查看历史的需求登记」。去翻历史，两条都能找到当时的登记：
+
+- **T-357（图标）**：T-175 §8 明确写过「首字母占位先上，图标留后续」—— 不是坏了，是当时推后。链路断在最后一段：`launcher/main.tsx:299` 的 `iconDataUrl` 读取与 `:302` 的回消都在，而后端 `index/entry.rs:44` `to_json` 从来不填这个字段。
+- **T-358（UWP）**：T-175 §8、`launcher/index/mod.rs:25` 当年判「不做」，理由写的是「UWP 应用在开始菜单里几乎都有 `.lnk` 代理」。**对上便签这类就不成立**——主仓 `iter-17` §8 就是为此做的，还踩出两个坑（`GetDetailsOf($item,2)` 为空要退第 0 列、管道输出实际是 GBK）。
+
+两张单已登记并写清修法与不做的边界。T-358 明确把 UWP 图标挡在外面：先让它能搜到、能启动，图标那半要 `IShellItemImageFactory`，主仓为此写了内联 C# 还踩了 alpha 黑底两轮。
+
+---
+
+## 09:52 T-338 真机通过，但上一版根因是错的
+
+老大 09:45 「还是只录入了一个空格」—— 上一版把根因定在「`start_capture` 释放了 `Alt` 却未记入集合」，那个洞是真的，但**不负责这个现象**：老大的动作是「点修改 → 再按 `Alt+空格`」，这个顺序下 `preheld` 本来就是空的。
+
+真根因：`WH_KEYBOARD_LL` 对修饰键报的是**左右键版**（左 Alt = `0xA4`），而我们 `is_modifier` 只认通用码 `0x12`。于是按 `Alt` 那一下被当成主键收了尾：录出 `vk164`（渲染层按 `/\+vk\d+$/` 丢掉）、捕获模式当场关掉，紧接着的 `Space` 落到页面级兜底 —— 而系统层从没看到过 Alt（DOWN 被吞），`event.altKey` 自然是 false ⇒ 只有 `Space`。四个现象全对上：不弹菜单、只录到空格、首下无反应、一次就退出捕获。
+
+修法：`normalize_modifier()` 把 `0xA0~0xA5` 折成通用码，`is_modifier` / 捕获入集合 / UP 划掉三处都折；`preheld_modifiers` 改成「通用码 + 左右键版都探」。另在 `shortcuts.rs` 落一行 `[shortcut] 捕获结果：…` —— 这件事连着两轮只能靠老大口述现象，先把事实存下来。
+
+真机：`logs/2026-11-17.log:117` `捕获结果：Alt+Space（cancel=false）`，老大 09:51 「快捷键已经可以了」。
+
+---
+
+
 
 裁定按 A（用户 09:25）。新增 `src/tauri/src/workbuddy_checkin.rs`（455 行）+ `workbuddy_checkin/tests.rs`（125 行，体量门禁所以拆开，同 `cron/` 惯例）：
 

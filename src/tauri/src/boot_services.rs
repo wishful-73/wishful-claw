@@ -31,6 +31,7 @@ use crate::memory_organization;
 use crate::notify;
 use crate::shortcuts;
 use crate::sidecar;
+use crate::workbuddy_checkin;
 
 pub fn start(app: &tauri::App, is_dev: bool, hidden_start: bool) {
 // sidecar 推的事件要靠它转给渲染层（`sidecar.rs::dispatch_incoming`）。
@@ -69,6 +70,11 @@ if let Some(state) = app.try_state::<AppState>() {
         Arc::clone(&state.worker),
         Arc::clone(&state.cron),
     );
+
+    // T-356：workbuddy 每日签到。已丢失过一次（Electron 拔除时随 `src/main/`
+    // 一起消失），这次挂在壳里、与 provider 存储同源。
+    // 读不到 provider 时它自己会安静退出，不需要先探测数据目录。
+    workbuddy_checkin::install(state.data_dir.clone());
 
     // T-191：sidecar 空闲回收。槽里那个 Node 进程实测 60–100 MB，
     // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为

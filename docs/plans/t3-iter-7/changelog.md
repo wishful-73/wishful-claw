@@ -21,6 +21,44 @@
 
 ---
 
+## 09:40 T-356 把 workbuddy 自动签到按方案 A 装回 Rust 壳
+
+裁定按 A（用户 09:25）。新增 `src/tauri/src/workbuddy_checkin.rs`（455 行）+ `workbuddy_checkin/tests.rs`（125 行，体量门禁所以拆开，同 `cron/` 惯例）：
+
+- **口径照搬 2026-10-23**：北京 08:00 后按日期错开 1~10 分钟、一天一次、失败不重试、先续期再签到、状态落 `workbuddy-checkin.json` 的 `lastAttemptDate`；
+- 首跳立即执行（等价原 `whenReady` 后先判一次），之后每分钟一跳；
+- 挂载点 `boot_services.rs`，与其它后台循环同处；
+- provider 读取复用 `bridge::{read_provider_store, provider_file, read_provider_file}` —— **不走 `write_provider_store`**，那是整库重写，会跟渲染层抢写。
+
+两处刻意与原文不同：状态写盘走**临时文件 + rename**（半截文件会让「今天签过没」永远判错）；**落盘失败就不请求**（原实现写失败仍会请求，等于每分钟重打一遍）。
+
+顺带修掉原仓 `review_report.md` 第 48 条点名过的那个真缺陷：`ProviderAuthPanel.tsx` 的开关原来把整个 `oauth` 回写，会用旧 token 覆盖后台刚续期的新 token（用户被动掉登录）；现在改成从 store 取最新 provider 再合并。
+
+验证：`cargo test t356_` 11/11、`ci:checks` 84/84（含 `test:rust`）、`npm test` 127/127（带 C#）。
+
+**真机（dev 壳，09:37 启）**：`logs/2026-11-17.log:15` 出现 `[workbuddy-checkin] 调度器已安装`，+120s 无崩溃。判据 1「不触发」实测成立 —— dev 里 `provider-workbuddy.json` 只有 `builtinId` 没有 token，所以一个请求都不发（日志里没有任何签到行）。另外顺手验了升级路径：那个目录里还躺着 Electron 时代的 `workbuddy-checkin.json`（`lastAttemptDate: 2026-11-04`），新代码读得动，不会因为换壳重签一次。真发请求（判据 2/3/4）要等 dev 里登录一个 workbuddy 账号再观察 —— 纯函数层已由 11 条断言覆盖。
+
+---
+
+## 09:07 T-356 workbuddy 自动签到：不是没做，是「换壳时被整棵删掉」
+
+用户报「自动签到没生效」，并指出主仓早有此功能。考古结果：
+
+- 原文件 `src/main/lib/workbuddy-checkin-scheduler.ts`（~300 行）由 `bbd99db`（重建仓库，含主仓全量源码）带入；
+- **`95eca6b`「T-170/T-171: Electron 连根拔除」把整个 `src/main/` 删掉，调度器随之消失**；
+- `e50ad9c`（T-298）还原授权链时只还原了渲染端起那 8 个文件，主进程那半漏了；
+- 于是现在：UI 开关在（还默认显示为开）、签到接口在、语言包文案「应用运行时每天自动领一次」也在，**就没人执行**。
+
+口径 2026-10-23 已定（原文注释照录）：北京 08:00 后触发 + 按日期做种随机错开 1~10 分钟；一天一次；**失败不重试**；启动即判一次 + 每分钟 tick；**先续期再签到**（token 小时级，整夜挂着 8:00 必 401）；状态落 `workbuddy-checkin.json` 的 `lastAttemptDate`；先落盘再请求。
+
+所以我第一版写的「三个待裁定点」是伪问题 —— 真正要裁的只有**落点**：推荐 **A. Rust 壳内**（provider 数据本就归 `bridge/provider_store.rs`，签到要回写续期后的 token，唯一权威副本在 Rust，放 Node 侧等于再造一个写者），而不是搬回 sidecar。
+
+附带抓到一个真缺陷：原仓 `review_report.md` 第 48 条警告的「整块回写 `oauth` 会用旧 token 覆盖新 token、用户被动掉登录」，在我们 `ProviderAuthPanel.tsx:286` **一字不差地还在**。现在没后台续期所以看不出来，补上续期那天就会真的掉登录。
+
+同时把「**dev 壳就是真机**」写进 plan.md 与 `manual-verification.md`：A~F 节先起 dev 验，只有 G 节（安装器）必须用正式包。
+
+---
+
 ---
 
 ## 09:15 T-355 T-344 那道兜底遇到 CRLF 的 `oldText` 完全失效

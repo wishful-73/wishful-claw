@@ -5,6 +5,23 @@
 
 ---
 
+## 17:40 T-297 执行面实施＋真机验证：7 条绿，2 条红把两个真缺口顶出来了
+
+执行面 8 处落点全部写完（Cordis 运行时、方法表、sidecar 接线、reverse.rs 真转发、bridge/Discovery/Executor/ToolProvider 四层）。
+校验：`dotnet build` 0 警 0 错、`typecheck:node`/`web` 干净、`check:rust` 过、`ci:checks` **86/86**。
+真机手段：dev 数据目录里直接装**上游真实 npm 包**（`@deepseek-ai/dsh-tool-todo` + `dsh-tool-fs`），
+esbuild 打 CJS 探针直接调 handler（等价壳内 `use_capability` 那条路），证据写进 T-297 §九。
+
+**判据 1/2/3/5/6/8/9 过，4/7 代价是两条新单：**
+
+- **T-367**：`state.sections` 只写不读 —— `systemPrompt` 片段收集了却进不了请求。
+- **T-368**：插件缺 inject 服务时 cordis  `fiber.state === 0`（pending），不报错、不出工具、`errors` 也空。
+
+**判据定成可判定事实而不是「跑通了」，才是这轮真正的收获。** 两条红都不影响工具调用，
+只看「能调通」的验收一定把它们放过去 —— 它们分别属于「收集了但没出口」和「该报的错没报」。
+
+**执行面剩余工作就这两条**，做完判据 1~9 才算完整。市场面（判据 10~13）未开始。
+
 ## 16:05 T-366 验收清算：19 条「待真机」是收尾漏的回写，不是漏的验收
 
 **开这个迭代时我以为是 19 条没验，翻完发现是验了没写。**

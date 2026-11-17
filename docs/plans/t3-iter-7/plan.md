@@ -55,6 +55,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-352](requirements/T-352.md) | Grep / Glob 自限按**字符**（64K）、工具输出总闸按**字节**（32K）：中文密集匹配实际 96KB 却被上层从中间砍，Grep 的 truncated 提示根本不出现 | ✅ 已修（231 条断言；真机待下个包） |
 | [T-353](requirements/T-353.md) | 记忆工具参数边界静默：`memory_search limit:0` 回「No matching」（实为 FTS 层直接判空）、`limit>50` 静默 clamp；`memory_update` 的 `priority`/`status` enum 一条不查，`status:"archived"` 进库后默认搜不到、召回被降权，回执却说 updated successfully | ✅ 已修（243 条断言；真机待下个包） |
 | [T-354](requirements/T-354.md) | `Bash` 的 `cwd` 不存在时静默换目录（`Directory.Exists` 被当过滤条件用）：命令跑在会话工作目录里，回执 `exitCode:0`；违反 `PathBoundary` 自己写的「绝不静默回退」 | ✅ 已修（249 条断言；真机待下个包） |
+| [T-355](requirements/T-355.md) | T-344 那道「只差行尾空白」的兜底遇到 CRLF 的 `oldText` 完全失效：`TrimEnd` 只剥空格与 Tab、不剥 `\r`，而内容侧已被 `Fold` 剥过；同层的剥行号兜底却是先折叠再比 | ✅ 已修（259 条断言；真机待下个包） |
 
 ## 三、主线
 

@@ -21,6 +21,31 @@
 
 ---
 
+---
+
+## 09:15 T-355 T-344 那道兜底遇到 CRLF 的 `oldText` 完全失效
+
+`TrailingSpaceMatch.FindUnique(foldedContent, oldString, …)` 收到两样**不在同一坐标系**的东西：
+`foldedContent` 已被 `Fold` 剥掉 `\r`，而 `oldString` 是模型原样给的。
+
+`TrimEnd` 只剥 `' '` 和 `'\t'`，不剥 `'\r'` —— oldText 走 CRLF 时每行都比折叠后的内容多
+一个 `\r`，整行比较恒不相等，T-344 那道兜底一次都命不中，报的还是
+`String to replace not found in file.`。
+
+而**同一层的剥行号兜底**（`FileEditTool.cs:229`）是先把候选折叠再比的
+（`LineEndingAware.Fold(candidate.Text, out _)`）—— 两条兜底坐标系不一致，就是成因。
+
+修法：`TrimEnd` 把 `'\r'` 一起剥。`\r` 在折叠视图里不可能属于内容，不会吃掉真实差异
+（`#t355-3` 缩进错了仍报错、`#t355-4` 不唯一仍说 not unique）。
+
+### 验证
+
+- `FileRevision regression checks passed: 259`（249 + `T355Suites.cs` 10 条；修前 `#t355-1` 红）
+- T-344 既有 19 条一条没退化
+- `npm test` 127/127；`npm run ci:checks` 84/84
+
+真机待下个包。
+
 ## 08:50 T-354 `Bash` 的 `cwd` 不存在时静默换目录
 
 `ShellExecuteTool.Helpers.cs` 原第 25 行把 `Directory.Exists` 当**过滤条件**用：

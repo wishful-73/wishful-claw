@@ -47,6 +47,7 @@ internal static partial class Program
         RunGrepByteBudgetSuite(root);
         RunMemoryArgsSuite(root);
         RunShellCwdSuite(root);
+        RunTrailingSpaceCrlfSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

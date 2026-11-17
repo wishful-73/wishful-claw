@@ -165,10 +165,22 @@ internal static class TrailingSpaceMatch
         return result;
     }
 
+    /// <summary>
+    /// T-355：除了 `' '` / `'\t'`，还要剥掉行尾的 `'\r'`。
+    ///
+    /// 原因：进来的两样东西不在同一个坐标系里 —— <c>foldedContent</c> 已经被
+    /// <see cref="LineEndingAware.Fold"/> 剥掉 `\r`（只剩 `\n`），而 <c>oldText</c> 是模型
+    /// 原样给的。oldText 走 CRLF 时，每行都比内容多一个 `\r`，整行比较恒不相等，
+    /// T-344 那道兜底就一次都命不中，报的还是「not found」。
+    ///
+    /// 同一层的剥行号兜底（<see cref="LineNumberPrefix"/>）是先把候选折叠再比的，
+    /// 行尾空白这条之前没折 —— 两条兜底坐标系不一致就是这个 bug。
+    /// `\r` 在折叠视图里不可能属于内容，剥掉它不会把任何真实差异吃掉。
+    /// </summary>
     private static string TrimEnd(string value)
     {
         var end = value.Length;
-        while (end > 0 && (value[end - 1] == ' ' || value[end - 1] == '\t'))
+        while (end > 0 && value[end - 1] is ' ' or '\t' or '\r')
         {
             end--;
         }

@@ -5,6 +5,31 @@
 
 ---
 
+## 19:27 T-376 紧凑档收起抖动：过程块两个分支合并成一个折叠面板
+
+**先取证，再动手**（dev 实机 1440×940，紧凑档）：
+
+- rAF 采样外层滚动容器 58s / 3470 帧：`scrollHeight` 整段**只变了 4 次** —— `+413 / +249 / −227 / −100`，
+  而且每条都满足 `Δst == Δsh`。**贴底跟随是精确的，不存在 `scrollTop` 回跳或离底穿越 0**。
+  ⇒ 抖不是跟随策略的问题，是**高度本身在一帧内跳几百 px**。
+- 20Hz 采样 DOM 里带 inline `transition` 的 div（即 `CollapsibleHeightPanel` 实体）：**全程 0 个**。
+  ⇒ 那两次收缩根本没经过 0.2s 高度过渡。
+- 根因坐实于 `execution-process-block.tsx`：`:68-74` 流式态直接把 `children` 裸渲染（无面板），
+  `:76-107` 完成态才换成「汇总按钮 + 面板」。面板到完成态才第一次 mount、初始 height 0，
+  「展开→收起」是**组件替换**而不是折叠，掉的那 227 / 100 px 就是它。
+
+**改法（方案 A）**：合并两分支，只让 header 条件渲染，内容**始终**由同一个 `CollapsibleHeightPanel`
+承载 —— 结束时 `expanded` 变 false，面板从当前像素高度过渡到 0（Closing 分支先锁 `measured` px）。
+流式态视觉不变：header / 左边框 / 70vh 封顶仍按 `!isStreaming` 挂。
+
+**验证**：同一会话、同一 prompt 重跑，最大单帧收缩 **−305 → −50**，收缩事件数 3 → 2。
+`+413` 的**展开**仍是单帧（`CollapsibleHeightPanel` 的 open 分支写 `height: auto`，0→auto 不可过渡）——
+那是面板自身的既有行为、影响四个调用方，不在本单范围，已记在 §八。
+
+`npm run typecheck:web` 干净；`npm run ci:checks` **86/86**。
+
+---
+
 ## 18:53 T-375 插件中心：弹窗放大到 1120×780，安装来源支持 GitHub / tarball
 
 **窄的根因**：`ui/dialog.tsx:56` 的 `DialogContent` 基础样式带 `sm:max-w-lg`（512px）。我们原来写的是

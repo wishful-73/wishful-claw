@@ -66,6 +66,8 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-359](requirements/T-359.md) | 终止的终端每进一次就弹 toast（T-331 的提示半截）：改成**选项卡图标/状态点变红**，不再提示 | ✅ 已修（dev CDP 实测：toast 恒 0、终止点 red-500、45 条断言） |
 | [T-360](requirements/T-360.md) | 同一会话出**两条同 id** 的 tab（`terminal:created` 与 `createTab` 抢着加，前者按 `local-agent` 记）：退出时 `find` 到 `local-agent` 判「即关」，把用户自己那条 `local` 一并删掉，停靠栏又自动补一个新空白终端 | ✅ 已修（`upsertTab` + 全 kind 判生死；dev 实测：一条 local、kill 后保留变红、无新终端；45 条断言） |
 | [T-361](requirements/T-361.md) | 升级后免费对话要重新登录：T-249 把 pane 的 WebView2 UDF 从 `%LOCALAPPDATA%\com.wishfulwork.desktop` 换成 `<data_dir>/webview`，**旧目录里的登录态没搬**（旧目录最后写 cookie 是 11-11 09:34，比那次提交早 18 分钟） | ✅ 已修（目标 profile 全新时整份接管 Cookies/LocalStorage/IndexedDB，已占用一律不碰；7 条 Rust 断言 + 空数据目录真机验） |
+| [T-362](requirements/T-362.md) | 文件树点隐藏文件夹展不开：`list-dir` 不过滤任何条目，而 `IGNORED_DIRS` 命中的目录被 `onClick` 分流去开预览（`tree-item.tsx:122`）⇒ 点展开弹预览、显示个「1」，右键还少半屏；且 `.git` 点不开、`.wishful-work` 点得开，同为隐藏目录行为不一致 | 📝 已登记 · 待实施（要「显示隐藏文件」勾选，默认不勾） |
+| [T-363](requirements/T-363.md) | 换壳原型 `experiments/` 早该退役：换壳已完事（跑的就是 `src/tauri/`），结论已落 S-306/S-295；另 `out/` 是 Electron 时代的构建输出（Electron 壳已移除） | ✅ 已完成（`git rm` 65 文件 + 删 1.6 MB；含 target 共腾 ~2.39 GB；`out/` 31.6 MB；文档引用全部改写 + 归档快照不改） |
 
 ## 三、主线
 

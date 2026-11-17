@@ -30,7 +30,6 @@ wishful-work/
 ├── resources/                            # es / sidecar / worker 等随包资源
 ├── scripts/                              # 构建、探针、守卫脚本
 ├── tests/                                # 各功能的自检程序
-├── experiments/                          # 早期壳实验（avalonia-shell / tauri-shell，不参与构建）
 └── docs/
 ```
 

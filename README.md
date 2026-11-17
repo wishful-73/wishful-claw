@@ -23,8 +23,7 @@
 | `src/shared/` | 前后端共用类型与常量 |
 | `tests/` | 测试套件（TS 与 C# 两套） |
 | `src/tauri/` | **完整 Rust 壳（Tauri 2）**：多窗口、反向请求、worker 拉起、renderer 注入 shim |
-| `experiments/tauri-shell/` | 最早的样张：多 webview / HMR / 浮层 airspace 六项验证 + `.probe` 诊断脚本 |
-| `experiments/avalonia-shell/` | Avalonia 原型（**已否决**，存档保留，数据见 `docs/plans/`） |
+| ~~`experiments/`~~ | **2026-11-17 退役**：换壳原型（`tauri-shell` / `avalonia-shell`）源码已删。结论与实测数据见 [S-306](docs/archive/main-repo/S-306-tauri-shell.md) 与 [S-295](docs/archive/main-repo/plans/iter-v3-5/requirements/S-295.md) |
 | `docs/` | 全部需求与迭代文档（本仓 `T-xxx`；主仓历史在 `docs/archive/`） |
 | `scripts/` | 构建、测试、打包、发布脚本 |
 
@@ -65,7 +64,7 @@ npx vite --config electron.vite.config.ts
 
 **方向可行、无阻断项**，但**没产品化**，也没做完端到端验收。
 
-已经验过的六项（2026-11-03）：多 webview 独立导航 / eval / IPC / 增删、React HMR 零重写、壳体积 3.26 MB、内存空窗 292~347 MB、迁移清单。**一个硬结论**：浮层必须用原生窗口，HTML 浮层会被 WebView2 整块遮住（`experiments/tauri-shell/src/overlay.rs` 就是这条的解法）。
+已经验过的六项（2026-11-03）：多 webview 独立导航 / eval / IPC / 增删、React HMR 零重写、壳体积 3.26 MB、内存空窗 292~347 MB、迁移清单。**一个硬结论**：浮层必须用原生窗口，HTML 浮层会被 WebView2 整块遮住（该解法现由 `src/tauri/src/overlay_window.rs` 实现；取证原型 `experiments/tauri-shell/` 已于 2026-11-17 退役删除）。
 
 收益口径要认清：
 
@@ -87,7 +86,7 @@ npx vite --config electron.vite.config.ts
 ## 硬约束
 
 1. **不碰主仓**：主仓的 Electron 生产构建、`package.json` 的 `build` / `dist` / `pack`、版本号、生产数据目录（`~/.wishful-claw`），一律不动。
-2. **构建产物不入库**：`node_modules/`、`out/`、`release/`、`target/`、`gen/schemas/`、`bin/`、`obj/` 都在 `.gitignore` 里。
+2. **构建产物不入库**：`node_modules/`、`release/`、`target/`、`gen/schemas/`、`bin/`、`obj/` 都在 `.gitignore` 里。
 3. **私有仓**：里面是探索中的东西，不是成品。
 
 ## 沿革

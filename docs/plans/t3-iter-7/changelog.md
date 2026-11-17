@@ -21,6 +21,36 @@
 
 ---
 
+## 11:55 T-363 退役 `experiments/` + 清 `out/`：换壳原型进历史，引用全部改写
+
+**“选 C”，连带 `out/`** —— 换壳早就完事（现在跑的就是 `src/tauri/`），两份结论 `docs/archive/main-repo/S-306-tauri-shell.md`、`.../iter-v3-5/requirements/S-295.md` 里的数与截图都还在，源码继续留着只是历史灰尘。
+
+**做了什么**
+- `git rm -r experiments/`：**65 个跟踪文件**删除（历史里随时取回）；连本轮之前删掉的 `experiments/tauri-shell/target/`（2,352 MB）共腾 **~2.39 GB**。
+- `out/` 直接删：**31.6 MB / 143 文件，0 个被跟踪** —— Electron 时代的构建输出，壳已在 T-170 之后移除。
+- 引用不悬空：`README.md:26-27` 两行合成一行「已退役」、`README.md:68` 浮层硬结论改指 `src/tauri/src/overlay_window.rs`、`docs/project-structure.md:33` 删行、审计表 `:716` 划掉并注「已清理」、`T-329.md:204` 实验装置名后注退役、`.gitignore:129-141` 整段 `experiments/**` 规则删掉。
+- 两份结论文档标题下各加一行**退役横幅**（引用的原型路径已不存在，结论以本文为准）。
+- **故意不改**当时快照：`docs/archive/snapshots/project-baseline-2026-11-06.md`、`project-overview-2026-11-07.md`、`t3-iter-6/dev-feedback.md` —— 改它等于篡改历史。
+
+**验证**：`experiments/`、`out/` 均 `Test-Path` False；`git status` 65 项 `D`；`npm run ci:checks` **84/84 通过**（125.8s，含 mojibake 2984 文件、typecheck 41.1s、rust 105.4s）。零代码改动，不动 `src/host/`（那是另一条线）、不动 `release/` 与 `build/`。
+
+---
+
+## 11:36 T-362 文件树：隐藏目录点开变成「弹预览」，登记「显示隐藏文件」开关
+
+老大报「隐藏文件夹点击展开结果只显示了个 1」。翻代码，根因不是隐藏过滤写错，而是**根本没有隐藏这个概念**：
+`fs:list-dir`（`src/tauri/src/fs/basic.rs:92`）不过滤任何条目，隐藏项照列；而 `IGNORED_DIRS` 命中的目录在
+`tree-item.tsx:122` 被分流去 `onPreview` 而不是 `onToggle` ⇒ 点展开就弹预览面板（把目录当文件读，那个「1」从这儿来），
+箭头永远不转，右键菜单还少半屏。而且口径不一致：`.git` 在名单里点不开，`.wishful-work` 不在名单里点得开。
+
+**只登记，没动代码**（老大的要求是先登记再推进）。需求：文件树顶部加「显示隐藏文件」勾选，默认不勾 =
+以 `.` 开头的条目一律不列；勾上则一律列出且可展开。修法分两刀：刀一加开关 + 统一口径（渲染层过滤，
+不动 IPC 契约 —— `fs:list-dir` 还有 `project-archive-helpers` 等其它消费者）；刀二把 `IGNORED_DIRS` 里
+「隐藏且便宜」（`.git`/`.idea`/`.vscode`）和「不隐藏但很贵」（`node_modules`/`target`/`dist`）拆开，
+**推荐**：隐藏项勾选后一律可展开，非隐藏的黑名单维持现状 —— 这条待老大裁定。
+
+---
+
 ## 11:4x T-361 升级丢登录态：换 UDF 路径时没搬旧 profile，现在补上「全新才接管」
 
 老大报「装完新版本免费对话让重新登录，安装位置没变」。安装位置没变 ⇒ 变的是**浏览器 profile 的位置**：

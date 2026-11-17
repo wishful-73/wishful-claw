@@ -713,7 +713,7 @@ managed 10.2 MB  ·  heap 5.8 MB  ·  LOH 1.6 MB  ·  frag 3.1 MB  ·  sessions 
 | # | 问题 | 影响 |
 |---|---|---|
 | 1 | `src/host`（63 个 TS / 11 657 行）是 Electron 主进程遗留 | 只被 sidecar 复用，无壳入口。属于「半退场」，容易误读 |
-| 2 | `experiments/` 下有 `avalonia-shell` / `tauri-shell` | 历史试作，确认无用该删 |
+| 2 | ~~`experiments/` 下有 `avalonia-shell` / `tauri-shell`~~ | **已清理（2026-11-17，T-363）**：源码退役删除，实测数据与结论留在 `docs/archive/main-repo/S-306-tauri-shell.md` / `plans/iter-v3-5/requirements/S-295.md` |
 | 3 | `scripts/probes/ipc-main-coverage.mjs` 指向已删的 `src/main` | 跑就 ENOENT |
 | 4 | `window-api.d.ts:11` 注释说「Tauri 壳下 window.electron 不存在，是潜在崩溃点」 | **过期**，实测由 shim 注入可用 |
 | 5 | `docs/` 下 14 个 md 有重叠，`tauri-parity-audit.md` 数字已过时 | 见本文 §7 |

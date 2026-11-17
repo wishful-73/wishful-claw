@@ -56,9 +56,12 @@ interface HarvestedTool extends ExtensionRuntimeTool {
   execute?: (args: Record<string, unknown>, exec: unknown) => unknown
 }
 
-/** Cordis 的 fiber 只需要「能关」。 */
+/** Cordis 的 fiber 只需要「能关」；state / inject 用于 T-368 的 pending 识别。 */
 interface FiberLike {
   dispose: () => Promise<void> | void
+  /** 0 = pending（inject 缺服务，等不到就不动），2 = 已生效（实测值）。 */
+  state?: number
+  inject?: unknown
 }
 
 /** 我们只用到 Context 的这两个面，其余一概不碰。 */
@@ -92,6 +95,29 @@ export function extensionDirectory(id: string): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+const FIBER_PENDING = 0
+
+/**
+ * T-368：算出「插件声明要、但宿主没提供」的服务名。
+ *
+ * cordis 在 inject 缺服务时不抛 —— `await ctx.plugin()` 正常返回，fiber 停在 pending，
+ * 于是不报错、不出工具、`errors` 也空，外观与「这插件本来就没工具」一模一样。
+ *
+ * 判据故意收窄成「pending **且** 找得出缺失项」：将来 cordis 添了别的状态值，
+ * 这里不会跟着误报；而 inject 写成对象形态（`{fs: null}`，dsh-tool-fs 就是）也认得。
+ */
+function pendingServices(fiber: unknown, provided: readonly string[]): string[] {
+  const target = fiber as { state?: unknown; inject?: unknown } | null | undefined
+  if (target?.state !== FIBER_PENDING) return []
+  const inject = target.inject
+  const names = Array.isArray(inject)
+    ? inject.filter((name): name is string => typeof name === 'string')
+    : inject && typeof inject === 'object'
+      ? Object.keys(inject)
+      : []
+  return names.filter((name) => !provided.includes(name))
 }
 
 /**
@@ -217,6 +243,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     })
 
     const harvested: HarvestedTool[] = []
+    // 宿主实际提供的服务名。T-368：cordis 的 inject 缺服务时不报错、只停在 pending，
+    // 所以错误信息要靠这张表算差集 —— 将来加服务（比如裁定点 2 的带沙箱 fs）
+    // 只需在下面 provide 处添一行，报错文案自动跟上，不用维护第二张清单。
+    const provided = ['tools', 'sessionProjections', 'systemPrompt']
     ctx.provide('tools', {
       register: (definition: unknown): (() => void) => {
         harvested.push(definition as HarvestedTool)
@@ -252,7 +282,25 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       const config = tool.config ?? manifest.config ?? {}
       const fiber = await ctx.plugin(mod, config)
       if (fiber && typeof fiber.dispose === 'function') state.fibers.push(fiber)
+      // T-368：inject 的服务不齐时 cordis 不抛，`await ctx.plugin()` 正常返回，
+      // fiber 停在 pending（实测 state === 0，服务齐全时为 2）。
+      // 不抢上游的语义（服务可能稍后才到），只把「等不到」如实转述 —— 否则
+      // 不报错、不出工具、errors 也空，外观与「这个插件本来就没工具」一模一样。
+      const pending = pendingServices(fiber, provided)
+      if (pending.length > 0) {
+        state.error = `插件 ${spec} 依赖未提供的服务：${pending.join(', ')}（宿主只提供 ${provided.join('/')}）`
+        process.stderr.write(`[extension] ${id} 加载失败: ${state.error}\n`)
+        return state
+      }
       logInfo('main', `[extension] ${id} 载入 ${spec}，累计收割 ${harvested.length} 个工具`)
+    }
+
+    // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。
+    // 与上面的 pending 分开报：一个是「缺服务」，一个是「装了但没东西」，用户看到的处置不一样。
+    if (harvested.length === 0) {
+      state.error = `插件 ${[...loadedModules].join(', ')} 加载成功但没注册任何工具`
+      process.stderr.write(`[extension] ${id} 加载失败: ${state.error}\n`)
+      return state
     }
 
     for (const tool of harvested) {

@@ -101,6 +101,8 @@ scripts/*
 # 必须入库 —— 只在本地存在等于没固化。
 !scripts/cargo-sandbox.mjs
 !scripts/check-exe-lock.mjs
+# T-364：target 历史分叉清理（打包末尾自动跑）
+!scripts/clean-cargo-junk.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。
@@ -126,21 +128,7 @@ electron.vite.config.*.mjs
 .wishful-work-dev/*
 .workbuddy-ai/*
 
-# experiments/ 下的原型：源码入库（不然老大拉不到、数字也复现不了），构建产物不入库
-experiments/**/bin/
-experiments/**/obj/
-experiments/**/publish-aot/
-experiments/**/.probe/
-# 例外：tauri 样张的 .probe 是**证据本身**（截图 + 内存采样 + 屏幕捕获脚本），
-# 六项验收的数字都从这里面出来，不入库等于把数据丢了。
-!experiments/tauri-shell/.probe/
-!experiments/tauri-shell/.probe/*.ps1
-!experiments/tauri-shell/.probe/*.cmd
-!experiments/tauri-shell/.probe/*.png
-!experiments/tauri-shell/.probe/*.txt
-!experiments/tauri-shell/.probe/*.csv
-
-# Rust / Tauri 壳（`src/tauri/`、`experiments/tauri-shell/`）：
+# Rust / Tauri 壳（`src/tauri/`）：
 # `target/` 是 cargo 产物（本机实测 3.6 GB / 单壳），`gen/schemas/` 是 tauri CLI 自动生成的 ACL
 # schema（`cargo build` / `tauri dev` 会重新生成）。两者都不入库。
 **/target/

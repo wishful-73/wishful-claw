@@ -8,7 +8,8 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import {
   countTabsForSession,
   removeTabAndPickActive,
-  shouldCloseTabOnExit,
+  shouldCloseTabsOnExit,
+  upsertTab,
   type TerminalTabKind
 } from '@renderer/stores/terminal-tab-lifecycle'
 
@@ -26,6 +27,12 @@ export interface TerminalTab {
   cwd: string
   status: 'running' | 'exited' | 'error'
   exitCode?: number
+  /**
+   * T-359：PTY 已经死了，但 `terminal:exit` 事件没到（换壳、强杀、事件丢失）。
+   * 和 `status` 分开记：`status` 只反映「host 明确告诉过我们退出码」，
+   * `dead` 反映「我们确实往死管道里写过」。渲染层据此把图标变红，不再弹提示。
+   */
+  dead?: boolean
   createdAt: number
   /** Project this tab belongs to */
   projectId?: string | null
@@ -44,6 +51,12 @@ interface TerminalStore {
   createTab: (cwd?: string, projectId?: string | null, titleOverride?: string, sessionId?: string | null) => Promise<string | null>
   closeTab: (id: string) => Promise<void>
   setActiveTab: (id: string | null) => void
+
+  /**
+   * T-359：写进死管道后把该 tab 标成「已终止」。幂等，不改 `status` ——
+   * 改 `status` 会让底部停靠栏把 xterm 换成占位符，用户就看不到死之前的输出了。
+   */
+  markTabDead: (id: string) => void
 
   /** Create or reuse an SSH agent observation tab for a session */
   ensureSshAgentTab: (sessionId: string, projectId?: string | null, connectionName?: string) => void
@@ -151,8 +164,11 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         sessionId: sessionId ?? null
       }
 
+      // T-360：`terminal:created` 往往比这里的回包先到，`_onCreated` 已经按 local-agent
+      // 加过一条同 id 的记录了。就地升级成用户要的 local，不再追加第二条 ——
+      // 两条同 id 会让退出时那条「local-agent 退出即关」的判据连用户自己的 tab 一起删掉。
       set((state) => ({
-        tabs: [...state.tabs, tab],
+        tabs: upsertTab(state.tabs, tab),
         activeTabId: tab.id
       }))
 
@@ -179,6 +195,14 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   },
 
   setActiveTab: (id) => set({ activeTabId: id }),
+
+  markTabDead: (id) => {
+    const tab = get().tabs.find((t) => t.id === id)
+    if (!tab || tab.dead) return
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.id === id ? { ...t, dead: true } : t))
+    }))
+  },
 
   ensureSshAgentTab: (sessionId, projectId, connectionName) => {
     // Reuse existing tab for this session
@@ -263,18 +287,22 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     const id = event.id
     if (!id) return
 
-    const exited = get().tabs.find((tab) => tab.id === id)
+    const exitedTabs = get().tabs.filter((tab) => tab.id === id)
 
     // agent 的常驻终端一死，那个选项卡就没有存在意义了 —— 留着只会越堆越多的死 tab（S-154）。
     // 用户自己开的 `local`、SSH 观察窗 `ssh-agent` 不进这条路：那两类的输出用户可能还要看。
-    if (exited && shouldCloseTabOnExit(exited.kind)) {
+    //
+    // T-360：判据按**这个 id 名下所有记录**算。原来用 `find` 只看第一条，一旦同 id 出现
+    // `local-agent` + `local` 两条（`_onCreated` 与 `createTab` 抢着加），拿第一条去判生死，
+    // 就会把用户自己那条一起删掉。
+    if (shouldCloseTabsOnExit(exitedTabs.map((tab) => tab.kind))) {
       const removed = removeTabAndPickActive(get().tabs, id, get().activeTabId)
       set(removed)
 
       // 摘掉某会话最后一个 tab 时顺手收起它的停靠栏：空停靠栏会自动新建一个终端
       // （BottomTerminalDock 的 `dockOpen && sessionTabs.length === 0` 分支），
       // 不收的话用户会看到「死 tab 消失 → 冒出个全新空白终端」。
-      const sessionId = exited.sessionId
+      const sessionId = exitedTabs[0]?.sessionId
       if (sessionId && countTabsForSession(removed.tabs, sessionId) === 0) {
         const ui = useUIStore.getState()
         if (ui.isBottomTerminalDockOpen(sessionId)) {

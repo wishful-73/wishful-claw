@@ -28,7 +28,9 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON};
+use windows::Win32::UI::Shell::{
+    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
+};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
 use windows::core::PCWSTR;
 
@@ -64,16 +66,39 @@ pub fn icons_for(paths: &[String]) -> serde_json::Value {
     serde_json::Value::Object(map)
 }
 
-/// 单个路径的图标 data URL。命中缓存直接返回。
+/// 单个路径的图标 data URL（**小图 16px**，文件搜索结果的用法）。命中缓存直接返回。
 pub fn icon_data_url(path: &str) -> Option<String> {
+    icon_data_url_sized(path, false)
+}
+
+/// 应用条目的图标 data URL（**大图 32px**，快速搜索结果列表用，渲染尺寸是 28px）。
+///
+/// 为什么不直接用小图：28px 显示 16px 的位图会糊，而应用图标本来就是设计成
+/// 多尺寸的一套资源，shell 能直接给 32px 那一张（`SHGFI_LARGEICON`）。
+///
+/// 文件搜索结果不走这条 —— 那里是紧凑行，16px 刚好。
+pub fn app_icon_data_url(path: &str) -> Option<String> {
+    icon_data_url_sized(path, true)
+}
+
+/// 缓存键：**必须带尺寸前缀**。
+///
+/// 同一路径的 16px 与 32px 是两个不同的 data URL，共用一个键会把其中一张覆盖掉，
+/// 表现为「文件结果里出现了 32px 的大图」或反过来。
+fn cache_key(path: &str, large: bool) -> String {
+    format!("{}{path}", if large { "L:" } else { "S:" })
+}
+
+fn icon_data_url_sized(path: &str, large: bool) -> Option<String> {
     if path.trim().is_empty() {
         return None;
     }
-    if let Some(hit) = cache_get(path) {
+    let key = cache_key(path, large);
+    if let Some(hit) = cache_get(&key) {
         return hit;
     }
-    let icon = extract_icon(path);
-    cache_put(path, icon.clone());
+    let icon = extract_icon(path, large);
+    cache_put(&key, icon.clone());
     icon
 }
 
@@ -97,8 +122,13 @@ fn cache_put(path: &str, icon: Option<String>) {
 }
 
 /// 真正取图标：`SHGetFileInfoW`（shell 解析）→ HICON → 32bpp BGRA → PNG → base64。
-fn extract_icon(path: &str) -> Option<String> {
+fn extract_icon(path: &str, large: bool) -> Option<String> {
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let size_flag = if large {
+        SHGFI_LARGEICON
+    } else {
+        SHGFI_SMALLICON
+    };
 
     // SAFETY：`wide` 以 0 结尾且在本函数内保持存活；`info` 是零初始化的输出结构；
     // 长度按 `size_of` 传入是 Windows 要求（cbFileInfo）。
@@ -109,7 +139,7 @@ fn extract_icon(path: &str) -> Option<String> {
             FILE_ATTRIBUTE_NORMAL,
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
+            SHGFI_ICON | size_flag,
         )
     };
     if ok == 0 || info.hIcon.is_invalid() {
@@ -230,6 +260,15 @@ mod tests {
     fn empty_path_is_none() {
         assert_eq!(icon_data_url(""), None);
         assert_eq!(icon_data_url("   "), None);
+        assert_eq!(app_icon_data_url(""), None);
+    }
+
+    /// T-357：同一路径的两个尺寸必须是两个缓存键，否则互相覆盖。
+    #[test]
+    fn cache_key_separates_sizes() {
+        assert_ne!(cache_key("C:\\a.lnk", true), cache_key("C:\\a.lnk", false));
+        assert_eq!(cache_key("C:\\a.lnk", true), "L:C:\\a.lnk");
+        assert_eq!(cache_key("C:\\a.lnk", false), "S:C:\\a.lnk");
     }
 
     /// 不存在的文件取不到图标 —— 但不能 panic（用户可能边搜边删）。

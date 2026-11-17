@@ -1,3 +1,4 @@
+using System.Text.Json;
 using WishfulClaw.Agent;
 using WishfulClaw.Agent.Tools;
 using WishfulClaw.Agent.Tools.Providers;
@@ -34,6 +35,7 @@ internal static class Program
             AssertSchemaTellsTheThreeActionsApart(definition);
             AssertOnlyTheExactNameIsRoutedToTheTerminalExecutor();
             AssertDefaultModeAsksBeforeStartingAProcess();
+            AssertStartProjectionKeepsEveryFieldTheHostSends();
 
             Console.WriteLine($"Terminal tool regression checks passed ({_checks} assertions).");
             return 0;
@@ -126,6 +128,69 @@ internal static class Program
         Assert(
             "the approval match is exact, not case-insensitive",
             !ToolCallProcessor.IsDefaultModeApprovalTool("terminal"));
+    }
+
+    /// <summary>
+    /// T-343：`terminal:start` 的字段投影不能丢。
+    ///
+    /// 这一层已经丢过三次（T-304 的 commandExitCode / commandRunning，T-343 的 reused），
+    /// 每次形状一模一样：宿主报上来了、C# 读出来了、最后 `EncodeJsonObject` 里漏了 `Write`。
+    /// 这种丢失**不会报错**，只会让模型少一个事实 —— 所以只能拿真机形状的回执钉住。
+    /// </summary>
+    private static void AssertStartProjectionKeepsEveryFieldTheHostSends()
+    {
+        // 真机形状 A：复用已完成命令的那个终端（T-343 §一 的第二次调用，逐字抄下来）
+        var reused = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        {
+            ["success"] = true,
+            ["terminalId"] = "term-666258b2-19de-409d-b690-c35a8ae6b0e5",
+            ["status"] = "running",
+            ["reused"] = true,
+            ["tail"] = "wc-reuse-A\n\nPS D:\\claw\\wishful-work> ",
+            ["note"] = "The command had finished in this terminal, so it was typed into the existing shell again.",
+            ["commandExitCode"] = 0,
+            ["commandRunning"] = false
+        });
+
+        using var reusedDoc = JsonDocument.Parse(
+            AgentRuntimeTerminalExecutor.ProjectStartResult(reused, "echo wc-reuse-A"));
+        var reusedRoot = reusedDoc.RootElement;
+
+        Assert("复用回执里带 reused", reusedRoot.TryGetProperty("reused", out var reusedFlag));
+        Assert("reused 真的是 true", reusedFlag.GetBoolean());
+        Assert(
+            "命令退出码没被抹（T-304 那两个字段）",
+            reusedRoot.TryGetProperty("commandExitCode", out var code) && code.GetInt32() == 0);
+        Assert(
+            "commandRunning 报 false 也要写出来（false 与「未包装」不是一回事）",
+            reusedRoot.TryGetProperty("commandRunning", out var running)
+                && running.ValueKind == JsonValueKind.False);
+        Assert("宿主给的 note 原样保留（措辞归宿主）",
+            reusedRoot.TryGetProperty("note", out var note)
+                && note.GetString()!.Contains("typed into the existing shell", StringComparison.Ordinal));
+        Assert("command 回填成模型发的那条",
+            reusedRoot.TryGetProperty("command", out var cmd)
+                && cmd.GetString() == "echo wc-reuse-A");
+
+        // 真机形状 B：新开一个 pty
+        var fresh = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
+        {
+            ["success"] = true,
+            ["terminalId"] = "term-new",
+            ["status"] = "running",
+            ["reused"] = false,
+            ["tail"] = "PS D:\\claw\\wishful-work> echo hi\n"
+        });
+
+        using var freshDoc = JsonDocument.Parse(AgentRuntimeTerminalExecutor.ProjectStartResult(fresh, "echo hi"));
+        var freshRoot = freshDoc.RootElement;
+
+        Assert("新开回执里也要有 reused（false 也是事实，不能靠缺省）",
+            freshRoot.TryGetProperty("reused", out var freshFlag)
+                && freshFlag.ValueKind == JsonValueKind.False);
+        Assert("没有 commandExitCode 就不要凭空造一个",
+            !freshRoot.TryGetProperty("commandExitCode", out _));
+        Assert("没有 note 就不要凭空造一个", !freshRoot.TryGetProperty("note", out _));
     }
 
     private static void Assert(string message, bool condition)

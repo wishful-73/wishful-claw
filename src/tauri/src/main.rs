@@ -43,6 +43,7 @@ mod image;
 mod image_fetch;
 mod image_generate;
 mod launcher;
+mod legacy_webview_profile;
 mod log;
 mod login_item;
 mod main_window_config;
@@ -75,6 +76,7 @@ mod tray;
 mod webview_env;
 mod webview_watch;
 mod worker;
+mod workbuddy_checkin;
 
 use std::sync::Arc;
 
@@ -167,6 +169,10 @@ fn main() {
 
             // 提前算好：`data_dir` 下面会被 `app.manage` 移走，之后借不到。
             let webview_data_dir = data_dir.join("webview");
+            // T-361：旧 UDF（Tauri 兜底目录 `%LOCALAPPDATA%\<identifier>`）里的登录态，
+            // 在目标 profile 还全新时整份接管过来。必须赶在建 WebView2 **之前** ——
+            // 一旦浏览器进程起来，`Cookies` / LevelDB 全被独占锁住，想抄也抄不动了。
+            log::log_line(&legacy_webview_profile::ensure(&webview_data_dir));
             // 剪贴板历史也同理：Store::load 要读盘，得在移走之前拿到路径。
             let clipboard_dir = data_dir.clone();
             // T-177：主窗口快捷键配置同样是「读盘要在 move 之前」。

@@ -57,7 +57,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 // 键位表与解析搬到了 `shortcut_keys`（纯函数，可单测）。这里 re-export，
 // 让 `shortcuts.rs` 继续走 `crate::shortcut_hook::parse` 这个门面 —— 调用点不感知拆分。
 pub use crate::shortcut_keys::{build_accelerator, is_modifier, key_name, parse, HotkeySpec};
-use crate::shortcut_keys::{VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+use crate::shortcut_keys::{
+    normalize_modifier, preheld_modifiers, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 
 /// 钩子全局状态。只有一个线程读写，用 `Mutex` 足够，不必上原子。
 struct State {
@@ -197,10 +199,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             return LRESULT(1);
         }
         // T-330：捕获模式下松键只从累积集合里划掉，不吞。
+        // T-338：集合里存的是折好的通用码，而这里到的 `vk` 是左右键版（`0xA4`），
+        // 不折一下划不掉，会造成「按过 Alt 就一直算 Alt 按着」。
         if state.capture {
             drop(guard);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            keys.retain(|k| *k != vk);
+            keys.retain(|k| *k != normalize_modifier(vk));
             return CallNextHookEx(None, code, wparam, lparam);
         }
         return CallNextHookEx(None, code, wparam, lparam);
@@ -223,11 +227,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let win = is_pressed(VK_LWIN) || is_pressed(VK_RWIN);
 
         // 纯修饰键：只记下，不当作完成，等真正的主键。
+        //
+        // T-338：`is_modifier` 现在连 `0xA0~0xA5` 那一档也认；存进集合前先折成
+        // 通用码，否则下面的 `held.contains(&VK_MENU)` 永远对不上。
+        // 上一版没折，导致按 Alt 这一下就被当成主键收了尾：录出 `vk164`、
+        // 捕获模式当场关掉，紧接着的 Space 只剩页面级兜底看得见 —— 现象就是
+        // 「只录到一个空格」。
         if is_modifier(vk) {
+            let mod_vk = normalize_modifier(vk);
             drop(guard);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            if !keys.contains(&vk) {
-                keys.push(vk);
+            if !keys.contains(&mod_vk) {
+                keys.push(mod_vk);
             }
             return LRESULT(1);
         }
@@ -325,17 +336,19 @@ pub fn start_capture(sink: Sender<(String, bool)>) -> bool {
     if !HOOK_READY.load(Ordering::Acquire) {
         return false;
     }
-    // T-330 追加：进入捕获前先把可能已经漏出去的 `Alt` 收拾掉。
+    // 进入捕获前把「用户已经按着的修饰键」**如实记下来**，再按需释放。
     //
-    // 渲染层点击「录入」到本函数执行之间隔着一次 IPC 往返 + 线程 spawn，
-    // 用户的手往往已经到了 `Alt` 上 —— 那次 DOWN 发生时 `capture` 还是
-    // `false`，被放行给系统，`DefWindowProc` 据此进入窗口菜单模式。
-    // 之后按 `Space` 即便被我们吞掉，系统也已经「在等菜单键」，菜单照弹，
-    // 而录制框因为 `Space` 被吞同样收不到 —— 现象正是「弹菜单 + 录不上」。
+    // T-338：上一版只做了「释放」没做「记录」。释放确实让系统退出了菜单模式
+    // （有效，保留），但紧接着的 `CAPTURING_KEYS.clear()` 把「用户按过 Alt」
+    // 这个事实一起抹掉了，拼串时只能看见主键 —— 现象正是设置页录
+    // `Alt+Space` 只得到 `Space`。
+    // 两件事必须分开看：释放是给**系统**看的，记录是给**拼串**看的。
     //
-    // 这里补一发合成 KEYUP 把菜单模式掐掉。`SendInput` 带上
-    // `LLKHF_INJECTED`，钩子自己会过滤，不会触发递归。
-    if is_pressed(VK_MENU) {
+    // 只有 `Alt` 需要额外释放：`Ctrl` / `Shift` / `Win` 的 DOWN 漏出去不会
+    // 让窗口进菜单模式，多补一发合成 UP 反而改变了它们的原有手感，所以
+    // 这三类只记录、不释放。
+    let preheld = preheld_modifiers(is_pressed);
+    if preheld.contains(&(VK_MENU as u32)) {
         send_key(VK_MENU as u16, KEYEVENTF_KEYUP);
     }
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -348,7 +361,16 @@ pub fn start_capture(sink: Sender<(String, bool)>) -> bool {
     state.suppressed.clear();
     state.released_mods.clear();
     drop(guard);
-    CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    keys.clear();
+    // 紧接着把刚记下的「进捕获前已按住」补回去。真实 UP 到来时由
+    // 钩子的 UP 分支（capture 为真那段）从集合里划掉，不会留半截状态。
+    for vk in preheld {
+        if !keys.contains(&vk) {
+            keys.push(vk);
+        }
+    }
+    drop(keys);
     true
 }
 

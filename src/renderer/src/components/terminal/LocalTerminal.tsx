@@ -25,6 +25,7 @@ import {
   ContextMenuTrigger
 } from '@renderer/components/ui/context-menu'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useTerminalStore } from '@renderer/stores/terminal-store'
 import { stripSentinel } from '@shared/terminal-sentinel'
 import { Clipboard, Copy } from 'lucide-react'
 import { toast } from 'sonner'
@@ -168,18 +169,14 @@ export function LocalTerminal({
     // 见 terminal-handlers.ts:713-714）。那两个结果以前**没人看，直接丢掉** ——
     // 于是壳换掉、PTY 死掉之后，面板还停在 running，敲什么都没反应也没提示。
     //
-    // 现在：只要写失败就明确告诉用户这个会话已经结束了，
-    // 而不是让用户对着一具尸体敲键盘。
+    // T-359：提示方式改成**选项卡图标变红**，不再弹 toast。原来那条
+    // 「这个终端会话已经结束」是每进一次死终端就弹一次的噪音，用户要的只是
+    // 一个能一眼看见「这个死了」的标记。
     const deadSession = { reported: false }
-    const reportDeadSession = (reason: string): void => {
+    const reportDeadSession = (): void => {
       if (deadSession.reported) return
       deadSession.reported = true
-      toast.error(
-        t('terminal.sessionEnded', {
-          defaultValue: '这个终端会话已经结束，请重新打开一个终端（{{reason}}）',
-          reason
-        })
-      )
+      useTerminalStore.getState().markTabDead(terminalId)
     }
 
     const dataDisposable = readOnly
@@ -188,14 +185,14 @@ export function LocalTerminal({
           void ipcClient
             .invoke(IPC.TERMINAL_INPUT, { id: terminalId, data })
             .then((result) => {
-              // host 明确回了 error：会话已死。第一次提示，之后不重复弹。
+              // host 明确回了 error：会话已死。只标一次，不弹提示。
               const error = (result as { error?: string } | undefined)?.error
-              if (error) reportDeadSession(error)
+              if (error) reportDeadSession()
             })
             .catch((err) => {
-              // IPC 本身抛错（壳崩了 / 通道断了），同样要让用户知道。
+              // IPC 本身抛错（壳崩了 / 通道断了），同样把 tab 标死。
               console.warn('[LocalTerminal] Failed to write terminal input:', err)
-              reportDeadSession(err instanceof Error ? err.message : String(err))
+              reportDeadSession()
             })
         })
 

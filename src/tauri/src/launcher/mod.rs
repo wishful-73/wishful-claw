@@ -95,13 +95,15 @@ pub fn handle(
         // 主仓的 `registerMessagePackHandler<string, ...>` 也是只认裸串。
         "launcher:search" => {
             let query = scalar_string(args).unwrap_or_default();
-            let entries = state.launcher_index.entries(&state.launcher.config());
+            let entries = state
+                .launcher_index
+                .entries(&state.launcher.config(), &state.data_dir);
             let hits = index::search(&entries, &query);
-            Ok(index::to_json_list(&hits))
+            Ok(index::to_json_list_with_icons(&hits))
         }
         "launcher:get-recent" => {
             let recent = index::recent(&state.launcher.config());
-            Ok(index::to_json_list(&recent))
+            Ok(index::to_json_list_with_icons(&recent))
         }
 
         // ── 启动 ──
@@ -240,7 +242,7 @@ fn remove_custom_app(state: &AppState, path: &str) -> JsonValue {
 /// 从合并列表里找回 `name`，找不到就不记 —— 避免历史里出现一条没名字的死项）。
 fn record_launch_history(state: &AppState, path: &str) {
     let config = state.launcher.config();
-    let entries = state.launcher_index.entries(&config);
+    let entries = state.launcher_index.entries(&config, &state.data_dir);
     let Some(found) = entries.iter().find(|entry| entry.path == path) else {
         return;
     };

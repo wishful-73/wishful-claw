@@ -196,25 +196,9 @@ const NAME_ICONS: Record<string, React.ReactNode> = {
   'vite.config.ts': <FileCode className={ICON_CLS.yellow} />
 }
 
-export const IGNORED_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  '.nuxt',
-  'dist',
-  'build',
-  'out',
-  '__pycache__',
-  '.venv',
-  'venv',
-  '.cache',
-  '.idea',
-  '.vscode',
-  'target',
-  'coverage',
-  '.turbo',
-  '.parcel-cache'
-])
+// T-362：可见性规则抽到 file-tree-hidden.ts（纯函数，可单测）。这里保留 re-export，
+// 原有 `import { IGNORED_DIRS } from './file-tree-utils'` 都不用改。
+export { IGNORED_DIRS } from './file-tree-hidden'
 
 export function fileIcon(name: string): React.ReactNode {
   const lower = name.toLowerCase()

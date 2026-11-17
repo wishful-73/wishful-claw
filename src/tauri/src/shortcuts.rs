@@ -246,6 +246,12 @@ pub async fn shortcut_capture_start(app: AppHandle) -> Result<bool, String> {
         .name("shortcut-capture".into())
         .spawn(move || {
             if let Ok((accelerator, is_cancel)) = rx.recv() {
+                // 落一行日志：录制结果只显在设置页那一行里，关掉页面就什么都不剩。
+                // T-338 连着两次「只录到 Space」都只能靠老大口述现象，这次先把事实存下来。
+                crate::log::log_from(
+                    "shortcut",
+                    &format!("捕获结果：{accelerator}（cancel={is_cancel}）"),
+                );
                 let inner = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     crate::events::emit_to_renderer(

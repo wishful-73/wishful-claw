@@ -11,7 +11,8 @@
 //! | [`scan`] | `.lnk` 扫描（四个根目录、跳过规则、同名去重） |
 //! | [`settings`] | `syscmd:` 系统入口静态表 |
 //! | [`rank`] | 打分权重、单条分数、搜索排序与 50 条上限 |
-//! | [`merge`] | 合并顺序（历史 → 自定义 → 快捷方式 → 系统）+ 5 分钟缓存 |
+//! | [`merge`] | 合并顺序（历史 → 自定义 → 快捷方式 → UWP → 系统）+ 5 分钟缓存 |
+//! | [`uwp`] | `shell:AppsFolder` 枚举（T-358）+ 24 小时文件缓存 |
 //!
 //! ## 相对主仓砍掉了什么，为什么
 //!
@@ -22,7 +23,7 @@
 //! | 自定义应用 | ✅ 做 | 配置里存路径，直接进索引 |
 //! | 启动历史置顶 | ✅ 做 | 加 1000 分，与主仓 `app-list.ts:214` 一致 |
 //! | 拼音全拼 / 首字母 | ✅ 做 | 中文应用的主要搜法 |
-//! | **UWP（`shell:AppsFolder`）** | ❌ 不做 | 要枚举 COM 命名空间 + 逐个提取图标存 PNG。主仓为此写了 `uwp.ts`（11 KB）+ 24 小时缓存 + 独立图标目录。**没有它不影响主流程**：UWP 应用在开始菜单里几乎都有 `.lnk` 代理（便签这类少数例外）。见 `docs/plans/t3-iter-3/requirements/T-175.md` §8「UWP 应用搜不到」 |
+//! | **UWP（`shell:AppsFolder`）** | ✅ 做（T-358） | 枚举走 PowerShell 落文件（不读管道，避开控制台代码页），24 小时缓存；**图标暂不取**，UWP 图标要 `Package` API，`SHGetFileInfoW` 对命名空间路径无效。见 [`uwp`] |
 //! | **图标提取（PE 资源 / HICON→PNG）** | ❌ 不做 | 渲染层 `launcher/main.tsx:299` 已经处理了 `iconDataUrl` 缺失 —— 回落到**名字首字母方块**（`:302` `app.name.charAt(0)`）。先上有搜索有启动，图标是纯观感。见需求单 §8 |
 //! | **Windows 系统设置条目** | ✅ 做 | 纯数据表（`syscmd:` 前缀），不依赖 COM，几十行换一批「输入 显示 就能开设置页」的命中 |
 //!
@@ -41,6 +42,7 @@ mod merge;
 mod rank;
 mod scan;
 mod settings;
+mod uwp;
 
 pub use entry::AppEntry;
 pub use merge::{recent, Index};
@@ -49,9 +51,43 @@ pub use settings::SYS_CMD_PREFIX;
 
 use serde_json::Value as JsonValue;
 
-/// 把一批条目转成渲染层要的 JSON 数组。
-pub fn to_json_list(entries: &[AppEntry]) -> JsonValue {
-    JsonValue::Array(entries.iter().map(AppEntry::to_json).collect())
+/// 这条条目该不该去取图标。
+///
+/// `syscmd:` 条目一律不取：它不是文件路径，`SHGetFileInfoW` 对一个不存在的路径
+/// 只会给一张白纸图标；而「首字母方块 + 系统标」对设置入口反而更好认（T-357 §四）。
+///
+/// `shell:AppsFolder\<AUMID>` 同样不取（T-358）：图标得从包清单 / `Package` API 拿，
+/// `SHGetFileInfoW` 对命名空间路径只会返回空 —— 拿到空还多烧一次 shell 调用。
+fn wants_icon(path: &str, is_system: bool) -> bool {
+    !is_system
+        && !path.trim().is_empty()
+        && !path.starts_with(SYS_CMD_PREFIX)
+        && !path.to_ascii_lowercase().starts_with("shell:")
+}
+
+/// 把条目转成渲染层要的 JSON 数组，并给能取到图标的条目补上 `iconDataUrl`（T-357）。
+///
+/// 搜索与「最近」两条路都要走这个 —— 不然同一应用在搜索列表里有图标、
+/// 下次唤出（走 recent）又变回字母方块，看起来像时灵时不灵。
+pub fn to_json_list_with_icons(entries: &[AppEntry]) -> JsonValue {
+    JsonValue::Array(
+        entries
+            .iter()
+            .map(|entry| {
+                let mut value = entry.to_json();
+                if wants_icon(&entry.path, entry.is_system) {
+                    // 取不到就不写这个字段：渲染层对缺失与 `null` 都是回落方块，
+                    // 但少写一个 `null` 能让每次搜索的 payload 小一圈。
+                    if let Some(icon) = super::icons::app_icon_data_url(&entry.path) {
+                        if let Some(object) = value.as_object_mut() {
+                            object.insert("iconDataUrl".into(), JsonValue::String(icon));
+                        }
+                    }
+                }
+                value
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -106,9 +142,36 @@ mod tests {
     }
 
     /// 列表包装就是数组。
+    ///
+    /// 只留 `to_json_list_with_icons` 一条出口：T-357 之前那个不带图标的
+    /// `to_json_list` 已经没有调用方，留着就是一段永远跑不到的代码。
     #[test]
     fn json_list_is_array() {
-        let list = to_json_list(&[entry("Notepad", "n.lnk")]);
-        assert_eq!(list.as_array().map(|a| a.len()), Some(1));
+        let list = to_json_list_with_icons(&[entry("Notepad", "n.lnk")]);
+        let items = list.as_array().expect("数组");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["name"], "Notepad");
+    }
+
+    /// T-357：系统设置条目不取图标，真路径才取。
+    #[test]
+    fn only_real_paths_want_icons() {
+        assert!(wants_icon("C:\\ProgramData\\a.lnk", false));
+        assert!(!wants_icon("syscmd:ms-settings:display", true));
+        // 即使标记忘了置，`syscmd:` 前缀也要挡一层。
+        assert!(!wants_icon("syscmd:services.msc", false));
+        assert!(!wants_icon("   ", false));
+        // T-358：`shell:AppsFolder` 是命名空间不是文件，取不到图标
+        assert!(!wants_icon("shell:AppsFolder\\Microsoft.X!App", false));
+    }
+
+    /// T-357：系统条目过一趟填图标的序列化后仍然不带 `iconDataUrl`（也不碰系统调用）。
+    #[test]
+    fn system_entries_never_carry_icon_field() {
+        let system = AppEntry::new("服务", "syscmd:services.msc", false, true);
+        let list = to_json_list_with_icons(&[system]);
+        let item = &list.as_array().expect("array")[0];
+        assert!(item.get("iconDataUrl").is_none());
+        assert_eq!(item["isSystem"], serde_json::json!(true));
     }
 }

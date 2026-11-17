@@ -37,6 +37,17 @@ internal static partial class Program
             RunLineEndingSuite(root);
             RunLineEndingEquivalenceSuite(root);
             RunLineNumberPrefixSuite(root);
+            RunMissDiagnosticsSuite(root);
+        RunTrailingWhitespaceSuite(root);
+        RunBomRevisionSuite(root);
+        RunReadBoundsSuite(root);
+        RunEditAmbiguitySuite(root);
+        RunGrepBoundsSuite(root);
+        RunListSuite(root);
+        RunGrepByteBudgetSuite(root);
+        RunMemoryArgsSuite(root);
+        RunShellCwdSuite(root);
+        RunTrailingSpaceCrlfSuite(root);
             RunLineRangeSuite(root);
             RunCompatSuite(root);
             RunWriteCasSuite(root);

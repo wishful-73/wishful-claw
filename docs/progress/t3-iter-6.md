@@ -1,8 +1,10 @@
 # t3-iter-6：插件体系落地 + 结转清算
 
-- 状态：**🔧 进行中**（2026-11-12 开）
-- 版本：`v1.0.8`（待定）
-- 分支：**`dev/t3-iter-6`**（从 `main` 切出，base = t3-iter-5 收尾提交）
+- 状态：**✅ 已完成，已合并 main**（2026-11-12 开，2026-11-16 收尾）
+- 版本：`2.0.1`（本仓自持版本序列，不再跟主仓 `1.0.x`）
+- Tag: `work-plugin-foundation-20261116`
+- Commit: `d4328b7`（merge --no-ff）
+- 分支：**`dev/t3-iter-6`**（已合并，可删）
 - Plan: [`docs/plans/t3-iter-6/plan.md`](../plans/t3-iter-6/plan.md)
 - 变更日志：[`changelog.md`](../plans/t3-iter-6/changelog.md)
 - 需求编号：**T-300 起**

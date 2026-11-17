@@ -14,7 +14,7 @@ using static WishfulClaw.Agent.Tools.ToolHelpers;
 /// Edit a file by finding and replacing text.
 /// Adapted from WishfulClaw AgentRuntimeNativeToolExecutor.EditAsync.
 /// </summary>
-public sealed class FileEditTool : IToolExecutor
+public sealed partial class FileEditTool : IToolExecutor
 {
     public string Name => "Edit";
 
@@ -57,6 +57,24 @@ public sealed class FileEditTool : IToolExecutor
         // 这里必须先判走哪条 —— 之前 `old_string must be non-empty` 写在前面，
         // 结果任何 `edits[]` 调用都在进门处被拒，整条批量路径等于不存在（T-305 回归测试 #batch1 抓到的）。
         var batch = lineRange ? null : ReadEdits(input);
+
+        // T-349：`edits[]` 与老三参数同时给出 = 语义歧义。静默只认 `edits[]` 会让模型以为
+        // 另一处也改了（回执 success:true），实际一个字节没动 —— 与 `LineRangeEdit.TryRead`
+        // 里那条「行号 × 内容寻址」的硬拒同一个道理：歧义比报错危险得多。
+        if (batch is not null)
+        {
+            var legacy = new[] { "old_string", "new_string", "replace_all" }
+                .Where(name => input.TryGetProperty(name, out _))
+                .ToArray();
+            if (legacy.Length > 0)
+            {
+                return new ToolResult(
+                    $"edits[] cannot be combined with {string.Join("/", legacy)}. Nothing was written. " +
+                    "Use one form per call: either edits[] (batch, disjoint changes in one go) or " +
+                    "old_string/new_string (single change).",
+                    true);
+            }
+        }
         if (!lineRange && batch is null)
         {
             if (oldString.Length == 0)
@@ -119,7 +137,8 @@ public sealed class FileEditTool : IToolExecutor
                         return new ToolResult(rangeApplyError!, true);
                     }
 
-                    await WriteWithSharingRetryAsync(path, ranged, context.CancellationToken);
+                    var rangeWrittenRevision = await WriteAndReadBackRevisionAsync(
+                        path, ranged, context.CancellationToken);
 
                     if (!string.IsNullOrEmpty(context.RunId))
                     {
@@ -137,7 +156,7 @@ public sealed class FileEditTool : IToolExecutor
                         $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\"," +
                         $"\"lines\":{{\"start\":{rangeRequest.StartLine},\"end\":{rangeRequest.EndLine}}}," +
                         $"\"revisionBefore\":\"{actualRevision}\"," +
-                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(ranged))}\"{warning}}}");
+                        $"\"revision\":\"{rangeWrittenRevision}\"{warning}}}");
                 }
 
                 // T-305 第二刀：edits[] —— 一次调用多处改动，**原子**应用。
@@ -156,14 +175,15 @@ public sealed class FileEditTool : IToolExecutor
                             true);
                     }
 
-                    var applied = ApplyEdits(content, batch, out var applyError, out var batchStripped);
+                    var applied = ApplyEdits(content, batch, out var applyError, out var batchStripped, out var batchLoose);
                     if (applyError is not null)
                     {
                         // 零副作用：原文件未被写过。
                         return new ToolResult(applyError, true);
                     }
 
-                    await WriteWithSharingRetryAsync(path, applied, context.CancellationToken);
+                    var batchWrittenRevision = await WriteAndReadBackRevisionAsync(
+                        path, applied, context.CancellationToken);
 
                     if (!string.IsNullOrEmpty(context.RunId))
                     {
@@ -179,8 +199,9 @@ public sealed class FileEditTool : IToolExecutor
                     return new ToolResult(
                         $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"changed\":{batch.Count}," +
                         $"\"revisionBefore\":\"{actualRevision}\"," +
-                        $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(applied))}\"" +
-                        $"{(batchStripped ? ",\"strippedLineNumbers\":true" : string.Empty)}{warning}}}");
+                        $"\"revision\":\"{batchWrittenRevision}\"" +
+                        $"{(batchStripped ? ",\"strippedLineNumbers\":true" : string.Empty)}" +
+                        $"{(batchLoose ? ",\"matchedIgnoringTrailingWhitespace\":true" : string.Empty)}{warning}}}");
                 }
 
                 // T-334 第二刀：匹配走「折叠视图」（`\r\n` 与 `\n` 视为等价），替换走**原始区间**。
@@ -221,6 +242,58 @@ public sealed class FileEditTool : IToolExecutor
 
                 if (occurrences == 0)
                 {
+                    // T-344：只差行尾空白也算命中。与 `edits` 数组那条走同一套判断，
+                    // 两边报错文案也要一致（T-335 的判据 7 就是这个意思）。
+                    var looseMatch = TrailingSpaceMatch.FindUnique(foldedContent, oldString, newString, out var looseCandidates);
+                    if (looseMatch is null && looseCandidates > 1)
+                    {
+                        return new ToolResult(
+                            "String to replace only matches if trailing whitespace is ignored, and then it is not unique. " +
+                            $"Provide more surrounding context.\nString: {oldString}",
+                            true);
+                    }
+
+                    if (looseMatch is { } loose)
+                    {
+                        if (replaceAll)
+                        {
+                            // 与精确匹配那条保持同一个语义：能改好几处时别静默只改一处。
+                            return new ToolResult(
+                                "String to replace only matches if trailing whitespace is ignored, so replace_all " +
+                                $"cannot be resolved safely. Provide more surrounding context.\nString: {oldString}",
+                                true);
+                        }
+
+                        var (looseIndex, looseLength) = LineEndingAware.ToRawSpan(
+                            foldToRaw, loose.FoldIndex, loose.FoldLength);
+                        var looseStyled = LineEndingAware.ApplyStyle(
+                            loose.Replacement,
+                            LineEndingAware.StyleOfSpan(content, looseIndex, looseLength));
+                        var looseUpdated = content
+                            .Remove(looseIndex, looseLength)
+                            .Insert(looseIndex, looseStyled);
+
+                        var looseWrittenRevision = await WriteAndReadBackRevisionAsync(
+                            path, looseUpdated, context.CancellationToken);
+
+                        if (!string.IsNullOrEmpty(context.RunId))
+                        {
+                            AgentChangeTools.RecordChange(
+                                context.RunId,
+                                context.SessionId,
+                                path,
+                                beforeExists: true,
+                                beforeText: originalContent,
+                                afterText: looseUpdated);
+                        }
+
+                        return new ToolResult(
+                            $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":false," +
+                            $"\"matchedIgnoringTrailingWhitespace\":true," +
+                            $"\"revisionBefore\":\"{actualRevision}\"," +
+                            $"\"revision\":\"{looseWrittenRevision}\"{warning}}}");
+                    }
+
                     // T-335：报错文案要能自诊 —— 点明「别带行号和 Tab」，并给出最接近的一行。
                     return new ToolResult(
                         $"String to replace not found in file.\n{LineNumberPrefix.DescribeMiss(foldedContent, oldString)}\nString: {oldString}",
@@ -236,7 +309,8 @@ public sealed class FileEditTool : IToolExecutor
 
                 var updated = ReplaceFolded(content, foldedContent, foldToRaw, foldedOld, newString, replaceAll);
 
-                await WriteWithSharingRetryAsync(path, updated, context.CancellationToken);
+                var singleWrittenRevision = await WriteAndReadBackRevisionAsync(
+                    path, updated, context.CancellationToken);
 
                 // Record change for tracking/rollback
                 if (!string.IsNullOrEmpty(context.RunId))
@@ -253,7 +327,7 @@ public sealed class FileEditTool : IToolExecutor
                 return new ToolResult(
                     $"{{\"success\":true,\"path\":\"{EscapeJson(path)}\",\"replaceAll\":{replaceAll.ToString().ToLowerInvariant()}," +
                     $"\"revisionBefore\":\"{actualRevision}\"," +
-                    $"\"revision\":\"{FileReadTool.ComputeRevision(Encoding.UTF8.GetBytes(updated))}\"" +
+                    $"\"revision\":\"{singleWrittenRevision}\"" +
                     $"{(strippedLineNumbers ? ",\"strippedLineNumbers\":true" : string.Empty)}{warning}}}");
             }, context.CancellationToken);
         }
@@ -268,199 +342,4 @@ public sealed class FileEditTool : IToolExecutor
     /// 上限的意义是防止一次改太大不好回滚，不是图省事。
     /// </summary>
     private const int MaxEditsPerCall = 100;
-
-    /// <summary>
-    /// 读 `edits[]`。没给这个字段就返回 null，调用方退回老的三参数路径（A-3 兼容层）。
-    /// </summary>
-    private static List<(string Old, string New)>? ReadEdits(JsonElement input)
-    {
-        if (!input.TryGetProperty("edits", out var edits) || edits.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        var list = new List<(string, string)>();
-        foreach (var edit in edits.EnumerateArray())
-        {
-            var oldText = edit.TryGetProperty("oldText", out var o) && o.ValueKind == JsonValueKind.String
-                ? o.GetString() ?? string.Empty
-                : string.Empty;
-            var newText = edit.TryGetProperty("newText", out var n) && n.ValueKind == JsonValueKind.String
-                ? n.GetString() ?? string.Empty
-                : string.Empty;
-            list.Add((oldText, newText));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// 原子应用一批 edits。任何一条不合格就返回错误串、**一个字都不改**。
-    ///
-    /// 行尾处理是本单最容易写错的地方（§2.5）：老实现把整份文本 `\n` → `\r\n`，
-    /// 混合行尾的文件会被整体拉平，`newText` 自带 `\r\n` 时还会变成 `\r\r\n`。
-    /// 这里的做法是**只替换被选中的那一段字节**：原文的其余部分原样保留，
-    /// newText 只按**这一段自己的**行尾补（`LineEndingAware.StyleOfSpan`）。
-    /// </summary>
-    private static string ApplyEdits(
-        string original,
-        List<(string Old, string New)> edits,
-        out string? error,
-        out bool anyStrippedLineNumbers)
-    {
-        error = null;
-        anyStrippedLineNumbers = false;
-
-        // T-334 第二刀：整批共用一份折叠视图 —— 定位在折叠坐标里做，替换在原始坐标里做。
-        var folded = LineEndingAware.Fold(original, out var foldToRaw);
-
-        // 先整体校验，再动手 —— 校验和替换分成两趟，保证"要么全成，要么全不动"。
-        var located = new List<(int Index, int Length, string New)>(edits.Count);
-        foreach (var (oldText, newText) in edits)
-        {
-            if (oldText.Length == 0)
-            {
-                error = "Each edit requires a non-empty oldText";
-                return original;
-            }
-            if (oldText == newText ||
-                LineEndingAware.Fold(oldText, out _) == LineEndingAware.Fold(newText, out _))
-            {
-                error = "newText must differ from oldText";
-                return original;
-            }
-
-            // T-334：在**折叠视图**里数 —— 模型给的 oldText 天然是 `\n`，
-            // 磁盘上是 `\r\n` 也照样对得上。这是「看着一样却匹配失败」的解法。
-            var needle = oldText;
-            var occurrences = LineEndingAware.CountInFolded(folded, needle);
-
-            // T-335：与老三参数路径同一套兜底 —— 原样找不到时，再逐个试剥掉行号前缀的候选。
-            // 判据 7 要求两条路径行为一致，所以这里不能只修一边。
-            if (occurrences == 0)
-            {
-                foreach (var candidate in LineNumberPrefix.Candidates(oldText))
-                {
-                    var candidateOccurrences = LineEndingAware.CountInFolded(folded, candidate.Text);
-                    if (candidateOccurrences > 0)
-                    {
-                        needle = candidate.Text;
-                        occurrences = candidateOccurrences;
-                        anyStrippedLineNumbers = true;
-                        break;
-                    }
-                }
-            }
-
-            if (occurrences == 0)
-            {
-                error = $"oldText not found in file.\n{LineNumberPrefix.DescribeMiss(folded, oldText)}\noldText: {oldText}";
-                return original;
-            }
-            if (occurrences > 1)
-            {
-                error = $"oldText occurs {occurrences} times; each edit must match exactly once.\noldText: {oldText}";
-                return original;
-            }
-
-            // 折叠坐标 → 原始字节区间。
-            var hit = LineEndingAware.FindUnique(folded, needle)!.Value;
-            var (rawIndex, rawLength) = LineEndingAware.ToRawSpan(foldToRaw, hit.FoldIndex, hit.FoldLength);
-            located.Add((rawIndex, rawLength, newText));
-        }
-
-        // 重叠检测：两段被替换的区间相交 ⇒ 拒绝。否则先后顺序会影响结果。
-        var ordered = located.OrderBy(e => e.Index).ToList();
-        for (var i = 1; i < ordered.Count; i++)
-        {
-            if (ordered[i].Index < ordered[i - 1].Index + ordered[i - 1].Length)
-            {
-                error = "Edits overlap; split them or widen the context so they do not intersect.";
-                return original;
-            }
-        }
-
-        // 从后往前拼，避免前面的替换让后面的下标失效。
-        // 每条只按**自己那一段**的行尾补 newText —— 混合行尾文件里不会把邻居的风格带过去。
-        var builder = new StringBuilder(original);
-        for (var i = ordered.Count - 1; i >= 0; i--)
-        {
-            var (index, length, replacement) = ordered[i];
-            var styled = LineEndingAware.ApplyStyle(
-                replacement,
-                LineEndingAware.StyleOfSpan(original, index, length));
-            builder.Remove(index, length);
-            builder.Insert(index, styled);
-        }
-        return builder.ToString();
-    }
-
-    /// <summary>
-    /// 在折叠视图里定位、在原始字符串里替换（老三参数路径专用）。
-    ///
-    /// 可能替换多处（`replace_all`），所以仍然**从后往前**拼 —— 折叠下标映射回原始下标后，
-    /// 前面的替换不会让后面的区间失效。
-    /// </summary>
-    private static string ReplaceFolded(
-        string original,
-        string foldedContent,
-        int[] foldToRaw,
-        string foldedNeedle,
-        string replacement,
-        bool replaceAll)
-    {
-        var spans = new List<(int Index, int Length)>();
-        var cursor = 0;
-        while (foldedNeedle.Length > 0 && cursor <= foldedContent.Length - foldedNeedle.Length)
-        {
-            var hit = foldedContent.IndexOf(foldedNeedle, cursor, StringComparison.Ordinal);
-            if (hit < 0)
-            {
-                break;
-            }
-
-            spans.Add(LineEndingAware.ToRawSpan(foldToRaw, hit, foldedNeedle.Length));
-            cursor = hit + foldedNeedle.Length;
-            if (!replaceAll)
-            {
-                break;
-            }
-        }
-
-        // 从后往前拼，避免前面的替换让后面的下标失效。
-        var builder = new StringBuilder(original);
-        for (var i = spans.Count - 1; i >= 0; i--)
-        {
-            var (index, length) = spans[i];
-            var styled = LineEndingAware.ApplyStyle(
-                replacement,
-                LineEndingAware.StyleOfSpan(original, index, length));
-            builder.Remove(index, length);
-            builder.Insert(index, styled);
-        }
-
-        return builder.ToString();
-    }
-
-    private static int CountOccurrences(string haystack, string needle)
-    {
-        var count = 0;
-        var index = 0;
-        while ((index = haystack.IndexOf(needle, index, StringComparison.Ordinal)) != -1)
-        {
-            count++;
-            index += needle.Length;
-        }
-        return count;
-    }
-
-    private static string ReplaceFirst(string text, string search, string replace)
-    {
-        var index = text.IndexOf(search, StringComparison.Ordinal);
-        return index < 0 ? text : text.Remove(index, search.Length).Insert(index, replace);
-    }
-
-    private static string EscapeJson(string s)
-    {
-        return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
-    }
 }

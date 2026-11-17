@@ -34,7 +34,7 @@ export function FileTreePanel({
   const {
     t, workingFolder, agentSurface, tree, loading, error,
     searchQuery, setSearchQuery, searchResults, searchLoading,
-    agentRootExpanded, setAgentRootExpanded,
+    agentRootExpanded, setAgentRootExpanded, showHidden, setShowHidden,
     newItemParent, newItemType, handleToggle,
     refreshTree, sshConnectionId,
     handleAddToChat, handleCopyPath
@@ -90,6 +90,8 @@ export function FileTreePanel({
             refreshTree={refreshTree}
             workingFolder={workingFolder}
             sshConnectionId={sshConnectionId ?? null}
+            showHidden={showHidden}
+            setShowHidden={setShowHidden}
             t={t}
             handleNewFile={actions.handleNewFile}
             handleNewFolder={actions.handleNewFolder}
@@ -116,6 +118,8 @@ export function FileTreePanel({
             tree={tree}
             loading={loading}
             searchResults={searchResults}
+            showHidden={showHidden}
+            setShowHidden={setShowHidden}
             t={t}
             handleNewFile={actions.handleNewFile}
             handleNewFolder={actions.handleNewFolder}

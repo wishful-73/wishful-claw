@@ -427,7 +427,7 @@ docs/progress/t3-iter-3.md    # 进度明细
   - **产品版本本仓自持，从 `2.0.0` 起，不再跟主仓 `1.0.{N}` 走**（2026-11-12 兄弟口径："本仓不跟着主仓的版本号走了，改成 2.0.0"）。主仓涨到多少与本仓无关。
   - 递增：迭代收尾 `PATCH +1`（`2.0.1`、`2.0.2` …）；只有壳换代或破坏性变更才动 `MINOR`。
   - **tag 用 `work-{描述}-{YYYYMMDD}`**，不打 `v2.0.{N}` 也不打 `v1.0.{N}`（后者是主仓的，两仓 tag 必须一眼分得开）
-- **版本号同步 4 处**（漏一处就会出现「装的是新版、属性显示旧版」）：
+- **版本号同步 5 个文件 / 6 个位置**（漏一处就会出现「装的是新版、属性显示旧版」，或安装包文件名还是旧的）：
 
   | 文件 | 位置 |
   |---|---|
@@ -436,9 +436,12 @@ docs/progress/t3-iter-3.md    # 进度明细
   | `src/tauri/Cargo.toml` | `[package] version` |
   | `src/tauri/Cargo.lock` | `name = "wishful-work"` 那一条的 `version`（`cargo` 会自动改，但**守卫跑在 `test:rust` 之前**——手改完直接跑门禁会红在这一处） |
   | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前几处改这处不改，装进来的还是旧版本号 |
+  | `src/tauri/nsis/installer.nsi` | `!define VERSION` 与 `!define VERSIONWITHBUILD`（约 53/54 行）—— **2026-11-17 t3-iter-7 收尾时才补进这张表**：漏改，安装包文件名会是旧的，门禁红在「NSIS 模板一致性」 |
 
-  `scripts/check-version.mjs` 核的是 `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` **四处一致**，
-  挂在 `npm test` 的「守卫:版本号」，不一致直接红。
+  `scripts/check-version.mjs` 核的是 `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` **四处一致**
+  （外加前端产物 `dist-renderer` 里的 `app-version.ts`，只在打包后才存在），
+  挂在 `npm test` 的「守卫:版本号」；`scripts/check-nsis-template.mjs` 单独核模板与 `tauri.conf.json` 是否一致。
+  两处不一致都直接红。
 
   外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
 - **打包（唯一的发布出口）**：
@@ -459,7 +462,10 @@ docs/progress/t3-iter-3.md    # 进度明细
   - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
   - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
 - **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
-- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档
+- **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
+  - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
+  - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
+- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档 → **回填两份台账**
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
 - **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
 

@@ -152,7 +152,12 @@ public sealed partial class ShellExecuteTool : IToolExecutor
 
 
 
-        var cwd = ResolveCwd(GetString(input, "cwd"), context);
+        var (cwd, cwdError) = ResolveCwd(GetString(input, "cwd"), context);
+
+        if (cwdError is not null)
+        {
+            return new ToolResult(cwdError, IsError: true, Error: cwdError);
+        }
 
         var preferredShell = GetString(input, "shell");
 

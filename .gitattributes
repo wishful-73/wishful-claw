@@ -14,7 +14,7 @@
 deploy/**/*.conf    text eol=lf
 deploy/**/*.service text eol=lf
 
-# Rust 侧（`shell-tauri/`、`experiments/tauri-shell/`）：cargo / rustc 本身不挑行尾，
+# Rust 侧（`src/tauri/`）：cargo / rustc 本身不挑行尾，
 # 但和上游 crate 对比、看 panic 定位的行号时会错行。统一 LF。
 *.rs        text eol=lf
 *.toml      text eol=lf

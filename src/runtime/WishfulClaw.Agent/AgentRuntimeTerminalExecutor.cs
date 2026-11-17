@@ -140,17 +140,6 @@ public static class AgentRuntimeTerminalExecutor
         var terminalId = JsonHelpers.GetString(response, "terminalId") ?? string.Empty;
         var status = JsonHelpers.GetString(response, "status") ?? "running";
         var reused = JsonHelpers.GetBool(response, "reused", false);
-        var tail = JsonHelpers.GetString(response, "tail") ?? string.Empty;
-        var exitCode = JsonHelpers.GetInt(response, "exitCode", -1);
-        // Main owns the wording because it owns the reason: "attached to the running process" and
-        // "typed it in again after an interrupt" are different answers to the same call.
-        var note = JsonHelpers.GetString(response, "note") ?? string.Empty;
-
-        // T-304：命令自己的退出码与 shell 的 exitCode 是两件事，Main 侧（terminal-reverse-handler
-        // 的 describe）已经把 commandExitCode / commandRunning 报上来了。原先这里只投影 exitCode，
-        // 这两个字段连同它们的判据一起被抹掉，模型只能看到 shell 还活着。
-        var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
-        var commandRunning = ReadNullableBool(response, "commandRunning");
 
         WorkerLog.Debug($"agent terminal start done terminal={MaskId(terminalId)} reused={reused} status={status}");
 
@@ -159,23 +148,7 @@ public static class AgentRuntimeTerminalExecutor
             return (EncodeError("Terminal start returned no terminalId."), true);
         }
 
-        var output = EncodeJsonObject(writer =>
-        {
-            writer.WriteString("terminalId", terminalId);
-            writer.WriteString("status", status);
-            if (exitCode >= 0)
-                writer.WriteNumber("exitCode", exitCode);
-            if (commandExitCode.HasValue)
-                writer.WriteNumber("commandExitCode", commandExitCode.Value);
-            if (commandRunning.HasValue)
-                writer.WriteBoolean("commandRunning", commandRunning.Value);
-            writer.WriteString("command", command);
-            writer.WriteString("tail", tail);
-            if (!string.IsNullOrEmpty(note))
-            {
-                writer.WriteString("note", note);
-            }
-        });
+        var output = ProjectStartResult(response, command);
 
         // A process that has already exited is not an error: the output is the answer, and the
         // caller reads 'status' to tell the two apart.
@@ -233,6 +206,51 @@ public static class AgentRuntimeTerminalExecutor
         });
 
         return (output, false);
+    }
+
+    /// <summary>
+    /// 把 Main 侧 `terminal:start` 的回执投影成**模型看到的那一份**。
+    ///
+    /// 为什么单独抽出来：这一层已经丢过两次字段 —— T-304 丢了 `commandExitCode` 与 `commandRunning`，
+    /// T-343 丢了 `reused`，两次的形状一模一样：`JsonHelpers.GetXXX` 读出来、打了日志、
+    /// 然后 `EncodeJsonObject` 里没有对应的 `Write`。抽成纯函数才能直接喂一份宿主回执去断言。
+    ///
+    /// `reused` 必须**总是**写（true / false 都写）：缺省会让模型去猜自己是拿到了一个新 shell
+    /// 还是接回了上一个，而这两种情形下 `tail` 的含义不同（复用时可能接着上一轮没读到的输出）。
+    /// </summary>
+    public static string ProjectStartResult(JsonElement response, string command)
+    {
+        var terminalId = JsonHelpers.GetString(response, "terminalId") ?? string.Empty;
+        var status = JsonHelpers.GetString(response, "status") ?? "running";
+        var reused = JsonHelpers.GetBool(response, "reused", false);
+        var tail = JsonHelpers.GetString(response, "tail") ?? string.Empty;
+        var exitCode = JsonHelpers.GetInt(response, "exitCode", -1);
+        // Main owns the wording because it owns the reason: "attached to the running process" and
+        // "typed it in again after an interrupt" are different answers to the same call.
+        var note = JsonHelpers.GetString(response, "note") ?? string.Empty;
+
+        // T-304：命令自己的退出码与 shell 的 exitCode 是两件事。
+        var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
+        var commandRunning = ReadNullableBool(response, "commandRunning");
+
+        return EncodeJsonObject(writer =>
+        {
+            writer.WriteString("terminalId", terminalId);
+            writer.WriteString("status", status);
+            writer.WriteBoolean("reused", reused);
+            if (exitCode >= 0)
+                writer.WriteNumber("exitCode", exitCode);
+            if (commandExitCode.HasValue)
+                writer.WriteNumber("commandExitCode", commandExitCode.Value);
+            if (commandRunning.HasValue)
+                writer.WriteBoolean("commandRunning", commandRunning.Value);
+            writer.WriteString("command", command);
+            writer.WriteString("tail", tail);
+            if (!string.IsNullOrEmpty(note))
+            {
+                writer.WriteString("note", note);
+            }
+        });
     }
 
     /// <summary>

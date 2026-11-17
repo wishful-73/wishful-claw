@@ -18,7 +18,7 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 import { signInWithWorkBuddy } from '@renderer/lib/auth/workbuddy-signin'
 import { pressCheckin } from '@renderer/lib/auth/workbuddy-checkin'
 import { buildOAuthProviderPatch, disconnectProviderOAuth } from '@renderer/lib/auth/provider-auth'
-import { setProviderAuth } from '@renderer/lib/auth/provider-auth-utils'
+import { setProviderAuth, getProviderById } from '@renderer/lib/auth/provider-auth-utils'
 import type { AIProvider } from '../../../../shared/types/provider'
 
 function isServerPollProvider(provider: AIProvider): boolean {
@@ -280,10 +280,15 @@ function ProviderAuthPanel(): React.JSX.Element {
     }
   }
 
-  // 开关落在 provider.oauth 上，主进程定时器每分钟重读 provider 文件，所以不需要额外通知
+  // 开关落在 provider.oauth 上，壳里的签到调度器每分钟重读 provider 文件，所以不需要额外通知。
+  //
+  // T-356：**不能整块回写 oauth** —— 闭包里的 `provider.oauth` 是渲染时的旧快照，
+  // 若此刻后台刚续过期，这里会把新 token 覆盖成旧的，用户被动掉登录
+  // （原仓 review_report 第 48 条点名过同一处）。取 store 最新值再合并。
   const handleToggleAutoCheckin = (provider: AIProvider, enabled: boolean): void => {
+    const latest = getProviderById(provider.id) ?? provider
     setProviderAuth(provider.id, {
-      oauth: { ...provider.oauth, accessToken: provider.oauth?.accessToken ?? '', autoCheckin: enabled }
+      oauth: { ...latest.oauth, accessToken: latest.oauth?.accessToken ?? '', autoCheckin: enabled }
     })
   }
 

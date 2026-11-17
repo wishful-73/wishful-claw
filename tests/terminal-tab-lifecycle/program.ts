@@ -17,8 +17,11 @@ import assert from 'node:assert/strict'
 import {
   AUTO_CLOSE_ON_EXIT_KINDS,
   countTabsForSession,
+  isTerminalTerminated,
   removeTabAndPickActive,
   shouldCloseTabOnExit,
+  shouldCloseTabsOnExit,
+  upsertTab,
   type TerminalTabKind
 } from '../../src/renderer/src/stores/terminal-tab-lifecycle'
 
@@ -119,5 +122,52 @@ eq(
   0,
   'agent tab 是该会话最后一个 ⇒ 归零 ⇒ 停靠栏收起'
 )
+
+// ── ④ T-359：终止判据（图标画红、不弹 toast） ─────────────────────────
+
+check(!isTerminalTerminated({ status: 'running' }), '还在跑：不算终止')
+check(isTerminalTerminated({ status: 'exited' }), '正常退出：算终止')
+check(isTerminalTerminated({ status: 'error' }), '非零退出：算终止')
+check(
+  isTerminalTerminated({ status: 'running', dead: true }),
+  '僵尸 tab（status 还 running、但写过死管道）：也要算终止 —— T-331 靠这条才看得出来'
+)
+check(!isTerminalTerminated({ status: 'running', dead: false }), 'dead 显式为 false：仍在跑')
+
+// ── ⑤ T-360：同一个 id 只许一条记录 ───────────────────────────────────────
+//
+// 真机上抓到的形态：点「＋」开终端 → `terminal:created` 先到（`_onCreated` 按 local-agent 加一条）
+// → invoke 回包后 `createTab` 又追加一条同 id 的 local。后果是退出时按 local-agent 判「退出即关」，
+// 把用户自己那条一起删了。
+
+type Row = { id: string; kind: TerminalTabKind; title: string }
+
+const agentRow: Row = { id: 'term-1', kind: 'local-agent', title: 'Agent' }
+const localRow: Row = { id: 'term-1', kind: 'local', title: 'wishful-work' }
+
+eq(upsertTab<Row>([], localRow).length, 1, '空列表里加一条：就一条')
+
+const afterRace = upsertTab<Row>([agentRow], localRow)
+eq(afterRace.length, 1, '同 id 已存在（事件抢先加的那条）：就地替换，不追加第二条')
+eq(afterRace[0].kind, 'local', '替换后的类型是用户要的 local，不是 local-agent')
+eq(afterRace[0].title, 'wishful-work', '替换后的标题跟着 createTab 走')
+
+const withSiblings = upsertTab<Row>([agentRow, { id: 'term-2', kind: 'local', title: 'other' }], localRow)
+eq(withSiblings.length, 2, '只替换同 id 那一条，别的 tab 一条不少')
+eq(withSiblings[0].kind, 'local', '替换发生在原位置（第一条），顺序不乱')
+eq(withSiblings[1].id, 'term-2', '后一条原样不动')
+
+const sourceRow = { id: 'a' }
+const sourceRows: { id: string }[] = [sourceRow]
+const upserted = upsertTab(sourceRows, { id: 'a' })
+check(sourceRows !== upserted, '返回新数组（renderer 的 set() 拿到的是新引用）')
+eq(sourceRows[0], sourceRow, '入参数组不被就地改：原来那条还是原来那个对象')
+
+eq(shouldCloseTabsOnExit(['local-agent']), true, '全是 local-agent：退出即关（S-154 原义）')
+eq(shouldCloseTabsOnExit(['local-agent', 'local-agent']), true, '多条 local-agent：也是关')
+eq(shouldCloseTabsOnExit(['local']), false, '用户自开的 local：留着看输出')
+eq(shouldCloseTabsOnExit(['local-agent', 'local']), false, 'T-360 的要害：同名下混着 local ⇒ 一条都不许删')
+eq(shouldCloseTabsOnExit(['ssh-agent']), false, 'SSH 观察窗：不动')
+eq(shouldCloseTabsOnExit([]), false, '不知道有这条：判否（删不存在的 id 会把选中项弄乱）')
 
 console.log(`terminal tab lifecycle checks passed: ${checks}`)

@@ -51,6 +51,15 @@
 //!
 //! 要改回隔离只需把 `pane/create.rs` 那一行换成
 //! `state.data_dir.join("webview-browser")`，**代价就是那 300 MB 回来**。
+//!
+//! ## ⚠️ 换 UDF 路径 = 换浏览器 profile = 用户所有站点登录全丢
+//!
+//! T-249 那次换路径就是血的例子：pane 从 `%LOCALAPPDATA%\com.wishfulwork.desktop`
+//! 改到 `<data_dir>/webview`，但旧目录里的 cookie / localStorage 没搬，用户升级后
+//! 打开免费对话直接被要求重新登录（**T-361**）。补救见
+//! [`crate::legacy_webview_profile`]：目标 profile 还全新时才整份接管，已占用一律不碰。
+//!
+//! 所以这条路径是**数据契约**，不是实现细节：真要改，必须同刀带上迁移。
 
 /// WebView2 的额外启动参数。
 ///

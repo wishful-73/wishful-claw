@@ -1,6 +1,6 @@
 [package]
 name = "wishful-work"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "Wishful Work (experiment) Tauri 2 shell — 真实应用（非样张）"
 
@@ -138,3 +138,17 @@ codegen-units = 1
 opt-level = "s"
 strip = true
 panic = "abort"
+
+[profile.dev]
+# T-364：dev 侧不开增量缓存。
+#
+# `target/debug/incremental/` 的目录名是 `<crate>-<编译单元 hash>`，hash 由依赖链/
+# features/profile/rustflags 决定 —— 输入一变就是**另一个单元**，旧的那组 cargo 不回收。
+# 实测 2026-11-17：同一个 `wishful_work` 在这里存了 5 份，每份 1.09–1.26 GB，合计 ≈6 GB，
+# 整个 `debug/incremental` 19.6 GB。增量缓存省的是「同单元内改几行的部分重编」，
+# 而我们的编译时间大头是那 500+ 个 tauri 依赖（不吃增量）——换不来相称的收益。
+#
+# `line-tables-only`：pdb 从 237 MB 降到几十 MB，保留函数名与行号，panic 栈照样能定位；
+# dev 期定位主要靠日志与 CDP，不需要全量局部变量信息。
+incremental = false
+debug = "line-tables-only"

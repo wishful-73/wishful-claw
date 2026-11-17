@@ -126,18 +126,6 @@ function entrySize(path) {
   }
 }
 
-function newestMtime(path) {
-  try {
-    const st = statSync(path)
-    let newest = st.mtimeMs
-    if (!st.isDirectory()) return newest
-    for (const child of readdirSync(path)) newest = Math.max(newest, newestMtime(join(path, child)))
-    return newest
-  } catch {
-    return 0
-  }
-}
-
 const removed = []
 const kept = []
 let plannedBytes = 0
@@ -154,8 +142,26 @@ function keep(path, kind) {
 }
 
 /**
- * 目录型（`.fingerprint` / `incremental`）：每个 crate 留 mtime 最新的一份。
- * mtime 取**组内最深子项**的时间 —— 目录自身的 mtime 只在增删条目时变，不反映编译时间。
+ * 组内最新时间。**目录自身不参与** —— 它的 mtime 只在增删条目时变，不反映编译时间
+ * （注释早就这么写着，但旧实现把 `st.mtimeMs` 当了初始值，于是两个同时创建的目录会
+ * 因为「自身 mtime 谁晚」而排错序；夹具里两个目录落在同一时钟粒度时就直接红了。
+ * 空目录返回 0，当作最旧——它本来就没价值）。
+ */
+function newestMtime(path) {
+  try {
+    const st = statSync(path)
+    if (!st.isDirectory()) return st.mtimeMs
+    let newest = 0
+    for (const child of readdirSync(path)) newest = Math.max(newest, newestMtime(join(path, child)))
+    return newest
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * 目录型（`.fingerprint` / `incremental`）：每个 crate 留 mtime 最新的一份，
+ * 时间取组内**最深子项**（见 newestMtime）。
  */
 function pruneDirs(parent, pattern, kind) {
   if (!existsSync(parent)) return

@@ -34,6 +34,8 @@
 
 **操作前提**：`dev:full` 用 `cargo run`，dev 壳活着 `cargo.exe` 就常驻，清理器会拒绝 `--apply` —— 实测必须「停 dev → 清 → 再起」。没给这个场景开口子，因为「cargo 在跑就不许删」是脚本最重要的安全阀。
 
+**代价（实测）：每跑一次 `--apply` ≈ 一次全量重编（≈2 分钟）。** 本轮第三次起 dev 时 511 个 crate 从头编。原因：`deps/` 里同一个 crate 存着多个 hash 的 `.rlib`，「哪个是活的」由 fingerprint 决定，mtime 最新未必是活的那份，删错就重编。取舍：不删则 `deps` 只增不减（第一轮光 deps 就 7 GB），删就付一次重编 —— 所以它**只接在 `build:tauri:bundle` 收尾，绝不接进 `dev:full`**。
+
 **未验**：`build:tauri:bundle` 真跑一遍（接线是读代码 + 单测，没真打)；老大真机验收。
 
 **已知残留**：`debug/wishful-claw-shell.exe`（22.0 MB）+ `.pdb`（152.2 MB），11-05 退役原型的根目录残留，无 hash 后缀不在规则内，为免规则写得太聪明（去猜「哪个 exe 还有源码」）本次不碰。

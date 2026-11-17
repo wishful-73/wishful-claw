@@ -521,9 +521,57 @@ extern "C" __declspec(dllexport) BOOL __cdecl InstallerFinishProgress(HWND windo
     return TRUE;
 }
 
+// Applies everything that has to reach the DWM. Split out of InstallerApplyFrame (T-372) because
+// it has to run again once the window is actually visible: called while the installer is still
+// HideWindow'd, DWM quietly drops part of it, the window comes up square with the system border
+// colour -- that is the grey band, and it is why it only happened "sometimes".
+static HRESULT ApplyDwmFrame(HWND window) {
+    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
+    HRESULT result = DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    if (FAILED(result)) return result;
+    const DWORD rounded = 2;
+    // Windows 10 does not support the Windows 11 corner preference.
+    DwmSetWindowAttribute(window, 33, &rounded, sizeof(rounded));
+    // T-326: Windows 11 paints a hairline in the system border colour around every
+    // frameless window, and the extended {1,1,1,1} frame below keeps that line INSIDE
+    // the client area -- on top of the page fill, so it reads as a border whose colour
+    // does not match the page. The finish page is the emptiest, which is why it showed
+    // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
+    // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
+    // it is deliberately not propagated to the caller.
+    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
+    const MARGINS margins = {1, 1, 1, 1};
+    result = DwmExtendFrameIntoClientArea(window, &margins);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return result;
+}
+
 static LRESULT CALLBACK FrameProc(HWND window, UINT message, WPARAM wparam,
                                  LPARAM lparam, UINT_PTR id, DWORD_PTR) {
-    if (message == WM_NCCALCSIZE && wparam) return 0;
+    // The page owns the whole window, so the non-client area is empty in both forms of this
+    // message. Handling only wParam == TRUE left the other form to DefWindowProc, which answers
+    // with a client rect inset by the system border -- and whatever it carved off stayed visible
+    // as the grey band of the dialog class background (T-372).
+    if (message == WM_NCCALCSIZE) return 0;
+    if (message == WM_NCPAINT) {
+        // Nothing to paint out there; letting the dialog class paint it is how the grey band got
+        // drawn in the first place.
+        return 0;
+    }
+    if (message == WM_NCACTIVATE) {
+        // Run the default so the window state stays consistent, then claim it is done: this stops
+        // the system re-painting a non-client frame when the window gains or loses focus, which is
+        // the "appears when something steals focus" half of the report.
+        DefSubclassProc(window, message, wparam, lparam);
+        return TRUE;
+    }
+    if (message == WM_SHOWWINDOW && wparam) {
+        // First real show: re-apply now that there is a DWM association. Idempotent, and cheap
+        // next to the frame it repairs.
+        ApplyDwmFrame(window);
+    }
     if (message == WM_NCHITTEST) {
         const LRESULT hit = DefSubclassProc(window, message, wparam, lparam);
         // The installer has a fixed size; its page provides the drag area.
@@ -550,25 +598,11 @@ extern "C" __declspec(dllexport) HRESULT __cdecl InstallerApplyFrame(HWND window
         }
     }
     SetWindowLongW(window, GWL_STYLE, GetWindowLongW(window, GWL_STYLE) | WS_THICKFRAME);
-    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
-    HRESULT result = DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    // Applied here as before, and again by FrameProc on the first WM_SHOWWINDOW: the window is
+    // still hidden at this point (ui-lifecycle.nsh calls HideWindow first), and DWM drops part of
+    // these attributes on a window it has never seen.
+    HRESULT result = ApplyDwmFrame(window);
     if (FAILED(result)) return result;
-    const DWORD rounded = 2;
-    // Windows 10 does not support the Windows 11 corner preference.
-    DwmSetWindowAttribute(window, 33, &rounded, sizeof(rounded));
-    // T-326: Windows 11 paints a hairline in the system border colour around every
-    // frameless window, and the extended {1,1,1,1} frame below keeps that line INSIDE
-    // the client area -- on top of the page fill, so it reads as a border whose colour
-    // does not match the page. The finish page is the emptiest, which is why it showed
-    // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
-    // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
-    // it is deliberately not propagated to the caller.
-    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
-    const MARGINS margins = {1, 1, 1, 1};
-    result = DwmExtendFrameIntoClientArea(window, &margins);
-    SetWindowPos(window, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     // T-327: the NSIS side used to centre with GetSystemMetrics, which on a 150% desktop reports
     // 2520x1680 while SetWindowPos takes 1680x1120 -- two different unit systems, so the window
     // landed at 810,435 with a 900x810 size, i.e. 30px past the right edge and 125px past the

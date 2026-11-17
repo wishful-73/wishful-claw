@@ -25,6 +25,30 @@ pub const VK_MENU: i32 = 0x12;
 pub const VK_LWIN: i32 = 0x5B;
 pub const VK_RWIN: i32 = 0x5C;
 
+/// 左 / 右键版的修饰键码。`WH_KEYBOARD_LL` 的 `vkCode` 报的是**这几个**，
+/// 不是上面那三个通用码（T-338 真机失败的真因）。
+pub const VK_LSHIFT: i32 = 0xA0;
+pub const VK_RSHIFT: i32 = 0xA1;
+pub const VK_LCONTROL: i32 = 0xA2;
+pub const VK_RCONTROL: i32 = 0xA3;
+pub const VK_LMENU: i32 = 0xA4;
+pub const VK_RMENU: i32 = 0xA5;
+
+/// 把左右键版的修饰键码折成通用码，其它键原样返回。
+///
+/// 为什么必须有这一步：钩子看到的是 `0xA4`（左 Alt），而拼串那侧比对的是
+/// `VK_MENU`（`0x12`）。不折一下，`is_modifier(0xA4)` 会判成「不是修饰键」——
+/// 按下 Alt 当场被当成主键收尾，录出 `vk164`，捕获模式也随之关掉，
+/// 后面那下 Space 就只剩页面级兜底能看见，录出来自然只有 `Space`。
+pub fn normalize_modifier(vk: u32) -> u32 {
+    match vk as i32 {
+        VK_LSHIFT | VK_RSHIFT => VK_SHIFT as u32,
+        VK_LCONTROL | VK_RCONTROL => VK_CONTROL as u32,
+        VK_LMENU | VK_RMENU => VK_MENU as u32,
+        _ => vk,
+    }
+}
+
 /// 一个待匹配的键位。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeySpec {
@@ -171,8 +195,13 @@ pub fn build_accelerator(ctrl: bool, alt: bool, shift: bool, win: bool, main: &s
 }
 
 /// 是否为纯修饰键。捕获时单独按下它不算完成（与渲染层 `toAccelerator` 一致）。
+///
+/// 认通用码**也**认左右键版：钩子报的是 `0xA0~0xA5` 那一档。
 pub fn is_modifier(vk: u32) -> bool {
-    matches!(vk as i32, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN)
+    matches!(
+        normalize_modifier(vk) as i32,
+        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN
+    )
 }
 
 /// T-338：进入捕获前就已经按着的修饰键，按固定顺序返回它们的 VK 码。
@@ -182,10 +211,19 @@ pub fn is_modifier(vk: u32) -> bool {
 /// 但紧接着被 `start_capture` 末尾的 `clear()` 抹掉。
 /// 给它一条单测，比再看一遍注释可靠。
 pub fn preheld_modifiers(pressed: impl Fn(i32) -> bool) -> Vec<u32> {
-    [VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_MENU]
+    // 每组写「通用码 + 左右键版」：`GetAsyncKeyState` 对左右键版才最可靠，
+    // 而累积集合里只存折好的通用码（见 `normalize_modifier`）。
+    let groups: [(i32, &[i32]); 5] = [
+        (VK_CONTROL, &[VK_CONTROL, VK_LCONTROL, VK_RCONTROL]),
+        (VK_SHIFT, &[VK_SHIFT, VK_LSHIFT, VK_RSHIFT]),
+        (VK_LWIN, &[VK_LWIN]),
+        (VK_RWIN, &[VK_RWIN]),
+        (VK_MENU, &[VK_MENU, VK_LMENU, VK_RMENU]),
+    ];
+    groups
         .into_iter()
-        .filter(|vk| pressed(*vk))
-        .map(|vk| vk as u32)
+        .filter(|(_, probes)| probes.iter().any(|vk| pressed(*vk)))
+        .map(|(generic, _)| generic as u32)
         .collect()
 }
 
@@ -207,6 +245,38 @@ mod tests {
         for vk in [VK_CONTROL, VK_SHIFT, VK_LWIN, VK_RWIN, VK_MENU] {
             assert!(held.contains(&(vk as u32)), "缺了 VK {vk:#x}");
         }
+    }
+
+    #[test]
+    fn normalize_folds_left_right_modifiers() {
+        // 钩子实际报的那一档（T-338 真机失败的真因）
+        assert_eq!(normalize_modifier(VK_LMENU as u32), VK_MENU as u32);
+        assert_eq!(normalize_modifier(VK_RMENU as u32), VK_MENU as u32);
+        assert_eq!(normalize_modifier(VK_LCONTROL as u32), VK_CONTROL as u32);
+        assert_eq!(normalize_modifier(VK_RCONTROL as u32), VK_CONTROL as u32);
+        assert_eq!(normalize_modifier(VK_LSHIFT as u32), VK_SHIFT as u32);
+        assert_eq!(normalize_modifier(VK_RSHIFT as u32), VK_SHIFT as u32);
+        // 非修饰键原样返回，别把 `Space` 折成别的
+        assert_eq!(normalize_modifier(0x20), 0x20);
+        assert_eq!(normalize_modifier(VK_LWIN as u32), VK_LWIN as u32);
+    }
+
+    #[test]
+    fn left_alt_is_a_modifier() {
+        // 不折的话这里会是 false：Alt 被当成主键，当场收尾录出 `vk164`
+        assert!(is_modifier(VK_LMENU as u32));
+        assert!(is_modifier(VK_RMENU as u32));
+        assert!(is_modifier(VK_LCONTROL as u32));
+        assert!(!is_modifier(0x20));
+    }
+
+    #[test]
+    fn preheld_accepts_left_right_keys() {
+        // 有的系统上 `GetAsyncKeyState(0x12)` 回 0、只有 `0xA4` 回按下，两边都要认
+        let held = preheld_modifiers(|vk| vk == VK_LMENU);
+        assert_eq!(held, vec![VK_MENU as u32], "折好的通用码，不是 0xA4");
+        let held = preheld_modifiers(|vk| vk == VK_RCONTROL || vk == VK_RSHIFT);
+        assert_eq!(held, vec![VK_CONTROL as u32, VK_SHIFT as u32]);
     }
 
     #[test]

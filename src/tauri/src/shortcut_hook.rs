@@ -58,7 +58,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 // 让 `shortcuts.rs` 继续走 `crate::shortcut_hook::parse` 这个门面 —— 调用点不感知拆分。
 pub use crate::shortcut_keys::{build_accelerator, is_modifier, key_name, parse, HotkeySpec};
 use crate::shortcut_keys::{
-    preheld_modifiers, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    normalize_modifier, preheld_modifiers, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 /// 钩子全局状态。只有一个线程读写，用 `Mutex` 足够，不必上原子。
@@ -199,10 +199,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             return LRESULT(1);
         }
         // T-330：捕获模式下松键只从累积集合里划掉，不吞。
+        // T-338：集合里存的是折好的通用码，而这里到的 `vk` 是左右键版（`0xA4`），
+        // 不折一下划不掉，会造成「按过 Alt 就一直算 Alt 按着」。
         if state.capture {
             drop(guard);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            keys.retain(|k| *k != vk);
+            keys.retain(|k| *k != normalize_modifier(vk));
             return CallNextHookEx(None, code, wparam, lparam);
         }
         return CallNextHookEx(None, code, wparam, lparam);
@@ -225,11 +227,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let win = is_pressed(VK_LWIN) || is_pressed(VK_RWIN);
 
         // 纯修饰键：只记下，不当作完成，等真正的主键。
+        //
+        // T-338：`is_modifier` 现在连 `0xA0~0xA5` 那一档也认；存进集合前先折成
+        // 通用码，否则下面的 `held.contains(&VK_MENU)` 永远对不上。
+        // 上一版没折，导致按 Alt 这一下就被当成主键收了尾：录出 `vk164`、
+        // 捕获模式当场关掉，紧接着的 Space 只剩页面级兜底看得见 —— 现象就是
+        // 「只录到一个空格」。
         if is_modifier(vk) {
+            let mod_vk = normalize_modifier(vk);
             drop(guard);
             let mut keys = CAPTURING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-            if !keys.contains(&vk) {
-                keys.push(vk);
+            if !keys.contains(&mod_vk) {
+                keys.push(mod_vk);
             }
             return LRESULT(1);
         }

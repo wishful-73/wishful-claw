@@ -1,12 +1,12 @@
 // 500 行豁免（2026-10-29，行数以实际为准，AGENTS.md §大文件拆分 第 5 条第 3 类）：
-// 单组件同时承载「导航按钮 / 会话与项目树 / 插件视图入口 / 拖拽调宽 / 搜索弹窗」五块，
+// 单组件同时承载「导航按钮 / 会话与项目树 / 插件视图入口 / 拖拽调宽 / 插件中心弹窗」五块，
 // 全部共享同一组 store 派生值与本地展开态（展开集合、排序模式、悬停定时器）。拆出去要
 // 跨文件传十几个 props 并新增中间层，反而更难追踪状态来源 —— 代价值得，收益不足。
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useTranslation } from 'react-i18next'
-import { MessageSquare, Settings, Plus, Search, ChevronRight, Image, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
+import { MessageSquare, Settings, Plus, Puzzle, ChevronRight, Image, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel } from '@renderer/components/ui/dropdown-menu'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -22,7 +22,7 @@ import { WISHFUL_CLAW_DISPLAY_NAME, WISHFUL_CLAW_DEV_DISPLAY_NAME } from '@share
 import { SessionItem, ProjectItem, sortProjects, sortSessions, readProjectSortMode, writeProjectSortMode, PROJECT_SORT_MODES, type ProjectSortMode } from './workspace-sidebar-items'
 import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
-import { SearchDialog } from './search-dialog'
+import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
 import { clampLeftSidebarWidth } from './right-panel-defs'
 import * as React from 'react'
 
@@ -69,7 +69,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   const [extensionsOpen, setExtensionsOpen] = useState(false)
   // Must be declared before the early return below — hook order must stay stable
   // across collapsed/expanded renders (React error #300 otherwise).
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const extensionsHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const openExtensions = useCallback(() => {
@@ -219,11 +219,11 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       onClick: handleNewChat
     },
     {
-      key: 'search',
-      label: t('sidebar.searchLabel', { defaultValue: 'Search' }),
-      icon: <Search className="size-4 shrink-0" />,
+      key: 'plugins',
+      label: t('sidebar.pluginsLabel', { defaultValue: '插件' }),
+      icon: <Puzzle className="size-4 shrink-0" />,
       active: false,
-      onClick: () => setSearchOpen(true)
+      onClick: () => setPluginCenterOpen(true)
     }
   ]
 
@@ -550,7 +550,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         }
       />
 
-      <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
+      <PluginCenterDialog open={pluginCenterOpen} onOpenChange={setPluginCenterOpen} />
     </aside>
   )
 }

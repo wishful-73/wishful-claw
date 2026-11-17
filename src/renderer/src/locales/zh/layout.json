@@ -243,7 +243,8 @@
     "deleteProjectConfirmDesc": "项目「{{name}}」及其会话将从应用中移除（磁盘上的文件不会被删除）。",
     "loadMoreSessions": "加载更多（还有 {{count}} 个）",
     "collapseSessions": "收起会话",
-    "openFailed": "打开文件夹失败"
+    "openFailed": "打开文件夹失败",
+    "pluginsLabel": "插件"
   },
   "sectionExecution": {
     "title": "执行"

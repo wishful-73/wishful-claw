@@ -243,7 +243,8 @@
     "deleteProjectConfirmDesc": "Project \"{{name}}\" and its sessions will be removed from the app. Files on disk are NOT deleted.",
     "loadMoreSessions": "Load more ({{count}} hidden)",
     "collapseSessions": "Collapse sessions",
-    "openFailed": "Failed to open folder"
+    "openFailed": "Failed to open folder",
+    "pluginsLabel": "Plugins"
   },
   "sectionExecution": {
     "title": "Execution"

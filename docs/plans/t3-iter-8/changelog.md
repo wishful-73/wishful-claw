@@ -5,6 +5,27 @@
 
 ---
 
+## 18:53 T-375 插件中心：弹窗放大到 1120×780，安装来源支持 GitHub / tarball
+
+**窄的根因**：`ui/dialog.tsx:56` 的 `DialogContent` 基础样式带 `sm:max-w-lg`（512px）。我们原来写的是
+无变体的 `max-w-[calc(100vw-4rem)]`，两者不是同一组，tailwind-merge 不覆盖 ⇒ 桌面端宽度恒被压成 512px。
+改成同变体 `sm:max-w-[calc(100vw-2rem)]` 后实测 **1120 × 780**（视口 1440×940）。
+
+**安装来源**：dsh 的安装入口本身就是 `pnpm add <spec>`，spec 除包名外还包括 GitHub 简写 / GitHub URL /
+SSH / tarball（`guided-plugin-installation.zh.md:13`）。新增 `lib/extensions/install-spec.ts`：
+
+- `parseInstallSpec()` 归一化成 `npm i` 认的写法，GitHub 一律折成 `github:owner/repo`（`/tree/<ref>` → `#<ref>`）；
+  本地路径不在这里接（提示走「设置 → 插件 → 安装目录」），认不出来给**码**（`empty` / `local-path` / `space` / `bad`），文案在渲染端翻译。
+- 市场页搜索框下面那一行就是它：填了就实时显示真正会跑的 `npm i …`，认不得就说明为什么、按钮禁用。
+- `buildInstallPrompt(item)` 改为「有 `npm` 按包名、只有 `repo` 按 GitHub」——**推翻 T-370「27 条只有 repo 的不给装法」**
+  的保守裁定：装不装得成由装完的实况决定，不该在列表里先判死。
+- `extension.json` 的 `entry` 示例不再拼 `node_modules/owner/repo`（那路径不存在）：github / tarball 装进来的目录名
+  由包自己 `package.json` 的 `name` 决定，留占位让 agent 看新出现的目录。
+
+**真机（dev）**：`owner/repo` 与完整 GitHub URL 都显示 `npm i github:…`；`a b` 显示「地址里不能有空格」且按钮禁用；
+点「安装来源」→ 弹窗关闭、跳到「插件安装」会话、草稿里正是那条指令且**未自动发送**（判据 5 的 T-371 §四 行为不变）。
+`typecheck:web` 干净，`ci:checks` **86/86**。
+
 ## 20:35 T-374 快捷方式图标上的箭头（shell 自带，不是我们叠的）
 
 先取证再动手：把 `launcher:search('chrome')` 的 `iconDataUrl` 解成 PNG 存盘，

@@ -1939,6 +1939,15 @@
     "dshOnlyHint": "这类插件往 dsh 界面里插槽位，本壳跑不了",
     "openRepo": "打开仓库",
     "install": "安装",
+    "installFromRepo": "从 GitHub 仓库安装",
+    "specPlaceholder": "仓库 owner/repo、包名 @scope/pkg@1.2.3、或 https://…/x.tgz",
+    "specInstall": "安装来源",
+    "specProblem": {
+      "empty": "先填一个包名或仓库地址",
+      "local-path": "本地目录请走「设置 → 插件 → 安装目录」，这里只收远程来源",
+      "space": "地址里不能有空格",
+      "bad": "认不出这是什么来源，包名或仓库地址都行"
+    },
     "installHandedOff": "「{{name}}」的安装指令已填好，看过再发"
   },
   "extension": {

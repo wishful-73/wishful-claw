@@ -1784,6 +1784,15 @@
     "dshOnlyHint": "These plugins inject UI into dsh itself — they cannot run in this shell",
     "openRepo": "Open repository",
     "install": "Install",
+    "installFromRepo": "Install from GitHub repository",
+    "specPlaceholder": "owner/repo, @scope/pkg@1.2.3, or https://…/x.tgz",
+    "specInstall": "Install source",
+    "specProblem": {
+      "empty": "Type a package name or repository first",
+      "local-path": "Local folders go through Settings → Plugins → Install folder; this box takes remote sources only",
+      "space": "The address cannot contain spaces",
+      "bad": "Cannot tell what this is — a package name or a repository address works"
+    },
     "installHandedOff": "Install instructions for \"{{name}}\" are in the input box — review, then send"
   },
   "extension": {

@@ -9,8 +9,9 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { getSessionInputDraftKey, setInputDraft } from '@renderer/lib/input-drafts'
 import { PluginCenterInstalled } from './plugin-center-installed'
 import { PluginCenterMarket } from './plugin-center-market'
-import { buildInstallPrompt } from './market-install-prompt'
+import { buildInstallPrompt, buildSpecInstallPrompt } from './market-install-prompt'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
+import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
 
 type PluginCenterTab = 'installed' | 'market'
 
@@ -32,13 +33,17 @@ interface PluginCenterDialogProps {
  *
  * 安装为什么不是自己跑 `npm i`：见同文件 §四 —— 点「安装」把一条写准的指令填进安装会话的输入框，
  * 用户看过、改过再自己发（不替用户按发送键）。装完 `extension/list` 现读，已安装页立刻能看到。
+ *
+ * 尺寸：`DialogContent` 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它，
+ * 所以这里的宽度上限必须写成同变体（`sm:max-w-[…]`），否则整个市场页被卡在 512px（T-375 §2.1）。
  */
 export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogProps): React.JSX.Element {
   const { t } = useTranslation('settings')
   const [tab, setTab] = useState<PluginCenterTab>('installed')
 
-  const startInstall = useCallback(
-    (item: DshMarketItem) => {
+  /** 把指令写进安装会话的草稿。市场条目和输入框里的任意 spec 都走这一条路。 */
+  const handOff = useCallback(
+    (prompt: string, name: string) => {
       const chat = useChatStore.getState()
       if (!installSessionId || !chat.sessions.some((session) => session.id === installSessionId)) {
         installSessionId = chat.createSession('chat', null, { preserveProjectless: true })
@@ -49,18 +54,28 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
       // 用户回到输入框就能看到、能改、能删，按发送才算真的开始装。
       void setInputDraft({
         draftKey: getSessionInputDraftKey(sessionId),
-        draft: { text: buildInstallPrompt(item), images: [], skill: null, selectedFiles: [] }
+        draft: { text: prompt, images: [], skill: null, selectedFiles: [] }
       })
       useUIStore.getState().navigateToSession(sessionId)
       onOpenChange(false)
       toast.success(
         t('pluginCenter.installHandedOff', {
-          name: item.name,
+          name,
           defaultValue: '「{{name}}」的安装指令已填好，看过再发'
         })
       )
     },
     [onOpenChange, t]
+  )
+
+  const startInstall = useCallback(
+    (item: DshMarketItem) => handOff(buildInstallPrompt(item), item.name),
+    [handOff]
+  )
+
+  const startSpecInstall = useCallback(
+    (spec: InstallSpec) => handOff(buildSpecInstallPrompt(spec), spec.label),
+    [handOff]
   )
 
   const segment = (id: PluginCenterTab, label: string, Icon: typeof Puzzle): React.JSX.Element => (
@@ -79,7 +94,7 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex h-[640px] max-h-[calc(100vh-4rem)] w-[880px] max-w-[calc(100vw-4rem)] flex-col gap-0 overflow-hidden p-0"
+        className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
         showCloseButton
       >
         <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件' })}</DialogTitle>
@@ -98,7 +113,7 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
             <PluginCenterInstalled />
           </div>
           <div className={cn('h-full', tab !== 'market' && 'hidden')}>
-            <PluginCenterMarket onInstall={startInstall} />
+            <PluginCenterMarket onInstall={startInstall} onInstallSpec={startSpecInstall} />
           </div>
         </div>
       </DialogContent>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Download, ExternalLink, Loader2, RefreshCw, Search, Store } from 'lucide-react'
+import { AlertTriangle, Download, ExternalLink, Github, Loader2, RefreshCw, Search, Store } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
@@ -15,12 +15,15 @@ import {
   type DshMarketCatalog,
   type DshMarketItem
 } from '@renderer/lib/extensions/dsh-market'
+import { installCommand, parseInstallSpec, type InstallSpec } from '@renderer/lib/extensions/install-spec'
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 interface PluginCenterMarketProps {
-  /** 点「安装」：由外层把它翻成一条给 agent 的指令。 */
+  /** 点市场条目的「安装」：由外层把它翻成一条给 agent 的指令。 */
   onInstall: (item: DshMarketItem) => void
+  /** 从输入框来的任意 spec（包名 / GitHub / tarball）。 */
+  onInstallSpec: (spec: InstallSpec) => void
 }
 
 /**
@@ -28,14 +31,18 @@ interface PluginCenterMarketProps {
  * 搜索框 → 分类胶囊横排 → 计数 → 卡片列表（图标 · 名称 / 作者 · 一句话 · 徽章 / 右侧动作）。
  *
  * 我们比 dsh 少两段（官方 / 适配）：上游 `dsh-market.com` 只有一个目录，没有第二个索引可分段。
+ *
+ * 搜索框下面那条是「安装来源」（T-375）：dsh 的安装入口本来就是 `pnpm add <spec>`，市场只是
+ * 一堆 spec 的索引 —— 所以市场上没有的包、或只有 repo 的条目，都能从这一行按 spec 装。
  */
-export function PluginCenterMarket({ onInstall }: PluginCenterMarketProps): React.JSX.Element {
+export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMarketProps): React.JSX.Element {
   const { t } = useTranslation('settings')
   const [state, setState] = useState<LoadState>('idle')
   const [catalog, setCatalog] = useState<DshMarketCatalog | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string | null>(null)
+  const [specInput, setSpecInput] = useState('')
 
   const load = useCallback(async (force?: boolean): Promise<void> => {
     setState('loading')
@@ -59,6 +66,13 @@ export function PluginCenterMarket({ onInstall }: PluginCenterMarketProps): Reac
     () => (catalog ? filterMarket(catalog.items, { query, category }) : []),
     [catalog, query, category]
   )
+  const parsedSpec = useMemo(() => parseInstallSpec(specInput), [specInput])
+
+  const submitSpec = useCallback((): void => {
+    if (parsedSpec.kind === 'invalid') return
+    onInstallSpec(parsedSpec)
+    setSpecInput('')
+  }, [onInstallSpec, parsedSpec])
 
   if (state === 'loading' && !catalog) {
     return (
@@ -93,6 +107,51 @@ export function PluginCenterMarket({ onInstall }: PluginCenterMarketProps): Reac
           placeholder={t('pluginCenter.marketSearch', { defaultValue: '搜索插件…' })}
           className="h-8 pl-8 text-xs"
         />
+      </div>
+
+      {/* 安装来源：dsh 的入口是 spec（`pnpm add <spec>`），所以这里也收 spec —— 市场上没有的包、只有 repo 的条目都从这里装。 */}
+      <div className="shrink-0 px-3 pb-1">
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Github className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={specInput}
+              onChange={(event) => setSpecInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') submitSpec()
+              }}
+              placeholder={t('pluginCenter.specPlaceholder', {
+                defaultValue: '仓库 owner/repo、包名 @scope/pkg@1.2.3、或 https://…/x.tgz'
+              })}
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+          <Button
+            size="sm"
+            className="h-8 shrink-0"
+            disabled={parsedSpec.kind === 'invalid'}
+            onClick={submitSpec}
+          >
+            {t('pluginCenter.specInstall', { defaultValue: '安装来源' })}
+          </Button>
+        </div>
+        {/* 解析结果先摆出来：认得就显示真要跑的那行命令，认不得就说为什么（不静默禁用）。 */}
+        {specInput.trim() ? (
+          parsedSpec.kind === 'invalid' ? (
+            <p className="mt-1 flex items-center gap-1 px-1 text-[11px] text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="size-3 shrink-0" />
+              <span className="truncate">
+                {t(`pluginCenter.specProblem.${parsedSpec.problem ?? 'bad'}`, {
+                  defaultValue: '认不出这是什么来源，包名或仓库地址都行'
+                })}
+              </span>
+            </p>
+          ) : (
+            <p className="mt-1 truncate px-1 font-mono text-[11px] text-muted-foreground">
+              {installCommand(parsedSpec)}
+            </p>
+          )
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-1.5">
@@ -172,6 +231,8 @@ function MarketRow({
   const { t } = useTranslation('settings')
   const { title, line } = marketRowText(item)
   const runnable = marketRunnable(item)
+  // 有包名按包名装，只有仓库按 GitHub 装（T-375）；两者都没有的条目没有可装的来源。
+  const hasSource = Boolean(item.npm || item.repo)
 
   return (
     <div className="flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted/50">
@@ -205,10 +266,13 @@ function MarketRow({
           variant="ghost"
           size="icon-sm"
           className="size-7"
+          disabled={!runnable || !hasSource}
           title={
-            runnable
-              ? t('pluginCenter.install', { defaultValue: '安装' })
-              : t('pluginCenter.dshOnlyHint', { defaultValue: '这类插件往 dsh 界面里插槽位，本壳跑不了' })
+            !runnable
+              ? t('pluginCenter.dshOnlyHint', { defaultValue: '这类插件往 dsh 界面里插槽位，本壳跑不了' })
+              : item.npm
+                ? t('pluginCenter.install', { defaultValue: '安装' })
+                : t('pluginCenter.installFromRepo', { defaultValue: '从 GitHub 仓库安装' })
           }
           onClick={() => onInstall(item)}
         >

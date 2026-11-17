@@ -77,7 +77,7 @@ public static partial class ExtensionManifestStore
     private static NativeExtensionManifest ReadManifest(string extensionPath)
     {
         var manifestPath = Path.Combine(extensionPath, ExtensionManifestFileName);
-        using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        using var document = ReadManifestDocument(manifestPath);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
         {

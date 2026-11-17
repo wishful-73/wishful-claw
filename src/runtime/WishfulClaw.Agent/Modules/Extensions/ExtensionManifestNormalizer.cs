@@ -27,7 +27,7 @@ public static partial class ExtensionManifestStore
     private static JsonObject ReadNormalizedManifestNode(string extensionDir)
     {
         var manifestPath = Path.Combine(extensionDir, ExtensionManifestFileName);
-        using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        using var document = ReadManifestDocument(manifestPath);
         return NormalizeManifestNode(document.RootElement, extensionDir);
     }
 

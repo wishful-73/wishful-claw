@@ -32,12 +32,14 @@ internal static class Program
             SeedLegacyToolOnly(root);
             SeedEscapingEntry(root);
             SeedEmptyManifest(root);
+            SeedBomToolOnly(root);
 
             var instances = ListInstances();
 
             CheckViewOnlyListed(instances);
             CheckLegacyToolOnlyUnchanged(instances);
             CheckRejectedManifestsStayHidden(instances);
+            CheckBomManifestReadable(instances);
 
             Console.WriteLine($"Extension manifest regression checks passed: {_passed}");
             return 0;
@@ -118,6 +120,25 @@ internal static class Program
         Check(
             FindById(instances, "empty-manifest") is null,
             "manifest with neither tools nor views must be rejected");
+    }
+
+    /// <summary>
+    /// T-369：带 UTF-8 BOM 的清单必须能读。
+    /// 记事本「另存为 UTF-8」与 PowerShell 5.1 的 <c>Set-Content -Encoding UTF8</c> 都写 BOM，
+    /// 而 <c>System.Text.Json</c> 不跳 BOM —— 用户手写一次就中。
+    /// </summary>
+    private static void CheckBomManifestReadable(JsonArray instances)
+    {
+        var instance = FindById(instances, "bom-tool");
+        Check(instance is not null, "manifest carrying a UTF-8 BOM should still be listed");
+        if (instance is null)
+        {
+            return;
+        }
+
+        var tools = instance["manifest"]?["tools"]?.AsArray();
+        Check(tools is { Count: 1 }, "BOM manifest should normalize to the same single tool as its BOM-less twin");
+        Check((string?)tools?[0]?["name"] == "bom_echo", "BOM manifest tool name should survive normalization");
     }
 
     // ── 造数 ──
@@ -201,8 +222,34 @@ internal static class Program
             """);
     }
 
-    private static string NewExtensionDir(string root, string id)
+    /// <summary>
+    /// 清单写成带 BOM 的 UTF-8 —— 模拟用户用记事本 / PowerShell 手写。
+    /// 内容与 <see cref="SeedLegacyToolOnly"/> 同形，便于对照。
+    /// </summary>
+    private static void SeedBomToolOnly(string root)
     {
+        var dir = NewExtensionDir(root, "bom-tool");
+        File.WriteAllText(Path.Combine(dir, "index.js"), "export function handler() { return {}; }");
+
+        const string json = """
+            {
+              "schemaVersion": 1,
+              "id": "bom-tool",
+              "name": "BOM Tool",
+              "version": "0.1.0",
+              "entry": "index.js",
+              "tools": [
+                { "name": "bom_echo", "description": "echo", "kind": "js", "handler": "handler" }
+              ]
+            }
+            """;
+        File.WriteAllText(
+            Path.Combine(dir, "extension.json"),
+            json,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+    }
+
+    private static string NewExtensionDir(string root, string id)    {
         var dir = Path.Combine(root, "extensions", id);
         Directory.CreateDirectory(dir);
         return dir;

@@ -148,7 +148,10 @@ function readManifest(dir: string): Record<string, unknown> {
   if (!existsSync(file)) {
     throw new Error(`扩展清单缺失：${file}`)
   }
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  // T-369：记事本「另存为 UTF-8」、PowerShell 5.1 的 Set-Content -Encoding UTF8 都会写 BOM，
+  // 而 JSON.parse 不跳 BOM。只跳这一个已知前缀，其余语法错仍要如实报。
+  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  const parsed: unknown = JSON.parse(text)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${MANIFEST_FILE} 必须是对象`)
   }

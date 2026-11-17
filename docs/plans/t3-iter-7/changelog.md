@@ -21,6 +21,47 @@
 
 ---
 
+## 11:0x T-359 / T-360 终端选项卡：红点取代 toast，顺带修掉「两条同名 tab」
+
+老大 10:30 说的是「进一个终止的终端会弹窗，我不想看弹窗，标题上的图标变红就行」。改完去 dev 里验，
+验的过程里翻 `tabs` 翻出个更硬的问题（T-360），两条一锅收。
+
+### T-359：toast → 红点
+
+- `LocalTerminal.tsx` 的 `reportDeadSession()` 不再 `toast.error`，改成 `markTabDead(terminalId)`；全仓唯一那条
+  「这个终端会话已经结束」文案（`locales/{zh,en}/layout.json` 的 `terminal.sessionEnded`）一起删掉 —— 消费者没了，留着就是死文案。
+- `terminal-tab-lifecycle.ts` 新增 `isTerminalTerminated({status, dead})`；`BottomTerminalDock` 的状态点走它，终止 ⇒ `bg-red-500`。
+- 为什么不直接把 `status` 写成 `error`：停靠栏对 `status !== 'running'` 渲染的是「已结束」占位符，xterm 会卸载，
+  死之前那屏输出就看不见了。`dead` 是独立位（「我们确实往死管道里写过」），和 `status`（「host 明确报过退出码」）分开记。
+
+### T-360：一个会话两条同 id 的 tab
+
+`createTab` 是 `await invoke('terminal:create')`，而 host 早在回包之前就推 `terminal:created`；`_onCreated`
+见 id 不认识，先按 `local-agent` 加了一条，回包后 `createTab` 又 push 一条 `local`。**两条同 id**。
+
+真机上看到的后果不是「多一个 tab」这么轻：退出事件到了，`_onExit` 用 `find` 取**第一条**（`local-agent`）判
+「退出即关」，`removeTabAndPickActive` 按 id 过滤 ⇒ 用户自己那条 `local` 一起没了；紧接着停靠栏
+`sessionTabs.length === 0` 的分支又补一个新空白终端。用户视角就是「我的终端被换了」。
+
+改法只动两个函数、都抽进零依赖模块：`upsertTab`（同 id 就地替换，保住条上位置）与
+`shouldCloseTabsOnExit`（**全部**是 `local-agent` 才删；混着 `local` 或空列表一律不删）。
+
+### 验数
+
+- `npm run test:terminal-tab-lifecycle` = **45 条**（判据 5 条 + T-360 新增 15 条）；`typecheck:web` / `typecheck:test` 干净。
+- dev 真机（CDP 9334）：点「＋」→ `tabs` 只有一条且 `kind: 'local'`；`terminal:kill { id: 'term-…' }` 之后
+  tab **保留**、`status: 'error'`、状态点实测 `oklch(0.637 0.237 25.331)`（red-500）、`[data-sonner-toast]` 恒 0、
+  没有冒出新终端。
+
+### 这一轮踩的两个坑（记下来，下次省三分钟）
+
+1. **读 dev 的 store 要用带 `?t=…` 的真实模块 URL**：`import('/src/stores/terminal-store.ts')` 和页面用的
+   `…?t=1794884132858` 是两个模块实例，读出来是空数组 —— 我为此白等了三分钟，还以为修坏了。
+2. **`terminal:kill` 的 `id` 是 tab id（`term-…`），不是 store 上的 `sessionId`**：传错会一直回
+   `{ error: 'Terminal not found' }`，看起来就像「会话早死了」。
+
+---
+
 ## 10:12 T-357 / T-358 落地：条目图标 + `shell:AppsFolder` 枚举，dev 真机实证
 
 两条一锅做完，因为它们动的是同一段链条（索引 → JSON → 渲染）。

@@ -63,6 +63,8 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-356](requirements/T-356.md) | workbuddy 自动签到在 `95eca6b`「Electron 连根拔除」时随整个 `src/main/` 被删；`e50ad9c`（T-298）还原授权链时只还原了渲染端那半 —— 开关、接口、文案全在，唯独没执行者 | 🔧 已修复（方案 A：Rust 壳内；11 条断言；dev 09:37 已验证装上且不误发，真发请求待登录账号后观察） |
 | [T-357](requirements/T-357.md) | 快速搜索每条应用都是首字母方块：渲染层 `iconDataUrl` 的读取与回落都在（`launcher/main.tsx:299/302`），**后端 `to_json` 从来不填这个字段**；T-175 当时刻意推后 | ✅ 已修（2026-11-17 10:05 真机验：微信/微信输入法带真图标，`syscmd:` 条目按设计不给） |
 | [T-358](requirements/T-358.md) | 搜不到 Windows 内置应用（便笺 / 计算器）：索引只扫 `.lnk` 三源，**没枚举 `shell:AppsFolder`**；T-175 当时判「不做」，理由是「UWP 几乎都有 `.lnk` 代理」—— 便笺这类就不成立 | ✅ 已修（2026-11-17 10:10 真机验：枚举 108 条、便笺/计算器可搜可启动、历史置顶；顺手过滤了 GUID 相对路径的卸载器） |
+| [T-359](requirements/T-359.md) | 终止的终端每进一次就弹 toast（T-331 的提示半截）：改成**选项卡图标/状态点变红**，不再提示 | ✅ 已修（dev CDP 实测：toast 恒 0、终止点 red-500、45 条断言） |
+| [T-360](requirements/T-360.md) | 同一会话出**两条同 id** 的 tab（`terminal:created` 与 `createTab` 抢着加，前者按 `local-agent` 记）：退出时 `find` 到 `local-agent` 判「即关」，把用户自己那条 `local` 一并删掉，停靠栏又自动补一个新空白终端 | ✅ 已修（`upsertTab` + 全 kind 判生死；dev 实测：一条 local、kill 后保留变红、无新终端；45 条断言） |
 
 ## 三、主线
 

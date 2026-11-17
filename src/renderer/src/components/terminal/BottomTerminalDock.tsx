@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui
 import { cn } from '@renderer/lib/utils'
 import { PaneResizeHandle } from '@renderer/components/layout/PaneResizeHandle'
 import { useTerminalStore, type TerminalTab } from '@renderer/stores/terminal-store'
+import { isTerminalTerminated } from '@renderer/stores/terminal-tab-lifecycle'
 import { useUIStore } from '@renderer/stores/ui-store'
 
 const LocalTerminal = lazy(() =>
@@ -32,19 +33,27 @@ function getFullscreenHeight(): number {
   return Math.max(MIN_HEIGHT, Math.floor(window.innerHeight - 88))
 }
 
-function StatusDot({ status }: { status: TerminalTab['status'] }): React.JSX.Element {
+// T-359：终止 = 已知退出（status 不是 running）或「写过死管道」（dead）。
+// 这两种统一用红色表示，不再用 toast 弹提示。
+function StatusDot({ tab }: { tab: TerminalTab }): React.JSX.Element {
   return (
     <div
       className={cn(
         'size-1.5 shrink-0 rounded-full',
-        status === 'running'
-          ? 'bg-emerald-500'
-          : status === 'error'
-            ? 'bg-red-500'
-            : 'bg-muted-foreground/50'
+        isTerminalTerminated(tab)
+          ? 'bg-red-500'
+          : 'bg-emerald-500'
       )}
     />
   )
+}
+
+/** 选项卡前缀图标：终止时一律红色，否则按来源区色。 */
+function tabIconClass(tab: TerminalTab): string {
+  if (isTerminalTerminated(tab)) return 'text-red-500'
+  if (tab.kind === 'ssh-agent') return 'text-cyan-500'
+  if (tab.kind === 'local-agent') return 'text-emerald-500'
+  return 'text-muted-foreground'
 }
 
 export interface BottomTerminalDockProps {
@@ -261,13 +270,10 @@ export function BottomTerminalDock({
                   title={`${tab.title} · ${tab.cwd}`}
                 >
                   <span className="relative z-10 flex items-center gap-2">
-                    {tab.kind === 'ssh-agent' && (
-                      <SquareTerminal className="size-3 shrink-0 text-cyan-500" />
+                    {tab.kind !== 'local' && (
+                      <SquareTerminal className={cn('size-3 shrink-0', tabIconClass(tab))} />
                     )}
-                    {tab.kind === 'local-agent' && (
-                      <SquareTerminal className="size-3 shrink-0 text-emerald-500" />
-                    )}
-                    <StatusDot status={tab.status} />
+                    <StatusDot tab={tab} />
                     <span className="max-w-[120px] truncate text-xs font-medium">
                       {tab.title}
                     </span>

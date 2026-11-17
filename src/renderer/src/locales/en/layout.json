@@ -822,7 +822,6 @@
     "exitFullscreen": "Exit fullscreen",
     "exited": "Terminal exited",
     "ended": "Terminal ended",
-    "sessionEnded": "This terminal session has ended. Open a new terminal to continue ({{reason}})",
     "selectToStart": "Select a terminal to get started",
     "copy": "Copy",
     "paste": "Paste",

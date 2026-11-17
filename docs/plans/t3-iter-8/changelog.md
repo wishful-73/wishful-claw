@@ -5,6 +5,32 @@
 
 ---
 
+## 17:35 T-368 / T-369 / T-367 三刀：执行面最后两个缺口收口
+
+T-297 判据 4/7 那两个红，今天全部补上：
+
+- **T-368**（判据 7 那一半）：插件缺 inject 服务不再静默。cordis 的 pending 语义不改，
+  只把「等不到」如实报出 —— 错误文案点 inject 名（`依赖未提供的服务：fs`），
+  另加一条「加载成功但没注册任何工具」。真机四条判据全绿。
+- **T-369**（验证 T-368 时撞出的新 bug）：清单带 UTF-8 BOM 就解析失败。
+  记事本 / PS 5.1 写出来的 `extension.json` 一律读不了 —— 这正是「用户自己装插件」这条路的入口文档。
+  C# 三处收进一个 `ReadManifestDocument`，TS 一处剔 BOM。
+  **反向验证过**：把剔除逻辑关掉，新加的用例立刻变红（`'0xEF' is an invalid start of a value`）。
+- **T-367**（判据 4）：扩展的 `systemPrompt` 片段真正接进请求。
+  出口 → `list-tools` 带 `sections` → `AgentLoop` 走反向通道取 → `PromptBuilder` 追加
+  `<extension_prompt>` → 同时进 `ComputeKey`（不进键就是「装了要重启才生效」）。
+
+两个决定的来由：
+
+1. T-367 没有按单子写的去改 `mcp-capability-bridge`：那条路只服务 `use_capability` 的发现，
+   进不了 C# 侧组装的 system prompt。改它等于多养一处。
+2. T-369 只剔 BOM，不做容错解码 —— 静默修坏文件比报错更糟。
+
+验证：`dotnet build` 0 警 0 错、`typecheck:node`/`web` 干净、`ci:checks` **86/86**；
+新增 `WishfulClaw.ExtensionPromptRegressionTests`（10 条）+ `bom-tool` 用例（3 条）。
+
+**执行面（判据 1~9）到此处全绿**；市场面（判据 10~13）仍未开始。
+
 ## 17:40 T-297 执行面实施＋真机验证：7 条绿，2 条红把两个真缺口顶出来了
 
 执行面 8 处落点全部写完（Cordis 运行时、方法表、sidecar 接线、reverse.rs 真转发、bridge/Discovery/Executor/ToolProvider 四层）。

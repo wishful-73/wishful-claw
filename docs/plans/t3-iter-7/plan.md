@@ -68,6 +68,7 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-361](requirements/T-361.md) | 升级后免费对话要重新登录：T-249 把 pane 的 WebView2 UDF 从 `%LOCALAPPDATA%\com.wishfulwork.desktop` 换成 `<data_dir>/webview`，**旧目录里的登录态没搬**（旧目录最后写 cookie 是 11-11 09:34，比那次提交早 18 分钟） | ✅ 已修（目标 profile 全新时整份接管 Cookies/LocalStorage/IndexedDB，已占用一律不碰；7 条 Rust 断言 + 空数据目录真机验） |
 | [T-362](requirements/T-362.md) | 文件树点隐藏文件夹展不开：`list-dir` 不过滤任何条目，而 `IGNORED_DIRS` 命中的目录被 `onClick` 分流去开预览（`tree-item.tsx:122`）⇒ 点展开弹预览、显示个「1」，右键还少半屏；且 `.git` 点不开、`.wishful-work` 点得开，同为隐藏目录行为不一致 | ✅ 已实施 · 待真机验收（点开头归「显示隐藏文件」开关，默认不列；勾上后 `.git`/`.wishful-work` 能展开；`node_modules`/`build` 仍置灰 opacity 0.4；新增 `test:file-tree-hidden` 32 项断言，门禁 84→85；dev 壳 CDP 实测 23→32 行、展开 4 个子项；SSH 一条未跑） |
 | [T-363](requirements/T-363.md) | 换壳原型 `experiments/` 早该退役：换壳已完事（跑的就是 `src/tauri/`），结论已落 S-306/S-295；另 `out/` 是 Electron 时代的构建输出（Electron 壳已移除） | ✅ 已完成（`git rm` 65 文件 + 删 1.6 MB；含 target 共腾 ~2.39 GB；`out/` 31.6 MB；文档引用全部改写 + 归档快照不改） |
+| [T-364](requirements/T-364.md) | `src/tauri/target` 32.84 GB 只增不减：**`debug` 31.5 GB**（`incremental` 19.6 GB 里同一个 crate 按编译单元 hash 存了 5 份、每份 ≈1.2 GB；`deps` 里 5 份旧 exe+pdb 共 1.3 GB；`.fingerprint` 29 份跨度 12 天），`bundle/nsis` 又堆着 4 个旧安装包（1.0.6×2/2.0.0/2.0.1，148 MB）；而 `scripts/dev-tauri.mjs:291` 每次 `cargo run` 都往 `debug` 里写 | 📝 已登记 · 待实施（A 断源 `[profile.dev] incremental=false` + `debug="line-tables-only"`；B 新增 `scripts/clean-cargo-junk.mjs`（默认 dry-run，保每个 crate 最新一份，bundle 只留当前版号）；C 接入 `build:tauri:bundle` 与门禁 85→86） |
 
 ## 三、主线
 

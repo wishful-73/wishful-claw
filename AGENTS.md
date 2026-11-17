@@ -459,7 +459,10 @@ docs/progress/t3-iter-3.md    # 进度明细
   - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
   - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
 - **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
-- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档
+- **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
+  - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
+  - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
+- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档 → **回填两份台账**
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
 - **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
 

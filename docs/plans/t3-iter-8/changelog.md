@@ -5,6 +5,22 @@
 
 ---
 
+## 20:35 T-374 快捷方式图标上的箭头（shell 自带，不是我们叠的）
+
+先取证再动手：把 `launcher:search('chrome')` 的 `iconDataUrl` 解成 PNG 存盘，
+**改前就带箭头**——而我们本来就没传 `SHGFI_LINKOVERLAY`。
+
+结论：箭头是 shell 给 `.lnk` 图标自带的，那个标志只负责再加额外 overlay。
+主仓没箭头是因为 `app.getFileIcon` 解析的是快捷方式的**目标**。这里照做：
+
+- `launcher/icons.rs` 新增 `shortcut_target()`：`IShellLinkW` + `IPersistFile::Load` 拿到目标路径，
+  `extract_icon()` 对 `.lnk` 改为对目标取图标。COM 用 `OnceLock` 只初始化一次，
+  `RPC_E_CHANGED_MODE`（线程已是 MTA）不算失败；只处理 `.lnk`，`.url` 没有本地图标资源。
+- `Cargo.toml` 新增 `Win32_System_Com`。
+
+真机对比：Chrome 图标 48×48 纯 logo，箭头没了、主体未变；`plan.md` 这类普通文件的
+编辑器关联图标照旧。缓存是进程内内存态，重启即新图。`ci:checks` **86/86**。
+
 ## 19:40 T-373 快捷键注册失败要能被看见（Alt+Space 在回退车道上是假成功）
 
 同事机器上按 `Alt+Space` 弹系统菜单，作者本机正常。根因不在注册失败，而在**回退车道会假报成功**：

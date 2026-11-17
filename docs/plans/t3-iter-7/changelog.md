@@ -21,6 +21,27 @@
 
 ---
 
+## 16:15 收尾：2.0.2 出包 —— 顺手挖出第六处版本号
+
+老大 15:24「这些都是过了的，你又拿出来说干嘛。。根据 agents.md 进行迭代收尾」。
+
+收尾这几步，全绿：
+
+1. 台账回填：`manual-verification.md` 的 D3 由 ❌ 改 ✅ dev 2026-11-17（pty 复用已通）；`platform-ledger/detail/03-terminal-pty.md` 补 T-336 ~ T-365 一行，并注明「清理全在 `stripSentinel`，换平台无需重做」。
+2. 版本 2.0.1 → 2.0.2，五处 + 第六处（见下）。
+3. 文档收口：`t3-iter-7.md` 标 ✅ 已完成 / Tag `work-debt-clearance-20261117`；`PROGRESS.md` 的 t3-iter-7 行改 ✅ 已收尾；`plan.md` 的 T-331 改 ✅ 已验（T-359 CDP 实测）。
+4. 门禁 `npm run ci:checks` → **86/86**。
+5. 出包 `npm run build:tauri:bundle` → `release/WishfulWork-2.0.2-x64-setup.exe` 37.37 MB；exe 的 FileVersion / ProductVersion 均为 2.0.2；`release/` 内无 2.0.1 残留。
+
+**新发现：NSIS 模板是第六处版本号。** 第一包打出来文件名是 `2.0.2`，模板里还挂着 `!define VERSION "2.0.1"` —— 正是 T-315 那种「文件名新、装进去旧」。`scripts/check-nsis-template.mjs` 红了才抓到。两件事：
+
+- `src/tauri/nsis/installer.nsi`（53/54 行）改 `2.0.2` / `2.0.2.0`，**第一包作废重打** —— 模板是进包的，只改文件名没用。
+- `AGENTS.md` 那张清单原写「版本号同步 4 处」，漏了它 → 改成「5 个文件 / 6 个位置」并补一行。这是**文档欠账，不是新 bug**：脚本早就在核，只是没人把第六处写进清单，手改版本号的人照着清单走就会漏。
+
+边界：`VERSIONWITHBUILD` 是四段式（`2.0.2.0`），与三段版号不同源，脚本只比对前缀 —— 将来升 `2.1.0` 时别写成 `2.1.0.0.0`。
+
+---
+
 ## 15:03 T-365 实施：早返回才是病根 —— 0 行都不处理，只改正则永远救不了
 
 老大 14:48「根据开发工作流开始推进」。选了「必做 + C 宽松丢弃 + ③b 放宽」，A/B 不做。

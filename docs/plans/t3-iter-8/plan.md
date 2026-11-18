@@ -130,12 +130,13 @@
 | [T-379](requirements/T-379.md) | dev 壳「秒退」实为 `dev:full` 脚本 `taskkill /T /F` 连坐（日志干净截断、孤儿 `shell.lock`） | 🔧 刀 1+2+3 已实施（日志落盘 `dev-tauri-<日期>.log` + 收尾原因 + 孤儿锁探活清理；启动侧两次实证），待 dev 验退出侧 |
 | [T-380](requirements/T-380.md) | **空闲回收把挂着终端的 sidecar 也回收**（只保护 channels）⇒ pty/SSH/MCP 陪葬 | 🔧 刀 1+2 实施完成（`sidecar/activity` 五域聚合 + `activity_is_busy` + 兼容回退；Rust 19/19、门禁 86/86），待真机晾 15 分钟 |
 | [T-381](requirements/T-381.md) | **设置里的「日志等级」是装饰品**：`log:write` / `log:read` 在壳侧是空壳 ⇒ 渲染层日志一条都没落盘（T-376 取不到证据的上游） | 🔧 实施完成（`log/level.rs` + `log:write` 真落盘 + env 钉住 + `console.debug` 通道 + **dev 构建一律 debug**；Rust 19/19、门禁 86/86），待 dev 验收（§五 分开写 dev / 打包版） |
-| [T-382](requirements/T-382.md) | **市场把 `ui` 类一律标「仅 dsh 可运行」并禁用安装** —— 与「吃下 dsh 全部插件」相反。已通读 dsh 源码，机制是「外壳自己也是插件」：组合包**层** / `root` 座 + 类型声明座位表 / theme token + presenter 投影 / `styles.insert` / guard 白名单 + 缺服务**挂起** | 📋 **父需求**，已拆 383~387，本单不直接开工 |
+| [T-382](requirements/T-382.md) | **市场把 `ui` 类一律标「仅 dsh 可运行」并禁用安装** —— 与「吃下 dsh 全部插件」相反。已通读 dsh 源码，机制是「外壳自己也是插件」：组合包**层** / `root` 座 + 类型声明座位表 / theme token + presenter 投影 / `styles.insert` / guard 白名单 + 缺服务**挂起** | 🔧 子单 383~387 全部实施完，等真机；断线 → [T-388](requirements/T-388.md) |
 | [T-383](requirements/T-383.md) | 主题运行时：token 注册表 + 逐 token override 层 + 单点 presenter（弹窗不再各自算） | 🔧 三刀实施完（runtime/presenter 新增 + 主窗接入 + 弹窗镜像；门禁 87/87、单测 46 项），待真机 |
 | [T-384](requirements/T-384.md) | 插件样式注入 `styles.insert`，随卸载/崩溃自动撤 | 🔧 核心实施完（registry + 单测 16 项 + dev 口；自动撤已验，**生命周期接线待 T-385**） |
 | [T-385](requirements/T-385.md) | 浏览器半运行器：求值 + guard 白名单 + **缺服务改挂起**（修 `dsh-fs` 停摆的真 bug） | 🔧 四刀实施完（host 三档状态 + 求值通道 + 门面 + 客户端宿主流水线；单测 42 项、门禁 92/92），待 dev 真机 |
 | [T-386](requirements/T-386.md) | slots 注册表 + 首轮四个座位 + 内置界面迁入（`root` 不许空） | 🔧 实施完（registry / outlet / seat + 四座接线 + 内置 priority=0；单测 14 项、门禁 94/94），待 dev 真机 |
 | [T-387](requirements/T-387.md) | 市场可用性按实测判定：解禁安装 + 说真话（三档徽标） | 🔧 实施完（`market-availability.ts` + 三档徽标 + 文案退役；单测 10 项、门禁 93/93），待 dev 真机 |
+| [T-388](requirements/T-388.md) | **浏览器半无人装载**：`loadClientPlugin` 全仓无调用方 ⇒ 座位永远空着 | 📋 已登记（自查所得；三刀：源码通道 → 装载器 → 接启用状态） |
 
 ## 四、明确不做
 

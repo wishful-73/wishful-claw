@@ -7,6 +7,7 @@
 
 import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handlers'
 import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
+import { extensionInstallHandlers } from '../../host/extensions/extension-install-handlers'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
@@ -140,6 +141,17 @@ Object.assign(runtimeHandlers, terminalHandlers)
  * 键同样是斜杠风格，与壳侧 `channel.replace(':', "/")` 一致。
  */
 Object.assign(runtimeHandlers, extensionJsHandlers)
+
+// ── 插件安装流水线（T-389）──────────────────────────────
+
+/**
+ * 3 条 `extension-js/install-*`：from-spec / cancel / active。
+ *
+ * 与上面同一域（壳侧按 `extension-js:` 前缀整域转发），所以只需在这里合并，
+ * Rust 一行不改。与执行器分开文件，是因为「把插件放进来」与「插件跑起来」
+ * 是两个生命周期。
+ */
+Object.assign(runtimeHandlers, extensionInstallHandlers)
 
 // ── 空闲回收的活跌度自述（T-380）────────────────
 

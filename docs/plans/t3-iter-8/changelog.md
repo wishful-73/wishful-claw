@@ -5,6 +5,23 @@
 
 ---
 
+## 23:15 T-393 立项：「能用」要拆开说 —— 成对插件卡在 host 半
+
+期 2 收口后在真机上装了两个 `ui` 类套件（都走市场插件自己的 `install` 路由，200 + 自动启用）：
+
+| 套件 | 结果 | 原因 |
+| --- | --- | --- |
+| `client-resume-button` | 装上了，composer 没按钮 | `apply` 第一句 `ctx.remote.$mount()`；host 半 `extends TypertRemoteService`、`inject: ['agents']` |
+| `dsh-550c-boot` | 装上了，没片头 | client 半要 `dsh-client-ui-settings`（我们没这个服务） |
+
+所以「从市场装一个插件，我们能用」不能当一句笼统判据：**纯 client 插件能跑，
+成对插件（host 半要 dsh 运行时）跑不动**。而把 `dsh-typert-protocol` / `agents` / `llm` 搬进来
+等于在壳里跑半个 dsh，不属这个迭代。
+
+定三刀：装前分类（扫产物源码判 `client-only` / `needs-host-runtime`）、
+`$mount` 不再静默成功（改成「缺宿主服务」状态让面板看得见）、
+纯 client 类跑到真画出来（截图判据）。明确不做：不移植 dsh host 运行时、不写假 remote。
+
 ## 22:40 T-392 期 2：「安装」不再打到 404 —— 从市场插件自己的界面装上、启用、概览当场变绿
 
 四条写入路由上真机（dev 9334，CDP 直接调垫片，一轮卸→装）：

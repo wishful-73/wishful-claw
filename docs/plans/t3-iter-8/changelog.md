@@ -5,6 +5,41 @@
 
 ---
 
+## 19:20 T-393 刀 1：市场卡片能说出「它缺哪一半」
+
+以前只有执行后才知道（`$mount` 抛错落日志）；现在拿到产物源码、**求值之前**就分三档：
+`client-only` / `needs-host-runtime` / `needs-missing-service`。
+
+真机（dev 9334，`__wcDshClient.capabilities()`）：
+
+```
+client-resume-button      needs-host-runtime   ['resumeButton']
+dsh-550c-boot             client-only
+dsh-agent-plugins-market  client-only
+```
+
+市场页上「断点续跑按钮」同时挂「可运行」+「需要 dsh 宿主服务」，
+「550C 开机动画」「Agent Plugins 市场」只挂「可运行」。
+
+两个当场抓到的坑：
+
+- **带点的服务名不能直接报缺**：市场插件 `inject` 里写的是 `remote.credentials`，
+  第一版判成「缺服务」，但它要的根段 `remote` 我们有 —— 改成「根段在就不算缺」。
+- **CDP 取证拿不到跑着的实例**：HMR 后 `import()` 是另一份模块，`clientPluginLoader()` 回 null
+  （第一次验证还能读到三条，重载后就成空数组）。现在 boot 把 loader 挂到
+  `globalThis.__wcDshClient`，取证一律读它。
+
+单测 9/9（`test:plugin-capability`），门禁 100/100。
+
+## 19:05 T-393 方向调整：不把「成对插件」当不支持
+
+用户定调：市场里不能给一大批插件打「仅 dsh 可用」然后完事。所以 T-393 §四/§五 改口：
+
+- 不再把「不移植 dsh host 运行时」写成结论；改成「不搬源码」，因为**这些包 npm 上都有**：
+  `dsh-typert-protocol@0.1.0-rc.6`（只依赖 cordis + invariants）、`dsh-session`（无依赖）、
+  `dsh-llm`（只有 schemastery）；真正的成本在服务图（`agents` 来自 dsh `packages/core/agent`）。
+- 新增刀 4：先出「最小服务图清单」，再决定怎么接 —— 不先写代码，否则就是无边界的移植。
+
 ## 23:45 T-393 刀 2：装上没激活不再「什么都没发生」
 
 `ctx.remote.$mount` 以前静默返回，插件以为挂上了，真正炸点跑到第一次调用；

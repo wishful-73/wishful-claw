@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Download, ExternalLink, Github, Loader2, RefreshCw, Search, Store } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -20,6 +20,12 @@ import {
   type MarketAvailability,
   type RuntimeStateRow
 } from '@renderer/lib/extensions/market-availability'
+import {
+  capabilitySnapshot,
+  describeCapability,
+  subscribeCapabilities,
+  type PluginCapability
+} from '@renderer/lib/extensions/plugin-capability'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { installCommand, parseInstallSpec, type InstallSpec } from '@renderer/lib/extensions/install-spec'
 
@@ -51,6 +57,8 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
   const [specInput, setSpecInput] = useState('')
   const extensions = useExtensionStore((state) => state.extensions)
   const loadExtensions = useExtensionStore((state) => state.loadExtensions)
+  // T-393 刀 1：已装插件的分类结论（loader 写的账本，这里只读）。
+  const capabilities = useSyncExternalStore(subscribeCapabilities, capabilitySnapshot, capabilitySnapshot)
 
   /**
    * 实测状态（T-387）：`ready` / `waiting` / `failed` 只有跑起来才知道。
@@ -254,6 +262,7 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
               item={item}
               onInstall={onInstall}
               availability={resolveMarketAvailability({ item, installed: extensions, states: runtimeStates })}
+              capability={capabilities.get(item.id) ?? capabilities.get(item.npm ?? '')}
             />
           ))
         )}
@@ -265,11 +274,14 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
 function MarketRow({
   item,
   onInstall,
-  availability
+  availability,
+  capability
 }: {
   item: DshMarketItem
   onInstall: (item: DshMarketItem) => void
   availability: MarketAvailability
+  /** T-393 刀 1：已装插件的「能不能跑」分类（没判过就是 undefined）。 */
+  capability: PluginCapability | undefined
 }): React.JSX.Element {
   const { t } = useTranslation('settings')
   const { title, line } = marketRowText(item)
@@ -306,6 +318,20 @@ function MarketRow({
               title={availability.reason ?? undefined}
             >
               {t('pluginCenter.marketStateFailed', { defaultValue: '加载失败' })}
+            </span>
+          )}
+          {/* T-393 刀 1：分类结论比「加载失败」更具体，能说清缺哪一半 */}
+          {capability && capability.kind !== 'client-only' && (
+            <span
+              className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+              title={describeCapability(capability)}
+            >
+              {capability.kind === 'needs-host-runtime'
+                ? t('pluginCenter.marketNeedsHost', { defaultValue: '需要 dsh 宿主服务' })
+                : t('pluginCenter.marketNeedsService', {
+                    defaultValue: '缺服务：{{names}}',
+                    names: capability.missing.join('、') || '?'
+                  })}
             </span>
           )}
         </div>

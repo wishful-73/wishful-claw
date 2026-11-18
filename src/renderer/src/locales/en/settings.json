@@ -1783,6 +1783,8 @@
     "marketStateReady": "Runs here",
     "marketStateWaiting": "Needs: {{names}}",
     "marketStateFailed": "Load failed",
+    "marketNeedsHost": "Needs its dsh host half",
+    "marketNeedsService": "Missing services: {{names}}",
     "openRepo": "Open repository",
     "install": "Install",
     "installFromRepo": "Install from GitHub repository",

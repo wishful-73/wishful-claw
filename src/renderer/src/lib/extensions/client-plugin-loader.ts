@@ -29,6 +29,14 @@ import type { PluginStyleRegistry } from '../plugins/style-registry'
 import type { SlotSeat, ThemeSeat } from './guard'
 import type { ClientHostBridge } from './client-runner'
 import { loadClientPlugin } from './client-host'
+import {
+  capabilityOf as recordedCapabilityOf,
+  classifyClientHalf,
+  describeCapability,
+  readInjectFromSource,
+  recordCapability,
+  type PluginCapability
+} from './plugin-capability'
 
 /** 一条「该不该装」的输入，只留判断用得上的字段。 */
 export interface ClientPluginCandidate {
@@ -64,6 +72,8 @@ export interface ClientPluginSyncResult {
   /** 纯宿主插件（无浏览器半）—— 正常，不是错误。 */
   skipped: string[]
   failed: Array<{ extensionId: string; reason: string }>
+  /** T-393 刀 1：这一轮见到过的浏览器半各属哪类（含装成功与装失败的）。 */
+  classified: Array<{ extensionId: string; capability: PluginCapability }>
 }
 
 export interface ClientPluginLoader {
@@ -75,6 +85,8 @@ export interface ClientPluginLoader {
   forget(extensionId: string): void
   /** 全撤。 */
   disposeAll(): void
+  /** T-393 刀 1：某个 id 的分类结论（判过才有）。 */
+  capabilityOf(extensionId: string): PluginCapability | undefined
 }
 
 export function createClientPluginLoader(options: ClientPluginLoaderOptions): ClientPluginLoader {
@@ -96,12 +108,26 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     return true
   }
 
+  /** 这一轮判过的类别 —— `sync` 汇总进 `classified`。 */
+  const classified = new Map<string, PluginCapability>()
+
   const installOne = async (extensionId: string): Promise<'loaded' | 'skipped' | { reason: string }> => {
     const bundle = await options.fetchBundle(extensionId)
     if (!bundle.ok) {
       // 纯宿主插件是多数，静默跳过 —— 报给面板会把列表刷成一片红。
       if (bundle.code === 'no-client-half') return 'skipped'
       return { reason: bundle.reason }
+    }
+    // T-393 刀 1：先分类再执行。判定是提示，不拦安装 —— 用户可能就想要它的另一半。
+    const capability = classifyClientHalf({
+      source: bundle.source,
+      inject: readInjectFromSource(bundle.source),
+      available: Object.keys(options.services?.() ?? {})
+    })
+    classified.set(extensionId, capability)
+    recordCapability(extensionId, capability)
+    if (capability.kind !== 'client-only') {
+      console.info(`[dsh-client] ${extensionId}：${describeCapability(capability)}`)
     }
     const outcome = await loadClientPlugin({
       pluginId: extensionId,
@@ -128,7 +154,14 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
    * 单独抽出来只为了给 `sync` 套串行链 —— 语义与之前完全一致。
    */
   const syncOnce = async (candidates: ClientPluginCandidate[]): Promise<ClientPluginSyncResult> => {
-    const result: ClientPluginSyncResult = { loaded: [], disposed: [], skipped: [], failed: [] }
+    const result: ClientPluginSyncResult = {
+      loaded: [],
+      disposed: [],
+      skipped: [],
+      failed: [],
+      classified: []
+    }
+    classified.clear()
     const wanted = new Map<string, boolean>()
     for (const candidate of candidates) wanted.set(candidate.id, candidate.enabled)
 
@@ -165,6 +198,10 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
       }
     }
 
+    // 本轮的分类结论带出去：调用方靠它说「哪个装上了能跑、哪个只有在 dsh 里才完整」。
+    for (const [extensionId, capability] of classified) {
+      result.classified.push({ extensionId, capability })
+    }
     return result
   }
 
@@ -191,6 +228,11 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     disposeAll() {
       for (const extensionId of [...disposers.keys()]) disposeOne(extensionId)
       failed.clear()
+    },
+
+    capabilityOf(extensionId) {
+      // 读账本（不清空）：下一轮 `sync` 会清本轮的 `classified`，但卡片还得看得见结论才是结论。
+      return recordedCapabilityOf(extensionId) ?? classified.get(extensionId)
     }
   }
 }

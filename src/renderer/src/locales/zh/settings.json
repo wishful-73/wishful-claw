@@ -1938,6 +1938,8 @@
     "marketStateReady": "可运行",
     "marketStateWaiting": "缺服务：{{names}}",
     "marketStateFailed": "加载失败",
+    "marketNeedsHost": "需要 dsh 宿主服务",
+    "marketNeedsService": "缺服务：{{names}}",
     "openRepo": "打开仓库",
     "install": "安装",
     "installFromRepo": "从 GitHub 仓库安装",

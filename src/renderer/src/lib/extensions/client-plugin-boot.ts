@@ -27,6 +27,7 @@ import {
   type ClientPluginLoader
 } from './client-plugin-loader'
 import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
+import { capabilitySnapshot } from './plugin-capability'
 
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
 const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
@@ -206,6 +207,15 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
       })
   })
   loader = created
+
+  // 调试口：HMR 之后 CDP 里 `import()` 拿到的是另一份模块实例，
+  // `clientPluginLoader()` 会回 null，看不见插件到底装成什么样。
+  // 挂到 globalThis 的是**正在跑的那一份**，真机取证一律读这里。
+  ;(
+    globalThis as unknown as {
+      __wcDshClient?: { loader: ClientPluginLoader; capabilities: typeof capabilitySnapshot }
+    }
+  ).__wcDshClient = { loader: created, capabilities: capabilitySnapshot }
 
   const sync = async (): Promise<void> => {
     const state = useExtensionStore.getState()

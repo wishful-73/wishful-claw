@@ -40,6 +40,8 @@
 
 import { createElement, type ReactNode } from 'react'
 import { DSH_PRIMITIVE_CONTROLS } from './dsh-primitives-controls'
+import { resolveDshIcon } from './dsh-primitives-icons'
+import * as DSH_VENDOR_PRIMITIVES from '../../vendor/dsh-primitives'
 
 /** 没实现的名字 → 只报一次的记录器。 */
 export type MissingReporter = (name: string) => void
@@ -85,12 +87,20 @@ export function createDshPrimitives(options: PrimitivesOptions = {}): Record<str
 
   const real: Record<string, unknown> = {
     /**
-     * 5 个控件走真实现（T-391 刀 2）。
+     * 兜底：自研的 5 个控件（T-391 刀 2）与下拉菜单（T-394 刀 G）。
      *
-     * 不是「更完整」的问题：`dsh-agent-plugins-market` 靠这几个名字决定要不要渲染自己，
-     * 占位组件能骗过 `!== undefined`，却画不出东西——那就是「装了等于没装」。
+     * 上面那层（dsh 原版）已经有同名实现时会盖掉它们 —— 保留只是为了
+     * 万一 vendor 侧某个导出被裁掉时不至于是空的。
      */
     ...DSH_PRIMITIVE_CONTROLS,
+    /**
+     * dsh 原版 primitives（T-394 刀 H）。
+     *
+     * 市场插件用到 39 个名字，其中一半是有行为的组件（可展开行 / 分段页签 / JSON 树 /
+     * 设置表单 / 图标全量）。占位块能骗过 `!== undefined`，却画不出东西 ——
+     * 那就是「装了等于没装」。所以原样搬，插件看到的就是 dsh 自己的组件。
+     */
+    ...DSH_VENDOR_PRIMITIVES,
     /** 插件最常用的那个：把文本写进剪贴板。 */
     writeClipboard: async (text: string): Promise<boolean> => {
       try {
@@ -114,6 +124,10 @@ export function createDshPrimitives(options: PrimitivesOptions = {}): Record<str
 
   /** 缺哪个名字就报一次、给一个占位。两个 Proxy 共用同一条记录，不会重复刷屏。 */
   const placeholderFor = (prop: string): unknown => {
+    // 图标先走语义表（T-394 刀 G）：`IconSettingsOutlineMedium` → lucide 的 Settings。
+    // 查不到才降级 —— 这两步合起来让「缺图标」不再是「一片空白」。
+    const icon = resolveDshIcon(prop)
+    if (icon !== undefined) return icon
     if (!reported.has(prop)) {
       reported.add(prop)
       report(prop)

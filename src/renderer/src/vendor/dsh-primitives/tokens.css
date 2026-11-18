@@ -1,0 +1,102 @@
+/**
+ * dsh primitives 的主题变量桥（T-394 刀 H）。
+ *
+ * 搬过来的组件只认 `--dsw-*` 这一套 token（dsh 的 `packages/client/ui-theme` 定义）。
+ * 我们不打算重复实现它的主题系统：那套 token 是 dsh 自己皮肤插件的契约，
+ * 插件能改的是它，我们的壳用的是 shadcn 那一套 `--background / --foreground …`。
+ *
+ * 于是这里做一层**单向映射**：`--dsw-*` 指向我们已经有的变量。
+ * 好处是列表面板、市场弹窗里的按钮/输入框会自然继承当前主题（含深色），
+ * 插件不需要知道我们的变量名；代价是 dsh 皮肤插件的 token 覆盖到不了这层 ——
+ * 等真接了皮肤插件，只要让它的 token 表也写进这一层就行（同一批变量名）。
+ */
+
+:root {
+  /* 背景层级：base 是页面，layer 越大越「浮起来」 */
+  --dsw-alias-bg-base: var(--background);
+  --dsw-alias-bg-layer-1: var(--card);
+  --dsw-alias-bg-layer-2: var(--popover);
+  --dsw-alias-bg-layer-3: var(--secondary);
+  --dsw-alias-bg-module-platform: var(--muted);
+  --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.32);
+
+  /* 描边：l1 最淡，l4 最实 */
+  --dsw-alias-border-l1: color-mix(in oklab, var(--border) 45%, transparent);
+  --dsw-alias-border-l2: color-mix(in oklab, var(--border) 70%, transparent);
+  --dsw-alias-border-l3: var(--border);
+  --dsw-alias-border-l4: color-mix(in oklab, var(--foreground) 22%, var(--border));
+
+  /* 文字 */
+  --dsw-alias-label-primary: var(--foreground);
+  --dsw-alias-label-primary-foreground: var(--primary-foreground);
+  --dsw-alias-label-secondary: color-mix(in oklab, var(--foreground) 78%, transparent);
+  --dsw-alias-label-tertiary: var(--muted-foreground);
+  --dsw-alias-label-caption: color-mix(in oklab, var(--muted-foreground) 85%, transparent);
+  --dsw-alias-label-dimmed: color-mix(in oklab, var(--foreground) 45%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in oklab, var(--foreground) 30%, transparent);
+
+  /* 品牌与按钮 */
+  --dsw-alias-brand-primary: var(--primary);
+  --dsw-alias-button-primary-fill: var(--primary);
+  --dsw-alias-button-primary-hover: color-mix(in oklab, var(--primary) 86%, var(--foreground));
+  --dsw-alias-button-ghost-active-fill: var(--accent);
+  --dsw-alias-button-ghost-active-border: var(--border);
+  --dsw-alias-button-tool-bar-fill: transparent;
+  --dsw-alias-button-tool-bar-hover: var(--accent);
+  --dsw-alias-interactive-bg-hover: var(--accent);
+  --dsw-alias-interactive-bg-active: color-mix(in oklab, var(--accent) 80%, var(--foreground));
+  --dsw-alias-interactive-bg-hover-danger: color-mix(in oklab, var(--destructive) 14%, transparent);
+
+  /* 状态色：与聊天区卡片（成功/警告/失败）保持一致 */
+  --dsw-alias-state-success-primary: #22c55e;
+  --dsw-alias-state-success-tertiary: color-mix(in oklab, #22c55e 18%, transparent);
+  --dsw-alias-state-warn-primary: #f59e0b;
+  --dsw-alias-state-warn-label: #b45309;
+  --dsw-alias-state-warn-tertiary: color-mix(in oklab, #f59e0b 18%, transparent);
+  --dsw-alias-state-error-primary: var(--destructive);
+  --dsw-alias-state-idle-primary: var(--muted-foreground);
+  --dsw-alias-state-business-primary: var(--primary);
+
+  /* 浮层 */
+  --dsw-alias-menu-icon: var(--muted-foreground);
+  --dsw-alias-menu-surface-fill: var(--popover);
+  --dsw-alias-menu-backdrop-filter: none;
+  --dsw-alias-toast-bg: var(--popover);
+  --dsw-alias-toast-label: var(--popover-foreground);
+  --dsw-alias-tooltip-bg: color-mix(in oklab, var(--foreground) 92%, transparent);
+  --dsw-alias-tooltip-key-bg: color-mix(in oklab, var(--background) 28%, transparent);
+  --dsw-alias-switch-thumb: #ffffff;
+
+  /* 滚动条 */
+  --dsw-alias-scrollbar-bg-l2: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --dsw-alias-scrollbar-hover-l2: color-mix(in oklab, var(--foreground) 26%, transparent);
+
+  /* 焦点 / 阴影 / 圆角 */
+  --dsw-focus-ring-color: var(--ring);
+  --dsw-focus-ring-width: 2px;
+  --dsw-elevation-soft: 0 1px 2px rgb(0 0 0 / 0.06);
+  --dsw-elevation-prominent: 0 12px 32px rgb(0 0 0 / 0.18);
+  --dsw-elevation-stroke-color: var(--border);
+  --dsw-shadow-lv3: 0 8px 24px rgb(0 0 0 / 0.16);
+  --dsw-mask-blur: blur(2px);
+
+  --dsw-radius-xs: max(2px, calc(var(--radius) - 6px));
+  --dsw-radius-sm: calc(var(--radius) - 4px);
+  --dsw-radius-md: calc(var(--radius) - 2px);
+  --dsw-radius-lg: var(--radius);
+  --dsw-radius-panel: calc(var(--radius) + 4px);
+
+  /* dsh 的静态色（品牌蓝、纯白），与主题无关 */
+  --dsw-static-deepseek-400: #4d6bfe;
+  --dsw-static-neutral-bluish-00: #ffffff;
+}
+
+.dark {
+  --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.55);
+  --dsw-alias-state-warn-label: #fbbf24;
+  --dsw-alias-switch-thumb: #f5f5f5;
+  --dsw-elevation-soft: 0 1px 2px rgb(0 0 0 / 0.4);
+  --dsw-elevation-prominent: 0 12px 32px rgb(0 0 0 / 0.5);
+  --dsw-shadow-lv3: 0 8px 24px rgb(0 0 0 / 0.45);
+  --dsw-alias-tooltip-bg: color-mix(in oklab, var(--popover) 96%, transparent);
+}

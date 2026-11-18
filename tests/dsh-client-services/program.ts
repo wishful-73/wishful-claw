@@ -24,6 +24,7 @@ import {
 import { createDshRemote } from '../../src/renderer/src/lib/plugins/dsh-remote-service'
 import { DSH_PRIMITIVE_CONTROLS } from '../../src/renderer/src/lib/plugins/dsh-primitives-controls'
 import { createDshPrimitives } from '../../src/renderer/src/lib/plugins/dsh-primitives-min'
+import * as DSH_VENDOR_PRIMITIVES from '../../src/renderer/src/vendor/dsh-primitives'
 import { createDshHostFetch } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
 import { createDshHostHandlers, resolveTabLayout } from '../../src/renderer/src/lib/plugins/dsh-host-api'
 
@@ -119,12 +120,43 @@ test('primitives：市场插件的准入五件套必须是真组件，不能是�
   }
 })
 
-test('primitives：门面里能取到这五件，且图标仍是占位（不炸）', () => {
+/**
+ * 图标必须是「能交给 jsx 的东西」：普通函数组件或 forwardRef（typeof 是 'object'）。
+ *
+ * T-394 刀 G 之后，能归一化的图标名（`IconSettingsOutlineMedium`）走 lucide 的真图标，
+ * 归一不出的才落到占位组件 —— 两者都不是 undefined 就够，不能再钉死成 'function'。
+ */
+function assertRenderable(value: unknown, label: string): void {
+  assert.notEqual(value, undefined, `${label} 不能是 undefined（jsx(undefined) 直接白屏）`)
+  assert.ok(
+    typeof value === 'function' || typeof value === 'object',
+    `${label} 应当是组件，实际是 ${typeof value}`
+  )
+}
+
+test('primitives：门面里能取到这五件，且图标不是 undefined（不炸）', () => {
   const primitives = createDshPrimitives({ onMissing: () => undefined })
+  // T-394 刀 H 起这五件来自 dsh 原版：`Button` / `Tooltip` 是 forwardRef（typeof 为 'object'），
+  // 不能再钉成 'function' —— 能交给 jsx 就够。
   for (const name of ['Button', 'Input', 'Modal', 'Toast', 'Tooltip']) {
-    assert.equal(typeof primitives[name], 'function')
+    assertRenderable(primitives[name], name)
   }
-  assert.equal(typeof primitives.IconSearchOutlineMedium, 'function')
+  assertRenderable(primitives.IconSearchOutlineMedium, 'IconSearchOutlineMedium')
+  // 图标表里没有的名字也不能是 undefined —— 那是白屏那一条的老病根。
+  assertRenderable(primitives.IconTotallyUnknownThing, 'IconTotallyUnknownThing')
+})
+
+test('primitives：图标走 dsh 原版的语义名表，表里没有的才降级成占位', () => {
+  const primitives = createDshPrimitives({ onMissing: () => undefined })
+  // dsh 的图标是**按尺寸各出一个组件**（Medium / Regular 是两个不同函数），不是同一份尺寸后缀映射，
+  // 所以这里只要求「都在、都能画」，不能再断言两者相等。
+  const medium = primitives.IconSettingsOutlineMedium
+  const regular = primitives.IconSettingsOutlineRegular
+  assertRenderable(medium, 'IconSettingsOutlineMedium')
+  assertRenderable(regular, 'IconSettingsOutlineRegular')
+  assert.notEqual(medium, regular, 'dsh 的 Medium / Regular 是两份图标，不该被归并成同一个')
+  // 查不到的名字拿到的是占位（函数），不能跟真图标混为一谈。
+  assert.equal(typeof primitives.IconTotallyUnknownThing, 'function')
 })
 
 /**
@@ -146,10 +178,10 @@ function toEsmNamespace(mod: Record<string, unknown>): Record<string, unknown> {
 test('primitives：`__toESM` 之后图标还在（白屏那一条的回归）', () => {
   const ns = toEsmNamespace(createDshPrimitives({ onMissing: () => undefined }))
   // 市场插件里就是 `prim.IconSettingsOutlineMedium` 这一发拿到 undefined，`jsx(undefined)` 打白屏。
-  assert.equal(typeof ns.IconSettingsOutlineMedium, 'function')
-  assert.equal(typeof ns.IconPlayOutlineRegular, 'function')
-  // 真实控件走原型仍拿到真实现，没被降级成占位图标。
-  assert.equal(ns.Button, DSH_PRIMITIVE_CONTROLS.Button)
+  assertRenderable(ns.IconSettingsOutlineMedium, 'ns.IconSettingsOutlineMedium')
+  assertRenderable(ns.IconPlayOutlineRegular, 'ns.IconPlayOutlineRegular')
+  // 真实控件走原型仍拿到真实现，没被降级成占位图标（刀 H 起 `Button` 来自 dsh 原版）。
+  assert.equal(ns.Button, DSH_VENDOR_PRIMITIVES.Button)
   assert.equal(typeof ns.default, 'object')
 })
 

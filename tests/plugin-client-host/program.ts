@@ -250,7 +250,9 @@ test('dsh 插件 require react + primitives + store：拿到的是真实现，�
           window.__seen.push(
             typeof react.createElement,
             typeof jsx.jsx,
-            typeof primitives.IconPlayOutlineRegular,
+            // 图标现在可能是真图标（lucide 的 forwardRef，typeof 是 'object'），
+            // 也可能仍是占位函数 —— 两边都不是 undefined 就够（T-394 刀 G）。
+            primitives.IconPlayOutlineRegular === undefined ? 'missing' : 'present',
             typeof primitives.writeClipboard,
             typeof store.defineStore
           )
@@ -263,7 +265,7 @@ test('dsh 插件 require react + primitives + store：拿到的是真实现，�
   assert.equal(out.ok, true, out.ok ? '' : out.reason)
   assert.deepEqual(
     seen,
-    ['function', 'function', 'function', 'function', 'function'],
+    ['function', 'function', 'present', 'function', 'function'],
     '任何一个 undefined，插件都会在 apply 前就炸掉'
   )
 })

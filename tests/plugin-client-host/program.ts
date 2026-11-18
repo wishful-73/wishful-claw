@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 
 import { loadClientPlugin } from '../../src/renderer/src/lib/extensions/client-host'
 import { createPluginStyleRegistry, type PluginStyleDocument } from '../../src/renderer/src/lib/plugins/style-registry'
+import { sharedModuleHost } from '../../src/renderer/src/lib/plugins/dsh-client-runtime'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -176,6 +177,57 @@ test('函数式插件也能装载', async () => {
     styles
   })
   assert.equal(out.ok, true)
+})
+
+test('dsh 产物：__ModuleLoader__ 形状自动走门面，apply 被调、卸时模块被摘', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const applied: string[] = []
+  ;(globalThis as Record<string, unknown>).__applied = applied
+
+  const out = await loadClientPlugin({
+    pluginId: 'client-resume-button',
+    // 真实产物的形状：脚本只注册工厂，什么都不做
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'client-resume-button',
+        factory: (require) => ({
+          inject: [],
+          apply: async (ctx) => { window.__applied.push('applied'); return () => {} }
+        })
+      })
+    `,
+    styles
+  })
+  assert.equal(out.ok, true, out.ok ? '' : out.reason)
+  if (!out.ok) return
+  assert.deepEqual(applied, ['applied'], 'dsh 产物的 apply 应该被 client-host 调到')
+  assert.equal(sharedModuleHost().registeredIds().includes('client-resume-button'), true)
+
+  out.dispose()
+  assert.equal(
+    sharedModuleHost().registeredIds().includes('client-resume-button'),
+    false,
+    '卸载时要把模块从门面里摘掉，不然重装拿到的是上一份旧导出'
+  )
+})
+
+test('dsh 产物：apply 抛错时装载失败且原因带回', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'client-boom',
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'client-boom',
+        factory: () => ({ inject: [], apply() { throw new Error('dsh 插件挂了') } })
+      })
+    `,
+    styles
+  })
+  assert.equal(out.ok, false)
+  if (out.ok) return
+  assert.ok(out.reason.includes('dsh 插件挂了'), out.reason)
 })
 
 async function main(): Promise<void> {

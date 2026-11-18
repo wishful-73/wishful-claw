@@ -21,7 +21,12 @@
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
-import { createStyleSeat, evaluateClientHalf, type ClientHostBridge } from './client-runner'
+import {
+  evaluateDshClientHalf,
+  usesDshModuleLoader,
+  type DshClientEvaluation
+} from '../plugins/dsh-client-runtime'
+import { createStyleSeat, evaluateClientHalf, type ClientHostBridge, type ClientPluginLike } from './client-runner'
 import { guardContext, type SlotSeat, type ThemeSeat } from './guard'
 
 export interface ClientPluginLoadInput {
@@ -40,6 +45,8 @@ export interface ClientPluginLoadInput {
   React?: unknown
   host?: ClientHostBridge
   timeoutMs?: number
+  /** 浏览器半源码的来源（判据 / 报错用：`dsh` 走模块门面，`legacy` 走函数体）。 */
+  sourceKind?: 'dsh' | 'legacy'
   /** 装载失败/越权上报。市场与面板靠它说「这个为什么没生效」。 */
   onFailure?: (failure: { pluginId: string; reason: string }) => void
 }
@@ -66,10 +73,13 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const themeDisposers: Array<() => void> = []
   const timerDisposers: Array<() => void> = []
   const slots = input.slotRegistry ?? slotRegistry
+  /** dsh 门面的回收：模块注册是它自己的一份账，和样式/座位分开记。 */
+  const bundleDisposers: Array<() => void> = []
 
   const fail = (reason: string): ClientPluginLoadOutcome => {
     // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层，也可能已经占过座。
     for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+    for (const dispose of bundleDisposers.splice(0)) dispose()
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
     input.onFailure?.({ pluginId, reason })
@@ -77,18 +87,35 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   }
 
   let priority = 0
-  const evaluate = await evaluateClientHalf({
-    pluginId,
-    source: input.source,
-    timeoutMs: input.timeoutMs,
-    seat: {
-      React: input.React,
-      host: input.host,
-      styles: createStyleSeat(input.styles, pluginId)
-    },
-    onError: (message) => input.onFailure?.({ pluginId, reason: message })
-  })
-  if (!evaluate.ok) return fail(evaluate.reason)
+
+  /** 求值结果归一：两条来源最后都要落到同一个插件对象上。 */
+  let plugin: ClientPluginLike
+
+  const kind = input.sourceKind ?? (usesDshModuleLoader(input.source) ? 'dsh' : 'legacy')
+  if (kind === 'dsh') {
+    const dsh: DshClientEvaluation = await evaluateDshClientHalf({
+      pluginId,
+      source: input.source,
+      onError: (failure) => input.onFailure?.({ pluginId: failure.pluginId, reason: failure.reason })
+    })
+    if (!dsh.ok) return fail(dsh.reason)
+    bundleDisposers.push(dsh.dispose)
+    plugin = dsh.plugin as ClientPluginLike
+  } else {
+    const legacy = await evaluateClientHalf({
+      pluginId,
+      source: input.source,
+      timeoutMs: input.timeoutMs,
+      seat: {
+        React: input.React,
+        host: input.host,
+        styles: createStyleSeat(input.styles, pluginId)
+      },
+      onError: (message) => input.onFailure?.({ pluginId, reason: message })
+    })
+    if (!legacy.ok) return fail(legacy.reason)
+    plugin = legacy.plugin
+  }
 
   // 主题座位再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
   const theme: ThemeSeat | undefined = input.theme
@@ -102,10 +129,10 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     : undefined
 
   const injected =
-    typeof evaluate.plugin === 'function'
+    typeof plugin === 'function'
       ? [] // 函数式插件没有声明位 —— 这正是门面要求「对象式」才说得清依赖的原因
-      : Array.isArray(evaluate.plugin.inject)
-        ? evaluate.plugin.inject
+      : Array.isArray(plugin.inject)
+        ? plugin.inject
         : []
 
   const slotSeat: SlotSeat =
@@ -130,7 +157,6 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   })
 
   try {
-    const plugin = evaluate.plugin
     if (typeof plugin === 'function') {
       await plugin(guarded)
     } else {
@@ -146,6 +172,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     ledger,
     dispose: (): void => {
       for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+      for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
       input.styles.disposeAll(pluginId)
       disposePluginSlots(pluginId, slots)

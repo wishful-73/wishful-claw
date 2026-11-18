@@ -1,0 +1,96 @@
+/**
+ * T-390 刀 3：把「模块门面 + 平台表」做成**进程内唯一**的一份，并把求值分流。
+ *
+ * ## 为什么必须是单例
+ *
+ * 模块门面一旦 `create` 过就不能再 create（两份 require 表 = 插件拿到第二个 React），
+ * 而每次装插件都会走一次求值。所以门面与平台表都挂在模块级，`client-host` 每次调用取同一个。
+ *
+ * ## 平台表为什么允许后到
+ *
+ * React 三件套要等渲染层真正起来才拿得到；cordis / 那 4 个 dsh 包还在 vendor 里没搬完。
+ * 表先建空的，插件此刻 require 到的是「壳还没提供 X」；`primePlatformModules` 补进去之后，
+ * 后装的插件立刻就能 require 到，不需要重启 —— 这正是「装完即用」的前提。
+ *
+ * ## 分流判据为什么是源码文本
+ *
+ * 插件源码有两种形状：我们自己那份是「返回插件的函数体」，dsh 产物是
+ * `window.__ModuleLoader__.load({ id, factory })` 脚本。两者不能用同一个 `new Function` 包
+ * （后者不 return，包成 IIFE 会得到 undefined）。判据只能看源码本身：出现注册调用就走 dsh 那条。
+ */
+
+import {
+  createModuleLoaderHost,
+  installGlobalModuleLoader,
+  type ModuleLoaderHost
+} from './dsh-module-loader'
+import { DSH_PLATFORM_MODULE_KEYS, createPlatformModuleTable, type PlatformModuleTable } from './dsh-platform-modules'
+import { evaluateClientBundle, type DshPluginExports } from './dsh-client-bundle'
+
+let sharedHost: ModuleLoaderHost | null = null
+let sharedTable: PlatformModuleTable | null = null
+
+/** 这个源码是不是 dsh 的 `__ModuleLoader__.load(...)` 产物。 */
+export function usesDshModuleLoader(source: string): boolean {
+  return /__ModuleLoader__\s*\.\s*load\s*\(/.test(source)
+}
+
+export function sharedModuleHost(scope: object = globalThis): ModuleLoaderHost {
+  if (sharedHost === null) {
+    sharedHost = createModuleLoaderHost()
+    installGlobalModuleLoader(sharedHost, scope)
+  }
+  return sharedHost
+}
+
+export function sharedPlatformTable(): PlatformModuleTable {
+  if (sharedTable === null) {
+    sharedTable = createPlatformModuleTable({}, DSH_PLATFORM_MODULE_KEYS)
+  }
+  return sharedTable
+}
+
+/**
+ * 补平台实现。React 三件套、cordis、vendor 进来的 dsh 包都从这里进。
+ *
+ * 传 `undefined` 等于撤回（插件会回到「还没提供」）。
+ */
+export function primePlatformModules(modules: Record<string, unknown>): void {
+  const table = sharedPlatformTable()
+  for (const [specifier, value] of Object.entries(modules)) table.register(specifier, value)
+}
+
+/** 测试用：把单例还原，免得上一条用例的模块表影响下一条。 */
+export function resetDshClientRuntime(): void {
+  sharedHost = null
+  sharedTable = null
+}
+
+export type DshClientEvaluation =
+  | { ok: true; plugin: DshPluginExports; dispose: () => void }
+  | { ok: false; reason: string }
+
+/**
+ * 跑一份 dsh 产物的源码，取出 `{ inject, apply }`。
+ *
+ * 不 `await apply` —— 挂载由 `client-host` 做，这里只管求值。
+ */
+export async function evaluateDshClientHalf(input: {
+  pluginId: string
+  source: string
+  host?: ModuleLoaderHost
+  platform?: PlatformModuleTable
+  scope?: Record<string, unknown>
+  onError?: (failure: { pluginId: string; reason: string }) => void
+}): Promise<DshClientEvaluation> {
+  const bundle = await evaluateClientBundle({
+    pluginId: input.pluginId,
+    source: input.source,
+    host: input.host ?? sharedModuleHost(),
+    platform: input.platform ?? sharedPlatformTable(),
+    scope: input.scope,
+    onError: input.onError
+  })
+  if (!bundle.ok) return { ok: false, reason: bundle.reason }
+  return { ok: true, plugin: bundle.exports, dispose: bundle.dispose }
+}

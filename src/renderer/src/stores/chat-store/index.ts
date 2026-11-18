@@ -1736,6 +1736,10 @@ export const useChatStore = create<ChatStore>()(
                   targetMessage.meta = { ...(targetMessage.meta ?? {}), runEnd }
                 }
 
+                // T-394 刀 F：不管上面有没有命中那条消息，都要给会话盖一笔 —— 插件读它是
+                // “上一轮被中止了吗”，与消息 id 对不对得上无关。
+                state.lastRunEnds[targetSessionId] = runEnd
+
                 for (const msg of session.messages) {
 
                   if (msg.isStreaming) {

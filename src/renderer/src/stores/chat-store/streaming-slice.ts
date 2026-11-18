@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand'
 import type { SessionSlice } from './session-slice'
 import type { ProjectSlice as _ProjectSlice } from './project-slice'
 import type { ContentBlock, ToolUseBlock } from '@renderer/lib/api/types'
+import type { MessageRunEndMeta } from '@renderer/lib/api/types'
 
 export interface ImageGenerationTiming {
   startedAt: number
@@ -11,6 +12,15 @@ export interface ImageGenerationTiming {
 interface StreamingSliceState {
   streamingMessageId: string | null
   streamingMessages: Record<string, string>
+  /**
+   * 「上一轮为什么结束」的会话级账本（T-394 刀 F）。
+   *
+   * 为什么不能只靠 `message.meta.runEnd`：loop_end 那边写的是
+   * `session.messages.find(m => m.id === envelope.runId)`，真机上经常找不到那条消息（runId
+   * 与落进 store 的消息 id 对不上），于是 runEnd 静默丢掉 —— 插件读“上一轮被中止了”
+   * 永远读不到，按钮永远不显示。这里按会话盖一笔，与消息是否命中无关。
+   */
+  lastRunEnds: Record<string, MessageRunEndMeta>
   generatingImageMessages: Record<string, boolean>
   generatingImagePreviews: Record<string, unknown>
   imageGenerationTimings: Record<string, ImageGenerationTiming>
@@ -37,6 +47,7 @@ export const createStreamingSlice: StateCreator<
 > = (set, get) => ({
   streamingMessageId: null,
   streamingMessages: {},
+  lastRunEnds: {},
   generatingImageMessages: {},
   generatingImagePreviews: {},
   imageGenerationTimings: {},
@@ -50,6 +61,9 @@ export const createStreamingSlice: StateCreator<
         // 不再出）。同值重复赋值无害，随手放行。
         if (existing && existing !== id) return
         state.streamingMessages[sessionId] = id
+        // T-394 刀 F：新一轮开始 = “上一轮可继续”作废。不删的话插件会在续完
+        // 之后继续把按钮摆在那里。
+        delete state.lastRunEnds[sessionId]
       } else if (existing) {
         delete state.streamingMessages[sessionId]
       }

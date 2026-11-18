@@ -8,6 +8,11 @@
  *
  * 三处里任何一处语义走偏，表现都是「市场装上了、界面出来了、点不动」——
  * 最难查的一类，所以用单测钉死。
+ *
+ * 超标待拆分（2026-11-18，行数以实际为准）：T-394 刀 F 又加了一条 `remote.<ns>` 属性的用例，
+ * 本文件到 512 行。拆分方向：按被测领域拆成 `remote-program.ts`（`$mount` / 命名空间 / 凭据）、
+ * `host-api-program.ts`（`/api/agent-plugins/*` 那族），`t.ts` 里的 test/assert 直接共用，
+ * 各自 `npm run test:dsh-client-services:*` 单独跑。拆分本身另开一刀，不在 T-394 里顺手做。
  */
 
 import assert from 'node:assert/strict'
@@ -211,6 +216,34 @@ test('remote.$mount：宿主有实现时真挂上，调用按位置传参，disp
   await dispose()
   assert.deepEqual(remote.mountedNamespaces(), [])
   assert.equal(remote.namespace('resumeButton'), undefined)
+})
+
+test('remote.$mount 之后 `remote.<ns>` 就是属性：插件写 ctx.remote.resumeButton.resume（T-394 刀 F）', async () => {
+  // 插件里那句是 `ctx.remote.resumeButton.resume(sessionId)`：命名空间必须直接长在 remote 上。
+  // 只能调 `namespace()` 而不暴露属性的话，插件会在 .resume 上当场 TypeError，
+  // 而它把错误吃进自己状态里 —— 界面上看就是「按钮点了没反应」。
+  const seen: unknown[][] = []
+  const remote = createDshRemote(() => ({
+    'resumeButton/resume': async (params) => {
+      seen.push([...params])
+      return { resumedTurn: 3 }
+    }
+  }))
+
+  // 没挂载前：属性不存在（不能编一个空对象哄插件）。
+  assert.equal((remote as unknown as Record<string, unknown>).resumeButton, undefined)
+
+  await remote.$mount({
+    descriptors: [{ namespace: 'resumeButton', method: 'resume' }]
+  })
+
+  const face = (remote as unknown as Record<string, { resume: (id: string) => Promise<unknown> }>)
+    .resumeButton
+  assert.equal(typeof face.resume, 'function')
+  assert.deepEqual(await face.resume('s9'), { resumedTurn: 3 })
+  assert.deepEqual(seen, [['s9']])
+  // builtin 键不被命名空间盖掉。
+  assert.equal(typeof remote.$mount, 'function')
 })
 
 test('host-fetch：扩展预设路由回 404 + extension-session-not-found（插件认这个 code）', async () => {

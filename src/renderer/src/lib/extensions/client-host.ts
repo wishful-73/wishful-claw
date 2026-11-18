@@ -183,11 +183,34 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       trackDisposable: (dispose) => timerDisposers.push(dispose)
     })
 
+  /**
+   * 服务名解析：先按整名查，再按点拆层（T-394 刀 F）。
+   *
+   * dsh 插件在 `inject` 里写的是 `'remote.resumeButton'` 这种**带点的服务名**，
+   * 直接拿整名去 service 表里找永远找不到；要拆成「先拿 `remote`，再取它的
+   * `resumeButton` 属性」。不拆的话就是「服务没声明」的错报，甚至插件自己拿到
+   * undefined 后在 `ctx.remote.resumeButton.resume(...)` 上当场 TypeError。
+   */
+  const resolveService = (name: string): unknown => {
+    if (name === 'slots' || name === 'theme') return undefined
+    const table = liveServices()
+    if (Object.prototype.hasOwnProperty.call(table, name)) return table[name]
+    const dot = name.indexOf('.')
+    if (dot < 0) return undefined
+    let current: unknown = table[name.slice(0, dot)]
+    for (const part of name.slice(dot + 1).split('.')) {
+      if (current === null || current === undefined) return undefined
+      if (typeof current !== 'object' && typeof current !== 'function') return undefined
+      current = (current as Record<string, unknown>)[part]
+    }
+    return current
+  }
+
   const guardBase: GuardEnvironment = {
     pluginId,
     injected,
     // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
-    resolve: (name) => (name === 'slots' || name === 'theme' ? undefined : liveServices()[name]),
+    resolve: resolveService,
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,
     theme,
@@ -204,7 +227,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
    * 这里再造一个门面：声明位补上 inject 里点名的那几个，其余动词（effect / inject / slots …）照旧。
    */
   const lifecycleSeat: DshLifecycleSeat = createDshLifecycleSeat({
-    resolve: (name) => (name === 'slots' ? slotSeat : name === 'theme' ? theme : liveServices()[name]),
+    resolve: (name) =>
+      name === 'slots' ? slotSeat : name === 'theme' ? theme : resolveService(name),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
     composeScope: (_scope, names) =>
       guardContext({

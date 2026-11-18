@@ -80,8 +80,7 @@ function activeSessionMessages(): readonly ChatMessage[] {
  * T-394 刀 B：`resumeButton` 会话投影 —— dsh 里「上一轮被中断」在我们这的真身。
  *
  * dsh 的 host 半把「这一轮怎么结束的」折成 `{ pending: { kind } }` 给插件看；
- * 我们同样有这个事实（`message.meta.runEnd.reason`，worker 的 `loop_end` 落库），
- * 只是名字不同，所以这里只做一层如实映射：
+ * 我们同样有这个事实（worker 的 `loop_end`），只是名字不同，所以这里只做一层如实映射：
  *
  * - `user_cancelled` → `aborted`（用户按了停止）
  * - `aborted` → `interrupted`（链路自己断的）
@@ -89,19 +88,24 @@ function activeSessionMessages(): readonly ChatMessage[] {
  *
  * 其他结束原因（`completed` / `max_iterations`）**不给投影**：那一轮没有可续的东西，
  * 编一个出来就是骗插件把按钮亮着。
+ *
+ * ## 为什么读 `lastRunEnds` 而不是 `message.meta.runEnd`
+ *
+ * `loop_end` 那一侧写的是 `session.messages.find(m => m.id === envelope.runId)`；真机上
+ * 常常碰不到那条消息（runId 与落进 store 的 id 对不上），runEnd 就静默丢了，于是投影
+ * 永远空、按钮永远 `data-visible="false"`。`lastRunEnds` 按会话盖一笔，与消息命中无关。
  */
 provideDshProjections({
   read: () => {
-    const messages = activeSessionMessages()
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index]
-      if (message.role !== 'assistant' || message.isStreaming === true) continue
-      const reason = message.meta?.runEnd?.reason
-      if (reason === 'user_cancelled') return { resumeButton: { pending: { kind: 'aborted' } } }
-      if (reason === 'aborted') return { resumeButton: { pending: { kind: 'interrupted' } } }
-      if (reason === 'error') return { resumeButton: { pending: { kind: 'error' } } }
-      return {}
-    }
+    const state = useChatStore.getState()
+    const sessionId = state.activeSessionId
+    if (!sessionId) return {}
+    // 这一轮还在跑就没有「可续的东西」—— 也遮住上一次的旧戳。
+    if (state.streamingMessages[sessionId]) return {}
+    const reason = state.lastRunEnds[sessionId]?.reason
+    if (reason === 'user_cancelled') return { resumeButton: { pending: { kind: 'aborted' } } }
+    if (reason === 'aborted') return { resumeButton: { pending: { kind: 'interrupted' } } }
+    if (reason === 'error') return { resumeButton: { pending: { kind: 'error' } } }
     return {}
   },
   subscribe: (listener) => useChatStore.subscribe(listener)
@@ -117,6 +121,15 @@ provideDshProjections({
  * **把上一句再发一遍**（新建一轮），聊天里会多一条「继续」。它看得见，不是静静续上的。
  *
  * 所以这个 handler 只保证一件事：点了真会有东西发生，不行就报错。
+ *
+ * ## 刀 F：为什么点了没反应（而不是没报错）
+ *
+ * 以前这里调 `dispatchNextQueuedMessageForSession`：它返回 `true` 只是「已受理排期」，
+ * 真正的出队发生在 50ms 定时器里。而「停止一轮」会连着送来两个收尾事件，把刚解冻的队列
+ * 又冻回去 —— 于是排期落空、handler 已经返回成功、界面上什么也没有。
+ *
+ * `dispatchQueuedMessageWithReplay` 就是 S-202 为这个竞态写的（重放几次盖过收尾事件），
+ * 这里改用它，并把结果翻成**看得见的回执**：成了就 toast，没成就抛，插件/用户都能看见。
  */
 installDshRemoteHandlers({
   'resumeButton/resume': async ([sessionId]) => {
@@ -127,13 +140,25 @@ installDshRemoteHandlers({
     if (!target) throw new Error('resume 需要一个会话 id，插件没给、当前也没选中会话')
 
     // 动态 import：这层跑在应用模块顶层，静态引 use-chat-actions 会把聊天图的初始化提前。
-    const { enqueuePendingSessionMessage, dispatchNextQueuedMessageForSession } = await import(
+    const { enqueuePendingSessionMessage, dispatchQueuedMessageWithReplay } = await import(
       '@renderer/hooks/use-chat-actions'
     )
     enqueuePendingSessionMessage({ text: '继续', sessionId: target }, target)
-    if (!dispatchNextQueuedMessageForSession(target)) {
-      throw new Error('这一轮还在跑，或者还没有可用的模型 —— 先把当前这轮停掉再试')
+    const outcome = await dispatchQueuedMessageWithReplay(target)
+    if (outcome !== 'dispatched') {
+      toast.error(
+        outcome === 'paused'
+          ? '继续没发出去：这一轮的收尾把队列冻住了（再点一次通常就好了）'
+          : '继续没发出去：这一轮还在跑，或者还没有可用的模型'
+      )
+      throw new Error(
+        outcome === 'paused'
+          ? '待派发的「继续」被收尾事件冻住了，重放额度用完'
+          : '这一轮还在跑，或者还没有可用的模型'
+      )
     }
+    // 回执：dsh 的 resume 是静静续上，我们是真的多一轮，那就说清楚。
+    toast.success('继续：已把上一句接着往下发')
 
     const messages = activeSessionMessages()
     const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant')

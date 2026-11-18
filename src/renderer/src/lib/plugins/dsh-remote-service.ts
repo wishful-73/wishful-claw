@@ -102,62 +102,86 @@ export function createDshRemote(handlers: () => DshRemoteHandlerTable): DshRemot
       message: `这个壳还没有凭据库，${what} 暂时不可用`
     })
 
-  return {
-    credentials: {
-      describe: () => unsupported('读取凭据'),
-      set: () => unsupported('保存凭据'),
-      unset: () => unsupported('删除凭据')
-    },
+  return new Proxy(
+    {
+      credentials: {
+        describe: () => unsupported('读取凭据'),
+        set: () => unsupported('保存凭据'),
+        unset: () => unsupported('删除凭据')
+      },
 
-    async $mount(contribution) {
-      const lines = readDescriptorLines(contribution)
-      const table = handlers()
-      const missing = lines.filter((line) => (table[line.id] ?? table[`${line.namespace}/${line.method}`]) === undefined)
-      if (missing.length > 0) {
-        const names = missing.map((line) => `${line.namespace}/${line.method}`).join(' / ')
-        throw new Error(
-          `需要 dsh 宿主能力「${names}」，当前壳没有实现：` +
-            '这一半是 host 侧语义（不是接口形状），得按壳自己的能力来写，不能假装挂上。'
+      async $mount(contribution) {
+        const lines = readDescriptorLines(contribution)
+        const table = handlers()
+        const missing = lines.filter(
+          (line) => (table[line.id] ?? table[`${line.namespace}/${line.method}`]) === undefined
         )
-      }
-
-      const attached: Array<{ namespace: string; method: string }> = []
-      for (const line of lines) {
-        const handler = (table[line.id] ?? table[`${line.namespace}/${line.method}`]) as DshRemoteHandler
-        const bucket = mounted.get(line.namespace) ?? new Map<string, DshRemoteHandler>()
-        bucket.set(line.method, handler)
-        mounted.set(line.namespace, bucket)
-        attached.push({ namespace: line.namespace, method: line.method })
-      }
-
-      let disposed = false
-      return async (): Promise<void> => {
-        if (disposed) return
-        disposed = true
-        for (const line of attached) {
-          const bucket = mounted.get(line.namespace)
-          if (bucket === undefined) continue
-          bucket.delete(line.method)
-          if (bucket.size === 0) mounted.delete(line.namespace)
+        if (missing.length > 0) {
+          const names = missing.map((line) => `${line.namespace}/${line.method}`).join(' / ')
+          throw new Error(
+            `需要 dsh 宿主能力「${names}」，当前壳没有实现：` +
+              '这一半是 host 侧语义（不是接口形状），得按壳自己的能力来写，不能假装挂上。'
+          )
         }
+
+        const attached: Array<{ namespace: string; method: string }> = []
+        for (const line of lines) {
+          const handler = (table[line.id] ??
+            table[`${line.namespace}/${line.method}`]) as DshRemoteHandler
+          const bucket = mounted.get(line.namespace) ?? new Map<string, DshRemoteHandler>()
+          bucket.set(line.method, handler)
+          mounted.set(line.namespace, bucket)
+          attached.push({ namespace: line.namespace, method: line.method })
+        }
+
+        let disposed = false
+        return async (): Promise<void> => {
+          if (disposed) return
+          disposed = true
+          for (const line of attached) {
+            const bucket = mounted.get(line.namespace)
+            if (bucket === undefined) continue
+            bucket.delete(line.method)
+            if (bucket.size === 0) mounted.delete(line.namespace)
+          }
+        }
+      },
+
+      mountedNamespaces: () => [...mounted.keys()],
+
+      namespace(name: string): Record<string, unknown> | undefined {
+        const bucket = mounted.get(name)
+        if (bucket === undefined || bucket.size === 0) return undefined
+        const face: Record<string, unknown> = {}
+        for (const [method, handler] of bucket) {
+          // 插件按位置传参（`resume(sessionId)`），handler 拿数组自己按 descriptor 顺序取。
+          face[method] = async (...args: unknown[]): Promise<unknown> => handler(args)
+        }
+        return face
+      },
+
+      reset() {
+        mounted.clear()
       }
-    },
-
-    mountedNamespaces: () => [...mounted.keys()],
-
-    namespace(name) {
-      const bucket = mounted.get(name)
-      if (bucket === undefined || bucket.size === 0) return undefined
-      const face: Record<string, unknown> = {}
-      for (const [method, handler] of bucket) {
-        // 插件按位置传参（`resume(sessionId)`），handler 拿数组自己按 descriptor 顺序取。
-        face[method] = async (...args: unknown[]): Promise<unknown> => handler(args)
+    } as DshRemoteService,
+    {
+      /**
+       * T-394 刀 F：`$mount` 之后插件写的是 `ctx.remote.resumeButton.resume(...)` ——
+       * 命名空间是 **`ctx.remote` 上的属性**，不是让我们自己调 `namespace()` 取。
+       * 以前 `remote` 只有 `$mount` 那几个键，于是插件一句
+       * `Cannot read properties of undefined (reading 'resume')`（按钮点了没反应的真因）。
+       */
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && !(prop in target)) {
+          const face = target.namespace(prop)
+          if (face !== undefined) return face
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+      has(target, prop) {
+        if (typeof prop === 'string' && target.namespace(prop) !== undefined) return true
+        return Reflect.has(target, prop)
       }
-      return face
-    },
-
-    reset() {
-      mounted.clear()
     }
-  }
+  )
 }

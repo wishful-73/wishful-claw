@@ -102,6 +102,11 @@ test('参数：spec 与 --prefix 都在，且不写全局', () => {
   assert.ok(!args.includes('-g'))
 })
 
+test('参数：带 --legacy-peer-deps（dsh 生态 peer 版本互抑，npm 默认会 ERESOLVE）', () => {
+  const args = buildInstallArgs(parseInstallSpec('dsh-agent-plugins-market'), 'D:\\ext\\m')
+  assert.ok(args.includes('--legacy-peer-deps'))
+})
+
 test('日志：抓 added N packages，抓不到就不编', () => {
   assert.equal(parseAddedPackages('added 12 packages in 3s'), 12)
   assert.equal(parseAddedPackages('added 1 package in 800ms'), 1)

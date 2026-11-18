@@ -126,7 +126,15 @@ export function resolveNpmCommand(
   return null
 }
 
-/** `npm install` 的参数：装进指定目录，不写全局、不嫌吵、要人读得懂的日志级别。 */
+/**
+ * `npm install` 的参数：装进指定目录，不写全局、不嫌吵、要人读得懂的日志级别。
+ *
+ * `--legacy-peer-deps` 不是保险丝，是必需品：dsh 生态的包彼此把 cordis 钉在
+ * 不同的次版本上（市场插件要 `~4.0.4`，它 peer 依赖的 dsh-agent 要 `~4.1.0`），
+ * npm 8+ 默认遇 peer 冲突直接 ERESOLVE 拒绝安装，实测 `dsh-agent-plugins-market`
+ * 秒失败、加这个开关后 5 秒装完 173 个包。dsh 自己用 pnpm（peer 默认宽松），
+ * 所以它那边从不撞这堵墙。
+ */
 export function buildInstallArgs(spec: ParsedInstallSpec, dir: string): string[] {
   return [
     'install',
@@ -137,7 +145,8 @@ export function buildInstallArgs(spec: ParsedInstallSpec, dir: string): string[]
     '--no-fund',
     '--loglevel',
     'info',
-    '--save'
+    '--save',
+    '--legacy-peer-deps'
   ]
 }
 

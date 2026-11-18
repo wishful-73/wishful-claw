@@ -5,6 +5,24 @@
 
 ---
 
+## 20:35 T-394 刀 F：点了真能续 —— 四个断点，成对插件走完一整轮
+
+`client-resume-button` 从「按钮都不显示」到「点下去真重发一轮」，中间是四个独立的断：
+
+1. **`ctx.remote.resumeButton` 是 undefined** —— 命名空间没长在 `remote` 上，插件 `TypeError` 写进 `title`，外面看不见。
+   `createDshRemote` 改 Proxy，未声明属性按命名空间取；builtin 键不盖。
+2. **`remote.resumeButton` 带点服务名解析不到** —— `client-host` 新增 `resolveService`（整名 → 按点拆层）。
+3. **投影拿不到「上一轮被中止」** —— `loop_end` 写的是 `messages.find(m => m.id === envelope.runId)`，
+   真机上常年不命中，`runEnd` 静默丢掉 ⇒ 按钮永远 `data-visible=false`。
+   store 新增 `lastRunEnds[sessionId]`（loop_end 盖一笔，新一轮开始删），投影改读它。
+4. **「已受理」不等于「发出去了」** —— 改用 `dispatchQueuedMessageWithReplay`（S-202 那个竞态），并给 toast 回执。
+
+真机（dev 20:18）：4 个插件全 `loaded`、`failed` 空；造中止后 `data-visible=true`；
+点击 500ms 内 `toast「继续：已把上一句接着往下发」` + 按钮收回 + 聊天多一条「继续」+ 新一轮在跑。
+
+门禁 101/101；typecheck 三份过；`test:dsh-client-services` 28/28（新增一条 `remote.<ns>` 属性）。
+`tests/dsh-client-services/program.ts` 因这条到 512 行，已挂「超标待拆分」标记。
+
 ## 20:05 T-394 刀 E：`ctx.inject` 的回调参数是 ctx，不是服务字典 —— 成对插件终于真跑起来了
 
 一条单行根因把判据 4 打通了：清掉加载器失败记忆后，真因是 `ctx.effect is not a function`。

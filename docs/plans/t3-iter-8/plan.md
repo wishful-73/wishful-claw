@@ -146,7 +146,7 @@
 | [T-390](requirements/T-390.md) | **客户端契约**：`__ModuleLoader__` 协议 + 平台单例 + 浏览器半装载 + 座位名照抄 dsh | 🚧 实施完成，待真机验（判据 1/2/6/7 要真装一个 ui 插件） |
 | [T-391](requirements/T-391.md) | **装市场插件本体**（`dsh-agent-plugins-market`），自制市场页退兜底；判据是「从它里面装一个插件，我们能用」 | 🔧 刀 2 已落；本段又堵三处（`__toESM` 图标 / `/api` 垫片 / 并发叠座位）⇒ **市场插件在设置页已真画出页签行**，缺的是 41 条宿主路由 → [T-392](requirements/T-392.md) |
 | [T-392](requirements/T-392.md) | **宿主对插件承诺的 API**（`/api/agent-plugins/*` 41 条）：市场插件有脸没数据；跑它的 host 半需整套 dsh 运行时（实测缺 `dsh-session`），所以宿主侧分期补 | 🔧 期 1 + 期 2 已上真机：141 张套件卡、页签行、**从插件自己界面装上→自动启用→概览变绿**；「能用」卡在 ui 插件 ctx 门面缺字段（归 T-390），期 3（mcp/model）未动 |
-| [T-393](requirements/T-393.md) | **dsh 插件的「能跑 / 不能跑」分类与验收口径**：成对插件（client `apply` 里 `ctx.remote.$mount`）卡在 host 半要 dsh 运行时（`typert-protocol`/`agents`/`llm`）—— `client-resume-button` 装上不出按钮、`dsh-550c-boot` 不出片头，都是这一条 | 📋 已登记：三刀（装前分类 / `$mount` 不假装成功 / 纯 client 类跑到真画出来），**明确不移植 dsh host 运行时** |
+| [T-393](requirements/T-393.md) | **dsh 插件的「能跑 / 不能跑」分类与验收口径**：成对插件（client `apply` 里 `ctx.remote.$mount`）卡在 host 半要 dsh 运行时（`typert-protocol`/`agents`/`llm`）—— `client-resume-button` 装上不出按钮、`dsh-550c-boot` 不出片头，都是这一条 | 🔧 刀 2 已上真机（`$mount` 抛人话错 + 默认 onFailure 落日志 + 两处噪音源已改）；刀 1（装前分类）/ 刀 3（纯 client 跑到真画出来）未做；**明确不移植 dsh host 运行时** |
 
 ## 四、明确不做
 

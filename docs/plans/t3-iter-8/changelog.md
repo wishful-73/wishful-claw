@@ -5,6 +5,18 @@
 
 ---
 
+## 20:05 T-394 刀 E：`ctx.inject` 的回调参数是 ctx，不是服务字典 —— 成对插件终于真跑起来了
+
+一条单行根因把判据 4 打通了：清掉加载器失败记忆后，真因是 `ctx.effect is not a function`。
+`client-resume-button` 的 `applySurface` 第一句就 `ctx.effect(...)`，而这个 `ctx` 是 `ctx.inject(names, cb)`
+回调收到的参数 —— 我们塞的是「服务字典」（只有值、没有动词），cordis 里那个参数是 **ctx 本身**。
+
+- `createDshLifecycleSeat` 加 `composeScope(scope, names)` 钩子；`client-host` 用「再造一个门面」实现：声明位临时扩容到 `injected + names`，其余动词照旧。
+- 真机（dev）：`loader.sync` → `loaded: ["client-resume-button"]`、`failed: []`；造一次「发送→停止」后，DOM 出现
+  `button[aria-label="继续上一轮未完成的任务"]`，位置正是 `composer.input.right`。**刀 A/B/C/D + 刀 E 全链路到顶了。**
+- 还没好：点下去没有新一轮跑起来（handler 是「再发一遍」路径，`dispatchNextQueuedMessageForSession` 大概返回 false，错误被插件吞了）。下一刀把它做成「看得见的失败」。
+- 门禁 101/101，`typecheck` 三份过，`test:dsh-client-services` 27/27、`test:client-plugin-loader` 7/7。
+
 ## 21:40 T-394 刀 A/B/C：`$mount` 真挂上了，`resumeButton` 有了第一个真 handler
 
 刀 4 的清单摆着，但成对插件不是「补两个服务」的事 —— `apply` 第一句就是 `ctx.remote.$mount(...)`，

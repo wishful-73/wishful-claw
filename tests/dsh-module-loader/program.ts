@@ -1,0 +1,247 @@
+/*
+ * T-390 刀 1 / 刀 2 / 刀 4 的纯逻辑回归。
+ *
+ * 这一层的错都长得像「插件的问题」：
+ *   - `create` 被叫两次 → 两份 require 表 → 插件拿到第二个 react，报 Invalid hook call；
+ *   - require 未命中返回 `undefined` → 插件里炸出 `undefined is not a function`，位置指向插件源码；
+ *   - 未实现的座位被静默丢弃 → 插件装对了，界面什么都没出现，面板还说一切正常。
+ * 所以这里守的不是「能不能跑」，是「坏的时候说不说得清」。
+ */
+
+import assert from 'node:assert/strict'
+
+import {
+  createModuleLoaderHost,
+  installGlobalModuleLoader,
+  missingModuleMessage
+} from '../../src/renderer/src/lib/plugins/dsh-module-loader'
+import {
+  DSH_PLATFORM_MODULE_KEYS,
+  createPlatformModuleTable
+} from '../../src/renderer/src/lib/plugins/dsh-platform-modules'
+import {
+  createUnimplementedSlotLedger,
+  dshSlotToOurSlot,
+  implementedDshSlots,
+  ourSlotToDshSlot
+} from '../../src/renderer/src/lib/slots/dsh-slot-names'
+
+const tests: Array<[string, () => void]> = []
+
+function test(name: string, run: () => void): void {
+  tests.push([name, run])
+}
+
+/** 一个只返回固定值的假平台表 —— 真 React 不该进单测。 */
+function table(): ReturnType<typeof createPlatformModuleTable> {
+  return createPlatformModuleTable({ react: { fake: 'react' }, 'react/jsx-runtime': { fake: 'jsx' } })
+}
+
+const reactRegistration = (id = 'demo', requireSeen: string[] = []): Parameters<ReturnType<typeof createModuleLoaderHost>['target']['load']>[0] => ({
+  id,
+  factory: (require) => {
+    const react = require('react') as { fake: string }
+    requireSeen.push(react.fake)
+    return { apply: () => undefined }
+  }
+})
+
+test('queue：系统没起之前只入队，不求值', () => {
+  const host = createModuleLoaderHost()
+  let evaluated = false
+  host.target.load({
+    id: 'demo',
+    factory: () => {
+      evaluated = true
+    }
+  })
+  assert.equal(host.target.mode, 'queue')
+  assert.deepEqual(host.target.pendingQueue.map((item) => item.id), ['demo'])
+  assert.equal(evaluated, false)
+  assert.equal(host.registeredIds().includes('demo'), true, '入队了也算注册过')
+})
+
+test('activate：mode 转 live，队列里的立刻求值', () => {
+  const host = createModuleLoaderHost()
+  const platform = table()
+  const seen: string[] = []
+  host.target.load(reactRegistration('demo', seen))
+  host.activate({ resolve: platform.resolve, availableKeys: platform.availableKeys })
+  assert.equal(host.target.mode, 'live')
+  assert.deepEqual(seen, ['react'])
+  assert.deepEqual(host.system()?.loadedIds(), ['demo'])
+})
+
+test('create 第二次必须抛：双实例意味着两份 require 表', () => {
+  const host = createModuleLoaderHost()
+  const platform = table()
+  host.activate({ resolve: platform.resolve })
+  assert.throws(() => host.target.create({ resolve: platform.resolve }), /只能有一份 require 表/)
+  // activate 幂等（接线重跑不该炸）
+  assert.equal(host.activate({ resolve: platform.resolve }), host.system())
+})
+
+test('live 之后 load 立即注册，不进队列', () => {
+  const host = createModuleLoaderHost()
+  const platform = table()
+  host.activate({ resolve: platform.resolve })
+  host.target.load(reactRegistration('late'))
+  assert.deepEqual(host.target.pendingQueue, [])
+  assert.deepEqual(host.system()?.loadedIds(), ['late'])
+})
+
+test('require 未命中：带清单的明确错误，不是 undefined', () => {
+  const platform = table()
+  const errors: string[] = []
+  const host = createModuleLoaderHost()
+  host.activate({
+    resolve: platform.resolve,
+    availableKeys: platform.availableKeys,
+    onError: (failure) => errors.push(failure.reason)
+  })
+  host.target.load({
+    id: 'needs-primitives',
+    factory: (require) => {
+      require('@deepseek-ai/dsh-client-ui-primitives')
+      return {}
+    }
+  })
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /dsh-client-ui-primitives/)
+  assert.match(errors[0], /react \/ react\/jsx-runtime/, '要列出可用的键')
+})
+
+test('missingModuleMessage：空表也要说人话', () => {
+  assert.equal(missingModuleMessage('x', []), '插件 require("x") 拿不到模块。壳提供的平台模块：（空）')
+})
+
+test('require.async：没 loadBundle 时明确说不支持', async () => {
+  const host = createModuleLoaderHost()
+  const system = host.activate({ resolve: () => undefined })
+  await assert.rejects(() => system.require.async('./chunk'), /还不支持异步取包内 chunk/)
+})
+
+test('require.async：给了 loadBundle 就走它', async () => {
+  const host = createModuleLoaderHost()
+  const system = host.activate({
+    resolve: () => undefined,
+    loadBundle: async (specifier) => ({ specifier, ok: true })
+  })
+  assert.deepEqual(await system.require.async('./chunk'), { specifier: './chunk', ok: true })
+})
+
+test('同一 id 重复注册：后者胜，且记一笔', () => {
+  const host = createModuleLoaderHost()
+  const failures: string[] = []
+  const system = host.activate({ resolve: () => ({}), onError: (f) => failures.push(f.reason) })
+  host.target.load({ id: 'dup', factory: () => 'first' })
+  host.target.load({ id: 'dup', factory: () => 'second' })
+  assert.equal(system.exportsOf('dup'), 'second')
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /重复注册/)
+})
+
+test('一个工厂抛错只坏这一个，别的照常在', () => {
+  const host = createModuleLoaderHost()
+  const failures: string[] = []
+  const system = host.activate({ resolve: () => ({}), onError: (f) => failures.push(f.reason) })
+  host.target.load({ id: 'bad', factory: () => { throw new Error('boom') } })
+  host.target.load({ id: 'good', factory: () => 'ok' })
+  assert.deepEqual(failures, ['boom'])
+  assert.equal(system.exportsOf('bad'), undefined)
+  assert.equal(system.exportsOf('good'), 'ok')
+})
+
+test('注册项不合法：不吞，记一笔', () => {
+  const host = createModuleLoaderHost()
+  const failures: string[] = []
+  host.activate({ resolve: () => ({}), onError: (f) => failures.push(f.reason) })
+  host.target.load({ id: '', factory: () => undefined })
+  assert.match(failures[0], /缺 id 或 factory/)
+})
+
+test('dispose：产物与工厂一起撤，卸载不留账', () => {
+  const host = createModuleLoaderHost()
+  const system = host.activate({ resolve: () => ({}) })
+  host.target.load({ id: 'gone', factory: () => 'x' })
+  assert.equal(host.dispose('gone'), true)
+  assert.equal(system.exportsOf('gone'), undefined)
+  assert.deepEqual(host.registeredIds(), [])
+  assert.equal(host.dispose('gone'), false)
+})
+
+test('挂全局：只挂一次，重复调用不覆盖已有门面', () => {
+  const host = createModuleLoaderHost()
+  const scope: Record<string, unknown> = {}
+  installGlobalModuleLoader(host, scope)
+  installGlobalModuleLoader(createModuleLoaderHost(), scope)
+  assert.equal((scope.__ModuleLoader__ as { load?: unknown }).load, host.target.load)
+})
+
+test('平台表：9 个键登记齐，只有 react 三件套就绪', () => {
+  const platform = table()
+  assert.deepEqual(platform.missingKeys(), [
+    '@deepseek-ai/cordis',
+    '@deepseek-ai/dsh-client-store',
+    '@deepseek-ai/dsh-client-ui-dockkit',
+    '@deepseek-ai/dsh-client-ui-primitives',
+    '@deepseek-ai/dsh-client-ui-slots',
+    'react-dom',
+    'react-dom/client'
+  ])
+  assert.equal(DSH_PLATFORM_MODULE_KEYS.length, 9)
+  assert.deepEqual(platform.availableKeys(), ['react', 'react/jsx-runtime'])
+  assert.equal(platform.state('react'), 'ready')
+  assert.equal(platform.state('@deepseek-ai/cordis'), 'pending')
+  assert.equal(platform.state('vue'), 'unknown')
+})
+
+test('平台表：运行期补实现立刻生效（vendor 后到的场景）', () => {
+  const platform = table()
+  assert.equal(platform.resolve('@deepseek-ai/cordis'), undefined)
+  platform.register('@deepseek-ai/cordis', { Context: 'real' })
+  assert.deepEqual(platform.resolve('@deepseek-ai/cordis'), { Context: 'real' })
+  assert.equal(platform.missingKeys().includes('@deepseek-ai/cordis'), false)
+})
+
+test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
+  assert.equal(dshSlotToOurSlot('conversation.chat.turnTail'), 'message.bubble.tail')
+  assert.equal(dshSlotToOurSlot('sidebar.panellist'), 'sidebar')
+  assert.equal(dshSlotToOurSlot('conversation.input.right'), null, '没实现就是 null，不糊弄')
+  assert.equal(ourSlotToDshSlot('chat.frame'), 'conversation')
+  assert.deepEqual(implementedDshSlots(), [
+    'conversation',
+    'conversation.chat.turnTail',
+    'shell.overlay',
+    'sidebar.panellist'
+  ])
+})
+
+test('未实现座位账本：去重、按插件销账、新出现才返回 true', () => {
+  const ledger = createUnimplementedSlotLedger()
+  assert.equal(ledger.note('conversation.input.right', 'p1'), true)
+  assert.equal(ledger.note('conversation.input.right', 'p1'), false, '同一插件重复要，不算新')
+  assert.equal(ledger.note('conversation.input.right', 'p2'), false, '座位已被见过')
+  assert.deepEqual(ledger.entries(), [
+    { dshName: 'conversation.input.right', pluginIds: ['p1', 'p2'] }
+  ])
+  assert.equal(ledger.forget('p1'), 1)
+  assert.deepEqual(ledger.entries(), [{ dshName: 'conversation.input.right', pluginIds: ['p2'] }])
+  assert.equal(ledger.forget('p2'), 1)
+  assert.deepEqual(ledger.entries(), [], '两个插件都走了，账要销干净')
+})
+
+let failed = 0
+for (const [name, run] of tests) {
+  try {
+    run()
+    console.log(`  ok   ${name}`)
+  } catch (error) {
+    failed += 1
+    console.error(`  FAIL ${name}`)
+    console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+console.log(`dsh-module-loader: ${tests.length - failed}/${tests.length} 通过`)
+if (failed > 0) process.exitCode = 1

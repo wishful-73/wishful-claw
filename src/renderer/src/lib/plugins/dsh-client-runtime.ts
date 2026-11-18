@@ -82,6 +82,9 @@ export function usesDshModuleLoader(source: string): boolean {
 
 export function sharedModuleHost(scope: object = globalThis): ModuleLoaderHost {
   if (sharedHost === null) {
+    // 不认领 `window.__ModuleLoader__` 上的旧账本：那份账本里的插件是用**上一份 platform 表**
+    // 求值的，复用等于把旧的 primitives（缺图标的占位）一直挂在插件身上，新补的模块永远到不了手。
+    // 新 host + 覆盖门面（installGlobalModuleLoader 会接管自家的旧 target）＝ 插件重新装载一次。
     sharedHost = createModuleLoaderHost()
     installGlobalModuleLoader(sharedHost, scope)
   }

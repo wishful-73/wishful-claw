@@ -40,6 +40,23 @@ export interface DshPluginExports {
   apply: (ctx: unknown) => unknown
 }
 
+/**
+ * 扩展 id 与模块注册 id 是不是同一个插件（T-394 刀 G）。
+ *
+ * npm 装来的插件，产物里的 `id` 是**包自己的名字**，常常带 scope：
+ * `@linxin666/dsh-client-ui-session-id`；而我们的扩展 id 是安装时从包名推的
+ * `linxin666-dsh-client-ui-session-id`（scope 的 `/` 变 `-`）。
+ *
+ * 按字面比会得到「两个不相干的字符串」，于是第二次求值时 `added` 为空、
+ * `before.has(pluginId)` 也为假 —— 报「插件脚本跑完了但没有注册任何模块」，
+ * 而实际上它注册得好好的。真机上这条会让插件一重载就进失败表、再也不激活。
+ */
+export function samePluginIdentity(registeredId: string, extensionId: string): boolean {
+  if (registeredId === extensionId) return true
+  const flatten = (value: string): string => value.replace(/^@/, '').replace(/\//g, '-')
+  return flatten(registeredId) === flatten(extensionId)
+}
+
 export type BundleEvaluation =
   | { ok: true; pluginId: string; registeredId: string; exports: DshPluginExports; dispose: () => void }
   | { ok: false; pluginId: string; reason: string }
@@ -129,25 +146,27 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
   }
 
   const added = host.registeredIds().filter((id) => !before.has(id))
-  if (added.length === 0) {
-    // 重装同一个插件会走到这里：门面是「后到者胜」，id 已存在就不会「新增」。
-    // 此时看得到的导出是刚重算过的（`load` 会先丢掉旧导出），所以不能当失败报。
-    if (!before.has(pluginId)) {
-      return {
-        ok: false,
-        pluginId,
-        // 门面接下的 factory 报错优先：`require("x") 拿不到模块` 比「产物可能不是 dsh 插件」有用得多。
-        reason:
-          errors.length > 0
-            ? errors.join('；')
-            : `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
-      }
+  /** 已经在表里、且和这个扩展是同一个插件的注册 id。 */
+  const findRegistered = (): string | undefined =>
+    host.registeredIds().find((id) => samePluginIdentity(id, pluginId))
+  if (added.length === 0 && findRegistered() === undefined) {
+    return {
+      ok: false,
+      pluginId,
+      // 门面接下的 factory 报错优先：`require("x") 拿不到模块` 比「产物可能不是 dsh 插件」有用得多。
+      reason:
+        errors.length > 0
+          ? errors.join('；')
+          : `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
     }
+  }
+  if (added.length === 0) {
     // 重装 / 热更会走到这里（StrictMode 双跑也算），不是错 —— 只记账，不当失败上报。
     console.debug(`[dsh-client-bundle] "${pluginId}" 已注册过，这次是覆盖后重算导出`)
   }
   // 一个产物注册多份是允许的（分包），但主入口只能有一份说不清的情况：取第一个新增的，其余记账。
-  const [registeredId, ...extra] = added.length > 0 ? added : [pluginId]
+  const [firstAdded, ...extra] = added
+  const registeredId = firstAdded ?? findRegistered() ?? pluginId
   if (extra.length > 0) {
     input.onError?.({ pluginId, reason: `同一产物注册了多个模块，只用 "${registeredId}"：${extra.join(', ')}` })
   }

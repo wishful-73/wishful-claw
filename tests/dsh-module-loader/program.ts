@@ -172,12 +172,22 @@ test('dispose：产物与工厂一起撤，卸载不留账', () => {
   assert.equal(host.dispose('gone'), false)
 })
 
-test('挂全局：只挂一次，重复调用不覆盖已有门面', () => {
-  const host = createModuleLoaderHost()
+test('挂全局：自家的旧门面会被新 host 接管（dev 热更后插件才看得见新账本）', () => {
+  const first = createModuleLoaderHost()
   const scope: Record<string, unknown> = {}
-  installGlobalModuleLoader(host, scope)
+  installGlobalModuleLoader(first, scope)
+  // 热更 = 本模块重新执行：新 host 拿到空账本，旧 target 还挂在门面上。
+  const second = createModuleLoaderHost()
+  installGlobalModuleLoader(second, scope)
+  assert.deepEqual(scope.__ModuleLoader__, second.target, '门面要换成新 host 的 target')
+  assert.notDeepEqual(scope.__ModuleLoader__, first.target, '不能让插件继续注册到旧账本')
+})
+
+test('挂全局：别人的门面不抢（认不出账本就当第三方）', () => {
+  const stranger = { load() {}, mode: 'live', pendingQueue: [] }
+  const scope: Record<string, unknown> = { __ModuleLoader__: stranger }
   installGlobalModuleLoader(createModuleLoaderHost(), scope)
-  assert.equal((scope.__ModuleLoader__ as { load?: unknown }).load, host.target.load)
+  assert.deepEqual(scope.__ModuleLoader__, stranger)
 })
 
 test('平台表：9 个键登记齐，只有 react 三件套就绪', () => {
@@ -346,6 +356,50 @@ test('产物：重复装载同一份 → 后者胜，不报重复', async () => 
   if (first.ok) first.dispose()
   const second = await evaluateClientBundle({ pluginId: 'twice', source, host, platform, scope: {} })
   assert.equal(second.ok, true, second.ok ? '' : second.reason)
+})
+
+/*
+ * T-394 刀 G：npm 包名带 scope 的那类插件。
+ *
+ * 产物注册的是 `@linxin666/dsh-client-ui-session-id`，清单里的扩展 id 是
+ * `linxin666-dsh-client-ui-session-id` —— 按字面比永远不相等，于是第二次求值
+ * （重载 / 热更 / 另一个窗口）报「没有注册任何模块」，插件进失败表就再也不激活。
+ * 真机上 `linxin666-dsh-client-ui-session-id` 就是这么一直不醒的。
+ */
+const SCOPED_SOURCE = `window.__ModuleLoader__.load({
+  id: '@linxin666/dsh-client-ui-session-id',
+  factory: () => ({ inject: [], apply: function () { return function () {} } })
+})`
+
+test('产物：注册 id 带 npm scope、扩展 id 是去 scope 的 → 首次就算装上', async () => {
+  const host = createModuleLoaderHost()
+  const outcome = await evaluateClientBundle({
+    pluginId: 'linxin666-dsh-client-ui-session-id',
+    source: SCOPED_SOURCE,
+    host,
+    platform: table(),
+    scope: {}
+  })
+  assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.reason)
+  if (outcome.ok) assert.equal(outcome.registeredId, '@linxin666/dsh-client-ui-session-id')
+})
+
+test('产物：同一份带 scope 的产物再求值一次 → 仍算装上（不进失败表）', async () => {
+  const host = createModuleLoaderHost()
+  const platform = table()
+  const input = {
+    pluginId: 'linxin666-dsh-client-ui-session-id',
+    source: SCOPED_SOURCE,
+    host,
+    platform,
+    scope: {}
+  }
+  const first = await evaluateClientBundle(input)
+  assert.equal(first.ok, true, first.ok ? '' : first.reason)
+  if (first.ok) first.dispose()
+  const second = await evaluateClientBundle(input)
+  assert.equal(second.ok, true, second.ok ? '' : second.reason)
+  if (second.ok) assert.equal(second.registeredId, '@linxin666/dsh-client-ui-session-id')
 })
 
 test('产物：全局门面被别的实现占着 → 当场拒，不换个假的去跑', async () => {

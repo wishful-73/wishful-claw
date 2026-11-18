@@ -18,6 +18,24 @@
  *
  * dsh 的图标名有几百个（`IconPlayOutlineRegular` 这种命名），而一个插件通常只用 2-3 个。
  * 逐个实现没有意义；Proxy 让任意名字都能拿到，「用到哪个缺哪个」由日志说话。
+ *
+ * ## 光有 Proxy 不够：esbuild 的 `__toESM` 会把动态名丢掉
+ *
+ * 插件的构建产物是这么拿模块的：
+ *
+ * ```js
+ * let prim = require('@deepseek-ai/dsh-client-ui-primitives')
+ * prim = __toESM(prim, 1)
+ * ```
+ *
+ * 而 `__toESM` 是 `Object.create(Object.getPrototypeOf(mod))` + 只拷 `Object.getOwnPropertyNames(mod)`。
+ * Proxy 没拦 `ownKeys`，`getOwnPropertyNames` 返回的只是 target 上那几个真实键 —— 于是
+ * **`__toESM` 之后拿到的是个不带任何图标的新对象**，插件里 `prim.IconSettingsOutlineMedium`
+ * 就是 `undefined`，`jsx(undefined)` 把整棵树的界外边界打成白屏。
+ *
+ * 修法不是去列举几百个图标名，而是把这个漏洞按机制堵上：让 `getPrototypeOf` 指向**另一层
+ * 同样「什么名字都有」的 Proxy**。`Object.create` 出来的命名空间自身没有该名字时沿原型链找，
+ * 照样落到占位组件上。esbuild 怎么拷都影响不到原型。
  */
 
 import { createElement, type ReactNode } from 'react'
@@ -94,19 +112,46 @@ export function createDshPrimitives(options: PrimitivesOptions = {}): Record<str
     cx: (...parts: Array<string | false | null | undefined>): string => parts.filter(Boolean).join(' ')
   }
 
+  /** 缺哪个名字就报一次、给一个占位。两个 Proxy 共用同一条记录，不会重复刷屏。 */
+  const placeholderFor = (prop: string): unknown => {
+    if (!reported.has(prop)) {
+      reported.add(prop)
+      report(prop)
+    }
+    return placeholderIcon(prop, options.placeholderClassName)
+  }
+
+  /**
+   * 动态层：`__toESM` 造出来的命名空间的原型。
+   *
+   * 它自己也要先看 `real` —— 万一某个真实键没被拷过去（比如 `__toESM` 的 except 分支），
+   * 原型上还能拿到真实现，而不是又一次降级成图标占位。
+   */
+  const dynamicLayer = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (Reflect.has(real, prop)) return Reflect.get(real, prop)
+        // `then` / `Symbol.toStringTag` 这些是运行时/工具库探测的，不该被当成缺图标。
+        if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') return undefined
+        return placeholderFor(prop)
+      }
+    }
+  ) as Record<string, unknown>
+
   return new Proxy(real, {
     get(target, prop) {
       if (prop in target) return Reflect.get(target, prop)
       // `then` / `Symbol.toStringTag` 这些是运行时/工具库探测的，不该被当成缺图标。
       if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') return undefined
-      if (!reported.has(prop)) {
-        reported.add(prop)
-        report(prop)
-      }
-      return placeholderIcon(prop, options.placeholderClassName)
+      return placeholderFor(prop)
     },
     has(target, prop) {
       return prop in target || typeof prop === 'string'
+    },
+    /** 就靠这一条把 `__toESM` 的拷贝挡住：它拷的是自身键，找的是原型链。 */
+    getPrototypeOf() {
+      return dynamicLayer
     }
   })
 }

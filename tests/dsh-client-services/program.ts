@@ -19,6 +19,7 @@ import {
 } from '../../src/renderer/src/lib/plugins/dsh-client-services'
 import { DSH_PRIMITIVE_CONTROLS } from '../../src/renderer/src/lib/plugins/dsh-primitives-controls'
 import { createDshPrimitives } from '../../src/renderer/src/lib/plugins/dsh-primitives-min'
+import { createDshHostFetch } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -120,6 +121,41 @@ test('primitives：门面里能取到这五件，且图标仍是占位（不炸�
   assert.equal(typeof primitives.IconSearchOutlineMedium, 'function')
 })
 
+/**
+ * 照抄 esbuild 的 `__toESM`（插件产物里真有这两个辅助函数）。
+ *
+ * 复现点：它用 `Object.create(getPrototypeOf(mod))` 造命名空间，并且**只**拷
+ * `Object.getOwnPropertyNames(mod)`。Proxy 不拦 `ownKeys` → 动态图标名一个都拷不到。
+ */
+function toEsmNamespace(mod: Record<string, unknown>): Record<string, unknown> {
+  const target = Object.create(Object.getPrototypeOf(mod) as object) as Record<string, unknown>
+  for (const key of Object.getOwnPropertyNames(mod)) {
+    const desc = Object.getOwnPropertyDescriptor(mod, key)
+    Object.defineProperty(target, key, { get: () => mod[key], enumerable: desc?.enumerable ?? true })
+  }
+  Object.defineProperty(target, 'default', { value: mod, enumerable: true })
+  return target
+}
+
+test('primitives：`__toESM` 之后图标还在（白屏那一条的回归）', () => {
+  const ns = toEsmNamespace(createDshPrimitives({ onMissing: () => undefined }))
+  // 市场插件里就是 `prim.IconSettingsOutlineMedium` 这一发拿到 undefined，`jsx(undefined)` 打白屏。
+  assert.equal(typeof ns.IconSettingsOutlineMedium, 'function')
+  assert.equal(typeof ns.IconPlayOutlineRegular, 'function')
+  // 真实控件走原型仍拿到真实现，没被降级成占位图标。
+  assert.equal(ns.Button, DSH_PRIMITIVE_CONTROLS.Button)
+  assert.equal(typeof ns.default, 'object')
+})
+
+test('primitives：缺名报告只发一次，两个 Proxy 共用账本', () => {
+  const seen: string[] = []
+  const primitives = createDshPrimitives({ onMissing: (name) => seen.push(name) })
+  void primitives.IconSameName
+  void primitives.IconSameName
+  void primitives.IconSameName
+  assert.deepEqual(seen, ['IconSameName'])
+})
+
 test('remote：没有 RPC 通道时如实回 unsupported，而不是空数据', async () => {
   const remote = createDshRemoteStub() as {
     credentials: { describe: () => Promise<{ ok: boolean; code?: string }> }
@@ -127,6 +163,54 @@ test('remote：没有 RPC 通道时如实回 unsupported，而不是空数据', 
   const described = await remote.credentials.describe()
   assert.equal(described.ok, false)
   assert.equal(described.code, 'unsupported')
+})
+
+test('host-fetch：扩展预设路由回 404 + extension-session-not-found（插件认这个 code）', async () => {
+  const shim = createDshHostFetch({ base: 'http://localhost', fallthrough: () => assert.fail('不该透传') })
+  const response = await shim('/api/agent-plugins/extension-presets?sessionId=s1')
+  assert.equal(response.status, 404)
+  const body = (await response.json()) as { code?: string }
+  assert.equal(body.code, 'extension-session-not-found')
+})
+
+test('host-fetch：未知 /api 路由也是 JSON 404，不是静态资源那段 HTML', async () => {
+  const shim = createDshHostFetch({ base: 'http://localhost', fallthrough: () => assert.fail('不该透传') })
+  const response = await shim('/api/agent-plugins/extension-presets/hooks')
+  assert.equal(response.status, 404)
+  assert.match(response.headers.get('content-type') ?? '', /application\/json/)
+  const body = (await response.json()) as { error?: string }
+  assert.match(body.error ?? '', /hooks/)
+})
+
+test('host-fetch：绝对 URL 与非 /api 相对路径一律透传', async () => {
+  const seen: string[] = []
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: async (input) => {
+      seen.push(typeof input === 'string' ? input : String(input))
+      return new Response('{}', { status: 200 })
+    }
+  })
+  await shim('https://example.com/api/agent-plugins/extension-presets')
+  await shim('/assets/logo.svg')
+  assert.deepEqual(seen, ['https://example.com/api/agent-plugins/extension-presets', '/assets/logo.svg'])
+})
+
+test('host-fetch：自定处理器优先，能真的把数据接回去', async () => {
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: [
+      ({ url }) =>
+        url.pathname === '/api/agent-plugins/extension-presets'
+          ? new Response(JSON.stringify({ state: { selection: [], revision: 1 } }), { status: 200 })
+          : undefined
+    ]
+  })
+  const response = await shim('/api/agent-plugins/extension-presets?sessionId=s1')
+  assert.equal(response.status, 200)
+  const body = (await response.json()) as { state?: { revision?: number } }
+  assert.equal(body.state?.revision, 1)
 })
 
 async function main(): Promise<void> {

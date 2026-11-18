@@ -142,7 +142,7 @@
 | [T-386](requirements/T-386.md) | slots 注册表 + 首轮四个座位 + 内置界面迁入（`root` 不许空） | 🔧 实施完（registry / outlet / seat + 四座接线 + 内置 priority=0；单测 14 项、门禁 94/94），待 dev 真机 |
 | [T-387](requirements/T-387.md) | 市场可用性按实测判定：解禁安装 + 说真话（三档徽标） | 🔧 实施完（`market-availability.ts` + 三档徽标 + 文案退役；单测 10 项、门禁 93/93），待 dev 真机 |
 | [T-388](requirements/T-388.md) | **浏览器半无人装载**：`loadClientPlugin` 全仓无调用方 ⇒ 座位永远空着 | 🔁 方案并入 [T-390](requirements/T-390.md)（三条解析路径保留为取源码实现） |
-| [T-389](requirements/T-389.md) | **插件安装流水线**：点「安装」直接跑、出进度条、可取消、失败回滚（推翻 T-371 §四 的「只填草稿」） | 📋 已登记（本轮实施） |
+| [T-389](requirements/T-389.md) | **插件安装流水线**：点「安装」直接跑、出进度条、可取消、失败回滚（推翻 T-371 §四 的「只填草稿」） | 🚧 实施完成，待真机验（判据 3/4） |
 | [T-390](requirements/T-390.md) | **客户端契约**：`__ModuleLoader__` 协议 + 9 个平台单例 + 4 个 dsh client 包直用 + 座位名照抄 dsh + React 19→18 | 📋 已登记（排在 T-389 之后） |
 | [T-391](requirements/T-391.md) | **装市场插件本体**（`dsh-agent-plugins-market`），自制市场页退兜底；判据是「从它里面装一个插件，我们能用」 | 📋 已登记（排在 T-390 之后） |
 

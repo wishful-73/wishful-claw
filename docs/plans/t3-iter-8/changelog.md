@@ -5,6 +5,26 @@
 
 ---
 
+## 20:20 T-393 刀 4：服务图清单出来了，先定「最小可跑集合」再动代码
+
+扫了 dsh `packages/**` 的 `export const inject`（98 个服务名）与 `super(ctx,'…')` / `reflect.provide`（112 个定义点），
+按「定义文件在 `src/client/` 还是宿主包」分成两堆，写进 `T-393.md` 的刀 4 张表：
+
+- **已有 5 个**：`slots` / `locale` / `remote`（形状）/ `sessions`（只有 `list`）/ `theme`；
+- **client 侧缺口 ~25 个**，高频前三：`configForms`(17) `sidebarRight`(10) `uiWorkspace`(9)；
+- **host 侧缺口 ~78 个**，分四族：agent 运行时（`tools` 38 / `systemPrompt` 20 / `agents` 16）、
+  `invariants`(38)、会话对象层（`sessionProjections` 14…）、21 个 `remote.*` 命名空间。
+
+三条结论（已当约束写进单据）：
+
+1. 纯 client 路能走，成本可控 —— 下一步只先补前三个高频 client 服务，每补一个拉一条真插件验；
+2. 成对插件不是「补两个服务」的事：`remote.<ns>` 要么用壳自己的语义实现（如 `resumeButton`
+   就是「从历史会话继续」），要么把 dsh host 搬进来（无边界的，不遑）；
+   **刀 5 = 挑 `resumeButton` 一个 ns 做第一个「成对也能跑」的样本**；
+3. `invariants`(38) 不当指标：给空实现就能过 inject 检查，但那是在重造「静默成功」。
+
+本刀是取证刀，不动运行代码。
+
 ## 20:05 T-393 刀 3：一条市场插件真画进我们的侧栏了
 
 装了 `@linxin666/dsh-client-ui-session-id`（市场「会话 ID」，纯浏览器、只读），

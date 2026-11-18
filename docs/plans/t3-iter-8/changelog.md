@@ -5,7 +5,36 @@
 
 ---
 
-## 20:35 T-394 刀 F：点了真能续 —— 四个断点，成对插件走完一整轮
+## 21:31 T-394 刀 I：座位不再「空手套插件」—— 标准 props 到位, 市场插件自己画进弹窗
+
+刀 G/H 之后市场插件是 `loaded` 的，但弹窗里一片空白，控制台只有一行
+`插件 dsh-550c-boot 崩了（座位 settings.section）`。根因不在插件，在我们自己的座位：
+`SlotOutlet` 只塞了 `key`，插件拿到的 `props.renderSlot` 是 `undefined`，
+`dsh-550c-boot` 的 `applySurface` 第一句就 `props.renderSlot('settings.section', …)` ⇒ `TypeError`。
+
+- `slot-outlet.tsx`：`renderSlot` 从「渲染期临时造一个」改成 **按 seating 记账、两次渲染同一引用**
+  （插件会把它塞进 `useEffect` 依赖，每次换引用等于每帧重挂）；名字先过 `dshSlotToOurSlot` 认 dsh 座位名，
+  认不出的**安静返回 null 并记进 `unimplementedSlots`**，绝不抛；渲染自己所在的座位直接 null（否则栈打穿）。
+- 新增 `plugin-center-market-host.tsx`：市场 tab 里**插件在场就让插件自己画**，我们那张自制市场退成兜底。
+  兜底只两条触发条件 —— 座位里没有插件条目、或插件渲染崩了（崩了给兜底 + 一句实话告警，不静默留白）。
+- `SettingsPage.tsx` 撤掉 `settings.section` 座位：撤座后 `dsh-550c-boot` 立刻换了个崩点，说明它对座位有硬依赖，
+  所以先把标准 props 补齐再谈撤座 —— 这条顺序当时判错了，现在按「先补齐、后撤座」重来。
+- 真机（dev）：弹窗 head 变成 `已装插件 · dsh-market.com 外观 550C 开机动画 UEG 登录界面 … 全部来源 141 DSH 市场 141`，
+  141 张套件卡、占位图标 0；`550C 开机动画 / UEG 登录界面` 这两项正是 `dsh-550c-boot` 注册到 `settings.section` 的，
+  它活了就是 `renderSlot` 真的通了。
+
+门禁：`test:slot-registry` 15/15（新增 1 条：dsh 名能映射、认不出返回 null 并记账、自我递归返回 null、两次渲染同一引用）、
+`test:plugin-client-host` 13/13、`test:dsh-client-services` 29/29、`test:client-plugin-loader` 7/7、
+`test:dsh-module-loader` 27/27、`test:i18n-coverage` 2/2；`tsc` web/test 双 0；`check:file-size` 0。
+
+顺带：`test:slot-registry` 的 esbuild 少了 `--jsx=automatic`，脚本一跑就 `React is not defined` —— 补上，
+否则这条测试等于只在我手敲的命令里能过。
+
+遗留（未做，等裁定）：`settings.section` 是 list 座位，dsh 用注册项的 `label` 把它做成侧边页签，
+我们的 `SlotOutlet` 不消费 `label` ⇒ 市场的「市场/技能/专家…」和 550C 的「外观/开机动画/登录界面」并排平铺在一行。
+要做对得先定「座位条目怎么表达页签元数据」。
+
+
 
 `client-resume-button` 从「按钮都不显示」到「点下去真重发一轮」，中间是四个独立的断：
 

@@ -144,10 +144,10 @@
 | [T-388](requirements/T-388.md) | **浏览器半无人装载**：`loadClientPlugin` 全仓无调用方 ⇒ 座位永远空着 | 🔁 方案并入 [T-390](requirements/T-390.md)（三条解析路径保留为取源码实现） |
 | [T-389](requirements/T-389.md) | **插件安装流水线**：点「安装」直接跑、出进度条、可取消、失败回滚（推翻 T-371 §四 的「只填草稿」） | 🚧 实施完成，待真机验（判据 3/4） |
 | [T-390](requirements/T-390.md) | **客户端契约**：`__ModuleLoader__` 协议 + 平台单例 + 浏览器半装载 + 座位名照抄 dsh | 🚧 实施完成，待真机验（判据 1/2/6/7 要真装一个 ui 插件） |
-| [T-391](requirements/T-391.md) | **装市场插件本体**（`dsh-agent-plugins-market`），自制市场页退兜底；判据是「从它里面装一个插件，我们能用」 | 🔧 刀 2 已落；本段又堵三处（`__toESM` 图标 / `/api` 垫片 / 并发叠座位）⇒ **市场插件在设置页已真画出页签行**，缺的是 41 条宿主路由 → [T-392](requirements/T-392.md) |
+| [T-391](requirements/T-391.md) | **装市场插件本体**（`dsh-agent-plugins-market`），自制市场页退兜底；判据是「从它里面装一个插件，我们能用」 | 🔧 刀 2 已落；本段又堵三处（`__toESM` 图标 / `/api` 垫片 / 并发叠座位）⇒ **市场插件已在「插件」弹窗里自己画出 141 张套件卡**（T-394 刀 I 补齐座位 `renderSlot` 并落位），缺的是 41 条宿主路由 → [T-392](requirements/T-392.md) |
 | [T-392](requirements/T-392.md) | **宿主对插件承诺的 API**（`/api/agent-plugins/*` 41 条）：市场插件有脸没数据；跑它的 host 半需整套 dsh 运行时（实测缺 `dsh-session`），所以宿主侧分期补 | 🔧 期 1 + 期 2 已上真机：141 张套件卡、页签行、**从插件自己界面装上→自动启用→概览变绿**；「能用」卡在 ui 插件 ctx 门面缺字段（归 T-390），期 3（mcp/model）未动 |
 | [T-393](requirements/T-393.md) | **dsh 插件的「能跑 / 不能跑」分类与验收口径**：成对插件（client `apply` 里 `ctx.remote.$mount`）卡在 host 半要 dsh 运行时（`typert-protocol`/`agents`/`llm`）—— `client-resume-button` 装上不出按钮、`dsh-550c-boot` 不出片头，都是这一条 | ✅ 刀 1（装前分类）+ 刀 2（`$mount` 说话）+ 刀 3（**纯 client 插件真画出来了**：会话 ID 面板，服务+座位+组件 props 三件套齐）；刀 4（服务图清单已出：已有 5 / client 缺口 ~25 / host 缺口 ~78），**刀 5 → 拆成 [T-394](requirements/T-394.md)** |
-| [T-394](requirements/T-394.md) | **成对插件跑通的第一刀**：`$mount` 真挂载 + `conversation.input.right` 座位 + 第一个真实宿主能力 `resumeButton/resume`（语义是「把上一句再发一遍」，不是续同一轮） | ✅ 刀 A/B/C/D/E/F **全部真机跑通**：`client-resume-button` 已激活、按钮已显示、**点下去真重发一轮并给 toast 回执**；刀 G（HMR 后不认领旧账本）+ 刀 H（搬 dsh 原版 primitives 64 文件）→ **市场插件在设置页自己画出 141 张套件卡**，占位图标 0；下一个真样本 → 刀 5（`configForms` / `sidebarRight` / `uiWorkspace`） |
+| [T-394](requirements/T-394.md) | **成对插件跑通的第一刀**：`$mount` 真挂载 + `conversation.input.right` 座位 + 第一个真实宿主能力 `resumeButton/resume`（语义是「把上一句再发一遍」，不是续同一轮） | ✅ 刀 A/B/C/D/E/F **全部真机跑通**：`client-resume-button` 已激活、按钮已显示、**点下去真重发一轮并给 toast 回执**；刀 G（HMR 后不认领旧账本）+ 刀 H（搬 dsh 原版 primitives 64 文件）→ **市场插件在设置页自己画出 141 张套件卡**，占位图标 0；刀 I（座位标准 props `renderSlot` 四条语义 → 市场从设置页底部搬进「插件」弹窗，`dsh-550c-boot` 退出崩溃名单）；下一个真样本 → 刀 5（`configForms` / `sidebarRight` / `uiWorkspace`） |
 
 ## 四、明确不做
 

@@ -15,6 +15,17 @@ public static partial class ExtensionManifestStore
     // ── Manifest reading (typed) ──
 
     /// <summary>
+    /// 清单里有没有 dsh 形态的内容（T-389）。
+    ///
+    /// dsh 插件不靠 tools/views 工作：宿主半是 cordis 的 <c>entry</c>，浏览器半是
+    /// <c>dshClientEntry</c>，注入补丁在 <c>dshBundle</c>。有这个就不算空壳。
+    /// </summary>
+    private static bool HasDshPayload(JsonElement root) =>
+        ReadString(root, "dshClientEntry").Trim().Length > 0 ||
+        (root.TryGetProperty("dshClient", out var client) && client.ValueKind == JsonValueKind.Object) ||
+        (root.TryGetProperty("dshBundle", out var bundle) && bundle.ValueKind == JsonValueKind.Object);
+
+    /// <summary>
     /// 汇总所有**已装插件**声明的资产（T-186）。资产目录拿它跟内置表合并。
     ///
     /// 不读 `extensions.json` 的启用状态：资产是「主程序共享区的文件」，
@@ -113,7 +124,9 @@ public static partial class ExtensionManifestStore
         var views = ReadViews(root, extensionPath);
         // S-240：插件可以「只声明视图、不声明任何工具」（纯 UI 插件），所以不再要求 tools 非空，
         // 但两者至少要有一项 —— 否则这个插件装进来什么也做不了。
-        if (tools.Count == 0 && views.Count == 0)
+        // T-389：dsh 形态的插件没有 tools/views（宿主半 cordis entry + 浏览器半 dshClientEntry），
+        // 不认它就是「装上了但读不出来」。
+        if (tools.Count == 0 && views.Count == 0 && !HasDshPayload(root))
         {
             throw new InvalidOperationException("extension must define at least one tool or view");
         }

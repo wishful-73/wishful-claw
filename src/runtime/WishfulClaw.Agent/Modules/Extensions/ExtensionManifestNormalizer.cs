@@ -65,7 +65,10 @@ public static partial class ExtensionManifestStore
         // S-240：放宽为零工具插件合法（纯 UI 插件只声明 views），但两者不能都空。
         // 注意这里必须抛错而不是放过 —— ListExtensionsCore 的 catch 只记 Warn 后 continue，
         // 放过一个什么都没有的插件等于让它静默消失，用户装了看不见。
-        if (tools.Count == 0 && views.Count == 0)
+        // T-389：dsh 形态的插件本来就没有 tools/views（宿主半是 cordis 的 entry，
+        // 浏览器半是 dshClientEntry），不认它就会被上面那句静默吃掉 —— 实测市场插件
+        // 装完 list 为空，就卡在这里。
+        if (tools.Count == 0 && views.Count == 0 && !IsDshPluginManifest(root))
         {
             throw new InvalidOperationException("extension must define at least one tool or view");
         }
@@ -128,8 +131,37 @@ public static partial class ExtensionManifestStore
             manifest["components"] = components;
         }
 
+        // T-389：dsh 形态的三个字段原样透传 —— 渲染端的客户端加载器靠 dshClientEntry
+        // 找浏览器半、靠 dshBundle 找注入补丁；归一化时抹掉就等于装了个空壳。
+        if (ReadOptionalString(root, "dshClientEntry") is { Length: > 0 } dshClientEntry)
+        {
+            manifest["dshClientEntry"] = dshClientEntry;
+        }
+        if (HasObjectProperty(root, "dshClient"))
+        {
+            manifest["dshClient"] = JsonNode.Parse(root.GetProperty("dshClient").GetRawText());
+        }
+        if (HasObjectProperty(root, "dshBundle"))
+        {
+            manifest["dshBundle"] = JsonNode.Parse(root.GetProperty("dshBundle").GetRawText());
+        }
+
         return manifest;
     }
+
+    /// <summary>
+    /// 这份清单是不是 dsh 形态的插件（T-389）。
+    ///
+    /// dsh 插件没有我们的 tools/views：宿主半是 cordis 的 <c>entry</c>，浏览器半是
+    /// <c>dshClientEntry</c>，注入补丁在 <c>dshBundle</c>。
+    /// </summary>
+    private static bool IsDshPluginManifest(JsonElement root) =>
+        ReadOptionalString(root, "dshClientEntry") is { Length: > 0 } ||
+        HasObjectProperty(root, "dshClient") ||
+        HasObjectProperty(root, "dshBundle");
+
+    private static bool HasObjectProperty(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object;
 
     private static JsonArray NormalizeConfigSchema(JsonElement root)
     {

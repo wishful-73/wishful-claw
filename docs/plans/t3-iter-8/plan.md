@@ -145,7 +145,7 @@
 | [T-389](requirements/T-389.md) | **插件安装流水线**：点「安装」直接跑、出进度条、可取消、失败回滚（推翻 T-371 §四 的「只填草稿」） | 🚧 实施完成，待真机验（判据 3/4） |
 | [T-390](requirements/T-390.md) | **客户端契约**：`__ModuleLoader__` 协议 + 平台单例 + 浏览器半装载 + 座位名照抄 dsh | 🚧 实施完成，待真机验（判据 1/2/6/7 要真装一个 ui 插件） |
 | [T-391](requirements/T-391.md) | **装市场插件本体**（`dsh-agent-plugins-market`），自制市场页退兜底；判据是「从它里面装一个插件，我们能用」 | 🔧 刀 2 已落；本段又堵三处（`__toESM` 图标 / `/api` 垫片 / 并发叠座位）⇒ **市场插件在设置页已真画出页签行**，缺的是 41 条宿主路由 → [T-392](requirements/T-392.md) |
-| [T-392](requirements/T-392.md) | **宿主对插件承诺的 API**（`/api/agent-plugins/*` 41 条）：市场插件有脸没数据；跑它的 host 半需整套 dsh 运行时（实测缺 `dsh-session`），所以宿主侧分期补 | 📋 已登记（期 1 只读三件 → 期 2 装/卸 → 期 3 mcp 族） |
+| [T-392](requirements/T-392.md) | **宿主对插件承诺的 API**（`/api/agent-plugins/*` 41 条）：市场插件有脸没数据；跑它的 host 半需整套 dsh 运行时（实测缺 `dsh-session`），所以宿主侧分期补 | 🔧 期 1 已落（overview / tab-layout / progress）—— 真机 141 张套件卡出来了，不再「读不到状态」；期 2 接 install / 卸 / 页签写入 |
 
 ## 四、明确不做
 

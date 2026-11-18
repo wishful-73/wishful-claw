@@ -144,7 +144,9 @@ export function createModuleLoaderHost(): ModuleLoaderHost {
       const previous = factories.get(registration.id)
       if (previous !== undefined) {
         // 后到者胜：dev 热更与「先装旧版再装新版」都会走到这里。
-        live?.onError?.({ id: registration.id, reason: '同一 id 重复注册，后者覆盖' })
+        // 这**不是错**（StrictMode 下 sync 本来就会跑两遍），所以不走 onError ——
+        // 否则日志里每条正常插件都会带一句「装上但没激活」，真错就淹没在里面了。
+        console.debug(`[dsh-module-loader] 同一 id 重复注册，后者覆盖：${registration.id}`)
         exportedById.delete(registration.id)
       }
       factories.set(registration.id, registration)

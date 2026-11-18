@@ -197,7 +197,13 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
     // 这样插件注册的字典都落在同一个 locale 实例上。
     services: () => sharedDshServices(),
     fetchBundle,
-    onFailure: options.onFailure
+    // T-393 刀 2：装上但没激活的要把原因说出来。不传这一项时以前是静默，
+    // 用户只能看到「装完了什么都没发生」；现在至少日志里能查到是缺什么。
+    onFailure:
+      options.onFailure ??
+      ((failure) => {
+        console.warn(`[dsh-client] ${failure.extensionId} 装上但没激活：${failure.reason}`)
+      })
   })
   loader = created
 

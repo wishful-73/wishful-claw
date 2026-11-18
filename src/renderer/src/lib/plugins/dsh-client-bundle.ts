@@ -143,7 +143,8 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
             : `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
       }
     }
-    input.onError?.({ pluginId, reason: `"${pluginId}" 已注册过，这次是覆盖后重算导出` })
+    // 重装 / 热更会走到这里（StrictMode 双跑也算），不是错 —— 只记账，不当失败上报。
+    console.debug(`[dsh-client-bundle] "${pluginId}" 已注册过，这次是覆盖后重算导出`)
   }
   // 一个产物注册多份是允许的（分包），但主入口只能有一份说不清的情况：取第一个新增的，其余记账。
   const [registeredId, ...extra] = added.length > 0 ? added : [pluginId]

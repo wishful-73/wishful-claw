@@ -166,6 +166,25 @@ test('remote：没有 RPC 通道时如实回 unsupported，而不是空数据', 
   assert.equal(described.code, 'unsupported')
 })
 
+test('remote.$mount：缺宿主服务时抛人话错，不静默返回空 disposer（T-393 刀 2）', async () => {
+  const remote = createDshRemoteStub() as {
+    $mount: (contribution: unknown) => Promise<unknown>
+  }
+  const contribution = {
+    package: 'client-resume-button',
+    descriptors: [{ namespace: 'resumeButton', method: 'resume' }]
+  }
+  let message = ''
+  try {
+    await remote.$mount(contribution)
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.match(message, /resumeButton/, '要指明是哪个命名空间')
+  assert.match(message, /插件已装上/, '要说清插件本身是装上了的')
+  assert.match(message, /host 半/, '要说清缺的是 host 半那一半')
+})
+
 test('host-fetch：扩展预设路由回 404 + extension-session-not-found（插件认这个 code）', async () => {
   const shim = createDshHostFetch({ base: 'http://localhost', fallthrough: () => assert.fail('不该透传') })
   const response = await shim('/api/agent-plugins/extension-presets?sessionId=s1')

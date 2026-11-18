@@ -131,15 +131,16 @@ test('require.async：给了 loadBundle 就走它', async () => {
   assert.deepEqual(await system.require.async('./chunk'), { specifier: './chunk', ok: true })
 })
 
-test('同一 id 重复注册：后者胜，且记一笔', () => {
+test('同一 id 重复注册：后者胜，且不报失败（T-393 刀 2：覆盖是正常路径）', () => {
   const host = createModuleLoaderHost()
   const failures: string[] = []
   const system = host.activate({ resolve: () => ({}), onError: (f) => failures.push(f.reason) })
   host.target.load({ id: 'dup', factory: () => 'first' })
   host.target.load({ id: 'dup', factory: () => 'second' })
   assert.equal(system.exportsOf('dup'), 'second')
-  assert.equal(failures.length, 1)
-  assert.match(failures[0], /重复注册/)
+  // StrictMode 双跑、dev 热更、重装新版都会走到重复注册 —— 报到 onError 会让每条
+  // 正常插件都显示「装上但没激活」，真错被淡没。所以这里断言「一条都不报」。
+  assert.equal(failures.length, 0)
 })
 
 test('一个工厂抛错只坏这一个，别的照常在', () => {

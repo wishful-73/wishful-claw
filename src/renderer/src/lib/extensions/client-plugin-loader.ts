@@ -112,7 +112,9 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
       React: options.React,
       host: options.host,
       services: options.services?.(),
-      onFailure: (failure) => options.onFailure?.({ extensionId: failure.pluginId, reason: failure.reason })
+      // 归属要用**外层** extensionId：failure.pluginId 是产物自报的注册 id，
+      // 共享门面下一次求值期间串进来的别的插件也会走到这里，拿它记归属就会张冠李戴。
+      onFailure: (failure) => options.onFailure?.({ extensionId, reason: failure.reason })
     })
     if (!outcome.ok) return { reason: outcome.reason }
     disposers.set(extensionId, outcome.dispose)

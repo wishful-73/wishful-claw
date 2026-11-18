@@ -1,75 +1,15 @@
-import { useEffect, Suspense } from 'react'
-import { PenTool, GitBranch } from 'lucide-react'
+import { useEffect } from 'react'
 import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { dbLoadAll } from '@renderer/stores/chat-store/db-helpers'
-import { WorkspaceSidebar } from './WorkspaceSidebar'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+// 内置界面走座位注册（T-386）：导入即注册，sidebar / chat.frame 的最低优先项。
+import '@renderer/lib/slots/builtin-slots'
 import { TitleBar } from './TitleBar'
 import { RightPanel } from './RightPanel'
 import { CommandPalette } from './CommandPalette'
 import { LocalImagePreviewDialog } from '@renderer/components/chat/LocalImagePreviewDialog'
-import { SessionConversationPane } from './SessionConversationPane'
-import { PlaceholderPage } from './PlaceholderPage'
-import { AutomationPage } from '@renderer/components/automation/AutomationPage'
-import { TaskBoardPage } from '@renderer/components/taskboard/TaskBoardPage'
-import { FreeChatPage } from '@renderer/components/free-chat/FreeChatPage'
-
-import { ChatHomePage } from '@renderer/components/chat/ChatHomePage'
-import { ProjectHomePage } from '@renderer/components/chat/ProjectHomePage'
-import { ProjectArchivePage } from '@renderer/components/chat/ProjectArchivePage'
-import { LazySettingsPage as SettingsPage } from '@renderer/components/settings/settings-page-lazy'
-import { PersonaPanel } from '@renderer/components/settings/PersonaPanel'
-
-// ─── Content area ───
-
-function ContentArea(): React.JSX.Element {
-  const chatView = useUIStore((s) => s.chatView)
-  const settingsPageOpen = useUIStore((s) => s.settingsPageOpen)
-  const drawPageOpen = useUIStore((s) => s.drawPageOpen)
-  const tasksPageOpen = useUIStore((s) => s.tasksPageOpen)
-  const taskBoardPageOpen = useUIStore((s) => s.taskBoardPageOpen)
-  const freeChatPageOpen = useUIStore((s) => s.freeChatPageOpen)
-  const activeSessionId = useChatStore((s) => s.activeSessionId)
-  const activeProject = useChatStore((s) =>
-    s.projects.find((p) => p.id === s.activeProjectId)
-  )
-
-  // Settings page (inline overlay) —— 按需加载，首屏不下载（T-026）
-  if (settingsPageOpen) {
-    return (
-      <Suspense fallback={null}>
-        <SettingsPage />
-      </Suspense>
-    )
-  }
-
-  // Feature page toggles (opened from within chat context)
-  if (drawPageOpen) return <PlaceholderPage title="Draw" iterLabel="后续" icon={PenTool} />
-  if (tasksPageOpen) return <AutomationPage />
-  if (taskBoardPageOpen) return <TaskBoardPage />
-  if (freeChatPageOpen) return <FreeChatPage />
-
-  // Chat views
-  switch (chatView) {
-    case 'home':
-      return <ChatHomePage />
-    case 'project':
-      return <ProjectHomePage />
-    case 'session':
-      return <SessionConversationPane sessionId={activeSessionId} />
-    case 'persona':
-      return (
-        <PersonaPanel workingFolder={activeProject?.workingFolder} />
-      )
-    case 'archive':
-      return <ProjectArchivePage />
-    case 'git':
-      return <PlaceholderPage title="Git" iterLabel="后续" icon={GitBranch} />
-    default:
-      return <ChatHomePage />
-  }
-}
 
 // ─── Title resolver ───
 
@@ -187,8 +127,8 @@ export function MainLayout(): React.JSX.Element {
   return (
     <TooltipProvider delayDuration={0}>
       <div className="flex h-screen overflow-hidden bg-background">
-        {/* Left: NavRail + Sidebar */}
-        <WorkspaceSidebar />
+        {/* Left: NavRail + Sidebar（内置项 priority=0，插件可顶替） */}
+        <SlotOutlet name="sidebar" />
 
         {/* Center: Title bar + Content */}
         <div className="flex min-w-0 flex-1 flex-col">
@@ -197,7 +137,7 @@ export function MainLayout(): React.JSX.Element {
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {/* Main content */}
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              <ContentArea />
+              <SlotOutlet name="chat.frame" />
             </div>
 
             {/* Right panel — always mounted so browser webview stays alive */}
@@ -210,6 +150,9 @@ export function MainLayout(): React.JSX.Element {
 
         {/* Fullscreen preview for image paths clicked in agent replies */}
         <LocalImagePreviewDialog />
+
+        {/* T-386：插件浮层座（空时什么都不渲染，不占位） */}
+        <SlotOutlet name="shell.overlay" />
       </div>
     </TooltipProvider>
   )

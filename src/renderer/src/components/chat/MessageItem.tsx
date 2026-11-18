@@ -9,6 +9,7 @@ import * as React from 'react'
 import Markdown from 'react-markdown'
 import { Users, CircleUserRound, ChevronDown } from 'lucide-react'
 import { SlideIn } from '@renderer/components/animate-ui'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { UserMessage } from './UserMessage'
 import { AssistantMessage } from './AssistantMessage'
 import { ContextCompressionMessage } from './ContextCompressionMessage'
@@ -219,6 +220,7 @@ function MessageItemInner({
     return (
       <div className="group/ts relative animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
         {inner}
+        <SlotOutlet name="message.bubble.tail" props={{ messageId: effectiveMessage.id, role: effectiveMessage.role }} />
       </div>
     )
   }
@@ -226,6 +228,7 @@ function MessageItemInner({
   return (
     <SlideIn className="group/ts relative" direction="up" offset={10} duration={0.3}>
       {inner}
+      <SlotOutlet name="message.bubble.tail" props={{ messageId: effectiveMessage.id, role: effectiveMessage.role }} />
     </SlideIn>
   )
 }

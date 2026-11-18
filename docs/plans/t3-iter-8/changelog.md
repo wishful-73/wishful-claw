@@ -5,6 +5,28 @@
 
 ---
 
+## 22:40 T-392 期 2：「安装」不再打到 404 —— 从市场插件自己的界面装上、启用、概览当场变绿
+
+四条写入路由上真机（dev 9334，CDP 直接调垫片，一轮卸→装）：
+
+```
+tab-layout/set   200  { ok: true, hidden: [lsp], order: [9 项完整] }
+install 假 id    400  "市场目录里没有「does-not-exist-anywhere」"
+uninstall 假 id  400  "没装「does-not-exist-anywhere」，无从卸载"
+install client-resume-button  200 { ok: true }  693ms
+再读 store：enabled=true   overview: installed 1→2, enabled 1→2
+```
+
+**装完先 `loadExtensions()` 再回 ok** —— 插件拿到 ok 立刻重读概览，晚一拍就会把刚亮的
+「已安装」闪回「安装」。**装完自动启用** —— 装配线落盘默认停用，市场卡片写「已安装」
+而面板里什么都没有，dsh 装完即生效，照它来。
+
+**仍然不假装**：没接能力回 501，没来源回 400，卸不存在的回 400，三条都带人话原因。
+
+已知未接：`client-resume-button` 的 client 组件要 session 选择态，
+`SessionEntry` 抛 `reading 'selection'` —— 属 T-390 客户端门面字段缺口，不在这道刀。
+单测 25/25，typecheck 三份干净，门禁 99/99。
+
 ## 21:55 T-392 期 1：市场插件咬上真数据（141 张套件卡）
 
 三条只读路由上真机：

@@ -55,10 +55,33 @@ async function runInstallAndWait(spec: string): Promise<DshHostWriteResult> {
       resolve(result)
     }
     const off = ipcClient.on('extension:install-progress', (payload: unknown) => {
-      const data = payload as { requestId?: string; phase?: string; note?: string; error?: string }
+      const data = payload as {
+        requestId?: string
+        extensionId?: string
+        phase?: string
+        note?: string
+        error?: string
+      }
       if (data?.requestId !== requestId) return
-      if (data.phase === 'done') finish({ ok: true })
-      else if (data.phase !== undefined && TERMINAL_INSTALL_PHASES.includes(data.phase)) {
+      if (data.phase === 'done') {
+        // 1) 已装清单重拉一遍再回 ok：插件拿到 ok 立即重读 overview，晚一步就刷到「还没装上」。
+        // 2) 新装的默认是停用，这里直接启用——「装完就能用」才是 dsh 那边的手感，
+        //    否则市场卡片会显示「已安装」而面板里什么都没有。
+        void (async () => {
+          const store = useExtensionStore.getState()
+          await store.loadExtensions()
+          const extensionId = data.extensionId ?? ''
+          const installed = useExtensionStore
+            .getState()
+            .extensions.find((entry) => entry.id === extensionId)
+          if (installed && !installed.enabled) {
+            await useExtensionStore.getState().updateExtension(extensionId, { enabled: true })
+          }
+          finish({ ok: true })
+        })()
+        return
+      }
+      if (data.phase !== undefined && TERMINAL_INSTALL_PHASES.includes(data.phase)) {
         finish({ ok: false, error: data.note ?? data.error ?? '安装没成功' })
       }
     })
@@ -122,8 +145,11 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
         })),
       // 期 2：装 / 卸 / 启停。全部落到我们已经在用的那套 IPC，没有第二条路。
       install: async ({ suiteId }: DshHostSuiteRef): Promise<DshHostWriteResult> => {
-        const spec = await specOfSuite(suiteId)
-        if (!spec) return { ok: false, error: '这条既没有包名也没有仓库地址，装不了' }
+        // 目录里没有这条与「这条没有可装的来源」是两回事，分开说
+        const item = (await fetchDshMarket()).items.find((entry) => entry.id === suiteId)
+        if (!item) return { ok: false, error: `市场目录里没有「${suiteId}」` }
+        const spec = item.npm?.trim() || item.repo?.trim() || ''
+        if (!spec) return { ok: false, error: `「${item.name}」既没有包名也没有仓库地址` }
         return await runInstallAndWait(spec)
       },
       uninstall: async ({ suiteId }: DshHostSuiteRef): Promise<DshHostWriteResult> => {

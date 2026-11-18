@@ -8,6 +8,7 @@
 import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handlers'
 import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
 import { extensionInstallHandlers } from '../../host/extensions/extension-install-handlers'
+import { extensionClientBundleHandlers } from '../../host/extensions/extension-client-bundle'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
@@ -152,6 +153,15 @@ Object.assign(runtimeHandlers, extensionJsHandlers)
  * 是两个生命周期。
  */
 Object.assign(runtimeHandlers, extensionInstallHandlers)
+
+// ── 浏览器半源码（T-390）──────────────────────────────
+
+/**
+ * 1 条 `extension-js/client-bundle`：读 `extension.json` 里 `dshClientEntry` 指向的那份源码。
+ *
+ * 按需取而不是塞进扩展列表：源码几十 KB，列表每次刷新都带着它就是纯粹的浪费。
+ */
+Object.assign(runtimeHandlers, extensionClientBundleHandlers)
 
 // ── 空闲回收的活跌度自述（T-380）────────────────
 

@@ -342,17 +342,40 @@ export async function startInstall(
 /** 包的入口，按 package.json 的声明顺序取：`main` → `exports["."]`（可能是字符串或 {default}）。 */
 function packageEntry(pkg: Record<string, unknown>): string | undefined {
   if (typeof pkg.main === 'string' && pkg.main.trim()) return pkg.main.trim()
-  const exports = pkg.exports
-  if (typeof exports === 'string') return exports
-  if (exports && typeof exports === 'object') {
-    const root = (exports as Record<string, unknown>)['.']
-    if (typeof root === 'string') return root
-    if (root && typeof root === 'object') {
-      const def = (root as Record<string, unknown>).default
-      if (typeof def === 'string') return def
-    }
+  return exportTarget(pkg.exports, '.')
+}
+
+/**
+ * 取某个 export 子路径指向的文件。
+ *
+ * `exports` 在真实包里有三种写法（都在市面产物里撞得到）：
+ * `"main"` 式字符串 / `{ "./client": "./lib/client.js" }` / `{ "./client": { default: … } }`。
+ * 少认一种，就有一类 UI 插件装上之后「找不到客户端入口」。
+ */
+function exportTarget(exports: unknown, key: string): string | undefined {
+  if (typeof exports === 'string') return key === '.' ? exports : undefined
+  if (!exports || typeof exports !== 'object') return undefined
+  const map = exports as Record<string, unknown>
+  const value = map[key]
+  if (typeof value === 'string') return value
+  if (value && typeof value === 'object') {
+    const def = (value as Record<string, unknown>).default
+    if (typeof def === 'string') return def
   }
   return undefined
+}
+
+/**
+ * dsh 客户端入口（浏览器半）。没有就是纯 host 插件，不算错。
+ *
+ * 优先看包自己声明的 `dsh.client.entry`（少数包这么做），否则走 `exports["./client"]` ——
+ * 后者是 dsh 构建的约定，`client-resume-button@0.1.9` 就是这个形状。
+ */
+export function resolveClientEntry(pkg: Record<string, unknown>): string | undefined {
+  const dsh = pkg.dsh && typeof pkg.dsh === 'object' ? (pkg.dsh as Record<string, unknown>) : undefined
+  const client = dsh?.client && typeof dsh.client === 'object' ? (dsh.client as Record<string, unknown>) : undefined
+  if (typeof client?.entry === 'string' && client.entry.trim()) return client.entry.trim()
+  return exportTarget(pkg.exports, './client')
 }
 
 /**
@@ -375,6 +398,7 @@ export async function writeExtensionManifest(run: Run): Promise<void> {
   const bundle = dsh?.bundle
 
   const entry = packageEntry(pkg)
+  const clientEntry = resolveClientEntry(pkg)
   const manifest: Record<string, unknown> = {
     schemaVersion: 1,
     id: run.extensionId,
@@ -385,6 +409,10 @@ export async function writeExtensionManifest(run: Run): Promise<void> {
     ...(entry === undefined
       ? {}
       : { entry: `./node_modules/${name}/${entry.replace(/^\.\//, '')}` }),
+    // 浏览器半的入口：只有 UI 插件有。路径同样是相对扩展目录。
+    ...(clientEntry === undefined
+      ? {}
+      : { dshClientEntry: `./node_modules/${name}/${clientEntry.replace(/^\.\//, '')}` }),
     ...(client === undefined ? {} : { dshClient: client }),
     ...(bundle === undefined ? {} : { dshBundle: bundle }),
     source: { kind: run.spec.kind, spec: run.spec.spec }

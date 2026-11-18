@@ -26,6 +26,7 @@ import {
   type InstallProgress
 } from '../../src/host/extensions/install-runner'
 import { parseInstallSpec } from '../../src/host/extensions/install-spec'
+import { readClientBundle } from '../../src/host/extensions/extension-client-bundle'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -121,7 +122,13 @@ test('npm 探测：随包的优先于系统的', () => {
 
 test('成功：installing → applying → done，写完 extension.json', async () => {
   const h = harness({ lines: ['added 3 packages in 2s'], code: 0 })
-  const pkg = { name: 'dsh-todo', version: '0.2.0', main: 'index.js', dsh: { bundle: { patch: './cordis.patch.yml' } } }
+  const pkg = {
+    name: 'dsh-todo',
+    version: '0.2.0',
+    main: 'index.js',
+    exports: { '.': { default: './index.js' }, './client': { default: './lib/client.js' } },
+    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } }
+  }
   try {
     // 包必须先落地（npm 的活），所以在 spawn 之前就把 node_modules 摆好。
     fakeInstalledPackage(h.root, 'dsh-todo', pkg)
@@ -133,7 +140,13 @@ test('成功：installing → applying → done，写完 extension.json', async 
     const parsed = JSON.parse(manifest) as Record<string, unknown>
     assert.equal(parsed.name, 'dsh-todo')
     assert.equal(parsed.entry, './node_modules/dsh-todo/index.js')
+    assert.equal(
+      parsed.dshClientEntry,
+      './node_modules/dsh-todo/lib/client.js',
+      'exports["./client"] 要落进清单，否则 UI 插件装上后找不到浏览器半'
+    )
     assert.deepEqual(parsed.dshBundle, { patch: './cordis.patch.yml' })
+    assert.deepEqual(parsed.dshClient, { platform: 'web' })
   } finally {
     rmSync(h.root, { recursive: true, force: true })
   }
@@ -197,6 +210,94 @@ test('非法 spec：不 spawn、不回环，理由原样带出', async () => {
 
 test('取消一个不存在的安装 → not-running', () => {
   assert.deepEqual(cancelInstall('req-none'), { status: 'not-running' })
+})
+
+/** 造一个已装扩展的目录：`extension.json` + 浏览器半源码。 */
+function installedExtension(root: string, id: string, manifest: Record<string, unknown>): void {
+  const dir = join(root, id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'extension.json'), JSON.stringify(manifest), 'utf8')
+}
+
+test('浏览器半：能读回 dshClientEntry 指向的源码', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+  try {
+    installedExtension(root, 'client-resume-button', {
+      schemaVersion: 1,
+      id: 'client-resume-button',
+      name: 'client-resume-button',
+      version: '0.1.9',
+      dshClientEntry: './node_modules/client-resume-button/lib/client.js'
+    })
+    mkdirSync(join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib'), { recursive: true })
+    writeFileSync(
+      join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib', 'client.js'),
+      'window.__ModuleLoader__.load({ id: "x", factory: () => ({ apply() {} }) })',
+      'utf8'
+    )
+    const result = await readClientBundle('client-resume-button', root)
+    assert.equal(result.ok, true, result.ok ? '' : result.reason)
+    if (result.ok) {
+      assert.match(result.source, /__ModuleLoader__/)
+      assert.equal(result.entry, './node_modules/client-resume-button/lib/client.js')
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('浏览器半：纯宿主插件说「没有浏览器半」，不报路径错', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+  try {
+    installedExtension(root, 'host-only', { schemaVersion: 1, id: 'host-only', name: 'h', version: '1.0.0' })
+    const result = await readClientBundle('host-only', root)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.reason, /没有浏览器半/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('浏览器半：清单写了文件却不在 → 说清是「清单骗人」', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+  try {
+    installedExtension(root, 'ghost', {
+      schemaVersion: 1,
+      id: 'ghost',
+      name: 'g',
+      version: '1.0.0',
+      dshClientEntry: './lib/client.js'
+    })
+    const result = await readClientBundle('ghost', root)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.reason, /文件不存在/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('浏览器半：路径穿越被拒（清单可能是手写的）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+  try {
+    installedExtension(root, 'sneaky', {
+      schemaVersion: 1,
+      id: 'sneaky',
+      name: 's',
+      version: '1.0.0',
+      dshClientEntry: '../../../etc/passwd'
+    })
+    const result = await readClientBundle('sneaky', root)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.reason, /越出了扩展目录/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('浏览器半：扩展 id 不合规直接拒', async () => {
+  const result = await readClientBundle('../etc', join(tmpdir(), 'nope'))
+  assert.equal(result.ok, false)
+  if (!result.ok) assert.match(result.reason, /id 不合法/)
 })
 
 async function main(): Promise<void> {

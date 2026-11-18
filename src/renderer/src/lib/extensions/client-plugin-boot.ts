@@ -26,6 +26,67 @@ import {
   type ClientBundleFetch,
   type ClientPluginLoader
 } from './client-plugin-loader'
+import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
+
+/** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
+const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
+
+function newRequestId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `req-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+/**
+ * 交给 T-389 的装配线，**等它真的结束**再回 HTTP。
+ *
+ * 插件那边的写请求是 `{ ok, error }` 语义，超时给的是 10 分钟，所以这里可以等；
+ * 不能像插件中心那样「返回即开始」—— 插件拿到 `ok: true` 就会去重读概览，
+ * 早返回会让它刷新到「还没装上」。
+ */
+async function runInstallAndWait(spec: string): Promise<DshHostWriteResult> {
+  const requestId = newRequestId()
+  return await new Promise<DshHostWriteResult>((resolve) => {
+    let settled = false
+    const finish = (result: DshHostWriteResult): void => {
+      if (settled) return
+      settled = true
+      off()
+      resolve(result)
+    }
+    const off = ipcClient.on('extension:install-progress', (payload: unknown) => {
+      const data = payload as { requestId?: string; phase?: string; note?: string; error?: string }
+      if (data?.requestId !== requestId) return
+      if (data.phase === 'done') finish({ ok: true })
+      else if (data.phase !== undefined && TERMINAL_INSTALL_PHASES.includes(data.phase)) {
+        finish({ ok: false, error: data.note ?? data.error ?? '安装没成功' })
+      }
+    })
+    void ipcClient.invoke('extension-js:install-from-spec', { requestId, spec }).catch((error: unknown) => {
+      finish({ ok: false, error: error instanceof Error ? error.message : String(error) })
+    })
+  })
+}
+
+/** 市场里的套件 id → 真的安装 spec（包名优先，没包名就走仓库）。 */
+async function specOfSuite(suiteId: string): Promise<string> {
+  const catalog = await fetchDshMarket()
+  const item = catalog.items.find((entry) => entry.id === suiteId)
+  return item?.npm?.trim() || item?.repo?.trim() || ''
+}
+
+/** 已装清单里按包名找 —— suiteId 是市场条目 id，装上的 id 是包名。 */
+async function extensionIdOf(suiteId: string): Promise<string | null> {
+  const wanted = new Set([suiteId])
+  try {
+    const spec = await specOfSuite(suiteId)
+    if (spec) wanted.add(spec)
+  } catch {
+    // 目录拉不到就只按 suiteId 找
+  }
+  const match = useExtensionStore.getState().extensions.find((extension) => wanted.has(extension.id))
+  return match?.id ?? null
+}
 
 export interface ClientPluginBootOptions {
   /** 取浏览器半源码。默认走宿主 `extension-js/client-bundle`。 */
@@ -58,7 +119,28 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
           id: extension.id,
           name: extension.manifest?.name,
           enabled: extension.enabled
-        }))
+        })),
+      // 期 2：装 / 卸 / 启停。全部落到我们已经在用的那套 IPC，没有第二条路。
+      install: async ({ suiteId }: DshHostSuiteRef): Promise<DshHostWriteResult> => {
+        const spec = await specOfSuite(suiteId)
+        if (!spec) return { ok: false, error: '这条既没有包名也没有仓库地址，装不了' }
+        return await runInstallAndWait(spec)
+      },
+      uninstall: async ({ suiteId }: DshHostSuiteRef): Promise<DshHostWriteResult> => {
+        const extensionId = await extensionIdOf(suiteId)
+        if (!extensionId) return { ok: false, error: `没装「${suiteId}」，无从卸载` }
+        const result = await useExtensionStore.getState().removeExtension(extensionId)
+        return result.success ? { ok: true } : { ok: false, error: result.error ?? '移除失败' }
+      },
+      setEnabled: async ({
+        suiteId,
+        enabled
+      }: DshHostSuiteRef & { enabled: boolean }): Promise<DshHostWriteResult> => {
+        const extensionId = await extensionIdOf(suiteId)
+        if (!extensionId) return { ok: false, error: `没装「${suiteId}」，谈不上启停` }
+        const result = await useExtensionStore.getState().updateExtension(extensionId, { enabled })
+        return result.success ? { ok: true } : { ok: false, error: result.error ?? '改启用状态失败' }
+      }
     })
   )
 

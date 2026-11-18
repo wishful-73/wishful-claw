@@ -270,7 +270,7 @@ test('host-api 期 1：tab-layout 丢未知键/重复/pinned，order 总是完�
   assert.deepEqual(layout.hidden, ['lsp'])
 })
 
-test('host-api 期 1：progress 如实 idle；写入路由还没实现就回 404（不假装成功）', async () => {
+test('host-api 期 1：progress 如实 idle；页签写入到了期 2 就真接了（不再 404）', async () => {
   const shim = createDshHostFetch({
     base: 'http://localhost',
     fallthrough: () => assert.fail('不该透传'),
@@ -280,7 +280,9 @@ test('host-api 期 1：progress 如实 idle；写入路由还没实现就回 404
   assert.deepEqual(progress, { active: false, sourceId: '', step: '' })
 
   const write = await shim('/api/agent-plugins/tab-layout/set', { method: 'POST', body: '{}' })
-  assert.equal(write.status, 404)
+  assert.equal(write.status, 200)
+  const body = (await write.json()) as { ok?: boolean }
+  assert.equal(body.ok, true)
 })
 
 test('host-api 期 1：目录拉不到时回 502 带原因，不回空清单', async () => {
@@ -298,6 +300,122 @@ test('host-api 期 1：目录拉不到时回 502 带原因，不回空清单', a
   assert.equal(response.status, 502)
   const body = (await response.json()) as { error?: string }
   assert.match(body.error ?? '', /503/)
+})
+
+test('host-api 期 2：install 落到装配线，失败会把原因原样交回去', async () => {
+  const calls: Array<{ sourceId: string; suiteId: string }> = []
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({
+      catalog: async () => ({ items: [] }),
+      installed: () => [],
+      install: async (input) => {
+        calls.push(input)
+        return input.suiteId === 'boom'
+          ? { ok: false, error: 'npm 退出码 1' }
+          : { ok: true, extensionId: 'dsh-tool-fs' }
+      }
+    })
+  })
+
+  const ok = await shim('/api/agent-plugins/install', {
+    method: 'POST',
+    body: JSON.stringify({ sourceId: 'dsh-market', suiteId: 'fs-tool' })
+  })
+  assert.equal(ok.status, 200)
+  assert.deepEqual(await ok.json(), { ok: true, extensionId: 'dsh-tool-fs' })
+  assert.deepEqual(calls, [{ sourceId: 'dsh-market', suiteId: 'fs-tool' }])
+
+  const failed = await shim('/api/agent-plugins/install', {
+    method: 'POST',
+    body: JSON.stringify({ suiteId: 'boom' })
+  })
+  assert.equal(failed.status, 400)
+  assert.deepEqual(await failed.json(), { ok: false, error: 'npm 退出码 1' })
+})
+
+test('host-api 期 2：没接装配线时 install 回 501，不假装成功', async () => {
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({ catalog: async () => ({ items: [] }), installed: () => [] })
+  })
+  const response = await shim('/api/agent-plugins/install', {
+    method: 'POST',
+    body: JSON.stringify({ suiteId: 'fs-tool' })
+  })
+  assert.equal(response.status, 501)
+  const body = (await response.json()) as { ok?: boolean; code?: string }
+  assert.equal(body.ok, false)
+  assert.equal(body.code, 'unsupported')
+})
+
+test('host-api 期 2：set-enabled 把 enabled 布尔传下去，缺 suiteId 回 400', async () => {
+  const seen: unknown[] = []
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({
+      catalog: async () => ({ items: [] }),
+      installed: () => [],
+      setEnabled: async (input) => {
+        seen.push(input)
+        return { ok: true }
+      }
+    })
+  })
+
+  const ok = await shim('/api/agent-plugins/set-enabled', {
+    method: 'POST',
+    body: JSON.stringify({ sourceId: 'dsh-market', suiteId: 'fs-tool', enabled: false })
+  })
+  assert.equal(ok.status, 200)
+  assert.deepEqual(seen, [{ sourceId: 'dsh-market', suiteId: 'fs-tool', enabled: false }])
+
+  const missing = await shim('/api/agent-plugins/set-enabled', {
+    method: 'POST',
+    body: JSON.stringify({ enabled: true })
+  })
+  assert.equal(missing.status, 400)
+})
+
+test('host-api 期 2：tab-layout 写入回完整布局（插件读 hidden/order）', async () => {
+  let stored = resolveTabLayout(null)
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({
+      catalog: async () => ({ items: [] }),
+      installed: () => [],
+      tabLayout: () => stored,
+      saveTabLayout: (next) => {
+        stored = resolveTabLayout(next)
+        return stored
+      }
+    })
+  })
+
+  const hidden = (await (
+    await shim('/api/agent-plugins/tab-layout/set', {
+      method: 'POST',
+      body: JSON.stringify({ hidden: ['lsp', 'market'] })
+    })
+  ).json()) as { ok?: boolean; hidden: string[]; order: string[] }
+  assert.equal(hidden.ok, true)
+  // market 是 pinned，收起请求被丢掉
+  assert.deepEqual(hidden.hidden, ['lsp'])
+  assert.equal(hidden.order.length, 9)
+
+  const ordered = (await (
+    await shim('/api/agent-plugins/tab-layout/order', {
+      method: 'POST',
+      body: JSON.stringify({ order: ['hooks', 'market'] })
+    })
+  ).json()) as { ok?: boolean; order: string[] }
+  assert.equal(ordered.ok, true)
+  assert.equal(ordered.order[0], 'hooks')
+  assert.equal(ordered.order.length, 9)
 })
 
 async function main(): Promise<void> {

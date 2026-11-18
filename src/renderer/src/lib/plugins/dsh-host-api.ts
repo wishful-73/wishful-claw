@@ -61,7 +61,23 @@ export interface DshHostApiDeps {
   /** 页签布局的读写（默认 `localStorage`，单测可传内存版）。 */
   tabLayout?(): TabLayoutWire
   saveTabLayout?(next: TabLayoutWire): TabLayoutWire
+  /**
+   * 期 2：装一个套件。**走 T-389 同一条流水线**，不新开第二条安装路径。
+   * 不提供 = 501，不假装成功。
+   */
+  install?(input: DshHostSuiteRef): Promise<DshHostWriteResult>
+  uninstall?(input: DshHostSuiteRef): Promise<DshHostWriteResult>
+  setEnabled?(input: DshHostSuiteRef & { enabled: boolean }): Promise<DshHostWriteResult>
 }
+
+/** 一次套件引用（dsh 的 install / uninstall / set-enabled 都是它）。 */
+export interface DshHostSuiteRef {
+  sourceId: string
+  suiteId: string
+}
+
+/** 写路由的结果：成功就回 `{ ok: true }`，失败必须带人话原因。 */
+export type DshHostWriteResult = { ok: true; extensionId?: string } | { ok: false; error: string }
 
 /** dsh 的页签键（`WORKSPACE_TAB_KEYS`，顺序即默认展示顺序）。 */
 export const WORKSPACE_TAB_KEYS = [
@@ -159,7 +175,61 @@ function suiteCardOf(
 }
 
 /**
- * 造三条只读路由的处理器。
+ * 读 POST 体。插件的写入全走 JSON，且体很小，直接解析；拿不到就回空对象（缺字段由调用方报）。
+ */
+async function readJsonBody(init?: RequestInit): Promise<Record<string, unknown>> {
+  const raw = init?.body
+  if (typeof raw !== 'string') return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function notImplemented(pathname: string): Response {
+  return jsonResponse(501, {
+    ok: false,
+    code: 'unsupported',
+    error: `壳还没有实现宿主路由 ${pathname}`
+  })
+}
+
+/** 一次写入的统一外壳：认路由 → 读 body → 缺能力就 501 → 失败就 400 带原因。 */
+function writeRoute(
+  pathname: string,
+  run: (body: Record<string, unknown>) => Promise<DshHostWriteResult> | undefined
+): DshHostRouteHandler {
+  return async ({ url, init }) => {
+    if (url.pathname !== pathname) return undefined
+    const body = await readJsonBody(init)
+    let result: Promise<DshHostWriteResult> | undefined
+    try {
+      result = run(body)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      return jsonResponse(400, { ok: false, error: reason })
+    }
+    if (!result) return notImplemented(pathname)
+    const settled = await result
+    if (!settled.ok) return jsonResponse(400, { ok: false, error: settled.error })
+    return jsonResponse(200, {
+      ok: true,
+      ...(settled.extensionId ? { extensionId: settled.extensionId } : {})
+    })
+  }
+}
+
+function suiteRefOf(body: Record<string, unknown>): DshHostSuiteRef | null {
+  const suiteId = typeof body.suiteId === 'string' ? body.suiteId.trim() : ''
+  if (!suiteId) return null
+  const sourceId = typeof body.sourceId === 'string' ? body.sourceId : DEFAULT_SOURCE_ID
+  return { sourceId, suiteId }
+}
+
+/**
+ * 造宿主路由的处理器（期 1 三条只读 + 期 2 五条写入）。
  *
  * 顺序上它们会排在 `createDshHostFetch` 的默认处理器之前（后者只兜 404）。
  */
@@ -209,8 +279,43 @@ export function createDshHostHandlers(deps: DshHostApiDeps): DshHostRouteHandler
     },
     ({ url }) => {
       if (url.pathname !== '/api/agent-plugins/progress') return undefined
-      // 期 1：我们的装配线进度还没投影到这条路由上（期 2 接 install 时一起）
+      // 期 2：安装进度仍由我们的进度弹窗自己订阅广播；这条只报「源拉取」
       return jsonResponse(200, { active: false, sourceId: '', step: '' })
-    }
+    },
+    // ---- 期 2：页签写入（纯本地配置，没有外部依赖） ----
+    async ({ url, init }) => {
+      if (url.pathname !== '/api/agent-plugins/tab-layout/set') return undefined
+      const body = await readJsonBody(init)
+      const writer = deps.saveTabLayout ?? writeTabLayout
+      const current = readLayout()
+      const hidden = Array.isArray(body.hidden) ? (body.hidden as string[]) : current.hidden
+      return jsonResponse(200, { ok: true, ...writer({ hidden, order: current.order }) })    },
+    async ({ url, init }) => {
+      if (url.pathname !== '/api/agent-plugins/tab-layout/order') return undefined
+      const body = await readJsonBody(init)
+      const writer = deps.saveTabLayout ?? writeTabLayout
+      const current = readLayout()
+      const order = Array.isArray(body.order) ? (body.order as string[]) : current.order
+      return jsonResponse(200, { ok: true, ...writer({ hidden: current.hidden, order }) })
+    },
+    // ---- 期 2：装 / 卸 / 启停（全走 T-389 那条流水线） ----
+    writeRoute('/api/agent-plugins/install', (body) => {
+      const ref = suiteRefOf(body)
+      if (!ref) return Promise.resolve({ ok: false, error: 'install 缺 suiteId' })
+      if (!deps.install) return undefined
+      return deps.install(ref)
+    }),
+    writeRoute('/api/agent-plugins/uninstall', (body) => {
+      const ref = suiteRefOf(body)
+      if (!ref) return Promise.resolve({ ok: false, error: 'uninstall 缺 suiteId' })
+      if (!deps.uninstall) return undefined
+      return deps.uninstall(ref)
+    }),
+    writeRoute('/api/agent-plugins/set-enabled', (body) => {
+      const ref = suiteRefOf(body)
+      if (!ref) return Promise.resolve({ ok: false, error: 'set-enabled 缺 suiteId' })
+      if (!deps.setEnabled) return undefined
+      return deps.setEnabled({ ...ref, enabled: body.enabled === true })
+    })
   ]
 }

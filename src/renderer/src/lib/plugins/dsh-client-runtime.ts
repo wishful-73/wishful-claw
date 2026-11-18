@@ -26,6 +26,11 @@ import {
 } from './dsh-module-loader'
 import { DSH_PLATFORM_MODULE_KEYS, createPlatformModuleTable, type PlatformModuleTable } from './dsh-platform-modules'
 import { evaluateClientBundle, type DshPluginExports } from './dsh-client-bundle'
+import { createDshPrimitives } from './dsh-primitives-min'
+import * as dshClientStore from '../../vendor/dsh-client-store'
+import * as React from 'react'
+import * as ReactDom from 'react-dom'
+import * as JsxRuntime from 'react/jsx-runtime'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -46,6 +51,13 @@ export function sharedModuleHost(scope: object = globalThis): ModuleLoaderHost {
 export function sharedPlatformTable(): PlatformModuleTable {
   if (sharedTable === null) {
     sharedTable = createPlatformModuleTable({}, DSH_PLATFORM_MODULE_KEYS)
+    // React 三件套必须现在就位：插件第一个 require 就是它们，晚一步就是「undefined is not a function」。
+    // primitives / store 也一并给上 —— 实测 10 个市场 ui 插件里，除了 react 就只有这两个。
+    sharedTable.register('react', React)
+    sharedTable.register('react/jsx-runtime', JsxRuntime)
+    sharedTable.register('react-dom', ReactDom)
+    sharedTable.register('@deepseek-ai/dsh-client-store', dshClientStore)
+    sharedTable.register('@deepseek-ai/dsh-client-ui-primitives', createDshPrimitives())
   }
   return sharedTable
 }

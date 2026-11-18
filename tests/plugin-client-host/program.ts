@@ -230,6 +230,61 @@ test('dsh 产物：apply 抛错时装载失败且原因带回', async () => {
   assert.ok(out.reason.includes('dsh 插件挂了'), out.reason)
 })
 
+test('dsh 插件 require react + primitives + store：拿到的是真实现，不是 undefined', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const seen: string[] = []
+  ;(globalThis as Record<string, unknown>).__seen = seen
+  const out = await loadClientPlugin({
+    pluginId: 'need-platform',
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'need-platform',
+        factory: (require) => {
+          var react = require('react')
+          var jsx = require('react/jsx-runtime')
+          var primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+          var store = require('@deepseek-ai/dsh-client-store')
+          window.__seen.push(
+            typeof react.createElement,
+            typeof jsx.jsx,
+            typeof primitives.IconPlayOutlineRegular,
+            typeof primitives.writeClipboard,
+            typeof store.defineStore
+          )
+          return { inject: [], apply() {} }
+        }
+      })
+    `,
+    styles
+  })
+  assert.equal(out.ok, true, out.ok ? '' : out.reason)
+  assert.deepEqual(
+    seen,
+    ['function', 'function', 'function', 'function', 'function'],
+    '任何一个 undefined，插件都会在 apply 前就炸掉'
+  )
+})
+
+test('dsh 插件 require 未登记的包：报错要带平台清单', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'need-unknown',
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'need-unknown',
+        factory: (require) => { require('@deepseek-ai/nope'); return { inject: [], apply() {} } }
+      })
+    `,
+    styles
+  })
+  assert.equal(out.ok, false)
+  if (out.ok) return
+  assert.ok(out.reason.includes('@deepseek-ai/nope'), out.reason)
+  assert.ok(out.reason.includes('壳提供的平台模块'), out.reason)
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

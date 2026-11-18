@@ -1,0 +1,104 @@
+/**
+ * `@deepseek-ai/dsh-client-ui-primitives` 的最小实现（T-390 刀 1）。
+ *
+ * ## 为什么不把 dsh 那份 12700 行搬进来
+ *
+ * 实测 10 个 ui 插件的 `require` 全集只用到两类东西：**图标组件**和**几个工具函数**。
+ * 而 dsh 那份 primitives 里还带着整条 markdown / shiki / katex / diff 链路 ——
+ * 那是 dsh 自己的聊天区组件，插件根本碰不到。搬它等于把一条我们已经有（且风格不同）的
+ * 渲染栈再引一遍，收益是 0，代价是构建变慢、样式打架、两个 markdown 渲染器抢同一片 DOM。
+ *
+ * ## 缺的导出为什么用占位而不是抛
+ *
+ * 插件在 `apply` 阶段就会解构图标（`const { IconPlay } = require('…')`），抛错等于整个插件装不上。
+ * 占位组件渲染成一个空的内联块：插件照常跑、界面不炸、控制台留一行「缺了 icon:X」。
+ * 这是**明确可见**的降级，不是假装成功 —— 面板与日志里查得到缺什么。
+ *
+ * ## 图标为什么是 Proxy
+ *
+ * dsh 的图标名有几百个（`IconPlayOutlineRegular` 这种命名），而一个插件通常只用 2-3 个。
+ * 逐个实现没有意义；Proxy 让任意名字都能拿到，「用到哪个缺哪个」由日志说话。
+ */
+
+import { createElement, type ReactNode } from 'react'
+
+/** 没实现的名字 → 只报一次的记录器。 */
+export type MissingReporter = (name: string) => void
+
+export interface PrimitivesOptions {
+  /** 缺导出时的通知。默认 `console.warn`，每个名字只报一次。 */
+  onMissing?: MissingReporter
+  /** 占位组件的爱 class。默认空块，不占布局。 */
+  placeholderClassName?: string
+}
+
+function defaultReporter(name: string): void {
+  console.warn(`[dsh-primitives] 还没有实现 "${name}"，已用占位替代（不影响插件其余部分）`)
+}
+
+/**
+ * 造一个「什么名字都有」的图标占位组件。
+ *
+ * 用函数组件而不是字符串标签：dsh 的图标是 `React.forwardRef` 组件，
+ * 插件会把 `className` / `size` 传进来，字符串标签会把未知属性喷到 DOM 上。
+ */
+function placeholderIcon(name: string, className: string | undefined): unknown {
+  const Placeholder = (props: { className?: string; size?: number }): ReactNode =>
+    createElement('span', {
+      'data-dsh-icon': name,
+      'data-dsh-missing': 'true',
+      className: [className, props.className].filter(Boolean).join(' ') || undefined,
+      style: { display: 'inline-block', width: props.size ?? 16, height: props.size ?? 16 }
+    })
+  Placeholder.displayName = `DshMissingIcon(${name})`
+  return Placeholder
+}
+
+/**
+ * 造 primitives 门面。
+ *
+ * 已实现的：`writeClipboard` / `readClipboard` / `clsx` 语义的 `cx` / `noop`。
+ * 其余任何名字（图标为主）拿到的是占位组件。
+ */
+export function createDshPrimitives(options: PrimitivesOptions = {}): Record<string, unknown> {
+  const report = options.onMissing ?? defaultReporter
+  const reported = new Set<string>()
+
+  const real: Record<string, unknown> = {
+    /** 插件最常用的那个：把文本写进剪贴板。 */
+    writeClipboard: async (text: string): Promise<boolean> => {
+      try {
+        await navigator.clipboard.writeText(String(text))
+        return true
+      } catch {
+        return false
+      }
+    },
+    readClipboard: async (): Promise<string> => {
+      try {
+        return await navigator.clipboard.readText()
+      } catch {
+        return ''
+      }
+    },
+    noop: (): void => undefined,
+    /** dsh 内部用的 className 拼接（就是 clsx 的两个参数子集）。 */
+    cx: (...parts: Array<string | false | null | undefined>): string => parts.filter(Boolean).join(' ')
+  }
+
+  return new Proxy(real, {
+    get(target, prop) {
+      if (prop in target) return Reflect.get(target, prop)
+      // `then` / `Symbol.toStringTag` 这些是运行时/工具库探测的，不该被当成缺图标。
+      if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') return undefined
+      if (!reported.has(prop)) {
+        reported.add(prop)
+        report(prop)
+      }
+      return placeholderIcon(prop, options.placeholderClassName)
+    },
+    has(target, prop) {
+      return prop in target || typeof prop === 'string'
+    }
+  })
+}

@@ -96,18 +96,20 @@ export function createModuleLoaderHost(): ModuleLoaderHost {
   /** id → 工厂。入队与激活后都记在这儿，「注册过了吗」和卸载都靠它。 */
   const factories = new Map<string, ClientBundleRegistration>()
   let system: DshModuleSystem | null = null
-  let options: CreateOptions | null = null
   /** id → `factory(require)` 的返回值。装载与卸载都只动这一张表。 */
   const exportedById = new Map<string, unknown>()
 
+  /** 当前生效的回调。`activate` 重复调用时这里会被换掉 —— 否则第二个插件的错误会报给第一个。 */
+  let live: CreateOptions | null = null
+
   const deliver = (registration: ClientBundleRegistration): void => {
-    if (system === null || options === null) return
+    if (system === null || live === null) return
     try {
-      const exported = registration.factory(makeRequire(options))
+      const exported = registration.factory(makeRequire(live))
       exportedById.set(registration.id, exported)
     } catch (error) {
       // 求值失败只坏这一个：别让一个插件的语法/依赖问题掀掉整张表。
-      options.onError?.({
+      live.onError?.({
         id: registration.id,
         reason: error instanceof Error ? error.message : String(error)
       })
@@ -136,13 +138,13 @@ export function createModuleLoaderHost(): ModuleLoaderHost {
     pendingQueue: queue,
     load(registration) {
       if (!registration || typeof registration.factory !== 'function' || !registration.id) {
-        options?.onError?.({ id: String(registration?.id ?? ''), reason: '注册项缺 id 或 factory' })
+        live?.onError?.({ id: String(registration?.id ?? ''), reason: '注册项缺 id 或 factory' })
         return
       }
       const previous = factories.get(registration.id)
       if (previous !== undefined) {
         // 后到者胜：dev 热更与「先装旧版再装新版」都会走到这里。
-        options?.onError?.({ id: registration.id, reason: '同一 id 重复注册，后者覆盖' })
+        live?.onError?.({ id: registration.id, reason: '同一 id 重复注册，后者覆盖' })
         exportedById.delete(registration.id)
       }
       factories.set(registration.id, registration)
@@ -156,7 +158,7 @@ export function createModuleLoaderHost(): ModuleLoaderHost {
       if (system !== null) {
         throw new Error('模块系统已经创建过了：同一进程只能有一份 require 表（双实例会让插件拿到第二个 react）')
       }
-      options = createOptions
+      live = createOptions
       system = {
         require: makeRequire(createOptions),
         exportsOf: (id) => exportedById.get(id),
@@ -180,7 +182,12 @@ export function createModuleLoaderHost(): ModuleLoaderHost {
   return {
     target,
     activate(createOptions) {
-      if (system !== null) return system
+      if (system !== null) {
+        // 已创建时不能重建（双 require 表），但**回必须要换**：
+        // 每个插件带的是自己的 onError，留着第一份等于把后面插件的错报给了第一个。
+        live = createOptions
+        return system
+      }
       return target.create(createOptions)
     },
     system: () => system,

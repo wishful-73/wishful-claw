@@ -319,7 +319,8 @@ window.__ModuleLoader__.load({
   assert.equal(failures.length, 1)
   assert.match(failures[0], /dsh-client-ui-primitives/)
   assert.equal(outcome.ok, false)
-  if (!outcome.ok) assert.match(outcome.reason, /没有任何导出/)
+  // 报「没有任何导出」只能让人去检查产物是不是 dsh 插件；真正的原因（缺模块）更有用。
+  if (!outcome.ok) assert.match(outcome.reason, /dsh-client-ui-primitives/)
 })
 
 test('产物：重复装载同一份 → 后者胜，不报重复', async () => {

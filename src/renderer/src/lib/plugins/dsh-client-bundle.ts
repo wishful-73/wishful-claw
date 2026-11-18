@@ -91,10 +91,16 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
     return { ok: false, pluginId, reason: '全局 __ModuleLoader__ 已被占用且不是模块门面' }
   }
 
+  const errors: string[] = []
   host.activate({
     resolve: (specifier) => platform.resolve(specifier),
     availableKeys: () => platform.availableKeys(),
-    onError: (failure) => input.onError?.({ pluginId, reason: `${failure.id}: ${failure.reason}` })
+    onError: (failure) => {
+      // 留着：factory 抛错会被门面接下（不打断别的插件），但「一个都没注册」时
+      // 它就是唯一说得清的线索 —— 没它就只能报「产物可能不是 dsh 插件」。
+      errors.push(`${failure.id}: ${failure.reason}`)
+      input.onError?.({ pluginId, reason: `${failure.id}: ${failure.reason}` })
+    }
   })
 
   const before = new Set(host.registeredIds())
@@ -116,7 +122,11 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
       return {
         ok: false,
         pluginId,
-        reason: `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
+        // 门面接下的 factory 报错优先：`require("x") 拿不到模块` 比「产物可能不是 dsh 插件」有用得多。
+        reason:
+          errors.length > 0
+            ? errors.join('；')
+            : `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
       }
     }
     input.onError?.({ pluginId, reason: `"${pluginId}" 已注册过，这次是覆盖后重算导出` })
@@ -129,6 +139,12 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
 
   const system = host.system()
   const exported = system?.exportsOf(registeredId)
+  // factory 抛错时门面会接住（不打扰别的插件），于是这里拿到 undefined。
+  // 把那个错抬上来 —— 「插件没有任何导出」对作者没用，「require("x") 拿不到模块」才有用。
+  if (exported === undefined && errors.length > 0) {
+    host.dispose(registeredId)
+    return { ok: false, pluginId, reason: errors.join('；') }
+  }
   const checked = assertExports(exported)
   if (typeof checked === 'string') {
     host.dispose(registeredId)

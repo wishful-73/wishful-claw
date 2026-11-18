@@ -5,6 +5,33 @@
 
 ---
 
+## 18:30 T-391 市场插件真画出来了：白屏、`reading 'selection'`、座位叠三份全是我们的锅
+
+三处错，一层套一层，都是先取证再动手：
+
+| 表象 | 真因 | 修法 |
+|---|---|---|
+| 整壳白屏，栈里只有 `SessionEntry` | esbuild 的 `__toESM` 只拷 `getOwnPropertyNames`，我们的 primitives 是 Proxy 且没拦 `ownKeys` ⇒ 拷出一个没有任何图标的对象 | Proxy 加 `getPrototypeOf` → 另一层「任何名字都有」的 Proxy（原型链拘不到拷） |
+| `reading 'selection'` | 插件直接 `fetch('/api/agent-plugins/extension-presets')`，相对路径落到静态兜底：**回 HTML 且 200** | `dsh-host-routes.ts` 接管 `/api/` 前缀，没实现的回 JSON 404 |
+| 设置页三个一模一样的 section | 并发 `sync` 在 `installOne` 的 `await` 处同时看到空表 | `sync` 排队 + `installing` 集合 |
+
+真机结果（dev reload）：座位兜底条 3 → 0；`sidebar / chat.frame / composer.input.left /
+settings.section` 各一份；设置页底部**市场插件自己画出来了**（市场·技能·专家… 九行页签）。
+它自己报「读不到状态 / tab layout failed: 404」—— 不是崩，是数据没有。
+
+三刀分别提交（`__toESM` / `/api` 垫片 / 并发座位），单测 15 条，`typecheck` 三份干净，
+`ci:checks` 全过。
+
+**下一步不是 41 条路由（那是重写市场）而是 [T-392](requirements/T-392.md)**：
+跑它的 host 半需整套 dsh 运行时（`probe-market-host-half.mjs` 实测缺 `@deepseek-ai/dsh-session`），
+所以我们分期把「宿主对插件承诺的 API」补上：只读三件 → 装/卸 → mcp 族。
+
+## 17:20 T-389 安装流水线真装验到失败路径（判据 3/4 先结一半）
+
+真机（dev，`dsh-agent-plugins-market@0.15.3`）：点安装 → 进度条跑 → 装到
+`~\.wishful-work-dev\extensions\dsh-agent-plugins-market\`；失败路径回 `failed` + 目录清理。
+取消路径待 T-392 期 2 一起验（那时安装也从插件自己的界面发起）。
+
 ## 19:27 T-376 紧凑档收起抖动：过程块两个分支合并成一个折叠面板
 
 **先取证，再动手**（dev 实机 1440×940，紧凑档）：

@@ -39,6 +39,14 @@ export interface ThemeSeat {
 export interface SlotSeat {
   register: (options: Record<string, unknown>, component: unknown) => () => void
   spec?: (name: string) => { kind?: string } | undefined
+  /**
+   * dsh 的 `slots.inject(key, callback)`：座位存在时跑 callback，返回可撤的 dispose。
+   *
+   * 市场 ui 插件几乎全靠它（`ctx.slots.inject('conversation.input.right', …)`），
+   * 而且会先 `typeof slots.inject === 'function'` 探一下 —— 所以这里必须有，
+   * 不能只在 createSlotSeat 里偷偷多一个。
+   */
+  inject?: (key: string, callback: () => unknown) => () => void
 }
 
 export interface GuardEnvironment {

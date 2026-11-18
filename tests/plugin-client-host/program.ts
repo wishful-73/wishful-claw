@@ -11,6 +11,8 @@ import assert from 'node:assert/strict'
 import { loadClientPlugin } from '../../src/renderer/src/lib/extensions/client-host'
 import { createPluginStyleRegistry, type PluginStyleDocument } from '../../src/renderer/src/lib/plugins/style-registry'
 import { sharedModuleHost } from '../../src/renderer/src/lib/plugins/dsh-client-runtime'
+import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+import { createSlotRegistry } from '../../src/renderer/src/lib/slots/registry'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -283,6 +285,70 @@ test('dsh 插件 require 未登记的包：报错要带平台清单', async () =
   if (out.ok) return
   assert.ok(out.reason.includes('@deepseek-ai/nope'), out.reason)
   assert.ok(out.reason.includes('壳提供的平台模块'), out.reason)
+})
+
+test('dsh 座位名：插件写 conversation.chat.turnTail，落到我们自己的座位', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const slotLedger = createSlotRegistry()
+  const out = await loadClientPlugin({
+    pluginId: 'dsh-slot-name',
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'dsh-slot-name',
+        factory: () => ({
+          inject: ['slots'],
+          apply(ctx) {
+            ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'badge', order: 30 }, function Badge() { return null })
+          }
+        })
+      })
+    `,
+    styles,
+    slots: createSlotSeat({ registry: slotLedger, pluginId: 'dsh-slot-name' })
+  })
+  assert.equal(out.ok, true, out.ok ? '' : out.reason)
+  if (!out.ok) return
+  const landed = slotLedger.entries('message.bubble.tail')
+  assert.equal(landed.length, 1, 'dsh 座位名没映射到我们的座位，等于插件白装')
+  assert.equal(landed[0].pluginId, 'dsh-slot-name')
+  assert.deepEqual(out.ledger, [{ slot: 'conversation.chat.turnTail', priority: 1 }])
+})
+
+test('dsh slots.inject：座位能映射就当场跑，返回的 dispose 可撤', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const ran: string[] = []
+  const tracked: Array<() => void> = []
+  ;(globalThis as Record<string, unknown>).__injectRan = ran
+  const out = await loadClientPlugin({
+    pluginId: 'dsh-inject',
+    source: `
+      window.__ModuleLoader__.load({
+        id: 'dsh-inject',
+        factory: () => ({
+          inject: ['slots'],
+          apply(ctx) {
+            ctx.slots.inject('conversation.chat.turnTail', () => {
+              window.__injectRan.push('ran')
+              return () => window.__injectRan.push('disposed')
+            })
+          }
+        })
+      })
+    `,
+    styles,
+    slots: createSlotSeat({
+      registry: createSlotRegistry(),
+      pluginId: 'dsh-inject',
+      trackDisposable: (dispose) => tracked.push(dispose)
+    })
+  })
+  assert.equal(out.ok, true, out.ok ? '' : out.reason)
+  if (!out.ok) return
+  // 真实现的 inject 会把自己记进账本 —— 由 client-host 在卸载时统一撤。
+  for (const dispose of tracked) dispose()
+  assert.deepEqual(ran, ['ran', 'disposed'], 'inject 的 effect 没被跑，或卸载时没撤')
 })
 
 async function main(): Promise<void> {

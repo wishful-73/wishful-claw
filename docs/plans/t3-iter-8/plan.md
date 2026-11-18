@@ -118,7 +118,7 @@
 | [T-368](requirements/T-368.md) | 插件缺 inject 服务时如实报错，不静默挂起 | ✅ 判据 1/2/3/4 + 回归全绿 |
 | [T-369](requirements/T-369.md) | 扩展清单带 BOM 也要能读 | ✅ 自动化绿（含反向验证） |
 | T-297 执行面 | dsh 插件运行时（落点 1~8） | ✅ 判据 1~9 全绿 |
-| T-297 市场面 | dsh 市场面板（落点 9~13） | ⬜ 见 [T-370](requirements/T-370.md) —— 下一步 |
+| T-297 市场面 | dsh 市场面板（落点 9~13） | ✅ 9~11 由 [T-371](requirements/T-371.md)（入口+弹窗）+ [T-375](requirements/T-375.md)（放大+GitHub 源）落地；仅剩可用性判定 → [T-387](requirements/T-387.md) |
 | [T-371](requirements/T-371.md) | 左侧栏「插件」入口 + 插件中心弹窗 | ✅ 真机判据 1~8 全绿 |
 | [T-372](requirements/T-372.md) | 安装器偶尔出现灰色粗框（直角系统边框） | ✅ 欢迎页 12/12 无灰带（改前 ~30% 复现）；三页同一主窗口，进度/完成页待下次真装顺手确认 |
 | [T-373](requirements/T-373.md) | 快捷键注册失败要能被看见（Alt+Space 弹系统菜单） | 🔧 实施完成，判据 1/2/5 真机通过，钩子车道手按待验 |
@@ -126,13 +126,23 @@
 | [T-375](requirements/T-375.md) | 插件中心市场页：弹窗放大 + 安装来源要能走 GitHub（照 dsh 的 spec 形式） | ✅ 真机判据 1~6（1120×780，`github:owner/repo` 归一化，27 条只有 repo 的也能装） |
 | [T-376](requirements/T-376.md) | 紧凑档工具跑完收起时聊天窗抖动（极简档不复现） | ✅ 已实施（单帧收缩 −305 → −50；展开仍单帧，属面板自身，另议） |
 | [T-377](requirements/T-377.md) | 运行中安装：sidecar `node.exe` 漏杀 ⇒ 二次弹框 / 占着重试 | 🔧 实施完成（目录口径 + 确认只弹一次 + 轮询；DLL 重编、门禁 86/86），待出包真机 |
+| [T-378](requirements/T-378.md) | sidecar 重启后终端状态不同步：幽灵选项卡不渲染、死终端不自动变红 | 🔧 四刀已实施（断开即标死 + 重连对账 + 快照缺失标死 + 死 tab 提示条；门禁 86/86），待真机杀 sidecar 验收 |
+| [T-379](requirements/T-379.md) | dev 壳「秒退」实为 `dev:full` 脚本 `taskkill /T /F` 连坐（日志干净截断、孤儿 `shell.lock`） | 🔧 刀 1+2+3 已实施（日志落盘 `dev-tauri-<日期>.log` + 收尾原因 + 孤儿锁探活清理；启动侧两次实证），待 dev 验退出侧 |
+| [T-380](requirements/T-380.md) | **空闲回收把挂着终端的 sidecar 也回收**（只保护 channels）⇒ pty/SSH/MCP 陪葬 | 🔧 刀 1+2 实施完成（`sidecar/activity` 五域聚合 + `activity_is_busy` + 兼容回退；Rust 19/19、门禁 86/86），待真机晾 15 分钟 |
+| [T-381](requirements/T-381.md) | **设置里的「日志等级」是装饰品**：`log:write` / `log:read` 在壳侧是空壳 ⇒ 渲染层日志一条都没落盘（T-376 取不到证据的上游） | 🔧 实施完成（`log/level.rs` + `log:write` 真落盘 + env 钉住 + `console.debug` 通道 + **dev 构建一律 debug**；Rust 19/19、门禁 86/86），待 dev 验收（§五 分开写 dev / 打包版） |
+| [T-382](requirements/T-382.md) | **市场把 `ui` 类一律标「仅 dsh 可运行」并禁用安装** —— 与「吃下 dsh 全部插件」相反。已通读 dsh 源码，机制是「外壳自己也是插件」：组合包**层** / `root` 座 + 类型声明座位表 / theme token + presenter 投影 / `styles.insert` / guard 白名单 + 缺服务**挂起** | 📋 **父需求**，已拆 383~387，本单不直接开工 |
+| [T-383](requirements/T-383.md) | 主题运行时：token 注册表 + 逐 token override 层 + 单点 presenter（弹窗不再各自算） | 🔧 三刀实施完（runtime/presenter 新增 + 主窗接入 + 弹窗镜像；门禁 87/87、单测 46 项），待真机 |
+| [T-384](requirements/T-384.md) | 插件样式注入 `styles.insert`，随卸载/崩溃自动撤 | 🔧 核心实施完（registry + 单测 16 项 + dev 口；自动撤已验，**生命周期接线待 T-385**） |
+| [T-385](requirements/T-385.md) | 浏览器半运行器：求值 + guard 白名单 + **缺服务改挂起**（修 `dsh-fs` 停摆的真 bug） | 📋 已登记（T-382 阶段④） |
+| [T-386](requirements/T-386.md) | slots 注册表 + 首轮四个座位 + 内置界面迁入（`root` 不许空） | 📋 已登记（依赖 T-385） |
+| [T-387](requirements/T-387.md) | 市场可用性按实测判定：解禁安装 + 说真话（三档徽标） | 📋 已登记（依赖 T-385） |
 
 ## 四、明确不做
 
 - **不新建第二套「插件」体系**。设置→插件→插件 那套已经在（面板、安装、启停、资产、视图全有），只补执行面两根断线。
 - **不做方案 C**（每个插件起独立子进程走 MCP）。自用场景 + Cordis 只有 9 个源文件，进程内跑得动；将来要跑不可信第三方插件时才做。
 - **不接 C 层插件**（`tool-goal` / `tool-jobs` / `tool-agent-team`）—— 耦合 dsh 的 `agents`/`goals`/`jobs` 状态机，等于把 loop 交给 dsh。
-- **不接 hooks / workflow / UI slot / 生命周期类插件** —— 不是工具，`tools.register` 这个收割口覆盖不到。
+- **不接 hooks / workflow / 生命周期类插件** —— 不是工具，`tools.register` 这个收割口覆盖不到；**UI slot 例外**：改为我们自建注册表支持（[T-386](requirements/T-386.md)），不再指望从 dsh 侧「接」进来。
 - **不自建插件目录站** —— 方向是接上游，不是当上游。
 - **不做签名 / 白名单 / 审计** —— 自用场景，做了也是自己审自己。
 - **不改历史日志**（`changelog.md` / `dev-feedback.md` 里的「待真机」是当时的事实）。

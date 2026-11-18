@@ -5,6 +5,29 @@
 
 ---
 
+## 21:40 T-394 刀 A/B/C：`$mount` 真挂上了，`resumeButton` 有了第一个真 handler
+
+刀 4 的清单摆着，但成对插件不是「补两个服务」的事 —— `apply` 第一句就是 `ctx.remote.$mount(...)`，
+`$mount` 挂不上，后面一行都不会跑。所以这把刀先把链路造出来：
+
+- **刀 A**：新建 `dsh-remote-service.ts`，`createDshRemote(handlers)` + `installDshRemoteHandlers()`。
+  handler 表由宿主填，**表里没有就整批 reject 并点名**；descriptor 的 `id` 带包名前缀
+  （`client-resume-button#resumeButton/resume`），所以先按 `id` 查、再退回 `namespace/method`。
+  原来那个一律 reject 的 `createDshRemoteStub` 删了。
+- **刀 B**：座位表新增 `composer.input.right`（`conversation.input.right`），输入框右侧真挂了 `<SlotOutlet>`；
+  `useProjection` 作为座位标准 prop 注入；`ClientPluginLoadInput` 增 `servicesProvider`（活查）——
+  插件是**先** `$mount`、**后** `ctx.inject(['remote.<ns>'])`，装载前的快照永远等不到。
+- **刀 C**：第一个真实宿主能力 `resumeButton/resume`。语义差异写进单据：dsh 是续同一轮，
+  我们是「把上一句再发一遍」，**聊天里会多一条「继续」**，看得见。
+
+门禁：`npm run typecheck` 三份干净、`npm run ci:checks` **101/101 通过**（含 500 行上限、mojibake）。
+单测补了三条（缺能力点名 / 真挂上+位置传参+dispose / 座位双向反查）：
+`test:dsh-client-services` 27/27、`test:slot-registry` 14/14、`test:dsh-module-loader` 24/24。
+
+**未验**：判据 4（真机上 `client-resume-button` 出按钮、点了真续一轮）—— 要 dev 复验。
+
+---
+
 ## 20:20 T-393 刀 4：服务图清单出来了，先定「最小可跑集合」再动代码
 
 扫了 dsh `packages/**` 的 `export const inject`（98 个服务名）与 `super(ctx,'…')` / `reflect.provide`（112 个定义点），

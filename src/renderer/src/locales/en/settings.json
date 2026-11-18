@@ -1794,7 +1794,21 @@
       "space": "The address cannot contain spaces",
       "bad": "Cannot tell what this is — a package name or a repository address works"
     },
-    "installHandedOff": "Install instructions for \"{{name}}\" are in the input box — review, then send"
+    "installHandedOff": "Install instructions for \"{{name}}\" are in the input box — review, then send",
+    "installTitle": "Install plugin",
+    "installWaitingLog": "Waiting for npm output…",
+    "installCancel": "Stop",
+    "installClose": "Close",
+    "installDone": "Installed — ready to use",
+    "installFailed": "Installation failed",
+    "installNoSource": "This entry has neither a package name nor a repository",
+    "addedPackages": "{{count}} packages added",
+    "phaseInstalling": "Downloading and installing",
+    "phaseCancelling": "Stopping",
+    "phaseApplying": "Writing the plugin manifest",
+    "phaseDone": "Installed",
+    "phaseCancelled": "Cancelled",
+    "phaseFailed": "Installation failed"
   },
   "extension": {
     "saved": "Extension settings saved",

@@ -1949,7 +1949,21 @@
       "space": "地址里不能有空格",
       "bad": "认不出这是什么来源，包名或仓库地址都行"
     },
-    "installHandedOff": "「{{name}}」的安装指令已填好，看过再发"
+    "installHandedOff": "「{{name}}」的安装指令已填好，看过再发",
+    "installTitle": "安装插件",
+    "installWaitingLog": "等待 npm 输出…",
+    "installCancel": "停止",
+    "installClose": "关闭",
+    "installDone": "装好了，可以用了",
+    "installFailed": "安装失败",
+    "installNoSource": "这条既没有包名也没有仓库地址",
+    "addedPackages": "新增 {{count}} 个包",
+    "phaseInstalling": "正在下载并安装",
+    "phaseCancelling": "正在停止",
+    "phaseApplying": "正在写入插件清单",
+    "phaseDone": "安装完成",
+    "phaseCancelled": "已取消",
+    "phaseFailed": "安装失败"
   },
   "extension": {
     "saved": "扩展配置已保存",

@@ -4,25 +4,27 @@ import { ListChecks, Puzzle, Store } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
 import { cn } from '@renderer/lib/utils'
-import { useChatStore } from '@renderer/stores/chat-store'
-import { useUIStore } from '@renderer/stores/ui-store'
-import { getSessionInputDraftKey, setInputDraft } from '@renderer/lib/input-drafts'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { useExtensionStore } from '@renderer/stores/extension-store'
 import { PluginCenterInstalled } from './plugin-center-installed'
 import { PluginCenterMarket } from './plugin-center-market'
-import { buildInstallPrompt, buildSpecInstallPrompt } from './market-install-prompt'
+import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
 
 type PluginCenterTab = 'installed' | 'market'
 
-/** 安装会话的标题。挑不重样的一串，避免和用户自己的会话撞名。 */
-const INSTALL_SESSION_TITLE = '插件安装'
-
-let installSessionId: string | null = null
-
 interface PluginCenterDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+}
+
+/** `crypto.randomUUID` 在渲染层可用；host 侧同一口径，两边都按这个 id 对齐进度。 */
+function newRequestId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `req-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
 /**
@@ -31,8 +33,8 @@ interface PluginCenterDialogProps {
  * 形态照 dsh 的 `ui/plugins/plugins_screen.dart:94-128`：标题 + 分段 pill（已安装 / 市场）+ 内容区。
  * 入口与形态的理由见 `docs/plans/t3-iter-8/requirements/T-371.md`。
  *
- * 安装为什么不是自己跑 `npm i`：见同文件 §四 —— 点「安装」把一条写准的指令填进安装会话的输入框，
- * 用户看过、改过再自己发（不替用户按发送键）。装完 `extension/list` 现读，已安装页立刻能看到。
+ * 安装由**宿主自己跑**（T-389）：点「安装」直接进进度弹窗，不再把指令填进会话等用户按发送。
+ * T-371 §四 那条「只填草稿、不替用户发送」被推翻 —— 安装是确定性机械动作，交 LLM 只会多一层不确定。
  *
  * 尺寸：`DialogContent` 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它，
  * 所以这里的宽度上限必须写成同变体（`sm:max-w-[…]`），否则整个市场页被卡在 512px（T-375 §2.1）。
@@ -40,42 +42,46 @@ interface PluginCenterDialogProps {
 export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogProps): React.JSX.Element {
   const { t } = useTranslation('settings')
   const [tab, setTab] = useState<PluginCenterTab>('installed')
+  const [session, setSession] = useState<InstallSession | null>(null)
+  const loadExtensions = useExtensionStore((state) => state.loadExtensions)
 
-  /** 把指令写进安装会话的草稿。市场条目和输入框里的任意 spec 都走这一条路。 */
-  const handOff = useCallback(
-    (prompt: string, name: string) => {
-      const chat = useChatStore.getState()
-      if (!installSessionId || !chat.sessions.some((session) => session.id === installSessionId)) {
-        installSessionId = chat.createSession('chat', null, { preserveProjectless: true })
-        chat.updateSessionTitle(installSessionId, INSTALL_SESSION_TITLE)
-      }
-      const sessionId = installSessionId
-      // 只填不发：写进这个会话的草稿（不用 pendingInsertText —— 切会话时草稿恢复会把它冲掉），
-      // 用户回到输入框就能看到、能改、能删，按发送才算真的开始装。
-      void setInputDraft({
-        draftKey: getSessionInputDraftKey(sessionId),
-        draft: { text: prompt, images: [], skill: null, selectedFiles: [] }
-      })
-      useUIStore.getState().navigateToSession(sessionId)
-      onOpenChange(false)
-      toast.success(
-        t('pluginCenter.installHandedOff', {
-          name,
-          defaultValue: '「{{name}}」的安装指令已填好，看过再发'
-        })
-      )
-    },
-    [onOpenChange, t]
-  )
+  /** 受理一次安装：先开弹窗，再把 spec 交给 host。返回值只说「已开始」，成败看广播。 */
+  const begin = useCallback((name: string, spec: string) => {
+    const requestId = newRequestId()
+    setSession({ requestId, name, spec })
+    void ipcClient.invoke('extension-js:install-from-spec', { requestId, spec }).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : String(error))
+    })
+  }, [])
 
   const startInstall = useCallback(
-    (item: DshMarketItem) => handOff(buildInstallPrompt(item), item.name),
-    [handOff]
+    (item: DshMarketItem) => {
+      const source = item.npm?.trim() || item.repo?.trim() || ''
+      if (source === '') {
+        toast.error(t('pluginCenter.installNoSource', { defaultValue: '这条既没有包名也没有仓库地址' }))
+        return
+      }
+      begin(item.name, source)
+    },
+    [begin, t]
   )
 
-  const startSpecInstall = useCallback(
-    (spec: InstallSpec) => handOff(buildSpecInstallPrompt(spec), spec.label),
-    [handOff]
+  const startSpecInstall = useCallback((spec: InstallSpec) => begin(spec.label, spec.spec), [begin])
+
+  const handleFinished = useCallback(
+    (result: InstallResult) => {
+      if (result.phase === 'done') {
+        toast.success(t('pluginCenter.installDone', { defaultValue: '装好了，可以用了' }))
+        // 装完立刻能看见：列表现读，工具清单也要重取，否则 `use_capability` 那边还不知道有它。
+        void loadExtensions()
+        void refreshExtensionTools()
+        return
+      }
+      if (result.phase === 'failed') {
+        toast.error(result.note ?? t('pluginCenter.installFailed', { defaultValue: '安装失败' }))
+      }
+    },
+    [loadExtensions, t]
   )
 
   const segment = (id: PluginCenterTab, label: string, Icon: typeof Puzzle): React.JSX.Element => (
@@ -92,31 +98,39 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
   )
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
-        showCloseButton
-      >
-        <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件' })}</DialogTitle>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
+          showCloseButton
+        >
+          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件' })}</DialogTitle>
 
-        <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-          {segment('installed', t('pluginCenter.tabInstalled', { defaultValue: '已安装' }), ListChecks)}
-          {segment('market', t('pluginCenter.tabMarket', { defaultValue: '市场' }), Store)}
-          <div className="flex-1" />
-          <span className="pr-6 text-[11px] text-muted-foreground">
-            {t('pluginCenter.source', { defaultValue: '已装插件 · dsh-market.com' })}
-          </span>
-        </div>
+          <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+            {segment('installed', t('pluginCenter.tabInstalled', { defaultValue: '已安装' }), ListChecks)}
+            {segment('market', t('pluginCenter.tabMarket', { defaultValue: '市场' }), Store)}
+            <div className="flex-1" />
+            <span className="pr-6 text-[11px] text-muted-foreground">
+              {t('pluginCenter.source', { defaultValue: '已装插件 · dsh-market.com' })}
+            </span>
+          </div>
 
-        <div className="min-h-0 flex-1">
-          <div className={cn('h-full', tab !== 'installed' && 'hidden')}>
-            <PluginCenterInstalled />
+          <div className="min-h-0 flex-1">
+            <div className={cn('h-full', tab !== 'installed' && 'hidden')}>
+              <PluginCenterInstalled />
+            </div>
+            <div className={cn('h-full', tab !== 'market' && 'hidden')}>
+              <PluginCenterMarket onInstall={startInstall} onInstallSpec={startSpecInstall} />
+            </div>
           </div>
-          <div className={cn('h-full', tab !== 'market' && 'hidden')}>
-            <PluginCenterMarket onInstall={startInstall} onInstallSpec={startSpecInstall} />
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      <PluginInstallProgress
+        session={session}
+        onFinished={handleFinished}
+        onDismiss={() => setSession(null)}
+      />
+    </>
   )
 }

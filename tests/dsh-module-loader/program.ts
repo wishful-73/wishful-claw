@@ -25,10 +25,11 @@ import {
   implementedDshSlots,
   ourSlotToDshSlot
 } from '../../src/renderer/src/lib/slots/dsh-slot-names'
+import { evaluateClientBundle } from '../../src/renderer/src/lib/plugins/dsh-client-bundle'
 
-const tests: Array<[string, () => void]> = []
+const tests: Array<[string, () => Promise<void> | void]> = []
 
-function test(name: string, run: () => void): void {
+function test(name: string, run: () => Promise<void> | void): void {
   tests.push([name, run])
 }
 
@@ -231,17 +232,135 @@ test('未实现座位账本：去重、按插件销账、新出现才返回 true
   assert.deepEqual(ledger.entries(), [], '两个插件都走了，账要销干净')
 })
 
-let failed = 0
-for (const [name, run] of tests) {
-  try {
-    run()
-    console.log(`  ok   ${name}`)
-  } catch (error) {
-    failed += 1
-    console.error(`  FAIL ${name}`)
-    console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+test('产物：dsh 真实形状（window.__ModuleLoader__.load + {inject, apply}）能取到导出', async () => {
+  const source = `
+window.__ModuleLoader__.load({
+  id: 'client-resume-button',
+  factory: (require) => {
+    var module = { exports: {} }
+    var exports = module.exports
+    var react = require('react')
+    exports.inject = ['remote']
+    exports.apply = async function (ctx) { return react.fake }
+    return module.exports
   }
+})
+`
+  const host = createModuleLoaderHost()
+  const platform = table()
+  const scope: Record<string, unknown> = {}
+  const outcome = await evaluateClientBundle({ pluginId: 'client-resume-button', source, host, platform, scope })
+  assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.reason)
+  if (!outcome.ok) return
+  assert.deepEqual(outcome.exports.inject, ['remote'])
+  assert.equal(typeof outcome.exports.apply, 'function')
+  assert.equal(outcome.registeredId, 'client-resume-button')
+  assert.deepEqual(scope.__ModuleLoader__, host.target, '门面要真的挂到作用域上')
+  outcome.dispose()
+  assert.deepEqual(host.registeredIds(), [])
+})
+
+test('产物：注册 id 和我们推的扩展 id 不同也能取到（按新增项）', async () => {
+  const host = createModuleLoaderHost()
+  const source = `window.__ModuleLoader__.load({ id: 'real-pkg-name', factory: () => ({ apply: function () {} }) })`
+  const outcome = await evaluateClientBundle({
+    pluginId: 'guessed-id',
+    source,
+    host,
+    platform: table(),
+    scope: {}
+  })
+  assert.equal(outcome.ok, true, outcome.ok ? '' : outcome.reason)
+  if (outcome.ok) assert.equal(outcome.registeredId, 'real-pkg-name')
+})
+
+test('产物：脚本跑了但没注册 → 明确说没注册（不报 undefined）', async () => {
+  const host = createModuleLoaderHost()
+  const outcome = await evaluateClientBundle({
+    pluginId: 'quiet',
+    source: 'var x = 1',
+    host,
+    platform: table(),
+    scope: {}
+  })
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) assert.match(outcome.reason, /没有注册任何模块/)
+})
+
+test('产物：导出里没有 apply → 说清楚，不静默当成功', async () => {
+  const host = createModuleLoaderHost()
+  const source = `window.__ModuleLoader__.load({ id: 'noop', factory: () => ({ hello: 1 }) })`
+  const outcome = await evaluateClientBundle({ pluginId: 'noop', source, host, platform: table(), scope: {} })
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) assert.match(outcome.reason, /没有 apply/)
+  assert.deepEqual(host.registeredIds(), [], '失败要把注册的产物撤掉')
+})
+
+test('产物：require 平台表没给的模块 → 报错落到 onError，不静默', async () => {
+  const host = createModuleLoaderHost()
+  const failures: string[] = []
+  const source = `
+window.__ModuleLoader__.load({
+  id: 'needs-primitives',
+  factory: (require) => {
+    require('@deepseek-ai/dsh-client-ui-primitives')
+    return { apply: function () {} }
+  }
+})
+`
+  const outcome = await evaluateClientBundle({
+    pluginId: 'needs-primitives',
+    source,
+    host,
+    platform: table(),
+    scope: {},
+    onError: (failure) => failures.push(failure.reason)
+  })
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /dsh-client-ui-primitives/)
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) assert.match(outcome.reason, /没有任何导出/)
+})
+
+test('产物：重复装载同一份 → 后者胜，不报重复', async () => {
+  const host = createModuleLoaderHost()
+  const platform = table()
+  const source = `window.__ModuleLoader__.load({ id: 'twice', factory: () => ({ apply: function () {} }) })`
+  const first = await evaluateClientBundle({ pluginId: 'twice', source, host, platform, scope: {} })
+  assert.equal(first.ok, true)
+  if (first.ok) first.dispose()
+  const second = await evaluateClientBundle({ pluginId: 'twice', source, host, platform, scope: {} })
+  assert.equal(second.ok, true, second.ok ? '' : second.reason)
+})
+
+test('产物：全局门面被别的实现占着 → 当场拒，不换个假的去跑', async () => {
+  const host = createModuleLoaderHost()
+  const outcome = await evaluateClientBundle({
+    pluginId: 'x',
+    source: 'var x = 1',
+    host,
+    platform: table(),
+    scope: { __ModuleLoader__: { load: 'not-a-function' } }
+  })
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) assert.match(outcome.reason, /已被占用/)
+})
+
+async function main(): Promise<void> {
+  let failed = 0
+  for (const [name, run] of tests) {
+    try {
+      await run()
+      console.log(`  ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`  FAIL ${name}`)
+      console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  console.log(`dsh-module-loader: ${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exitCode = 1
 }
 
-console.log(`dsh-module-loader: ${tests.length - failed}/${tests.length} 通过`)
-if (failed > 0) process.exitCode = 1
+void main()

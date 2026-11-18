@@ -16,8 +16,11 @@
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
 import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
+import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
+import { installDshHostHandlers } from '@renderer/lib/plugins/dsh-host-routes'
 import { overrideTokens } from '@renderer/lib/theme/runtime'
 import { initExtensionStore, useExtensionStore } from '@renderer/stores/extension-store'
+import { fetchDshMarket } from './dsh-market'
 import {
   createClientPluginLoader,
   type ClientBundleFetch,
@@ -44,6 +47,20 @@ export function clientPluginLoader(): ClientPluginLoader | null {
  */
 export async function startClientPluginLoading(options: ClientPluginBootOptions = {}): Promise<void> {
   if (loader !== null) return
+
+  // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），
+  // 否则市场插件拉 `/api/agent-plugins/*` 只能拿到 404，界面停在「读不到状态」。
+  installDshHostHandlers(
+    createDshHostHandlers({
+      catalog: async () => ({ items: (await fetchDshMarket()).items }),
+      installed: () =>
+        useExtensionStore.getState().extensions.map((extension) => ({
+          id: extension.id,
+          name: extension.manifest?.name,
+          enabled: extension.enabled
+        }))
+    })
+  )
 
   const fetchBundle =
     options.fetchBundle ??

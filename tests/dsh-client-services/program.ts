@@ -20,6 +20,7 @@ import {
 import { DSH_PRIMITIVE_CONTROLS } from '../../src/renderer/src/lib/plugins/dsh-primitives-controls'
 import { createDshPrimitives } from '../../src/renderer/src/lib/plugins/dsh-primitives-min'
 import { createDshHostFetch } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
+import { createDshHostHandlers, resolveTabLayout } from '../../src/renderer/src/lib/plugins/dsh-host-api'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -211,6 +212,92 @@ test('host-fetch：自定处理器优先，能真的把数据接回去', async (
   assert.equal(response.status, 200)
   const body = (await response.json()) as { state?: { revision?: number } }
   assert.equal(body.state?.revision, 1)
+})
+
+test('host-api 期 1：overview 把市场条目变成套件卡，装没装看已装清单', async () => {
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({
+      catalog: async () => ({
+        items: [
+          { id: 'fs-tool', name: '文件工具', npm: 'dsh-tool-fs', description: '读写文件' },
+          { id: 'repo-only', name: '只有仓库' }
+        ]
+      }),
+      installed: () => [{ id: 'dsh-tool-fs', enabled: true }]
+    })
+  })
+
+  const response = await shim('/api/agent-plugins/overview')
+  assert.equal(response.status, 200)
+  const body = (await response.json()) as {
+    suites: Array<{ suiteId: string; installed: boolean; enabled: boolean; layout: string; surfaces: unknown }>
+    totals: { all: number; installed: number; enabled: number }
+    roots: unknown
+  }
+  assert.equal(body.suites.length, 2)
+  assert.deepEqual(body.totals, { all: 2, installed: 1, enabled: 1 })
+
+  const installed = body.suites.find((suite) => suite.suiteId === 'fs-tool')
+  assert.equal(installed?.installed, true)
+  assert.equal(installed?.enabled, true)
+  assert.equal(installed?.layout, 'npm')
+  // 如实：没扫过套件内容，四个计数全是 0，不能编
+  assert.deepEqual(installed?.surfaces, { skills: 0, mcp: 0, hooks: 0, commands: 0, agents: 0, lsp: 0 })
+
+  const repoOnly = body.suites.find((suite) => suite.suiteId === 'repo-only')
+  assert.equal(repoOnly?.installed, false)
+  assert.equal(repoOnly?.enabled, false)
+  assert.equal(repoOnly?.layout, 'github')
+  assert.deepEqual(body.roots, { user: '', data: '' })
+})
+
+test('host-api 期 1：tab-layout 丢未知键/重复/pinned，order 总是完整排列', async () => {
+  const layout = resolveTabLayout({ hidden: ['lsp', 'nope', 'lsp', 'market'], order: ['hooks', 'xxx', 'market'] })
+  assert.deepEqual(layout.order, [
+    'hooks',
+    'market',
+    'skills',
+    'personas',
+    'commands',
+    'mcp',
+    'lsp',
+    'instructions',
+    'outputStyles'
+  ])
+  // pinned 不收；hidden 按 order 排队
+  assert.deepEqual(layout.hidden, ['lsp'])
+})
+
+test('host-api 期 1：progress 如实 idle；写入路由还没实现就回 404（不假装成功）', async () => {
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({ catalog: async () => ({ items: [] }), installed: () => [] })
+  })
+  const progress = (await (await shim('/api/agent-plugins/progress')).json()) as unknown
+  assert.deepEqual(progress, { active: false, sourceId: '', step: '' })
+
+  const write = await shim('/api/agent-plugins/tab-layout/set', { method: 'POST', body: '{}' })
+  assert.equal(write.status, 404)
+})
+
+test('host-api 期 1：目录拉不到时回 502 带原因，不回空清单', async () => {
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: () => assert.fail('不该透传'),
+    handlers: createDshHostHandlers({
+      catalog: async () => {
+        throw new Error('HTTP 503')
+      },
+      installed: () => []
+    })
+  })
+  const response = await shim('/api/agent-plugins/overview')
+  assert.equal(response.status, 502)
+  const body = (await response.json()) as { error?: string }
+  assert.match(body.error ?? '', /503/)
 })
 
 async function main(): Promise<void> {

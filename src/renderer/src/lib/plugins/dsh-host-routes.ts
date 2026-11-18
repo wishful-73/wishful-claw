@@ -79,6 +79,18 @@ function requestUrlOf(input: RequestInfo | URL): string {
 }
 
 /**
+ * T-392：宿主能力（真实数据）由启动方注入。
+ *
+ * 不在这里直接 import 数据层（市场目录 / 已装清单）的原因：那一层要拉 Tauri IPC 与 store，
+ * 拖进这个纯函数文件就等于把单测变成集成测试。启动方 `client-plugin-boot` 装一次。
+ */
+let installedHandlers: DshHostRouteHandler[] = []
+
+export function installDshHostHandlers(handlers: DshHostRouteHandler[]): void {
+  installedHandlers = handlers
+}
+
+/**
  * 造一个给插件用的 `fetch`。
  *
  * 只有「相对路径且落在 `/api/` 下」的请求被宿主接管，其余逐字透传 —— 插件要访问外网、
@@ -88,7 +100,12 @@ export function createDshHostFetch(options: DshHostFetchOptions = {}): typeof fe
   const fallthrough =
     options.fallthrough ??
     ((input: RequestInfo | URL, init?: RequestInit) => (globalThis.fetch as typeof fetch)(input, init))
-  const handlers = [...(options.handlers ?? []), ...DEFAULT_HANDLERS]
+  // 每请求现算：插件可能在宿主能力装之前就被求值（启动时序），后注入也要生效。
+  const candidates = (): DshHostRouteHandler[] => [
+    ...(options.handlers ?? []),
+    ...installedHandlers,
+    ...DEFAULT_HANDLERS
+  ]
   const base =
     options.base ??
     (typeof location !== 'undefined' && location.origin ? location.origin : 'http://localhost')
@@ -100,7 +117,7 @@ export function createDshHostFetch(options: DshHostFetchOptions = {}): typeof fe
     const url = new URL(raw, base)
     if (!url.pathname.startsWith(DSH_HOST_ROUTE_PREFIX)) return fallthrough(input, init)
 
-    for (const handler of handlers) {
+    for (const handler of candidates()) {
       const response = await handler({ url, init })
       if (response) return response
     }

@@ -78,6 +78,16 @@ test('重复同步不重装：apply 只跑一次', async () => {
   assert.deepEqual(log, ['a'], 'apply 被调了两次 = 主题会闪')
 })
 
+test('并发同步：同时进来两次也只装一次（座位重复注册那一条）', async () => {
+  const log: string[] = []
+  const loader = makeLoader({ a: bundleFor('a') }, log)
+  // 不 await 第一次，直接发第二次 —— 就是启动时订阅回调与首次 sync 撞车的样子。
+  const [first, second] = await Promise.all([loader.sync([enabled('a')]), loader.sync([enabled('a')])])
+  assert.deepEqual(log, ['a'], 'apply 跑了两次 = 座位上会多出一份一模一样的条目')
+  assert.equal(first.loaded.length + second.loaded.length, 1, '两次都装成功说明竞态没堵住')
+  assert.deepEqual(loader.loadedIds(), ['a'])
+})
+
 test('禁用即卸载：disposer 被调、loadedIds 变空', async () => {
   const log: string[] = []
   const loader = makeLoader({ a: bundleFor('a') }, log)

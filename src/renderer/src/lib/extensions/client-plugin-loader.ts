@@ -15,6 +15,14 @@
  *    只有它从清单里消失又回来（或者显式 `forget`）才重新试。
  *    否则一个坏插件会让每次同步都白跑一次求值。
  * 3. **没有浏览器半不算失败**：`no-client-half` 是绝大多数插件（tools / skill / mcp）的常态。
+ *
+ * ## 并发：`sync` 会被同时叫到，不排队就会把插件装两次
+ *
+ * 真实表现：市场插件在设置页里画出**三个一模一样的 section**、composer 里三个一模一样的按钮。
+ * 因为 `installOne` 里有 `await`（先取源码再求值），两个 `sync` 都能在 `disposers.has()` 那一行
+ * 看到空表，于是都去装 —— 座位注册不是幂等的，就叠了三份。
+ * 两处一起堵：进来的 `sync` 排一条链（先到先跑），正在装的 id 进 `installing` 集合（同一清单里
+ * 也不会有第二个循环能穿过它）。
  */
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
@@ -74,6 +82,10 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
   const disposers = new Map<string, () => void>()
   /** 装挂了的：记原因，不重试。 */
   const failed = new Map<string, string>()
+  /** 正在装的：挡住并发进来的第二份 `sync`。 */
+  const installing = new Set<string>()
+  /** `sync` 的串行链 —— 见文件头「并发」那段。 */
+  let queue: Promise<unknown> = Promise.resolve()
 
   const disposeOne = (extensionId: string): boolean => {
     const dispose = disposers.get(extensionId)
@@ -108,28 +120,35 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     return 'loaded'
   }
 
-  return {
-    async sync(candidates) {
-      const result: ClientPluginSyncResult = { loaded: [], disposed: [], skipped: [], failed: [] }
-      const wanted = new Map<string, boolean>()
-      for (const candidate of candidates) wanted.set(candidate.id, candidate.enabled)
+  /**
+   * 一趟落地：先卸后装。
+   *
+   * 单独抽出来只为了给 `sync` 套串行链 —— 语义与之前完全一致。
+   */
+  const syncOnce = async (candidates: ClientPluginCandidate[]): Promise<ClientPluginSyncResult> => {
+    const result: ClientPluginSyncResult = { loaded: [], disposed: [], skipped: [], failed: [] }
+    const wanted = new Map<string, boolean>()
+    for (const candidate of candidates) wanted.set(candidate.id, candidate.enabled)
 
-      // 先卸：清单里没了 / 被禁用的。先卸再装，避免两者争同一个座位。
-      for (const extensionId of [...disposers.keys()]) {
-        if (wanted.get(extensionId) !== true) {
-          if (disposeOne(extensionId)) result.disposed.push(extensionId)
-        }
+    // 先卸：清单里没了 / 被禁用的。先卸再装，避免两者争同一个座位。
+    for (const extensionId of [...disposers.keys()]) {
+      if (wanted.get(extensionId) !== true) {
+        if (disposeOne(extensionId)) result.disposed.push(extensionId)
       }
-      // 被禁用的失败记忆也清掉：重新启用时应该再试一次。
-      for (const extensionId of [...failed.keys()]) {
-        if (wanted.get(extensionId) !== true) failed.delete(extensionId)
-      }
+    }
+    // 被禁用的失败记忆也清掉：重新启用时应该再试一次。
+    for (const extensionId of [...failed.keys()]) {
+      if (wanted.get(extensionId) !== true) failed.delete(extensionId)
+    }
 
-      for (const [extensionId, enabled] of wanted) {
-        if (!enabled) continue
-        if (disposers.has(extensionId)) continue
-        if (failed.has(extensionId)) continue
+    for (const [extensionId, enabled] of wanted) {
+      if (!enabled) continue
+      if (disposers.has(extensionId)) continue
+      if (failed.has(extensionId)) continue
+      if (installing.has(extensionId)) continue
 
+      installing.add(extensionId)
+      try {
         const outcome = await installOne(extensionId)
         if (outcome === 'loaded') {
           result.loaded.push(extensionId)
@@ -139,9 +158,23 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
           failed.set(extensionId, outcome.reason)
           result.failed.push({ extensionId, reason: outcome.reason })
         }
+      } finally {
+        installing.delete(extensionId)
       }
+    }
 
-      return result
+    return result
+  }
+
+  return {
+    sync(candidates) {
+      // 排队：前一趟没跑完就进来，看到的是半成品表，会把同一个插件再装一遍。
+      const run = queue.then(() => syncOnce(candidates))
+      queue = run.then(
+        () => undefined,
+        () => undefined
+      )
+      return run
     },
 
     loadedIds() {

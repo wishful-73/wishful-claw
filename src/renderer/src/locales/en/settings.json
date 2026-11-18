@@ -1788,6 +1788,8 @@
     "openRepo": "Open repository",
     "install": "Install",
     "installFromRepo": "Install from GitHub repository",
+    "marketSurfaceCrashed": "The plugin-drawn market crashed ({{reason}}) — built-in fallback below.",
+    "marketSurfaceCrashedUnknown": "unknown error",
     "specPlaceholder": "owner/repo, @scope/pkg@1.2.3, or https://…/x.tgz",
     "specInstall": "Install source",
     "specProblem": {

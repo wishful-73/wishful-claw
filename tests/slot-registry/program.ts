@@ -9,6 +9,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
   createSlotRegistry,
@@ -19,6 +21,8 @@ import {
   type SlotRegistry
 } from '../../src/renderer/src/lib/slots/registry'
 import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+import { SlotOutlet } from '../../src/renderer/src/lib/slots/slot-outlet'
+import { unimplementedSlots } from '../../src/renderer/src/lib/slots/dsh-slot-names'
 
 const tests: Array<[string, () => void]> = []
 
@@ -199,6 +203,44 @@ test('reset 清空全部座位', () => {
   registry.reset()
   assert.equal(registry.entries('shell.overlay').length, 0)
 })
+
+test('座位标准 props：renderSlot 认 dsh 名、认不出安静返回 null 并记账', () => {
+  const registry = createSlotRegistry()
+  const seen: Array<Record<string, unknown>> = []
+  const Probe = (props: Record<string, unknown>): null => {
+    seen.push(props)
+    return null
+  }
+  registry.register({ name: 'settings.section', pluginId: 'probe', priority: 0, component: Probe })
+  renderToStaticMarkup(createElement(SlotOutlet, { name: 'settings.section', registry }))
+
+  const props = seen[0]
+  assert.equal(typeof props?.renderSlot, 'function', '座位组件没拿到 renderSlot（dsh-550c-boot 就是这么崩的）')
+
+  const renderSlot = props.renderSlot as (name: string, p?: Record<string, unknown>) => unknown
+
+  // 1. dsh 座位名要能映射到我们自己的座位（`conversation.input.right` → `composer.input.right`）。
+  const mapped = renderSlot('conversation.chat.turnTail')
+  assert.notEqual(mapped, null, 'dsh 座位名没被认出来')
+
+  // 2. 认不出的名字：安静返回 null，并记进「未实现座位」账本 —— 不许抛。
+  unimplementedSlots.reset()
+  assert.equal(renderSlot('settings.some.future.seat'), null)
+  assert.deepEqual(
+    unimplementedSlots.entries().map((entry) => entry.dshName),
+    ['settings.some.future.seat'],
+    '未实现座位没记账'
+  )
+
+  // 3. 自我递归：座位渲染自己 → null（否则 `settings.section` 里嵌自己会把栈打穿）。
+  assert.equal(renderSlot('settings.section'), null, 'renderSlot 允许了自我递归')
+
+  // 4. 同一条目两次渲染拿到同一个函数引用（插件会把它塞进 effect 依赖）。
+  seen.length = 0
+  renderToStaticMarkup(createElement(SlotOutlet, { name: 'settings.section', registry }))
+  assert.equal(seen[0]?.renderSlot, props.renderSlot, 'renderSlot 每次渲染都换了新引用')
+})
+
 
 let failed = 0
 for (const [name, run] of tests) {

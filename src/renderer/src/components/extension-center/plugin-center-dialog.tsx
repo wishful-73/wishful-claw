@@ -8,7 +8,7 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { PluginCenterInstalled } from './plugin-center-installed'
-import { PluginCenterMarket } from './plugin-center-market'
+import { PluginCenterMarketHost } from './plugin-center-market-host'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
@@ -121,7 +121,8 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
               <PluginCenterInstalled />
             </div>
             <div className={cn('h-full', tab !== 'market' && 'hidden')}>
-              <PluginCenterMarket onInstall={startInstall} onInstallSpec={startSpecInstall} />
+              {/* T-391 收尾：市场插件在场就让它自己画，我们那张退成兜底。理由见 market-host 文件头。 */}
+              <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
             </div>
           </div>
           {/* T-391 刀 2：插件自己往插件中心注册的配置区（市场插件的 bundle 配置落这里）。

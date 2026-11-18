@@ -1,3 +1,7 @@
+// 500 行豁免（2026-11-18，行数以实际为准）：dsh 官方 primitives 的原样 vendor 副本（T-394 刀 H 从 dsh
+// 客户端产物拷入本目录），按 AGENTS.md §大文件拆分第 6 条「计划剥离的子系统」豁免。剥离计划：等插件的 UI
+// 一律改从宿主提供的 @dsh/client-ui-primitives 座位取用之后，整个 vendor/dsh-primitives/ 目录连同本文件
+// 一起删除；在那之前不拆 —— 拆成几个文件后每次同步上游都要手工重放拆分，等于把上游改动变成人工核对。
 /**
  * Shared current-color product icons. Names identify the glyph and weight;
  * rendered size remains a prop instead of part of the component name.

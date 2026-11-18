@@ -13,6 +13,7 @@ import {
   subscribeDshProjections
 } from '@renderer/lib/plugins/dsh-projections'
 import {
+  isSlotName,
   resolveList,
   resolveSingle,
   slotRegistry,
@@ -21,6 +22,7 @@ import {
   type SlotName,
   type SlotRegistry
 } from './registry'
+import { dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
 
 /**
  * 读某座当前的条目。订阅的是版本号而不是数组 —— 数组每次都是新引用，
@@ -83,8 +85,53 @@ function useDshProjection(key: string, select?: (value: unknown) => unknown): un
   return typeof select === 'function' ? select(value) : value
 }
 
-/** 座位组件的标准 props（dsh `standardProps` 里列的那几项，我们眼下只有这一项）。 */
-const SEAT_STANDARD_PROPS: Record<string, unknown> = { useProjection: useDshProjection }
+/** 座位名的两套写法都认（我们自己的 / dsh 的），认不出返回 null。 */
+function resolveAnySlotName(raw: string): SlotName | null {
+  if (isSlotName(raw)) return raw
+  const mapped = dshSlotToOurSlot(raw)
+  return mapped !== null && isSlotName(mapped) ? mapped : null
+}
+
+/**
+ * dsh 标准 props 里的 `renderSlot(name, props?)`：插件在自己的卡片里嵌**另一个座位**。
+ *
+ * `dsh-550c-boot` 就是这么崩的（真机取证：`props.renderSlot is not a function`）——
+ * 它在设置项里嵌一层子座位，我们没给这个函数，它整块挂掉，界面上只剩一条崩溃横条。
+ *
+ * 三条硬约束：
+ *
+ * 1. **认不出名字不许抛**。插件写的是 dsh 座位名，我们没实现的那些（占多数）应当
+ *    安静地渲染 `null` 并记进「未实现座位」账本 —— 抛异常等于把插件整块打死，
+ *    只为了一个内嵌小卡片。
+ * 2. **不许自我递归**。座位名解析结果等于当前正在渲染的座位时直接返回 `null`，
+ *    否则 `settings.section` 里 `renderSlot('settings.section')` 会把栈打穿。
+ * 3. **引用要稳定**。插件会把它塞进 effect 依赖，每帧现造等于每帧重跑（见上面 `useDshProjection`）。
+ *    所以按**座位条目**缓存在 WeakMap 里 —— 条目是注册表里的稳定对象。
+ */
+const seatPropsCache = new WeakMap<SlotEntry, Record<string, unknown>>()
+
+function seatStandardProps(entry: SlotEntry, currentName: SlotName): Record<string, unknown> {
+  const cached = seatPropsCache.get(entry)
+  if (cached !== undefined) return cached
+
+  const props: Record<string, unknown> = {
+    useProjection: useDshProjection,
+    renderSlot: (rawName: string, slotProps?: Record<string, unknown>): React.JSX.Element | null => {
+      const name = typeof rawName === 'string' ? resolveAnySlotName(rawName) : null
+      if (name === null) {
+        unimplementedSlots.note(String(rawName), entry.pluginId)
+        return null
+      }
+      if (name === currentName) return null
+      return <SlotOutlet name={name} props={slotProps} />
+    }
+  }
+  seatPropsCache.set(entry, props)
+  return props
+}
+
+
+/** 座位组件的标准 props（dsh `standardProps` 里我们已实现的那几项）。 */
 
 export function SlotOutlet({
   name,
@@ -109,7 +156,7 @@ export function SlotOutlet({
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
     const element = (
-      <Item {...SEAT_STANDARD_PROPS} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
+      <Item {...seatStandardProps(entry, name)} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
     )
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
     return (

@@ -1943,6 +1943,8 @@
     "openRepo": "打开仓库",
     "install": "安装",
     "installFromRepo": "从 GitHub 仓库安装",
+    "marketSurfaceCrashed": "插件画的市场界面崩了（{{reason}}），下面是内置兜底市场。",
+    "marketSurfaceCrashedUnknown": "未知错误",
     "specPlaceholder": "仓库 owner/repo、包名 @scope/pkg@1.2.3、或 https://…/x.tgz",
     "specInstall": "安装来源",
     "specProblem": {

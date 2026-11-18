@@ -505,6 +505,25 @@ export function listTerminalSessionRecords(includeBuffer = false): TerminalSessi
     .map((session) => toSessionRecord(session, includeBuffer))
 }
 
+/**
+ * T-380：还活着的终端会话数（pty 未退出）。
+ *
+ * 口径与 `createTerminalSession` 的配额判据**完全一致**（`exitCode === undefined`）——
+ * 两者回答的是同一个问题：「有几个 pty 还在跑」。
+ *
+ * 已退出但仍留在 Map 里等回收的那些**不算**：它们不持有 pty，不值得给 sidecar 续命。
+ * 这一点很要紧 —— 若把「选项卡还开着」当活跃，一个忘了关的死终端能让 sidecar 永不回收，
+ * 正好是 T-191 要治的病。
+ */
+export function countActiveTerminalSessions(): number {
+  pruneExpiredExitedSessions()
+  let active = 0
+  for (const session of terminalSessions.values()) {
+    if (session.exitCode === undefined) active += 1
+  }
+  return active
+}
+
 export async function createTerminalSession(
   args: CreateTerminalSessionArgs
 ): Promise<CreateTerminalSessionResult> {

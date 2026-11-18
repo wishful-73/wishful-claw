@@ -1,7 +1,7 @@
     use super::*;
     use super::entry::resolve_entry;
     use super::frame::*;
-    use super::slot::channels_have_running;
+    use super::slot::{activity_is_busy, channels_have_running};
     use std::path::Path;
 
     #[test]
@@ -152,6 +152,60 @@
         // sidecar 若回了个非数组（或错误对象），不能当成「有活跃渠道」。
         assert!(!channels_have_running(&MpValue::Nil));
         assert!(!channels_have_running(&MpValue::Map(vec![])));
+    }
+
+    // ── T-380 活跃度判据：五域任意一项有活物就不许回收 ──
+
+    /// 造一条 `sidecar/activity` 回包。
+    fn activity(counts: &[(&str, i64)]) -> MpValue {
+        MpValue::Map(
+            counts
+                .iter()
+                .map(|(key, value)| (MpValue::from(*key), MpValue::from(*value)))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn live_terminal_blocks_reclaim() {
+        // 用户原话：「终端还挂着呢，它怎么就死了」—— 这条测试就是那个 bug 的哨兵。
+        let result = activity(&[("channels", 0), ("terminals", 1)]);
+        assert!(activity_is_busy(&result), "pty 还活着时不能回收 sidecar");
+    }
+
+    #[test]
+    fn live_ssh_mcp_and_extensions_block_reclaim() {
+        assert!(activity_is_busy(&activity(&[("sshSessions", 1)])));
+        assert!(activity_is_busy(&activity(&[("mcpServers", 2)])));
+        assert!(activity_is_busy(&activity(&[("extensions", 3)])));
+        assert!(activity_is_busy(&activity(&[("channels", 1)])));
+    }
+
+    #[test]
+    fn all_zero_lets_reclaim() {
+        // 五样全没了 = 真空闲，T-191 的回收必须照旧生效（不能为了修 T-380 把它废掉）。
+        let result = activity(&[
+            ("channels", 0),
+            ("terminals", 0),
+            ("sshSessions", 0),
+            ("mcpServers", 0),
+            ("extensions", 0),
+        ]);
+        assert!(!activity_is_busy(&result));
+    }
+
+    #[test]
+    fn unknown_or_malformed_activity_does_not_block() {
+        // 回包是跨进程来的：缺键、非数字、负数、非 map 一律按 0，不能当「有活物」。
+        assert!(!activity_is_busy(&MpValue::Nil));
+        assert!(!activity_is_busy(&MpValue::Map(vec![])));
+        assert!(!activity_is_busy(&MpValue::Map(vec![(
+            MpValue::from("terminals"),
+            MpValue::from("两"),
+        )])));
+        assert!(!activity_is_busy(&activity(&[("terminals", -1)])));
+        // 不认识的键不参与判断 —— 否则将来加个字段就把判据弄成永真。
+        assert!(!activity_is_busy(&activity(&[("somethingElse", 5)])));
     }
 
     #[test]

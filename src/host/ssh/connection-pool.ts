@@ -289,3 +289,30 @@ export function closeAllSshConnections(): void {
     closeHandle(handle)
   }
 }
+
+/**
+ * T-380：连接池里还活着的 SSH 连接数。
+ *
+ * `closed` 的 handle 会被 `closeHandle` 直接从 Map 里删掉，所以留在表里的分三种：
+ *
+ * - `ready`     —— 持有 ssh2 `Client`（已认证的 socket）；
+ * - `connecting`/`reconnecting` —— 持有 socket 与重连定时器，正在等回来；
+ * - `failed`    —— 只剩错误信息，不持连接。
+ *
+ * 前三种里的`ready` + `connecting` + `reconnecting` 都算活跃：杀进程等于让一个
+ * 已经认证的连接、或一个正在重连的会话直接死掉。`failed` 不算，与 T-191 的口径
+ * 一致（配错凭证不该让 sidecar 永生）。
+ */
+export function countActiveSshConnections(): number {
+  let active = 0
+  for (const handle of handles.values()) {
+    if (
+      handle.state === 'ready' ||
+      handle.state === 'connecting' ||
+      handle.state === 'reconnecting'
+    ) {
+      active += 1
+    }
+  }
+  return active
+}

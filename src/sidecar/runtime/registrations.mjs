@@ -10,6 +10,7 @@ import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
+import { activityHandlers } from './activity.mjs'
 import { runtimeHandlers } from './handlers.mjs'
 
 /**
@@ -139,5 +140,19 @@ Object.assign(runtimeHandlers, terminalHandlers)
  * 键同样是斜杠风格，与壳侧 `channel.replace(':', "/")` 一致。
  */
 Object.assign(runtimeHandlers, extensionJsHandlers)
+
+// ── 空闲回收的活跌度自述（T-380）────────────────
+
+/**
+ * 1 条 `sidecar/activity`：五个域（channels / terminals / sshSessions /
+ * mcpServers / extensions）的活跃计数。
+ *
+ * 壳的空闲回收（`slot.rs::reclaim_if_idle`）就靠它判定「是不是真在用」。
+ * 没有它，壳只能看渠道一项，于是**挂着终端的 sidecar 也会被当空闭回收**，
+ * pty / SSH / MCP / 插件全部陪葬 —— 用户原话：「终端还挂着呢，它怎么就死了？」
+ *
+ * 合并必须放在各域之后：它本质上是对前面四张表的**汇总**。
+ */
+Object.assign(runtimeHandlers, activityHandlers)
 
 export { runtimeHandlers }

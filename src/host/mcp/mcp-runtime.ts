@@ -283,3 +283,12 @@ export const mcpHandlers: Record<string, (params: unknown) => Promise<unknown>> 
 export async function shutdownMcp(): Promise<void> {
   await manager.disconnectAll().catch(() => undefined)
 }
+
+/**
+ * T-380：仍然活着的 MCP 连接数（口径见 `McpManager.countActive`）。
+ *
+ * 只给 sidecar 的空闲回收判据用 —— 那个判据只有注入真实计数才成立。
+ */
+export function countActiveMcpServers(): number {
+  return manager.countActive()
+}

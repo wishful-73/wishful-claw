@@ -406,6 +406,22 @@ export function runtimeError(id: string): string | null {
   return runtimes.get(id)?.error ?? null
 }
 
+/**
+ * T-380：已经跑起来的 Cordis 扩展数。
+ *
+ * `runtimes` 里也留着**加载失败**（`error != null`）的条目 —— 那是给面板显示原因的，
+ * 它们没挂上 fiber、不持有活物，不该算活跃。
+ * 反过来，`error == null` 但 `tools` 为空的（插件加载成了、只是没注册工具）**算**：
+ * 容器与它的 fiber 确实在这个进程里跑着，杀进程就是把它卸了。
+ */
+export function countActiveExtensions(): number {
+  let active = 0
+  for (const state of runtimes.values()) {
+    if (state.error === null) active += 1
+  }
+  return active
+}
+
 /** 已装载扩展的显示名（未装载则回 id）。 */
 export function runtimeName(id: string): string {
   return runtimes.get(id)?.name ?? id

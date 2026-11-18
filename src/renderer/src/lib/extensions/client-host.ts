@@ -63,6 +63,21 @@ export type ClientPluginLoadOutcome =
   | { ok: false; pluginId: string; reason: string }
 
 /**
+ * 插件 `apply` 的返回值可能是：函数、带 `dispose()` 的对象、或者什么都没有。
+ *
+ * 两种形状都收：cordis 风格的插件返回 `{ dispose }`，我们自己那份返回函数。
+ * 不认识的返回值（比如 undefined）当「没返回」处理 —— 这也是绝大多数插件的真实情况。
+ */
+function asCleanup(value: unknown): (() => void) | null {
+  if (typeof value === 'function') return value as () => void
+  if (value !== null && typeof value === 'object') {
+    const dispose = (value as { dispose?: unknown }).dispose
+    if (typeof dispose === 'function') return () => (dispose as () => void).call(value)
+  }
+  return null
+}
+
+/**
  * 装载一个插件的浏览器半。
  *
  * 返回失败而不是抛 —— 一个插件写坏了，调用方要能继续装下一个。
@@ -75,10 +90,12 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const slots = input.slotRegistry ?? slotRegistry
   /** dsh 门面的回收：模块注册是它自己的一份账，和样式/座位分开记。 */
   const bundleDisposers: Array<() => void> = []
+  /** 插件 apply 自己返回的清理。它经常忘返回，但返回了就一定得调 —— 否则插件自己的监听/定时器留着。 */
+  const ownDisposers: Array<() => void> = []
 
   const fail = (reason: string): ClientPluginLoadOutcome => {
     // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层，也可能已经占过座。
-    for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+    for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
     for (const dispose of bundleDisposers.splice(0)) dispose()
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
@@ -157,11 +174,10 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   })
 
   try {
-    if (typeof plugin === 'function') {
-      await plugin(guarded)
-    } else {
-      await plugin.apply(guarded)
-    }
+    const returned =
+      typeof plugin === 'function' ? await plugin(guarded) : await plugin.apply(guarded)
+    const cleanup = asCleanup(returned)
+    if (cleanup !== null) ownDisposers.push(cleanup)
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error))
   }
@@ -171,7 +187,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     pluginId,
     ledger,
     dispose: (): void => {
-      for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+      for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
+      ownDisposers.length = 0
       for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
       input.styles.disposeAll(pluginId)

@@ -1,0 +1,158 @@
+/**
+ * T-390 刀 5：让「已启用插件清单」真正驱动装载与卸载。
+ *
+ * ## 为什么需要这一层
+ *
+ * `client-host` 只会「装一个」。但真实场景要的不是这个：插件列表会变（装新的、禁用的、
+ * 卸掉的），每次变化都要算一次差集 —— 谁该装、谁该卸、谁上次装失败了不该反复重试。
+ * 把这件事写在 React 组件里，就会变成渲染一次重装一次，插件自己的 `apply` 被反复调用，
+ * 表现是「主题闪一下」或「座位重复注册」。
+ *
+ * ## 三条不变式
+ *
+ * 1. **同一个 id 只装一次**：已在册的直接跳过，不看源码有没有变。
+ * 2. **失败只报一次**：装挂了的 id 记进 `failed`，同一份清单再同步不重试；
+ *    只有它从清单里消失又回来（或者显式 `forget`）才重新试。
+ *    否则一个坏插件会让每次同步都白跑一次求值。
+ * 3. **没有浏览器半不算失败**：`no-client-half` 是绝大多数插件（tools / skill / mcp）的常态。
+ */
+
+import type { PluginStyleRegistry } from '../plugins/style-registry'
+import type { SlotSeat, ThemeSeat } from './guard'
+import type { ClientHostBridge } from './client-runner'
+import { loadClientPlugin } from './client-host'
+
+/** 一条「该不该装」的输入，只留判断用得上的字段。 */
+export interface ClientPluginCandidate {
+  id: string
+  enabled: boolean
+}
+
+export type ClientBundleFetch =
+  | { ok: true; source: string }
+  | { ok: false; code: string; reason: string }
+
+export interface ClientPluginLoaderOptions {
+  styles: PluginStyleRegistry
+  theme?: ThemeSeat
+  slots?: SlotSeat
+  React?: unknown
+  host?: ClientHostBridge
+  /** 取某个扩展的浏览器半源码。默认走 `extension-js/client-bundle`。 */
+  fetchBundle: (extensionId: string) => Promise<ClientBundleFetch>
+  /** 装上了（面板据此打勾）。 */
+  onLoaded?: (extensionId: string) => void
+  /** 装了但坏了。`no-client-half` 不会走到这里。 */
+  onFailure?: (failure: { extensionId: string; reason: string }) => void
+  /** 卸掉了。 */
+  onDisposed?: (extensionId: string) => void
+}
+
+export interface ClientPluginSyncResult {
+  loaded: string[]
+  disposed: string[]
+  /** 纯宿主插件（无浏览器半）—— 正常，不是错误。 */
+  skipped: string[]
+  failed: Array<{ extensionId: string; reason: string }>
+}
+
+export interface ClientPluginLoader {
+  /** 按清单算差集并落地。可反复调用。 */
+  sync(candidates: ClientPluginCandidate[]): Promise<ClientPluginSyncResult>
+  /** 已装上的 id。 */
+  loadedIds(): string[]
+  /** 让某个 id 可以重新尝试（重装插件后用它，否则失败记忆会挡住）。 */
+  forget(extensionId: string): void
+  /** 全撤。 */
+  disposeAll(): void
+}
+
+export function createClientPluginLoader(options: ClientPluginLoaderOptions): ClientPluginLoader {
+  /** 装上的。 */
+  const disposers = new Map<string, () => void>()
+  /** 装挂了的：记原因，不重试。 */
+  const failed = new Map<string, string>()
+
+  const disposeOne = (extensionId: string): boolean => {
+    const dispose = disposers.get(extensionId)
+    if (dispose === undefined) return false
+    disposers.delete(extensionId)
+    dispose()
+    options.onDisposed?.(extensionId)
+    return true
+  }
+
+  const installOne = async (extensionId: string): Promise<'loaded' | 'skipped' | { reason: string }> => {
+    const bundle = await options.fetchBundle(extensionId)
+    if (!bundle.ok) {
+      // 纯宿主插件是多数，静默跳过 —— 报给面板会把列表刷成一片红。
+      if (bundle.code === 'no-client-half') return 'skipped'
+      return { reason: bundle.reason }
+    }
+    const outcome = await loadClientPlugin({
+      pluginId: extensionId,
+      source: bundle.source,
+      styles: options.styles,
+      theme: options.theme,
+      slots: options.slots,
+      React: options.React,
+      host: options.host,
+      onFailure: (failure) => options.onFailure?.({ extensionId: failure.pluginId, reason: failure.reason })
+    })
+    if (!outcome.ok) return { reason: outcome.reason }
+    disposers.set(extensionId, outcome.dispose)
+    options.onLoaded?.(extensionId)
+    return 'loaded'
+  }
+
+  return {
+    async sync(candidates) {
+      const result: ClientPluginSyncResult = { loaded: [], disposed: [], skipped: [], failed: [] }
+      const wanted = new Map<string, boolean>()
+      for (const candidate of candidates) wanted.set(candidate.id, candidate.enabled)
+
+      // 先卸：清单里没了 / 被禁用的。先卸再装，避免两者争同一个座位。
+      for (const extensionId of [...disposers.keys()]) {
+        if (wanted.get(extensionId) !== true) {
+          if (disposeOne(extensionId)) result.disposed.push(extensionId)
+        }
+      }
+      // 被禁用的失败记忆也清掉：重新启用时应该再试一次。
+      for (const extensionId of [...failed.keys()]) {
+        if (wanted.get(extensionId) !== true) failed.delete(extensionId)
+      }
+
+      for (const [extensionId, enabled] of wanted) {
+        if (!enabled) continue
+        if (disposers.has(extensionId)) continue
+        if (failed.has(extensionId)) continue
+
+        const outcome = await installOne(extensionId)
+        if (outcome === 'loaded') {
+          result.loaded.push(extensionId)
+        } else if (outcome === 'skipped') {
+          result.skipped.push(extensionId)
+        } else {
+          failed.set(extensionId, outcome.reason)
+          result.failed.push({ extensionId, reason: outcome.reason })
+        }
+      }
+
+      return result
+    },
+
+    loadedIds() {
+      return [...disposers.keys()]
+    },
+
+    forget(extensionId) {
+      failed.delete(extensionId)
+      disposeOne(extensionId)
+    },
+
+    disposeAll() {
+      for (const extensionId of [...disposers.keys()]) disposeOne(extensionId)
+      failed.clear()
+    }
+  }
+}

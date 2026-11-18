@@ -16,9 +16,19 @@ import { join, normalize, sep } from 'node:path'
 
 import { resolveDataPath } from '../lib/data-dir'
 
+/** 失败原因的分类。`no-client-half` 是**正常情况**（纯宿主插件占多），调用方不应报警。 */
+export type ClientBundleFailureCode =
+  | 'bad-id'
+  | 'no-manifest'
+  | 'bad-manifest'
+  | 'no-client-half'
+  | 'escape'
+  | 'missing-file'
+  | 'read-failed'
+
 export type ClientBundleReadResult =
   | { ok: true; extensionId: string; entry: string; source: string }
-  | { ok: false; extensionId: string; reason: string }
+  | { ok: false; extensionId: string; code: ClientBundleFailureCode; reason: string }
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -37,13 +47,13 @@ export async function readClientBundle(
   extensionsRoot: string = resolveDataPath('extensions')
 ): Promise<ClientBundleReadResult> {
   if (!/^[a-z0-9_-]{2,64}$/.test(extensionId)) {
-    return { ok: false, extensionId, reason: `扩展 id 不合法：${extensionId}` }
+    return { ok: false, extensionId, code: 'bad-id', reason: `扩展 id 不合法：${extensionId}` }
   }
 
   const extensionDir = join(extensionsRoot, extensionId)
   const manifestPath = join(extensionDir, 'extension.json')
   if (!existsSync(manifestPath)) {
-    return { ok: false, extensionId, reason: `没有找到扩展清单：${manifestPath}` }
+    return { ok: false, extensionId, code: 'no-manifest', reason: `没有找到扩展清单：${manifestPath}` }
   }
 
   let manifest: Record<string, unknown>
@@ -53,27 +63,42 @@ export async function readClientBundle(
     return {
       ok: false,
       extensionId,
+      code: 'bad-manifest',
       reason: `扩展清单读不出来：${error instanceof Error ? error.message : String(error)}`
     }
   }
 
   const entry = typeof manifest.dshClientEntry === 'string' ? manifest.dshClientEntry.trim() : ''
   if (entry === '') {
-    return { ok: false, extensionId, reason: '这个插件没有浏览器半（清单里没有 dshClientEntry）' }
+    return {
+      ok: false,
+      extensionId,
+      code: 'no-client-half',
+      reason: '这个插件没有浏览器半（清单里没有 dshClientEntry）'
+    }
   }
 
   const relative = normalize(entry.replace(/^\.\//, ''))
   if (relative.startsWith('..') || relative.includes(`..${sep}`)) {
-    return { ok: false, extensionId, reason: `浏览器半入口越出了扩展目录：${entry}` }
+    return { ok: false, extensionId, code: 'escape', reason: `浏览器半入口越出了扩展目录：${entry}` }
   }
 
   const file = join(extensionDir, relative)
   if (!existsSync(file)) {
-    return { ok: false, extensionId, reason: `清单写了 ${entry}，但文件不存在` }
+    return { ok: false, extensionId, code: 'missing-file', reason: `清单写了 ${entry}，但文件不存在` }
   }
 
-  const source = await readFile(file, 'utf8')
-  return { ok: true, extensionId, entry, source }
+  try {
+    const source = await readFile(file, 'utf8')
+    return { ok: true, extensionId, entry, source }
+  } catch (error) {
+    return {
+      ok: false,
+      extensionId,
+      code: 'read-failed',
+      reason: `浏览器半源码读不出来：${error instanceof Error ? error.message : String(error)}`
+    }
+  }
 }
 
 /**
@@ -85,7 +110,7 @@ export const extensionClientBundleHandlers: Record<string, (params: unknown) => 
   'extension-js/client-bundle': async (params) => {
     const record = asRecord(params)
     const extensionId = typeof record.extensionId === 'string' ? record.extensionId.trim() : ''
-    if (extensionId === '') return { ok: false, extensionId: '', reason: '没给 extensionId' }
+    if (extensionId === '') return { ok: false, extensionId: '', code: 'bad-id', reason: '没给 extensionId' }
     return readClientBundle(extensionId)
   }
 }

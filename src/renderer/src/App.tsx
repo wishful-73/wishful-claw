@@ -21,6 +21,7 @@ import { initAppPluginStore, useAppPluginStore } from '@renderer/stores/app-plug
 import { updateAppPluginToolRegistration } from '@renderer/lib/app-plugin'
 import { initExtensionStore } from '@renderer/stores/extension-store'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { startClientPluginLoading } from '@renderer/lib/extensions/client-plugin-boot'
 import { fetchToolDefinitions } from '@renderer/lib/tools/tool-cache'
 import { useMcpStore } from '@renderer/stores/mcp-store'
 import { useTerminalStore } from '@renderer/stores/terminal-store'
@@ -173,6 +174,11 @@ function App(): React.JSX.Element | null {
     if (useAppPluginStore.persist.hasHydrated()) syncAppPlugins()
     const unsubscribeAppPluginChanges = useAppPluginStore.subscribe(syncAppPlugins)
     void initExtensionStore().then(() => refreshExtensionTools())
+    // 已启用的 UI 插件在这里上线：皮肤/座位要在打开插件中心之前就生效。
+    // 失败不挡启动 —— 一个插件写坏了，应用还能用。
+    void startClientPluginLoading().catch((err) => {
+      console.warn('[Extensions] client plugin loading failed:', err)
+    })
 
     // Register preview viewers (image, markdown, code, etc.)
     registerAllViewers()

@@ -98,7 +98,6 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
   })
 
   const before = new Set(host.registeredIds())
-
   try {
     // 脚本是 IIFE 形式的普通代码，只需要 `window` 这一个名字。
     // eslint-disable-next-line no-new-func -- 插件产物只能这样执行；它是脚本不是模块。
@@ -111,14 +110,19 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
 
   const added = host.registeredIds().filter((id) => !before.has(id))
   if (added.length === 0) {
-    return {
-      ok: false,
-      pluginId,
-      reason: `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
+    // 重装同一个插件会走到这里：门面是「后到者胜」，id 已存在就不会「新增」。
+    // 此时看得到的导出是刚重算过的（`load` 会先丢掉旧导出），所以不能当失败报。
+    if (!before.has(pluginId)) {
+      return {
+        ok: false,
+        pluginId,
+        reason: `插件脚本跑完了但没有注册任何模块（期望 "${pluginId}"）——产物可能不是 dsh 客户端插件`
+      }
     }
+    input.onError?.({ pluginId, reason: `"${pluginId}" 已注册过，这次是覆盖后重算导出` })
   }
   // 一个产物注册多份是允许的（分包），但主入口只能有一份说不清的情况：取第一个新增的，其余记账。
-  const [registeredId, ...extra] = added
+  const [registeredId, ...extra] = added.length > 0 ? added : [pluginId]
   if (extra.length > 0) {
     input.onError?.({ pluginId, reason: `同一产物注册了多个模块，只用 "${registeredId}"：${extra.join(', ')}` })
   }

@@ -11,10 +11,16 @@ import {
   marketCategoryLabel,
   marketCategories,
   marketRowText,
-  marketRunnable,
   type DshMarketCatalog,
   type DshMarketItem
 } from '@renderer/lib/extensions/dsh-market'
+import {
+  parseRuntimeStates,
+  resolveMarketAvailability,
+  type MarketAvailability,
+  type RuntimeStateRow
+} from '@renderer/lib/extensions/market-availability'
+import { useExtensionStore } from '@renderer/stores/extension-store'
 import { installCommand, parseInstallSpec, type InstallSpec } from '@renderer/lib/extensions/install-spec'
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -43,6 +49,34 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string | null>(null)
   const [specInput, setSpecInput] = useState('')
+  const extensions = useExtensionStore((state) => state.extensions)
+  const loadExtensions = useExtensionStore((state) => state.loadExtensions)
+
+  /**
+   * 实测状态（T-387）：`ready` / `waiting` / `failed` 只有跑起来才知道。
+   *
+   * 拿不到就当没有（空数组）——卡片保持 `unknown`，宁可不说，也不拿分类顶上去。
+   * 依赖 `extensions.length`：装完/卸载后重拉一次，卡片跟着改口。
+   */
+  const [runtimeStates, setRuntimeStates] = useState<RuntimeStateRow[]>([])
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const raw = await ipcClient.invoke('extension-js:list-tools', {})
+        if (!cancelled) setRuntimeStates(parseRuntimeStates(raw))
+      } catch {
+        if (!cancelled) setRuntimeStates([])
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [extensions.length])
+
+  useEffect(() => {
+    void loadExtensions()
+  }, [loadExtensions])
 
   const load = useCallback(async (force?: boolean): Promise<void> => {
     setState('loading')
@@ -214,7 +248,14 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
             {t('pluginCenter.marketNoResult', { defaultValue: '没有匹配的插件' })}
           </div>
         ) : (
-          results.map((item) => <MarketRow key={item.id} item={item} onInstall={onInstall} />)
+          results.map((item) => (
+            <MarketRow
+              key={item.id}
+              item={item}
+              onInstall={onInstall}
+              availability={resolveMarketAvailability({ item, installed: extensions, states: runtimeStates })}
+            />
+          ))
         )}
       </div>
     </div>
@@ -223,14 +264,15 @@ export function PluginCenterMarket({ onInstall, onInstallSpec }: PluginCenterMar
 
 function MarketRow({
   item,
-  onInstall
+  onInstall,
+  availability
 }: {
   item: DshMarketItem
   onInstall: (item: DshMarketItem) => void
+  availability: MarketAvailability
 }): React.JSX.Element {
   const { t } = useTranslation('settings')
   const { title, line } = marketRowText(item)
-  const runnable = marketRunnable(item)
   // 有包名按包名装，只有仓库按 GitHub 装（T-375）；两者都没有的条目没有可装的来源。
   const hasSource = Boolean(item.npm || item.repo)
 
@@ -242,9 +284,28 @@ function MarketRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-sm font-medium">{title}</span>
-          {!runnable && (
-            <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
-              {t('pluginCenter.dshOnly', { defaultValue: '仅 dsh 可运行' })}
+          {availability.kind === 'ready' && (
+            <span className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">
+              {t('pluginCenter.marketStateReady', { defaultValue: '可运行' })}
+            </span>
+          )}
+          {availability.kind === 'waiting' && (
+            <span
+              className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+              title={availability.reason ?? undefined}
+            >
+              {t('pluginCenter.marketStateWaiting', {
+                defaultValue: '缺服务：{{names}}',
+                names: availability.waitingFor.join('、') || '?'
+              })}
+            </span>
+          )}
+          {availability.kind === 'failed' && (
+            <span
+              className="shrink-0 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-400"
+              title={availability.reason ?? undefined}
+            >
+              {t('pluginCenter.marketStateFailed', { defaultValue: '加载失败' })}
             </span>
           )}
         </div>
@@ -266,13 +327,11 @@ function MarketRow({
           variant="ghost"
           size="icon-sm"
           className="size-7"
-          disabled={!runnable || !hasSource}
+          disabled={!hasSource}
           title={
-            !runnable
-              ? t('pluginCenter.dshOnlyHint', { defaultValue: '这类插件往 dsh 界面里插槽位，本壳跑不了' })
-              : item.npm
-                ? t('pluginCenter.install', { defaultValue: '安装' })
-                : t('pluginCenter.installFromRepo', { defaultValue: '从 GitHub 仓库安装' })
+            item.npm
+              ? t('pluginCenter.install', { defaultValue: '安装' })
+              : t('pluginCenter.installFromRepo', { defaultValue: '从 GitHub 仓库安装' })
           }
           onClick={() => onInstall(item)}
         >

@@ -132,7 +132,13 @@ export async function fetchDshMarket(options?: { force?: boolean }): Promise<Dsh
   }
 }
 
-/** 分类中文名。上游实际取值见 `docs/plans/t3-iter-8/requirements/T-371.md` §二。 */
+/**
+ * 分类中文名。上游实际取值见 `docs/plans/t3-iter-8/requirements/T-371.md` §二。
+ *
+ * 分类只管分组，不再参与「能不能跑」的判定：上一版这里有 `marketRunnable(item) =>
+ * item.category !== 'ui'`，现在删了 —— T-385 后皮肤走 theme token、布局走 slots，
+ * `ui` 类恰恰是能跑的，实测结论见 `market-availability.ts`。
+ */
 export const MARKET_CATEGORY_LABELS: Record<string, string> = {
   tools: '工具',
   utility: '实用',
@@ -145,16 +151,6 @@ export const MARKET_CATEGORY_LABELS: Record<string, string> = {
 
 export function marketCategoryLabel(category: string): string {
   return MARKET_CATEGORY_LABELS[category] ?? category
-}
-
-/**
- * 本壳能不能跑。
- *
- * T-370 裁定点 4 的落地：`ui` 类一律不能跑（它们往 dsh 的界面里插槽位，我们外壳没有那些槽位）。
- * 这是按分类的保守判据，不是逐包分析 —— 宁可把一个能跑的标成不能，也不要让人装完发现不动。
- */
-export function marketRunnable(item: DshMarketItem): boolean {
-  return item.category !== 'ui'
 }
 
 export interface MarketFilter {

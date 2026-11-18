@@ -67,7 +67,7 @@ test('读完全不存在的东西：说清楚有什么可用', () => {
 test('服务返回值带 Cordis Context 特征：拒绝', () => {
   const fakeContext = { plugin: () => undefined, provide: () => undefined, get: () => undefined }
   const h = harness({ injected: ['tools'], services: { tools: () => fakeContext } })
-  const message = throws(() => h.ctx.get('tools')())
+  const message = throws(() => (h.ctx.get('tools') as () => unknown)())
   assert.ok(message.includes('Context'), message)
 })
 

@@ -1,0 +1,198 @@
+/*
+ * T-385 刀 4 回归：客户端插件装载流水线（求值 → 门面 → 座位 → 回收）。
+ *
+ * 钉判据 2 的端到端路径：一个只用 `console` + `theme` 的纯 JS 插件，
+ * 能不重启壳就改掉主题 token；判据 4 的另一半：装载失败必须把**已经发生的副作用**撤干净，
+ * 否则下一个插件面对的是一张被污染的样式表，且没人说得出是谁留下的。
+ */
+
+import assert from 'node:assert/strict'
+
+import { loadClientPlugin } from '../../src/renderer/src/lib/extensions/client-host'
+import { createPluginStyleRegistry, type PluginStyleDocument } from '../../src/renderer/src/lib/plugins/style-registry'
+
+const tests: Array<[string, () => Promise<void> | void]> = []
+
+function test(name: string, run: () => Promise<void> | void): void {
+  tests.push([name, run])
+}
+
+/** 最小 document：只要 createElement('style') 和 head.appendChild。 */
+function fakeDocument(): PluginStyleDocument & { styles: Array<{ text: string | null; connected: boolean }> } {
+  const styles: Array<{ text: string | null; connected: boolean }> = []
+  return {
+    styles,
+    createElement: () => {
+      const el = {
+        text: null as string | null,
+        connected: true,
+        attrs: {} as Record<string, string>,
+        setAttribute(name: string, value: string) {
+          this.attrs[name] = value
+        },
+        remove() {
+          this.connected = false
+        },
+        isConnected: true
+      }
+      styles.push(el)
+      return el as unknown as ReturnType<PluginStyleDocument['createElement']>
+    },
+    head: {
+      appendChild: () => undefined
+    }
+  }
+}
+
+function themeSpy(): { calls: Array<[string, Record<string, unknown>]>; seat: { overrideTokens: (s: string, t: Record<string, unknown>) => () => void } } {
+  const calls: Array<[string, Record<string, unknown>]> = []
+  return {
+    calls,
+    seat: {
+      overrideTokens: (source, tokens) => {
+        calls.push([source, tokens])
+        return () => undefined
+      }
+    }
+  }
+}
+
+test('端到端：纯 JS 插件改 token，来源被钉成插件 id', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const theme = themeSpy()
+  const out = await loadClientPlugin({
+    pluginId: 'skin-demo',
+    source: `
+      return {
+        name: 'demo',
+        inject: ['theme'],
+        apply(ctx) {
+          ctx.theme.overrideTokens('whatever', { '--app-background': '#111' })
+        }
+      }
+    `,
+    styles,
+    theme: theme.seat
+  })
+  assert.equal(out.ok, true)
+  if (!out.ok) return
+  assert.deepEqual(theme.calls, [['skin-demo', { '--app-background': '#111' }]])
+})
+
+test('styles.insert 走 T-384 账本，卸载后一张不剩', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'skin-css',
+    source: `
+      return { name: 'css', inject: [], apply() { styles.insert('.a{color:red}') } }
+    `,
+    styles
+  })
+  assert.equal(out.ok, true)
+  if (!out.ok) return
+  assert.equal(styles.count('skin-css'), 1)
+  out.dispose()
+  assert.equal(styles.count('skin-css'), 0)
+  assert.equal(doc.styles.every((el) => !el.connected), true)
+})
+
+test('求值失败：已经注进去的样式被撤干净', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'broken',
+    // 先注样式再抛：验证失败路径会回收，而不是留下残片
+    source: `styles.insert('.x{color:red}'); throw new Error('炸了')`,
+    styles
+  })
+  assert.equal(out.ok, false)
+  assert.equal(styles.count('broken'), 0)
+})
+
+test('apply 抛错：同样收干净，且原因带回', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'apply-boom',
+    source: `
+      return { name: 'x', inject: [], apply() { styles.insert('.y{}'); throw new Error('apply 挂了') } }
+    `,
+    styles
+  })
+  assert.equal(out.ok, false)
+  if (out.ok) return
+  assert.ok(out.reason.includes('apply 挂了'), out.reason)
+  assert.equal(styles.count('apply-boom'), 0)
+})
+
+test('越权取未声明服务：上报点名到包，装载失败', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const failures: Array<{ pluginId: string; reason: string }> = []
+  const out = await loadClientPlugin({
+    pluginId: 'peek',
+    source: `return { name: 'p', inject: [], apply(ctx) { return ctx.shell } }`,
+    styles,
+    onFailure: (failure) => failures.push(failure)
+  })
+  assert.equal(out.ok, false)
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].pluginId, 'peek')
+  assert.ok(failures[0].reason.includes('shell'), failures[0].reason)
+})
+
+test('slots 注册进账本，优先级由宿主分配', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const registered: Array<Record<string, unknown>> = []
+  const out = await loadClientPlugin({
+    pluginId: 'layout-demo',
+    source: `
+      return { name: 'layout', inject: ['slots'], apply(ctx) { ctx.slots.register({ name: 'main' }, 'Comp') } }
+    `,
+    styles,
+    slots: {
+      register: (options) => {
+        registered.push(options)
+        return () => undefined
+      }
+    }
+  })
+  assert.equal(out.ok, true)
+  if (!out.ok) return
+  assert.equal(registered.length, 1)
+  assert.equal(registered[0].priority, 1)
+  assert.deepEqual(out.ledger, [{ slot: 'main', priority: 1 }])
+})
+
+test('函数式插件也能装载', async () => {
+  const doc = fakeDocument()
+  const styles = createPluginStyleRegistry(doc)
+  const out = await loadClientPlugin({
+    pluginId: 'fn-form',
+    source: `return (ctx) => { console.log('hi from', ctx.get('nothing')) }`,
+    styles
+  })
+  assert.equal(out.ok, true)
+})
+
+async function main(): Promise<void> {
+  let failed = 0
+  for (const [name, run] of tests) {
+    try {
+      await run()
+      console.log(`  ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`  FAIL ${name}`)
+      console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  console.log(`plugin-client-host: ${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exitCode = 1
+}
+
+void main()

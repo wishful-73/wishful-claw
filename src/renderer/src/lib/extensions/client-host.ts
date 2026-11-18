@@ -1,0 +1,139 @@
+/**
+ * T-385 刀 4：客户端插件宿主 —— 把「求值 → 门面 → 座位」串成一次装载。
+ *
+ * 前三刀各管一段：`client-runner` 只会求值，`guard` 只会拦，`style-registry` 只会注 CSS。
+ * 单独任何一件都不能让插件真正「用起来」：求值出来没人 apply，apply 了没人给它座位，
+ * 座位给了又没人负责在卸载时收干净。这一层就是那条流水线，也是 T-386 接线时的唯一入口。
+ *
+ * ## 装载失败必须收干净
+ *
+ * 求值失败、apply 抛错、契约不符 —— 三条路都要把**已经发生过的副作用**撤掉：
+ * 注进去的 CSS、盖上的主题层。不然下一个插件面对的是一张被前一个污染过的表，
+ * 表现是「明明装对了却不生效」，而没有任何地方说得出是谁留下的。
+ *
+ * ## 不替插件保存句柄
+ *
+ * 插件文档写的是「卸载即还原」，但真实插件的 `apply` 经常忘记返回 dispose。
+ * 所以主题层与样式的回收由这里**自己记账**，不指望插件守约 —— 它自己提前撤也行，
+ * 我们的 dispose 是幂等的。
+ */
+
+import type { PluginStyleRegistry } from '../plugins/style-registry'
+import { createStyleSeat, evaluateClientHalf, type ClientHostBridge } from './client-runner'
+import { guardContext, type SlotSeat, type ThemeSeat } from './guard'
+
+export interface ClientPluginLoadInput {
+  /** 归属插件 id。求值、样式、主题层、日志全用它。 */
+  pluginId: string
+  /** 浏览器半源码：返回插件的 async 函数体。 */
+  source: string
+  /** 样式回收账本（T-384）。 */
+  styles: PluginStyleRegistry
+  /** 主题座位（T-383 runtime 的 overrideTokens）。 */
+  theme?: ThemeSeat
+  /** 插槽座位（T-386 提供）。 */
+  slots?: SlotSeat
+  React?: unknown
+  host?: ClientHostBridge
+  timeoutMs?: number
+  /** 装载失败/越权上报。市场与面板靠它说「这个为什么没生效」。 */
+  onFailure?: (failure: { pluginId: string; reason: string }) => void
+}
+
+export type ClientPluginLoadOutcome =
+  | {
+      ok: true
+      pluginId: string
+      /** 这个插件占过的座（`slot` + 影子优先级）。 */
+      ledger: Array<{ slot: string; priority: number | undefined }>
+      /** 撤干净：样式、主题层、定时器。幂等，可重复调用。 */
+      dispose: () => void
+    }
+  | { ok: false; pluginId: string; reason: string }
+
+/**
+ * 装载一个插件的浏览器半。
+ *
+ * 返回失败而不是抛 —— 一个插件写坏了，调用方要能继续装下一个。
+ */
+export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<ClientPluginLoadOutcome> {
+  const { pluginId } = input
+  const ledger: Array<{ slot: string; priority: number | undefined }> = []
+  const themeDisposers: Array<() => void> = []
+  const timerDisposers: Array<() => void> = []
+
+  const fail = (reason: string): ClientPluginLoadOutcome => {
+    // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层。
+    for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+    input.styles.disposeAll(pluginId)
+    input.onFailure?.({ pluginId, reason })
+    return { ok: false, pluginId, reason }
+  }
+
+  let priority = 0
+  const evaluate = await evaluateClientHalf({
+    pluginId,
+    source: input.source,
+    timeoutMs: input.timeoutMs,
+    seat: {
+      React: input.React,
+      host: input.host,
+      styles: createStyleSeat(input.styles, pluginId)
+    },
+    onError: (message) => input.onFailure?.({ pluginId, reason: message })
+  })
+  if (!evaluate.ok) return fail(evaluate.reason)
+
+  // 主题座位再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
+  const theme: ThemeSeat | undefined = input.theme
+    ? {
+        overrideTokens: (source, tokens) => {
+          const dispose = input.theme?.overrideTokens(source, tokens)
+          if (typeof dispose === 'function') themeDisposers.push(dispose as () => void)
+          return dispose
+        }
+      }
+    : undefined
+
+  const injected =
+    typeof evaluate.plugin === 'function'
+      ? [] // 函数式插件没有声明位 —— 这正是门面要求「对象式」才说得清依赖的原因
+      : Array.isArray(evaluate.plugin.inject)
+        ? evaluate.plugin.inject
+        : []
+
+  const guarded = guardContext({
+    pluginId,
+    injected,
+    resolve: () => undefined,
+    // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
+    reportFailure: () => undefined,
+    theme,
+    slots: input.slots,
+    allocatePriority: () => (priority += 1),
+    trackDisposable: (dispose) => timerDisposers.push(dispose),
+    ledger
+  })
+
+  try {
+    const plugin = evaluate.plugin
+    if (typeof plugin === 'function') {
+      await plugin(guarded)
+    } else {
+      await plugin.apply(guarded)
+    }
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error))
+  }
+
+  return {
+    ok: true,
+    pluginId,
+    ledger,
+    dispose: (): void => {
+      for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
+      themeDisposers.length = 0
+      input.styles.disposeAll(pluginId)
+    }
+  }
+}

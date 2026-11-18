@@ -58,6 +58,8 @@ export interface GuardEnvironment {
   allocatePriority?: () => number
   /** 插槽注册账本（T-386 市场要用它说「这个插件占了哪些座」）。 */
   ledger?: Array<{ slot: string; priority: number | undefined }>
+  /** 定时器句柄托给宿主记账 —— 插件常常不保存返回的 dispose，卸载时得有人收。 */
+  trackDisposable?: (dispose: () => void) => void
 }
 
 /** 门面扮演的 ctx。只保证这几个成员，其余读取一律拒绝。 */
@@ -242,7 +244,9 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
           if (!declared.has('timer')) {
             return reject(env, `ctx.${prop} 需要先声明 inject: ["timer"]。`)
           }
-          return timerVerb(prop, args)
+          const dispose = timerVerb(prop, args)
+          if (typeof dispose === 'function') env.trackDisposable?.(dispose as () => void)
+          return dispose
         }
       }
       return readService(prop, true)

@@ -133,7 +133,7 @@
 | [T-382](requirements/T-382.md) | **市场把 `ui` 类一律标「仅 dsh 可运行」并禁用安装** —— 与「吃下 dsh 全部插件」相反。已通读 dsh 源码，机制是「外壳自己也是插件」：组合包**层** / `root` 座 + 类型声明座位表 / theme token + presenter 投影 / `styles.insert` / guard 白名单 + 缺服务**挂起** | 📋 **父需求**，已拆 383~387，本单不直接开工 |
 | [T-383](requirements/T-383.md) | 主题运行时：token 注册表 + 逐 token override 层 + 单点 presenter（弹窗不再各自算） | 🔧 三刀实施完（runtime/presenter 新增 + 主窗接入 + 弹窗镜像；门禁 87/87、单测 46 项），待真机 |
 | [T-384](requirements/T-384.md) | 插件样式注入 `styles.insert`，随卸载/崩溃自动撤 | 🔧 核心实施完（registry + 单测 16 项 + dev 口；自动撤已验，**生命周期接线待 T-385**） |
-| [T-385](requirements/T-385.md) | 浏览器半运行器：求值 + guard 白名单 + **缺服务改挂起**（修 `dsh-fs` 停摆的真 bug） | 📋 已登记（T-382 阶段④） |
+| [T-385](requirements/T-385.md) | 浏览器半运行器：求值 + guard 白名单 + **缺服务改挂起**（修 `dsh-fs` 停摆的真 bug） | 🔧 四刀实施完（host 三档状态 + 求值通道 + 门面 + 客户端宿主流水线；单测 42 项、门禁 92/92），待 dev 真机 |
 | [T-386](requirements/T-386.md) | slots 注册表 + 首轮四个座位 + 内置界面迁入（`root` 不许空） | 📋 已登记（依赖 T-385） |
 | [T-387](requirements/T-387.md) | 市场可用性按实测判定：解禁安装 + 说真话（三档徽标） | 📋 已登记（依赖 T-385） |
 

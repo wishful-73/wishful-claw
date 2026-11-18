@@ -85,7 +85,9 @@ export function SlotOutlet({
    */
   const renderEntry = (entry: SlotEntry, key: string): React.JSX.Element => {
     const Item = entry.component
-    const element = <Item {...props} />
+    // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
+    // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
+    const element = <Item {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
     return (
       <ErrorBoundary

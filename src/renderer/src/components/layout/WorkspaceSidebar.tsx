@@ -22,6 +22,7 @@ import { WISHFUL_CLAW_DISPLAY_NAME, WISHFUL_CLAW_DEV_DISPLAY_NAME } from '@share
 import { SessionItem, ProjectItem, sortProjects, sortSessions, readProjectSortMode, writeProjectSortMode, PROJECT_SORT_MODES, type ProjectSortMode } from './workspace-sidebar-items'
 import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
 import { clampLeftSidebarWidth } from './right-panel-defs'
 import * as React from 'react'
@@ -527,6 +528,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
       {/* Bottom: Settings + version */}
       <div className="border-t px-2 py-1.5">
+        {/* T-393 刀 3：dsh 的 `sidebar.footer.action` 就落在这里（空座渲染 null，不留位移）。
+            `wide` 是官方 ui-sidebar 递给这个座位的上下文：宽行还是窄轨道 —— 我们是宽行。 */}
+        <SlotOutlet name="sidebar.footer" props={{ wide: true }} />
         <button
           onClick={() => useUIStore.getState().openSettings('provider')}
           className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"

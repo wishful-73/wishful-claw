@@ -7,6 +7,7 @@
  */
 
 import type { SlotSeat } from '../extensions/guard'
+import { sharedDshLocale } from '../plugins/dsh-client-runtime'
 import { dshSlotToOurSlot } from './dsh-slot-names'
 import {
   isSlotName,
@@ -19,6 +20,37 @@ import {
 
 /** 插件项缺省优先级：0 是内置档，插件从 1 起，保证「装了就盖过内置」。 */
 const PLUGIN_BASE_PRIORITY = 1
+
+/**
+ * 把 `slots.register({ inject, locale })` 那两项变成渲染期的 props（T-393 刀 3）。
+ *
+ * 这不是我们发明的：dsh 的座位组件签名就是 `({ ...inject(), t })`。
+ * 实测 `@linxin666/dsh-client-ui-session-id` 的 `SessionIdEntry({ wide, list, t })`：
+ * `list` 来自 `inject: () => ({ list })`，`t` 来自 `locale: NS`（配 `ctx.locale.register(NS, {zh,en})`）。
+ * 以前我们把这两个声明收下就扔了 —— 于是组件里 `t(...)` 是个 undefined，整块直接崩成一条红条。
+ *
+ * 两样都不声明时返回 `undefined`（不给 `composeProps`），座位行为跟以前一模一样。
+ */
+function composeSlotProps(options: unknown): { composeProps: () => Record<string, unknown> } | null {
+  const source =
+    options !== null && typeof options === 'object' ? (options as { inject?: unknown; locale?: unknown }) : {}
+  const inject = source.inject
+  const localeNs = source.locale
+  const readInject = typeof inject === 'function' ? (inject as () => unknown) : null
+  const ns = typeof localeNs === 'string' && localeNs ? localeNs : null
+  if (readInject === null && ns === null) return null
+
+  return {
+    composeProps: () => {
+      const injected = readInject?.()
+      return {
+        ...(injected && typeof injected === 'object' ? (injected as Record<string, unknown>) : {}),
+        // `bind` 同一命名空间返回同一个函数，所以它不会把插件的 memo 依赖弄脏。
+        ...(ns === null ? {} : { t: sharedDshLocale().bind(ns) })
+      }
+    }
+  }
+}
 
 /**
  * 把插件写的座位名落到我们自己的座位上。
@@ -73,7 +105,8 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
         name,
         pluginId: options.pluginId,
         priority,
-        component: component as SlotComponent
+        component: component as SlotComponent,
+        ...(composeSlotProps(rawOptions) ?? {})
       })
       options.trackDisposable?.(dispose)
       return dispose

@@ -58,6 +58,17 @@ export const SLOTS = {
     kind: 'list',
     dsh: 'plugins.bundle.config',
     description: '插件中心里的配置区'
+  },
+  /**
+   * 左侧栏最底部一条（dsh 的 `SIDEBAR_FOOTER_ACTION_SLOT`）。
+   *
+   * 市场里「纯浏览器」的 ui 套件（如会话 ID 面板）就挂这里：它们先 `slots.inject`
+   * 探一下，探不到就整块不画 —— 座位不存在等于功能没装。
+   */
+  'sidebar.footer': {
+    kind: 'list',
+    dsh: 'sidebar.footer.action',
+    description: '左侧栏底部动作条'
   }
 } as const satisfies Record<string, SlotSpec>
 
@@ -76,6 +87,14 @@ export interface SlotEntry {
   component: SlotComponent
   /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
   seq: number
+  /**
+   * 渲染前现算的 props（T-393 刀 3）。
+   *
+   * dsh 的 `slots.register({ name, id, locale, inject }, Comp)` 里那两项是**宿主该履行的契约**：
+   * 组件拿到的 `props` 得是 `{ ...inject(), t }` —— `inject()` 给数据，`t` 是 `locale` 命名空间的翻译。
+   * 我们不存快照、只存这个算式：`inject()` 每次渲染重算，跟着插件自己的节奏走。
+   */
+  composeProps?: () => Record<string, unknown>
 }
 
 export interface SlotRegistration {
@@ -84,6 +103,7 @@ export interface SlotRegistration {
   /** 缺省 0（内置档）。插件项由 guard 分配，从 1 起。 */
   priority?: number
   component: SlotComponent
+  composeProps?: () => Record<string, unknown>
 }
 
 export function isSlotName(name: string): name is SlotName {
@@ -167,7 +187,8 @@ export function createSlotRegistry(): SlotRegistry {
         pluginId: registration.pluginId,
         priority: registration.priority ?? 0,
         component: registration.component,
-        seq
+        seq,
+        ...(registration.composeProps ? { composeProps: registration.composeProps } : {})
       }
       const bucket = entries.get(entry.name) ?? []
       bucket.push(entry)

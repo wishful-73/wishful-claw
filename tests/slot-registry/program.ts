@@ -44,7 +44,8 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'plugins.bundle.config',
     'settings.section',
     'shell.overlay',
-    'sidebar'
+    'sidebar',
+    'sidebar.footer'
   ])
   assert.equal(SLOTS.sidebar.kind, 'single')
   assert.equal(SLOTS['chat.frame'].kind, 'single')
@@ -54,6 +55,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
   assert.equal(SLOTS['composer.input.left'].kind, 'list')
   assert.equal(SLOTS['settings.section'].kind, 'list')
   assert.equal(SLOTS['plugins.bundle.config'].kind, 'list')
+  // T-393 刀 3：市场 ui 套件（会话 ID 面板）挂的座位；它与其他条一样是 list。
+  assert.equal(SLOTS['sidebar.footer'].kind, 'list')
+  assert.equal(SLOTS['sidebar.footer'].dsh, 'sidebar.footer.action')
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {

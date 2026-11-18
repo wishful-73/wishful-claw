@@ -5,6 +5,24 @@
 
 ---
 
+## 20:05 T-393 刀 3：一条市场插件真画进我们的侧栏了
+
+装了 `@linxin666/dsh-client-ui-session-id`（市场「会话 ID」，纯浏览器、只读），
+**装完不重启**，它自己画在左侧栏底部：图标按钮 → 点开是搜索框 / 会话列表 / 「当前」标记 /
+完整 ID / 复制按钮，样式也是它自带的 CSS module。
+
+三处真缺口（都是红条与分类器告诉我们的，不是猜的）：
+
+1. **`sessions` 服务**：只做 `list` 一个 SnapshotStore（照 `SessionListState`），
+   数据源是聊天 store，活动会话记 `retainedBy.mainView = 1`；二十来项 `ISessions` 一项不假装。
+   按签名去重 —— 否则流式帧会把插件按帧重渲染。
+2. **`sidebar.footer.action` 座位**：座位表加 `sidebar.footer`，落点是侧栏底部设置按钮上方。
+3. **组件 props**：`slots.register({ inject, locale })` 以前收下就扔了，于是组件里 `t(...)` 是 undefined，
+   整块崩成「t is not a function」。现在 `SlotEntry.composeProps()` 渲染期现算 `{ ...inject(), t }`。
+
+分类也跟着变了：同一条插件从 `needs-missing-service ['sessions']` → `client-only`。
+单测 4/4（`test:dsh-sessions`）。
+
 ## 19:20 T-393 刀 1：市场卡片能说出「它缺哪一半」
 
 以前只有执行后才知道（`$mount` 抛错落日志）；现在拿到产物源码、**求值之前**就分三档：

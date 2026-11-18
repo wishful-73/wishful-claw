@@ -33,10 +33,26 @@ import * as ReactDom from 'react-dom'
 import * as ReactDomClient from 'react-dom/client'
 import * as JsxRuntime from 'react/jsx-runtime'
 import { createDshLocale, createDshRemoteStub, type DshLocaleService } from './dsh-client-services'
+import { createDshSessions, type DshSessionsInput, type DshSessionsService } from './dsh-sessions-service'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
 let sharedLocale: DshLocaleService | null = null
+let sharedSessions: DshSessionsService | null = null
+/**
+ * `sessions` 的数据源由**应用层注入**，不由本模块自己 import store（T-393 刀 3）。
+ *
+ * 尝试过直接在 `sharedDshServices` 里 `useChatStore.getState()`：单测/工具脚本一 bundle
+ * 就把整个聊天 store 拖进来（`@shared/messagepack/binary-ipc` 之类的 alias 在测试侧不存在）——
+ * 插件加载层不该为此绑定渲染层的整张图。
+ */
+let sessionsSource: DshSessionsInput | null = null
+
+/** 由 `App.tsx` 在启动时调用一次：把「会话列表从哪读」交给服务层。 */
+export function provideDshSessions(input: DshSessionsInput): void {
+  sessionsSource = input
+  sharedSessions = null
+}
 
 /** 这个源码是不是 dsh 的 `__ModuleLoader__.load(...)` 产物。 */
 export function usesDshModuleLoader(source: string): boolean {
@@ -82,12 +98,29 @@ export function resetDshClientRuntime(): void {
   sharedHost = null
   sharedTable = null
   sharedLocale = null
+  sharedSessions = null
+  sessionsSource = null
 }
 
 /** 渲染层唯一的 locale 服务（插件注册的字典要跨插件共享，不能各拿一份）。 */
 export function sharedDshLocale(): DshLocaleService {
   if (sharedLocale === null) sharedLocale = createDshLocale()
   return sharedLocale
+}
+
+/**
+ * `sessions` 服务（T-393 刀 3）—— 数据源由应用层注入。
+ *
+ * 只在第一次被要时建，之后共用一份：插件之间共享同一套 `list` 快照，
+ * 各自 `subscribe` 各自收通知（服务内部按签名去重，流式帧不会把它们按帧重渲染）。
+ *
+ * 没注入时返回 `null`（= 壳没这服务）：插件 `inject` 了就会停在自己的依赖检查上，
+ * 分类器也会如实报 `needs-missing-service`。
+ */
+function sharedDshSessions(): DshSessionsService | null {
+  if (sessionsSource === null) return null
+  if (sharedSessions === null) sharedSessions = createDshSessions(sessionsSource)
+  return sharedSessions
 }
 
 /**
@@ -99,9 +132,11 @@ export function sharedDshLocale(): DshLocaleService {
  * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
  */
 export function sharedDshServices(): Record<string, unknown> {
+  const sessions = sharedDshSessions()
   return {
     locale: sharedDshLocale(),
-    remote: createDshRemoteStub()
+    remote: createDshRemoteStub(),
+    ...(sessions === null ? {} : { sessions })
   }
 }
 

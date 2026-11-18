@@ -43,9 +43,26 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { getAgentStreamReceiver } from '@renderer/lib/ipc/agent-stream-receiver'
 import { useActivityStore } from '@renderer/stores/activity-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { useChatStore } from '@renderer/stores/chat-store'
+import { provideDshSessions } from '@renderer/lib/plugins/dsh-client-runtime'
 
 // Initialize provider store — ensures builtin presets exist
 initProviderStore()
+
+/**
+ * T-393 刀 3：把「会话列表从哪读」交给 dsh 插件服务层。
+ *
+ * 放在模块顶层而不是某个 effect 里：插件的座位会在**首屏**就挂上来，
+ * 晚一步注入就是「插件判自己缺服务」再也不会重判。
+ * 注入的是 thin bridge —— 服务层自己去防抖（按签名去重），不把 store 引进来。
+ */
+provideDshSessions({
+  read: () => {
+    const state = useChatStore.getState()
+    return { sessions: state.sessions, activeSessionId: state.activeSessionId }
+  },
+  subscribe: (listener) => useChatStore.subscribe(listener)
+})
 
 /**
  * 设置页崩掉时的兜底（T-167）。

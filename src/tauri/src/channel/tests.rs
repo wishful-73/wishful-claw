@@ -269,3 +269,22 @@
         assert!(is_channel_tool("plugin:weixin:login-start"));
         assert!(is_channel_tool("plugin:weixin:login-wait"));
     }
+
+    /// 回归闸：`is_extension_js_channel` 得认两种写法（T-389）。
+    ///
+    /// 渲染层里安装那三条写巧号、浏览器半加载写斜杠（`client-plugin-boot.ts:51`）。
+    /// 只判巧号时斜杠形态会落到兜底：被猜成同名方法发给 worker，
+    /// worker 零注册，报「壳侧没有实现」—— 而 sidecar 里真的登记了。
+    #[test]
+    fn is_extension_js_channel_accepts_both_colon_and_slash() {
+        // ① 安装三条：巧号
+        assert!(is_extension_js_channel("extension-js:install-from-spec"));
+        assert!(is_extension_js_channel("extension-js:install-cancel"));
+        // ② 运行时三条：紧接的斜杠写法也得认
+        assert!(is_extension_js_channel("extension-js/client-bundle"));
+        assert!(is_extension_js_channel("extension-js/list-tools"));
+        // ③ 不能把别的域吃进来
+        for channel in ["extension:list", "plugin:list", "plugin:feishu:send-image", "extension-jsx/a"] {
+            assert!(!is_extension_js_channel(channel), "{channel} 不属于扩展 JS 域");
+        }
+    }

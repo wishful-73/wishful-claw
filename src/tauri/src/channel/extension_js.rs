@@ -26,8 +26,20 @@ use crate::worker::Worker;
 ///
 /// 与 `plugin:*` 同一规则：通道名冒号换斜杠（`extension-js/list-tools`），
 /// sidecar 方法表一律用斜杠。
+///
+/// ## 两种写法都认（T-389）
+///
+/// 渲染层把这两条域内的通道写成了两种形态：安装那三条用冒号
+/// （`extension-js:install-from-spec`），而 T-391 的浏览器半加载用斜杠
+/// （`client-plugin-boot.ts:51` 的 `extension-js/client-bundle`）。
+/// 只判冒号时斜杠形态会落到兜底，被猜成同名方法发给 worker ——
+/// worker 零注册，报「壳侧没有实现」，而 sidecar 里其实早就登记了。
+/// 症状就是启动即刷三条 `兜底猜错 extension-js/client-bundle`。
+///
+/// 判宽不是偷懒：这条域的下游本来就把冒号换成斜杠，两种写法在
+/// [`runtime_extension_js_tool`] 里会归一到同一个方法名。
 pub(crate) fn is_extension_js_channel(channel: &str) -> bool {
-    channel.starts_with("extension-js:")
+    channel.starts_with("extension-js:") || channel.starts_with("extension-js/")
 }
 
 /// 转发 `extension-js:*` 给 sidecar。

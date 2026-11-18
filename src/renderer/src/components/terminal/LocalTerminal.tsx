@@ -226,13 +226,27 @@ export function LocalTerminal({
           id: terminalId
         })) as TerminalSnapshotResult | undefined
         if (disposed) return
-        const snapshot = Array.isArray(result?.session?.buffer) ? result.session.buffer : []
+        // T-378 刀 3：host 对「会话不存在」回的是**正常 resolve** 的
+        // `{ success: false, error: 'Terminal not found' }`（`terminal-handlers.ts:882`），
+        // 不是抛异常。以前这里只取 `result?.session?.buffer`，拿不到就当空数组，
+        // 既不判错也不标死 —— sidecar 换了一条命之后，点开旧 tab 就是
+        // 「一片空白 + 绿点」。那不是没输出，是会话根本不存在。
+        if (result?.success === false || !result?.session) {
+          console.warn(
+            `[LocalTerminal] 会话已不存在（${terminalId}）：${result?.error ?? 'no session'}`
+          )
+          reportDeadSession()
+          return
+        }
+        const snapshot = Array.isArray(result.session.buffer) ? result.session.buffer : []
         snapshot
           .slice()
           .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
           .forEach((chunk) => writeChunk(chunk))
-      } catch {
-        // ignore terminal snapshot failures; live output listener remains active
+      } catch (error) {
+        // T-378 刀 3：不静默。IPC 本身断了同样是「这个会话没救了」，要能在日志里看见。
+        console.warn('[LocalTerminal] 读取终端快照失败:', error)
+        reportDeadSession()
       } finally {
         if (!disposed) {
           snapshotLoaded = true

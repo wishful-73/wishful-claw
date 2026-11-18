@@ -234,10 +234,21 @@ function App(): React.JSX.Element | null {
     )
     const unsubscribeRuntimeLifecycle = ipcClient.on('sidecar:lifecycle', (payload) => {
       const state = (payload as { state?: string } | undefined)?.state
-      if (state === 'reconnected') syncHydratedRuntimeSettings()
+      if (state === 'reconnected') {
+        syncHydratedRuntimeSettings()
+        // T-378 刀 2：sidecar 换了一条命，它认识哪些终端只有对一次账才知道。
+        // 不对账的话，旧 tab 会永远停在 running（幽灵选项卡），直到用户去敲一个键。
+        void useTerminalStore.getState().reconcileWithHost()
+      }
       // S-191: Worker 进程断了 ⇒ 它名下的子 agent 必然全停。把它们从「工作中」收敛为
       // aborted，否则不会有任何事件再来收敛，卡片（以及右侧面板计数）会一直挂着。
-      if (state === 'disconnected') useAgentStore.getState().abortOrphanedSubAgents()
+      if (state === 'disconnected') {
+        useAgentStore.getState().abortOrphanedSubAgents()
+        // T-378 刀 1：sidecar 名下的 pty 是它的子进程，进程没了 pty 全没，
+        // 而 `terminal:exit` 是 sidecar 自己发的 —— 没人补发。这里直接标死，
+        // 不等用户去敲一个键才变红。
+        useTerminalStore.getState().markAllDead()
+      }
     })
 
     // Pre-fetch tool definitions in background so first message doesn't wait

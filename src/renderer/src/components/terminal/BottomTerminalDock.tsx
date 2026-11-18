@@ -363,9 +363,22 @@ export function BottomTerminalDock({
                   <AgentSshTerminal connectionName={tab.connectionName} />
                 </Suspense>
               ) : tab.status === 'running' ? (
-                <Suspense fallback={null}>
-                  <LocalTerminal terminalId={tab.id} />
-                </Suspense>
+                <div className="relative h-full">
+                  <Suspense fallback={null}>
+                    <LocalTerminal terminalId={tab.id} />
+                  </Suspense>
+                  {/* T-378 刀 4：pty 已经没了，但历史输出还在 xterm 里 ——
+                      T-359 有意不把内容区换成占位符，否则用户看不到死之前的输出了。
+                      所以这里只压一条细提示：既留住历史，又不让人对着一个
+                      「敲什么都没反应的黑屏」猜。幽灵 tab（从未取到快照）看到的也是它。 */}
+                  {tab.dead && (
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 dark:text-red-400">
+                      {t('terminal.sessionEnded', {
+                        defaultValue: 'This terminal session has ended — the shell process is gone.'
+                      })}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
                   {tab.status === 'error' ? (

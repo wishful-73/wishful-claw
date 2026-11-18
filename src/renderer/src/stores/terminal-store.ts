@@ -58,6 +58,24 @@ interface TerminalStore {
    */
   markTabDead: (id: string) => void
 
+  /**
+   * T-378 刀 1：sidecar 断了 ⇒ 它名下的 pty 全部已经没了。
+   *
+   * `terminal:exit` 是 sidecar 自己在 pty 关闭时发的，**进程被杀就没人补发** ——
+   * 原来只能靠用户敲键盘触发一次失败的 input 才变红，不敲就永远绿着。
+   * sidecar 断开的信号是壳亲口告诉我们的，比「敲一下试试」可靠得多。
+   */
+  markAllDead: () => void
+
+  /**
+   * T-378 刀 2：sidecar 重连后与 host 对一次账。
+   *
+   * 会话真身只在 sidecar 内存（`terminal-handlers.ts` 的 `terminalSessions`），
+   * 换了一条命之后 host 只认识自己新建的那些。对不上的一律标死；
+   * `local-agent` 按 S-154 直接关（与 `_onExit` 同一套判据）。
+   */
+  reconcileWithHost: () => Promise<void>
+
   /** Create or reuse an SSH agent observation tab for a session */
   ensureSshAgentTab: (sessionId: string, projectId?: string | null, connectionName?: string) => void
   /** Check if an agent tab exists for a session */
@@ -202,6 +220,90 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, dead: true } : t))
     }))
+  },
+
+  markAllDead: () => {
+    // 只标 pty 类。`ssh-agent` 的内容来自 `SSH_EXEC_OUTPUT`（每次 exec 重新灌），
+    // 不是一条会随着 sidecar 消失而「死掉」的会话；标死会让下一次 exec 的
+    // 输出落在一个红着的 tab 上，反而误导。
+    const targets = get().tabs.filter((tab) => tab.kind !== 'ssh-agent' && !tab.dead)
+    if (targets.length === 0) return
+    const ids = new Set(targets.map((tab) => tab.id))
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (ids.has(tab.id) ? { ...tab, dead: true } : tab))
+    }))
+    console.warn(
+      `[terminal-store] sidecar 断开，${ids.size} 个终端会话标记为已终止（pty 随 sidecar 一起没了）`
+    )
+  },
+
+  reconcileWithHost: async () => {
+    let liveIds: Set<string>
+    try {
+      const result = await ipcClient.invoke(IPC.TERMINAL_LIST)
+      const records = Array.isArray(result) ? result : []
+      liveIds = new Set(
+        records
+          .map((record) => (record as { id?: string } | null)?.id)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+      )
+    } catch (error) {
+      // 对账失败不能顺手把 tab 全标死 —— 那会把「问不到」当成「全死了」，
+      // 用户会看到满屏红点却什么都还能用。宁可这一轮不做事。
+      console.warn('[terminal-store] 与 host 对账失败，本轮跳过:', error)
+      return
+    }
+
+    let tabs = get().tabs
+    let activeTabId = get().activeTabId
+    let markedDead = 0
+    const closedTabs: TerminalTab[] = []
+
+    for (const tab of get().tabs) {
+      // ssh-agent 同上：不是 pty 会话，host 的 terminal:list 里本来就没有它。
+      if (tab.kind === 'ssh-agent') continue
+      if (liveIds.has(tab.id)) continue
+
+      const sameId = tabs.filter((item) => item.id === tab.id)
+      if (sameId.length === 0) continue
+
+      if (shouldCloseTabsOnExit(sameId.map((item) => item.kind))) {
+        const removed = removeTabAndPickActive(tabs, tab.id, activeTabId)
+        tabs = removed.tabs
+        activeTabId = removed.activeTabId
+        closedTabs.push(tab)
+        continue
+      }
+
+      if (!tab.dead) markedDead += 1
+      tabs = tabs.map((item) => (item.id === tab.id ? { ...item, dead: true } : item))
+    }
+
+    if (closedTabs.length === 0 && markedDead === 0) return
+    set({ tabs, activeTabId })
+
+    // 和 `_onExit` 同一条约束：某会话的最后一个 tab 被对账关掉时，停靠栏一并收起，
+    // 否则空停靠栏会自己新建一个终端，用户看到「死 tab 消失 → 冒出个空白终端」。
+    // 只处理**被关 tab 所属的会话**，不要扫全部会话 —— 那会顺手收掉用户刚打开的停靠栏。
+    if (closedTabs.length > 0) {
+      const ui = useUIStore.getState()
+      const affected = new Set(
+        closedTabs
+          .map((tab) => tab.sessionId)
+          .filter((sessionId): sessionId is string => typeof sessionId === 'string')
+      )
+      for (const sessionId of affected) {
+        if (!ui.isBottomTerminalDockOpen(sessionId)) continue
+        if (countTabsForSession(tabs, sessionId) === 0) {
+          ui.setBottomTerminalDockOpen(sessionId, false)
+        }
+      }
+    }
+
+    console.warn(
+      `[terminal-store] sidecar 重连后对账：host 有 ${liveIds.size} 个会话，` +
+        `标死 ${markedDead} 个、关闭 ${closedTabs.length} 个`
+    )
   },
 
   ensureSshAgentTab: (sessionId, projectId, connectionName) => {

@@ -63,8 +63,22 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
 
     const tools: ToolEntry[] = []
     const errors: { extensionId: string; error: string }[] = []
+    // T-385：`errors` 只说得清「不能用」，说不清「在等什么」。
+    // 把三档状态一并回传，面板才能把「等依赖」和「真坏了」分开展示。
+    const states: {
+      extensionId: string
+      status: 'ready' | 'waiting' | 'failed'
+      waitingFor: string[]
+      error: string | null
+    }[] = []
     for (const id of ids) {
       const state = await ensureRuntime(id)
+      states.push({
+        extensionId: id,
+        status: state.status,
+        waitingFor: [...state.waitingFor],
+        error: state.error
+      })
       // 没有 cordis 工具的扩展（纯 UI / 纯 http）是正常情况，不进 errors。
       if (state.error) {
         errors.push({ extensionId: id, error: state.error })
@@ -82,7 +96,13 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     }
     // T-367：片段跟 `tools` 一起回，不另开一条 handler ——
     // 消费者要的就是「这个扩展装了之后能给我什么」，分两次拿迟早一边漏、一边陈旧。
-    return { success: true, tools, errors, sections: await promptSections(onlyId || undefined) }
+    return {
+      success: true,
+      tools,
+      errors,
+      states,
+      sections: await promptSections(onlyId || undefined)
+    }
   },
 
   /**

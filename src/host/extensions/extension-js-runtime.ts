@@ -30,15 +30,21 @@
  * 这不是偷懒，是如实：把 dsh 的会话事件模型整个接过来是另一个量级的活。此处不装无事。
  */
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { isAbsolute, join, resolve } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
+import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
+import {
+  pendingServices,
+  resolveRuntimeStatus,
+  type ExtensionRuntimeStatus
+} from './extension-runtime-status'
+
+export type { ExtensionRuntimeStatus }
 
 const EXTENSIONS_DIR = 'extensions'
-const MANIFEST_FILE = 'extension.json'
 const CORDIS_PACKAGE = '@deepseek-ai/cordis'
 
 /**
@@ -70,6 +76,9 @@ interface ContextLike {
   plugin: (mod: unknown, config?: unknown) => Promise<FiberLike>
 }
 
+/**
+ * 扩展的运行快照。状态与缺谁的口径在 `extension-runtime-status.ts`，这里只负责装。
+ */
 interface RuntimeState {
   id: string
   /** 清单里的显示名。面板要能用它分组，不然只能看到一串 id。 */
@@ -81,6 +90,15 @@ interface RuntimeState {
   loadedAt: number
   /** 加载失败的原因。留在状态里而不是抛掉 —— 面板要能显示「这个插件为什么没用起来」。 */
   error: string | null
+  status: ExtensionRuntimeStatus
+  /** `waiting` 时缺的服务名。空数组表示不缺。 */
+  waitingFor: string[]
+  /** 装载时收到的工具声明（闭包存活）。服务后到时重扫它才能把工具补进 `tools`。 */
+  harvested: HarvestedTool[]
+  /** 宿主提供了哪些服务，重判时还要用。 */
+  provided: string[]
+  /** 实际 import 过的包名，重判时要拼同一套文案。 */
+  packages: string[]
 }
 
 const runtimes = new Map<string, RuntimeState>()
@@ -97,100 +115,48 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-const FIBER_PENDING = 0
-
-/**
- * T-368：算出「插件声明要、但宿主没提供」的服务名。
- *
- * cordis 在 inject 缺服务时不抛 —— `await ctx.plugin()` 正常返回，fiber 停在 pending，
- * 于是不报错、不出工具、`errors` 也空，外观与「这插件本来就没工具」一模一样。
- *
- * 判据故意收窄成「pending **且** 找得出缺失项」：将来 cordis 添了别的状态值，
- * 这里不会跟着误报；而 inject 写成对象形态（`{fs: null}`，dsh-tool-fs 就是）也认得。
- */
-function pendingServices(fiber: unknown, provided: readonly string[]): string[] {
-  const target = fiber as { state?: unknown; inject?: unknown } | null | undefined
-  if (target?.state !== FIBER_PENDING) return []
-  const inject = target.inject
-  const names = Array.isArray(inject)
-    ? inject.filter((name): name is string => typeof name === 'string')
-    : inject && typeof inject === 'object'
-      ? Object.keys(inject)
-      : []
-  return names.filter((name) => !provided.includes(name))
+/** 把声明里的工具收进 `state.tools`。服务后到时重扮也走这里，只有一份映射逻辑。 */
+function syncTools(state: RuntimeState, harvested: readonly HarvestedTool[]): void {
+  for (const tool of harvested) {
+    if (!tool?.name) continue
+    state.tools.set(tool.name, {
+      name: tool.name,
+      description: tool.description ?? tool.name,
+      inputSchema: toInputSchema(tool as unknown as Record<string, unknown>),
+      execute: tool.execute
+    })
+  }
 }
 
 /**
- * 从扩展目录解析裸包名。
+ * T-385：「等依赖」是可恢复的，就不能把首次快照当终身判。
  *
- * `createRequire` 挂在扩展目录下的一个假文件上，所以解析起点就是扩展自己 ——
- * 它 `npm i` 装的依赖能被找到，仓里的依赖不会被误用。
+ * 服务由另一个插件提供时，cordis 会把 pending 的 fiber 自己拉起来 —— 工具注册回调也会跑，
+ * 但那是写进闭包里的数组，`state.tools` 不会自己多出一行。所以每次问状态先重判一次：
+ * 还在等就只刷新 `waitingFor`，等到了就把工具补上、转 `ready`。
+ * 不新开轮询 —— 重判挂在 `ensureRuntime` 的缓存分支上，谁问谁触发。
  */
-function resolveFrom(dir: string, spec: string): string {
-  const require = createRequire(join(dir, '__wishful_resolve.cjs'))
-  return require.resolve(spec)
+function reevaluate(state: RuntimeState): void {
+  if (state.status !== 'waiting') return
+  const still: string[] = []
+  for (const fiber of state.fibers) still.push(...pendingServices(fiber, state.provided))
+  if (still.length > 0) {
+    state.waitingFor = [...new Set(still)]
+    return
+  }
+  syncTools(state, state.harvested)
+  const classified = resolveRuntimeStatus({
+    failure: null,
+    waitingFor: [],
+    provided: state.provided,
+    loadedPackages: state.packages,
+    toolCount: state.tools.size
+  })
+  state.status = classified.status
+  state.waitingFor = []
+  state.error = classified.error
 }
 
-/** 相对路径（`./adapter.mjs`）按扩展目录解析，裸包名走 node_modules。 */
-function resolveModule(dir: string, spec: string): string {
-  if (spec.startsWith('.') || isAbsolute(spec)) {
-    const target = isAbsolute(spec) ? spec : resolve(dir, spec)
-    if (!existsSync(target)) {
-      throw new Error(`模块不存在：${target}`)
-    }
-    return target
-  }
-  return resolveFrom(dir, spec)
-}
-
-function readManifest(dir: string): Record<string, unknown> {
-  const file = join(dir, MANIFEST_FILE)
-  if (!existsSync(file)) {
-    throw new Error(`扩展清单缺失：${file}`)
-  }
-  // T-369：记事本「另存为 UTF-8」、PowerShell 5.1 的 Set-Content -Encoding UTF8 都会写 BOM，
-  // 而 JSON.parse 不跳 BOM。只跳这一个已知前缀，其余语法错仍要如实报。
-  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  const parsed: unknown = JSON.parse(text)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${MANIFEST_FILE} 必须是对象`)
-  }
-  return parsed as Record<string, unknown>
-}
-
-function manifestTools(manifest: Record<string, unknown>): Record<string, unknown>[] {
-  const tools = manifest.tools
-  if (!Array.isArray(tools)) return []
-  return tools.filter(
-    (item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item)
-  )
-}
-
-/**
- * 执行上下文的桩。
- *
- * `signal` 给一个永不取消的信号：dsh 的 `execute` 普遍 `exec.signal` 传给下游，
- * 缺了会 TypeError。真正的取消要等我们把壳的 abort 接进来，届时在这里换成真信号。
- */
-function createExec(): unknown {
-  return {
-    agent: {
-      session: {
-        // 写进空气 —— 见文件头「桩的边界」。
-        append: (): void => undefined
-      }
-    },
-    signal: new AbortController().signal
-  }
-}
-
-function toInputSchema(tool: Record<string, unknown>): Record<string, unknown> {
-  const parameters = tool.parameters
-  if (parameters && typeof parameters === 'object' && !Array.isArray(parameters)) {
-    return parameters as Record<string, unknown>
-  }
-  return { type: 'object', properties: {} }
-}
 
 /**
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
@@ -198,7 +164,11 @@ function toInputSchema(tool: Record<string, unknown>): Record<string, unknown> {
  */
 export async function ensureRuntime(id: string): Promise<RuntimeState> {
   const cached = runtimes.get(id)
-  if (cached) return cached
+  if (cached) {
+    // T-385：缓存不是定论。上一个快照里还在等的服务，可能已经被后装的插件提供了。
+    reevaluate(cached)
+    return cached
+  }
 
   const dir = extensionDirectory(id)
   const state: RuntimeState = {
@@ -209,7 +179,12 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     sections: [],
     fibers: [],
     loadedAt: Date.now(),
-    error: null
+    error: null,
+    status: 'ready',
+    waitingFor: [],
+    harvested: [],
+    provided: [],
+    packages: []
   }
   runtimes.set(id, state)
 
@@ -221,6 +196,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     }
   } catch (error) {
     state.error = errorMessage(error)
+    state.status = 'failed'
     return state
   }
 
@@ -231,7 +207,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   }
 
   try {
-    const cordisEntry = resolveFrom(dir, CORDIS_PACKAGE)
+    const cordisEntry = resolveModule(dir, CORDIS_PACKAGE)
     const cordis: unknown = await import(pathToFileURL(cordisEntry).href)
     const Context = (cordis as { Context?: unknown }).Context
     if (typeof Context !== 'function') {
@@ -245,11 +221,12 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       }
     })
 
-    const harvested: HarvestedTool[] = []
+    const harvested = state.harvested // 与服务后到时的重扮共用同一个数组
     // 宿主实际提供的服务名。T-368：cordis 的 inject 缺服务时不报错、只停在 pending，
     // 所以错误信息要靠这张表算差集 —— 将来加服务（比如裁定点 2 的带沙箱 fs）
     // 只需在下面 provide 处添一行，报错文案自动跟上，不用维护第二张清单。
     const provided = ['tools', 'sessionProjections', 'systemPrompt']
+    state.provided = [...provided]
     ctx.provide('tools', {
       register: (definition: unknown): (() => void) => {
         harvested.push(definition as HarvestedTool)
@@ -267,6 +244,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
     const loadedModules = new Set<string>()
+    // T-385：缺服务不再当场认定失败 —— 服务可能稍后由别的插件提供。
+    // 先记账，循环走完再统一分级，不然第一个缺依赖的包会把后面的包一起掐掉。
+    const waitingFor: string[] = []
     for (const tool of cordisTools) {
       const spec =
         typeof tool.package === 'string' && tool.package.trim()
@@ -287,40 +267,67 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       if (fiber && typeof fiber.dispose === 'function') state.fibers.push(fiber)
       // T-368：inject 的服务不齐时 cordis 不抛，`await ctx.plugin()` 正常返回，
       // fiber 停在 pending（实测 state === 0，服务齐全时为 2）。
-      // 不抢上游的语义（服务可能稍后才到），只把「等不到」如实转述 —— 否则
+      // 不抢上游的语义（服务可能稍后才到），只把「等不到」如实记下来 —— 否则
       // 不报错、不出工具、errors 也空，外观与「这个插件本来就没工具」一模一样。
+      //
+      // T-385：不再 `return state`（那会让等待中的插件连已经收到的工具都丢掉），
+      // 改记进 waitingFor，状态标成 `waiting` + 列出缺谁。
       const pending = pendingServices(fiber, provided)
       if (pending.length > 0) {
-        state.error = `插件 ${spec} 依赖未提供的服务：${pending.join(', ')}（宿主只提供 ${provided.join('/')}）`
-        process.stderr.write(`[extension] ${id} 加载失败: ${state.error}\n`)
-        return state
+        waitingFor.push(...pending)
+        process.stderr.write(
+          `[extension] ${id} 等待服务：${pending.join(', ')}（${spec}）\n`
+        )
+        continue
       }
       logInfo('main', `[extension] ${id} 载入 ${spec}，累计收割 ${harvested.length} 个工具`)
     }
 
-    // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。
-    // 与上面的 pending 分开报：一个是「缺服务」，一个是「装了但没东西」，用户看到的处置不一样。
-    if (harvested.length === 0) {
-      state.error = `插件 ${[...loadedModules].join(', ')} 加载成功但没注册任何工具`
-      process.stderr.write(`[extension] ${id} 加载失败: ${state.error}\n`)
-      return state
-    }
+    syncTools(state, harvested)
 
-    for (const tool of harvested) {
-      if (!tool?.name) continue
-      state.tools.set(tool.name, {
-        name: tool.name,
-        description: tool.description ?? tool.name,
-        inputSchema: toInputSchema(tool as unknown as Record<string, unknown>),
-        execute: tool.execute
-      })
+    // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。
+    // 与 pending 分开报：一个是「缺服务」，一个是「装了但没东西」，用户看到的处置不一样。
+    state.packages = [...loadedModules]
+    const classified = resolveRuntimeStatus({
+      failure: null,
+      waitingFor,
+      provided,
+      loadedPackages: [...loadedModules],
+      toolCount: state.tools.size
+    })
+    state.status = classified.status
+    state.waitingFor = [...new Set(waitingFor)]
+    state.error = classified.error
+    if (classified.error) {
+      process.stderr.write(`[extension] ${id} 不可用: ${classified.error}\n`)
     }
   } catch (error) {
     state.error = errorMessage(error)
+    state.status = 'failed'
     process.stderr.write(`[extension] ${id} 加载失败: ${state.error}\n`)
   }
 
   return state
+}
+
+/** 面板/市场需要的快照：是不是能用、不能用是在等谁。`execute` 不出。 */
+export async function runtimeStatus(id: string): Promise<{
+  id: string
+  name: string
+  status: ExtensionRuntimeStatus
+  waitingFor: string[]
+  error: string | null
+  toolCount: number
+}> {
+  const state = await ensureRuntime(id)
+  return {
+    id: state.id,
+    name: state.name,
+    status: state.status,
+    waitingFor: [...state.waitingFor],
+    error: state.error,
+    toolCount: state.tools.size
+  }
 }
 
 /** 只回可序列化的快照，`execute` 不下发（函数过不了 IPC）。 */

@@ -19,6 +19,8 @@
  */
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
+import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
+import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import { createStyleSeat, evaluateClientHalf, type ClientHostBridge } from './client-runner'
 import { guardContext, type SlotSeat, type ThemeSeat } from './guard'
 
@@ -31,8 +33,10 @@ export interface ClientPluginLoadInput {
   styles: PluginStyleRegistry
   /** 主题座位（T-383 runtime 的 overrideTokens）。 */
   theme?: ThemeSeat
-  /** 插槽座位（T-386 提供）。 */
+  /** 插槽座位（T-386）。不传就用全局注册表自建 —— 卸载时同样按 pluginId 收。 */
   slots?: SlotSeat
+  /** 自定义注册表（测试用），与 `slots` 二选一。 */
+  slotRegistry?: SlotRegistry
   React?: unknown
   host?: ClientHostBridge
   timeoutMs?: number
@@ -61,11 +65,13 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const ledger: Array<{ slot: string; priority: number | undefined }> = []
   const themeDisposers: Array<() => void> = []
   const timerDisposers: Array<() => void> = []
+  const slots = input.slotRegistry ?? slotRegistry
 
   const fail = (reason: string): ClientPluginLoadOutcome => {
-    // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层。
+    // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层，也可能已经占过座。
     for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
     input.styles.disposeAll(pluginId)
+    disposePluginSlots(pluginId, slots)
     input.onFailure?.({ pluginId, reason })
     return { ok: false, pluginId, reason }
   }
@@ -102,6 +108,14 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
         ? evaluate.plugin.inject
         : []
 
+  const slotSeat: SlotSeat =
+    input.slots ??
+    createSlotSeat({
+      registry: slots,
+      pluginId,
+      trackDisposable: (dispose) => timerDisposers.push(dispose)
+    })
+
   const guarded = guardContext({
     pluginId,
     injected,
@@ -109,7 +123,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,
     theme,
-    slots: input.slots,
+    slots: slotSeat,
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
     ledger
@@ -134,6 +148,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       for (const dispose of [...themeDisposers, ...timerDisposers]) dispose()
       themeDisposers.length = 0
       input.styles.disposeAll(pluginId)
+      disposePluginSlots(pluginId, slots)
     }
   }
 }

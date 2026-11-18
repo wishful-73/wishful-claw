@@ -110,24 +110,37 @@ export function installTargetDir(id: string, deps: InstallDeps = defaultDeps): s
 export function resolveNpmCommand(
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
-  resourcesDir?: string
+  resourcesDir?: string,
+  pathEnv: string = process.env.PATH ?? process.env.Path ?? ''
 ): { command: string; prefixArgs: string[] } | null {
   const bundled = resourcesDir === undefined ? undefined : join(resourcesDir, 'npm', 'bin', 'npm-cli.js')
   if (bundled !== undefined && exists(bundled)) {
     return { command: process.execPath, prefixArgs: [bundled] }
   }
   const name = platform === 'win32' ? 'npm.cmd' : 'npm'
-  const path = process.env.PATH ?? process.env.Path ?? ''
-  const seen = path.split(platform === 'win32' ? ';' : ':').filter(Boolean)
+  const seen = pathEnv.split(platform === 'win32' ? ';' : ':').filter(Boolean)
   for (const dir of seen) {
     const candidate = join(dir, name)
-    if (exists(candidate)) return { command: candidate, prefixArgs: [] }
+    if (!exists(candidate)) continue
+    // Windows 的 `npm.cmd` 是批处理，不是一个可执行映像：Node 直接 spawn 会 EINVAL，
+    // 而实测这条兜底就是它 —— dev 下 `resourcesPath` 指向 `target\debug`（没有随包 npm），
+    // 正式包的 `resources` 里也没有，于是每次都落到系统 npm.cmd 上装不动。
+    // 同一个 npm 自己就有 js 入口：改跑 `node npm-cli.js`，不用 shell、不用转义参数。
+    if (platform === 'win32') {
+      const cli = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+      if (exists(cli)) return { command: process.execPath, prefixArgs: [cli] }
+    }
+    return { command: candidate, prefixArgs: [] }
   }
   return null
 }
 
 /**
- * `npm install` 的参数：装进指定目录，不写全局、不嫌吵、要人读得懂的日志级别。
+ * `npm install` 的参数：不写全局、不嫌吵、要人读得懂的日志级别。
+ *
+ * **不带 `--prefix`**：实测（npm 11）`--prefix <dir>` 在 cwd 不是项目时只把
+ * lock 写到 dir、包一个不落地，还退 0 —— 于是卡在「包里没有 package.json」。
+ * 装到哪个目录交给 spawn 的 `cwd`（与 dsh 的 `pnpm add` 同一种做法）。
  *
  * `--legacy-peer-deps` 不是保险丝，是必需品：dsh 生态的包彼此把 cordis 钉在
  * 不同的次版本上（市场插件要 `~4.0.4`，它 peer 依赖的 dsh-agent 要 `~4.1.0`），
@@ -135,12 +148,10 @@ export function resolveNpmCommand(
  * 秒失败、加这个开关后 5 秒装完 173 个包。dsh 自己用 pnpm（peer 默认宽松），
  * 所以它那边从不撞这堵墙。
  */
-export function buildInstallArgs(spec: ParsedInstallSpec, dir: string): string[] {
+export function buildInstallArgs(spec: ParsedInstallSpec): string[] {
   return [
     'install',
     spec.spec,
-    '--prefix',
-    dir,
     '--no-audit',
     '--no-fund',
     '--loglevel',
@@ -286,9 +297,10 @@ export async function startInstall(
   publish(run, 'installing', `正在安装 ${spec.spec}`, undefined, deps)
   logInfo('ipc', `extension-install start ${requestId} ${spec.kind} ${spec.spec} → ${dir}`)
 
-  const args = [...npm.prefixArgs, ...buildInstallArgs(spec, dir)]
+  const args = [...npm.prefixArgs, ...buildInstallArgs(spec)]
   const child = deps.spawn(npm.command, args, {
-    cwd: deps.extensionsRootDir(),
+    // 装到哪个目录就站在哪个目录：`--prefix` 在 npm 11 上不会把包落下（只写 lock）。
+    cwd: dir,
     env: { ...process.env, npm_config_yes: 'true' },
     windowsHide: true
   }) as ChildProcessWithoutNullStreams

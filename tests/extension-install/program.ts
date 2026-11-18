@@ -95,15 +95,16 @@ const phases = (events: Array<{ channel: string; payload: unknown }>): string[] 
     .filter((e) => e.channel === 'extension:install-progress')
     .map((e) => (e.payload as InstallProgress).phase)
 
-test('参数：spec 与 --prefix 都在，且不写全局', () => {
-  const args = buildInstallArgs(parseInstallSpec('dsh-todo@0.2.0'), 'D:\\ext\\dsh-todo')
+test('参数：spec 在第一段，不带 --prefix（装到哪由 cwd 决定），且不写全局', () => {
+  const args = buildInstallArgs(parseInstallSpec('dsh-todo@0.2.0'))
   assert.deepEqual(args.slice(0, 2), ['install', 'dsh-todo@0.2.0'])
-  assert.equal(args[args.indexOf('--prefix') + 1], 'D:\\ext\\dsh-todo')
+  // npm 11 上 `--prefix` 只把 lock 写到目标目录、包一个不落地（还退 0）。
+  assert.ok(!args.includes('--prefix'))
   assert.ok(!args.includes('-g'))
 })
 
 test('参数：带 --legacy-peer-deps（dsh 生态 peer 版本互抑，npm 默认会 ERESOLVE）', () => {
-  const args = buildInstallArgs(parseInstallSpec('dsh-agent-plugins-market'), 'D:\\ext\\m')
+  const args = buildInstallArgs(parseInstallSpec('dsh-agent-plugins-market'))
   assert.ok(args.includes('--legacy-peer-deps'))
 })
 
@@ -123,6 +124,29 @@ test('npm 探测：随包的优先于系统的', () => {
   assert.ok(found !== null)
   assert.equal(found?.command, process.execPath)
   assert.deepEqual(found?.prefixArgs, [bundled])
+})
+
+test('npm 探测：win32 命中 npm.cmd 时改跑 node + npm-cli.js（.cmd 直接 spawn 是 EINVAL）', () => {
+  const dir = join('C:', 'nodejs')
+  const cmd = join(dir, 'npm.cmd')
+  const cli = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  const found = resolveNpmCommand('win32', (p) => p === cmd || p === cli, undefined, dir)
+  assert.ok(found !== null)
+  assert.equal(found?.command, process.execPath)
+  assert.deepEqual(found?.prefixArgs, [cli])
+})
+
+test('npm 探测：win32 只有 npm.cmd、没有 js 入口 —— 如实返回 .cmd，不假装能跑', () => {
+  const dir = join('C:', 'nodejs')
+  const found = resolveNpmCommand('win32', (p) => p === join(dir, 'npm.cmd'), undefined, dir)
+  assert.equal(found?.command, join(dir, 'npm.cmd'))
+})
+
+test('npm 探测：posix 上 npm 本身就是可执行文件，不改道', () => {
+  const dir = '/usr/local/bin'
+  const found = resolveNpmCommand('linux', (p) => p === join(dir, 'npm'), undefined, dir)
+  assert.equal(found?.command, join(dir, 'npm'))
+  assert.deepEqual(found?.prefixArgs, [])
 })
 
 test('成功：installing → applying → done，写完 extension.json', async () => {

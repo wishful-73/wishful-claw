@@ -27,8 +27,13 @@ import {
   type DshClientEvaluation
 } from '../plugins/dsh-client-runtime'
 import { createStyleSeat, evaluateClientHalf, type ClientHostBridge, type ClientPluginLike } from './client-runner'
-import { guardContext, type SlotSeat, type ThemeSeat } from './guard'
-import { createDshLifecycleSeat } from '../plugins/dsh-client-services'
+import {
+  guardContext,
+  type GuardEnvironment,
+  type SlotSeat,
+  type ThemeSeat
+} from './guard'
+import { createDshLifecycleSeat, type DshLifecycleSeat } from '../plugins/dsh-client-services'
 
 export interface ClientPluginLoadInput {
   /** 归属插件 id。求值、样式、主题层、日志全用它。 */
@@ -178,7 +183,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       trackDisposable: (dispose) => timerDisposers.push(dispose)
     })
 
-  const guarded = guardContext({
+  const guardBase: GuardEnvironment = {
     pluginId,
     injected,
     // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
@@ -189,13 +194,27 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     slots: slotSeat,
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
-    lifecycle: createDshLifecycleSeat({
-      resolve: (name) =>
-        name === 'slots' ? slotSeat : name === 'theme' ? theme : liveServices()[name],
-      trackDisposable: (dispose) => timerDisposers.push(dispose)
-    }),
     ledger
+  }
+
+  /**
+   * `ctx.inject(names, cb)` 的回调参数在 cordis 里仍是 **ctx 本身**，只保证 names 里的服务就位；
+   * 不是「服务字典」。以前我们递字典，于是插件第一句 `ctx.effect(...)` 就成了
+   * `ctx.effect is not a function`（client-resume-button 的 `applySurface` 正是这么死的，T-394 判据 4）。
+   * 这里再造一个门面：声明位补上 inject 里点名的那几个，其余动词（effect / inject / slots …）照旧。
+   */
+  const lifecycleSeat: DshLifecycleSeat = createDshLifecycleSeat({
+    resolve: (name) => (name === 'slots' ? slotSeat : name === 'theme' ? theme : liveServices()[name]),
+    trackDisposable: (dispose) => timerDisposers.push(dispose),
+    composeScope: (_scope, names) =>
+      guardContext({
+        ...guardBase,
+        injected: [...injected, ...names],
+        lifecycle: lifecycleSeat
+      }) as unknown as Record<string, unknown>
   })
+
+  const guarded = guardContext({ ...guardBase, lifecycle: lifecycleSeat })
 
   try {
     const returned =

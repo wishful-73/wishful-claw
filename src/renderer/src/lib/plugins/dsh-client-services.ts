@@ -175,6 +175,15 @@ export interface DshLifecycleSeat {
 export function createDshLifecycleSeat(options: {
   resolve: (name: string) => unknown
   trackDisposable: (dispose: () => void) => void
+  /**
+   * 回调参数整形。cordis 里 `ctx.inject(names, cb)` 的 cb 收到的是 **ctx 本身**（动词都在，
+   * 只是保证 names 就位），不是服务字典。宿主用这个钩子把字典换成一个完整门面；
+   * 不给就退化成字典（老行为，只适合用不到 `ctx.effect` 的插件）。
+   */
+  composeScope?: (
+    scope: Record<string, unknown>,
+    names: readonly string[]
+  ) => Record<string, unknown>
 }): DshLifecycleSeat {
   const asDispose = (value: unknown): (() => void) | null => {
     if (typeof value === 'function') return value as () => void
@@ -201,7 +210,7 @@ export function createDshLifecycleSeat(options: {
         if (value === undefined) return (): void => undefined
         scope[name] = value
       }
-      const dispose = asDispose(callback(scope))
+      const dispose = asDispose(callback(options.composeScope?.(scope, names) ?? scope))
       if (dispose !== null) options.trackDisposable(dispose)
       return dispose ?? ((): void => undefined)
     }

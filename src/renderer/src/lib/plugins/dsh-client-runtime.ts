@@ -35,6 +35,7 @@ import * as JsxRuntime from 'react/jsx-runtime'
 import { createDshLocale, type DshLocaleService } from './dsh-client-services'
 import { createDshRemote, type DshRemoteHandlerTable, type DshRemoteService } from './dsh-remote-service'
 import { createDshSessions, type DshSessionsInput, type DshSessionsService } from './dsh-sessions-service'
+import { createDshUiConversation } from './dsh-ui-conversation'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -56,6 +57,7 @@ let sessionsSource: DshSessionsInput | null = null
  */
 let remoteHandlers: DshRemoteHandlerTable = {}
 let sharedRemote: DshRemoteService | null = null
+let sharedUiConversation: Record<string, unknown> | null = null
 
 /** 宿主能力卖给 remote 层：`{ 'resumeButton/resume': async ([sessionId]) => … }`。 */
 export function installDshRemoteHandlers(table: DshRemoteHandlerTable): void {
@@ -120,6 +122,7 @@ export function resetDshClientRuntime(): void {
   sharedSessions = null
   sessionsSource = null
   sharedRemote = null
+  sharedUiConversation = null
   remoteHandlers = {}
 }
 
@@ -181,6 +184,9 @@ export function sharedDshServices(): Record<string, unknown> {
     locale: sharedDshLocale(),
     remote,
     ...namespaces,
+    // T-394 刀 D：只把它当依赖的插件（如 client-resume-button）靠这一行才跑得起来；
+    // 真调成员会抛人话，详见 dsh-ui-conversation.ts。
+    uiConversation: (sharedUiConversation ??= createDshUiConversation()),
     ...(sessions === null ? {} : { sessions })
   }
 }

@@ -1,0 +1,202 @@
+/**
+ * T-386：座位注册表 —— 插件往「已知位置」落东西的唯一通道。
+ *
+ * ## 为什么内置界面也要注册进来
+ *
+ * 内置侧栏如果继续写死在布局里，插件面板就永远是「多出来的一块」，而不是「换掉的那一块」。
+ * 所以内置也走同一套注册：`pluginId = 'builtin'`、`priority = 0`（最低）。
+ * `single` 座上插件一定能盖住内置，而内置永远在下面兜着 —— 插件被卸掉时回落，不会白屏。
+ *
+ * ## 两种 kind 就够
+ *
+ * - `single`：一块位置只显示一个，优先级高者胜，同优先级**后注册者胜**；
+ * - `list`：按 `priority` 升序全部显示。
+ *
+ * dsh 的 `keyed` / `session-maybe` 等 scope 先不做（T-386 §四），真实需求出现再加。
+ *
+ * ## 本文件不 import React 运行时
+ *
+ * 只 import 类型 —— 于是这套判定可以脱离 DOM 单测，注册/排序/回落全在纯函数里。
+ */
+
+import type { ComponentType } from 'react'
+
+export type SlotKind = 'single' | 'list'
+
+export interface SlotSpec {
+  kind: SlotKind
+  /** dsh 侧对应座位名，方便拿上游文档对照。 */
+  dsh: string
+  description: string
+}
+
+/**
+ * 首轮四个座位（T-386 §2.2）。新增座位照这个格式追加，并把映射表同步进单据。
+ */
+export const SLOTS = {
+  sidebar: { kind: 'single', dsh: 'sidebar.panellist', description: '左侧栏内容（整块接管）' },
+  'chat.frame': { kind: 'single', dsh: 'conversation', description: '聊天区外框' },
+  'message.bubble.tail': {
+    kind: 'list',
+    dsh: 'conversation.chat.turnTail',
+    description: '气泡尾部附加项（徽标 / 按钮）'
+  },
+  'shell.overlay': { kind: 'list', dsh: 'shell.overlay', description: '全屏浮层，不点穿透' }
+} as const satisfies Record<string, SlotSpec>
+
+export type SlotName = keyof typeof SLOTS
+
+/** 组件面宽一点：座位不管组件要什么 props，由 Outlet 那边给。 */
+export type SlotComponent = ComponentType<Record<string, unknown>>
+
+export interface SlotEntry {
+  /** 座位内唯一（`<name>#<seq>`）。 */
+  id: string
+  name: SlotName
+  /** 归属插件；内置界面是 `builtin`。 */
+  pluginId: string
+  priority: number
+  component: SlotComponent
+  /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
+  seq: number
+}
+
+export interface SlotRegistration {
+  name: SlotName
+  pluginId: string
+  /** 缺省 0（内置档）。插件项由 guard 分配，从 1 起。 */
+  priority?: number
+  component: SlotComponent
+}
+
+export function isSlotName(name: string): name is SlotName {
+  return Object.prototype.hasOwnProperty.call(SLOTS, name)
+}
+
+export function slotSpec(name: SlotName): SlotSpec {
+  return SLOTS[name]
+}
+
+/**
+ * `single` 座的胜者：优先级最高，同优先级后注册者胜。
+ *
+ * 内置项 `priority = 0` 且最先注册，所以它只在「没人盖」时出场 ——
+ * 插件撤掉后自然回落，不需要谁去把内置重新插一遍。
+ */
+export function resolveSingle(entries: readonly SlotEntry[]): SlotEntry | null {
+  let winner: SlotEntry | null = null
+  for (const entry of entries) {
+    if (!winner || entry.priority > winner.priority) {
+      winner = entry
+      continue
+    }
+    if (entry.priority === winner.priority && entry.seq > winner.seq) winner = entry
+  }
+  return winner
+}
+
+/** `list` 座：按 `priority` 升序，同优先级按注册先后。 */
+export function resolveList(entries: readonly SlotEntry[]): SlotEntry[] {
+  return [...entries].sort((a, b) => (a.priority === b.priority ? a.seq - b.seq : a.priority - b.priority))
+}
+
+export interface SlotRegistry {
+  register(registration: SlotRegistration): () => void
+  /** 撤掉某插件的全部注册项，返回撤了几条（卸载/崩溃统一走这里）。 */
+  disposeByPlugin(pluginId: string): number
+  entries(name: SlotName): readonly SlotEntry[]
+  subscribe(listener: () => void): () => void
+  /** 单调递增的版本号 —— `useSyncExternalStore` 的快照只能是个稳定标量。 */
+  version(): number
+  /** 清空（仅测试/重置用；内置项需重新注册）。 */
+  reset(): void
+}
+
+export function createSlotRegistry(): SlotRegistry {
+  const entries = new Map<SlotName, SlotEntry[]>()
+  const listeners = new Set<() => void>()
+  let seq = 0
+  let revision = 0
+
+  const notify = (): void => {
+    revision += 1
+    for (const listener of [...listeners]) listener()
+  }
+
+  const remove = (name: SlotName, id: string): boolean => {
+    const bucket = entries.get(name)
+    if (!bucket) return false
+    const index = bucket.findIndex((entry) => entry.id === id)
+    if (index < 0) return false
+    bucket.splice(index, 1)
+    return true
+  }
+
+  return {
+    register(registration) {
+      if (!isSlotName(registration.name)) {
+        // 座位名写错必须当场炸：静默忽略等于「插件装好了但什么都没出现」，最难查。
+        throw new Error(
+          `未知座位 "${String(registration.name)}"。可用：${Object.keys(SLOTS).join(' / ')}`
+        )
+      }
+      if (typeof registration.component !== 'function' && typeof registration.component !== 'object') {
+        throw new Error(`座位 "${registration.name}" 的 component 必须是 React 组件`)
+      }
+      seq += 1
+      const entry: SlotEntry = {
+        id: `${registration.name}#${seq}`,
+        name: registration.name,
+        pluginId: registration.pluginId,
+        priority: registration.priority ?? 0,
+        component: registration.component,
+        seq
+      }
+      const bucket = entries.get(entry.name) ?? []
+      bucket.push(entry)
+      entries.set(entry.name, bucket)
+      notify()
+
+      let disposed = false
+      return (): void => {
+        if (disposed) return
+        disposed = true
+        if (remove(entry.name, entry.id)) notify()
+      }
+    },
+
+    disposeByPlugin(pluginId) {
+      let removed = 0
+      for (const [name, bucket] of entries) {
+        const kept = bucket.filter((entry) => entry.pluginId !== pluginId)
+        removed += bucket.length - kept.length
+        entries.set(name, kept)
+      }
+      if (removed > 0) notify()
+      return removed
+    },
+
+    entries(name) {
+      return entries.get(name) ?? []
+    },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return (): void => {
+        listeners.delete(listener)
+      }
+    },
+
+    version() {
+      return revision
+    },
+
+    reset() {
+      entries.clear()
+      notify()
+    }
+  }
+}
+
+/** 全局那一份。渲染层只有一个界面，不需要多实例。 */
+export const slotRegistry = createSlotRegistry()

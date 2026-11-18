@@ -1,0 +1,201 @@
+/*
+ * T-386 回归：座位注册表。
+ *
+ * 钉四件事：
+ *   1. `single` 座优先级高者胜、同优先级后注册者胜，撤掉插件项后内置项自动回落；
+ *   2. `list` 座按 priority 升序（判据 3）；
+ *   3. 卸载/崩溃按 pluginId 一次撤干净，不影响别家（判据 5）；
+ *   4. 座位名写错当场炸 —— 静默忽略才是最难查的那种失败。
+ */
+
+import assert from 'node:assert/strict'
+
+import {
+  createSlotRegistry,
+  resolveList,
+  resolveSingle,
+  SLOTS,
+  type SlotEntry,
+  type SlotRegistry
+} from '../../src/renderer/src/lib/slots/registry'
+import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+
+const tests: Array<[string, () => void]> = []
+
+function test(name: string, run: () => void): void {
+  tests.push([name, run])
+}
+
+/** 座位组件只需要是个函数；内容不重要，测的是注册表。 */
+const Box = (): null => null
+
+function seed(registry: SlotRegistry, count = 1): SlotEntry[] {
+  for (let i = 0; i < count; i += 1) {
+    registry.register({ name: 'shell.overlay', pluginId: 'p', priority: i, component: Box })
+  }
+  return [...registry.entries('shell.overlay')]
+}
+
+test('四个座位都在表里，且 kind 与单据一致', () => {
+  assert.deepEqual(Object.keys(SLOTS).sort(), [
+    'chat.frame',
+    'message.bubble.tail',
+    'shell.overlay',
+    'sidebar'
+  ])
+  assert.equal(SLOTS.sidebar.kind, 'single')
+  assert.equal(SLOTS['chat.frame'].kind, 'single')
+  assert.equal(SLOTS['message.bubble.tail'].kind, 'list')
+  assert.equal(SLOTS['shell.overlay'].kind, 'list')
+})
+
+test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {
+  const registry = createSlotRegistry()
+  assert.equal(registry.entries('sidebar').length, 0)
+  assert.equal(resolveSingle(registry.entries('sidebar')), null)
+})
+
+test('single：优先级高者胜，撤掉后回落到内置（判据 4）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'sidebar', pluginId: 'builtin', priority: 0, component: Box })
+  const dispose = registry.register({ name: 'sidebar', pluginId: 'skin', priority: 10, component: Box })
+
+  assert.equal(resolveSingle(registry.entries('sidebar'))?.pluginId, 'skin')
+  dispose()
+  assert.equal(resolveSingle(registry.entries('sidebar'))?.pluginId, 'builtin')
+})
+
+test('single：同优先级后注册者胜', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'chat.frame', pluginId: 'a', priority: 5, component: Box })
+  registry.register({ name: 'chat.frame', pluginId: 'b', priority: 5, component: Box })
+  assert.equal(resolveSingle(registry.entries('chat.frame'))?.pluginId, 'b')
+})
+
+test('list：按 priority 升序，同优先级按注册顺序（判据 3）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'message.bubble.tail', pluginId: 'late', priority: 30, component: Box })
+  registry.register({ name: 'message.bubble.tail', pluginId: 'early', priority: 10, component: Box })
+  registry.register({ name: 'message.bubble.tail', pluginId: 'mid', priority: 20, component: Box })
+
+  assert.deepEqual(
+    resolveList(registry.entries('message.bubble.tail')).map((entry) => entry.pluginId),
+    ['early', 'mid', 'late']
+  )
+})
+
+test('list：resolveList 不改原数组顺序', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'shell.overlay', pluginId: 'b', priority: 20, component: Box })
+  registry.register({ name: 'shell.overlay', pluginId: 'a', priority: 10, component: Box })
+  const before = registry.entries('shell.overlay').map((entry) => entry.pluginId)
+  resolveList(registry.entries('shell.overlay'))
+  assert.deepEqual(registry.entries('shell.overlay').map((entry) => entry.pluginId), before)
+})
+
+test('disposeByPlugin 只撤该插件，返回条数（判据 5）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'shell.overlay', pluginId: 'builtin', priority: 0, component: Box })
+  registry.register({ name: 'shell.overlay', pluginId: 'skin', priority: 4, component: Box })
+  registry.register({ name: 'sidebar', pluginId: 'skin', priority: 4, component: Box })
+
+  assert.equal(registry.disposeByPlugin('skin'), 2)
+  assert.equal(registry.entries('shell.overlay').length, 1)
+  assert.equal(registry.entries('sidebar').length, 0)
+  // 再撤一次什么都不动（幂等）
+  assert.equal(registry.disposeByPlugin('skin'), 0)
+})
+
+test('dispose 幂等，且每次都推版本号', () => {
+  const registry = createSlotRegistry()
+  const before = registry.version()
+  const dispose = registry.register({ name: 'sidebar', pluginId: 'p', priority: 1, component: Box })
+  assert.ok(registry.version() > before)
+  dispose()
+  const after = registry.version()
+  dispose()
+  assert.equal(registry.version(), after)
+  assert.equal(registry.entries('sidebar').length, 0)
+})
+
+test('订阅者收到通知，退订后不再收', () => {
+  const registry = createSlotRegistry()
+  let hits = 0
+  const unsubscribe = registry.subscribe(() => {
+    hits += 1
+  })
+  registry.register({ name: 'sidebar', pluginId: 'p', priority: 1, component: Box })
+  assert.equal(hits, 1)
+  unsubscribe()
+  registry.register({ name: 'sidebar', pluginId: 'p', priority: 2, component: Box })
+  assert.equal(hits, 1)
+})
+
+test('座位名写错当场抛（静默忽略等于「装了没反应」）', () => {
+  const registry = createSlotRegistry()
+  assert.throws(
+    () =>
+      registry.register({
+        name: 'nope' as unknown as keyof typeof SLOTS,
+        pluginId: 'p',
+        component: Box
+      }),
+    /未知座位/
+  )
+})
+
+test('slotSeat：默认优先级要高过内置档，spec 给出 kind', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'skin' })
+  seat.register({ name: 'sidebar' }, Box)
+
+  const entry = registry.entries('sidebar')[0]
+  assert.ok(entry, '应该落进注册表')
+  assert.equal(entry.priority > 0, true)
+  assert.equal(entry.pluginId, 'skin')
+  assert.deepEqual(seat.spec?.('sidebar'), { kind: 'single' })
+  assert.equal(seat.spec?.('nope'), undefined)
+})
+
+test('slotSeat：未知座位 / 非组件都抛', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'skin' })
+  assert.throws(() => seat.register({ name: 'nope' }, Box), /座位名不认识/)
+  assert.throws(() => seat.register({ name: 'sidebar' }, 'not-a-component' as unknown as never))
+})
+
+test('slotSeat：dispose 交给宿主账本', () => {
+  const registry = createSlotRegistry()
+  const disposers: Array<() => void> = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'skin',
+    trackDisposable: (dispose) => disposers.push(dispose)
+  })
+  seat.register({ name: 'shell.overlay' }, Box)
+  assert.equal(disposers.length, 1)
+  disposers[0]()
+  assert.equal(registry.entries('shell.overlay').length, 0)
+})
+
+test('reset 清空全部座位', () => {
+  const registry = createSlotRegistry()
+  seed(registry, 3)
+  registry.reset()
+  assert.equal(registry.entries('shell.overlay').length, 0)
+})
+
+let failed = 0
+for (const [name, run] of tests) {
+  try {
+    run()
+    console.log(`  ok   ${name}`)
+  } catch (error) {
+    failed += 1
+    console.error(`  FAIL ${name}`)
+    console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+console.log(`slot-registry: ${tests.length - failed}/${tests.length} 通过`)
+if (failed > 0) process.exitCode = 1

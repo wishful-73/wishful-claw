@@ -114,7 +114,36 @@ pub fn file_stamp() -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}-{mi:02}-{s:02}-{ms:03}Z")
 }
 
-fn append(level: &str, source: &str, message: &str) {
+mod level;
+
+// 等级相关整体在 `log/level.rs`（T-381）。在这里 re-export，调用方路径保持
+// `crate::log::log_at` / `crate::log::Level`，不用知道拆分细节。
+pub use level::{
+    apply_level_for_build, init_level_from_env, log_at, set_build_default_level, Level,
+};
+
+/// `log:read`：今天那份日志的末尾 `max_lines` 行。没有文件就给空串。
+pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {
+    // 刻意不用 `log_dir`：那个会优先读进程级 `LOG_DIR`，而这里要的正是
+    // 「调用方给哪个数据目录就读哪个」—— 测试进程里 `LOG_DIR` 属于全局状态，
+    // 借它会让用例互相串。界面上传过来的 `data_dir` 本来就是权威目录。
+    let path = data_dir
+        .join("logs")
+        .join(format!("{}.log", time_now_utc_parts()));
+    let Ok(text) = fs::read_to_string(&path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    let mut out = lines[start..].join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// 落盘。**不做过滤** —— 过滤在 `level::log_at` 里；壳自身走 `log_from`，永不过滤。
+pub(super) fn append(level: &str, source: &str, message: &str) {
     let Some(path) = today_file() else { return };
     let line = format!("[{}] [{}] [{}] {}\n", timestamp(), level, source, message);
     // 打开-追加-关闭：日志量很低（5 分钟一条采样），不值得为此维持句柄。

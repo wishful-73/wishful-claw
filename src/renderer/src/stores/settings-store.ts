@@ -34,6 +34,15 @@ import type { ProviderFallbackConfig } from '../../../shared/types/provider'
 import { DEFAULT_BROWSER_SEARCH_SETTINGS } from '@renderer/lib/tools/browser-search/engines'
 import { DEFAULT_LOG_LEVEL, normalizeLogLevel, type LogLevel } from '../../../shared/logging'
 
+/** 出厂日志等级。
+ *
+ * dev 构建默认「全部（调试）」：壳侧在 dev 下也是 debug（T-381），两边对齐 ——
+ * 否则界面显示「仅错误」而实际一直在写 DEBUG，又要怀疑一回到底哪个在骗人。
+ * 注意用 `import.meta.env?.DEV`：ts 侧的测试用 esbuild 打成 cjs 跑，
+ * `import.meta` 在 cjs 下是空对象，直接取 `.env.DEV` 会抛 TypeError。
+ * 与 `lib/streaming-perf.ts:45` 同一写法。 */
+const INITIAL_LOG_LEVEL: LogLevel = import.meta.env?.DEV ? 'debug' : DEFAULT_LOG_LEVEL
+
 /** Default free web-chat sites offered on the Free Chat page (iter-30 / S-27).
  *  Users can add/remove entries in 设置 → AI 服务 → 免费对话. */
 export const DEFAULT_FREE_CHAT_SITES: FreeChatSite[] = [
@@ -396,8 +405,8 @@ export const useSettingsStore = create<SettingsStore>()(
       // Network Settings
       systemProxyUrl: '',
 
-      // Logging Settings (default: error only)
-      logLevel: DEFAULT_LOG_LEVEL,
+      // Logging Settings（dev 全开，打包版仅错误；壳侧见 T-381）
+      logLevel: INITIAL_LOG_LEVEL,
 
       // Session model selection
       mainModelSelectionMode: 'auto',

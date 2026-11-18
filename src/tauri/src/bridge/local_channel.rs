@@ -15,7 +15,7 @@ use serde_json::{json, Value as JsonValue};
 use super::external::{open_external, open_path, show_item_in_folder};
 use super::provider_store::{read_provider_store, write_provider_store};
 use super::settings_store::{read_settings_key, write_settings};
-use super::value::{home_dir_string, map_get, map_str, path_string};
+use super::value::{home_dir_string, map_get, map_str, mp_to_json, path_string};
 use super::AppState;
 
 /// 由壳自己回答的 channel。返回 `None` 表示不归它管。
@@ -55,7 +55,15 @@ pub(super) fn local_channel(
 
         // ── 渲染层设置持久化（Zustand persist 的落盘端）──
         "settings:get" | "config:get" => Ok(read_settings_key(&state.data_dir, args)),
-        "settings:set" | "config:set" => write_settings(&state.data_dir, args),
+        "settings:set" | "config:set" => {
+            let written = write_settings(&state.data_dir, args);
+            // 保存即生效：设置→日志 里改了等级，下一次写盘就要按新等级过滤（T-381）。
+            // dev 构建下 apply_level_for_build 会直接钉在 debug，所以这条改动等于不生效。
+            if written.is_ok() {
+                crate::log::apply_level_for_build(&state.data_dir, state.is_dev);
+            }
+            written
+        }
 
         // ── 每日记忆整理的「设置已变更」通知（T-082）──
         //
@@ -86,8 +94,39 @@ pub(super) fn local_channel(
         // ── 登录 / 更新 / 通知这类「有界面消费，但壳侧暂时没有等价实现」的 ──
         // 返回结构性占位而不是报错：报错会在界面上弹一堆 toast，掩盖真正的问题。
         "agents:list" | "commands:list" | "prompts:list" => Ok(json!([])),
-        "log:write" => Ok(json!(null)),
-        "log:read" => Ok(json!("")),
+
+        // ── 渲染层日志（T-381）──
+        //
+        // 之前是 `Ok(json!(null))` / `Ok(json!(""))` 两个空壳：设置→系统→日志 里
+        // 那个等级只存不生效，`console.warn` 一条都进不了文件（T-376 取不到证据的根子）。
+        //
+        // 落盘留在壳里、不转给 sidecar：sidecar 崩了/被杀/还没起来时，
+        // 正好是最需要这段日志的时候。
+        "log:write" => {
+            let level = map_str(args, "level").unwrap_or_else(|| "info".to_string());
+            let mut body = map_str(args, "message").unwrap_or_default();
+            if let Some(stack) = map_str(args, "stack") {
+                if !stack.is_empty() {
+                    body.push('\n');
+                    body.push_str(&stack);
+                }
+            }
+            if let Some(extra) = map_get(args, "extra") {
+                let rendered = mp_to_json(extra);
+                if rendered != JsonValue::Null {
+                    body.push_str("\n  extra: ");
+                    body.push_str(&rendered.to_string());
+                }
+            }
+            crate::log::log_at(&level, "renderer", &body);
+            Ok(json!(null))
+        }
+        "log:read" => {
+            let max_lines = map_get(args, "maxLines")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(500) as usize;
+            Ok(json!(crate::log::read_recent(&state.data_dir, max_lines)))
+        }
         // ── 日志文件管理（设置 → 日志页，T-004）──
         // 语义照 `src/main/lib/logger.ts`。不实现的话会落进 `guess_worker_method`
         // 猜成 `log/list-files` 发给 worker —— worker 没这个方法，**报错但不弹窗**，

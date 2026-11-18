@@ -185,9 +185,39 @@ if let Some(path) = crash_guard::last_crash_archive() {
     );
 }
 
-if std::env::var("WISHFUL_CLAW_LOG_LEVEL").is_err() {
-    // 与 Electron 一致：dev 用 info，打包版用 warn
-    std::env::set_var("WISHFUL_CLAW_LOG_LEVEL", if is_dev { "info" } else { "warn" });
+// 日志等级（T-381）：环境变量 > 设置页 > 构建默认。
+//
+// 之前这两行只是 `set_var` 一个**没人读**的变量，于是设置→系统→日志 里那个
+// 下拉成了装饰品：存得下、界面上看得见，就是不影响写盘。
+match log::init_level_from_env() {
+    Some(level) => log::log_from(
+        "main",
+        &format!(
+            "日志等级被 WISHFUL_CLAW_LOG_LEVEL 钉死：{:?}（本次运行内设置页的改动不生效）",
+            level
+        ),
+    ),
+    None => {
+        // 构建默认：dev 全开（debug），打包版 info。
+        //
+        // 不用 Electron 那档 `error` 默认值：降到 error 会让启动、worker、崩溃提示
+        // 这一整段直接消失，排查能力倒退（主仓 S-247 吃过一次）。
+        log::set_build_default_level(log::Level::Info);
+        // dev 构建始终 debug（不采纳设置页）；打包版读设置，缺省 info。
+        let applied = log::apply_level_for_build(&data_dir, is_dev);
+        log::log_from(
+            "main",
+            &format!(
+                "日志等级：{:?}（{}）",
+                applied,
+                if is_dev {
+                    "dev 构建全开，设置页不参与"
+                } else {
+                    "读自设置或默认值"
+                }
+            ),
+        );
+    }
 }
 
 log::log_line(&format!(

@@ -12,6 +12,7 @@ import { PluginCenterMarket } from './plugin-center-market'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 
 type PluginCenterTab = 'installed' | 'market'
 
@@ -123,6 +124,9 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
               <PluginCenterMarket onInstall={startInstall} onInstallSpec={startSpecInstall} />
             </div>
           </div>
+          {/* T-391 刀 2：插件自己往插件中心注册的配置区（市场插件的 bundle 配置落这里）。
+              放在内容区之外 —— 它不属于哪个 tab，属于「这个弹窗本身」。 */}
+          <SlotOutlet name="plugins.bundle.config" />
         </DialogContent>
       </Dialog>
 

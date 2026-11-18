@@ -213,9 +213,16 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.deepEqual(implementedDshSlots(), [
     'conversation',
     'conversation.chat.turnTail',
+    'conversation.input.left',
+    'plugins.bundle.config',
+    'settings.section',
     'shell.overlay',
     'sidebar.panellist'
   ])
+  // T-391 刀 2：市场插件真写的三个座位名都能落到我们的座位上。
+  assert.equal(dshSlotToOurSlot('conversation.input.left'), 'composer.input.left')
+  assert.equal(dshSlotToOurSlot('settings.section'), 'settings.section')
+  assert.equal(dshSlotToOurSlot('plugins.bundle.config'), 'plugins.bundle.config')
 })
 
 test('未实现座位账本：去重、按插件销账、新出现才返回 true', () => {

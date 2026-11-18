@@ -38,6 +38,8 @@ export interface ClientPluginLoaderOptions {
   slots?: SlotSeat
   React?: unknown
   host?: ClientHostBridge
+  /** `ctx` 上可解析的服务（T-391 刀 2）。不传就不提供，插件写入 inject 的服务会拿不到。 */
+  services?: () => Record<string, unknown>
   /** 取某个扩展的浏览器半源码。默认走 `extension-js/client-bundle`。 */
   fetchBundle: (extensionId: string) => Promise<ClientBundleFetch>
   /** 装上了（面板据此打勾）。 */
@@ -97,6 +99,7 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
       slots: options.slots,
       React: options.React,
       host: options.host,
+      services: options.services?.(),
       onFailure: (failure) => options.onFailure?.({ extensionId: failure.pluginId, reason: failure.reason })
     })
     if (!outcome.ok) return { reason: outcome.reason }

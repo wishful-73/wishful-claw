@@ -21,6 +21,7 @@
  */
 
 import { createElement, type ReactNode } from 'react'
+import { DSH_PRIMITIVE_CONTROLS } from './dsh-primitives-controls'
 
 /** 没实现的名字 → 只报一次的记录器。 */
 export type MissingReporter = (name: string) => void
@@ -65,6 +66,13 @@ export function createDshPrimitives(options: PrimitivesOptions = {}): Record<str
   const reported = new Set<string>()
 
   const real: Record<string, unknown> = {
+    /**
+     * 5 个控件走真实现（T-391 刀 2）。
+     *
+     * 不是「更完整」的问题：`dsh-agent-plugins-market` 靠这几个名字决定要不要渲染自己，
+     * 占位组件能骗过 `!== undefined`，却画不出东西——那就是「装了等于没装」。
+     */
+    ...DSH_PRIMITIVE_CONTROLS,
     /** 插件最常用的那个：把文本写进剪贴板。 */
     writeClipboard: async (text: string): Promise<boolean> => {
       try {

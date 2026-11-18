@@ -24,11 +24,21 @@
 /** 定时器动词。要用这些，插件必须声明 `inject: ['timer']`。 */
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval'])
 
+/** 生命周期动词：由宿主递进来的座位实现（T-391 刀 2），不给就回到拒绝。 */
+export interface LifecycleSeat {
+  effect: (fn: () => unknown, label?: string) => () => void
+  inject: (names: readonly string[], callback: (scope: Record<string, unknown>) => unknown) => () => void
+}
+
 /** 防抖/节流：dsh 有，我们还没接 —— 报「未实现」比给个假套子强。 */
 const UNBUILT_VERBS = new Set(['throttle', 'debounce'])
 
-/** 生命周期动词：宿主侧的 fiber 语义，渲染侧目前无处安放 —— 报「未接线」而不是装成功。 */
-const UNWIRED_VERBS = new Set(['effect', 'on', 'once', 'provide'])
+/**
+ * 生命周期动词：`effect` / `inject` 已在 T-391 刀 2 接线（见 `lifecycle`），
+ * 剩下的 `on` / `once` / `provide` 是真 cordis 事件与服务图 —— 我们没有那套东西，
+ * 假装支持会让插件以为订上了事件，所以继续如实拒绝。
+ */
+const UNWIRED_VERBS = new Set(['on', 'once', 'provide'])
 
 /** `theme.overrideTokens` 的最小面（T-383 的 runtime 正好是这个形状）。 */
 export interface ThemeSeat {
@@ -68,6 +78,8 @@ export interface GuardEnvironment {
   ledger?: Array<{ slot: string; priority: number | undefined }>
   /** 定时器句柄托给宿主记账 —— 插件常常不保存返回的 dispose，卸载时得有人收。 */
   trackDisposable?: (dispose: () => void) => void
+  /** 生命周期座位（`ctx.effect` / `ctx.inject`）。给了才允许这两个动词。 */
+  lifecycle?: LifecycleSeat
 }
 
 /** 门面扮演的 ctx。只保证这几个成员，其余读取一律拒绝。 */
@@ -257,6 +269,26 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
           return dispose
         }
       }
+      // 生命周期：宿主递了座位才接线，否则仍然是「未接线」。
+      if (prop === 'effect') {
+        if (env.lifecycle === undefined) {
+          return (): never => reject(env, 'ctx.effect 在渲染侧还没接线（宿主没提供生命周期座位）。')
+        }
+        return (fn: () => unknown, label?: string): unknown => env.lifecycle?.effect(fn, label)
+      }
+      if (prop === 'inject') {
+        if (env.lifecycle === undefined) {
+          // dsh 插件写的是 `ctx.inject?.(...)` —— 没这个动词时它们会安静跳过可选服务。
+          // 所以这里返回 undefined 而不是拒绝：缺的是可选服务，不是权限。
+          return undefined
+        }
+        return (names: readonly string[], callback: (scope: Record<string, unknown>) => unknown): unknown => {
+          if (!Array.isArray(names)) {
+            return reject(env, 'ctx.inject(names, callback) 的第一个参数必须是服务名数组')
+          }
+          return env.lifecycle?.inject(names, callback)
+        }
+      }
       return readService(prop, true)
     },
     set(_target, prop) {
@@ -267,6 +299,8 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
         prop === 'get' ||
         (typeof prop === 'string' &&
           ((TIMER_VERBS.has(prop) || UNBUILT_VERBS.has(prop)) && declared.has('timer') ||
+            prop === 'effect' ||
+            prop === 'inject' ||
             declared.has(prop)))
       )
     }

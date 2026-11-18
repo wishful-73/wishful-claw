@@ -28,6 +28,7 @@ import {
 } from '../plugins/dsh-client-runtime'
 import { createStyleSeat, evaluateClientHalf, type ClientHostBridge, type ClientPluginLike } from './client-runner'
 import { guardContext, type SlotSeat, type ThemeSeat } from './guard'
+import { createDshLifecycleSeat } from '../plugins/dsh-client-services'
 
 export interface ClientPluginLoadInput {
   /** 归属插件 id。求值、样式、主题层、日志全用它。 */
@@ -49,6 +50,13 @@ export interface ClientPluginLoadInput {
   sourceKind?: 'dsh' | 'legacy'
   /** 装载失败/越权上报。市场与面板靠它说「这个为什么没生效」。 */
   onFailure?: (failure: { pluginId: string; reason: string }) => void
+  /**
+   * `ctx` 上可解析的服务（T-391 刀 2）。
+   *
+   * dsh 插件声明 `inject: ['locale', 'remote']` 后就会去 `ctx.locale`；表里没有就拒，
+   * 表里有才给 —— 所以这里不做任何默认兜底，缺就是缺。
+   */
+  services?: Record<string, unknown>
 }
 
 export type ClientPluginLoadOutcome =
@@ -163,13 +171,18 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const guarded = guardContext({
     pluginId,
     injected,
-    resolve: () => undefined,
+    // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
+    resolve: (name) => (name === 'slots' || name === 'theme' ? undefined : input.services?.[name]),
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,
     theme,
     slots: slotSeat,
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
+    lifecycle: createDshLifecycleSeat({
+      resolve: (name) => (name === 'slots' ? slotSeat : name === 'theme' ? theme : input.services?.[name]),
+      trackDisposable: (dispose) => timerDisposers.push(dispose)
+    }),
     ledger
   })
 

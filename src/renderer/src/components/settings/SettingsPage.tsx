@@ -13,6 +13,7 @@ import { DiagnosticsPanel } from '@renderer/components/settings/DiagnosticsPanel
 import { AppPluginPanel } from '@renderer/components/settings/AppPluginPanel'
 import { WebSearchPanel } from '@renderer/components/settings/WebSearchPanel'
 import { GeneralPanel } from '@renderer/components/settings/GeneralPanel'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { RuntimePanel } from '@renderer/components/settings/RuntimePanel'
 import { MemorySettingsPanel } from '@renderer/components/settings/MemorySettingsPanel'
 import { PersonaPanel } from '@renderer/components/settings/PersonaPanel'
@@ -233,6 +234,8 @@ function SettingsPage(): React.JSX.Element {
                 <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
                   <div className="min-w-0 flex-1">
                     <GeneralPanel />
+                    {/* T-391 刀 2：插件往设置页注册的段落（市场插件就靠它把自己画出来）。空座渲染 null，不留占位。 */}
+                    <SlotOutlet name="settings.section" />
                   </div>
                   <SectionAnchorNav containerRef={scrollContainerRef} anchors={GENERAL_ANCHORS} />
                 </div>

@@ -30,10 +30,13 @@ import { createDshPrimitives } from './dsh-primitives-min'
 import * as dshClientStore from '../../vendor/dsh-client-store'
 import * as React from 'react'
 import * as ReactDom from 'react-dom'
+import * as ReactDomClient from 'react-dom/client'
 import * as JsxRuntime from 'react/jsx-runtime'
+import { createDshLocale, createDshRemoteStub, type DshLocaleService } from './dsh-client-services'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
+let sharedLocale: DshLocaleService | null = null
 
 /** 这个源码是不是 dsh 的 `__ModuleLoader__.load(...)` 产物。 */
 export function usesDshModuleLoader(source: string): boolean {
@@ -56,6 +59,8 @@ export function sharedPlatformTable(): PlatformModuleTable {
     sharedTable.register('react', React)
     sharedTable.register('react/jsx-runtime', JsxRuntime)
     sharedTable.register('react-dom', ReactDom)
+    // 市场插件把它的 Modal/Toast 挂到 body 上时要 `react-dom/client`，React 19 里这个子路径还在。
+    sharedTable.register('react-dom/client', ReactDomClient)
     sharedTable.register('@deepseek-ai/dsh-client-store', dshClientStore)
     sharedTable.register('@deepseek-ai/dsh-client-ui-primitives', createDshPrimitives())
   }
@@ -76,6 +81,28 @@ export function primePlatformModules(modules: Record<string, unknown>): void {
 export function resetDshClientRuntime(): void {
   sharedHost = null
   sharedTable = null
+  sharedLocale = null
+}
+
+/** 渲染层唯一的 locale 服务（插件注册的字典要跨插件共享，不能各拿一份）。 */
+export function sharedDshLocale(): DshLocaleService {
+  if (sharedLocale === null) sharedLocale = createDshLocale()
+  return sharedLocale
+}
+
+/**
+ * `ctx` 服务表 —— 市场类插件能拿到的那几项。
+ *
+ * 只有 `locale` / `remote`：`slots` 与 `theme` 是**座位**不是服务，由 `client-host` 单独递；
+ * 两个表合起来才是 dsh 插件 `inject` 里写的那串名字。
+ *
+ * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
+ */
+export function sharedDshServices(): Record<string, unknown> {
+  return {
+    locale: sharedDshLocale(),
+    remote: createDshRemoteStub()
+  }
 }
 
 export type DshClientEvaluation =

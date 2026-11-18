@@ -15,6 +15,7 @@
 
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
+import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
 import { overrideTokens } from '@renderer/lib/theme/runtime'
 import { initExtensionStore, useExtensionStore } from '@renderer/stores/extension-store'
 import {
@@ -67,6 +68,9 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
       // 插件通过 `ctx.host.call(method, args)` 回到宿主 —— 走同一套 runtime 方法表。
       call: (method, args) => ipcClient.invoke(method, args)
     },
+    // `ctx.locale` / `ctx.remote`（T-391 刀 2）。函数而不是对象：装载时取一次，
+    // 这样插件注册的字典都落在同一个 locale 实例上。
+    services: () => sharedDshServices(),
     fetchBundle,
     onFailure: options.onFailure
   })

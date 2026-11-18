@@ -41,7 +41,24 @@ export const SLOTS = {
     dsh: 'conversation.chat.turnTail',
     description: '气泡尾部附加项（徽标 / 按钮）'
   },
-  'shell.overlay': { kind: 'list', dsh: 'shell.overlay', description: '全屏浮层，不点穿透' }
+  'shell.overlay': { kind: 'list', dsh: 'shell.overlay', description: '全屏浮层，不点穿透' },
+  /**
+   * 输入框左侧（dsh 的 `COMPOSER_TOGGLE_SLOT`）—— 市场插件往这里放它的入口图标。
+   * 它先 `slots.inject` 探一下，探不到就把整块界面收起来，所以这个座位空着就等于功能没装。
+   */
+  'composer.input.left': {
+    kind: 'list',
+    dsh: 'conversation.input.left',
+    description: '输入框左侧按钮区'
+  },
+  /** 设置页的一段（插件自己画卡片）。市场插件就把它的主面板挂在这里。 */
+  'settings.section': { kind: 'list', dsh: 'settings.section', description: '设置页里的插件段落' },
+  /** 插件自己的配置区（市场插件往里放 bundle 配置）。 */
+  'plugins.bundle.config': {
+    kind: 'list',
+    dsh: 'plugins.bundle.config',
+    description: '插件中心里的配置区'
+  }
 } as const satisfies Record<string, SlotSpec>
 
 export type SlotName = keyof typeof SLOTS

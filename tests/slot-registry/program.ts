@@ -36,10 +36,13 @@ function seed(registry: SlotRegistry, count = 1): SlotEntry[] {
   return [...registry.entries('shell.overlay')]
 }
 
-test('四个座位都在表里，且 kind 与单据一致', () => {
+test('座位都在表里，且 kind 与单据一致', () => {
   assert.deepEqual(Object.keys(SLOTS).sort(), [
     'chat.frame',
+    'composer.input.left',
     'message.bubble.tail',
+    'plugins.bundle.config',
+    'settings.section',
     'shell.overlay',
     'sidebar'
   ])
@@ -47,6 +50,10 @@ test('四个座位都在表里，且 kind 与单据一致', () => {
   assert.equal(SLOTS['chat.frame'].kind, 'single')
   assert.equal(SLOTS['message.bubble.tail'].kind, 'list')
   assert.equal(SLOTS['shell.overlay'].kind, 'list')
+  // T-391 刀 2：市场插件 inject 的三个座位，少了它整块界面不渲染。
+  assert.equal(SLOTS['composer.input.left'].kind, 'list')
+  assert.equal(SLOTS['settings.section'].kind, 'list')
+  assert.equal(SLOTS['plugins.bundle.config'].kind, 'list')
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {

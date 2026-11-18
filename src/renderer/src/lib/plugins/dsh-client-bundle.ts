@@ -32,6 +32,7 @@
 
 import type { ModuleLoaderHost } from './dsh-module-loader'
 import type { PlatformModuleTable } from './dsh-platform-modules'
+import { createDshHostFetch } from './dsh-host-routes'
 
 /** 插件导出的形状 —— 与 `client-host` 认的契约一致。 */
 export interface DshPluginExports {
@@ -52,6 +53,14 @@ export interface EvaluateBundleInput {
   platform: PlatformModuleTable
   /** 脚本执行时的全局对象。默认 `globalThis`；单测传假 window。 */
   scope?: Record<string, unknown>
+  /**
+   * 插件脚本里的 `fetch`（默认宿主路由垫片）。
+   *
+   * dsh 的插件是跑在**宿主页面**里的，它 `fetch('/api/agent-plugins/…')` 直接打到宿主 web server。
+   * 我们没这层服务器，相对路径会落到静态资源兜底——回一段 HTML 且 200，插件解析出 `{}` 后
+   * 读 `data.state` 就抛。见 `dsh-host-routes.ts`。
+   */
+  fetchShim?: typeof fetch
   /** 单个插件坏掉时的旁路记录（不打断别的插件）。 */
   onError?: (failure: { pluginId: string; reason: string }) => void
 }
@@ -105,10 +114,15 @@ export async function evaluateClientBundle(input: EvaluateBundleInput): Promise<
 
   const before = new Set(host.registeredIds())
   try {
-    // 脚本是 IIFE 形式的普通代码，只需要 `window` 这一个名字。
+    // 脚本是 IIFE 形式的普通代码，只需要 `window` 与 `fetch` 这两个名字。
+    // `fetch` 走参数：插件产物里没有 `const fetch = …`，于是脚本内所有自由引用都落到这个垫片上，
+    // 卸载/重装不影响别的插件，也不污染渲染层自己的请求。
     // eslint-disable-next-line no-new-func -- 插件产物只能这样执行；它是脚本不是模块。
-    const run = new Function('window', input.source) as (window: unknown) => unknown
-    run(scope)
+    const run = new Function('window', 'fetch', input.source) as (
+      window: unknown,
+      fetch: unknown
+    ) => unknown
+    run(scope, input.fetchShim ?? createDshHostFetch())
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     return { ok: false, pluginId, reason: `插件脚本执行失败：${reason}` }

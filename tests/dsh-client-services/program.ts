@@ -14,9 +14,9 @@ import assert from 'node:assert/strict'
 
 import {
   createDshLifecycleSeat,
-  createDshLocale,
-  createDshRemoteStub
+  createDshLocale
 } from '../../src/renderer/src/lib/plugins/dsh-client-services'
+import { createDshRemote } from '../../src/renderer/src/lib/plugins/dsh-remote-service'
 import { DSH_PRIMITIVE_CONTROLS } from '../../src/renderer/src/lib/plugins/dsh-primitives-controls'
 import { createDshPrimitives } from '../../src/renderer/src/lib/plugins/dsh-primitives-min'
 import { createDshHostFetch } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
@@ -157,19 +157,15 @@ test('primitives：缺名报告只发一次，两个 Proxy 共用账本', () => 
   assert.deepEqual(seen, ['IconSameName'])
 })
 
-test('remote：没有 RPC 通道时如实回 unsupported，而不是空数据', async () => {
-  const remote = createDshRemoteStub() as {
-    credentials: { describe: () => Promise<{ ok: boolean; code?: string }> }
-  }
-  const described = await remote.credentials.describe()
+test('remote：没有凭据库时如实回 unsupported，而不是空数据', async () => {
+  const remote = createDshRemote(() => ({}))
+  const described = (await remote.credentials.describe()) as { ok: boolean; code?: string }
   assert.equal(described.ok, false)
   assert.equal(described.code, 'unsupported')
 })
 
-test('remote.$mount：缺宿主服务时抛人话错，不静默返回空 disposer（T-393 刀 2）', async () => {
-  const remote = createDshRemoteStub() as {
-    $mount: (contribution: unknown) => Promise<unknown>
-  }
+test('remote.$mount：缺宿主能力时抛人话错，不静默返回空 disposer（T-393 刀 2）', async () => {
+  const remote = createDshRemote(() => ({}))
   const contribution = {
     package: 'client-resume-button',
     descriptors: [{ namespace: 'resumeButton', method: 'resume' }]
@@ -180,9 +176,41 @@ test('remote.$mount：缺宿主服务时抛人话错，不静默返回空 dispos
   } catch (error) {
     message = error instanceof Error ? error.message : String(error)
   }
-  assert.match(message, /resumeButton/, '要指明是哪个命名空间')
-  assert.match(message, /插件已装上/, '要说清插件本身是装上了的')
-  assert.match(message, /host 半/, '要说清缺的是 host 半那一半')
+  assert.match(message, /resumeButton\/resume/, '要指明缺的是哪一条')
+  assert.match(message, /当前壳没有实现/, '要说清是壳这一侧没做')
+  assert.match(message, /不能假装挂上/, '要拒绝「先挂上、调用时再炸」')
+})
+
+test('remote.$mount：宿主有实现时真挂上，调用按位置传参，dispose 后消失（T-394 刀 C）', async () => {
+  const seen: unknown[][] = []
+  const remote = createDshRemote(() => ({
+    'resumeButton/resume': async (params) => {
+      seen.push([...params])
+      return { resumedTurn: 2 }
+    }
+  }))
+
+  const dispose = await remote.$mount({
+    descriptors: [
+      {
+        // 插件真实形状：`id` 带包名前缀（见 client-resume-button 的 typert.remote-client.js）。
+        // 它跟宿主的 `ns/method` 键对不上，所以必须能退回用 namespace/method 查。
+        id: 'client-resume-button#resumeButton/resume',
+        namespace: 'resumeButton',
+        method: 'resume'
+      }
+    ]
+  })
+  assert.deepEqual(remote.mountedNamespaces(), ['resumeButton'])
+
+  const face = remote.namespace('resumeButton') as { resume: (id: string) => Promise<unknown> }
+  assert.deepEqual(await face.resume('s1'), { resumedTurn: 2 })
+  // 插件按位置传（`resume(sessionId)`），handler 拿到的是数组。
+  assert.deepEqual(seen, [['s1']])
+
+  await dispose()
+  assert.deepEqual(remote.mountedNamespaces(), [])
+  assert.equal(remote.namespace('resumeButton'), undefined)
 })
 
 test('host-fetch：扩展预设路由回 404 + extension-session-not-found（插件认这个 code）', async () => {

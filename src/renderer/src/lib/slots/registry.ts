@@ -51,6 +51,17 @@ export const SLOTS = {
     dsh: 'conversation.input.left',
     description: '输入框左侧按钮区'
   },
+  /**
+   * 输入框右侧（dsh 的 `conversation.input.right`，发送键之前）。
+   *
+   * 成对插件常往这里放「继续上一轮」这类动作（`client-resume-button`）；
+   * dsh 那边它是 `list` 座，我们的右侧组也是按顺序排的一排按钮，语义对得上。
+   */
+  'composer.input.right': {
+    kind: 'list',
+    dsh: 'conversation.input.right',
+    description: '输入框右侧按钮区（发送键之前）'
+  },
   /** 设置页的一段（插件自己画卡片）。市场插件就把它的主面板挂在这里。 */
   'settings.section': { kind: 'list', dsh: 'settings.section', description: '设置页里的插件段落' },
   /** 插件自己的配置区（市场插件往里放 bundle 配置）。 */

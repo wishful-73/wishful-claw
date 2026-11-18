@@ -57,6 +57,14 @@ export interface ClientPluginLoadInput {
    * 表里有才给 —— 所以这里不做任何默认兜底，缺就是缺。
    */
   services?: Record<string, unknown>
+  /**
+   * 同一张服务表的**活查版**（T-394 刀 A）。
+   *
+   * 为什么不能只用上面的快照：成对插件在 `apply` 里先 `$mount` 再 `ctx.inject(['remote.<ns>'])`，
+   * 而 `<ns>` 这个服务名是它自己刚挂出来的 —— 拿装载前那份快照永远等不到。
+   * cordis 的服务图本来就是活的，这里只是把它还原成活查。
+   */
+  servicesProvider?: () => Record<string, unknown>
 }
 
 export type ClientPluginLoadOutcome =
@@ -96,6 +104,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const themeDisposers: Array<() => void> = []
   const timerDisposers: Array<() => void> = []
   const slots = input.slotRegistry ?? slotRegistry
+  /** 每次现取：插件自己 mount 出来的服务名要能被自己的 `ctx.inject` 看见（T-394 刀 A）。 */
+  const liveServices = (): Record<string, unknown> => input.servicesProvider?.() ?? input.services ?? {}
   /** dsh 门面的回收：模块注册是它自己的一份账，和样式/座位分开记。 */
   const bundleDisposers: Array<() => void> = []
   /** 插件 apply 自己返回的清理。它经常忘返回，但返回了就一定得调 —— 否则插件自己的监听/定时器留着。 */
@@ -172,7 +182,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     pluginId,
     injected,
     // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
-    resolve: (name) => (name === 'slots' || name === 'theme' ? undefined : input.services?.[name]),
+    resolve: (name) => (name === 'slots' || name === 'theme' ? undefined : liveServices()[name]),
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,
     theme,
@@ -180,7 +190,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
     lifecycle: createDshLifecycleSeat({
-      resolve: (name) => (name === 'slots' ? slotSeat : name === 'theme' ? theme : input.services?.[name]),
+      resolve: (name) =>
+        name === 'slots' ? slotSeat : name === 'theme' ? theme : liveServices()[name],
       trackDisposable: (dispose) => timerDisposers.push(dispose)
     }),
     ledger

@@ -32,7 +32,8 @@ import * as React from 'react'
 import * as ReactDom from 'react-dom'
 import * as ReactDomClient from 'react-dom/client'
 import * as JsxRuntime from 'react/jsx-runtime'
-import { createDshLocale, createDshRemoteStub, type DshLocaleService } from './dsh-client-services'
+import { createDshLocale, type DshLocaleService } from './dsh-client-services'
+import { createDshRemote, type DshRemoteHandlerTable, type DshRemoteService } from './dsh-remote-service'
 import { createDshSessions, type DshSessionsInput, type DshSessionsService } from './dsh-sessions-service'
 
 let sharedHost: ModuleLoaderHost | null = null
@@ -47,6 +48,24 @@ let sharedSessions: DshSessionsService | null = null
  * 插件加载层不该为此绑定渲染层的整张图。
  */
 let sessionsSource: DshSessionsInput | null = null
+/**
+ * T-394 刀 A：`ctx.remote` 的宿主实现表 + 那一份**单例** remote。
+ *
+ * 单例的理由跟 locale 一样：插件 A `$mount` 挂上的 ns，插件 B 也要能在
+ * `ctx.inject([\`remote.${'$'}{ns}\`])` 里看到。各拿一份就等于各挂各的。
+ */
+let remoteHandlers: DshRemoteHandlerTable = {}
+let sharedRemote: DshRemoteService | null = null
+
+/** 宿主能力卖给 remote 层：`{ 'resumeButton/resume': async ([sessionId]) => … }`。 */
+export function installDshRemoteHandlers(table: DshRemoteHandlerTable): void {
+  remoteHandlers = { ...remoteHandlers, ...table }
+}
+
+/** 已经注册的宿主能力名（面板/分类器可以拿它说「壳支持哪些」）。 */
+export function dshRemoteHandlerNames(): string[] {
+  return Object.keys(remoteHandlers)
+}
 
 /** 由 `App.tsx` 在启动时调用一次：把「会话列表从哪读」交给服务层。 */
 export function provideDshSessions(input: DshSessionsInput): void {
@@ -100,6 +119,8 @@ export function resetDshClientRuntime(): void {
   sharedLocale = null
   sharedSessions = null
   sessionsSource = null
+  sharedRemote = null
+  remoteHandlers = {}
 }
 
 /** 渲染层唯一的 locale 服务（插件注册的字典要跨插件共享，不能各拿一份）。 */
@@ -131,11 +152,35 @@ function sharedDshSessions(): DshSessionsService | null {
  *
  * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
  */
+/** 渲染层唯一的 remote 服务（挂载表要跨插件共享）。 */
+export function sharedDshRemote(): DshRemoteService {
+  if (sharedRemote === null) sharedRemote = createDshRemote(() => remoteHandlers)
+  return sharedRemote
+}
+
+/**
+ * `ctx` 服务表 —— 市场类插件能拿到的那几项。
+ *
+ * 只有 `locale` / `remote` / `sessions`：`slots` 与 `theme` 是**座位**不是服务，由 `client-host` 单独递；
+ * 两个表合起来才是 dsh 插件 `inject` 里写的那串名字。
+ *
+ * T-394 刀 A：已经 `$mount` 上的 ns 额外展开成 `remote.<ns>`（dsh 的 typert 就是这么把它们
+ * 变成可 `inject` 的服务名的），否则成对插件的 `ctx.inject(['remote.resumeButton'], …)` 永远等不到。
+ *
+ * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
+ */
 export function sharedDshServices(): Record<string, unknown> {
   const sessions = sharedDshSessions()
+  const remote = sharedDshRemote()
+  const namespaces: Record<string, unknown> = {}
+  for (const name of remote.mountedNamespaces()) {
+    const face = remote.namespace(name)
+    if (face !== undefined) namespaces[`remote.${name}`] = face
+  }
   return {
     locale: sharedDshLocale(),
-    remote: createDshRemoteStub(),
+    remote,
+    ...namespaces,
     ...(sessions === null ? {} : { sessions })
   }
 }

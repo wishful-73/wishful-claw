@@ -208,74 +208,17 @@ export function createDshLifecycleSeat(options: {
   }
 }
 
-/* ── remote：只给形状，不给假数据 ───────────────────────────────────────── */
+/* ── remote ─────────────────────────────────────────────────────────────── */
 
+/**
+ * `ctx.remote` 搬家了（T-394 刀 A）。
+ *
+ * 以前这里是「只给形状」的桩：`$mount` 一律 reject。真的挂载与凭据面现在在
+ * `./dsh-remote-service.ts`：`$mount` 会按宿主的 handler 表真挂上 `remote.<ns>.<method>`，
+ * 表里没有那条就点名报缺（不再用「需要 dsh 运行时」一句搪塞）。
+ */
 export interface DshRemoteFailure {
   ok: false
   code: string
   message: string
-}
-
-/**
- * `ctx.remote` 的最小面。
- *
- * 市场插件只用 `remote.credentials` 的 `describe / set / unset`（凭据面板），
- * 以及 `remote.skills` 是否存在（存在才把 skills 那一栏画出来）。我们没有 dsh 那套
- * 类型化 RPC，所以**每个调用都如实回 `unsupported`** —— 面板会说「查不到」，
- * 而不是显示一片空凭据装作查过了。
- */
-export function createDshRemoteStub(): Record<string, unknown> {
-  const unsupported = (what: string): Promise<DshRemoteFailure> =>
-    Promise.resolve({
-      ok: false,
-      code: 'unsupported',
-      message: `这个壳还没接 dsh 的 remote 通道，${what} 暂时不可用`
-    })
-
-  return {
-    credentials: {
-      describe: () => unsupported('读取凭据'),
-      set: () => unsupported('保存凭据'),
-      unset: () => unsupported('删除凭据')
-    },
-
-    /**
-     * dsh 的 `ctx.remote.$mount(contribution)` —— 把 host 半注册的 Remote 方法
-     * 挂成 `ctx.remote.<namespace>.<method>`。
-     *
-     * 我们**抛错，而不是返回一个空 disposer**（T-393 刀 2）。
-     * 静默成功会让插件以为挂上了，真正的炸点跑到第一次调用里，用户看到的是
-     * 「装完了什么都没发生」—— `client-resume-button` 就是这么消失的。
-     * 抛出去以后 `client-host` 会把这条收进扩展的 error，面板上看得见。
-     */
-    $mount: (contribution: unknown): Promise<() => Promise<void>> => {
-      const packageName = readStringish(contribution, 'package')
-      const namespace = firstDescriptorNamespace(contribution)
-      const who = namespace || packageName || '这个插件'
-      return Promise.reject(
-        new Error(
-          `需要 dsh 宿主服务「${who}」，当前壳没有：它要的 host 半依赖 dsh 运行时` +
-            '（typert-protocol / agents / llm），我们不接。插件已装上，但这一半用不了。'
-        )
-      )
-    }
-  }
-}
-
-/** 从 `{ package }` 这类声明里取一个非空字符串。 */
-function readStringish(value: unknown, key: string): string {
-  if (!value || typeof value !== 'object') return ''
-  const raw = (value as Record<string, unknown>)[key]
-  return typeof raw === 'string' && raw.trim() ? raw.trim() : ''
-}
-
-/** `{ descriptors: [{ namespace }] }` 里的第一个命名空间。 */
-function firstDescriptorNamespace(contribution: unknown): string {
-  if (!contribution || typeof contribution !== 'object') return ''
-  const descriptors = (contribution as Record<string, unknown>).descriptors
-  if (!Array.isArray(descriptors) || descriptors.length === 0) return ''
-  const first = descriptors[0]
-  if (!first || typeof first !== 'object') return ''
-  const namespace = (first as Record<string, unknown>).namespace
-  return typeof namespace === 'string' ? namespace.trim() : ''
 }

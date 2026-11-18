@@ -209,12 +209,15 @@ test('平台表：运行期补实现立刻生效（vendor 后到的场景）', (
 test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(dshSlotToOurSlot('conversation.chat.turnTail'), 'message.bubble.tail')
   assert.equal(dshSlotToOurSlot('sidebar.panellist'), 'sidebar')
-  assert.equal(dshSlotToOurSlot('conversation.input.right'), null, '没实现就是 null，不糊弄')
+  // T-394 刀 A：`conversation.input.right` 已经开出来了，插件（resumeButton）真能落到座位上。
+  assert.equal(dshSlotToOurSlot('conversation.input.right'), 'composer.input.right')
+  assert.equal(ourSlotToDshSlot('composer.input.right'), 'conversation.input.right')
   assert.equal(ourSlotToDshSlot('chat.frame'), 'conversation')
   assert.deepEqual(implementedDshSlots(), [
     'conversation',
     'conversation.chat.turnTail',
     'conversation.input.left',
+    'conversation.input.right',
     'plugins.bundle.config',
     'settings.section',
     'shell.overlay',

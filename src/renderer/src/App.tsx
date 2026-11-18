@@ -43,8 +43,9 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { getAgentStreamReceiver } from '@renderer/lib/ipc/agent-stream-receiver'
 import { useActivityStore } from '@renderer/stores/activity-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useChatStore } from '@renderer/stores/chat-store'
-import { provideDshSessions } from '@renderer/lib/plugins/dsh-client-runtime'
+import { useChatStore, type ChatMessage } from '@renderer/stores/chat-store'
+import { installDshRemoteHandlers, provideDshSessions } from '@renderer/lib/plugins/dsh-client-runtime'
+import { provideDshProjections } from '@renderer/lib/plugins/dsh-projections'
 
 // Initialize provider store — ensures builtin presets exist
 initProviderStore()
@@ -62,6 +63,86 @@ provideDshSessions({
     return { sessions: state.sessions, activeSessionId: state.activeSessionId }
   },
   subscribe: (listener) => useChatStore.subscribe(listener)
+})
+
+/**
+ * 当前会话的消息（聊天 store 把消息挂在 session 上，不是 store 顶层）。
+ *
+ * 投影和 resume 都要用它，所以抽一个局部函数 —— 两处各写一遍就会有一天不一样。
+ */
+function activeSessionMessages(): readonly ChatMessage[] {
+  const state = useChatStore.getState()
+  const session = state.sessions.find((item) => item.id === state.activeSessionId)
+  return session?.messages ?? []
+}
+
+/**
+ * T-394 刀 B：`resumeButton` 会话投影 —— dsh 里「上一轮被中断」在我们这的真身。
+ *
+ * dsh 的 host 半把「这一轮怎么结束的」折成 `{ pending: { kind } }` 给插件看；
+ * 我们同样有这个事实（`message.meta.runEnd.reason`，worker 的 `loop_end` 落库），
+ * 只是名字不同，所以这里只做一层如实映射：
+ *
+ * - `user_cancelled` → `aborted`（用户按了停止）
+ * - `aborted` → `interrupted`（链路自己断的）
+ * - `error` → `error`
+ *
+ * 其他结束原因（`completed` / `max_iterations`）**不给投影**：那一轮没有可续的东西，
+ * 编一个出来就是骗插件把按钮亮着。
+ */
+provideDshProjections({
+  read: () => {
+    const messages = activeSessionMessages()
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message.role !== 'assistant' || message.isStreaming === true) continue
+      const reason = message.meta?.runEnd?.reason
+      if (reason === 'user_cancelled') return { resumeButton: { pending: { kind: 'aborted' } } }
+      if (reason === 'aborted') return { resumeButton: { pending: { kind: 'interrupted' } } }
+      if (reason === 'error') return { resumeButton: { pending: { kind: 'error' } } }
+      return {}
+    }
+    return {}
+  },
+  subscribe: (listener) => useChatStore.subscribe(listener)
+})
+
+/**
+ * T-394 刀 C：第一个真实宿主能力 `resumeButton/resume` —— 成对插件靠它验完整链路。
+ *
+ * ## 语义差异（写下来，别当一样）
+ *
+ * dsh 的 resume 是「让被中止的**同一轮**继续跑」（host 半说话）。我们做不到 ——
+ * 那一轮的 agent loop 已经结束了，壳里也没有可续的 loop 句柄。我们能做到的是
+ * **把上一句再发一遍**（新建一轮），聊天里会多一条「继续」。它看得见，不是静静续上的。
+ *
+ * 所以这个 handler 只保证一件事：点了真会有东西发生，不行就报错。
+ */
+installDshRemoteHandlers({
+  'resumeButton/resume': async ([sessionId]) => {
+    const target =
+      typeof sessionId === 'string' && sessionId.trim()
+        ? sessionId.trim()
+        : useChatStore.getState().activeSessionId
+    if (!target) throw new Error('resume 需要一个会话 id，插件没给、当前也没选中会话')
+
+    // 动态 import：这层跑在应用模块顶层，静态引 use-chat-actions 会把聊天图的初始化提前。
+    const { enqueuePendingSessionMessage, dispatchNextQueuedMessageForSession } = await import(
+      '@renderer/hooks/use-chat-actions'
+    )
+    enqueuePendingSessionMessage({ text: '继续', sessionId: target }, target)
+    if (!dispatchNextQueuedMessageForSession(target)) {
+      throw new Error('这一轮还在跑，或者还没有可用的模型 —— 先把当前这轮停掉再试')
+    }
+
+    const messages = activeSessionMessages()
+    const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant')
+    return {
+      // 插件把 `resumedTurn` 当「继续到了第几轮」展示；我们给上一轮的实际轮数（不知道就是 1）。
+      resumedTurn: lastAssistant?.meta?.runEnd?.iterations ?? 1,
+      kind: 'continue'
+    }
+  }
 })
 
 /**

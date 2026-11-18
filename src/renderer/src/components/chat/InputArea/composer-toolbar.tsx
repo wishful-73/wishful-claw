@@ -258,6 +258,8 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
 
         {/* 右侧组是图标按钮，没有 px-2 兜底，留一点间隔免得 hover 底色块粘连 */}
         <div className="flex shrink-0 items-center gap-1">
+          {/* T-394 刀 B：dsh 的 conversation.input.right —— 成对插件把动作按钮放这里（发送键之前）。 */}
+          <SlotOutlet name="composer.input.right" props={{ sessionId: draftSessionId }} />
           <ClearConversationDialog
             show={showInlineClearConversation}
             hasMessages={hasMessages}

@@ -40,6 +40,7 @@ test('座位都在表里，且 kind 与单据一致', () => {
   assert.deepEqual(Object.keys(SLOTS).sort(), [
     'chat.frame',
     'composer.input.left',
+    'composer.input.right',
     'message.bubble.tail',
     'plugins.bundle.config',
     'settings.section',
@@ -58,6 +59,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
   // T-393 刀 3：市场 ui 套件（会话 ID 面板）挂的座位；它与其他条一样是 list。
   assert.equal(SLOTS['sidebar.footer'].kind, 'list')
   assert.equal(SLOTS['sidebar.footer'].dsh, 'sidebar.footer.action')
+  // T-394 刀 A：输入框右侧按钮区 —— resumeButton 就挂这儿。
+  assert.equal(SLOTS['composer.input.right'].kind, 'list')
+  assert.equal(SLOTS['composer.input.right'].dsh, 'conversation.input.right')
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {

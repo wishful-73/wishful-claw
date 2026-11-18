@@ -8,6 +8,11 @@
 import { Fragment, useCallback, useMemo, useSyncExternalStore } from 'react'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
+  dshProjectionRevision,
+  readDshProjection,
+  subscribeDshProjections
+} from '@renderer/lib/plugins/dsh-projections'
+import {
   resolveList,
   resolveSingle,
   slotRegistry,
@@ -65,6 +70,22 @@ function SlotCrashed({
   )
 }
 
+/**
+ * T-394 刀 B：dsh 座位组件的标准 props `useProjection(key, select?)`。
+ *
+ * 插件在自己的组件里当 hook 调它，所以这里可以是 hook；写成模块级常量而不是每次
+ * 现造函数，是因为插件常把它塞进 useEffect 的依赖数组 —— 每次换个新函数等于每帧重跑 effect。
+ */
+function useDshProjection(key: string, select?: (value: unknown) => unknown): unknown {
+  // 订阅的是版本号：投影快照变了才重渲染，不是每个流式帧都变。
+  useSyncExternalStore(subscribeDshProjections, dshProjectionRevision, dshProjectionRevision)
+  const value = readDshProjection(key)
+  return typeof select === 'function' ? select(value) : value
+}
+
+/** 座位组件的标准 props（dsh `standardProps` 里列的那几项，我们眼下只有这一项）。 */
+const SEAT_STANDARD_PROPS: Record<string, unknown> = { useProjection: useDshProjection }
+
 export function SlotOutlet({
   name,
   props,
@@ -87,7 +108,9 @@ export function SlotOutlet({
     const Item = entry.component
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
-    const element = <Item {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
+    const element = (
+      <Item {...SEAT_STANDARD_PROPS} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
+    )
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
     return (
       <ErrorBoundary

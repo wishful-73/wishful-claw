@@ -160,7 +160,7 @@
 | [T-403](requirements/T-403.md) | **设置页里插件画的内容也进卡片**：内置段落都是 `SettingsSection`（`rounded-xl border bg-card/40 p-4`），插件通过 `settings.general.item` 插进来的却是裸控件 —— 用户截图：上面「朗读」有卡、下面 550C / 便捷输入框没有，宽度也无从谈起 | 🔧 实施完成（判据 1/2/3/4/5/7 已验）：`SlotOutlet` 加 `cardEntries`（默认关，只设置页开），与锚点容器合并同一层 div；第一版两列差 64px（`GeneralPanel` 自带 `px-8`），座位外补一层后 648/left449 完全对齐。判据 6（崩溃横条）与拉窗待真机 |
 | [T-404](requirements/T-404.md) | **免费对话窗的系统标题栏被系统强调色染成暖米色**：这扇窗是普通窗口，标题栏由 DWM 画，其它界面都是前端自绘纯白；Win11「在标题栏上显示强调色」把它刷成了用户主题色 | 🔧 实施完成，待真机：建窗后 `DwmSetWindowAttribute` 钉死 `CAPTION_COLOR=白` / `TEXT_COLOR=黑` / `BORDER_COLOR=白`，返回值忽略（Win10 返 `E_INVALIDARG`，同 T-307 教训）。`cargo check` 通过。**dev 实测通过**（判据 1/2）：`PrintWindow` 抓图采样 y=4..30 全为 `#FFFFFF`，标题黑字正常；判据 3（改系统强调色）/4（Win10）/5（T-307 回归）待真机 |
 | [T-405](requirements/T-405.md) | **停 dev 靠 agent 自己判断「该不该动」**：`AGENTS.md` 只有禁令 + 「唯一例外：我自己起的」，记错一次就是杀掉用户正在测的壳，或者杀掉跑着 agent 自己的那扇壳 | ✅ 已实施并实测：新增 `scripts/stop-dev.mjs` + `npm run dev:stop`，判据只有一条（**exe 完整路径**），再加一道「目标是自己祖先就拒执行」；实测停掉 29620 后正式包 21804 存活、lock 无残留、dev 可重启 |
-| [T-406](requirements/T-406.md) | **免费对话的站点 tab 栏要能收起 / 展开**：那一排 tab 常驻 `h-9`，压在别人的网页上「有点出戏」（用户截图）；后续又要求「移入细条就能展开预览」 | ✅ 已实施，dev 实测通过：`settings-store` 加 `freeChatTabsCollapsed`（进 `partialize`，关窗重开记得）；收起态 = 8px 细条 + `ChevronDown`，展开态右端加 `ChevronUp`；**悬停细条临时展开、移开收回**（预览走 `useState`，不写回偏好）；不做高度过渡。CDP 真鼠标七步全 PASS |
+| [T-406](requirements/T-406.md) | **免费对话的站点 tab 栏要能收起 / 展开**：那一排 tab 常驻 `h-9`，压在别人的网页上「有点出戏」（用户截图）；后续又要求「移入细条就能展开预览」 | ✅ 已实施，dev 实测通过：`settings-store` 加 `freeChatTabsCollapsed`（进 `partialize`，关窗重开记得）；收起态 = 8px 细条 + `ChevronDown`，展开态右端加 `ChevronUp`；**悬停细线（4px）即展开、移出**不**收回（只有点收起才收）**；预览走 `useState`，不写回偏好。CDP 真鼠标全 PASS |
 
 ## 四、明确不做
 

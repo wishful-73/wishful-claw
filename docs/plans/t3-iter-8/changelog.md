@@ -5,6 +5,31 @@
 
 ---
 
+## 12:2x T-408 签到判据从「尝试过」改成「签成功过」
+
+用户报的是「电脑一宿不关就一直好，8 点后开机就白丢一天」。先从正式包的数据目录取实值：
+`~/.wishful-work/logs/2026-11-19.log` 里 `00:19:39Z`（北京 08:19，壳 08:19:36 启动）就是
+「签到成功」，11-18 同拓。所以「开机就签」一直是好的 —— **它靠的是首跳立即执行，
+不是判据；而旧判据（attempt）一遇上失败就把当天烧掉，正好把用户真正要的那条弄丢**。
+
+口径变了，先记账：
+
+- **原来的算法**：`lastAttemptDate == 今天` ⇒ 今天不再发请求；该字段在**发请求前**写入，
+  失败分支日志写死「今天不再尝试」。开机那一瞬网络/续期没好 ⇒ 一败毁一天。
+- **现在的算法**：状态文件分两层 —— `lastAttemptDate`（防 hammer）+ `lastSuccessDate`（要不要再试），
+  加 `attemptsToday` / `retryAfterMs`。失败只退避 30 分钟，当日最多 8 次；签成才停。
+- **旧状态兼容在 `read_state` 里做**：没有 `attemptsToday` 字段的文件视为升级前格式，
+  把 `lastAttemptDate` 折成 `lastSuccessDate`。不放 `satisfied_today` 里 —— 否则
+  「新格式今天试过没成」跟「旧格式今天已完成」长得一模一样，没法区分。
+- **不改**：08:00 + 抖动这个窗口、`pick_checkin_providers` 默认开、不加界面。
+
+单测：`cargo test --bin wishful-work workbuddy_checkin` **14/14 通过**（新增 3 条：
+`t408_legacy_state_does_not_recheckin` / `t408_satisfied_only_after_success` /
+`t408_roll_day_resets_attempts_and_backoff`；`t356_state_round_trip` 改成新结构往返）。
+真机判据 1~6 待 dev/正式包：删状态文件能签、改坏 token 变成「30 分钟后再试」而不再是「今天不再尝试」。
+
+---
+
 ## 12:3x T-407 登记：插件 host 半才是「能用」的最后一道门
 
 做刀 D 时撞到的：消费端全通、候选却一条都没有。追下去是 `/<包名>/*` 这类

@@ -161,6 +161,7 @@
 | [T-404](requirements/T-404.md) | **免费对话窗的系统标题栏被系统强调色染成暖米色**：这扇窗是普通窗口，标题栏由 DWM 画，其它界面都是前端自绘纯白；Win11「在标题栏上显示强调色」把它刷成了用户主题色 | 🔧 实施完成，待真机：建窗后 `DwmSetWindowAttribute` 钉死 `CAPTION_COLOR=白` / `TEXT_COLOR=黑` / `BORDER_COLOR=白`，返回值忽略（Win10 返 `E_INVALIDARG`，同 T-307 教训）。`cargo check` 通过。**dev 实测通过**（判据 1/2）：`PrintWindow` 抓图采样 y=4..30 全为 `#FFFFFF`，标题黑字正常；判据 3（改系统强调色）/4（Win10）/5（T-307 回归）待真机 |
 | [T-405](requirements/T-405.md) | **停 dev 靠 agent 自己判断「该不该动」**：`AGENTS.md` 只有禁令 + 「唯一例外：我自己起的」，记错一次就是杀掉用户正在测的壳，或者杀掉跑着 agent 自己的那扇壳 | ✅ 已实施并实测：新增 `scripts/stop-dev.mjs` + `npm run dev:stop`，判据只有一条（**exe 完整路径**），再加一道「目标是自己祖先就拒执行」；实测停掉 29620 后正式包 21804 存活、lock 无残留、dev 可重启 |
 | [T-406](requirements/T-406.md) | **免费对话的站点 tab 栏要能收起 / 展开**：那一排 tab 常驻 `h-9`，压在别人的网页上「有点出戏」（用户截图）；后续又要求「移入细线即展开」 | ✅ **已验收**（用户 2026-11-19 11:24）：`freeChatTabsCollapsed` 进 `partialize`；收起态 4px 细线，**移入即展开、移出不收回，只有点收起才收**；预览走 `useState` 不写回偏好。CDP 真鼠标五步全 PASS |
+| [T-407](requirements/T-407.md) | **插件 host 半最小运行器**：`dsh-composer-ease` 的 `@` 源内部 `fetch('/dsh-composer-ease/words')`，壳只拦 `/api/*` ⇒ 落到 index.html、被插件 `catch` 成 `[]`；`/<包名>/*` 这类**插件私有路由**没人答，功能就静默降级（T-392 §二 A 当时「等吃工具类插件时另立单」，现在就是那个时候） | 🆕 已登记未开工：三刀（cordis 最小宿主 + 路由收口 / peer 依赖与三档分类 / 拿 composer-ease 的 `@` 做回归），判据 5 条 + 两条已知风险（host 半崩不连坐终端、后台活动与空闲回收打架） |
 
 ## 四、明确不做
 

@@ -5,6 +5,20 @@
 
 ---
 
+## 12:3x T-407 登记：插件 host 半才是「能用」的最后一道门
+
+做刀 D 时撞到的：消费端全通、候选却一条都没有。追下去是 `/<包名>/*` 这类
+**插件私有路由**没人答 —— 壳只拦 `/api/*`，其余落到开发服务器的 index.html，
+插件自己 `catch` 成 `[]`，于是静默降级。登记 T-407（三刀：cordis 最小宿主 + 路由收口、
+peer 依赖与三档分类、拿 composer-ease 的 `@` 做回归），**未开工**。
+
+顺带把一条旧反馈结清：dev 报的「退出码断在 .NET 层」已经不成立 ——
+`AgentRuntimeTerminalExecutor.cs` 的 `ProjectStartResult`（236-253 行）与 `ReadAsync`（195-206 行）
+两处都已写 `commandExitCode` / `commandRunning`（T-304 收尾时补的）。剩下的终端问题是
+PSReadLine 折行重绘把哨兵 token 盖掉、包装变量碎片漏进 `tail`（T-336/T-346 的尾巴）。
+
+---
+
 ## 12:2x T-398 刀 D：`@` 把插件候选并进文件菜单同一张表
 
 `@` 以前是文件专用的：`use-file-search` 里 `fileMenuRows` 不存在，上下键与回车都按

@@ -5,6 +5,23 @@
 
 ---
 
+## 10:05 T-402 免费对话改成独立窗口（登记）
+
+用户 10:01 提的：开着免费对话就看不到操作，操作就看不到免费对话。
+
+查了现状，不是错觉也不是性能问题 —— 它就是**一页**，而且写死了互斥：
+`WorkspaceSidebar.tsx:184` → `ui-store.ts:299 openFreeChatPage()` → `freeChatPageOpen:true` +
+`leftSidebarOpen:false` + 把绘页/任务/任务板全关 → `content-area.tsx:47` 直接 `return <FreeChatPage />`。
+
+登记了 [T-402](requirements/T-402.md)，推荐 A：独立 `free-chat.html` 入口 + `label="free-chat"`
+单例窗，建窗照 `clipboard_window.rs`（但普通窗口，不抄 `decorations(false)/shadow(false)/transparent(true)`），
+共用 `data_directory` 保站点登录态；侧栏那条按钮从跳页改成开窗，旧全屏页留着当回退。
+
+证据边界先写进判据里了：**「互不影响」指 UI 与可见性，不是进程隔离** —— 两窗同进程、同
+`index.db`、同 WebView2 数据目录，这是故意的。未开工。
+
+---
+
 ## 09:5x T-400 / T-401 插件设置行不再竖排，锚点导航也不再是盲区
 
 用户截图：「非常崩坏的显示」+「右侧导航条缺少当前这个插件的」。

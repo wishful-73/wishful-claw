@@ -5,6 +5,21 @@
 
 ---
 
+## 09:4x T-399 启动门帘：把「片头先、主页后」的先后顺序摆正
+
+用户真机反馈：装了 `dsh-550c-boot` 后**主页先亮出来，约 1 秒后片头才盖上来** —— 顺序倒挂。
+
+- 根因不在插件：主界面在 `i18nReady` 后立刻渲染，而 UI 插件要等 `initExtensionStore()` + 逐个取 bundle + 求值
+  （片头插件 286 KB、市场插件 1.8 MB，串行）才 `apply`。
+- 修法：新增 `BootCurtain`（`fixed inset-0 z-[9999] bg-background`）挡住像素，`settled` 或 1200ms 超时后淡出。
+  片头 overlay 是 `z-index: 2147483000`，天然盖在门帘之上 —— **不需要判断哪个插件会画片头**。
+  首帧照旧渲染（布局/字体/图标都在那一帧定下来），所以启动总时长不变，改的只是顺序。
+- 顺带修 `startClientPluginLoading` 的 StrictMode 语义：第二遍调用返回**同一个 promise**，
+  不再 `loader !== null` 就立即 resolve（那会让调用方以为装完了）。
+
+**dev 真机时间线**（CDP 每 60ms 采样）：门帘 2356ms 出现 + 片头 3156ms 盖上来 + 门帘 3686ms 淡出 →
+底色 → 片头 → 主页，顺序对了。门禁：`typecheck:web` 0、`test:client-plugin-loader` 7/7、`check-file-size` 0。
+
 ## 09:3x T-395 / T-396 收尾：已安装页说出「装了但壳没接」的两件事
 
 T-395 判据 1/2 已在真机过了（`__DSE_TRIGGER_SOURCES__` 从 0 到 **2**），差的是判据 3「面板说句实话」。

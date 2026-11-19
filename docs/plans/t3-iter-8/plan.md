@@ -152,7 +152,8 @@
 | [T-395](requirements/T-395.md) | **`ctx.inputTriggers` 服务**：插件把 `/`、`@` 补全源注册进我们的输入框（`dsh-composer-ease` 实测 `__DSE_TRIGGER_SOURCES__ = 0`，`needs-missing-service: ['inputTriggers']`） | ✅ 真机验收（判据 1/2/3）：`__DSE_TRIGGER_SOURCES__` = 2，已安装页对 `dsh-composer-ease` 显示「补全源 2 · 菜单未接」（账本 `dsh-input-trigger-ledger` + 面板徽标）；单测 10/10、host 13/13。菜单 UI（候选弹层 + `matchSpace`/`matchEnter`）仍未做，按 §六 另开单 |
 | [T-396](requirements/T-396.md) | **`settings.general.item` 座位** + 「未实现座位被静默收下」：插件 `mark('ok')` 但设置页里什么都没有（`__DSE_SETTINGS_SEAT_OK__ === true` 却不见行） | ✅ 真机验收（判据 1/2）：座位 + `onUnimplementedSlot` 记账 + 卸载销账（测试 16/16）；**第三个根因是 `window.React` 缺失**（市场插件按 dsh 形状拿全局 React）—— 补 `installGlobalReactAliases()` + 老式插件补传 `React` 座位后，「便捷输入框」一行与 7 个开关真实出现在主题外观页；剩判据 3（真打字）人眼验、面板展示未做 |
 | [T-397](requirements/T-397.md) | **工具层拦住「自杀命令」+ 工具调用审计**：11-18 22:02 我一条单行命令把用户正在跑的正式包 TerminateProcess 了（第三次同类事故，`AGENTS.md:249` 的禁令拦不住） | 🔧 刀 A（gate：`ShellSelfGuard`，分发前 + shell 出口两道）+ 刀 B（`[tool-audit]` 留痕，命中自身另记 warn）已落；单测 40/40、编译 0 警 0 错；**真机判据 7/8 待出包验** |
-| [T-398](requirements/T-398.md) | **`/` 与 `@` 的候选弹层**：源已经在（T-395 验过 `__DSE_TRIGGER_SOURCES__ = 2`），但输入框里打 `/` 什么也不弹 —— 服务、源、候选函数都在，就差消费端 | 📝 已登记，未开工（三刀：触发定位 / 候选选择 / 接受回焙） |
+| [T-398](requirements/T-398.md) | **`/` 与 `@` 的候选弹层**：源已经在（T-395 验过 `__DSE_TRIGGER_SOURCES__ = 2`），但输入框里打 `/` 什么也不弹 —— 服务、源、候选函数都在，就差消费端 | 📝 已登记，未开工（三刀：触发定位 / 候选选择 / 接受回填） |
+| [T-399](requirements/T-399.md) | **启动片头晚于主页**：装 `dsh-550c-boot` 后主页先亮、约 1s 后片头才盖上来（主界面在 `i18nReady` 后立刻渲染，插件要等 IPC 清单 + 取 bundle + 求值才 `apply`） | 🔧 实施完成：新增 `BootCurtain`（`z-[9999]` 底色门帘，超时 1200ms 兜底），片头 overlay（`z-index: 2147483000`）天然盖在它之上；顺带修 `startClientPluginLoading` 的 StrictMode 语义（同一个 promise）。dev 时间线已采样：门帘 2356ms → 片头 3156ms → 门帘 3686ms 淡出；正式包待验 |
 
 ## 四、明确不做
 

@@ -21,6 +21,7 @@
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
 import { unimplementedSlots } from '../slots/dsh-slot-names'
+import { inputTriggerLedger } from '../plugins/dsh-input-trigger-ledger'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import {
   evaluateDshClientHalf,
@@ -133,6 +134,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
     unimplementedSlots.forget(pluginId)
+    inputTriggerLedger.forget(pluginId)
     input.onFailure?.({ pluginId, reason })
     return { ok: false, pluginId, reason }
   }
@@ -228,6 +230,10 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       registerSource: (source) => {
         const dispose = service.registerSource(source)
         if (typeof dispose === 'function') {
+          // T-395 判据 3：源是全局面，服务自己不知道「这条是谁的」，归属只能在这里记。
+          if (typeof source === 'object' && source !== null) {
+            inputTriggerLedger.note(pluginId, { trigger: String(source.trigger ?? ''), name: String(source.name ?? '') })
+          }
           if (inputTriggerDisposers.length === 0) {
             // 首条时说一次是哪个插件 -> 面板与日志能把源归到人头上。
             console.info(`[dsh-input] ${pluginId} 开始注册补全源`)
@@ -328,6 +334,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       disposePluginSlots(pluginId, slots)
       // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。
       unimplementedSlots.forget(pluginId)
+      inputTriggerLedger.forget(pluginId)
     }
   }
 }

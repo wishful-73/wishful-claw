@@ -14,6 +14,7 @@ import {
   createDshInputTriggers,
   type DshInputTriggerSource
 } from '../../src/renderer/src/lib/plugins/dsh-input-triggers'
+import { createInputTriggerLedger } from '../../src/renderer/src/lib/plugins/dsh-input-trigger-ledger'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -129,6 +130,29 @@ test('sessionOf：dispose 之后的 subscribe 是空操作（插件晚挂的监�
   svc.registerSource(source('/', 'x'))
   off()
   assert.equal(hits, 0)
+})
+
+test('账本：按插件记归属，重复同一条不重复计', () => {
+  const ledger = createInputTriggerLedger()
+  ledger.note('p1', { trigger: '/', name: 'skill' })
+  ledger.note('p1', { trigger: '/', name: 'skill' })
+  ledger.note('p1', { trigger: '@', name: 'file' })
+  ledger.note('p2', { trigger: '/', name: 'theme' })
+  assert.equal(ledger.countOf('p1'), 2)
+  assert.equal(ledger.countOf('p2'), 1)
+  assert.deepEqual(ledger.entriesOf('p1'), [
+    { trigger: '/', name: 'skill' },
+    { trigger: '@', name: 'file' }
+  ])
+})
+
+test('账本：卸载销账不留地址，未记过的插件读 0', () => {
+  const ledger = createInputTriggerLedger()
+  ledger.note('p1', { trigger: '/', name: 'skill' })
+  assert.equal(ledger.forget('p1'), 1)
+  assert.equal(ledger.countOf('p1'), 0)
+  assert.deepEqual(ledger.entriesOf('p1'), [])
+  assert.equal(ledger.forget('never-seen'), 0)
 })
 
 let failed = 0

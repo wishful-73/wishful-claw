@@ -6,8 +6,29 @@ import { Button } from '@renderer/components/ui/button'
 import { Switch } from '@renderer/components/ui/switch'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { unimplementedSlots } from '@renderer/lib/slots/dsh-slot-names'
+import { inputTriggerLedger } from '@renderer/lib/plugins/dsh-input-trigger-ledger'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import type { ExtensionInstance } from '../../../../shared/extension-types'
+
+/**
+ * 这个插件有没有「装了但壳还没接」的东西。
+ *
+ * 两条都是 T-393 要治的静默失败：插件以为挂上了，用户看不到任何变化。
+ * 账本只记不报，没人读就是又一层的静默 —— 所以在这里读一次，摆在插件名旁边。
+ *
+ * - **补全源**（T-395）：`/` 与 `@` 的源收下了，但 composer 还没有候选弹层。
+ * - **未实现座位**（T-396）：插件往一个我们没有的座位上画，`mark('ok')` 但界面上什么都没有。
+ */
+function pendingOf(pluginId: string): { triggers: number; slots: string[] } {
+  return {
+    triggers: inputTriggerLedger.countOf(pluginId),
+    slots: unimplementedSlots
+      .entries()
+      .filter((entry) => entry.pluginIds.includes(pluginId))
+      .map((entry) => entry.dshName)
+  }
+}
 
 /**
  * 插件中心的「已安装」页。
@@ -93,6 +114,7 @@ export function PluginCenterInstalled(): React.JSX.Element {
       {extensions.map((extension) => {
         const tools = extension.manifest.tools.length
         const busy = busyId === extension.id
+        const pending = pendingOf(extension.id)
         return (
           <div
             key={extension.id}
@@ -105,6 +127,30 @@ export function PluginCenterInstalled(): React.JSX.Element {
                 {!extension.enabled && (
                   <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     {t('extension.disabled', { defaultValue: '已禁用' })}
+                  </span>
+                )}
+                {pending.triggers > 0 && (
+                  <span
+                    className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+                    title={t('pluginCenter.triggerSourcesHint', {
+                      defaultValue: '插件把 / 与 @ 的补全源注册进来了，但输入框还没有候选弹层，暂时不会弹'
+                    })}
+                  >
+                    {t('pluginCenter.triggerSources', {
+                      count: pending.triggers,
+                      defaultValue: '补全源 {{count}} · 菜单未接'
+                    })}
+                  </span>
+                )}
+                {pending.slots.length > 0 && (
+                  <span
+                    className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+                    title={pending.slots.join('\n')}
+                  >
+                    {t('pluginCenter.unimplementedSlots', {
+                      count: pending.slots.length,
+                      defaultValue: '{{count}} 个座位没实现'
+                    })}
                   </span>
                 )}
               </div>

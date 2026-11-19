@@ -5,7 +5,34 @@
 
 ---
 
-## 19:05 T-414 落地：`fs` 服务面挂上 vendor 的 `LocalFileSystem` —— `dsh-fs` 跑通了，工具数 2 → 5
+## 19:35 T-415 落地：模型真的调得动 dsh 工具了 —— manifest 未命中就去问宿主真账
+
+**一、卡点一句话：工具能看见，调不动。** T-414 之后 `list-tools` 里明明有
+`dsh-fs:read`/`write`/`edit`，`use_capability` 也把它们列成 `extension-tool:dsh-fs/read`；
+但 `AgentRuntimeExtensionExecutor` 先拿 `extension.Manifest.Tools` 找条目 ——
+dsh 插件的工具是**运行时注册**的，manifest 里没有 ⇒ 一句
+`Tool "read" not found in extension "dsh-fs"`。发现层和执行层对「工具从哪来」的理解不一致。
+
+**二、修法：manifest 未命中时问宿主。** 反向请求 `extension-js/list-tools`（带 `extensionId`，
+只碰目标那一个扩展），`extensionId + name` 双匹配成立就转发 `extension:execute-js-tool`；
+不成立报原错；询问本身失败一律当「没有」——不拿「宿主没答」冒充「工具存在」。不缓存：
+只有 manifest 未命中的调用才走这条，多一跳本地 IPC 比引入一份会陈旧的缓存干净。
+
+**三、验证（dev 真机、真实模型 turn，不是探针模拟）。** 在 dev 里发一句
+「请用 read 工具读取 …t414-read-target.txt，只回复第一行内容」，结果：
+
+| 判据 | 结果 |
+|---|---|
+| 1 回复与磁盘一致 | ✅ `line-1: alpha` |
+| 2 走的是真工具调用 | ✅ 消息区出现「查看了 1 个文件」卡片，`16:37 · 22s`、`45 Tokens` |
+| 3 错名字仍报 not found | 🟡 没在真机上构造（模型不主动编工具名）；双匹配不成立即走原分支，无旁路 |
+| 4 构建与门禁 | ✅ `dotnet build -c Release` 0 警告 0 错误；`ci:checks` 103/103 |
+
+**四、顺手碰到的两个环境事实**（记下来免得下次白浪费一轮）：
+`dotnet build` 在 dev 壳跑着时会因 `wishful-work-worker` 锁 dll 失败（MSB3027）—— 必须 `dev:stop` 后再编；
+CDP 探针可以真的发消息给 dev 里的 agent（`.composer-editor-content` + `execCommand('insertText')` + 合成 Enter），
+这是验「模型能不能调工具」最直接的办法，不用另写拆测。
+
 
 **一、照 T-413 的路子再走一遍就行。** `dsh-fs` 要的是 `ctx.fs`，而 vendor 里
 `@deepseek-ai/dsh-fs-local` 导出的 `LocalFileSystem` 就是官方本地后端（`FileSystem extends Service`，

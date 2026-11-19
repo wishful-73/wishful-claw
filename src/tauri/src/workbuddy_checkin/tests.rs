@@ -1,7 +1,10 @@
-//! T-356 的纯函数单测。
+//! T-356 的纯函数单测（T-408 补状态账的三条）。
 //!
-//! 全部喂边界值、不读时钟、不发请求 —— HTTP 与线程循环留在 `mod.rs` 里由真机验。
-
+//! 全部喂边界值、不读时钟、不发请求 —— HTTP 与线程循环留在父模块里由真机验。
+//!
+//! T-408 把时钟/窗口拆到了 `schedule`、状态账拆到了 `state`，两边都要 glob 进来。
+use super::schedule::*;
+use super::state::*;
 use super::*;
 
 /// 2026-11-17 00:00:00 UTC = 北京 08:00（`DateTimeOffset` 实算 1794873600000）。
@@ -128,13 +131,72 @@ fn t356_state_round_trip() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir");
 
-    assert_eq!(read_last_attempt(&dir), None);
-    write_last_attempt(&dir, "2026-11-17").expect("write");
-    assert_eq!(read_last_attempt(&dir).as_deref(), Some("2026-11-17"));
+    assert_eq!(read_state(&dir), CheckinState::default());
+    let state = CheckinState {
+        last_success_date: Some("2026-11-17".into()),
+        last_attempt_date: Some("2026-11-17".into()),
+        attempts_today: 2,
+        retry_after_ms: 1_800_000,
+    };
+    write_state(&dir, &state).expect("write");
+    assert_eq!(read_state(&dir), state);
 
     // 坏文件当「今天还没签」，不能让整个调度器卡死。
     std::fs::write(state_path(&dir), "{ not json").expect("write broken");
-    assert_eq!(read_last_attempt(&dir), None);
+    assert_eq!(read_state(&dir), CheckinState::default());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// T-408：升级前的旧状态只有 `lastAttemptDate`，今天写着今天就不该重打。
+#[test]
+fn t408_legacy_state_does_not_recheckin() {
+    let dir = std::env::temp_dir().join(format!("wc-t408-legacy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(state_path(&dir), r#"{ "lastAttemptDate": "2026-11-19" }"#).expect("write");
+
+    let state = read_state(&dir);
+    // 旧格式只有 `lastAttemptDate`：读的时候折成 success，不能当天重打。
+    assert_eq!(state.last_success_date.as_deref(), Some("2026-11-19"));
+    assert_eq!(state.attempts_today, 0);
+    assert!(satisfied_today(&state, "2026-11-19"), "旧状态当天已尝试 = 视作已签");
+    assert!(!satisfied_today(&state, "2026-11-20"), "到第二天必须重新判");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// T-408：判据是 success，失败后必须还能再试。
+#[test]
+fn t408_satisfied_only_after_success() {
+    let mut state = CheckinState::default();
+    // 今天只是试过、没成 —— 不满足，可以重试。
+    state.last_attempt_date = Some("2026-11-19".into());
+    state.attempts_today = 1;
+    state.retry_after_ms = 1_000;
+    assert!(!satisfied_today(&state, "2026-11-19"));
+    // 签成了就不再见猎。
+    state.last_success_date = Some("2026-11-19".into());
+    assert!(satisfied_today(&state, "2026-11-19"));
+    // 到了第二天重新算。
+    assert!(!satisfied_today(&state, "2026-11-20"));
+}
+
+/// T-408：跨天把计数与退避清掉，`lastSuccessDate` 保留不影响判据。
+#[test]
+fn t408_roll_day_resets_attempts_and_backoff() {
+    let mut state = CheckinState {
+        last_success_date: Some("2026-11-18".into()),
+        last_attempt_date: Some("2026-11-18".into()),
+        attempts_today: MAX_ATTEMPTS_PER_DAY,
+        retry_after_ms: i64::MAX / 2,
+    };
+    // 同一天不动它，否则退避就被自己的 tick 抹了。
+    roll_day_if_needed(&mut state, "2026-11-18");
+    assert_eq!(state.attempts_today, MAX_ATTEMPTS_PER_DAY);
+    assert_eq!(state.retry_after_ms, i64::MAX / 2);
+    // 跨天清。
+    roll_day_if_needed(&mut state, "2026-11-19");
+    assert_eq!(state.attempts_today, 0);
+    assert_eq!(state.retry_after_ms, 0);
 }

@@ -37,6 +37,7 @@ import * as hostCordis from '@deepseek-ai/cordis'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
+import { prepareDshHostFor } from './dsh-platform'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideHostServices } from './extension-service-stubs'
 import {
@@ -215,6 +216,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     packages: []
   }
   runtimes.set(id, state)
+
+  // T-412：扩展的 peer 平台包先落到宿主 vendor，否则 `import '@deepseek-ai/dsh-*'`
+  // 到运行期才炸。失败不在这里报 —— 让 import 自己炸，错误才指得准是哪个包。
+  await prepareDshHostFor(dir)
 
   let manifest: Record<string, unknown>
   try {

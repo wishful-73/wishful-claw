@@ -211,6 +211,19 @@ async function main() {
   console.log(`已生成 ${path.relative(ROOT, OUT_FILE)}`)
   console.log(`  ${modules} 个模块，${(size / 1024).toFixed(1)} KB`)
 
+  // T-412：dsh 平台包的解析回落 hook 必须是**独立文件** —— 它跑在 Node 的 loader
+  // 线程里，不能是 bundle 的一部分。`dsh-platform.ts` 用 `import.meta.url` 找它，
+  // 所以必须和产物同目录同名。
+  const loaderSrc = path.join(ROOT, 'src', 'sidecar', 'dsh-loader.mjs')
+  const loaderOut = path.join(OUT_DIR, 'dsh-loader.mjs')
+  if (fs.existsSync(loaderSrc)) {
+    fs.copyFileSync(loaderSrc, loaderOut)
+    console.log(`  已拷 dsh-loader.mjs → ${path.relative(ROOT, loaderOut)}`)
+  } else {
+    console.error('ERROR 找不到 src/sidecar/dsh-loader.mjs —— dsh 插件的平台包将解析不到')
+    process.exit(1)
+  }
+
   // 两条显式检查。
   //
   // `native-worker-shim` **必须**命中：它是 10 个调用点的替身，没有它说明

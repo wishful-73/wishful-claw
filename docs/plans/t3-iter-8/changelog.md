@@ -5,7 +5,41 @@
 
 ---
 
-## 18:05 T-413 刀 1+2 落地：市场插件从「等服务」转 ready —— 服务给对了，插件就活了
+## 19:05 T-414 落地：`fs` 服务面挂上 vendor 的 `LocalFileSystem` —— `dsh-fs` 跑通了，工具数 2 → 5
+
+**一、照 T-413 的路子再走一遍就行。** `dsh-fs` 要的是 `ctx.fs`，而 vendor 里
+`@deepseek-ai/dsh-fs-local` 导出的 `LocalFileSystem` 就是官方本地后端（`FileSystem extends Service`，
+构造里 `super(ctx, 'fs')`）。所以 `extension-service-stubs.ts` 里加 `provideFsService(ctx)`：
+拿到就用 `ctx.plugin()` 挂上，拿不到就**不 provide**（假 fs 让插件转绿、一读就炸，比「等 fs」更坏）。
+
+**二、`systemPrompt.section` 那个坑又踩了一次。** `dsh-fs` 转入 ready 立刻
+`failed: ctx.systemPrompt.section is not a function` —— T-248 §8.5 坑 3 的原样复现。
+我们的桩只有 `append`，补 `section({ name, order, text })`（片段仍进同一个 `state.sections`，不另开账）。
+
+**三、`exec.agent.session.header.cwd` 缺一层就静默坏。** 探针第一次调 `read` 报
+`Cannot read properties of undefined (reading 'cwd')` —— `dsh-tool-fs` 的 `sessionCwd()` 读的是
+`exec.agent?.session.header.cwd`，我们的 `createExec()` 只给到 `session`。补 `header: { cwd }`，
+`callTool` 与 `extension-js/call-tool` 多接一个可选 `cwd`（缺省 `process.cwd()`），写进注释免得下次又踩。
+
+**四、验证（dev 真机，三个工具真跑）。**
+
+| 判据 | 结果 |
+|---|---|
+| 1 `dsh-fs` 转 ready + 工具可见 | ✅ `list-tools` 出现 `dsh-fs:read` / `write` / `edit`，`toolCount` 2 → 5 |
+| 2 真读一次 | ✅ `read` 回 `line-1: alpha / line-2: beta / line-3: gamma`，`totalLines: 3`，与磁盘一致 |
+| 3 真写一次（独立复核） | ✅ `write` → `Get-Content` 独立读到 `written-by-dsh-fs / SECOND-LINE`；`edit` 把 `second-line` 换成 `SECOND-LINE` 也是磁盘上看出来的 |
+| 4 其它插件不受影响 | ✅ market / dsh-todo / dsh-550c-boot / dsh-composer-ease 仍 ready |
+| 5 门禁 | ✅ `typecheck:node` 过、500 行门禁 `无标记 0`、`ci:checks` 103/103 |
+
+**五、标题里的「15 条工具」要打折。** `dsh-fs` 实际只注册 `read` / `write` / `edit` 三个名字
+（子能力没单列成工具）。15 条是 `dsh-tool-fs` 整个包的能力面，其中搜索那部分要的是 `subprocess`，
+不在这一刀 —— 已在 T-414 §四「不做」里写清。
+
+**六、剩下的洞（下一刀）：** C# 侧 `extension__<id>__<tool>` 走
+`ExtensionManifestStore` 的 `Manifest.Tools` 校验，而 dsh 插件的工具是**运行时注册**的、
+manifest 里没有 ⇒ 模型直接调会被判「Tool not found」。宿主侧 `list-tools` 已经知道有这些工具，
+差的是把「运行时工具」这条校验口子开到位。
+
 
 **一、刀 1 的答案比原计划小一半。** §三 原本想走 external + 动态 import（还得处理
 「首装第一秒 vendor 不在」的空窗）。实际只需要换顺序：插件 `import '@deepseek-ai/cordis'`

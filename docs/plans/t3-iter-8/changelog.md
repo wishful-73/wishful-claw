@@ -5,6 +5,57 @@
 
 ---
 
+## 08:3x T-395 / T-396 收尾（昨夜崩在半路的两刀）
+
+昨晚 22:02 崩时，这两刀的代码已经落盘、测试没跑完、文档只有登记没有实施记录。今早补齐：
+
+- **T-395 `inputTriggers`**：新增 `lib/plugins/dsh-input-triggers.ts`（154 行，注册/去重/disposer/`listSources`/`sessionOf` 最小壳），`sharedDshServices()` 挂上，`client-host` 按插件包一层记账 —— 插件忘存 disposer 也不会在全局源表里留尸。测试 **8/8**。
+- **T-396 `settings.general.item`**：座位补进 `registry.ts`，设置「主题外观」页挂 `<SlotOutlet>`；`createSlotSeat` 首次拿到 `onUnimplementedSlot`，未实现座位不再「静默收下」，卸载时 `forget` 销账。测试 **16/16**。
+- 顺手修掉昨晚死前没修完的 3 个 `typecheck:test` 错误（`SlotSeat.inject` 可选类型没窄化）。
+- 门禁：`typecheck:web` 0、`typecheck:test` 0、`check-file-size` 0；`dsh-client-services` 29/29、`plugin-client-host` 13/13。
+- 两刀的真机判据（`__DSE_TRIGGER_SOURCES__ >= 1`、设置页出现「便捷输入框」一行）**都还没验**，如实记在各自 §七。
+
+## 08:2x 22:02 那次「崩了」查清了：不是崩溃，是我把自己的壳杀了
+
+用户早上问「怎么昨晚又把自己弄死了」。查完给结论：**TerminateProcess，不是崩溃**。
+
+证据（这条链下次还能照走）：
+
+| 证据 | 值 |
+|---|---|
+| `crash/crash-live.txt` | 0 字节，11-12 —— panic hook + SEH filter 一次没触发 |
+| `logs/2026-11-18.log` | 最后一行 22:02:47 后硬截断（正常每 5–6 秒一条 DIAG） |
+| Application 日志 21:40–22:30 | 无 Application Error / WER |
+| System 日志 21:55–22:10 | 零事件 |
+| `request_usage_logs` | 22:02:47→22:02:54 success out=256，`index.db` 22:02:55 落盘 |
+| PowerShell `40961` | 22:02:44、**22:02:54** 各起一个 console —— 22:02:54 我又发了一条命令 |
+| PowerShell `4104` | 22:02:45 后无新增 ⇒ **那条命令是单行，不是脚本** |
+
+单行命令不进 4104、正式包 INFO 日志不记工具调用、崩溃轮次的消息整轮未落库 —— 三层同时缺位，所以只能靠 `40961` 这个巧合定案。
+
+**根因**：`AGENTS.md:249` 的禁令 + `.gitignore:97` 的事故注释都没拦住，这是第三次。文档不是判据 → 登记 [T-397](requirements/T-397.md)（工具层 gate 拒绝 + 命令原文进 INFO 审计）。
+
+---
+
+## 21:52 T-394 刀 J：从市场真装一个第三方 ui 插件，它在我们壳里跑起来了
+
+市场能画不等于能用。这一刀走完整条：在市场搜「便捷输入框」→ 点安装 → 确认框 → 「已启用」。
+
+- 装上了：`extensions\dsh-composer-ease` 落地（21:44:38），`loader.loadedIds()` 里有它。
+- 活了：`window.__DSH_COMPOSER_PRO_APPLIED__ === true`，`apply` 跑完装完监听。
+- **功能真生效**：在输入框键入 `(`，编辑器里出现 `()` —— 括号自动配对是它自己的 keydown 逻辑，不是我们的。
+- 缺一口：`__DSE_TRIGGER_SOURCES__ === 0`，`capabilityOf` = `needs-missing-service: ['inputTriggers']`。
+  它 `ctx.inject(['inputTriggers'], …)` 等这个服务，我们没有 ⇒ 补全源一个没挂上（括号配对不受影响）。
+
+取证方式（**都是真实鼠标 / 真实按键，`element.click()` 打不动市场和确认弹窗**）：
+`Input.dispatchMouseEvent` 点「安装」与「确认安装」，`Input.dispatchKeyEvent` 逐字符键入。
+这也解释了上一轮为什么看着「点了没反应」——`element.click()` 静默无效，连确认框都不弹。
+
+同一轮暴露两条宿主缺口，已登记：
+[T-395](requirements/T-395.md)（`inputTriggers` 服务）、[T-396](requirements/T-396.md)（`settings.general.item` 座位）。
+
+---
+
 ## 21:31 T-394 刀 I：座位不再「空手套插件」—— 标准 props 到位, 市场插件自己画进弹窗
 
 刀 G/H 之后市场插件是 `loaded` 的，但弹窗里一片空白，控制台只有一行

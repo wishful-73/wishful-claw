@@ -1,6 +1,6 @@
 [package]
 name = "wishful-work"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2021"
 description = "Wishful Work (experiment) Tauri 2 shell — 真实应用（非样张）"
 
@@ -71,6 +71,10 @@ windows = { version = "0.62", features = [
     # （`DWMWA_WINDOW_CORNER_PREFERENCE` / `DWMWA_BORDER_COLOR`）。
     # 缺这个 feature 整个 `overlay_window` 模块不编译。
     "Win32_Graphics_Dwm",
+    # T-374：解析 `.lnk` 的目标（`IShellLinkW` + `IPersistFile`）要 COM。
+    # 快捷方式的图标由 shell 自己叠了个箭头小角标，只有拿到目标本身去取图标
+    # 才能与主仓一致。缺这个 feature `CoCreateInstance` 整条不编译。
+    "Win32_System_Com",
 ] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

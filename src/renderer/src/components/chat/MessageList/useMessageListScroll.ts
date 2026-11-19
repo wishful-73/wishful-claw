@@ -42,6 +42,9 @@ import {
   shouldReclaim,
   type FloorTracker
 } from './scroll-watermark'
+// T-376：抖动有随机性，靠一次采样碰运气等于不测。采样点只挂在这条跟进入口上，
+// 逻辑分支一行不动；探针自己判定「像不像抖」，撞上才 console.warn 落盘。
+import { sampleJitterFrame } from '@renderer/lib/scroll-jitter-probe'
 
 export interface MessageListScrollInput {
   activeSessionId: string | null
@@ -303,6 +306,15 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
           const gapTarget = resolveGapTarget(STREAMING_BOTTOM_FOLLOW_CHUNK, ref.clientHeight)
           // 悬空救援与跟随姿态共用一个目标：内容底之下留一整块余量。
           const followTarget = Math.max(0, realBottom + gapTarget - ref.clientHeight)
+          // T-376：基础采样 —— 这一帧用的「基准」（floor）与真实内容底到底差多少。
+          // 假底判据就靠这两个数的差值持续时长成立。
+          sampleJitterFrame({
+            scrollTop: ref.scrollTop,
+            scrollHeight: ref.scrollHeight,
+            clientHeight: ref.clientHeight,
+            floor: realBottom,
+            measuredBottom: measured.bottom
+          })
           if (ref.scrollTop > realBottom + 1) {
             // 整屏悬空（收缩使视口内零内容）：无条件救回跟随姿态，一次到位。
             // S-150：救援**不受冷却锁阻挡**（挡了就是让用户盯着空白屏），但救完立刻记账 ——
@@ -312,6 +324,14 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
             // 2026-10-29：救援目标同样可能超过可滚范围（水位线此刻还没压）——
             // 不夹取的话读回来比目标小，下一帧又判「悬空」，救援自己变成循环。
             ref.scrollTop = clampScrollTop(followTarget)
+            sampleJitterFrame({
+              scrollTop: ref.scrollTop,
+              scrollHeight: ref.scrollHeight,
+              clientHeight: ref.clientHeight,
+              floor: realBottom,
+              measuredBottom: measured.bottom,
+              rescue: true
+            })
             return
           }
           // 非钉底（用户在上方阅读）：不补、不回收、也不压水位线 —— 拽了就是抢用户的位置。
@@ -340,11 +360,21 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
             markProgrammaticScroll()
             // 2026-10-29：plan.scrollTop = realBottom + gapTarget - clientHeight，与跟随目标同值，
             // 是四处写入点里最容易超范围的一处 —— 必须夹（见 clampScrollTop）。
+            const scrollTopBeforeReclaim = ref.scrollTop
             ref.scrollTop = clampScrollTop(plan.scrollTop)
             if (plan.minHeight < contentHeightWatermarkRef.current) {
               contentHeightWatermarkRef.current = plan.minHeight
               applyMinHeight(plan.minHeight)
             }
+            // T-376：回收帧单独标出来 —— 「向上跳了多少」与「距上次回收多久」都用它。
+            sampleJitterFrame({
+              scrollTop: ref.scrollTop,
+              scrollHeight: ref.scrollHeight,
+              clientHeight: ref.clientHeight,
+              floor: realBottom,
+              measuredBottom: measured.bottom,
+              reclaimDelta: ref.scrollTop - scrollTopBeforeReclaim
+            })
             return
           }
           // 提前量跟随（老大 2026-09-16 定）：视口底边先一步停在内容底下方 gapTarget 处，

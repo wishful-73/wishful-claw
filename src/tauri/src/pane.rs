@@ -83,10 +83,45 @@ pub fn handle(
         return None;
     }
 
-    Some(match channel {
+    // T-410 打点：通道级“进/出”。为什么两行都要记 —— 挂住不返回的那个请求
+    // **永远走不到结束那一行**，只记结束就分不清“没发出去”还是“发出去了没人应”。
+    //
+    // 只挑少数关键通道（建窗/导航/截图/eval/关窗），不记 `pane:set-bounds`：
+    // 那个拖分隔条时每 30ms 一条，全记等于灌水。
+    let started = std::time::Instant::now();
+    let trace_id = str_arg(args, "id").unwrap_or_default();
+    let traced = matches!(
+        channel,
+        "pane:capture"
+            | "pane:create"
+            | "pane:navigate"
+            | "pane:eval"
+            | "pane:eval-async"
+            | "pane:close"
+    );
+    if traced {
+        crate::log::log_from("pane", &format!("-> {channel} {trace_id}"));
+    }
+
+    let out = match channel {
         "pane:create" => create(app, state, args),
         "pane:set-bounds" => with_pane(state, args, |wv| {
             let (x, y, width, height) = bounds_of(args)?;
+            // T-410 打点：**零尺寸是异常态**，而且它是「收起右栏」这条路上的常态 ——
+            // shim 的 `__syncPaneFromLayout` 用 `getBoundingClientRect()` 直接算，
+            // 父容器宽度归零它就发 `width:0 height:0` 过来，这里原样 `set_size`。
+            //
+            // 为什么只记零尺寸：非零尺寸每 30ms 都可能变（滚动、拖拽分隔条），
+            // 全记等于给日志灌水；而「什么时候变成 0」正是 T-410 要定的事实。
+            if width <= 0.0 || height <= 0.0 {
+                crate::log::log_from(
+                    "pane",
+                    &format!(
+                        "{} set-bounds 零尺寸 {width}x{height} @({x},{y}) —— 收起/隐藏路径",
+                        id_of(args).unwrap_or_default(),
+                    ),
+                );
+            }
             wv.set_position(LogicalPosition::new(x, y))
                 .map_err(|e| format!("pane set_position: {e}"))?;
             wv.set_size(LogicalSize::new(width, height))
@@ -96,6 +131,13 @@ pub fn handle(
         "pane:set-visible" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             let visible = bool_arg(args, "visible").ok_or("pane:set-visible 缺 visible")?;
+            // T-410：可见性翻转是截图事故的另一半条件（「收起」= 零尺寸 + hidden）。
+            // 次数很少（只在翻转时发），全记不心疼。
+            let size = wv
+                .size()
+                .map(|s| format!("{}x{}", s.width, s.height))
+                .unwrap_or_else(|e| format!("?({e})"));
+            crate::log::log_from("pane", &format!("{id} set-visible={visible} size={size}"));
             if visible {
                 wv.show().map_err(|e| format!("pane show: {e}"))?;
             } else {
@@ -149,7 +191,48 @@ pub fn handle(
         // T-263（BUG-1）：截图整条通道原来不存在 —— 渲染层调 `capturePage()`，
         // shim 没有这个方法，直接 TypeError。这是 Electron `webContents` 的 API，
         // WebView2 的对应物是 CDP `Page.captureScreenshot`。
-        "pane:capture" => with_pane(state, args, |wv| capture_png(wv)),
+        //
+        // T-410 打点：进 CDP 之前把「此刻 pane 多大」记下来。这是**唯一**能证明
+        // 「截图是在 0x0 / hidden 的 pane 上跑的」的证据 —— 否则事后只能看
+        // 事后尺寸（那时候面板可能已经被用户重新展开了），时间线就断了。
+        // 这里**不加守卫**：零尺寸照截，行为一字不改，先拿事实。
+        "pane:capture" => with_pane(state, args, |wv| {
+            let id = id_of(args)?;
+            let size = wv.size().map_err(|e| format!("pane 尺寸: {e}"))?;
+            let started = std::time::Instant::now();
+            crate::log::log_from(
+                "pane",
+                &format!("{id} capture 开始 size={}x{}", size.width, size.height),
+            );
+            // T-410：尺寸为 0 的 pane 上跑 `Page.captureScreenshot` **永远不回调**
+            // —— 实测 8 秒无回执（requirements/T-410.md §八）。它不是「截出一张空图」，
+            // 而是把这个 pane 的命令队列永久挂住（shim 的 __chain 串行，同一条需求单里写的）。
+            // 所以这里直接拒，并把理由写清楚给 agent 看：面板收起时没有内容可截。
+            if size.width == 0 || size.height == 0 {
+                crate::log::log_from(
+                    "pane",
+                    &format!("{id} capture 拒绝：面板尺寸为 0（收起/隐藏中）"),
+                );
+                return Err("面板已收起（尺寸为 0），没有内容可截图；请先展开右侧面板再截".into());
+            }
+            let result = capture_png(wv);
+            let elapsed = started.elapsed().as_millis();
+            match &result {
+                Ok(v) => {
+                    let w = v.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let h = v.get("height").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    crate::log::log_from(
+                        "pane",
+                        &format!("{id} capture 完成 {elapsed}ms 图 {w}x{h}"),
+                    );
+                }
+                Err(e) => crate::log::log_from(
+                    "pane",
+                    &format!("{id} capture 失败 {elapsed}ms: {e}"),
+                ),
+            }
+            result
+        }),
         "pane:devtools" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             // `open_devtools` 只在 `devtools` feature 下存在。默认（含 release）没有这个
@@ -269,7 +352,18 @@ pub fn handle(
             None => Ok(json!({ "exists": false })),
         },
         _ => return None,
-    })
+    };
+
+    if traced {
+        let ms = started.elapsed().as_millis();
+        match &out {
+            Ok(_) => crate::log::log_from("pane", &format!("<- {channel} {trace_id} ok {ms}ms")),
+            Err(e) => {
+                crate::log::log_from("pane", &format!("<- {channel} {trace_id} err {ms}ms: {e}"))
+            }
+        }
+    }
+    Some(out)
 }
 
 /// 同步读当前文档标题（T-263，修 BUG-4）。

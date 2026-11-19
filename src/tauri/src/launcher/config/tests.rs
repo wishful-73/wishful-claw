@@ -108,51 +108,60 @@
         assert!(!config.enabled);
     }
 
-    /// 默认值：开、Alt+Space、无自定义应用与历史。
+    /// 默认值：开、`Alt+Space`、无自定义应用与历史。
     #[test]
     fn defaults_are_ready_to_use() {
         let config = Config::default();
         assert!(config.enabled);
-        assert_eq!(config.accelerators, vec!["Alt+Space"]);
+        assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR]);
+        assert_eq!(DEFAULT_ACCELERATOR, "Alt+Space");
         assert!(config.custom_apps.is_empty());
         assert!(config.launch_history.is_empty());
     }
 
-    /// T-197：dev 实例的默认键位必须让开主仓的 `Alt+Space`。
+    /// T-409：T-197 写下的两个错开默认值，读盘时拉回 `Alt+Space`。
     #[test]
-    fn dev_migrates_default_accelerator() {
+    fn legacy_defaults_are_pulled_back() {
+        for legacy in [LEGACY_DEV_ACCELERATOR, LEGACY_PROD_ACCELERATOR] {
+            let mut config = Config::default();
+            config.accelerators = vec![legacy.to_string()];
+            assert!(migrate_default_accelerator(&mut config));
+            assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR]);
+        }
+    }
+
+    /// T-409：已经是 `Alt+Space` 的不算迁移（否则每次启动都白写一次盘）。
+    #[test]
+    fn current_default_is_not_migrated_again() {
         let mut config = Config::default();
-        assert!(migrate_default_accelerator(&mut config, true));
-        assert_eq!(config.accelerators, vec![DEV_DEFAULT_ACCELERATOR]);
+        assert!(!migrate_default_accelerator(&mut config));
+        assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR]);
     }
 
-    /// T-197：打包版也要让开 —— 正式版与打包版同时装是常态。
+    /// T-197 的「三个实例互不打架」不再成立（T-409 主动换回来的）—— 这条留着说明
+    /// 差异是**故意的**，免得以后有人看见两个常量相等又把它「修」回错开。
     #[test]
-    fn prod_migrates_default_accelerator() {
-        let mut config = Config::default();
-        assert!(migrate_default_accelerator(&mut config, false));
-        assert_eq!(config.accelerators, vec![PROD_DEFAULT_ACCELERATOR]);
+    fn legacy_defaults_are_documented_not_active() {
+        let legacy = [LEGACY_DEV_ACCELERATOR, LEGACY_PROD_ACCELERATOR];
+        for value in legacy {
+            assert_ne!(value, DEFAULT_ACCELERATOR);
+        }
+        assert_ne!(LEGACY_DEV_ACCELERATOR, LEGACY_PROD_ACCELERATOR);
     }
 
-    /// T-197：三个实例的键位互不相同，否则「正式版 + 打包版 + dev」全开时必有一个失效。
-    #[test]
-    fn default_accelerators_are_all_distinct() {
-        assert_ne!(UPSTREAM_DEFAULT_ACCELERATOR, DEV_DEFAULT_ACCELERATOR);
-        assert_ne!(UPSTREAM_DEFAULT_ACCELERATOR, PROD_DEFAULT_ACCELERATOR);
-        assert_ne!(DEV_DEFAULT_ACCELERATOR, PROD_DEFAULT_ACCELERATOR);
-    }
-
-    /// T-197：用户自己改过的键位不迁移 —— 这条比上面几条都重要，
+    /// T-197/T-409：用户自己改过的键位不迁移 —— 这条比上面几条都重要，
     /// 迁移逻辑误伤用户配置的代价远大于「多一次注册失败」。
     #[test]
     fn customized_accelerator_is_never_migrated() {
-        for custom in [vec!["Ctrl+Alt+L".to_string()], vec!["Alt+Space".to_string(), "Ctrl+K".to_string()]] {
-            for is_dev in [true, false] {
-                let mut config = Config::default();
-                config.accelerators = custom.clone();
-                assert!(!migrate_default_accelerator(&mut config, is_dev));
-                assert_eq!(config.accelerators, custom);
-            }
+        for custom in [
+            vec!["Ctrl+Alt+L".to_string()],
+            vec!["Alt+Space".to_string(), "Ctrl+K".to_string()],
+            vec!["Ctrl+Shift+F9".to_string()],
+        ] {
+            let mut config = Config::default();
+            config.accelerators = custom.clone();
+            assert!(!migrate_default_accelerator(&mut config));
+            assert_eq!(config.accelerators, custom);
         }
     }
 

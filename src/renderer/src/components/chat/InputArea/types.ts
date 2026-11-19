@@ -6,6 +6,7 @@ import type { ManualCompressionResult, PendingSessionMessageItem, SendMessageOpt
 import type { AppPluginId } from '@renderer/lib/app-plugin/types'
 import type { AppMode } from '@renderer/stores/ui-store'
 import type { CommandCatalogItem } from '@renderer/lib/commands/command-loader'
+import type { DshTriggerCandidateRow } from '@renderer/lib/plugins/dsh-trigger-candidates'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 
 export interface ContextRingProps {
@@ -24,8 +25,14 @@ export interface SlashSuggestionItem {
   name: string
   label?: string
   summary: string
-  kind: 'command' | 'skill' | 'plugin'
+  kind: 'command' | 'skill' | 'plugin' | 'trigger'
   pluginId?: AppPluginId
+  /** `kind === 'trigger'`：这条候选是哪个插件的源给的（源自己起的名字）。 */
+  sourceName?: string
+  /** `kind === 'trigger'`：插件给的短标签（`文件` / `模型` …）。 */
+  hint?: string
+  /** `kind === 'trigger'`：原样留着，选中时交回插件的 `onPick`。 */
+  triggerRow?: DshTriggerCandidateRow
 }
 
 

@@ -19,7 +19,8 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -111,9 +112,98 @@ let viteProc = null
 let shellProc = null
 /** 启动前控制台的代码页（`useUtf8Console` 的返回值），退出时还原。null = 无需还原。 */
 let restoreCodepage = null
+/** T-379：本次收尾是谁触发的。写进日志，下次出事不用再猜。 */
+let shutdownReason = '未标注'
+
+/**
+ * dev 壳的数据目录。与壳侧 `DEV_DATA_DIR_NAME` 同一份口径，
+ * 覆盖口 `WISHFUL_CLAW_DEV_DATA_DIR` 也共享。
+ */
+const DEV_DATA_DIR =
+  process.env.WISHFUL_CLAW_DEV_DATA_DIR ?? join(homedir(), '.wishful-work-dev')
+
+/** 本地日期（不能直接用 `toISOString`：它按 UTC 切日，东八区会归到前一天）。 */
+function localDay() {
+  const now = new Date()
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+let logFilePath = null
+function logFilePathOnce() {
+  if (!logFilePath) {
+    logFilePath = join(DEV_DATA_DIR, 'logs', `dev-tauri-${localDay()}.log`)
+  }
+  return logFilePath
+}
 
 function log(msg) {
-  process.stdout.write(`[dev:tauri] ${msg}\n`)
+  const line = `[dev:tauri] ${msg}\n`
+  process.stdout.write(line)
+  // T-379：同时落一份到 dev 数据目录。
+  //
+  // 这条链出事时的现场是「终端里日志干净截断」—— node 被连坐杀掉的那一刻，
+  // stdout 随之消失，谁都来不及看。而且这个脚本自己的话（谁关的服务、退出码多少）
+  // 在壳的日志里根本不存在，不去落盘就等于没发生过。
+  try {
+    const target = logFilePathOnce()
+    mkdirSync(dirname(target), { recursive: true })
+    appendFileSync(target, `${new Date().toISOString()} ${line}`, 'utf8')
+  } catch {
+    // 落盘失败不能反过来打断启动：控制台那一份已经出来了。
+  }
+}
+
+/** 壳的互斥锁：`<数据目录>/shell.lock`，内容是 `pid=<n> started=<epoch秒>`。 */
+function shellLockPath() {
+  return join(DEV_DATA_DIR, 'shell.lock')
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM = 进程存在但没权限探它；那也是「活着」。
+    return error?.code === 'EPERM'
+  }
+}
+
+/**
+ * T-379：清掉上一条命留下的孤儿 `shell.lock`。
+ *
+ * ## 为什么必须清
+ *
+ * 锁是壳启动时写的、正常退出时自己删的。被 `taskkill /F` 摘掉的壳**来不及删**，
+ * 于是下一次启动直接扑到「数据目录已被另一个壳实例占用」—— 而那个实例根本不存在。
+ * 用户已经撞过多次，现场看起来像「dev 根本启不了」。
+ *
+ * ## 为什么以 pid 探活为判据，而不是无脑删
+ *
+ * 无脑删会把**真正在跑的那个实例**的锁拆了，两个壳共写一个 index.db —— 正是
+ * 这把锁要防的事。pid 还在就保留，只管确实死透的那些。
+ */
+function clearStaleShellLock(why) {
+  const lockPath = shellLockPath()
+  let raw
+  try {
+    raw = readFileSync(lockPath, 'utf8')
+  } catch {
+    return false
+  }
+  const pid = Number(raw.match(/pid\s*=\s*(\d+)/)?.[1] ?? NaN)
+  if (Number.isFinite(pid) && isPidAlive(pid)) {
+    log(`保留 ${lockPath}：壳 pid=${pid} 还在跑（${why}）`)
+    return false
+  }
+  try {
+    unlinkSync(lockPath)
+    log(`清掉孤儿 shell.lock（pid=${Number.isFinite(pid) ? pid : '未知'} 已不在，${why}）`)
+    return true
+  } catch (error) {
+    log(`清 shell.lock 失败：${error.message}`)
+    return false
+  }
 }
 
 async function isAlive(url) {
@@ -180,6 +270,10 @@ function restoreConsole(previous) {
 }
 
 function shutdown(code) {
+  // T-379：先把「谁触发的、退出码是多少」写进日志。
+  // 日志截断时最缺的就是这一行 —— 事后只能对着一条干净的尾巴猜。
+  log(`收尾：${shutdownReason}（退出码 ${code ?? 0}）`)
+
   // T-058：壳也要跟着终端一起走。cargo 经 `shell: true` 启动，Ctrl+C / 终端关闭
   // 只能打断 node 与 shell 包装层，壳（wishful-work.exe）和它派生的 worker 会成为
   // 孤儿 —— 而 T-054 之后壳永不自行退出（点 X 藏托盘、退出只在托盘菜单），孤儿
@@ -194,18 +288,30 @@ function shutdown(code) {
     killTree(shellProc.pid)
     shellProc = null
   }
+  // T-379：壳被杀之后锁会留下（它是壳写、壳删的；被 /F 掉的来不及删）。
+  // 这里现清一次，下一次启动就不会白白扑一个「数据目录被占用」。
+  clearStaleShellLock('收尾')
   // 还原代码页放在最后：前面那些 log 还要靠 UTF-8 才读得出来。
   restoreConsole(restoreCodepage)
   process.exit(code ?? 0)
 }
 
-process.on('SIGINT', () => shutdown(0))
-process.on('SIGTERM', () => shutdown(0))
+process.on('SIGINT', () => {
+  shutdownReason = '收到 SIGINT（Ctrl+C / 终端面板关闭）'
+  shutdown(0)
+})
+process.on('SIGTERM', () => {
+  shutdownReason = '收到 SIGTERM'
+  shutdown(0)
+})
 
 async function main() {
   // 0. 控制台编码。**必须最先做** —— 后面每一步都会打中文，
   //    晚一步就有一批日志以乱码进终端（用户看到的那一屏就是）。
   restoreCodepage = useUtf8Console()
+
+  // T-379：上次被强杀留下的锁，这里先清掉，不让人工去摸 `~/.wishful-work-dev`。
+  clearStaleShellLock('启动前检查')
 
   // ── 1. worker ──
   const workerExe = join(
@@ -270,6 +376,7 @@ async function main() {
     )
     viteProc.on('exit', (code) => {
       if (viteProc) {
+        shutdownReason = `前端服务自己退出了（退出码 ${code}）`
         log(`前端服务退出（${code}），一并收尾`)
         viteProc = null
         shutdown(code ?? 1)
@@ -305,12 +412,14 @@ async function main() {
     // 正常退出（用户从托盘退出 / 壳崩溃）时把引用清掉，避免 shutdown 再去杀一个已死的 PID
     //（PID 复用风险低但存在；taskkill 对死进程只是报错，无害，这里以清引用为主）。
     if (shellProc === shell) shellProc = null
+    shutdownReason = `壳自己退出了（退出码 ${code}）`
     log(`壳退出（${code}）`)
     shutdown(code ?? 0)
   })
 }
 
 main().catch((err) => {
+  shutdownReason = `启动失败：${err.message}`
   process.stderr.write(`[dev:tauri] ${err.message}\n`)
   shutdown(1)
 })

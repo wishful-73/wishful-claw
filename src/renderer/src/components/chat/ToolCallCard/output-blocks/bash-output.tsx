@@ -133,7 +133,12 @@ export function BashOutputBlock({
         <pre
           ref={terminalRef}
           className="max-h-[360px] overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[11px] leading-5 text-zinc-100"
-          style={{ fontFamily: MONO_FONT }}
+          // scrollBehavior 必须写 inline：全局 `* { scroll-behavior: smooth }`
+          // （assets/main.css:296）优先级高于 Tailwind 的 scroll-auto class。
+          // 这个容器在执行中每来一段输出就被赋一次 `scrollTop = scrollHeight`，
+          // 若走 smooth，每段都在「打断上一个动画、从头再来」，滚动条于是持续
+          // 蠕动、一刻不停，直到 text 不再变化（T-376）。同 ThinkingBlock / VirtualListContent。
+          style={{ fontFamily: MONO_FONT, overflowAnchor: 'none', scrollBehavior: 'auto' }}
         >
           {text}
         </pre>

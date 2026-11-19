@@ -34,6 +34,15 @@ import type { ProviderFallbackConfig } from '../../../shared/types/provider'
 import { DEFAULT_BROWSER_SEARCH_SETTINGS } from '@renderer/lib/tools/browser-search/engines'
 import { DEFAULT_LOG_LEVEL, normalizeLogLevel, type LogLevel } from '../../../shared/logging'
 
+/** 出厂日志等级。
+ *
+ * dev 构建默认「全部（调试）」：壳侧在 dev 下也是 debug（T-381），两边对齐 ——
+ * 否则界面显示「仅错误」而实际一直在写 DEBUG，又要怀疑一回到底哪个在骗人。
+ * 注意用 `import.meta.env?.DEV`：ts 侧的测试用 esbuild 打成 cjs 跑，
+ * `import.meta` 在 cjs 下是空对象，直接取 `.env.DEV` 会抛 TypeError。
+ * 与 `lib/streaming-perf.ts:45` 同一写法。 */
+const INITIAL_LOG_LEVEL: LogLevel = import.meta.env?.DEV ? 'debug' : DEFAULT_LOG_LEVEL
+
 /** Default free web-chat sites offered on the Free Chat page (iter-30 / S-27).
  *  Users can add/remove entries in 设置 → AI 服务 → 免费对话. */
 export const DEFAULT_FREE_CHAT_SITES: FreeChatSite[] = [
@@ -148,6 +157,13 @@ interface SettingsStore {
   /** 免费对话页已打开的选项卡（iter-30 / S-40）：站点 id 列表 + 当前选项卡，用于页面重开时恢复。 */
   freeChatOpenTabIds: string[]
   freeChatActiveTabId: string
+  /**
+   * 站点选项卡栏是否收起（T-406）。
+   *
+   * 收起后那排 tab 压成一条 8px 细条，内容区多出 28px；点细条展开。
+   * 与选项卡列表一起落盘，免得每次开窗都要再收一次。
+   */
+  freeChatTabsCollapsed: boolean
   contextCompressionEnabled: boolean
   /**
    * 沙箱模式（iter-32 / S-79）：开启后工具的路径参数必须落在允许的工作目录内 ——
@@ -313,6 +329,7 @@ export const useSettingsStore = create<SettingsStore>()(
       freeChatSites: DEFAULT_FREE_CHAT_SITES,
       freeChatOpenTabIds: [],
       freeChatActiveTabId: '',
+      freeChatTabsCollapsed: false,
       contextCompressionEnabled: true,
       contextCompressionThreshold: 0.8,
       contextCapTokens: DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS,
@@ -396,8 +413,8 @@ export const useSettingsStore = create<SettingsStore>()(
       // Network Settings
       systemProxyUrl: '',
 
-      // Logging Settings (default: error only)
-      logLevel: DEFAULT_LOG_LEVEL,
+      // Logging Settings（dev 全开，打包版仅错误；壳侧见 T-381）
+      logLevel: INITIAL_LOG_LEVEL,
 
       // Session model selection
       mainModelSelectionMode: 'auto',
@@ -572,7 +589,8 @@ export const useSettingsStore = create<SettingsStore>()(
         browserUserDataSource: normalizeBrowserUserDataSource(state.browserUserDataSource),
         freeChatSites: state.freeChatSites,
         freeChatOpenTabIds: state.freeChatOpenTabIds,
-        freeChatActiveTabId: state.freeChatActiveTabId
+        freeChatActiveTabId: state.freeChatActiveTabId,
+        freeChatTabsCollapsed: state.freeChatTabsCollapsed
         // NOTE: apiKey is intentionally excluded from localStorage persistence.
         // In production, it should be stored securely in the main process.
       })

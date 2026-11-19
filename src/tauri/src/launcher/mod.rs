@@ -62,7 +62,13 @@ pub fn handle(
 
     let result = match channel {
         // ── 配置 ──
-        "launcher:get-config" => Ok(config::config_to_json(&state.launcher.config())),
+        // T-373：除了配置本身，再带一份 `shortcutBlocked` ——「当前车道下注定不生效的组合」。
+        // 设置页靠它在用户按键之前就能说「这个组合在你机器上不行」，
+        // 而不是等用户按半天、弹了系统菜单再来问。
+        "launcher:get-config" => Ok(crate::shortcuts::with_blocked(
+            config::config_to_json(&state.launcher.config()),
+            &state.launcher.config().accelerators,
+        )),
 
         // 合并 patch → 落盘 → **按需重注册快捷键** → 回整份配置 + `shortcutRegistered`。
         //
@@ -85,7 +91,7 @@ pub fn handle(
             if let Some(object) = value.as_object_mut() {
                 object.insert("shortcutRegistered".into(), json!(shortcut_registered));
             }
-            Ok(value)
+            Ok(crate::shortcuts::with_blocked(value, &next.accelerators))
         }
 
         // ── 搜索 / 最近 ──

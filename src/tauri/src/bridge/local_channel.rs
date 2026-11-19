@@ -15,7 +15,7 @@ use serde_json::{json, Value as JsonValue};
 use super::external::{open_external, open_path, show_item_in_folder};
 use super::provider_store::{read_provider_store, write_provider_store};
 use super::settings_store::{read_settings_key, write_settings};
-use super::value::{home_dir_string, map_get, map_str, path_string};
+use super::value::{home_dir_string, map_get, map_str, mp_to_json, path_string};
 use super::AppState;
 
 /// 由壳自己回答的 channel。返回 `None` 表示不归它管。
@@ -55,7 +55,15 @@ pub(super) fn local_channel(
 
         // ── 渲染层设置持久化（Zustand persist 的落盘端）──
         "settings:get" | "config:get" => Ok(read_settings_key(&state.data_dir, args)),
-        "settings:set" | "config:set" => write_settings(&state.data_dir, args),
+        "settings:set" | "config:set" => {
+            let written = write_settings(&state.data_dir, args);
+            // 保存即生效：设置→日志 里改了等级，下一次写盘就要按新等级过滤（T-381）。
+            // dev 构建下 apply_level_for_build 会直接钉在 debug，所以这条改动等于不生效。
+            if written.is_ok() {
+                crate::log::apply_level_for_build(&state.data_dir, state.is_dev);
+            }
+            written
+        }
 
         // ── 每日记忆整理的「设置已变更」通知（T-082）──
         //
@@ -86,8 +94,39 @@ pub(super) fn local_channel(
         // ── 登录 / 更新 / 通知这类「有界面消费，但壳侧暂时没有等价实现」的 ──
         // 返回结构性占位而不是报错：报错会在界面上弹一堆 toast，掩盖真正的问题。
         "agents:list" | "commands:list" | "prompts:list" => Ok(json!([])),
-        "log:write" => Ok(json!(null)),
-        "log:read" => Ok(json!("")),
+
+        // ── 渲染层日志（T-381）──
+        //
+        // 之前是 `Ok(json!(null))` / `Ok(json!(""))` 两个空壳：设置→系统→日志 里
+        // 那个等级只存不生效，`console.warn` 一条都进不了文件（T-376 取不到证据的根子）。
+        //
+        // 落盘留在壳里、不转给 sidecar：sidecar 崩了/被杀/还没起来时，
+        // 正好是最需要这段日志的时候。
+        "log:write" => {
+            let level = map_str(args, "level").unwrap_or_else(|| "info".to_string());
+            let mut body = map_str(args, "message").unwrap_or_default();
+            if let Some(stack) = map_str(args, "stack") {
+                if !stack.is_empty() {
+                    body.push('\n');
+                    body.push_str(&stack);
+                }
+            }
+            if let Some(extra) = map_get(args, "extra") {
+                let rendered = mp_to_json(extra);
+                if rendered != JsonValue::Null {
+                    body.push_str("\n  extra: ");
+                    body.push_str(&rendered.to_string());
+                }
+            }
+            crate::log::log_at(&level, "renderer", &body);
+            Ok(json!(null))
+        }
+        "log:read" => {
+            let max_lines = map_get(args, "maxLines")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(500) as usize;
+            Ok(json!(crate::log::read_recent(&state.data_dir, max_lines)))
+        }
         // ── 日志文件管理（设置 → 日志页，T-004）──
         // 语义照 `src/main/lib/logger.ts`。不实现的话会落进 `guess_worker_method`
         // 猜成 `log/list-files` 发给 worker —— worker 没这个方法，**报错但不弹窗**，
@@ -137,8 +176,9 @@ pub(super) fn local_channel(
         //   - 只存不重注册 ⇒ 用户把键位从 A 改成 B，按 B 没反应、按 A 还能用；
         //   - 只存不重写自启项 ⇒ 注册表里那条命令行没变，改 `hideWindowOnLaunch`
         //     要等到下次开机才生效，而它恰恰只在下次开机才有意义。
-        "main-window:get-config" => Ok(crate::main_window_config::config_to_json(
-            &state.main_window.config(),
+        "main-window:get-config" => Ok(crate::shortcuts::with_blocked(
+            crate::main_window_config::config_to_json(&state.main_window.config()),
+            &state.main_window.config().accelerators,
         )),
         "main-window:update-config" => {
             let patch = crate::bridge::mp_to_json(args);
@@ -160,7 +200,7 @@ pub(super) fn local_channel(
             if let Some(object) = value.as_object_mut() {
                 object.insert("shortcutRegistered".into(), json!(shortcut_registered));
             }
-            Ok(value)
+            Ok(crate::shortcuts::with_blocked(value, &next.accelerators))
         }
         // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
         // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位
@@ -233,6 +273,14 @@ pub(super) fn local_channel(
             let _ = w.start_dragging();
             json!(null)
         }),
+        // ── 免费对话独立窗口（T-402）──
+        //
+        // 侧栏那个按钮以前调 `openFreeChatPage()`，把内容区整块换成 `FreeChatPage`
+        // 并顺手收起左栏 —— 「开着免费对话看不到操作」。现在改成开/聚焦一扇自己的窗：
+        // 已有就置前，没有才建（单例，label = `free-chat`）。
+        //
+        // 返回值 `{ existed: bool }` 只是给前端日志用的，界面不依赖它。
+        "free-chat:open" => crate::free_chat_window::open(app).map(|existed| json!({ "existed": existed })),
 
         // ── 外部链接 / 本地文件交给系统（授权、官网、产物目录都走这三个）──
         // `workbuddy-signin.ts` 靠 `shell:openExternal` 拉起浏览器完成授权，

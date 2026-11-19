@@ -243,7 +243,8 @@
     "deleteProjectConfirmDesc": "项目「{{name}}」及其会话将从应用中移除（磁盘上的文件不会被删除）。",
     "loadMoreSessions": "加载更多（还有 {{count}} 个）",
     "collapseSessions": "收起会话",
-    "openFailed": "打开文件夹失败"
+    "openFailed": "打开文件夹失败",
+    "pluginsLabel": "插件"
   },
   "sectionExecution": {
     "title": "执行"
@@ -613,6 +614,8 @@
     "close": "返回",
     "reload": "重新加载",
     "tabClose": "关闭",
+    "tabsCollapse": "收起站点栏",
+    "tabsExpand": "展开站点栏",
     "sitesSettings": "站点设置",
     "empty": "尚未配置免费对话站点，点右上角齿轮添加。",
     "noOpenTab": "点击上方站点名称开始。"
@@ -824,6 +827,7 @@
     "exitFullscreen": "退出全屏",
     "exited": "终端已退出",
     "ended": "终端已结束",
+    "sessionEnded": "这个终端会话已经结束 —— 底下的 shell 进程已经不在了。",
     "selectToStart": "选择一个终端开始",
     "copy": "复制",
     "paste": "粘贴",

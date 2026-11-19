@@ -27,8 +27,8 @@ t3-iter-6 在 2026-11-16 收尾出包（2.0.1），但它留给这一轮的不�
 | [T-328](../plans/t3-iter-6/requirements/T-328.md) | 标题栏：删最小化、安装中关闭要能真中止 | ✅ 已验（2026-11-16） |
 | [T-307](../plans/t3-iter-6/requirements/T-307.md) | 浮层窗口圆角对不上 | ✅ 已验（2026-11-16） |
 | [T-309](../plans/t3-iter-6/requirements/T-309.md) | 面板分割线命中区太小 | ✅ 已验（2026-11-16） |
-| [T-330](../plans/t3-iter-6/requirements/T-330.md) | 设置页录不进 `Alt+Space` | 待真机验收：设置页只录入，不该唤出系统菜单 |
-| [T-331](../plans/t3-iter-6/requirements/T-331.md) | 僵尸终端：旧 PTY 已死但面板仍 `running` | 待真机验收 |
+| [T-330](../plans/t3-iter-6/requirements/T-330.md) | 设置页录不进 `Alt+Space` | ✅ 已验（2026-11-17 09:51 老大确认；真根因是 T-338） |
+| [T-331](../plans/t3-iter-6/requirements/T-331.md) | 僵尸终端：旧 PTY 已死但面板仍 `running` | ✅ 已验（T-359 dev CDP 实测：终止点变红、toast 恒 0） |
 
 ## 本迭代新增
 

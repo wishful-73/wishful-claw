@@ -243,7 +243,8 @@
     "deleteProjectConfirmDesc": "Project \"{{name}}\" and its sessions will be removed from the app. Files on disk are NOT deleted.",
     "loadMoreSessions": "Load more ({{count}} hidden)",
     "collapseSessions": "Collapse sessions",
-    "openFailed": "Failed to open folder"
+    "openFailed": "Failed to open folder",
+    "pluginsLabel": "Plugins"
   },
   "sectionExecution": {
     "title": "Execution"
@@ -613,6 +614,8 @@
     "close": "Back",
     "reload": "Reload",
     "tabClose": "Close",
+    "tabsCollapse": "Collapse site bar",
+    "tabsExpand": "Expand site bar",
     "sitesSettings": "Site settings",
     "empty": "No free chat site configured yet. Use the gear icon above to add one.",
     "noOpenTab": "Pick a site above to get started."
@@ -824,6 +827,7 @@
     "exitFullscreen": "Exit fullscreen",
     "exited": "Terminal exited",
     "ended": "Terminal ended",
+    "sessionEnded": "This terminal session has ended — the shell process is gone.",
     "selectToStart": "Select a terminal to get started",
     "copy": "Copy",
     "paste": "Paste",

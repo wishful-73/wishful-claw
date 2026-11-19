@@ -1,12 +1,12 @@
 // 500 行豁免（2026-10-29，行数以实际为准，AGENTS.md §大文件拆分 第 5 条第 3 类）：
-// 单组件同时承载「导航按钮 / 会话与项目树 / 插件视图入口 / 拖拽调宽 / 搜索弹窗」五块，
+// 单组件同时承载「导航按钮 / 会话与项目树 / 插件视图入口 / 拖拽调宽 / 插件中心弹窗」五块，
 // 全部共享同一组 store 派生值与本地展开态（展开集合、排序模式、悬停定时器）。拆出去要
 // 跨文件传十几个 props 并新增中间层，反而更难追踪状态来源 —— 代价值得，收益不足。
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useTranslation } from 'react-i18next'
-import { MessageSquare, Settings, Plus, Search, ChevronRight, Image, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
+import { MessageSquare, Settings, Plus, Puzzle, ChevronRight, Image, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel } from '@renderer/components/ui/dropdown-menu'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -22,7 +22,8 @@ import { WISHFUL_CLAW_DISPLAY_NAME, WISHFUL_CLAW_DEV_DISPLAY_NAME } from '@share
 import { SessionItem, ProjectItem, sortProjects, sortSessions, readProjectSortMode, writeProjectSortMode, PROJECT_SORT_MODES, type ProjectSortMode } from './workspace-sidebar-items'
 import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
-import { SearchDialog } from './search-dialog'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
 import { clampLeftSidebarWidth } from './right-panel-defs'
 import * as React from 'react'
 
@@ -69,7 +70,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   const [extensionsOpen, setExtensionsOpen] = useState(false)
   // Must be declared before the early return below — hook order must stay stable
   // across collapsed/expanded renders (React error #300 otherwise).
-  const [searchOpen, setSearchOpen] = useState(false)
+  const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const extensionsHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const openExtensions = useCallback(() => {
@@ -181,7 +182,17 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   }, [setActiveProjectHome, setActiveNavItem, navigateToHome])
 
   const handleOpenFreeChat = useCallback(() => {
-    useUIStore.getState().openFreeChatPage()
+    // T-402：开一扇自己的窗，不要把内容区顶掉。
+    //
+    // 旧路（`openFreeChatPage()` 把 `freeChatPageOpen` 置真 + 收左栏）留作回退：
+    // 建窗失败（比如窗口 label 撞了、WebView2 起不来）时用户至少还能用全屏页，
+    // 而不是点了没反应。这条回退只在本单真机验完之前有意义。
+    void window.api
+      .invoke('free-chat:open', null)
+      .catch((err) => {
+        console.error('[free-chat] 独立窗口打不开，回退全屏页', err)
+        useUIStore.getState().openFreeChatPage()
+      })
   }, [])
 
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false)
@@ -219,11 +230,11 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       onClick: handleNewChat
     },
     {
-      key: 'search',
-      label: t('sidebar.searchLabel', { defaultValue: 'Search' }),
-      icon: <Search className="size-4 shrink-0" />,
+      key: 'plugins',
+      label: t('sidebar.pluginsLabel', { defaultValue: '插件' }),
+      icon: <Puzzle className="size-4 shrink-0" />,
       active: false,
-      onClick: () => setSearchOpen(true)
+      onClick: () => setPluginCenterOpen(true)
     }
   ]
 
@@ -527,6 +538,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
       {/* Bottom: Settings + version */}
       <div className="border-t px-2 py-1.5">
+        {/* T-393 刀 3：dsh 的 `sidebar.footer.action` 就落在这里（空座渲染 null，不留位移）。
+            `wide` 是官方 ui-sidebar 递给这个座位的上下文：宽行还是窄轨道 —— 我们是宽行。 */}
+        <SlotOutlet name="sidebar.footer" props={{ wide: true }} />
         <button
           onClick={() => useUIStore.getState().openSettings('provider')}
           className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -550,7 +564,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         }
       />
 
-      <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
+      <PluginCenterDialog open={pluginCenterOpen} onOpenChange={setPluginCenterOpen} />
     </aside>
   )
 }

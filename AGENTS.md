@@ -245,10 +245,15 @@ Worker
 | 需要出可安装包 | `npm run build:tauri`（早已用 `.wishful-claw/build-check`） |
 | 目标 exe 被占用 | 跑 `npm run check:exe-lock` 看清是谁。**然后停下来告诉用户，由用户自己 Ctrl+C** |
 | 用户说「dev 可以自己关」 | 只可关**我自己起的**实例；用户手动起的一个都不许碰 |
+| 需要停 dev 壳（重启验证 / 腾开 exe） | **只能走 `npm run dev:stop`**（T-405）。它只认仓库里那份 `target/debug/wishful-work.exe`，正式包路径一律跳过；目标如果是自己的祖先就直接拒执行 |
 
 **禁止**：`Stop-Process`、`taskkill`、`taskkill /F /T` 打到 `wishful-work.exe` /
 `WishfulClaw.exe` / `wishful-work-worker.exe` / `WishfulClaw.Worker.exe`。
 唯一例外：进程是**本回合我自己启动的**，且已确认不是用户手动起的。
+
+停 dev 不再靠「自己判断该不该动」，改成**只有一条出口**：`npm run dev:stop`
+（`scripts/stop-dev.mjs`，T-405）。判据是**可执行文件完整路径**，脚本还自己算一遍
+祖先链，发现要停的是自己就跑不起来。别再手写 `taskkill`。
 
 同源证据链（判断「是不是崩溃」的标准动作）：
 

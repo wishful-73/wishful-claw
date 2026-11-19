@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Agent;
 
@@ -19,6 +20,13 @@ namespace WishfulClaw.Agent.Modules.Extensions;
 /// Handles both HTTP tools (delegated to ExtensionHttpToolExecutor) and JS tools
 /// (delegated to the main process via reverse-request).
 /// Ported from WishfulClaw AgentRuntimeExtensionExecutor, adapted for wishful-claw.
+///
+/// T-419：仓里曾有两份同名类（本文件与 `WishfulClaw.Agent/AgentRuntimeExtensionExecutor.cs`）。
+/// 两个调用点都写在 `namespace WishfulClaw.Agent` 且没有 `using ...Modules.Extensions`，
+/// C# 先解析同命名空间 ⇒ **实际生效的一直是那份 79 行简化版**，本文件里
+/// 「manifest 未命中就去问宿主 `extension-js/list-tools`」的分支从没执行过（T-414 的成果没上线）。
+/// 简化版已删，只留这一份；`context` 从 `WorkerRequestContext` 放宽到 `IWorkerRequestContext`
+/// （`AgentRuntimeReverseRequests.RequestAsync` 收的就是它，收窄类型正是旧版能编译、这份不能的原因）。
 /// </summary>
 public static class AgentRuntimeExtensionExecutor
 {
@@ -35,7 +43,8 @@ public static class AgentRuntimeExtensionExecutor
 
     public static async Task<string> ExecuteAsync(
         AgentRuntimeNativeToolCall call,
-        WorkerRequestContext context,
+        IWorkerRequestContext context,
+        string? workingFolder,
         CancellationToken cancellationToken)
     {
         var parsed = ParseToolName(call.Name);
@@ -56,8 +65,28 @@ public static class AgentRuntimeExtensionExecutor
                 string.Equals(item.Name, parsed.Value.ToolName, StringComparison.Ordinal));
             if (tool is null)
             {
-                return EncodeError(
-                    $"Tool \"{parsed.Value.ToolName}\" not found in extension \"{parsed.Value.ExtensionId}\"");
+                // manifest 未命中**不等于工具不存在**：dsh（Cordis）插件的工具是运行时
+                // 注册的，manifest 里根本没条目（`dsh-fs` 的 `read`/`write`/`edit` 就是这样，
+                // 见 T-414）。所以去问宿主那本真账（`extension-js/list-tools`）：
+                // 账上有就转发给它自己执行，账上没有才报「不存在」。
+                var isRuntimeTool = await IsRuntimeToolAsync(
+                    parsed.Value.ExtensionId,
+                    parsed.Value.ToolName,
+                    context,
+                    cancellationToken);
+                if (!isRuntimeTool)
+                {
+                    return EncodeError(
+                        $"Tool \"{parsed.Value.ToolName}\" not found in extension \"{parsed.Value.ExtensionId}\"");
+                }
+
+                return await ExecuteJavaScriptToolAsync(
+                    parsed.Value.ExtensionId,
+                    parsed.Value.ToolName,
+                    call.Input,
+                    context,
+                    workingFolder,
+                    cancellationToken);
             }
 
             if (tool.Kind == "js")
@@ -67,6 +96,7 @@ public static class AgentRuntimeExtensionExecutor
                     parsed.Value.ToolName,
                     call.Input,
                     context,
+                    workingFolder,
                     cancellationToken);
             }
 
@@ -92,13 +122,14 @@ public static class AgentRuntimeExtensionExecutor
         string extensionId,
         string toolName,
         JsonElement input,
-        WorkerRequestContext context,
+        IWorkerRequestContext context,
+        string? workingFolder,
         CancellationToken cancellationToken)
     {
         var response = await AgentRuntimeReverseRequests.RequestAsync(
             context,
             "extension:execute-js-tool",
-            CreateJavaScriptToolRequest(extensionId, toolName, input),
+            CreateJavaScriptToolRequest(extensionId, toolName, input, workingFolder),
             cancellationToken);
 
         var success = response.ValueKind == JsonValueKind.Object &&
@@ -113,10 +144,86 @@ public static class AgentRuntimeExtensionExecutor
         return JsonHelpers.GetString(response, "content") ?? string.Empty;
     }
 
+    /// <summary>
+    /// 问宿主「这条工具是不是你运行时注册的」（`extension-js/list-tools`，带 extensionId 只查一个）。
+    ///
+    /// 只用于 manifest 未命中的情况：http 类扩展的工具 manifest 里一定有，走不到这里；
+    /// 走得到的都是 dsh 那种「工具列表由插件代码在 apply 里决定」的扩展。
+    /// 查询本身失败（反向请求挂了）一律返回 false —— 让调用方报原来那句 not found，
+    /// 不拿「宿主没答」冒充「工具存在」。
+    /// </summary>
+    private static async Task<bool> IsRuntimeToolAsync(
+        string extensionId,
+        string toolName,
+        IWorkerRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = new JsonObject { ["extensionId"] = extensionId };
+            JsonElement payload;
+            using (var document = JsonDocument.Parse(request.ToJsonString()))
+            {
+                payload = document.RootElement.Clone();
+            }
+
+            var response = await AgentRuntimeReverseRequests.RequestAsync(
+                context,
+                "extension-js/list-tools",
+                payload,
+                cancellationToken);
+            if (response.ValueKind != JsonValueKind.Object
+                || !response.TryGetProperty("tools", out var tools)
+                || tools.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var item in tools.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(
+                        JsonHelpers.GetString(item, "extensionId"),
+                        extensionId,
+                        StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (string.Equals(
+                        JsonHelpers.GetString(item, "name"),
+                        toolName,
+                        StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 请求体里的 `cwd` 是**会话工作目录**，不是宿主进程的 cwd（T-419）。
+    ///
+    /// 下游三跳都已就位：handler 的 `readString(record,'cwd','workingDirectory','workingFolder')`、
+    /// `callTool(..., cwd)`、`createExec(cwd)` 会把它写进 `agent.session.header.cwd`；
+    /// `dsh-tool-fs` 的 `sessionCwd()` 靠它解析相对路径。缺了它相对路径实测报
+    /// `Cannot read properties of undefined (reading 'cwd')`，绝对路径却能过 —— 所以此前一直没露。
+    /// </summary>
     private static JsonElement CreateJavaScriptToolRequest(
         string extensionId,
         string toolName,
-        JsonElement input)
+        JsonElement input,
+        string? workingFolder)
     {
         var request = new JsonObject
         {
@@ -124,6 +231,11 @@ public static class AgentRuntimeExtensionExecutor
             ["toolName"] = toolName,
             ["input"] = JsonNode.Parse(input.GetRawText()) ?? new JsonObject()
         };
+
+        if (!string.IsNullOrWhiteSpace(workingFolder))
+        {
+            request["cwd"] = workingFolder;
+        }
 
         using var document = JsonDocument.Parse(request.ToJsonString());
         return document.RootElement.Clone();

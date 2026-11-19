@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WishfulClaw.Agent.Modules.Extensions;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
@@ -82,7 +83,38 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
             }
         }
 
+        // extension-tool:extensionId/tool → extension__extensionId__tool
+        // （与 `AgentRuntimeExtensionExecutor.ParseToolName` 的解析约定一致）
+        if (capabilityId.StartsWith("extension-tool:", StringComparison.Ordinal))
+        {
+            var (extensionId, toolName) = ParseExtensionToolId(capabilityId);
+            if (extensionId is not null)
+            {
+                return ($"extension__{extensionId}__{toolName}",
+                    input.TryGetProperty("arguments", out var ea) && ea.ValueKind == JsonValueKind.Object
+                        ? ea
+                        : AgentRuntimeProviderSupport.CreateEmptyObjectElement());
+            }
+        }
+
         return null;
+    }
+
+    /// <summary>
+    /// 解析 `extension-tool:extensionId/toolName`。
+    ///
+    /// 用第一个 `/` 切就够：扩展 id 的正则本来就不允许 `/`（`ExtensionManifestNormalizer`
+    /// 只放行小写字母、数字、`_`、`-`），而工具名同样不允许它们之外的字符。
+    /// </summary>
+    private static (string? ExtensionId, string ToolName) ParseExtensionToolId(string capabilityId)
+    {
+        var rest = capabilityId["extension-tool:".Length..];
+        var slashIndex = rest.IndexOf('/');
+        if (slashIndex <= 0 || slashIndex + 1 >= rest.Length)
+        {
+            return (null, string.Empty);
+        }
+        return (rest[..slashIndex], rest[(slashIndex + 1)..]);
     }
 
     private static (string? ServerId, string ToolName) ParseMcpToolIdStatic(string capabilityId)
@@ -222,6 +254,40 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
             return EncodeSkillInspectResponse(skillName);
         }
 
+        // dsh 插件工具: extension-tool:extensionId/toolName（T-297）
+        //
+        // schema 在 sidecar 里（插件由它加载），而 worker 只能走反向请求，
+        // 所以这里宁愿多拉一次全部工具列表再按名过滤 —— 扩展工具数量是几个到几十个，
+        // 比在壳里再开一条「按名取 schema」的通道便宜。
+        if (capabilityId.StartsWith("extension-tool:", StringComparison.Ordinal))
+        {
+            var (extensionId, toolName) = ParseExtensionToolId(capabilityId);
+            if (extensionId is null)
+            {
+                return EncodeError($"Invalid extension tool capability_id: {capabilityId}");
+            }
+
+            try
+            {
+                var result = await AgentRuntimeReverseRequests.RequestAsync(
+                    context,
+                    "extension:list-js-tools",
+                    CreateEmptyObject(),
+                    cancellationToken);
+
+                var tool = FindExtensionTool(result, extensionId, toolName);
+                if (tool is null)
+                {
+                    return EncodeError($"Extension tool not found: {capabilityId}");
+                }
+                return EncodeInspectResponse(capabilityId, tool.Value);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return EncodeError($"Failed to inspect extension tool: {ex.Message}");
+            }
+        }
+
         // Built-in tool: builtin:ToolName
         if (capabilityId.StartsWith("builtin:", StringComparison.Ordinal))
         {
@@ -285,6 +351,31 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
                 CreateSkillInput(skillName));
 
             return await AgentRuntimeSkillExecutor.ExecuteAsync(skillCall, cancellationToken);
+        }
+
+        // dsh 插件工具: extension-tool:extensionId/toolName → extension__id__tool（T-297）
+        //
+        // 复用 `AgentRuntimeExtensionExecutor`：它已经会发 `extension:execute-js-tool`
+        // 反向请求，而壳侧那条早从固定失败桩换成了真转发。两条路（直接工具名
+        // `extension__*` 与 `use_capability` 代理）最终落到 sidecar 的同一个 handler，
+        // 不会出现「一边能调、一边报没实现」。
+        if (capabilityId.StartsWith("extension-tool:", StringComparison.Ordinal))
+        {
+            var (extensionId, toolName) = ParseExtensionToolId(capabilityId);
+            if (extensionId is null)
+            {
+                return EncodeError($"Invalid extension tool capability_id: {capabilityId}");
+            }
+
+            var extensionCall = new AgentRuntimeNativeToolCall(
+                call.Id,
+                $"extension__{extensionId}__{toolName}",
+                arguments);
+
+            // T-419：`workingFolder` 往下传 —— `dsh-tool-fs` 的相对路径靠
+            // `exec.agent.session.header.cwd`，不传就报 `reading 'cwd'`。
+            return await AgentRuntimeExtensionExecutor.ExecuteAsync(
+                extensionCall, context, workingFolder, cancellationToken);
         }
 
         // Built-in tool: builtin:ToolName → dispatch via ToolDispatchRouter

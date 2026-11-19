@@ -242,7 +242,7 @@ public static partial class ExtensionManifestStore
                 return null;
             }
 
-            var document = JsonDocument.Parse(File.ReadAllBytes(filePath));
+            var document = ReadManifestDocument(filePath);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 document.Dispose();
@@ -254,6 +254,25 @@ public static partial class ExtensionManifestStore
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// 读并解析扩展清单（T-369）。
+    ///
+    /// 记事本「另存为 UTF-8」与 PowerShell 5.1 的 `Set-Content -Encoding UTF8` 都会写 UTF-8 BOM，
+    /// 而 `System.Text.Json` 不跳 BOM（报 `0xEF` 不是合法起始），`JSON.parse` 同样不跳。
+    /// 用户手写一次清单就撞上 —— 只跳这一个已知前缀，其余非法字节仍要如实报错，
+    /// 不改成「容错解码」：静默修坏文件比报错更糟。
+    /// </summary>
+    private static JsonDocument ReadManifestDocument(string manifestPath)
+    {
+        var bytes = File.ReadAllBytes(manifestPath);
+        var offset = 0;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            offset = 3;
+        }
+        return JsonDocument.Parse(new ReadOnlyMemory<byte>(bytes, offset, bytes.Length - offset));
     }
 
     // ── JSON helpers (JsonNode) ──

@@ -9,6 +9,26 @@
 
 let installed = false
 
+/**
+ * `console.*` 的参数压成一行文本。
+ *
+ * 抽出来是为了让 warn / error / debug 三条转发用同一套规则 ——
+ * 三处各写一遍的时候，`Error` 实例的处理方式曾经不一致（带不带 stack）。
+ */
+function formatArgs(args: unknown[]): string {
+  return args
+    .map((arg) => {
+      if (arg instanceof Error) return arg.message + (arg.stack ? '\n' + arg.stack : '')
+      if (typeof arg === 'string') return arg
+      try {
+        return JSON.stringify(arg)
+      } catch {
+        return String(arg)
+      }
+    })
+    .join(' ')
+}
+
 export function installRendererErrorLogger(): void {
   if (installed) return
   installed = true
@@ -35,17 +55,7 @@ export function installRendererErrorLogger(): void {
   const originalConsoleWarn = console.warn
   console.warn = (...args: unknown[]): void => {
     originalConsoleWarn.apply(console, args)
-    const message = args
-      .map((arg) => {
-        if (arg instanceof Error) return arg.message + (arg.stack ? '\n' + arg.stack : '')
-        if (typeof arg === 'string') return arg
-        try {
-          return JSON.stringify(arg)
-        } catch {
-          return String(arg)
-        }
-      })
-      .join(' ')
+    const message = formatArgs(args)
     if (message.trim()) {
       void writeLog('warn', message)
     }
@@ -58,20 +68,24 @@ export function installRendererErrorLogger(): void {
     originalConsoleError.apply(console, args)
 
     // Forward to log file (fire and forget)
-    const message = args
-      .map((arg) => {
-        if (arg instanceof Error) return arg.message + (arg.stack ? '\n' + arg.stack : '')
-        if (typeof arg === 'string') return arg
-        try {
-          return JSON.stringify(arg)
-        } catch {
-          return String(arg)
-        }
-      })
-      .join(' ')
+    const message = formatArgs(args)
 
     if (message.trim()) {
       void writeLog('error', message)
+    }
+  }
+
+  // 诊断采样通道（T-381）：探针走 `console.debug`，落不落盘由壳侧 `logLevel` 决定
+  // ——默认 `info` 会把它滤掉，排查时在设置→日志 调到「全部（调试）」即可。
+  //
+  // 不在这里做节流：抖动探针要的是「抖了几次」的完整序列，丢一条就少一次证据。
+  // 壳侧过滤本身就是第一道门，IPC 成本由调用方负责（探针必须低频或只在窗口期开）。
+  const originalConsoleDebug = console.debug
+  console.debug = (...args: unknown[]): void => {
+    originalConsoleDebug.apply(console, args)
+    const message = formatArgs(args)
+    if (message.trim()) {
+      void writeLog('debug', message)
     }
   }
 }

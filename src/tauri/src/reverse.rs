@@ -520,43 +520,63 @@ pub fn handle_reverse_request(
         return;
     }
 
-    // ── 扩展 JS 工具（反向 `extension:execute-js-tool`，T-274-B）──
+    // ── 扩展 JS 工具（反向 `extension:execute-js-tool`，T-274-B → T-297 真转发）──
     //
-    // 与上面几条不同：**主仓自己也没实现这条**。
-    // `reverse-handlers/stub-reverse-handler.ts:14-20` 就是一句固定失败：
+    // 这里原来是一句固定失败（照抄主仓 `stub-reverse-handler.ts:14-20` 的
+    // 「no extension runtime configured. Install extensions first.」）。
+    // T-297 把 dsh（Cordis）运行时和 `extension-js/*` 方法表都做出来了，
+    // 桩就没有存在的理由 —— 再留着它，扩展明明装好了、工具明明能调，
+    // agent 也会一直被告知「没装扩展」，然后去换办法、重试、或者跟用户说这个版本没这功能。
     //
-    // ```ts
-    // return { success: false, error: `Extension tool "${toolName}" failed:
-    //   no extension runtime configured. Install extensions first.` }
-    // ```
-    //
-    // 那这里为什么还要接？因为**两种失败的语义完全不同**：
-    //
-    // - 落兜底 ⇒ agent 看到「Tauri 壳尚未实现该反向请求」⇒ 它以为**壳瘸了**，
-    //   会去换别的办法、反复重试、或者向用户报告「这个功能在这个版本没有」。
-    // - 回业务失败 ⇒ agent 看到「这个扩展没有 JS 运行时」⇒ 它知道**是扩展本身的事**。
-    //
-    // 照抄主仓那句文案，保持两个仓对 agent 的说法一致。
-    if method == "extension:execute-js-tool" {
-        let tool_name = request_params
-            .as_map()
-            .and_then(|entries| {
-                entries.iter().find_map(|(k, v)| {
-                    if k.as_str() == Some("toolName") {
-                        v.as_str().map(str::to_string)
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap_or_default();
-        let result = serde_json::json!({
-            "success": false,
-            "error": format!(
-                "Extension tool \"{tool_name}\" failed: no extension runtime configured. Install extensions first."
-            )
+    // **通道名不能 `replace(':', "/")`**：worker 发的是 `extension:execute-js-tool`，
+    // 方法表里叫 `extension-js/call-tool`（域-了子域 + 语义名），两者不是冒号换斜杠的关系。
+    // 写死目标名，比在两边各留一张映射表不容易漂。
+    if method.starts_with("extension:") {
+        // worker 发的是「动宾」名（`execute-js-tool`），方法表里是「域/动作」名（`extension-js/call-tool`），
+        // 所以不能一律 `replace(':', "/")` —— 两张名字对不上。写死一张小映射，
+        // 比在 worker 与 sidecar 各自猜对方的名字不容易漂。
+        let target = match method.as_str() {
+            "extension:execute-js-tool" => "extension-js/call-tool",
+            // `use_capability` 的 inspect 要拿单个工具的 inputSchema。
+            // worker 只能 reverse（渲染层不在它的视野里），而扩展运行时在 sidecar，
+            // 所以单独给一条「列全部」的通道，worker 自己按 id+名过滤。
+            "extension:list-js-tools" => "extension-js/list-tools",
+            _ => {
+                log_line(&format!("未知的扩展反向请求：{method}"));
+                respond_error(
+                    worker_slot,
+                    worker_id,
+                    &format!("未知的扩展反向请求：{method}"),
+                );
+                return;
+            }
+        };
+        let Some(state) = app.try_state::<AppState>() else {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        };
+        let sidecar = Arc::clone(&state.sidecar);
+        let worker = Arc::clone(&state.worker);
+        let slot = Arc::clone(worker_slot);
+        // 整份透传：worker 的 `AgentRuntimeExtensionExecutor.cs:69-74` 把
+        // `extensionId` / `toolName` / `input` 全写在顶层，
+        // handler 读的也是顶层（`input` 已在 handler 里兼容）。
+        let args = request_params.clone();
+        tauri::async_runtime::spawn(async move {
+            let live = match sidecar.ensure(worker).await {
+                Ok(live) => live,
+                Err(error) => {
+                    respond_error(&slot, worker_id, &format!("扩展运行时进程起不来：{error}"));
+                    return;
+                }
+            };
+            match live.invoke(target, args).await {
+                Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
+                // 业务失败（工具不存在 / execute 抛错）由 handler 自己包成 `{ success: false }`
+                // 走成功回执；这里的 `Err` 只可能是帧层故障。
+                Err(error) => respond_error(&slot, worker_id, &error),
+            }
         });
-        respond_result(worker_slot, worker_id, result);
         return;
     }
 

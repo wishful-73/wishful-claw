@@ -386,6 +386,10 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   // 广播，落点是 `codegraph:download-progress:msgpack`；不登记在这里，渲染端
   // ipcClient.on 会走裸 ipcRenderer.on，阶段文案永远收不到。
   'codegraph:download-progress',
+  // T-389：安装流水线的两条事件。不带 `:msgpack` 也得登记 —— 漏了就是
+  // 「进度弹窗永远停在第一阶段」，而调用那一侧一切正常，最难查。
+  'extension:install-progress',
+  'extension:install-log',
   'shell:started',
   'shell:output',
   'process:output',

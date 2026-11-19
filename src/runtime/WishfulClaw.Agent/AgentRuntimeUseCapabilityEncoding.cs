@@ -68,6 +68,28 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
         return null;
     }
 
+    /// <summary>
+    /// 从 `extension-js/list-tools` 的返回里挑出目标工具（T-297）。
+    ///
+    /// 形状：`{ success, tools: [{ name, description, inputSchema, extensionId, extensionName }], errors }`。
+    /// 回整个 tool 对象而不只回 `inputSchema`：inspect 的响应体把 detail 原样写出去，
+    /// 模型看得到「名字 + 说明 + 参数」三样才够用。
+    /// </summary>
+    private static JsonElement? FindExtensionTool(
+        JsonElement listResult, string extensionId, string toolName)
+    {
+        if (listResult.ValueKind != JsonValueKind.Object) return null;
+        if (!listResult.TryGetProperty("tools", out var tools) || tools.ValueKind != JsonValueKind.Array) return null;
+        foreach (var tool in tools.EnumerateArray())
+        {
+            if (tool.ValueKind != JsonValueKind.Object) continue;
+            if (!string.Equals(JsonHelpers.GetString(tool, "extensionId"), extensionId, StringComparison.Ordinal)) continue;
+            if (!string.Equals(JsonHelpers.GetString(tool, "name"), toolName, StringComparison.Ordinal)) continue;
+            return tool;
+        }
+        return null;
+    }
+
     private static bool IsJsonError(string json)
     {
         try

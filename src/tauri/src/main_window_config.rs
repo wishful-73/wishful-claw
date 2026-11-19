@@ -5,10 +5,13 @@
 //! —— 两条通道壳侧都没实现，兜底猜成 `main-window/get-config` 发给 worker，
 //! worker 没有这个方法，界面拿到 `undefined` 就渲染成空。
 //!
-//! ## 两个默认值是有意的，不要「优化」
+//! ## 两个默认值是有意的
 //!
-//! **`accelerators: []` 是空的**：全局快捷键是独占的，任何我们选的默认值在某台
-//! 机器上都已经属于别的应用，而那个冲突会被算到我们头上，不是算到默认值头上。
+//! **`accelerators: ["Alt+B"]` + `enabled: true`**（T-409 改）：用户 2026-11-19 点名要
+//! 「快速唤起默认 `Alt+B`」。本来是空数组 + `enabled: false`，理由是「全局快捷键是独占的，
+//! 默认值撞键会被算到我们头上」—— 那条仍然成立，但优先级被降到下面：自用场景下
+//! 「装完就能按」比「一个键都不抢」重要。撞键（被别的程序占用）时 `register_toggle`
+//! 只记一行日志，不会把界面弄成失效状态。
 //!
 //! **`hideWindowOnLaunch: false`**：登录启动什么都不显示，跟启动失败在用户看来
 //! 没有区别，尤其对没要求过这个行为的用户。只有显式开启才让开机进托盘。
@@ -18,6 +21,8 @@
 //! `clipboard_history::apply_config_patch` 在存下来的键位列表为空时会回落到默认
 //! 键位；这里**不能**那样 —— 「一个都不绑」在这个面板里是用户的真实选择，
 //! 回落到默认值等于悄悄把他刚清掉的快捷键又绑回去。见 `apply_config_patch`。
+//! 所以 T-409 只改 `Default`、**不做空数组迁移**：没碰过这块（文件不存在）⇒ 拿到
+//! `Alt+B`；文件里显式写 `[]` ⇒ 尊重空。
 
 use std::path::{Path, PathBuf};
 
@@ -44,16 +49,19 @@ pub struct Config {
 }
 
 impl Default for Config {
-    /// 照抄主仓 `DEFAULT_CONFIG`。**不要**在这里给 `accelerators` 塞一个
-    /// `Ctrl+Shift+Space` 之类的「贴心默认」—— 理由见模块头。
+    /// T-409：用户要「快速唤起默认 `Alt+B`」。旧默认是 `enabled: false` + 空数组，
+    /// 理由见模块头 —— 现在换成「能用优先」，但**不**把历史空数组迁移过来。
     fn default() -> Self {
         Self {
-            enabled: false,
-            accelerators: Vec::new(),
+            enabled: true,
+            accelerators: vec![DEFAULT_ACCELERATOR.to_string()],
             hide_window_on_launch: false,
         }
     }
 }
+
+/// 主窗口显示/隐藏（快速唤起）的默认键位（T-409）。
+pub const DEFAULT_ACCELERATOR: &str = "Alt+B";
 
 /// 读配置。文件缺失或损坏一律回默认值。
 ///
@@ -206,12 +214,16 @@ mod tests {
         assert_eq!(next.accelerators, vec!["Ctrl+Alt+W"]);
     }
 
-    /// 默认值就是「全关」：不预置键位、不隐藏启动。
+    /// 默认值（T-409）：开箱就绑 `Alt+B`，但不隐藏启动。
+    ///
+    /// 「开箱就绑」是用户 2026-11-19 的明确要求；`hideWindowOnLaunch` 依旧默认关
+    /// （登录启动什么都不显示，跟启动失败在用户看来没区别）。
     #[test]
-    fn defaults_are_all_off() {
+    fn defaults_bind_alt_b_but_not_hidden_launch() {
         let config = Config::default();
-        assert!(!config.enabled);
-        assert!(config.accelerators.is_empty());
+        assert!(config.enabled);
+        assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR.to_string()]);
+        assert_eq!(DEFAULT_ACCELERATOR, "Alt+B");
         assert!(!config.hide_window_on_launch);
     }
 

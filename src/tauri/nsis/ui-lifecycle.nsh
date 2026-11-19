@@ -85,9 +85,11 @@ FunctionEnd
 ; window-frame.dll returns 0 while the executable runs, 1 when it is absent, and a negative
 ; value when the process list cannot be read. Reading that as "> 0 means running" inverted
 ; the whole check and made every install claim the app was up.
+; T-377: the check moved from "this one exe" to "anything running under $INSTDIR". Naming two
+; executables missed the sidecar's node.exe, which holds files under $INSTDIR just as much.
 Function InstallerProbeAppRunning
     StrCpy $InstallerAppRunning 0
-    System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcess(w "$INSTDIR\${MAINBINARYNAME}.exe") i.R0 ?c'
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerFindProcessUnder(w "$INSTDIR") i.R0 ?c'
     ${If} $R0 < 0
         StrCpy $InstallerAppRunning -1
     ${ElseIf} $R0 == 0
@@ -96,15 +98,27 @@ Function InstallerProbeAppRunning
 FunctionEnd
 
 ; T-323: the installer used to stop at "quit from the tray and try again". Now it offers to end
-; the running copy itself: the app and its worker are the only two processes that hold files in
-; $INSTDIR, and both are per-user, so TerminateProcess is safe here.
+; the running copy itself.
+; T-377: the offer used to be repeated by the install page's own guard, so the same question could
+; be asked twice; $InstallerStopConfirmed makes the bail-out silent after the first answer. The stop
+; call now covers the whole install directory (app + worker + sidecar node + anything added later)
+; and waits by polling instead of a fixed 800ms guess.
 Function InstallerConfirmStopApp
-    MessageBox MB_YESNO|MB_ICONQUESTION "$(INSTALLER_RUNNING_STOP)" /SD IDNO IDNO done
-    System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcess(w "$INSTDIR\${MAINBINARYNAME}.exe") i.r0 ?c'
-    System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcess(w "$INSTDIR\worker\${MAINBINARYNAME}-worker.exe") i.r0 ?c'
-    ; The process list needs a moment before the executable handle is really gone.
-    Sleep 800
-    Call InstallerProbeAppRunning
+    ${If} $InstallerStopConfirmed == 0
+        MessageBox MB_YESNO|MB_ICONQUESTION "$(INSTALLER_RUNNING_STOP)" /SD IDNO IDNO done
+        StrCpy $InstallerStopConfirmed 1
+    ${EndIf}
+    System::Call '$PLUGINSDIR\window-frame.dll::InstallerStopProcessesUnder(w "$INSTDIR") i.r0 ?c'
+    ; 17 x 300ms = 5.1s ceiling; the loop leaves as soon as the directory is clear.
+    StrCpy $1 0
+    ${Do}
+        Sleep 300
+        Call InstallerProbeAppRunning
+        ${If} $InstallerAppRunning == 0
+            ${ExitDo}
+        ${EndIf}
+        IntOp $1 $1 + 1
+    ${LoopWhile} $1 < 17
     done:
 FunctionEnd
 

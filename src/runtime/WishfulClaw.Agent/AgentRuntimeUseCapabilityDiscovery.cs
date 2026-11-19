@@ -183,12 +183,13 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
             ? "(none registered for this session)"
             : string.Join(", ", categories);
 
-        return "Stable capability proxy for MCP tools, Skills, and proxied built-in tools. "
+        return "Stable capability proxy for MCP tools, Skills, dsh plugin tools, and proxied built-in tools. "
             + $"Available built-in categories in this session: {categoryList}. "
-            + "MCP servers/tools and Skills are listed when configured. "
+            + "MCP servers/tools, Skills, and dsh plugin tools are listed when configured. "
             + "action=\"list\" returns paged summaries (filters: type, category, query, cursor, page_size); "
             + "action=\"inspect\" returns one capability's full input schema; action=\"call\" executes it. "
-            + "capability_id format: \"mcp-tool:server/tool\", \"skill:name\", or \"builtin:toolName\".";
+            + "capability_id format: \"mcp-tool:server/tool\", \"skill:name\", "
+            + "\"extension-tool:extensionId/tool\", or \"builtin:toolName\".";
     }
 
     internal static IReadOnlyList<ToolDefinition> ApplyCapabilityDescription(
@@ -260,6 +261,28 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
             }
         }
 
+        if (listResult.ValueKind == JsonValueKind.Object
+            && listResult.TryGetProperty("extensions", out var extensions)
+            && extensions.ValueKind == JsonValueKind.Array)
+        {
+            // dsh（Cordis）插件工具（T-297）。
+            //
+            // 与 MCP 不同，这里**不先列一个「插件」容器项**：扩展是装插件的手段，
+            // 不是模型要选的东西。模型要的是「有什么工具能调」，所以直接出工具；
+            // 来源用 capability_id 里的 extensionId 带出去，需要时能反查。
+            foreach (var tool in extensions.EnumerateArray())
+            {
+                if (tool.ValueKind != JsonValueKind.Object) continue;
+                var extensionId = JsonHelpers.GetString(tool, "extensionId") ?? string.Empty;
+                var toolName = JsonHelpers.GetString(tool, "name") ?? string.Empty;
+                if (extensionId.Length == 0 || toolName.Length == 0) continue;
+                var description = JsonHelpers.GetString(tool, "description") ?? toolName;
+                result.Add(new CapabilitySummary(
+                    $"extension-tool:{extensionId}/{toolName}", "extension-tool", "extension",
+                    toolName, description, "ready"));
+            }
+        }
+
         if (registry is not null)
         {
             foreach (var name in registry.GetToolNames())
@@ -290,7 +313,11 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
         if (options.Type.Length > 0
             && !string.Equals(capability.Type, options.Type, StringComparison.OrdinalIgnoreCase)
             && !(string.Equals(options.Type, "mcp", StringComparison.OrdinalIgnoreCase)
-                 && string.Equals(capability.Category, "mcp", StringComparison.OrdinalIgnoreCase)))
+                 && string.Equals(capability.Category, "mcp", StringComparison.OrdinalIgnoreCase))
+            // `type=extension` 要能把 `extension-tool` 一并筛出来 ——
+            // 模型想「只看插件工具」时，不会知道该填类型名还是分类名。
+            && !(string.Equals(options.Type, "extension", StringComparison.OrdinalIgnoreCase)
+                 && string.Equals(capability.Category, "extension", StringComparison.OrdinalIgnoreCase)))
             return false;
         if (options.Category.Length > 0
             && !string.Equals(capability.Category, options.Category, StringComparison.OrdinalIgnoreCase))

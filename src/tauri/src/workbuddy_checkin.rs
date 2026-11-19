@@ -35,19 +35,25 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Timelike, Utc};
 use serde_json::{json, Value as JsonValue};
 
 use crate::bridge::{provider_file, read_provider_file, read_provider_store};
 use crate::log;
 
+mod schedule;
+mod state;
+
+use schedule::{beijing_clock, now_ms, should_fire};
+use state::{read_state, roll_day_if_needed, satisfied_today, state_path, write_state};
+
 const SCOPE: &str = "workbuddy-checkin";
-const STATE_FILE_NAME: &str = "workbuddy-checkin.json";
-/// 北京时间的起始分钟数（08:00）。
-const CHECKIN_START_MINUTE: u32 = 8 * 60;
-/// 08:00 之后再错开的上限（分钟）。
-const MAX_DELAY_MINUTES: u32 = 10;
 const TICK: Duration = Duration::from_secs(60);
+/// T-408：失败后隔多久再试。原来失败写死「今天不再尝试」（判据是 attempt），
+/// 开机那一瞬网络/续期没好就白丢一天 —— 现在按 success 判，失败退避重试。
+const RETRY_BACKOFF_MS: i64 = 30 * 60 * 1000;
+/// T-408：当天最多打几次（含开机首跳）。8 次 × 30 分钟 ≈ 覆盖开机后 3.5 小时，
+/// 够救「壳比网络起得早」，又不至于把一分钟一跳变成刷接口。
+const MAX_ATTEMPTS_PER_DAY: u32 = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const USER_AGENT: &str = "WorkBuddy/5.5.6";
 const PRESS_PATH: &str = "/billing/meter/daily-checkin";
@@ -56,42 +62,10 @@ const REFRESH_PATH: &str = "/v2/plugin/auth/token/refresh";
 const CODE_ALREADY: i64 = 10001;
 /// 到期前 5 分钟就换，别卡在边界上。
 const REFRESH_AHEAD_MS: i64 = 5 * 60 * 1000;
-const CN_OFFSET_MS: i64 = 8 * 60 * 60 * 1000;
 /// 会走签到的内置服务商。
 const CHECKIN_BUILTIN_IDS: [&str; 2] = ["workbuddy", "workbuddy-ai"];
 
-// ───────────────────────── 纯函数（单测直接喂边界值） ─────────────────────────
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// 北京时间的日期与当日分钟数。不读时钟 —— 调用方给毫秒。
-fn beijing_clock(now_ms: i64) -> Option<(String, u32)> {
-    let shifted = DateTime::<Utc>::from_timestamp_millis(now_ms + CN_OFFSET_MS)?;
-    let date = shifted.format("%Y-%m-%d").to_string();
-    Some((date, shifted.hour() * 60 + shifted.minute()))
-}
-
-/// 当天的错开分钟数（1~10）。用日期做种子：同一天算出来是同一个值。
-fn delay_minutes_for(date: &str) -> u32 {
-    let mut hash: u64 = 0;
-    for byte in date.bytes() {
-        hash = (hash * 31 + u64::from(byte)) % 100_000;
-    }
-    1 + (hash % u64::from(MAX_DELAY_MINUTES)) as u32
-}
-
-/// 这一分钟该不该发请求。
-fn should_fire(now_ms: i64) -> bool {
-    match beijing_clock(now_ms) {
-        Some((date, minutes)) => minutes >= CHECKIN_START_MINUTE + delay_minutes_for(&date),
-        None => false,
-    }
-}
+// ───────────────────── 纯函数（单测直接喂边界值） ─────────────────────
 
 /// `baseUrl` 形如 `https://copilot.tencent.com/v2`，计量接口在根上。
 fn endpoint_of(base_url: &str) -> String {
@@ -186,32 +160,7 @@ fn pick_checkin_providers(store: &JsonValue) -> Vec<JsonValue> {
         .collect()
 }
 
-// ───────────────────────── 状态文件 ─────────────────────────
-
-fn state_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(STATE_FILE_NAME)
-}
-
-fn read_last_attempt(data_dir: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(state_path(data_dir)).ok()?;
-    let value: JsonValue = serde_json::from_str(&raw).ok()?;
-    let date = text(value.get("lastAttemptDate")).trim().to_string();
-    (!date.is_empty()).then_some(date)
-}
-
-/// 先写临时文件再改名 —— 半截文件会让「今天签过没」永远判错。
-fn write_last_attempt(data_dir: &Path, date: &str) -> std::io::Result<()> {
-    let target = state_path(data_dir);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = target.with_extension(format!("{}.tmp", std::process::id()));
-    let body = json!({ "lastAttemptDate": date });
-    std::fs::write(&temporary, format!("{}\n", serde_json::to_string_pretty(&body)?))?;
-    std::fs::rename(&temporary, &target)
-}
-
-// ───────────────────────── HTTP ─────────────────────────
+// ───────────────────── HTTP ─────────────────────
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -420,7 +369,23 @@ async fn run_tick(data_dir: &Path) {
     let Some((date, _)) = beijing_clock(now) else {
         return;
     };
-    if read_last_attempt(data_dir).as_deref() == Some(date.as_str()) {
+    let mut state = read_state(data_dir);
+    roll_day_if_needed(&mut state, &date);
+    if satisfied_today(&state, &date) {
+        return;
+    }
+    if now < state.retry_after_ms {
+        return;
+    }
+    if state.attempts_today >= MAX_ATTEMPTS_PER_DAY {
+        // 今天的次数用完了。退避挡到 24 小时后，跨天会被 `roll_day_if_needed` 清掉。
+        // 只在这一刻记一行，否则一分钟一条。
+        log::log_from(
+            SCOPE,
+            &format!("今天已试 {MAX_ATTEMPTS_PER_DAY} 次都没成，不再尝试；明天 08:00 后重来"),
+        );
+        state.retry_after_ms = now + 24 * 60 * 60 * 1000;
+        let _ = write_state(data_dir, &state);
         return;
     }
 
@@ -429,8 +394,12 @@ async fn run_tick(data_dir: &Path) {
         return;
     }
 
-    // 先落盘再请求。落盘失败就不请求 —— 否则每次 tick 都会重打一遍。
-    if let Err(e) = write_last_attempt(data_dir, &date) {
+    // 先落盘再请求，但这次只记「尝试」与退避：写失败就不请求，否则每次 tick 都会重打一遍。
+    state.attempts_today += 1;
+    state.last_attempt_date = Some(date.clone());
+    state.retry_after_ms = now + RETRY_BACKOFF_MS;
+    let attempt_no = state.attempts_today;
+    if let Err(e) = write_state(data_dir, &state) {
         log::log_from(SCOPE, &format!("状态写盘失败，本轮不签到: {e}"));
         return;
     }
@@ -443,6 +412,7 @@ async fn run_tick(data_dir: &Path) {
         }
     };
 
+    let mut done_today = false;
     for provider in providers {
         let name = {
             let label = text(provider.get("name")).trim();
@@ -455,25 +425,54 @@ async fn run_tick(data_dir: &Path) {
         let token = match renew_token_if_stale(&http, data_dir, &provider, now).await {
             Ok(token) => token,
             Err(e) => {
-                log::log_from(SCOPE, &format!("{name}: 续期失败，今天不再尝试（{e}）"));
+                log::log_from(SCOPE, &format!("{name}: 续期失败（{e}）"));
                 continue;
             }
         };
         match press_checkin(&http, &provider, &token).await {
-            Ok(CheckinOutcome::Claimed) => log::log_from(SCOPE, &format!("{name}: 签到成功")),
-            Ok(CheckinOutcome::Already) => log::log_from(SCOPE, &format!("{name}: 今天已经签过了")),
-            Ok(CheckinOutcome::Failed) => {}
-            Err(e) => log::log_from(SCOPE, &format!("{name}: 签到失败，今天不再尝试（{e}）")),
+            Ok(CheckinOutcome::Claimed) => {
+                log::log_from(SCOPE, &format!("{name}: 签到成功"));
+                done_today = true;
+            }
+            Ok(CheckinOutcome::Already) => {
+                log::log_from(SCOPE, &format!("{name}: 今天已经签过了"));
+                done_today = true;
+            }
+            Ok(CheckinOutcome::Failed) => {
+                log::log_from(SCOPE, &format!("{name}: 签到被服务器拒了"));
+            }
+            Err(e) => log::log_from(SCOPE, &format!("{name}: 签到失败（{e}）")),
         }
+    }
+
+    // T-408：判据是 success。签成了就整天不再发请求；没签成就留着第 7 步写下的退避，
+    // 30 分钟后再试（当日最多 `MAX_ATTEMPTS_PER_DAY` 次）。
+    if done_today {
+        state.last_success_date = Some(date);
+        state.retry_after_ms = 0;
+        if let Err(e) = write_state(data_dir, &state) {
+            log::log_from(SCOPE, &format!("签成了但状态写盘失败，下轮会重打一次: {e}"));
+        }
+    } else {
+        let left = MAX_ATTEMPTS_PER_DAY.saturating_sub(attempt_no);
+        log::log_from(
+            SCOPE,
+            &format!(
+                "本轮没签成，{} 分钟后再试（今天第 {attempt_no}/{MAX_ATTEMPTS_PER_DAY} 次，还剩 {left} 次）",
+                RETRY_BACKOFF_MS / 60_000
+            ),
+        );
     }
 }
 
 /// 装调度器：首跳立即执行（等价原来的 `whenReady` 后先判一次），之后每分钟一跳。
+/// T-408：一天不是只「算」一次，而是一直签到成功为止（失败 30 分钟退避，当日最多 8 次）。
 pub fn install(data_dir: PathBuf) {
     log::log_from(
         SCOPE,
         &format!(
-            "调度器已安装：北京 08:00 后错开触发，一天一次，状态文件 {}",
+            "调度器已安装：北京 08:00 后错开触发，首跳立即判，失败 {} 分钟退避（当日最多 {MAX_ATTEMPTS_PER_DAY} 次），状态文件 {}",
+            RETRY_BACKOFF_MS / 60_000,
             state_path(&data_dir).display()
         ),
     );

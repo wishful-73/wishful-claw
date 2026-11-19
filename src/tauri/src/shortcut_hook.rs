@@ -93,6 +93,15 @@ static HOOK_READY: AtomicBool = AtomicBool::new(false);
 /// 钩子线程 id，用于退出时投递 `WM_QUIT`。
 static HOOK_THREAD: Mutex<Option<u32>> = Mutex::new(None);
 
+/// T-373：当前是否在低级键盘钩子车道上。
+///
+/// 设置页要用它来解释「为什么 `Alt+Space` 按下去弹的是系统菜单」：钩子车道能抢在
+/// `DefWindowProc` 之前吞键，回退车道（`RegisterHotKey`）抢不过系统保留键。
+/// `install()` 之前恒为 `false` —— 调用方据此给「还没确定」留余地，别把它当结论用。
+pub fn is_ready() -> bool {
+    HOOK_READY.load(Ordering::Acquire)
+}
+
 /// 装钩子。返回 `true` 表示装上、可以接管键位。
 ///
 /// `sink` 收到的是动作 id，**在主线程被调用**（见模块头最后一段）。

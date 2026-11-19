@@ -114,6 +114,32 @@ const OPTIONAL_NATIVE_EXTERNAL = new Set([
   'pseudoterminal'
 ])
 
+/**
+ * 原生 `.node` 绑定：一律 stub 掉，而不是报“no loader”。
+ *
+ * **2026-11-19（T-407）**：`npm i @deepseek-ai/cordis` 重装了一遍 `node_modules`，
+ * ssh2 的可选原生加速 `lib/protocol/crypto/build/Release/sshcrypto.node` 被重编出来，
+ * esbuild 当场拒绝：`No loader is configured for ".node" files`，sidecar 一行也建不出来。
+ *
+ * 这个绑定本来就可选 —— `crypto.js:22` 是 `let binding;` + `try { binding = require(...) } catch {}`，
+ * 丢了只是不解 AES-GCM 硬件加速。因为 `format: 'esm'`，external 会被提成顶层 import，
+ * 整个 bundle 加载就挂了；所以改成 stub 一个**模块顶层抛错**的模块，把异常留在
+ * 上游自己那个 try/catch 里，与文件不存在的效果一致。
+ */
+const nativeBindingStub = {
+  name: 'native-binding-stub',
+  setup(build) {
+    build.onResolve({ filter: /\.node$/ }, (args) => ({
+      path: args.path,
+      namespace: 'native-binding-stub'
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'native-binding-stub' }, () => ({
+      contents: "throw new Error('native .node binding not bundled')",
+      loader: 'js'
+    }))
+  }
+}
+
 const externalPlugin = {
   name: 'external-node-modules',
   setup(build) {
@@ -167,7 +193,7 @@ async function main() {
         'const __dirname = __dn(__filename)'
       ].join('\n')
     },
-    plugins: [nativeWorkerAlias, windowIpcAlias, externalPlugin],
+    plugins: [nativeWorkerAlias, windowIpcAlias, nativeBindingStub, externalPlugin],
     logLevel: 'info',
     metafile: true
   })
@@ -184,6 +210,19 @@ async function main() {
   const modules = Object.keys(result.metafile.inputs).length
   console.log(`已生成 ${path.relative(ROOT, OUT_FILE)}`)
   console.log(`  ${modules} 个模块，${(size / 1024).toFixed(1)} KB`)
+
+  // T-412：dsh 平台包的解析回落 hook 必须是**独立文件** —— 它跑在 Node 的 loader
+  // 线程里，不能是 bundle 的一部分。`dsh-platform.ts` 用 `import.meta.url` 找它，
+  // 所以必须和产物同目录同名。
+  const loaderSrc = path.join(ROOT, 'src', 'sidecar', 'dsh-loader.mjs')
+  const loaderOut = path.join(OUT_DIR, 'dsh-loader.mjs')
+  if (fs.existsSync(loaderSrc)) {
+    fs.copyFileSync(loaderSrc, loaderOut)
+    console.log(`  已拷 dsh-loader.mjs → ${path.relative(ROOT, loaderOut)}`)
+  } else {
+    console.error('ERROR 找不到 src/sidecar/dsh-loader.mjs —— dsh 插件的平台包将解析不到')
+    process.exit(1)
+  }
 
   // 两条显式检查。
   //

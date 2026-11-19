@@ -6,9 +6,13 @@
  */
 
 import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handlers'
+import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
+import { extensionInstallHandlers } from '../../host/extensions/extension-install-handlers'
+import { extensionClientBundleHandlers } from '../../host/extensions/extension-client-bundle'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
+import { activityHandlers } from './activity.mjs'
 import { runtimeHandlers } from './handlers.mjs'
 
 /**
@@ -127,5 +131,50 @@ Object.assign(runtimeHandlers, sshHandlers)
  * `{kind:"event"}` 帧推给壳。所以这张表里**看不到**这三条，别以为没接上。
  */
 Object.assign(runtimeHandlers, terminalHandlers)
+
+// ── dsh（Cordis）插件运行时（T-297）────────────────────
+
+/**
+ * 3 条 `extension-js/*`：list-tools / call-tool / reload。
+ *
+ * 这里接上就是「免重启」的最后一环 —— 壳的 `reverse.rs` 把
+ * `extension:execute-js-tool` 转发过来，只要扩展目录里装了插件，当场就能列和调。
+ * 键同样是斜杠风格，与壳侧 `channel.replace(':', "/")` 一致。
+ */
+Object.assign(runtimeHandlers, extensionJsHandlers)
+
+// ── 插件安装流水线（T-389）──────────────────────────────
+
+/**
+ * 3 条 `extension-js/install-*`：from-spec / cancel / active。
+ *
+ * 与上面同一域（壳侧按 `extension-js:` 前缀整域转发），所以只需在这里合并，
+ * Rust 一行不改。与执行器分开文件，是因为「把插件放进来」与「插件跑起来」
+ * 是两个生命周期。
+ */
+Object.assign(runtimeHandlers, extensionInstallHandlers)
+
+// ── 浏览器半源码（T-390）──────────────────────────────
+
+/**
+ * 1 条 `extension-js/client-bundle`：读 `extension.json` 里 `dshClientEntry` 指向的那份源码。
+ *
+ * 按需取而不是塞进扩展列表：源码几十 KB，列表每次刷新都带着它就是纯粹的浪费。
+ */
+Object.assign(runtimeHandlers, extensionClientBundleHandlers)
+
+// ── 空闲回收的活跌度自述（T-380）────────────────
+
+/**
+ * 1 条 `sidecar/activity`：五个域（channels / terminals / sshSessions /
+ * mcpServers / extensions）的活跃计数。
+ *
+ * 壳的空闲回收（`slot.rs::reclaim_if_idle`）就靠它判定「是不是真在用」。
+ * 没有它，壳只能看渠道一项，于是**挂着终端的 sidecar 也会被当空闭回收**，
+ * pty / SSH / MCP / 插件全部陪葬 —— 用户原话：「终端还挂着呢，它怎么就死了？」
+ *
+ * 合并必须放在各域之后：它本质上是对前面四张表的**汇总**。
+ */
+Object.assign(runtimeHandlers, activityHandlers)
 
 export { runtimeHandlers }

@@ -7,7 +7,10 @@ use std::path::Path;
 
 use serde_json::{json, Value as JsonValue};
 
-use super::model::{Config, Entry, CONFIG_FILE_NAME, HISTORY_FILE_NAME, IMAGES_DIR_NAME};
+use super::model::{
+    Config, Entry, CONFIG_FILE_NAME, HISTORY_FILE_NAME, IMAGES_DIR_NAME, DEFAULT_ACCELERATOR,
+    LEGACY_DEFAULT_ACCELERATOR,
+};
 
 /// 序列化成渲染层要的 JSON 数组。
 ///
@@ -107,6 +110,20 @@ pub fn load_config(dir: &Path) -> Config {
         return Config::default();
     };
     apply_config_patch(&Config::default(), &parsed)
+}
+
+/// 历史默认唤起键位迁移（T-409）。返回是否真的改了。
+///
+/// 只认「恰好一条、且正好是主仓那个历史默认 `Ctrl+Shift+V`」—— 用户自己设过的键
+/// （例如 dev 目录里现在是 `Ctrl+Shift+F9`）一个字符都不碰。
+///
+/// 纯函数、不写盘；落盘与留痕由 [`super::store::Store::load`] 做（与 launcher 同形）。
+pub fn migrate_default_accelerator(config: &mut Config) -> bool {
+    if config.accelerators.len() != 1 || config.accelerators[0] != LEGACY_DEFAULT_ACCELERATOR {
+        return false;
+    }
+    config.accelerators = vec![DEFAULT_ACCELERATOR.to_string()];
+    true
 }
 
 /// 写配置。

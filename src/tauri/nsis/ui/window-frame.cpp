@@ -53,6 +53,8 @@ extern "C" __declspec(dllexport) DWORD __cdecl UninstallRemoveEmptyParents(LPCWS
 
 // Match the affected executable, not another user's or directory's same-named application.
 // Returns 0 while running, 1 when absent, and -1 if the process list cannot be read.
+// Superseded by InstallerFindProcessUnder() (T-377): matching one executable missed the sidecar's
+// node.exe. Kept exported -- nothing calls it any more, but removing an export is not this task.
 extern "C" __declspec(dllexport) int __cdecl InstallerFindProcess(LPCWSTR executable) {
     WCHAR target[32768];
     DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
@@ -121,6 +123,7 @@ extern "C" __declspec(dllexport) int __cdecl InstallerScaleBrand(
 // installer used to stop at "please quit from the tray" -- the user had to go do that and then
 // start over (T-323). Returns the number of processes ended, or -1 when the process list or the
 // executable path cannot be read.
+// Superseded by InstallerStopProcessesUnder() (T-377) together with the finder above.
 extern "C" __declspec(dllexport) int __cdecl InstallerStopProcess(LPCWSTR executable) {
     WCHAR target[32768];
     DWORD length = GetLongPathNameW(executable, target, ARRAYSIZE(target));
@@ -142,6 +145,115 @@ extern "C" __declspec(dllexport) int __cdecl InstallerStopProcess(LPCWSTR execut
                 DWORD count = ARRAYSIZE(path);
                 if (QueryFullProcessImageNameW(process, 0, path, &count) && _wcsicmp(path, expected) == 0) {
                     if (TerminateProcess(process, 1)) {
+                        ++ended;
+                        WaitForSingleObject(process, 5000);
+                    }
+                }
+                CloseHandle(process);
+            }
+        }
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return ended;
+}
+
+// T-377: ending two hard-coded executables left the sidecar's node.exe running, and that one keeps
+// files under $INSTDIR open. The two helpers below take the directory instead: anything whose image
+// path sits under it counts, whatever it happens to be called -- adding another helper later needs
+// no change here.
+
+// The normalized long path of the candidate, or the input when it cannot be resolved.
+static LPCWSTR NormalizeLongPath(LPCWSTR path, LPWSTR buffer, DWORD size) {
+    const DWORD length = GetLongPathNameW(path, buffer, size);
+    return length > 0 && length < size ? buffer : path;
+}
+
+// True when `path` is `directory` or sits below it: case-insensitive, separator-boundary aware, and
+// tolerant of a trailing separator on the directory.
+static bool PathIsUnder(LPCWSTR path, LPCWSTR directory) {
+    size_t length = wcslen(directory);
+    while (length > 0 && (directory[length - 1] == L'\\' || directory[length - 1] == L'/')) --length;
+    if (length == 0) return false;
+    if (_wcsnicmp(path, directory, length) != 0) return false;
+    const WCHAR next = path[length];
+    return next == L'\0' || next == L'\\' || next == L'/';
+}
+
+// Parent PID taken from a fresh snapshot; 0 when unknown. Used to spare the process that launched
+// the installer, which would otherwise be killed when a setup copy sits inside the install directory.
+static DWORD ParentProcessIdOf(DWORD child) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    DWORD parent = 0;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        if (entry.th32ProcessID == child) {
+            parent = entry.th32ParentProcessID;
+            break;
+        }
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return parent;
+}
+
+// Returns 0 while any process runs from inside the directory, 1 when none does, -1 when the process
+// list cannot be read -- same convention as InstallerFindProcess.
+extern "C" __declspec(dllexport) int __cdecl InstallerFindProcessUnder(LPCWSTR directory) {
+    WCHAR rootBuffer[32768];
+    LPCWSTR root = NormalizeLongPath(directory, rootBuffer, ARRAYSIZE(rootBuffer));
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    int result = 1;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (process) {
+            WCHAR pathBuffer[32768];
+            DWORD count = ARRAYSIZE(pathBuffer);
+            if (QueryFullProcessImageNameW(process, 0, pathBuffer, &count)) {
+                WCHAR longBuffer[32768];
+                LPCWSTR path = NormalizeLongPath(pathBuffer, longBuffer, ARRAYSIZE(longBuffer));
+                if (PathIsUnder(path, root)) result = 0;
+            }
+            CloseHandle(process);
+        }
+        if (result == 0) break;
+        present = Process32NextW(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
+// Ends every process running from inside the directory, skipping the installer itself and the
+// process that launched it. Returns how many were ended, or -1 when the process list cannot be read.
+extern "C" __declspec(dllexport) int __cdecl InstallerStopProcessesUnder(LPCWSTR directory) {
+    WCHAR rootBuffer[32768];
+    LPCWSTR root = NormalizeLongPath(directory, rootBuffer, ARRAYSIZE(rootBuffer));
+    const DWORD self = GetCurrentProcessId();
+    const DWORD parent = ParentProcessIdOf(self);
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    int ended = 0;
+    BOOL present = Process32FirstW(snapshot, &entry);
+    while (present) {
+        if (entry.th32ProcessID != self && entry.th32ProcessID != parent) {
+            HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                         FALSE, entry.th32ProcessID);
+            if (process) {
+                WCHAR pathBuffer[32768];
+                DWORD count = ARRAYSIZE(pathBuffer);
+                if (QueryFullProcessImageNameW(process, 0, pathBuffer, &count)) {
+                    WCHAR longBuffer[32768];
+                    LPCWSTR path = NormalizeLongPath(pathBuffer, longBuffer, ARRAYSIZE(longBuffer));
+                    if (PathIsUnder(path, root) && TerminateProcess(process, 1)) {
                         ++ended;
                         WaitForSingleObject(process, 5000);
                     }
@@ -409,9 +521,57 @@ extern "C" __declspec(dllexport) BOOL __cdecl InstallerFinishProgress(HWND windo
     return TRUE;
 }
 
+// Applies everything that has to reach the DWM. Split out of InstallerApplyFrame (T-372) because
+// it has to run again once the window is actually visible: called while the installer is still
+// HideWindow'd, DWM quietly drops part of it, the window comes up square with the system border
+// colour -- that is the grey band, and it is why it only happened "sometimes".
+static HRESULT ApplyDwmFrame(HWND window) {
+    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
+    HRESULT result = DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    if (FAILED(result)) return result;
+    const DWORD rounded = 2;
+    // Windows 10 does not support the Windows 11 corner preference.
+    DwmSetWindowAttribute(window, 33, &rounded, sizeof(rounded));
+    // T-326: Windows 11 paints a hairline in the system border colour around every
+    // frameless window, and the extended {1,1,1,1} frame below keeps that line INSIDE
+    // the client area -- on top of the page fill, so it reads as a border whose colour
+    // does not match the page. The finish page is the emptiest, which is why it showed
+    // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
+    // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
+    // it is deliberately not propagated to the caller.
+    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
+    const MARGINS margins = {1, 1, 1, 1};
+    result = DwmExtendFrameIntoClientArea(window, &margins);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return result;
+}
+
 static LRESULT CALLBACK FrameProc(HWND window, UINT message, WPARAM wparam,
                                  LPARAM lparam, UINT_PTR id, DWORD_PTR) {
-    if (message == WM_NCCALCSIZE && wparam) return 0;
+    // The page owns the whole window, so the non-client area is empty in both forms of this
+    // message. Handling only wParam == TRUE left the other form to DefWindowProc, which answers
+    // with a client rect inset by the system border -- and whatever it carved off stayed visible
+    // as the grey band of the dialog class background (T-372).
+    if (message == WM_NCCALCSIZE) return 0;
+    if (message == WM_NCPAINT) {
+        // Nothing to paint out there; letting the dialog class paint it is how the grey band got
+        // drawn in the first place.
+        return 0;
+    }
+    if (message == WM_NCACTIVATE) {
+        // Run the default so the window state stays consistent, then claim it is done: this stops
+        // the system re-painting a non-client frame when the window gains or loses focus, which is
+        // the "appears when something steals focus" half of the report.
+        DefSubclassProc(window, message, wparam, lparam);
+        return TRUE;
+    }
+    if (message == WM_SHOWWINDOW && wparam) {
+        // First real show: re-apply now that there is a DWM association. Idempotent, and cheap
+        // next to the frame it repairs.
+        ApplyDwmFrame(window);
+    }
     if (message == WM_NCHITTEST) {
         const LRESULT hit = DefSubclassProc(window, message, wparam, lparam);
         // The installer has a fixed size; its page provides the drag area.
@@ -438,25 +598,11 @@ extern "C" __declspec(dllexport) HRESULT __cdecl InstallerApplyFrame(HWND window
         }
     }
     SetWindowLongW(window, GWL_STYLE, GetWindowLongW(window, GWL_STYLE) | WS_THICKFRAME);
-    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
-    HRESULT result = DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    // Applied here as before, and again by FrameProc on the first WM_SHOWWINDOW: the window is
+    // still hidden at this point (ui-lifecycle.nsh calls HideWindow first), and DWM drops part of
+    // these attributes on a window it has never seen.
+    HRESULT result = ApplyDwmFrame(window);
     if (FAILED(result)) return result;
-    const DWORD rounded = 2;
-    // Windows 10 does not support the Windows 11 corner preference.
-    DwmSetWindowAttribute(window, 33, &rounded, sizeof(rounded));
-    // T-326: Windows 11 paints a hairline in the system border colour around every
-    // frameless window, and the extended {1,1,1,1} frame below keeps that line INSIDE
-    // the client area -- on top of the page fill, so it reads as a border whose colour
-    // does not match the page. The finish page is the emptiest, which is why it showed
-    // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
-    // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
-    // it is deliberately not propagated to the caller.
-    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
-    const MARGINS margins = {1, 1, 1, 1};
-    result = DwmExtendFrameIntoClientArea(window, &margins);
-    SetWindowPos(window, nullptr, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     // T-327: the NSIS side used to centre with GetSystemMetrics, which on a 150% desktop reports
     // 2520x1680 while SetWindowPos takes 1680x1120 -- two different unit systems, so the window
     // landed at 810,435 with a 900x810 size, i.e. 30px past the right edge and 125px past the

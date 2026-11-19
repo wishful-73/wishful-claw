@@ -153,6 +153,21 @@ export class McpManager {
     return client?.status === 'connected'
   }
 
+  /**
+   * T-380：还活着的 MCP 连接数（`connected` + `connecting`）。
+   *
+   * `disconnected` / `error` 不算：它们不持有 stdio 子进程，让它们给 sidecar 续命
+   * 就是 T-191 治过的病（一个配错命令的 server 能让进程永不回收）。
+   * `connecting` 算：那一刻已经 fork 了子进程、正在握手，杀进程等于把它拦腰砍断。
+   */
+  countActive(): number {
+    let active = 0
+    for (const client of this.clients.values()) {
+      if (client.status === 'connected' || client.status === 'connecting') active += 1
+    }
+    return active
+  }
+
   /** Disconnect all servers (app shutdown) */
   async disconnectAll(): Promise<void> {
     const ids = Array.from(this.clients.keys())

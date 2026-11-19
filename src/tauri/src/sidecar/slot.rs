@@ -11,11 +11,16 @@
 //! 若把看一眼也算活跃，界面每 2 秒轮询一次就永远不让回收，等于又变回常驻。
 //! 真正的干活入口显式调 [`Slot::touch`]。
 //!
-//! ## 回收前必须问一遍 `sidecar/channels`
+//! ## 回收前必须问一遍 `sidecar/activity`（T-380）
 //!
 //! 渠道是长连接（Telegram polling / 飞书 webhook / 微信长链），进程一杀就掉线。
 //! 而「有没有活跃渠道」只有 sidecar 自己知道。**只保护 `running`，不保护 `error`** ——
 //! `error` 表示启动失败，不持有连接；把它算活跃会让一个配错凭证的渠道永久占着 60 MB。
+//!
+//! T-380 把这条判据扩到了**全部长连接**：终端 pty、SSH 连接、MCP 子进程、
+//! Cordis 插件容器。它们和渠道一样「进程一杀就全没」，却因为不在名单里而被当成空闲，
+//! 导致一个正挂着终端的 sidecar 被回收 —— 用户看到的就是「终端还挂着呢，它怎么死了」。
+//! 回包口径见 [`activity_is_busy`]。
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -56,6 +61,44 @@ pub(super) fn channels_have_running(result: &MpValue) -> bool {
         fields.iter().any(|(key, value)| {
             key.as_str() == Some("status") && value.as_str() == Some("running")
         })
+    })
+}
+
+/// `sidecar/activity` 的回包里有没有任何一项长连接还活着（T-380）。
+///
+/// 回包形状：`{ channels, terminals, sshSessions, mcpServers, extensions }`，值都是数字。
+/// **任意一项 > 0 就算「在用」**：
+///
+/// - `terminals`  —— 未退出的 pty；进程一杀就没了，而且新 sidecar 不会补发 `terminal:exit`；
+/// - `sshSessions` —— 已认证的 ssh2 连接或正在重连的会话，掉了要重连；
+/// - `mcpServers` —— stdio 子进程，杀了成孤儿；
+/// - `extensions` —— Cordis 容器，杀了等于把插件卸了；
+/// - `channels`   —— T-191 原有那一条，语义不变。
+///
+/// 缺的键、非数字、负数一律按 0 —— 回包是跨进程来的，不能假定形状。
+pub(super) fn activity_is_busy(result: &MpValue) -> bool {
+    const KEYS: [&str; 5] = [
+        "channels",
+        "terminals",
+        "sshSessions",
+        "mcpServers",
+        "extensions",
+    ];
+    let Some(fields) = result.as_map() else {
+        return false;
+    };
+    fields.iter().any(|(key, value)| {
+        let Some(name) = key.as_str() else {
+            return false;
+        };
+        if !KEYS.contains(&name) {
+            return false;
+        }
+        let count = value
+            .as_u64()
+            .or_else(|| value.as_i64().and_then(|n| u64::try_from(n).ok()))
+            .unwrap_or(0);
+        count > 0
     })
 }
 
@@ -189,21 +232,45 @@ impl Slot {
             return true;
         }
 
-        let keep = match existing
-            .invoke("sidecar/channels", MpValue::Map(vec![]))
-            .await
-        {
-            Ok(result) => channels_have_running(&result),
-            // 问不出来：可能是进程正处在半死状态。别用「保留」来掩盖 ——
-            // 那样一个卡死的进程会永远占着 60 MB。回收，让下次 ensure 重起。
+        // T-380：判据从「只看渠道」扩成「五个域任意一项有活物」。
+        //
+        // 原来只问 `sidecar/channels`，而终端 pty / SSH 连接 / MCP 子进程 /
+        // Cordis 插件容器同样是长连接，进程一杀就全没 —— 于是一个**正挂着终端**
+        // 的 sidecar 会被当空闲回收，用户看到的就是「终端还挂着呢，它怎么死了」。
+        //
+        // `Some(..)` = 问到了结论（true 保留 / false 真空闲），
+        // `None` = 两条路都问不出来，按空闲处理但日志要单独说 —— 不能与「真空闲」
+        // 混成同一句话，否则下一次排查还会被误导。
+        let verdict = match existing.invoke("sidecar/activity", MpValue::Map(vec![])).await {
+            Ok(result) => Some(activity_is_busy(&result)),
+            // 兼容回退：壳更新了、sidecar 的 dist 还是旧的，这时 `sidecar/activity` 不存在。
+            // 退回旧判据，行为不会比改之前更糟。
             Err(error) => {
-                log_line(&format!("空闲回收前查询渠道状态失败，按空闲处理：{error}"));
+                log_line(&format!(
+                    "sidecar/activity 不可用（{error}），回退到渠道判据"
+                ));
+                match existing.invoke("sidecar/channels", MpValue::Map(vec![])).await {
+                    Ok(result) => Some(channels_have_running(&result)),
+                    // 进程可能正处在半死状态。别用「保留」来掩盖 ——
+                    // 那样一个卡死的进程会永远占着 60 MB。回收，让下次 ensure 重起。
+                    Err(error) => {
+                        log_line(&format!("空闲回收前查询活跌度失败：{error}"));
+                        None
+                    }
+                }
+            }
+        };
+
+        let busy = match verdict {
+            Some(busy) => busy,
+            None => {
+                log_line("活跌度不明，按空闭处理回收进程");
                 false
             }
         };
 
-        if keep {
-            // 长连接本身就是「在用」，把倒计时推后。
+        if busy {
+            // 活物本身就是「在用」，把倒计时推后。
             self.touch();
             return false;
         }

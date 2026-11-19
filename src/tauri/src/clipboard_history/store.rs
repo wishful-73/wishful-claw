@@ -7,7 +7,8 @@ use std::path::Path;
 use serde_json::Value as JsonValue;
 
 use super::disk::{
-    apply_config_patch, load_config, load_history, save_config, save_history, to_json,
+    apply_config_patch, load_config, load_history, migrate_default_accelerator, save_config,
+    save_history, to_json,
 };
 use super::model::{Config, Entry};
 use super::policy::{prune, push_image, push_text, toggle_pin, touch, delete};
@@ -39,11 +40,25 @@ struct Inner {
 
 impl Store {
     /// 从磁盘加载。目录不存在时得到空历史 + 默认配置。
+    ///
+    /// 读盘时顺带跑一次历史默认键位迁移（T-409）：命中就当场写回并留痕，
+    /// 否则 `clipboard:get-config` 返回的值与文件里的不一致（与 launcher 同形）。
     pub fn load(dir: &Path) -> Self {
+        let mut config = load_config(dir);
+        if migrate_default_accelerator(&mut config) {
+            crate::log::log_from(
+                "clipboard",
+                &format!(
+                    "默认键位迁移：历史默认 → {}（T-409 三处统一）",
+                    config.accelerators.first().map(String::as_str).unwrap_or("?")
+                ),
+            );
+            save_config(dir, &config);
+        }
         Self {
             inner: std::sync::Mutex::new(Inner {
                 entries: load_history(dir),
-                config: load_config(dir),
+                config,
                 dirty: false,
             }),
         }

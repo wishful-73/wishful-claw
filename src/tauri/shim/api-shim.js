@@ -258,6 +258,8 @@
     'fs:dir-changed',
     'codegraph:index-progress',
     'codegraph:download-progress',
+    'extension:install-progress',
+    'extension:install-log',
     'shell:started',
     'shell:output',
     'process:output',
@@ -688,6 +690,22 @@
   let paneSeq = 0
 
   /**
+   * 宿主窗口 label（T-402）。
+   *
+   * 缺省空串 = 主窗口。免费对话独立窗口的入口（`free-chat-main.tsx`）在挂载前
+   * 设 `window.__WISHFUL_PANE_HOST_LABEL__ = 'free-chat'`，于是：
+   *
+   * - `pane:create` 带 `windowLabel` ⇒ 子 WebView 建在**那扇窗**上（否则会
+   *   建在主窗，坐标/可见性全按另一个坐标轴算）；
+   * - pane id 带上同名前缀 —— 两扇窗各自从 `wv-1` 数起，不加前缀 Rust 侧
+   *   同 id 会走「复用」分支，两边抢同一个句柄与同一串 `pane:event`。
+   */
+  const paneHostLabel = () => {
+    const host = window.__WISHFUL_PANE_HOST_LABEL__
+    return typeof host === 'string' && /^[A-Za-z0-9_-]+$/.test(host) ? host : ''
+  }
+
+  /**
    * 壳回的 `Page.captureScreenshot` 是**裸 base64**，Electron 的
    * `NativeImage.toDataURL()` 是 complete data URL。`extractBase64ImageData`
    * 只认后者，少一个 `data:image/png;base64,` 前缀就让整条截图判失败。
@@ -747,6 +765,32 @@
   const FALLBACK_PANE_WIDTH = 800
   const FALLBACK_PANE_HEIGHT = 600
 
+  /**
+   * 截图单条命令的超时（T-410）。
+   *
+   * 壳侧正常一次 119ms（576×1236），留两个数量级余量；比 agent 工具侧那个 30s
+   * 兜底短得多，目的是**先把队列救回来**再报错，而不是让整块面板一起卡死。
+   */
+  const CAPTURE_TIMEOUT_MS = 10000
+
+  /**
+   * 非截图命令的默认上限（T-410 续）。
+   *
+   * `paneCall` 是 `core.invoke('bridge_invoke')`，**壳侧不回调就没有任何超时**。
+   * 实测后果：任意一条命令永不回执，`this.__chain` 就永久停在它身上，
+   * 之后 `pane:set-bounds` / `pane:navigate` / `pane:state` 全部**发不出去**，
+   * 面板看上去活着、实际全哑，只能重启壳。
+   *
+   * 抓截图之所以「卡死没反应」正是这条链的末端：
+   * `waitForNativePane` 里 `isPaneReady()` 走 `__send`（无超时）——
+   * 队列已堵死 ⇒ 那个 `await` 永不返回 ⇒ 3s deadline 一次都没被检查过 ⇒
+   * 整个工具调用永不结束，用户的观感就是「点了没反应」。
+   *
+   * 20s 是「远比正常回执慢、又远比用户以为的卡死短」的取值：正常命令毫秒级，
+   * 最慢的 `pane:create` 也是百毫秒级。
+   */
+  const DEFAULT_PANE_TIMEOUT_MS = 20000
+
   class WishfulWebviewElement extends HTMLElement {
     /**
      * `useragent` 必须一起观察（T-270 / BUG-A1）。
@@ -765,7 +809,9 @@
     constructor() {
       super()
       this.__seq = (paneSeq += 1)
-      this.__paneId = 'wv-' + this.__seq
+      const host = paneHostLabel()
+      this.__hostLabel = host
+      this.__paneId = (host ? host + '-' : '') + 'wv-' + this.__seq
       this.__url = ''
       this.__title = ''
       this.__created = false
@@ -962,7 +1008,7 @@
      * 补全路径见 T-263 §五（壳侧解码后回 `toBitmap`）。
      */
     capturePage(rect) {
-      return this.__send('pane:capture', { id: this.__paneId }).then((result) => {
+      return this.__sendTimed('pane:capture', { id: this.__paneId }, CAPTURE_TIMEOUT_MS).then((result) => {
         const png = normalizePngDataUrl(result && result.data)
         const width = Math.round((result && result.width) || 0)
         const height = Math.round((result && result.height) || 0)
@@ -1021,7 +1067,10 @@
      * 只要 promise 能 resolve 就当成功的话，和 `getLiveLocation` 犯的是同一个错。
      */
     isPaneReady() {
-      return this.__send('pane:state', { id: this.__paneId }).then(
+      // 短超时（T-410 续）：这是「等 pane 建好」轮询链上的探针，调用方
+      // 每 50ms 问一次、总共问 3s。它自己挂住就等于整个等待永不结束 ——
+      // 所以宁可这一次答「没有」，也不能让它把调用方钉死。
+      return this.__sendTimed('pane:state', { id: this.__paneId }, 1500).then(
         (state) => !!(state && state.exists)
       )
     }
@@ -1071,10 +1120,41 @@
      *
      * 串行之后：create 回执先落地，set-bounds 才发，顺序与语义一致。
      */
-    __send(channel, payload) {
+    __send(channel, payload, ms = DEFAULT_PANE_TIMEOUT_MS) {
+      // T-410 续：以前这里是裸 `this.__chain.then(...)`，**没有任何超时**。
+      // 一条不回执的命令就能把整块面板的队列永久堵死，然后所有工具调用
+      // 都停在那条 `await` 上（见 `DEFAULT_PANE_TIMEOUT_MS` 的注释）。
+      // 现在统一走带超时的那条：超时＝拔掉队头、报错给调用方、队列继续前进。
+      return this.__sendTimed(channel, payload, ms)
+    }
+
+    /**
+     * 带超时的 `__send`（T-410）。
+     *
+     * ## 为什么不能只用 `__send`
+     *
+     * `__send` 把每条命令串在 `this.__chain` 上，而 `this.__chain = op.catch(() => {})`
+     * 只挡 **reject**。壳侧一旦「永不回调」（实测：`Page.captureScreenshot` 在 0×0
+     * 且 hidden 的 WebView2 上就不回，见 requirements/T-410.md §八），这条 op 既不
+     * resolve 也不 reject ⇒ **该元素后续每一条命令都排在它后面永不发出** —— 导航、
+     * set-bounds、close 全部哑掉，只能重启壳。所以队列的前进条件必须是
+     * 「op 落定 **或** 超时」，超时后把这条队头拔掉，让后面的命令继续。
+     *
+     * 超时后原 op 仍可能晚到 result，但它已不在队列上，不会再堵后面。
+     */
+    __sendTimed(channel, payload, ms) {
       const op = this.__chain.then(() => paneCall(channel, payload))
-      this.__chain = op.catch(() => {})
-      return op
+      const giveUp = new Promise((resolve) => setTimeout(resolve, ms, 'timeout'))
+      this.__chain = Promise.race([op.then(() => null, () => null), giveUp]).then(() => {})
+      return Promise.race([
+        op,
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`${channel} 超时（${ms}ms），已放弃该请求并恢复命令队列`)),
+            ms
+          )
+        )
+      ])
     }
 
     __closePane() {
@@ -1377,6 +1457,8 @@
         y: bounds.y,
         width: bounds.width,
         height: bounds.height,
+        // T-402：子 WebView 建在**发起请求的窗口**上。空串 = 主窗口（缺省）。
+        windowLabel: this.__hostLabel || '',
         // T-270：UA 一定要在建窗**之前**给到，`pane:create` 里用
         // `WebviewBuilder::user_agent()` 装到 Settings 上 —— 那是 wry 在
         // 首次 Navigate 之前设置的，冷启动那次导航就带着正确身份。

@@ -14,6 +14,7 @@ import { PermissionControl } from './permission-control'
 import { ClearConversationDialog } from './clear-conversation-dialog'
 import { useStopRequestState } from './use-stop-request'
 import type { MessageRequestModelMeta } from '@renderer/lib/api/types'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 
 interface ComposerToolbarProps {
   // Model
@@ -251,10 +252,14 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
           </div>
           {skillsMenuControl}
           {folderControl}
+          {/* T-391 刀 2：市场插件把入口图标 inject 到 conversation.input.left —— 就落在这里。 */}
+          <SlotOutlet name="composer.input.left" props={{ sessionId: draftSessionId }} />
         </div>
 
         {/* 右侧组是图标按钮，没有 px-2 兜底，留一点间隔免得 hover 底色块粘连 */}
         <div className="flex shrink-0 items-center gap-1">
+          {/* T-394 刀 B：dsh 的 conversation.input.right —— 成对插件把动作按钮放这里（发送键之前）。 */}
+          <SlotOutlet name="composer.input.right" props={{ sessionId: draftSessionId }} />
           <ClearConversationDialog
             show={showInlineClearConversation}
             hasMessages={hasMessages}

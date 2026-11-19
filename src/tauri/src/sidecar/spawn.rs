@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmpv::Value as MpValue;
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::oneshot;
@@ -37,6 +38,35 @@ use super::{app_handle, FORWARD_TIMEOUT, INVOKE_TIMEOUT, READY_TIMEOUT};
 
 /// 等回包的一方。key 是壳自己生成的 id。
 pub(super) type PendingMap = HashMap<u64, oneshot::Sender<Result<MpValue, String>>>;
+
+/// T-378：这条命的 sidecar 是否已经 ready 过一次。
+///
+/// 用来区分「首启」与「重启」—— 只有重启才该给渲染层补发 `reconnected`
+/// （与 S-191 的 `everConnected` 同一个意思）。
+static EVER_READY: AtomicBool = AtomicBool::new(false);
+
+/// T-378：把 sidecar 的存活变化告诉渲染层。
+///
+/// ## 为什么必须由壳来发
+///
+/// 渲染端订阅的 `sidecar:lifecycle` 原本由 `src/host/lib/native-worker.ts::closeWorker`
+/// 发出 —— 那是 Electron 主仓的结构：worker 与 sidecar 宿主在同一进程里。
+/// 换到 Tauri 壳之后，sidecar 是**壳的子进程**，`src/host` 是 sidecar 自己的打包源，
+/// 那段 `safeSendMessagePackToAllWindows` 在 sidecar 里跑的时候一个窗口都没有 —— 空操作。
+///
+/// 实测（2026-11-18）：`taskkill /pid <sidecar> /f` 之后，渲染层日志里
+/// **一条 `terminal-store` 记录都没有** —— 断连信号根本没到。
+/// 所以 T-378 刀 1「断开即标死」的接线要成立，必须先有这条发出方。
+fn notify_lifecycle(state: &str) {
+    let Some(app) = app_handle() else {
+        log_line(&format!(
+            "sidecar 生命周期 {state} 到达时壳尚未注入 AppHandle，无法通知渲染层"
+        ));
+        return;
+    };
+    log_line(&format!("sidecar 生命周期 → 渲染层: {state}"));
+    crate::events::emit_to_renderer(&app, "sidecar:lifecycle", json!({ "state": state }));
+}
 
 pub struct Sidecar {
     /// 写请求给它。`Mutex` 是因为帧是变长、并发写会撕裂字节流。
@@ -295,6 +325,16 @@ pub(super) fn spawn_stdout_loop(
                 let _ = tx.send(Err("sidecar 进程已退出".to_string()));
             }
         }
+
+        // T-378 刀 1：告诉渲染层「运行时没了」，terminal-store 据此把 pty 类 tab 全标死。
+        //
+        // 两个不发的情形：
+        // - `shutting_down` —— 壳自己收的，不是异常。发了会让退出流程里冒出一串红点。
+        // - 未曾 ready —— 首启就失败，渲染层那时也没有任何终端，报了只是噪音
+        //   （与 S-191 的 `everConnected` 同一个口径）。
+        if EVER_READY.load(Ordering::SeqCst) && !sidecar.shutting_down.load(Ordering::SeqCst) {
+            notify_lifecycle("disconnected");
+        }
     });
 }
 
@@ -311,6 +351,12 @@ pub(super) fn dispatch_incoming(
             sidecar.ready.store(true, Ordering::SeqCst);
             if let Some(pid) = mp_u64(&value, "pid") {
                 sidecar.pid.store(pid, Ordering::SeqCst);
+            }
+            // T-378 刀 2：曾经 ready 过 ⇒ 这是新拉起来的一条命。
+            // 渲染端接到 `reconnected` 会发一次 `terminal:list` 对账，
+            // 把 host 已经不认识的 tab 标死 —— 否则幽灵选项卡会一直在。
+            if EVER_READY.swap(true, Ordering::SeqCst) {
+                notify_lifecycle("reconnected");
             }
         }
         "event" => {

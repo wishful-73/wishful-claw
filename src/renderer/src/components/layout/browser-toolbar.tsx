@@ -1,8 +1,9 @@
 import { ArrowLeft, ArrowRight, RefreshCw, Square, Globe, Eraser, Loader2 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import type { BrowserDeviceMode } from '@shared/browser-device-presets'
-import { BrowserDevicePicker } from './browser-device-picker'
+import { BrowserDeviceBar, BrowserDevicePicker } from './browser-device-picker'
 
 export interface BrowserToolbarProps {
   canGoBack: boolean
@@ -46,9 +47,12 @@ export function BrowserToolbar({
   onDeviceChange
 }: BrowserToolbarProps): React.JSX.Element {
   const { t } = useTranslation('layout')
+  // T-417：设备面板是工具栏第二行，不是浮层 —— 展开时工具栏变高、pane 被顶下去。
+  const [deviceOpen, setDeviceOpen] = useState(false)
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/50 px-2">
+    <div className="flex shrink-0 flex-col border-b border-border/50">
+      <div className="flex h-9 items-center gap-1 px-2">
       <Button
         variant="ghost"
         size="icon"
@@ -130,7 +134,17 @@ export function BrowserToolbar({
         mode={deviceMode}
         customViewport={customViewport}
         onChange={onDeviceChange}
-      />
+        open={deviceOpen}
+        onOpenChange={setDeviceOpen}
+      />      </div>
+
+      {deviceOpen && (
+        <BrowserDeviceBar
+          mode={deviceMode}
+          customViewport={customViewport}
+          onChange={onDeviceChange}
+        />
+      )}
     </div>
   )
 }

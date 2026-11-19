@@ -227,6 +227,7 @@
     "loadingFiles": "Searching files...",
     "noFilesFound": "No matching files",
     "loadingSuggestions": "Loading suggestions...",
+    "triggerCandidatesTimedOut": "Plugin candidates timed out: {{sources}}",
     "noSuggestions": "No matching suggestions",
     "compressionTriggersAt": "auto-compress at {{tokens}}",
     "outputReserved": "{{tokens}} reserved for output",

@@ -31,8 +31,13 @@ use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
 };
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    STGM_READ,
+};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
-use windows::core::PCWSTR;
+use windows::core::{Interface as _, PCWSTR};
 
 /// 缓存上限（与主仓 `file-search.ts:56` 同值）。
 const CACHE_LIMIT: usize = 600;
@@ -121,9 +126,55 @@ fn cache_put(path: &str, icon: Option<String>) {
     map.insert(path.to_string(), icon);
 }
 
+/// T-374：解析 `.lnk` 的目标路径。非快捷方式一律返回 `None`。
+///
+/// 为什么要多这一步：`.lnk` 的图标里自带一个「快捷方式」箭头角标，那是 shell
+/// 拼进去的，传不传 `SHGFI_LINKOVERLAY` 都一样（实测不带那个标志仍有箭头）。
+/// 主仓没有箭头，因为它走 `app.getFileIcon`，那层解析的是快捷方式的**目标**。
+/// 这里照做：拿到目标再取图标，图标内容不变，只是不再带角标。
+///
+/// 只处理 `.lnk`：`.url` 是纯文本、指向网络地址，没有本地图标资源可谈。
+fn shortcut_target(path: &str) -> Option<String> {
+    if !path.to_ascii_lowercase().ends_with(".lnk") {
+        return None;
+    }
+
+    // COM 只需初始化一次。返回值不是判断依据：线程已经是 MTA 时 `S_FALSE` /
+    // `RPC_E_CHANGED_MODE` 都算不上错，`ShellLink` 在 MTA 上一样能用。
+    static COM_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let ready = *COM_READY.get_or_init(|| unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        hr.is_ok() || hr == windows::Win32::Foundation::RPC_E_CHANGED_MODE
+    });
+    if !ready {
+        return None;
+    }
+
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+
+    // SAFETY：`wide` 以 0 结尾且在本函数内保持存活；`buffer` 是栈上固定长度缓冲，
+    // `GetPath` 按传入长度写入。
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+        let mut buffer = [0u16; 1024];
+        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
+        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        if len == 0 {
+            return None;
+        }
+        // 目标文件可能已经被删（装了又卸）—— 不在这里判，让 `SHGetFileInfoW` 自己失败。
+        Some(String::from_utf16_lossy(&buffer[..len]))
+    }
+}
+
 /// 真正取图标：`SHGetFileInfoW`（shell 解析）→ HICON → 32bpp BGRA → PNG → base64。
 fn extract_icon(path: &str, large: bool) -> Option<String> {
-    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    // T-374：快捷方式改为对**目标**取图标，避开 shell 自己叠的箭头角标。
+    let effective = shortcut_target(path).unwrap_or_else(|| path.to_string());
+    let wide: Vec<u16> = effective.encode_utf16().chain(std::iter::once(0)).collect();
     let size_flag = if large {
         SHGFI_LARGEICON
     } else {

@@ -36,6 +36,7 @@ mod drag_drop;
 mod events;
 mod extension;
 mod follow_up;
+mod free_chat_window;
 mod fs;
 mod git;
 mod http;
@@ -194,7 +195,7 @@ fn main() {
                 clipboard: Arc::new(clipboard_history::Store::load(&clipboard_dir)),
                 clipboard_prev_window: Arc::new(std::sync::atomic::AtomicIsize::new(0)),
                 main_window: main_window_config::Store::load(&main_window_dir),
-                launcher: launcher::Store::load(&launcher_dir, is_dev),
+                launcher: launcher::Store::load(&launcher_dir),
                 launcher_index: launcher::Index::new(),
                 cron: Arc::new(cron_scheduler::Scheduler::new()),
             });

@@ -1,0 +1,319 @@
+/*
+ * T-386 回归：座位注册表。
+ *
+ * 钉四件事：
+ *   1. `single` 座优先级高者胜、同优先级后注册者胜，撤掉插件项后内置项自动回落；
+ *   2. `list` 座按 priority 升序（判据 3）；
+ *   3. 卸载/崩溃按 pluginId 一次撤干净，不影响别家（判据 5）；
+ *   4. 座位名写错当场炸 —— 静默忽略才是最难查的那种失败。
+ */
+
+import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import {
+  createSlotRegistry,
+  resolveList,
+  resolveSingle,
+  SLOTS,
+  type SlotEntry,
+  type SlotRegistry
+} from '../../src/renderer/src/lib/slots/registry'
+import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+import { SlotOutlet } from '../../src/renderer/src/lib/slots/slot-outlet'
+import { unimplementedSlots } from '../../src/renderer/src/lib/slots/dsh-slot-names'
+
+const tests: Array<[string, () => void]> = []
+
+function test(name: string, run: () => void): void {
+  tests.push([name, run])
+}
+
+/** 座位组件只需要是个函数；内容不重要，测的是注册表。 */
+const Box = (): null => null
+
+function seed(registry: SlotRegistry, count = 1): SlotEntry[] {
+  for (let i = 0; i < count; i += 1) {
+    registry.register({ name: 'shell.overlay', pluginId: 'p', priority: i, component: Box })
+  }
+  return [...registry.entries('shell.overlay')]
+}
+
+test('座位都在表里，且 kind 与单据一致', () => {
+  assert.deepEqual(Object.keys(SLOTS).sort(), [
+    'chat.frame',
+    'composer.input.left',
+    'composer.input.right',
+    'message.bubble.tail',
+    'plugins.bundle.config',
+    'settings.general.item',
+    'settings.section',
+    'shell.overlay',
+    'sidebar',
+    'sidebar.footer'
+  ])
+  assert.equal(SLOTS.sidebar.kind, 'single')
+  assert.equal(SLOTS['chat.frame'].kind, 'single')
+  assert.equal(SLOTS['message.bubble.tail'].kind, 'list')
+  assert.equal(SLOTS['shell.overlay'].kind, 'list')
+  // T-391 刀 2：市场插件 inject 的三个座位，少了它整块界面不渲染。
+  assert.equal(SLOTS['composer.input.left'].kind, 'list')
+  assert.equal(SLOTS['settings.section'].kind, 'list')
+  assert.equal(SLOTS['plugins.bundle.config'].kind, 'list')
+  // T-393 刀 3：市场 ui 套件（会话 ID 面板）挂的座位；它与其他条一样是 list。
+  assert.equal(SLOTS['sidebar.footer'].kind, 'list')
+  assert.equal(SLOTS['sidebar.footer'].dsh, 'sidebar.footer.action')
+  // T-394 刀 A：输入框右侧按钮区 —— resumeButton 就挂这儿。
+  assert.equal(SLOTS['composer.input.right'].kind, 'list')
+  assert.equal(SLOTS['composer.input.right'].dsh, 'conversation.input.right')
+  // T-396：通用设置页里的插件设置行（dsh-composer-ease 挂在这儿）。
+  assert.equal(SLOTS['settings.general.item'].kind, 'list')
+  assert.equal(SLOTS['settings.general.item'].dsh, 'settings.general.item')
+})
+
+test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {
+  const registry = createSlotRegistry()
+  assert.equal(registry.entries('sidebar').length, 0)
+  assert.equal(resolveSingle(registry.entries('sidebar')), null)
+})
+
+test('single：优先级高者胜，撤掉后回落到内置（判据 4）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'sidebar', pluginId: 'builtin', priority: 0, component: Box })
+  const dispose = registry.register({ name: 'sidebar', pluginId: 'skin', priority: 10, component: Box })
+
+  assert.equal(resolveSingle(registry.entries('sidebar'))?.pluginId, 'skin')
+  dispose()
+  assert.equal(resolveSingle(registry.entries('sidebar'))?.pluginId, 'builtin')
+})
+
+test('single：同优先级后注册者胜', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'chat.frame', pluginId: 'a', priority: 5, component: Box })
+  registry.register({ name: 'chat.frame', pluginId: 'b', priority: 5, component: Box })
+  assert.equal(resolveSingle(registry.entries('chat.frame'))?.pluginId, 'b')
+})
+
+test('list：按 priority 升序，同优先级按注册顺序（判据 3）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'message.bubble.tail', pluginId: 'late', priority: 30, component: Box })
+  registry.register({ name: 'message.bubble.tail', pluginId: 'early', priority: 10, component: Box })
+  registry.register({ name: 'message.bubble.tail', pluginId: 'mid', priority: 20, component: Box })
+
+  assert.deepEqual(
+    resolveList(registry.entries('message.bubble.tail')).map((entry) => entry.pluginId),
+    ['early', 'mid', 'late']
+  )
+})
+
+test('list：resolveList 不改原数组顺序', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'shell.overlay', pluginId: 'b', priority: 20, component: Box })
+  registry.register({ name: 'shell.overlay', pluginId: 'a', priority: 10, component: Box })
+  const before = registry.entries('shell.overlay').map((entry) => entry.pluginId)
+  resolveList(registry.entries('shell.overlay'))
+  assert.deepEqual(registry.entries('shell.overlay').map((entry) => entry.pluginId), before)
+})
+
+test('disposeByPlugin 只撤该插件，返回条数（判据 5）', () => {
+  const registry = createSlotRegistry()
+  registry.register({ name: 'shell.overlay', pluginId: 'builtin', priority: 0, component: Box })
+  registry.register({ name: 'shell.overlay', pluginId: 'skin', priority: 4, component: Box })
+  registry.register({ name: 'sidebar', pluginId: 'skin', priority: 4, component: Box })
+
+  assert.equal(registry.disposeByPlugin('skin'), 2)
+  assert.equal(registry.entries('shell.overlay').length, 1)
+  assert.equal(registry.entries('sidebar').length, 0)
+  // 再撤一次什么都不动（幂等）
+  assert.equal(registry.disposeByPlugin('skin'), 0)
+})
+
+test('dispose 幂等，且每次都推版本号', () => {
+  const registry = createSlotRegistry()
+  const before = registry.version()
+  const dispose = registry.register({ name: 'sidebar', pluginId: 'p', priority: 1, component: Box })
+  assert.ok(registry.version() > before)
+  dispose()
+  const after = registry.version()
+  dispose()
+  assert.equal(registry.version(), after)
+  assert.equal(registry.entries('sidebar').length, 0)
+})
+
+test('订阅者收到通知，退订后不再收', () => {
+  const registry = createSlotRegistry()
+  let hits = 0
+  const unsubscribe = registry.subscribe(() => {
+    hits += 1
+  })
+  registry.register({ name: 'sidebar', pluginId: 'p', priority: 1, component: Box })
+  assert.equal(hits, 1)
+  unsubscribe()
+  registry.register({ name: 'sidebar', pluginId: 'p', priority: 2, component: Box })
+  assert.equal(hits, 1)
+})
+
+test('座位名写错当场抛（静默忽略等于「装了没反应」）', () => {
+  const registry = createSlotRegistry()
+  assert.throws(
+    () =>
+      registry.register({
+        name: 'nope' as unknown as keyof typeof SLOTS,
+        pluginId: 'p',
+        component: Box
+      }),
+    /未知座位/
+  )
+})
+
+test('slotSeat：默认优先级要高过内置档，spec 给出 kind', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'skin' })
+  seat.register({ name: 'sidebar' }, Box)
+
+  const entry = registry.entries('sidebar')[0]
+  assert.ok(entry, '应该落进注册表')
+  assert.equal(entry.priority > 0, true)
+  assert.equal(entry.pluginId, 'skin')
+  assert.deepEqual(seat.spec?.('sidebar'), { kind: 'single' })
+  assert.equal(seat.spec?.('nope'), undefined)
+})
+
+test('T-401：注册时的 title 与清单名落到条目上', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'dsh-550c-boot', pluginName: 'dsh-550c-boot' })
+  seat.register({ name: 'settings.general.item', title: '开机动画' }, Box)
+  seat.register({ name: 'settings.general.item', label: '登录授权' }, Box)
+
+  const [first, second] = registry.entries('settings.general.item')
+  assert.equal(first?.title, '开机动画')
+  assert.equal(first?.pluginName, 'dsh-550c-boot')
+  // dsh 插件有时直觉上写 `label`，名字来源要接住它
+  assert.equal(second?.title, '登录授权')
+
+  // 不报名字时不许凭空造一个 —— 锚点导航那一级自己决定要不要用清单名
+  const bare = createSlotRegistry()
+  createSlotSeat({ registry: bare, pluginId: 'x' }).register({ name: 'settings.general.item' }, Box)
+  assert.equal(bare.entries('settings.general.item')[0]?.title, undefined)
+})
+
+test('slotSeat：未知座位 / 非组件都抛', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'skin' })
+  assert.throws(() => seat.register({ name: 'nope' }, Box), /座位名不认识/)
+  assert.throws(() => seat.register({ name: 'sidebar' }, 'not-a-component' as unknown as never))
+})
+
+test('slotSeat：dispose 交给宿主账本', () => {
+  const registry = createSlotRegistry()
+  const disposers: Array<() => void> = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'skin',
+    trackDisposable: (dispose) => disposers.push(dispose)
+  })
+  seat.register({ name: 'shell.overlay' }, Box)
+  assert.equal(disposers.length, 1)
+  disposers[0]()
+  assert.equal(registry.entries('shell.overlay').length, 0)
+})
+
+test('reset 清空全部座位', () => {
+  const registry = createSlotRegistry()
+  seed(registry, 3)
+  registry.reset()
+  assert.equal(registry.entries('shell.overlay').length, 0)
+})
+
+test('座位标准 props：renderSlot 认 dsh 名、认不出安静返回 null 并记账', () => {
+  const registry = createSlotRegistry()
+  const seen: Array<Record<string, unknown>> = []
+  const Probe = (props: Record<string, unknown>): null => {
+    seen.push(props)
+    return null
+  }
+  registry.register({ name: 'settings.section', pluginId: 'probe', priority: 0, component: Probe })
+  renderToStaticMarkup(createElement(SlotOutlet, { name: 'settings.section', registry }))
+
+  const props = seen[0]
+  assert.equal(typeof props?.renderSlot, 'function', '座位组件没拿到 renderSlot（dsh-550c-boot 就是这么崩的）')
+
+  const renderSlot = props.renderSlot as (name: string, p?: Record<string, unknown>) => unknown
+
+  // 1. dsh 座位名要能映射到我们自己的座位（`conversation.input.right` → `composer.input.right`）。
+  const mapped = renderSlot('conversation.chat.turnTail')
+  assert.notEqual(mapped, null, 'dsh 座位名没被认出来')
+
+  // 2. 认不出的名字：安静返回 null，并记进「未实现座位」账本 —— 不许抛。
+  unimplementedSlots.reset()
+  assert.equal(renderSlot('settings.some.future.seat'), null)
+  assert.deepEqual(
+    unimplementedSlots.entries().map((entry) => entry.dshName),
+    ['settings.some.future.seat'],
+    '未实现座位没记账'
+  )
+
+  // 3. 自我递归：座位渲染自己 → null（否则 `settings.section` 里嵌自己会把栈打穿）。
+  assert.equal(renderSlot('settings.section'), null, 'renderSlot 允许了自我递归')
+
+  // 4. 同一条目两次渲染拿到同一个函数引用（插件会把它塞进 effect 依赖）。
+  seen.length = 0
+  renderToStaticMarkup(createElement(SlotOutlet, { name: 'settings.section', registry }))
+  assert.equal(seen[0]?.renderSlot, props.renderSlot, 'renderSlot 每次渲染都换了新引用')
+})
+
+test('T-396：`settings.general.item` 座存在，且 inject 真跑回调（不再静默收下）', () => {
+  const registry = createSlotRegistry()
+  const notes: string[] = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'dsh-composer-ease',
+    onUnimplementedSlot: (dshName) => notes.push(dshName)
+  })
+
+  // 1. dsh 座位名 `settings.general.item` 要能落到我们自己的座位上。
+  const disposers: Array<() => void> = []
+  let ran = 0
+  // `SlotSeat.inject` 在类型上可选 —— dsh 插件会先 `typeof slots.inject === 'function'` 探一下，
+  // 所以接口留了可选；我们自己的座位必须有，这里先断言再窄化，别用 `!` 糊过去。
+  const inject = seat.inject
+  assert.notEqual(inject, undefined, '座位没提供 inject —— 市场 ui 插件全靠它探一下')
+  if (inject === undefined) throw new Error('unreachable: 上面已经断言过')
+  const dispose = inject('settings.general.item', () => {
+    ran += 1
+    const off = seat.register({ name: 'settings.general.item' }, Box)
+    disposers.push(off)
+    return off
+  })
+  disposers.push(dispose)
+
+  assert.equal(ran, 1, 'settings.general.item 的 inject 回调没跑 —— 插件会以为自己装上了')
+  assert.equal(registry.entries('settings.general.item').length, 1, '设置行没落到座位里')
+  assert.deepEqual(notes, [], '已实现的座位不该进「未实现」账本')
+
+  // 2. 真未实现的座位：回调不跑，但必须记账（以前连账都没有）。
+  inject('settings.some.future.seat', () => {
+    throw new Error('未实现座位的回调不该被调用')
+  })
+  assert.deepEqual(notes, ['settings.some.future.seat'])
+
+  // 3. 撤掉后座位清空，账本仍归插件（卸载时由 client-host 统一 forget）。
+  for (const off of disposers) off()
+  assert.equal(registry.entries('settings.general.item').length, 0)
+})
+
+let failed = 0
+for (const [name, run] of tests) {
+  try {
+    run()
+    console.log(`  ok   ${name}`)
+  } catch (error) {
+    failed += 1
+    console.error(`  FAIL ${name}`)
+    console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+console.log(`slot-registry: ${tests.length - failed}/${tests.length} 通过`)
+if (failed > 0) process.exitCode = 1

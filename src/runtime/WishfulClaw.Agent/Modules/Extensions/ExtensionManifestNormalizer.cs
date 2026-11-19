@@ -27,7 +27,7 @@ public static partial class ExtensionManifestStore
     private static JsonObject ReadNormalizedManifestNode(string extensionDir)
     {
         var manifestPath = Path.Combine(extensionDir, ExtensionManifestFileName);
-        using var document = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        using var document = ReadManifestDocument(manifestPath);
         return NormalizeManifestNode(document.RootElement, extensionDir);
     }
 
@@ -65,14 +65,18 @@ public static partial class ExtensionManifestStore
         // S-240：放宽为零工具插件合法（纯 UI 插件只声明 views），但两者不能都空。
         // 注意这里必须抛错而不是放过 —— ListExtensionsCore 的 catch 只记 Warn 后 continue，
         // 放过一个什么都没有的插件等于让它静默消失，用户装了看不见。
-        if (tools.Count == 0 && views.Count == 0)
+        // T-389：dsh 形态的插件本来就没有 tools/views（宿主半是 cordis 的 entry，
+        // 浏览器半是 dshClientEntry），不认它就会被上面那句静默吃掉 —— 实测市场插件
+        // 装完 list 为空，就卡在这里。
+        if (tools.Count == 0 && views.Count == 0 && !IsDshPluginManifest(root))
         {
             throw new InvalidOperationException("extension must define at least one tool or view");
         }
         var entry = ReadOptionalString(root, "entry");
-        if (ToolsContainKind(tools, "js") && string.IsNullOrWhiteSpace(entry))
+        // T-297：cordis 与 js 一样靠 entry 指向真正的加载入口，缺了就只存了个空壳。
+        if ((ToolsContainKind(tools, "js") || ToolsContainKind(tools, "cordis")) && string.IsNullOrWhiteSpace(entry))
         {
-            throw new InvalidOperationException("extension entry is required for js tools");
+            throw new InvalidOperationException("extension entry is required for js/cordis tools");
         }
 
         var manifest = new JsonObject
@@ -127,8 +131,37 @@ public static partial class ExtensionManifestStore
             manifest["components"] = components;
         }
 
+        // T-389：dsh 形态的三个字段原样透传 —— 渲染端的客户端加载器靠 dshClientEntry
+        // 找浏览器半、靠 dshBundle 找注入补丁；归一化时抹掉就等于装了个空壳。
+        if (ReadOptionalString(root, "dshClientEntry") is { Length: > 0 } dshClientEntry)
+        {
+            manifest["dshClientEntry"] = dshClientEntry;
+        }
+        if (HasObjectProperty(root, "dshClient"))
+        {
+            manifest["dshClient"] = JsonNode.Parse(root.GetProperty("dshClient").GetRawText());
+        }
+        if (HasObjectProperty(root, "dshBundle"))
+        {
+            manifest["dshBundle"] = JsonNode.Parse(root.GetProperty("dshBundle").GetRawText());
+        }
+
         return manifest;
     }
+
+    /// <summary>
+    /// 这份清单是不是 dsh 形态的插件（T-389）。
+    ///
+    /// dsh 插件没有我们的 tools/views：宿主半是 cordis 的 <c>entry</c>，浏览器半是
+    /// <c>dshClientEntry</c>，注入补丁在 <c>dshBundle</c>。
+    /// </summary>
+    private static bool IsDshPluginManifest(JsonElement root) =>
+        ReadOptionalString(root, "dshClientEntry") is { Length: > 0 } ||
+        HasObjectProperty(root, "dshClient") ||
+        HasObjectProperty(root, "dshBundle");
+
+    private static bool HasObjectProperty(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object;
 
     private static JsonArray NormalizeConfigSchema(JsonElement root)
     {
@@ -243,9 +276,29 @@ public static partial class ExtensionManifestStore
                     ["http"] = NormalizeHttpDefinition(name, item)
                 };
             }
+            else if (kind == "cordis")
+            {
+                // T-297 裁定点 3(b)：单独一个 kind，面板能一眼看出「这个工具来自哪个 Cordis 插件包」。
+                // 执行不在 C# 侧做，本字段只负责「能被发现、能显示 schema」；真正的 tools.register
+                // 收割在 sidecar 的 extension-js-runtime 里做（见 T-297 落点 1）。
+                tool = new JsonObject
+                {
+                    ["name"] = name,
+                    ["description"] = ReadOptionalString(item, "description") ?? name,
+                    ["inputSchema"] = item.TryGetProperty("inputSchema", out var cordisInputSchema) &&
+                        cordisInputSchema.ValueKind == JsonValueKind.Object
+                            ? CloneElement(cordisInputSchema)
+                            : new JsonObject { ["type"] = "object" },
+                    ["kind"] = "cordis"
+                };
+                if (ReadOptionalString(item, "package") is { Length: > 0 } package)
+                {
+                    tool["package"] = package;
+                }
+            }
             else
             {
-                throw new InvalidOperationException($"tool \"{name}\" kind must be \"http\" or \"js\"");
+                throw new InvalidOperationException($"tool \"{name}\" kind must be \"http\", \"js\" or \"cordis\"");
             }
             if (item.TryGetProperty("readOnly", out var readOnly) &&
                 readOnly.ValueKind is JsonValueKind.True or JsonValueKind.False)

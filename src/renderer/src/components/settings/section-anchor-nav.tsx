@@ -90,7 +90,7 @@ function SectionAnchorNav({ containerRef, anchors }: SectionAnchorNavProps): Rea
               : 'text-muted-foreground/70 hover:text-foreground hover:bg-accent/50'
           )}
         >
-          {t(anchor.label)}
+          {t(anchor.label, { defaultValue: anchor.label })}
         </button>
       ))}
     </nav>

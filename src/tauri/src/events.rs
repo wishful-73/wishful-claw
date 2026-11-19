@@ -41,6 +41,8 @@ pub const MESSAGEPACK_EVENTS: &[&str] = &[
     "fs:dir-changed",
     "codegraph:index-progress",
     "codegraph:download-progress",
+    "extension:install-progress",
+    "extension:install-log",
     "shell:started",
     "shell:output",
     "process:output",

@@ -102,7 +102,10 @@ function GeneralPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 px-8 pb-16 pt-10">
+    // T-403：`pb-16` → `pb-4`。底部大留白是给「滚动到这里就是尽头」的，现在底下接了
+    // 插件卡片（`settings.general.item`），那 64px 会变成两道卡片中间一块秃地。
+    // 留白改到外层滚动容器上（没装插件时底部依然不贴底）。
+    <div className="mx-auto max-w-4xl space-y-4 px-8 pb-4 pt-10">
       {/* Title */}
       <div>
         <h2 className="text-lg font-semibold">{t('general.title')}</h2>

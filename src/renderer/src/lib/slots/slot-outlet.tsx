@@ -212,11 +212,24 @@ export function useSlotAnchors(
 
 /** 座位组件的标准 props（dsh `standardProps` 里我们已实现的那几项）。 */
 
+/**
+ * T-403：设置页条目的卡片壳。
+ *
+ * **必须与 `components/settings/settings-primitives.tsx` 里 `SettingsSection` 的外层类名一致**
+ * （`rounded-xl border border-border/60 bg-card/40 p-4`）—— 插件画的内容与内置段落坐在同一列里，
+ * 两边不一样就是「一半卡片一半裸控件」。
+ *
+ * 为什么不从那边 import：`lib/slots` 被 `tests/slot-registry` 用 esbuild 单独打包，
+ * import `components/settings/*` 会把 lucide / Radix 一起拖进测试包。改一处请改两处。
+ */
+const SETTINGS_CARD_CLASS = 'rounded-xl border border-border/60 bg-card/40 p-4'
+
 export function SlotOutlet({
   name,
   props,
   registry,
-  anchorEntries = false
+  anchorEntries = false,
+  cardEntries = false
 }: {
   name: SlotName
   props?: Record<string, unknown>
@@ -228,6 +241,17 @@ export function SlotOutlet({
    * 「一个 1px 宽的 flex 子项」（真机实测），按钮整排跟着塌。
    */
   anchorEntries?: boolean
+  /**
+   * T-403：给条目包一层与内置 `SettingsSection` 同款的卡片壳（设置页专用）。
+   *
+   * 默认关，只给 `settings.general.item` 开：那里内置段落全是卡片，插件条目裸插进来
+   * 就显得像「没写完的一页」（用户 11-19 截图）。宽度仍由宿主的内容列决定（`max-w-4xl`），
+   * 壳里画什么完全交给插件，宿主不抢标题层。
+   *
+   * 与 `anchorEntries` 同时开时**合并成同一层 div**：T-401 已经因为多包一层
+   * div 把 `composer.input.right` 塌成 1px 出过事故。
+   */
+  cardEntries?: boolean
 }): React.JSX.Element | null {
   const entries = useSlotEntries(name, registry)
   const spec = slotSpec(name)
@@ -262,9 +286,13 @@ export function SlotOutlet({
     )
     // T-401：每个插件的第一条包一层锚点容器（导航要能滚到它）。
     // 其余条目不包 —— 多一层 div 就可能改掉插件自己的 flex/grid 排版。
-    if (!anchorIds.has(entry.id)) return bounded
+    // T-403：设置页再叠一层卡片壳；两种壳合在同一层，不嵌套（见上面注释）。
+    const isAnchor = anchorIds.has(entry.id)
+    const isCard = cardEntries
+    if (!isAnchor && !isCard) return bounded
+    const shellClass = isCard ? `scroll-mt-6 min-w-0 ${SETTINGS_CARD_CLASS}` : 'scroll-mt-6'
     return (
-      <div key={key} id={slotAnchorId(entry)} className="scroll-mt-6">
+      <div key={key} id={isAnchor ? slotAnchorId(entry) : undefined} className={shellClass}>
         {bounded}
       </div>
     )

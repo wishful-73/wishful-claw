@@ -241,17 +241,25 @@ function SettingsPage(): React.JSX.Element {
                 <ShortcutsPanel />
               </div>
             ) : settingsTab === 'general' ? (
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-12">
                 {/* T-400：内容列 1024−64−112−8 = 840 落在「插件控件刚挤得下」的窄带里，
                     550C 的 `.dsh550c-row-text`（被插件自己把 min-width 归零）被压成 44px 竖排。
                     CDP 扫描：内容列 ≤776 时控件整行折下去、文字拿满宽；≥856 时怎么加宽都不足 220。
                     max-w-4xl(896) ⇒ 内容列 712，落在正常区间。 */}
                 <div className="mx-auto flex max-w-4xl items-start gap-2 px-8">
                   <div className="min-w-0 flex-1">
-                    <GeneralPanel />
-                    {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。
-                        T-401：这一页右侧有锚点导航，所以开启 `anchorEntries`。 */}
-                    <SlotOutlet name="settings.general.item" anchorEntries />
+                    {/* T-403：GeneralPanel 自己带 `space-y-4`，只能管它内部的卡片；
+                        插件卡片在它外面，所以这里再包一层同间距的容器，
+                        并把插件卡片对到内置卡片的同一条边（GeneralPanel 内还有一层 `px-8`）。 */}
+                    <div className="space-y-4">
+                      <GeneralPanel />
+                      {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。
+                          T-401：这一页右侧有锚点导航，所以开启 `anchorEntries`。
+                          T-403：插件条目也进卡片（与内置 SettingsSection 同款壳），宽度吃满内容列。 */}
+                      <div className="space-y-4 px-8">
+                        <SlotOutlet name="settings.general.item" anchorEntries cardEntries />
+                      </div>
+                    </div>
                   </div>
                   <SectionAnchorNav containerRef={scrollContainerRef} anchors={generalAnchors} />
                 </div>

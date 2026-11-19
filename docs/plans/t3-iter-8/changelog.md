@@ -5,6 +5,20 @@
 
 ---
 
+## 11:40 门禁转绿：i18n 缺 3 个 key + 座位期望表（T-395/T-396 的欠账）
+
+收尾跑 `npm run ci:checks` 时 102 项里红了两项，都是我接手前就红的：
+
+- **`test:i18n-coverage`**：`plugin-center-installed.tsx` 引的 `pluginCenter.triggerSources` /
+  `triggerSourcesHint` / `unimplementedSlots`（T-395/T-396 那两个待办绶笔）只写了 `defaultValue`，
+  语言包里没有 —— 界面能看，门禁不认。补齐 zh/en 两份 `settings.json`。
+- **`test:dsh-module-loader`**：T-396 新开的 `settings.general.item` 座位没同步到测试里的
+  `implementedDshSlots()` 期望表（表是手写数组）。补一项 + 正反查两条断言。
+
+两处都是「当时为了赶功能没回头补」，不是我本轮改出来的。现 102/102 全绿。
+
+---
+
 ## 11:20 T-406 免费对话的站点 tab 栏能收起 / 展开
 
 用户截图：那排站点 tab 常驻占一条 36px 横带，压在别人网页上「有点出戏」。

@@ -215,15 +215,26 @@ export function useSlotAnchors(
 export function SlotOutlet({
   name,
   props,
-  registry
+  registry,
+  anchorEntries = false
 }: {
   name: SlotName
   props?: Record<string, unknown>
   registry?: SlotRegistry
+  /**
+   * T-401：给「目录型」座位（设置页）开锚点容器。
+   *
+   * 默认关：`composer.input.right` 这类是一排按钮，外面套一层 div 就变成
+   * 「一个 1px 宽的 flex 子项」（真机实测），按钮整排跟着塌。
+   */
+  anchorEntries?: boolean
 }): React.JSX.Element | null {
   const entries = useSlotEntries(name, registry)
   const spec = slotSpec(name)
-  const anchorIds = useMemo(() => anchorEntryIds(entries), [entries])
+  const anchorIds = useMemo(
+    () => (anchorEntries ? anchorEntryIds(entries) : new Set<string>()),
+    [anchorEntries, entries]
+  )
 
   /**
    * 渲染一条座位条目。

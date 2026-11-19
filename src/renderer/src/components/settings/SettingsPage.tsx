@@ -249,8 +249,9 @@ function SettingsPage(): React.JSX.Element {
                 <div className="mx-auto flex max-w-4xl items-start gap-2 px-8">
                   <div className="min-w-0 flex-1">
                     <GeneralPanel />
-                    {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。 */}
-                    <SlotOutlet name="settings.general.item" />
+                    {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。
+                        T-401：这一页右侧有锚点导航，所以开启 `anchorEntries`。 */}
+                    <SlotOutlet name="settings.general.item" anchorEntries />
                   </div>
                   <SectionAnchorNav containerRef={scrollContainerRef} anchors={generalAnchors} />
                 </div>

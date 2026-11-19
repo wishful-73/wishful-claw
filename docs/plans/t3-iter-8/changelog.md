@@ -23,6 +23,8 @@
   **不让 `lib/slots` 反向依赖 store** —— 第一版就是这么写的，把整个 store 树拖进测试打包，`@shared/*` 解不开）。
 - `pickSlotAnchors` 三级兜底：`title` → 清单名洗过 → `pluginId`；同插件同座只取第一条。
 - 只有被选为锚点的那条包 `<div id="sec-slot-…" class="scroll-mt-6">`，其余不包（多一层 div 就可能改插件排版）。
+  **默认关，`anchorEntries` 才开** —— 第一版给所有座位都包，真机立即看到
+  `sec-slot-composer-input-right` 宽 **1px**（一排按钮被包成 1px 的 flex 子项）。
 - 导航 `t(label, { defaultValue })` —— 插件名字不是 i18n key。
 
 **dev 实测**：导航 6 → 8 条（多出 `550c boot` / `composer ease`），点「composer ease」`scrollTop` 0→1962、

@@ -5,6 +5,31 @@
 
 ---
 
+## 12:3x T-408 实测：退避与 success 落账在 dev 上真跑了一遍
+
+dev 里 workbuddy 没登录（`oauthAccounts: []`、无顶层 `oauth`），签到会正确地被 provider 过滤
+—— 所以真账号路在 dev 不可达。用合成 provider（假 token + 死端口 `127.0.0.1:9`，后来换成
+假签到服务 `:18099`）把两条路都跑了一遍，验完 provider 文件已原样还原、状态文件已删。
+
+结果（日志原文）：
+
+- `04:26:01` 「签到失败（error sending request for url 127.0.0.1:9/…）」+「本轮没签成，30 分钟后再试
+  （今天第 1/8 次，还剩 7 次）」；状态落到 `attemptsToday:1 / lastSuccessDate:2026-11-04 / retryAfterMs:+30min`；
+- 之后两分钟余无第二次请求，`attemptsToday` 仍为 1 ⇒ 退避真的挡住了「一分钟一打」；
+- `04:29:01` 换真回 200 的假端点后「签到成功」，`lastSuccessDate=2026-11-19 / retryAfterMs=0`；
+  再等 75s 无新请求 ⇒ 签成后整天不再打（判据 3）；
+- 旧格式状态（`{lastAttemptDate: 2026-11-04}`）被读成 `lastSuccessDate=2026-11-04`，
+  **没被当成今天已签**，且写回的是新四字段格式 ⇒ 判据 5/6 一起过。
+
+另记一条不是 bug 的核实：前端登录后靠 `buildAccountProjectionPatch`
+（`provider-auth.ts:79`）把当前账号 token 投影回顶层 `oauth`，所以签到模块读 `oauth` 是对的，
+不必改读 `oauthAccounts` —— 以后别再被 dev 里那个空 `oauthAccounts` 带沟里。
+
+判据 1（真账号首跳就签）与判据 8（正式包 2.0.3）待出包；dev 壳已用 `npm run dev:stop` 停掉，
+正式包 21804 存活、lock 无残留。
+
+---
+
 ## 12:2x T-408 签到判据从「尝试过」改成「签成功过」
 
 用户报的是「电脑一宿不关就一直好，8 点后开机就白丢一天」。先从正式包的数据目录取实值：

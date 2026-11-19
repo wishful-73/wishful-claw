@@ -5,6 +5,26 @@
 
 ---
 
+## 18:0x T-417 落地：设备面板改成工具栏第二行，pane 自己让位
+
+**用户问「dev 里还是有遮挡」—— 因为 T-417 之前只登记、未开工。现在开工。**
+
+**一、选 A 的第二种写法。** `BrowserPanel` 外层是 `flex h-full flex-col`：工具栏 → loading bar →
+`relative min-h-0 flex-1`（`<webview>`）。只要让工具栏自己变高，pane 容器就被顶下去，
+壳同步 `set_bounds` —— 第二行内容天然落在原生窗口矩形之外，不需要碰原生层，也不碰 z-index。
+
+**二、改了什么。** `browser-device-picker.tsx`：拆掉 `Popover`/`PopoverContent`，
+入口只留一个按钮（`aria-expanded`，展开态由工具栏持有），新增 `BrowserDeviceBar` ——
+28px 一行横向排开 5 个模式 + 两个尺寸输入 + 范围提示（`overflow-x-auto` 兼顾窄面板）；
+`browser-toolbar.tsx` 外层改成 `flex shrink-0 flex-col`。
+
+**三、实测（dev，CDP 9334，`scripts/probes/t417-device-bar.js`）。** 工具栏 80–145（高 65），
+第一行 80–116，第二行 116–144，pane 容器 top 从 117 → **145**（下移 28px），
+**第二行 ∩ pane 重叠高度 = 0** ⇒ 判据 3 通过。判据 2（点 iPad 真切）、5（回归面）、
+6（正式包）待真机点一轮。`typecheck:web` 干净。
+
+---
+
 ## 17:5x T-410 §10.8 现场口径修正 + 甲/乙 落地：超时不再截旧图
 
 **一、用户澄清现场。** 第三现场的地址是 `localhost:5273` 这类 —— **端口活着、有应答、但页面出不来**。

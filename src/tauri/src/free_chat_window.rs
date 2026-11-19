@@ -102,6 +102,8 @@ fn create(app: &AppHandle) -> Result<(), String> {
 
     let window = builder.build().map_err(|e| e.to_string())?;
 
+    paint_caption_white(&window);
+
     let app_for_close = app.clone();
     window.on_window_event(move |event| {
         if !matches!(event, tauri::WindowEvent::Destroyed) {
@@ -123,4 +125,48 @@ fn create(app: &AppHandle) -> Result<(), String> {
     window.set_focus().map_err(|e| e.to_string())?;
     crate::log::log_line("免费对话窗口已创建");
     Ok(())
+}
+
+/// 把系统标题栏钉成纯白（T-404）。
+///
+/// Windows 11 默认把「个性化 → 颜色」的强调色刷进每个顶层窗口的标题栏。我们
+/// 其它界面（主窗、剪贴板、快速搜索）的标题栏都是前端自绘的纯白，唯独这扇窗
+/// 用的是**系统边框**，于是它成了全场唯一一条暖色横杠 —— 用户的说法是
+/// 「看着有点出戏」。
+///
+/// 三条属性一起设：底色、标题文字色、1px 边框色。只改底色会留下一圈系统默认
+/// 的浅灰边（与 `overlay_window.rs:23` 同款教训）。
+///
+/// **返回值一律忽略**：`DWMWA_CAPTION_COLOR` 是 Windows 11 才认的属性，Win10
+/// 上 `DwmSetWindowAttribute` 返回 `E_INVALIDARG`。硬解会让 Win10 用户直接
+/// 打不开这扇窗，比标题栏难看严重得多。理由同 `overlay_window.rs:26-31`。
+fn paint_caption_white(window: &tauri::WebviewWindow) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+    };
+
+    // COLORREF 是 0x00BBGGRR，白色与黑色的字节序无所谓。
+    const WHITE: u32 = 0x00FF_FFFF;
+    const BLACK: u32 = 0x0000_0000;
+
+    let Ok(raw) = window.hwnd() else {
+        crate::log::log_from("free-chat", "取窗口句柄失败，跳过标题栏着色");
+        return;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(raw.0);
+
+    for (attr, color) in [
+        (DWMWA_CAPTION_COLOR, WHITE),
+        (DWMWA_TEXT_COLOR, BLACK),
+        (DWMWA_BORDER_COLOR, WHITE),
+    ] {
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attr,
+                &color as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+    }
 }

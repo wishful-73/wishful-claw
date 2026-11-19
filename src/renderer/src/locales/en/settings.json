@@ -1813,8 +1813,8 @@
     "phaseDone": "Installed",
     "phaseCancelled": "Cancelled",
     "phaseFailed": "Installation failed",
-    "triggerSources": "{{count}} completion source(s) · menu not wired",
-    "triggerSourcesHint": "The plugin registered / and @ completion sources, but the composer has no candidate popup yet, so nothing will pop up",
+    "triggerSources": "{{count}} completion source(s) · / wired, @ pending",
+    "triggerSourcesHint": "The plugin's / completion sources now feed the composer's candidate popup; @ plugin sources are not wired yet (@ still means file search only)",
     "unimplementedSlots": "{{count}} slot(s) not implemented"
   },
   "extension": {

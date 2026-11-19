@@ -1968,8 +1968,8 @@
     "phaseDone": "安装完成",
     "phaseCancelled": "已取消",
     "phaseFailed": "安装失败",
-    "triggerSources": "补全源 {{count}} · 菜单未接",
-    "triggerSourcesHint": "插件把 / 与 @ 的补全源注册进来了，但输入框还没有候选弹层，暂时不会弹",
+    "triggerSources": "补全源 {{count}} · / 已接，@ 未接",
+    "triggerSourcesHint": "插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）",
     "unimplementedSlots": "{{count}} 个座位没实现"
   },
   "extension": {

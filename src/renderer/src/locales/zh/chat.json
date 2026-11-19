@@ -227,6 +227,7 @@
     "loadingFiles": "正在搜索文件...",
     "noFilesFound": "没有匹配的文件",
     "loadingSuggestions": "正在加载建议...",
+    "triggerCandidatesTimedOut": "插件候选超时：{{sources}}",
     "noSuggestions": "没有匹配的建议",
     "compressionTriggersAt": "{{tokens}} 自动压缩",
     "outputReserved": "输出预留 {{tokens}}",

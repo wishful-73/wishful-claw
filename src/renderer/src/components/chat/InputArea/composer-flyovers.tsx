@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 
 import type { SlashSuggestionItem, FileSearchItem } from './types'
-
 interface ComposerFlyoversProps {
   // File search flyover
   fileMenuOpen: boolean
@@ -27,6 +26,8 @@ interface ComposerFlyoversProps {
   setSelectedSlashIndex: React.Dispatch<React.SetStateAction<number>>
   slashListRef: React.RefObject<HTMLDivElement | null>
   applySlashSuggestion: (item: SlashSuggestionItem) => void
+  /** T-398：哪些插件源这次没收回来（超时），只用来给一句提示。 */
+  slashTriggerTimedOut?: string[]
 }
 
 export function ComposerFlyovers({
@@ -46,7 +47,8 @@ export function ComposerFlyovers({
   selectedSlashIndex,
   setSelectedSlashIndex,
   slashListRef,
-  applySlashSuggestion
+  applySlashSuggestion,
+  slashTriggerTimedOut
 }: ComposerFlyoversProps) {
   const { t } = useTranslation('chat')
 
@@ -182,7 +184,7 @@ export function ComposerFlyovers({
                   >
                     {item.kind === 'skill' ? (
                       <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : item.kind === 'plugin' ? (
+                    ) : item.kind === 'plugin' || item.kind === 'trigger' ? (
                       <Puzzle className="size-3.5 shrink-0 text-muted-foreground" />
                     ) : (
                       <Command className="size-3.5 shrink-0 text-muted-foreground" />
@@ -198,19 +200,34 @@ export function ComposerFlyovers({
                           {item.summary}
                         </div>
                       )}
+                      {item.kind === 'trigger' && item.hint && (
+                        <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                          {item.hint}
+                        </span>
+                      )}
                     </div>
                     <span className="composer-status-pill shrink-0 rounded-full px-1.5 py-0.5 text-[10px]">
                       {item.kind === 'command'
                         ? t('skills.commandsLabel')
-                        : item.kind === 'plugin'
-                          ? t('skills.pluginsLabel')
-                          : t('skills.skillsLabel')}
+                        : item.kind === 'trigger'
+                          ? (item.sourceName ?? 'plugin')
+                          : item.kind === 'plugin'
+                            ? t('skills.pluginsLabel')
+                            : t('skills.skillsLabel')}
                     </span>
                   </button>
                 )
               })
             )}
           </div>
+          {slashTriggerTimedOut && slashTriggerTimedOut.length > 0 && (
+            <div className="border-t border-border/40 px-3 py-1.5 text-[10px] text-muted-foreground">
+              {t('input.triggerCandidatesTimedOut', {
+                defaultValue: 'Candidates timed out: {{sources}}',
+                sources: slashTriggerTimedOut.join(', ')
+              })}
+            </div>
+          )}
         </div>
       )}
     </>

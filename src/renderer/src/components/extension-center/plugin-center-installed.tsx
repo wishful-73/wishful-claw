@@ -133,12 +133,13 @@ export function PluginCenterInstalled(): React.JSX.Element {
                   <span
                     className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
                     title={t('pluginCenter.triggerSourcesHint', {
-                      defaultValue: '插件把 / 与 @ 的补全源注册进来了，但输入框还没有候选弹层，暂时不会弹'
+                      defaultValue:
+                        '插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）'
                     })}
                   >
                     {t('pluginCenter.triggerSources', {
                       count: pending.triggers,
-                      defaultValue: '补全源 {{count}} · 菜单未接'
+                      defaultValue: '补全源 {{count}} · / 已接，@ 未接'
                     })}
                   </span>
                 )}

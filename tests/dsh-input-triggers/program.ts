@@ -16,6 +16,15 @@ import {
 } from '../../src/renderer/src/lib/plugins/dsh-input-triggers'
 import { createInputTriggerLedger } from '../../src/renderer/src/lib/plugins/dsh-input-trigger-ledger'
 
+import {
+  candidateRowsOf,
+  collectTriggerCandidateGroups,
+  pickResultText,
+  replaceLeadingTriggerToken,
+  resolveTriggerPick,
+  sourcesForTrigger
+} from '../../src/renderer/src/lib/plugins/dsh-trigger-candidates'
+
 const tests: Array<[string, () => Promise<void> | void]> = []
 
 function test(name: string, run: () => Promise<void> | void): void {
@@ -155,17 +164,167 @@ test('账本：卸载销账不留地址，未记过的插件读 0', () => {
   assert.equal(ledger.forget('never-seen'), 0)
 })
 
-let failed = 0
-for (const [name, run] of tests) {
-  try {
-    run()
-    console.log(`  ok   ${name}`)
-  } catch (error) {
-    failed += 1
-    console.error(`  FAIL ${name}`)
-    console.error(error instanceof Error ? error.stack : error)
-  }
-}
+test('补全候选：sourcesForTrigger 只挑当前触发器，顺序照服务给的', () => {
+  const svc = createDshInputTriggers()
+  svc.registerSource(source('@', 'b', 20))
+  svc.registerSource(source('/', 'z', 10))
+  svc.registerSource(source('/', 'a', 0))
+  assert.deepEqual(
+    sourcesForTrigger(svc.listSources(), '/').map((item) => item.name),
+    ['a', 'z']
+  )
+  assert.deepEqual(
+    sourcesForTrigger(svc.listSources(), '#').map((item) => item.name),
+    []
+  )
+})
 
-console.log(`\n${tests.length - failed}/${tests.length} 通过`)
-if (failed > 0) process.exit(1)
+test('补全候选：归一化只收带 name 的，label 缺省回落 name，raw 原样留着', () => {
+  const row = candidateRowsOf({ trigger: '/', name: '便捷输入框' }, [
+    { name: '引号模式', label: '引号模式', description: '自动补对', hint: '开关' },
+    { label: '没有 name' },
+    null,
+    'strings are not candidates',
+    { name: '全角括号', rescue: 'quotefix' }
+  ])
+  assert.deepEqual(row.map((item) => item.name), ['引号模式', '全角括号'])
+  assert.equal(row[0]?.label, '引号模式')
+  assert.equal(row[0]?.hint, '开关')
+  assert.equal(row[0]?.sourceName, '便捷输入框')
+  // 插件私有字段必须原样交回（composer-ease 的 `rescue` 就靠它判类型）
+  assert.equal(row[1]?.raw['rescue'], 'quotefix')
+})
+
+test('补全候选：没有源时直接给冻结的空结果，不发请求', async () => {
+  let called = 0
+  const svc = createDshInputTriggers()
+  svc.registerSource({
+    trigger: '@',
+    name: 'noop',
+    candidates: () => {
+      called += 1
+      return []
+    }
+  })
+  const result = await collectTriggerCandidateGroups(svc.listSources(), '/', {
+    query: '',
+    position: 'leading'
+  })
+  assert.deepEqual(result.groups, [])
+  assert.equal(called, 0, '其它 trigger 的源不该被调用')
+})
+
+test('补全候选：同步数组 / Promise / 抛错 / 超时四种都收口，坏源不拖死好源', async () => {
+  const svc = createDshInputTriggers()
+  svc.registerSource({
+    trigger: '/',
+    name: 'sync',
+    order: 0,
+    candidates: () => [{ name: 'a' }]
+  })
+  svc.registerSource({
+    trigger: '/',
+    name: 'async',
+    order: 1,
+    candidates: (_session: unknown, req: { query: string }) =>
+      Promise.resolve([{ name: `q=${req.query}` }])
+  })
+  svc.registerSource({
+    trigger: '/',
+    name: 'boom',
+    order: 2,
+    candidates: () => {
+      throw new Error('插件自己的错')
+    }
+  })
+  svc.registerSource({
+    trigger: '/',
+    name: 'slow',
+    order: 3,
+    candidates: () => new Promise(() => undefined)
+  })
+
+  const result = await collectTriggerCandidateGroups(svc.listSources(), '/', {
+    query: 'abc',
+    position: 'leading'
+  }, { timeoutMs: 60 })
+
+  assert.deepEqual(result.groups.map((group) => group.sourceName), ['sync', 'async'])
+  assert.equal(result.groups[1]?.rows[0]?.name, 'q=abc', 'query 要转给插件')
+  assert.deepEqual(result.failed, ['boom'])
+  assert.deepEqual(result.timedOut, ['slow'])
+})
+
+test('补全候选：返回空数组的源不出空组（菜单里不该有空格子）', async () => {
+  const svc = createDshInputTriggers()
+  svc.registerSource({ trigger: '/', name: 'empty', candidates: () => [] })
+  svc.registerSource({ trigger: '/', name: 'full', candidates: () => [{ name: 'x' }] })
+  const result = await collectTriggerCandidateGroups(svc.listSources(), '/', {
+    query: '',
+    position: 'leading'
+  })
+  assert.deepEqual(result.groups.map((group) => group.sourceName), ['full'])
+})
+
+test('回填：pickResultText 认 string / {text} / 空；resolveTriggerPick 调 onPick 并把候选原样交回', async () => {
+  assert.equal(pickResultText('abc'), 'abc')
+  assert.equal(pickResultText({ text: '/quote ' }), '/quote ')
+  assert.equal(pickResultText({ text: '' }), '')
+  assert.equal(pickResultText(null), '')
+  assert.equal(pickResultText(42), '')
+
+  const svc = createDshInputTriggers()
+  svc.registerSource({
+    trigger: '/',
+    name: 'p',
+    candidates: () => [],
+    onPick: (pick: { candidate: { name: string } }) => ({ text: String(pick.candidate.name) })
+  })
+  const [source0] = sourcesForTrigger(svc.listSources(), '/')
+  const rows = candidateRowsOf(source0!, [{ name: '严格配对' }])
+  const text = await resolveTriggerPick(source0!, rows[0]!, { query: '', position: 'leading' })
+  assert.equal(text, '严格配对')
+})
+
+test('回填：onPick 缺失或抛错都回落候选名（插件的按钮点坏了也不能卡住打字）', async () => {
+  const svc = createDshInputTriggers()
+  svc.registerSource({ trigger: '/', name: 'no-pick', candidates: () => [] })
+  svc.registerSource({
+    trigger: '/',
+    name: 'bad-pick',
+    candidates: () => [],
+    onPick: () => {
+      throw new Error('boom')
+    }
+  })
+  const rows = candidateRowsOf({ trigger: '/', name: 'no-pick' }, [{ name: '引号模式' }])
+  const [noPick, badPick] = sourcesForTrigger(svc.listSources(), '/')
+  assert.equal(await resolveTriggerPick(noPick!, rows[0]!, { query: '', position: 'leading' }), '引号模式')
+  assert.equal(await resolveTriggerPick(badPick!, rows[0]!, { query: '', position: 'leading' }), '引号模式')
+})
+
+test('回填：replaceLeadingTriggerToken 只换开头那个 token，形态不对就原样不碰', () => {
+  assert.equal(replaceLeadingTriggerToken('/abc', '/', '引号模式'), '引号模式')
+  assert.equal(replaceLeadingTriggerToken('/', '/', ''), '')
+  assert.equal(replaceLeadingTriggerToken('  /', '/', 'X'), '  X', '前置空白保留')
+  assert.equal(replaceLeadingTriggerToken('/a b', '/', 'X'), '/a b', 'trigger 到尾部之间不能有空白')
+  assert.equal(replaceLeadingTriggerToken('x/abc', '/', 'X'), 'x/abc', '不在开头就不动')
+  assert.equal(replaceLeadingTriggerToken('hello', '/', 'X'), 'hello')
+})
+
+let failed = 0
+void (async () => {
+  for (const [name, run] of tests) {
+    try {
+      await run()
+      console.log(`  ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`  FAIL ${name}`)
+      console.error(error instanceof Error ? error.stack : error)
+    }
+  }
+
+  console.log(`\n${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exit(1)
+})()

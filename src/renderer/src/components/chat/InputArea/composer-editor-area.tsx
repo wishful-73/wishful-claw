@@ -90,6 +90,8 @@ export interface ComposerEditorAreaProps {
   setSelectedSlashIndex: React.Dispatch<React.SetStateAction<number>>
   slashListRef: React.RefObject<HTMLDivElement | null>
   applySlashSuggestion: (item: import('./types').SlashSuggestionItem) => void
+  /** T-398：这次没收回来的插件源（超时），弹层拿来给一句提示。 */
+  slashTriggerTimedOut?: string[]
 }
 
 export function ComposerEditorArea(props: ComposerEditorAreaProps) {
@@ -210,6 +212,7 @@ export function ComposerEditorArea(props: ComposerEditorAreaProps) {
             setSelectedSlashIndex={props.setSelectedSlashIndex}
             slashListRef={props.slashListRef}
             applySlashSuggestion={props.applySlashSuggestion}
+            slashTriggerTimedOut={props.slashTriggerTimedOut}
           />
         </div>
       </div>

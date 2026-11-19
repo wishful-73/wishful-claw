@@ -17,6 +17,8 @@ interface UseComposerKeydownOptions {
   setEditorSelection: (selection: { start: number; end: number }) => void
   insertSelectedFile: (path: string) => void
   applySlashSuggestion: (item: SlashSuggestionItem) => void
+  /** T-398 判据 3：Esc 关菜单，不动文本。 */
+  dismissSlashMenu: () => void
   acceptSuggestion: () => string | null
   applyEditorStateFromSerializedText: (text: string, files: SelectedFileItem[]) => void
   selectedFiles: SelectedFileItem[]
@@ -34,7 +36,7 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
         fileSearchResults, selectedFileSearchIndex, setSelectedFileSearchIndex,
         filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
         activeFileMention, editorRef, setEditorSelection,
-        insertSelectedFile, applySlashSuggestion,
+        insertSelectedFile, applySlashSuggestion, dismissSlashMenu,
         acceptSuggestion, applyEditorStateFromSerializedText,
         selectedFiles, focusInputAtEnd, handleRecommendationSelectionChange, handleSend
       } = opts
@@ -103,6 +105,12 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
             return
           }
         }
+        // Esc 只关菜单：`/` 留在文本里（与文件菜单的 Esc 不同 —— 那边要回退光标）
+        if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Escape') {
+          e.preventDefault()
+          dismissSlashMenu()
+          return
+        }
       }
 
       if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Tab') {
@@ -135,6 +143,7 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
       opts.activeFileMention,
       opts.insertSelectedFile,
       opts.applySlashSuggestion,
+      opts.dismissSlashMenu,
       opts.acceptSuggestion,
       opts.applyEditorStateFromSerializedText,
       opts.selectedFiles,

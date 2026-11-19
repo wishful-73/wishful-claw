@@ -193,7 +193,8 @@ export function InputArea({
   const {
     slashQuery, slashMenuOpen, slashSuggestionsLoading,
     filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
-    insertSlashCommand, insertPluginPrompt, applySlashSuggestion
+    insertSlashCommand, insertPluginPrompt, applySlashSuggestion,
+    dismissSlashMenu, slashTriggerTimedOut
   } = useSlashCommands({
     text, workingFolder, activeProjectId,
     editorRef, editorSelection, selectedFiles, selectedFilesRef, documentRef,
@@ -275,6 +276,7 @@ export function InputArea({
     isOptimizingLocked, fileMenuOpen, slashMenuOpen, fileSearchResults, selectedFileSearchIndex,
     setSelectedFileSearchIndex, filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
     activeFileMention, editorRef, setEditorSelection, insertSelectedFile, applySlashSuggestion,
+    dismissSlashMenu,
     acceptSuggestion, applyEditorStateFromSerializedText, selectedFiles, focusInputAtEnd,
     handleRecommendationSelectionChange, handleSend
   })
@@ -426,6 +428,7 @@ export function InputArea({
             setSelectedSlashIndex={setSelectedSlashIndex}
             slashListRef={slashListRef}
             applySlashSuggestion={applySlashSuggestion}
+            slashTriggerTimedOut={slashTriggerTimedOut}
           />
           <ComposerToolbar
             readOnlyModel={readOnlyModel}

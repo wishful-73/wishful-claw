@@ -5,6 +5,65 @@
 
 ---
 
+## 18:4x 迭代收尾：版本 2.0.3、两份台账回填、门禁 103/103
+
+**版本号 `2.0.2` → `2.0.3`（六处位置）**：`package.json`、`package-lock.json`（顶层与
+`packages[""].version` 两处）、`src/tauri/Cargo.toml`、`src/tauri/Cargo.lock`（只改
+`name = "wishful-work"` 下一行）、`src/tauri/tauri.conf.json`、`src/tauri/nsis/installer.nsi`
+（`!define VERSION` / `VERSIONWITHBUILD`）。
+
+踩过的坑记一笔：先用 PowerShell 全文件 `Replace('2.0.2','2.0.3')` 批量改，**误伤依赖版本**
+（`Cargo.lock` 里 `thiserror 2.0.21` → `2.0.31` 等 29 行、`package-lock.json` 10 行）；
+`git checkout --` 两个 lock 后用 node 精确改。另一次门禁红在「守卫:版本号」——
+`dist-renderer` 里还写着 `2.0.2`，重跑 `npm run build:frontend:tauri` 后 103/103 全绿。
+
+**台账回填**：
+
+- 能力账 `platform-ledger/detail/03-terminal-pty.md` 追加「pty 的生命周期不只归终端」——
+  sidecar 空闲回收时挂在它身上的 pty 陪葬（T-380）、重连后状态不回灌就出幽灵选项卡（T-378）；
+  回收决策与状态重同步属于「壳 ↔ sidecar」协议，号脉在 `09`。
+- 能力账 `platform-ledger/overview.md` 的「最后核对」从 `2026-11-17`（t3-iter-7）更到
+  `2026-11-19`（t3-iter-8）。
+- 验收账 `manual-verification.md` 新增两条：**A 节**「内置浏览器的设备栏不被页面盖住」
+  （T-417，👁）、**E 节**「复用面板时回执的 `load=` 不许冒充 `loaded`」（T-410 §11.6，🤖，
+  已标 `✅ dev 2026-11-19`）；总览表 A 4→5、E 2→3、合计 22→24（人眼 16→17）。
+- `docs/PROGRESS.md` 的 t3 表补上 t3-iter-8 整行。
+
+**移交下一迭代**（本迭代不开工，已在各自需求文档里留痕）：
+
+- T-410：「挂起导航时给上一帧」要壳在 `on_navigation` 记 per-pane `inFlight` 并透出到
+  `pane:nav-state`；「进程全灭」未定位；端到端 Rust → bridge → handler 未验。
+- T-373：全局快捷键钩子车道的手按验证。T-398：`/` 与 `@` 候选弹层的真机验收（刀 A+B+C+D 已落地）。
+- T-417：判据 2/5/6（切 iPad 是否真生效、正式包同效）待真机。
+
+探针 `scripts/probes/t410b-pane-loading.js` 随本轮入库（钉住「挂起期间收不到
+`did-start-loading`」这个事实，下一次修壳时直接拿它复核）。
+
+**未跟踪遗留（本轮不裁定）**：根目录 `pnpm-lock.yaml` / `pnpm-workspace.yaml`（11-18 有人拿 pnpm
+试过，前者 281 KB，后者是 `allowBuilds` 真配置）。仓库仍以 npm 为准、文档里也没提 pnpm，
+所以本轮既不删也不提交 —— 下次定下包管理器再一并处理。
+
+---
+
+## 18:3x T-410 续：「假图」两版都想拦，两版都会谎报 —— 回退，认清是壳的缺口
+
+截图卡死（120s 无回执）早修完了，剩下的是「面板复用 ⇒ `load=unknown` ⇒ 照样给上一帧」。
+本轮试了两版，都被真机打回来：
+
+- **问 store 的 `browserLoading`**：`t410b-shot-hook.js` 实测挂起导航期间
+  `storeLoadingDuringNav: false`（工具自己建的 detached pane 没有 `BrowserPanel` 挂监听器），
+  照它判会把「还在加载」说成 `loaded` —— 比 `unknown` 更糟。
+- **问 shim 自记的 `isPaneLoading()`**：`t410b-pane-loading.js` 实测挂起期间一律 `false`，
+  `did-start-loading` 到 **5130ms** 才来（壳的它来自 Tauri `on_page_load(Started)`，
+  `pane/create.rs:136-139`，TCP SYN 无应答根本走不到那个回调）。
+
+两版全部回退（`api-shim.js` / `browser-native-ui.ts` 无残留 diff），回执维持 `load=unknown`：不冒充。
+真修要壳在 `on_navigation` 记 per-pane `inFlight` 并透出到 `pane:nav-state`，留下一迭代。
+细节与探针时间线在 `T-410.md` §11.6。顺带把 `t410b-shot-hook.js` 的取证修了 ——
+它原来只取字符串 `content`，数组形态全被抹成 null，`load=` 一直没被看见。
+
+---
+
 ## 18:2x T-410 续：「C 类地址」其实从未发出过导航，截图卡死是队列无超时
 
 用户现场图里面板写着 `Invalid browser URL: localhost:5273 (-10)` —— 那句文案在

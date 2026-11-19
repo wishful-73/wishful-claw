@@ -28,3 +28,18 @@
 
 - 这一条是「不要把 FerroUI 当壳换掉」的**硬理由**：它全仓 20312 个文件里没有任何 webview 宿主（路径带 `webview` 的只有一张图库预览图），换过去等于把这块从零重写。
 - 需求背景：T-060v3（`SetIsVisible`）、T-247（pane 崩溃判定）、T-256（浏览器超时定位）。
+
+## t3-iter-8 追加：一条能力边界（2026-11-19）
+
+**「这个 pane 有没有一发导航在飞」—— 当前链路拿不到。** 这不是漏写，是宿主机制：
+
+- 壳把 `did-start-loading` 挂在 Tauri `on_page_load(Started)`（`pane/create.rs:136-139`），
+  WebView2 在「TCP SYN 无应答」这类挂起导航里，有东西可渲染之前**不触发**它 ——
+  实测 `10.255.255.1:8123` 从导航开始到 5130ms 才来第一发 `did-start-loading`。
+- 因此渲染层 store 的 `browserLoading`、shim 侧的 `pane:event` 副产物，在同一时刻
+  都会说「没在加载」。拿它们判「能不能截图」会把挂起说成已加载完（给上一帧假图）。
+- 真要这个事实，只能在 `on_navigation`（= `NavigationStarting`，这条一定发）记
+  per-pane `inFlight`，`NavigationCompleted` / `NavigationAborted` 清掉，再从
+  `pane:nav-state` 透出。属壳改动，留下一迭代。
+- 证据：`scripts/probes/t410b-pane-loading.js` 的事件时间线；推理链见
+  `docs/plans/t3-iter-8/requirements/T-410.md` §11.6。

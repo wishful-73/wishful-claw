@@ -3,9 +3,31 @@
 (async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const { useChatStore } = await import('/src/stores/chat-store.ts')
+  const { useUIStore } = await import('/src/stores/ui-store.ts')
   const tools = await import('/src/lib/tools/browser-native-ui.ts')
   const sessionId = useChatStore.getState().activeSessionId
   const out = { sessionId: sessionId || null, cases: [] }
+
+  // 回执的文本块单独抽出来：`load=` / `capturedAt` 都写在文本里，
+  // 原来只看 `content` 的字符串形式，全被抹成了 null（T-410 §11.6）。
+  const textsOf = (result) => {
+    const c = result && result.content
+    if (Array.isArray(c)) {
+      return c
+        .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n')
+        .slice(0, 400)
+    }
+    return typeof c === 'string' ? c.slice(0, 400) : null
+  }
+  const loadingNow = () => {
+    try {
+      return useUIStore.getState().getBrowserState(sessionId).loading === true
+    } catch {
+      return null
+    }
+  }
 
   const call = async (input) => {
     const started = Date.now()
@@ -29,7 +51,8 @@
       probeTimeout: !!result.__probeTimeout,
       isError: result.isError,
       error: result.error ? String(result.error).slice(0, 220) : null,
-      contentPreview: typeof result.content === 'string' ? result.content.slice(0, 160) : null
+      storeLoadingAfter: loadingNow(),
+      text: textsOf(result)
     }
   }
 
@@ -44,6 +67,7 @@
     workingFolder: 'D:\\claw\\wishful-work'
   })
   await sleep(600)
+  out.storeLoadingDuringNav = loadingNow()
   out.cases.push({ name: 'tcp-hang', ...(await call({})) })
   await Promise.race([nav.then(() => null, () => null), sleep(45000)])
 

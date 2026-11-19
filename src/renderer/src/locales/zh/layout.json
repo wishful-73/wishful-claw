@@ -614,6 +614,8 @@
     "close": "返回",
     "reload": "重新加载",
     "tabClose": "关闭",
+    "tabsCollapse": "收起站点栏",
+    "tabsExpand": "展开站点栏",
     "sitesSettings": "站点设置",
     "empty": "尚未配置免费对话站点，点右上角齿轮添加。",
     "noOpenTab": "点击上方站点名称开始。"

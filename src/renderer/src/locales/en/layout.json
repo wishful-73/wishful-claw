@@ -614,6 +614,8 @@
     "close": "Back",
     "reload": "Reload",
     "tabClose": "Close",
+    "tabsCollapse": "Collapse site bar",
+    "tabsExpand": "Expand site bar",
     "sitesSettings": "Site settings",
     "empty": "No free chat site configured yet. Use the gear icon above to add one.",
     "noOpenTab": "Pick a site above to get started."

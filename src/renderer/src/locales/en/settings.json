@@ -1812,7 +1812,10 @@
     "phaseApplying": "Writing the plugin manifest",
     "phaseDone": "Installed",
     "phaseCancelled": "Cancelled",
-    "phaseFailed": "Installation failed"
+    "phaseFailed": "Installation failed",
+    "triggerSources": "{{count}} completion source(s) · menu not wired",
+    "triggerSourcesHint": "The plugin registered / and @ completion sources, but the composer has no candidate popup yet, so nothing will pop up",
+    "unimplementedSlots": "{{count}} slot(s) not implemented"
   },
   "extension": {
     "saved": "Extension settings saved",

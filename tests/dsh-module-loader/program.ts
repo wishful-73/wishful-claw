@@ -229,6 +229,8 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
     'conversation.input.left',
     'conversation.input.right',
     'plugins.bundle.config',
+    // T-396 加的座位，期望表当时没跟着改，ci:checks 从那时起红着。
+    'settings.general.item',
     'settings.section',
     'shell.overlay',
     'sidebar.footer.action',
@@ -240,6 +242,9 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(dshSlotToOurSlot('plugins.bundle.config'), 'plugins.bundle.config')
   // T-393 刀 3：会话 ID 面板的座位。
   assert.equal(dshSlotToOurSlot('sidebar.footer.action'), 'sidebar.footer')
+  // T-396：设置页里的插件行，双向同名。
+  assert.equal(dshSlotToOurSlot('settings.general.item'), 'settings.general.item')
+  assert.equal(ourSlotToDshSlot('settings.general.item'), 'settings.general.item')
 })
 
 test('未实现座位账本：去重、按插件销账、新出现才返回 true', () => {

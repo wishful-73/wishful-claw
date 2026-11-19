@@ -5,6 +5,42 @@
 
 ---
 
+## 12:2x T-398 刀 D：`@` 把插件候选并进文件菜单同一张表
+
+`@` 以前是文件专用的：`use-file-search` 里 `fileMenuRows` 不存在，上下键与回车都按
+`fileSearchResults` 的下标算。这一刀把「插件候选行」并进同一张表，索引只算一次。
+
+- `use-file-search`：新 `FileMenuRow`（`{kind:'file'} | {kind:'trigger', row}`）、`fileMenuRows`、
+  `applyFileMenuRow`；`fileMenuOpen = 有 @ mention && (projectScoped || 有插件行)` ——
+  没开项目、插件也能自己把 `@` 菜单弹出来（插件给的是词，不依赖工程目录）。
+- `use-dsh-trigger-candidates` 多一个 `position` 形参（`'/'` 走 `leading`，`@` 走 `inline`），
+  插件靠它决定候选范围；`request` 与 `pick` 都用同一个值。
+- `composer-flyovers`：文件行 / 插件行同一套高亮与 `onMouseMove`，插件行用 `Puzzle` 图标，
+  第二行显 `hint || sourceName`；`needsWorkingFolder` 提示只在「一行都没有」时才占位；
+  底部多一行 `triggerCandidatesTimedOut`（超时的源名）。
+- `use-composer-keydown`：`fileSearchResults` / `insertSelectedFile` 两个形参退场，
+  ArrowUp/Down 与 Enter/Tab 全部只认 `fileMenuRows` + `applyFileMenuRow`。
+- 插件那条 `onPick` 返空串（开关型）时按同一口径只清掉 `@query`，不插字。
+
+验证（dev 实例 + CDP 真敲键；`dsh-composer-ease` 的 `@` 源要打自己的 HTTP 路由，
+而壳只代理 `/api/*`，所以实测用「注入一条假 `@` 源」验消费端）：
+
+| 判据 | 结果 | 证据 |
+|---|---|---|
+| `@` 空 query 就弹，且含插件行 | ✅ | 弹层两行 `probe-alpha label probe` / `probe-beta label probe` |
+| 上下键在合并表里移动 | ✅ | 选中从 alpha 移到 beta |
+| 回车调 `onPick` 并把 `@pro` 整段换成返回文本 | ✅ | 文本变 `PICKED:probe-beta`，`onPickCalled = probe-beta`，弹层自关 |
+| 没有 `@` 不弹 | ✅ | 打 `hello` 后弹层 0 个 |
+| 注销源后 `@` 源列表只剩插件自己的 | ✅ | `sourcesAfterOff = ['便捷输入框']` |
+
+typecheck 0 错；`check-file-size` 不变（超行 65 / 豁免 59 / 待拆 6 / 无标记 0）。
+
+**遗留（归 T-392）**：插件自己的 HTTP 路由（`/dsh-composer-ease/words` 这类，非 `/api/`）
+壳还没代理，所以真插件那条 `@` 源在 dev 里 `fetch` 到的是开发服务器的 index.html，
+候选落空。消费端既然已通，等 T-392 的 host 半跑起来、壳把插件路由桥过去，真候选就直接上屏。
+
+---
+
 ## 11:51 T-398 刀 A+B+C：`/` 的插件候选弹层接上了
 
 `dsh-composer-ease` 的 `/` 源从「注册了但没人调」变成「真出现在输入框弹层里」。

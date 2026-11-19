@@ -67,6 +67,14 @@ test('装没装看已装清单：装了的是 installed+enabled，没装的是 n
   assert.equal(missing.enabled, false)
 })
 
+test('版本与落地路径：`version` 必须是 null，缺字段面板会画出「vundefined」', async () => {
+  const body = await jsonOf(await call('/api/agent-plugins/suite?suiteId=dsh-tool-fs'))
+  // 190行附近的客户端判据是 `detail.version === null ? null : Tag('v' + detail.version)`：
+  // 只有 null 才不渲染。目录里没有版本号，就不许编一个，也不许漏字段。
+  assert.equal(body.version, null)
+  assert.equal(typeof body.root, 'string')
+})
+
 test('内容块是空集合而不是 null：面板直接 .map/.length，给 null 就崩', async () => {
   const body = await jsonOf(await call('/api/agent-plugins/suite?suiteId=dsh-tool-fs'))
   // 数组：面板用 .length / .map

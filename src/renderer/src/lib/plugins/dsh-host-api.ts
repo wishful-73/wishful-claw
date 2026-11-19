@@ -255,6 +255,10 @@ function suiteDetailOf(card: SuiteCard): Record<string, unknown> {
     layout: card.layout,
     author: null,
     updatedAt: null,
+    // 面板的判据是 `=== null` 才不渲染版本标签；缺字段（undefined）会当场画出「vundefined」（真机抓到的）
+    version: null,
+    // 装到哪：我们不知道自己「装到哪」之外的语义，不装就是空。缺字段会让 hero 行画出 "undefined"
+    root: '',
     installed: card.installed,
     enabled: card.enabled,
     mcpServers: [],

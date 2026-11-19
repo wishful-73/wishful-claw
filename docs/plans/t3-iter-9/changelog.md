@@ -31,6 +31,16 @@
 **反向验证 1 次**：把 `mcpErrors: []` 改成 `null` → 判据 3 立刻红（`mcpErrors 必须是数组`），
 恢复后 5/5。说明这条测试真盯着「面板会不会崩」，不是抄形状抄出来的。
 
+**真机验证（dev 壳 + CDP，2026-11-19 19:1x）**：点「插件」→「市场」（143 条）→ 点第一张卡
+（BloomTutor）→ 详情弹窗打开（`dialogs: 2`）、`failed: false`，头行读到
+`BloomTutor 学习导师 未安装 套件 概览 来源套件 dsh-market 布局 npm …`。
+
+**这一验顺手抓到一处我将要交出去的缺陷**：头行原本是 `vundefined`。客户端判据是
+`detail.version === null ? null : Tag('v' + detail.version)` —— **只有 `null` 不渲染**，
+缺字段（`undefined`）会真画出来。目录里没有版本号，所以 `version: null`；顺着把 `root: ''`
+也补了（同一个 hero 行读它，缺字段同样会画 `undefined`）。补了判据后重跑真机：`hasUndefined: false`。
+这条就是「只读路由不能靠 body.error 说话」之外的第二课：**形状要用「面板怎么判」来定，不是用「我有什么」**。
+
 剩 10 条按刀 1 那张表继续（`mcp-status` / `model-catalog` / `user-panel` / `menu-row-faces` 有真数据先做；
 `suite/document` / `translations/clear` / `server-config` / `lsp-status` 没数据，按刀 1 结论只能 failed，
 要单独裁定是「显示 failed」还是「干脆不给面板入口」—— 这一条记在 §五 待决策里，不自己拍）。

@@ -16,6 +16,11 @@
 //   · 超时 = 8 秒内没回执（R2 的死锁就长这样）；
 //   · 断连 = CDP 或页面在调用中途没了（R1 的进程崩溃就长这样）。
 //
+// 为什么选择器写 'webview, wishful-webview'：渲染层写的是 Electron 的 `<webview>`，
+// 但 WebView2 里 `webview` **不是合法的自定义元素名**（必须含 `-`），shim 实际注册的是
+// `wishful-webview`（api-shim.js:1431），`document.createElement('webview')` 被重定向过去。
+// 只查 'webview' 会在 Tauri 壳里恒为空，探针直接报「面板没开」—— 第一版就是这么误报的。
+//
 // 用法（dev 壳起来后，先开内置浏览器面板并导航到一个页面再跑）：
 //   node scripts/probes/pane-shot-collapsed.mjs                 # 6 轮，dom 模式
 //   node scripts/probes/pane-shot-collapsed.mjs --rounds 20
@@ -117,7 +122,7 @@ console.log(`[p3] 模式 ${mode}，${rounds} 轮，每轮超时 ${shotTimeoutMs}
 // 前置检查：面板里得有 <webview>，而且它得已经带过 URL（shim 没 url 就不建窗）
 const pre = await evalInPage(`
   (() => {
-    const wv = document.querySelector('webview')
+    const wv = document.querySelector('webview, wishful-webview')
     if (!wv) return { ok: false, why: '页面上没有 <webview> 元素（内置浏览器面板没开？）' }
     const r = wv.getBoundingClientRect()
     return {
@@ -143,7 +148,7 @@ if (!pre.hasCapture) {
 // 跟用户拖到最窄/收起时的布局结果一致（shim 只看 getBoundingClientRect）。
 const collapseScript = `
   (() => {
-    const wv = document.querySelector('webview')
+    const wv = document.querySelector('webview, wishful-webview')
     if (!wv) return 'no-webview'
     let el = wv.parentElement
     let target = null
@@ -166,7 +171,7 @@ const collapseScript = `
 
 const restoreScript = `
   (() => {
-    const wv = document.querySelector('webview')
+    const wv = document.querySelector('webview, wishful-webview')
     if (!wv) return 'no-webview'
     let el = wv.parentElement
     while (el && el !== document.body) {
@@ -199,7 +204,7 @@ const clickCollapseScript = `
 
 const shotScript = (timeout) => `
   (() => {
-    const wv = document.querySelector('webview')
+    const wv = document.querySelector('webview, wishful-webview')
     if (!wv) return Promise.reject(new Error('no webview'))
     const r = wv.getBoundingClientRect()
     const rectBefore = { w: Math.round(r.width), h: Math.round(r.height) }
@@ -217,7 +222,13 @@ const shotScript = (timeout) => `
         }
       }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('capture-timeout')), ${timeout}))
-    ])
+    ]).catch((e) => ({
+      // T-410 护栏 A 生效后，壳会**很快**拒掉零尺寸截图（实测 5~10ms）。
+      // 不接住就是一条 Uncaught (in promise)，分不清「壳拒绝」和「真奇怪」。
+      rejected: String((e && e.message) || e),
+      rect: rectBefore,
+      ms: Math.round(performance.now() - started)
+    }))
   })()
 `
 
@@ -243,6 +254,7 @@ for (let i = 1; i <= rounds; i++) {
   if (shot?.__disconnected) verdict = 'disconnect'
   else if (shot?.__timeout) verdict = 'cdp-timeout'
   else if (shot?.__error) verdict = /capture-timeout/.test(shot.__error) ? 'shot-timeout' : 'error'
+  else if (shot?.rejected) verdict = /收起|尺寸为 0/.test(shot.rejected) ? 'refused-collapsed' : 'shot-error'
   else if (!shot || shot.ok === false || !shot.bytes) verdict = 'empty'
   else verdict = 'ok'
 
@@ -268,8 +280,15 @@ for (const r of results) tally[r.verdict] = (tally[r.verdict] || 0) + 1
 console.log('\n[p3] ══ 汇总 ══')
 console.log(`[p3] 跑了 ${results.length} 轮：` + Object.entries(tally).map(([k, v]) => `${k}=${v}`).join('  '))
 const okCount = tally.ok || 0
+// T-410 护栏 A 之后，"收起后截图被快速拒掉" 就是**预期行为**，不是失败：
+// 它证明「零尺寸不再进入 CDP」，而这个探针的使命正是盯这个分界线。
+const refused = tally['refused-collapsed'] || 0
 if (okCount === results.length) {
   console.log('[p3] 全部拿到回执 —— 这台机器上没复现。换同事那台跑，或加大 --rounds。')
+  process.exit(0)
+}
+if (okCount + refused === results.length) {
+  console.log('[p3] 收起后的每一轮都被壳快速拒掉（refused-collapsed）—— 护栏生效，零尺寸没进 CDP。')
   process.exit(0)
 }
 console.log('[p3] 有失败项。把这份输出 + P0 的取证报告一起贴进 T-410。')

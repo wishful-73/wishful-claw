@@ -83,7 +83,27 @@ pub fn handle(
         return None;
     }
 
-    Some(match channel {
+    // T-410 打点：通道级“进/出”。为什么两行都要记 —— 挂住不返回的那个请求
+    // **永远走不到结束那一行**，只记结束就分不清“没发出去”还是“发出去了没人应”。
+    //
+    // 只挑少数关键通道（建窗/导航/截图/eval/关窗），不记 `pane:set-bounds`：
+    // 那个拖分隔条时每 30ms 一条，全记等于灌水。
+    let started = std::time::Instant::now();
+    let trace_id = str_arg(args, "id").unwrap_or_default();
+    let traced = matches!(
+        channel,
+        "pane:capture"
+            | "pane:create"
+            | "pane:navigate"
+            | "pane:eval"
+            | "pane:eval-async"
+            | "pane:close"
+    );
+    if traced {
+        crate::log::log_from("pane", &format!("-> {channel} {trace_id}"));
+    }
+
+    let out = match channel {
         "pane:create" => create(app, state, args),
         "pane:set-bounds" => with_pane(state, args, |wv| {
             let (x, y, width, height) = bounds_of(args)?;
@@ -178,12 +198,23 @@ pub fn handle(
         // 这里**不加守卫**：零尺寸照截，行为一字不改，先拿事实。
         "pane:capture" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
-            let size = wv
-                .size()
-                .map(|s| format!("{}x{}", s.width, s.height))
-                .unwrap_or_else(|e| format!("?({e})"));
+            let size = wv.size().map_err(|e| format!("pane 尺寸: {e}"))?;
             let started = std::time::Instant::now();
-            crate::log::log_from("pane", &format!("{id} capture 开始 size={size}"));
+            crate::log::log_from(
+                "pane",
+                &format!("{id} capture 开始 size={}x{}", size.width, size.height),
+            );
+            // T-410：尺寸为 0 的 pane 上跑 `Page.captureScreenshot` **永远不回调**
+            // —— 实测 8 秒无回执（requirements/T-410.md §八）。它不是「截出一张空图」，
+            // 而是把这个 pane 的命令队列永久挂住（shim 的 __chain 串行，同一条需求单里写的）。
+            // 所以这里直接拒，并把理由写清楚给 agent 看：面板收起时没有内容可截。
+            if size.width == 0 || size.height == 0 {
+                crate::log::log_from(
+                    "pane",
+                    &format!("{id} capture 拒绝：面板尺寸为 0（收起/隐藏中）"),
+                );
+                return Err("面板已收起（尺寸为 0），没有内容可截图；请先展开右侧面板再截".into());
+            }
             let result = capture_png(wv);
             let elapsed = started.elapsed().as_millis();
             match &result {
@@ -321,7 +352,18 @@ pub fn handle(
             None => Ok(json!({ "exists": false })),
         },
         _ => return None,
-    })
+    };
+
+    if traced {
+        let ms = started.elapsed().as_millis();
+        match &out {
+            Ok(_) => crate::log::log_from("pane", &format!("<- {channel} {trace_id} ok {ms}ms")),
+            Err(e) => {
+                crate::log::log_from("pane", &format!("<- {channel} {trace_id} err {ms}ms: {e}"))
+            }
+        }
+    }
+    Some(out)
 }
 
 /// 同步读当前文档标题（T-263，修 BUG-4）。

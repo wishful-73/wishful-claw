@@ -765,6 +765,14 @@
   const FALLBACK_PANE_WIDTH = 800
   const FALLBACK_PANE_HEIGHT = 600
 
+  /**
+   * 截图单条命令的超时（T-410）。
+   *
+   * 壳侧正常一次 119ms（576×1236），留两个数量级余量；比 agent 工具侧那个 30s
+   * 兜底短得多，目的是**先把队列救回来**再报错，而不是让整块面板一起卡死。
+   */
+  const CAPTURE_TIMEOUT_MS = 10000
+
   class WishfulWebviewElement extends HTMLElement {
     /**
      * `useragent` 必须一起观察（T-270 / BUG-A1）。
@@ -982,7 +990,7 @@
      * 补全路径见 T-263 §五（壳侧解码后回 `toBitmap`）。
      */
     capturePage(rect) {
-      return this.__send('pane:capture', { id: this.__paneId }).then((result) => {
+      return this.__sendTimed('pane:capture', { id: this.__paneId }, CAPTURE_TIMEOUT_MS).then((result) => {
         const png = normalizePngDataUrl(result && result.data)
         const width = Math.round((result && result.width) || 0)
         const height = Math.round((result && result.height) || 0)
@@ -1095,6 +1103,35 @@
       const op = this.__chain.then(() => paneCall(channel, payload))
       this.__chain = op.catch(() => {})
       return op
+    }
+
+    /**
+     * 带超时的 `__send`（T-410）。
+     *
+     * ## 为什么不能只用 `__send`
+     *
+     * `__send` 把每条命令串在 `this.__chain` 上，而 `this.__chain = op.catch(() => {})`
+     * 只挡 **reject**。壳侧一旦「永不回调」（实测：`Page.captureScreenshot` 在 0×0
+     * 且 hidden 的 WebView2 上就不回，见 requirements/T-410.md §八），这条 op 既不
+     * resolve 也不 reject ⇒ **该元素后续每一条命令都排在它后面永不发出** —— 导航、
+     * set-bounds、close 全部哑掉，只能重启壳。所以队列的前进条件必须是
+     * 「op 落定 **或** 超时」，超时后把这条队头拔掉，让后面的命令继续。
+     *
+     * 超时后原 op 仍可能晚到 result，但它已不在队列上，不会再堵后面。
+     */
+    __sendTimed(channel, payload, ms) {
+      const op = this.__chain.then(() => paneCall(channel, payload))
+      const giveUp = new Promise((resolve) => setTimeout(resolve, ms, 'timeout'))
+      this.__chain = Promise.race([op.then(() => null, () => null), giveUp]).then(() => {})
+      return Promise.race([
+        op,
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`${channel} 超时（${ms}ms），已放弃该请求并恢复命令队列`)),
+            ms
+          )
+        )
+      ])
     }
 
     __closePane() {

@@ -157,6 +157,7 @@
 | [T-401](requirements/T-401.md) | **右侧锚点导航不认识插件插进来的设置段落**：`SectionAnchorNav` 只收静态 `GENERAL_ANCHORS`，插件往 `settings.general.item` 插的行既没 `id` 也不进目录，整段成导航盲区（`SlotEntry` 也没有 label，得宿主补契约） | 🔧 实施完成（判据 1/2 已验）：`title`/`label` + 清单名 `pluginName` 三级兜底，每插件只取第一条包 `sec-slot-*` 锚点；dev 导航 6 → 8 条，点击滚到位 + 高亮正确；卸载后消失待 dev 验 |
 | [T-399](requirements/T-399.md) | **启动片头晚于主页**：装 `dsh-550c-boot` 后主页先亮、约 1s 后片头才盖上来（主界面在 `i18nReady` 后立刻渲染，插件要等 IPC 清单 + 取 bundle + 求值才 `apply`） | 🔧 实施完成：新增 `BootCurtain`（`z-[9999]` 底色门帘，超时 1200ms 兜底），片头 overlay（`z-index: 2147483000`）天然盖在它之上；顺带修 `startClientPluginLoading` 的 StrictMode 语义（同一个 promise）。dev 时间线已采样：门帘 2356ms → 片头 3156ms → 门帘 3686ms 淡出；正式包待验 |
 | [T-402](requirements/T-402.md) | **免费对话应该开独立窗口**：现在它不是窗，是 `content-area.tsx:47` 里 `if (freeChatPageOpen) return <FreeChatPage />` 直接把内容区顶掉，还顺手 `leftSidebarOpen:false`（`ui-store.ts:299`）—— 开着免费对话就看不到聊天、看不到左栏 | 🔧 实施完成（判据 1/2/4 已验）：新增 `free_chat_window.rs`（label `free-chat` 单例）+ `free-chat.html` 入口 + `free-chat:open` 通道；`pane/create.rs` 宿主窗参数化、shim pane id 带宿主前缀；侧栏按钮改装开窗，旧全屏页留作回退。**单例判断不能用 `get_webview_window`**（tauri 2.12.5 的 `is_webview_window` 过滤把它滤掉）⇒ 改走窗口表 `get_window`。判据 3/5/6 与正式包待验 |
+| [T-403](requirements/T-403.md) | **设置页里插件画的内容也进卡片**：内置段落都是 `SettingsSection`（`rounded-xl border bg-card/40 p-4`），插件通过 `settings.general.item` 插进来的却是裸控件 —— 用户截图：上面「朗读」有卡、下面 550C / 便捷输入框没有，宽度也无从谈起 | 🔧 实施完成（判据 1/2/3/4/5/7 已验）：`SlotOutlet` 加 `cardEntries`（默认关，只设置页开），与锚点容器合并同一层 div；第一版两列差 64px（`GeneralPanel` 自带 `px-8`），座位外补一层后 648/left449 完全对齐。判据 6（崩溃横条）与拉窗待真机 |
 
 ## 四、明确不做
 

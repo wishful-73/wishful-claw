@@ -5,6 +5,26 @@
 
 ---
 
+## 12:xx T-403 设置页里插件画的内容也进卡片
+
+用户提的：设置页里插件带来的那两块（550C、便捷输入框）裸在内容列上，上面「朗读」却是卡片。
+
+- `SlotOutlet` 新增 `cardEntries`（默认关，只 `settings.general.item` 开）：非内置条目包一层
+  与 `SettingsSection` 同款壳（`rounded-xl border border-border/60 bg-card/40 p-4`），
+  且与 T-401 的锚点容器**合并成同一层 div**——多包一层出过 1px 塔陷的事故。
+  类名两侧写死并互相注明（`lib/slots` 不能 import `components/settings`，会把 lucide/Radix
+  拖进 esbuild 单测包）。
+- **第一版只套壳不够**：实测内置卡片 648/left449、插件壳 712/left417 —— 差 64px 是
+  `GeneralPanel` 根节点自己那层 `px-8`。座位外再补一层 `px-8` 后两边完全对齐（648/449）。
+- **顺手挪了一处留白**：`GeneralPanel` 尾巴 `pb-16` 在不装插件时是「到底了」，装上插件就成
+  两张卡中间的秃地——改 `pb-4`，留白挪到滚动容器 `pb-12`。
+
+验证（dev/CDP）：两条插件壳类名与内置一致、宽 648 / left 449 对齐、`hasHorizScroll:false`、
+壳内子元素 615 = 648−2×16；锚点 `id` 仍在卡片上。`typecheck:web` 0，`slot-registry` 17/17，
+`check-file-size` ok。未验：卡片内崩溃横条（需一个会崩的插件）、拉窄窗口。
+
+---
+
 ## 11:xx T-402 实施：免费对话开自己的窗，单例判断踩了 tauri 的表差异
 
 侧栏「免费对话」不再调 `openFreeChatPage()`，改 `invoke('free-chat:open')` → `free_chat_window::open()`；

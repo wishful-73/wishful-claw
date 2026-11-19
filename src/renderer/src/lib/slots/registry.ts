@@ -64,6 +64,18 @@ export const SLOTS = {
   },
   /** 设置页的一段（插件自己画卡片）。市场插件就把它的主面板挂在这里。 */
   'settings.section': { kind: 'list', dsh: 'settings.section', description: '设置页里的插件段落' },
+  /**
+   * 设置页「主题外观」里的一条（T-396）。
+   *
+   * dsh 的 `settings.general.item` 座：插件把自己的设置行（开关、下拉）插进通用设置页。
+   * 实测 `dsh-composer-ease` 就挂这儿 —— 座位不存在时它的 `slots.inject` 拿不到回调，
+   * 它自己 `mark('ok')`，用户那边什么也没有。
+   */
+  'settings.general.item': {
+    kind: 'list',
+    dsh: 'settings.general.item',
+    description: '通用设置页里的插件设置行'
+  },
   /** 插件自己的配置区（市场插件往里放 bundle 配置）。 */
   'plugins.bundle.config': {
     kind: 'list',

@@ -20,6 +20,7 @@
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
+import { unimplementedSlots } from '../slots/dsh-slot-names'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import {
   evaluateDshClientHalf,
@@ -34,6 +35,7 @@ import {
   type ThemeSeat
 } from './guard'
 import { createDshLifecycleSeat, type DshLifecycleSeat } from '../plugins/dsh-client-services'
+import type { DshInputTriggersService } from '../plugins/dsh-input-triggers'
 
 export interface ClientPluginLoadInput {
   /** 归属插件 id。求值、样式、主题层、日志全用它。 */
@@ -115,13 +117,22 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const bundleDisposers: Array<() => void> = []
   /** 插件 apply 自己返回的清理。它经常忘返回，但返回了就一定得调 —— 否则插件自己的监听/定时器留着。 */
   const ownDisposers: Array<() => void> = []
+  /**
+   * T-395：这个插件注册过的补全源注销函数。
+   *
+   * 插件不保证保存 `registerSource` 的返回值，所以由这里记账 —— 卸载时一定撤，
+   * 否则它会一直留在全局源表里，下一个插件注册同名源就会被「已存在」挡住。
+   */
+  const inputTriggerDisposers: Array<() => void> = []
 
   const fail = (reason: string): ClientPluginLoadOutcome => {
     // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层，也可能已经占过座。
     for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
+    for (const dispose of inputTriggerDisposers.splice(0)) dispose()
     for (const dispose of bundleDisposers.splice(0)) dispose()
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
+    unimplementedSlots.forget(pluginId)
     input.onFailure?.({ pluginId, reason })
     return { ok: false, pluginId, reason }
   }
@@ -180,7 +191,16 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     createSlotSeat({
       registry: slots,
       pluginId,
-      trackDisposable: (dispose) => timerDisposers.push(dispose)
+      trackDisposable: (dispose) => timerDisposers.push(dispose),
+      /**
+       * T-396：`slots.inject` 撞到我们没实现的座位时，以前是**完全静默** ——
+       * 没人传这个回调，账本一笔都没记，插件自己 `mark('ok')`，用户那边什么都没有。
+       * 现在至少进全局账本 + 日志说一次，面板能查到「哪个插件要哪个座位」。
+       */
+      onUnimplementedSlot: (dshSlotName) => {
+        const isNew = unimplementedSlots.note(dshSlotName, pluginId)
+        if (isNew) console.warn(`[dsh-slots] 座位未实现：${dshSlotName}（${pluginId} 要它）`)
+      }
     })
 
   /**
@@ -191,8 +211,52 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
    * `resumeButton` 属性」。不拆的话就是「服务没声明」的错报，甚至插件自己拿到
    * undefined 后在 `ctx.remote.resumeButton.resume(...)` 上当场 TypeError。
    */
+  /**
+   * T-395：`inputTriggers` 按插件包一层，只把 `registerSource` 加一道记账。
+   *
+   * 缓存包装对象：插件有时会把服务存起来比较引用（`svc === ctx.inputTriggers`），
+   * 每次现包一个新对象会让这种判断失效，也会让 `resolveService('inputTriggers.x')` 拆层拿到杂东西。
+   */
+  let wrappedInputTriggers: DshInputTriggersService | undefined
+  const inputTriggersFace = (): DshInputTriggersService | undefined => {
+    if (wrappedInputTriggers !== undefined) return wrappedInputTriggers
+    const raw = liveServices()['inputTriggers']
+    if (raw === null || raw === undefined || typeof raw !== 'object') return undefined
+    const service = raw as DshInputTriggersService
+    if (typeof service.registerSource !== 'function') return undefined
+    wrappedInputTriggers = {
+      registerSource: (source) => {
+        const dispose = service.registerSource(source)
+        if (typeof dispose === 'function') {
+          if (inputTriggerDisposers.length === 0) {
+            // 首条时说一次是哪个插件 -> 面板与日志能把源归到人头上。
+            console.info(`[dsh-input] ${pluginId} 开始注册补全源`)
+          }
+          inputTriggerDisposers.push(dispose)
+        }
+        return dispose
+      },
+      sessionOf: (actx?: unknown) => service.sessionOf(actx),
+      listSources: () => service.listSources(),
+      subscribe: (listener) => service.subscribe(listener)
+    }
+    return wrappedInputTriggers
+  }
+
   const resolveService = (name: string): unknown => {
     if (name === 'slots' || name === 'theme') return undefined
+    if (name === 'inputTriggers' || name.startsWith('inputTriggers.')) {
+      const face = inputTriggersFace()
+      if (face === undefined) return undefined
+      if (name === 'inputTriggers') return face
+      let current: unknown = face
+      for (const part of name.slice('inputTriggers.'.length).split('.')) {
+        if (current === null || current === undefined) return undefined
+        if (typeof current !== 'object' && typeof current !== 'function') return undefined
+        current = (current as Record<string, unknown>)[part]
+      }
+      return current
+    }
     const table = liveServices()
     if (Object.prototype.hasOwnProperty.call(table, name)) return table[name]
     const dot = name.indexOf('.')
@@ -256,10 +320,14 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     dispose: (): void => {
       for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
       ownDisposers.length = 0
+      // T-395：插件忘调 registerSource 的 disposer 也不留账 —— 全局源表按插件撤回。
+      for (const dispose of inputTriggerDisposers.splice(0)) dispose()
       for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
       input.styles.disposeAll(pluginId)
       disposePluginSlots(pluginId, slots)
+      // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。
+      unimplementedSlots.forget(pluginId)
     }
   }
 }

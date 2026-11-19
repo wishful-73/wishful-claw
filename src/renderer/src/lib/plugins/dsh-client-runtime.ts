@@ -35,6 +35,11 @@ import * as JsxRuntime from 'react/jsx-runtime'
 import { createDshLocale, type DshLocaleService } from './dsh-client-services'
 import { createDshRemote, type DshRemoteHandlerTable, type DshRemoteService } from './dsh-remote-service'
 import { createDshSessions, type DshSessionsInput, type DshSessionsService } from './dsh-sessions-service'
+import {
+  createDshInputTriggers,
+  type DshInputTriggerSource,
+  type DshInputTriggersService
+} from './dsh-input-triggers'
 import { createDshUiConversation } from './dsh-ui-conversation'
 
 let sharedHost: ModuleLoaderHost | null = null
@@ -58,6 +63,11 @@ let sessionsSource: DshSessionsInput | null = null
 let remoteHandlers: DshRemoteHandlerTable = {}
 let sharedRemote: DshRemoteService | null = null
 let sharedUiConversation: Record<string, unknown> | null = null
+/**
+ * T-395：补全源服务。**全局单例** —— 插件 A 注册的 `/` 源，插件 B 的控制器也要看得见
+ * （`sessionOf` 读的就是同一份快照），各拿一份等于各挂各的。
+ */
+let sharedInputTriggers: DshInputTriggersService | null = null
 
 /** 宿主能力卖给 remote 层：`{ 'resumeButton/resume': async ([sessionId]) => … }`。 */
 export function installDshRemoteHandlers(table: DshRemoteHandlerTable): void {
@@ -126,6 +136,7 @@ export function resetDshClientRuntime(): void {
   sessionsSource = null
   sharedRemote = null
   sharedUiConversation = null
+  sharedInputTriggers = null
   remoteHandlers = {}
 }
 
@@ -151,13 +162,23 @@ function sharedDshSessions(): DshSessionsService | null {
 }
 
 /**
- * `ctx` 服务表 —— 市场类插件能拿到的那几项。
- *
- * 只有 `locale` / `remote`：`slots` 与 `theme` 是**座位**不是服务，由 `client-host` 单独递；
- * 两个表合起来才是 dsh 插件 `inject` 里写的那串名字。
- *
- * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
+ * `inputTriggers` 服务（T-395）—— 注册成功的每条源都喊一句实话：
+ * 壳还没有 `/` 与 `@` 弹层，收起注册不等于用户能看见。
  */
+export function sharedDshInputTriggers(): DshInputTriggersService {
+  if (sharedInputTriggers === null) {
+    sharedInputTriggers = createDshInputTriggers({
+      onRegister: (source: DshInputTriggerSource, total: number) => {
+        console.info(
+          `[dsh-input] 收到补全源 ${source.trigger}${source.name}（共 ${total} 条）—— ` +
+            '壳还没有 / 与 @ 菜单，暂时不会弹'
+        )
+      }
+    })
+  }
+  return sharedInputTriggers
+}
+
 /** 渲染层唯一的 remote 服务（挂载表要跨插件共享）。 */
 export function sharedDshRemote(): DshRemoteService {
   if (sharedRemote === null) sharedRemote = createDshRemote(() => remoteHandlers)
@@ -172,6 +193,8 @@ export function sharedDshRemote(): DshRemoteService {
  *
  * T-394 刀 A：已经 `$mount` 上的 ns 额外展开成 `remote.<ns>`（dsh 的 typert 就是这么把它们
  * 变成可 `inject` 的服务名的），否则成对插件的 `ctx.inject(['remote.resumeButton'], …)` 永远等不到。
+ *
+ * T-395：补上 `inputTriggers` —— 之后分类器不再把依赖它的插件判成 `needs-missing-service`。
  *
  * 新加服务只往这里添一行 —— 装载路径不认名单，只认 `ctx.services`。
  */
@@ -190,6 +213,8 @@ export function sharedDshServices(): Record<string, unknown> {
     // T-394 刀 D：只把它当依赖的插件（如 client-resume-button）靠这一行才跑得起来；
     // 真调成员会抛人话，详见 dsh-ui-conversation.ts。
     uiConversation: (sharedUiConversation ??= createDshUiConversation()),
+    // T-395：`/` 与 `@` 的补全源。注册收下、菜单未接 —— 每收一条都有 onRegister 喊实话。
+    inputTriggers: sharedDshInputTriggers(),
     ...(sessions === null ? {} : { sessions })
   }
 }

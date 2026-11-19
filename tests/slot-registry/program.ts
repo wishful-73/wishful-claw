@@ -47,6 +47,7 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'composer.input.right',
     'message.bubble.tail',
     'plugins.bundle.config',
+    'settings.general.item',
     'settings.section',
     'shell.overlay',
     'sidebar',
@@ -66,6 +67,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
   // T-394 刀 A：输入框右侧按钮区 —— resumeButton 就挂这儿。
   assert.equal(SLOTS['composer.input.right'].kind, 'list')
   assert.equal(SLOTS['composer.input.right'].dsh, 'conversation.input.right')
+  // T-396：通用设置页里的插件设置行（dsh-composer-ease 挂在这儿）。
+  assert.equal(SLOTS['settings.general.item'].kind, 'list')
+  assert.equal(SLOTS['settings.general.item'].dsh, 'settings.general.item')
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {
@@ -241,6 +245,45 @@ test('座位标准 props：renderSlot 认 dsh 名、认不出安静返回 null �
   assert.equal(seen[0]?.renderSlot, props.renderSlot, 'renderSlot 每次渲染都换了新引用')
 })
 
+test('T-396：`settings.general.item` 座存在，且 inject 真跑回调（不再静默收下）', () => {
+  const registry = createSlotRegistry()
+  const notes: string[] = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'dsh-composer-ease',
+    onUnimplementedSlot: (dshName) => notes.push(dshName)
+  })
+
+  // 1. dsh 座位名 `settings.general.item` 要能落到我们自己的座位上。
+  const disposers: Array<() => void> = []
+  let ran = 0
+  // `SlotSeat.inject` 在类型上可选 —— dsh 插件会先 `typeof slots.inject === 'function'` 探一下，
+  // 所以接口留了可选；我们自己的座位必须有，这里先断言再窄化，别用 `!` 糊过去。
+  const inject = seat.inject
+  assert.notEqual(inject, undefined, '座位没提供 inject —— 市场 ui 插件全靠它探一下')
+  if (inject === undefined) throw new Error('unreachable: 上面已经断言过')
+  const dispose = inject('settings.general.item', () => {
+    ran += 1
+    const off = seat.register({ name: 'settings.general.item' }, Box)
+    disposers.push(off)
+    return off
+  })
+  disposers.push(dispose)
+
+  assert.equal(ran, 1, 'settings.general.item 的 inject 回调没跑 —— 插件会以为自己装上了')
+  assert.equal(registry.entries('settings.general.item').length, 1, '设置行没落到座位里')
+  assert.deepEqual(notes, [], '已实现的座位不该进「未实现」账本')
+
+  // 2. 真未实现的座位：回调不跑，但必须记账（以前连账都没有）。
+  inject('settings.some.future.seat', () => {
+    throw new Error('未实现座位的回调不该被调用')
+  })
+  assert.deepEqual(notes, ['settings.some.future.seat'])
+
+  // 3. 撤掉后座位清空，账本仍归插件（卸载时由 client-host 统一 forget）。
+  for (const off of disposers) off()
+  assert.equal(registry.entries('settings.general.item').length, 0)
+})
 
 let failed = 0
 for (const [name, run] of tests) {

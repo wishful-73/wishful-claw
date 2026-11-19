@@ -27,6 +27,7 @@ import { UsagePanel } from '@renderer/components/settings/UsagePanel'
 import { ShortcutsPanel } from '@renderer/components/settings/ShortcutsPanel'
 import { SectionAnchorNav, type SectionAnchor } from '@renderer/components/settings/section-anchor-nav'
 import { SettingsSection } from '@renderer/components/settings/settings-primitives'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { Switch } from '@renderer/components/ui/switch'
 import { toast } from 'sonner'
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
@@ -233,6 +234,8 @@ function SettingsPage(): React.JSX.Element {
                 <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
                   <div className="min-w-0 flex-1">
                     <GeneralPanel />
+                    {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。 */}
+                    <SlotOutlet name="settings.general.item" />
                   </div>
                   <SectionAnchorNav containerRef={scrollContainerRef} anchors={GENERAL_ANCHORS} />
                 </div>

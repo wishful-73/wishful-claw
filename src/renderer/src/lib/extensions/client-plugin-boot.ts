@@ -120,6 +120,14 @@ export interface ClientPluginBootOptions {
 }
 
 let loader: ClientPluginLoader | null = null
+/**
+ * 正在跑的那一轮启动装载。
+ *
+ * T-399：门帘要等「这一轮真的结束」，所以调用方拿到必须是**同一个 promise** ——
+ * StrictMode 下 effect 跑两遍，以前第二遍走到 `loader !== null` 就立即 resolve，
+ * 看着像「装完了」，实际第一遍还在取 1.8MB 的市场包。
+ */
+let bootPromise: Promise<void> | null = null
 
 /** 当前装载器（面板可以读它拿「哪些真的在跑」）。 */
 export function clientPluginLoader(): ClientPluginLoader | null {
@@ -131,7 +139,13 @@ export function clientPluginLoader(): ClientPluginLoader | null {
  *
  * 幂等 —— StrictMode 下 effect 会跑两遍，第二遍直接返回。
  */
-export async function startClientPluginLoading(options: ClientPluginBootOptions = {}): Promise<void> {
+export function startClientPluginLoading(options: ClientPluginBootOptions = {}): Promise<void> {
+  if (bootPromise !== null) return bootPromise
+  bootPromise = runClientPluginBoot(options)
+  return bootPromise
+}
+
+async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promise<void> {
   if (loader !== null) return
 
   // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），

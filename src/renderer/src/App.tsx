@@ -12,6 +12,7 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 import { initProviderStore } from '@renderer/stores/provider-store'
 import { initializeI18n, changeI18nLanguage } from '@renderer/locales'
 import { SplashPage } from '@renderer/components/SplashPage'
+import { BootCurtain } from '@renderer/components/layout/BootCurtain'
 import { MainLayout } from '@renderer/components/layout/MainLayout'
 // T-026：设置页按需加载（两个入口共用同一个 lazy 实例，见 settings-page-lazy.tsx）
 import { LazySettingsPage as SettingsPage } from '@renderer/components/settings/settings-page-lazy'
@@ -223,6 +224,8 @@ function App(): React.JSX.Element | null {
   const closeSettings = useUIStore((s) => s.closeSettings)
   const language = useSettingsStore((s) => s.language)
   const [i18nReady, setI18nReady] = useState(false)
+  /** T-399：UI 插件这一轮装载结束了 —— 门帘据此撒。 */
+  const [pluginsSettled, setPluginsSettled] = useState(false)
   const [i18nError, setI18nError] = useState<Error | null>(null)
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
   const updater = useAppUpdater()
@@ -299,9 +302,12 @@ function App(): React.JSX.Element | null {
     void initExtensionStore().then(() => refreshExtensionTools())
     // 已启用的 UI 插件在这里上线：皮肤/座位要在打开插件中心之前就生效。
     // 失败不挡启动 —— 一个插件写坏了，应用还能用。
-    void startClientPluginLoading().catch((err) => {
-      console.warn('[Extensions] client plugin loading failed:', err)
-    })
+    // T-399：门帘要等到「结束」而不是「成功」—— 失败也得把帘子掀开。
+    void startClientPluginLoading()
+      .catch((err) => {
+        console.warn('[Extensions] client plugin loading failed:', err)
+      })
+      .finally(() => setPluginsSettled(true))
 
     // Register preview viewers (image, markdown, code, etc.)
     registerAllViewers()
@@ -427,6 +433,8 @@ function App(): React.JSX.Element | null {
   return (
     <ThemeProvider defaultTheme="system">
       <ThemeRuntimeSync />
+      {/* T-399：插件装载完之前先拿底色挡住像素 —— 片头（插件自带的 overlay，z 远高于此）才能先于主页出现。 */}
+      <BootCurtain settled={pluginsSettled} />
       <ErrorBoundary>
         <TooltipProvider delayDuration={0}>
           <UpdateProvider value={updateContextValue}>

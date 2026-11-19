@@ -34,9 +34,19 @@
 | `baidu.com` | `https://www.baidu.com/` | 无（公网仍补 https） |
 | `D:\…\t410-local.html` | `file:///D:/…/t410-local.html` | 无（裸路径没被补成 `https://D:\…`） |
 
-探针：`scripts/probes/t410b-url-normalize.js`（三条地址矩阵）、`t410b-local-title.js`。
+探针：`scripts/probes/t410b-url-normalize.js`（三条地址矩阵）、`t410b-shot-hook.js`（三状态截图计时）。
 本地页是否真的渲染出来（而不是错误页）要人眼，标签页标题读不到原生子窗口 —— 标 ⬜。
-队列自愈（判据 5）也要 agent 实跑一次卡死场景才算，同样 ⬜。
+
+**「截图卡死」的实锤（用户提醒后补）**：dev 日志里有一条现成的
+`17:31:40 WARN reverse request timeout id=8 method=browser/tool-request limit=120s` ——
+卡死量级是 **120 秒**，而且 bridge 自己那层 60s 的错误响应也没发出去
+（走同一个 `bridge_invoke`，一起挂了）。链条：pane 命令永不回执 ⇒ `__chain` 停住 ⇒
+`waitForNativePane` 的 await 不返回 ⇒ handler 永不 settle。
+修复后真机三状态计时：正常页 **201ms** 成功 / TCP 挂起地址 **227ms** «成功» /
+右栏收起（pane 0×0）**59ms** 报错 —— 一次没挂。
+
+但 227ms 那条拿到的是上一帧（面板已存在 ⇒ `load=unknown`，只拦 `timeout`）—— 假图，
+与卡死是两件事，**未修**，已列在 T-410 §11.5 待办。
 
 ---
 

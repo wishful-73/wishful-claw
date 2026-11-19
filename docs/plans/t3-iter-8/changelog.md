@@ -5,6 +5,17 @@
 
 ---
 
+## 09:0x T-397 刀 A/B：命令进 shell 之前先过一道 gate（把自己杀不掉）
+
+昨夜 22:02 的结论（TerminateProcess，凶手是我那条单行命令）落地成代码 —— **不再是再加一条禁令，而是让那条命令根本执行不了**。
+
+- **刀 A（gate）**：新增 `Tools/ShellTools/ShellSelfGuard.cs`（427 行）。禁杀集**运行时算**：自身 pid / exe、自身 exe 目录**向上 4 层**扫 `wishful-work*.exe`（worker 在 `<壳目录>\worker\` 下，dev 与正式包同一形状）、加环境变量 pid（壳将来注入，现在不依赖）。识别 `Stop-Process -Id/-Name/$PID/管道`、`taskkill /PID|/IM`（含尾随通配）、`kill/pkill/killall`（信号参数吃 `-9`/`-TERM`），外加「整条命令带终止语义 + 出现自身进程名」的兜底。
+- **两个挂点**：`ToolDispatchRouter.DispatchAsync` 最顶部（`Terminal` 走 reverse 回主进程、`Bash/Shell/PowerShell` 走 registry，两条路都在分发前挡一次；`ShouldRouteToSsh` 为真放行 —— 远端不是我们的壳）+ `ShellExecuteTool` 出口再挡一道（将来新路径直调 executor 也拦得住）。
+- **刀 B（审计）**：全量命令原文 `[tool-audit] <tool> cwd=… cmd=…` 进 INFO；**命中自身的那条另走 WARN**。为什么不全靠 INFO：正式包 worker 默认 `warn`（`native-worker.ts:501`），纯 INFO 在正式包里根本不落盘 —— 那等于「装了但从不响」。把我杀死的那条命令必然带终止语义，所以必然留痕。
+- **测试**：新增 `tests/WishfulClaw.ShellSelfGuardRegressionTests`（40 条断言），判据 1–6 全绿。只读管线（`Get-Process wishful-work` / `tasklist | findstr` / `Get-CimInstance`）各占一条 —— 挡错了等于把 agent 的手脚捆住，也是 bug。
+- **门禁**：`dotnet build src/runtime/WishfulClaw.sln` → 0 警 0 错；`check-file-size` → 0。
+- **未验**：判据 7（正式包日志能 grep 到）与判据 8（真机发一条 Stop-Process）要出包。判据 8 验的时候用安全代理 `Write-Output "Stop-Process -Name wishful-work"` —— 文本带终止语义，但即使 gate 失效也不会真杀。这一点已写进 T-397 §七。
+
 ## 08:3x T-395 / T-396 收尾（昨夜崩在半路的两刀）
 
 昨晚 22:02 崩时，这两刀的代码已经落盘、测试没跑完、文档只有登记没有实施记录。今早补齐：

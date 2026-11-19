@@ -151,7 +151,7 @@
 
 | [T-395](requirements/T-395.md) | **`ctx.inputTriggers` 服务**：插件把 `/`、`@` 补全源注册进我们的输入框（`dsh-composer-ease` 实测 `__DSE_TRIGGER_SOURCES__ = 0`，`needs-missing-service: ['inputTriggers']`） | 🚧 实施完成（服务 + 去重 + 每插件 disposer + 单例），测试 8/8；**真机判据未验**，面板那句实话未做 |
 | [T-396](requirements/T-396.md) | **`settings.general.item` 座位** + 「未实现座位被静默收下」：插件 `mark('ok')` 但设置页里什么都没有（`__DSE_SETTINGS_SEAT_OK__ === true` 却不见行） | 🚧 实施完成（座位 + `onUnimplementedSlot` 记账 + 卸载销账），测试 16/16；**真机判据未验**，面板展示未做 |
-| [T-397](requirements/T-397.md) | **工具层拦住「自杀命令」+ 工具调用审计**：11-18 22:02 我一条单行命令把用户正在跑的正式包 TerminateProcess 了（第三次同类事故，`AGENTS.md:249` 的禁令拦不住） | 📋 已登记（刀 1 gate 拒绝命中禁杀集；刀 2 命令原文进 INFO 日志） |
+| [T-397](requirements/T-397.md) | **工具层拦住「自杀命令」+ 工具调用审计**：11-18 22:02 我一条单行命令把用户正在跑的正式包 TerminateProcess 了（第三次同类事故，`AGENTS.md:249` 的禁令拦不住） | 🔧 刀 A（gate：`ShellSelfGuard`，分发前 + shell 出口两道）+ 刀 B（`[tool-audit]` 留痕，命中自身另记 warn）已落；单测 40/40、编译 0 警 0 错；**真机判据 7/8 待出包验** |
 
 ## 四、明确不做
 

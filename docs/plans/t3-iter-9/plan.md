@@ -35,6 +35,14 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 
 ### 2.1 主线：dsh 市场「能用」（要写代码）
 
+> **刀 1 清点结论（2026-11-19 18:5x）**：`MARKET_ROUTES` 定义 41 条，**当前版本真正引用的只有 16 条**；
+> 已答 9 个 handler，**真缺且会被打的 11 条**：`suite`、`suite/document`、`suite/document/translation`、
+> `mcp-status`、`mcp-backend`、`model-catalog`、`server-config`、`user-panel`、`menu-row-faces`、
+> `lsp-status`、`translations/clear`。剩下 25 条有定义没调用（`sources/*`、`lsp-servers/*`、
+> `mcp-servers/*`、`surface-toggles` …），排到后面。
+> **关键约束**：GET 路由回非 2xx 时客户端只抛 `RequestFailedError(label, status)`，不读 `body.error`
+> （`client.js:1603-1611`）—— 只读路由**不能拿「如实 unsupported」凑数**，要么真数据，要么一句 failed。
+
 | 编号 | 摘要 | 欠什么 |
 |---|---|---|
 | [T-392](../t3-iter-8/requirements/T-392.md) | 宿主对插件承诺的 `/api/agent-plugins/*` | **期 3**（mcp / model / config 族）未动；lsp 要如实 `unsupported` |
@@ -87,8 +95,7 @@ T-390 的 ctx 门面不补，装进来的 ui 插件只画不干活；T-407 刀 3
 | 刀 | 内容 | 为什么排这里 |
 |---|---|---|
 | 0 | **开会话账**：本 plan / changelog 建好；回写 T-374、T-380 的陈旧状态行；把 28 条验收债列成可勾清单 | 账不清，后面每一刀都会踩到「这单到底做没做」 |
-| 1 | **实测清点**：起 dev，看「插件」弹窗里市场插件现在报哪几条缺数据、哪些路由 404，把 41 条的余量钉成事实 | 不许照文档猜缺口；T-391/T-392 的账面数字与真机对不上过 |
-| 2 | T-392 期 3：mcp / model / config 族；lsp 如实 `unsupported` | 市场插件唯一还在喊饿的那一块 |
+| 1 | **实测清点**：起 dev，看「插件」弹窗里市场插件现在报哪几条缺数据、哪些路由 404，把 41 条的余量钉成事实 | 不许照文档猜缺口；T-391/T-392 的账面数字与真机对不上过 || 2 | T-392 期 3：mcp / model / config 族；lsp 如实 `unsupported` | 市场插件唯一还在喊饿的那一块 |
 | 3 | T-390 ctx 门面补字段（刀 0 / vendor / 刀 3 / 刀 5）→ 回到 T-391 判据 3 | 门面补齐后「装一个 ui 插件真能用」才可验 |
 | 4 | T-407 刀 3：插件自己声明的 HTTP 路由 | 收口后 T-398 的 `@` 真候选才有源 |
 | 5 | T-411 终端上下键焦点 | 与主线无耦合，但用户侧天天踩，排在中段清掉 |

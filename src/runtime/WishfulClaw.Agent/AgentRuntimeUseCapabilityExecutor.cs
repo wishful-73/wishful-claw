@@ -1,4 +1,5 @@
 using System.Text.Json;
+using WishfulClaw.Agent.Modules.Extensions;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
@@ -371,7 +372,10 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
                 $"extension__{extensionId}__{toolName}",
                 arguments);
 
-            return await AgentRuntimeExtensionExecutor.ExecuteAsync(extensionCall, context, cancellationToken);
+            // T-419：`workingFolder` 往下传 —— `dsh-tool-fs` 的相对路径靠
+            // `exec.agent.session.header.cwd`，不传就报 `reading 'cwd'`。
+            return await AgentRuntimeExtensionExecutor.ExecuteAsync(
+                extensionCall, context, workingFolder, cancellationToken);
         }
 
         // Built-in tool: builtin:ToolName → dispatch via ToolDispatchRouter

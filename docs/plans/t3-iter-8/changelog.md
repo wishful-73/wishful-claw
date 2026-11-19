@@ -5,6 +5,33 @@
 
 ---
 
+## 17:45 T-419 落地：扩展工具执行器有两份同名类，实际跑的一直是旧的那份
+
+**一、怎么发现的。** 收 T-414 的尾时想给 `dsh-fs` 补 cwd，结果发现 `new` 那个 `IsRuntimeToolAsync`
+永远不执行—— `Select-String` 全仓看引用，两个调用点（`ToolDispatchRouter.cs:302`、
+`AgentRuntimeUseCapabilityExecutor.cs:374`）都在 `namespace WishfulClaw.Agent` 里，
+而两个同名类分属 `WishfulClaw.Agent` 与 `WishfulClaw.Agent.Modules.Extensions`，
+C# 先解析同命名空间。没有 `using ...Modules.Extensions` 的文件根本看不见完整版。
+
+**二、代价。** （1）T-414 里「manifest 未命中不等于工具不存在，去问宿主 `extension-js/list-tools`」
+这条分支从没执行过 —— dsh（Cordis）插件的工具全在 apply 里注册、manifest 无条目，
+走的既然是简化版就一直发 `execute-js-tool`；（2）`CreateJavaScriptToolRequest` 不带 `cwd`，
+`dsh-tool-fs` 的 `sessionCwd()` 拿 `undefined`，相对路径实测报 `reading 'cwd'`（绝对路径能过，所以一直没露）。
+
+**三、改动。** 删旧文件；完整版 `context` 从 `WorkerRequestContext` 放宽到 `IWorkerRequestContext`
+（`AgentRuntimeReverseRequests.RequestAsync` 收的就是它，收窄类型正是旧版能编译、这份不能的原因）；
+`ExecuteAsync` 新增 `workingFolder` 并写进请求体 `cwd`；两个调用点补 `using` + 传参。
+
+**四、链路逐跳核对。** `request.cwd` → `reverse.rs:534` `extension:execute-js-tool`
+写死映射 `extension-js/call-tool`、**整份透传** → `extension-js-handlers.ts:148`
+`readString(record,'cwd',…)` → `callTool(cwd)` → `createExec(cwd)` → `agent.session.header.cwd`。
+
+**五、验证。** `dotnet build` **0 警告 0 错误**；全仓只剩一份类；`ci:checks` **103/103**；
+`check-file-size` / `check-mojibake` 干净。判据 3~6（相对路径真读、绝对路径不回归、
+manifest 未命中转发）必须由 **dev 壳里的 agent 实跑**触发，我这里给不了，已标 ⬜。
+
+---
+
 ## 17:15 T-418 落地：卡片单位是插件，不是条目 —— T-403 把单位写错了一级
 
 **一、用户说的。** 「550C 不是一个插件么，怎么外观那里给了那么多卡片给它，理论上是一个卡片」；

@@ -5,6 +5,7 @@
 // three lines of delegate-and-catch. Splitting it would spread a single decision table across files
 // and make "which branch wins" a question you answer by opening several of them. See AGENTS.md.
 using System.Text.Json;
+using WishfulClaw.Agent.Modules.Extensions;
 using WishfulClaw.Agent.Tools.ShellTools;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
@@ -304,7 +305,7 @@ public static class ToolDispatchRouter
             try
             {
                 toolOutput = await AgentRuntimeExtensionExecutor.ExecuteAsync(
-                toolCall, context, state.CancellationToken);
+                toolCall, context, workingFolder, state.CancellationToken);
                 isToolError = IsJsonError(toolOutput);
             }
             catch (OperationCanceledException) { throw; }

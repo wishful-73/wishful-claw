@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Agent;
 
@@ -19,6 +20,13 @@ namespace WishfulClaw.Agent.Modules.Extensions;
 /// Handles both HTTP tools (delegated to ExtensionHttpToolExecutor) and JS tools
 /// (delegated to the main process via reverse-request).
 /// Ported from WishfulClaw AgentRuntimeExtensionExecutor, adapted for wishful-claw.
+///
+/// T-419：仓里曾有两份同名类（本文件与 `WishfulClaw.Agent/AgentRuntimeExtensionExecutor.cs`）。
+/// 两个调用点都写在 `namespace WishfulClaw.Agent` 且没有 `using ...Modules.Extensions`，
+/// C# 先解析同命名空间 ⇒ **实际生效的一直是那份 79 行简化版**，本文件里
+/// 「manifest 未命中就去问宿主 `extension-js/list-tools`」的分支从没执行过（T-414 的成果没上线）。
+/// 简化版已删，只留这一份；`context` 从 `WorkerRequestContext` 放宽到 `IWorkerRequestContext`
+/// （`AgentRuntimeReverseRequests.RequestAsync` 收的就是它，收窄类型正是旧版能编译、这份不能的原因）。
 /// </summary>
 public static class AgentRuntimeExtensionExecutor
 {
@@ -35,7 +43,8 @@ public static class AgentRuntimeExtensionExecutor
 
     public static async Task<string> ExecuteAsync(
         AgentRuntimeNativeToolCall call,
-        WorkerRequestContext context,
+        IWorkerRequestContext context,
+        string? workingFolder,
         CancellationToken cancellationToken)
     {
         var parsed = ParseToolName(call.Name);
@@ -76,6 +85,7 @@ public static class AgentRuntimeExtensionExecutor
                     parsed.Value.ToolName,
                     call.Input,
                     context,
+                    workingFolder,
                     cancellationToken);
             }
 
@@ -86,6 +96,7 @@ public static class AgentRuntimeExtensionExecutor
                     parsed.Value.ToolName,
                     call.Input,
                     context,
+                    workingFolder,
                     cancellationToken);
             }
 
@@ -111,13 +122,14 @@ public static class AgentRuntimeExtensionExecutor
         string extensionId,
         string toolName,
         JsonElement input,
-        WorkerRequestContext context,
+        IWorkerRequestContext context,
+        string? workingFolder,
         CancellationToken cancellationToken)
     {
         var response = await AgentRuntimeReverseRequests.RequestAsync(
             context,
             "extension:execute-js-tool",
-            CreateJavaScriptToolRequest(extensionId, toolName, input),
+            CreateJavaScriptToolRequest(extensionId, toolName, input, workingFolder),
             cancellationToken);
 
         var success = response.ValueKind == JsonValueKind.Object &&
@@ -143,7 +155,7 @@ public static class AgentRuntimeExtensionExecutor
     private static async Task<bool> IsRuntimeToolAsync(
         string extensionId,
         string toolName,
-        WorkerRequestContext context,
+        IWorkerRequestContext context,
         CancellationToken cancellationToken)
     {
         try
@@ -199,10 +211,19 @@ public static class AgentRuntimeExtensionExecutor
         return false;
     }
 
+    /// <summary>
+    /// 请求体里的 `cwd` 是**会话工作目录**，不是宿主进程的 cwd（T-419）。
+    ///
+    /// 下游三跳都已就位：handler 的 `readString(record,'cwd','workingDirectory','workingFolder')`、
+    /// `callTool(..., cwd)`、`createExec(cwd)` 会把它写进 `agent.session.header.cwd`；
+    /// `dsh-tool-fs` 的 `sessionCwd()` 靠它解析相对路径。缺了它相对路径实测报
+    /// `Cannot read properties of undefined (reading 'cwd')`，绝对路径却能过 —— 所以此前一直没露。
+    /// </summary>
     private static JsonElement CreateJavaScriptToolRequest(
         string extensionId,
         string toolName,
-        JsonElement input)
+        JsonElement input,
+        string? workingFolder)
     {
         var request = new JsonObject
         {
@@ -210,6 +231,11 @@ public static class AgentRuntimeExtensionExecutor
             ["toolName"] = toolName,
             ["input"] = JsonNode.Parse(input.GetRawText()) ?? new JsonObject()
         };
+
+        if (!string.IsNullOrWhiteSpace(workingFolder))
+        {
+            request["cwd"] = workingFolder;
+        }
 
         using var document = JsonDocument.Parse(request.ToJsonString());
         return document.RootElement.Clone();

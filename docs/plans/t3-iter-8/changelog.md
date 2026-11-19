@@ -5,6 +5,20 @@
 
 ---
 
+## 09:3x T-395 / T-396 收尾：已安装页说出「装了但壳没接」的两件事
+
+T-395 判据 1/2 已在真机过了（`__DSE_TRIGGER_SOURCES__` 从 0 到 **2**），差的是判据 3「面板说句实话」。
+
+- **为什么不能在服务里记归属**：`inputTriggers` 是全局单例（插件 A 注册的源，插件 B 的控制器也要看得见），
+  服务自己那份列表没有「这条是谁的」；归属只能在注册那一刻由宿主记。
+- 新增 `lib/plugins/dsh-input-trigger-ledger.ts`（`note` / `entriesOf` / `countOf` / `forget`）；
+  `client-host` 包门面的 `registerSource` 成功后 `note(pluginId, …)`，`fail()` 与 `dispose()` 都 `forget`。
+- 已安装页（`plugin-center-installed.tsx`）插件名旁两个徽标：**「补全源 N · 菜单未接」**（蓝，悬停说清弹层还没做）
+  与 **「N 个座位没实现」**（琐，悬停列座位名）—— 后者顺手把 T-396 §八 留下的面板缺口一并收了，同一行同一机制。
+- 真机：插件弹窗 → 已安装，`dsh-composer-ease` 行读作 `补全源 2 · 菜单未接`。
+- 门禁：`test:dsh-input-triggers` **10/10**（新增账本 2 条）、`test:plugin-client-host` 13/13、
+  `typecheck:web` / `typecheck:test` 0、`check-file-size` 0。
+
 ## 09:2x T-396 卡点定位：`window.React` 一直是 `undefined`
 
 座位、记账、DOM 挂点前两刀都对了，但「主题外观」页里**还是没有**「便捷输入框」那一行。今天的定位：

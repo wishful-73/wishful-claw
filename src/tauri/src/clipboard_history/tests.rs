@@ -224,6 +224,39 @@ use super::policy::PREVIEW_MAX_CHARS;
         assert_eq!(next.accelerators, vec!["Ctrl+Shift+V".to_string()]);
     }
 
+    /// T-409：默认唤起键位是 `Alt+V`（不是主仓那个 `Ctrl+Shift+V`）。
+    #[test]
+    fn default_accelerator_is_alt_v() {
+        let config = Config::default();
+        assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR]);
+        assert_eq!(DEFAULT_ACCELERATOR, "Alt+V");
+    }
+
+    /// T-409：历史默认 `Ctrl+Shift+V` 读盘时拉回 `Alt+V`。
+    #[test]
+    fn legacy_default_accelerator_is_pulled_back() {
+        let mut config = Config::default();
+        config.accelerators = vec![LEGACY_DEFAULT_ACCELERATOR.to_string()];
+        assert!(migrate_default_accelerator(&mut config));
+        assert_eq!(config.accelerators, vec![DEFAULT_ACCELERATOR]);
+    }
+
+    /// T-409：用户自己设的键位（dev 目录里现在就是 `Ctrl+Shift+F9`）一个字符都不碰；
+    /// 已经是 `Alt+V` 的也不算迁移，免得每次启动白写一次盘。
+    #[test]
+    fn custom_and_current_accelerators_are_not_migrated() {
+        for custom in [
+            vec!["Ctrl+Shift+F9".to_string()],
+            vec![DEFAULT_ACCELERATOR.to_string()],
+            vec![LEGACY_DEFAULT_ACCELERATOR.to_string(), "Alt+V".to_string()],
+        ] {
+            let mut config = Config::default();
+            config.accelerators = custom.clone();
+            assert!(!migrate_default_accelerator(&mut config));
+            assert_eq!(config.accelerators, custom);
+        }
+    }
+
     #[test]
     fn entry_serializes_to_renderer_shape() {
         let entries = vec![text_entry("a", "hello", 100)];
@@ -253,7 +286,7 @@ use super::policy::PREVIEW_MAX_CHARS;
         assert_eq!(value["maxDays"], json!(7));
         assert_eq!(value["maxItems"], json!(100));
         assert_eq!(value["hideOnBlur"], json!(true));
-        assert_eq!(value["accelerators"][0], json!("Ctrl+Shift+V"));
+        assert_eq!(value["accelerators"][0], json!(DEFAULT_ACCELERATOR));
     }
 
     // ── 落盘 ──

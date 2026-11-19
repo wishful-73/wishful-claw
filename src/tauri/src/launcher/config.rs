@@ -6,14 +6,15 @@
 //! `.wishful-claw[-dev]`），所以即使文件名相同也不会互相污染 —— 但如果换了名字，
 //! 将来从主仓同步用户配置时会静默读不到，那种问题最难查。
 //!
-//! ## 与 `main_window_config` 的一处**有意的不同**
+//! ## 默认键位（T-409 之后三处统一）
 //!
-//! 这边的 `accelerators` **有默认值 `["Alt+Space"]`**，那边是空数组。
+//! 快速搜索 `Alt+Space`、剪贴板 `Alt+V`、主窗口显示/隐藏 `Alt+B` —— 三处都开箱可按，
+//! 与主仓 `ShortcutsPanel.tsx:255` 的「default Alt+Space」文案一致。
 //!
-//! 理由在主仓的 UI 文案里写着（`ShortcutsPanel.tsx:255`「default Alt+Space」）：
-//! 启动器是「装上就该能按出来」的功能，没默认键位等于没功能；而主窗口的显示/
-//! 隐藏是**额外的**便利，抢了一个全系统唯一的键位去绑一个本来点托盘就能做的事，
-//! 才是真的冒犯。
+//! T-197 曾经把这边迁到 `Alt+Shift+Space`（dev）/ `Ctrl+Alt+Space`（打包版），理由是
+//! `RegisterHotKey` 进程级独占、同机还装着主仓。T-409 按用户要求掉头：本仓已是日常主用，
+//! **按不出来比撞键更难受**，所以默认值统一回 `Alt+Space`，只保留一条「历史默认值 ⇒
+//! Alt+Space」的迁移（见 `migrate_default_accelerator`）。
 //!
 //! 主仓 `loadConfig` 的注释也印证这点：`accelerators.length > 0 ? accelerators :
 //! DEFAULT_CONFIG.accelerators` —— 存盘里写成空数组时会**回落**到默认值。这里照抄，
@@ -77,38 +78,26 @@ pub struct Config {
 /// 启动历史的条数上限。主仓 `ipc.ts:94` 同值。
 pub const HISTORY_LIMIT: usize = 30;
 
-/// **主仓**的默认唤起键位（`config.ts:21`）。
+/// 快速搜索的默认唤起键位（T-409）。
 ///
-/// 本仓**不直接用这个值** —— 它只是迁移判据：配置里恰好是这个值时，说明用户从没改过键，
-/// 可以安全地换成本仓自己的键位。理由见 [`DEV_DEFAULT_ACCELERATOR`]。
-pub const UPSTREAM_DEFAULT_ACCELERATOR: &str = "Alt+Space";
+/// 与主仓 `config.ts:21` 同值，也与设置页文案「默认 Alt+Space」一致。
+pub const DEFAULT_ACCELERATOR: &str = "Alt+Space";
 
-/// 本仓 dev 实例的默认唤起键位（T-197）。
+/// 本仓 dev 实例的历史默认值（T-197 的错开方案，T-409 已废弃）。
 ///
-/// `RegisterHotKey` 是**进程级独占**：正式版 Wishful Claw 先启动占住 `Alt+Space`，
-/// 本仓后启动就永远 `HotKey already registered` —— 用户按 `Alt+Space`
-/// 弹出来的是正式版，看着像「快捷启动没迁过来」。
-///
-/// 所以本仓的键位必须与主仓错开。dev 多要一个 `Shift`，打包版换到 `Ctrl+Alt`
-/// （见 [`PROD_DEFAULT_ACCELERATOR`]）—— 三个实例同时开也各按各的。
-pub const DEV_DEFAULT_ACCELERATOR: &str = "Alt+Shift+Space";
+/// **只作迁移判据**：配置里恰好是这个值时，说明用户从没改过键，可以安全地拉回
+/// [`DEFAULT_ACCELERATOR`]。
+pub const LEGACY_DEV_ACCELERATOR: &str = "Alt+Shift+Space";
 
-/// 本仓打包版的默认唤起键位（T-197）。
-///
-/// 为什么不跟主仓一样用 `Alt+Space`：本仓是**独立产品**（Wishful Work），
-/// 与主仓（Wishful Claw）同时装在一台机器上是常态 —— 尤其是这个仓的开发场景，
-/// 正式版天天在用、本仓的包也要验。两个都绑 `Alt+Space` 必然有一个按不出来。
-///
-/// `Ctrl+Alt+Space` 与 dev 的 `Alt+Shift+Space` 也不冲突，所以
-/// 「正式版 + 本仓打包版 + 本仓 dev」三个全开时互不干扰。
-pub const PROD_DEFAULT_ACCELERATOR: &str = "Ctrl+Alt+Space";
+/// 本仓打包版的历史默认值（T-197 的错开方案，T-409 已废弃）。只作迁移判据。
+pub const LEGACY_PROD_ACCELERATOR: &str = "Ctrl+Alt+Space";
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
             // 主仓 `config.ts:21` 同值。理由见模块头。
-            accelerators: vec!["Alt+Space".to_string()],
+            accelerators: vec![DEFAULT_ACCELERATOR.to_string()],
             custom_apps: Vec::new(),
             launch_history: Vec::new(),
             everything_exe_path: String::new(),
@@ -157,27 +146,26 @@ pub fn save_config(dir: &Path, config: &Config) {
     }
 }
 
-/// 默认键位迁移（T-197）。返回是否真的改了。
+/// 历史默认键位迁移（T-197 → T-409 掉头）。返回是否真的改了。
 ///
-/// 判断条件故意收得很紧，**两条全中才动**：
+/// 判断条件故意收得很紧：`accelerators` **恰好是一条**、且**正好等于**本仓 T-197 写下的
+/// 那两个错开值之一（dev `Alt+Shift+Space` / 打包版 `Ctrl+Alt+Space`）—— 也就是
+/// 「用户从没改过键，只是被旧默认值带着走」。命中就拉回 [`DEFAULT_ACCELERATOR`]。
 ///
-/// 1. `accelerators` **恰好是** `["Alt+Space"]` —— 也就是用户从没改过键（主仓默认值）；
-/// 2. 换成本仓自己的默认值（dev / prod 各一个，见模块常量）。
-///
-/// 第一条是这条迁移能被接受的前提。用户自己配成 `Ctrl+Alt+L` 的，一个字符都不能碰；
-/// 反过来，只判「长度 1」或「包含 Alt+Space」都会误伤（用户可能只留了一个自定义键）。
+/// 用户自己配成 `Ctrl+Alt+L` 的，一个字符都不能碰；反过来，只判「长度 1」或
+/// 「包含 Alt」都会误伤（用户可能只留了一个自定义键）。
 ///
 /// 纯函数、不写盘、不打日志 —— 落盘和留痕由 [`Store::load`] 做，
 /// 这样单测能直接喂 `Config` 验，不用换目录也不用抓日志。
-fn migrate_default_accelerator(config: &mut Config, is_dev: bool) -> bool {
-    if config.accelerators.len() != 1 || config.accelerators[0] != UPSTREAM_DEFAULT_ACCELERATOR {
+fn migrate_default_accelerator(config: &mut Config) -> bool {
+    if config.accelerators.len() != 1 {
         return false;
     }
-    config.accelerators = vec![if is_dev {
-        DEV_DEFAULT_ACCELERATOR.to_string()
-    } else {
-        PROD_DEFAULT_ACCELERATOR.to_string()
-    }];
+    let current = config.accelerators[0].as_str();
+    if current != LEGACY_DEV_ACCELERATOR && current != LEGACY_PROD_ACCELERATOR {
+        return false;
+    }
+    config.accelerators = vec![DEFAULT_ACCELERATOR.to_string()];
     true
 }
 
@@ -324,18 +312,17 @@ pub struct Store {
 impl Store {
     /// 读盘建 Store。
     ///
-    /// `is_dev` 只用来决定**一次**默认键位迁移的目标值（[`DEV_DEFAULT_ACCELERATOR`] /
-    /// [`PROD_DEFAULT_ACCELERATOR`]，T-197）。迁移命中时立刻落盘：本仓的数据目录
+    /// 读盘时顺带跑一次历史默认键位迁移（T-409）。迁移命中时立刻落盘：本仓的数据目录
     /// 与主仓物理隔离，写了不会互相污染；不落盘的话每次启动都重算一遍，
     /// 而 `launcher:get-config` 返回的又是迁移后的值 ——
     /// 「配置显示 A、文件里是 B」这种不一致最难查。
-    pub fn load(dir: &Path, is_dev: bool) -> Self {
+    pub fn load(dir: &Path) -> Self {
         let mut config = load_config(dir);
-        if migrate_default_accelerator(&mut config, is_dev) {
+        if migrate_default_accelerator(&mut config) {
             crate::log::log_from(
                 "launcher",
                 &format!(
-                    "默认键位 {UPSTREAM_DEFAULT_ACCELERATOR} → {}（本仓与主仓错开，T-197）",
+                    "默认键位迁移：T-197 的错开值 → {}（T-409 三处统一）",
                     config.accelerators.first().map(String::as_str).unwrap_or("?")
                 ),
             );

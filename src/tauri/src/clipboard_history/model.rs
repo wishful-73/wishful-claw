@@ -56,7 +56,7 @@ impl Entry {
     }
 }
 
-/// 面板配置。默认值照主仓 `clipboard-enhancer.ts:63-69`。
+/// 面板配置。默认值照主仓 `clipboard-enhancer.ts:63-69`，**唤起键位除外**（T-409）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -73,8 +73,16 @@ impl Default for Config {
             enabled: true,
             max_days: 7,
             max_items: 100,
-            accelerators: vec!["Ctrl+Shift+V".to_string()],
+            // T-409：用户点名要 `Alt+V`（原先照主仓写 `Ctrl+Shift+V`）。
+            // 历史上的那个默认值由 `disk::load_config` 里的迁移拉过来。
+            accelerators: vec![DEFAULT_ACCELERATOR.to_string()],
             hide_on_blur: true,
         }
     }
 }
+
+/// 剪贴板面板的默认唤起键位（T-409）。
+pub const DEFAULT_ACCELERATOR: &str = "Alt+V";
+
+/// 历史默认键位（主仓 `clipboard-enhancer.ts:63-69` 同值）。**只作迁移判据**。
+pub const LEGACY_DEFAULT_ACCELERATOR: &str = "Ctrl+Shift+V";

@@ -410,7 +410,7 @@ function ClipboardEnhancer(): React.JSX.Element {
       {/* Footer */}
       <div className="flex items-center justify-between border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
         <span>{filteredHistory.length} 条记录</span>
-        <span>{config?.accelerators.join(' / ') ?? 'Ctrl+Shift+V'} 唤起</span>
+        <span>{config?.accelerators.join(' / ') ?? 'Alt+V'} 唤起</span>
       </div>
     </div>
   )

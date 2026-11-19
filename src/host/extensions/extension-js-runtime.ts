@@ -33,13 +33,13 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import * as hostCordis from '@deepseek-ai/cordis'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
+import { loadContextClass, type FiberLike } from './extension-cordis-loader'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
-import { provideHostServices } from './extension-service-stubs'
+import { provideHostServices, provideSkillsService } from './extension-service-stubs'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -49,7 +49,6 @@ import {
 export type { ExtensionRuntimeStatus }
 
 const EXTENSIONS_DIR = 'extensions'
-const CORDIS_PACKAGE = '@deepseek-ai/cordis'
 
 /**
  * 收割到的工具。`parameters` 出来时**已经是标准 JSON Schema**
@@ -66,23 +65,7 @@ interface HarvestedTool extends ExtensionRuntimeTool {
   execute?: (args: Record<string, unknown>, exec: unknown) => unknown
 }
 
-/** Cordis 的 fiber 只需要「能关」；state / inject 用于 T-368 的 pending 识别。 */
-interface FiberLike {
-  dispose: () => Promise<void> | void
-  /** 0 = pending（inject 缺服务，等不到就不动），2 = 已生效（实测值）。 */
-  state?: number
-  inject?: unknown
-}
-
-/** 我们只用到 Context 的这两个面，其余一概不碰。 */
-interface ContextLike {
-  provide: (name: string, value: unknown) => void
-  plugin: (mod: unknown, config?: unknown) => Promise<FiberLike>
-}
-
-/**
- * 扩展的运行快照。状态与缺谁的口径在 `extension-runtime-status.ts`，这里只负责装。
- */
+/** 扩展的运行快照。状态与缺谁的口径在 `extension-runtime-status.ts`，这里只负责装。 */
 interface RuntimeState {
   id: string
   /** 清单里的显示名。面板要能用它分组，不然只能看到一串 id。 */
@@ -161,32 +144,6 @@ function reevaluate(state: RuntimeState): void {
   state.error = classified.error
 }
 
-
-/**
- * 取 Cordis 的 `Context` 类：先看扩展自己装没装，没有就用宿主的。
- *
- * T-297 的裁定是「谁的插件谁装 cordis」—— 那对手写扩展成立，对**从市场装的 dsh 插件
- * 不成立**：它根本不认识我们，凭什么替它装宿主运行时？实测 `dsh-composer-ease` 就这样，
- * 目录里没有 `@deepseek-ai/cordis`，于是所有路由一条都起不来（T-407 §一）。
- *
- * 回落安全：`Context` 是个普通类，不靠全局单例也不做 instanceof 校验（T-248 §八 实测），
- * 谁 new 都一样。扩展自带的优先，是为了不抢用户自己装的版本。
- */
-async function loadContextClass(dir: string): Promise<new () => ContextLike> {
-  let cordis: unknown = hostCordis
-  try {
-    const entry = resolveModule(dir, CORDIS_PACKAGE)
-    cordis = await import(pathToFileURL(entry).href)
-  } catch {
-    // 扩展没装：用宿主这份。不报错 —— 这现在是正常路径，不是缺陷。
-  }
-  const Context = (cordis as { Context?: unknown }).Context
-  if (typeof Context !== 'function') {
-    throw new Error(`${CORDIS_PACKAGE} 没有导出 Context`)
-  }
-  return Context as new () => ContextLike
-}
-
 /**
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
  * 每次都重新 import 一遍插件会让「发现能力」变贵。
@@ -258,7 +215,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     : [{ spec: hostEntry, config: manifest.config ?? {} }]
 
   try {
-    const Context = await loadContextClass(dir)
+    const Context = await loadContextClass(dir, resolveModule)
     const ctx = new Context()
     state.fibers.push({
       dispose: () => {
@@ -276,7 +233,13 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       onTool: (definition) => harvested.push(definition as HarvestedTool),
       onSection: (text) => state.sections.push(text)
     })
+    // T-413：`skills` 要 await 加载 vendor 的 `SkillRegistry`，所以单列在名单之后。
+    const skillsMode = await provideSkillsService(ctx)
+    provided.push('skills')
     state.provided = [...provided]
+    logInfo('main', `[extension] ${id} skills 服务：${
+      skillsMode === 'vendor' ? 'vendor SkillRegistry' : '最小桩（vendor 不可用）'
+    }`)
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
     const loadedModules = new Set<string>()

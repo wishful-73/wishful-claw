@@ -33,8 +33,9 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { register } from 'node:module'
+import { register, createRequire } from 'node:module'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
 import { resolveNpmCommand } from './install-runner'
@@ -53,6 +54,30 @@ export function dshHostDir(): string {
 
 export function dshHostNodeModules(): string {
   return join(dshHostDir(), 'node_modules')
+}
+
+/** vendor 顶层是否有这个包（给 `dsh-loader.mjs` 的判据用，导出便于文档对齐）。 */
+export function resolveVendorModule(specifier: string): string | null {
+  const anchor = join(dshHostDir(), '__wishful_dsh_resolve.cjs')
+  try {
+    return createRequire(anchor).resolve(specifier)
+  } catch {
+    return null
+  }
+}
+
+/** 从 vendor 加载一个模块（拿不到就 null，不抛）。 */
+export async function loadVendorModule(
+  specifier: string
+): Promise<Record<string, unknown> | null> {
+  const entry = resolveVendorModule(specifier)
+  if (!entry) return null
+  try {
+    const mod: unknown = await import(pathToFileURL(entry).href)
+    return (mod as Record<string, unknown>) ?? null
+  } catch {
+    return null
+  }
 }
 
 let resolverRegistered = false

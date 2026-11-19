@@ -5,6 +5,28 @@
 
 ---
 
+## 17:15 T-418 落地：卡片单位是插件，不是条目 —— T-403 把单位写错了一级
+
+**一、用户说的。** 「550C 不是一个插件么，怎么外观那里给了那么多卡片给它，理论上是一个卡片」；
+「不能为插件单独去处理，这个地方是统一的处理方式」；「多块也是一个卡片，中间用分隔线」。
+
+**二、错在哪。** T-403 的 `cardEntries` 是**按条目**套壳：`settings.general.item` 上
+550C 注册了 6 条，于是变成 6 张长得一样但各自独立的卡；而 T-401 的锚点本来就是
+「每插件第一条」，一条一卡时只有第一张带锚点，右侧目录因此只认识其中一块。
+同一个错误的两个面。
+
+**三、改法（无插件名判断）。** `SlotOutlet` 在 `cardEntries` 下先按 `pluginId` 分组，
+一组一张卡；组内多条走 `divide-y divide-border/60` + 每块 `py-3`（首块 `pt-0`、末块 `pb-0`），
+单条不加 divide；锚点 id 挂到卡片上，组内条目不再自己包壳（`renderEntry(..., withAnchor=false)`）。
+
+**四、实测（dev，CDP 9334）。** 六块全部命中 `#sec-slot-settings-general-item-3`，
+`children=6`、`class` 含 `divide-y`、卡壳仍是
+`rounded-xl border border-border/60 bg-card/40 p-4`；`typecheck:web` 干净、
+`test:slot-registry` 17/17。`Page.captureScreenshot` 抓图确认：一张卡从「550C 开机动画」
+包到「开机音乐」，块间细分隔线，外框只有一圈。
+
+---
+
 ## 16:58 T-410 第三现场实测：卡住的不是截图，是「等到超时之后给你一张旧图」
 
 **一、用户报的。** 访问不存在的地址 → 让 agent 截图 → 一直卡住 → 过一阵进程消失。

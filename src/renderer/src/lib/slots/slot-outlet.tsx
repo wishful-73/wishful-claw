@@ -248,6 +248,9 @@ export function SlotOutlet({
    * 就显得像「没写完的一页」（用户 11-19 截图）。宽度仍由宿主的内容列决定（`max-w-4xl`），
    * 壳里画什么完全交给插件，宿主不抢标题层。
    *
+   * T-418：卡片单位是**插件**，不是条目 —— 开启后会先按 `pluginId` 分组，一组一张卡，
+   * 组内多条用分隔线切开。T-403 原本一条一卡，550C 插了 6 行就被拆成 6 张卡。
+   *
    * 与 `anchorEntries` 同时开时**合并成同一层 div**：T-401 已经因为多包一层
    * div 把 `composer.input.right` 塌成 1px 出过事故。
    */
@@ -265,8 +268,11 @@ export function SlotOutlet({
    *
    * 内置项（`builtin`）不包边界：它们崩了就是我们的 bug，应该冒到上面那层
    * 显眼的错误页去修；插件项包着，隔离在它自己那一块。
+   *
+   * `withAnchor`：锚点容器是否由这里负责。按插件合卡时外面已经有一层卡片
+   * 拿锚点 id 了，再套一层就是“卡片里又一张卡”。
    */
-  const renderEntry = (entry: SlotEntry, key: string): React.JSX.Element => {
+  const renderEntry = (entry: SlotEntry, key: string, withAnchor = true): React.JSX.Element => {
     const Item = entry.component
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
@@ -286,13 +292,13 @@ export function SlotOutlet({
     )
     // T-401：每个插件的第一条包一层锚点容器（导航要能滚到它）。
     // 其余条目不包 —— 多一层 div 就可能改掉插件自己的 flex/grid 排版。
-    // T-403：设置页再叠一层卡片壳；两种壳合在同一层，不嵌套（见上面注释）。
-    const isAnchor = anchorIds.has(entry.id)
-    const isCard = cardEntries
-    if (!isAnchor && !isCard) return bounded
-    const shellClass = isCard ? `scroll-mt-6 min-w-0 ${SETTINGS_CARD_CLASS}` : 'scroll-mt-6'
+    //
+    // T-418：卡片壳不在这一层套了。一条一卡会把「一个插件提供多块」拆成一堆卡片，
+    // 与内置段落的「一段一卡」也对不上。卡片改到下面按 pluginId 合并后统一给。
+    const isAnchor = withAnchor && anchorIds.has(entry.id)
+    if (!isAnchor) return bounded
     return (
-      <div key={key} id={isAnchor ? slotAnchorId(entry) : undefined} className={shellClass}>
+      <div key={key} id={slotAnchorId(entry)} className="scroll-mt-6">
         {bounded}
       </div>
     )
@@ -306,5 +312,53 @@ export function SlotOutlet({
 
   const list = resolveList(entries)
   if (list.length === 0) return null
-  return <>{list.map((entry) => renderEntry(entry, `${entry.pluginId}:${entry.id}`))}</>
+
+  if (!cardEntries) {
+    return <>{list.map((entry) => renderEntry(entry, `${entry.pluginId}:${entry.id}`))}</>
+  }
+
+  /**
+   * T-418：设置页的卡片单位是**插件**，不是条目。
+   *
+   * 用户 11-19：「550C 不是一个插件么，怎么外观那里给了那么多卡片给它，理论上是一个卡片」
+   * —— 一个插件往座位里插十行，就该是一张卡里十行，中间用分隔线，
+   * 而不是十张卡。这里是**全局规则**，不看插件是谁、不为任何插件特判；
+   * 同名单中相邻的同一 `pluginId` 归一组，不同插件各一张卡。
+   *
+   * 锚点仍在“每个插件第一条”那个位置（`anchorEntryIds`），合卡后正好一插件一锚点。
+   */
+  const groups: Array<{ pluginId: string; entries: SlotEntry[] }> = []
+  for (const entry of list) {
+    const last = groups[groups.length - 1]
+    if (last && last.pluginId === entry.pluginId) last.entries.push(entry)
+    else groups.push({ pluginId: entry.pluginId, entries: [entry] })
+  }
+
+  return (
+    <>
+      {groups.map((group) => {
+        const anchorEntry = group.entries.find((entry) => anchorIds.has(entry.id))
+        const multi = group.entries.length > 1
+        return (
+          <div
+            key={group.pluginId}
+            id={anchorEntry ? slotAnchorId(anchorEntry) : undefined}
+            className={
+              `scroll-mt-6 min-w-0 ${SETTINGS_CARD_CLASS}` +
+              // 多块才画分隔线；单块保持与内置段落完全一致的观感。
+              // 块自己的上下 padding 用 `py-3` 撑开分隔线，首尾两块的贴边 padding 归零，
+              // 这样“单块”与“多块”在卡片边缘的留白都是 p-4，不多不少。
+              (multi
+                ? ' divide-y divide-border/60 [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0'
+                : '')
+            }
+          >
+            {group.entries.map((entry) =>
+              renderEntry(entry, `${entry.pluginId}:${entry.id}`, false)
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
 }

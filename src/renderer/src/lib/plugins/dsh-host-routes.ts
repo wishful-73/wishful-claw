@@ -32,6 +32,15 @@ export type DshHostRouteHandler = (request: {
   init?: RequestInit
 }) => Promise<Response | undefined> | Response | undefined
 
+/**
+ * 插件路由处理器（T-407）：与 `DshHostRouteHandler` 同形，但**不受 `/api/` 前缀限制**。
+ *
+ * 分开两种类型不是为了好看：`/api/*` 是**宿主自己的**地盘（市场契约），
+ * 而 `/<包名>/*` 属于插件，语义只有插件自己知道。混在一个数组里，
+ * 哪天宿主 404 先返回就把插件路由一起埋了。
+ */
+export type DshPluginRouteHandler = DshHostRouteHandler
+
 export interface DshHostFetchOptions {
   /** 不归宿主管的请求交给谁（默认 `globalThis.fetch`）。单测传假的。 */
   fallthrough?: typeof fetch
@@ -85,9 +94,17 @@ function requestUrlOf(input: RequestInfo | URL): string {
  * 拖进这个纯函数文件就等于把单测变成集成测试。启动方 `client-plugin-boot` 装一次。
  */
 let installedHandlers: DshHostRouteHandler[] = []
+/**
+ * 插件私有路由（T-407）：`/<包名>/…`。没装插件时恒空 —— 空时一律透传。
+ */
+let installedPluginHandlers: DshPluginRouteHandler[] = []
 
 export function installDshHostHandlers(handlers: DshHostRouteHandler[]): void {
   installedHandlers = handlers
+}
+
+export function installDshPluginRouteHandlers(handlers: DshPluginRouteHandler[]): void {
+  installedPluginHandlers = handlers
 }
 
 /**
@@ -115,7 +132,15 @@ export function createDshHostFetch(options: DshHostFetchOptions = {}): typeof fe
     if (!isRelativeRequest(raw)) return fallthrough(input, init)
 
     const url = new URL(raw, base)
-    if (!url.pathname.startsWith(DSH_HOST_ROUTE_PREFIX)) return fallthrough(input, init)
+    if (!url.pathname.startsWith(DSH_HOST_ROUTE_PREFIX)) {
+      // T-407：`/api/` 以外也可能是真路由 —— 插件自己的 `/<包名>/…`。
+      // 但没有插件认领时必须**透传**，不能凭空 404：静态资源、页面导航都走这条路。
+      for (const handler of installedPluginHandlers) {
+        const response = await handler({ url, init })
+        if (response) return response
+      }
+      return fallthrough(input, init)
+    }
 
     for (const handler of candidates()) {
       const response = await handler({ url, init })

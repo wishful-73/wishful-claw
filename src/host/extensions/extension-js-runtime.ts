@@ -33,9 +33,12 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import * as hostCordis from '@deepseek-ai/cordis'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
+import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
+import { provideHostServices } from './extension-service-stubs'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -159,6 +162,31 @@ function reevaluate(state: RuntimeState): void {
 
 
 /**
+ * 取 Cordis 的 `Context` 类：先看扩展自己装没装，没有就用宿主的。
+ *
+ * T-297 的裁定是「谁的插件谁装 cordis」—— 那对手写扩展成立，对**从市场装的 dsh 插件
+ * 不成立**：它根本不认识我们，凭什么替它装宿主运行时？实测 `dsh-composer-ease` 就这样，
+ * 目录里没有 `@deepseek-ai/cordis`，于是所有路由一条都起不来（T-407 §一）。
+ *
+ * 回落安全：`Context` 是个普通类，不靠全局单例也不做 instanceof 校验（T-248 §八 实测），
+ * 谁 new 都一样。扩展自带的优先，是为了不抢用户自己装的版本。
+ */
+async function loadContextClass(dir: string): Promise<new () => ContextLike> {
+  let cordis: unknown = hostCordis
+  try {
+    const entry = resolveModule(dir, CORDIS_PACKAGE)
+    cordis = await import(pathToFileURL(entry).href)
+  } catch {
+    // 扩展没装：用宿主这份。不报错 —— 这现在是正常路径，不是缺陷。
+  }
+  const Context = (cordis as { Context?: unknown }).Context
+  if (typeof Context !== 'function') {
+    throw new Error(`${CORDIS_PACKAGE} 没有导出 Context`)
+  }
+  return Context as new () => ContextLike
+}
+
+/**
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
  * 每次都重新 import 一遍插件会让「发现能力」变贵。
  */
@@ -201,19 +229,32 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   }
 
   const cordisTools = manifestTools(manifest).filter((tool) => tool.kind === 'cordis')
-  if (cordisTools.length === 0) {
+  // T-407：市场装的 dsh 插件清单里**没有 `tools`** —— 包只在 package.json 里声明 `main`
+  // （install-runner 把它转写成清单的 `entry`）。它的 host 半同样要起容器：
+  // 路由、服务、后台定时器全在那里，不起就是 `ctx.webServer` 永远空空，
+  // 浏览器半 fetch 自己的路由只能拿到静态兜底（T-407 §一 的实测）。
+  const hostEntry = typeof manifest.entry === 'string' ? manifest.entry.trim() : ''
+  if (cordisTools.length === 0 && !hostEntry) {
     // 纯 UI / 纯 http 扩展不碰 Cordis，没有容器可起，不是错误。
     return state
   }
+  /** 要加载的插件入口：要么是清单声明的 cordis 工具，要么是包自己的 host 半入口。 */
+  const pluginEntries: { spec: string; config: unknown }[] = cordisTools.length > 0
+    ? cordisTools.map((tool) => {
+        const spec =
+          typeof tool.package === 'string' && tool.package.trim()
+            ? tool.package.trim()
+            : hostEntry
+        if (!spec) {
+          throw new Error(`工具 ${String(tool.name)} 既没有 package 也没有扩展级 entry`)
+        }
+        return { spec, config: tool.config ?? manifest.config ?? {} }
+      })
+    : [{ spec: hostEntry, config: manifest.config ?? {} }]
 
   try {
-    const cordisEntry = resolveModule(dir, CORDIS_PACKAGE)
-    const cordis: unknown = await import(pathToFileURL(cordisEntry).href)
-    const Context = (cordis as { Context?: unknown }).Context
-    if (typeof Context !== 'function') {
-      throw new Error(`${CORDIS_PACKAGE} 没有导出 Context`)
-    }
-    const ctx = new (Context as new () => ContextLike)()
+    const Context = await loadContextClass(dir)
+    const ctx = new Context()
     state.fibers.push({
       dispose: () => {
         const disposable = (ctx as { dispose?: () => Promise<void> }).dispose
@@ -222,48 +263,29 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     })
 
     const harvested = state.harvested // 与服务后到时的重扮共用同一个数组
-    // 宿主实际提供的服务名。T-368：cordis 的 inject 缺服务时不报错、只停在 pending，
-    // 所以错误信息要靠这张表算差集 —— 将来加服务（比如裁定点 2 的带沙箱 fs）
-    // 只需在下面 provide 处添一行，报错文案自动跟上，不用维护第二张清单。
-    const provided = ['tools', 'sessionProjections', 'systemPrompt']
+    // 宿主实际提供的服务名。`inject` 缺服务时 cordis 不报错、只停在 pending，
+    // 所以错误信息要靠这张表算差集 —— 加服务只需在 `extension-service-stubs.ts` 添一行，
+    // 报错文案自动跟上，不用维护第二张清单。
+    const provided = provideHostServices(ctx, {
+      extensionId: id,
+      onTool: (definition) => harvested.push(definition as HarvestedTool),
+      onSection: (text) => state.sections.push(text)
+    })
     state.provided = [...provided]
-    ctx.provide('tools', {
-      register: (definition: unknown): (() => void) => {
-        harvested.push(definition as HarvestedTool)
-        return (): void => undefined
-      }
-    })
-    ctx.provide('sessionProjections', {
-      register: (): (() => void) => () => undefined
-    })
-    ctx.provide('systemPrompt', {
-      append: (section: unknown): void => {
-        if (typeof section === 'string' && section.trim()) state.sections.push(section)
-      }
-    })
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
     const loadedModules = new Set<string>()
     // T-385：缺服务不再当场认定失败 —— 服务可能稍后由别的插件提供。
     // 先记账，循环走完再统一分级，不然第一个缺依赖的包会把后面的包一起掐掉。
     const waitingFor: string[] = []
-    for (const tool of cordisTools) {
-      const spec =
-        typeof tool.package === 'string' && tool.package.trim()
-          ? tool.package.trim()
-          : typeof manifest.entry === 'string'
-            ? manifest.entry.trim()
-            : ''
-      if (!spec) {
-        throw new Error(`工具 ${String(tool.name)} 既没有 package 也没有扩展级 entry`)
-      }
+    for (const entry of pluginEntries) {
+      const spec = entry.spec
       if (loadedModules.has(spec)) continue
       loadedModules.add(spec)
 
-      const entry = resolveModule(dir, spec)
-      const mod: unknown = await import(pathToFileURL(entry).href)
-      const config = tool.config ?? manifest.config ?? {}
-      const fiber = await ctx.plugin(mod, config)
+      const modulePath = resolveModule(dir, spec)
+      const mod: unknown = await import(pathToFileURL(modulePath).href)
+      const fiber = await ctx.plugin(mod, entry.config)
       if (fiber && typeof fiber.dispose === 'function') state.fibers.push(fiber)
       // T-368：inject 的服务不齐时 cordis 不抛，`await ctx.plugin()` 正常返回，
       // fiber 停在 pending（实测 state === 0，服务齐全时为 2）。
@@ -284,6 +306,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     }
 
     syncTools(state, harvested)
+    const routeCount = pluginHttpRouteCount(id)
+    if (routeCount > 0) {
+      logInfo('main', `[extension] ${id} host 半注册了 ${routeCount} 条路由`)
+    }
 
     // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。
     // 与 pending 分开报：一个是「缺服务」，一个是「装了但没东西」，用户看到的处置不一样。
@@ -293,7 +319,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       waitingFor,
       provided,
       loadedPackages: [...loadedModules],
-      toolCount: state.tools.size
+      toolCount: state.tools.size,
+      routeCount
     })
     state.status = classified.status
     state.waitingFor = [...new Set(waitingFor)]
@@ -404,6 +431,8 @@ export async function reload(id: string): Promise<ExtensionRuntimeTool[]> {
         // 关不掉就记着，别让一次重载失败拖垮整个 sidecar。
       }
     }
+    // T-407：路由表按 id 分桶，重载时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
+    disposePluginHttpRoutes(id)
     runtimes.delete(id)
   }
   return listTools(id)
@@ -458,6 +487,7 @@ export async function disposeAllExtensions(): Promise<void> {
         // 同上：退出路径上不再制造二次异常。
       }
     }
+    disposePluginHttpRoutes(id)
     runtimes.delete(id)
   }
 }

@@ -18,7 +18,11 @@ import * as React from 'react'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
 import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
 import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
-import { installDshHostHandlers } from '@renderer/lib/plugins/dsh-host-routes'
+import {
+  installDshHostHandlers,
+  installDshPluginRouteHandlers,
+  type DshPluginRouteHandler
+} from '@renderer/lib/plugins/dsh-host-routes'
 import { overrideTokens } from '@renderer/lib/theme/runtime'
 import { initExtensionStore, useExtensionStore } from '@renderer/stores/extension-store'
 import { fetchDshMarket } from './dsh-market'
@@ -32,6 +36,65 @@ import { capabilitySnapshot } from './plugin-capability'
 
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
 const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
+
+/**
+ * T-407 刀 1：把 `/<包名>/…` 的 `fetch` 转给插件的 host 半。
+ *
+ * ## 为什么先查「第一段是不是已装扩展 id」
+ *
+ * 不查就变成「所有相对路径都发一条 IPC」—— 静态资源、页面导航、图片全走一遍，
+ * 而它们本来全是透传。查一下只是内存比对的代价，而且能保证不误拦。
+ *
+ * ## 三种回答怎么处理
+ *
+ * - 命中 → 原样封成 `Response`（插件自己拼的 JSON，我们不解析）；
+ * - `notFound` → 返回 `undefined` 让**原请求透传** —— 插件没注册这条路由，
+ *   可能就是它自己的静态文件；
+ * - `unavailable` → 503 + 人话。这里必须开口，不能回空数组：
+ *   空数据会让插件「安安静静地什么也没有」，跟「装了但坏了」看起来一模一样。
+ */
+function createPluginRouteHandler(): DshPluginRouteHandler {
+  return async ({ url, init }) => {
+    const method = (init?.method ?? 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') return undefined
+
+    const first = url.pathname.replace(/^\/+/, '').split('/')[0]
+    if (!first) return undefined
+    const installed = useExtensionStore.getState().extensions
+    if (!installed.some((extension) => extension.id === first)) return undefined
+
+    const answer = (await ipcClient.invoke('extension-js/http', {
+      extensionId: first,
+      method,
+      url: `${url.pathname}${url.search}`
+    })) as
+      | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string }
+      | { notFound?: boolean }
+      | { unavailable?: boolean; error?: string }
+      | undefined
+
+    if (!answer) return undefined
+    if ('notFound' in answer && answer.notFound) return undefined
+    if ('unavailable' in answer && answer.unavailable) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error: `${first} 的服务端半没有跑起来：${answer.error ?? '未知原因'}`
+        }),
+        { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } }
+      )
+    }
+
+    const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200
+    return new Response(('body' in answer ? answer.body : '') ?? '', {
+      status,
+      headers:
+        'headers' in answer && answer.headers
+          ? answer.headers
+          : { 'content-type': 'application/json; charset=utf-8' }
+    })
+  }
+}
 
 function newRequestId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -185,6 +248,10 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
       }
     })
   )
+
+  // T-407 刀 1：插件私有路由（`/<包名>/…`）的转接。
+  // 与上面那层并存：`/api/*` 归宿主管，其余只有插件认领时才拦。
+  installDshPluginRouteHandlers([createPluginRouteHandler()])
 
   const fetchBundle =
     options.fetchBundle ??

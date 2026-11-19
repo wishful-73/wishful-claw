@@ -138,6 +138,7 @@
     "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs"
   },
   "dependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
     "@jitsi/robotjs": "^0.6.24",
     "@larksuiteoapi/node-sdk": "^1.72.0",
     "@modelcontextprotocol/sdk": "^1.29.0",

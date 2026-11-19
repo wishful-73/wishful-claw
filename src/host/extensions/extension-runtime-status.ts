@@ -55,6 +55,8 @@ export function resolveRuntimeStatus(input: {
   provided: readonly string[]
   loadedPackages: readonly string[]
   toolCount: number
+  /** T-407：只注册了 HTTP 路由、没有工具的 host 半，不算「装了没东西」。 */
+  routeCount?: number
 }): { status: ExtensionRuntimeStatus; error: string | null } {
   if (input.failure) return { status: 'failed', error: input.failure }
   if (input.waitingFor.length > 0) {
@@ -64,7 +66,7 @@ export function resolveRuntimeStatus(input: {
       error: `插件 ${input.loadedPackages.join(', ')} 依赖未提供的服务：${waiting.join(', ')}（宿主只提供 ${input.provided.join('/')}）`
     }
   }
-  if (input.toolCount === 0) {
+  if (input.toolCount === 0 && (input.routeCount ?? 0) === 0) {
     return {
       status: 'failed',
       error: `插件 ${input.loadedPackages.join(', ')} 加载成功但没注册任何工具`

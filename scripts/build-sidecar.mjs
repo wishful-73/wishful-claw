@@ -114,6 +114,32 @@ const OPTIONAL_NATIVE_EXTERNAL = new Set([
   'pseudoterminal'
 ])
 
+/**
+ * 原生 `.node` 绑定：一律 stub 掉，而不是报“no loader”。
+ *
+ * **2026-11-19（T-407）**：`npm i @deepseek-ai/cordis` 重装了一遍 `node_modules`，
+ * ssh2 的可选原生加速 `lib/protocol/crypto/build/Release/sshcrypto.node` 被重编出来，
+ * esbuild 当场拒绝：`No loader is configured for ".node" files`，sidecar 一行也建不出来。
+ *
+ * 这个绑定本来就可选 —— `crypto.js:22` 是 `let binding;` + `try { binding = require(...) } catch {}`，
+ * 丢了只是不解 AES-GCM 硬件加速。因为 `format: 'esm'`，external 会被提成顶层 import，
+ * 整个 bundle 加载就挂了；所以改成 stub 一个**模块顶层抛错**的模块，把异常留在
+ * 上游自己那个 try/catch 里，与文件不存在的效果一致。
+ */
+const nativeBindingStub = {
+  name: 'native-binding-stub',
+  setup(build) {
+    build.onResolve({ filter: /\.node$/ }, (args) => ({
+      path: args.path,
+      namespace: 'native-binding-stub'
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'native-binding-stub' }, () => ({
+      contents: "throw new Error('native .node binding not bundled')",
+      loader: 'js'
+    }))
+  }
+}
+
 const externalPlugin = {
   name: 'external-node-modules',
   setup(build) {
@@ -167,7 +193,7 @@ async function main() {
         'const __dirname = __dn(__filename)'
       ].join('\n')
     },
-    plugins: [nativeWorkerAlias, windowIpcAlias, externalPlugin],
+    plugins: [nativeWorkerAlias, windowIpcAlias, nativeBindingStub, externalPlugin],
     logLevel: 'info',
     metafile: true
   })

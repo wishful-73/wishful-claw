@@ -1,0 +1,258 @@
+/**
+ * T-407 刀 1：插件 host 半注册的 HTTP 路由 —— 收口 + 分发。
+ *
+ * ## 为什么必须有这一层
+ *
+ * `dsh-composer-ease` 的浏览器半这样取候选：
+ *
+ * ```js
+ * fetch('/dsh-composer-ease/words?prefix=…')
+ * ```
+ *
+ * 那条路由在 dsh 里由插件**自己的 host 半**注册（`ctx.webServer.register({ path, handler })`）。
+ * 我们只跑浏览器半时，这个相对路径落到静态兜底 —— **200 + index.html**，
+ * 插件 `response.json()` 抛错、`.catch(() => [])` 吞掉，菜单一行都没有。
+ * 这就是 T-393 判过的「静默失败」，坏点在路由层。
+ *
+ * ## 契约照抄 dsh，不自己发明
+ *
+ * 插件写的是 `{ kind: 'exact' | 'prefix', path: '/pkg/xxx', handler(req, res) }`，
+ * handler 拿 Node 的 `(req, res)`。所以这里**合成**一对最小的 req / res 给它用，
+ * 而不是把插件的 handler 改写成我们的形状 —— 改一次，上游一升级就漂。
+ *
+ * `req` 只合成插件真会读的四个面：`method` / `url` / `headers` / `socket`。
+ * 其中 `host` 必须是环回名：composer-ease 的 `isTrusted()` 会**拒绝**非本机来源
+ * （见它的 `lib/index.js:isTrusted`），伪造一个 `example.com` 只会拿到 403。
+ *
+ * ## 路由表按扩展 id 分桶
+ *
+ * 卸载 / 重载时按 id 一把清掉，不留孤儿 handler 指向已 dispose 的容器闭包。
+ */
+
+import { logInfo } from '../lib/logger'
+
+/** dsh 的 `webServer.register` 入参（只认这两类 kind，与上游一致）。 */
+export interface PluginHttpRoute {
+  kind?: 'exact' | 'prefix'
+  path: string
+  handler: (req: PluginHttpRequest, res: PluginHttpResponse) => unknown
+}
+
+/** 给插件 handler 的合成请求。故意只给这几个面 —— 给多了就得维护一个假 http 服务器。 */
+export interface PluginHttpRequest {
+  method: string
+  url: string
+  headers: Record<string, string | undefined>
+  socket: { remoteAddress: string; remotePort: number }
+}
+
+/** 给插件 handler 的合成响应。 */
+export interface PluginHttpResponse {
+  statusCode: number
+  headers: Record<string, string>
+  /** 已写出的正文。插件调 `res.end(body)` 或多次 `res.write` 都落在这里。 */
+  body: string
+  finished: boolean
+  headersSent: boolean
+  writeHead: (code: number, headers?: Record<string, string>) => void
+  setHeader: (name: string, value: string) => void
+  write: (chunk: string) => boolean
+  end: (chunk?: string) => void
+}
+
+/** 一次分发的结论。`status` 恒有值，失败也如实回状态码 —— 不静默。 */
+export interface PluginHttpResult {
+  status: number
+  headers: Record<string, string>
+  body: string
+  /** 命中的路由（诊断用）。未命中为 undefined。 */
+  route?: string
+  error?: string
+}
+
+const routes = new Map<string, PluginHttpRoute[]>()
+
+/** handler 最多跑这么久。插件的 handler 是同步读盘的活，5s 已经很宽。 */
+const HANDLER_TIMEOUT_MS = 5000
+
+export function registerPluginHttpRoute(extensionId: string, route: PluginHttpRoute): () => void {
+  const list = routes.get(extensionId) ?? []
+  list.push(route)
+  routes.set(extensionId, list)
+  logInfo('main', `[extension] ${extensionId} 注册路由 ${route.kind ?? 'exact'} ${route.path}`)
+  return (): void => {
+    const current = routes.get(extensionId)
+    if (!current) return
+    const index = current.indexOf(route)
+    if (index >= 0) current.splice(index, 1)
+  }
+}
+
+/** 卸载 / 重载时按 id 清空，避免 handler 指着已经 dispose 的容器闭包。 */
+export function disposePluginHttpRoutes(extensionId: string): void {
+  routes.delete(extensionId)
+}
+
+/** 某个扩展注册了几条（面板与探针读它判断「host 半到底起没起」）。 */
+export function pluginHttpRouteCount(extensionId: string): number {
+  return routes.get(extensionId)?.length ?? 0
+}
+
+/** 已注册路由的只读快照（诊断用，不含 handler）。 */
+export function listPluginHttpRoutes(): { extensionId: string; kind: string; path: string }[] {
+  const out: { extensionId: string; kind: string; path: string }[] = []
+  for (const [extensionId, list] of routes) {
+    for (const route of list) out.push({ extensionId, kind: route.kind ?? 'exact', path: route.path })
+  }
+  return out
+}
+
+/**
+ * 一条路径算不算某条路由。
+ *
+ * 与 dsh 一致：`exact` 要全等；`prefix` 要「等于前缀或以 `前缀/` 开头」——
+ * 光 `startsWith` 会让 `/pkg/wordsx` 命中 `/pkg/words`。
+ */
+function matches(route: PluginHttpRoute, pathname: string): boolean {
+  if ((route.kind ?? 'exact') === 'exact') return pathname === route.path
+  return pathname === route.path || pathname.startsWith(`${route.path.replace(/\/$/, '')}/`)
+}
+
+/**
+ * 挑路由：`exact` 优先于 `prefix`，同类取最长。
+ *
+ * 「最长优先」不是洁癖：插件常同时注册 `/<name>/words` 与 `/<name>/`，
+ * 按注册顺序取第一个会把精确路由埋掉。
+ */
+function pickRoute(list: PluginHttpRoute[], pathname: string): PluginHttpRoute | undefined {
+  const hit = list.filter((route) => matches(route, pathname))
+  if (hit.length === 0) return undefined
+  hit.sort((a, b) => {
+    const kindA = (a.kind ?? 'exact') === 'exact' ? 0 : 1
+    const kindB = (b.kind ?? 'exact') === 'exact' ? 0 : 1
+    if (kindA !== kindB) return kindA - kindB
+    return b.path.length - a.path.length
+  })
+  return hit[0]
+}
+
+function createResponse(): PluginHttpResponse {
+  const res: PluginHttpResponse = {
+    statusCode: 200,
+    headers: {},
+    body: '',
+    finished: false,
+    headersSent: false,
+    writeHead: (code, headers) => {
+      res.statusCode = code
+      res.headersSent = true
+      if (headers) for (const [key, value] of Object.entries(headers)) res.headers[key.toLowerCase()] = value
+    },
+    setHeader: (name, value) => {
+      res.headers[name.toLowerCase()] = value
+    },
+    write: (chunk) => {
+      res.body += chunk
+      return true
+    },
+    end: (chunk) => {
+      if (chunk !== undefined) res.body += chunk
+      res.finished = true
+    }
+  }
+  return res
+}
+
+function createRequest(method: string, url: string, headers: Record<string, string>): PluginHttpRequest {
+  return {
+    method: method.toUpperCase(),
+    url,
+    headers: { ...headers, host: '127.0.0.1' },
+    socket: { remoteAddress: '127.0.0.1', remotePort: 0 }
+  }
+}
+
+async function runHandler(
+  route: PluginHttpRoute,
+  req: PluginHttpRequest
+): Promise<PluginHttpResult> {
+  const res = createResponse()
+  try {
+    const outcome = route.handler(req, res)
+    if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
+      let timer: NodeJS.Timeout | undefined
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), HANDLER_TIMEOUT_MS)
+      })
+      const settled = await Promise.race([
+        (outcome as Promise<unknown>).then(() => 'done' as const),
+        timeout
+      ])
+      if (timer) clearTimeout(timer)
+      if (settled === 'timeout') {
+        return {
+          status: 504,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ error: `插件路由 ${route.path} 超过 ${HANDLER_TIMEOUT_MS}ms 没有回应` }),
+          route: route.path,
+          error: 'timeout'
+        }
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      status: 500,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ error: `插件路由 ${route.path} 抛错：${message}` }),
+      route: route.path,
+      error: message
+    }
+  }
+
+  return {
+    status: res.statusCode,
+    headers: res.headers,
+    body: res.body,
+    route: route.path
+  }
+}
+
+/**
+ * 分发。`extensionId` 给定时只查这一个扩展；不给时查**已注册过的全部**。
+ *
+ * 不传 id 的场景：`fetch('/dsh-composer-ease/words')` 的第一段是包名，通常等于扩展 id，
+ * 但不保证（scoped 包、用户手改目录名）。所以调用方先按第一段试，未命中再全局兜一次。
+ */
+export async function dispatchPluginHttp(options: {
+  extensionId?: string
+  method: string
+  url: string
+  headers?: Record<string, string>
+}): Promise<PluginHttpResult> {
+  const pathname = (() => {
+    try {
+      return new URL(options.url, 'http://127.0.0.1').pathname
+    } catch {
+      return options.url
+    }
+  })()
+
+  const buckets = options.extensionId
+    ? [[options.extensionId, routes.get(options.extensionId) ?? []] as const]
+    : [...routes.entries()]
+
+  for (const [extensionId, list] of buckets) {
+    const route = pickRoute(list, pathname)
+    if (!route) continue
+    logInfo('main', `[extension] ${extensionId} 处理 ${options.method.toUpperCase()} ${pathname}`)
+    return runHandler(route, createRequest(options.method, options.url, options.headers ?? {}))
+  }
+
+  return {
+    status: 404,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({ error: `没有插件认领 ${pathname}` }),
+    error: 'no-route'
+  }
+}

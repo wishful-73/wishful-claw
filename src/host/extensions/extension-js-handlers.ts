@@ -20,6 +20,7 @@ import {
   reload,
   runtimeName
 } from './extension-js-runtime'
+import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
 
 /** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -167,5 +168,57 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     } catch (error) {
       return { success: false, error: errorMessage(error) }
     }
-  }
+  },
+
+  /**
+   * T-407 刀 1：把插件浏览器半的 `fetch('/<包名>/…')` 真正发给它的 host 半。
+   *
+   * `extensionId` 可省：省略时按路径第一段对不上就全局扫一遍已注册路由。
+   * 三种结局分开报，一个都不许伪装：
+   * - 命中 → `{ status, headers, body }`，body 原样回（插件自己拼的 JSON）；
+   * - 没插件认领 → `notFound: true`，调用方据此**让原请求透传**（不能凭空 404 把静态资源也掐了）；
+   * - host 半起不来 → `unavailable: true` + 原因，调用方回 503 人话。
+   */
+  'extension-js/http': async (params) => {
+    const record = asRecord(params)
+    const url = readString(record, 'url')
+    if (!url) return { success: false, error: '缺 url' }
+    const method = readString(record, 'method') || 'GET'
+    const headers = asRecord(record.headers) as Record<string, string>
+    let extensionId = readString(record, 'extensionId', 'id', 'extension')
+
+    // 第一段就是扩展 id 的常见情况（包名 = 目录名）：先懒加载它，
+    // 否则「插件还没被列表过」时路由表是空的，会误报 404。
+    if (!extensionId) {
+      const first = url.replace(/^[/]+/, '').split(/[/?#]/)[0]
+      if (first && installedExtensionIds().includes(first)) extensionId = first
+    }
+
+    try {
+      if (extensionId) {
+        const state = await ensureRuntime(extensionId)
+        if (state.error) {
+          return { success: false, unavailable: true, extensionId, error: state.error }
+        }
+      }
+      const result = await dispatchPluginHttp({ extensionId, method, url, headers })
+      if (result.status === 404 && result.error === 'no-route') {
+        return { success: true, extensionId: extensionId || null, notFound: true }
+      }
+      return {
+        success: result.status < 400,
+        status: result.status,
+        headers: result.headers,
+        body: result.body,
+        route: result.route,
+        extensionId: extensionId || null,
+        ...(result.error === undefined ? {} : { error: result.error })
+      }
+    } catch (error) {
+      return { success: false, extensionId: extensionId || null, error: errorMessage(error) }
+    }
+  },
+
+  /** 诊断：哪些扩展注册了哪些路由（插件面板 / 探针用）。 */
+  'extension-js/routes': async () => ({ success: true, routes: listPluginHttpRoutes() })
 }

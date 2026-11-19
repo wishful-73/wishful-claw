@@ -61,6 +61,15 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   ctx.provide('systemPrompt', {
     append: (section: unknown): void => {
       if (typeof section === 'string' && section.trim()) hooks.onSection(section)
+    },
+    // T-414：`section({ name, order, text })` 是 dsh 的**主力**接口（`tool-fs` 用它注册了
+    // 3 段），只有 `append` 会直接 `TypeError: ctx.systemPrompt.section is not a function`
+    // 把插件卡在 apply 里（T-248 §8.5 坑 3 已记，本次又撞一次）。
+    // 消费侧同 `append`：片段进 `state.sections`，由 T-367 接到请求。
+    section: (value: unknown): void => {
+      const candidate = value as { text?: unknown } | null
+      const text = typeof candidate?.text === 'string' ? candidate.text : null
+      if (text && text.trim()) hooks.onSection(text)
     }
   })
 
@@ -87,6 +96,31 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   })
 
   return [...HOST_PROVIDED_SERVICES]
+}
+
+/**
+ * 挂上 `fs` 服务（T-414）。
+ *
+ * 不手写 11 个方法：`@deepseek-ai/dsh-fs-local` 的 `LocalFileSystem` 就是官方本地后端
+ * （`FileSystem extends Service`，构造里 `super(ctx, 'fs')`），`ctx.plugin()` 一挂就有，
+ * 行为与 dsh 自己跑时逐字节一致（版本号语义、原子写、`FS_STALE_VERSION`、errno 分类）。
+ *
+ * 没有桩：造一个假的 `ctx.fs` 只会让 `dsh-fs` 转 green 然后一读就炸，
+ * 比一直显示「等 fs」更坏（同 T-368 的裁定）。
+ */
+export async function provideFsService(ctx: ContextPluginLike): Promise<'vendor' | 'none'> {
+  try {
+    const mod = await loadVendorModule('@deepseek-ai/dsh-fs-local')
+    const backend = mod?.LocalFileSystem ?? mod?.default
+    if (typeof backend === 'function' && typeof ctx.plugin === 'function') {
+      await ctx.plugin(backend, {})
+      return 'vendor'
+    }
+  } catch (error) {
+    // 服务已由别人 provide 时 cordis 自己会报；这里不吞错，留痕便于定位。
+    process.stderr.write(`[extension] fs 服务挂载失败：${String(error)}\n`)
+  }
+  return 'none'
 }
 
 /** 插件拿到的 provider 控制柄（dsh 的形状：`{ signal, invalidate }`）。 */

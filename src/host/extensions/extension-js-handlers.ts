@@ -141,7 +141,12 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     }
 
     try {
-      const outcome = await callTool(targetId, toolName, args)
+      const outcome = await callTool(
+        targetId,
+        toolName,
+        args,
+        readString(record, 'cwd', 'workingDirectory', 'workingFolder')
+      )
       // `content` 是给 worker 的 `AgentRuntimeExtensionExecutor` 读的：
       // 它只认 `JsonHelpers.GetString(response, "content")`，看不见 `result`。
       // 两条路（`extension__*` 与 `use_capability`）共用这一条 handler，

@@ -39,7 +39,7 @@ import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
 import { loadContextClass, type FiberLike } from './extension-cordis-loader'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
-import { provideHostServices, provideSkillsService } from './extension-service-stubs'
+import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -240,6 +240,13 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     logInfo('main', `[extension] ${id} skills 服务：${
       skillsMode === 'vendor' ? 'vendor SkillRegistry' : '最小桩（vendor 不可用）'
     }`)
+    // T-414：`fs` 用 vendor 的 LocalFileSystem（无桩 —— 假的 fs 比没有更坏）。
+    const fsMode = await provideFsService(ctx)
+    if (fsMode === 'vendor') provided.push('fs')
+    state.provided = [...provided]
+    process.stderr.write(
+      `[extension] ${id} fs 服务：${fsMode === 'vendor' ? 'vendor LocalFileSystem' : '不可用（依赖 fs 的插件会继续等）'}\n`
+    )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
     const loadedModules = new Set<string>()
@@ -362,7 +369,8 @@ export async function promptSections(
 export async function callTool(
   id: string,
   toolName: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  cwd?: string
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
   const state = await ensureRuntime(id)
   if (state.error) return { success: false, error: state.error }
@@ -374,7 +382,7 @@ export async function callTool(
     return { success: false, error: `工具 ${toolName} 没有 execute` }
   }
   try {
-    const result = await tool.execute(args, createExec())
+    const result = await tool.execute(args, createExec(cwd))
     return { success: true, result }
   } catch (error) {
     return { success: false, error: errorMessage(error) }

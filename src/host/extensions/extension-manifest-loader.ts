@@ -63,11 +63,17 @@ export function manifestTools(manifest: Record<string, unknown>): Record<string,
  *
  * `signal` 给一个永不取消的信号：dsh 的 `execute` 普遍 `exec.signal` 传给下游，
  * 缺了会 TypeError。真正的取消要等我们把壳的 abort 接进来，届时在这里换成真信号。
+ *
+ * `agent.session.header.cwd` **不是可选项**（T-248 §8.5 坑 4）：`dsh-tool-fs` 的
+ * `sessionCwd()` 读 `exec.agent?.session.header.cwd`，缺了会静默拿 `undefined`，
+ * 实测报成 `Cannot read properties of undefined (reading 'cwd')`。缺省用宿主进程 cwd，
+ * 调用方可传会话工作目录覆盖。
  */
-export function createExec(): unknown {
+export function createExec(cwd?: string): unknown {
   return {
     agent: {
       session: {
+        header: { cwd: cwd ?? process.cwd() },
         // 写进空气 —— 见 runtime 文件头「桩的边界」。
         append: (): void => undefined
       }

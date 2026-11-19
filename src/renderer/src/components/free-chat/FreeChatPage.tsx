@@ -32,6 +32,10 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   const sites = useSettingsStore((s) => s.freeChatSites)
   // T-406：选项卡栏可收起 —— 那排 tab 常驻占 36px，看着像系统栏而不像内容。
   const tabsCollapsed = useSettingsStore((s) => s.freeChatTabsCollapsed)
+  // T-406 续：收起后鼠标移上那条 8px 细线就临时展开看一眼，移开就收回。
+  // 刻意不走 store —— 这是「看一眼」，不该改用户「我要收起」的偏好，也不该落盘。
+  const [tabsHoverPreview, setTabsHoverPreview] = useState(false)
+  const showTabs = !tabsCollapsed || tabsHoverPreview
 
   const [tabs, setTabs] = useState<FreeChatTabs>(() => {
     const availableIds = sites.map((site) => site.id)
@@ -117,12 +121,17 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。
-          T-406：整条可收起，收起后只剩 8px 细条 —— 点它展开。
-          细条高度写死，不做 hover 长高（那会让下面内容跳，老大对跳动很敏感）。 */}
-      {tabsCollapsed && (
+          T-406：整条可收起，收起后只剩 8px 细条 —— 点它展开；鼠标移进去也能临时展开预览。
+          细条本身不做高度过渡（内容会跟着跳，老大对跳动很敏感），预览是整条换掉，不是长高。 */}
+      <div className="shrink-0" onMouseLeave={() => setTabsHoverPreview(false)}>
+      {!showTabs && (
         <button
           type="button"
-          onClick={() => setTabsCollapsed(false)}
+          onClick={() => {
+            setTabsCollapsed(false)
+            setTabsHoverPreview(false)
+          }}
+          onMouseEnter={() => setTabsHoverPreview(true)}
           title={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
           aria-label={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
           className="group relative flex h-2 w-full shrink-0 items-center justify-center border-b bg-background transition-colors hover:bg-accent/60"
@@ -131,7 +140,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
         </button>
       )}
 
-      {!tabsCollapsed && (
+      {showTabs && (
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
         {/* standalone（T-402 独立窗口）：这扇窗自带系统关闭按钮，
             「返回」在这里没有去处 —— 它原本的语义是「回到聊天页」。 */}
@@ -219,7 +228,10 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
 
         <button
           type="button"
-          onClick={() => setTabsCollapsed(true)}
+          onClick={() => {
+            setTabsCollapsed(true)
+            setTabsHoverPreview(false)
+          }}
           title={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
           aria-label={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -228,6 +240,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
         </button>
       </div>
       )}
+      </div>
 
       <div className="relative min-h-0 flex-1 bg-background">
         {/* 每个已打开的站点一个常驻 webview；非当前的只是不绘制，不销毁。 */}

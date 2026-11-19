@@ -5,7 +5,36 @@
 
 ---
 
-## 19:35 T-415 落地：模型真的调得动 dsh 工具了 —— manifest 未命中就去问宿主真账
+## 19:50 T-416 落地：`import()` 回来的是 namespace，不是插件 —— 一个包的失败暴露的是调用面的通病
+
+**一、症状。** 每次启动都有一行 `client-resume-button 加载失败: invalid plugin, expect
+function or object with an "apply" method, received object`，而其它插件都 ready。
+
+**二、看包才知道不是包的错。** 它 `lib/index.js` 尾部是
+`export default ClientResumeButtonService`（`class extends TypertRemoteService`）。
+我们 `await import(pathToFileURL(...))` 拿到的是 **ESM namespace**
+（`{ default, Config, …命名导出 }`），整个塞给 `ctx.plugin()` —— cordis 只认函数或带
+`apply` 的对象。所有写 `export default class Xxx extends Service` 的 dsh 插件都会这样挂，
+只是先撞上的是它。
+
+**三、修法。** `extension-cordis-loader.ts` 加 `pickPluginModule(mod)`：函数 > 自身 `apply`
+> `default`（函数或带 apply），四档都不中就原样返回，让 cordis 报它自己的错。
+不搬 `Config` —— cordis 自己从插件对象取，`Service` 子类的 static 跟着 `default` 走。
+
+**四、验证（dev 真机）。**
+
+| 判据 | 结果 |
+|---|---|
+| 1 不再报 invalid plugin | ✅ 日志消失 |
+| 2 变成如实状态 | ✅ `waiting \| 依赖未提供的服务：agents（宿主只提供 tools/sessionProjections/systemPrompt/webServer/commands/skills/fs）` |
+| 3 已有插件不回退 | ✅ 七个 ready（market / dsh-fs / dsh-todo / dsh-550c-boot / dsh-composer-ease / demo-panel / http-legacy），`toolCount` 仍 5 |
+| 4 门禁 | ✅ typecheck + 500 行门禁 + ci:checks 103/103 |
+
+**五、下一个洞自己浮出来了：`agents` 服务。** 但不给空壳 —— 假 agent 注册表比没有更坏，
+与 T-414 拒假 `fs` 同一条裁定。另：`linxin666-dsh-client-ui-session-id` 仍是
+`failed \| 加载成功但没注册任何工具`，它只有浏览器半，是「纯 UI 插件被当服务端插件判失败」的
+分类问题，与本题同源不同刀。
+
 
 **一、卡点一句话：工具能看见，调不动。** T-414 之后 `list-tools` 里明明有
 `dsh-fs:read`/`write`/`edit`，`use_capability` 也把它们列成 `extension-tool:dsh-fs/read`；

@@ -5,6 +5,43 @@
 
 ---
 
+## 14:15 T-410 内置浏览器「收起右栏 → 截图 → 后端全灭」：先落四件探针，不动行为代码
+
+用户 13:58 报的同事真机事故：内置浏览器开页面 → 收起右侧面板 → 调浏览器截图 →
+**所有后端进程都没了，只剩壳**。
+
+先把事实链摸清（写进 [requirements/T-410.md](requirements/T-410.md) §二）：
+
+- `shim/api-shim.js:1330` `__syncPaneFromLayout` 用 `getBoundingClientRect()` 直接算几何，
+  右栏收起 ⇒ `width/height` 归零 ⇒ 壳收到 `pane:set-bounds {0,0}` + `pane:set-visible false`；
+- `pane.rs:88` 原样 `wv.set_size(LogicalSize::new(0.0, 0.0))`，**没有下限，也不记日志**
+  （对比：建窗那条路 shim `:1355` 是知道零尺寸会出事、用 `FALLBACK_PANE_*` 兜底的）；
+- 之后 `browser-native-ui.ts:375` → `capturePage()` → `pane:capture` →
+  `cdp.rs:246 capture_png` 的 `Page.captureScreenshot` 就发生在 0×0 且 hidden 的 WebView 上。
+
+三个候选根因（R1 零尺寸打崩 browser 进程 / R2 `call_cdp` 等不到回执把主线程堵死 /
+R3 unmount 与截图撞车）**一个都还没被证据排除**，所以这一刀只加观测：
+
+- **P0** `scripts/probes/pane-shot-crash-forensics.ps1`：事件日志（Application Error / WER，
+  唯一带退出码和故障模块的来源）+ 壳日志窗口内 `[crash]/[pane]/[worker]/[sidecar]` 行 +
+  进程树。`context compression DIAG` 刷屏行计数静音。
+- **P1** `scripts/probes/proc-survive-watch.ps1`：250ms 全进程快照看门狗，只认「从壳 pid 往下」
+  的父链（`In-Tree`）—— 「有爹」不等于「是我们的娃」，不然会把整机 279 个系统进程都算进来
+  （第一版就踩了这个坑）。
+- **P2** 壳侧打点（`pane.rs`）：`set-bounds` 零尺寸留痕、`set-visible` 全记（次数很少）、
+  `capture` 前后各一行（尺寸 + 耗时 + 图大小）。**不加守卫** —— 零尺寸照截，行为一字不改。
+- **P3** `scripts/probes/pane-shot-collapsed.mjs`：CDP 重放四步，N 轮统计
+  `ok / shot-timeout / disconnect / empty`，`--restore` 做「不收起」对照组。
+
+两个 `.ps1` 刻意纯 ASCII：PowerShell 5.1 读无 BOM 的 `.ps1` 按系统 ANSI（GBK）解码，
+中文会把紧随的 `]`、`,` 一起吞掉，整个脚本解析失敗（这一版就是这么坏一次的）。
+
+验证：`cargo test --bin wishful-work` 567 全绿、`npm run ci:checks` 102/102、
+`check-file-size` 65/59/6/0、mojibake 3237 文件干净；P0/P1 在正式包 21804 上实测跑通
+（树成员 13：壳 + worker + 1 browser + 5 renderer + 3 powershell + 2 conhost）。
+
+---
+
 ## 13:53 T-409 三处全局快捷键的默认值统一成 Alt+Space / Alt+V / Alt+B
 
 用户 11-19 13:40 的要求：「快速搜索 默认快捷键 alt+空格 剪贴板 alt+v 快速唤起 alt+b」。

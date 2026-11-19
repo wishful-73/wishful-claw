@@ -171,6 +171,15 @@ public sealed partial class ShellExecuteTool : IToolExecutor
 
 
 
+        // T-397 刀 A：命令进 shell 之前过一道 gate —— 允许 agent 读进程表，不允许它把自己的壳杀掉。
+        if (ShellSelfGuard.Rejection(command) is { } selfGuardRefusal)
+        {
+            return new ToolResult(
+                selfGuardRefusal,
+                IsError: true,
+                Error: "self-guard: 命令指向当前正在运行的 Wishful Work 进程，已拒绝执行");
+        }
+
         var launch = ResolveLaunch(preferredShell);
 
         var startedAt = Stopwatch.GetTimestamp();

@@ -5,6 +5,7 @@
 // three lines of delegate-and-catch. Splitting it would spread a single decision table across files
 // and make "which branch wins" a question you answer by opening several of them. See AGENTS.md.
 using System.Text.Json;
+using WishfulClaw.Agent.Tools.ShellTools;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
@@ -36,6 +37,17 @@ public static class ToolDispatchRouter
         var toolOutput = string.Empty;
         var isToolError = false;
         JsonElement? contentBlocks = null;
+
+        // T-397 刀 A：命令进 shell 之前过一道 gate。Terminal 走 reverse 回主进程、Bash 走
+        // shell executor，两条路在分发前先挡一次 —— 远端命令不算（那不是我们的壳）。
+        if (ShellSelfGuard.RejectionForToolCall(
+                toolCall.Name,
+                toolCall.Input,
+                AgentRuntimeSshToolExecutor.ShouldRouteToSsh(toolCall.Name, toolCall.Input, state.Parameters))
+            is { } selfGuardRefusal)
+        {
+            return (selfGuardRefusal, true, null);
+        }
 
         // Cron/background runs are non-interactive: never wait for a renderer/user
         // answer. Return a tool error so the model can continue autonomously.

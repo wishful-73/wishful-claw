@@ -56,8 +56,27 @@ public static class AgentRuntimeExtensionExecutor
                 string.Equals(item.Name, parsed.Value.ToolName, StringComparison.Ordinal));
             if (tool is null)
             {
-                return EncodeError(
-                    $"Tool \"{parsed.Value.ToolName}\" not found in extension \"{parsed.Value.ExtensionId}\"");
+                // manifest 未命中**不等于工具不存在**：dsh（Cordis）插件的工具是运行时
+                // 注册的，manifest 里根本没条目（`dsh-fs` 的 `read`/`write`/`edit` 就是这样，
+                // 见 T-414）。所以去问宿主那本真账（`extension-js/list-tools`）：
+                // 账上有就转发给它自己执行，账上没有才报「不存在」。
+                var isRuntimeTool = await IsRuntimeToolAsync(
+                    parsed.Value.ExtensionId,
+                    parsed.Value.ToolName,
+                    context,
+                    cancellationToken);
+                if (!isRuntimeTool)
+                {
+                    return EncodeError(
+                        $"Tool \"{parsed.Value.ToolName}\" not found in extension \"{parsed.Value.ExtensionId}\"");
+                }
+
+                return await ExecuteJavaScriptToolAsync(
+                    parsed.Value.ExtensionId,
+                    parsed.Value.ToolName,
+                    call.Input,
+                    context,
+                    cancellationToken);
             }
 
             if (tool.Kind == "js")
@@ -111,6 +130,73 @@ public static class AgentRuntimeExtensionExecutor
         }
 
         return JsonHelpers.GetString(response, "content") ?? string.Empty;
+    }
+
+    /// <summary>
+    /// 问宿主「这条工具是不是你运行时注册的」（`extension-js/list-tools`，带 extensionId 只查一个）。
+    ///
+    /// 只用于 manifest 未命中的情况：http 类扩展的工具 manifest 里一定有，走不到这里；
+    /// 走得到的都是 dsh 那种「工具列表由插件代码在 apply 里决定」的扩展。
+    /// 查询本身失败（反向请求挂了）一律返回 false —— 让调用方报原来那句 not found，
+    /// 不拿「宿主没答」冒充「工具存在」。
+    /// </summary>
+    private static async Task<bool> IsRuntimeToolAsync(
+        string extensionId,
+        string toolName,
+        WorkerRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = new JsonObject { ["extensionId"] = extensionId };
+            JsonElement payload;
+            using (var document = JsonDocument.Parse(request.ToJsonString()))
+            {
+                payload = document.RootElement.Clone();
+            }
+
+            var response = await AgentRuntimeReverseRequests.RequestAsync(
+                context,
+                "extension-js/list-tools",
+                payload,
+                cancellationToken);
+            if (response.ValueKind != JsonValueKind.Object
+                || !response.TryGetProperty("tools", out var tools)
+                || tools.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            foreach (var item in tools.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (!string.Equals(
+                        JsonHelpers.GetString(item, "extensionId"),
+                        extensionId,
+                        StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (string.Equals(
+                        JsonHelpers.GetString(item, "name"),
+                        toolName,
+                        StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+
+        return false;
     }
 
     private static JsonElement CreateJavaScriptToolRequest(

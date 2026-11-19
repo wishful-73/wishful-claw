@@ -157,6 +157,13 @@ interface SettingsStore {
   /** 免费对话页已打开的选项卡（iter-30 / S-40）：站点 id 列表 + 当前选项卡，用于页面重开时恢复。 */
   freeChatOpenTabIds: string[]
   freeChatActiveTabId: string
+  /**
+   * 站点选项卡栏是否收起（T-406）。
+   *
+   * 收起后那排 tab 压成一条 8px 细条，内容区多出 28px；点细条展开。
+   * 与选项卡列表一起落盘，免得每次开窗都要再收一次。
+   */
+  freeChatTabsCollapsed: boolean
   contextCompressionEnabled: boolean
   /**
    * 沙箱模式（iter-32 / S-79）：开启后工具的路径参数必须落在允许的工作目录内 ——
@@ -322,6 +329,7 @@ export const useSettingsStore = create<SettingsStore>()(
       freeChatSites: DEFAULT_FREE_CHAT_SITES,
       freeChatOpenTabIds: [],
       freeChatActiveTabId: '',
+      freeChatTabsCollapsed: false,
       contextCompressionEnabled: true,
       contextCompressionThreshold: 0.8,
       contextCapTokens: DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS,
@@ -581,7 +589,8 @@ export const useSettingsStore = create<SettingsStore>()(
         browserUserDataSource: normalizeBrowserUserDataSource(state.browserUserDataSource),
         freeChatSites: state.freeChatSites,
         freeChatOpenTabIds: state.freeChatOpenTabIds,
-        freeChatActiveTabId: state.freeChatActiveTabId
+        freeChatActiveTabId: state.freeChatActiveTabId,
+        freeChatTabsCollapsed: state.freeChatTabsCollapsed
         // NOTE: apiKey is intentionally excluded from localStorage persistence.
         // In production, it should be stored securely in the main process.
       })

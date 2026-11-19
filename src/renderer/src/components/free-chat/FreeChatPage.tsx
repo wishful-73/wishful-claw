@@ -1,6 +1,6 @@
 import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, RefreshCw, Settings, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -30,6 +30,8 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   const { t } = useTranslation('layout')
   const closeFreeChatPage = useUIStore((s) => s.closeFreeChatPage)
   const sites = useSettingsStore((s) => s.freeChatSites)
+  // T-406：选项卡栏可收起 —— 那排 tab 常驻占 36px，看着像系统栏而不像内容。
+  const tabsCollapsed = useSettingsStore((s) => s.freeChatTabsCollapsed)
 
   const [tabs, setTabs] = useState<FreeChatTabs>(() => {
     const availableIds = sites.map((site) => site.id)
@@ -79,6 +81,11 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
     setTabs((current) => closeFreeChatTab(current, siteId))
   }, [])
 
+  // 收起状态直接落设置（与选项卡列表同一个写入口），重开窗时不用再收一次。
+  const setTabsCollapsed = useCallback((collapsed: boolean): void => {
+    useSettingsStore.getState().updateSettings({ freeChatTabsCollapsed: collapsed })
+  }, [])
+
   const handleReload = useCallback((): void => {
     const view = webviewsRef.current.get(activeId)
     if (!view) return
@@ -109,7 +116,22 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。 */}
+      {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。
+          T-406：整条可收起，收起后只剩 8px 细条 —— 点它展开。
+          细条高度写死，不做 hover 长高（那会让下面内容跳，老大对跳动很敏感）。 */}
+      {tabsCollapsed && (
+        <button
+          type="button"
+          onClick={() => setTabsCollapsed(false)}
+          title={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
+          aria-label={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
+          className="group relative flex h-2 w-full shrink-0 items-center justify-center border-b bg-background transition-colors hover:bg-accent/60"
+        >
+          <ChevronDown className="absolute size-3 text-muted-foreground/50 transition-colors group-hover:text-foreground" />
+        </button>
+      )}
+
+      {!tabsCollapsed && (
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
         {/* standalone（T-402 独立窗口）：这扇窗自带系统关闭按钮，
             「返回」在这里没有去处 —— 它原本的语义是「回到聊天页」。 */}
@@ -194,7 +216,18 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
         >
           <Settings className="size-4" />
         </button>
+
+        <button
+          type="button"
+          onClick={() => setTabsCollapsed(true)}
+          title={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
+          aria-label={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ChevronUp className="size-4" />
+        </button>
       </div>
+      )}
 
       <div className="relative min-h-0 flex-1 bg-background">
         {/* 每个已打开的站点一个常驻 webview；非当前的只是不绘制，不销毁。 */}

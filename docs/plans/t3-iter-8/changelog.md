@@ -5,6 +5,34 @@
 
 ---
 
+## 18:2x T-410 续：「C 类地址」其实从未发出过导航，截图卡死是队列无超时
+
+用户现场图里面板写着 `Invalid browser URL: localhost:5273 (-10)` —— 那句文案在
+`browser-access.ts`，那张错误页是我们自己画的。§十 把这类地址归成
+「端口活着、页面不 finish」，完全错了。
+
+**断点一（URL 归一化）**：`/^[a-z][a-z0-9+.-]*:/` 把 `localhost` 当协议名 ⇒ 不补 `https://`
+⇒ `new URL().hostname` 空串 ⇒ `getBrowserAccessDecision` 判非法 ⇒ `blockNavigation(code:-10)`。
+改成**显式协议白名单**（`http/https/file/about/data/blob/ws/wss/…` 原样；未知但写了 `://` 原样；
+其余一律当没写协议，本机与内网补 `http://`、公网补 `https://`），并让 access 判定入口先归一化 ——
+store 里的存量旧地址（`localhost:5273`）也要能过。
+
+**断点二（队列无超时）**：`waitForNativePane` 里的 `await isPaneReady()` 走的是无超时 `__send`，
+它不返回时那个 `while` 永不迭代，3s deadline 一次都没被检查过 ⇒ 工具调用永不结束（截图卡死、
+进程最后没了）。四处已改：`__send` 默认 20s 超时（改走 `__sendTimed`，超时拔队头让队列前进）、
+`isPaneReady` 单独 1.5s、renderer 侧 `Promise.race(…, 1500ms)` 两道保险。
+
+**真机实测**（`scripts/probes/t410b-url-normalize.js`，dev 壳 CDP 9334）：
+
+| 输入 | 回车后 | 错误页 |
+| --- | --- | --- |
+| `localhost:5273` | `http://localhost:5273/` | 无（不再 `Invalid browser URL`，也不再「页面加载失败」） |
+| `baidu.com` | `https://www.baidu.com/` | 无（公网仍补 https） |
+
+队列自愈（判据 3）要 agent 实跑一次截图才算，标 ⬜。
+
+---
+
 ## 18:0x T-417 落地：设备面板改成工具栏第二行，pane 自己让位
 
 **用户问「dev 里还是有遮挡」—— 因为 T-417 之前只登记、未开工。现在开工。**

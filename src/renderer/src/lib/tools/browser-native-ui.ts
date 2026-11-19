@@ -149,7 +149,18 @@ async function waitForNativePane(webview: WebviewWithLiveLocation): Promise<void
   const deadline = Date.now() + 3000
   while (Date.now() < deadline) {
     try {
-      if (await webview.isPaneReady()) return
+      // T-410 续：`isPaneReady()` 以前是裸 `await` —— 它自己挂住时这个 `while`
+      // 就停在那一行，**3s deadline 一次都没被检查过**，截图工具调用于是永不返回
+      // （用户看到的就是「截图卡死、没反应」，最后进程自己没了）。
+      // 不管 shim 那边的超时有没有生效，这里都必须能走完一圈。
+      const ready = await Promise.race([
+        webview.isPaneReady().then(
+          (value) => value === true,
+          () => false
+        ),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500))
+      ])
+      if (ready) return
     } catch {
       /* 传输层出错，当作还没建好，退让一拍再问 */
     }

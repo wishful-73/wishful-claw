@@ -5,6 +5,36 @@
 
 ---
 
+## 13:53 T-409 三处全局快捷键的默认值统一成 Alt+Space / Alt+V / Alt+B
+
+用户 11-19 13:40 的要求：「快速搜索 默认快捷键 alt+空格 剪贴板 alt+v 快速唤起 alt+b」。
+三处默认值此前各写各的：launcher 被 T-197 的「与主仓错开」迁成了 `Alt+Shift+Space`（dev）/
+`Ctrl+Alt+Space`（打包版）；剪贴板照主仓是 `Ctrl+Shift+V`；主窗口干脆是 `enabled:false` + 空数组。
+
+改了四处：
+
+- `launcher/config.rs`：新增 `DEFAULT_ACCELERATOR = "Alt+Space"`（`Config::default()` 用它）；
+  T-197 的两个错开值变成 `LEGACY_DEV_ACCELERATOR` / `LEGACY_PROD_ACCELERATOR`，只作迁移判据；
+  `migrate_default_accelerator` 方向掉头 —— 只认那两个历史值，命中就拉回 `Alt+Space`；
+  `Store::load(dir, is_dev)` 顺手去掉那个已经没用的 `is_dev` 形参（`main.rs:198` 同步改）。
+- `clipboard_history/model.rs` + `disk.rs` + `store.rs`：默认 `Alt+V`，新增
+  `migrate_default_accelerator`（只认恰好 `["Ctrl+Shift+V"]`），在 `Store::load` 里命中即落盘留痕。
+- `main_window_config.rs`：`Default` 改成 `enabled: true` + `["Alt+B"]`；**不做空数组迁移**
+  —— 文件里显式写 `[]` 仍然尊重「一个都不绑」（模块头那条有意的不一样保留）。
+- `clipboard/main.tsx:413`：面板脚注的兜底文案 `'Ctrl+Shift+V'` → `'Alt+V'`。
+
+预期外的收获：dev 数据目录的 `launcher-config.json` 正好存着 T-197 的 `Alt+Shift+Space`，
+所以那次迁移在真机上直接跑到了 —— `~/.wishful-work-dev/logs/2026-11-19.log` 05:52:21 留下
+「默认键位迁移：T-197 的错开值 → Alt+Space（T-409 三处统一）」，文件同步变成 `["Alt+Space"]`；
+同一轮里剪贴板的 `Ctrl+Shift+F9`（用户自己设的）没被动，主窗口的 `Alt+B` 也没被动。
+
+验证：`cargo test --bin wishful-work` 567 通过 / 0 失败（新增 8 条：launcher 4 条迁移/默认值、
+剪贴板 3 条默认值/迁移、主窗口 1 条改写）；`npm run ci:checks` 102/102；dev 壳真机跑过迁移（判据 4/5）；
+判据 1/2/3 的「按下去真能出来」要真人按 —— 合成按键会被钩子的 `LLKHF_INJECTED` 过滤掉，
+只能用户手测。
+
+---
+
 ## 12:3x T-408 实测：退避与 success 落账在 dev 上真跑了一遍
 
 dev 里 workbuddy 没登录（`oauthAccounts: []`、无顶层 `oauth`），签到会正确地被 provider 过滤

@@ -163,6 +163,7 @@
 | [T-406](requirements/T-406.md) | **免费对话的站点 tab 栏要能收起 / 展开**：那一排 tab 常驻 `h-9`，压在别人的网页上「有点出戏」（用户截图）；后续又要求「移入细线即展开」 | ✅ **已验收**（用户 2026-11-19 11:24）：`freeChatTabsCollapsed` 进 `partialize`；收起态 4px 细线，**移入即展开、移出不收回，只有点收起才收**；预览走 `useState` 不写回偏好。CDP 真鼠标五步全 PASS |
 | [T-407](requirements/T-407.md) | **插件 host 半最小运行器**：`dsh-composer-ease` 的 `@` 源内部 `fetch('/dsh-composer-ease/words')`，壳只拦 `/api/*` ⇒ 落到 index.html、被插件 `catch` 成 `[]`；`/<包名>/*` 这类**插件私有路由**没人答，功能就静默降级（T-392 §二 A 当时「等吃工具类插件时另立单」，现在就是那个时候） | 🆕 已登记未开工：三刀（cordis 最小宿主 + 路由收口 / peer 依赖与三档分类 / 拿 composer-ease 的 `@` 做回归），判据 5 条 + 两条已知风险（host 半崩不连坐终端、后台活动与空闲回收打架） |
 | [T-408](requirements/T-408.md) | **workbuddy 签到判据是 attempt 不是 success**：`lastAttemptDate` 在发请求前就写，失败分支写死「今天不再尝试」⇒ 开机那一瞬网络/续期没好就一败毁一天（用户：8 点后开机应该补签一次） | 🔧 实施完成，单测 14/14：状态分 `lastSuccessDate` / `lastAttemptDate` + `attemptsToday` / `retryAfterMs`，失败 30 分钟退避、当日最多 8 次；旧状态在 `read_state` 里折成 success（不重打）。真机判据 1~6 待 dev/正式包 |
+| [T-409](requirements/T-409.md) | **三处全局快捷键默认值各自为政**：快速搜索被 T-197 迁成 `Alt+Shift+Space`（dev）/ `Ctrl+Alt+Space`（包）、剪贴板 `Ctrl+Shift+V`、主窗口干脆一个都不绑；用户要的是 `Alt+Space` / `Alt+V` / `Alt+B` | 🔧 实施完成，单测 567 全绿、`ci:checks` 102/102；dev 真机验过迁移（`Alt+Shift+Space → Alt+Space` 落盘 + 日志留痕，剪贴板自定义键与主窗口 `Alt+B` 未被动）。判据 1/2/3 的「真按出面板」待用户手测（合成按键被 `LLKHF_INJECTED` 过滤） |
 
 ## 四、明确不做
 

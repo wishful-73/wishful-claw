@@ -5,6 +5,23 @@
 
 ---
 
+## 09:2x T-396 卡点定位：`window.React` 一直是 `undefined`
+
+座位、记账、DOM 挂点前两刀都对了，但「主题外观」页里**还是没有**「便捷输入框」那一行。今天的定位：
+
+- dsh 渲染层把 React 当 externals 挂在 `window` 上，所以市场插件的组件写的是**裸 `React`** / `window.React`。
+  `dsh-composer-ease` 的 `SettingsSeatRow` 开头：`const R = (typeof React !== 'undefined' && React) || window.React; if (!R) return null`。
+- 我们的壳只有 `require` 表（`sharedPlatformTable` 里 `register('react', React)`），全局一个都没有 ⇒ 组件返回 `null` ⇒ 座位注册成功、界面空白。
+- 顺手发现 `createClientPluginLoader` 一直没传 `React` —— 老式（非 dsh 产物）插件的 `factory({ React })` 同样拿到 `undefined`。
+
+改法（`9e60be8`）：`sharedPlatformTable()` 建表后 `installGlobalReactAliases()` 挂 `React`/`ReactDOM`/`ReactDOMClient`（**只占没被占的键**、幂等）；boot 补传 `React` 座位。
+
+真机：reload 前 `window.React` 是 `undefined`，reload 后是 `object`，同一时刻设置页出现那一行与 7 个开关
+（`引号模式：自动补对` / `候选类型：全部` / `全角括号：打成半角 ()` / `行内建议：关` / `词典兜底：开` / `严格配对` / `重置插件设置`）—— 因果闭合。
+门禁：`typecheck:web` / `typecheck:test` → 0；`check-file-size` → 0。
+
+**留给下一刀**：插件面板里看不到「这个插件的 N 个座位没实现」（账本已经有数据）。
+
 ## 09:0x T-397 刀 A/B：命令进 shell 之前先过一道 gate（把自己杀不掉）
 
 昨夜 22:02 的结论（TerminateProcess，凶手是我那条单行命令）落地成代码 —— **不再是再加一条禁令，而是让那条命令根本执行不了**。

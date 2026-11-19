@@ -5,6 +5,24 @@
 
 ---
 
+## 11:20 T-406 免费对话的站点 tab 栏能收起 / 展开
+
+用户截图：那排站点 tab 常驻占一条 36px 横带，压在别人网页上「有点出戏」。
+
+- 状态进 `settings-store`：`freeChatTabsCollapsed`（初值 `false`，进 `partialize`，走 `ipcStorage`），
+  **关窗重开记得上次收没收**。
+- 收起态 = 8px 通栏细条 + 正中 `ChevronDown`（点它展开）；展开态 = 原 `h-9` tab 条，右端在
+  「站点设置」后加第三颗 `ChevronUp`（28px）。**不做 hover 长高动画** —— 用户在 T-376 之后对内容
+  跳动极敏感，8px→36px 就是一次位移，宁可硬切。
+- 只动两个文件（`settings-store.ts`、`FreeChatPage.tsx`），老 JSX 一行没重排。
+
+实测：`typecheck:web` 0 错；CDP 探针量到三颗按钮 x=1020/1052/1084、各 28×28 可见、内含 16px svg；
+收起后细条 `h=8`；关窗重开仍收起。
+**坑**：`PrintWindow` 抓这扇窗不画 SVG —— 截图右端空白，差点以为按钮被改没了；验图标一律走
+CDP `Page.captureScreenshot`。
+
+---
+
 ## 11:50 T-405 停 dev 走固定脚本（`npm run dev:stop`）
 
 用户：『dev 是你自己起的，不是我起的。我希望停止 dev 也能走固定的脚本，这样是否可避免你误杀自己』。

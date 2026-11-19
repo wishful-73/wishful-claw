@@ -4,18 +4,22 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 
-import type { SlashSuggestionItem, FileSearchItem } from './types'
+import type { SlashSuggestionItem } from './types'
+import type { FileMenuRow } from './use-file-search'
 interface ComposerFlyoversProps {
   // File search flyover
   fileMenuOpen: boolean
   fileSearchLoading: boolean
-  fileSearchResults: FileSearchItem[]
   selectedFileSearchIndex: number
   setSelectedFileSearchIndex: React.Dispatch<React.SetStateAction<number>>
   flyoutPointerRef: React.MutableRefObject<{ x: number; y: number } | null>
   insertSelectedFile: (path: string) => void
   needsWorkingFolder: boolean
   onSelectFolder?: () => void
+  /** T-398 刀 D：文件行 + `@` 插件候选行的统一列表（索引就是 `selectedFileSearchIndex`）。 */
+  fileMenuRows?: FileMenuRow[]
+  applyFileMenuRow?: (row: FileMenuRow | undefined) => void
+  atTriggerTimedOut?: string[]
 
   // Slash menu flyover
   slashMenuOpen: boolean
@@ -33,13 +37,15 @@ interface ComposerFlyoversProps {
 export function ComposerFlyovers({
   fileMenuOpen,
   fileSearchLoading,
-  fileSearchResults,
   selectedFileSearchIndex,
   setSelectedFileSearchIndex,
   flyoutPointerRef,
   insertSelectedFile,
   needsWorkingFolder,
   onSelectFolder,
+  fileMenuRows,
+  applyFileMenuRow,
+  atTriggerTimedOut,
   slashMenuOpen,
   slashQuery,
   slashSuggestionsLoading,
@@ -51,6 +57,12 @@ export function ComposerFlyovers({
   slashTriggerTimedOut
 }: ComposerFlyoversProps) {
   const { t } = useTranslation('chat')
+  const fileRows = fileMenuRows ?? []
+  const applyRow =
+    applyFileMenuRow ??
+    ((row: FileMenuRow | undefined) => {
+      if (row?.kind === 'file') insertSelectedFile(row.path)
+    })
 
   return (
     <>
@@ -63,7 +75,7 @@ export function ComposerFlyovers({
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto p-1">
-            {needsWorkingFolder ? (
+            {needsWorkingFolder && fileRows.length === 0 ? (
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-muted-foreground hover:bg-muted/50"
@@ -76,23 +88,26 @@ export function ComposerFlyovers({
                   })}
                 </span>
               </button>
-            ) : fileSearchLoading ? (
+            ) : fileRows.length === 0 ? (
+              fileSearchLoading ? (
               <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
                 <Spinner className="size-3.5" />
                 <span>
                   {t('input.loadingFiles', { defaultValue: 'Searching files...' })}
                 </span>
               </div>
-            ) : fileSearchResults.length === 0 ? (
+              ) : (
               <div className="px-2 py-3 text-xs text-muted-foreground">
                 {t('input.noFilesFound', { defaultValue: 'No matching files' })}
               </div>
+              )
             ) : (
-              fileSearchResults.map((file, index) => {
+              fileRows.map((row, index) => {
                 const isSelected = index === selectedFileSearchIndex
+                const key = row.kind === 'file' ? row.path : row.row.key
                 return (
                   <button
-                    key={file.path}
+                    key={key}
                     type="button"
                     className={cn(
                       'flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors',
@@ -110,22 +125,38 @@ export function ComposerFlyovers({
                     }}
                     onMouseDown={(event) => {
                       event.preventDefault()
-                      insertSelectedFile(file.path)
+                      applyRow(row)
                     }}
                     onClick={(event) => {
                       event.preventDefault()
                     }}
                   >
-                    <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                    {row.kind === 'file' ? (
+                      <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Puzzle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                    )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{file.name}</div>
+                      <div className="truncate text-sm font-medium">
+                        {row.kind === 'file' ? row.name : row.row.label}
+                      </div>
                       <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        {file.path}
+                        {row.kind === 'file'
+                          ? row.path
+                          : row.row.hint || row.row.sourceName}
                       </div>
                     </div>
                   </button>
                 )
               })
+            )}
+            {atTriggerTimedOut && atTriggerTimedOut.length > 0 && (
+              <div className="px-2 py-2 text-[11px] text-amber-600">
+                {t('input.triggerCandidatesTimedOut', {
+                  defaultValue: 'Plugin candidates timed out: {{sources}}',
+                  sources: atTriggerTimedOut.join(', ')
+                })}
+              </div>
             )}
           </div>
         </div>

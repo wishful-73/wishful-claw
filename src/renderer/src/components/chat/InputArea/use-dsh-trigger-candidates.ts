@@ -43,12 +43,14 @@ const EMPTY_GROUPS: DshTriggerCandidateGroup[] = []
 const EMPTY_NAMES: string[] = []
 
 /**
- * @param trigger `'/'`（`@` 的文件菜单另走一条，见 T-398 §七）
+ * @param trigger `'/'`（`@` 的文件菜单并进同一张表，见 T-398 §七）
  * @param query 触发器之后的文本；`null` 表示菜单没开
+ * @param position 触发器在行首（`/`）还是行中（`@`）—— 插件靠它决定候选范围
  */
 export function useDshTriggerCandidates(
   trigger: string,
-  query: string | null
+  query: string | null,
+  position: DshTriggerRequest['position'] = 'leading'
 ): UseDshTriggerCandidatesResult {
   const [sources, setSources] = React.useState<readonly DshInputTriggerSource[]>(() =>
     sharedDshInputTriggers().listSources()
@@ -81,7 +83,7 @@ export function useDshTriggerCandidates(
     seqRef.current = seq
     setLoading(true)
 
-    const request: DshTriggerRequest = { query, position: 'leading' }
+    const request: DshTriggerRequest = { query, position }
     const timer = setTimeout(() => {
       void collectTriggerCandidateGroups(matched, trigger, request).then((result) => {
         if (seqRef.current !== seq) return
@@ -92,15 +94,15 @@ export function useDshTriggerCandidates(
     }, QUERY_DEBOUNCE_MS)
 
     return () => clearTimeout(timer)
-  }, [hasSources, matched, query, trigger])
+  }, [hasSources, matched, position, query, trigger])
 
   const pick = React.useCallback(
     async (row: DshTriggerCandidateRow): Promise<string> => {
       const source = matched.find((item) => item.name === row.sourceName)
       if (!source) return row.name
-      return resolveTriggerPick(source, row, { query: query ?? '', position: 'leading' })
+      return resolveTriggerPick(source, row, { query: query ?? '', position })
     },
-    [matched, query]
+    [matched, position, query]
   )
 
   return { groups, loading, timedOut, hasSources, pick }

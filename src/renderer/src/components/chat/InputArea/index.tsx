@@ -130,9 +130,10 @@ export function InputArea({
   const isOptimizingLocked = isOptimizing || showOptimizationDialog
 
   const {
-    fileSearchResults, fileSearchLoading,
+    fileSearchLoading,
     selectedFileSearchIndex, setSelectedFileSearchIndex,
-    activeFileMention, fileMenuOpen, insertSelectedFile
+    activeFileMention, fileMenuOpen, insertSelectedFile,
+    fileMenuRows, applyFileMenuRow, atTriggerTimedOut
   } = useFileSearch({
     text, editorSelection, projectScoped, workingFolder,
     selectedFilesRef, replaceSelectionWithText,
@@ -273,9 +274,10 @@ export function InputArea({
       cancelPromptRecommendation, selectedSkill, onSend, planMode, resetComposer, t, editorRef])
 
   const handleKeyDown = useComposerKeydown({
-    isOptimizingLocked, fileMenuOpen, slashMenuOpen, fileSearchResults, selectedFileSearchIndex,
+    isOptimizingLocked, fileMenuOpen, slashMenuOpen, fileMenuRows,
+    applyFileMenuRow, selectedFileSearchIndex,
     setSelectedFileSearchIndex, filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
-    activeFileMention, editorRef, setEditorSelection, insertSelectedFile, applySlashSuggestion,
+    activeFileMention, editorRef, setEditorSelection, applySlashSuggestion,
     dismissSlashMenu,
     acceptSuggestion, applyEditorStateFromSerializedText, selectedFiles, focusInputAtEnd,
     handleRecommendationSelectionChange, handleSend
@@ -413,7 +415,9 @@ export function InputArea({
             onCancelOptimization={handleCancelOptimization}
             fileMenuOpen={fileMenuOpen}
             fileSearchLoading={fileSearchLoading}
-            fileSearchResults={fileSearchResults}
+            fileMenuRows={fileMenuRows}
+            applyFileMenuRow={applyFileMenuRow}
+            atTriggerTimedOut={atTriggerTimedOut}
             selectedFileSearchIndex={selectedFileSearchIndex}
             setSelectedFileSearchIndex={setSelectedFileSearchIndex}
             flyoutPointerRef={flyoutPointerRef}

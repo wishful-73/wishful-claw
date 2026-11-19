@@ -1,12 +1,15 @@
 import * as React from 'react'
 import type { SelectedFileItem } from '@renderer/lib/select-file-editor'
-import type { FileSearchItem, SlashSuggestionItem } from './types'
+import type { SlashSuggestionItem } from './types'
+import type { FileMenuRow } from './use-file-search'
 
 interface UseComposerKeydownOptions {
   isOptimizingLocked: boolean
   fileMenuOpen: boolean
   slashMenuOpen: boolean
-  fileSearchResults: FileSearchItem[]
+  /** T-398 刀 D：`@` 菜单真实可选行（文件 + 插件候选），上/下与回车全走这张表。 */
+  fileMenuRows: FileMenuRow[]
+  applyFileMenuRow: (row: FileMenuRow | undefined) => void
   selectedFileSearchIndex: number
   setSelectedFileSearchIndex: React.Dispatch<React.SetStateAction<number>>
   filteredSlashSuggestions: SlashSuggestionItem[]
@@ -15,7 +18,6 @@ interface UseComposerKeydownOptions {
   activeFileMention: { start: number } | null
   editorRef: React.RefObject<{ focus: () => void; setSelectionOffsets: (start: number, end: number) => void } | null>
   setEditorSelection: (selection: { start: number; end: number }) => void
-  insertSelectedFile: (path: string) => void
   applySlashSuggestion: (item: SlashSuggestionItem) => void
   /** T-398 判据 3：Esc 关菜单，不动文本。 */
   dismissSlashMenu: () => void
@@ -33,10 +35,11 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
       const {
         isOptimizingLocked,
         fileMenuOpen, slashMenuOpen,
-        fileSearchResults, selectedFileSearchIndex, setSelectedFileSearchIndex,
+        selectedFileSearchIndex, setSelectedFileSearchIndex,
+        fileMenuRows, applyFileMenuRow,
         filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
         activeFileMention, editorRef, setEditorSelection,
-        insertSelectedFile, applySlashSuggestion, dismissSlashMenu,
+        applySlashSuggestion, dismissSlashMenu,
         acceptSuggestion, applyEditorStateFromSerializedText,
         selectedFiles, focusInputAtEnd, handleRecommendationSelectionChange, handleSend
       } = opts
@@ -48,24 +51,24 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowDown') {
           e.preventDefault()
           setSelectedFileSearchIndex((prev) =>
-            fileSearchResults.length === 0 ? 0 : (prev + 1) % fileSearchResults.length
+            fileMenuRows.length === 0 ? 0 : (prev + 1) % fileMenuRows.length
           )
           return
         }
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowUp') {
           e.preventDefault()
           setSelectedFileSearchIndex((prev) =>
-            fileSearchResults.length === 0
+            fileMenuRows.length === 0
               ? 0
-              : (prev - 1 + fileSearchResults.length) % fileSearchResults.length
+              : (prev - 1 + fileMenuRows.length) % fileMenuRows.length
           )
           return
         }
         if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.key === 'Enter')) {
-          const selectedFile = fileSearchResults[selectedFileSearchIndex]
-          if (selectedFile) {
+          const selectedRow = fileMenuRows[selectedFileSearchIndex]
+          if (selectedRow) {
             e.preventDefault()
-            insertSelectedFile(selectedFile.path)
+            applyFileMenuRow(selectedRow)
             return
           }
         }
@@ -136,12 +139,12 @@ export function useComposerKeydown(opts: UseComposerKeydownOptions) {
       opts.isOptimizingLocked,
       opts.fileMenuOpen,
       opts.slashMenuOpen,
-      opts.fileSearchResults,
+      opts.fileMenuRows,
+      opts.applyFileMenuRow,
       opts.selectedFileSearchIndex,
       opts.filteredSlashSuggestions,
       opts.selectedSlashIndex,
       opts.activeFileMention,
-      opts.insertSelectedFile,
       opts.applySlashSuggestion,
       opts.dismissSlashMenu,
       opts.acceptSuggestion,

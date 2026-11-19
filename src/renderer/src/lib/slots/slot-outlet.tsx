@@ -131,6 +131,85 @@ function seatStandardProps(entry: SlotEntry, currentName: SlotName): Record<stri
 }
 
 
+/**
+ * T-401：一条座位条目在锚点导航里的 DOM id。
+ *
+ * 用 `entry.seq`（注册序号，座位内唯一）而不是 `entry.id`（含 `#`），
+ * 免得在 `querySelector` 里还得转义。
+ */
+export function slotAnchorId(entry: SlotEntry): string {
+  return `sec-slot-${entry.name.replace(/\./g, '-')}-${entry.seq}`
+}
+
+/**
+ * T-401：
+ * 一个插件在一页里只给一条锚点（第一行）。
+ *
+ * 锚点名字三级兜底：注册时自己报的名字 → 插件清单里的名字（洗成好看点的形式）→ pluginId。
+ * 插件自己画标题、又不报名字的情况很常见（550C 就是），所以清单这级是必须的，否则
+ * 用户看到的永远是宿主那几条。
+ */
+export interface SlotAnchorPick {
+  /** 被当作锚点的那一条（`SlotEntry.id`）。 */
+  entryId: string
+  /** DOM 上用它的 `id`。 */
+  id: string
+  label: string
+}
+
+/** 插件清单名往往就是包名（`dsh-550c-boot`），去前缀、拆连字符，至少能当个标识。 */
+function tidyPluginName(raw: string | undefined, pluginId: string): string | null {
+  const source = (raw ?? pluginId).replace(/^@[^/]+\//, '').replace(/^dsh-/, '')
+  const text = source.replace(/[-_]+/g, ' ').trim()
+  return text.length > 0 ? text : null
+}
+
+function pickSlotAnchors(entries: readonly SlotEntry[]): SlotAnchorPick[] {
+  const seen = new Set<string>()
+  const out: SlotAnchorPick[] = []
+  for (const entry of resolveList(entries)) {
+    if (entry.pluginId === 'builtin' || seen.has(entry.pluginId)) continue
+    const label =
+      typeof entry.title === 'string' && entry.title.length > 0
+        ? entry.title
+        : tidyPluginName(entry.pluginName, entry.pluginId)
+    if (label === null) continue
+    seen.add(entry.pluginId)
+    out.push({ entryId: entry.id, id: slotAnchorId(entry), label })
+  }
+  return out
+}
+
+/** 本座位里每个插件（非内置）第一条条目的 id —— 渲染时只给它们包锚点容器。 */
+function anchorEntryIds(entries: readonly SlotEntry[]): Set<string> {
+  const seen = new Set<string>()
+  const out = new Set<string>()
+  for (const entry of resolveList(entries)) {
+    if (entry.pluginId === 'builtin' || seen.has(entry.pluginId)) continue
+    seen.add(entry.pluginId)
+    out.add(entry.id)
+  }
+  return out
+}
+
+/**
+ * T-401：锚点导航要用的一条条目录项。
+ *
+ * 清单名不在这里查 —— `entry.pluginName` 注册那刻就带上了。
+ * 以前那份写了 `useExtensionStore`，结果把整个 store 树拖进了
+ * `lib/slots` 的测试包（`@shared/*` 解不开），现在回到纯函数。
+ */
+export function useSlotAnchors(
+  name: SlotName,
+  registry: SlotRegistry = slotRegistry
+): Array<{ id: string; label: string }> {
+  const entries = useSlotEntries(name, registry)
+  return useMemo(
+    () => pickSlotAnchors(entries).map(({ id, label }) => ({ id, label })),
+    [entries]
+  )
+}
+
 /** 座位组件的标准 props（dsh `standardProps` 里我们已实现的那几项）。 */
 
 export function SlotOutlet({
@@ -144,6 +223,7 @@ export function SlotOutlet({
 }): React.JSX.Element | null {
   const entries = useSlotEntries(name, registry)
   const spec = slotSpec(name)
+  const anchorIds = useMemo(() => anchorEntryIds(entries), [entries])
 
   /**
    * 渲染一条座位条目。
@@ -159,7 +239,7 @@ export function SlotOutlet({
       <Item {...seatStandardProps(entry, name)} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
     )
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
-    return (
+    const bounded = (
       <ErrorBoundary
         key={key}
         // 座位版本或条目变了就复位 —— 插件重装/重新启用后应该给它一次干净的机会。
@@ -168,6 +248,14 @@ export function SlotOutlet({
       >
         {element}
       </ErrorBoundary>
+    )
+    // T-401：每个插件的第一条包一层锚点容器（导航要能滚到它）。
+    // 其余条目不包 —— 多一层 div 就可能改掉插件自己的 flex/grid 排版。
+    if (!anchorIds.has(entry.id)) return bounded
+    return (
+      <div key={key} id={slotAnchorId(entry)} className="scroll-mt-6">
+        {bounded}
+      </div>
     )
   }
 

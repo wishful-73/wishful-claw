@@ -180,6 +180,24 @@ test('slotSeat：默认优先级要高过内置档，spec 给出 kind', () => {
   assert.equal(seat.spec?.('nope'), undefined)
 })
 
+test('T-401：注册时的 title 与清单名落到条目上', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'dsh-550c-boot', pluginName: 'dsh-550c-boot' })
+  seat.register({ name: 'settings.general.item', title: '开机动画' }, Box)
+  seat.register({ name: 'settings.general.item', label: '登录授权' }, Box)
+
+  const [first, second] = registry.entries('settings.general.item')
+  assert.equal(first?.title, '开机动画')
+  assert.equal(first?.pluginName, 'dsh-550c-boot')
+  // dsh 插件有时直觉上写 `label`，名字来源要接住它
+  assert.equal(second?.title, '登录授权')
+
+  // 不报名字时不许凭空造一个 —— 锚点导航那一级自己决定要不要用清单名
+  const bare = createSlotRegistry()
+  createSlotSeat({ registry: bare, pluginId: 'x' }).register({ name: 'settings.general.item' }, Box)
+  assert.equal(bare.entries('settings.general.item')[0]?.title, undefined)
+})
+
 test('slotSeat：未知座位 / 非组件都抛', () => {
   const registry = createSlotRegistry()
   const seat = createSlotSeat({ registry, pluginId: 'skin' })

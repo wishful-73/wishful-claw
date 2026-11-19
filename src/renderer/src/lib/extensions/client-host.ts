@@ -38,11 +38,12 @@ import {
 import { createDshLifecycleSeat, type DshLifecycleSeat } from '../plugins/dsh-client-services'
 import type { DshInputTriggersService } from '../plugins/dsh-input-triggers'
 
-export interface ClientPluginLoadInput {
-  /** 归属插件 id。求值、样式、主题层、日志全用它。 */
+export interface ClientPluginLoadInput {  /** 归属插件 id。求值、样式、主题层、日志全用它。 */
   pluginId: string
   /** 浏览器半源码：返回插件的 async 函数体。 */
   source: string
+  /** T-401：插件清单名（座位记账时带上，锚点导航兜底用）。 */
+  pluginName?: string
   /** 样式回收账本（T-384）。 */
   styles: PluginStyleRegistry
   /** 主题座位（T-383 runtime 的 overrideTokens）。 */
@@ -193,6 +194,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     createSlotSeat({
       registry: slots,
       pluginId,
+      pluginName: input.pluginName,
       trackDisposable: (dispose) => timerDisposers.push(dispose),
       /**
        * T-396：`slots.inject` 撞到我们没实现的座位时，以前是**完全静默** ——

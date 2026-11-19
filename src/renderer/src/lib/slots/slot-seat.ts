@@ -22,6 +22,21 @@ import {
 const PLUGIN_BASE_PRIORITY = 1
 
 /**
+ * T-401：注册选项里的锚点名。
+ *
+ * dsh 的注册签名里没有 label（插件自己画标题），所以我们支持两个非标准字段：
+ * `title`（我们自己的扩展）与 `label`（有人写这个的直觉名字）。都不是字符串就当没给。
+ */
+function readSlotTitle(options: unknown): string | null {
+  if (options === null || typeof options !== 'object') return null
+  const source = options as { title?: unknown; label?: unknown }
+  for (const value of [source.title, source.label]) {
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return null
+}
+
+/**
  * 把 `slots.register({ inject, locale })` 那两项变成渲染期的 props（T-393 刀 3）。
  *
  * 这不是我们发明的：dsh 的座位组件签名就是 `({ ...inject(), t })`。
@@ -68,6 +83,8 @@ function resolveSlotName(name: string): SlotName | null {
 export interface SlotSeatOptions {
   registry?: SlotRegistry
   pluginId: string
+  /** T-401：插件清单名（锚点导航兜底用）。 */
+  pluginName?: string
   /** 卸载/崩溃时统一撤 —— 由 `client-host` 的账本收。 */
   trackDisposable?: (dispose: () => void) => void
   /** 未实现的 dsh 座位（插件往那儿注册了，但我们还没开这个位置）。默认沉默记账。 */
@@ -101,12 +118,15 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
           ? rawOptions.priority
           : PLUGIN_BASE_PRIORITY
 
+      const title = readSlotTitle(rawOptions)
       const dispose = registry.register({
         name,
         pluginId: options.pluginId,
+        ...(options.pluginName ? { pluginName: options.pluginName } : {}),
         priority,
         component: component as SlotComponent,
-        ...(composeSlotProps(rawOptions) ?? {})
+        ...(composeSlotProps(rawOptions) ?? {}),
+        ...(title === null ? {} : { title })
       })
       options.trackDisposable?.(dispose)
       return dispose

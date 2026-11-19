@@ -106,6 +106,8 @@ export interface SlotEntry {
   name: SlotName
   /** 归属插件；内置界面是 `builtin`。 */
   pluginId: string
+  /** T-401：插件清单里的名字（只用于界面文案，不参与归属判断）。 */
+  pluginName?: string
   priority: number
   component: SlotComponent
   /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
@@ -118,15 +120,26 @@ export interface SlotEntry {
    * 我们不存快照、只存这个算式：`inject()` 每次渲染重算，跟着插件自己的节奏走。
    */
   composeProps?: () => Record<string, unknown>
+  /**
+   * T-401：这一条在锚点导航里的名字。
+   *
+   * 只有给了才进目录 —— dsh 插件是**自己画标题**的（注册签名里没有 label），
+   * 所以宿主不能猜；没给又没清单名就宁可不显示。
+   */
+  title?: string
 }
 
 export interface SlotRegistration {
   name: SlotName
   pluginId: string
+  /** T-401：插件清单名，见 `SlotEntry.pluginName`。 */
+  pluginName?: string
   /** 缺省 0（内置档）。插件项由 guard 分配，从 1 起。 */
   priority?: number
   component: SlotComponent
   composeProps?: () => Record<string, unknown>
+  /** T-401：可选锚点名，见 `SlotEntry.title`。 */
+  title?: string
 }
 
 export function isSlotName(name: string): name is SlotName {
@@ -208,10 +221,12 @@ export function createSlotRegistry(): SlotRegistry {
         id: `${registration.name}#${seq}`,
         name: registration.name,
         pluginId: registration.pluginId,
+        ...(registration.pluginName ? { pluginName: registration.pluginName } : {}),
         priority: registration.priority ?? 0,
         component: registration.component,
         seq,
-        ...(registration.composeProps ? { composeProps: registration.composeProps } : {})
+        ...(registration.composeProps ? { composeProps: registration.composeProps } : {}),
+        ...(registration.title ? { title: registration.title } : {})
       }
       const bucket = entries.get(entry.name) ?? []
       bucket.push(entry)

@@ -42,6 +42,11 @@ import {
 export interface ClientPluginCandidate {
   id: string
   enabled: boolean
+  /**
+   * T-401：插件清单里的名字，只用于界面文案（锚点导航）。
+   * 不参与归属判断 —— 归属一律按 `id`，重名/改名都不能把两个插件弄成一家人。
+   */
+  name?: string
 }
 
 export type ClientBundleFetch =
@@ -111,7 +116,8 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
   /** 这一轮判过的类别 —— `sync` 汇总进 `classified`。 */
   const classified = new Map<string, PluginCapability>()
 
-  const installOne = async (extensionId: string): Promise<'loaded' | 'skipped' | { reason: string }> => {
+  const installOne = async (candidate: ClientPluginCandidate): Promise<'loaded' | 'skipped' | { reason: string }> => {
+    const extensionId = candidate.id
     const bundle = await options.fetchBundle(extensionId)
     if (!bundle.ok) {
       // 纯宿主插件是多数，静默跳过 —— 报给面板会把列表刷成一片红。
@@ -131,6 +137,7 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     }
     const outcome = await loadClientPlugin({
       pluginId: extensionId,
+      pluginName: candidate.name,
       source: bundle.source,
       styles: options.styles,
       theme: options.theme,
@@ -165,7 +172,12 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     }
     classified.clear()
     const wanted = new Map<string, boolean>()
-    for (const candidate of candidates) wanted.set(candidate.id, candidate.enabled)
+    /** T-401：清单名顺手带上 —— 锚点导航没名字时用得上。 */
+    const names = new Map<string, string | undefined>()
+    for (const candidate of candidates) {
+      wanted.set(candidate.id, candidate.enabled)
+      names.set(candidate.id, candidate.name)
+    }
 
     // 先卸：清单里没了 / 被禁用的。先卸再装，避免两者争同一个座位。
     for (const extensionId of [...disposers.keys()]) {
@@ -186,7 +198,7 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
 
       installing.add(extensionId)
       try {
-        const outcome = await installOne(extensionId)
+        const outcome = await installOne({ id: extensionId, enabled, name: names.get(extensionId) })
         if (outcome === 'loaded') {
           result.loaded.push(extensionId)
         } else if (outcome === 'skipped') {

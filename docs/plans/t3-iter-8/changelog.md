@@ -5,6 +5,51 @@
 
 ---
 
+## 15:15 T-410 实测钉死因果 + 护栏 A/B 落地
+
+前端 `capturePage()` → `pane:capture` → CDP `Page.captureScreenshot`，dev 壳实测对比：
+
+```
+-> pane:capture wv-1
+wv-1 capture 开始 size=575x1236
+wv-1 capture 完成 119ms 图 576x1236     ← 正常尺寸
+<- pane:capture wv-1 ok 123ms
+
+wv-1 set-bounds 零尺寸 0x0 @(1057,116) —— 收起/隐藏路径
+wv-1 set-visible=false size=0x0
+-> pane:capture wv-1
+wv-1 capture 开始 size=0x0              ← 之后什么都没有（8s 超时）
+```
+
+三件事实：
+
+1. **R2 成立**：零尺寸 + hidden 的 WebView2 上 `Page.captureScreenshot` 不回调，
+   `wait_with_pump(rx)` 永久等；没有 panic、没有进程退出，事件日志两次都是空窗口。
+2. **壳没堵，是 per-pane 堵**：挂死期间 `api.ping()` 立即回；另开面板 `pane:create` 241ms。
+3. **一次挂死 = 这个 pane 永久失能**：shim `__send` 把所有命令串在 `this.__chain` 上，
+   而 `this.__chain = op.catch(() => {})` 只挡 reject；挂住是「永不 settle」⇒ 后续每条命令
+   都排在它后面永不发出（实测：面板重开后新元素 `wv-11` 的 `__chain` 同样 PENDING）。
+
+两处修复：
+
+- **A 壳侧护栏**（`pane.rs`）：`pane:capture` 尺寸任一为 0 就不进 CDP，直接回
+  「面板已收起（尺寸为 0），没有内容可截图；请先展开右侧面板再截」。
+  零尺寸本身在收起路径上是**对的**，要防的只是「零尺寸还去截图」这一个动作 ——
+  护栏放在动作那一端，几何不动；
+- **B 前端断链**（`api-shim.js`）：新增 `__sendTimed` —— 队列前进条件从「op 落定」
+  改成「**op 落定或超时**」；`capturePage` 改用 10s（正常 119ms，agent 侧兜底 30s）。
+  A 生效后已造不出挂住现场，**B 未实测**，明确标注为保险而非已验项。
+
+实测三件：正常截图 124ms ok；`--rounds 2` 收起后 `refused-collapsed` × 2（**5~11ms 就回**，
+之前是 8000ms 超时）；连跑 3 轮后壳日志 `capture 拒绝` +3 ⇒ 一次拒绝不再让后续命令集体哑掉。
+
+顺带修了探针自己两个坑：P3 选 `webview` 在 Tauri 壳里恒为空（实际标签是 `wishful-webview`）；
+`shotScript` 没接壳的拒绝，一颗 reject 就成了 `Uncaught (in promise)`。
+
+**「所有后端进程全灭」仍未在本机复现** —— 不能当已经好了，要同事那台跑 P0 + P1。
+
+---
+
 ## 14:35 T-411 常驻终端：上下键翻历史后输入像丢了焦点 —— 登记
 
 用户 14:31 口述：`↑` 能翻出上一条命令（按键确实进了 shell），但紧接的 `Backspace` /

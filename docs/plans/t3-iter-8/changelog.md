@@ -5,6 +5,42 @@
 
 ---
 
+## 18:05 T-413 刀 1+2 落地：市场插件从「等服务」转 ready —— 服务给对了，插件就活了
+
+**一、刀 1 的答案比原计划小一半。** §三 原本想走 external + 动态 import（还得处理
+「首装第一秒 vendor 不在」的空窗）。实际只需要换顺序：插件 `import '@deepseek-ai/cordis'`
+的解析路径 T-412 已经回落到 vendor 了，缺的只是「宿主 ctx 用哪份」。把
+`loadContextClass` 改成 **扩展自带 → 宿主 vendor → bundle 内联**，ctx 直接用 vendor 那份，
+两者自然同一实例。不动打包、不改启动时序。
+
+顺带把这块抽成 `extension-cordis-loader.ts` —— `extension-js-runtime.ts` 已 526 行过门禁，
+而且「用谁的 cordis」是契约，值得独立一处看全。
+
+**二、`commands` 不给，市场连兜底都进不去。** 原以为它自己有「本 profile 不支持命令」
+的兜底分支就够了 —— 但 cordis 的 `inject` 缺服务时插件**永远停在 pending、`apply` 一句都不跑**，
+兜底也长在 `apply` 里。所以 `commands` 必须 provide，空壳 `register() => () => {}`
+等于「接受注册但不执行」，与它自己的兜底等价。这一条写进了代码注释，免得下次有人
+又把它当「假装实现了」。
+
+**三、`skills` 用 vendor 的真实现。** `@deepseek-ai/dsh-skill` 的 `default` 导出就是 cordis
+`Service` 子类（`name=SkillRegistry`、无 inject、有 Config），`ctx.plugin()` 一挂 `ctx.skills`
+就有了。拿不到才退到最小桩，且桩的 disposer 会真 `abort` 掉 provider 的 signal。
+
+**结果**（dev 真机）：
+
+| 判据 | 结果 |
+|---|---|
+| market `ready` + 工具可见 | ✅ `report_market_issue` 进清单 |
+| cordis 单实例 | ✅ 日志「cordis 来源：宿主 vendor」，而 `dsh-todo` 仍是「扩展自带」 |
+| reload 后干净 | ✅ `ready` → `ready`，工具不多不少 |
+| 判据 2（路由出真 JSON） | ⬜ 它根本不走 `webServer.register`，无适用对象 |
+| 门禁 | ✅ 103/103 |
+
+**没动的**：`fs` 服务面（`dsh-fs` 仍 `waiting fs`，那是 T-407 的量）；市场的客户端 UI 能不能
+真画出来归 T-390/T-407 刀 3；`client-resume-button` 的 `received object` 是导出形状问题，与本次无关。
+
+---
+
 ## 17:45 T-412 刀 1+2 落地：dsh 平台包终于有人答，市场插件从「找不到包」变成「等服务」
 
 四件事，最后一件是前面三件茻出来的。

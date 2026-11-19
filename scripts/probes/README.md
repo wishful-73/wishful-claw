@@ -24,6 +24,9 @@
 | `cdp-mem.mjs` | `HeapProfiler.collectGarbage` + 堆用量，GC 前后对比 |
 | `cdp-probe.mjs` / `cdp-heap.mjs` / `cdp-free-test.mjs` | 通用 CDP 探针 |
 | `pane-*.js` | 原生子 webview（pane）的生命周期、可见性、遮挡、卸载验证 |
+| `pane-shot-collapsed.mjs` | **T-410** 重放事故：「收起右栏 → 截图」× N 轮，分类 `ok / shot-timeout / disconnect / empty`；`--restore` 是不收起的对照组 |
+| `pane-shot-crash-forensics.ps1` | **T-410** 事后取证：事件日志（带退出码/故障模块）+ 窗口内壳日志 + 进程树。事故后第一件事跑它 |
+| `proc-survive-watch.ps1` | **T-410** 250ms 存活看门狗，只认「从壳 pid 往下」的父链，打 GONE/APPEARED 定死亡顺序 |
 | `probe-arm.js` / `probe-scrollables.js` | T-085 最小化恢复判据：打标记 + 列可滚动容器 |
 | `scroll-chain.js` | **找滚动容器的正确方法**：从 `elementFromPoint(视口中心)` 往上走祖先链。别用 class 名 match `overflowY`，会误判「没有可滚动容器」 |
 | `scroll-state.js` | 消息区容器状态（`clientHeight` / `scrollHeight` / `scrollTop` / `atBottom`） |

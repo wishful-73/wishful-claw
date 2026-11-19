@@ -87,6 +87,21 @@ pub fn handle(
         "pane:create" => create(app, state, args),
         "pane:set-bounds" => with_pane(state, args, |wv| {
             let (x, y, width, height) = bounds_of(args)?;
+            // T-410 打点：**零尺寸是异常态**，而且它是「收起右栏」这条路上的常态 ——
+            // shim 的 `__syncPaneFromLayout` 用 `getBoundingClientRect()` 直接算，
+            // 父容器宽度归零它就发 `width:0 height:0` 过来，这里原样 `set_size`。
+            //
+            // 为什么只记零尺寸：非零尺寸每 30ms 都可能变（滚动、拖拽分隔条），
+            // 全记等于给日志灌水；而「什么时候变成 0」正是 T-410 要定的事实。
+            if width <= 0.0 || height <= 0.0 {
+                crate::log::log_from(
+                    "pane",
+                    &format!(
+                        "{} set-bounds 零尺寸 {width}x{height} @({x},{y}) —— 收起/隐藏路径",
+                        id_of(args).unwrap_or_default(),
+                    ),
+                );
+            }
             wv.set_position(LogicalPosition::new(x, y))
                 .map_err(|e| format!("pane set_position: {e}"))?;
             wv.set_size(LogicalSize::new(width, height))
@@ -96,6 +111,13 @@ pub fn handle(
         "pane:set-visible" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             let visible = bool_arg(args, "visible").ok_or("pane:set-visible 缺 visible")?;
+            // T-410：可见性翻转是截图事故的另一半条件（「收起」= 零尺寸 + hidden）。
+            // 次数很少（只在翻转时发），全记不心疼。
+            let size = wv
+                .size()
+                .map(|s| format!("{}x{}", s.width, s.height))
+                .unwrap_or_else(|e| format!("?({e})"));
+            crate::log::log_from("pane", &format!("{id} set-visible={visible} size={size}"));
             if visible {
                 wv.show().map_err(|e| format!("pane show: {e}"))?;
             } else {
@@ -149,7 +171,37 @@ pub fn handle(
         // T-263（BUG-1）：截图整条通道原来不存在 —— 渲染层调 `capturePage()`，
         // shim 没有这个方法，直接 TypeError。这是 Electron `webContents` 的 API，
         // WebView2 的对应物是 CDP `Page.captureScreenshot`。
-        "pane:capture" => with_pane(state, args, |wv| capture_png(wv)),
+        //
+        // T-410 打点：进 CDP 之前把「此刻 pane 多大」记下来。这是**唯一**能证明
+        // 「截图是在 0x0 / hidden 的 pane 上跑的」的证据 —— 否则事后只能看
+        // 事后尺寸（那时候面板可能已经被用户重新展开了），时间线就断了。
+        // 这里**不加守卫**：零尺寸照截，行为一字不改，先拿事实。
+        "pane:capture" => with_pane(state, args, |wv| {
+            let id = id_of(args)?;
+            let size = wv
+                .size()
+                .map(|s| format!("{}x{}", s.width, s.height))
+                .unwrap_or_else(|e| format!("?({e})"));
+            let started = std::time::Instant::now();
+            crate::log::log_from("pane", &format!("{id} capture 开始 size={size}"));
+            let result = capture_png(wv);
+            let elapsed = started.elapsed().as_millis();
+            match &result {
+                Ok(v) => {
+                    let w = v.get("width").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let h = v.get("height").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    crate::log::log_from(
+                        "pane",
+                        &format!("{id} capture 完成 {elapsed}ms 图 {w}x{h}"),
+                    );
+                }
+                Err(e) => crate::log::log_from(
+                    "pane",
+                    &format!("{id} capture 失败 {elapsed}ms: {e}"),
+                ),
+            }
+            result
+        }),
         "pane:devtools" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             // `open_devtools` 只在 `devtools` feature 下存在。默认（含 release）没有这个

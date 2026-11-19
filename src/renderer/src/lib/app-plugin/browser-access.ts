@@ -7,6 +7,7 @@
 
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useAppPluginStore } from '@renderer/stores/app-plugin-store'
+import { localPathToFileUrl } from '@renderer/lib/preview/local-target'
 import { BROWSER_PLUGIN_ID } from './types'
 
 export interface BrowserAccessDecision {
@@ -15,81 +16,61 @@ export interface BrowserAccessDecision {
 }
 
 /**
- * 显式协议白名单。
+ * 本地文件路径（磁盘绝对路径 / UNC / 相对路径）。
  *
- * 为什么不是「长得像 scheme 就当 scheme」：`localhost:5273` 完全符合
- * `^[a-z][a-z0-9+.-]*:` —— 冒号前那截 `localhost` 被当成协议名，于是不补
- * `https://`，`new URL('localhost:5273')` 得到的 `hostname` 是空串，
- * `getBrowserAccessDecision` 就判「非法 URL」。用户看到的是浏览器面板里一张
- * 我们自己画的错误页（`Invalid browser URL: localhost:5273 (-10)`），
- * 而 agent 那边拿到的是一张卡死的截图 —— 这就是 T-410 里一直当成
- * 「端口活着但页面不 finish」的那个「C 类地址」，其实它一次都没发出过导航。
+ * 为什么得在归一化里先挡住：agent 给的「本地静态 html 地址」常是裸路径
+ * （`D:\x\a.html`）。旧逻辑只看「像不像协议」，裸路径不匹配任何协议 ⇒ 被拼成
+ * `https://D:\x\a.html`，面板直接报错 —— 以前就踩过这个坑。路径必须先变成
+ * `file://`，而不是被当成主机名。
  */
-const EXPLICIT_SCHEMES = new Set([
-  'http',
-  'https',
-  'file',
-  'about',
-  'data',
-  'blob',
-  'view-source',
-  'chrome',
-  'edge',
-  'ftp',
-  'ws',
-  'wss'
-])
-
-/** 取 URL authority 里的主机名（去 userinfo、去端口、去方括号）。 */
-function authorityHost(value: string): string {
-  const authority = value.split(/[/?#]/)[0] ?? ''
-  const at = authority.lastIndexOf('@')
-  const hostPort = at > -1 ? authority.slice(at + 1) : authority
-  if (hostPort.startsWith('[')) {
-    const close = hostPort.indexOf(']')
-    return close === -1 ? hostPort.slice(1) : hostPort.slice(1, close)
-  }
-  return hostPort.split(':')[0] ?? ''
-}
+const LOCAL_FILE_PATH = /^(?:[a-zA-Z]:[\\/]|\\\\|\.{1,2}[\\/])/
 
 /**
- * 本机 / 内网主机。对这些**默认走 http**：`localhost:5273` 是 dev server、
- * `192.168.x.x:8080` 是同事的路由器后台 —— 默认补 `https://` 会直接握手失败，
- * 而浏览器的惯例也是「单段主机名与回环地址用 http」。
+ * 不带 `//` 的本地类协议：`about:blank`、`data:text/html,…`、`file:/c:/a.html`。
+ *
+ * 只列这几个而不列全部协议：判据是「它真的不是 `host:port`」，
+ * 而不是「我认得这个协议名」—— 后者每多一个名字就多一次自己造规则的机会。
  */
-function isLocalishHost(host: string): boolean {
+const SCHEMELESS_PROTOCOL = /^(?:file|about|data|blob|view-source|chrome|edge):/i
+
+/**
+ * `localhost:5273` / `example.com:8080/a` —— 冒号后面是**端口**，不是协议名。
+ *
+ * 旧判据 `/^[a-z][a-z0-9+.-]*:/` 两者都命中，于是 `localhost` 被当成协议，
+ * 不补 scheme，`new URL()` 拿到的 `hostname` 是空串，访问判定就直接判非法。
+ */
+const HOST_WITH_PORT = /^(\[[^\]]+\]|[^\s/?#:]+):(\d+)(?:[/?#]|$)/
+
+/**
+ * 回环地址。只有它们用 `http`；其余沿用主仓的 `https` 默认（不猜内网、不猜单段主机名）。
+ */
+function isLoopbackHost(host: string): boolean {
   const name = host.toLowerCase()
-  if (!name) return false
-  if (name === 'localhost' || name.endsWith('.localhost') || name.endsWith('.local')) return true
-  // 单段主机名（`intranet` / `nas` / `build-server`）—— 没有点就不是公网域名
-  if (!name.includes('.') && !name.includes(':')) return true
-  if (/^127\./.test(name)) return true
-  if (name === '0.0.0.0' || name === '::1') return true
-  if (/^10\./.test(name)) return true
-  if (/^192\.168\./.test(name)) return true
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(name)) return true
-  return false
+  return name === 'localhost' || name === '0.0.0.0' || name === '::1' || /^127\./.test(name)
 }
 
 /**
- * Keep explicit URL schemes intact (including local `file://` resources), and
- * default only scheme-less input to a scheme.
+ * Keep explicit URL schemes intact (including local `file://` resources),
+ * turn local paths into `file://`, and default only scheme-less input to a scheme.
  */
 export function normalizeBrowserUrl(value: string): string {
   const url = value.trim()
   if (!url) return ''
 
-  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(url)
-  const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : null
-
-  // 1) 认识的协议：原样返回（`https://x`、`file:///c:/a.html`、`about:blank`）。
-  if (scheme && EXPLICIT_SCHEMES.has(scheme)) return url
-  // 2) 不认识但显式写了 `://`：尊重用户（`myapp://open`），不瞎拼。
+  // 1) 显式 `scheme://`：原样（`https://x`、`file:///c:/a.html`、`myapp://open`）。
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url
-
-  // 3) 其余全是「没写协议」——包括 `localhost:5273` 这种冒号后是端口的。
-  const hostPart = authorityHost(url)
-  return `${isLocalishHost(hostPart) ? 'http' : 'https'}://${url}`
+  // 2) 本地路径 → `file://`（复用主仓既有规则，不在这里另造一套）。
+  if (LOCAL_FILE_PATH.test(url)) return localPathToFileUrl(url)
+  // 3) 不带 `//` 的本地类协议：原样。
+  if (SCHEMELESS_PROTOCOL.test(url)) return url
+  // 4) `host:port`：冒号后是端口，不是协议 —— 回环用 http，其余 https。
+  const hostWithPort = HOST_WITH_PORT.exec(url)
+  if (hostWithPort) {
+    const host = hostWithPort[1].replace(/^\[|\]$/g, '')
+    return `${isLoopbackHost(host) ? 'http' : 'https'}://${url}`
+  }
+  // 5) 其余照旧：补 https。
+  return `https://${url}`
 }
 
 export function normalizeBrowserDomainEntry(value: string): string | null {

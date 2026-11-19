@@ -13,23 +13,30 @@
 
 **断点一（URL 归一化）**：`/^[a-z][a-z0-9+.-]*:/` 把 `localhost` 当协议名 ⇒ 不补 `https://`
 ⇒ `new URL().hostname` 空串 ⇒ `getBrowserAccessDecision` 判非法 ⇒ `blockNavigation(code:-10)`。
-改成**显式协议白名单**（`http/https/file/about/data/blob/ws/wss/…` 原样；未知但写了 `://` 原样；
-其余一律当没写协议，本机与内网补 `http://`、公网补 `https://`），并让 access 判定入口先归一化 ——
-store 里的存量旧地址（`localhost:5273`）也要能过。
+
+改法**收窄过一轮**：第一版我写成「协议名白名单 + 按内网段/单段主机名猜 http」，用户当场拦下
+—— 主仓本来就有本地路径的处理（`localPathToFileUrl`），别自己再发明一套、也别补过头；
+他以前踩过「agent 给本地静态 html 地址被强行补成 http://」的新 bug。现在是五档：
+① 写了 `scheme://` 原样；② **裸本地路径 → 复用主仓 `localPathToFileUrl`**；
+③ `about:` / `data:` / `file:` 不带 `//` 的原样；④ `host:port`（冒号后是数字才是判据）→ 补 scheme，
+**只回环用 http，其余维持 https 默认**；⑤ 其余不变。access 判定入口先归一化。
 
 **断点二（队列无超时）**：`waitForNativePane` 里的 `await isPaneReady()` 走的是无超时 `__send`，
 它不返回时那个 `while` 永不迭代，3s deadline 一次都没被检查过 ⇒ 工具调用永不结束（截图卡死、
 进程最后没了）。四处已改：`__send` 默认 20s 超时（改走 `__sendTimed`，超时拔队头让队列前进）、
 `isPaneReady` 单独 1.5s、renderer 侧 `Promise.race(…, 1500ms)` 两道保险。
 
-**真机实测**（`scripts/probes/t410b-url-normalize.js`，dev 壳 CDP 9334）：
+**真机实测**（dev 壳 CDP 9334）：
 
 | 输入 | 回车后 | 错误页 |
 | --- | --- | --- |
-| `localhost:5273` | `http://localhost:5273/` | 无（不再 `Invalid browser URL`，也不再「页面加载失败」） |
+| `localhost:5273` | `http://localhost:5273` | 无（不再 `Invalid browser URL`，也不再「页面加载失败」） |
 | `baidu.com` | `https://www.baidu.com/` | 无（公网仍补 https） |
+| `D:\…\t410-local.html` | `file:///D:/…/t410-local.html` | 无（裸路径没被补成 `https://D:\…`） |
 
-队列自愈（判据 3）要 agent 实跑一次截图才算，标 ⬜。
+探针：`scripts/probes/t410b-url-normalize.js`（三条地址矩阵）、`t410b-local-title.js`。
+本地页是否真的渲染出来（而不是错误页）要人眼，标签页标题读不到原生子窗口 —— 标 ⬜。
+队列自愈（判据 5）也要 agent 实跑一次卡死场景才算，同样 ⬜。
 
 ---
 

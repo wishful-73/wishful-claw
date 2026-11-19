@@ -377,7 +377,20 @@ async function executeBrowserScreenshot(
   ctx: ToolContext
 ): Promise<ToolResultContent> {
   assertCurrentBrowserAccess(ctx)
-  const webview = await attachWebviewForScreenshot(ctx)
+  const { webview, load } = await attachWebviewForScreenshot(ctx)
+  // T-410 §10.8：页面没在 30s 内加载完时**不许截**。
+  //
+  // 实测证据：三次 `capturePage()` 的图指纹完全相同（`608fbc04`），而 `getURL()`
+  // 已经是新地址 —— 新页面首次呈现前 compositor 里还是旧帧，`Page.captureScreenshot`
+  // 不报错，静默给一张上一页的画面。以前这里靠「超时放行」继续截，agent 就拿着
+  // 上一张成功的图说「页面显示正常」。宁可报错让它重试或去查网络，也不给假图。
+  if (load === 'timeout') {
+    const url = useUIStore.getState().getBrowserState(ctx.sessionId).url
+    throw new Error(
+      `页面在 30s 内没有加载完成，截图已取消（当前地址 ${url || '(空)'}；` +
+        '继续截也只能拿到上一页的画面）'
+    )
+  }
   // T-265：冷启动第一次截图会报「pane 不存在: wv-1」，第二次就好。
   //
   // 原因是 shim 的 `__created` 是**乐观**置真的：它一置真就发 `pane:create`，
@@ -427,6 +440,9 @@ async function executeBrowserScreenshot(
       type: 'text',
       text:
         `Screenshot captured: ${size.width}x${size.height}px - ${useUIStore.getState().getBrowserState(ctx.sessionId).url}` +
+        // T-410 §10.8 乙：带截图时刻。`unknown` 说明面板是复用的，没观察到本次加载，
+        // 让模型自己知道这张图的确定性比 `loaded` 低。
+        `\ncapturedAt: ${new Date().toISOString()} (load=${load})` +
         (blankWarning ? `\n${blankWarning}` : '')
     }
   ]

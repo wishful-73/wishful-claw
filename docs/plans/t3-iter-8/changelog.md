@@ -5,6 +5,30 @@
 
 ---
 
+## 17:5x T-410 §10.8 现场口径修正 + 甲/乙 落地：超时不再截旧图
+
+**一、用户澄清现场。** 第三现场的地址是 `localhost:5273` 这类 —— **端口活着、有应答、但页面出不来**。
+我此前实测的两组（DNS 立即失败、不可路由 TCP 挂起）都不是这一类，所以 §10.2 那句
+「加载失败/加载中都不是卡住的充足条件」只能说成「A、B 两类不是」；C 类没被排除，
+且它恰好是「一直卡住」最像的一类（`did-start-loading` 到了、`did-stop-loading` 永远不到）。
+
+**二、C 类我这台测不了。** `<webview>` 不是 DOM 元素了（T-402 之后是原生 WebView2 子窗口 `wv-*`）：
+`querySelector` 返回 null，`/json/list` 只有一个主窗口 page，`capturePage()` 只是 shim 把
+`pane:capture` 发下去，ref 只在 React 组件内部。⇒ 必须 dev 壳里的 agent 实跑。
+
+**三、拍不拍板都先改的理由。** A/B/C 三类的错法完全相同：超时后仍然截，截到的是上一帧，
+却当成本次结果返回（实测三次指纹完全相同 `608fbc04`，而 `getURL()` 已换）。
+- 甲：`waitForLoad` 返回 `BrowserLoadOutcome`，`executeBrowserScreenshot` 见 `timeout` 就**不截**，
+  报「页面在 30s 内没有加载完成，截图已取消」；复用已有面板时给 `unknown`，不冒充 `loaded`；
+- 乙：截成功的回执追加 `capturedAt: <ISO> (load=<outcome>)`。
+其它调用点忽略返回值，goto / 取 DOM / 跑脚本行为不变。
+
+**四、验证。** `typecheck:web` 干净。判据 1（C 类真报错）/ 2（正常页回执带 capturedAt）
+要 dev 壳里 agent 实跑，已标 ⬜，没写「通过」。新增探针
+`scripts/probes/pane-shot-local-port.js` 存档（它的前置在当前架构下不成立，不作为判据）。
+
+---
+
 ## 17:45 T-419 落地：扩展工具执行器有两份同名类，实际跑的一直是旧的那份
 
 **一、怎么发现的。** 收 T-414 的尾时想给 `dsh-fs` 补 cwd，结果发现 `new` 那个 `IsRuntimeToolAsync`

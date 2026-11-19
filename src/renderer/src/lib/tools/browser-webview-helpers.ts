@@ -65,17 +65,24 @@ async function runWebviewCommand<T>(
  * 只靠 (1) 不够：SPA 站点的锚点跳转只有 `did-navigate-in-page`。
  * 只靠 (2) 就是原来的 bug。
  *
- * ## 超时行为没变
+ * ## 超时行为（T-410 §10.8 改过一次）
  *
- * 超时仍然 resolve（不 reject）—— 调用方的语义是「尽力等一下再操作」，
- * 抛出去会让一次慢加载变成工具失败，agent 会重试，更糟。
- * 但此时会打一条 warn：**超时放行是页面漂移的另一个来源**，
- * 真遇到了得能从日志里看出来。
+ * 仍然**不 reject** —— 抛出去会让一次慢加载变成工具失败，agent 会重试，更糟。
+ * 但返回值从 `void` 改成 `BrowserLoadOutcome`：调用方靠它区分「真的加载完了」与「等超时了」。
+ *
+ * 为什么必须区分：T-410 实测三次 `capturePage()` 的图**指纹完全相同**（`608fbc04`），
+ * 而 `getURL()` 已经换到新地址 —— 新页面首次呈现前 compositor 里还是旧帧，
+ * `Page.captureScreenshot` 不报错，静默给一张上一页的画面。
+ * 对 agent 来说比报错更坏：它会把上一张成功的图当成本次结果。
+ * 所以**截图**路径拿到 `timeout` 一律不截（见 `executeBrowserScreenshot`）；
+ * 其它调用方（取 DOM / 跑脚本）忽略返回值，行为不变。
  */
-async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<void> {
-  return new Promise<void>((resolve) => {
+export type BrowserLoadOutcome = 'loaded' | 'timeout' | 'detached' | 'unknown'
+
+async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<BrowserLoadOutcome> {
+  return new Promise<BrowserLoadOutcome>((resolve) => {
     if (!isWebviewConnected(webview)) {
-      resolve()
+      resolve('detached')
       return
     }
 
@@ -89,17 +96,17 @@ async function waitForLoad(webview: BrowserWebview, timeoutMs = 30000): Promise<
       webview.removeEventListener('did-stop-loading', onStop)
       webview.removeEventListener('did-fail-load', onStop)
     }
-    const done = (reason: string): void => {
+    const done = (outcome: BrowserLoadOutcome): void => {
       if (resolved) return
       resolved = true
-      if (reason === 'timeout') {
+      if (outcome === 'timeout') {
         console.warn(
           `[browser] waitForLoad 超时 ${timeoutMs}ms（started=${started}），` +
             '放行后脚本可能跑在旧页面上'
         )
       }
       cleanup()
-      resolve()
+      resolve(outcome)
     }
     const onStart = (): void => {
       started = true
@@ -257,9 +264,13 @@ async function ensureAttachedWebview(ctx: ToolContext): Promise<BrowserWebview> 
  * （`{ keepAliveExplicit: false }`），后台会话仍由 store 里的
  * `isRightPanelScopeActive` 挡住，不会替用户掀开别的会话。
  */
-async function attachWebviewForScreenshot(ctx: ToolContext): Promise<BrowserWebview> {
+async function attachWebviewForScreenshot(
+  ctx: ToolContext
+): Promise<{ webview: BrowserWebview; load: BrowserLoadOutcome }> {
   const existing = getWebview(ctx)
-  if (existing) return existing
+  // 已有面板：它可能正在加载某个新地址，但我们没有「本次导航的开始时刻」，
+  // 分不清「早加载完了」与「还在加载」。给 `unknown`，不冒充 `loaded`。
+  if (existing) return { webview: existing, load: 'unknown' }
 
   // 有历史 URL 就回到那一页（用户看到的东西和上次一致）；没有就开空白面板。
   const storedUrl = useUIStore.getState().getBrowserState(ctx.sessionId).url
@@ -274,10 +285,10 @@ async function attachWebviewForScreenshot(ctx: ToolContext): Promise<BrowserWebv
       'Browser panel did not attach in time. Ensure the browser plugin is enabled.'
     )
   }
-  // 有 URL 时等它加载完（截图才有内容）；空白面板没有加载过程，`waitForLoad`
-  // 会立刻返回，不必特判。
-  if (storedUrl) await waitForLoad(webview)
-  return webview
+  // 有 URL 时等它加载完（截图才有内容）；空白面板没有加载过程，不必特判。
+  // 返回的是**加载结论**，`executeBrowserScreenshot` 拿 `timeout` 就不截了。
+  if (!storedUrl) return { webview, load: 'loaded' }
+  return { webview, load: await waitForLoad(webview) }
 }
 
 function parseWebviewJson<T>(raw: unknown): T {

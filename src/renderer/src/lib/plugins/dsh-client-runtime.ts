@@ -113,8 +113,31 @@ export function sharedPlatformTable(): PlatformModuleTable {
     sharedTable.register('react-dom/client', ReactDomClient)
     sharedTable.register('@deepseek-ai/dsh-client-store', dshClientStore)
     sharedTable.register('@deepseek-ai/dsh-client-ui-primitives', createDshPrimitives())
+    installGlobalReactAliases()
   }
   return sharedTable
+}
+
+/**
+ * 把 React 三件套同时挂成全局别名。
+ *
+ * dsh 的渲染层把 React 当 externals 挂在 `window` 上，所以市场上不少插件的组件里写的是
+ * **裸 `React`**（非严格模式下落到全局）或 `window.React`，而不是 `require('react')` ——
+ * 例如 dsh-composer-ease 的 `SettingsSeatRow`：拿不到 React 就 `return null`。
+ * 结果就是座位注册成功、界面一片空白（T-396 卡的就是这一跳）。
+ *
+ * 只占还没被占的键：别家的全局不覆盖，多次调用幂等（测试 reset 后重建表会再走一遍）。
+ */
+function installGlobalReactAliases(): void {
+  const scope = globalThis as unknown as Record<string, unknown>
+  const aliases: Array<[string, unknown]> = [
+    ['React', React],
+    ['ReactDOM', ReactDom],
+    ['ReactDOMClient', ReactDomClient]
+  ]
+  for (const [name, value] of aliases) {
+    if (scope[name] === undefined) scope[name] = value
+  }
 }
 
 /**

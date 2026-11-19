@@ -14,6 +14,7 @@
  */
 
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import * as React from 'react'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
 import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
 import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
@@ -184,6 +185,9 @@ export async function startClientPluginLoading(options: ClientPluginBootOptions 
 
   const created = createClientPluginLoader({
     styles: getPluginStyleRegistry(),
+    // 老式（非 dsh 产物）插件的 `factory({ React, host, styles })` 座位。
+    // 之前一直没传 —— 这类插件拿到 `undefined` 就当「宿主没给 React」什么都不画。
+    React,
     // 主题座位就是 T-383 的 runtime：它的 overrideTokens 按 source 记账，卸载时由我们自己撤。
     theme: {
       // guard 已经保证 token 名带 `--` 前缀，这里只是把 unknown 收窄成 runtime 认的形状。

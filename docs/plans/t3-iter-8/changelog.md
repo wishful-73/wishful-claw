@@ -5,7 +5,30 @@
 
 ---
 
-## 11:24 T-406 验收通过
+## 11:51 T-398 刀 A+B+C：`/` 的插件候选弹层接上了
+
+`dsh-composer-ease` 的 `/` 源从「注册了但没人调」变成「真出现在输入框弹层里」。
+
+- 新 `lib/plugins/dsh-trigger-candidates.ts`：调 `candidates(session, { query, position, signal })`，
+  同步数组/Promise/抛错/超时四种都收口；单源 400ms 超时，坏源记一笔、不拖死整张菜单；
+  候选归一化留 `raw`，回填时原样交回插件（`rescue` 这类私有字段不能被吃掉）。
+- 新 `InputArea/use-dsh-trigger-candidates.ts`：订阅全局 `inputTriggers` 单例；query 去抖 120ms；
+  带序号丢弃过期结果；`trigger='/'` 的源一个都没有时整条链是死的（没装插件的人看不到任何变化）。
+- `use-slash-commands.ts`：插件候选排在**内置项前面**（dsh 按 `order` 升序，插件常用 0）；
+  选中走 `onPick` 回填，落点由 `replaceLeadingTriggerToken` 算（`leading` 语义）。
+- Esc 现在只关菜单、不动文本（闩在文本一变就解）—— 原来 Esc 在 `/` 菜单里什么都不做。
+- 插件面板那句「补全源 N · 菜单未接」改成「/ 已接，@ 未接」，不再说假话。
+
+实测（CDP 真敲键，dev + 真插件）：① `/` 弹层首条是插件候选（徽章「便捷输入框」）→
+② 上下键移动、能回到原位 → ③ Esc 关菜单且 `/` 还在 → ④ 点中插件开关行，`onPick` 返空串，
+`/` 被清掉、弹层自关（插件设置真被翻转，事后手工还原）→ ⑤ 纯文本不弹。
+`test:dsh-input-triggers` 11 → 18 条全绿（runner 改成会 await 异步用例）；`typecheck:web` 0 错；
+`ci:checks` 102/102。
+
+**没做（同一单里的下一刀）**：`@` 的插件源。`@` 现在是文件搜索菜单，插件行要插进同一张列表就得连
+键盘选择模型一起改（文件行 + 插件行的统一索引），单独一刀做。
+
+---
 
 用户：「免费对话的已经验收通过」。
 收起/展开、移入即展开、4px 细线三件一口气过了。单据与表格状态改成「已验收」。

@@ -5,6 +5,34 @@
 
 ---
 
+## 11:xx T-402 实施：免费对话开自己的窗，单例判断踩了 tauri 的表差异
+
+侧栏「免费对话」不再调 `openFreeChatPage()`，改 `invoke('free-chat:open')` → `free_chat_window::open()`；
+新入口 `free-chat.html` + `src/renderer/src/free-chat/main.tsx`，只渲染 `<FreeChatPage standalone />`，
+不拖 i18n/插件/路由整棵 `App`。`capabilities/default.json` 的 `windows` 白名单加 `free-chat`，
+vite `input` 加一对入口。旧全屏页与 `openFreeChatPage` 保留当回退（建窗失败时用）。
+
+- **单例第一版写错，等于把病演了一遍**。`app.get_webview_window("free-chat")` 恒返回 `None`，
+  于是第二次点按钮走 `build()` → `a webview with label `free-chat` already exists` → 前端 catch 回退全屏页，
+  主窗内容被顶掉，还多一条渲染层 error。把表打出来才看清：`webview_windows() = ["main"]`，
+  而免费对话窗明明在（CDP target、进程窗口都在）。查 tauri 2.12.5 源码：查重在 `webviews` 表
+  （`manager/webview.rs:461`），而 `get_webview_window`（`lib.rs:603`）/ `webview_windows`（`lib.rs:615`）
+  额外要求 `window.is_webview_window()`（`window/mod.rs:1257`）—— 那个判定是「本窗口下所有 webview
+  的 label 都等于窗口 label」，对这扇窗不成立。改走窗口表 `app.get_window()` 才命中。
+- **子 WebView 归属改成参数化**：`pane/create.rs` 原来写死 `get_window("main")`，现在读 `windowLabel`
+  （缺省 `main`）；`api-shim.js` 的 pane id 带宿主前缀（`free-chat-wv-N`），否则两扇窗各自从 `wv-1`
+  数起抢同一句柄与 `pane:event`；窗口 `Destroyed` 时 `remove_by_prefix()` 摘掉残留句柄。
+
+验证（dev/CDP 9334）：点按钮 → 新窗（title 免费对话）+ 主窗 aside 仍在 + `consoleErrors: []`；
+连调两次 → `{existed:false}` / `{existed:true}`，`/json/list` 里 `free-chat.html` 恒 1 条；
+WM_CLOSE 关窗后页面数 0，再调 → 重新建出、再调 → 置前。`typecheck:web` 0，`check-file-size` ok。
+未验：站点全套回归、主窗退出无孤儿、尺寸记忆（本单没做）、正式包真机。
+
+顺手记两条不在本单的问题（写进 T-402 §七）：`window:*` 通道写死主窗语义（在免费对话窗里调
+`window:close` 会关主窗）；`<webview allowpopups>` 触发 React 非布尔属性警告（既有）。
+
+---
+
 ## 10:05 T-402 免费对话改成独立窗口（登记）
 
 用户 10:01 提的：开着免费对话就看不到操作，操作就看不到免费对话。

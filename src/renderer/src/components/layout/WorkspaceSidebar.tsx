@@ -182,7 +182,17 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   }, [setActiveProjectHome, setActiveNavItem, navigateToHome])
 
   const handleOpenFreeChat = useCallback(() => {
-    useUIStore.getState().openFreeChatPage()
+    // T-402：开一扇自己的窗，不要把内容区顶掉。
+    //
+    // 旧路（`openFreeChatPage()` 把 `freeChatPageOpen` 置真 + 收左栏）留作回退：
+    // 建窗失败（比如窗口 label 撞了、WebView2 起不来）时用户至少还能用全屏页，
+    // 而不是点了没反应。这条回退只在本单真机验完之前有意义。
+    void window.api
+      .invoke('free-chat:open', null)
+      .catch((err) => {
+        console.error('[free-chat] 独立窗口打不开，回退全屏页', err)
+        useUIStore.getState().openFreeChatPage()
+      })
   }, [])
 
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false)

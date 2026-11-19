@@ -26,7 +26,7 @@ import {
  * 那个开关会让分区在默认 session 与独立分区之间摇摆，而两者是两套 cookie 存储，登录态会丢。
  * 登录由用户自己在页面内完成，应用只提供一个固定的浏览器目标。
  */
-export function FreeChatPage(): React.JSX.Element {
+export function FreeChatPage({ standalone = false }: { standalone?: boolean } = {}): React.JSX.Element {
   const { t } = useTranslation('layout')
   const closeFreeChatPage = useUIStore((s) => s.closeFreeChatPage)
   const sites = useSettingsStore((s) => s.freeChatSites)
@@ -111,15 +111,19 @@ export function FreeChatPage(): React.JSX.Element {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。 */}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-        <button
-          type="button"
-          onClick={closeFreeChatPage}
-          title={t('freeChat.close', { defaultValue: '返回' })}
-          aria-label={t('freeChat.close', { defaultValue: '返回' })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" />
-        </button>
+        {/* standalone（T-402 独立窗口）：这扇窗自带系统关闭按钮，
+            「返回」在这里没有去处 —— 它原本的语义是「回到聊天页」。 */}
+        {!standalone && (
+          <button
+            type="button"
+            onClick={closeFreeChatPage}
+            title={t('freeChat.close', { defaultValue: '返回' })}
+            aria-label={t('freeChat.close', { defaultValue: '返回' })}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+        )}
 
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {sites.map((site) => {

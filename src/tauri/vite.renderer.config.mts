@@ -54,7 +54,9 @@ export default defineConfig({
         index: resolve(REPO, 'src/renderer/index.html'),
         launcher: resolve(REPO, 'src/renderer/launcher.html'),
         clipboard: resolve(REPO, 'src/renderer/clipboard.html'),
-        'file-search': resolve(REPO, 'src/renderer/file-search.html')
+        'file-search': resolve(REPO, 'src/renderer/file-search.html'),
+        // T-402：免费对话独立窗口的入口（`free_chat_window.rs` 建窗时指向它）。
+        'free-chat': resolve(REPO, 'src/renderer/free-chat.html')
       }
     }
   }

@@ -5,6 +5,51 @@
 
 ---
 
+## 15:55 T-407 刀 1+2 落地：dsh 插件的 host 半第一次真的跑起来
+
+三件事，一件比一件藏得深。
+
+**一、`ctx.webServer.register` 有了真实现。** 新建 `extension-http.ts`（路由表 + 分发）与
+`extension-service-stubs.ts`（服务面：`tools` / `sessionProjections` / `systemPrompt` 桩，
+`webServer` 真实现）。插件的 `fetch('/<包名>/…')` 从此有人答，不再是 index.html 冒充 200。
+桥是新增的两条 sidecar 通道 `extension-js/http` / `extension-js/routes` +
+`installDshPluginRouteHandlers()`（不吃 `/api/` 前缀限制）—— **Rust 侧零改动**。
+
+**二、cordis 回落到宿主。** `dsh-composer-ease` 目录里根本没有 `@deepseek-ai/cordis`，
+`import` 直接炸。T-297 那句「谁的插件谁装 cordis」对**从市场装的 dsh 插件**不成立：
+它不认识我们，凭什么替宿主装运行时？改成「扩展自带的优先，没有就用宿主那份
+（`npm i @deepseek-ai/cordis@^4.1.0`）」。回落安全的依据还是 T-248 §八：`Context` 是普通类。
+
+**三、两处判定与构建的假阴性。**
+
+- 状态分级只数工具，于是**只注册路由**的 host 半被报成「加载成功但没注册任何工具」；
+  `resolveRuntimeStatus` 加 `routeCount`，改成「工具和路由都没有」才算坏。
+- `npm i` 重装 `node_modules` 把 ssh2 的可选原生加速 `sshcrypto.node` 重编出来，
+  esbuild 当场拒绝：`No loader is configured for ".node" files`，sidecar 一行也建不出。
+  `build-sidecar.mjs` 加 `nativeBindingStub`：`.node` 一律换成**模块顶层抛错**的替身，
+  让上游自己那个 `try { require() } catch {}` 兜住（丢的只是 AES-GCM 硬件加速）。
+
+**实测（dev 壳，CDP 探针）**：
+
+| 扩展 | 之前 | 现在 |
+|---|---|---|
+| `dsh-composer-ease` | 不可用（无工具） | **ready**，2 条路由 |
+| `dsh-550c-boot` | 不可用（无工具） | **ready**，3 条路由（含 `/ueg` prefix） |
+| `dsh-todo` | — | **ready**，工具 `todo_write` |
+| `dsh-fs` | — | `waiting`：等 `fs` 服务 |
+| `dsh-agent-plugins-market` / `client-resume-button` | — | `failed`：缺 dsh 平台包 |
+
+`GET /dsh-composer-ease/words?prefix=&words=1&lang=zh` → 200 + 8 条候选（不再被
+`.catch(() => [])` 吞成空数组）。
+
+门禁：`typecheck` 三段绿、`check-file-size` 65/59/6/0（`extension-js-runtime.ts` 434 行）、
+`check-mojibake` 3240 文件干净。
+
+未完成移交：`fs` 服务面（解锁 `dsh-fs` 的 15 条工具）、dsh 平台包（`dsh-llm` / `dsh-session`）
+的解析兜底、纯客户端插件的 bundle 注入。
+
+---
+
 ## 15:15 T-410 实测钉死因果 + 护栏 A/B 落地
 
 前端 `capturePage()` → `pane:capture` → CDP `Page.captureScreenshot`，dev 壳实测对比：

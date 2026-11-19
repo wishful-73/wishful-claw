@@ -27,14 +27,14 @@ import { UsagePanel } from '@renderer/components/settings/UsagePanel'
 import { ShortcutsPanel } from '@renderer/components/settings/ShortcutsPanel'
 import { SectionAnchorNav, type SectionAnchor } from '@renderer/components/settings/section-anchor-nav'
 import { SettingsSection } from '@renderer/components/settings/settings-primitives'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotAnchors } from '@renderer/lib/slots/slot-outlet'
 import { Switch } from '@renderer/components/ui/switch'
 import { toast } from 'sonner'
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import type { UpdateCheckResult } from '@shared/updater/types'
 import { Server as ServerIcon } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 const GENERAL_ANCHORS: SectionAnchor[] = [
   { id: 'sec-general-language', label: 'anchorNav.language' },
@@ -74,6 +74,17 @@ function SettingsPage(): React.JSX.Element {
   const setSettingsTab = useUIStore((s) => s.setSettingsTab)
   const closeSettings = useUIStore((s) => s.closeSettings)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  /**
+   * T-401：插件往「主题外观」插的行也算目录项 —— 但只有它们自己报了名字才算。
+   * 导航项的文字不走 i18n（`label` 已由插件写定），所以 SectionAnchorNav 那边对
+   * 找不到 key 的 label 直接原样输出（见 `t(anchor.label, { defaultValue })`）。
+   */
+  const generalSlotAnchors = useSlotAnchors('settings.general.item')
+  // 新数组每次 render 都是新引用，会把 SectionAnchorNav 的滚动监听反复重绑，所以稳一下。
+  const generalAnchors = useMemo(
+    () => [...GENERAL_ANCHORS, ...generalSlotAnchors],
+    [generalSlotAnchors]
+  )
 
   const menuGroups: Array<{
     label: string
@@ -231,13 +242,17 @@ function SettingsPage(): React.JSX.Element {
               </div>
             ) : settingsTab === 'general' ? (
               <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
-                <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
+                {/* T-400：内容列 1024−64−112−8 = 840 落在「插件控件刚挤得下」的窄带里，
+                    550C 的 `.dsh550c-row-text`（被插件自己把 min-width 归零）被压成 44px 竖排。
+                    CDP 扫描：内容列 ≤776 时控件整行折下去、文字拿满宽；≥856 时怎么加宽都不足 220。
+                    max-w-4xl(896) ⇒ 内容列 712，落在正常区间。 */}
+                <div className="mx-auto flex max-w-4xl items-start gap-2 px-8">
                   <div className="min-w-0 flex-1">
                     <GeneralPanel />
                     {/* T-396：dsh 的 `settings.general.item` 座 —— 插件自己画设置行（如「便捷输入框」）。 */}
                     <SlotOutlet name="settings.general.item" />
                   </div>
-                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={GENERAL_ANCHORS} />
+                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={generalAnchors} />
                 </div>
               </div>
             ) : settingsTab === 'persona' ? (

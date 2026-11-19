@@ -5,6 +5,33 @@
 
 ---
 
+## 09:5x T-400 / T-401 插件设置行不再竖排，锚点导航也不再是盲区
+
+用户截图：「非常崩坏的显示」+「右侧导航条缺少当前这个插件的」。
+
+**T-400（布局）**
+
+- 取证：`#dsh-550c-boot-row-style` 里 `.dsh550c-row-text` 出现两遍 ——
+  `{flex:1;min-width:220px}` 在 L4299，`{min-width:0}` 在 L4335，后者覆盖，220px 兜底没了。
+- CDP 宽度扫描：host `max-w` 720/880/960 → 内容列 ≤776，控件整行折下、text 拿满宽（正常）；
+  1040/1120/1200+ → text 只剩 60/140/214，**加宽永远到不了 220**（因为兜底被插件删了）。
+- 所以只能收窄：`general` 分支 `max-w-5xl` → `max-w-4xl`。实测 text 44 → 712，无横向溢出。
+
+**T-401（锚点）**
+
+- `SlotEntry` 加 `title`（插件报名字）+ `pluginName`（清单名，`client-plugin-loader` 一路带下来，
+  **不让 `lib/slots` 反向依赖 store** —— 第一版就是这么写的，把整个 store 树拖进测试打包，`@shared/*` 解不开）。
+- `pickSlotAnchors` 三级兜底：`title` → 清单名洗过 → `pluginId`；同插件同座只取第一条。
+- 只有被选为锚点的那条包 `<div id="sec-slot-…" class="scroll-mt-6">`，其余不包（多一层 div 就可能改插件排版）。
+- 导航 `t(label, { defaultValue })` —— 插件名字不是 i18n key。
+
+**dev 实测**：导航 6 → 8 条（多出 `550c boot` / `composer ease`），点「composer ease」`scrollTop` 0→1962、
+目标 `top=64`、高亮唯一。门禁：typecheck web/test 0、`test:slot-registry` 17/17（+1）、
+`test:plugin-client-host` 13/13、`check-file-size` 0。
+
+顺带记一笔：这轮 `location.reload()` 把 dev 壳弄挂了两次（9334 无监听、终端也消失），
+两次都是 `Terminal` 重起 `npm run dev:full` 拉回来的。
+
 ## 09:4x T-399 启动门帘：把「片头先、主页后」的先后顺序摆正
 
 用户真机反馈：装了 `dsh-550c-boot` 后**主页先亮出来，约 1 秒后片头才盖上来** —— 顺序倒挂。

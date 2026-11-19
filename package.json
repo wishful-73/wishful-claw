@@ -13,6 +13,7 @@
     "check:script-tracking": "node scripts/check-script-tracking.mjs",
     "audit:api": "node scripts/probes/api-contract-audit.mjs",
     "dev:full": "node scripts/dev-tauri.mjs",
+    "dev:stop": "node scripts/stop-dev.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",
     "build:tauri:bundle": "node scripts/build-tauri.mjs --bundle",
     "build:tauri:nsis": "node scripts/build-tauri.mjs --nsis-only",

@@ -103,6 +103,9 @@ scripts/*
 !scripts/check-exe-lock.mjs
 # T-364：target 历史分叉清理（打包末尾自动跑）
 !scripts/clean-cargo-junk.mjs
+# T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
+# 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
+!scripts/stop-dev.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

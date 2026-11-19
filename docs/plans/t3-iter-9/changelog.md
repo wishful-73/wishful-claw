@@ -5,6 +5,38 @@
 
 ---
 
+## 18:49 刀 2·1 `suite` 路由：点开套件卡能看见详情了
+
+11 条里先做 `suite` —— 它是唯一「点任何一张卡就会打」的一条，不答就等于市场只能看卡片、不能点。
+
+**数据从哪来**：与 `overview` 同一份（`fetchDshMarket()` 的目录 + `extension/list` 的已装清单）。
+顺带把「已装映射」抽成 `installedMapOf(deps)`，两条路由共用，避免出现「卡片写着已装、详情写着没装」
+这种自相矛盾（回归测试里专门钉了这一条）。
+
+**内容块一律空，这是刻意的**：`skills / commands / agents / mcpServers / mcpErrors / errors` 给空数组，
+`hooks` 给 `{count:0, entries:[]}`、`lsp` 给 `{servers:[], raw:[]}`。因为**我们没扫过套件内容**，
+编一条不存在的技能比空着坏得多（面板会把它当真）。空集合会让面板整段省掉，语义是「还没扫」。
+形状不能图省事给 `null`：面板对这些字段直接 `.length` / `.map`，`null` 是当场崩。
+
+**三种失败分开说**（不是一句 failed 糊过去）：缺 `suiteId` → 400、目录里没有 → 404、
+目录拉不到 → 502 带原因。刀 1 那条约束（只读路由非 2xx 时客户端不读 `body.error`）在
+404/502 上仍成立，所以状态码本身就是话术，body 只给日志和手工排查用。
+
+**验证**（`npm run test:dsh-host-api`，新开的回归套件，`npm test` 会自动带上）：5/5 通过 ——
+
+1. 身份字段与目录一致；2. 装没装看清单（装了 `true/true`，没装 `false/false`）；
+3. 六个集合字段是数组且为空、`hooks/lsp/mcpOverrides` 形状对；4. 400/404/502 三档；
+5. overview 与 suite 的 `installed` 必须一致。
+
+**反向验证 1 次**：把 `mcpErrors: []` 改成 `null` → 判据 3 立刻红（`mcpErrors 必须是数组`），
+恢复后 5/5。说明这条测试真盯着「面板会不会崩」，不是抄形状抄出来的。
+
+剩 10 条按刀 1 那张表继续（`mcp-status` / `model-catalog` / `user-panel` / `menu-row-faces` 有真数据先做；
+`suite/document` / `translations/clear` / `server-config` / `lsp-status` 没数据，按刀 1 结论只能 failed，
+要单独裁定是「显示 failed」还是「干脆不给面板入口」—— 这一条记在 §五 待决策里，不自己拍）。
+
+---
+
 ## 18:5x 刀 1 实测清点：41 条里只有 16 条真会被打，缺的 11 条全是 GET
 
 起 dev 壳（`npm run dev:full`，2.0.3，CDP 9334）跑通了，然后**不去猜文档的数字，直接数插件客户端**：

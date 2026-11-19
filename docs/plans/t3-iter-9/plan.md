@@ -109,6 +109,7 @@ T-390 的 ctx 门面不补，装进来的 ui 插件只画不干活；T-407 刀 3
 | 1 | `pnpm-lock.yaml` / `pnpm-workspace.yaml` 去留（仓库仍以 npm 为准，文档没提 pnpm） | 不定就一直在 `git status` 里晃；定了要么入库要么删 |
 | 2 | 市场入口的最终形态：左侧「插件」弹窗里的自制页 vs 市场插件自己画（用户 2026-11-18 口径：市场由 dsh 插件自己画，自制页退成兜底） | 决定 §三 收尾时到底删不删自制市场页 |
 | 3 | 座位名是否长期照抄 dsh（`conversation.input.right` 这类） | 决定要不要维护一层映射 |
+| 4 | 「我们真没有」的只读路由（`suite/document`、`translations/clear`、`server-config`、`lsp-status`）怎么呈现：**回 failed 让面板显示错误行**，还是**干脆不给面板入口**（面板不显示这一块） | 刀 1 已定：只读路由非 2xx 时客户端只抛 `label failed`，body 里的话没人读。所以「如实降级」在这四条上不成立，必须二选一；回 failed 会让用户看见红字而不是「没有」 |
 
 ## 六、范围边界
 

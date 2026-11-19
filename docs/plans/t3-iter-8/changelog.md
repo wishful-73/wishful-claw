@@ -5,6 +5,37 @@
 
 ---
 
+## 17:45 T-412 刀 1+2 落地：dsh 平台包终于有人答，市场插件从「找不到包」变成「等服务」
+
+四件事，最后一件是前面三件茻出来的。
+
+**一、vendor 装的是一棵树，不是 25 个包。** 首版把插件声明的 peer 一个个 `npm i`，
+结果 `@deepseek-ai/dsh-error`（`dsh-llm` 的 peer，**精确版本**）没落地，市场的 `import`
+在解析它的依赖时炸。改成装 `@deepseek-ai/dsh@<range>` 这一棵（0.2.2-rc.5，672 包，
+首次 1 分钟），npm 自己解成一树自洽的。
+
+**二、不降级。** `dsh-fs` 那一代插件要 `^0.0.1-rc.x`，跟它退回去会把市场拖下水，
+下次市场再拉回来 —— 来回拉锯。改成「已装代际更新就保留」，老插件到时候缺导出就缺导出。
+
+**三、`satisfies` 自己写。** 不引 `semver`：只需要 `^ ~ >= > <= < =` 和裸版本，
+预发布比较才是必需的（`>=0.2.2-rc.3 <0.3.0-0`）。`tests/dsh-semver` 10/10。
+首版就错在这 —— `plain` 在剥前缀前就 parse，`>=0.2.2-rc.3` 整串 parse 失败，
+`expand` 返回 null → `satisfies` 当「范围不认识」放行 → 0.0.1 被当成满足。
+
+**四、hook 不限 `@deepseek-ai/*`。** 实测 `client-resume-button` 卡在
+`Cannot find package 'zod'`，而 zod 就在 dsh 树里。判据改成「vendor 顶层有没有这个目录」。
+
+实测（dev 壳，9334）：market **`waiting skills, commands`**（不再是 `Cannot find package`），
+`dsh-todo` / `dsh-550c-boot` / `dsh-composer-ease` / `http-legacy` / `demo-panel` ready，
+`dsh-fs` waiting `fs`。两条硬缺口移交 [T-413](requirements/T-413.md)：
+`skills`/`commands` 服务本身，以及 **cordis 两实例**（插件 import 到 vendor 4.1.0，
+宿主 bundle 内是另一份 4.1.0 —— 两个 `Service` 基类，stub 服务也可能只能跑一半）。
+
+门禁：`typecheck:node` 过、`test:dsh-semver` 10/10、`build-sidecar` 633 模块（`dsh-loader.mjs`
+拷到 `dist/` —— hook 跑在 loader 线程，不能是 bundle 的一部分）。
+
+---
+
 ## 15:55 T-407 刀 1+2 落地：dsh 插件的 host 半第一次真的跑起来
 
 三件事，一件比一件藏得深。

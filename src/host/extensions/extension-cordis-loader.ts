@@ -83,3 +83,37 @@ export async function loadContextClass(
   }
   return Context as new () => ContextLike
 }
+
+/**
+ * ESM namespace → cordis 真能吃的插件。
+ *
+ * `import()` 回来的是 **namespace 对象**（`{ default, Config, ClientXxxService, …命名导出 }`），
+ * 而 `ctx.plugin()` 只认「函数」或「带 apply 的对象」。dsh 插件的写法是
+ * `export default class Xxx extends Service`（`client-resume-button` 就是这样），
+ * 真正要的插件在 `default` 上；直接塞 namespace 就是
+ * `invalid plugin, expect function or object with an "apply" method, received object` ——
+ * 看着像插件有错，其实是我们的调用面错。
+ *
+ * 只搬 `default`，不搬 `Config`：`Config` 是给 cordis 从插件对象自己取的，
+ * 包在函数上的 Config 由 `default` 自己带着（Service 类的 static）。
+ */
+export function pickPluginModule(mod: unknown): unknown {
+  if (typeof mod === 'function') return mod
+  if (!mod || typeof mod !== 'object') return mod
+
+  const record = mod as Record<string, unknown>
+  if (typeof record.apply === 'function') return mod
+
+  const fallback = record.default
+  if (typeof fallback === 'function') return fallback
+  if (
+    fallback &&
+    typeof fallback === 'object' &&
+    typeof (fallback as { apply?: unknown }).apply === 'function'
+  ) {
+    return fallback
+  }
+
+  // 非的东西回去，让 cordis 报它自己的错 —— 我们不替它掩盖。
+  return mod
+}

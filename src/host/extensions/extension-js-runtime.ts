@@ -37,7 +37,7 @@ import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
-import { loadContextClass, type FiberLike } from './extension-cordis-loader'
+import { loadContextClass, pickPluginModule, type FiberLike } from './extension-cordis-loader'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import {
@@ -260,7 +260,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
 
       const modulePath = resolveModule(dir, spec)
       const mod: unknown = await import(pathToFileURL(modulePath).href)
-      const fiber = await ctx.plugin(mod, entry.config)
+      // T-416：`import()` 回的是 namespace，cordis 只认函数/带 apply 的对象，dsh 插件的
+      // `export default class Xxx extends Service` 在 `default` 上 —— 不搬就来
+      // `invalid plugin, expect function or object with an "apply" method`。
+      const fiber = await ctx.plugin(pickPluginModule(mod), entry.config)
       if (fiber && typeof fiber.dispose === 'function') state.fibers.push(fiber)
       // T-368：inject 的服务不齐时 cordis 不抛，`await ctx.plugin()` 正常返回，
       // fiber 停在 pending（实测 state === 0，服务齐全时为 2）。

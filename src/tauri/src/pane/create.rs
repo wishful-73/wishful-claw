@@ -73,9 +73,19 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
     let parsed: tauri::Url = url
         .parse()
         .map_err(|e| format!("pane:create url 非法 {url}: {e}"))?;
+    // T-402：子 WebView 挂在**发起请求的那个窗口**上。
+    //
+    // 原来是写死的 `get_window("main")` —— 免费对话搬进独立窗口后，它会去主窗
+    // 上建子 WebView：坐标、可见性全按另一扇窗的坐标轴算，用户看到的是
+    // 「免费对话窗口一片空白，站点跑到主窗顶上去了」。
+    //
+    // 缺省值仍是 `main`：主窗的内置浏览器与旧全屏页一个参数都不改，兼容。
+    let host_label = str_arg(args, "windowLabel")
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| "main".to_string());
     let window = app
-        .get_window("main")
-        .ok_or("pane:create 找不到主窗口（窗口还没建好？）")?;
+        .get_window(&host_label)
+        .ok_or_else(|| format!("pane:create 找不到宿主窗口 {host_label}（窗口还没建好？）"))?;
     mark("get_window(main) ok");
 
     // 事件闭包要 `'static`，自己持一份 id。

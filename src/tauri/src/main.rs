@@ -36,6 +36,7 @@ mod drag_drop;
 mod events;
 mod extension;
 mod follow_up;
+mod free_chat_window;
 mod fs;
 mod git;
 mod http;

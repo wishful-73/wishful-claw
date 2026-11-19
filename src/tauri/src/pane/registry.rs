@@ -43,6 +43,23 @@ impl Panes {
         }
     }
 
+    /// 按 id 前缀清空，返回摘掉的条数（T-402）。
+    ///
+    /// 场景：免费对话独立窗口关闭 —— 挂在它上面的子 WebView 随窗口一起销毁，
+    /// 但注册表里的 `tauri::Webview` 句柄还是旧的。不摘的话下次开窗同 id
+    /// 会走「同 id = 复用」分支，对一个个死句柄 `set_position` 并一路报错。
+    ///
+    /// 不用 `webview.window()` 判断归属：那要逐条取窗口句柄，而 id 前缀本来
+    /// 就是按窗口分的（shim 侧 `__WISHFUL_PANE_HOST_LABEL__` 拼进去）。
+    pub fn remove_by_prefix(&self, prefix: &str) -> usize {
+        let Ok(mut map) = self.map.lock() else {
+            return 0;
+        };
+        let before = map.len();
+        map.retain(|id, _| !id.starts_with(prefix));
+        before - map.len()
+    }
+
     /// 当前存活的面板数（`diagnostics:memory` 的 `paneCount` 读它）。
     pub fn len(&self) -> usize {
         self.map.lock().map(|m| m.len()).unwrap_or(0)

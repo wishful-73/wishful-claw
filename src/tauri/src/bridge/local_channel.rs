@@ -273,6 +273,14 @@ pub(super) fn local_channel(
             let _ = w.start_dragging();
             json!(null)
         }),
+        // ── 免费对话独立窗口（T-402）──
+        //
+        // 侧栏那个按钮以前调 `openFreeChatPage()`，把内容区整块换成 `FreeChatPage`
+        // 并顺手收起左栏 —— 「开着免费对话看不到操作」。现在改成开/聚焦一扇自己的窗：
+        // 已有就置前，没有才建（单例，label = `free-chat`）。
+        //
+        // 返回值 `{ existed: bool }` 只是给前端日志用的，界面不依赖它。
+        "free-chat:open" => crate::free_chat_window::open(app).map(|existed| json!({ "existed": existed })),
 
         // ── 外部链接 / 本地文件交给系统（授权、官网、产物目录都走这三个）──
         // `workbuddy-signin.ts` 靠 `shell:openExternal` 拉起浏览器完成授权，

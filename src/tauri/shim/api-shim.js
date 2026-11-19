@@ -690,6 +690,22 @@
   let paneSeq = 0
 
   /**
+   * 宿主窗口 label（T-402）。
+   *
+   * 缺省空串 = 主窗口。免费对话独立窗口的入口（`free-chat-main.tsx`）在挂载前
+   * 设 `window.__WISHFUL_PANE_HOST_LABEL__ = 'free-chat'`，于是：
+   *
+   * - `pane:create` 带 `windowLabel` ⇒ 子 WebView 建在**那扇窗**上（否则会
+   *   建在主窗，坐标/可见性全按另一个坐标轴算）；
+   * - pane id 带上同名前缀 —— 两扇窗各自从 `wv-1` 数起，不加前缀 Rust 侧
+   *   同 id 会走「复用」分支，两边抢同一个句柄与同一串 `pane:event`。
+   */
+  const paneHostLabel = () => {
+    const host = window.__WISHFUL_PANE_HOST_LABEL__
+    return typeof host === 'string' && /^[A-Za-z0-9_-]+$/.test(host) ? host : ''
+  }
+
+  /**
    * 壳回的 `Page.captureScreenshot` 是**裸 base64**，Electron 的
    * `NativeImage.toDataURL()` 是 complete data URL。`extractBase64ImageData`
    * 只认后者，少一个 `data:image/png;base64,` 前缀就让整条截图判失败。
@@ -767,7 +783,9 @@
     constructor() {
       super()
       this.__seq = (paneSeq += 1)
-      this.__paneId = 'wv-' + this.__seq
+      const host = paneHostLabel()
+      this.__hostLabel = host
+      this.__paneId = (host ? host + '-' : '') + 'wv-' + this.__seq
       this.__url = ''
       this.__title = ''
       this.__created = false
@@ -1379,6 +1397,8 @@
         y: bounds.y,
         width: bounds.width,
         height: bounds.height,
+        // T-402：子 WebView 建在**发起请求的窗口**上。空串 = 主窗口（缺省）。
+        windowLabel: this.__hostLabel || '',
         // T-270：UA 一定要在建窗**之前**给到，`pane:create` 里用
         // `WebviewBuilder::user_agent()` 装到 Settings 上 —— 那是 wry 在
         // 首次 Navigate 之前设置的，冷启动那次导航就带着正确身份。

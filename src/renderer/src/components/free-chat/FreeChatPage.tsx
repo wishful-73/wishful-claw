@@ -32,10 +32,10 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   const sites = useSettingsStore((s) => s.freeChatSites)
   // T-406：选项卡栏可收起 —— 那排 tab 常驻占 36px，看着像系统栏而不像内容。
   const tabsCollapsed = useSettingsStore((s) => s.freeChatTabsCollapsed)
-  // T-406 续：收起后鼠标移上那条 8px 细线就临时展开看一眼，移开就收回。
-  // 刻意不走 store —— 这是「看一眼」，不该改用户「我要收起」的偏好，也不该落盘。
-  const [tabsHoverPreview, setTabsHoverPreview] = useState(false)
-  const showTabs = !tabsCollapsed || tabsHoverPreview
+  // T-406 续：收起后指针一移上那条细线就展开；**移出不收回**（收只能靠点「收起」）。
+  // 刻意不走 store —— 「我要收起」是这个偏好，展开是随手一看，不该改写它。
+  const [tabsHoverExpanded, setTabsHoverExpanded] = useState(false)
+  const showTabs = !tabsCollapsed || tabsHoverExpanded
 
   const [tabs, setTabs] = useState<FreeChatTabs>(() => {
     const availableIds = sites.map((site) => site.id)
@@ -121,22 +121,21 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。
-          T-406：整条可收起，收起后只剩 8px 细条 —— 点它展开；鼠标移进去也能临时展开预览。
-          细条本身不做高度过渡（内容会跟着跳，老大对跳动很敏感），预览是整条换掉，不是长高。 */}
-      <div className="shrink-0" onMouseLeave={() => setTabsHoverPreview(false)}>
+          T-406：整条可收起，收起后只剩 4px 细线 —— **指针移进去就展开，移出不收回**；
+          想收回去只能点右端那颗 ^。用户：「收起只能点击收起，移入直接展开」。 */}
       {!showTabs && (
         <button
           type="button"
           onClick={() => {
             setTabsCollapsed(false)
-            setTabsHoverPreview(false)
+            setTabsHoverExpanded(false)
           }}
-          onMouseEnter={() => setTabsHoverPreview(true)}
+          onMouseEnter={() => setTabsHoverExpanded(true)}
           title={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
           aria-label={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
-          className="group relative flex h-2 w-full shrink-0 items-center justify-center border-b bg-background transition-colors hover:bg-accent/60"
+          className="group relative flex h-1 w-full shrink-0 items-center justify-center border-b bg-background"
         >
-          <ChevronDown className="absolute size-3 text-muted-foreground/50 transition-colors group-hover:text-foreground" />
+          <ChevronDown className="size-2 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground" />
         </button>
       )}
 
@@ -230,7 +229,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
           type="button"
           onClick={() => {
             setTabsCollapsed(true)
-            setTabsHoverPreview(false)
+            setTabsHoverExpanded(false)
           }}
           title={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
           aria-label={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
@@ -240,7 +239,6 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
         </button>
       </div>
       )}
-      </div>
 
       <div className="relative min-h-0 flex-1 bg-background">
         {/* 每个已打开的站点一个常驻 webview；非当前的只是不绘制，不销毁。 */}

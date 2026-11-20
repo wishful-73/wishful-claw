@@ -5,6 +5,38 @@
 
 ---
 
+## 09:4x T-427/T-428 重梳：删三条错账、纠正「cordis 已具备」的误导、把基础层缺口立成单
+
+老大 09:36：「重新梳理登记文档，把之前让人误解的文档给我纠正，或者直接删了」。
+
+### 一、删掉的（三条，从未写过代码）
+
+`T-420` / `T-421` / `T-422` —— 全部为「自制市场页承载 `awesome-dsh-plugin` 12k 条目录」服务。
+市场由 `dshmarket` 自己画之后，这三条的前提整个消失。`git rm`，不留尸体。
+`parseInstallSpec` 的能力在 `install-spec.ts` 里照常工作，**删单不删代码**。
+
+### 二、纠正的错口径（上一版最误导人的三处）
+
+| 上一版 | 实际 |
+|---|---|
+| 「Cordis 运行时已具备、不需要重做」 | **宿主侧**（node，4.1.0）具备；**渲染层平台表 `@deepseek-ai/cordis` 从未 register** |
+| 「装了 `loader` 服务市场就能 apply」 | 只叫醒 host 半；client 半的座位/运行时仍缺 |
+| 标题「dsh 插件市场『能用』」 | 目标是「能完整运行 dsh 插件」，市场是可安装物 |
+
+### 三、新登记的两条
+
+- **T-427 平台表补齐**：`seed.ts:29-37` 承诺 9 个平台单例，`DSH_PLATFORM_MODULE_KEYS` 也写了 9 个，
+  但 `sharedTable.register` 只执行 6 次 —— `cordis` / `ui-slots` / `ui-dockkit` 三键**登记了名字没挂实现**；
+  primitives 挂的还是 171 行 min 版，`vendor/dsh-primitives/` 完整版躺着没接。
+- **T-428 外壳插件摸底**：`inject` 面（`@deepseek-ai/dsh-client-ui-settings` 这类）由 dsh 自己的
+  boot entry provide，我们一个都没有。先调查再动手，不猜。
+
+### 四、刀序重排
+
+原来是「先补 host 服务让市场 apply」。现在改成 **刀 11 = T-427 平台表 → 刀 12 = T-428 摸底 →
+刀 13 = T-426 → 刀 14 = 端到端装 `dshmarket`**。理由：平台表不补到和 dsh 一致，
+市场即使 apply 了也画不出来，又是一轮白干。
+
 ## 17:xx 更正：官方是 `dshmarket`，社区版已移出，T-426 撤回作废
 
 上一小时我把两件事弄反了，老大一句「你现在又在梦游」直接点破。

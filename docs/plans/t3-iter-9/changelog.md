@@ -44,8 +44,22 @@ systemPrompt / webServer / commands (+ skills)` —— **没有 `loader`**。cor
 **登记 T-423**：三件套换官方包 + 3 条待决策（cordis peer 收敛 / 弱 HTTP 兼容层 / 自制市场页去留）。
 `plan.md` 同步：新增 §2.6，刀序 **T-423 插到 8**，原 8/9/10 顺延 9/10/11，§三 主线重写，§五 补决策 7/8/9。
 
-**没做**：没装任何包、没改任何代码 —— 这一轮只把账坐实。装包会动 `package.json` 与 lock，
-等决策 7 定了再动。
+**决策 7（cordis peer 收敛）已当场裁定 —— 不靠猜，临时目录真跑了两遍 dry-run**：
+
+```
+npm error ERESOLVE ... peer cordis@"~4.1.0" from cordis-plugin-loader@1.1.0
+                       peer cordis@"~4.0.4" from dsh-client-modules@0.2.0-rc.1
+```
+
+冲突是真的，但不是真不兼容：dsh 源码里 `packages/client/modules` 与 `vendor/loader` 的 peer
+**两边都写 `workspace:~`**（同一份 workspace cordis），差异纯粹是**发版时序造成的声明漂移**。
+两个区间（`~4.0.4` / `~4.1.0`）无交集，所以没有「降一档两头都满足」的解。
+
+加 `--legacy-peer-deps` 重跑 → **23 个包全部解开**，`cordis 4.1.0` 只装一份，仅 cosmokit 双份。
+⇒ 落地：`.npmrc` 写 `legacy-peer-deps=true`，四个包钉死精确版本，不用 `^`。
+
+**没做**：没装任何包、没改任何代码 —— 这一轮只把账坐实。T-423 实施（动 `package.json` + lock）
+是下一刀，已经不再被任何待决策卡住（剩决策 2/3 不阻塞装包）。
 
 ---
 

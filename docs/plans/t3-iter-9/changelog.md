@@ -5,6 +5,22 @@
 
 ---
 
+## 13:36 T-440 再接一个 vendor 服务 subprocess：composer-plus 只剩会话引擎那两样
+
+`extension-vendor-services.ts` 加一项 `ctx.plugin(@deepseek-ai/dsh-subprocess-local)`。
+这是 dsh 的本地子进程运行时（终端 / 命令跑在它上面），不依赖会话引擎，单独就能站住。
+
+验证：探针 `probe-subprocess.mjs` 拿到 `subprocess` 实例；真机每个扩展的日志变成
+`vendor 服务：credentials, connection, subprocess`，`dsh-composer-plus` 待办从 4 项降到
+`sessionQuery, sessionController`。
+
+遗留：`sessionQuery` / `sessionController` / `agents` 背后是 dsh 整套会话引擎（session → llm / scope /
+workspace / projection），不是「再挂一个包」；另外 11 个扩展各挂一份 `subprocess` 引出了
+`MaxListenersExceededWarning`（11 个 process exit listener），该收敛成单例 —— 与 T-439 的
+「每扩展一份 connection」同一个根。
+
+---
+
 ## 13:20 T-439 宿主接上 dsh 自己的 credentials / connection：市场插件不再停在「缺 connection」
 
 ### 一、真因

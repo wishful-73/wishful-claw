@@ -34,6 +34,7 @@ import { dshHostDir, loadVendorModule } from './dsh-platform'
 
 const CREDENTIALS_PACKAGE = '@deepseek-ai/dsh-credentials-local'
 const CONNECTION_PACKAGE = '@deepseek-ai/dsh-client-connection'
+const SUBPROCESS_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 
 /** runtime 只用到 `plugin`（provide 已经在 provideHostServices 里做过了）。 */
 interface PluginHost {
@@ -60,6 +61,11 @@ export async function provideVendorHostServices(ctx: ContextLike): Promise<strin
 
   const connection = await mount(host, CONNECTION_PACKAGE, {})
   if (connection) provided.push('connection')
+
+  // T-440：`subprocess` 是 dsh 的本地子进程运行时（终端/命令跑在它上面）。
+  // 它不依赖会话引擎，单独就能站住 —— `dsh-composer-plus` 这类插件要的第一样就是它。
+  const subprocess = await mount(host, SUBPROCESS_PACKAGE, {})
+  if (subprocess) provided.push('subprocess')
 
   return provided
 }

@@ -77,6 +77,79 @@ interface SharedServices {
 let shared: SharedServices | null = null
 let mounting: Promise<SharedServices> | null = null
 
+/** 每个扩展在 connection 上注册的 Fetch 路由（`ctx.connection.fetch.register({path})`）。 */
+const connectionRoutes = new Map<string, string[]>()
+
+/** 诊断 / 判定用：这个扩展在 connection 上注册了几条路由。 */
+export function connectionRouteCount(extensionId: string): number {
+  return connectionRoutes.get(extensionId)?.length ?? 0
+}
+
+/** 诊断 / 判定用：路径列表（探针核对到底注册了什么）。 */
+export function connectionRoutePaths(extensionId: string): string[] {
+  return [...(connectionRoutes.get(extensionId) ?? [])]
+}
+
+/** T-445：把 `register` 的实参记下来。`path` 可能是数组，也可能换成 `paths`。 */
+function recordConnectionRoutes(extensionId: string, route: unknown): void {
+  const list = connectionRoutes.get(extensionId) ?? []
+  const record = route as { path?: unknown; paths?: unknown } | null
+  const candidates = [record?.path, record?.paths]
+  for (const candidate of candidates) {
+    const values = Array.isArray(candidate) ? candidate : [candidate]
+    for (const value of values) {
+      if (typeof value !== 'string' || !value.trim()) continue
+      if (!list.includes(value)) list.push(value)
+    }
+  }
+  connectionRoutes.set(extensionId, list)
+}
+
+/**
+ * T-445：给 connection 套一层只读账本。
+ *
+ * ## 为什么要在宿主侧记账
+ *
+ * 插件 host 半哪怕只注册一条 `/api/...` 路由、一个工具也不出，也是**有东西的**。
+ * 而 `resolveRuntimeStatus` 只能看见两类证据（工具数、我们自己的 http 路由数），
+ * 于是 `dsh-plugin-image-workbench` 这种「只注册 connection 路由」的插件会被判成
+ * 「加载成功但没注册任何工具」—— 真机日志里就是这一行，面板跟着标红。
+ *
+ * ## 为什么用 Proxy 而不是复制一份
+ *
+ * `connection` 是 dsh 的 Service 实例，属性里有 getter / 依赖追踪。复制会脱层，
+ * 直接改实例又会影响别的扩展（T-442 之后它进程就一份）。Proxy 只是转发，
+ * 只在 `fetch.register` 这一个口子上记账，其余逐字透传。
+ */
+function trackConnectionRoutes(service: unknown, extensionId: string): unknown {
+  if (typeof service !== 'object' || service === null) return service
+  const face = (service as { fetch?: unknown }).fetch
+  if (typeof face !== 'object' || face === null) return service
+  const register = (face as { register?: unknown }).register
+  if (typeof register !== 'function') return service
+
+  const wrappedFace = new Proxy(face as object, {
+    get(target, property, receiver) {
+      if (property === 'register') {
+        return (...args: unknown[]): unknown => {
+          recordConnectionRoutes(extensionId, args[0])
+          return (register as (...inner: unknown[]) => unknown).apply(target, args)
+        }
+      }
+      const value = Reflect.get(target, property, receiver)
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+    }
+  })
+
+  return new Proxy(service as object, {
+    get(target, property, receiver) {
+      if (property === 'fetch') return wrappedFace
+      const value = Reflect.get(target, property, receiver)
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+    }
+  })
+}
+
 /**
  * 把 vendor 的 credentials / connection / subprocess 挂到宿主容器上，并把实例借给调用方。
  *
@@ -86,7 +159,7 @@ let mounting: Promise<SharedServices> | null = null
  */
 export async function provideVendorHostServices(
   ctx: ContextLike,
-  options: { sharedContext?: ContextLike } = {}
+  options: { sharedContext?: ContextLike; extensionId?: string } = {}
 ): Promise<string[]> {
   const self = ctx as unknown as PluginHost
   const owner = (options.sharedContext ?? ctx) as unknown as PluginHost
@@ -95,9 +168,13 @@ export async function provideVendorHostServices(
   if (typeof owner.get !== 'function') return mountPerExtension(owner)
 
   const services = await ensureShared(owner)
+  const connection =
+    options.extensionId === undefined
+      ? services.connection
+      : trackConnectionRoutes(services.connection, options.extensionId)
   const pairs: [string, unknown][] = [
     ['credentials', services.credentials],
-    ['connection', services.connection],
+    ['connection', connection],
     ['subprocess', services.subprocess]
   ]
 

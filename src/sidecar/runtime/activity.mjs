@@ -30,7 +30,7 @@
  * 不保护「启动失败」的 —— 否则一个配错凭证的东西能让 sidecar 永不回收。
  */
 
-import { countActiveExtensions } from '../../host/extensions/extension-js-runtime'
+import { countActiveExtensions } from '../../host/extensions/extension-runtime-query'
 import { countActiveMcpServers } from '../../host/mcp/mcp-runtime'
 import { countActiveSshConnections } from '../../host/ssh/connection-pool'
 import { countActiveTerminalSessions } from '../../host/terminal/terminal-handlers'

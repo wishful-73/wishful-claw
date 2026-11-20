@@ -21,6 +21,7 @@ import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
 import {
   installDshHostHandlers,
   installDshPluginRouteHandlers,
+  type DshHostRouteHandler,
   type DshPluginRouteHandler
 } from '@renderer/lib/plugins/dsh-host-routes'
 import { overrideTokens } from '@renderer/lib/theme/runtime'
@@ -192,6 +193,70 @@ function createPluginRouteHandler(): DshPluginRouteHandler {
   }
 }
 
+/**
+ * T-444：`/api/*` 的最后一段路 —— 交给 connection 的共享分发器。
+ *
+ * ## 缺口在哪
+ *
+ * 插件 host 半把路由注册在*dsh 自己的* connection 服务上：
+ * `ctx.connection.fetch.register({ path: '/api/image-workbench.status', ... })`。
+ * 上一段路（`createDshHostHandlers`）只实现 dsh 市场那几条 `agent-plugins/*`，
+ * 插件自己的 `/api/...` 到它面前没有人认领，落到默认处理器，回的就是一句
+ * 「壳还没有实现宿主路由」—— 真机上 Bluxe 工作台因此顶着一红条「宿主接口返回 HTTP 404」，
+ * 面板永远停在「正在连接工作台」。
+ *
+ * ## 为什么当作最后一道，而不是挨个登记路径
+ *
+ * 路由表是插件运行时注册的（可变），我们这边不可能静态列出。`extension-js/fetch`
+ * 已经是 connection 的唯一入口，这里只要把 Web 请求原样搬过去、把回答包回 `Response`。
+ *
+ * 三种回答与 T-442 同口径：
+ * - connection 没挂上 → `unavailable` → 503 人话；
+ * - 没有路由认领 → dsh 自己回 `"not found"` 404（文本），当作「不归我」返回 `undefined`，
+ *   让默认处理器统一回 JSON 404；
+ * - 命中 → 原样状态码 + 响应头（二进制由 `bodyBase64` 拼回 data 不可行，大小按头判断）。
+ */
+function createConnectionRouteHandler(): DshHostRouteHandler {
+  return async ({ url, init }) => {
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const answer = (await ipcClient.invoke('extension-js/fetch', {
+      url: `${url.pathname}${url.search}`,
+      method,
+      ...requestBody(init?.body)
+    })) as Record<string, unknown> | undefined
+
+    if (!answer) return undefined
+    if (answer.unavailable === true) {
+      const reason = typeof answer.error === 'string' ? answer.error : '未知原因'
+      return new Response(JSON.stringify({ ok: false, error: `宿主的 connection 服务没跑起来：${reason}` }), {
+        status: 503,
+        headers: { 'content-type': 'application/json; charset=utf-8' }
+      })
+    }
+
+    const status = typeof answer.status === 'number' ? answer.status : 200
+    const body = typeof answer.body === 'string' ? answer.body : undefined
+    const bodyBase64 = typeof answer.bodyBase64 === 'string' ? answer.bodyBase64 : undefined
+    const headers =
+      typeof answer.headers === 'object' && answer.headers !== null
+        ? (answer.headers as Record<string, string>)
+        : { 'content-type': 'application/json; charset=utf-8' }
+
+    // 「没有路由认领」不是这条路的结论：交给后面的默认处理器回统一 404。
+    if (status === 404 && body === 'not found') return undefined
+
+    return new Response(bodyBase64 !== undefined ? base64ToBytes(bodyBase64) : (body ?? ''), { status, headers })
+  }
+}
+
+/** 二进制回应（图片 / 附件）走这条路：connection 那边给的是 base64。 */
+function base64ToBytes(value: string): ArrayBuffer {
+  const binary = atob(value)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes.buffer as ArrayBuffer
+}
+
 function newRequestId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -309,8 +374,8 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
 
   // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），
   // 否则市场插件拉 `/api/agent-plugins/*` 只能拿到 404，界面停在「读不到状态」。
-  installDshHostHandlers(
-    createDshHostHandlers({
+  installDshHostHandlers([
+    ...createDshHostHandlers({
       catalog: async () => ({ items: (await fetchDshMarket()).items }),
       installed: () =>
         useExtensionStore.getState().extensions.map((extension) => ({
@@ -342,8 +407,11 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
         const result = await useExtensionStore.getState().updateExtension(extensionId, { enabled })
         return result.success ? { ok: true } : { ok: false, error: result.error ?? '改启用状态失败' }
       }
-    })
-  )
+    }),
+    // T-444：没被上面那几条认领的 `/api/*`（插件自己 `ctx.connection.fetch.register` 的）
+    // 在这里落到 connection 分发器。放在最后：市场那几条优先，插件路由只接剩下的。
+    createConnectionRouteHandler()
+  ])
 
   // T-407 刀 1：插件私有路由（`/<包名>/…`）的转接。
   // 与上面那层并存：`/api/*` 归宿主管，其余只有插件认领时才拦。

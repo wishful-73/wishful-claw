@@ -12,14 +12,14 @@
  * 免得「面板列一个扩展」和「agent 发现能力」两处各写一份聚合逻辑然后漂。
  */
 
+import { ensureRuntime } from './extension-js-runtime'
 import {
   callTool,
-  ensureRuntime,
   installedExtensionIds,
   promptSections,
   reload,
   runtimeName
-} from './extension-js-runtime'
+} from './extension-runtime-query'
 import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
 import { sharedConnectionFetch, sharedVendorState } from './extension-vendor-services'
 

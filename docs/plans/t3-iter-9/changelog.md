@@ -5,6 +5,77 @@
 
 ---
 
+## 14:35 T-444 插件 `fetch('/api/*')` 真的落到 connection 了，Bluxe 工作台能用了
+
+T-442 那次只做完了宿主侧：`extension-js/fetch` 写好了，**渲染层一次都没调**。
+于是 Bluxe 工作台面板顶一条红「宿主接口返回 HTTP 404」、永远停在「正在连接工作台」。
+根因两处、各自独立：
+
+1. 渲染层管 `/api/*` 的只有 `createDshHostHandlers`（市场那几条 `agent-plugins/*`），
+   插件的 `/api/image-workbench.status` 落到 `DEFAULT_HANDLERS`，回的就是那句
+   「壳还没有实现宿主路由」；
+2. 判定只数工具和我们自己的 http 路由，而 dsh 插件把路由注册在 `ctx.connection.fetch.register` 上
+   （`host.js:642-713`），两边都看不到 → 判 `failed`「加载成功但没注册任何工具」。
+
+改法：`client-plugin-boot.ts` 新增 `createConnectionRouteHandler()`，接在
+`createDshHostHandlers(...)` **之后**：Web 语义搬给 `extension-js/fetch`，`unavailable` → 503 人话，
+dsh 自己回的 `404 + "not found"` 当作「不归我」返回 `undefined`（交给默认 404），
+`bodyBase64` 还原成二进制。宿主侧 `extension-vendor-services.ts` 给每个扩展 `provide` 的
+`connection` 套一层 Proxy 账本，只拦 `fetch.register` 记 `path`；
+`extension-js-runtime.ts` 里 `routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)`（含 `reevaluate`）。
+
+真机（dev 壳 2.0.3 / CDP 9334）：
+- 日志里 `[extension] dsh-plugin-image-workbench 不可用: … 没注册任何工具` **消失**；
+- 打开 Bluxe 面板，`.iw-root` 1148×900 渲染出来，状态条是插件自己的真数据
+  「守护已开 · 内置号池 0/0 · 剩 0 次」，左栏 AI 热点选题也是走 `/api` 拿的；
+- 「DSH市场」弹窗仍 1120×780 正常打开（发现 / 主题 / 收藏 / 已安装 (1) / 全部 12.2k）。
+
+`typecheck:node` / `typecheck:web` 均 exit 0。
+
+**收尾拆分（同条目内）**：`ci:checks` 的 500 行门禁当时红灯 —— 这一刀把 `extension-js-runtime.ts`
+顶到 504 行、且无标记。按 AGENTS.md 的规矩不写豁免、直接拆：读侧（`runtimeStatus` / `listTools` /
+`promptSections` / `callTool` / `reload` / `runtimeError` / `countActiveExtensions` / `runtimeName` /
+`installedExtensionIds` / `disposeAllExtensions`）整段搬到新文件 `extension-runtime-query.ts`（168 行），
+装载侧只剩 358 行。边界是职责不是行数：新文件不 `new Context`、不 import 插件，只读运行时表；
+表本身留在装载侧并改名 `runtimeStates` 导出，读写各一处。`extension-js-handlers.ts` 的 import 跟着换源。
+拆完 `npm run ci:checks` **== 门禁通过 ==（110/110）**。
+
+拆完重启 dev 壳复验：sidecar 打包/就绪正常，12 个扩展 8 ready + 1 waiting + 3 failed（均为存量），
+CDP 直调 `extension-js/list-tools` 四段齐全。副产一个教训：`src/sidecar/runtime/activity.mjs` 用 `.mjs`
+import 了被搬走的 `countActiveExtensions`，tsc 与 ci:checks 都不盖 `.mjs`，直到 `dev:full` 打 sidecar 才报
+`No matching export` —— 已改源；以后拆 host 模块先跑一次 sidecar 打包。
+
+遗留（已记在 T-444 §六，另立单）：纯 UI 插件（`linxin666-dsh-client-ui-session-id`）仍被判
+「加载成功但没注册任何工具」—— 它连 connection 路由都不注册，是第三种形态。
+
+---
+
+## 14:10 T-443 左侧入口改名「DSH市场」，弹窗只留市场整篇，已安装页退役
+
+用户裁定：市场插件自带「已安装」，我们那套自制分段没意义（里面的条目都是走社区市场时测的）。
+`plugin-center-dialog.tsx` 整篇重写：拆掉 `PluginCenterTab` 分段与「已安装」分支，只渲染
+`plugin-center-market-host` 那条链路；弹窗尺寸 `h-[780px] w-[1120px]`；关闭键换成
+`rounded-xs bg-transparent p-1 opacity-70 …`＋`aria-label`（原样式继承深色底、`focus:ring-2` 出灰方块）。
+删 `plugin-center-installed.tsx`（全仓 0 引用），i18n 删 `tabInstalled/tabMarket/source/loading/installedEmpty*`、
+`pluginCenter.title` → 「DSH市场」/「DSH Market」，侧栏默认值跟上。
+`ExtensionPanel.tsx` 补 `triggerSources` / `unimplementedSlots` 两枚账本徽章。
+判据 1/2/3/5 真机通过；判据 4（550C 配置块在设置页可见）因 dev 环境没装 550C 未验。
+
+---
+
+## 13:55 T-442 vendor 服务改「进程一份」，`extension-js/fetch` 走 connection 分发
+
+原来每个扩展各 `new Context()` 再挂一遍 credentials / connection / subprocess：
+connection 的 Fetch 路由表按扩展分裂（分发处只有一张表）、subprocess 每份都往 `process`
+挂 exit listener（11 个扩展 ⇒ `MaxListenersExceededWarning`）。改成进程级 `sharedVendorContext`
+挂一次，各扩展只 `ctx.provide` 引用同一份；路由注册仍发生在插件自己的 ctx 上，卸插件照样自动撤。
+新增 `extension-js/fetch`：参数是 Web 语义，走 `connection.createSharedFetchHandler('/api')`
+以 owner 身份分发（绕开 BrowserAuth 的 cookie / Origin 那道门），文本回 `body`、二进制回 `bodyBase64`，
+`connection` 没挂上回 `unavailable`。`extension-js/routes` 增补 `vendor: sharedVendorState()`。
+**但渲染层没接上这条通道** —— 真正的收尾在 T-444。
+
+---
+
 ## 14:20 T-441 工程账：pnpm 两份文件退场，T-426 的真机探针入库
 
 `git status` 里挂了三天的那两份 `pnpm-lock.yaml` / `pnpm-workspace.yaml` 已裁定删除。

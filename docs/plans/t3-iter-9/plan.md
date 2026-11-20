@@ -111,8 +111,9 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 🚧 进行中（服务 + 单测 7/7；真机判据 2/3/4 待 dev） |
 | [T-430](requirements/T-430.md) | 客户端 `theme` 服务缺失（`ctx.theme.getTheme` / `ctx.on('theme/change')`），市场 UI 打不开 | ✅ 已验收（2026-11-20 11:16，dev 真机） |
 | [T-432](requirements/T-432.md) | 左侧面板「插件」＝市场入口：未装→一键装，已装→市场自己画 | ✅ 已验收（已装分支；未装卡只过单测） |
-| [T-442](requirements/T-442.md) | vendor 服务改进程一份 + 渲染层 `fetch('/api/*')` 接到宿主 | 🚧 代码已写 + 门禁绿；真机待验（要一个带 `/api` 的插件） |
-| [T-443](requirements/T-443.md) | 左侧「插件」改名 DSH市场；弹窗只留市场整篇，已安装页退役归设置页 | 🚧 代码已写 + 门禁绿；真机待验（弹窗目录） |
+| [T-442](requirements/T-442.md) | vendor 服务改进程一份 + 渲染层 `fetch('/api/*')` 接到宿主 | ✅ 宿主侧已落；渲染层最后一跳由 T-444 补齐 |
+| [T-443](requirements/T-443.md) | 左侧「插件」改名 DSH市场；弹窗只留市场整篇，已安装页退役归设置页 | ✅ 判据 1/2/3/5 真机过；判据 4（550C 配置块）环境缺 550C 未验 |
+| [T-444](requirements/T-444.md) | 插件 `fetch('/api/*')` 真正落 connection 分发；只注册 connection 路由的插件不再判「没注册工具」 | ✅ 三判据真机全过（Bluxe 工作台出来真数据） |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 

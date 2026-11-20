@@ -12,12 +12,14 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
-import { PassThrough } from 'node:stream'
+import { PassThrough, type Readable } from 'node:stream'
 
 import {
   createDesktopPnpm,
   createDesktopProfiles,
   desktopProfileDir,
+  type DesktopPnpmDone,
+  type DesktopPnpmHandle,
   type DesktopPnpmOptions
 } from '../../src/host/extensions/desktop-pnpm'
 import { HOST_PROVIDED_SERVICES, provideHostServices } from '../../src/host/extensions/extension-service-stubs'
@@ -86,6 +88,35 @@ function fakeInstalledPackage(root: string, dir: string, pkg: Record<string, unk
   writeFileSync(join(target, 'package.json'), JSON.stringify(pkg), 'utf8')
 }
 
+/**
+ * 按市场的用法跑一条句柄：先接流、再等 `done`。
+ *
+ * 这里必须坚持「先接流」的顺序 —— T-437 的 bug 就是市场拿到的东西上
+ * `stdout` 是 `undefined`（我们当时返回的是 Promise），`undefined.on(...)` 直接炸。
+ */
+async function drain(handle: DesktopPnpmHandle): Promise<{ done: DesktopPnpmDone; stdout: string; stderr: string }> {
+  const out: string[] = []
+  const err: string[] = []
+  handle.stdout.on('data', (chunk: unknown) => out.push(String(chunk)))
+  handle.stderr.on('data', (chunk: unknown) => err.push(String(chunk)))
+  const done = await handle.done
+  // `done` 在 `finally` 里才 end 两条流；不等 end 就读，最后几行还在缓冲里。
+  await Promise.all([ended(handle.stdout), ended(handle.stderr)])
+  return { done, stdout: out.join(''), stderr: err.join('') }
+}
+
+function ended(stream: Readable): Promise<void> {
+  if (stream.readableEnded) return Promise.resolve()
+  return new Promise<void>((resolve) => stream.once('end', () => resolve()))
+}
+
+/** 等一件事发生（不引真时钟：`npm run` 的 spawn 在 `await mkdir` 之后）。 */
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 200 && !predicate(); attempt += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 2))
+  }
+}
+
 test('服务名：清单里带 desktopProfiles + desktopPnpm，且 provideHostServices 真的 provide 了', () => {
   assert.ok(HOST_PROVIDED_SERVICES.includes('desktopProfiles'))
   assert.ok(HOST_PROVIDED_SERVICES.includes('desktopPnpm'))
@@ -115,16 +146,32 @@ test('profile：current.dir 是绝对路径，且绝不指向官方 ~/.dsh/profi
   assert.equal(profiles.current.dir, desktopProfileDir())
 })
 
-test('成功：add <spec> 落在 install-runner 上，返回 exitCode 0 + 攒下的 stdout', async () => {
+test('句柄形状：runPlugin 同步返回 { stdout, stderr, done, cancel }，不是 Promise（T-437 回归）', async () => {
+  const h = harness({ lines: ['added 1 package'], code: 0 })
+  try {
+    const handle = createDesktopPnpm(h.options).runPlugin(['add', 'dsh-todo'])
+    assert.ok(!(handle instanceof Promise), 'runPlugin 不许返回 Promise：市场要接流')
+    assert.equal(typeof (handle as { stdout?: { on?: unknown } }).stdout?.on, 'function', 'stdout 必须是能 .on() 的流')
+    assert.equal(typeof (handle as { stderr?: { on?: unknown } }).stderr?.on, 'function', 'stderr 必须是能 .on() 的流')
+    assert.equal(typeof (handle as { done?: unknown }).done?.then, 'function', 'done 必须是 thenable')
+    assert.equal(typeof (handle as { cancel?: unknown }).cancel, 'function', 'cancel 必须能让用户点取消')
+    // 开了就得收：install-runner 是全局单任务，留一个在跑会把后面的用例全拒掉。
+    handle.cancel()
+    await drain(handle)
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('成功：add <spec> 落在 install-runner 上，done 给 exitCode 0，输出从 stdout 流出来', async () => {
   const h = harness({ lines: ['added 3 packages in 2s'], code: 0 })
   try {
     fakeInstalledPackage(h.root, 'dsh-todo', { name: 'dsh-todo', version: '0.2.0', main: 'index.js' })
     const pnpm = createDesktopPnpm(h.options)
-    const result = await pnpm.runPlugin(['add', 'dsh-todo@0.2.0'])
-    assert.equal(result.exitCode, 0, JSON.stringify(result))
-    assert.equal(result.cancelled, false)
-    assert.equal(result.timedOut, false)
-    assert.match(result.stdout, /added 3 packages/)
+    const { done, stdout, stderr } = await drain(pnpm.runPlugin(['add', 'dsh-todo@0.2.0']))
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
+    assert.equal(done.signal, null)
+    assert.match(stdout, /added 3 packages/)
     // 真的是 npm install，不是 pnpm add（我们没有 pnpm，也不该假装有）
     assert.ok(h.spawned[0].includes('install'), h.spawned[0].join(' '))
   } finally {
@@ -132,19 +179,19 @@ test('成功：add <spec> 落在 install-runner 上，返回 exitCode 0 + 攒下
   }
 })
 
-test('失败：npm 退出码非 0 → exitCode 1，错误进 stderr，绝不抛给市场', async () => {
+test('失败：npm 退出码非 0 → done 给 exitCode 1，错误从 stderr 流出来，绝不抛给市场', async () => {
   const h = harness({ lines: ['npm error code E404'], code: 1 })
   try {
-    const result = await createDesktopPnpm(h.options).runPlugin(['install', 'dsh-nope'])
-    assert.equal(result.exitCode, 1, JSON.stringify(result))
-    assert.notEqual(result.stderr.trim(), '')
-    assert.match(result.stderr, /E404/)
+    const { done, stderr } = await drain(createDesktopPnpm(h.options).runPlugin(['install', 'dsh-nope']))
+    assert.equal(done.exitCode, 1, JSON.stringify(done))
+    assert.notEqual(stderr.trim(), '')
+    assert.match(stderr, /E404/)
   } finally {
     rmSync(h.root, { recursive: true, force: true })
   }
 })
 
-test('取消：AbortSignal 一响就 cancelled，进程真被杀', async () => {
+test('取消：AbortSignal 一响就真杀进程，done 不判失败（exitCode 0）', async () => {
   const controller = new AbortController()
   // 一帧之后再取消：同步 abort 会赶在 install-runner 把 child 登记进表之前，
   // 那测的就不是「取消能杀进程」，而是「取消早于登记时不会崩」。
@@ -155,23 +202,38 @@ test('取消：AbortSignal 一响就 cancelled，进程真被杀', async () => {
     onSpawn: () => setTimeout(() => controller.abort(), 0)
   })
   try {
-    const result = await createDesktopPnpm(h.options).runPlugin(['add', 'dsh-todo'], undefined, controller.signal)
-    assert.equal(result.cancelled, true, JSON.stringify(result))
+    const { done, stderr } = await drain(createDesktopPnpm(h.options).runPlugin(['add', 'dsh-todo'], undefined, controller.signal))
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
     assert.equal(h.children[0]?.killed, true, '取消必须真杀进程，否则下一次安装互相踩')
   } finally {
     rmSync(h.root, { recursive: true, force: true })
   }
 })
 
-test('拒收：remove / 认不出的参数都给 exitCode 1 + 人话，且不 spawn', async () => {
+test('cancel()：市场的取消按钮走的那条路，同样真杀进程', async () => {
+  const h = harness({ lines: ['added 1 package'], code: 0, delayMs: 50 })
+  try {
+    const handle = createDesktopPnpm(h.options).runPlugin(['add', 'dsh-todo'])
+    // 等真进程起来再按取消：取消早于 spawn 时 install-runner 只能记一笔 cancelled，没有进程可杀。
+    await waitFor(() => h.children.length > 0)
+    handle.cancel()
+    const { done, stderr: cancelErr } = await drain(handle)
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${cancelErr}`)
+    assert.equal(h.children[0]?.killed, true)
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('拒收：remove / 认不出的参数都给 exitCode 1 + 人话到 stderr，且不 spawn', async () => {
   const h = harness({ lines: [], code: 0 })
   try {
     const pnpm = createDesktopPnpm(h.options)
-    const removed = await pnpm.runPlugin(['remove', 'dsh-todo'])
-    assert.equal(removed.exitCode, 1)
+    const removed = await drain(pnpm.runPlugin(['remove', 'dsh-todo']))
+    assert.equal(removed.done.exitCode, 1)
     assert.match(removed.stderr, /卸载/)
-    const weird = await pnpm.runPlugin(['--version'])
-    assert.equal(weird.exitCode, 1)
+    const weird = await drain(pnpm.runPlugin(['--version']))
+    assert.equal(weird.done.exitCode, 1)
     assert.equal(h.spawned.length, 0, '拒收的调用不许落到真进程上')
   } finally {
     rmSync(h.root, { recursive: true, force: true })

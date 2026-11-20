@@ -16,6 +16,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { registerPluginHttpRoute, type PluginHttpRoute } from './extension-http'
+import { createProfileContext } from './extension-profile-context'
 import { loadVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
 import { createDesktopPnpm, createDesktopProfiles } from './desktop-pnpm'
@@ -31,7 +32,10 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   // T-426：dshmarket 的第三方壳分支。两个必须同时在场 —— 它先探 `desktopProfiles`
   // 分流，再在分支里嵌套 inject `desktopPnpm`；少任何一个都回落到 CLI 分支。
   'desktopProfiles',
-  'desktopPnpm'
+  'desktopPnpm',
+  // T-447：市场靠 `profileContext.installAnchor` 找 `@deepseek-ai/dsh` 的版本；
+  // 不给它，声明过 `engines.dsh` 的插件一律显示「未知版本」并被挡下安装。
+  'profileContext'
 ]
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，
@@ -194,6 +198,9 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   ctx.provide('desktopProfiles', createDesktopProfiles())
   // `runPlugin` 的返回值形状与 `install-runner` 一致：市场点安装 → 落在我们自己的流水线上。
   ctx.provide('desktopPnpm', createDesktopPnpm())
+
+  // T-447：官方给嵌入式宿主留的那条通道。只报位置不编版本（见 `extension-profile-context.ts`）。
+  ctx.provide('profileContext', createProfileContext())
 
   return [...HOST_PROVIDED_SERVICES]
 }

@@ -5,6 +5,43 @@
 
 ---
 
+## 15:52 T-447 宿主把自己「自我介绍」给市场：提供 `profileContext.installAnchor`
+
+挡住安装的那一步已经确认是「读不到宿主版本」。这次按官方给嵌入式宿主留的通道补上：
+新 `extension-profile-context.ts` 把 `<dataDir>/dsh-host/node_modules/@deepseek-ai/dsh/package.json`
+报成 `installAnchor`，`HOST_PROVIDED_SERVICES` 加 `profileContext` 并在 `provideHostServices()` 里 provide。
+
+三个刻意的选择：
+
+- **不编版本号**：树没落地就返回 `null`，让市场继续显示「未知版本」—— 那时我们确实不知道；
+- **getter 不是快照**：vendor 是异步落地的（`prepareDshHostFor`），市场也是每次查都重读；
+- **只给 `installAnchor`**：给 `name`/`dir` 会把市场带进 dsh CLI 的 profile 分支，与我们的安装流水线不同口径。
+
+验证（不经过 UI，直接拿现场那份市场源码跑）：`dshHostInfo()` 由 `null` → `0.2.2-rc.5`；
+同一份 `engines.dsh: '>=0.2.2-rc.3 <0.3.0-0'` 的 facts，传版本得 `compatible`、传 `null` 得 `unknown`。
+单测 `tests/extension-profile-context` 5/5（含「清单缺失」「name 不对」「后落地」三种边界）；
+`typecheck:node` exit 0；`ci:checks` **112/112**。
+真机判据 2/3/4 待 dev 实例复核。
+
+## 15:05 T-447 / T-448 登记（两条都定位到根因，不动手先立单）
+
+**T-447 市场「不满足安装条件」**：已看到 dshmarket 源码里的判定链 ——
+`deriveHostCompatibility` 拿 `hostVersion` 比声明，而 `hostVersion` 来自 `dshHostInfo()`，
+它只在 dsh CLI 祖先目录 / Electron resources / `profileContext.installAnchor` 三处找。
+我们三处都没：①② 不存在，③ `HOST_PROVIDED_SERVICES` 里没有 `profileContext`。
+⇒ `null` ⇒ 声明了 `engines.dsh` 的条目一律「未知版本」被挡（没声明的条目不受影响，正好是「部分」）。
+修法：把已有的 `<dataDir>/dsh-host/node_modules/@deepseek-ai/dsh/package.json`
+（实测 `0.2.2-rc.5`）当锚点发出去，不编版本号。
+
+**T-448 未启用插件照样占位**：`extensions.json` 里 `dsh-fs` / `dsh-composer-ease` /
+`linxin666-dsh-client-ui-session-id` 都是 `enabled=false`，而 `list-tools` 里它们全是 `ready`、
+工具照收 —— host 半 `ensureRuntime()` 一行都没读启用状态。
+另一半：`dsh-todo` / `dsh-chubby-whale` / `dsh-media-desk` 连状态条目都没有（TS 装的插件不经过 C# 写入）
+⇒ `extension:list` 看不见 ⇒ 浏览器半从未被加载。
+修法：启用做硬闸（第四形态 `disabled`）+ 安装时补写条目，两侧同一口径。
+
+---
+
 ## 14:55 T-446 `extensions/` 下不是扩展的目录不再被当成扩展
 
 `installedExtensionIds()` 原来是「只读目录名、只筛 isDirectory」，于是扩展根下两个天然存在的目录

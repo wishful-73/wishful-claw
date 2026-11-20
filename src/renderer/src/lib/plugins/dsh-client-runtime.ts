@@ -28,6 +28,11 @@ import { DSH_PLATFORM_MODULE_KEYS, createPlatformModuleTable, type PlatformModul
 import { evaluateClientBundle, type DshPluginExports } from './dsh-client-bundle'
 import { createDshPrimitives } from './dsh-primitives-min'
 import * as dshClientStore from '../../vendor/dsh-client-store'
+import * as DshCordis from '@deepseek-ai/cordis'
+// dsh 原版源码副本（T-427 步 3）：ui-slots 是座位核心（`SlotCore` + 69 个类型契约），
+// ui-dockkit 是停靠面板（`DockSurface` / `FloatLayer` / 引擎）。两者与 dsh `seed.ts` 的平台单例一一对应。
+import * as DshUiSlots from '../../vendor/dsh-client-ui-slots'
+import * as DshUiDockkit from '../../vendor/dsh-client-ui-dockkit'
 import * as React from 'react'
 import * as ReactDom from 'react-dom'
 import * as ReactDomClient from 'react-dom/client'
@@ -113,6 +118,13 @@ export function sharedPlatformTable(): PlatformModuleTable {
     sharedTable.register('react-dom/client', ReactDomClient)
     sharedTable.register('@deepseek-ai/dsh-client-store', dshClientStore)
     sharedTable.register('@deepseek-ai/dsh-client-ui-primitives', createDshPrimitives())
+    // dsh 的 `seed.ts:29-37` 把 cordis 也列为平台单例（9 个之一）。插件里 `require` 它来
+    // 建子 Context / 判 `instanceof Service` 的写法都存在，缺了就是「undefined is not a function」。
+    // 用 node_modules 里那份 4.1.0（宿主侧 extension-cordis-loader 也用它，但那是独立进程的另一份，
+    // 渲染层这份只服务插件，两者不共享状态）。
+    sharedTable.register('@deepseek-ai/cordis', DshCordis)
+    sharedTable.register('@deepseek-ai/dsh-client-ui-slots', DshUiSlots)
+    sharedTable.register('@deepseek-ai/dsh-client-ui-dockkit', DshUiDockkit)
     installGlobalReactAliases()
   }
   return sharedTable

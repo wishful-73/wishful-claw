@@ -1,7 +1,7 @@
 # t3-iter-9：能完整运行 dsh 插件 → 能装官方 dshmarket → 市场装的插件能跑
 
 > 分支：**`dev/t3-iter-9`**（2026-11-19 从 main `3cc661d` 切出）
-> 状态：**🔧 进行中**
+> 状态：**✅ 已收尾**（2026-11-20；版本 2.0.4，已合并 main 并打 tag）
 > 日期：2026-11-19 →｜新增需求从 **T-423** 起；**T-427 起为 2026-11-20 重梳后新增**
 >
 > **目录**：一、目标（三层）｜二、重梳说明｜三、基础层盘点｜四、单据｜五、验收债｜六、刀序｜七、待决策｜八、范围边界｜九、门禁基线｜十、移交
@@ -100,8 +100,8 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-428](requirements/T-428.md) | 外壳插件（inject 面）：摸清哪些是「插件必需的宿主服务」再定做法 | ✅ 摸底完成（必需档三服务全齐；缺口在常见档） |
 | [T-429](requirements/T-429.md) | `settings.section` 没有出口：插件整页设置挂得上、看得见不了（含 children 子座位） | ✅ 已验收（2026-11-20 10:2x，dev 真机；判据 2/3 留迭代验收） |
 | [T-431](requirements/T-431.md) | 撤掉设置→外观里的插件行出口（`settings.general.item` 重复承载） | ✅ 代码已落（门禁 108/108；真机待验） |
-| [T-450](requirements/T-450.md) | **正式包开机不足 5 分钟启动必闪退**：`Instant::now() - LOG_INTERVAL` 下溢 panic + `panic=abort` | ✅ 已实施（单测 + 门禁 114/114；**需重新出包**） |
-| [T-451](requirements/T-451.md) | **dev 启动即渲染报错**：`sessions` 缺 `scope()`（渲染期崩）＋ `ctx.inject()` 返回值不是 cordis fiber（整包加载失败） | ✅ 已实施（单测 5/5 + 30/30、typecheck 全绿；真机待验） |
+| [T-450](requirements/T-450.md) | **正式包开机不足 5 分钟启动必闪退**：`Instant::now() - LOG_INTERVAL` 下溢 panic + `panic=abort` | ✅ 已实施（单测 + 门禁 114/114；**2.0.4 包已重出**） |
+| [T-451](requirements/T-451.md) | **dev 启动即渲染报错**：`sessions` 缺 `scope()`（渲染期崩）＋ `ctx.inject()` 返回值不是 cordis fiber（整包加载失败） | ✅ 已实施（单测 5/5 + 30/30、typecheck 全绿；18:48 真机复核：两句错误消失、输入区正常） |
 
 ### 4.2 市场接入（已登记，沿用）
 
@@ -110,7 +110,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-423](requirements/T-423.md) | 宿主服务 `loader`：只读 `entries()` 视图 | ✅ 已落 |
 | [T-424](requirements/T-424.md) | 客户端发现与图生成 → `WebBootGraph` | ✅ 已落（降为诊断/面板数据源） |
 | [T-425](requirements/T-425.md) | 客户端下发与执行 → 收窄为现状记账（链路已存在，实测零失败） | ✅ 记账完毕 |
-| [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 🚧 进行中（服务 + 单测 7/7；真机判据 2/3/4 待 dev） |
+| [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | ✅ 已验收（服务 + 单测 7/7；2026-11-20 老大确认市场已装上并跑通） |
 | [T-430](requirements/T-430.md) | 客户端 `theme` 服务缺失（`ctx.theme.getTheme` / `ctx.on('theme/change')`），市场 UI 打不开 | ✅ 已验收（2026-11-20 11:16，dev 真机） |
 | [T-432](requirements/T-432.md) | 左侧面板「插件」＝市场入口：未装→一键装，已装→市场自己画 | ✅ 已验收（已装分支；未装卡只过单测） |
 | [T-442](requirements/T-442.md) | vendor 服务改进程一份 + 渲染层 `fetch('/api/*')` 接到宿主 | ✅ 宿主侧已落；渲染层最后一跳由 T-444 补齐 |
@@ -118,9 +118,18 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-444](requirements/T-444.md) | 插件 `fetch('/api/*')` 真正落 connection 分发；只注册 connection 路由的插件不再判「没注册工具」 | ✅ 三判据真机全过（Bluxe 工作台出来真数据） |
 | [T-445](requirements/T-445.md) | 只有浏览器半的 dsh 插件（UI-only）不再判「不可用」：状态分级补第三形态 | ✅ 单测 8/8 + 真机 3 判据全过 |
 | [T-446](requirements/T-446.md) | `extensions/` 下 `node_modules` / `.dsh-market` 不再被当成扩展枚举（假失败） | ✅ 单测 4/4 + 真机 3 判据全过 |
-| [T-447](requirements/T-447.md) | 市场里「不满足安装条件」：宿主没提供 `profileContext.installAnchor`，dsh 版本读不到 | ✅ 单测 5/5 + 离线实证 compatible（真机待 dev 复核） |
+| [T-447](requirements/T-447.md) | 市场里「不满足安装条件」：宿主没提供 `profileContext.installAnchor`，dsh 版本读不到 | ✅ 单测 5/5 + 真机 hostVersion=0.2.2-rc.5；市场装插件已跑通 |
 | [T-448](requirements/T-448.md) | 未启用的插件照样被装载：host 半不看 `extensions.json`，工具/路由/提示词/座位全占 | ✅ 单测 7/7 + 真机判据 2/3/4/5 全过 |
-| [T-449](requirements/T-449.md) | 插件路由统一 5 秒超时：市场安装（几分钟）被当成失败，包却已经装上了 | ✅ 单测 5/5 + 真机复现 504 |
+| [T-449](requirements/T-449.md) | 插件路由统一 5 秒超时：市场安装（几分钟）被当成失败，包却已经装上了 | ✅ 单测 5/5 + 真机复现 504 + 安装不再报错 |
+
+> **本节补登 4 单（2026-11-20 收尾对齐账目）**：T-435 / T-437 / T-438 / T-441 一直在 `requirements/` 与 `changelog.md` 里，但从未进本表，属登记缺口，非漏做。
+
+| 编号 | 摘要 | 状态 |
+|---|---|---|
+| [T-435](requirements/T-435.md) | 市场插件渲染无限循环：`getSnapshot should be cached` → `Maximum update depth exceeded` | ✅ 已实施（刀 A/A-补/B/C/D；老大确认点卡片真装过插件） |
+| [T-437](requirements/T-437.md) | `desktopPnpm.runPlugin` 返回 Promise，市场读 `.stdout.on` 直接炸 | ✅ 已实施（单测绿；装完一个插件走到底已过） |
+| [T-438](requirements/T-438.md) | 装完的包没进 profile：市场判「added nothing to the profile」并回滚 | ✅ 已实施（投影进 profile；`state.json` 有 3 条市场装入记录） |
+| [T-441](requirements/T-441.md) | 座位名对齐 dsh：`sidebar.panellist` 是面板项，主区要 `main` 座 | ✅ 已验（真机切出主区面板；面板内部另有断点，见该单 §五） |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 
@@ -154,6 +163,8 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 
 > 搬单口径沿用 t3-iter-7 §2.1：单据留在 `docs/plans/t3-iter-8/requirements/`，不搬。
 > 「真机」包含 dev 壳；只有安装器行为必须用正式包。
+>
+> **2026-11-20 收尾状态：一条未销，整批移交下个迭代。** 本轮刀序被市场三层（T-427~T-451）占满，这 28 条没排进去；不因为“同属插件体系”就顺手勾掉。判据仍见各单原文。
 
 | 批次 | 单据 | 一句话 |
 |---|---|---|
@@ -185,7 +196,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | **13.4** | **T-433 门面反射键放行** | `ctx.theme.$$typeof` 抛错打断 commit → 弹窗整块点不动 | ✅ 已验收（真机切页签＋关弹窗） |
 | **13.5** | **T-434 市场页只画市场插件那一组** | 550C 的 `settings.section` 段落挤占市场页 → 出口加 `onlyPlugin` | ✅ 已验收（真机） |
 | **13.6** | **T-442 vendor 进程单例 + `/api` 转发通道** | ③层「市场里装的插件真能用」的最后一跳：插件客户端半的 `/api` 请求得有地方落 |
-| 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ②③ 层的总验收；不通过就回 11~13 补 |
+| 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ✅ 已通过（2026-11-20 19:11 老大确认：市场已装、市场装的插件与激活均已测过；`extensions/.dsh-market/state.json` 有 3 条市场装入记录） |
 | 15 | 验收债批量销账 | 放最后是因为前面几刀会改到同一片代码 |
 | 16 | **T-443 入口形态收尾**：改名 DSH市场 + 弹窗只留市场整篇 | 纯减法，与 14 无依赖；排在验收债之后再动 UI，避免又一次「改完就返工」 |
 | 17 | **T-447 市场兼容性**：`profileContext.installAnchor` | ✅ 单测 5/5 + 真机 hostVersion=0.2.2-rc.5 |
@@ -233,11 +244,31 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 
 | 项 | 命令 | 基线 |
 |---|---|---|
-| 门禁总集 | `npm run ci:checks` | 103/103（t3-iter-8 收尾值） |
-| 文件体量 | `node scripts/check-file-size.mjs` | 超行合计 65 / 豁免 59 / 待拆分 6 |
-| 编码 | `node scripts/check-mojibake.mjs` | 3259 文件无乱码 |
-| 版本一致性 | `node scripts/check-version.mjs` | 2.0.3 起，收尾 PATCH +1 |
+| 门禁总集 | `npm run ci:checks` | 114/114（t3-iter-9 收尾值；迭代期间 103→114 一路涨） |
+| 文件体量 | `node scripts/check-file-size.mjs` | 超行合计 66 / 豁免 60 / 待拆分 6 / 无标记 0 |
+| 版本一致性 | `node scripts/check-version.mjs` | 2.0.4（收尾 PATCH +1） |
 
 ## 十、移交
 
-收尾时填。
+### 10.1 未销的单与债
+
+| 项 | 状态 | 去向 |
+|---|---|---|
+| T-426 判据 2/3/4 | 5/6 只有单测，真机判据 2/3/4 未单独记 | 市场端到端已由老大确认过，单项判据勾选随下迭代补 |
+| T-443 判据 4 | 环境缺 550C，验不了 | 整条留着，有 550C 再验 |
+| T-447 判据 3 | 交 UI 实测 | 市场已跑通（老大确认），勾选待补 |
+| T-441 面板内部断点 | 宿主路由没兜住插件的 `/api` 子路径 | **单独立项**（下迭代） |
+| T-451 新账：`uiConversation` 被判未激活 | `guard.looksLikeContext` 把桩 Proxy 误判成 Cordis Context；报错文案误导，不影响功能 | **单独立项**（P3，优先只改文案） |
+| 28 条验收债（§五） | 一条未销 | 整批移交下迭代 |
+
+### 10.2 已知不支持
+
+- `dsh-composer-plus` host 半要 `sessionQuery` / `sessionController`（背后是 dsh 整套会话引擎），本轮**不接**；它装得上、启得开、不激活，状态如实显示为 `waiting`。
+- TTS 降级（插件 `dsh-chubby-whale` 缺本机 Python + `edge_tts`）：**不内置 Python、不自动 pip install**。插件是用户自选的增值项，它自己的降级链路照跑。
+- `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（P3）：今天全量日志仅 1 次、纯 `SELECT`、进程不崩；未立单，建议下迭代给 `DbClient` 重建加锁。
+
+### 10.3 本迭代交付面
+
+- 版本 **2.0.4**，安装包 `release/WishfulWork-2.0.4-x64-setup.exe`；
+- 正式包开机 5 分钟内启动必闪退（T-450）已修并进包；dev 启动渲染报错（T-451）已修并真机复核；
+- dsh 插件三层目标（能跑任意插件 / 能装官方市场 / 市场装的插件能跑）实机跑通。

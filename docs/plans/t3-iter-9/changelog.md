@@ -5,6 +5,47 @@
 
 ---
 
+## 19:2x t3-iter-9 收尾：2.0.4 出包 + 账目对齐
+
+老大 19:14 发起收尾。
+
+**门禁**：`npm run ci:checks` **114/114**（含 `test:rust` 22.1s）；
+`check-file-size` 超行 66 / 豁免 60 / 待拆分 6 / 无标记 0；
+`check-version` 六处 2.0.4 一致 —— 含前端产物 `dist-renderer` 里的 `app-version.ts`，
+只改源码不出包时它必红，这是守卫在起作用。
+
+**出包**：`npm run build:tauri:bundle` → `release/WishfulWork-2.0.4-x64-setup.exe`（37.56 MB）。
+
+- cargo release 4m38s + NSIS，三道构建期闸全过（`bundle.resources` 覆盖 / sidecar 无 `from "electron"` / `custom-protocol` 在）；
+- 归集：exe 14.85 MB、worker 20.85 MB、sidecar 98.00 MB、es 0.25 MB；
+- `clean-target` 顺手回收 1869 MB（debug deps 1470.8 + release deps 360.1）；
+- 旧 `WishfulWork-2.0.2-x64-setup.exe` 已清，`release/` 只留当前版号一份。
+
+**账目对齐**（四笔过期账 + 一笔登记缺口）：
+
+| 账 | 原来写的 | 实际 |
+|---|---|---|
+| T-442 | 「代码已写、未提交、未验证」 | 早已提交；渲染层最后一跳由 T-444 补齐并真机过 |
+| T-444 | 「真机待验」 | 三判据已真机全过（Bluxe 工作台出真数据） |
+| T-449 | 「🚧 已实施」 | 判据 6/6 已 ✅（`200 + added 1 package`） |
+| plan §九 | `103/103`、体量 `65/59` | 实测 `114/114`、`66/60` |
+| T-435/437/438/441 | **从未进 plan 单表** | 补登；它们一直只在 `requirements/` 与 changelog 里，是登记缺口不是漏做 |
+
+**刀 14**（装官方 `dshmarket@1.73.23` 端到端验）：老大 19:11 确认「市场已装、市场装的插件与激活均已测过」。
+实测佐证：`extensions/dshmarket` 是官方 `dshmarket@1.73.23`（repo `dsh-market/dsh-market`），
+每次启动 `fs` 与 `credentials/connection/subprocess` 服务都注入成功；
+`extensions/.dsh-market/state.json` 有 3 条市场装入记录（`dsh-plugin-image-workbench` / `dsh-progress-nudge` / `dsh-evokit`）；
+12 项扩展 = 8 `ready` + 1 `waiting` + 3 非插件目录。
+
+**未销的债照实移交**（见 plan §十）：28 条验收债一条未销；
+T-441 面板内部断点与 T-451 的 `uiConversation` 误判单独立项；
+`dsh-composer-plus` 缺 `sessionQuery` / `sessionController` 记已知不支持。
+
+**新包必须验的一条**：开机不足 5 分钟时启动正式包 —— 已登进 `docs/manual-verification.md` F 节，
+这是 T-450 的现场条件，等下一次真重启才能过。
+
+---
+
 ## 18:0x T-449 真机复核：同一个安装，从「504 但其实装了」变成「200 + added 1 package」
 
 重启 dev 壳（CDP 9334）走市场自己的路由 `/dsh-market/install`：

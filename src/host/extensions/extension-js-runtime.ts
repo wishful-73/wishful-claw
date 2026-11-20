@@ -40,6 +40,7 @@ import { prepareDshHostFor } from './dsh-platform'
 import { loadContextClass, pickPluginModule, type FiberLike } from './extension-cordis-loader'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
+import { provideVendorHostServices } from './extension-vendor-services'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -248,6 +249,15 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     state.provided = [...provided]
     process.stderr.write(
       `[extension] ${id} fs 服务：${fsMode === 'vendor' ? 'vendor LocalFileSystem' : '不可用（依赖 fs 的插件会继续等）'}\n`
+    )
+
+    // T-439：dsh 自己的 credentials / connection（vendor 官方实现），否则 dsh 市场装来的插件
+    // 一水儿停在「依赖未提供的服务：connection」。
+    const vendorServices = await provideVendorHostServices(ctx)
+    if (vendorServices.length > 0) provided.push(...vendorServices)
+    state.provided = [...provided]
+    process.stderr.write(
+      `[extension] ${id} vendor 服务：${vendorServices.length > 0 ? vendorServices.join(', ') : '无'}\n`
     )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。

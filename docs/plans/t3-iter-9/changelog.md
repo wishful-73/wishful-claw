@@ -5,6 +5,30 @@
 
 ---
 
+## 13:20 T-439 宿主接上 dsh 自己的 credentials / connection：市场插件不再停在「缺 connection」
+
+### 一、真因
+
+我们只 provide 11 个服务（`extension-service-stubs.ts` 的名单），而 `connection` 是 dsh 插件的普遍依赖
+（`dsh-media-desk` / `dsh-plugin-image-workbench` / `dsh-composer-plus` 全要）。cordis 语义是「inject 缺一个就 pending」，
+于是整个 host 半不 apply —— 装了等于没装。
+
+### 二、改法
+
+新增 `extension-vendor-services.ts`：用 `ctx.plugin()` 挂 vendor 的官方实现
+`@deepseek-ai/dsh-credentials-local`（provide `credentials`）与 `@deepseek-ai/dsh-client-connection`（provide `connection`），
+顺序不能反（connection 的 inject 里写着 credentials）。vendor 缺包/挂载抛错只写一行 stderr，不让整条扩展失败。
+
+### 三、验证
+
+- 先探针（`.wishful-work/notes/probe-connection.mjs`）：vendor cordis 起真 Context，两个包 `plugin()` 都成功，
+  `get('credentials')` / `get('connection')` 拿得到，webServer 收到 `/api` + `/connect` 两条路由。
+- 真机重启后：`vendor 服务：credentials, connection`；`dsh-plugin-image-workbench` apply 成功并拉起工作台
+  （`server:8092`、开始同步样图）；`dsh-media-desk` 从「不可用」列表消失。
+- 市场弹窗仍正常：`已安装 (1)`、`全部 (12k)`、53 个「安装」按钮。
+
+---
+
 ## 12:48 T-438 装完的包投影进 profile：市场不再判「added nothing to the profile」
 
 ### 一、真因

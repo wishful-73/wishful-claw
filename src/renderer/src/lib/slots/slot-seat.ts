@@ -47,6 +47,25 @@ function readSlotTitle(options: unknown): string | null {
 }
 
 /**
+ * T-441：dsh 注册签名里的 `key` / `id`。
+ *
+ * `main` 座用 `key` 区分面板；`sidebar.panellist` 的项用 `id`，**两个名字必须对上**
+ * （image-workbench：侧栏 `id:'image-workbench'`、主区 `key:'image-workbench'`）。
+ * 非字符串/空串一律当没给。
+ */
+function readSlotKey(options: unknown): string | null {
+  if (options === null || typeof options !== 'object') return null
+  const key = (options as { key?: unknown }).key
+  return typeof key === 'string' && key.trim() ? key.trim() : null
+}
+
+function readSlotPanelId(options: unknown): string | null {
+  if (options === null || typeof options !== 'object') return null
+  const id = (options as { id?: unknown }).id
+  return typeof id === 'string' && id.trim() ? id.trim() : null
+}
+
+/**
  * 把 `slots.register({ inject, locale })` 那两项变成渲染期的 props（T-393 刀 3）。
  *
  * 这不是我们发明的：dsh 的座位组件签名就是 `({ ...inject(), t })`。
@@ -135,6 +154,8 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
           : PLUGIN_BASE_PRIORITY
 
       const title = readSlotTitle(rawOptions)
+      const slotKey = readSlotKey(rawOptions)
+      const panelId = readSlotPanelId(rawOptions)
       // T-429：子座位声明原样收下（父组件自己 `renderSlot` 取用），我们不解释里面的 kind/scope。
       const rawChildren = (rawOptions as { children?: unknown }).children
       const children =
@@ -148,6 +169,8 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
         ...(options.pluginName ? { pluginName: options.pluginName } : {}),
         priority,
         component: component as SlotComponent,
+        ...(slotKey === null ? {} : { key: slotKey }),
+        ...(panelId === null ? {} : { panelId }),
         ...(composeSlotProps(rawOptions) ?? {}),
         ...(title === null ? {} : { title }),
         ...(children === undefined ? {} : { children })

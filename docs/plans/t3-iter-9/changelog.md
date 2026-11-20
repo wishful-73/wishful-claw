@@ -5,6 +5,28 @@
 
 ---
 
+## 14:05 T-441 座位名对齐 dsh：`sidebar.panellist` 是面板项，整块侧栏是 `sidebar`，主区要 `main`
+
+装了 `dsh-plugin-image-workbench` 却什么都不出现 —— 根因是我们把 dsh 的 `sidebar.panellist`
+（**侧栏面板列表里的一项**，条目带 `id`/`order`/`label`，同 id 寻址 `main` 座）占给了整块侧栏。
+插件注册一个 16px 图标把侧栏顶掉，它注册的 `main` 面板又没有座、无处落地。
+
+`registry.ts`：`SLOTS.sidebar.dsh` 改回 `'sidebar'`；新增 `sidebar.item`（dsh `sidebar.panellist`，list）
+与 `layout.main`（dsh `main`，list）；`SlotEntry`/`SlotRegistration` 加 `key`（`main` 寻址名）与
+`panelId`（dsh `id`，侧栏项配主区面板）。`slot-seat.ts` 加 `readSlotKey`/`readPanelId`（空串当没给），
+于是插件「照抄 dsh 的选项对象」直接可用。新增 `main-panel-store`（`activeKey`，`null` = 内置内容），
+`content-area.tsx` 最前面让 `layout.main` 命中项接管主区，没选中时一行不动；
+`sidebar-plugin-items.tsx` 把 `sidebar.item` 画成侧栏按钮，点击写 `activeKey`。
+
+验证：`npm run test:slot-registry` 19/19（座位表断言同步 + `sidebar.dsh` 三条）；真机探针拿到
+`layout.main#12 key='image-workbench'`、`sidebar.item#11`，点侧栏后 `activeKey` 由 `null` 变
+`'image-workbench'`；`typecheck:web` / `check-file-size` / `check-mojibake` 全 0。
+
+遗留：面板切出来了，内部仍停在「正在连接工作台」—— 该扩展没注册 `/api/image-workbench.status`，
+Vite 用 `index.html` 200 冒充，属于「宿主路由该不该兜子路径」，另立单。
+
+---
+
 ## 13:36 T-440 再接一个 vendor 服务 subprocess：composer-plus 只剩会话引擎那两样
 
 `extension-vendor-services.ts` 加一项 `ctx.plugin(@deepseek-ai/dsh-subprocess-local)`。

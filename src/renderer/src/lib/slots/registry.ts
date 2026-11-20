@@ -34,7 +34,15 @@ export interface SlotSpec {
  * 首轮四个座位（T-386 §2.2）。新增座位照这个格式追加，并把映射表同步进单据。
  */
 export const SLOTS = {
-  sidebar: { kind: 'single', dsh: 'sidebar.panellist', description: '左侧栏内容（整块接管）' },
+  /**
+   * 整块侧栏（我们自己的名字）。
+   *
+   * T-441：dsh 名从 `sidebar.panellist` 改成 `sidebar` —— 那个名字在 dsh 里是
+   * **侧栏里的面板项列表**（每个插件一项：图标 + 面板），不是整块侧栏。
+   * 名字占住它、语义不同，结果是插件以为自己插上了、其实整块侧栏被一个 16px 图标顶掉。
+   * 面板项请往 `sidebar.item` 注册。
+   */
+  sidebar: { kind: 'single', dsh: 'sidebar', description: '左侧栏内容（整块接管）' },
   'chat.frame': { kind: 'single', dsh: 'conversation', description: '聊天区外框' },
   'message.bubble.tail': {
     kind: 'list',
@@ -88,6 +96,30 @@ export const SLOTS = {
     kind: 'list',
     dsh: 'sidebar.footer.action',
     description: '左侧栏底部动作条'
+  },
+  /**
+   * T-441：侧栏面板项（dsh 的 `sidebar.panellist`）。
+   *
+   * 插件在这一座注册的是**一个图标按钮**（`{ name, id, order, label }` + 图标组件），
+   * 点了之后主区切到它在 `layout.main` 里注册的同名 `key`。
+   * 侧栏渲染成一行一个按钮，与内置导航项同款；`order` 只在同一个 `priority` 内生效。
+   */
+  'sidebar.item': {
+    kind: 'list',
+    dsh: 'sidebar.panellist',
+    description: '左侧栏面板项（插件图标 + 主区面板入口）'
+  },
+  /**
+   * T-441：主区面板（dsh 的 `main`）。
+   *
+   * dsh 的 `main` 是「按 key 选一个显示」：会话自己是 `key: 'conversation'`，
+   * 插件注册 `{ name: 'main', key: '<自己的 id>' }`，由侧栏 `sidebar.panellist` 的图标切过去。
+   * 目前没有激活的 key 时一律显示内置会话 —— 也就是「没插件时界面与以前一字不差」。
+   */
+  'layout.main': {
+    kind: 'list',
+    dsh: 'main',
+    description: '主区面板（按 key 切换，未选中时显示会话）'
   }
 } as const satisfies Record<string, SlotSpec>
 
@@ -111,6 +143,19 @@ export interface SlotEntry {
   pluginId: string
   /** T-401：插件清单里的名字（只用于界面文案，不参与归属判断）。 */
   pluginName?: string
+  /**
+   * T-441：dsh 注册签名里的 `key`（`main` 座靠它选面板；`sidebar.panellist` 用它配对）。
+   *
+   * 原样存不解释 —— 我们只在 `layout.main` 上读它做「选哪个面板」，别的座位不看也不校验。
+   */
+  key?: string
+  /**
+   * T-441：dsh 注册签名里的 `id`（面板标识）。
+   *
+   * `sidebar.panellist` 的项用 `id` 与 `main` 的 `key` 配对（image-workbench：侧栏 `id:'image-workbench'`、
+   * 主区 `key:'image-workbench'`），两个名字不同却必须对上 —— 所以分开存，不合并。
+   */
+  panelId?: string
   priority: number
   component: SlotComponent
   /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
@@ -150,6 +195,10 @@ export interface SlotRegistration {
   composeProps?: () => Record<string, unknown>
   /** T-401：可选锚点名，见 `SlotEntry.title`。 */
   title?: string
+  /** T-441：dsh 的 `key`，见 `SlotEntry.key`。 */
+  key?: string
+  /** T-441：dsh 的 `id`（面板标识），见 `SlotEntry.panelId`。 */
+  panelId?: string
   /** T-429：子座位声明，见 `SlotEntry.children`。 */
   children?: Record<string, unknown>
 }
@@ -291,6 +340,8 @@ export function createSlotRegistry(): SlotRegistry {
         priority: registration.priority ?? 0,
         component: registration.component,
         seq,
+        ...(registration.key ? { key: registration.key } : {}),
+        ...(registration.panelId ? { panelId: registration.panelId } : {}),
         ...(registration.composeProps ? { composeProps: registration.composeProps } : {}),
         ...(registration.title ? { title: registration.title } : {}),
         ...(registration.children ? { children: registration.children } : {})

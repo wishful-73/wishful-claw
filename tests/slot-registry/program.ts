@@ -45,14 +45,24 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'chat.frame',
     'composer.input.left',
     'composer.input.right',
+    'layout.main',
     'message.bubble.tail',
     'plugins.bundle.config',
     'settings.section',
     'shell.overlay',
     'sidebar',
-    'sidebar.footer'
+    'sidebar.footer',
+    'sidebar.item'
   ])
   assert.equal(SLOTS.sidebar.kind, 'single')
+  // T-441：dsh 的 `sidebar.panellist` 是「侧栏里的面板项列表」，不是整块侧栏。
+  // 整块侧栏占我们自己的 `sidebar`（dsh 的 `sidebar`），面板项走 `sidebar.item`，
+  // 主区面板走 `layout.main`（dsh 的 `main`，靠 key 切换）。
+  assert.equal(SLOTS.sidebar.dsh, 'sidebar')
+  assert.equal(SLOTS['sidebar.item'].kind, 'list')
+  assert.equal(SLOTS['sidebar.item'].dsh, 'sidebar.panellist')
+  assert.equal(SLOTS['layout.main'].kind, 'list')
+  assert.equal(SLOTS['layout.main'].dsh, 'main')
   assert.equal(SLOTS['chat.frame'].kind, 'single')
   assert.equal(SLOTS['message.bubble.tail'].kind, 'list')
   assert.equal(SLOTS['shell.overlay'].kind, 'list')

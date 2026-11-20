@@ -5,6 +5,44 @@
 
 ---
 
+## 12:05 T-434 落地：市场页只画市场插件那一组，550C 不再挤进来
+
+### 一、真凶不是 `plugins.bundle.config`
+
+老大看到的那一大块（外观 / 550C 开机动画 / UEG 登录界面 / 便捷输入框 / 版本与更新…）
+其实是 **`settings.section` 座位里的 550C 条目** —— 市场宿主当时用
+`<SlotOutlet name="settings.section" />` **无差别渲染整座**，而 550C 也往这座注册了自己的设置段落
+（它在设置页有独立页签，T-429）。
+
+### 二、改了什么
+
+1. `lib/slots/slot-outlet.tsx`：座位出口新增 `onlyPlugin?: string`（按 `pluginId` 过滤），
+   与已有的 `only`（按条目 id）并列 —— 是出口能力，不为某个插件特判。
+2. `lib/extensions/official-market.ts`：新增 `isOfficialMarketId(raw)`（`raw is string`），
+   `findOfficialMarket` 复用它 —— 「装没装」与「座位里哪条算市场」永远同一把尺子。
+3. `plugin-center-market-host.tsx`：判据从「座位里有任何插件条目」收紧为
+   「座位里有**市场插件**的条目」；渲染时传 `onlyPlugin`；`resetKey` 改用 `marketPluginId`。
+4. `plugin-center-dialog.tsx`：`plugins.bundle.config` 座位从 `DialogContent` 内容区之外
+   **搬进「已安装」页**（列表在上、配置在下，列表自己滚）。
+
+### 三、真机验证（dev 2.0.3，CDP 9334）
+
+- 打开插件中心（默认市场页）：市场面板文本只剩市场插件自己的恢复面板，**550C 那几块全没了**；
+- 点「已安装」：installed `visible:true` / market `hidden`，扩展列表正常；
+- 市场插件仍在场时市场归它画（不回归 T-391/T-432）。
+
+### 四、测试与门禁
+
+- `test:dsh-market-entry`：9 → **11/11**（+2 条 `isOfficialMarketId` 正反例）；
+- `test:slot-registry` **19/19**；`test:dsh-theme` **51/51**。
+
+### 五、连带暴露（不修，另立单）
+
+市场插件自己在页面里 `Maximum update depth exceeded`，显示它自己的「插件市场无法显示」恢复面板 ——
+属 T-386 遗留，本刀不碰。
+
+---
+
 ## 11:52 T-433 落地：门面反射键放行 —— 插件中心弹窗不再「点不动」
 
 ### 一、现象（老大报的：「切换不动」）

@@ -15,6 +15,7 @@ import {
   OFFICIAL_MARKET_KEYS,
   OFFICIAL_MARKET_SPEC,
   findOfficialMarket,
+  isOfficialMarketId,
   type InstalledExtensionLike
 } from '../../src/renderer/src/lib/extensions/official-market'
 
@@ -78,6 +79,21 @@ test('空字段 / 非字符串一律跳过，不当成命中', () => {
 test('常量自证：一键安装给的就是裸包名，且它在识别名单里', () => {
   assert.equal(OFFICIAL_MARKET_SPEC, 'dshmarket')
   assert.equal(OFFICIAL_MARKET_KEYS.includes(OFFICIAL_MARKET_SPEC), true)
+})
+
+// ── T-434：座位条目的 pluginId / pluginName 也用同一把尺子 ────────────────
+// 市场页只画市场插件那一组，550C 那类已装插件的设置段落不许再挤进来。
+test('isOfficialMarketId：座位 pluginId 认得出市场插件', () => {
+  assert.equal(isOfficialMarketId('dshmarket'), true)
+  assert.equal(isOfficialMarketId('@deepseek-ai/dshmarket@1.73.23'), true)
+  assert.equal(isOfficialMarketId('dsh-agent-plugins-market'), true)
+})
+
+test('isOfficialMarketId：已装插件的 pluginId 不误命中', () => {
+  assert.equal(isOfficialMarketId('dsh-550c-boot'), false)
+  assert.equal(isOfficialMarketId('dsh-tool-fs'), false)
+  assert.equal(isOfficialMarketId(undefined), false)
+  assert.equal(isOfficialMarketId(''), false)
 })
 
 let failed = 0

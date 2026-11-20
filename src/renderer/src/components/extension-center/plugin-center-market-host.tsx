@@ -30,7 +30,7 @@ import { useTranslation } from 'react-i18next'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { useExtensionStore } from '@renderer/stores/extension-store'
-import { findOfficialMarket, OFFICIAL_MARKET_SPEC } from '@renderer/lib/extensions/official-market'
+import { findOfficialMarket, isOfficialMarketId, OFFICIAL_MARKET_SPEC } from '@renderer/lib/extensions/official-market'
 import { parseInstallSpec } from '@renderer/lib/extensions/install-spec'
 import { PluginCenterMarket } from './plugin-center-market'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
@@ -58,6 +58,15 @@ export function PluginCenterMarketHost({
   // 内置条目不算「有人画市场」：将来我们自己的设置段落也注册进这个座位时，
   // 不能因为它在就认定市场插件在场。
   const pluginEntries = entries.filter((entry) => entry.pluginId !== 'builtin')
+  /**
+   * T-434：这个座位里混着**所有**插件的设置段落（550C 也注册了），市场页只该画
+   * 市场插件那一组 —— 否则已装插件的配置块会把市场本体挤掉大半高度（老大 11-20 报的那块）。
+   * 判定口径与「装没装」同一份（`isOfficialMarketId`），不另起一套。
+   */
+  const marketPluginId =
+    pluginEntries.find(
+      (entry) => isOfficialMarketId(entry.pluginId) || isOfficialMarketId(entry.pluginName)
+    )?.pluginId ?? null
 
   const installOfficial = (): void => {
     const spec = parseInstallSpec(OFFICIAL_MARKET_SPEC)
@@ -87,18 +96,21 @@ export function PluginCenterMarketHost({
     return <OfficialMarketMissing onInstall={installOfficial} />
   }
 
-  if (pluginEntries.length === 0) {
+  // 市场插件在场（清单里有）但它这次没往座位里画（还在 boot / 画崩了）→ 自制兜底。
+  // T-434：判据从「座位里有任何插件条目」收紧到「座位里有**市场插件**的条目」——
+  // 否则 550C 那几条会让这里误以为市场已经在画，结果把 550C 的配置当市场显示。
+  if (marketPluginId === null) {
     return <PluginCenterMarket onInstall={onInstall} onInstallSpec={onInstallSpec} />
   }
 
   return (
     <ErrorBoundary
       // 插件重装/重新启用后给一次干净的机会（与 SlotOutlet 内部那条同一口径）。
-      resetKey={pluginEntries.map((entry) => `${entry.pluginId}:${entry.id}`).join('|')}
+      resetKey={marketPluginId}
       fallback={(error) => fallbackMarket(error)}
     >
       <div className="h-full min-h-0 overflow-y-auto">
-        <SlotOutlet name="settings.section" />
+        <SlotOutlet name="settings.section" onlyPlugin={marketPluginId} />
       </div>
     </ErrorBoundary>
   )

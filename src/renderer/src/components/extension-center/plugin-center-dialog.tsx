@@ -120,16 +120,21 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
 
           <div className="min-h-0 flex-1">
             <div className={cn('h-full', tab !== 'installed' && 'hidden')}>
-              <PluginCenterInstalled />
+              {/* T-434：插件自己的配置区（550C 那几块）挂在「已安装」页里 —— 它跟扩展列表是一件事，
+                  放在内容区之外会让市场页也被挤掉大半高度。 */}
+              <div className="flex h-full min-h-0 flex-col">
+                <div className="min-h-0 flex-1">
+                  <PluginCenterInstalled />
+                </div>
+                <SlotOutlet name="plugins.bundle.config" />
+              </div>
             </div>
             <div className={cn('h-full', tab !== 'market' && 'hidden')}>
               {/* T-391 收尾：市场插件在场就让它自己画，我们那张退成兜底。理由见 market-host 文件头。 */}
               <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
             </div>
           </div>
-          {/* T-391 刀 2：插件自己往插件中心注册的配置区（市场插件的 bundle 配置落这里）。
-              放在内容区之外 —— 它不属于哪个 tab，属于「这个弹窗本身」。 */}
-          <SlotOutlet name="plugins.bundle.config" />
+          {/* T-391 刀 2 的座位还在，只是挂载点搬进了「已安装」页（T-434）。 */}
         </DialogContent>
       </Dialog>
 

@@ -279,6 +279,14 @@ export interface SlotOutletProps {
    * 不传则渲染整个座位（与以前一致）。
    */
   only?: string
+  /**
+   * T-434：只要**这个插件**的条目（按 `pluginId` 过滤）。
+   *
+   * 市场页用它：`settings.section` 里混着所有插件的设置段落（550C 也注册了），
+   * 而市场页只该画市场插件那一组 —— 不然已装插件的配置会把市场本体挤掉大半高度。
+   * 这是座位出口的能力，不是为某个插件写特例：谁在 `onlyPlugin` 里谁生效。
+   */
+  onlyPlugin?: string
 }
 
 /** 真正的实现：名字是 `string`（子座位名只能在运行期知道）。 */
@@ -288,12 +296,18 @@ function SlotOutletImpl({
   registry,
   anchorEntries = false,
   cardEntries = false,
-  only
+  only,
+  onlyPlugin
 }: SlotOutletProps & { name: string }): React.JSX.Element | null {
   const all = useSlotEntries(name, registry)
   const entries = useMemo(
-    () => (only === undefined ? all : all.filter((entry) => entry.id === only)),
-    [all, only]
+    () =>
+      all.filter(
+        (entry) =>
+          (only === undefined || entry.id === only) &&
+          (onlyPlugin === undefined || entry.pluginId === onlyPlugin)
+      ),
+    [all, only, onlyPlugin]
   )
   const spec = resolveOutletSpec(name, registry)
   const anchorIds = useMemo(

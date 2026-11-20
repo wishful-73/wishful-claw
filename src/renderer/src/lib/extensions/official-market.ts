@@ -43,6 +43,19 @@ export interface OfficialMarketHit {
 }
 
 /**
+ * 这个 pluginId / 包名是不是官方市场。
+ *
+ * T-434：座位里混着所有插件的条目（550C 也往 `settings.section` 注册），
+ * 市场页只该画市场插件那一组 —— 判定口径必须与 `findOfficialMarket` 同一份，
+ * 否则「清单说装了」和「座位里认不出」会各说一套。
+ */
+export function isOfficialMarketId(raw: string | undefined): raw is string {
+  if (typeof raw !== 'string') return false
+  const key = normalizePackageKey(raw)
+  return key !== '' && OFFICIAL_MARKET_KEYS.includes(key)
+}
+
+/**
  * 在已装扩展里找官方市场。找到返回命中的那一条，找不到返回 `null`。
  *
  * 一个扩展可能同时有 `id` / `name` / `packageName` 三个候选，任一命中即算 ——
@@ -55,12 +68,8 @@ export function findOfficialMarket(
     const extensionId = extension.id?.trim() ?? ''
     const candidates = [extension.id, extension.name, extension.packageName]
     for (const candidate of candidates) {
-      if (typeof candidate !== 'string') continue
-      const key = normalizePackageKey(candidate)
-      if (key === '') continue
-      if (OFFICIAL_MARKET_KEYS.includes(key)) {
-        return { extensionId, key }
-      }
+      if (!isOfficialMarketId(candidate)) continue
+      return { extensionId, key: normalizePackageKey(candidate) }
     }
   }
   return null

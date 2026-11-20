@@ -5,7 +5,40 @@
 
 ---
 
-## 13:05 T-435 刀 C+D：插件路径归属改由宿主管，写操作的请求体一路透传
+## 12:46 T-435 刀 E：空路由表先叫醒宿主半 —— 冷启动首开市场不再要手动重载
+
+### 一、真因
+
+宿主的路由表是「host 半 apply 完」的副产物，而 host 半是**懒加载**的：`extension-js/http`
+只在路径第一段恰好是扩展 id 时才 `ensure`。市场的 id 是 `dshmarket`，它注册的是
+`/dsh-market/*` —— 第一段对不上，于是**没有任何一条请求能反过来叫醒它**，表永远是空的：
+首开市场 → 表空 → 判不出归属 → 透传给 Vite → 目录加载失败；手动「重载插件」后表才从 0 变 57。
+
+### 二、改法
+
+`client-plugin-boot.ts`：读表拿到空结果时，先调一次 `extension-js/list-tools`
+（它本来的语义就是「把已启用的扩展都 ensure 一遍」），再读一次表。
+加 10s 冷却，别让每次静态资源请求都付一遍 apply 的代价；叫醒失败也照旧返回空表、请求透传，不 500。
+
+### 三、验证
+
+- 冷启动 dev（`dev:stop` → `dev:full`，sidecar pid 全新）后直接 `extension-js/routes` → **57 条**，
+  并伴随全量 apply 日志（`client-resume-button` / `dsh-550c-boot` / `dshmarket` …）。
+- 点左侧「插件」→ 弹窗「市场」页**无需重试**直接出真目录：`全部 (12k)`、7 个分类 chip、
+  `dsh-market v1.73.23`、`dsh-media-desk` 等卡片。
+- `npm run typecheck:web` exit 0；`check-file-size` 无未标记超行。
+
+---
+
+## 12:40 T-435 刀 D-补：插件路由抛错时把 stack 写进宿主日志
+
+市场把自己的错误吞成一行 `route error: Cannot read properties of undefined (reading 'on')`
+写进 `extensions/.dsh-market/log.ndjson`，只有 message 根本定位不到是哪个分支；
+宿主管道这边原来也只 inline 回一句 message。现在 `runHandler` 的 catch 分支同时 `logError` 带 stack，
+下一轮「安装按钮点了没反应」不用盲猜。（纯诊断，不改行为。）
+
+---
+
 
 ### 一、刀 C：谁的路径不靠命名巧合了
 

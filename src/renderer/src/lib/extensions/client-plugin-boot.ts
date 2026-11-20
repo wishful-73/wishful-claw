@@ -82,6 +82,27 @@ function requestBody(body: BodyInit | null | undefined): { body?: string } {
 let routeCache: { at: number; list: DshPluginRouteView[] } | null = null
 let routeInflight: Promise<DshPluginRouteView[]> | null = null
 
+/**
+ * T-435 刀 E：空表时的叫醒冷却。
+ *
+ * 宿主路由表是「host 半 apply 完」的副产物，而 host 半是**懒加载**的
+ * （`extension-js/http` 只在路径第一段就是扩展 id 时才 ensure）。
+ * 市场的路由前缀是 `/dsh-market/*`、扩展 id 是 `dshmarket` —— 第一段对不上，
+ * 于是首开市场时表是空的、判不出归属、请求透传给 Vite、目录加载失败，
+ * 用户必须手动重载一次插件才能好（实测：刷新后表才从 0 变 52）。
+ *
+ * 所以空表不是「没有路由」，是「还没人叫醒它」：叫一次 `extension-js/list-tools`
+ * （它本来的语义就是「把已启用的扩展都 ensure 一遍」），再读一次表。
+ * 加冷却是因为叫醒要跑插件 apply，不能让每次静态资源请求都付一遍。
+ */
+const WARM_COOLDOWN_MS = 10_000
+let warmedAt = 0
+
+async function readRouteTable(): Promise<DshPluginRouteView[]> {
+  const answer = (await ipcClient.invoke('extension-js/routes', {})) as { routes?: unknown } | undefined
+  return normalizePluginRoutes(answer?.routes)
+}
+
 /** 读路由表（带缓存）。插件重载 / 新装后最多晚一秒生效。 */
 async function pluginRouteTable(): Promise<DshPluginRouteView[]> {
   const now = Date.now()
@@ -92,8 +113,16 @@ async function pluginRouteTable(): Promise<DshPluginRouteView[]> {
   if (routeInflight !== null) return routeInflight
   routeInflight = (async (): Promise<DshPluginRouteView[]> => {
     try {
-      const answer = (await ipcClient.invoke('extension-js/routes', {})) as { routes?: unknown } | undefined
-      const list = normalizePluginRoutes(answer?.routes)
+      let list = await readRouteTable()
+      if (list.length === 0 && Date.now() - warmedAt >= WARM_COOLDOWN_MS) {
+        warmedAt = Date.now()
+        try {
+          await ipcClient.invoke('extension-js/list-tools', {})
+        } catch {
+          // 叫不醒就算了：返回空表，请求照旧透传，不因为叫醒失败而 500。
+        }
+        list = await readRouteTable()
+      }
       routeCache = { at: Date.now(), list }
       return list
     } catch {

@@ -83,6 +83,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 - ⚠️ **端口在监听 ≠ 代理可用**。启动后先实测：`curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 15 https://github.com/` → `200` 才算就绪
 - ⚠️ **`fetch` / `ls-remote` 类命令也必须带代理**：`push` 直连失败会快速返回（`Recv failure: Connection was reset`），`fetch` 会**硬等 300s 超时**
+- ⚠️ **推完就关代理**：推送成功后结束 `clash-verge` 与 `verge-mihomo`，确认 7897 不再监听，机器回到「代理默认关」的状态（2026-11-20 老大口径：推送完毕后需要关闭代理工具）
 - ⚠️ PowerShell 里 git 写 stderr 的正常进度会渲染成红字 `NativeCommandError`，**判断成败只看 `$LASTEXITCODE`**，别信红字
 
 **验证收尾结果**：

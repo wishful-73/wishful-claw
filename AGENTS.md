@@ -336,12 +336,19 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
   ```
   没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）
 
-**四条硬规矩**：
+**五条硬规矩**：
 
 1. **直连失败一次就转代理，别重试直连** —— 每次白等 21s，试三次一分钟没了。
 2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
 3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
 4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
+5. **推完就关代理** —— 推送成功后把 Clash Verge 关掉，7897 恢复没人听，机器回到「代理默认关」的初始状态（2026-11-20 老大口径："推送完毕后需要关闭代理工具"）：
+   ```powershell
+   Stop-Process -Name clash-verge -ErrorAction SilentlyContinue
+   Stop-Process -Name verge-mihomo -ErrorAction SilentlyContinue
+   Get-NetTCPConnection -LocalPort 7897 -State Listen   # 应无输出
+   ```
+   （「不许 Stop-Process 杀进程」那条只针对 WishfulWork 自己的 exe；第三方代理工具照上面关，别留着过夜）
 
 **排查顺序（照这个走，别猜权限）**：
 
@@ -473,11 +480,11 @@ docs/progress/t3-iter-3.md    # 进度明细
 - **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
   - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
   - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
-- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → 删除迭代分支 → 更新进度文档 → **回填两份台账**
+- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → **关闭代理（技术）** → 删除迭代分支 → 更新进度文档 → **回填两份台账**
   - 出包排在合并之前：包里带的必须是本迭代最终代码；包名与 `tauri.conf.json` / `installer.nsi` 版本号一致才算出成功
   - 门禁跟着出包跑：`npm run ci:checks` 的版本号守卫会核前端产物 `dist-renderer/app-version.ts`，**先出包再跑门禁**才不会假红（别用 `--nsis-only` 绕）
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
-- **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」
+- **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」；**推完把代理关掉**，回到默认关闭状态（见「推送与远程」第 5 条）
 
 ## 异常日志
 

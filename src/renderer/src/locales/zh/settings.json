@@ -1918,13 +1918,7 @@
     "cacheTokenShare": "缓存 Token 占比"
   },
   "pluginCenter": {
-    "title": "插件",
-    "tabInstalled": "已安装",
-    "tabMarket": "市场",
-    "source": "已装插件 · dsh-market.com",
-    "loading": "正在读取已安装插件…",
-    "installedEmpty": "还没有装任何插件",
-    "installedEmptyHint": "切到「市场」看看能装什么，或者让 agent 帮你装一个。",
+    "title": "DSH市场",
     "toolCount": "{{count}} 个工具",
     "marketLoading": "正在拉取 dsh 插件市场目录…",
     "marketFailed": "市场目录没拉下来",
@@ -1973,7 +1967,8 @@
     "phaseFailed": "安装失败",
     "triggerSources": "补全源 {{count}} · / 已接，@ 未接",
     "triggerSourcesHint": "插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）",
-    "unimplementedSlots": "{{count}} 个座位没实现"
+    "unimplementedSlots": "{{count}} 个座位没实现",
+    "close": "关闭"
   },
   "extension": {
     "saved": "扩展配置已保存",

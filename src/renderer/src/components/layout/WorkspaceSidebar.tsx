@@ -232,7 +232,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     },
     {
       key: 'plugins',
-      label: t('sidebar.pluginsLabel', { defaultValue: '插件' }),
+      label: t('sidebar.pluginsLabel', { defaultValue: 'DSH市场' }),
       icon: <Puzzle className="size-4 shrink-0" />,
       active: false,
       onClick: () => setPluginCenterOpen(true)

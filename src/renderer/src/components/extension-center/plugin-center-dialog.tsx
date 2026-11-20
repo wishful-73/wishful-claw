@@ -1,20 +1,15 @@
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ListChecks, Puzzle, Store } from 'lucide-react'
+import { X } from 'lucide-react'
 import { toast } from 'sonner'
-import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
-import { cn } from '@renderer/lib/utils'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
-import { PluginCenterInstalled } from './plugin-center-installed'
 import { PluginCenterMarketHost } from './plugin-center-market-host'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
-
-type PluginCenterTab = 'installed' | 'market'
 
 interface PluginCenterDialogProps {
   open: boolean
@@ -29,22 +24,24 @@ function newRequestId(): string {
 }
 
 /**
- * 插件中心弹窗 —— 左侧栏「插件」点开的那个东西。
+ * DSH 市场弹窗 —— 左侧栏「DSH市场」点开的那个东西。
  *
- * 形态照 dsh 的 `ui/plugins/plugins_screen.dart:94-128`：标题 + 分段 pill（已安装 / 市场）+ 内容区。
- * 入口与形态的理由见 `docs/plans/t3-iter-8/requirements/T-371.md`。
+ * **只有一页**：整篇交给 `dshmarket` 自己画（T-432 → T-443）。原顶部分段
+ * 「已安装 / 市场」已撤，理由是它与市场插件肚子里的「已安装 (N)」同名不同源，
+ * 用户得先分辨两个「已安装」才敢点（老大 2026-11-20 13:44 裁定）。
+ * 已装插件的管理归 **设置 → 插件 → 自定义扩展**（`ExtensionPanel`），
+ * 那里本来就有启停 / 卸载 / 打开目录 / 配置 / 资源占用。
+ *
+ * 保留一条 40px 标题栏而不是把内容顶到边框：`DialogContent` 的关闭按钮是绝对定位，
+ * 没有标题栏它会压在插件自己界面的按钮上（市场头上就是「申请收录插件 ↗ / 导出日志」）。
  *
  * 安装由**宿主自己跑**（T-389）：点「安装」直接进进度弹窗，不再把指令填进会话等用户按发送。
- * T-371 §四 那条「只填草稿、不替用户发送」被推翻 —— 安装是确定性机械动作，交 LLM 只会多一层不确定。
  *
  * 尺寸：`DialogContent` 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它，
  * 所以这里的宽度上限必须写成同变体（`sm:max-w-[…]`），否则整个市场页被卡在 512px（T-375 §2.1）。
  */
 export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogProps): React.JSX.Element {
   const { t } = useTranslation('settings')
-  // T-432（老大 11-20 10:44 裁定）：左侧面板「插件」这个入口就是为了装/用官方市场，
-  // 所以默认停在市场页；「已安装」是查看/停用/卸装的地方，点一下就到。
-  const [tab, setTab] = useState<PluginCenterTab>('market')
   const [session, setSession] = useState<InstallSession | null>(null)
   const loadExtensions = useExtensionStore((state) => state.loadExtensions)
 
@@ -87,54 +84,32 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
     [loadExtensions, t]
   )
 
-  const segment = (id: PluginCenterTab, label: string, Icon: typeof Puzzle): React.JSX.Element => (
-    <button
-      onClick={() => setTab(id)}
-      className={cn(
-        'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-        tab === id ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
-      )}
-    >
-      <Icon className="size-3.5" />
-      {label}
-    </button>
-  )
-
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
-          showCloseButton
+          showCloseButton={false}
         >
-          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件' })}</DialogTitle>
+          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: 'DSH市场' })}</DialogTitle>
 
-          <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-            {segment('installed', t('pluginCenter.tabInstalled', { defaultValue: '已安装' }), ListChecks)}
-            {segment('market', t('pluginCenter.tabMarket', { defaultValue: '市场' }), Store)}
-            <div className="flex-1" />
-            <span className="pr-6 text-[11px] text-muted-foreground">
-              {t('pluginCenter.source', { defaultValue: '已装插件 · dsh-market.com' })}
+          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
+            <span className="text-xs font-medium">
+              {t('pluginCenter.title', { defaultValue: 'DSH市场' })}
             </span>
+            <div className="flex-1" />
+            <DialogClose
+              className="rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              aria-label={t('pluginCenter.close', { defaultValue: '关闭' })}
+            >
+              <X className="size-4" />
+            </DialogClose>
           </div>
 
           <div className="min-h-0 flex-1">
-            <div className={cn('h-full', tab !== 'installed' && 'hidden')}>
-              {/* T-434：插件自己的配置区（550C 那几块）挂在「已安装」页里 —— 它跟扩展列表是一件事，
-                  放在内容区之外会让市场页也被挤掉大半高度。 */}
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="min-h-0 flex-1">
-                  <PluginCenterInstalled />
-                </div>
-                <SlotOutlet name="plugins.bundle.config" />
-              </div>
-            </div>
-            <div className={cn('h-full', tab !== 'market' && 'hidden')}>
-              {/* T-391 收尾：市场插件在场就让它自己画，我们那张退成兜底。理由见 market-host 文件头。 */}
-              <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
-            </div>
+            {/* 市场插件在场就让它自己画；没装 / 它崩了才走兜底（理由见 market-host 文件头）。 */}
+            <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
           </div>
-          {/* T-391 刀 2 的座位还在，只是挂载点搬进了「已安装」页（T-434）。 */}
         </DialogContent>
       </Dialog>
 

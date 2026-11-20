@@ -10,6 +10,9 @@ import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { unimplementedSlots } from '@renderer/lib/slots/dsh-slot-names'
+import { inputTriggerLedger } from '@renderer/lib/plugins/dsh-input-trigger-ledger'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import {
   acknowledgeExtensionInstall,
   isInstallAcknowledged,
@@ -21,6 +24,25 @@ import { ExtensionAssets } from './extension-assets'
 import { ExtensionInstallDialog } from './extension-install-dialog'
 import { PluginAssetsStorage } from './plugin-assets-storage'
 import type { ExtensionInstance } from '../../../../shared/extension-types'
+
+/**
+ * 这个插件有没有「装了但壳还没接」的东西（T-393 的账本，T-443 从插件中心搬到这里）。
+ *
+ * 两条都是静默失败：插件以为挂上了，用户看不到任何变化。账本只记不报，没人读就是又一层的静默 ——
+ * 所以摆在插件名旁边。
+ *
+ * - **补全源**（T-395）：`/` 与 `@` 的源收下了，但 composer 还没有候选弹层。
+ * - **未实现座位**（T-396）：插件往一个我们没有的座位上画，`mark('ok')` 但界面上什么都没有。
+ */
+function pendingOf(pluginId: string): { triggers: number; slots: string[] } {
+  return {
+    triggers: inputTriggerLedger.countOf(pluginId),
+    slots: unimplementedSlots
+      .entries()
+      .filter((entry) => entry.pluginIds.includes(pluginId))
+      .map((entry) => entry.dshName)
+  }
+}
 
 function ExtensionDetail({
   extension,
@@ -200,12 +222,44 @@ export function ExtensionPanel(): React.JSX.Element {
         <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"><Puzzle className="mx-auto mb-3 size-8" />暂无已安装扩展</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {extensions.map((extension) => (
+          {extensions.map((extension) => {
+            const pending = pendingOf(extension.id)
+            return (
             <section key={extension.id} className="rounded-xl border border-border/60 bg-background p-4">
               <button className="w-full text-left" onClick={() => setSelectedId(extension.id)}>
                 <div className="flex items-start gap-3">
                   <Puzzle className="mt-0.5 size-5 text-muted-foreground" />
-                  <div className="min-w-0 flex-1"><h3 className="truncate font-medium">{extension.manifest.name}</h3><p className="truncate text-xs text-muted-foreground">{extension.id} · v{extension.manifest.version}</p></div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="truncate font-medium">{extension.manifest.name}</h3>
+                      {pending.triggers > 0 && (
+                        <span
+                          className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+                          title={t('pluginCenter.triggerSourcesHint', {
+                            defaultValue:
+                              '插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）'
+                          })}
+                        >
+                          {t('pluginCenter.triggerSources', {
+                            count: pending.triggers,
+                            defaultValue: '补全源 {{count}} · / 已接，@ 未接'
+                          })}
+                        </span>
+                      )}
+                      {pending.slots.length > 0 && (
+                        <span
+                          className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+                          title={pending.slots.join('\n')}
+                        >
+                          {t('pluginCenter.unimplementedSlots', {
+                            count: pending.slots.length,
+                            defaultValue: '{{count}} 个座位没实现'
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">{extension.id} · v{extension.manifest.version}</p>
+                  </div>
                 </div>
                 {extension.manifest.description ? <p className="mt-3 line-clamp-2 text-sm text-muted-foreground">{extension.manifest.description}</p> : null}
                 {(extension.manifest.assets ?? []).length > 0 ? (
@@ -214,10 +268,14 @@ export function ExtensionPanel(): React.JSX.Element {
               </button>
               <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="text-xs text-muted-foreground">{extension.manifest.tools.length} 个工具</span><Switch checked={extension.enabled} onCheckedChange={(enabled) => void toggle(extension, enabled)} /></div>
             </section>
-          ))}
+            )
+          })}
         </div>
       )}
         <PluginAssetsStorage />
+        {/* T-443：「插件自己的配置区」从插件中心弹窗搬到这里（原已安装页底部那个出口）。
+            它跟扩展列表是一件事，摆在列表下面最顺手 —— 550C 的开机动画 / 登录授权就在这座。 */}
+        <SlotOutlet name="plugins.bundle.config" />
       </div>
       <ExtensionInstallDialog
         preview={preview}

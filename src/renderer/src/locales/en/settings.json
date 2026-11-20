@@ -1763,13 +1763,7 @@
     "cacheTokenShare": "Cached Token Share"
   },
   "pluginCenter": {
-    "title": "Plugins",
-    "tabInstalled": "Installed",
-    "tabMarket": "Market",
-    "source": "Installed · dsh-market.com",
-    "loading": "Reading installed plugins…",
-    "installedEmpty": "No plugins installed yet",
-    "installedEmptyHint": "Check the Market tab, or ask the agent to install one for you.",
+    "title": "DSH Market",
     "toolCount": "{{count}} tools",
     "marketLoading": "Fetching the dsh plugin market…",
     "marketFailed": "Could not load the market",
@@ -1818,7 +1812,8 @@
     "phaseFailed": "Installation failed",
     "triggerSources": "{{count}} completion source(s) · / wired, @ pending",
     "triggerSourcesHint": "The plugin's / completion sources now feed the composer's candidate popup; @ plugin sources are not wired yet (@ still means file search only)",
-    "unimplementedSlots": "{{count}} slot(s) not implemented"
+    "unimplementedSlots": "{{count}} slot(s) not implemented",
+    "close": "Close"
   },
   "extension": {
     "saved": "Extension settings saved",

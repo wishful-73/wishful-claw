@@ -244,7 +244,7 @@
     "loadMoreSessions": "Load more ({{count}} hidden)",
     "collapseSessions": "Collapse sessions",
     "openFailed": "Failed to open folder",
-    "pluginsLabel": "Plugins"
+    "pluginsLabel": "DSH Market"
   },
   "sectionExecution": {
     "title": "Execution"

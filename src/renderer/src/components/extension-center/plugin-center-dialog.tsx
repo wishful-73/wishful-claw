@@ -99,7 +99,7 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
             </span>
             <div className="flex-1" />
             <DialogClose
-              className="rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
+              className="rounded-xs bg-transparent p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-hidden"
               aria-label={t('pluginCenter.close', { defaultValue: '关闭' })}
             >
               <X className="size-4" />

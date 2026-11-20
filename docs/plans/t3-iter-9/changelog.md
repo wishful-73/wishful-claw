@@ -5,7 +5,39 @@
 
 ---
 
-## 09:4x T-427/T-428 重梳：删三条错账、纠正「cordis 已具备」的误导、把基础层缺口立成单
+## 10:0x T-427 判据回填 + 新立 T-429（`settings.section` 没有出口）
+
+### 一、T-427 验收真机实测
+
+不看窗口名、不看声明表，直接问渲染层要真值：新增探针
+`scripts/probes/platform-table-check.js`（走 `window.__ModuleLoader__` 的账本拿到
+`required.LiveCreateOptions.require`，逐键调一遍并 catch）。dev 壳 2.0.3 实测：
+
+- `mode: live`、`availableKeys` **9/9**、`resolve` **9/9 `ok:object`**（含 `@deepseek-ai/cordis` /
+  `dsh-client-ui-slots` / `dsh-client-ui-dockkit`）；
+- `primitivesExtraExports`：`observeComposition` / `modalSelector` / `closeTopModal` /
+  `isBehindModal` / `useModalLayer` **5/5 存在**（§1.2 说的那 5 条裁口补上了）；
+- `loadedIds: ["dsh-550c-boot"]`、`pendingIds: []` —— 只有它一个注册，没有掉队的。
+
+判据 3 的正面证据：设置 → **外观** 里能看到「550C 开机动画」等插件行（`settings.general.item` 座，
+`SettingsPage.tsx:260` 的 outlet）。
+
+### 二、判据 3 的另一半没过 —— 立成 T-429
+
+`dsh-550c-boot` 用 `ctx.slots.inject('settings.section', …)` 声明的整页设置（页签「550C」）
+在设置页里**不存在**。查完链路：座位表有（`registry.ts:66`）、`inject` 当场就跑了、
+注册也进了注册表 —— 问题是 **`settings.section` 全仓只有一个出口**：
+`plugin-center-market-host.tsx:65`（插件中心弹窗内）。设置页 `SettingsPage.tsx` 只渲染了
+`settings.general.item`。还有第二层：550c 的行注册在 `children` 声明的**子座位名**上
+（`settings.550c.anim.550c` 等），而我们的 `SlotEntry` 根本没有 `children` 字段。
+
+两者不修，「dshmarket 装上了」也只是个空壳 —— 它的主面板同样走 `settings.section`。
+写进 `requirements/T-429.md`（含 `SlotCore` 语义对齐、不写特例、两条出口共存）。
+
+### 三、本刀范围
+
+文档 + 一个探针。不动产品代码，不动 `settings.section`（那是 T-429 的活）。
+
 
 老大 09:36：「重新梳理登记文档，把之前让人误解的文档给我纠正，或者直接删了」。
 

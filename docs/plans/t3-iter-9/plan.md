@@ -58,7 +58,7 @@ dsh 的契约在 `packages/client/web/src/seed.ts:29-37`，平台单例就 **9 �
 | `react-dom` | ✅ | ✅ 已注册 | — |
 | `react-dom/client` | ✅ | ✅ 已注册 | — |
 | `@deepseek-ai/dsh-client-store` | ✅ | ✅ 已注册（`vendor/dsh-client-store`） | — |
-| `@deepseek-ai/dsh-client-ui-primitives` | ✅ | ⚠️ 已注册但是 **171 行 min 版** | dsh 官方 12.7k 行；`vendor/dsh-primitives/` 里躺着完整版**没接上** |
+| `@deepseek-ai/dsh-client-ui-primitives` | ✅ | ✅ 已注册（`vendor/dsh-primitives` 完整版，T-394 刀 H） | 导出比官方少 5 条（`observeComposition` / `modalSelector` / `closeTopModal` / `isBehindModal` / `useModalLayer`），T-427 步 2 补 |
 | `@deepseek-ai/cordis` | ✅ | ❌ **从未 register** | 4.1.0 已在 `node_modules`，宿主侧在用，未接渲染层 |
 | `@deepseek-ai/dsh-client-ui-slots` | ✅ | ❌ **从未 register** | 未 vendor |
 | `@deepseek-ai/dsh-client-ui-dockkit` | ✅ | ❌ **从未 register** | 未 vendor |
@@ -96,8 +96,9 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 
 | 编号 | 摘要 | 状态 |
 |---|---|---|
-| [T-427](requirements/T-427.md) | 平台表补齐：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 换完整版 | 🆕 未开工 |
+| [T-427](requirements/T-427.md) | 平台表补齐：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 换完整版 | ✅ 已验收（2026-11-20 10:0x，dev 真机） |
 | [T-428](requirements/T-428.md) | 外壳插件（inject 面）：摸清哪些是「插件必需的宿主服务」再定做法 | 📋 待摸底 |
+| [T-429](requirements/T-429.md) | `settings.section` 没有出口：插件整页设置挂得上、看得见不了（含 children 子座位） | 🆕 已登记 |
 
 ### 4.2 市场接入（已登记，沿用）
 
@@ -161,7 +162,8 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | 8 | **T-423 `loader` 服务** | ✅ 已落 |
 | 9 | **T-424 客户端发现与图生成** | ✅ 已落 |
 | 10 | **T-425 下发与执行** | ✅ 记账完毕，不出代码 |
-| **11** | **T-427 平台表补齐**：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 换完整版 | ⬅ **下一刀**。①层地基，缺了「完整运行任意插件」无从谈起 |
+| 11 | **T-427 平台表补齐**：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 补 5 条导出 | ✅ 已验收（9 键 `require` 全通，550c 落座） |
+| **11.5** | **T-429 `settings.section` 出口 + children 子座位** | ⬅ **下一刀**。550c 整页设置、dshmarket 主面板都挂在这；不修「市场能跑」是空的 |
 | 12 | **T-428 外壳插件摸底** | 依赖 11 的结果：搬完三件套才知道哪些 inject 仍空着 |
 | 13 | **T-426 `desktopProfiles` + `desktopPnpm`** | ②层。官方市场的两条受支持路径 |
 | 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ②③ 层的总验收；不通过就回 11~13 补 |
@@ -182,7 +184,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | 3 | 自制市场页（`plugin-center-market.tsx` + `dsh-market.ts`）是否退役 | 倾向退役，等官方 `dshmarket` 装上、界面出来之后再动 |
 | 4 | T-426 的 `desktopPnpm.runPlugin` 收到 `args` 后，安装目标落到哪个目录 | 上游要求 `current.dir` 是绝对路径；需实测后定 |
 | 5 | T-423 的 `entries()` 返回哪些条目：全部已装扩展，还是只返回「能被市场管」的 | 返回少了显示不全；返回多了它会去管我们内置的插件 |
-| 6 | primitives 换完整版后，我们自己的 UI 是否也跟着换 | dsh 的 `tokens.css` / `Menu.module.css` 会带进一套设计语言；先只给插件用、我们继续用自己那套，还是统一 |
+| 6 | primitives 的视觉语言要不要往我们自己的 UI 渗透 | 它现在已经是 dsh 原版（`vendor/dsh-primitives` + `tokens.css`），但**只挂在平台表上给插件用**，我们自己的组件不碰。要不要统一是一件事后议题，不是当前门槛 |
 
 > 旧版 §五 里关于「12k 条承载方式」「旧源去留」「`awesome-dsh-plugin`」的条目，
 > 随 T-420/421/422 一起作废，不再保留。

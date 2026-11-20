@@ -1090,3 +1090,20 @@ node .wishful-work/notes/count-market-routes.mjs \
 
 刀 1 先实测清点（起 dev 看市场插件现在报哪几条缺数据、哪些路由 404），不许照文档猜缺口 ——
 T-391/T-392 的账面数字与真机对不上过。
+
+## 2026-11-20 18:3x · T-450：正式包开机 5 分钟内启动必闪退
+
+老大 18:20：「现在启动就页面渲染报错」「刚刚启动我们软件一直都崩溃闪退，这是正式包的闪退」。
+
+**不是渲染问题，也不关历史会话。** `~/.wishful-work/crash/` 三份现场同一句 panic：
+`overflow when subtracting duration from instant`（`std/time.rs:445`）。唯一的源头是
+`memory/monitor.rs:115` 的 `Instant::now() - LOG_INTERVAL` —— Windows 的 `Instant` 以**系统启动时刻**
+为基准，开机不足 5 分钟时那一刻就下溢；`[profile.release] panic = "abort"` 把 panic 变成整进程被杀，
+于是表现为闪退。本机 `LastBoot=18:12:30`，三次崩在 18:16:22 / 18:16:45 / 18:17:09（4m00s / 4m23s / 4m47s），
+第四次 18:17:24 启动（5m02s）活了 —— 逐秒对上。
+
+修法：`last_log` 改 `Option<Instant>`，初值 `None` 即「已到期」，首轮照常落盘；减法彻底不存在。
+新增单测 `never_logged_counts_as_due`。`test:rust` 568 passed，`ci:checks` **114/114**。
+
+**遗留**：代码修好不等于用户手上不崩 —— `D:\tools\WishfulWork` 与 `release/` 里都是 11-17 的旧包，
+必须重新 `npm run build:tauri:bundle` 才生效。这一步没做，等老大发话。

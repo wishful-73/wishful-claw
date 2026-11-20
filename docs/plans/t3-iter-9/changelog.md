@@ -5,6 +5,54 @@
 
 ---
 
+## 12:48 T-438 装完的包投影进 profile：市场不再判「added nothing to the profile」
+
+### 一、真因
+
+市场的安装判定不只看 npm 退出码，装完它回读 profile：`lib/profile.js#readInstalled` 读
+`<profile>/package.json` 的 `dependencies`，`lib/install.js` 再 `hasDshManifest(join(dir,'node_modules',name))`。
+我们是「一插件一目录」（`extensions/<id>/node_modules/<pkg>`），市场眼里 profile 一点没变 ⇒ 判「命令成功但什么都没装」⇒ 回滚。
+
+### 二、改法
+
+`install-runner.ts` 的 `writeExtensionManifest()` 末尾追加 `projectIntoProfile()`：
+
+- `<profile>/package.json` 写/更新 `dependencies[name] = version`（其它字段保留）；
+- `<profile>/node_modules/<pkg>` 用 junction 指回插件目录里的真实包（已存在则不动）；
+- 整段 try/catch，失败只记日志 —— 投影失败不能让 writeExtensionManifest 抛错，抛了就 rollback 删掉刚装好的包。
+
+我们自己的 loader / `installedExtensionIds()` / `desktopPnpm.list()` 都不动，投影只是给外人看的门面。
+
+### 三、验证
+
+- `npm run typecheck:node` exit 0；
+- `npm run test:desktop-pnpm` exit 0（7 条全绿，成功路径仍要求包真在 `node_modules` 里）；
+- 真机待验（重装一个插件看市场认账）。
+
+---
+
+## 12:47 T-437 `desktopPnpm.runPlugin` 改成同步返回句柄：市场不再 `undefined.on`
+
+### 一、真因
+
+市场 `lib/dsh-cli.js:1271` 是 `const handle = service.runPlugin(...)`，紧接着 `:1301 handle.stdout.on('data', …)`。
+我们返回的是 Promise ⇒ `handle.stdout === undefined` ⇒ `Cannot read properties of undefined (reading 'on')`，npm 根本没跑。
+
+### 二、改法
+
+`desktop-pnpm.ts` 同步返回 `{ stdout, stderr, done, cancel }`：内部仍走 `install-runner` 的
+`startInstall` / `cancelInstall`，输出用 `PassThrough`；拒收参数不再「提前 resolve」，而是往 stderr 写一句中文、
+把 `done` 判成 `exitCode 1`。
+
+### 三、验证
+
+- `npm run typecheck:node` exit 0；
+- `npm run test:desktop-pnpm` exit 0（含「句柄形状」回归一条：先接流再等 done）；
+- 真机：点「确认安装」`dsh-chubby-whale`，市场日志出 `event=install pinned to the registry's latest`，
+  npm 真跑了、扩展目录落地，**不再报 `reading 'on'`**。
+
+---
+
 ## 12:46 T-435 刀 E：空路由表先叫醒宿主半 —— 冷启动首开市场不再要手动重载
 
 ### 一、真因

@@ -5,6 +5,16 @@
 
 ---
 
+## 18:0x T-449 真机复核：同一个安装，从「504 但其实装了」变成「200 + added 1 package」
+
+重启 dev 壳（CDP 9334）走市场自己的路由 `/dsh-market/install`：
+
+- 改前：`504 超过 5000ms 没有回应`，ms=5026，8 秒后目录全在；
+- 改后：`200`，ms=11125，`{ok:true, exitCode:0, stdout:"added 1 package in 936ms"}`。
+
+顺带把探针装的 `dsh-evokit` / `dsh-progress-nudge` 用 `extension:remove` 删净，
+`extensions/` 回到 12 项。判据 1-6 全绿（114/114）。
+
 ## 17:4x T-449 装的其实成了，只是被 5 秒超时判成失败
 
 端到端试了一次市场自己的安装路由（dev 壳 CDP 9334，不走 UI）：

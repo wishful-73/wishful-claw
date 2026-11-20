@@ -187,10 +187,10 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 
 | # | 问题 | 影响 |
 |---|---|---|
-| 1 | `pnpm-lock.yaml` / `pnpm-workspace.yaml` 去留（仓库仍以 npm 为准） | 不定就一直在 `git status` 里晃 |
-| 2 | 座位名是否长期照抄 dsh（`conversation.input.right` 这类） | 决定要不要维护一层映射。老大 11-18 已倾向照抄 |
+| 1 | ~~`pnpm-lock.yaml` / `pnpm-workspace.yaml` 去留~~ **已决 11-20**：删两份、根目录加 gitignore。npm 是唯一真源，那两份已漂移（锁里少了运行时依赖 `@deepseek-ai/cordis`） | — |
+| 2 | ~~座位名是否长期照抄 dsh~~ **已决 11-20**：照抄，`SLOTS` 一条同时存我们的名与 dsh 名（T-441：`sidebar.item` ↔ `sidebar.panellist`、`layout.main` ↔ `main`），不另做映射层 | — |
 | 3 | 自制市场页（`plugin-center-market.tsx` + `dsh-market.ts`）是否退役 | 倾向退役，等官方 `dshmarket` 装上、界面出来之后再动 |
-| 4 | T-426 的 `desktopPnpm.runPlugin` 收到 `args` 后，安装目标落到哪个目录 | 上游要求 `current.dir` 是绝对路径；需实测后定 |
+| 4 | ~~T-426 的 `desktopPnpm.runPlugin` 收到 `args` 后，安装目标落到哪个目录~~ **已决**：投影到 `desktopProfiles.current.dir`（T-438 落地） | — |
 | 5 | T-423 的 `entries()` 返回哪些条目：全部已装扩展，还是只返回「能被市场管」的 | 返回少了显示不全；返回多了它会去管我们内置的插件 |
 | 6 | primitives 的视觉语言要不要往我们自己的 UI 渗透 | 它现在已经是 dsh 原版（`vendor/dsh-primitives` + `tokens.css`），但**只挂在平台表上给插件用**，我们自己的组件不碰。要不要统一是一件事后议题，不是当前门槛 |
 

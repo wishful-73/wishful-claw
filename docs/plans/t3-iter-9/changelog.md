@@ -5,6 +5,24 @@
 
 ---
 
+## 14:20 T-441 工程账：pnpm 两份文件退场，T-426 的真机探针入库
+
+`git status` 里挂了三天的那两份 `pnpm-lock.yaml` / `pnpm-workspace.yaml` 已裁定删除。
+核过的三件事：① `package.json` 里没有任何脚本调 pnpm（只有一个叫 `test:desktop-pnpm` 的测试名）；
+② 市场安装走 `install-runner` 的 **npm**（`install-runner.ts:152` 注释里写了为什么不用 pnpm 的
+宽松 peer）；③ 锁已漂移 —— `package.json` 有 `@deepseek-ai/cordis`（cordis 平台单例运行时要它），
+`pnpm-lock.yaml` 的根 importer 里没有。留着就是一份假依赖快照。
+
+`.gitignore` 加 `/pnpm-lock.yaml` 与 `/pnpm-workspace.yaml`：只忽略根目录那一层，
+插件安装目录里自己的 pnpm 锁不受影响。`node_modules/.pnpm`（661 项）是历史残留，
+顶层是真目录（npm 布局），不影响本次删除。
+
+同时 `scripts/probes/t426-install-market.mjs` 入库：它是 T-426 判据 2/3/4 的真机探针
+（要从 npm 真装一次 `dshmarket`，不能进单测），不入库就只能靠记忆重写。
+`plan.md §七` 待决策 1/2/4 三条同步回填为「已决」。
+
+---
+
 ## 14:05 T-441 座位名对齐 dsh：`sidebar.panellist` 是面板项，整块侧栏是 `sidebar`，主区要 `main`
 
 装了 `dsh-plugin-image-workbench` 却什么都不出现 —— 根因是我们把 dsh 的 `sidebar.panellist`

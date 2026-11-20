@@ -5,6 +5,44 @@
 
 ---
 
+## 08:5x 市场源纠偏：账先摊开，再登记 T-420/T-421/T-422
+
+老大一句「dsh插件市场是不是找错了呀」，核完是**真找错了**，而且错得比路径写歪严重得多。
+
+**两个站不是一回事**（2026-11-20 08:2x 实测）：
+
+| | 我们接的 | 官方 |
+|---|---|---|
+| URL | `dsh-market.com/manifest/plugins.json` | `awesome-dsh-plugin.com/plugins.json` |
+| 体量 | 143 条 / 127 KB | **12,191 条 / 17.2 MB** |
+| 身份 | 「DSH 创意工坊」= 皮肤·宠物·预设，仓库 `zhu1090093659/dsh-web` | `dsh-market/dsh-market`（npm `dshmarket` 1.73.22 / `dshmarket.com`）＋注册表 `awesome-dsh-plugin` |
+
+官方 README 写得很绝：「**This repo is the market app, not the catalog.**」——
+market 本体是个 dsh 插件 app，目录永远从注册表实时拉。我们既没装那个 app，接的也不是那个目录。
+差一个 `s`（`dsh-market.com` ≠ `dshmarket.com`），但两个主机是两套内容，不是拼写事故。
+
+**顺带把底子核了一遍，免得再把已有的当缺口**（老大提醒的「cordis 运行时已经引入、座位名也抄了」是对的）：
+Cordis 运行时（`extension-js-runtime` + `extension-cordis-loader` 三级回落 + `extension-service-stubs`）、
+客户端 `__ModuleLoader__`（`dsh-module-loader` queue/live + require 白名单）、座位与 props 投影
+（`dsh-client-runtime|services|bundle|projections`）、安装流水线（`install-runner` + `install-spec`）、
+宿主服务面（`dsh-host-api` 9 条 + `dsh-host-routes` 两类路由）—— **全都在，一条都不用重做**。
+
+**真正要改的是三处契约**，已登记：
+
+- **T-420** 目录换源 + 条目模型重映射（官方无 `id`/`repo`，身份是 `owner/name` + `page`；
+  多出 `install` / `capabilities` / `capabilityRedLines` / `icon` / `screenshots` / `stars`）；
+  17.2 MB 落缓存不内置；`DEFAULT_SOURCE_ID` 从 `dsh-market` 改名，避免和市场本体同名。
+- **T-421** 安装来源改吃条目自带的 `install` 串（`dsh plugin --profile web add <spec>`）。
+  实测三形态：`github:` 4,682 / npm 6,675 / tarball 834。**我们的 `parseInstallSpec` 三种都认**
+  （`github:o/r`、npm 名、`.tgz` URL 都在），缺的只有「剥 CLI 前缀」和「卡片把 install 交给流水线」两跳。
+- **T-422** 12k 规模承载 + 能力芯片（10 词表）+ 1,221 条的安全红线如实展示 + 图标/热度。
+
+**没做**：没有动任何市场代码，没有删旧源（143 条）与自制市场页 —— 去留是 plan §五 待决策 5/6，等老大定。
+
+**账上同步**：`plan.md` 新增 §2.5「市场源错账」（含已具备清单），§四 刀序插 8/9/10，§五 待决策补两条。
+
+---
+
 ## 18:49 刀 2·1 `suite` 路由：点开套件卡能看见详情了
 
 11 条里先做 `suite` —— 它是唯一「点任何一张卡就会打」的一条，不答就等于市场只能看卡片、不能点。

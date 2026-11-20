@@ -80,6 +80,26 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 |---|---|---|
 | 1 | 根目录 `pnpm-lock.yaml` / `pnpm-workspace.yaml` 未跟踪（仓库仍以 npm 为准） | 待裁定，见 §五 |
 
+### 2.5 市场源错账（2026-11-20 08:2x 实测，老大指出后坐实）
+
+> 老大的原话：「dsh插件市场是不是找错了呀」。核完是真的找错了 —— 不是路径写歪，
+> 是**两个不同的站**：`dsh-market.com`（少一个 s）是社区「创意工坊」，官方是 `dshmarket.com`
+> ＋目录注册表 `awesome-dsh-plugin.com/plugins.json`（12,191 条 / 17.2 MB）。
+> 底子（cordis 运行时、座位名、客户端加载器、安装流水线）没问题，错的只有「目录源 + 字段模型 + 安装来源字段」。
+
+| 编号 | 摘要 | 欠什么 |
+|---|---|---|
+| [T-420](requirements/T-420.md) | 目录换源：`awesome-dsh-plugin` 注册表 + 条目模型重映射 + 17MB 缓存策略 + 源 id 改名 | 🆕 未开工 |
+| [T-421](requirements/T-421.md) | 安装来源按条目 `install` 字段走（github 4,682 / npm 6,675 / tarball 834），剥 CLI 前缀后复用现有 `parseInstallSpec` | 🆕 未开工 |
+| [T-422](requirements/T-422.md) | 12k 规模承载 + 如实展示能力芯片 / 安全红线 / 图标 / 热度 | 🆕 未开工 |
+
+**已具备、不需要重做的**（本次一并核过，防止再被当成缺口）：
+
+- Cordis 运行时：`host/extensions/extension-js-runtime.ts`、`extension-cordis-loader.ts`（三级回落：扩展自带 → 宿主 vendor → bundle 内联）、`extension-service-stubs.ts`、`extension-js-handlers.ts`；
+- 客户端宿主：`lib/plugins/dsh-module-loader.ts`（`__ModuleLoader__` queue/live 两段式 + require 白名单 + dispose）、`lib/extensions/client-plugin-host/loader/runner`、`dsh-client-runtime|services|bundle|primitives|projections`（座位名与 props 投影）；
+- 安装流水线：`host/extensions/install-runner.ts`（解析 → 建目录 → npm → 逐行广播 → 收尾/回滚）、`install-spec.ts`（npm / github / git / tarball 四分类）；
+- 宿主服务面：`lib/plugins/dsh-host-api.ts`（9 条 handler）+ `dsh-host-routes.ts`（宿主路由 + 插件私有路由两类）。
+
 ## 三、主线
 
 **先把「市场自己画的界面」喂饱，再把「装进来的插件」真接上，最后才谈市场入口的长相。**
@@ -101,6 +121,11 @@ T-390 的 ctx 门面不补，装进来的 ui 插件只画不干活；T-407 刀 3
 | 5 | T-411 终端上下键焦点 | 与主线无耦合，但用户侧天天踩，排在中段清掉 |
 | 6 | T-410 壳侧 `inFlight` | 要动 Rust 壳，单独一刀，改动面可控 |
 | 7 | 验收债批量销账（逐条：起 dev → 判据 → 回写单据状态行） | 放最后是因为前面几刀会改到同一片代码，先验了容易返工 |
+| 8 | **T-420 换源**（目录适配器 + 缓存 + 源 id 改名） | 2026-11-20 插队：市场整页数据都来自错的源，后面每刀都在错数据上做功 |
+| 9 | **T-421 安装来源**（剥 CLI 前缀 → 复用 `parseInstallSpec`；tarball 那条路首次打通） | 换源后不接这条，834 条预构建包 + 5,945 条无 npm 条目仍然没有安装入口 |
+| 10 | **T-422 承载与展示**（12k 规模 + 能力芯片 + 红线） | 前两刀把数据和安装打通后再做脸，避免又对着一张 143 条的版式返工 |
+
+> 刀 2~7 的排位由此顺延：刀 1 与刀 2·1 已完成，**8/9/10 插到刀 2 期 3 之前**。
 
 ## 五、待决策
 
@@ -110,6 +135,8 @@ T-390 的 ctx 门面不补，装进来的 ui 插件只画不干活；T-407 刀 3
 | 2 | 市场入口的最终形态：左侧「插件」弹窗里的自制页 vs 市场插件自己画（用户 2026-11-18 口径：市场由 dsh 插件自己画，自制页退成兜底） | 决定 §三 收尾时到底删不删自制市场页 |
 | 3 | 座位名是否长期照抄 dsh（`conversation.input.right` 这类） | 决定要不要维护一层映射 |
 | 4 | 「我们真没有」的只读路由（`suite/document`、`translations/clear`、`server-config`、`lsp-status`）怎么呈现：**回 failed 让面板显示错误行**，还是**干脆不给面板入口**（面板不显示这一块） | 刀 1 已定：只读路由非 2xx 时客户端只抛 `label failed`，body 里的话没人读。所以「如实降级」在这四条上不成立，必须二选一；回 failed 会让用户看见红字而不是「没有」 |
+| 5 | 旧源（`dsh-market.com` 143 条）与自制市场页的去留 | T-420 换源后两者都成兜底。留着是双份数据两份代码；删掉则旧 143 条里那些「只有 Skill、没有工具」的条目也一起消失。**不在一刀里顺手删**，等老大定 |
+| 6 | 12k 条的承载方式：虚拟滚动 vs 分页 | 决定 T-422 的实现路径；虚拟滚动要处理变更高度，分页要处理搜索跨页。倾向虚拟滚动（一屏到底更像市场），但要先量现有组件能不能扛 |
 
 ## 六、范围边界
 

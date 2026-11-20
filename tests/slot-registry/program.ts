@@ -47,7 +47,6 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'composer.input.right',
     'message.bubble.tail',
     'plugins.bundle.config',
-    'settings.general.item',
     'settings.section',
     'shell.overlay',
     'sidebar',
@@ -67,9 +66,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
   // T-394 刀 A：输入框右侧按钮区 —— resumeButton 就挂这儿。
   assert.equal(SLOTS['composer.input.right'].kind, 'list')
   assert.equal(SLOTS['composer.input.right'].dsh, 'conversation.input.right')
-  // T-396：通用设置页里的插件设置行（dsh-composer-ease 挂在这儿）。
-  assert.equal(SLOTS['settings.general.item'].kind, 'list')
-  assert.equal(SLOTS['settings.general.item'].dsh, 'settings.general.item')
+  // T-431：`settings.general.item` 已从座位表撤掉（设置→外观不再承载插件行），
+  // 它不能再悄悄回来 —— 回来的话同一批开关又会分居两处。
+  assert.equal(Object.prototype.hasOwnProperty.call(SLOTS, 'settings.general.item'), false)
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {
@@ -183,10 +182,10 @@ test('slotSeat：默认优先级要高过内置档，spec 给出 kind', () => {
 test('T-401：注册时的 title 与清单名落到条目上', () => {
   const registry = createSlotRegistry()
   const seat = createSlotSeat({ registry, pluginId: 'dsh-550c-boot', pluginName: 'dsh-550c-boot' })
-  seat.register({ name: 'settings.general.item', title: '开机动画' }, Box)
-  seat.register({ name: 'settings.general.item', label: '登录授权' }, Box)
+  seat.register({ name: 'plugins.bundle.config', title: '开机动画' }, Box)
+  seat.register({ name: 'plugins.bundle.config', label: '登录授权' }, Box)
 
-  const [first, second] = registry.entries('settings.general.item')
+  const [first, second] = registry.entries('plugins.bundle.config')
   assert.equal(first?.title, '开机动画')
   assert.equal(first?.pluginName, 'dsh-550c-boot')
   // dsh 插件有时直觉上写 `label`，名字来源要接住它
@@ -194,8 +193,8 @@ test('T-401：注册时的 title 与清单名落到条目上', () => {
 
   // 不报名字时不许凭空造一个 —— 锚点导航那一级自己决定要不要用清单名
   const bare = createSlotRegistry()
-  createSlotSeat({ registry: bare, pluginId: 'x' }).register({ name: 'settings.general.item' }, Box)
-  assert.equal(bare.entries('settings.general.item')[0]?.title, undefined)
+  createSlotSeat({ registry: bare, pluginId: 'x' }).register({ name: 'plugins.bundle.config' }, Box)
+  assert.equal(bare.entries('plugins.bundle.config')[0]?.title, undefined)
 })
 
 test('slotSeat：未知座位 / 非组件都抛', () => {
@@ -263,7 +262,7 @@ test('座位标准 props：renderSlot 认 dsh 名、认不出安静返回 null �
   assert.equal(seen[0]?.renderSlot, props.renderSlot, 'renderSlot 每次渲染都换了新引用')
 })
 
-test('T-396：`settings.general.item` 座存在，且 inject 真跑回调（不再静默收下）', () => {
+test('T-431：`settings.general.item` 座已撤 —— inject 不跑回调、进未实现账本，register 当场抛', () => {
   const registry = createSlotRegistry()
   const notes: string[] = []
   const seat = createSlotSeat({
@@ -272,35 +271,54 @@ test('T-396：`settings.general.item` 座存在，且 inject 真跑回调（不�
     onUnimplementedSlot: (dshName) => notes.push(dshName)
   })
 
-  // 1. dsh 座位名 `settings.general.item` 要能落到我们自己的座位上。
-  const disposers: Array<() => void> = []
-  let ran = 0
-  // `SlotSeat.inject` 在类型上可选 —— dsh 插件会先 `typeof slots.inject === 'function'` 探一下，
-  // 所以接口留了可选；我们自己的座位必须有，这里先断言再窄化，别用 `!` 糊过去。
   const inject = seat.inject
   assert.notEqual(inject, undefined, '座位没提供 inject —— 市场 ui 插件全靠它探一下')
   if (inject === undefined) throw new Error('unreachable: 上面已经断言过')
-  const dispose = inject('settings.general.item', () => {
+
+  inject('settings.general.item', () => {
+    throw new Error('已撤座位的回调不该被调用')
+  })
+  assert.deepEqual(notes, ['settings.general.item'], '撤掉的座位要进「未实现」账本')
+
+  // 直接注册也必须挡：宿主没有出口，注册成功就是静默丢失。
+  assert.throws(() => seat.register({ name: 'settings.general.item' }, Box), /座位名不认识/)
+})
+
+test('T-396：已实现座位的 inject 真跑回调，撤掉后座位清空', () => {
+  const registry = createSlotRegistry()
+  const notes: string[] = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'dsh-some-plugin',
+    onUnimplementedSlot: (dshName) => notes.push(dshName)
+  })
+
+  const disposers: Array<() => void> = []
+  let ran = 0
+  const inject = seat.inject
+  assert.notEqual(inject, undefined, '座位没提供 inject')
+  if (inject === undefined) throw new Error('unreachable: 上面已经断言过')
+  const dispose = inject('plugins.bundle.config', () => {
     ran += 1
-    const off = seat.register({ name: 'settings.general.item' }, Box)
+    const off = seat.register({ name: 'plugins.bundle.config' }, Box)
     disposers.push(off)
     return off
   })
   disposers.push(dispose)
 
-  assert.equal(ran, 1, 'settings.general.item 的 inject 回调没跑 —— 插件会以为自己装上了')
-  assert.equal(registry.entries('settings.general.item').length, 1, '设置行没落到座位里')
+  assert.equal(ran, 1, '已实现座位的 inject 回调没跑 —— 插件会以为自己装上了')
+  assert.equal(registry.entries('plugins.bundle.config').length, 1, '条目没落到座位里')
   assert.deepEqual(notes, [], '已实现的座位不该进「未实现」账本')
 
-  // 2. 真未实现的座位：回调不跑，但必须记账（以前连账都没有）。
+  // 真未实现的座位：回调不跑，但必须记账（以前连账都没有）。
   inject('settings.some.future.seat', () => {
     throw new Error('未实现座位的回调不该被调用')
   })
   assert.deepEqual(notes, ['settings.some.future.seat'])
 
-  // 3. 撤掉后座位清空，账本仍归插件（卸载时由 client-host 统一 forget）。
+  // 撤掉后座位清空，账本仍归插件（卸载时由 client-host 统一 forget）。
   for (const off of disposers) off()
-  assert.equal(registry.entries('settings.general.item').length, 0)
+  assert.equal(registry.entries('plugins.bundle.config').length, 0)
 })
 
 test('T-429：父条目的 children 声明出子座位，且 inject 晚到会补跑（550c 的真实顺序）', () => {

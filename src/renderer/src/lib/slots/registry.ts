@@ -64,18 +64,14 @@ export const SLOTS = {
   },
   /** 设置页的一段（插件自己画卡片）。市场插件就把它的主面板挂在这里。 */
   'settings.section': { kind: 'list', dsh: 'settings.section', description: '设置页里的插件段落' },
-  /**
-   * 设置页「主题外观」里的一条（T-396）。
+  /*
+   * T-431：`settings.general.item`（dsh 的通用设置页插件行）**不再登记**。
    *
-   * dsh 的 `settings.general.item` 座：插件把自己的设置行（开关、下拉）插进通用设置页。
-   * 实测 `dsh-composer-ease` 就挂这儿 —— 座位不存在时它的 `slots.inject` 拿不到回调，
-   * 它自己 `mark('ok')`，用户那边什么也没有。
+   * 它原来是 T-396 为 `dsh-composer-ease` 这类「一行开关」插件开的，后来 T-429 给了插件
+   * 独立设置页签，同一批开关就分居两处。老大 11-20 裁定撤掉设置→外观那一处。
+   * 不保留「登记了但没出口」—— 插件 inject 拿到成功回调却永远看不见，是静默丢失；
+   * 删掉后走现成机制：`slot-seat.ts` 的 onUnimplementedSlot 记账 + 日志说一句。
    */
-  'settings.general.item': {
-    kind: 'list',
-    dsh: 'settings.general.item',
-    description: '通用设置页里的插件设置行'
-  },
   /** 插件自己的配置区（市场插件往里放 bundle 配置）。 */
   'plugins.bundle.config': {
     kind: 'list',

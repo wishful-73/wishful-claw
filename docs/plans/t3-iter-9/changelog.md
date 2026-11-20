@@ -5,6 +5,33 @@
 
 ---
 
+## 09:0x T-423 落地：`loader` 服务有了，市场的 host 半醒了
+
+判据 1/3/4/5/6 走单测（`test:extension-loader-entries`，8 条全过），判据 2 走了机器硬证 ——
+日志被钉在 `Warn` 看不见，于是用**真实 dev 数据目录**在独立进程里跑一次 `ensureRuntime`：
+
+```
+status: "ready"   waitingFor: []   error: null
+provided: [..., webServer, loader, commands, skills, fs]
+注册路由 77 条：/api/agent-plugins/overview、/menu-row-faces、/user-panel/skills、/tab-layout……
+```
+
+同一条路径在加这一刀前停在 `waitingFor: ['loader']`。
+
+实现上三个刻意选择：
+
+1. **数据源不引第二个真相** —— 读 `install-runner` 落的那份 `extension.json`，不另建索引；
+2. **每次调用重算** —— 它装完插件会重新 `for…of entries()`，快照会让它看不见新条目；
+3. **`id` 不做 `.split` 假设** —— 上游 #1071 的 YAML `id: 1` 变数字，我们原样透传，让它自己 normalize。
+
+顺带修了一个隐性坑：手写注释里 `extensions/*/extension.json` 的 `*/` 把块注释提前闭合，
+esbuild 报 `Expected ";" but found "install"`。改成 `extensions/<id>/extension.json`。
+
+下一步：T-424（扫 `dsh.client` 算图）。市场现在能注册 77 条服务路由，但**界面**还没有 ——
+缺的是客户端那半：发现它的 UI 入口、排序、下发。
+
+---
+
 ## 08:5x 方向再纠偏：不装 dsh 地基，拆四刀按形状自己补
 
 老大 08:44「你的方向还是错的」+ 08:45「我需要的是我们能安装 dsh 插件市场，以及插件市场上去安装的

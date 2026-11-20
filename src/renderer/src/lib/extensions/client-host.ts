@@ -171,14 +171,30 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     plugin = legacy.plugin
   }
 
-  // 主题座位再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
-  const theme: ThemeSeat | undefined = input.theme
+  // 主题面再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
+  //
+  // T-430：服务面（getTheme / setTheme / exportInspectTokens）与座位面（overrideTokens）
+  // 合成**同一个对象**递给插件 —— 插件改完主题后 `getTheme()` 必须能读到新快照，
+  // 两份状态各活一份就会变成「设了不生效」。服务从实时服务表现取，它不在时回落座位（隔离测试）。
+  const themeService = liveServices()['theme']
+  const themeBase: ThemeSeat | undefined =
+    themeService !== null && typeof themeService === 'object'
+      ? (themeService as ThemeSeat)
+      : input.theme
+  const theme: ThemeSeat | undefined = themeBase
     ? {
         overrideTokens: (source, tokens) => {
-          const dispose = input.theme?.overrideTokens(source, tokens)
+          const dispose = themeBase.overrideTokens(source, tokens)
           if (typeof dispose === 'function') themeDisposers.push(dispose as () => void)
           return dispose
-        }
+        },
+        ...(themeBase.getTheme === undefined ? {} : { getTheme: () => themeBase.getTheme?.() }),
+        ...(themeBase.setTheme === undefined
+          ? {}
+          : { setTheme: (id: string) => themeBase.setTheme?.(id) }),
+        ...(themeBase.exportInspectTokens === undefined
+          ? {}
+          : { exportInspectTokens: () => themeBase.exportInspectTokens?.() ?? [] })
       }
     : undefined
 
@@ -259,7 +275,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   }
 
   const resolveService = (name: string): unknown => {
-    if (name === 'slots' || name === 'theme') return undefined
+    // `slots` 只走座位（不带服务面）；`theme` 两者都有，T-430 起照服务表查。
+    if (name === 'slots') return undefined
     if (name === 'inputTriggers' || name.startsWith('inputTriggers.')) {
       const face = inputTriggersFace()
       if (face === undefined) return undefined
@@ -288,7 +305,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
   const guardBase: GuardEnvironment = {
     pluginId,
     injected,
-    // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
+    // 服务表只认宿主递进来的那份；`slots` 不走这里（它是座位，不是服务）。
     resolve: resolveService,
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,

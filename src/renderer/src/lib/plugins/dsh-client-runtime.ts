@@ -46,6 +46,7 @@ import {
   type DshInputTriggersService
 } from './dsh-input-triggers'
 import { createDshUiConversation } from './dsh-ui-conversation'
+import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -223,8 +224,12 @@ export function sharedDshRemote(): DshRemoteService {
 /**
  * `ctx` 服务表 —— 市场类插件能拿到的那几项。
  *
- * 只有 `locale` / `remote` / `sessions`：`slots` 与 `theme` 是**座位**不是服务，由 `client-host` 单独递；
+ * 只有 `locale` / `remote` / `sessions`：`slots` 是**座位**不是服务，由 `client-host` 单独递；
  * 两个表合起来才是 dsh 插件 `inject` 里写的那串名字。
+ *
+ * T-430：`theme` 从座位升为「座位 + 服务」—— 插件除了 `overrideTokens`，还要 `getTheme()` /
+ * `setTheme()` 与 `theme/change` 事件。两个面是同一个对象（见 `lib/theme/dsh-theme-service.ts`），
+ * 否则插件改完主题读到的还是旧快照。
  *
  * T-394 刀 A：已经 `$mount` 上的 ns 额外展开成 `remote.<ns>`（dsh 的 typert 就是这么把它们
  * 变成可 `inject` 的服务名的），否则成对插件的 `ctx.inject(['remote.resumeButton'], …)` 永远等不到。
@@ -250,6 +255,8 @@ export function sharedDshServices(): Record<string, unknown> {
     uiConversation: (sharedUiConversation ??= createDshUiConversation()),
     // T-395：`/` 与 `@` 的补全源。注册收下、菜单未接 —— 每收一条都有 onRegister 喊实话。
     inputTriggers: sharedDshInputTriggers(),
+    // T-430：主题的服务面（getTheme / setTheme / exportInspectTokens），座位面是同一个对象上的 overrideTokens。
+    theme: sharedDshTheme(),
     ...(sessions === null ? {} : { sessions })
   }
 }

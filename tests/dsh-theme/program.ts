@@ -1,0 +1,270 @@
+/*
+ * T-430 回归：dsh 的 `theme` 客户端服务 + `ctx.on('theme/change')` 接线。
+ *
+ * 钉四件事：
+ *   1. 快照形状与官方一致（preference / fontSize / active / themes / revision）；
+ *   2. 三处变化都涨 revision 并真的发 `theme/change`（偏好/预设、覆盖层、系统配色翻转）；
+ *   3. `setTheme` 只认内置偏好与已注册预设，其余当场抛人话，不静默吞；
+ *   4. 门面：`ctx.theme` 放开服务成员、`overrideTokens` 仍强制换 source、
+ *      `ctx.on` 名单内真接线（卸载后监听归零），名单外能装不会响。
+ */
+
+import assert from 'node:assert/strict'
+
+import { guardContext, type GuardEnvironment } from '../../src/renderer/src/lib/extensions/guard'
+import {
+  countDshClientEventListeners,
+  emitDshClientEvent,
+  onDshClientEvent,
+  resetDshClientEventsForTests
+} from '../../src/renderer/src/lib/extensions/client-events'
+import {
+  createDshThemeService,
+  type DshThemePort,
+  type DshThemePreference
+} from '../../src/renderer/src/lib/theme/dsh-theme-service'
+import { getOverrides, resetThemeRuntimeForTests } from '../../src/renderer/src/lib/theme/runtime'
+
+let checks = 0
+
+function eq(actual: unknown, expected: unknown, message: string): void {
+  checks++
+  assert.strictEqual(actual, expected, message)
+}
+
+function throws(fn: () => unknown, message: string): string {
+  checks++
+  try {
+    fn()
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  throw new Error(`应当抛错但没有：${message}`)
+}
+
+/** 假端口：把 settings-store 换成一张可控的状态表。 */
+function fakePort(init: { preference?: string; preset?: string; dark?: boolean } = {}): {
+  port: DshThemePort
+  writes: Array<{ theme?: DshThemePreference; themePreset?: string }>
+  setPreference: (value: string) => void
+  setPreset: (value: string) => void
+  flipSystem: (dark: boolean) => void
+} {
+  const state = { preference: init.preference ?? 'system', preset: init.preset ?? 'studio', dark: init.dark ?? false }
+  const writes: Array<{ theme?: DshThemePreference; themePreset?: string }> = []
+  const preferenceListeners = new Set<() => void>()
+  const systemListeners = new Set<() => void>()
+
+  const notify = (): void => {
+    for (const listener of Array.from(preferenceListeners)) listener()
+  }
+
+  return {
+    writes,
+    setPreference: (value: string): void => {
+      // 真实 store 同值不通知（`state.theme !== previous.theme`），假端口必须同口径。
+      if (state.preference === value) return
+      state.preference = value
+      notify()
+    },
+    setPreset: (value: string): void => {
+      if (state.preset === value) return
+      state.preset = value
+      notify()
+    },
+    flipSystem: (dark: boolean): void => {
+      state.dark = dark
+      for (const listener of Array.from(systemListeners)) listener()
+    },
+    port: {
+      readPreference: () => state.preference,
+      readPreset: () => state.preset,
+      write: (patch) => {
+        writes.push(patch)
+        if (patch.theme !== undefined) state.preference = patch.theme
+        if (patch.themePreset !== undefined) state.preset = patch.themePreset
+        notify()
+      },
+      subscribe: (listener) => {
+        preferenceListeners.add(listener)
+        return () => {
+          preferenceListeners.delete(listener)
+        }
+      },
+      prefersDark: () => state.dark,
+      onSystemSchemeChange: (listener) => {
+        systemListeners.add(listener)
+        return () => {
+          systemListeners.delete(listener)
+        }
+      }
+    }
+  }
+}
+
+function fresh(): void {
+  resetThemeRuntimeForTests()
+  resetDshClientEventsForTests()
+}
+
+// ── 1. 快照形状与解析 ────────────────────────────────────────────────
+{
+  fresh()
+  const fake = fakePort({ preference: 'system', preset: 'ocean', dark: false })
+  const theme = createDshThemeService(fake.port)
+  const snapshot = theme.getTheme()
+
+  eq(Object.keys(snapshot).sort().join(','), 'active,fontSize,preference,revision,themes', '快照五个键齐')
+  eq(snapshot.preference, 'system', 'preference 原样透出（含 system）')
+  eq(snapshot.active.id, 'ocean', 'active 取当前预设')
+  eq(snapshot.active.colorScheme, 'light', 'system + 系统浅色 → 解析成 light')
+  eq(snapshot.revision, 0, '首次读取 revision 从 0 起')
+  eq(snapshot.fontSize, 14, '字号对齐 dsh 默认 14px')
+  eq(Object.keys(snapshot.active.tokens).length > 0, true, 'active.tokens 非空（基线折叠进来）')
+  const ids = snapshot.themes.map((item) => item.id)
+  eq(ids.includes('light'), true, 'themes 含内置 light')
+  eq(ids.includes('dark'), true, 'themes 含内置 dark')
+  eq(ids.includes('studio'), true, 'themes 含我们的预设')
+}
+
+// ── 2. 覆盖层变化 → revision 涨 + theme/change ───────────────────────
+{
+  fresh()
+  const fake = fakePort()
+  const theme = createDshThemeService(fake.port)
+  theme.getTheme()
+
+  const seen: Array<{ revision: number; preference: string }> = []
+  const off = onDshClientEvent('theme/change', (payload) => {
+    const snapshot = payload as { revision: number; preference: string }
+    seen.push({ revision: snapshot.revision, preference: snapshot.preference })
+  })
+
+  theme.overrideTokens('plugin:skin', { '--dsw-alias-bg-base': '#123456' })
+  eq(seen.length, 1, '覆盖层变化发一次 theme/change')
+  eq(seen[0].revision, 1, 'revision 单调 +1')
+  eq(getOverrides('plugin:skin')?.['--dsw-alias-bg-base'], '#123456', '覆盖落到 runtime 层')
+
+  fake.setPreference('dark')
+  eq(seen.length, 2, '偏好变化再发一次')
+  eq(seen[1].preference, 'dark', '事件载荷是变更后的快照')
+
+  fake.setPreference('dark')
+  eq(seen.length, 2, '同值重复写不发事件')
+
+  off()
+  eq(countDshClientEventListeners('theme/change'), 0, '取消订阅后监听清零')
+}
+
+// ── 3. 系统配色翻转只影响 system 偏好 ────────────────────────────────
+{
+  fresh()
+  const fake = fakePort({ preference: 'system', dark: false })
+  const theme = createDshThemeService(fake.port)
+  eq(theme.getTheme().active.colorScheme, 'light', '系统浅色 → light')
+
+  fake.flipSystem(true)
+  const dark = theme.getTheme()
+  eq(dark.active.colorScheme, 'dark', '系统深色 → dark')
+  eq(dark.revision, 1, 'system 下翻转涨 revision')
+
+  fake.setPreference('light')
+  const before = theme.getTheme().revision
+  fake.flipSystem(false)
+  eq(theme.getTheme().revision, before, '固定 light 时系统翻转不涨 revision')
+  eq(theme.getTheme().active.colorScheme, 'light', '固定 light 时仍是 light')
+}
+
+// ── 4. setTheme 只认偏好与已注册预设 ─────────────────────────────────
+{
+  fresh()
+  const fake = fakePort({ preference: 'system', preset: 'studio' })
+  const theme = createDshThemeService(fake.port)
+
+  theme.setTheme('dark')
+  eq(fake.writes.at(-1)?.theme, 'dark', 'setTheme(内置偏好) 写 theme')
+  theme.setTheme('graphite')
+  eq(fake.writes.at(-1)?.themePreset, 'graphite', 'setTheme(预设 id) 写 themePreset')
+
+  const message = throws(() => theme.setTheme('neon-love'), '未注册的 id 应当抛')
+  eq(message.includes('neon-love'), true, '报错里点名那个 id')
+  eq(message.includes('graphite'), true, '报错里列出可用预设')
+  eq(fake.writes.length, 2, '抛错时没有写任何设置')
+}
+
+// ── 5. 门面：主题服务成员放行 + overrideTokens 换 source ─────────────
+{
+  fresh()
+  const fake = fakePort()
+  const theme = createDshThemeService(fake.port)
+
+  const failures: Error[] = []
+  const env: GuardEnvironment = {
+    pluginId: 'demo',
+    injected: ['theme'],
+    resolve: () => undefined,
+    reportFailure: (error) => failures.push(error),
+    theme
+  }
+  const ctx = guardContext(env)
+
+  const snapshot = (ctx.theme as { getTheme: () => { preference: string } }).getTheme()
+  eq(snapshot.preference, 'system', 'ctx.theme.getTheme() 可调')
+  eq((ctx.theme as { exportInspectTokens: () => unknown[] }).exportInspectTokens().length, 0, 'exportInspectTokens 如实返回空表')
+
+  ;(ctx.theme as { overrideTokens: (s: string, t: Record<string, unknown>) => unknown }).overrideTokens('mine', {
+    '--dsw-alias-bg-base': '#abcdef'
+  })
+  eq(getOverrides('demo')?.['--dsw-alias-bg-base'], '#abcdef', 'source 被强制换成 pluginId')
+  eq(getOverrides('mine'), null, '插件自称的 source 不生效')
+
+  const message = throws(() => (ctx.theme as { exposeMe: unknown }).exposeMe, '未实现成员应当抛')
+  eq(message.includes('ctx.theme.exposeMe'), true, '报错点名那个成员')
+  eq(failures.length > 0, true, '拒绝上报到账本')
+}
+
+// ── 6. 门面：ctx.on 名单内真接线，名单外能装不会响 ────────────────────
+{
+  fresh()
+  const theme = createDshThemeService(fakePort().port)
+  const env: GuardEnvironment = {
+    pluginId: 'demo',
+    injected: [],
+    resolve: () => undefined,
+    reportFailure: () => undefined,
+    theme
+  }
+  const ctx = guardContext(env)
+  const on = ctx.on as (name: string, listener: (payload: unknown) => void) => () => void
+
+  const hits: unknown[] = []
+  const off = on('theme/change', (payload) => hits.push(payload))
+  eq(countDshClientEventListeners('theme/change'), 1, 'theme/change 真接线')
+  emitDshClientEvent('theme/change', { revision: 7 })
+  eq(hits.length, 1, '事件到达监听方')
+  off()
+  eq(countDshClientEventListeners('theme/change'), 0, 'disposer 生效')
+
+  const once = ctx.once as (name: string, listener: (payload: unknown) => void) => () => void
+  let onceHits = 0
+  once('theme/change', () => {
+    onceHits += 1
+  })
+  emitDshClientEvent('theme/change', {})
+  emitDshClientEvent('theme/change', {})
+  eq(onceHits, 1, 'once 只响一次')
+  eq(countDshClientEventListeners('theme/change'), 0, 'once 响过自己摘掉')
+
+  const noop = on('session/change', () => undefined)
+  eq(typeof noop, 'function', '名单外仍返回 disposer（插件不会因为返回值是 undefined 崩）')
+  emitDshClientEvent('session/change', {})
+  eq(countDshClientEventListeners('session/change'), 0, '名单外的事件不会被真订阅')
+
+  const message = throws(
+    () => (ctx.on as (name: string, listener: unknown) => unknown)('theme/change', 'not-a-function'),
+    'listener 不是函数应当抛'
+  )
+  eq(message.includes('listener 必须是函数'), true, '报错说清是 listener 的问题')
+}
+
+console.log(`dsh-theme: ${checks} 项断言通过`)

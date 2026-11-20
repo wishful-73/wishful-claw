@@ -99,6 +99,7 @@
     "test:plugin-style-registry": "esbuild tests/plugin-style-registry/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/plugin-style-registry/out/program.cjs && node tests/plugin-style-registry/out/program.cjs",
     "test:extension-runtime-status": "esbuild tests/extension-runtime-status/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-runtime-status/out/program.cjs && node tests/extension-runtime-status/out/program.cjs",
     "test:extension-loader-entries": "esbuild tests/extension-loader-entries/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-loader-entries/out/program.cjs && node tests/extension-loader-entries/out/program.cjs",
+    "test:client-graph": "esbuild tests/client-graph/program.ts --bundle --platform=node --format=cjs --outfile=tests/client-graph/out/program.cjs && node tests/client-graph/out/program.cjs",
     "test:install-spec": "esbuild tests/install-spec/program.ts --bundle --platform=node --format=cjs --outfile=tests/install-spec/out/program.cjs && node tests/install-spec/out/program.cjs",
     "test:dsh-semver": "esbuild tests/dsh-semver/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-semver/out/program.cjs && node tests/dsh-semver/out/program.cjs",
     "test:extension-install": "esbuild tests/extension-install/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-install/out/program.cjs && node tests/extension-install/out/program.cjs",

@@ -106,6 +106,16 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
   /** 覆盖层每变一次也涨一格 —— `themes` 缓存靠它失效。 */
   let overrideEpoch = 0
   let themesCache: { key: string; themes: readonly DshThemeDefinition[] } | null = null
+  /**
+   * 整份快照的缓存。
+   *
+   * 不是为了省算力 —— 是为了引用稳定：dsh 插件普遍这么用
+   * `useSyncExternalStore(cb => ctx.on('theme/change', cb), () => ctx.theme.getTheme())`，
+   * 而 useSyncExternalStore 判“变没变”靠的是快照引用是否相等。每次调用都新建对象，
+   * React 就认定每帧都在变 → 无限重渲染 → `Maximum update depth exceeded`（T-435 真机踩过）。
+   * 只要 revision / mode / preset / 覆盖层这一组输入没动，就必须返回同一个对象。
+   */
+  let snapshotCache: { key: string; value: DshThemeSnapshot } | null = null
 
   const readPreference = (): DshThemePreference => {
     const value = port.readPreference()
@@ -125,7 +135,8 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
     const preference = readPreference()
     const mode = resolveMode(preference)
     const preset = readPreset()
-    const cacheKey = `${mode}|${preset}|${overrideEpoch}`
+    const cacheKey = `${revision}|${mode}|${preset}|${overrideEpoch}`
+    if (snapshotCache !== null && snapshotCache.key === cacheKey) return snapshotCache.value
     if (themesCache === null || themesCache.key !== cacheKey) {
       themesCache = {
         key: cacheKey,
@@ -139,19 +150,22 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
         ]
       }
     }
-    return {
+    const value: DshThemeSnapshot = {
       preference,
       fontSize: DEFAULT_CONTENT_FONT_SIZE,
       active: { id: preset, colorScheme: mode, tokens: tokensOf(preset, mode) },
       themes: themesCache.themes,
       revision
     }
+    snapshotCache = { key: cacheKey, value }
+    return value
   }
 
   /** 任何一处变化：涨 revision、让缓存失效、把新快照发出去。 */
   const bump = (): void => {
     revision += 1
     themesCache = null
+    snapshotCache = null
     emitDshClientEvent('theme/change', snapshot())
   }
 

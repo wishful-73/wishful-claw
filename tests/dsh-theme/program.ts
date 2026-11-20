@@ -127,6 +127,27 @@ function fresh(): void {
   eq(ids.includes('studio'), true, 'themes 含我们的预设')
 }
 
+// ── 1b. 快照引用稳定（useSyncExternalStore 的硬要求）───────────────
+{
+  fresh()
+  const fake = fakePort({ preference: 'system', preset: 'ocean', dark: false })
+  const theme = createDshThemeService(fake.port)
+
+  const first = theme.getTheme()
+  const second = theme.getTheme()
+  eq(first === second, true, '同一状态调两次 getTheme() 返回同一个对象')
+  eq(first.active === second.active, true, 'active 也是同一个引用')
+  eq(first.themes === second.themes, true, 'themes 也是同一个引用')
+
+  // 市场插件的 themeStore 就是 `getSnapshot: () => ctx.theme.getTheme()`，
+  // 引用一旦每次新建，useSyncExternalStore 就判定每帧都变 → 无限重渲染。
+  fake.setPreference('dark')
+  const changed = theme.getTheme()
+  eq(changed === first, false, '真变了就给新引用')
+  eq(changed.preference, 'dark', '新快照带新值')
+  eq(theme.getTheme() === changed, true, '新状态再调仍是同一个引用')
+}
+
 // ── 2. 覆盖层变化 → revision 涨 + theme/change ───────────────────────
 {
   fresh()

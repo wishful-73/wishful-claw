@@ -20,18 +20,24 @@
  * 2. 装了、它自己画 → 交给它；
  * 3. 装了但崩了 → 自制市场兜底 + 顶上留一句实话。
  *
- * 第 1 层跟第 2 层的判据不一样：前者读**扩展清单**（磁盘事实），后者读**座位条目**
- * （boot 之后的运行时事实）。为什么不用座位判「装没装」：弹窗开得比 boot 早时会误判成
+ * 第 1 层跟第 2 层的判据不一样：前者读**扩展清单**（磁盘事实），后者读**运行时事实**
+ * （T-435 起是 `market` 服务，以前是座位条目）。为什么不用座位判「装没装」：弹窗开得比 boot 早时会误判成
  * 「没装」，用户去点一键安装，于是装第二遍。
  */
 
 import { Store } from 'lucide-react'
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { findOfficialMarket, isOfficialMarketId, OFFICIAL_MARKET_SPEC } from '@renderer/lib/extensions/official-market'
 import { parseInstallSpec } from '@renderer/lib/extensions/install-spec'
+import {
+  dshProvidedRevision,
+  resolveProvidedDshService,
+  subscribeDshProvided
+} from '@renderer/lib/plugins/dsh-service-provide'
 import { PluginCenterMarket } from './plugin-center-market'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
@@ -39,6 +45,19 @@ import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
 interface PluginCenterMarketHostProps {
   onInstall: (item: DshMarketItem) => void
   onInstallSpec: (spec: InstallSpec) => void
+}
+
+/**
+ * 读插件 `provide` 出来的服务（T-435）。
+ *
+ * 用 `useSyncExternalStore` 而不是 `useState` + 监听：服务可能在弹窗已打开之后才注册
+ * （boot 比弹窗晚），也要在它被卸下时立刻回到兜底。快照是版本号标量 —— 引用天然稳定，
+ * 不会把 React 拖进无限重渲（那正是 T-435 里市场插件踩的死循环）。
+ */
+function useProvidedService(name: string): Record<string, unknown> | undefined {
+  useSyncExternalStore(subscribeDshProvided, dshProvidedRevision, dshProvidedRevision)
+  const value = resolveProvidedDshService(name)
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
 }
 
 export function PluginCenterMarketHost({
@@ -96,24 +115,60 @@ export function PluginCenterMarketHost({
     return <OfficialMarketMissing onInstall={installOfficial} />
   }
 
-  // 市场插件在场（清单里有）但它这次没往座位里画（还在 boot / 画崩了）→ 自制兜底。
-  // T-434：判据从「座位里有任何插件条目」收紧到「座位里有**市场插件**的条目」——
-  // 否则 550C 那几条会让这里误以为市场已经在画，结果把 550C 的配置当市场显示。
-  if (marketPluginId === null) {
-    return <PluginCenterMarket onInstall={onInstall} onInstallSpec={onInstallSpec} />
-  }
-
   return (
     <ErrorBoundary
       // 插件重装/重新启用后给一次干净的机会（与 SlotOutlet 内部那条同一口径）。
-      resetKey={marketPluginId}
+      resetKey={marketPluginId ?? 'market-control'}
       fallback={(error) => fallbackMarket(error)}
     >
+      <MarketSurface marketPluginId={marketPluginId} onInstall={onInstall} onInstallSpec={onInstallSpec} />
+    </ErrorBoundary>
+  )
+}
+
+/**
+ * 市场本体：**优先让插件自己画**（T-435）。
+ *
+ * 官方市场插件在 `apply` 里 `ctx.provide('market', marketControl)`，其中 `render()` 返回它整张
+ * 市场页的 React 元素（它的 bundle 通过宿主的模块表解析 react，所以元素能直接挂在我们树里）。
+ * 这条路比「去 `settings.section` 座位里翻它注册的设置段落」正得多：我们拿到的是它**自称的**
+ * 市场界面，而不是碰巧长得像市场的一堆设置卡片（T-434 就是这么把 550C 描进来的）。
+ *
+ * 座位那条路留着当兼容：老版本插件没有 `market` 服务，只能靠座位。
+ */
+function MarketSurface({
+  marketPluginId,
+  onInstall,
+  onInstallSpec
+}: {
+  marketPluginId: string | null
+  onInstall: (item: DshMarketItem) => void
+  onInstallSpec: (spec: InstallSpec) => void
+}): React.JSX.Element {
+  const control = useProvidedService('market')
+  const element = useMemo<ReactNode>(() => {
+    const render = control?.render
+    if (typeof render !== 'function') return null
+    try {
+      return (render as (props?: Record<string, unknown>) => ReactNode)({})
+    } catch (error) {
+      console.error('[plugin-center] market.render() 抛错', error)
+      return null
+    }
+  }, [control])
+
+  if (element !== null) return <div className="h-full min-h-0 overflow-hidden">{element}</div>
+
+  // 老路：插件没 provide 服务，但在座位里画了界面。
+  if (marketPluginId !== null) {
+    return (
       <div className="h-full min-h-0 overflow-y-auto">
         <SlotOutlet name="settings.section" onlyPlugin={marketPluginId} />
       </div>
-    </ErrorBoundary>
-  )
+    )
+  }
+
+  return <PluginCenterMarket onInstall={onInstall} onInstallSpec={onInstallSpec} />
 }
 
 /**

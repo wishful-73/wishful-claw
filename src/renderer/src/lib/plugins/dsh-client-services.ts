@@ -184,6 +184,12 @@ export function createDshLifecycleSeat(options: {
     scope: Record<string, unknown>,
     names: readonly string[]
   ) => Record<string, unknown>
+  /**
+   * 服务表变化通知（T-435）。给了以后，`ctx.inject(names, cb)` 在缺服务时**不是白等**：
+   * 等其它插件 `provide` 上来再回调。cordis 的语义就是活的依赖图（`reflect.notify`），
+   * 市场插件那一串 `ctx.inject(['settingsScope'], …)` 靠的就是「晚到的服务也要能把我叫醒」。
+   */
+  onServiceChange?: (retry: () => void) => () => void
 }): DshLifecycleSeat {
   const asDispose = (value: unknown): (() => void) | null => {
     if (typeof value === 'function') return value as () => void
@@ -203,16 +209,31 @@ export function createDshLifecycleSeat(options: {
     },
 
     inject(names, callback) {
-      const scope: Record<string, unknown> = {}
-      for (const name of names) {
-        const value = options.resolve(name)
-        // 缺一个就整段不回调 —— 这是 cordis 的语义：插件自己会判断「装了没有」。
-        if (value === undefined) return (): void => undefined
-        scope[name] = value
+      /** 已回调过就不再回调：cordis 的 fiber 会在服务热替换时重跑，我们只保证首次就位。 */
+      let inner: (() => void) | null = null
+      let stopped = false
+      const attempt = (): void => {
+        if (stopped || inner !== null) return
+        const scope: Record<string, unknown> = {}
+        for (const name of names) {
+          const value = options.resolve(name)
+          // 缺一个就整段不回调 —— 这是 cordis 的语义：插件自己会判断「装了没有」。
+          if (value === undefined) return
+          scope[name] = value
+        }
+        const dispose = asDispose(callback(options.composeScope?.(scope, names) ?? scope))
+        if (dispose !== null) options.trackDisposable(dispose)
+        inner = dispose ?? ((): void => undefined)
       }
-      const dispose = asDispose(callback(options.composeScope?.(scope, names) ?? scope))
-      if (dispose !== null) options.trackDisposable(dispose)
-      return dispose ?? ((): void => undefined)
+      attempt()
+      // T-435：没齐就挂着，等别人 `provide` 上来（宿主没给订阅钩子时退化成「不唤醒」）。
+      const off = inner === null ? options.onServiceChange?.(attempt) : undefined
+      return (): void => {
+        stopped = true
+        off?.()
+        inner?.()
+        inner = null
+      }
     }
   }
 }

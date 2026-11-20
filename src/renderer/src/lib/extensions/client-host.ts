@@ -36,6 +36,12 @@ import {
   type ThemeSeat
 } from './guard'
 import { createDshLifecycleSeat, type DshLifecycleSeat } from '../plugins/dsh-client-services'
+import {
+  disposeDshProvidedServices,
+  provideDshService,
+  resolveProvidedDshService,
+  subscribeDshProvided
+} from '../plugins/dsh-service-provide'
 import type { DshInputTriggersService } from '../plugins/dsh-input-triggers'
 
 export interface ClientPluginLoadInput {  /** 归属插件 id。求值、样式、主题层、日志全用它。 */
@@ -274,7 +280,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     return wrappedInputTriggers
   }
 
-  const resolveService = (name: string): unknown => {
+  const resolveHostService = (name: string): unknown => {
     // `slots` 只走座位（不带服务面）；`theme` 两者都有，T-430 起照服务表查。
     if (name === 'slots') return undefined
     if (name === 'inputTriggers' || name.startsWith('inputTriggers.')) {
@@ -302,6 +308,18 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     return current
   }
 
+  /**
+   * 服务解析（T-435）：宿主自己那份优先，其次是**其他插件 `provide` 出来的**。
+   *
+   * 顺序不能反：`locale` / `theme` / `remote` 是供应侧，插件靠同名 provide 顶掉它
+   * 比登天还难排查（「主题怎么变了」）。反过来，插件提供的名字（`market`、`remote.<ns>`）
+   * 宿主表里本来就没有，所以先查宿主不会遮住任何东西。
+   */
+  const resolveService = (name: string): unknown => {
+    const fromHost = resolveHostService(name)
+    return fromHost === undefined ? resolveProvidedDshService(name) : fromHost
+  }
+
   const guardBase: GuardEnvironment = {
     pluginId,
     injected,
@@ -313,6 +331,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     slots: slotSeat,
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
+    // T-435：`ctx.provide` 的座位。重名冲突由服务表抛（点名两个插件），这里不吞错。
+    provide: (name, value, check) => provideDshService(pluginId, name, value, check),
     ledger
   }
 
@@ -326,6 +346,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     resolve: (name) =>
       name === 'slots' ? slotSeat : name === 'theme' ? theme : resolveService(name),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
+    // T-435：别人 `provide` 上来时把挂着的 `ctx.inject` 叫醒（cordis 的活依赖图）。
+    onServiceChange: subscribeDshProvided,
     composeScope: (_scope, names) =>
       guardContext({
         ...guardBase,
@@ -356,6 +378,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       for (const dispose of inputTriggerDisposers.splice(0)) dispose()
       for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
+      // T-435：插件忘保存 `provide` 的 disposer 也不留账 —— 服务表按插件整张撤。
+      disposeDshProvidedServices(pluginId)
       input.styles.disposeAll(pluginId)
       disposePluginSlots(pluginId, slots)
       // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。

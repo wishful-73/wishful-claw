@@ -42,9 +42,12 @@ const UNBUILT_VERBS = new Set(['throttle', 'debounce'])
  * `on` / `once` 自 T-430 改走事件名单（`client-events.ts`）：名单内（`theme/change`）真接线，
  * 名单外仍是「能装、不会响」并留一行账 —— 与直接抛相比，抛会把整块插件带崩，
  * 而「订了个我们永远不发的事件」本身不是错误。
- * `provide` 继续拒绝：那是服务图，我们没有，假装支持就是让插件以为生态通了。
+ *
+ * `provide` 自 T-435 起**真接线**（见 `plugins/dsh-service-provide.ts`）：官方市场插件第一句就是
+ * `if (typeof ctx.provide === "function") ctx.provide("market", …)`，以前我们返回一个会抛的函数，
+ * 于是它以为能挂、一挂就崩，整个市场界面 mounting failed。现在的口径是二选一、不许含糊：
+ * 宿主递了注册座位就真注册；没递就让 `ctx.provide` 是 `undefined`，插件自己会跳过。
  */
-const UNWIRED_VERBS = new Set(['provide'])
 
 /** 事件动词：`on` / `once` 共用一条接线路径（`once` 只是包一层自摘）。 */
 const EVENT_VERBS = new Set(['on', 'once'])
@@ -100,6 +103,11 @@ export interface GuardEnvironment {
   trackDisposable?: (dispose: () => void) => void
   /** 生命周期座位（`ctx.effect` / `ctx.inject`）。给了才允许这两个动词。 */
   lifecycle?: LifecycleSeat
+  /**
+   * 服务注册座位（T-435）：`ctx.provide(name, value, check?)` 落进渲染侧服务图。
+   * 不给就没有 `ctx.provide` 这个动词（返回 `undefined`，插件探测后自己跳过）。
+   */
+  provide?: (name: string, value: unknown, check?: () => boolean) => () => void
 }
 
 /** 门面扮演的 ctx。只保证这几个成员，其余读取一律拒绝。 */
@@ -310,13 +318,20 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
       if (typeof prop !== 'string') return undefined
       // 与 `guardedTheme` 同一口径：`ctx.$$typeof` / `ctx.then` 是反射，不是服务名（T-433）。
       if (REFLECTED_KEYS.has(prop)) return undefined
-      if (UNWIRED_VERBS.has(prop)) {
-        return (): never =>
-          reject(
-            env,
-            `ctx.${prop} 在渲染侧还没接线（生命周期动词归宿主 fiber，见 T-386）。` +
-              '现在能用的只有 slots / theme / styles / host.call / 定时器。'
-          )
+      // T-435：服务注册。没座位 → 这个动词不存在（不是「存在但会抛」）。
+      if (prop === 'provide') {
+        if (env.provide === undefined) return undefined
+        return (name: unknown, value?: unknown, check?: unknown): unknown => {
+          if (typeof name !== 'string' || name.length === 0) {
+            return reject(env, 'ctx.provide(name, value) 的服务名必须是非空字符串')
+          }
+          if (check !== undefined && typeof check !== 'function') {
+            return reject(env, 'ctx.provide 的第三个参数是可选的可用性谓词（函数），不是别的。')
+          }
+          const dispose = env.provide?.(name, value, check as (() => boolean) | undefined)
+          if (typeof dispose === 'function') env.trackDisposable?.(dispose)
+          return dispose ?? ((): void => undefined)
+        }
       }
       // T-430：事件动词走名单 —— 名单内真接线，名单外「能装、不会响」并留一行账。
       if (EVENT_VERBS.has(prop)) {
@@ -393,6 +408,7 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
     has(_target, prop) {
       return (
         prop === 'get' ||
+        (prop === 'provide' && env.provide !== undefined) ||
         (typeof prop === 'string' &&
           ((TIMER_VERBS.has(prop) || UNBUILT_VERBS.has(prop)) && declared.has('timer') ||
             prop === 'effect' ||

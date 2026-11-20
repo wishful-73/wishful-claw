@@ -9,8 +9,8 @@
  * 只读 `runtimeStates` 这个 Map 和 `ensureRuntime` 的缓存结果。
  */
 
-import { existsSync, readdirSync } from 'node:fs'
 import { resolveDataPath } from '../lib/data-dir'
+import { scanExtensionIds } from './extension-directory-scan'
 import { disposePluginHttpRoutes } from './extension-http'
 import { createExec } from './extension-manifest-loader'
 import {
@@ -157,18 +157,26 @@ export function runtimeName(id: string): string {
   return runtimeStates.get(id)?.name ?? id
 }
 
-/** 枚举已安装的扩展 id（只读目录名，不碰清单）。 */
-export function installedExtensionIds(): string[] {
-  const root = extensionsRoot()
-  if (!existsSync(root)) return []
-  try {
-    return readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-  } catch {
-    // 读不了目录 = 一个都没装，不是错误。
-    return []
-  }
+/**
+ * T-446：这个名字看起来是不是扩展。
+ *
+ * 只排掉三类铁定不是扩展的：空名、`.` 开头的（`.dsh-market` 是市场自己的数据目录）、
+ * `node_modules`（装插件时落的依赖目录）。其余交给下面那步 —— 有没有 `extension.json`。
+ */
+export function isExtensionDirectoryName(name: string): boolean {
+  if (name === '' || name.startsWith('.')) return false
+  if (name === 'node_modules') return false
+  return true
+}
+
+/**
+ * 枚举已安装的扩展 id。
+ *
+ * T-446：口径从「是不是目录」收窄成「是不是扩展」—— 名字筛 + 要求有 `extension.json`，
+ * 具体规则在 `extension-directory-scan.ts`（不碰 data-dir，所以能单测）。
+ */
+export function installedExtensionIds(root: string = extensionsRoot()): string[] {
+  return scanExtensionIds(root)
 }
 
 /** sidecar 退出时统一收尾。 */

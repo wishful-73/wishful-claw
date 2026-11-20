@@ -115,6 +115,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-443](requirements/T-443.md) | 左侧「插件」改名 DSH市场；弹窗只留市场整篇，已安装页退役归设置页 | ✅ 判据 1/2/3/5 真机过；判据 4（550C 配置块）环境缺 550C 未验 |
 | [T-444](requirements/T-444.md) | 插件 `fetch('/api/*')` 真正落 connection 分发；只注册 connection 路由的插件不再判「没注册工具」 | ✅ 三判据真机全过（Bluxe 工作台出来真数据） |
 | [T-445](requirements/T-445.md) | 只有浏览器半的 dsh 插件（UI-only）不再判「不可用」：状态分级补第三形态 | ✅ 单测 8/8 + 真机 3 判据全过 |
+| [T-446](requirements/T-446.md) | `extensions/` 下 `node_modules` / `.dsh-market` 不再被当成扩展枚举（假失败） | ✅ 单测 4/4 + 真机 3 判据全过 |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 

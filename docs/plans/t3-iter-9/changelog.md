@@ -5,7 +5,19 @@
 
 ---
 
-## 14:50 T-445 只有浏览器半的 dsh 插件不再判「不可用」
+## 14:55 T-446 `extensions/` 下不是扩展的目录不再被当成扩展
+
+`installedExtensionIds()` 原来是「只读目录名、只筛 isDirectory」，于是扩展根下两个天然存在的目录
+（`node_modules` 装插件落的依赖、`.dsh-market` 市场自有数据）被当成插件 id 去点名，
+`extension-js/list-tools` 的 `states[]` 长期挂着两条假 `failed`，`errors[]` 3 条里占 2 条。
+
+改成「名字筛 + 要求有 `extension.json`」，并把纯判定抽到新文件 `extension-directory-scan.ts`
+（不碰 `data-dir`，所以能单测）。新单测 4 用例（临时目录造依赖目录 / 点目录 / 孄留目录）。
+
+真机：`states[]` 12 → 10 项，`.dsh-market` 与 `node_modules` 消失；`errors[]` 3 → 1
+（只剩 `dsh-composer-plus` 缺 `sessionQuery/sessionController`）；8 个真插件仍全在。
+
+--- 只有浏览器半的 dsh 插件不再判「不可用」
 
 `linxin666-dsh-client-ui-session-id` 每次启动都报一条「加载成功但没注册任何工具」—— 它 host 半是空壳，
 产出全在浏览器半（清单 `dshClientEntry`）。这是 dsh 插件体系里合法的**第三形态**：T-444 补了 `routeCount`，

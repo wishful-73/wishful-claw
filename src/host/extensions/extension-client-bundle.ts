@@ -102,6 +102,24 @@ export async function readClientBundle(
 }
 
 /**
+ * T-445：这台扩展有没有**浏览器半**，同步答。
+ *
+ * 与 `readClientBundle` 同一套口径（清单 `dshClientEntry` 非空、不越界、文件在），
+ * 但**不读源码** —— 状态分级是高频调用，为判定「这插件有没有产出」去读几十 KB 体文件不值。
+ * 只给「三样全零」那条失败判据用，不把 `readClientBundle` 换掉（那边要真源码）。
+ */
+export function hasClientHalf(
+  extensionDir: string,
+  manifest: Record<string, unknown>
+): boolean {
+  const entry = typeof manifest.dshClientEntry === 'string' ? manifest.dshClientEntry.trim() : ''
+  if (entry === '') return false
+  const relative = normalize(entry.replace(/^\.\//, ''))
+  if (relative.startsWith('..') || relative.includes(`..${sep}`)) return false
+  return existsSync(join(extensionDir, relative))
+}
+
+/**
  * 方法表：`extension-js/client-bundle`。
  *
  * 和安装那三条同一域（`extension-js:` 前缀整域转发，加方法不用改 Rust）。

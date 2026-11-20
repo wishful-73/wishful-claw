@@ -57,6 +57,8 @@ export function resolveRuntimeStatus(input: {
   toolCount: number
   /** T-407：只注册了 HTTP 路由、没有工具的 host 半，不算「装了没东西」。 */
   routeCount?: number
+  /** T-445：只有浏览器半的 UI 插件（dsh 里合法形态，T-425 已能真跑），同样不算「装了没东西」。 */
+  clientCount?: number
 }): { status: ExtensionRuntimeStatus; error: string | null } {
   if (input.failure) return { status: 'failed', error: input.failure }
   if (input.waitingFor.length > 0) {
@@ -66,10 +68,11 @@ export function resolveRuntimeStatus(input: {
       error: `插件 ${input.loadedPackages.join(', ')} 依赖未提供的服务：${waiting.join(', ')}（宿主只提供 ${input.provided.join('/')}）`
     }
   }
-  if (input.toolCount === 0 && (input.routeCount ?? 0) === 0) {
+  if (input.toolCount === 0 && (input.routeCount ?? 0) === 0 && (input.clientCount ?? 0) === 0) {
     return {
       status: 'failed',
-      error: `插件 ${input.loadedPackages.join(', ')} 加载成功但没注册任何工具`
+      // T-445：说清查过哪三面 —— 只说「没注册工具」会让 UI-only 插件看起来像坏了。
+      error: `插件 ${input.loadedPackages.join(', ')} 加载成功但没注册工具、路由，也没有浏览器半`
     }
   }
   return { status: 'ready', error: null }

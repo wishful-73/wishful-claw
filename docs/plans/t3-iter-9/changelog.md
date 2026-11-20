@@ -5,7 +5,25 @@
 
 ---
 
-## 14:35 T-444 插件 `fetch('/api/*')` 真的落到 connection 了，Bluxe 工作台能用了
+## 14:50 T-445 只有浏览器半的 dsh 插件不再判「不可用」
+
+`linxin666-dsh-client-ui-session-id` 每次启动都报一条「加载成功但没注册任何工具」—— 它 host 半是空壳，
+产出全在浏览器半（清单 `dshClientEntry`）。这是 dsh 插件体系里合法的**第三形态**：T-444 补了 `routeCount`，
+但只认 connection 路由，UI-only 插件两路都是 0，于是被判 `failed`。
+
+改法：`extension-client-bundle.ts` 新增同步判定 `hasClientHalf(dir, manifest)`（清单 `dshClientEntry` 非空 +
+不越界 + 产物存在，不读源码）；`resolveRuntimeStatus` 多收 `clientCount`，「工具 / 路由 / 浏览器半」
+三样全零才判 `failed`，文案也改成点名三面；`RuntimeState` 多 `clientHalf`，装载时算一次，初判与
+`reevaluate` 同口径。
+
+单测 8/8（新增两条：有浏览器半 ⇒ ready；缺服务压过浏览器半 ⇒ 仍 waiting）。
+真机：重启 dev 壳后日志里那行 `不可用` 消失，`extension-js/list-tools` 回
+`linxin666-dsh-client-ui-session-id:ready`；12 项 = 9 ready + 1 waiting + 2 failed（后面两个是另一回事）。
+
+顺带看到邻居问题：`extensions/` 下的 `.dsh-market` 和 `node_modules` 因为枚举只读目录名，也被当成扩展
+并判 failed（`errors` 里 3 条里占 2 条）。已另立单。
+
+--- 插件 `fetch('/api/*')` 真的落到 connection 了，Bluxe 工作台能用了
 
 T-442 那次只做完了宿主侧：`extension-js/fetch` 写好了，**渲染层一次都没调**。
 于是 Bluxe 工作台面板顶一条红「宿主接口返回 HTTP 404」、永远停在「正在连接工作台」。

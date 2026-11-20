@@ -84,7 +84,35 @@ test('既没在等依赖、又没工具 = failed（装了但没东西）', () =>
     toolCount: 0
   })
   assert.equal(out.status, 'failed')
-  assert.ok(out.error && out.error.includes('没注册任何工具'))
+  assert.ok(out.error && out.error.includes('没注册工具'), out.error ?? '')
+  // T-445：文案要点名「三面都查过」，不然 UI-only 插件看起来就像坏了。
+  assert.ok(out.error?.includes('浏览器半'), out.error)
+})
+
+test('T-445：只有浏览器半的 UI 插件 = ready（dsh 里合法形态，T-425 能真跑）', () => {
+  const out = resolveRuntimeStatus({
+    failure: null,
+    waitingFor: [],
+    provided: PROVIDED,
+    loadedPackages: ['@linxin666/dsh-client-ui-session-id/lib/index.js'],
+    toolCount: 0,
+    routeCount: 0,
+    clientCount: 1
+  })
+  assert.equal(out.status, 'ready')
+  assert.equal(out.error, null)
+})
+
+test('T-445：缺服务压过「有浏览器半」—— 还在等就不算好了', () => {
+  const out = resolveRuntimeStatus({
+    failure: null,
+    waitingFor: ['sessionQuery'],
+    provided: PROVIDED,
+    loadedPackages: ['combo-ui'],
+    toolCount: 0,
+    clientCount: 1
+  })
+  assert.equal(out.status, 'waiting')
 })
 
 test('真异常压过一切推测 —— 连 inject 都没解析出来时不许说「在等依赖」', () => {

@@ -36,6 +36,7 @@ import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
+import { hasClientHalf } from './extension-client-bundle'
 import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
@@ -87,6 +88,8 @@ export interface RuntimeState {
   waitingFor: string[]
   /** 装载时收到的工具声明（闭包存活）。服务后到时重扫它才能把工具补进 `tools`。 */
   harvested: HarvestedTool[]
+  /** T-445：清单里声明了浏览器半且产物在。UI-only 插件就靠这一项才不被判「装了没东西」。 */
+  clientHalf: boolean
   /** 宿主提供了哪些服务，重判时还要用。 */
   provided: string[]
   /** 实际 import 过的包名，重判时要拼同一套文案。 */
@@ -153,8 +156,10 @@ function reevaluate(state: RuntimeState): void {
     provided: state.provided,
     loadedPackages: state.packages,
     toolCount: state.tools.size,
-    // T-445：等依赖等到之后同样要把 connection 上的路由算上，否则刚转 ready 又会被判回失败。
-    routeCount: pluginHttpRouteCount(state.id) + connectionRouteCount(state.id)
+    // T-444：等依赖等到之后同样要把 connection 上的路由算上，否则刚转 ready 又会被判回失败。
+    routeCount: pluginHttpRouteCount(state.id) + connectionRouteCount(state.id),
+    // T-445：浏览器半也要算 —— 否则 UI-only 插件等完依赖还是会被判「装了没东西」。
+    clientCount: state.clientHalf ? 1 : 0
   })
   state.status = classified.status
   state.waitingFor = []
@@ -187,7 +192,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     waitingFor: [],
     harvested: [],
     provided: [],
-    packages: []
+    packages: [],
+    clientHalf: false
   }
   runtimeStates.set(id, state)
 
@@ -201,6 +207,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     if (typeof manifest.name === 'string' && manifest.name.trim()) {
       state.name = manifest.name.trim()
     }
+    // T-445：清单到手就能判浏览器半（同步、不读源码），不分插件形态。
+    state.clientHalf = hasClientHalf(dir, manifest)
   } catch (error) {
     state.error = errorMessage(error)
     state.status = 'failed'
@@ -274,7 +282,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     // 一水儿停在「依赖未提供的服务：connection」。
     const vendorServices = await provideVendorHostServices(ctx, {
       ...(sharedVendorContext === null ? {} : { sharedContext: sharedVendorContext }),
-      // T-445：有了扩展 id，才能在 connection 上按扩展记账（判定 routeCount 用）。
+      // T-444：有了扩展 id，才能在 connection 上按扩展记账（判定 routeCount 用）。
       extensionId: id
     })
     if (vendorServices.length > 0) provided.push(...vendorServices)
@@ -319,7 +327,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     }
 
     syncTools(state, harvested)
-    // T-445：插件 host 半的路由可能注册在 dsh 自己的 connection 服务上（大多数 dsh 插件都是），
+    // T-444：插件 host 半的路由可能注册在 dsh 自己的 connection 服务上（大多数 dsh 插件都是），
     // 那条路不经过我们的插件 http 表 —— 两边相加才是「这个插件到底干了什么」。
     const routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)
     if (routeCount > 0) {
@@ -335,7 +343,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       provided,
       loadedPackages: [...loadedModules],
       toolCount: state.tools.size,
-      routeCount
+      routeCount,
+      // T-445：UI-only 插件（只有浏览器半）同样算有产出。
+      clientCount: state.clientHalf ? 1 : 0
     })
     state.status = classified.status
     state.waitingFor = [...new Set(waitingFor)]

@@ -90,7 +90,7 @@ export function connectionRoutePaths(extensionId: string): string[] {
   return [...(connectionRoutes.get(extensionId) ?? [])]
 }
 
-/** T-445：把 `register` 的实参记下来。`path` 可能是数组，也可能换成 `paths`。 */
+/** T-444：把 `register` 的实参记下来。`path` 可能是数组，也可能换成 `paths`。 */
 function recordConnectionRoutes(extensionId: string, route: unknown): void {
   const list = connectionRoutes.get(extensionId) ?? []
   const record = route as { path?: unknown; paths?: unknown } | null
@@ -106,7 +106,7 @@ function recordConnectionRoutes(extensionId: string, route: unknown): void {
 }
 
 /**
- * T-445：给 connection 套一层只读账本。
+ * T-444：给 connection 套一层只读账本。
  *
  * ## 为什么要在宿主侧记账
  *

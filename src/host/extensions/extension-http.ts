@@ -80,8 +80,33 @@ export interface PluginHttpResult {
 
 const routes = new Map<string, PluginHttpRoute[]>()
 
-/** handler 最多跑这么久。插件的 handler 是同步读盘的活，5s 已经很宽。 */
-const HANDLER_TIMEOUT_MS = 5000
+/**
+ * T-449：超时按方法分档，不再一个常量打天下。
+ *
+ * 原来只有一个 5 秒，理由写的是「插件的 handler 是同步读盘的活」—— 这个前提对读成立，
+ * 对写不成立：`dshmarket` 的 `/dsh-market/install` 是「跑完 pnpm 才 end()」的同步长请求，
+ * 一次装包几分钟。5 秒必然超时 ⇒ 市场收到 504 报错，而包其实装上了 ⇒ 用户重试，
+ * 第二个 npm 进程和第一个抢同一个目录。
+ *
+ * 所以：读类（GET/HEAD）留 5 秒；写类（POST/PUT/PATCH/DELETE）给 10 分钟。
+ * 这不是给某个插件开后门，而是承认「写操作可能是分钟级」这件事。
+ */
+const READ_TIMEOUT_MS = 5000
+const WRITE_TIMEOUT_MS = 10 * 60_000
+
+/** 某个方法的上限。导出来给单测钉住，避免又被人改回一个常量。 */
+export function handlerTimeoutMs(method: string): number {
+  const upper = method.toUpperCase()
+  return upper === 'GET' || upper === 'HEAD' ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS
+}
+
+function timeoutMessage(route: string, timeoutMs: number, method: string): string {
+  const seconds = Math.round(timeoutMs / 1000)
+  const writable = handlerTimeoutMs(method) === WRITE_TIMEOUT_MS
+  return writable
+    ? `插件路由 ${route} 超过 ${seconds} 秒没有回应。写操作超时不等于没执行：任务可能仍在后台进行，请先在插件列表里确认再决定是否重试。`
+    : `插件路由 ${route} 超过 ${seconds} 秒没有回应。`
+}
 
 export function registerPluginHttpRoute(extensionId: string, route: PluginHttpRoute): () => void {
   const list = routes.get(extensionId) ?? []
@@ -194,15 +219,17 @@ function createRequest(
 
 async function runHandler(
   route: PluginHttpRoute,
-  req: PluginHttpRequest
+  req: PluginHttpRequest,
+  overrideTimeoutMs?: number
 ): Promise<PluginHttpResult> {
   const res = createResponse()
+  const timeoutMs = overrideTimeoutMs ?? handlerTimeoutMs(req.method)
   try {
     const outcome = route.handler(req, res)
     if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
       let timer: NodeJS.Timeout | undefined
       const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), HANDLER_TIMEOUT_MS)
+        timer = setTimeout(() => resolve('timeout'), timeoutMs)
       })
       const settled = await Promise.race([
         (outcome as Promise<unknown>).then(() => 'done' as const),
@@ -213,7 +240,7 @@ async function runHandler(
         return {
           status: 504,
           headers: { 'content-type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({ error: `插件路由 ${route.path} 超过 ${HANDLER_TIMEOUT_MS}ms 没有回应` }),
+          body: JSON.stringify({ error: timeoutMessage(route.path, timeoutMs, req.method) }),
           route: route.path,
           error: 'timeout'
         }
@@ -257,6 +284,8 @@ export async function dispatchPluginHttp(options: {
   headers?: Record<string, string>
   /** T-435 刀 D：请求体。市场的写操作全是 `POST + JSON body` 的。 */
   body?: string
+  /** 单测注入：给定后就签掉按方法分档的上限，只用来验证「超时/不超时」两条路。 */
+  timeoutMs?: number
 }): Promise<PluginHttpResult> {
   const pathname = (() => {
     try {
@@ -276,7 +305,8 @@ export async function dispatchPluginHttp(options: {
     logInfo('main', `[extension] ${extensionId} 处理 ${options.method.toUpperCase()} ${pathname}`)
     return runHandler(
       route,
-      createRequest(options.method, options.url, options.headers ?? {}, options.body)
+      createRequest(options.method, options.url, options.headers ?? {}, options.body),
+      options.timeoutMs
     )
   }
 

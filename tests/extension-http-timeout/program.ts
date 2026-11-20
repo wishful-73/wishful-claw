@@ -1,0 +1,134 @@
+/*
+ * T-449 回归：插件路由的超时按方法分档。
+ *
+ * 病根：`extension-http.ts` 原来一个 `HANDLER_TIMEOUT_MS = 5000` 打天下，
+ * 注释理由是「插件的 handler 是同步读盘的活」。读是，写不是：
+ * `dshmarket` 的 `/dsh-market/install` 跑完 pnpm 才 `end()`，一次几分钟。
+ * 5 秒必然 504 ⇒ 市场显示失败，而包已经装上了 ⇒ 用户重试 ⇒ 两个 npm 抢一个目录。
+ *
+ * 钉四件事：
+ *   1. GET / HEAD 仍是 5 秒；
+ *   2. POST / PUT / PATCH / DELETE 都是 10 分钟；
+ *   3. GET 超时仍然 504 + `error: 'timeout'`（不静默、不假装成功）；
+ *   4. 同样的短超时下 POST 不被掐断 —— 这条就是「安装不该 5 秒被判死」的最小复现。
+ */
+
+import assert from 'node:assert/strict'
+
+import {
+  dispatchPluginHttp,
+  disposePluginHttpRoutes,
+  handlerTimeoutMs,
+  registerPluginHttpRoute
+} from '../../src/host/extensions/extension-http'
+
+const tests: Array<[string, () => Promise<void> | void]> = []
+
+function test(name: string, run: () => Promise<void> | void): void {
+  tests.push([name, run])
+}
+
+test('GET / HEAD 的上限还是 5 秒', () => {
+  assert.equal(handlerTimeoutMs('GET'), 5000)
+  assert.equal(handlerTimeoutMs('HEAD'), 5000)
+  assert.equal(handlerTimeoutMs('get'), 5000, '大小写不该改变分档')
+})
+
+test('四个写方法都是 10 分钟', () => {
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'post']) {
+    assert.equal(handlerTimeoutMs(method), 600_000, `${method} 应按写操作给 10 分钟`)
+  }
+})
+
+test('GET 超时仍回 504，并写明是超时', async () => {
+  const id = 'probe-get-timeout'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/slow',
+    // 永不 resolve 的 handler：模拟「插件卡住」。
+    handler: () => new Promise<void>(() => {})
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'GET',
+      url: '/probe/slow',
+      timeoutMs: 30
+    })
+    assert.equal(result.status, 504)
+    assert.equal(result.error, 'timeout')
+    assert.match(result.body, /30ms|超过 0 秒|没有回应/)
+    assert.equal(result.route, '/probe/slow')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('同样的短超时下 POST 不被掐断（安装的最小复现）', async () => {
+  const id = 'probe-post-long'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/install',
+    handler: async (_req, res) => {
+      // 比 GET 的 5 秒还慢，但仍远在写操作的 10 分钟内。
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, installed: 'demo' }))
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'POST',
+      url: '/probe/install',
+      body: JSON.stringify({ url: 'https://github.com/example/demo' }),
+      // 不传 timeoutMs：走真实分档 —— POST 应该拿到 10 分钟，120ms 远在其内。
+      timeoutMs: undefined
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.body, JSON.stringify({ ok: true, installed: 'demo' }))
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('写操作超时的文案说清「可能仍在后台」', async () => {
+  const id = 'probe-post-timeout'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/slow-install',
+    handler: () => new Promise<void>(() => {})
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'POST',
+      url: '/probe/slow-install',
+      timeoutMs: 20
+    })
+    assert.equal(result.status, 504)
+    assert.match(result.body, /仍在后台/)
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+async function main(): Promise<void> {
+  let failed = 0
+  for (const [name, run] of tests) {
+    try {
+      await run()
+      console.log(`  ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`  FAIL ${name}`)
+      console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  console.log(`extension-http-timeout: ${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exitCode = 1
+}
+
+// esbuild 打 cjs 不支持顶层 await：必须包一层。
+void main()

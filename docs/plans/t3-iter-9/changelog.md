@@ -5,6 +5,26 @@
 
 ---
 
+## 17:4x T-449 装的其实成了，只是被 5 秒超时判成失败
+
+端到端试了一次市场自己的安装路由（dev 壳 CDP 9334，不走 UI）：
+
+```
+POST /dsh-market/install {url: github.com/buaaflyaway/dsh-progress-nudge}
+→ 504 插件路由 /dsh-market/install 超过 5000ms 没有回应
+→ 8 秒后 extensions/dsh-progress-nudge/{extension.json, node_modules} 全部落地
+```
+
+于是把「市场点安装报错、重试后两个 node 抢一个目录」的机械原因钉死了：
+`extension-http.ts` 一个 `HANDLER_TIMEOUT_MS = 5000` 打天下，而市场的安装是
+「跑完 pnpm 才 end()」的同步长请求。
+
+改成按方法分档（GET/HEAD 5 秒，POST/PUT/PATCH/DELETE 10 分钟），写超时的文案改成
+「任务可能仍在后台进行」—— 不能让用户因为超时去重试一个其实成功了的安装。
+单测 `tests/extension-http-timeout` 5/5，其中包括「同样短超时下 POST 不被掐断」这条最小复现。
+另外 `dsh-progress-nudge` 这一枚是实测装进来的（`extensions/` 下真的多了一个目录），
+不想要就在设置 → 插件里删掉它。
+
 ## 17:10 T-447 / T-448 真机复核：hostVersion 回来了，启用闸门真生效
 
 新起的 dev 壳（CDP 9334）上逐个对照：

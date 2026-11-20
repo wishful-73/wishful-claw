@@ -34,6 +34,7 @@ import {
 } from './client-plugin-loader'
 import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
 import {
+  looksLikePluginPath,
   matchPluginRoute,
   normalizePluginRoutes,
   type DshPluginRouteView
@@ -150,6 +151,52 @@ function fallbackRouteOwner(pathname: string): string | undefined {
   return installed.some((extension) => extension.id === first) ? first : undefined
 }
 
+/**
+ * 把一次请求交给宿主的插件路由分发表，把回答封成 `Response`。
+ *
+ * `extensionId` 省略时宿主会拿**自己的**路由表全局扫一遍（`dispatchPluginHttp` 支持），
+ * 这正是 T-452 要的那条路：归属由有表的那一侧判，不由渲染层猜。
+ */
+async function forwardToHost(
+  extensionId: string | undefined,
+  url: URL,
+  method: string,
+  init: RequestInit | undefined
+): Promise<Response | undefined> {
+  const answer = (await ipcClient.invoke('extension-js/http', {
+    ...(extensionId === undefined ? {} : { extensionId }),
+    method,
+    url: `${url.pathname}${url.search}`,
+    ...requestBody(init?.body)
+  })) as
+    | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string; extensionId?: string | null }
+    | { notFound?: boolean }
+    | { unavailable?: boolean; error?: string }
+    | undefined
+
+  if (!answer) return undefined
+  // 宿主说「没有插件认领这条路径」：真的不归插件，交给静态资源。
+  if ('notFound' in answer && answer.notFound) return undefined
+  if ('unavailable' in answer && answer.unavailable) {
+    const who =
+      extensionId ??
+      ('extensionId' in answer && typeof answer.extensionId === 'string' ? answer.extensionId : '插件')
+    return new Response(
+      JSON.stringify({ ok: false, error: `${who} 的服务端半没有跑起来：${answer.error ?? '未知原因'}` }),
+      { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } }
+    )
+  }
+
+  const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200
+  return new Response(('body' in answer ? answer.body : '') ?? '', {
+    status,
+    headers:
+      'headers' in answer && answer.headers
+        ? answer.headers
+        : { 'content-type': 'application/json; charset=utf-8' }
+  })
+}
+
 function createPluginRouteHandler(): DshPluginRouteHandler {
   return async ({ url, init }) => {
     // T-435 刀 C：不限方法。市场插件的写操作（安装 / 启停 / 收藏）全是 POST，
@@ -157,39 +204,19 @@ function createPluginRouteHandler(): DshPluginRouteHandler {
     const method = (init?.method ?? 'GET').toUpperCase()
     const hit = matchPluginRoute(await pluginRouteTable(), url.pathname)
     const extensionId = hit?.extensionId ?? fallbackRouteOwner(url.pathname)
-    if (extensionId === undefined) return undefined
+    if (extensionId !== undefined) return await forwardToHost(extensionId, url, method, init)
 
-    const answer = (await ipcClient.invoke('extension-js/http', {
-      extensionId,
-      method,
-      url: `${url.pathname}${url.search}`,
-      ...requestBody(init?.body)
-    })) as
-      | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string }
-      | { notFound?: boolean }
-      | { unavailable?: boolean; error?: string }
-      | undefined
-
-    if (!answer) return undefined
-    if ('notFound' in answer && answer.notFound) return undefined
-    if ('unavailable' in answer && answer.unavailable) {
-      return new Response(
-        JSON.stringify({
-          ok: false,
-          error: `${extensionId} 的服务端半没有跑起来：${answer.error ?? '未知原因'}`
-        }),
-        { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } }
-      )
-    }
-
-    const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200
-    return new Response(('body' in answer ? answer.body : '') ?? '', {
-      status,
-      headers:
-        'headers' in answer && answer.headers
-          ? answer.headers
-          : { 'content-type': 'application/json; charset=utf-8' }
-    })
+    // T-452：表里没有 ≠ 没人认领。
+    //
+    // 这张表是宿主半 apply 完才有的副产物，而读它要跨一次进程：没热、读失败、
+    // 空表缓存（1s）与叫醒冷却（10s）都会让它此刻为空。旧实现在这里直接 `return undefined`，
+    // 于是请求落到静态兜底 —— `index.html` 冒充 200 JSON，市场拿到 `{}`，
+    // 报「the catalog response carried no data」。
+    //
+    // 归属本来就该由**有表的那一侧**判：宿主侧 `dispatchPluginHttp` 不传 extensionId 时会扫全部
+    // 已注册路由，没人认领才回 `notFound`。所以这里交给它，只有它说没有才透传。
+    if (!looksLikePluginPath(url.pathname)) return undefined
+    return await forwardToHost(undefined, url, method, init)
   }
 }
 

@@ -112,7 +112,15 @@ export function registerPluginHttpRoute(extensionId: string, route: PluginHttpRo
   const list = routes.get(extensionId) ?? []
   list.push(route)
   routes.set(extensionId, list)
-  logInfo('main', `[extension] ${extensionId} 注册路由 ${route.kind ?? 'exact'} ${route.path}`)
+  // T-452：改用 stderr 桥，不用 `logInfo`。
+  //
+  // 正式包的 `logLevel` 是 `error`，`writeLog` 会把 info 全过滤掉 —— 于是「路由到底注册没注册」
+  // 在现场日志里根本不存在，排查时只能靠猜（本次为此白走了两轮弯路）。
+  // 同文件的 `fs 服务` / `vendor 服务` 已经走 stderr，壳侧统一记成 `[worker] [sidecar]`，
+  // 不受级别过滤影响。注册是低频事件（一次插件启动最多几十条），不会淹日志。
+  process.stderr.write(
+    `[extension] ${extensionId} 注册路由 ${route.kind ?? 'exact'} ${route.path}\n`
+  )
   return (): void => {
     const current = routes.get(extensionId)
     if (!current) return

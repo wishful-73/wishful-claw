@@ -392,7 +392,12 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     // 那条路不经过我们的插件 http 表 —— 两边相加才是「这个插件到底干了什么」。
     const routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)
     if (routeCount > 0) {
-      logInfo('main', `[extension] ${id} host 半注册了 ${routeCount} 条路由`)
+      // T-452：同 `fs 服务` / `vendor 服务` 走 stderr，正式包（logLevel=error）里也看得见。
+      process.stderr.write(`[extension] ${id} host 半注册了 ${routeCount} 条路由\n`)
+    } else {
+      // T-452：零路由同样要出声。以前这里一声不咕，与「插件本来就没路由」长得一模一样，
+      // 而它就是「市场目录永远空」的直接前兆。
+      process.stderr.write(`[extension] ${id} host 半一条路由也没注册\n`)
     }
 
     // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。

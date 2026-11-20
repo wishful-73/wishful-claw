@@ -5,6 +5,23 @@
 
 ---
 
+## 17:10 T-447 / T-448 真机复核：hostVersion 回来了，启用闸门真生效
+
+新起的 dev 壳（CDP 9334）上逐个对照：
+
+- **T-447 判据 2 过**：`extension-js/http` 直调 `/dsh-market/registry`，回 `hostVersion: "0.2.2-rc.5"`
+  （以前是 `null`）。宿主路由表 91 条，市场那五条路由都在。
+- **T-448 判据 2/3 过**：`dsh-composer-ease` / `dsh-fs` / `linxin666-…`（`enabled:false` 那三个）全变 `disabled`，
+  `tools[]` 只剩 `todo_write`；`dshmarket` 等六个仍 `ready`，`errors[]` 只剩 `dsh-composer-plus` 缺服务那一条。
+- **T-448 判据 4/5 过**：`dsh-todo` 开关往返 —— `ready(1)` → 关 → `disabled(0)` → 开 → `ready(1)`；
+  关着的时候 `call-tool` 回「扩展 dsh-todo 未启用」。
+
+**复核里报出一个真回归，同轮修了**：第一版把 `disabled` 快照留在 `runtimeStates`，重新启用后
+`ensureRuntime` 走缓存分支把它当结果返回 —— 开关打开也永远回不来。现在缓存里的 `disabled` 视为无效，
+先删再装载（`disabled` 是「上次问的时候它是关的」，不是装载结果）。
+
+`ci:checks` 113/113 重跑依旧绿。
+
 ## 16:20 T-448 启用状态成了硬闸：关掉的插件不再装、不占工具/路由/提示词
 
 之前那个开关是假的：状态写在 `<dataDir>/extensions.json`（C# 侧），渲染层一直按它过滤，

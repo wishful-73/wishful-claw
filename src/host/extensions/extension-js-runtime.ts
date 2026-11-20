@@ -230,7 +230,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   if (!isExtensionEnabled(id)) return disabledRuntime(id)
 
   const cached = runtimeStates.get(id)
-  if (cached) {
+  // T-448：缓存里的 `disabled` 是「上次问的时候它是关的」，不是可复用的装载结果。
+  // 用户重新打开它（或多插件互相启用）之后，必须真的重装一遍 —— 留着就永远转不回 ready（实测过的回归）。
+  if (cached && cached.status === 'disabled') runtimeStates.delete(id)
+  else if (cached) {
     // T-385：缓存不是定论。上一个快照里还在等的服务，可能已经被后装的插件提供了。
     reevaluate(cached)
     return cached

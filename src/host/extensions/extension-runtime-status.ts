@@ -10,13 +10,15 @@
  *
  *   ready   —— 能用，工具已经收割完了；
  *   waiting —— 依赖的服务还没到。**这是可恢复的**，服务一到 cordis 自己就把插件拉起来；
- *   failed  —— 真的坏了（模块不存在、语法错、装了个空的）。
+ *   failed  —— 真的坏了（模块不存在、语法错、装了个空的）；
+ *   disabled —— T-448：用户在设置里关掉了。**不是错误**，所以不进 `errors[]`，
+ *                它只是「不该被装载」—— 工具 / 路由 / 提示词片段 / 座位一个都不该占。
  *
  * 前两种在「当前工具数」上看一模一样（都是 0 个工具），只靠数量判会得出相反处置：
  * waiting 该去补依赖，failed 该去卸载重装。判错一次用户就白折腾一轮。
  */
 
-export type ExtensionRuntimeStatus = 'ready' | 'waiting' | 'failed'
+export type ExtensionRuntimeStatus = 'ready' | 'waiting' | 'failed' | 'disabled'
 
 /** cordis fiber 状态：0 = pending（inject 缺服务，等不到就不动），2 = 已生效（实测值）。 */
 export const FIBER_PENDING = 0

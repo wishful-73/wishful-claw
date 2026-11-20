@@ -117,7 +117,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-445](requirements/T-445.md) | 只有浏览器半的 dsh 插件（UI-only）不再判「不可用」：状态分级补第三形态 | ✅ 单测 8/8 + 真机 3 判据全过 |
 | [T-446](requirements/T-446.md) | `extensions/` 下 `node_modules` / `.dsh-market` 不再被当成扩展枚举（假失败） | ✅ 单测 4/4 + 真机 3 判据全过 |
 | [T-447](requirements/T-447.md) | 市场里「不满足安装条件」：宿主没提供 `profileContext.installAnchor`，dsh 版本读不到 | ✅ 单测 5/5 + 离线实证 compatible（真机待 dev 复核） |
-| [T-448](requirements/T-448.md) | 未启用的插件照样被装载：host 半不看 `extensions.json`，工具/路由/提示词/座位全占 | 🚧 待实施 |
+| [T-448](requirements/T-448.md) | 未启用的插件照样被装载：host 半不看 `extensions.json`，工具/路由/提示词/座位全占 | ✅ 单测 7/7 + C# 编译绿（真机待 dev 复核） |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 

@@ -69,7 +69,7 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     // 把三档状态一并回传，面板才能把「等依赖」和「真坏了」分开展示。
     const states: {
       extensionId: string
-      status: 'ready' | 'waiting' | 'failed'
+      status: 'ready' | 'waiting' | 'failed' | 'disabled'
       waitingFor: string[]
       error: string | null
     }[] = []
@@ -206,6 +206,16 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     try {
       if (extensionId) {
         const state = await ensureRuntime(extensionId)
+        // T-448：被关掉的扩展不提供服务端半。回 503 而不是 404 ——
+        // 插件前端至少能看见「它没启用」，而不是「路由不存在」。
+        if (state.status === 'disabled') {
+          return {
+            success: false,
+            unavailable: true,
+            extensionId,
+            error: `扩展 ${extensionId} 未启用（设置 → 插件里打开开关）`
+          }
+        }
         if (state.error) {
           return { success: false, unavailable: true, extensionId, error: state.error }
         }

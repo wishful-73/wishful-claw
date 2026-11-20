@@ -102,7 +102,8 @@ public static partial class ExtensionManifestStore
                 var manifest = ReadNormalizedManifestNode(ResolveExtensionPath(id));
                 var stateRoot = ReadStateRoot();
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var state = GetOrCreateState(stateRoot, id, manifest, enabled: false, now);
+                // T-448：同上 —— 缺条目视为启用，否则「只改配置」会把一个能用的插件写成停用。
+                var state = GetOrCreateState(stateRoot, id, manifest, enabled: true, now);
 
                 if (patchElement.TryGetProperty("enabled", out var enabledElement) &&
                     enabledElement.ValueKind is JsonValueKind.True or JsonValueKind.False)

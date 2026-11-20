@@ -11,10 +11,10 @@
 
 import { resolveDataPath } from '../lib/data-dir'
 import { scanExtensionIds } from './extension-directory-scan'
-import { disposePluginHttpRoutes } from './extension-http'
 import { createExec } from './extension-manifest-loader'
 import {
   ensureRuntime,
+  releaseRuntime,
   runtimeStates,
   type ExtensionRuntimeStatus,
   type ExtensionRuntimeTool
@@ -91,6 +91,10 @@ export async function callTool(
   cwd?: string
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
   const state = await ensureRuntime(id)
+  // T-448：未启用的扩展不报「没有这个工具」（那是瞎猜），直接把原因说出来。
+  if (state.status === 'disabled') {
+    return { success: false, error: `扩展 ${id} 未启用（设置 → 插件里打开开关）` }
+  }
   if (state.error) return { success: false, error: state.error }
   const tool = state.tools.get(toolName)
   if (!tool) {
@@ -116,19 +120,7 @@ export async function callTool(
  * 改的是 npm 包里的代码，则必须重装扩展。这个边界写进 T-297 的验收说明。
  */
 export async function reload(id: string): Promise<ExtensionRuntimeTool[]> {
-  const state = runtimeStates.get(id)
-  if (state) {
-    for (const fiber of state.fibers.reverse()) {
-      try {
-        await fiber.dispose()
-      } catch {
-        // 关不掉就记着，别让一次重载失败拖垮整个 sidecar。
-      }
-    }
-    // T-407：路由表按 id 分桶，重载时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
-    disposePluginHttpRoutes(id)
-    runtimeStates.delete(id)
-  }
+  await releaseRuntime(id)
   return listTools(id)
 }
 
@@ -143,11 +135,13 @@ export function runtimeError(id: string): string | null {
  * 它们没挂上 fiber、不持有活物，不该算活跃。
  * 反过来，`error == null` 但 `tools` 为空的（插件加载成了、只是没注册工具）**算**：
  * 容器与它的 fiber 确实在这个进程里跑着，杀进程就是把它卸了。
+ *
+ * T-448：被用户关掉的（`status === 'disabled'`）不算 —— 它没有容器，也不该占一个名额。
  */
 export function countActiveExtensions(): number {
   let active = 0
   for (const state of runtimeStates.values()) {
-    if (state.error === null) active += 1
+    if (state.error === null && state.status !== 'disabled') active += 1
   }
   return active
 }
@@ -181,15 +175,7 @@ export function installedExtensionIds(root: string = extensionsRoot()): string[]
 
 /** sidecar 退出时统一收尾。 */
 export async function disposeAllExtensions(): Promise<void> {
-  for (const [id, state] of runtimeStates) {
-    for (const fiber of state.fibers.reverse()) {
-      try {
-        await fiber.dispose()
-      } catch {
-        // 同上：退出路径上不再制造二次异常。
-      }
-    }
-    disposePluginHttpRoutes(id)
-    runtimeStates.delete(id)
+  for (const id of [...runtimeStates.keys()]) {
+    await releaseRuntime(id)
   }
 }

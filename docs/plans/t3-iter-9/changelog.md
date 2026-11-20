@@ -5,6 +5,28 @@
 
 ---
 
+## 16:20 T-448 启用状态成了硬闸：关掉的插件不再装、不占工具/路由/提示词
+
+之前那个开关是假的：状态写在 `<dataDir>/extensions.json`（C# 侧），渲染层一直按它过滤，
+可宿主半从来没读过 —— `installedExtensionIds()` 只扫目录，`ensureRuntime()` 见目录就起容器。
+结果就是用户关掉的插件工具照样被收割、提示词片段照样注入、host 半路由照样注册。
+
+三处改动：
+
+- 新 `extension-enablement.ts`：**只有显式 `enabled === false` 才算禁用**。缺条目 / 文件不在 /
+  JSON 坏了 / id 不在表里全算启用 —— 现场 12 个已装扩展只有 5 条状态，按「缺条目 = 禁用」判
+  等于升一次级把用户插件全关了。缓存按 `mtime + size` 失效，因为写者是另一个进程。
+- `ensureRuntime()` 顶部加硬闸，未启用直接返回 `status: 'disabled'`（第四形态，**不进 `errors[]`** ——
+  那是用户的选择，不是故障）；已经在跑的就地释放（新 `releaseRuntime`，与 `reload` / 退出收尾共用）。
+- C# 的「缺条目」默认值从 `enabled: false` 改 `true`：否则用户只要开一次插件面板，
+  其余插件会被瞬间补写成停用并落盘 —— 那比「关了还在跑」更坏。
+
+没有改 `install-runner` 去补写条目：写者是 C#，TS 再插一只手就有并发覆盖风险；
+而缺条目已按启用判，用户打开插件页时 C# 会补上（现在是 true）。
+
+单测 `tests/extension-enablement` 7/7；`typecheck:node` exit 0；`ci:checks` **113/113**；
+C# `ExtensionManifest` 套件编译通过 + 16 断言。真机判据 2/3/4/5 待 dev 复核。
+
 ## 15:52 T-447 宿主把自己「自我介绍」给市场：提供 `profileContext.installAnchor`
 
 挡住安装的那一步已经确认是「读不到宿主版本」。这次按官方给嵌入式宿主留的通道补上：

@@ -34,7 +34,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
-import { pluginHttpRouteCount } from './extension-http'
+import { isExtensionEnabled } from './extension-enablement'
+import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
 import { hasClientHalf } from './extension-client-bundle'
 import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
@@ -167,10 +168,67 @@ function reevaluate(state: RuntimeState): void {
 }
 
 /**
+ * T-448：把一个扩展的容器与路由全放掉。
+ *
+ * 三个调用点需要同一份清理：重载（`extension-runtime-query.reload`）、
+ * 用户把它关掉（`ensureRuntime` 的硬闸）、退出收尾。以前重载与收尾各写了一遍
+ * 逆序 dispose + 清路由，关掉这条新路再抄一遍就是三份。
+ */
+export async function releaseRuntime(id: string): Promise<void> {
+  const state = runtimeStates.get(id)
+  if (state) {
+    for (const fiber of state.fibers.reverse()) {
+      try {
+        await fiber.dispose()
+      } catch {
+        // 关不掉就记着，别让一次释放失败拖垮整个 sidecar。
+      }
+    }
+    // T-407：路由表按 id 分桶，释放时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
+    disposePluginHttpRoutes(id)
+    runtimeStates.delete(id)
+  }
+}
+
+/**
+ * T-448：未启用的扩展不装载，只留一个「它被关掉了」的快照。
+ *
+ * `error` 故意为 null：这是用户的选择，不是故障。否则 `list-tools` 的 `errors[]`
+ * 会被一堆 disable 刷满，真错误（缺服务 / 模块炸了）反而淹在里面 —— T-446 刚治过同一个病。
+ */
+async function disabledRuntime(id: string): Promise<RuntimeState> {
+  const existing = runtimeStates.get(id)
+  if (existing?.status === 'disabled') return existing
+  await releaseRuntime(id)
+  const state: RuntimeState = {
+    id,
+    name: id,
+    dir: extensionDirectory(id),
+    tools: new Map(),
+    sections: [],
+    fibers: [],
+    loadedAt: Date.now(),
+    error: null,
+    status: 'disabled',
+    waitingFor: [],
+    harvested: [],
+    provided: [],
+    packages: [],
+    clientHalf: false
+  }
+  runtimeStates.set(id, state)
+  return state
+}
+
+/**
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
  * 每次都重新 import 一遍插件会让「发现能力」变贵。
  */
 export async function ensureRuntime(id: string): Promise<RuntimeState> {
+  // T-448：启用状态是第一道门，且每次问都重新判（写者是 C# 进程，随时可能在改）。
+  // 放在缓存之前：用户刚关掉一个插件时，缓存里可能还挂着它的活容器。
+  if (!isExtensionEnabled(id)) return disabledRuntime(id)
+
   const cached = runtimeStates.get(id)
   if (cached) {
     // T-385：缓存不是定论。上一个快照里还在等的服务，可能已经被后装的插件提供了。

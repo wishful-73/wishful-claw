@@ -21,6 +21,7 @@ import {
   runtimeName
 } from './extension-js-runtime'
 import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
+import { sharedConnectionFetch, sharedVendorState } from './extension-vendor-services'
 
 /** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -228,5 +229,56 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
   },
 
   /** 诊断：哪些扩展注册了哪些路由（插件面板 / 探针用）。 */
-  'extension-js/routes': async () => ({ success: true, routes: listPluginHttpRoutes() })
+  'extension-js/routes': async () => ({
+    success: true,
+    routes: listPluginHttpRoutes(),
+    vendor: sharedVendorState()
+  }),
+
+  /**
+   * T-442：把渲染层插件发的 `fetch('/api/xxx')` 真正送到宿主。
+   *
+   * 参数是 **Web 语义**（url / method / headers / body），不是旧砦的 `webServer.register` 契约。
+   * 分发走 `connection` 的 `createSharedFetchHandler('/api')` —— 那条通道正是 dsh 插件
+   * `ctx.connection.fetch.register({ path:'/api/xxx', fetch })` 落的地方。
+   *
+   * 三种结局分开报，一个都不许伪装（与 `extension-js/http` 同口径）：
+   * - 命中 → `{ status, headers, body }`；二进制响应给 `bodyBase64`；
+   * - 没路由认领 → connection 自己回 404「not found」，原样传出去；
+   * - `connection` 没挂上 → `unavailable: true`，调用方回 503 人话。
+   */
+  'extension-js/fetch': async (params) => {
+    const record = asRecord(params)
+    const url = readString(record, 'url')
+    if (!url) return { success: false, error: '缺 url' }
+    const method = (readString(record, 'method') || 'GET').toUpperCase()
+    const headers = asRecord(record.headers) as Record<string, string>
+    const body = typeof record.body === 'string' ? record.body : undefined
+
+    const handler = sharedConnectionFetch()
+    if (!handler) {
+      return { success: false, unavailable: true, error: 'connection 服务没挂上（vendor 包缺失或未就绪）' }
+    }
+
+    try {
+      const init: RequestInit = { method, headers }
+      // GET / HEAD 带 body 会被 undici 直接抛，插件自己也不会这么调。
+      if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
+      const response = await handler(new Request(new URL(url, 'http://127.0.0.1'), init))
+      const contentType = response.headers.get('content-type') ?? ''
+      const bytes = Buffer.from(await response.arrayBuffer())
+      // 文本类直接给字串（插件 99% 是 JSON）；图片 / 附件给 base64，渲染层拼 data: URL。
+      const textual =
+        contentType === '' ||
+        /^(?:text\/|application\/(?:json|javascript|xml|x-www-form-urlencoded)|[\w.+-]+\/[\w.+-]*\+json)/i.test(contentType)
+      return {
+        success: response.ok,
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        ...(textual ? { body: bytes.toString('utf8') } : { bodyBase64: bytes.toString('base64') })
+      }
+    } catch (error) {
+      return { success: false, error: errorMessage(error) }
+    }
+  }
 }

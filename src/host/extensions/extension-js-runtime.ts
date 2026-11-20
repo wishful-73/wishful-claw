@@ -37,7 +37,7 @@ import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
-import { loadContextClass, pickPluginModule, type FiberLike } from './extension-cordis-loader'
+import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
 import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import { provideVendorHostServices } from './extension-vendor-services'
@@ -90,6 +90,15 @@ interface RuntimeState {
 }
 
 const runtimes = new Map<string, RuntimeState>()
+
+/**
+ * T-442：进程级 vendor 容器 —— `credentials` / `connection` / `subprocess` 的全进程只有一份。
+ *
+ * 不随扩展开关 dispose：共享服务属于宿主，插件只是借。每扩展一份的代价已经写实过：
+ * `connection` 的 Fetch 路由表按扩展分裂（客户端 `/api/*` 只能命中第一个挂上的那个），
+ * `subprocess` 每份都往 `process` 上挂一个 exit listener（11 个扩展就 11 条）。
+ */
+let sharedVendorContext: ContextLike | null = null
 
 function extensionsRoot(): string {
   return resolveDataPath(EXTENSIONS_DIR)
@@ -229,6 +238,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     // 宿主实际提供的服务名。`inject` 缺服务时 cordis 不报错、只停在 pending，
     // 所以错误信息要靠这张表算差集 —— 加服务只需在 `extension-service-stubs.ts` 添一行，
     // 报错文案自动跟上，不用维护第二张清单。
+    // T-442：vendor 服务（credentials / connection / subprocess）走进程级共享容器。
+    if (sharedVendorContext === null) sharedVendorContext = new Context() as unknown as ContextLike
+
     const provided = provideHostServices(ctx, {
       extensionId: id,
       onTool: (definition) => harvested.push(definition as HarvestedTool),
@@ -253,7 +265,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
 
     // T-439：dsh 自己的 credentials / connection（vendor 官方实现），否则 dsh 市场装来的插件
     // 一水儿停在「依赖未提供的服务：connection」。
-    const vendorServices = await provideVendorHostServices(ctx)
+    const vendorServices = await provideVendorHostServices(ctx, {
+      ...(sharedVendorContext === null ? {} : { sharedContext: sharedVendorContext })
+    })
     if (vendorServices.length > 0) provided.push(...vendorServices)
     state.provided = [...provided]
     process.stderr.write(

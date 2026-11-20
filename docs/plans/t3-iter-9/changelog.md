@@ -1129,7 +1129,11 @@ T-391/T-392 的账面数字与真机对不上过。
 - `ctx.inject()` 返回 `Object.assign(dispose, { dispose: () => { dispose(); return Promise.resolve() } })`：
   可调用（我们的记账和旧调用方收 `() => void`）＋ 有 `.dispose()`（cordis 契约、异步）。
 
-单测：`test:dsh-sessions` **5/5**、`test:dsh-client-services` **30/30**，`npm run typecheck` 三段全绿。
-**未验**：真机重启 dev 后日志不再出现这两句 —— 要老大重启一次给个准话。
+单测：`test:dsh-sessions` **5/5**、`test:dsh-client-services` **30/30**，`npm run typecheck` 三段全绿，
+`ci:checks` **114/114**。
+
+**真机（18:48 重启 dev）**：两句都不再出现，渲染侧零 ERROR，输入区正常 —— 老大报的「渲染报错」到此为止。
+插件能加载之后露出下一层：`dsh-composer-plus` 被「`uiConversation` 返回了一个 Cordis Context」判未激活
+（`guard.ts` 的 Context 嗅探撞上 `dsh-ui-conversation.ts` 里「任意成员都返回函数」的 Proxy）。属新账，未修。
 
 `conversation` 服务本身仍然缺（会话级能力的第三层），不在这一刀里。

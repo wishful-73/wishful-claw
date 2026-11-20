@@ -5,6 +5,32 @@
 
 ---
 
+## 11:xx T-426 落地：`desktopProfiles` + `desktopPnpm` 两个服务真 provide（单测 7/7）
+
+### 一、做了什么
+- 新增 `src/host/extensions/desktop-pnpm.ts`：
+  - `createDesktopProfiles()` → `current = { name: 'wishful-work', dir: <本实例 extensions 根> }`，
+    **绝不指 `~/.dsh/profiles/*`**；`pluginActivation` 故意不给，让上游按 `hostReplayWaitMs: 8000` 等我们重放。
+  - `createDesktopPnpm()` → `runPlugin(args, cwd, signal)` 只认 `add/install <spec>`，解析后直接喂给
+    `install-runner.startInstall()`（不另写一套安装）；`signal` 真接到 `cancelInstall()`；
+    `list()` 读扩展目录名。注入点（假进程 / 扩展根 / 广播通道）只给单测用。
+- `extension-service-stubs.ts`：`HOST_PROVIDED_SERVICES` 补两名 + `provideHostServices()` 真 provide。
+- 新增 `tests/desktop-pnpm/program.ts`（7 条）+ `package.json` 的 `test:desktop-pnpm`。
+
+### 二、为什么
+`dshmarket@1.73.23` 的三分支里，**只有 `desktopProfiles` 在场**它才走第三方壳分支；
+没有它就去调我们不存在的 `dsh plugin` CLI。这是上游给非官方壳的唯一受支持路径。
+
+### 三、验到哪
+单测 7/7：服务名与真的 provide、profile 隔离、成功、失败（`E404` → `exitCode: 1` 不抛）、
+取消（`AbortSignal` → `cancelled: true` + `kill()` 真调）、拒收参数不 spawn、`list()`。
+`npm run typecheck:node` 通过。判据 2/3/4（真机走第三方壳分支、市场点安装落到我们流水线、装完不重启就重放）待 dev。
+
+### 四、边界
+`remove/uninstall` 未接（回人话 + `exitCode: 1`，不假装删干净）；`timedOut` 恒 `false` 不编。
+
+---
+
 ## 10:4x T-428 摸底完成 —— inject 频次表 + 三档 + 三条待裁
 
 ### 一、摸了什么

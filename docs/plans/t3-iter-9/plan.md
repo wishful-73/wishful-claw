@@ -107,7 +107,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-423](requirements/T-423.md) | 宿主服务 `loader`：只读 `entries()` 视图 | ✅ 已落 |
 | [T-424](requirements/T-424.md) | 客户端发现与图生成 → `WebBootGraph` | ✅ 已落（降为诊断/面板数据源） |
 | [T-425](requirements/T-425.md) | 客户端下发与执行 → 收窄为现状记账（链路已存在，实测零失败） | ✅ 记账完毕 |
-| [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 📋 已登记，未开工 |
+| [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 🚧 进行中（服务 + 单测 7/7；真机判据 2/3/4 待 dev） |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 
@@ -165,7 +165,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | 11 | **T-427 平台表补齐**：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 补 5 条导出 | ✅ 已验收（9 键 `require` 全通，550c 落座） |
 | **11.5** | **T-429 `settings.section` 出口 + children 子座位** | ✅ 已验收（550c 整页设置真机可见，20 页签零回归） |
 | 12 | **T-428 外壳插件摸底** | ✅ 摸底完成（57/63 包有 inject；必需档 slots/locale/remote 全齐） |
-| 13 | **T-426 `desktopProfiles` + `desktopPnpm`** | ②层。官方市场的两条受支持路径 |
+| 13 | **T-426 `desktopProfiles` + `desktopPnpm`** | ②层。官方市场的两条受支持路径 | 🚧 服务已落地，真机待验 |
 | 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ②③ 层的总验收；不通过就回 11~13 补 |
 | 15 | 验收债批量销账 | 放最后是因为前面几刀会改到同一片代码 |
 

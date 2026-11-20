@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { registerPluginHttpRoute, type PluginHttpRoute } from './extension-http'
 import { loadVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
+import { createDesktopPnpm, createDesktopProfiles } from './desktop-pnpm'
 
 /** 宿主实际提供的服务名。`inject` 缺服务时 cordis 只停在 pending，靠这张表算差集。 */
 export const HOST_PROVIDED_SERVICES: string[] = [
@@ -26,7 +27,11 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   'systemPrompt',
   'webServer',
   'loader',
-  'commands'
+  'commands',
+  // T-426：dshmarket 的第三方壳分支。两个必须同时在场 —— 它先探 `desktopProfiles`
+  // 分流，再在分支里嵌套 inject `desktopPnpm`；少任何一个都回落到 CLI 分支。
+  'desktopProfiles',
+  'desktopPnpm'
 ]
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，
@@ -183,6 +188,12 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   ctx.provide('loader', {
     entries: (): LoaderEntryView[] => loaderEntries(isActive)
   })
+
+  // T-426：第三方壳契约。`current.dir` 是本实例自己的扩展目录（绝不碰 `~/.dsh/profiles/*`）；
+  // `pluginActivation` 故意不给 —— 上游会用 `hostReplayWaitMs: 8000` 等我们自己重放。
+  ctx.provide('desktopProfiles', createDesktopProfiles())
+  // `runPlugin` 的返回值形状与 `install-runner` 一致：市场点安装 → 落在我们自己的流水线上。
+  ctx.provide('desktopPnpm', createDesktopPnpm())
 
   return [...HOST_PROVIDED_SERVICES]
 }

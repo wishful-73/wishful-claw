@@ -318,13 +318,14 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 **代理在哪（关键，容易误判）**：
 
-- **⚠️ 现状（2026-11-12 10:26 起）：代理已全关** —— 服务 `clash_verge_service` 已 **Stop 并改 StartupType = Manual**，`verge-mihomo` 已结束，7897 没人听，系统代理 `ProxyEnable = 0`。**结论：GitHub 推送现在完全不通**（直连 21s 失败，代理也没有）。要推必须先让老大手动启动，**不要自己去拉服务**：
+- **⚠️ 代理默认是关的**（服务 `clash_verge_service` 为 Manual，`verge-mihomo` 不常驻，系统代理 `ProxyEnable = 0`）。直连不通时 **agent 自己把代理拉起来，不用等老大批准**（2026-11-20 老大口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）：
   ```powershell
-  # 管理员 PowerShell
-  Start-Service clash_verge_service
+  # 首选：起 GUI，内核自己监听 7897，不需要管理员权限
+  Start-Process "C:\Program Files\Clash Verge\clash-verge.exe"
   # 等 5~10s 内核起来，确认 7897 在听再推
   Get-NetTCPConnection -LocalPort 7897 -State Listen
   ```
+  - 服务方式 `Start-Service clash_verge_service` **需要管理员 PowerShell**，非提权会报「无法打开计算机 . 上的服务」；GUI 方式已实测可行（`verge-mihomo` 起来即监听 7897），优先它
 - 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
 - **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听。这就是「我看不到结果又在翻墙」的来源
 - 判断代理是否可用，只看端口有没有人听，不看 GUI：
@@ -333,7 +334,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
       Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
   }
   ```
-  没输出 ⇒ 代理真没起，那才需要让老大启动 Clash Verge
+  没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）
 
 **四条硬规矩**：
 
@@ -351,7 +352,7 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen # 3. 代理端口有没有人
 git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-remote --heads origin   # 4. 验证
 ```
 
-端口没人听 ⇒ 代理没起（找老大开 Clash Verge）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
+端口没人听 ⇒ 代理没起，**自己拉起 GUI 再推**（见上）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
 
 **推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「GUI 关了」和「代理停了」也是两码事，别混着看。**
 

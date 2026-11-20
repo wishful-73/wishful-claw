@@ -149,3 +149,10 @@ scripts/probes/*.tsv
 src/tauri/nsis/ui/build/*.obj
 src/tauri/nsis/ui/build/*.lib
 src/tauri/nsis/ui/build/*.exp
+
+# T-441 工程账：本仓以 npm 为唯一真源（`package-lock.json`），`npm run` 才是入口。
+# 根目录这两份是历史上误跑 pnpm 留下的，且已漂移（锁里少了运行时依赖
+# `@deepseek-ai/cordis`）—— 留着等于给下一个人一个假的依赖快照。只忽略根目录那一层，
+# 插件安装目录里自己的 pnpm 锁不受影响。
+/pnpm-lock.yaml
+/pnpm-workspace.yaml

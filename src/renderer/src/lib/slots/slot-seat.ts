@@ -14,7 +14,6 @@ import {
   slotRegistry,
   SLOTS,
   type SlotComponent,
-  type SlotName,
   type SlotRegistry
 } from './registry'
 
@@ -25,15 +24,45 @@ const PLUGIN_BASE_PRIORITY = 1
  * T-401：注册选项里的锚点名。
  *
  * dsh 的注册签名里没有 label（插件自己画标题），所以我们支持两个非标准字段：
- * `title`（我们自己的扩展）与 `label`（有人写这个的直觉名字）。都不是字符串就当没给。
+ * `title`（我们自己的扩展）与 `label`（有人写这个的直觉名字）。
+ *
+ * T-429：`label` 常常是**函数**（`label: () => '550C'`）—— dsh 的页签名字要等设置项
+ * 真的渲染出来才知道。函数当场调一次取名字；它自己抛错就当没给（不拖垮插件）。
  */
 function readSlotTitle(options: unknown): string | null {
   if (options === null || typeof options !== 'object') return null
   const source = options as { title?: unknown; label?: unknown }
   for (const value of [source.title, source.label]) {
     if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'function') {
+      try {
+        const text: unknown = (value as () => unknown)()
+        if (typeof text === 'string' && text.trim()) return text.trim()
+      } catch {
+        // 插件自己的 label 函数抛了：当作没给，不影响注册
+      }
+    }
   }
   return null
+}
+
+/**
+ * T-441：dsh 注册签名里的 `key` / `id`。
+ *
+ * `main` 座用 `key` 区分面板；`sidebar.panellist` 的项用 `id`，**两个名字必须对上**
+ * （image-workbench：侧栏 `id:'image-workbench'`、主区 `key:'image-workbench'`）。
+ * 非字符串/空串一律当没给。
+ */
+function readSlotKey(options: unknown): string | null {
+  if (options === null || typeof options !== 'object') return null
+  const key = (options as { key?: unknown }).key
+  return typeof key === 'string' && key.trim() ? key.trim() : null
+}
+
+function readSlotPanelId(options: unknown): string | null {
+  if (options === null || typeof options !== 'object') return null
+  const id = (options as { id?: unknown }).id
+  return typeof id === 'string' && id.trim() ? id.trim() : null
 }
 
 /**
@@ -68,16 +97,16 @@ function composeSlotProps(options: unknown): { composeProps: () => Record<string
 }
 
 /**
- * 把插件写的座位名落到我们自己的座位上。
+ * 把插件写的座位名落到一个**真的能装东西**的名字上。
  *
- * dsh 插件写的是 `conversation.input.right` 这类名字（实测市场 10 个 ui 插件全是这种），
- * 我们内部用的是自己的座位名。先看是不是我们自己的，再看是不是 dsh 的 —— 两种都收，
- * 都不认识才报错并把两份清单都列出来（只列一份会让人以为另一套名字根本不存在）。
+ * 三种都收：我们自己的静态座位名 → dsh 座位名（查反查表）→ 父条目声明过的子座位名（T-429，原样用）。
+ * 都不认识才返回 `null`（调用方据此报错或记账）。
  */
-function resolveSlotName(name: string): SlotName | null {
+function resolveSlotName(name: string, registry: SlotRegistry): string | null {
   if (isSlotName(name)) return name
   const mapped = dshSlotToOurSlot(name)
-  return mapped !== null && isSlotName(mapped) ? mapped : null
+  if (mapped !== null) return mapped
+  return registry.childSeats().has(name) ? name : null
 }
 
 export interface SlotSeatOptions {
@@ -89,6 +118,12 @@ export interface SlotSeatOptions {
   trackDisposable?: (dispose: () => void) => void
   /** 未实现的 dsh 座位（插件往那儿注册了，但我们还没开这个位置）。默认沉默记账。 */
   onUnimplementedSlot?: (dshSlotName: string) => void
+  /**
+   * T-429：之前记成「未实现」的座位后来被别的插件声明出来了。
+   * `client-host` 接上它去销账 —— 否则 550c 的子座位会在面板里永远显示「缺」
+   * 而实际上它自己已经跑起来了。
+   */
+  onSlotResolved?: (dshSlotName: string) => void
 }
 
 export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
@@ -102,12 +137,12 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
 
     register(rawOptions, component) {
       const raw = rawOptions?.name
-      const name = typeof raw === 'string' ? resolveSlotName(raw) : null
+      const name = typeof raw === 'string' ? resolveSlotName(raw, registry) : null
       if (name === null) {
         throw new Error(
           `slots.register 的座位名不认识："${String(raw)}"。我们自己的座位：${Object.keys(SLOTS).join(
             ' / '
-          )}；dsh 座位映射见 dsh-slot-names.ts`
+          )}；dsh 座位映射见 dsh-slot-names.ts；子座位名由父条目的 children 声明`
         )
       }
       if (typeof component !== 'function' && (typeof component !== 'object' || component === null)) {
@@ -119,43 +154,101 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
           : PLUGIN_BASE_PRIORITY
 
       const title = readSlotTitle(rawOptions)
+      const slotKey = readSlotKey(rawOptions)
+      const panelId = readSlotPanelId(rawOptions)
+      // T-429：子座位声明原样收下（父组件自己 `renderSlot` 取用），我们不解释里面的 kind/scope。
+      const rawChildren = (rawOptions as { children?: unknown }).children
+      const children =
+        rawChildren !== null && typeof rawChildren === 'object'
+          ? (rawChildren as Record<string, unknown>)
+          : undefined
+
       const dispose = registry.register({
         name,
         pluginId: options.pluginId,
         ...(options.pluginName ? { pluginName: options.pluginName } : {}),
         priority,
         component: component as SlotComponent,
+        ...(slotKey === null ? {} : { key: slotKey }),
+        ...(panelId === null ? {} : { panelId }),
         ...(composeSlotProps(rawOptions) ?? {}),
-        ...(title === null ? {} : { title })
+        ...(title === null ? {} : { title }),
+        ...(children === undefined ? {} : { children })
       })
       options.trackDisposable?.(dispose)
       return dispose
     },
 
     /**
-     * dsh 的 `slots.inject(key, callback)`：座位**声明存在时**跑 callback，返回一个可撤的 dispose。
+     * dsh 的 `slots.inject(key, callback)`：座位**存在时**跑 callback，返回一个可撤的 dispose。
      *
-     * 我们的座位表是静态的（没有「晚点才声明」这回事），所以能映射到就当场跑；
-     * 映射不到就记账 —— 插件以为自己装上了，面板与日志里能看出「缺哪个座位」。
+     * ## 为什么现在要能「等」（T-429）
+     *
+     * 以前只要座位表里有这个键就当场跑、否则记一笔「未实现」就完。`dsh-550c-boot`
+     * 把这个模型撞穿了：它在**自己的 apply 开头**就 `inject('settings.550c.item')`，
+     * 而那个子座位是它**后面**才通过 `register({ children })` 声明出来的。
+     * 同步当场跑的结果就是「子座位永远不存在」，它的整套行一个都插不上。
+     *
+     * 所以改成三种状态：
+     * 1. 已经存在 → 立即跑（行为与以前完全一致）；
+     * 2. 不存在 → 记账 + 挂到注册表订阅上，等**任何一条带 children 的注册**把名字弄出来再跑；
+     * 3. 等了也没等到（插件卸了）→ dispose 时一并撤掉，不留僵尸订阅。
      */
     inject(key, callback) {
-      const name = typeof key === 'string' ? resolveSlotName(key) : null
-      if (name === null) {
-        options.onUnimplementedSlot?.(String(key))
-        return () => undefined
+      const runEffect = (): (() => void) => {
+        const effect = callback() as unknown
+        const disposers = Array.isArray(effect)
+          ? (effect as Array<() => void>)
+          : typeof effect === 'function'
+            ? [effect as () => void]
+            : []
+        let ran = false
+        return (): void => {
+          if (ran) return
+          ran = true
+          // 逆序撤：dsh 的约定是「后装的先撤」。
+          for (const item of [...disposers].reverse()) item()
+        }
       }
-      const effect = callback() as unknown
-      const disposers = Array.isArray(effect)
-        ? (effect as Array<() => void>)
-        : typeof effect === 'function'
-          ? [effect as () => void]
-          : []
+
+      const rawKey = typeof key === 'string' ? key : String(key)
+      const name = typeof key === 'string' ? resolveSlotName(key, registry) : null
+
+      if (name !== null) {
+        const dispose = runEffect()
+        options.trackDisposable?.(dispose)
+        return dispose
+      }
+
+      options.onUnimplementedSlot?.(rawKey)
       let disposed = false
+      /** 正在补跑 —— callback 里的 `register` 会推版本号，不拦就会直接递归到栈溢。 */
+      let running = false
+      let cancelEffect: (() => void) | null = null
+      let unsubscribe: (() => void) | null = null
+
+      const tryRun = (): void => {
+        if (disposed || running || cancelEffect !== null) return
+        if (resolveSlotName(rawKey, registry) === null) return
+        running = true
+        try {
+          cancelEffect = runEffect()
+        } finally {
+          running = false
+        }
+        unsubscribe?.()
+        unsubscribe = null
+        options.onSlotResolved?.(rawKey)
+      }
+
+      unsubscribe = registry.subscribe(tryRun)
       const dispose = (): void => {
         if (disposed) return
         disposed = true
-        // 逆序撤：dsh 的约定是「后装的先撤」。
-        for (const item of [...disposers].reverse()) item()
+        unsubscribe?.()
+        unsubscribe = null
+        cancelEffect?.()
+        cancelEffect = null
       }
       options.trackDisposable?.(dispose)
       return dispose

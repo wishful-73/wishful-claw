@@ -21,6 +21,8 @@
  * 并且让越权在日志里点到具体包名，而不是变成一堆「莫名其妙没生效」。
  */
 
+import { isEmittedClientEvent, onDshClientEvent } from './client-events'
+
 /** 定时器动词。要用这些，插件必须声明 `inject: ['timer']`。 */
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval'])
 
@@ -34,15 +36,36 @@ export interface LifecycleSeat {
 const UNBUILT_VERBS = new Set(['throttle', 'debounce'])
 
 /**
- * 生命周期动词：`effect` / `inject` 已在 T-391 刀 2 接线（见 `lifecycle`），
- * 剩下的 `on` / `once` / `provide` 是真 cordis 事件与服务图 —— 我们没有那套东西，
- * 假装支持会让插件以为订上了事件，所以继续如实拒绝。
+ * 生命周期动词里**还没接线**的那些。
+ *
+ * `effect` / `inject` 走 `lifecycle` 座位（T-391 刀 2）；
+ * `on` / `once` 自 T-430 改走事件名单（`client-events.ts`）：名单内（`theme/change`）真接线，
+ * 名单外仍是「能装、不会响」并留一行账 —— 与直接抛相比，抛会把整块插件带崩，
+ * 而「订了个我们永远不发的事件」本身不是错误。
+ *
+ * `provide` 自 T-435 起**真接线**（见 `plugins/dsh-service-provide.ts`）：官方市场插件第一句就是
+ * `if (typeof ctx.provide === "function") ctx.provide("market", …)`，以前我们返回一个会抛的函数，
+ * 于是它以为能挂、一挂就崩，整个市场界面 mounting failed。现在的口径是二选一、不许含糊：
+ * 宿主递了注册座位就真注册；没递就让 `ctx.provide` 是 `undefined`，插件自己会跳过。
  */
-const UNWIRED_VERBS = new Set(['on', 'once', 'provide'])
 
-/** `theme.overrideTokens` 的最小面（T-383 的 runtime 正好是这个形状）。 */
+/** 事件动词：`on` / `once` 共用一条接线路径（`once` 只是包一层自摘）。 */
+const EVENT_VERBS = new Set(['on', 'once'])
+
+/**
+ * `ctx.theme` 的最小面：座位（T-383 的覆盖层）+ 服务（T-430 的读写入口）。
+ *
+ * 两者共用一个对象：插件拿 `ctx.theme` 只有这一份 —— 否则「座位上的覆盖」与
+ * 「服务里的快照」会各活一份，插件改完主题读到的还是旧值。
+ */
 export interface ThemeSeat {
   overrideTokens: (source: string, tokens: Record<string, unknown>) => unknown
+  /** 当前不可变快照（dsh `ThemeRuntime.getTheme`）。没有就不放行 —— 不造空实现。 */
+  getTheme?: () => unknown
+  /** 写主题偏好（dsh `ThemeRuntime.setTheme`）。 */
+  setTheme?: (id: string) => void
+  /** 可覆盖 token 的自描述表；dsh 的 `ThemeRuntime.exportInspectTokens`。 */
+  exportInspectTokens?: () => readonly unknown[]
 }
 
 /** `slots.register` 的最小面（T-386 落真实实现，这里只定形）。 */
@@ -80,6 +103,11 @@ export interface GuardEnvironment {
   trackDisposable?: (dispose: () => void) => void
   /** 生命周期座位（`ctx.effect` / `ctx.inject`）。给了才允许这两个动词。 */
   lifecycle?: LifecycleSeat
+  /**
+   * 服务注册座位（T-435）：`ctx.provide(name, value, check?)` 落进渲染侧服务图。
+   * 不给就没有 `ctx.provide` 这个动词（返回 `undefined`，插件探测后自己跳过）。
+   */
+  provide?: (name: string, value: unknown, check?: () => boolean) => () => void
 }
 
 /** 门面扮演的 ctx。只保证这几个成员，其余读取一律拒绝。 */
@@ -141,17 +169,56 @@ function guardedService(env: GuardEnvironment, service: object, name: string): u
 }
 
 /**
- * 主题座位：source 被**强制**换成当前 pluginId。
+ * 主题面：source 被**强制**换成当前 pluginId；服务方法（T-430）原样转发，其余仍拒。
  *
  * dsh 的注释说得准 ——「两个参数形状保留，source 的值被替换，永不被信任」。
  * 保留两参是为了让照 dsh 文档写的插件不用改，而不是给它选择权。
+ *
+ * 服务成员白名单写死：`getTheme` / `setTheme` / `exportInspectTokens`。
+ * 不把整个对象透出去的原因与 §一 相同 —— 透出去插件就拿得到我们自己的额外字段。
  */
+const THEME_SERVICE_MEMBERS = new Set(['getTheme', 'setTheme', 'exportInspectTokens'])
+
+/**
+ * 反射键：**不是服务成员**，是 React / 引擎摸对象时会顺手读的那几个。
+ *
+ * T-433 的真凶：插件把 `ctx.theme` 丢进 `useEffect` 依赖，React 19 dev 的
+ * `logComponentEffect` → `addObjectToProperties` 会反射 `$$typeof` 这类键来拼日志；
+ * 门面当时一律 `reject()` 抛错，异常落在 commit 阶段，把整棵子树后续更新打断 ——
+ * 表现就是「插件中心弹窗点什么都不动」，控制台里只有一行 `ctx.theme.$$typeof 不在主题面里`。
+ *
+ * 所以这几个键返回**真值或 undefined**，不抛。`then` 尤其要紧：抛错会让 `await ctx` 直接炸。
+ */
+const REFLECTED_KEYS = new Set([
+  '$$typeof',
+  'then',
+  'toJSON',
+  'toString',
+  'valueOf',
+  'constructor',
+  'nodeType',
+  'length',
+  'name',
+  'inspect'
+])
+
 function guardedTheme(env: GuardEnvironment, theme: ThemeSeat): unknown {
   return new Proxy(theme, {
     get(target, prop) {
+      // 反射键（含 symbol）放行：抛在这里会打断插件的 commit（T-433）。
+      if (typeof prop !== 'string' || REFLECTED_KEYS.has(prop)) return Reflect.get(target, prop, target)
       if (prop !== 'overrideTokens') {
+        if (!THEME_SERVICE_MEMBERS.has(prop)) {
+          return reject(
+            env,
+            `ctx.theme.${String(prop)} 不在主题面里。可用：overrideTokens / getTheme / setTheme / exportInspectTokens。`
+          )
+        }
         const value: unknown = Reflect.get(target, prop, target)
-        if (typeof value !== 'function') return denyContext(env, value, 'theme')
+        if (typeof value !== 'function') {
+          // 宿主只递了座位、没递服务（隔离测试里就是这样）：如实说，别漏出 undefined 让插件自己 TypeError。
+          return reject(env, `ctx.theme.${prop} 宿主这次没提供（只递了覆盖座位）。`)
+        }
         return (...args: unknown[]): unknown =>
           denyContext(env, Reflect.apply(value, target, args), 'theme')
       }
@@ -219,6 +286,8 @@ function timerVerb(verb: string, args: unknown[]): unknown {
  */
 export function guardContext(env: GuardEnvironment): GuardedContext {
   const declared = new Set(env.injected)
+  /** 已经为哪些「宿主不发的事件名」留过一次账 —— 同一上下文不重复刷屏。 */
+  const warnedEvents = new Set<string>()
 
   const readService = (name: string, requireDeclaration: boolean): unknown => {
     if (requireDeclaration && !declared.has(name)) {
@@ -247,13 +316,55 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
     get(_target, prop) {
       if (prop === 'get') return (name: string): unknown => readService(name, false)
       if (typeof prop !== 'string') return undefined
-      if (UNWIRED_VERBS.has(prop)) {
-        return (): never =>
-          reject(
-            env,
-            `ctx.${prop} 在渲染侧还没接线（生命周期动词归宿主 fiber，见 T-386）。` +
-              '现在能用的只有 slots / theme / styles / host.call / 定时器。'
-          )
+      // 与 `guardedTheme` 同一口径：`ctx.$$typeof` / `ctx.then` 是反射，不是服务名（T-433）。
+      if (REFLECTED_KEYS.has(prop)) return undefined
+      // T-435：服务注册。没座位 → 这个动词不存在（不是「存在但会抛」）。
+      if (prop === 'provide') {
+        if (env.provide === undefined) return undefined
+        return (name: unknown, value?: unknown, check?: unknown): unknown => {
+          if (typeof name !== 'string' || name.length === 0) {
+            return reject(env, 'ctx.provide(name, value) 的服务名必须是非空字符串')
+          }
+          if (check !== undefined && typeof check !== 'function') {
+            return reject(env, 'ctx.provide 的第三个参数是可选的可用性谓词（函数），不是别的。')
+          }
+          const dispose = env.provide?.(name, value, check as (() => boolean) | undefined)
+          if (typeof dispose === 'function') env.trackDisposable?.(dispose)
+          return dispose ?? ((): void => undefined)
+        }
+      }
+      // T-430：事件动词走名单 —— 名单内真接线，名单外「能装、不会响」并留一行账。
+      if (EVENT_VERBS.has(prop)) {
+        return (name: unknown, listener: unknown): unknown => {
+          if (typeof name !== 'string' || name.length === 0) {
+            return reject(env, `ctx.${prop}(name, listener) 的事件名必须是非空字符串。`)
+          }
+          if (typeof listener !== 'function') {
+            return reject(env, `ctx.${prop}(${name}, listener) 的 listener 必须是函数。`)
+          }
+          if (!isEmittedClientEvent(name)) {
+            if (!warnedEvents.has(name)) {
+              warnedEvents.add(name)
+              console.warn(
+                `[dsh-events] ${env.pluginId} 订了「${name}」，宿主目前不发这个事件 —— 能装上，但永远不会响。`
+              )
+            }
+            return (): void => undefined
+          }
+          const handler = listener as (payload: unknown) => void
+          let off: (() => void) | undefined
+          const wrapped =
+            prop === 'once'
+              ? (payload: unknown): void => {
+                  off?.()
+                  handler(payload)
+                }
+              : handler
+          off = onDshClientEvent(name, wrapped)
+          // 插件常不保存返回值，卸载时得由我们撤；不撤就是每次重装多一份监听。
+          env.trackDisposable?.(off)
+          return off
+        }
       }
       if (UNBUILT_VERBS.has(prop)) {
         return (): never =>
@@ -297,10 +408,12 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
     has(_target, prop) {
       return (
         prop === 'get' ||
+        (prop === 'provide' && env.provide !== undefined) ||
         (typeof prop === 'string' &&
           ((TIMER_VERBS.has(prop) || UNBUILT_VERBS.has(prop)) && declared.has('timer') ||
             prop === 'effect' ||
             prop === 'inject' ||
+            EVENT_VERBS.has(prop) ||
             declared.has(prop)))
       )
     }

@@ -53,6 +53,14 @@ export interface RightPanelTabInstance {
   createdAt: number
 }
 
+/**
+ * T-429：插件声明的设置页（dsh `settings.section` 座）。
+ *
+ * id 形如 `slot:<SlotEntry.id>`：条目的诞生/消失是运行期的，不可能进静态枚举，
+ * 但也**不能直接用裸 string** —— 那样 `settingsTab === 'provder'` 这类拼写错误就不会报错。
+ */
+export type SlotSettingsTab = `slot:${string}`
+
 export type SettingsTab =
   | 'provider'
   | 'providerAuth'
@@ -75,6 +83,7 @@ export type SettingsTab =
 
   | 'ssh'
   | 'skills'
+  | SlotSettingsTab
 
 const SETTINGS_TABS: ReadonlySet<string> = new Set<SettingsTab>([
   'provider',
@@ -100,9 +109,12 @@ const SETTINGS_TABS: ReadonlySet<string> = new Set<SettingsTab>([
 ])
 
 export function normalizeSettingsTab(raw: unknown): SettingsTab {
-  return typeof raw === 'string' && SETTINGS_TABS.has(raw)
-    ? (raw as SettingsTab)
-    : 'provider'
+  if (typeof raw !== 'string') return 'provider'
+  if (SETTINGS_TABS.has(raw)) return raw as SettingsTab
+  // T-429：插件声明的设置页（`slot:<entryId>`）也必须能恢复 ——
+  // 否则从插件页刷新一次就被弹回「服务商」。
+  if (raw.startsWith('slot:')) return raw as SlotSettingsTab
+  return 'provider'
 }
 
 export type PreviewSource = 'file' | 'dev-server' | 'markdown' | 'diff'

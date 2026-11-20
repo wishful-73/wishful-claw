@@ -1918,13 +1918,7 @@
     "cacheTokenShare": "缓存 Token 占比"
   },
   "pluginCenter": {
-    "title": "插件",
-    "tabInstalled": "已安装",
-    "tabMarket": "市场",
-    "source": "已装插件 · dsh-market.com",
-    "loading": "正在读取已安装插件…",
-    "installedEmpty": "还没有装任何插件",
-    "installedEmptyHint": "切到「市场」看看能装什么，或者让 agent 帮你装一个。",
+    "title": "DSH市场",
     "toolCount": "{{count}} 个工具",
     "marketLoading": "正在拉取 dsh 插件市场目录…",
     "marketFailed": "市场目录没拉下来",
@@ -1945,6 +1939,9 @@
     "installFromRepo": "从 GitHub 仓库安装",
     "marketSurfaceCrashed": "插件画的市场界面崩了（{{reason}}），下面是内置兜底市场。",
     "marketSurfaceCrashedUnknown": "未知错误",
+    "officialMissingTitle": "官方插件市场还没装",
+    "officialMissingBody": "市场界面由官方插件自己画：搜索、安装、GitHub 源都在里面，我们跟着它升级。装上之后这个页面就归它接管。",
+    "officialMissingInstall": "安装官方市场",
     "specPlaceholder": "仓库 owner/repo、包名 @scope/pkg@1.2.3、或 https://…/x.tgz",
     "specInstall": "安装来源",
     "specProblem": {
@@ -1970,7 +1967,8 @@
     "phaseFailed": "安装失败",
     "triggerSources": "补全源 {{count}} · / 已接，@ 未接",
     "triggerSourcesHint": "插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）",
-    "unimplementedSlots": "{{count}} 个座位没实现"
+    "unimplementedSlots": "{{count}} 个座位没实现",
+    "close": "关闭"
   },
   "extension": {
     "saved": "扩展配置已保存",

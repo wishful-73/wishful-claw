@@ -28,6 +28,11 @@ import { DSH_PLATFORM_MODULE_KEYS, createPlatformModuleTable, type PlatformModul
 import { evaluateClientBundle, type DshPluginExports } from './dsh-client-bundle'
 import { createDshPrimitives } from './dsh-primitives-min'
 import * as dshClientStore from '../../vendor/dsh-client-store'
+import * as DshCordis from '@deepseek-ai/cordis'
+// dsh 原版源码副本（T-427 步 3）：ui-slots 是座位核心（`SlotCore` + 69 个类型契约），
+// ui-dockkit 是停靠面板（`DockSurface` / `FloatLayer` / 引擎）。两者与 dsh `seed.ts` 的平台单例一一对应。
+import * as DshUiSlots from '../../vendor/dsh-client-ui-slots'
+import * as DshUiDockkit from '../../vendor/dsh-client-ui-dockkit'
 import * as React from 'react'
 import * as ReactDom from 'react-dom'
 import * as ReactDomClient from 'react-dom/client'
@@ -41,6 +46,7 @@ import {
   type DshInputTriggersService
 } from './dsh-input-triggers'
 import { createDshUiConversation } from './dsh-ui-conversation'
+import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -113,6 +119,13 @@ export function sharedPlatformTable(): PlatformModuleTable {
     sharedTable.register('react-dom/client', ReactDomClient)
     sharedTable.register('@deepseek-ai/dsh-client-store', dshClientStore)
     sharedTable.register('@deepseek-ai/dsh-client-ui-primitives', createDshPrimitives())
+    // dsh 的 `seed.ts:29-37` 把 cordis 也列为平台单例（9 个之一）。插件里 `require` 它来
+    // 建子 Context / 判 `instanceof Service` 的写法都存在，缺了就是「undefined is not a function」。
+    // 用 node_modules 里那份 4.1.0（宿主侧 extension-cordis-loader 也用它，但那是独立进程的另一份，
+    // 渲染层这份只服务插件，两者不共享状态）。
+    sharedTable.register('@deepseek-ai/cordis', DshCordis)
+    sharedTable.register('@deepseek-ai/dsh-client-ui-slots', DshUiSlots)
+    sharedTable.register('@deepseek-ai/dsh-client-ui-dockkit', DshUiDockkit)
     installGlobalReactAliases()
   }
   return sharedTable
@@ -211,8 +224,12 @@ export function sharedDshRemote(): DshRemoteService {
 /**
  * `ctx` 服务表 —— 市场类插件能拿到的那几项。
  *
- * 只有 `locale` / `remote` / `sessions`：`slots` 与 `theme` 是**座位**不是服务，由 `client-host` 单独递；
+ * 只有 `locale` / `remote` / `sessions`：`slots` 是**座位**不是服务，由 `client-host` 单独递；
  * 两个表合起来才是 dsh 插件 `inject` 里写的那串名字。
+ *
+ * T-430：`theme` 从座位升为「座位 + 服务」—— 插件除了 `overrideTokens`，还要 `getTheme()` /
+ * `setTheme()` 与 `theme/change` 事件。两个面是同一个对象（见 `lib/theme/dsh-theme-service.ts`），
+ * 否则插件改完主题读到的还是旧快照。
  *
  * T-394 刀 A：已经 `$mount` 上的 ns 额外展开成 `remote.<ns>`（dsh 的 typert 就是这么把它们
  * 变成可 `inject` 的服务名的），否则成对插件的 `ctx.inject(['remote.resumeButton'], …)` 永远等不到。
@@ -238,6 +255,8 @@ export function sharedDshServices(): Record<string, unknown> {
     uiConversation: (sharedUiConversation ??= createDshUiConversation()),
     // T-395：`/` 与 `@` 的补全源。注册收下、菜单未接 —— 每收一条都有 onRegister 喊实话。
     inputTriggers: sharedDshInputTriggers(),
+    // T-430：主题的服务面（getTheme / setTheme / exportInspectTokens），座位面是同一个对象上的 overrideTokens。
+    theme: sharedDshTheme(),
     ...(sessions === null ? {} : { sessions })
   }
 }

@@ -30,16 +30,18 @@
  * 这不是偷懒，是如实：把 dsh 的会话事件模型整个接过来是另一个量级的活。此处不装无事。
  */
 
-import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
+import { isExtensionEnabled } from './extension-enablement'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
-import { loadContextClass, pickPluginModule, type FiberLike } from './extension-cordis-loader'
-import { createExec, manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
+import { hasClientHalf } from './extension-client-bundle'
+import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
+import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
+import { provideVendorHostServices, connectionRouteCount } from './extension-vendor-services'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -65,8 +67,13 @@ interface HarvestedTool extends ExtensionRuntimeTool {
   execute?: (args: Record<string, unknown>, exec: unknown) => unknown
 }
 
-/** 扩展的运行快照。状态与缺谁的口径在 `extension-runtime-status.ts`，这里只负责装。 */
-interface RuntimeState {
+/**
+ * 扩展的运行快照。状态与缺谁的口径在 `extension-runtime-status.ts`，这里只负责装。
+ *
+ * 导出是给 `extension-runtime-query.ts` 的读侧用的（读 `.tools` / `.sections` / `.error`）；
+ * 写入仍然只发生在本文件。
+ */
+export interface RuntimeState {
   id: string
   /** 清单里的显示名。面板要能用它分组，不然只能看到一串 id。 */
   name: string
@@ -82,13 +89,25 @@ interface RuntimeState {
   waitingFor: string[]
   /** 装载时收到的工具声明（闭包存活）。服务后到时重扫它才能把工具补进 `tools`。 */
   harvested: HarvestedTool[]
+  /** T-445：清单里声明了浏览器半且产物在。UI-only 插件就靠这一项才不被判「装了没东西」。 */
+  clientHalf: boolean
   /** 宿主提供了哪些服务，重判时还要用。 */
   provided: string[]
   /** 实际 import 过的包名，重判时要拼同一套文案。 */
   packages: string[]
 }
 
-const runtimes = new Map<string, RuntimeState>()
+/** 唯一的运行时表。读侧在 `extension-runtime-query.ts` 里也拿这份，别各存一份。 */
+export const runtimeStates = new Map<string, RuntimeState>()
+
+/**
+ * T-442：进程级 vendor 容器 —— `credentials` / `connection` / `subprocess` 的全进程只有一份。
+ *
+ * 不随扩展开关 dispose：共享服务属于宿主，插件只是借。每扩展一份的代价已经写实过：
+ * `connection` 的 Fetch 路由表按扩展分裂（客户端 `/api/*` 只能命中第一个挂上的那个），
+ * `subprocess` 每份都往 `process` 上挂一个 exit listener（11 个扩展就 11 条）。
+ */
+let sharedVendorContext: ContextLike | null = null
 
 function extensionsRoot(): string {
   return resolveDataPath(EXTENSIONS_DIR)
@@ -137,7 +156,11 @@ function reevaluate(state: RuntimeState): void {
     waitingFor: [],
     provided: state.provided,
     loadedPackages: state.packages,
-    toolCount: state.tools.size
+    toolCount: state.tools.size,
+    // T-444：等依赖等到之后同样要把 connection 上的路由算上，否则刚转 ready 又会被判回失败。
+    routeCount: pluginHttpRouteCount(state.id) + connectionRouteCount(state.id),
+    // T-445：浏览器半也要算 —— 否则 UI-only 插件等完依赖还是会被判「装了没东西」。
+    clientCount: state.clientHalf ? 1 : 0
   })
   state.status = classified.status
   state.waitingFor = []
@@ -145,12 +168,72 @@ function reevaluate(state: RuntimeState): void {
 }
 
 /**
+ * T-448：把一个扩展的容器与路由全放掉。
+ *
+ * 三个调用点需要同一份清理：重载（`extension-runtime-query.reload`）、
+ * 用户把它关掉（`ensureRuntime` 的硬闸）、退出收尾。以前重载与收尾各写了一遍
+ * 逆序 dispose + 清路由，关掉这条新路再抄一遍就是三份。
+ */
+export async function releaseRuntime(id: string): Promise<void> {
+  const state = runtimeStates.get(id)
+  if (state) {
+    for (const fiber of state.fibers.reverse()) {
+      try {
+        await fiber.dispose()
+      } catch {
+        // 关不掉就记着，别让一次释放失败拖垮整个 sidecar。
+      }
+    }
+    // T-407：路由表按 id 分桶，释放时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
+    disposePluginHttpRoutes(id)
+    runtimeStates.delete(id)
+  }
+}
+
+/**
+ * T-448：未启用的扩展不装载，只留一个「它被关掉了」的快照。
+ *
+ * `error` 故意为 null：这是用户的选择，不是故障。否则 `list-tools` 的 `errors[]`
+ * 会被一堆 disable 刷满，真错误（缺服务 / 模块炸了）反而淹在里面 —— T-446 刚治过同一个病。
+ */
+async function disabledRuntime(id: string): Promise<RuntimeState> {
+  const existing = runtimeStates.get(id)
+  if (existing?.status === 'disabled') return existing
+  await releaseRuntime(id)
+  const state: RuntimeState = {
+    id,
+    name: id,
+    dir: extensionDirectory(id),
+    tools: new Map(),
+    sections: [],
+    fibers: [],
+    loadedAt: Date.now(),
+    error: null,
+    status: 'disabled',
+    waitingFor: [],
+    harvested: [],
+    provided: [],
+    packages: [],
+    clientHalf: false
+  }
+  runtimeStates.set(id, state)
+  return state
+}
+
+/**
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
  * 每次都重新 import 一遍插件会让「发现能力」变贵。
  */
 export async function ensureRuntime(id: string): Promise<RuntimeState> {
-  const cached = runtimes.get(id)
-  if (cached) {
+  // T-448：启用状态是第一道门，且每次问都重新判（写者是 C# 进程，随时可能在改）。
+  // 放在缓存之前：用户刚关掉一个插件时，缓存里可能还挂着它的活容器。
+  if (!isExtensionEnabled(id)) return disabledRuntime(id)
+
+  const cached = runtimeStates.get(id)
+  // T-448：缓存里的 `disabled` 是「上次问的时候它是关的」，不是可复用的装载结果。
+  // 用户重新打开它（或多插件互相启用）之后，必须真的重装一遍 —— 留着就永远转不回 ready（实测过的回归）。
+  if (cached && cached.status === 'disabled') runtimeStates.delete(id)
+  else if (cached) {
     // T-385：缓存不是定论。上一个快照里还在等的服务，可能已经被后装的插件提供了。
     reevaluate(cached)
     return cached
@@ -170,9 +253,10 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     waitingFor: [],
     harvested: [],
     provided: [],
-    packages: []
+    packages: [],
+    clientHalf: false
   }
-  runtimes.set(id, state)
+  runtimeStates.set(id, state)
 
   // T-412：扩展的 peer 平台包先落到宿主 vendor，否则 `import '@deepseek-ai/dsh-*'`
   // 到运行期才炸。失败不在这里报 —— 让 import 自己炸，错误才指得准是哪个包。
@@ -184,6 +268,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     if (typeof manifest.name === 'string' && manifest.name.trim()) {
       state.name = manifest.name.trim()
     }
+    // T-445：清单到手就能判浏览器半（同步、不读源码），不分插件形态。
+    state.clientHalf = hasClientHalf(dir, manifest)
   } catch (error) {
     state.error = errorMessage(error)
     state.status = 'failed'
@@ -228,10 +314,15 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     // 宿主实际提供的服务名。`inject` 缺服务时 cordis 不报错、只停在 pending，
     // 所以错误信息要靠这张表算差集 —— 加服务只需在 `extension-service-stubs.ts` 添一行，
     // 报错文案自动跟上，不用维护第二张清单。
+    // T-442：vendor 服务（credentials / connection / subprocess）走进程级共享容器。
+    if (sharedVendorContext === null) sharedVendorContext = new Context() as unknown as ContextLike
+
     const provided = provideHostServices(ctx, {
       extensionId: id,
       onTool: (definition) => harvested.push(definition as HarvestedTool),
-      onSection: (text) => state.sections.push(text)
+      onSection: (text) => state.sections.push(text),
+      // T-423：`fiber` 的真假由运行时状态决定 —— 加载失败的条目自己也不装作挂上了。
+      isActive: (extensionId) => runtimeStates.get(extensionId)?.error === null
     })
     // T-413：`skills` 要 await 加载 vendor 的 `SkillRegistry`，所以单列在名单之后。
     const skillsMode = await provideSkillsService(ctx)
@@ -246,6 +337,19 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     state.provided = [...provided]
     process.stderr.write(
       `[extension] ${id} fs 服务：${fsMode === 'vendor' ? 'vendor LocalFileSystem' : '不可用（依赖 fs 的插件会继续等）'}\n`
+    )
+
+    // T-439：dsh 自己的 credentials / connection（vendor 官方实现），否则 dsh 市场装来的插件
+    // 一水儿停在「依赖未提供的服务：connection」。
+    const vendorServices = await provideVendorHostServices(ctx, {
+      ...(sharedVendorContext === null ? {} : { sharedContext: sharedVendorContext }),
+      // T-444：有了扩展 id，才能在 connection 上按扩展记账（判定 routeCount 用）。
+      extensionId: id
+    })
+    if (vendorServices.length > 0) provided.push(...vendorServices)
+    state.provided = [...provided]
+    process.stderr.write(
+      `[extension] ${id} vendor 服务：${vendorServices.length > 0 ? vendorServices.join(', ') : '无'}\n`
     )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
@@ -284,7 +388,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     }
 
     syncTools(state, harvested)
-    const routeCount = pluginHttpRouteCount(id)
+    // T-444：插件 host 半的路由可能注册在 dsh 自己的 connection 服务上（大多数 dsh 插件都是），
+    // 那条路不经过我们的插件 http 表 —— 两边相加才是「这个插件到底干了什么」。
+    const routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)
     if (routeCount > 0) {
       logInfo('main', `[extension] ${id} host 半注册了 ${routeCount} 条路由`)
     }
@@ -298,7 +404,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       provided,
       loadedPackages: [...loadedModules],
       toolCount: state.tools.size,
-      routeCount
+      routeCount,
+      // T-445：UI-only 插件（只有浏览器半）同样算有产出。
+      clientCount: state.clientHalf ? 1 : 0
     })
     state.status = classified.status
     state.waitingFor = [...new Set(waitingFor)]
@@ -315,158 +423,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   return state
 }
 
-/** 面板/市场需要的快照：是不是能用、不能用是在等谁。`execute` 不出。 */
-export async function runtimeStatus(id: string): Promise<{
-  id: string
-  name: string
-  status: ExtensionRuntimeStatus
-  waitingFor: string[]
-  error: string | null
-  toolCount: number
-}> {
-  const state = await ensureRuntime(id)
-  return {
-    id: state.id,
-    name: state.name,
-    status: state.status,
-    waitingFor: [...state.waitingFor],
-    error: state.error,
-    toolCount: state.tools.size
-  }
-}
-
-/** 只回可序列化的快照，`execute` 不下发（函数过不了 IPC）。 */
-export async function listTools(id: string): Promise<ExtensionRuntimeTool[]> {
-  const state = await ensureRuntime(id)
-  return [...state.tools.values()].map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema
-  }))
-}
-
 /**
- * 扩展往 `systemPrompt` 里 append 的片段 —— T-367。
- *
- * 与 `listTools` 同构：采集早就有了（`ctx.provide('systemPrompt', { append })`
- * 一直把片段写进 `state.sections`），差的就是这个出口。没这步，
- * 插件说它能改 agent 行为、装了也确实执行了 append，但片段永远进不了请求 ——
- * 既不报错也没产物，比报错难查得多。
- *
- * 不传 id 时聚合全部已装扩展；片段文本原样返回，拼接与去重由消费方负责。
+ * 读侧出口（状态快照 / 调用 / 重载 / 枚举 / 收尾）在 `extension-runtime-query.ts` ——
+ * 行数门禁拆分，那边只读这里的状态，不装任何东西。
  */
-export async function promptSections(
-  id?: string
-): Promise<{ extensionId: string; extensionName: string; text: string }[]> {
-  const ids = id ? [id] : installedExtensionIds()
-  const sections: { extensionId: string; extensionName: string; text: string }[] = []
-  for (const extensionId of ids) {
-    const state = await ensureRuntime(extensionId)
-    for (const text of state.sections) {
-      if (text.trim()) sections.push({ extensionId, extensionName: state.name, text })
-    }
-  }
-  return sections
-}
-
-export async function callTool(
-  id: string,
-  toolName: string,
-  args: Record<string, unknown>,
-  cwd?: string
-): Promise<{ success: boolean; result?: unknown; error?: string }> {
-  const state = await ensureRuntime(id)
-  if (state.error) return { success: false, error: state.error }
-  const tool = state.tools.get(toolName)
-  if (!tool) {
-    return { success: false, error: `扩展 ${id} 没有工具 ${toolName}` }
-  }
-  if (typeof tool.execute !== 'function') {
-    return { success: false, error: `工具 ${toolName} 没有 execute` }
-  }
-  try {
-    const result = await tool.execute(args, createExec(cwd))
-    return { success: true, result }
-  } catch (error) {
-    return { success: false, error: errorMessage(error) }
-  }
-}
-
-/**
- * 重载一个扩展：关掉旧容器、清掉模块缓存再起。
- *
- * 不 `delete require.cache` 那套 —— ESM 的模块表没法清。所以这里只换容器，
- * 插件模块本身仍是首次 import 的那一份。用户要改的是**扩展自己的代码**时，
- * 改完重载能生效（扩展入口多是本地文件，配合 `?t=` 查询串才真正重读）；
- * 改的是 npm 包里的代码，则必须重装扩展。这个边界写进 T-297 的验收说明。
- */
-export async function reload(id: string): Promise<ExtensionRuntimeTool[]> {
-  const state = runtimes.get(id)
-  if (state) {
-    for (const fiber of state.fibers.reverse()) {
-      try {
-        await fiber.dispose()
-      } catch {
-        // 关不掉就记着，别让一次重载失败拖垮整个 sidecar。
-      }
-    }
-    // T-407：路由表按 id 分桶，重载时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
-    disposePluginHttpRoutes(id)
-    runtimes.delete(id)
-  }
-  return listTools(id)
-}
-
-export function runtimeError(id: string): string | null {
-  return runtimes.get(id)?.error ?? null
-}
-
-/**
- * T-380：已经跑起来的 Cordis 扩展数。
- *
- * `runtimes` 里也留着**加载失败**（`error != null`）的条目 —— 那是给面板显示原因的，
- * 它们没挂上 fiber、不持有活物，不该算活跃。
- * 反过来，`error == null` 但 `tools` 为空的（插件加载成了、只是没注册工具）**算**：
- * 容器与它的 fiber 确实在这个进程里跑着，杀进程就是把它卸了。
- */
-export function countActiveExtensions(): number {
-  let active = 0
-  for (const state of runtimes.values()) {
-    if (state.error === null) active += 1
-  }
-  return active
-}
-
-/** 已装载扩展的显示名（未装载则回 id）。 */
-export function runtimeName(id: string): string {
-  return runtimes.get(id)?.name ?? id
-}
-
-/** 枚举已安装的扩展 id（只读目录名，不碰清单）。 */
-export function installedExtensionIds(): string[] {
-  const root = extensionsRoot()
-  if (!existsSync(root)) return []
-  try {
-    return readdirSync(root, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-  } catch {
-    // 读不了目录 = 一个都没装，不是错误。
-    return []
-  }
-}
-
-/** sidecar 退出时统一收尾。 */
-export async function disposeAllExtensions(): Promise<void> {
-  for (const [id, state] of runtimes) {
-    for (const fiber of state.fibers.reverse()) {
-      try {
-        await fiber.dispose()
-      } catch {
-        // 同上：退出路径上不再制造二次异常。
-      }
-    }
-    disposePluginHttpRoutes(id)
-    runtimes.delete(id)
-  }
-}

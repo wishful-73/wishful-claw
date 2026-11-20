@@ -22,6 +22,7 @@ import { WISHFUL_CLAW_DISPLAY_NAME, WISHFUL_CLAW_DEV_DISPLAY_NAME } from '@share
 import { SessionItem, ProjectItem, sortProjects, sortSessions, readProjectSortMode, writeProjectSortMode, PROJECT_SORT_MODES, type ProjectSortMode } from './workspace-sidebar-items'
 import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
+import { SidebarPluginItems } from './sidebar-plugin-items'
 import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
 import { clampLeftSidebarWidth } from './right-panel-defs'
@@ -231,7 +232,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     },
     {
       key: 'plugins',
-      label: t('sidebar.pluginsLabel', { defaultValue: '插件' }),
+      label: t('sidebar.pluginsLabel', { defaultValue: 'DSH市场' }),
       icon: <Puzzle className="size-4 shrink-0" />,
       active: false,
       onClick: () => setPluginCenterOpen(true)
@@ -347,6 +348,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
             renderNavItem(item)
           )
         )}
+
+        {/* T-441：插件面板入口（dsh 的 `sidebar.panellist`）—— 没插件时渲染 null，不留位移 */}
+        <SidebarPluginItems />
 
         {/* Extensions dropdown (collapsible, hover-to-open) */}
         <DropdownMenu modal={false} open={extensionsOpen} onOpenChange={setExtensionsOpen}>

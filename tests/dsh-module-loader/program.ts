@@ -218,7 +218,9 @@ test('平台表：运行期补实现立刻生效（vendor 后到的场景）', (
 
 test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(dshSlotToOurSlot('conversation.chat.turnTail'), 'message.bubble.tail')
-  assert.equal(dshSlotToOurSlot('sidebar.panellist'), 'sidebar')
+  assert.equal(dshSlotToOurSlot('sidebar.panellist'), 'sidebar.item')
+  // T-441：`sidebar` 这个座位改成接 dsh 的 `sidebar`（整块接管），`sidebar.panellist` 让给侧栏项。
+  assert.equal(dshSlotToOurSlot('sidebar'), 'sidebar')
   // T-394 刀 A：`conversation.input.right` 已经开出来了，插件（resumeButton）真能落到座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.right'), 'composer.input.right')
   assert.equal(ourSlotToDshSlot('composer.input.right'), 'conversation.input.right')
@@ -228,11 +230,11 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
     'conversation.chat.turnTail',
     'conversation.input.left',
     'conversation.input.right',
+    'main',
     'plugins.bundle.config',
-    // T-396 加的座位，期望表当时没跟着改，ci:checks 从那时起红着。
-    'settings.general.item',
     'settings.section',
     'shell.overlay',
+    'sidebar',
     'sidebar.footer.action',
     'sidebar.panellist'
   ])
@@ -242,9 +244,9 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(dshSlotToOurSlot('plugins.bundle.config'), 'plugins.bundle.config')
   // T-393 刀 3：会话 ID 面板的座位。
   assert.equal(dshSlotToOurSlot('sidebar.footer.action'), 'sidebar.footer')
-  // T-396：设置页里的插件行，双向同名。
-  assert.equal(dshSlotToOurSlot('settings.general.item'), 'settings.general.item')
-  assert.equal(ourSlotToDshSlot('settings.general.item'), 'settings.general.item')
+  // T-431：`settings.general.item` 座已撤（插件设置行改走 `settings.section` 页签），
+  // 这里必须归零 —— 不然同一批开关又会有两个出口。
+  assert.equal(dshSlotToOurSlot('settings.general.item'), null)
 })
 
 test('未实现座位账本：去重、按插件销账、新出现才返回 true', () => {

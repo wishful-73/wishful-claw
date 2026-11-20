@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
+import { projectIntoProfile } from './install-projection'
 import {
   InvalidInstallSpecError,
   extensionIdForSpec,
@@ -348,7 +349,7 @@ export async function startInstall(
 
   publish(run, 'applying', '正在写入扩展清单', undefined, deps)
   try {
-    await writeExtensionManifest(run)
+    await writeExtensionManifest(run, deps)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     await rollback(run)
@@ -405,7 +406,7 @@ export function resolveClientEntry(pkg: Record<string, unknown>): string | undef
  * 只做**如实转写**：包怎么声明就怎么写，不猜、不补默认。
  * `dsh.client` / `dsh.bundle.patch` 原样记下，交给 T-390 / T-391 消费。
  */
-export async function writeExtensionManifest(run: Run): Promise<void> {
+export async function writeExtensionManifest(run: Run, deps: InstallDeps = defaultDeps): Promise<void> {
   const pkgPath = join(run.dir, 'node_modules', ...packageSegments(run))
   const pkgJsonPath = join(pkgPath, 'package.json')
   if (!existsSync(pkgJsonPath)) {
@@ -439,6 +440,17 @@ export async function writeExtensionManifest(run: Run): Promise<void> {
     source: { kind: run.spec.kind, spec: run.spec.spec }
   }
   await writeFile(join(run.dir, 'extension.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+
+  // T-438：装完投影到 profile 根（根 package.json + junction），否则市场判「什么都没装」。
+  const projection = await projectIntoProfile({
+    root: deps.extensionsRootDir(),
+    packagePath: pkgPath,
+    name,
+    version
+  })
+  if (projection.error !== undefined) {
+    logInfo('ipc', `extension-install 投影 profile 失败 ${run.extensionId}：${projection.error}`)
+  }
 }
 
 /**

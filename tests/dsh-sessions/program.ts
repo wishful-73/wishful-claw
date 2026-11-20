@@ -5,7 +5,8 @@
  *   1. 投影照 `SessionSummary` 的必填字段走，活动会话记 `retainedBy.mainView = 1`，其余为空；
  *   2. 空标题不写 `title` 键（dsh 语义：host 还没给标题 ≠ 标题是空串），但 `blank` 为真；
  *   3. 签名不变就不通知订阅者 —— 流式帧每帧都换引用，不能让插件跟着按帧重渲染；
- *   4. 最后一个订阅者退订时断开数据源（不能一直挂在 chat store 上）。
+ *   4. 最后一个订阅者退订时断开数据源（不能一直挂在 chat store 上）；
+ *   5. `scope(id)` 的形状成立 —— 它没功能，但**必须有**：插件在渲染路径上直接调且没 try/catch。
  */
 
 import assert from 'node:assert/strict'
@@ -137,6 +138,18 @@ test('退订到底才断开数据源，未退订的订阅者仍能收到', () =>
 
   offB()
   assert.equal(source.sourceSubscribers, 0, '最后一个退了就要断源，不能一直挂在 chat store 上')
+})
+
+test('scope(id)：身份对得上、get 恒 undefined（没有会话级服务，但形状不能缺）', () => {
+  const source = fakeSource({ sessions: [], activeSessionId: null })
+  const sessions = createDshSessions(source.input)
+
+  const actx = sessions.scope('s1')
+  assert.equal(actx.sessionId, 's1')
+  assert.equal(typeof actx.get, 'function', 'actx.get 是插件拿会话级服务的唯一入口')
+  assert.equal(actx.get('conversation'), undefined, '没有 conversation 服务就如实给 undefined，让插件走空分支')
+  assert.equal(sessions.scope('s2').sessionId, 's2')
+  assert.notEqual(sessions.scope('s1'), actx, '每次都是新的会话 ctx，不能把上一个会话的身份带出去')
 })
 
 let failed = 0

@@ -54,6 +54,11 @@ export { writeClipboard } from './clipboard'
 export { fileSizeText } from './file-size'
 export { focusWithoutRing } from './focus'
 export { pointerModality } from './input-modality'
+// 下面 5 条对齐 dsh 官方 `packages/client/ui-primitives/src/index.ts` 的导出面（T-427 步 2）。
+// 前面 vendor 时裁掉了，但 ui-dockkit 的 `TabMenu.tsx` 会 import `modalSelector` / `observeComposition`，
+// 不补就编译不过 —— 定义本来就在本目录里，这里只是开出口。
+export { observeComposition } from './keyboard-composition'
+export { closeTopModal, isBehindModal, modalSelector, useModalLayer } from './useModalLayer'
 
 export { SettingsForm } from './settings-form/SettingsForm'
 export { SettingsSecretField } from './settings-form/fields'

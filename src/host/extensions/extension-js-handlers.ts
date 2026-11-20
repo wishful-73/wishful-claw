@@ -12,15 +12,16 @@
  * 免得「面板列一个扩展」和「agent 发现能力」两处各写一份聚合逻辑然后漂。
  */
 
+import { ensureRuntime } from './extension-js-runtime'
 import {
   callTool,
-  ensureRuntime,
   installedExtensionIds,
   promptSections,
   reload,
   runtimeName
-} from './extension-js-runtime'
+} from './extension-runtime-query'
 import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
+import { sharedConnectionFetch, sharedVendorState } from './extension-vendor-services'
 
 /** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -68,7 +69,7 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     // 把三档状态一并回传，面板才能把「等依赖」和「真坏了」分开展示。
     const states: {
       extensionId: string
-      status: 'ready' | 'waiting' | 'failed'
+      status: 'ready' | 'waiting' | 'failed' | 'disabled'
       waitingFor: string[]
       error: string | null
     }[] = []
@@ -190,6 +191,9 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     if (!url) return { success: false, error: '缺 url' }
     const method = readString(record, 'method') || 'GET'
     const headers = asRecord(record.headers) as Record<string, string>
+    // T-435 刀 D：请求体按字串透传。市场的写操作（安装 / 启停 / 收藏）都是
+    // `POST + JSON body`，不传的话插件侧 `readJsonBody` 读到空体、`JSON.parse` 直接抛。
+    const body = typeof record.body === 'string' ? record.body : undefined
     let extensionId = readString(record, 'extensionId', 'id', 'extension')
 
     // 第一段就是扩展 id 的常见情况（包名 = 目录名）：先懒加载它，
@@ -202,11 +206,21 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     try {
       if (extensionId) {
         const state = await ensureRuntime(extensionId)
+        // T-448：被关掉的扩展不提供服务端半。回 503 而不是 404 ——
+        // 插件前端至少能看见「它没启用」，而不是「路由不存在」。
+        if (state.status === 'disabled') {
+          return {
+            success: false,
+            unavailable: true,
+            extensionId,
+            error: `扩展 ${extensionId} 未启用（设置 → 插件里打开开关）`
+          }
+        }
         if (state.error) {
           return { success: false, unavailable: true, extensionId, error: state.error }
         }
       }
-      const result = await dispatchPluginHttp({ extensionId, method, url, headers })
+      const result = await dispatchPluginHttp({ extensionId, method, url, headers, body })
       if (result.status === 404 && result.error === 'no-route') {
         return { success: true, extensionId: extensionId || null, notFound: true }
       }
@@ -225,5 +239,56 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
   },
 
   /** 诊断：哪些扩展注册了哪些路由（插件面板 / 探针用）。 */
-  'extension-js/routes': async () => ({ success: true, routes: listPluginHttpRoutes() })
+  'extension-js/routes': async () => ({
+    success: true,
+    routes: listPluginHttpRoutes(),
+    vendor: sharedVendorState()
+  }),
+
+  /**
+   * T-442：把渲染层插件发的 `fetch('/api/xxx')` 真正送到宿主。
+   *
+   * 参数是 **Web 语义**（url / method / headers / body），不是旧砦的 `webServer.register` 契约。
+   * 分发走 `connection` 的 `createSharedFetchHandler('/api')` —— 那条通道正是 dsh 插件
+   * `ctx.connection.fetch.register({ path:'/api/xxx', fetch })` 落的地方。
+   *
+   * 三种结局分开报，一个都不许伪装（与 `extension-js/http` 同口径）：
+   * - 命中 → `{ status, headers, body }`；二进制响应给 `bodyBase64`；
+   * - 没路由认领 → connection 自己回 404「not found」，原样传出去；
+   * - `connection` 没挂上 → `unavailable: true`，调用方回 503 人话。
+   */
+  'extension-js/fetch': async (params) => {
+    const record = asRecord(params)
+    const url = readString(record, 'url')
+    if (!url) return { success: false, error: '缺 url' }
+    const method = (readString(record, 'method') || 'GET').toUpperCase()
+    const headers = asRecord(record.headers) as Record<string, string>
+    const body = typeof record.body === 'string' ? record.body : undefined
+
+    const handler = sharedConnectionFetch()
+    if (!handler) {
+      return { success: false, unavailable: true, error: 'connection 服务没挂上（vendor 包缺失或未就绪）' }
+    }
+
+    try {
+      const init: RequestInit = { method, headers }
+      // GET / HEAD 带 body 会被 undici 直接抛，插件自己也不会这么调。
+      if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
+      const response = await handler(new Request(new URL(url, 'http://127.0.0.1'), init))
+      const contentType = response.headers.get('content-type') ?? ''
+      const bytes = Buffer.from(await response.arrayBuffer())
+      // 文本类直接给字串（插件 99% 是 JSON）；图片 / 附件给 base64，渲染层拼 data: URL。
+      const textual =
+        contentType === '' ||
+        /^(?:text\/|application\/(?:json|javascript|xml|x-www-form-urlencoded)|[\w.+-]+\/[\w.+-]*\+json)/i.test(contentType)
+      return {
+        success: response.ok,
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        ...(textual ? { body: bytes.toString('utf8') } : { bodyBase64: bytes.toString('base64') })
+      }
+    } catch (error) {
+      return { success: false, error: errorMessage(error) }
+    }
+  }
 }

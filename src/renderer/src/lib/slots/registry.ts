@@ -34,7 +34,15 @@ export interface SlotSpec {
  * 首轮四个座位（T-386 §2.2）。新增座位照这个格式追加，并把映射表同步进单据。
  */
 export const SLOTS = {
-  sidebar: { kind: 'single', dsh: 'sidebar.panellist', description: '左侧栏内容（整块接管）' },
+  /**
+   * 整块侧栏（我们自己的名字）。
+   *
+   * T-441：dsh 名从 `sidebar.panellist` 改成 `sidebar` —— 那个名字在 dsh 里是
+   * **侧栏里的面板项列表**（每个插件一项：图标 + 面板），不是整块侧栏。
+   * 名字占住它、语义不同，结果是插件以为自己插上了、其实整块侧栏被一个 16px 图标顶掉。
+   * 面板项请往 `sidebar.item` 注册。
+   */
+  sidebar: { kind: 'single', dsh: 'sidebar', description: '左侧栏内容（整块接管）' },
   'chat.frame': { kind: 'single', dsh: 'conversation', description: '聊天区外框' },
   'message.bubble.tail': {
     kind: 'list',
@@ -64,18 +72,14 @@ export const SLOTS = {
   },
   /** 设置页的一段（插件自己画卡片）。市场插件就把它的主面板挂在这里。 */
   'settings.section': { kind: 'list', dsh: 'settings.section', description: '设置页里的插件段落' },
-  /**
-   * 设置页「主题外观」里的一条（T-396）。
+  /*
+   * T-431：`settings.general.item`（dsh 的通用设置页插件行）**不再登记**。
    *
-   * dsh 的 `settings.general.item` 座：插件把自己的设置行（开关、下拉）插进通用设置页。
-   * 实测 `dsh-composer-ease` 就挂这儿 —— 座位不存在时它的 `slots.inject` 拿不到回调，
-   * 它自己 `mark('ok')`，用户那边什么也没有。
+   * 它原来是 T-396 为 `dsh-composer-ease` 这类「一行开关」插件开的，后来 T-429 给了插件
+   * 独立设置页签，同一批开关就分居两处。老大 11-20 裁定撤掉设置→外观那一处。
+   * 不保留「登记了但没出口」—— 插件 inject 拿到成功回调却永远看不见，是静默丢失；
+   * 删掉后走现成机制：`slot-seat.ts` 的 onUnimplementedSlot 记账 + 日志说一句。
    */
-  'settings.general.item': {
-    kind: 'list',
-    dsh: 'settings.general.item',
-    description: '通用设置页里的插件设置行'
-  },
   /** 插件自己的配置区（市场插件往里放 bundle 配置）。 */
   'plugins.bundle.config': {
     kind: 'list',
@@ -92,6 +96,30 @@ export const SLOTS = {
     kind: 'list',
     dsh: 'sidebar.footer.action',
     description: '左侧栏底部动作条'
+  },
+  /**
+   * T-441：侧栏面板项（dsh 的 `sidebar.panellist`）。
+   *
+   * 插件在这一座注册的是**一个图标按钮**（`{ name, id, order, label }` + 图标组件），
+   * 点了之后主区切到它在 `layout.main` 里注册的同名 `key`。
+   * 侧栏渲染成一行一个按钮，与内置导航项同款；`order` 只在同一个 `priority` 内生效。
+   */
+  'sidebar.item': {
+    kind: 'list',
+    dsh: 'sidebar.panellist',
+    description: '左侧栏面板项（插件图标 + 主区面板入口）'
+  },
+  /**
+   * T-441：主区面板（dsh 的 `main`）。
+   *
+   * dsh 的 `main` 是「按 key 选一个显示」：会话自己是 `key: 'conversation'`，
+   * 插件注册 `{ name: 'main', key: '<自己的 id>' }`，由侧栏 `sidebar.panellist` 的图标切过去。
+   * 目前没有激活的 key 时一律显示内置会话 —— 也就是「没插件时界面与以前一字不差」。
+   */
+  'layout.main': {
+    kind: 'list',
+    dsh: 'main',
+    description: '主区面板（按 key 切换，未选中时显示会话）'
   }
 } as const satisfies Record<string, SlotSpec>
 
@@ -103,15 +131,42 @@ export type SlotComponent = ComponentType<Record<string, unknown>>
 export interface SlotEntry {
   /** 座位内唯一（`<name>#<seq>`）。 */
   id: string
-  name: SlotName
+  /**
+   * 座位名：静态表里的（`SlotName`），或**父条目声明过的子座位名**（T-429）。
+   *
+   * dsh 插件会自己声明一层子座位（`settings.550c.anim.550c` 这类），行注册在子名上。
+   * 那些名字在运行期才知道，不可能进静态 `SLOTS`，所以这里放宽成 `string` ——
+   * **合法性由 `register` 校验**，不是由类型校验。
+   */
+  name: string
   /** 归属插件；内置界面是 `builtin`。 */
   pluginId: string
   /** T-401：插件清单里的名字（只用于界面文案，不参与归属判断）。 */
   pluginName?: string
+  /**
+   * T-441：dsh 注册签名里的 `key`（`main` 座靠它选面板；`sidebar.panellist` 用它配对）。
+   *
+   * 原样存不解释 —— 我们只在 `layout.main` 上读它做「选哪个面板」，别的座位不看也不校验。
+   */
+  key?: string
+  /**
+   * T-441：dsh 注册签名里的 `id`（面板标识）。
+   *
+   * `sidebar.panellist` 的项用 `id` 与 `main` 的 `key` 配对（image-workbench：侧栏 `id:'image-workbench'`、
+   * 主区 `key:'image-workbench'`），两个名字不同却必须对上 —— 所以分开存，不合并。
+   */
+  panelId?: string
   priority: number
   component: SlotComponent
   /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
   seq: number
+  /**
+   * T-429：插件在注册项里声明的**子座位**（dsh `slots.register({ children })` 原样收下）。
+   *
+   * 只存不解释：子座位名进 `childSeats()`，父组件在自己的渲染里用
+   * `props.renderSlot('settings.550c.anim.550c')` 取用。
+   */
+  children?: Record<string, unknown>
   /**
    * 渲染前现算的 props（T-393 刀 3）。
    *
@@ -130,7 +185,7 @@ export interface SlotEntry {
 }
 
 export interface SlotRegistration {
-  name: SlotName
+  name: string
   pluginId: string
   /** T-401：插件清单名，见 `SlotEntry.pluginName`。 */
   pluginName?: string
@@ -140,6 +195,12 @@ export interface SlotRegistration {
   composeProps?: () => Record<string, unknown>
   /** T-401：可选锚点名，见 `SlotEntry.title`。 */
   title?: string
+  /** T-441：dsh 的 `key`，见 `SlotEntry.key`。 */
+  key?: string
+  /** T-441：dsh 的 `id`（面板标识），见 `SlotEntry.panelId`。 */
+  panelId?: string
+  /** T-429：子座位声明，见 `SlotEntry.children`。 */
+  children?: Record<string, unknown>
 }
 
 export function isSlotName(name: string): name is SlotName {
@@ -177,7 +238,15 @@ export interface SlotRegistry {
   register(registration: SlotRegistration): () => void
   /** 撤掉某插件的全部注册项，返回撤了几条（卸载/崩溃统一走这里）。 */
   disposeByPlugin(pluginId: string): number
-  entries(name: SlotName): readonly SlotEntry[]
+  /** 按座位名取条目 —— 静态座位名与子座位名走同一条路。 */
+  entries(name: string): readonly SlotEntry[]
+  /**
+   * T-429：当前被某个条目声明过的子座位（名字 → 座位规格）。
+   *
+   * 只来自 `SlotEntry.children`；没有条目声明时为空。它在增删条目时会跟着变 ——
+   * 这就是「插件声明的座位晚于别人 inject」能补跑的依据。
+   */
+  childSeats(): ReadonlyMap<string, SlotSpec>
   subscribe(listener: () => void): () => void
   /** 单调递增的版本号 —— `useSyncExternalStore` 的快照只能是个稳定标量。 */
   version(): number
@@ -185,49 +254,99 @@ export interface SlotRegistry {
   reset(): void
 }
 
+/** 子座位声明里的 `kind`：只认 single / list，其余（keyed / chain）降为 list。 */
+function normalizeChildKind(raw: unknown): SlotKind {
+  return raw === 'single' ? 'single' : 'list'
+}
+
 export function createSlotRegistry(): SlotRegistry {
-  const entries = new Map<SlotName, SlotEntry[]>()
+  const entries = new Map<string, SlotEntry[]>()
   const listeners = new Set<() => void>()
   let seq = 0
   let revision = 0
+
+  /** T-429：子座位名 → 规格 + 声明者集合（最后一个声明者走了名字才算消失）。 */
+  const childDecls = new Map<string, { spec: SlotSpec; owners: Set<string> }>()
 
   const notify = (): void => {
     revision += 1
     for (const listener of [...listeners]) listener()
   }
 
-  const remove = (name: SlotName, id: string): boolean => {
+  /** 声明子座位。同名字被两个条目声明时保留先到者的 kind（后来者只加 owner）。 */
+  const declareChildren = (entry: SlotEntry): void => {
+    const declared = entry.children
+    if (!declared || typeof declared !== 'object') return
+    for (const [childName, decl] of Object.entries(declared)) {
+      if (typeof childName !== 'string' || childName.length === 0) continue
+      const existing = childDecls.get(childName)
+      if (existing !== undefined) {
+        existing.owners.add(entry.id)
+        continue
+      }
+      const rawKind = (decl as { kind?: unknown } | null)?.kind
+      childDecls.set(childName, {
+        spec: {
+          kind: normalizeChildKind(rawKind),
+          dsh: childName,
+          description: `插件声明的子座位（父条目 ${entry.name}）`
+        },
+        owners: new Set([entry.id])
+      })
+    }
+  }
+
+  const releaseChildren = (entry: SlotEntry): void => {
+    const declared = entry.children
+    if (!declared || typeof declared !== 'object') return
+    for (const childName of Object.keys(declared)) {
+      const existing = childDecls.get(childName)
+      if (existing === undefined) continue
+      existing.owners.delete(entry.id)
+      if (existing.owners.size === 0) childDecls.delete(childName)
+    }
+  }
+
+  const remove = (name: string, id: string): boolean => {
     const bucket = entries.get(name)
     if (!bucket) return false
     const index = bucket.findIndex((entry) => entry.id === id)
     if (index < 0) return false
-    bucket.splice(index, 1)
+    const [removed] = bucket.splice(index, 1)
+    if (removed) releaseChildren(removed)
     return true
   }
 
   return {
     register(registration) {
-      if (!isSlotName(registration.name)) {
-        // 座位名写错必须当场炸：静默忽略等于「插件装好了但什么都没出现」，最难查。
+      const name = registration.name
+      // 座位名写错必须当场炸：静默忽略等于「插件装好了但什么都没出现」，最难查。
+      // 合法集 = 静态 `SLOTS` ∪ 别人已经声明过的子座位。
+      if (typeof name !== 'string' || name.length === 0 || (!isSlotName(name) && !childDecls.has(name))) {
         throw new Error(
-          `未知座位 "${String(registration.name)}"。可用：${Object.keys(SLOTS).join(' / ')}`
+          `未知座位 "${String(name)}"。可用：${Object.keys(SLOTS).join(' / ')}` +
+            (childDecls.size > 0 ? `；已声明的子座位：${[...childDecls.keys()].join(' / ')}` : '')
         )
       }
       if (typeof registration.component !== 'function' && typeof registration.component !== 'object') {
-        throw new Error(`座位 "${registration.name}" 的 component 必须是 React 组件`)
+        throw new Error(`座位 "${name}" 的 component 必须是 React 组件`)
       }
       seq += 1
       const entry: SlotEntry = {
-        id: `${registration.name}#${seq}`,
-        name: registration.name,
+        id: `${name}#${seq}`,
+        name,
         pluginId: registration.pluginId,
         ...(registration.pluginName ? { pluginName: registration.pluginName } : {}),
         priority: registration.priority ?? 0,
         component: registration.component,
         seq,
+        ...(registration.key ? { key: registration.key } : {}),
+        ...(registration.panelId ? { panelId: registration.panelId } : {}),
         ...(registration.composeProps ? { composeProps: registration.composeProps } : {}),
-        ...(registration.title ? { title: registration.title } : {})
+        ...(registration.title ? { title: registration.title } : {}),
+        ...(registration.children ? { children: registration.children } : {})
       }
+      declareChildren(entry)
       const bucket = entries.get(entry.name) ?? []
       bucket.push(entry)
       entries.set(entry.name, bucket)
@@ -244,8 +363,13 @@ export function createSlotRegistry(): SlotRegistry {
     disposeByPlugin(pluginId) {
       let removed = 0
       for (const [name, bucket] of entries) {
-        const kept = bucket.filter((entry) => entry.pluginId !== pluginId)
-        removed += bucket.length - kept.length
+        const kept: SlotEntry[] = []
+        for (const entry of bucket) {
+          if (entry.pluginId === pluginId) {
+            releaseChildren(entry)
+            removed += 1
+          } else kept.push(entry)
+        }
         entries.set(name, kept)
       }
       if (removed > 0) notify()
@@ -254,6 +378,10 @@ export function createSlotRegistry(): SlotRegistry {
 
     entries(name) {
       return entries.get(name) ?? []
+    },
+
+    childSeats() {
+      return new Map([...childDecls].map(([childName, record]) => [childName, record.spec]))
     },
 
     subscribe(listener) {
@@ -269,6 +397,7 @@ export function createSlotRegistry(): SlotRegistry {
 
     reset() {
       entries.clear()
+      childDecls.clear()
       notify()
     }
   }

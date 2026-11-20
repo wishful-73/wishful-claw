@@ -161,8 +161,32 @@ export function createDshLocale(initial?: DshLocaleId): DshLocaleService {
 export interface DshLifecycleSeat {
   /** `ctx.effect(fn, label?)`：当场执行，返回值（函数或 `{dispose}`）记账。 */
   effect: (fn: () => unknown, label?: string) => () => void
-  /** `ctx.inject(names, cb)`：服务齐了才回调；返回可撤的 dispose（cordis 语义）。 */
-  inject: (names: readonly string[], callback: (scope: Record<string, unknown>) => unknown) => () => void
+  /** `ctx.inject(names, cb)`：服务齐了才回调；返回 cordis 的 fiber 形状（可调 + `.dispose()`）。 */
+  inject: (
+    names: readonly string[],
+    callback: (scope: Record<string, unknown>) => unknown
+  ) => DshInjectFiber
+}
+
+/**
+ * `ctx.inject(names, cb)` 的返回值。
+ *
+ * cordis 里它是个 **Fiber**（撤的是 `fiber.dispose()`，而且是异步的），不是 disposer 本身：
+ *
+ * ```js
+ * // dsh-composer-plus/client.js:13393
+ * // ctx.inject returns a Cordis fiber, not a disposer.
+ * const fiber = ctx.inject(deps, setup)
+ * return [() => fiber.dispose()]
+ * ```
+ *
+ * 而我们自己的记账（`trackDisposable`）和旧调用方收的是 `() => void`。所以做成
+ * 「**可调用 + 带 `dispose`**」：当函数调 = 当场撤（我们的旧语义），调 `.dispose()` = 同样的事但返回 Promise。
+ * 只给函数会让插件 `fiber.dispose is not a function` 整个判失败（T-451）。
+ */
+export interface DshInjectFiber {
+  (): void
+  dispose: () => Promise<void>
 }
 
 /**
@@ -184,6 +208,12 @@ export function createDshLifecycleSeat(options: {
     scope: Record<string, unknown>,
     names: readonly string[]
   ) => Record<string, unknown>
+  /**
+   * 服务表变化通知（T-435）。给了以后，`ctx.inject(names, cb)` 在缺服务时**不是白等**：
+   * 等其它插件 `provide` 上来再回调。cordis 的语义就是活的依赖图（`reflect.notify`），
+   * 市场插件那一串 `ctx.inject(['settingsScope'], …)` 靠的就是「晚到的服务也要能把我叫醒」。
+   */
+  onServiceChange?: (retry: () => void) => () => void
 }): DshLifecycleSeat {
   const asDispose = (value: unknown): (() => void) | null => {
     if (typeof value === 'function') return value as () => void
@@ -203,16 +233,38 @@ export function createDshLifecycleSeat(options: {
     },
 
     inject(names, callback) {
-      const scope: Record<string, unknown> = {}
-      for (const name of names) {
-        const value = options.resolve(name)
-        // 缺一个就整段不回调 —— 这是 cordis 的语义：插件自己会判断「装了没有」。
-        if (value === undefined) return (): void => undefined
-        scope[name] = value
+      /** 已回调过就不再回调：cordis 的 fiber 会在服务热替换时重跑，我们只保证首次就位。 */
+      let inner: (() => void) | null = null
+      let stopped = false
+      const attempt = (): void => {
+        if (stopped || inner !== null) return
+        const scope: Record<string, unknown> = {}
+        for (const name of names) {
+          const value = options.resolve(name)
+          // 缺一个就整段不回调 —— 这是 cordis 的语义：插件自己会判断「装了没有」。
+          if (value === undefined) return
+          scope[name] = value
+        }
+        const dispose = asDispose(callback(options.composeScope?.(scope, names) ?? scope))
+        if (dispose !== null) options.trackDisposable(dispose)
+        inner = dispose ?? ((): void => undefined)
       }
-      const dispose = asDispose(callback(options.composeScope?.(scope, names) ?? scope))
-      if (dispose !== null) options.trackDisposable(dispose)
-      return dispose ?? ((): void => undefined)
+      attempt()
+      // T-435：没齐就挂着，等别人 `provide` 上来（宿主没给订阅钩子时退化成「不唤醒」）。
+      const off = inner === null ? options.onServiceChange?.(attempt) : undefined
+      const dispose = (): void => {
+        stopped = true
+        off?.()
+        inner?.()
+        inner = null
+      }
+      // 形状见 `DshInjectFiber`：既能当 disposer 调，也能当 cordis fiber `await fiber.dispose()`。
+      return Object.assign(dispose, {
+        dispose: (): Promise<void> => {
+          dispose()
+          return Promise.resolve()
+        }
+      })
     }
   }
 }

@@ -36,6 +36,12 @@ import {
   type ThemeSeat
 } from './guard'
 import { createDshLifecycleSeat, type DshLifecycleSeat } from '../plugins/dsh-client-services'
+import {
+  disposeDshProvidedServices,
+  provideDshService,
+  resolveProvidedDshService,
+  subscribeDshProvided
+} from '../plugins/dsh-service-provide'
 import type { DshInputTriggersService } from '../plugins/dsh-input-triggers'
 
 export interface ClientPluginLoadInput {  /** 归属插件 id。求值、样式、主题层、日志全用它。 */
@@ -171,14 +177,30 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     plugin = legacy.plugin
   }
 
-  // 主题座位再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
-  const theme: ThemeSeat | undefined = input.theme
+  // 主题面再包一层：不管插件保不保存返回的 dispose，我们按插件 id 记账，卸载时统一撤。
+  //
+  // T-430：服务面（getTheme / setTheme / exportInspectTokens）与座位面（overrideTokens）
+  // 合成**同一个对象**递给插件 —— 插件改完主题后 `getTheme()` 必须能读到新快照，
+  // 两份状态各活一份就会变成「设了不生效」。服务从实时服务表现取，它不在时回落座位（隔离测试）。
+  const themeService = liveServices()['theme']
+  const themeBase: ThemeSeat | undefined =
+    themeService !== null && typeof themeService === 'object'
+      ? (themeService as ThemeSeat)
+      : input.theme
+  const theme: ThemeSeat | undefined = themeBase
     ? {
         overrideTokens: (source, tokens) => {
-          const dispose = input.theme?.overrideTokens(source, tokens)
+          const dispose = themeBase.overrideTokens(source, tokens)
           if (typeof dispose === 'function') themeDisposers.push(dispose as () => void)
           return dispose
-        }
+        },
+        ...(themeBase.getTheme === undefined ? {} : { getTheme: () => themeBase.getTheme?.() }),
+        ...(themeBase.setTheme === undefined
+          ? {}
+          : { setTheme: (id: string) => themeBase.setTheme?.(id) }),
+        ...(themeBase.exportInspectTokens === undefined
+          ? {}
+          : { exportInspectTokens: () => themeBase.exportInspectTokens?.() ?? [] })
       }
     : undefined
 
@@ -204,6 +226,13 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       onUnimplementedSlot: (dshSlotName) => {
         const isNew = unimplementedSlots.note(dshSlotName, pluginId)
         if (isNew) console.warn(`[dsh-slots] 座位未实现：${dshSlotName}（${pluginId} 要它）`)
+      },
+      /**
+       * T-429：那个座位后来被声明出来了（插件自己的 `children` 或另一个插件），
+       * 等着的 `inject` 补跑了 —— 把账销掉，否则面板里永远挂着一条假的「缺座位」。
+       */
+      onSlotResolved: (dshSlotName) => {
+        unimplementedSlots.resolve(dshSlotName)
       }
     })
 
@@ -251,8 +280,9 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     return wrappedInputTriggers
   }
 
-  const resolveService = (name: string): unknown => {
-    if (name === 'slots' || name === 'theme') return undefined
+  const resolveHostService = (name: string): unknown => {
+    // `slots` 只走座位（不带服务面）；`theme` 两者都有，T-430 起照服务表查。
+    if (name === 'slots') return undefined
     if (name === 'inputTriggers' || name.startsWith('inputTriggers.')) {
       const face = inputTriggersFace()
       if (face === undefined) return undefined
@@ -278,10 +308,22 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     return current
   }
 
+  /**
+   * 服务解析（T-435）：宿主自己那份优先，其次是**其他插件 `provide` 出来的**。
+   *
+   * 顺序不能反：`locale` / `theme` / `remote` 是供应侧，插件靠同名 provide 顶掉它
+   * 比登天还难排查（「主题怎么变了」）。反过来，插件提供的名字（`market`、`remote.<ns>`）
+   * 宿主表里本来就没有，所以先查宿主不会遮住任何东西。
+   */
+  const resolveService = (name: string): unknown => {
+    const fromHost = resolveHostService(name)
+    return fromHost === undefined ? resolveProvidedDshService(name) : fromHost
+  }
+
   const guardBase: GuardEnvironment = {
     pluginId,
     injected,
-    // 服务表只认宿主递进来的那份；`slots` / `theme` 不走这里（它们是座位，不是服务）。
+    // 服务表只认宿主递进来的那份；`slots` 不走这里（它是座位，不是服务）。
     resolve: resolveService,
     // 门面拒绝会当场抛，抱到上面那个 catch 里统一上报 —— 这里再报一次就会变成同一个错报两回。
     reportFailure: () => undefined,
@@ -289,6 +331,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     slots: slotSeat,
     allocatePriority: () => (priority += 1),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
+    // T-435：`ctx.provide` 的座位。重名冲突由服务表抛（点名两个插件），这里不吞错。
+    provide: (name, value, check) => provideDshService(pluginId, name, value, check),
     ledger
   }
 
@@ -302,6 +346,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     resolve: (name) =>
       name === 'slots' ? slotSeat : name === 'theme' ? theme : resolveService(name),
     trackDisposable: (dispose) => timerDisposers.push(dispose),
+    // T-435：别人 `provide` 上来时把挂着的 `ctx.inject` 叫醒（cordis 的活依赖图）。
+    onServiceChange: subscribeDshProvided,
     composeScope: (_scope, names) =>
       guardContext({
         ...guardBase,
@@ -332,6 +378,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       for (const dispose of inputTriggerDisposers.splice(0)) dispose()
       for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
+      // T-435：插件忘保存 `provide` 的 disposer 也不留账 —— 服务表按插件整张撤。
+      disposeDshProvidedServices(pluginId)
       input.styles.disposeAll(pluginId)
       disposePluginSlots(pluginId, slots)
       // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。

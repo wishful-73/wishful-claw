@@ -8,8 +8,14 @@
 //!
 //! ## 首次落盘必须马上发生
 //!
-//! `last_log = Instant::now() - LOG_INTERVAL` 让第一轮就落盘（启动画像必须有据可查）。
-//! **别改成 `Instant::now()`** —— 那会把首次落盘推到 5 分钟后，整个启动阶段一行 memory 日志都没有。
+//! `last_log: Option<Instant>` 初值 `None` = 「一次都没落过盘」= 已到期，第一轮就落盘
+//! （启动画像必须有据可查）。
+//!
+//! **别写成 `Instant::now() - LOG_INTERVAL`** —— `Instant` 在 Windows 上以**系统启动时刻**为基准，
+//! 开机不足 `LOG_INTERVAL`（5 分钟）时那次减法直接下溢 panic；release 是 `panic = "abort"`，
+//! 整个壳在启动第 8 秒闪退（2026-11-20 真机复现三次，T-450）。
+//!
+//! **也别改成 `Instant::now()`** —— 那会把首次落盘推到 5 分钟后，整个启动阶段一行 memory 日志都没有。
 
 use std::path::PathBuf;
 
@@ -102,6 +108,16 @@ pub(super) fn should_sample(panel_idle_ms: u64, since_log_ms: u64) -> bool {
     since_log_ms >= LOG_INTERVAL.as_millis() as u64 || panel_idle_ms < PANEL_WARM_MILLIS
 }
 
+/// 距上次落盘多少毫秒。`None` = 一次都没落过盘 → `u64::MAX`（等同「已到期」）。
+///
+/// 抽成纯函数是为了能测。这里**没有** `Instant - Duration`，所以不存在下溢
+/// （见文件头「首次落盘必须马上发生」）。
+pub(super) fn since_last_log_ms(last_log: Option<std::time::Instant>) -> u64 {
+    last_log
+        .map(|at| at.elapsed().as_millis() as u64)
+        .unwrap_or(u64::MAX)
+}
+
 /// 启动采样循环。面板活跃时 5 秒采一次，5 分钟必落一次盘（趋势用）。
 pub fn start_monitor(latest: std::sync::Arc<Latest>, worker: std::sync::Arc<Worker>, data_dir: PathBuf) {
     tauri::async_runtime::spawn(async move {
@@ -109,15 +125,15 @@ pub fn start_monitor(latest: std::sync::Arc<Latest>, worker: std::sync::Arc<Work
         tokio::time::sleep(FIRST_SAMPLE_DELAY).await;
 
         let mut ticker = tokio::time::interval(SAMPLE_INTERVAL);
-        // `now - LOG_INTERVAL` 让第一轮就落盘：启动画像必须有据可查。
-        // 注意这两个间隔是老代码里的写法，别改成 `Instant::now()` ——
-        // 那会把首次落盘推到 5 分钟后，整个启动阶段一行 memory 日志都没有。
-        let mut last_log = std::time::Instant::now() - LOG_INTERVAL;
+        // `None` = 一次都没落过盘，等同「已到期」：第一轮就落盘，启动画像必须有据可查。
+        // 别写成 `Instant::now() - LOG_INTERVAL`（开机不足 5 分钟会下溢 panic，T-450），
+        // 也别写成 `Instant::now()`（首次落盘会被推到 5 分钟后）。
+        let mut last_log: Option<std::time::Instant> = None;
 
         loop {
             ticker.tick().await;
 
-            let since_log_ms = last_log.elapsed().as_millis() as u64;
+            let since_log_ms = since_last_log_ms(last_log);
             // 无人看的时候不做无谓的全树枚举（见 Latest 的注释）
             if !should_sample(latest.panel_idle_ms(), since_log_ms) {
                 continue;
@@ -128,7 +144,7 @@ pub fn start_monitor(latest: std::sync::Arc<Latest>, worker: std::sync::Arc<Work
             // 到点才落盘（5 分钟），但采样是 5 秒 —— 面板读缓存，能看到近实时数据
             if since_log_ms >= LOG_INTERVAL.as_millis() as u64 {
                 emit_log(&snapshot, &data_dir);
-                last_log = std::time::Instant::now();
+                last_log = Some(std::time::Instant::now());
             }
 
             latest.store(snapshot);

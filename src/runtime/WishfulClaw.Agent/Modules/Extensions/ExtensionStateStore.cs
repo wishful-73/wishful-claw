@@ -92,7 +92,11 @@ public static partial class ExtensionManifestStore
 
                 seen.Add(id);
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                var extensionState = GetOrCreateState(state, id, manifest, enabled: false, now);
+                // T-448：缺状态条目时补成「已启用」，不再补成停用。
+                // 这个文件里只有「用户显式关过」才该是 false；缺条目的是以前装的 / 侧车装的，
+                // 宿主半也按「缺条目 = 启用」判。两边口径不一致一次，用户打开面板那一瞬
+                // 所有插件会被补成停用并写盘 —— 那是比「关了还在跑」更坏的事故。
+                var extensionState = GetOrCreateState(state, id, manifest, enabled: true, now);
                 if (!state.ContainsKey(id))
                 {
                     changed = true;

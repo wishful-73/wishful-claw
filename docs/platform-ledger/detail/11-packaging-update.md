@@ -22,6 +22,13 @@
 - 签名与公证是**外部依赖**（证书、账号、CI 机密），不是代码问题 —— 这也是「先 linux 后 mac」更划算的原因。
 - 安装流程本身有独立需求在改（检测历史安装、装到历史目录、去掉欢迎页与开始菜单），本台账不重复记。
 
+## 2026-11-20（t3-iter-9 收尾）：2.0.4 出包
+
+- 版本号 6 处同步到 `2.0.4`（`package.json` / `package-lock` 两处 / `Cargo.toml` / `Cargo.lock` / `tauri.conf.json` / `installer.nsi` 的 `VERSION` 与 `VERSIONWITHBUILD`）。
+- `scripts/check-version.mjs` 会连**前端产物** `src/tauri/dist-renderer` 里的 `app-version.ts` 一起核：
+  只改源码不改包时它会红在「五处 2.0.4 / 前端产物 2.0.3」—— **这是对的，别用 `--nsis-only` 绕过**，它跳过前端与 cargo。
+- 出包前先确认 `release/` 里的旧实例没在跑（否则归集拷贝 `EBUSY`）；`D:\tools\WishfulWork` 那份正式包不占 `release/`，可以同时开着出包。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。

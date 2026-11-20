@@ -10,13 +10,15 @@
  *
  *   ready   —— 能用，工具已经收割完了；
  *   waiting —— 依赖的服务还没到。**这是可恢复的**，服务一到 cordis 自己就把插件拉起来；
- *   failed  —— 真的坏了（模块不存在、语法错、装了个空的）。
+ *   failed  —— 真的坏了（模块不存在、语法错、装了个空的）；
+ *   disabled —— T-448：用户在设置里关掉了。**不是错误**，所以不进 `errors[]`，
+ *                它只是「不该被装载」—— 工具 / 路由 / 提示词片段 / 座位一个都不该占。
  *
  * 前两种在「当前工具数」上看一模一样（都是 0 个工具），只靠数量判会得出相反处置：
  * waiting 该去补依赖，failed 该去卸载重装。判错一次用户就白折腾一轮。
  */
 
-export type ExtensionRuntimeStatus = 'ready' | 'waiting' | 'failed'
+export type ExtensionRuntimeStatus = 'ready' | 'waiting' | 'failed' | 'disabled'
 
 /** cordis fiber 状态：0 = pending（inject 缺服务，等不到就不动），2 = 已生效（实测值）。 */
 export const FIBER_PENDING = 0
@@ -57,6 +59,8 @@ export function resolveRuntimeStatus(input: {
   toolCount: number
   /** T-407：只注册了 HTTP 路由、没有工具的 host 半，不算「装了没东西」。 */
   routeCount?: number
+  /** T-445：只有浏览器半的 UI 插件（dsh 里合法形态，T-425 已能真跑），同样不算「装了没东西」。 */
+  clientCount?: number
 }): { status: ExtensionRuntimeStatus; error: string | null } {
   if (input.failure) return { status: 'failed', error: input.failure }
   if (input.waitingFor.length > 0) {
@@ -66,10 +70,11 @@ export function resolveRuntimeStatus(input: {
       error: `插件 ${input.loadedPackages.join(', ')} 依赖未提供的服务：${waiting.join(', ')}（宿主只提供 ${input.provided.join('/')}）`
     }
   }
-  if (input.toolCount === 0 && (input.routeCount ?? 0) === 0) {
+  if (input.toolCount === 0 && (input.routeCount ?? 0) === 0 && (input.clientCount ?? 0) === 0) {
     return {
       status: 'failed',
-      error: `插件 ${input.loadedPackages.join(', ')} 加载成功但没注册任何工具`
+      // T-445：说清查过哪三面 —— 只说「没注册工具」会让 UI-only 插件看起来像坏了。
+      error: `插件 ${input.loadedPackages.join(', ')} 加载成功但没注册工具、路由，也没有浏览器半`
     }
   }
   return { status: 'ready', error: null }

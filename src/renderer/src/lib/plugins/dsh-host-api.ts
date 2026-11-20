@@ -228,6 +228,52 @@ function suiteRefOf(body: Record<string, unknown>): DshHostSuiteRef | null {
   return { sourceId, suiteId }
 }
 
+/** 已装扩展折成小写 id → enabled 的映射（overview 与 suite 同口径）。 */
+function installedMapOf(deps: DshHostApiDeps): Map<string, boolean> {
+  const installedMap = new Map<string, boolean>()
+  for (const extension of deps.installed()) {
+    // 同一个包名可能同时以 id 与 name 出现，enabled 以任一条为真算真
+    const key = extension.id.toLowerCase()
+    installedMap.set(key, (installedMap.get(key) ?? false) || extension.enabled)
+  }
+  return installedMap
+}
+
+/**
+ * 套件详情：能打开、能看状态，**内容块一律空**。
+ *
+ * 我们没扫过套件里的 skills/commands/mcp，硬造条目比空着更坏（面板会显示一个并不存在的能力）。
+ * 空列表 + count 0 会让面板把这些块整段省掉，这是诚实的「还没扫」而不是「这个套件是空的」。
+ */
+function suiteDetailOf(card: SuiteCard): Record<string, unknown> {
+  return {
+    sourceId: card.sourceId,
+    suiteId: card.suiteId,
+    name: card.name,
+    description: card.description ?? null,
+    translatedDescription: null,
+    layout: card.layout,
+    author: null,
+    updatedAt: null,
+    // 面板的判据是 `=== null` 才不渲染版本标签；缺字段（undefined）会当场画出「vundefined」（真机抓到的）
+    version: null,
+    // 装到哪：我们不知道自己「装到哪」之外的语义，不装就是空。缺字段会让 hero 行画出 "undefined"
+    root: '',
+    installed: card.installed,
+    enabled: card.enabled,
+    mcpServers: [],
+    mcpOverrides: {},
+    mcpErrors: [],
+    skills: [],
+    commands: [],
+    agents: [],
+    hooks: { count: 0, entries: [] },
+    lsp: { servers: [], raw: [] },
+    errors: [],
+    translationPending: 0
+  }
+}
+
 /**
  * 造宿主路由的处理器（期 1 三条只读 + 期 2 五条写入）。
  *
@@ -241,12 +287,7 @@ export function createDshHostHandlers(deps: DshHostApiDeps): DshHostRouteHandler
       if (url.pathname !== '/api/agent-plugins/overview') return undefined
       try {
         const catalog = await deps.catalog()
-        const installedMap = new Map<string, boolean>()
-        for (const extension of deps.installed()) {
-          // 同一个包名可能同时以 id 与 name 出现，enabled 以任一条为真算真
-          const key = extension.id.toLowerCase()
-          installedMap.set(key, (installedMap.get(key) ?? false) || extension.enabled)
-        }
+        const installedMap = installedMapOf(deps)
         const suites = catalog.items.map((item) => suiteCardOf(item, DEFAULT_SOURCE_ID, installedMap))
         return jsonResponse(200, {
           sources: [
@@ -276,6 +317,21 @@ export function createDshHostHandlers(deps: DshHostApiDeps): DshHostRouteHandler
     ({ url }) => {
       if (url.pathname !== '/api/agent-plugins/tab-layout') return undefined
       return jsonResponse(200, readLayout())
+    },
+    async ({ url }) => {
+      if (url.pathname !== '/api/agent-plugins/suite') return undefined
+      const suiteId = (url.searchParams.get('suiteId') ?? '').trim()
+      if (!suiteId) return jsonResponse(400, { error: 'suite 缺 suiteId' })
+      try {
+        const catalog = await deps.catalog()
+        const item = catalog.items.find((entry) => entry.id === suiteId)
+        if (!item) return jsonResponse(404, { error: `市场目录里没有「${suiteId}」` })
+        const sourceId = (url.searchParams.get('sourceId') ?? '').trim() || DEFAULT_SOURCE_ID
+        return jsonResponse(200, suiteDetailOf(suiteCardOf(item, sourceId, installedMapOf(deps))))
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        return jsonResponse(502, { error: `市场目录拉不到：${reason}` })
+      }
     },
     ({ url }) => {
       if (url.pathname !== '/api/agent-plugins/progress') return undefined

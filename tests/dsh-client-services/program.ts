@@ -4,7 +4,9 @@
  * 钉的是**插件真会碰到的三处**（不是我们想象的接口）：
  *   1. `ctx.locale.register(ns, { zh, en })` + `ctx.locale.bind(ns)` → 回退链与 `{name}` 替换；
  *   2. `ctx.effect(fn, label)` → 跑一次就够，返回的 dispose 必须被宿主记账（卸载时撤得掉）；
- *   3. `ctx.inject(names, cb)` → 服务缺一个就整段不回调（市场插件靠这个决定哪些栏画不画）。
+ *   3. `ctx.inject(names, cb)` → 服务缺一个就整段不回调（市场插件靠这个决定哪些栏画不画）；
+ *   4. `ctx.inject` 的**返回值是 cordis fiber 形状**（能调、也能 `.dispose()`）—— 只给函数会让
+ *      `dsh-composer-plus` 报 `fiber.dispose is not a function` 整插件判失败（T-451）。
  *
  * 三处里任何一处语义走偏，表现都是「市场装上了、界面出来了、点不动」——
  * 最难查的一类，所以用单测钉死。
@@ -111,6 +113,23 @@ test('inject：服务齐了才回调，缺一个就整段跳过', () => {
     assert.deepEqual(scope, { sessions: { id: 's' } })
   })
   assert.equal(called, 1)
+})
+
+test('inject：返回值是 cordis fiber 形状（能当 disposer 调，也有 .dispose()）', () => {
+  const seat = createDshLifecycleSeat({
+    resolve: (name) => (name === 'sessions' ? { id: 's' } : undefined),
+    trackDisposable: () => undefined
+  })
+  const fiber = seat.inject(['sessions'], () => undefined)
+  assert.equal(typeof fiber, 'function', '我们的记账与旧调用方收的是 () => void')
+  assert.equal(
+    typeof fiber.dispose,
+    'function',
+    'dsh-composer-plus 明写「ctx.inject returns a Cordis fiber, not a disposer」并直接 fiber.dispose()'
+  )
+  fiber()
+  const settled = fiber.dispose()
+  assert.equal(typeof (settled as Promise<void>).then, 'function', 'cordis 的 dispose 是异步的，得返回 Promise')
 })
 
 test('primitives：市场插件的准入五件套必须是真组件，不能是占位', () => {

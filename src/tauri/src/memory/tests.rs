@@ -1,5 +1,5 @@
     use super::*;
-    use super::monitor::{should_sample, PANEL_WARM_MILLIS};
+    use super::monitor::{should_sample, since_last_log_ms, PANEL_WARM_MILLIS};
     use super::tree::classify;
 
     fn cmd(line: &str) -> Vec<String> {
@@ -67,8 +67,23 @@
         assert!(should_sample(u64::MAX, log_interval * 3));
     }
 
+    /// 首轮必落盘：`last_log` 的初值是 `None`，不是 `Instant::now() - LOG_INTERVAL`。
+    ///
+    /// 反例（T-450）：那行加法在**开机不足 5 分钟**时下溢 panic —— Windows 的 `Instant`
+    /// 以系统启动时刻为基准，而 release 是 `panic = "abort"`，整个壳在启动第 8 秒闪退。
+    #[test]
+    fn never_logged_counts_as_due() {
+        // 一次都没落过盘 → 当作"很久以前"，首轮就采、就落盘
+        assert_eq!(since_last_log_ms(None), u64::MAX);
+        assert!(should_sample(u64::MAX, since_last_log_ms(None)));
+
+        // 刚落过盘 → 远没到点（只要 `Instant::elapsed` 不倒退，这条就不会压在边界上）
+        let just_now = since_last_log_ms(Some(std::time::Instant::now()));
+        assert!(just_now < LOG_INTERVAL.as_millis() as u64);
+    }
+
     /// 从未被读过 = 面板没开过，返回 `u64::MAX` 保证首次一定走「不采」分支
-    /// （首轮由 `last_log = now - LOG_INTERVAL` 触发落盘，不依赖这里）。
+    /// （首轮由 `last_log = None` → `since_last_log_ms = u64::MAX` 触发落盘，不依赖这里）。
     #[test]
     fn never_read_panel_is_treated_as_ancient() {
         let latest = Latest::new();

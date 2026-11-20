@@ -153,7 +153,7 @@ test('句柄形状：runPlugin 同步返回 { stdout, stderr, done, cancel }，�
     assert.ok(!(handle instanceof Promise), 'runPlugin 不许返回 Promise：市场要接流')
     assert.equal(typeof (handle as { stdout?: { on?: unknown } }).stdout?.on, 'function', 'stdout 必须是能 .on() 的流')
     assert.equal(typeof (handle as { stderr?: { on?: unknown } }).stderr?.on, 'function', 'stderr 必须是能 .on() 的流')
-    assert.equal(typeof (handle as { done?: unknown }).done?.then, 'function', 'done 必须是 thenable')
+    assert.equal(typeof (handle as { done?: { then?: unknown } }).done?.then, 'function', 'done 必须是 thenable')
     assert.equal(typeof (handle as { cancel?: unknown }).cancel, 'function', 'cancel 必须能让用户点取消')
     // 开了就得收：install-runner 是全局单任务，留一个在跑会把后面的用例全拒掉。
     handle.cancel()

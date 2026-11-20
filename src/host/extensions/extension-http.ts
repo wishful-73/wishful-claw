@@ -29,7 +29,7 @@
  * 卸载 / 重载时按 id 一把清掉，不留孤儿 handler 指向已 dispose 的容器闭包。
  */
 
-import { logInfo } from '../lib/logger'
+import { logError, logInfo } from '../lib/logger'
 
 /** dsh 的 `webServer.register` 入参（只认这两类 kind，与上游一致）。 */
 export interface PluginHttpRoute {
@@ -221,6 +221,12 @@ async function runHandler(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    // T-435：插件 handler 抛错时**必须**带上 stack。
+    // 市场把错误吞成一句 `route error: Cannot read properties of undefined (reading 'on')`
+    // 写进自己的 log.ndjson，只有一行 message 根本定位不到是哪个分支；
+    // 宿主管道这边若是也只剩 message，这轮「安装按钮点了没反应」就只能盲猜。
+    const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : ''
+    logError('main', `[extension] 插件路由 ${route.path} 抛错：${message}\n${stack}`)
     return {
       status: 500,
       headers: { 'content-type': 'application/json; charset=utf-8' },

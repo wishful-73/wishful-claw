@@ -5,6 +5,50 @@
 
 ---
 
+## 09:2x T-423 宿主契约坐实：不是市场协议错，是 `loader` 服务压根不存在
+
+老大 08:33 一句「本身我们就是想接 dsh 的宿主服务契约的」，把上一轮的错处点穿了。
+拆 `dshmarket@1.73.23` 的 host 半（`lib/index.js`）第 4 行：
+
+```js
+ctx.inject(['webServer', 'loader'], (hostCtx) => { … })
+```
+
+而 `HOST_PROVIDED_SERVICES`（`extension-service-stubs.ts`）= `tools / sessionProjections /
+systemPrompt / webServer / commands (+ skills)` —— **没有 `loader`**。cordis 的 `inject` 是两个服务
+齐备才回调，所以市场插件就算装进来、node 半 import 也成功，它那句 `apply` 永远不会执行。
+
+⇒ 「装进来了但不画」的根因不在市场页版式，在这里。前面把力气花在「让自制页展示 12k 条」上，
+是把宿主契约当成了市场协议。
+
+**反过来核：这些包能不能装？能，而且干净得意外。** 逐包 `npm view`：
+
+| 包 | npm | `0.2.0-rc.1` | 运行时 deps |
+|---|---|---|---|
+| `cordis-plugin-loader` | **1.1.0** | —（独立版本线） | cosmokit / schemastery |
+| `dsh-client-modules` | 0.0.1-rc.1 | ✅ 有 | **0** |
+| `dsh-host-webserver` | 0.0.1-rc.1 | ✅ 有 | negotiator / compression |
+| `dsh-cordis-client-runner` | 0.0.1-rc.3 | ✅ 有 | **0** |
+
+`cordis-plugin-loader@1.1.0` 的 peer 就是 `@deepseek-ai/cordis ~4.1.0`，我们装的是 `^4.1.0` ——
+**版本本来就对得上**。不需要 vendor 源码树。
+
+**两个附带真相**：
+
+1. `Loader extends EntryTree`，`ctx.loader` 是活的插件树（`entries()` / `await()` / `commit()`），
+   不是桩；dsh 源码里 `ctx.provide('loader', …)` 只出现在测试替身。
+2. `cordis-client-runner` 的 node 半边 `src/index.ts` **全文只有一句空 `apply()`** ——
+   真本事在 `exports["./client"]`，靠 `package.json` 的 `dsh.client` 声明被 `dsh-client-modules`
+   扫到。我们手写的 `__ModuleLoader__` 只对了一半（消费端对、发现/排序/下发缺）。
+
+**登记 T-423**：三件套换官方包 + 3 条待决策（cordis peer 收敛 / 弱 HTTP 兼容层 / 自制市场页去留）。
+`plan.md` 同步：新增 §2.6，刀序 **T-423 插到 8**，原 8/9/10 顺延 9/10/11，§三 主线重写，§五 补决策 7/8/9。
+
+**没做**：没装任何包、没改任何代码 —— 这一轮只把账坐实。装包会动 `package.json` 与 lock，
+等决策 7 定了再动。
+
+---
+
 ## 08:5x 市场源纠偏：账先摊开，再登记 T-420/T-421/T-422
 
 老大一句「dsh插件市场是不是找错了呀」，核完是**真找错了**，而且错得比路径写歪严重得多。

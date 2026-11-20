@@ -240,7 +240,7 @@ cherry-pick 主仓提交时：
 | 文件 | 已做的事 |
 |---|---|
 | `docs/dev-workflow.md` | 文件头加一段「本仓编号规则不同，`v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 按此替换」 |
-| `docs/archive/main-repo/release-workflow.md` | 文件头加「本仓不适用本文档」（它是 `v1.0.x` 对外发布的唯一权威，含官网、下载区、更新源，本仓没有这些设施） |
+| `docs/archive/main-repo/release-workflow.md` | 文件头加「本仓只沿用骨架、不做对外发布」（它是 `v1.0.x` 对外发布的唯一权威，含官网、下载区、更新源，本仓没有这些设施） |
 | `docs/PROGRESS.md` | 新增 `## t3 迭代（本仓）` 表，置于 v1 / v2 / v3 三表之前；三表标注为「主仓历史，本仓不再续写」 |
 | `AGENTS.md` | 「迭代开工」之前新增「迭代与需求编号（本仓专用）」一节：对照表 + 三条硬规则 |
 | `README.md` | 沿革表加一行 |
@@ -256,7 +256,7 @@ cherry-pick 主仓提交时：
 | 主仓文档 | 本仓是否适用 | 说明 |
 |---|---|---|
 | `docs/dev-workflow.md` | **适用**（编号部分除外） | 六阶段、提交节奏、分支策略、文档组织全部照用 |
-| `docs/archive/main-repo/release-workflow.md` | **不适用** | 主仓对外发布流程（含官网下载目录 / GitHub Release）。本仓不发布，产物只出 `release/`，口径见 `AGENTS.md`「迭代收尾与发布（本仓）」 |
+| `docs/archive/main-repo/release-workflow.md` | **部分适用** | 沿用骨架：§二 版本规则 / §三 收尾 git 步骤 / §4.1 打包安装包 / §五 进度文档 / §七 清理产物。**不执行**对外动作（官网下载目录 / GitHub Release / 线上核验）。发布流程照走，产物只出 `release/`，口径见 `AGENTS.md`「迭代收尾与发布（本仓）」 |
 | `AGENTS.md` | **适用** | 分层约定、AOT 规范、大文件拆分等硬规则照用 |
 | `docs/plans/iter-v3-*` | **只读归档** | 主仓历史，不续写、不改编号 |
 

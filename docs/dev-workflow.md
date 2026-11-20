@@ -6,7 +6,7 @@
 > **⚠️ 本仓（wishful-work）的编号规则不同**：迭代 `t3-iter-{M}`、需求 `T-{NNN}`（**固定三位补零，从 `T-001` 起**）。
 > 本文所有 `v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 请按此替换，其余流程照用。权威见 `docs/iteration-naming.md`。
 > 分支 **`dev/t3-iter-{M}`**、迭代目录 **`docs/plans/t3-iter-{M}/`**、进度 **`docs/progress/t3-iter-{M}.md`** —— 三处同名，只差一层 `dev/`（2026-11-09 定型）。
-> 收尾 tag 用 **`work-{描述}-{YYYYMMDD}`**，不用主仓的 `v1.0.{N}`；打包只出 `release/`，**不往官网 / GitHub Release 发**（见 `AGENTS.md`「迭代收尾与发布（本仓）」）。
+> 收尾 tag 用 **`work-{描述}-{YYYYMMDD}`**，不用主仓的 `v1.0.{N}`；发布流程照走（升版本号 → 出包归档 `release/` → 合并 + tag → 推送），**只是不往官网 / GitHub Release 发**（见 `AGENTS.md`「迭代收尾与发布（本仓）」）。
 
 ---
 

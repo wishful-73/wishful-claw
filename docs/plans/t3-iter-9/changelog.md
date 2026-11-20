@@ -5,6 +5,63 @@
 
 ---
 
+## 11:52 T-433 落地：门面反射键放行 —— 插件中心弹窗不再「点不动」
+
+### 一、现象（老大报的：「切换不动」）
+
+dev 壳里点左侧「插件」，弹窗打开后：点「已安装」页签高亮不动、点 ✕ 关不掉、弹窗内所有按钮全无反应。
+不是页签逻辑写错，是**整块弹窗的 React 交互都死了**。
+
+排查排除了三层假象：
+1. 真实鼠标事件（`Input.dispatchMouseEvent`）命中按钮 —— `elementFromPoint` 就是按钮本身，没被遮挡；
+2. 事件路径完整 —— `document-capture → button-self → body-bubble` 三处都收到，没人 `stopPropagation`；
+3. DOM 不是孤儿 —— 从 `#root` 的 `FiberRoot.current` 遍历能找到同一个节点（`sameAsPage: true`）；
+4. 但 `MutationObserver` 记到 **0 次变更**，连直调 `hook.queue.dispatch('installed')` 都不重渲染 ⇒ 更新提交不进去。
+
+### 二、根因（console 实据）
+
+打开 `Runtime.consoleAPICalled` 抓到的关键一行：
+
+```
+[exception] Error: [plugin:dshmarket] ctx.theme.$$typeof 不在主题面里。
+    at reject (src/lib/extensions/guard.ts:7:17)
+    at Object.get (src/lib/extensions/guard.ts:45:18)
+    at addValueToProperties (react-dom_client.js)
+    at addObjectToProperties (react-dom_client.js)
+    at logComponentEffect (react-dom_client.js)
+```
+
+插件的 `useEffect` 把 `ctx.theme` 当依赖丢进去，React 19 dev 的 `logComponentEffect` 会**反射对象键**
+（`$$typeof` / `then` / `toJSON` …）来拼日志；而 `guardedTheme` 的 `get` 对任何非服务成员一律 `reject()` 抛错。
+抛错落在 commit 阶段 ⇒ 整棵子树后续更新被打断 ⇒ 表现就是「点什么都不动，控制台只有一行主题面报错」。
+
+### 三、改了什么
+
+- `src/renderer/src/lib/extensions/guard.ts`：新增 `REFLECTED_KEYS`（`$$typeof`/`then`/`toJSON`/`toString`/
+  `valueOf`/`constructor`/`nodeType`/`length`/`name`/`inspect`）；`guardedTheme` 与 `ctx` 本体的 `get` 对
+  **symbol 或反射键**走 `Reflect.get`（有就真值、没有就 `undefined`），**不抛**。
+- 其余未声明/未实现键**照旧抛** —— T-385 的 API 纪律不回退（`ctx.theme.whatever` 仍报「不在主题面里」）。
+- `tests/dsh-theme/program.ts`：+7 条断言（反射键不抛 / `then` 为 undefined / `toString` 照常 / 业务键仍抛）。
+
+### 四、真机验证（dev 壳 2.0.3，CDP 9334）
+
+`location.reload()` 后重点「插件」→ 真实鼠标点「已安装」：
+
+- 页签高亮：`已安装:true / 市场:false`（此前恒为 `已安装:false / 市场:true`）；
+- 面板：installed 区去掉 `hidden`，market 区变 `hidden`（真切换）；
+- 控制台**不再**出现 `ctx.theme.$$typeof 不在主题面里`。
+
+### 五、连带暴露（本刀不修，另立单）
+
+市场插件自身在页面里 `Maximum update depth exceeded`（`getSnapshot should be cached` 那条告警的后果），
+被我们的兜底面板接住 —— 属 T-386 遗留，不在本刀范围。
+
+### 六、门禁
+
+`npm run ci:checks` = **109/109 通过**。
+
+---
+
 ## 11:16 真机验收：T-430 / T-431 / T-432 三刀一起过（dev 壳 2.0.3，CDP 9334）
 
 三刀已分三次提交（不 push），真机一次性连着验：

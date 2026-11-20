@@ -171,11 +171,36 @@ function guardedService(env: GuardEnvironment, service: object, name: string): u
  */
 const THEME_SERVICE_MEMBERS = new Set(['getTheme', 'setTheme', 'exportInspectTokens'])
 
+/**
+ * 反射键：**不是服务成员**，是 React / 引擎摸对象时会顺手读的那几个。
+ *
+ * T-433 的真凶：插件把 `ctx.theme` 丢进 `useEffect` 依赖，React 19 dev 的
+ * `logComponentEffect` → `addObjectToProperties` 会反射 `$$typeof` 这类键来拼日志；
+ * 门面当时一律 `reject()` 抛错，异常落在 commit 阶段，把整棵子树后续更新打断 ——
+ * 表现就是「插件中心弹窗点什么都不动」，控制台里只有一行 `ctx.theme.$$typeof 不在主题面里`。
+ *
+ * 所以这几个键返回**真值或 undefined**，不抛。`then` 尤其要紧：抛错会让 `await ctx` 直接炸。
+ */
+const REFLECTED_KEYS = new Set([
+  '$$typeof',
+  'then',
+  'toJSON',
+  'toString',
+  'valueOf',
+  'constructor',
+  'nodeType',
+  'length',
+  'name',
+  'inspect'
+])
+
 function guardedTheme(env: GuardEnvironment, theme: ThemeSeat): unknown {
   return new Proxy(theme, {
     get(target, prop) {
+      // 反射键（含 symbol）放行：抛在这里会打断插件的 commit（T-433）。
+      if (typeof prop !== 'string' || REFLECTED_KEYS.has(prop)) return Reflect.get(target, prop, target)
       if (prop !== 'overrideTokens') {
-        if (typeof prop !== 'string' || !THEME_SERVICE_MEMBERS.has(prop)) {
+        if (!THEME_SERVICE_MEMBERS.has(prop)) {
           return reject(
             env,
             `ctx.theme.${String(prop)} 不在主题面里。可用：overrideTokens / getTheme / setTheme / exportInspectTokens。`
@@ -283,6 +308,8 @@ export function guardContext(env: GuardEnvironment): GuardedContext {
     get(_target, prop) {
       if (prop === 'get') return (name: string): unknown => readService(name, false)
       if (typeof prop !== 'string') return undefined
+      // 与 `guardedTheme` 同一口径：`ctx.$$typeof` / `ctx.then` 是反射，不是服务名（T-433）。
+      if (REFLECTED_KEYS.has(prop)) return undefined
       if (UNWIRED_VERBS.has(prop)) {
         return (): never =>
           reject(

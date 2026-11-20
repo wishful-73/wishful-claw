@@ -221,6 +221,17 @@ function fresh(): void {
   const message = throws(() => (ctx.theme as { exposeMe: unknown }).exposeMe, '未实现成员应当抛')
   eq(message.includes('ctx.theme.exposeMe'), true, '报错点名那个成员')
   eq(failures.length > 0, true, '拒绝上报到账本')
+
+  // T-433：反射键不抛 —— React 19 dev 的 logComponentEffect 会摸这些键，
+  // 抛在 commit 阶段会把整棵子树更新打断（弹窗点不动的真凶）。
+  const reflected = ctx.theme as Record<string, unknown>
+  eq(reflected['$$typeof'], undefined, 'ctx.theme.$$typeof 返回 undefined 而不是抛')
+  eq(reflected.then, undefined, 'ctx.theme.then 返回 undefined（否则 await ctx.theme 会炸）')
+  eq(typeof reflected.toString, 'function', 'toString 照常可读，不拦')
+  eq((ctx as Record<string, unknown>)['$$typeof'], undefined, 'ctx.$$typeof 同样不抛')
+  eq((ctx as Record<string, unknown>).then, undefined, 'ctx.then 返回 undefined')
+  const business = throws(() => (ctx.theme as { whatever: unknown }).whatever, '业务键仍抛（纪律不回退）')
+  eq(business.includes('不在主题面里'), true, '业务键报错文案保持不变')
 }
 
 // ── 6. 门面：ctx.on 名单内真接线，名单外能装不会响 ────────────────────

@@ -106,8 +106,8 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 |---|---|---|
 | `webServer` | `register({kind,path,handler})` | **已有**（T-407 刀 1，形状本就照 dsh 做的） |
 | `loader` | `entries()`，只读，零写操作 | 缺 → T-423 |
-| `desktopProfiles` | `.current` → `{name,dir}`；`.pluginActivation` 可选 | ❌ **作废**：我们跑的市场插件不查它（见 §4.2 与 T-426 裁定） |
-| `desktopPnpm` | `.runPlugin(args,cwd,signal)`、`.list()` | ❌ **作废**：同上，零命中 |
+| `desktopProfiles` | `.current` → `{name,dir}`；`.pluginActivation` 可选 | 缺 → T-426（官方 `dshmarket` 契约） |
+| `desktopPnpm` | `.runPlugin(args,cwd,signal)`、`.list()` | 缺 → T-426（官方 `dshmarket` 契约） |
 
 `settings` / `desktopPnpm.runExternalMarketPluginInstall` 全是可选（源码均特性探测，缺少就不回调）。
 
@@ -121,8 +121,8 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 |---|---|---|
 | [T-423](requirements/T-423.md) | 宿主服务 `loader`：只读 `entries()` 视图 | 市场的 host 半被叫醒了 |
 | [T-424](requirements/T-424.md) | 客户端发现与图生成：扫 `dsh.client` → `WebBootGraph` | 图算得出来、排序对 |
-| [T-425](requirements/T-425.md) | ~~客户端下发与执行~~ → **收窄为现状记账**：链路已存在，5/5 装成功 | 不再新建路由/引导器 |
-| [T-426](requirements/T-426.md) | ~~第三方壳契约~~ → **❌ 作废**：目标包认错（`dshmarket` ≠ `dsh-agent-plugins-market`） | 零代码 |
+| [T-425](requirements/T-425.md) | 客户端下发与执行 → **收窄为现状记账**：链路已存在，实测零失败 | 不再新建路由/引导器 |
+| [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 官方市场点安装真的能装 |
 
 **已具备、不需要重做的**（本次一并核过，防止再被当成缺口）：
 
@@ -153,8 +153,8 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 |---|---|---|
 | `loader.entries()` | T-423 | 读我们自己的扩展清单，只读视图 |
 | `dsh.client` 发现与排序 | T-424 | 我们自己的图生成器（纯函数） |
-| 图的下发与执行 | T-425 收窄 | **已有**（`startClientPluginLoading` → `client-plugin-loader`），实测 5/5 装成功 |
-| `desktopProfiles` / `desktopPnpm` | T-426 作废 | **不需要**：`dsh-agent-plugins-market@0.15.3` 全文零命中 |
+| 图的下发与执行 | T-425 收窄 | **已有**（`startClientPluginLoading` → `client-plugin-loader`），实测零失败 |
+| `desktopProfiles` / `desktopPnpm` | T-426 | 指向我们的扩展目录 + 包一层 `install-runner` |
 
 四刀之后的顺序理由不变：T-392 期 3 不落，市场插件的 mcp / 模型页永远是空的；T-390 的 ctx 门面不补，
 装进来的 ui 插件只画不干活；T-407 刀 3 不落，插件自己的 `fetch('/xxx')` 还是落到 index.html。
@@ -174,8 +174,8 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 | 7 | 验收债批量销账（逐条：起 dev → 判据 → 回写单据状态行） | 放最后是因为前面几刀会改到同一片代码，先验了容易返工 |
 | 8 | **T-423 `loader` 服务**：`entries()` 只读视图，加进 `HOST_PROVIDED_SERVICES` | 一切的前提。`inject(['webServer','loader'])` 两个齐才回调，少了它 9~11 全部空转 |
 | 9 | **T-424 客户端发现与图生成**：扫 `dsh.client` → 拓扑排序 → `WebBootGraph` | 纯计算可单测，不依赖运行中的壳，适合独立验 |
-| 10 | ~~T-425 客户端下发与执行~~ → **现状记账** | ❌ 原方案作废：下发/执行链路**早已存在**，CDP 驱动实测 5/5 装成功。不再造第二条 |
-| 11 | ~~T-426 第三方壳契约~~ | ❌ **作废**：目标包认错。`dsh-agent-plugins-market@0.15.3` 对 `desktopPnpm|desktopProfiles|runPlugin` 零命中，`inject = ['skills','commands']` |
+| 10 | **T-425 客户端下发与执行** → 现状记账（不新建） | 链路已在，实测零失败。本行不再出代码 |
+| 11 | **T-426 第三方壳契约**：`desktopProfiles` + `desktopPnpm` | 官方 `dshmarket@1.73.23` 的两条受支持路径；不接就掉进 CLI 分支 |
 | 12 | *（降级待重估）* T-420 换源 | 自制页退成兜底后，只剩兜底价值。见 §4.2 |
 | 13 | *（降级待重估）* T-421 安装来源 | `install` 串解析是否仍有用于 T-426 实测后再定 |
 | 14 | *（降级待重估）* T-422 12k 承载 | 若自制页退役则整条作废 |
@@ -186,17 +186,17 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 
 ### 4.1 四刀新契约的执行顺序与依赖
 
-> **2026-11-20 16:xx 查账后的实际形状**：四个座里有两个不存在。
+> **2026-11-20 17:xx 更正后的真实形状**：
 >
 > ```
 > T-423（loader.entries）──→ ✅ 已落
 > T-424（算图）──────────────→ ✅ 已落（降为诊断/面板数据源）
-> T-425（送图 + 执行）──────→ ❌ 不需要：链路早已存在，实测 5/5
-> T-426（desktop*）─────────→ ❌ 作废：目标包里零命中
+> T-425（送图 + 执行）──────→ 收窄：链路早已存在，不新建
+> T-426（desktop*）─────────→ ⬅ **下一刀就是它**
 > ```
 >
-> 剩下没有实测的只有一件事：**从市场装一个带 `dshClientEntry` 的插件，不重启，界面出不出来**。
-> 那才是「目标②」的最后一半，归下一刀。
+> 口径：**官方市场是 `dshmarket@1.73.23`**（repo `dsh-market/dsh-market`）；
+> 社区版 `dsh-agent-plugins-market` 已从 dev 移出，不再参与任何判断。
 
 ### 4.2 降级的三条（T-420/421/422）为什么不再排前面
 
@@ -223,8 +223,8 @@ t3-iter-8 把 dsh 插件体系的地基打完了 —— **装得进来**（T-389
 | 6 | 12k 条的承载方式：虚拟滚动 vs 分页 | 决定 T-422 的实现路径；虚拟滚动要处理变更高度，分页要处理搜索跨页。倾向虚拟滚动（一屏到底更像市场），但要先量现有组件能不能扛 |
 | 7 | ~~cordis 版本收敛~~ | **❌ 作废（2026-11-20 08:44）**：不再装 `cordis-plugin-loader` / `dsh-client-modules` / `dsh-host-webserver`，peer 冲突随之消失。T-423 单据里的 dry-run 实证留作记录，不再需要行动 |
 | 8 | ~~`webServer` 换官方实现~~ | **❌ 作废（同上）**：`webServer` 保持我们自己的实现（`extension-http.ts`），不换成 `dsh-host-webserver`。原顾虑「T-407 已落的插件私有路由要改签名」随之消失 |
-| 9 | 自制市场页（`plugin-center-market.tsx` + `dsh-market.ts`）是否退役 | **已具备裁决条件**：市场插件 `status: ready`、77 条路由、客户端也装上了 → 界面确实由它自己画。退役与否只差老大一句话（「只砍没有的」） |
-| 10 | ~~T-426 的 `runPlugin` 目标目录~~ | **❌ 作废（2026-11-20 16:xx）**：`runPlugin` 根本不会被调 —— 目标包里零命中 |
+| 9 | 自制市场页（`plugin-center-market.tsx` + `dsh-market.ts`）是否退役 | **倾向退役**，等官方 `dshmarket` 装上、界面出来之后再动（老大 08:45「不需要去实现完整的插件市场本身」） |
+| 10 | T-426 的 `desktopPnpm.runPlugin` 收到 `args` 后，安装目标落到**哪个目录** | 上游要求 `current.dir` 是绝对路径；我们指向自己的扩展根，但 `dshmarket` 可能期待「profile 目录里有个 package.json」。需在 T-426 实测后定 |
 | 11 | T-423 的 `entries()` 返回**哪些**条目：所有已装扩展，还是只返回「有能力被 dshmarket 管」的 | 返回少了市场显示不全；返回多了它会尝试去管我们内置的插件 |
 
 ## 六、范围边界

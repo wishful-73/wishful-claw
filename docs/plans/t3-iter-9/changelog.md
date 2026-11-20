@@ -5,6 +5,50 @@
 
 ---
 
+## 17:xx 更正：官方是 `dshmarket`，社区版已移出，T-426 撤回作废
+
+上一小时我把两件事弄反了，老大一句「你现在又在梦游」直接点破。
+
+### 一、两个包的真身（npm 实测）
+
+```
+dshmarket@1.73.23
+  repository.url = git+https://github.com/dsh-market/dsh-market.git
+  homepage       = https://dshmarket.com
+  license        = MIT
+
+ dsh-agent-plugins-market@0.15.3
+  repository.url = git+https://github.com/Sivan757/dsh-agent-plugins-market.git
+```
+
+前者是**官方市场**，后者是**社区版**。我第二回把社区版当成了「我们真正的市场」，
+还用它的 `inject = ['skills','commands']` 去否定官方市场需要 `desktopProfiles` / `desktopPnpm`
+—— 拿甲包去论证乙包，是两个独立错误叠在一起。
+
+### 二、已做的处置
+
+- dev 壳已停（`npm run dev:stop`；壳本来就已不在，顺手清了孤儿 `shell.lock`）。
+- `~/.wishful-work-dev/extensions/dsh-agent-plugins-market/` **已删（33 MB）**，
+  `extensions.json` 里那条一并移除；剩余键：`demo-panel, dsh-fs, client-resume-button,
+  dsh-550c-boot, linxin666-dsh-client-ui-session-id, dsh-composer-ease`。
+
+### 三、文档纠正
+
+- `T-426.md`：状态从「❌ 作废」→「📋 已登记，未开工」；原「作废裁定」段换成了两个包的对比表
+  + 我错两次的自陈；原契约面（`desktopProfiles` / `desktopPnpm`）**重新有效**。
+- `T-425.md`：收窄结论保留（我们自己的加载器确实不缺口），但**撤回了那条错证据** ——
+  「市场插件 `status: ready` / 77 条路由」说的是社区版，不能算数；官方市场界面至今未验。
+- `plan.md`：`desktopProfiles`/`desktopPnpm` 恢复为「缺 → T-426」；刀序 11 改为**下一刀就是它**；
+  决策 9/10 改回未定。
+
+### 四、下一步（不再换道）
+
+1. 把官方 `dshmarket` 装进 dev 扩展目录（走现有 install-runner）；
+2. 补 `desktopProfiles` + `desktopPnpm` 两个宿主服务（T-426）；
+3. 验：官方市场的脸画得出来 + 市场里点安装走我们流水线。
+
+---
+
 ## 16:xx 查账：客户端下发其实早就通了，T-425 收窄、T-426 作废
 
 老大 15:58 之后转的「继续推进完善 dsh 插件，让它可用」。先查账再动手，查完发现两把刀都登错了。

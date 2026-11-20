@@ -5,6 +5,48 @@
 
 ---
 
+## 16:xx 查账：客户端下发其实早就通了，T-425 收窄、T-426 作废
+
+老大 15:58 之后转的「继续推进完善 dsh 插件，让它可用」。先查账再动手，查完发现两把刀都登错了。
+
+### 一、T-425：链路已经存在，5/5 装成功
+
+CDP（9334）驱动一次真实 `sync`，先 `forget` 掉失败记忆：
+
+```
+loaded: [client-resume-button, dsh-550c-boot, dsh-agent-plugins-market,
+         dsh-composer-ease, linxin666-dsh-client-ui-session-id]
+failed: []   skipped: []   disposed: []
+```
+
+壳启动时只有 2 条，不是坏了，是 `extensions.json` 里另 3 条 `enabled: false`（用户自己关的）。
+⇒ 原计划要新造的 `/api/client-plugins/boot` + `<script>` 引导器 + `__DSH_BOOT__` 注入，
+和现有 `startClientPluginLoading` → `createClientPluginLoader` 是同一件事的两种写法。只留一套。
+T-424 的图降为「诊断与面板数据源」。
+
+### 二、T-426：目标包认错，作废
+
+之前整把刀围绕 `dshmarket@1.73.23` 写。我们实际在跑的是 `dsh-agent-plugins-market@0.15.3`，全包 grep：
+
+```
+desktopPnpm|desktopProfiles|runPlugin  →  0 条命中
+inject = ['skills', 'commands']        →  index.js:66
+```
+
+它只要 `skills` / `commands`，另外可选 `settings` 与 `webServer.register` —— 四样我们都已经供了。
+给它造 `desktopProfiles` / `desktopPnpm` 等于给一个不存在的消费者建服务。本刀不写一行代码，原文留着供追溯。
+
+### 三、本轮产出
+
+- `T-425.md`：顶部加「〇、裁定」与「〇之二、收窄后还剩什么」，原方案段保留供追溯。
+- `T-426.md`：顶部加「〇、作废裁定」+ 两个包的边界对比，原契约面查证保留。
+- 探针（验完即删）：`.wishful-work/notes/probe-boot-graph.ts`、`probe-client-state.js`、`probe-client-sync.js`。
+
+下一步不再是「造能力」，而是**用一次真实安装验目标②**：从市场装一个带 `dshClientEntry` 的插件，
+不重启，看它的界面能不能出来。这才是老大 08:45 两句目标里尚未有实测的那一半。
+
+---
+
 ## 09:0x T-423 落地：`loader` 服务有了，市场的 host 半醒了
 
 判据 1/3/4/5/6 走单测（`test:extension-loader-entries`，8 条全过），判据 2 走了机器硬证 ——

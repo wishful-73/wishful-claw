@@ -342,13 +342,16 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
 3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
 4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
-5. **推完就关代理** —— 推送成功后把 Clash Verge 关掉，7897 恢复没人听，机器回到「代理默认关」的初始状态（2026-11-20 老大口径："推送完毕后需要关闭代理工具"）：
+5. **推完就关代理** —— 推送成功后要把代理真关掉，7897 恢复没人听（2026-11-20 老大口径：“推送完毕后需要关闭代理工具”）。
+   **只关 GUI 窗口不管用**：`clash_verge_service` 是系统服务，GUI 一启动会把它的 `StartType` 改回 `Automatic` 并拉起内核 —— 关掉窗口后 `clash-verge-service` + `verge-mihomo` 照样在跑、7897 照样监听（2026-11-20 实测，老大当场骂了一句“这么扯淡么”）。正确顺序是**先停服务、再杀进程**，两步都要管理员：
    ```powershell
-   Stop-Process -Name clash-verge -ErrorAction SilentlyContinue
-   Stop-Process -Name verge-mihomo -ErrorAction SilentlyContinue
+   # 会弹 UAC，点“是”；-WindowStyle Hidden 不弹黑窗
+   Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','sc.exe stop clash_verge_service; Start-Sleep -Seconds 2; Stop-Process -Name verge-mihomo,clash-verge-service,clash-verge -Force -ErrorAction SilentlyContinue'
    Get-NetTCPConnection -LocalPort 7897 -State Listen   # 应无输出
    ```
-   （「不许 Stop-Process 杀进程」那条只针对 WishfulWork 自己的 exe；第三方代理工具照上面关，别留着过夜）
+   - 普通权限下 `Stop-Process -Force` 也没用：进程由服务守护，杀了会被拉回来（实测 PID 不变）
+   - 要彻底干净，顺手把服务改回手动：`sc.exe config clash_verge_service start= demand`（同样需管理员）
+   （“不许 Stop-Process 杀进程”那条只管 WishfulWork 自己的 exe；第三方代理工具照上面关，别留着过夜）
 
 **排查顺序（照这个走，别猜权限）**：
 

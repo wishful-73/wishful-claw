@@ -1,0 +1,80 @@
+# t3-iter-10：市场路由断链与迭代 9 移交欠账
+
+> 分支：**`dev/t3-iter-10`**（2026-11-20 从 main `a4defbe` 切出）
+> 状态：**🔧 进行中**
+> 日期：2026-11-20 →｜新增需求从 **T-452** 起
+>
+> **目录**：一、为何开这一轮｜二、刀序｜三、移交欠账清单｜四、范围边界｜五、门禁基线
+
+## 一、为何开这一轮
+
+迭代 9 已收尾出包（2.0.4，tag `work-dsh-market-20261120`），但老大装上正式包之后立刻撞上一个
+**迭代 9 的验收没覆盖到的真 bug**：
+
+> 正式包打开 DSH市场，界面渲染正常，目录却报 `the catalog response carried no data`。
+
+dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正说明迭代 9 的「市场端到端已通过」
+是在 dev 里通过的，**正式包这一路没验过**。这不是新功能，是漏网。
+
+所以这一轮不接新功能：先把这个断链补掉，再把迭代 9 明确移交的账逐条销。
+
+## 二、刀序
+
+| # | 单 | 一句话 | 状态 |
+|---|---|---|---|
+| 1 | [T-452](requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`） |
+| 2 | 待定 | 迭代 9 移交项（见 §三）—— 按老大的取舍排 | ⏳ 待拍板 |
+
+### 2.1 为什么 T-452 必须第一刀
+
+它是最外层的一道门：市场自己打不开，后面任何「市场里装的插件能不能跑」都无从验起。
+而且它挡住的是**正式包**，不是 dev —— 开发时永远看不见，只有出包装机才暴露，
+越晚发现越贵。
+
+## 三、移交欠账清单
+
+来源：`docs/plans/t3-iter-9/plan.md` §十，以及知识库 `D:\koda\Obsidian\05-WishfulClaw` 未处理条目。
+
+### 3.1 真 bug（建议开单）
+
+| # | 项 | 位置 | 严重度 |
+|---|---|---|---|
+| a | 宿主路由没兜住插件的 `/api` 子路径（迭代 9 里 T-441 的遗留断点） | `src/renderer/src/lib/plugins/dsh-host-routes.ts` | P2 |
+| b | 微信渠道重复投递：`handleIncomingMessage` 无去重表 | `src/hatch/channels/providers/weixin/weixin-service.ts` | P2 |
+| c | 全局任务没有单一事实源 | `AgentRuntimeGlobal*Executor.cs`、`list_global_dispatches` | P2 |
+| d | 插件「压缩会话」是 no-op：写入侧纯文本，`DbMessageCompactTools` 要 JSON Array | `src/runtime/WishfulClaw.Infrastructure/Db/DbMessageCompactTools.cs` | P2 |
+| e | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩） | `DbClient` 重建需加锁 | P3 |
+| f | `uiConversation` 被判「未激活」，报错文案误导（不影响功能） | `guard.looksLikeContext` 把桩 Proxy 误判成 Cordis Context | P3，优先只改文案 |
+
+### 3.2 验收债（不是代码问题，是「改了没真人按过」）
+
+| 项 | 卡在哪 |
+|---|---|
+| T-426 判据 2/3/4 | 5/6 只有单测 |
+| T-443 判据 4 | 环境缺 550C |
+| T-447 判据 3 | 交 UI 实测 |
+| 28 条验收债（迭代 9 §五） | 一条未销，整批移交 |
+
+### 3.3 明确不修（口径已定，别再翻）
+
+- `dsh-composer-plus` 的 host 半要 `sessionQuery` / `sessionController`（背后是 dsh 整套会话引擎）：不接，
+  状态如实显示 `waiting`；
+- `dsh-chubby-whale` 缺本机 Python + `edge_tts`：不内置 Python、不自动 pip install。
+
+## 四、范围边界
+
+- 不接新功能，只销账；
+- 不改上游 `dshmarket`（用户的插件，版本随时会变）；
+- 不伪造空 catalog 让界面「看起来正常」；
+- 不碰官网 / 发布渠道（但**发布流程照走**，见 AGENTS 的三条口径：先出包 → 再跑门禁 → 再合并；
+  代理由 agent 自己拉起；推完关代理）。
+
+## 五、门禁基线
+
+收尾时必须跑一遍，结果记进 `changelog.md`：
+
+| 项 | 命令 | 基线 |
+|---|---|---|
+| 门禁总集 | `npm run ci:checks` | 待跑（迭代 9 收尾值 114/114；T-452 新增 1 个 `test:` 脚本，预期 115） |
+| 文件体量 | `node scripts/check-file-size.mjs` | 待跑（迭代 9 收尾：超行 66 / 豁免 60 / 待拆分 6 / 无标记 0） |
+| 版本一致性 | `node scripts/check-version.mjs` | 2.0.4（收尾时 PATCH +1） |

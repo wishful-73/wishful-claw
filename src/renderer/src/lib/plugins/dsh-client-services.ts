@@ -161,8 +161,32 @@ export function createDshLocale(initial?: DshLocaleId): DshLocaleService {
 export interface DshLifecycleSeat {
   /** `ctx.effect(fn, label?)`：当场执行，返回值（函数或 `{dispose}`）记账。 */
   effect: (fn: () => unknown, label?: string) => () => void
-  /** `ctx.inject(names, cb)`：服务齐了才回调；返回可撤的 dispose（cordis 语义）。 */
-  inject: (names: readonly string[], callback: (scope: Record<string, unknown>) => unknown) => () => void
+  /** `ctx.inject(names, cb)`：服务齐了才回调；返回 cordis 的 fiber 形状（可调 + `.dispose()`）。 */
+  inject: (
+    names: readonly string[],
+    callback: (scope: Record<string, unknown>) => unknown
+  ) => DshInjectFiber
+}
+
+/**
+ * `ctx.inject(names, cb)` 的返回值。
+ *
+ * cordis 里它是个 **Fiber**（撤的是 `fiber.dispose()`，而且是异步的），不是 disposer 本身：
+ *
+ * ```js
+ * // dsh-composer-plus/client.js:13393
+ * // ctx.inject returns a Cordis fiber, not a disposer.
+ * const fiber = ctx.inject(deps, setup)
+ * return [() => fiber.dispose()]
+ * ```
+ *
+ * 而我们自己的记账（`trackDisposable`）和旧调用方收的是 `() => void`。所以做成
+ * 「**可调用 + 带 `dispose`**」：当函数调 = 当场撤（我们的旧语义），调 `.dispose()` = 同样的事但返回 Promise。
+ * 只给函数会让插件 `fiber.dispose is not a function` 整个判失败（T-451）。
+ */
+export interface DshInjectFiber {
+  (): void
+  dispose: () => Promise<void>
 }
 
 /**
@@ -228,12 +252,19 @@ export function createDshLifecycleSeat(options: {
       attempt()
       // T-435：没齐就挂着，等别人 `provide` 上来（宿主没给订阅钩子时退化成「不唤醒」）。
       const off = inner === null ? options.onServiceChange?.(attempt) : undefined
-      return (): void => {
+      const dispose = (): void => {
         stopped = true
         off?.()
         inner?.()
         inner = null
       }
+      // 形状见 `DshInjectFiber`：既能当 disposer 调，也能当 cordis fiber `await fiber.dispose()`。
+      return Object.assign(dispose, {
+        dispose: (): Promise<void> => {
+          dispose()
+          return Promise.resolve()
+        }
+      })
     }
   }
 }

@@ -65,6 +65,24 @@ export interface DshSessionSnapshotStore {
 
 export interface DshSessionsService {
   readonly list: DshSessionSnapshotStore
+  /** per-session 的最小 ctx（见 `DshSessionScope`）。 */
+  scope: (sessionId: string) => DshSessionScope
+}
+
+/**
+ * `sessions.scope(id)` 的返回值。
+ *
+ * dsh 里它是 **per-session 的 Context**（`get('conversation')` →`conversation.input.for(actx)`）。
+ * 我们没有会话级服务树，**如实给最小面**：身份 + `get`，而 `get` 现阶段恒 `undefined`（一个
+ * 会话级服务都没有），插件的 `conversation === undefined` 分支照常走空。
+ *
+ * **不能不给这个函数**：`dsh-composer-plus` 在构造座位 props 时直接调
+ * `ctx.sessions.scope(sessionId)` 且**没有 try/catch**（`client.js:10961`），抛出去会冒到
+ * `SlotOutlet`，被 ErrorBoundary 吃掉整块 `InputArea` —— 用户看到的就是「启动就渲染报错」（T-451）。
+ */
+export interface DshSessionScope {
+  readonly sessionId: string
+  get: (name: string) => unknown
 }
 
 /** 宿主侧只要给出这两件事，服务就能成立。 */
@@ -142,6 +160,11 @@ export function createDshSessions(input: DshSessionsInput): DshSessionsService {
           }
         }
       }
-    }
+    },
+    /** 会话级服务一个都没有（没有 `conversation`），但形状必须成立，理由见 `DshSessionScope`。 */
+    scope: (sessionId: string): DshSessionScope => ({
+      sessionId,
+      get: () => undefined
+    })
   }
 }

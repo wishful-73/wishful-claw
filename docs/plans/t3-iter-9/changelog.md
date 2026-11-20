@@ -1107,3 +1107,29 @@ T-391/T-392 的账面数字与真机对不上过。
 
 **遗留**：代码修好不等于用户手上不崩 —— `D:\tools\WishfulWork` 与 `release/` 里都是 11-17 的旧包，
 必须重新 `npm run build:tauri:bundle` 才生效。这一步没做，等老大发话。
+
+## 2026-11-20 18:4x · T-451：dev 启动后输入区被 ErrorBoundary 吃掉
+
+闪退是另一个问题（T-450）。这一条才是老大说的「启动就页面渲染报错」：dev 日志里最后一次启动
+（07:57 UTC / 15:57 本地）**只有两句错误，且四次启动逐次复现**：
+
+1. `ctx.sessions.scope is not a function` —— **渲染期**。`dsh-composer-plus` 构造座位 props 时直接
+   `ctx.sessions.scope(sessionId)` 且没 try/catch，冒到 `SlotOutletImpl`，被 ErrorBoundary 吃掉
+   整块 `InputArea`。我们的 `sessions` 服务只有 `list`，如实缺了会话级 `scope()`。
+2. `fiber.dispose is not a function` —— **加载期**。cordis 的 `ctx.inject()` 返回 **Fiber**（撤的是异步
+   `fiber.dispose()`），我们返回了裸 disposer 函数。插件 setup 里一调就抛，整个插件包加载失败
+   （`[Extensions] client plugin loading failed`）。
+
+修法都不许伪造能力：
+
+- `sessions.scope(id)` 给最小面 `{ sessionId, get: () => undefined }`。**形状必须有**（缺了就是上面的崩），
+  但我们**没有** `conversation` 服务，所以 `get` 恒 `undefined`，插件走它自己的
+  `conversation === undefined → 不画队列提示` 空分支。否决「`get` 返回全局服务表」：那是绕过 guard
+  按 `inject` 声明放行的第二入口，等于给每个插件开后门。
+- `ctx.inject()` 返回 `Object.assign(dispose, { dispose: () => { dispose(); return Promise.resolve() } })`：
+  可调用（我们的记账和旧调用方收 `() => void`）＋ 有 `.dispose()`（cordis 契约、异步）。
+
+单测：`test:dsh-sessions` **5/5**、`test:dsh-client-services` **30/30**，`npm run typecheck` 三段全绿。
+**未验**：真机重启 dev 后日志不再出现这两句 —— 要老大重启一次给个准话。
+
+`conversation` 服务本身仍然缺（会话级能力的第三层），不在这一刀里。

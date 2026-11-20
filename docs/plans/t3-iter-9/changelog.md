@@ -5,6 +5,33 @@
 
 ---
 
+## 10:4x T-428 摸底完成 —— inject 频次表 + 三档 + 三条待裁
+
+### 一、摸了什么
+
+扫 `D:\claw\deepseek-harness\packages\client` 全 **63 个包**，**57 个**声明了 `inject`（真写法是
+模块级 `export const inject = [...]`，不是对象字段）。成员面从**使用方**侧抓 `<ctx>.<service>.<member>`
+点号链 —— 被伸手的地方就是桩的最小面。
+
+新探针（可重跑）：`scripts/probes/t428-inject-scan.mjs`、`scripts/probes/t428-service-usage.mjs`。
+
+### 二、结论
+
+- **必需档（>50%）三个全齐**：`slots` 47/82%、`locale` 43/75%、`remote` 32/56%。
+  也就是说「插件看不见」已经不是「必需服务缺席」这一类问题了（T-427/T-429 已经把它按下去了）。
+- **常见档（10~50%）真有缺口**：`configForms` 17、`sidebarRight` 10、`shortcuts` 8、
+  `uiWorkspace` 8、`sidebarRightTabs` 7、`uiSession` 6。
+- **最热单成员是 `uiConversation.events`（20 个文件伸手）**，现在它是桩、真调就抛 ——
+  这条比新增任何服务都更影响「插件能不能跑到底」。
+- 个别档 40+ 个服务每个只 1~2 个包用，按硬边界不做。
+
+### 三、待裁
+
+`configForms` 桩 vs 真实现、`sidebarRight(Tabs)` 先桩后接、`shortcuts`/`uiWorkspace` 真实现（薄）。
+建议写进 T-428 §五。**本刀不动产品代码**，只加两个探针脚本 + 需求单。
+
+---
+
 ## 10:2x T-429 落地：`settings.section` 出口 + children 子座位 + inject 补跑
 
 ### 一、改了什么

@@ -1945,6 +1945,9 @@
     "installFromRepo": "从 GitHub 仓库安装",
     "marketSurfaceCrashed": "插件画的市场界面崩了（{{reason}}），下面是内置兜底市场。",
     "marketSurfaceCrashedUnknown": "未知错误",
+    "officialMissingTitle": "官方插件市场还没装",
+    "officialMissingBody": "市场界面由官方插件自己画：搜索、安装、GitHub 源都在里面，我们跟着它升级。装上之后这个页面就归它接管。",
+    "officialMissingInstall": "安装官方市场",
     "specPlaceholder": "仓库 owner/repo、包名 @scope/pkg@1.2.3、或 https://…/x.tgz",
     "specInstall": "安装来源",
     "specProblem": {

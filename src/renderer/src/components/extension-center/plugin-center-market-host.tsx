@@ -13,11 +13,25 @@
  * 为什么崩了也要给兜底、而不是留白：市场是这个弹窗存在的唯一理由，崩了给白板
  * 等于告诉用户「插件全没了」。为什么不静默回退：那样「插件其实没生效」会被藏起来，
  * 下次排查又得从零摸 —— 所以兜底顶上要留一句实话。
+ *
+ * T-432（老大 11-20 10:44 裁定）：这个弹窗的入口就是官方市场。所以顺序变成三层 ——
+ *
+ * 1. 官方市场没装 → 先给一张「一键安装」，不自作主张拿自制市场充数；
+ * 2. 装了、它自己画 → 交给它；
+ * 3. 装了但崩了 → 自制市场兜底 + 顶上留一句实话。
+ *
+ * 第 1 层跟第 2 层的判据不一样：前者读**扩展清单**（磁盘事实），后者读**座位条目**
+ * （boot 之后的运行时事实）。为什么不用座位判「装没装」：弹窗开得比 boot 早时会误判成
+ * 「没装」，用户去点一键安装，于是装第二遍。
  */
 
+import { Store } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { useExtensionStore } from '@renderer/stores/extension-store'
+import { findOfficialMarket, OFFICIAL_MARKET_SPEC } from '@renderer/lib/extensions/official-market'
+import { parseInstallSpec } from '@renderer/lib/extensions/install-spec'
 import { PluginCenterMarket } from './plugin-center-market'
 import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
@@ -33,9 +47,27 @@ export function PluginCenterMarketHost({
 }: PluginCenterMarketHostProps): React.JSX.Element {
   const { t } = useTranslation('settings')
   const entries = useSlotEntries('settings.section')
+  // 官方市场装没装：读扩展清单（磁盘事实），与 boot 时序无关。
+  const extensions = useExtensionStore((state) => state.extensions)
+  const official = findOfficialMarket(
+    extensions.map((extension) => ({
+      id: extension.manifest.id,
+      name: extension.manifest.name
+    }))
+  )
   // 内置条目不算「有人画市场」：将来我们自己的设置段落也注册进这个座位时，
   // 不能因为它在就认定市场插件在场。
   const pluginEntries = entries.filter((entry) => entry.pluginId !== 'builtin')
+
+  const installOfficial = (): void => {
+    const spec = parseInstallSpec(OFFICIAL_MARKET_SPEC)
+    if (spec.kind === 'invalid') {
+      // 不可能发生（常量是裸包名），但别让一个拼错的常量静默失效。
+      console.error('[plugin-center] 官方市场 spec 解析失败', spec)
+      return
+    }
+    onInstallSpec(spec)
+  }
 
   const fallbackMarket = (error: Error | null): React.JSX.Element => (
     <div className="flex h-full min-h-0 flex-col">
@@ -51,6 +83,10 @@ export function PluginCenterMarketHost({
     </div>
   )
 
+  if (official === null) {
+    return <OfficialMarketMissing onInstall={installOfficial} />
+  }
+
   if (pluginEntries.length === 0) {
     return <PluginCenterMarket onInstall={onInstall} onInstallSpec={onInstallSpec} />
   }
@@ -65,5 +101,36 @@ export function PluginCenterMarketHost({
         <SlotOutlet name="settings.section" />
       </div>
     </ErrorBoundary>
+  )
+}
+
+/**
+ * 官方市场没装时的那一屏。
+ *
+ * 只干一件事：把它装上。所以这里**不给目录、不给搜索框** —— 目录由市场插件自己带，
+ * 我们再拄一份只会追着上游改版跑（T-391 的教训）。底下留一行真命令行，用户能核对装的是什么。
+ */
+function OfficialMarketMissing({ onInstall }: { onInstall: () => void }): React.JSX.Element {
+  const { t } = useTranslation('settings')
+  return (
+    <div className="flex h-full min-h-0 flex-col items-center justify-center gap-3 px-8 text-center">
+      <Store className="size-8 text-muted-foreground" />
+      <div className="text-sm font-medium">
+        {t('pluginCenter.officialMissingTitle', { defaultValue: '官方插件市场还没装' })}
+      </div>
+      <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
+        {t('pluginCenter.officialMissingBody', {
+          defaultValue:
+            '市场界面由官方插件自己画：搜索、安装、GitHub 源都在里面，我们跟着它升级。装上之后这个页面就归它接管。'
+        })}
+      </p>
+      <button
+        onClick={onInstall}
+        className="rounded-md bg-primary px-4 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+      >
+        {t('pluginCenter.officialMissingInstall', { defaultValue: '安装官方市场' })}
+      </button>
+      <code className="text-[11px] text-muted-foreground">npm i {OFFICIAL_MARKET_SPEC}</code>
+    </div>
   )
 }

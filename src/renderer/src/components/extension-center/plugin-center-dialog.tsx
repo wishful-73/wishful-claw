@@ -42,7 +42,9 @@ function newRequestId(): string {
  */
 export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogProps): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const [tab, setTab] = useState<PluginCenterTab>('installed')
+  // T-432（老大 11-20 10:44 裁定）：左侧面板「插件」这个入口就是为了装/用官方市场，
+  // 所以默认停在市场页；「已安装」是查看/停用/卸装的地方，点一下就到。
+  const [tab, setTab] = useState<PluginCenterTab>('market')
   const [session, setSession] = useState<InstallSession | null>(null)
   const loadExtensions = useExtensionStore((state) => state.loadExtensions)
 

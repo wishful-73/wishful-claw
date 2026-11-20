@@ -99,6 +99,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-427](requirements/T-427.md) | 平台表补齐：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 换完整版 | ✅ 已验收（2026-11-20 10:0x，dev 真机） |
 | [T-428](requirements/T-428.md) | 外壳插件（inject 面）：摸清哪些是「插件必需的宿主服务」再定做法 | ✅ 摸底完成（必需档三服务全齐；缺口在常见档） |
 | [T-429](requirements/T-429.md) | `settings.section` 没有出口：插件整页设置挂得上、看得见不了（含 children 子座位） | ✅ 已验收（2026-11-20 10:2x，dev 真机；判据 2/3 留迭代验收） |
+| [T-431](requirements/T-431.md) | 撤掉设置→外观里的插件行出口（`settings.general.item` 重复承载） | ✅ 代码已落（门禁 108/108；真机待验） |
 
 ### 4.2 市场接入（已登记，沿用）
 
@@ -108,6 +109,8 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | [T-424](requirements/T-424.md) | 客户端发现与图生成 → `WebBootGraph` | ✅ 已落（降为诊断/面板数据源） |
 | [T-425](requirements/T-425.md) | 客户端下发与执行 → 收窄为现状记账（链路已存在，实测零失败） | ✅ 记账完毕 |
 | [T-426](requirements/T-426.md) | 第三方壳契约：`desktopProfiles` + `desktopPnpm` 接 `install-runner` | 🚧 进行中（服务 + 单测 7/7；真机判据 2/3/4 待 dev） |
+| [T-430](requirements/T-430.md) | 客户端 `theme` 服务缺失（`ctx.theme.getTheme` / `ctx.on('theme/change')`），市场 UI 打不开 | 🚧 进行中（刀 13 之后、14 之前的唯一挡路项） |
+| [T-432](requirements/T-432.md) | 左侧面板「插件」＝市场入口：未装→一键装，已装→市场自己画 | ✅ 代码已落（109/109；真机待验） |
 
 ### 4.3 宿主服务契约（T-426 的依据，摘自拆包实测）
 
@@ -166,6 +169,9 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | **11.5** | **T-429 `settings.section` 出口 + children 子座位** | ✅ 已验收（550c 整页设置真机可见，20 页签零回归） |
 | 12 | **T-428 外壳插件摸底** | ✅ 摸底完成（57/63 包有 inject；必需档 slots/locale/remote 全齐） |
 | 13 | **T-426 `desktopProfiles` + `desktopPnpm`** | ②层。官方市场的两条受支持路径 | 🚧 服务已落地，真机待验 |
+| **13.1** | **T-430 `theme` 客户端服务 + `theme/change`** | 市场 UI 的硬前置：缺 `getTheme` 它整块崩 | 🚧 |
+| **13.2** | **T-431 撤 `settings.general.item` 出口** | 与 T-429 重复承载，老大裁掉设置→外观那处 | ✅ 代码已落（108/108） |
+| **13.3** | **T-432 左侧「插件」＝市场入口** | 入口形态：未装→一键装，已装→市场自己画 | ✅ 代码已落（109/109） |
 | 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ②③ 层的总验收；不通过就回 11~13 补 |
 | 15 | 验收债批量销账 | 放最后是因为前面几刀会改到同一片代码 |
 

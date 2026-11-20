@@ -5,6 +5,56 @@
 
 ---
 
+## 11:08 T-432 落地：左侧「插件」＝官方市场入口（门禁 109/109）
+
+### 一、做了什么
+- 新增 `lib/extensions/official-market.ts`（纯逻辑，可测）：
+  - `OFFICIAL_MARKET_SPEC = 'dshmarket'`（一键安装的包名）、`OFFICIAL_MARKET_KEYS`（`dshmarket` /
+    `dsh-agent-plugins-market` / `dsh-plugins-market`，洗过 scope/版本/`.git` 后比对）；
+  - `findOfficialMarket(installed)`：拿 `id`/`name`/`packageName` 任一命中即算，「装没装」只有这一处判断。
+- `plugin-center-market-host.tsx`：三层顺序 —— **没装**（读扩展清单）→ 一张「一键安装」卡；
+  **装了且它自己画** → `SlotOutlet('settings.section')`；**装了但崩了** → 自制市场兜底 + 一句实话（原有行为不动）。
+  未装那一屏**不给目录、不给搜索框**：目录由市场插件带，再拄一份只会追着上游改版跑。
+- `plugin-center-dialog.tsx`：默认页签 `installed` → `market`（这个入口就是来装/用市场的）。
+- 文案三条进 `locales/{zh,en}/settings.json`（`pluginCenter.officialMissing*`）—— 不补的话 `test:i18n-coverage` 直接红。
+- 新增 `tests/dsh-market-entry/program.ts`（9 条）+ `package.json` 脚本 `test:dsh-market-entry`。
+
+### 二、为什么不拿座位条目判「装没装」
+座位条目要等插件 boot 完才出现。弹窗开得比 boot 早时会误判成「没装」，用户去点一键安装，
+于是装第二遍。所以「装没装」读扩展清单（磁盘事实），「谁在画」才读座位（运行时事实）。
+
+### 三、验证
+- `npm run test:dsh-market-entry` → 9/9；`npm run ci:checks` → **109/109 通过**。
+- 真机待验：未装市场的机器上开「插件」→ 看到安装卡；点安装→ 进度弹窗 → 装完后该页由市场插件自己接管。
+
+---
+
+## 10:57 T-431 落地：撤掉设置 → 外观里的插件设置行出口（门禁 108/108）
+
+### 一、做了什么
+- `components/settings/SettingsPage.tsx`：删掉 `useSlotAnchors('settings.general.item')` 与 `generalAnchors`，
+  连带 `useMemo` import；注释写明「改走 `settings.section` 独立页签，别再开第二个出口」。
+- `lib/slots/registry.ts`：删掉 `settings.general.item` 条目。**不留「登记了没出口」** ——
+  那样插件注册会静默成功、界面上什么都没有，正是 `dsh-slot-names.ts` 开头骂的那类坑。
+- 三处测试跟着改口径：
+  - `tests/slot-registry/program.ts`：期望座位清单去掉该项，另加一条「它不能悄悄回来」的断言；
+    原 T-396 用 `settings.general.item` 当样例的地方换成 `plugins.bundle.config`，
+    原意（inject 真跑回调 / 撤掉后座位清空）一字不改地保住；
+    新增 T-431 用例：已撤座位的 inject 不跑回调、进「未实现」账本、direct register 当场抛。
+  - `tests/dsh-module-loader/program.ts`：期望表去掉该项，并断言 `dshSlotToOurSlot('settings.general.item') === null`。
+- `slot-outlet.tsx` 的 `cardEntries` / `anchorEntries` **不动**：那是「设置页类座位按 pluginId 合卡」的通用规则，
+  T-431 只是拿掉了它当下唯一的调用点，不是「没人用的分支」。
+
+### 二、为什么
+老大 10:44 裁定：同一批开关分居两处（`settings.section` 页签 + 外观行）不像话，插件设置只留一个出口。
+
+### 三、验证
+- `npm run ci:checks` → **108/108 通过**，`typecheck`（node/web/test）全绿。
+- `test:slot-registry` 19/19，其中 T-431 两条用例为本次新增。
+- 真机待验（要等 dev 壳重启后进设置页看：外观页不再有插件行，插件设置只在「插件」页签里）。
+
+---
+
 ## 11:xx T-426 落地：`desktopProfiles` + `desktopPnpm` 两个服务真 provide（单测 7/7）
 
 ### 一、做了什么

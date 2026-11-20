@@ -44,6 +44,14 @@ export interface PluginHttpRequest {
   url: string
   headers: Record<string, string | undefined>
   socket: { remoteAddress: string; remotePort: number }
+  /**
+   * 已预读的请求体（T-435 刀 D）。
+   *
+   * 插件普遍用 `for await (const chunk of request)` 读体（市场的 `readJsonBody`），
+   * 所以除了这个字段，下面那个 `[Symbol.asyncIterator]` 才是真接口 —— 字段只是诊断方便。
+   */
+  body?: string
+  [Symbol.asyncIterator]: () => AsyncIterator<Buffer>
 }
 
 /** 给插件 handler 的合成响应。 */
@@ -163,12 +171,24 @@ function createResponse(): PluginHttpResponse {
   return res
 }
 
-function createRequest(method: string, url: string, headers: Record<string, string>): PluginHttpRequest {
+function createRequest(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body?: string
+): PluginHttpRequest {
+  const payload = body === undefined ? '' : body
+  const bytes = Buffer.from(payload, 'utf8')
   return {
     method: method.toUpperCase(),
     url,
     headers: { ...headers, host: '127.0.0.1' },
-    socket: { remoteAddress: '127.0.0.1', remotePort: 0 }
+    socket: { remoteAddress: '127.0.0.1', remotePort: 0 },
+    body: body === undefined ? undefined : payload,
+    // 只发一块再 done：插件侧要的是「把体读完」，不是真流。
+    async *[Symbol.asyncIterator](): AsyncIterator<Buffer> {
+      if (bytes.length > 0) yield bytes
+    }
   }
 }
 
@@ -229,6 +249,8 @@ export async function dispatchPluginHttp(options: {
   method: string
   url: string
   headers?: Record<string, string>
+  /** T-435 刀 D：请求体。市场的写操作全是 `POST + JSON body` 的。 */
+  body?: string
 }): Promise<PluginHttpResult> {
   const pathname = (() => {
     try {
@@ -246,7 +268,10 @@ export async function dispatchPluginHttp(options: {
     const route = pickRoute(list, pathname)
     if (!route) continue
     logInfo('main', `[extension] ${extensionId} 处理 ${options.method.toUpperCase()} ${pathname}`)
-    return runHandler(route, createRequest(options.method, options.url, options.headers ?? {}))
+    return runHandler(
+      route,
+      createRequest(options.method, options.url, options.headers ?? {}, options.body)
+    )
   }
 
   return {

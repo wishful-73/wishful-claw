@@ -32,6 +32,11 @@ import {
   type ClientPluginLoader
 } from './client-plugin-loader'
 import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
+import {
+  matchPluginRoute,
+  normalizePluginRoutes,
+  type DshPluginRouteView
+} from '@renderer/lib/plugins/dsh-plugin-route-match'
 import { capabilitySnapshot } from './plugin-capability'
 
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
@@ -40,10 +45,13 @@ const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
 /**
  * T-407 刀 1：把 `/<包名>/…` 的 `fetch` 转给插件的 host 半。
  *
- * ## 为什么先查「第一段是不是已装扩展 id」
+ * ## 归属由宿主路由表判（T-435 刀 C）
  *
- * 不查就变成「所有相对路径都发一条 IPC」—— 静态资源、页面导航、图片全走一遍，
- * 而它们本来全是透传。查一下只是内存比对的代价，而且能保证不误拦。
+ * 原来的判据是「路径第一段等于扩展 id」，对 `dsh-composer-ease` 巧合成立，
+ * 但官方市场 id 是 `dshmarket`、路由是 `/dsh-market/…`，于是它的请求全被透传给 Vite：
+ * `index.html` 冒充 200 JSON → 插件拿到 `{}` → 「the catalog response carried no data」。
+ * 现在以 `extension-js/routes`（宿主半真实注册的那张表）为准，判据摆到
+ * `dsh-plugin-route-match.ts`；老的第一段兜底留着，只作兜底。
  *
  * ## 三种回答怎么处理
  *
@@ -53,20 +61,79 @@ const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
  * - `unavailable` → 503 + 人话。这里必须开口，不能回空数组：
  *   空数据会让插件「安安静静地什么也没有」，跟「装了但坏了」看起来一模一样。
  */
+
+/** 路由表缓存：非空时 3s，空表时 1s（空表通常是「宿主半还没加载完」，等不起那么久）。 */
+const ROUTE_CACHE_TTL_MS = 3000
+const ROUTE_CACHE_EMPTY_TTL_MS = 1000
+
+/**
+ * T-435 刀 D：把 `fetch` 的请求体减成一根字串交给宿主。
+ *
+ * 只收字串与 `URLSearchParams`。`FormData` / `Blob` / 流一律不带 —— 带一半的二进制
+ * 比不带更坏（插件会看见一个「有体但解析不了」的请求，报错完全指不到这里）。
+ * 现在要这个的只有市场的 JSON 写入口。
+ */
+function requestBody(body: BodyInit | null | undefined): { body?: string } {
+  if (typeof body === 'string') return { body }
+  if (body instanceof URLSearchParams) return { body: body.toString() }
+  return {}
+}
+
+let routeCache: { at: number; list: DshPluginRouteView[] } | null = null
+let routeInflight: Promise<DshPluginRouteView[]> | null = null
+
+/** 读路由表（带缓存）。插件重载 / 新装后最多晚一秒生效。 */
+async function pluginRouteTable(): Promise<DshPluginRouteView[]> {
+  const now = Date.now()
+  if (routeCache !== null) {
+    const ttl = routeCache.list.length === 0 ? ROUTE_CACHE_EMPTY_TTL_MS : ROUTE_CACHE_TTL_MS
+    if (now - routeCache.at < ttl) return routeCache.list
+  }
+  if (routeInflight !== null) return routeInflight
+  routeInflight = (async (): Promise<DshPluginRouteView[]> => {
+    try {
+      const answer = (await ipcClient.invoke('extension-js/routes', {})) as { routes?: unknown } | undefined
+      const list = normalizePluginRoutes(answer?.routes)
+      routeCache = { at: Date.now(), list }
+      return list
+    } catch {
+      // 拿不到表不等于「没有路由」：当作空表并重新计时，下一次还会再问。
+      routeCache = { at: Date.now(), list: [] }
+      return []
+    } finally {
+      routeInflight = null
+    }
+  })()
+  return routeInflight
+}
+
+/**
+ * 老判据：路径第一段恰好是已装扩展 id。
+ *
+ * 保留原因：宿主路由表要等 host 半 apply 完才有，而有些插件（`dsh-composer-ease`）
+ * 的包名与目录名一致 —— 这条兜底能在表还没热起来时先顶一下，不误伤。
+ */
+function fallbackRouteOwner(pathname: string): string | undefined {
+  const first = pathname.replace(/^\/+/, '').split('/')[0]
+  if (!first) return undefined
+  const installed = useExtensionStore.getState().extensions
+  return installed.some((extension) => extension.id === first) ? first : undefined
+}
+
 function createPluginRouteHandler(): DshPluginRouteHandler {
   return async ({ url, init }) => {
+    // T-435 刀 C：不限方法。市场插件的写操作（安装 / 启停 / 收藏）全是 POST，
+    // 原来这里 GET/HEAD 之外的请求一律透传，等于把它所有写入口关掉。
     const method = (init?.method ?? 'GET').toUpperCase()
-    if (method !== 'GET' && method !== 'HEAD') return undefined
-
-    const first = url.pathname.replace(/^\/+/, '').split('/')[0]
-    if (!first) return undefined
-    const installed = useExtensionStore.getState().extensions
-    if (!installed.some((extension) => extension.id === first)) return undefined
+    const hit = matchPluginRoute(await pluginRouteTable(), url.pathname)
+    const extensionId = hit?.extensionId ?? fallbackRouteOwner(url.pathname)
+    if (extensionId === undefined) return undefined
 
     const answer = (await ipcClient.invoke('extension-js/http', {
-      extensionId: first,
+      extensionId,
       method,
-      url: `${url.pathname}${url.search}`
+      url: `${url.pathname}${url.search}`,
+      ...requestBody(init?.body)
     })) as
       | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string }
       | { notFound?: boolean }
@@ -79,7 +146,7 @@ function createPluginRouteHandler(): DshPluginRouteHandler {
       return new Response(
         JSON.stringify({
           ok: false,
-          error: `${first} 的服务端半没有跑起来：${answer.error ?? '未知原因'}`
+          error: `${extensionId} 的服务端半没有跑起来：${answer.error ?? '未知原因'}`
         }),
         { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } }
       )

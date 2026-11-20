@@ -5,6 +5,50 @@
 
 ---
 
+## 13:05 T-435 刀 C+D：插件路径归属改由宿主管，写操作的请求体一路透传
+
+### 一、刀 C：谁的路径不靠命名巧合了
+
+原来判「这条 `/<第一段>/…` 该不该转给插件」用的是「第一段 == 已装扩展 id」。
+对 `dsh-composer-ease` 恰好成立（包名 == 目录名），于是这条判据看起来是对的。
+官方市场的 id 是 `dshmarket`，而它注册的是 `/dsh-market/registry`、`/dsh-market/install`……
+**包名带连字符、目录名不带** ⇒ 判据为假 ⇒ 请求透传给 Vite ⇒ `index.html` 冒充 200 JSON
+⇒ 市场拿到 `{}` ⇒ 「the catalog response carried no data」。
+
+新建 `lib/plugins/dsh-plugin-route-match.ts`：以宿主半真有的路由表（`extension-js/routes`）判归属，
+`exact` 优先、同类最长优先 —— 与 `extension-http.ts:matches` / `:pickRoute` 同口径。
+`client-plugin-boot.ts` 改用它，老的「第一段兜底」只作表还没热起来时的兜底。
+
+### 二、刀 D：请求体（写操作的全部）
+
+市场的写入口（安装 / 启停 / 收藏 / 快照）全是 `POST + content-type: application/json`，
+插件侧用 `for await (const chunk of request)` 读体（市场 `lib/http.js` 的 `readJsonBody`）。
+我们三层都没带体：
+
+1. `client-plugin-boot.ts` → 加 `requestBody()`，把 `init.body` 收成字串（只收 `string` / `URLSearchParams`；
+   `FormData` / 流一律不带 —— 带一半的二进制比不带更坏）；
+2. `extension-js-handlers.ts` → `extension-js/http` 接受 `body` 转给分发；
+3. `extension-http.ts` → `createRequest()` 产出的合成请求实现 `[Symbol.asyncIterator]`，
+   把体作为一块 `Buffer` 吐一次 —— 插件那边 `for await` 就能读完。
+
+### 三、真机验证（dev 2.0.3，CDP 9334）
+
+- 打开「插件 → 市场」：市场页画出真实目录（分类、12k 条、卡片与「安装」按钮），
+  不再是被 550C 那几块挤住或只剩恢复面板；
+- `extension-js/routes` 返回 **52 条** `dshmarket` 路由，含 `/dsh-market/toggle`；
+- 请求体对照（同一条路由，仅差 `body`）：
+  - **带** `{"name":"__probe__","enabled":false}` → `400 {"error":"plugin is not installed"}`
+    ⇒ 体内的 `name` 真被解析到了；
+  - **不带** → `500 {"error":"Unexpected end of JSON input"}` ⇒ 这就是之前写操作全废的样子。
+
+### 四、门禁
+
+`typecheck:web` / `typecheck:node` exit 0；`test:dsh-theme` 57、`test:dsh-service-provide` 13、
+`test:plugin-guard` 16、`test:plugin-client-host` 13、`test:dsh-client-services` 29、
+`test:dsh-market-entry` 11、`test:slot-registry` 19；`ci:checks` **110/110**。
+
+---
+
 ## 12:05 T-434 落地：市场页只画市场插件那一组，550C 不再挤进来
 
 ### 一、真凶不是 `plugins.bundle.config`

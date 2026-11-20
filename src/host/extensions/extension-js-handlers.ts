@@ -190,6 +190,9 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     if (!url) return { success: false, error: '缺 url' }
     const method = readString(record, 'method') || 'GET'
     const headers = asRecord(record.headers) as Record<string, string>
+    // T-435 刀 D：请求体按字串透传。市场的写操作（安装 / 启停 / 收藏）都是
+    // `POST + JSON body`，不传的话插件侧 `readJsonBody` 读到空体、`JSON.parse` 直接抛。
+    const body = typeof record.body === 'string' ? record.body : undefined
     let extensionId = readString(record, 'extensionId', 'id', 'extension')
 
     // 第一段就是扩展 id 的常见情况（包名 = 目录名）：先懒加载它，
@@ -206,7 +209,7 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
           return { success: false, unavailable: true, extensionId, error: state.error }
         }
       }
-      const result = await dispatchPluginHttp({ extensionId, method, url, headers })
+      const result = await dispatchPluginHttp({ extensionId, method, url, headers, body })
       if (result.status === 404 && result.error === 'no-route') {
         return { success: true, extensionId: extensionId || null, notFound: true }
       }

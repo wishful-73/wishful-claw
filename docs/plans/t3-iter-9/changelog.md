@@ -5,7 +5,53 @@
 
 ---
 
-## 09:2x T-423 宿主契约坐实：不是市场协议错，是 `loader` 服务压根不存在
+## 08:5x 方向再纠偏：不装 dsh 地基，拆四刀按形状自己补
+
+老大 08:44「你的方向还是错的」+ 08:45「我需要的是我们能安装 dsh 插件市场，以及插件市场上去安装的
+插件在我们软件中能运行。并不需要去实现完整的插件市场本身」—— 两句话把范围钉死了。
+
+**上一轮的错**：我准备把 `cordis-plugin-loader` / `dsh-client-modules` / `dsh-host-webserver`
+装进来。那不是「接契约」，是**换地基** —— `Loader extends EntryTree` 自带 dsh 的 profile 目录与持久化语义，
+装进来等于把插件加载权交出去，我们自己的扩展目录、安装流水线、客户端宿主全部退成二线。
+
+**重核 `dshmarket@1.73.23` 之后的真实契约面（grep 实测，不是推断）**：
+
+| 服务 | 消费的成员 | 性质 |
+|---|---|---|
+| `loader` | **只有 `host.loader.entries()`** | 全文唯一命中，全部是 for…of 遍历。`commit` / `create` / `update` / `remove` / `internal` / `await` —— **一次都没调用** |
+| `webServer` | 只有 `register()` | 我们已有 |
+| `desktopProfiles` | `.current` + `.pluginActivation` | 第三方壳分支入口 |
+| `desktopPnpm` | `.runPlugin(args,cwd,signal)` + `.list()` | 安装落地 |
+
+**最重要的一个发现**：`dshmarket` 的 `apply` 里有三行注释写得很白 ——
+
+> A third-party shell announces itself through `desktopProfiles` … **so this never takes a
+> third-party shell's profile.**
+
+并挂了官方文档 `dsh-plugin-desktop/docs/plugin-services.md#L190-L243`。
+⇒ 这是上游**专门给非官方壳留的受支持路径**。我之前说「`desktopProfiles` 先不接，让它 fallback 到
+web profile」是反的 —— 不接就掉进 CLI 分支去调我们不存在的 `dsh` 命令。
+
+**另：`runPlugin` 的形状正好是 `install-runner` 的形状**（`{exitCode,timedOut,stdout,stderr,cancelled}`）。
+⇒ 市场画脸，我们干活。不用为市场另写一套安装。
+
+**拆四刀（老大 08:51「可以拆细一点，这样可以专注做」）**：
+
+| 刀 | 单据 | 做完能验什么 |
+|---|---|---|
+| 8 | **T-423** `loader.entries()` 只读视图 | 市场的 host 半被叫醒 |
+| 9 | **T-424** 扫 `dsh.client` → `WebBootGraph`（纯函数） | 图算得出来、排序对 |
+| 10 | **T-425** `/api/client-plugins/*` + `__DSH_BOOT__` 接现有 `__ModuleLoader__` | 市场的界面出得来 |
+| 11 | **T-426** `desktopProfiles` + `desktopPnpm` 接 `install-runner` | 市场点安装真的能装 |
+
+**降级**：T-420/421/422（换源 / 安装来源 / 12k 承载）原是为自制市场页服务的，
+现在降为 12~14 待重估。不删 —— 等 T-425 验完「界面是否真由 dshmarket 画出」再定（老大定的「只砍没有的」）。
+
+**作废两条决策**：cordis peer 收敛、`webServer` 换官方实现 —— 不装包了，都不需要了。
+上一轮那份 dry-run 实证已随单据重写移除（它证明的是「即使想装也很干净」，现在这个前提本身不成立了）。
+
+**没做**：一行代码没改。这一轮只重写了四份单据 + plan 刀序。
+
 
 老大 08:33 一句「本身我们就是想接 dsh 的宿主服务契约的」，把上一轮的错处点穿了。
 拆 `dshmarket@1.73.23` 的 host 半（`lib/index.js`）第 4 行：

@@ -231,7 +231,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     const provided = provideHostServices(ctx, {
       extensionId: id,
       onTool: (definition) => harvested.push(definition as HarvestedTool),
-      onSection: (text) => state.sections.push(text)
+      onSection: (text) => state.sections.push(text),
+      // T-423：`fiber` 的真假由运行时状态决定 —— 加载失败的条目自己也不装作挂上了。
+      isActive: (extensionId) => runtimes.get(extensionId)?.error === null
     })
     // T-413：`skills` 要 await 加载 vendor 的 `SkillRegistry`，所以单列在名单之后。
     const skillsMode = await provideSkillsService(ctx)

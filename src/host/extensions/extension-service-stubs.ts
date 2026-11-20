@@ -10,10 +10,14 @@
  * `tools` / `sessionProjections` / `systemPrompt` 是**空实现**：工具能跑、能返回、
  * 片段能进 prompt，但 dsh 的会话事件模型本仓不认。
  * `webServer` 是**真实现**：路由表在 `extension-http.ts`，插件注册的 handler 会被真正调用。
+ * `loader`（T-423）是**只读视图**：`entries()` 每次重算已装扩展清单，不持有插件树。
  */
 
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { registerPluginHttpRoute, type PluginHttpRoute } from './extension-http'
 import { loadVendorModule } from './dsh-platform'
+import { resolveDataPath } from '../lib/data-dir'
 
 /** 宿主实际提供的服务名。`inject` 缺服务时 cordis 只停在 pending，靠这张表算差集。 */
 export const HOST_PROVIDED_SERVICES: string[] = [
@@ -21,6 +25,7 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   'sessionProjections',
   'systemPrompt',
   'webServer',
+  'loader',
   'commands'
 ]
 
@@ -38,6 +43,81 @@ export interface HostServiceHooks {
   onTool: (definition: unknown) => void
   /** `ctx.systemPrompt.append(text)` 的片段。 */
   onSection: (text: string) => void
+  /**
+   * T-423：某条已装扩展当前是否真的跑着（`fiber` 已挂）。
+   *
+   * 不给时按「装着就算跑着」处理 —— 清单里有、运行时还没加载，对消费方仍是可管条目。
+   */
+  isActive?: (extensionId: string) => boolean
+}
+
+/** `loader.entries()` 的元素。字段只列 dshmarket 真会读的那几个（T-423 §二）。 */
+export interface LoaderEntryView {
+  options: { id: string | number; name: string; config?: unknown }
+  /** 只用来判「挂没挂上」（`entry.fiber === undefined`），内部结构消费方不读。 */
+  fiber: Record<string, never> | undefined
+}
+
+/** 挂上了的标记。给个真值即可，dshmarket 只判 `=== undefined`。 */
+const MOUNTED_FIBER: Record<string, never> = {}
+
+/**
+ * T-423：把「已装的扩展清单」摊成 dsh 的 loader 条目视图。
+ *
+ * 数据源是 `<dataDir>/extensions/<id>/extension.json`（`install-runner` 落的同一份），
+ * 不引第二个真相源。**每次调用重算**：装完插件 dshmarket 会重新遍历，快照会让它看不见新条目。
+ */
+export function loaderEntries(isActive: (id: string) => boolean): LoaderEntryView[] {
+  const root = resolveDataPath('extensions')
+  if (!existsSync(root)) return []
+
+  let dirs: string[]
+  try {
+    dirs = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+  } catch {
+    // 读不了目录 = 一条都没装，不是错误。
+    return []
+  }
+
+  const entries: LoaderEntryView[] = []
+  for (const dir of dirs) {
+    const manifestPath = join(root, dir, 'extension.json')
+    if (!existsSync(manifestPath)) continue
+    let manifest: Record<string, unknown>
+    try {
+      // 同 `readManifest`：记事本另存 UTF-8 会写 BOM，JSON.parse 不跳。
+      const raw = readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '')
+      manifest = JSON.parse(raw) as Record<string, unknown>
+    } catch {
+      // 清单坏了就是这条用不了，不该让整张表消失。
+      continue
+    }
+
+    // `id` 保留原类型：上游有 YAML `id: 1` 变数字的先例（#1071），
+    // 消费方自己会 normalizeRowId；我们在这里强转成 string 反而会把那条路堵掉。
+    const rawId = manifest.id
+    const id =
+      typeof rawId === 'string' && rawId
+        ? rawId
+        : typeof rawId === 'number'
+          ? rawId
+          : dir
+    const name = typeof manifest.name === 'string' && manifest.name ? manifest.name : String(id)
+
+    entries.push({
+      options: {
+        id,
+        name,
+        ...(manifest.config === undefined ? {} : { config: manifest.config })
+      },
+      fiber: isActive(String(id)) ? MOUNTED_FIBER : undefined
+    })
+  }
+
+  // 顺序稳定：`include:` 前缀推导与集合比较都依赖它不抖。
+  return entries.sort((a, b) => String(a.options.id).localeCompare(String(b.options.id)))
 }
 
 /**
@@ -93,6 +173,15 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   // 本仓没有命令面板，真做一套注册表是 T-413 §五 明写不做的事。
   ctx.provide('commands', {
     register: (): (() => void) => () => undefined
+  })
+
+  // T-423：dshmarket 的 host 半第一句就是 `ctx.inject(['webServer','loader'], …)`，
+  // 两个服务全齐才回调 —— 少了 `loader`，市场插件装进来也不 apply、不画界面。
+  // 它全 `lib/` 只消费 `loader.entries()` 一种形态（只读遍历，零写操作），
+  // 所以这里给一个只读视图，不给 commit / create / update / remove。
+  const isActive = hooks.isActive ?? ((): boolean => true)
+  ctx.provide('loader', {
+    entries: (): LoaderEntryView[] => loaderEntries(isActive)
   })
 
   return [...HOST_PROVIDED_SERVICES]

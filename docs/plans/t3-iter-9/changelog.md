@@ -36,10 +36,11 @@
 - `test:dsh-market-entry`：9 → **11/11**（+2 条 `isOfficialMarketId` 正反例）；
 - `test:slot-registry` **19/19**；`test:dsh-theme` **51/51**。
 
-### 五、连带暴露（不修，另立单）
+### 五、连带暴露（登记为 T-435）
 
-市场插件自己在页面里 `Maximum update depth exceeded`，显示它自己的「插件市场无法显示」恢复面板 ——
-属 T-386 遗留，本刀不碰。
+市场插件在页面里 `mounting failed`（`ctx.provide` 未接线）→ 降级渲染 → `getSnapshot should be cached`
+→ `Maximum update depth exceeded`，最后显示它自己的「插件市场无法显示」恢复面板。
+登记 [T-435](requirements/T-435.md)：真正议题是「渲染侧要不要一份真 `provide`」（服务图），本刀不碰。
 
 ---
 

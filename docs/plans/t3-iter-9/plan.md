@@ -98,7 +98,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 |---|---|---|
 | [T-427](requirements/T-427.md) | 平台表补齐：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 换完整版 | ✅ 已验收（2026-11-20 10:0x，dev 真机） |
 | [T-428](requirements/T-428.md) | 外壳插件（inject 面）：摸清哪些是「插件必需的宿主服务」再定做法 | 📋 待摸底 |
-| [T-429](requirements/T-429.md) | `settings.section` 没有出口：插件整页设置挂得上、看得见不了（含 children 子座位） | 🆕 已登记 |
+| [T-429](requirements/T-429.md) | `settings.section` 没有出口：插件整页设置挂得上、看得见不了（含 children 子座位） | ✅ 已验收（2026-11-20 10:2x，dev 真机；判据 2/3 留迭代验收） |
 
 ### 4.2 市场接入（已登记，沿用）
 
@@ -163,7 +163,7 @@ T-390 §7.5 扫过 10 个 ui 插件的 `require` 全集，结论是没有 dockki
 | 9 | **T-424 客户端发现与图生成** | ✅ 已落 |
 | 10 | **T-425 下发与执行** | ✅ 记账完毕，不出代码 |
 | 11 | **T-427 平台表补齐**：`cordis` / `ui-slots` / `ui-dockkit` 三键 + primitives 补 5 条导出 | ✅ 已验收（9 键 `require` 全通，550c 落座） |
-| **11.5** | **T-429 `settings.section` 出口 + children 子座位** | ⬅ **下一刀**。550c 整页设置、dshmarket 主面板都挂在这；不修「市场能跑」是空的 |
+| **11.5** | **T-429 `settings.section` 出口 + children 子座位** | ✅ 已验收（550c 整页设置真机可见，20 页签零回归） |
 | 12 | **T-428 外壳插件摸底** | 依赖 11 的结果：搬完三件套才知道哪些 inject 仍空着 |
 | 13 | **T-426 `desktopProfiles` + `desktopPnpm`** | ②层。官方市场的两条受支持路径 |
 | 14 | **装官方 `dshmarket@1.73.23` 端到端验** | ②③ 层的总验收；不通过就回 11~13 补 |

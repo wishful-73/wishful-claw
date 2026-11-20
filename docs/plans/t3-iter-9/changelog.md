@@ -5,6 +5,39 @@
 
 ---
 
+## 10:2x T-429 落地：`settings.section` 出口 + children 子座位 + inject 补跑
+
+### 一、改了什么
+
+- `registry.ts`：`SlotEntry.name` 放宽成 `string`；新增 `childDecls` 声明表与 `childSeats()`；
+  `register` 的合法集 = 静态 `SLOTS` ∪ 已声明子座位；条目走了走 `releaseChildren`。
+- `slot-seat.ts`：`label` 是函数也能取名字；`resolveSlotName` 认第三种名（子座位）；
+  **`inject` 从「当场跑或记一笔」改成三态**（已存在当场跑 / 不存在挂着等声明 / 忘掉了撤干净），
+  带 `running` 闸门 —— callback 里的 `register` 会推版本号，不拦直接栈溢（单测当场撞上）。
+- `slot-outlet.tsx` / `client-host.ts`：座位名放宽，`onSlotResolved` 销掉假「缺座位」账。
+- `SettingsPage.tsx` + `ui-types.ts`：`settings.section` 有条目才出页签（`slot:` 前缀页）。
+
+### 二、为什么 `inject` 必须能等
+
+`dsh-550c-boot` 在 apply **开头**就 `inject('settings.550c.item')`，那个子座位是它**后面**
+`register({ children })` 才声明的。旧的同步模型下这个 inject 永远不命中 —— 整页行一个都插不上，
+插件还以为自己装好了。
+
+### 三、实测（dev 壳 2.0.3，CDP 9334）
+
+- `t429-settings-tab.js`：设置页侧栏出现 `550C`；点进去渲染出 415 字的全部行。
+- `t429-settings-tabs-sweep.js`：20 个页签逐个点开，`empty: []`。
+- `test:slot-registry` **18/18**（新增 1 条 T-429 用例，含「晚到补跑 + 销账」）。
+
+门禁：`ci:checks` **106/106**、`typecheck:web` 干净、文件行数无新增超行项。
+
+### 四、顺手
+
+`scripts/probes/t427-550c-dom.js` 带 BOM + 混用换行（PowerShell `Set-Content` 写坏的），
+`check-mojibake` 因此红 —— 剥 BOM、统一 LF，扫 3303 个文件全净。
+
+---
+
 ## 10:0x T-427 判据回填 + 新立 T-429（`settings.section` 没有出口）
 
 ### 一、T-427 验收真机实测

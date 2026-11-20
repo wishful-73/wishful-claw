@@ -303,6 +303,55 @@ test('T-396：`settings.general.item` 座存在，且 inject 真跑回调（不�
   assert.equal(registry.entries('settings.general.item').length, 0)
 })
 
+test('T-429：父条目的 children 声明出子座位，且 inject 晚到会补跑（550c 的真实顺序）', () => {
+  const registry = createSlotRegistry()
+  const notes: string[] = []
+  const resolved: string[] = []
+  const seat = createSlotSeat({
+    registry,
+    pluginId: 'dsh-550c-boot',
+    onUnimplementedSlot: (dshName) => notes.push(dshName),
+    onSlotResolved: (dshName) => resolved.push(dshName)
+  })
+  const inject = seat.inject
+  if (inject === undefined) throw new Error('座位没提供 inject')
+
+  // 1. 550c 的真实顺序：**先** inject 子座位，父页（带 children）后注册。
+  //    以前这种顺序会得到「子座位永远不存在」，整页行一个都插不上。
+  let ran = 0
+  const stopChild = inject('settings.550c.item', () => {
+    ran += 1
+    return seat.register({ name: 'settings.550c.item' }, Box)
+  })
+  assert.equal(ran, 0, '子座位还没声明，回调不该跑')
+  assert.deepEqual(notes, ['settings.550c.item'], '没声明的座位要记账，不能静默')
+  assert.equal(registry.childSeats().size, 0)
+
+  // 2. 父页注册并声明 children —— 等着的 inject 要补跑。
+  const stopParent = seat.register(
+    {
+      name: 'settings.section',
+      label: () => '550C',
+      children: { 'settings.550c.item': { kind: 'list' } }
+    },
+    Box
+  )
+
+  assert.equal(ran, 1, '父页声明后子座位的回调要补跑')
+  assert.deepEqual(resolved, ['settings.550c.item'], '补跑后要销账，否则面板永远显示缺座位')
+  assert.equal(registry.entries('settings.550c.item').length, 1, '子行没落到子座位里')
+
+  // 3. `label` 是函数也要变成 title（dsh 的页签名就是这个形状）。
+  assert.equal(registry.entries('settings.section')[0]?.title, '550C')
+  // 4. 子座位的 kind 从声明里读。
+  assert.equal(registry.childSeats().get('settings.550c.item')?.kind, 'list')
+
+  // 5. 最后一个声明者撤了，子座位名也要跟着消失（不然它会永远以为自己能用）。
+  stopParent()
+  assert.equal(registry.childSeats().size, 0)
+  stopChild()
+})
+
 let failed = 0
 for (const [name, run] of tests) {
   try {

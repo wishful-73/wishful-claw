@@ -204,6 +204,13 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       onUnimplementedSlot: (dshSlotName) => {
         const isNew = unimplementedSlots.note(dshSlotName, pluginId)
         if (isNew) console.warn(`[dsh-slots] 座位未实现：${dshSlotName}（${pluginId} 要它）`)
+      },
+      /**
+       * T-429：那个座位后来被声明出来了（插件自己的 `children` 或另一个插件），
+       * 等着的 `inject` 补跑了 —— 把账销掉，否则面板里永远挂着一条假的「缺座位」。
+       */
+      onSlotResolved: (dshSlotName) => {
+        unimplementedSlots.resolve(dshSlotName)
       }
     })
 

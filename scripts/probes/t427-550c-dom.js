@@ -1,4 +1,4 @@
-﻿;(() => {
+;(() => {
   const shots = []
   const walk = (root, depth) => {
     if (depth > 3) return

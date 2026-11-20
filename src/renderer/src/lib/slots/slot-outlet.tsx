@@ -20,7 +20,8 @@ import {
   slotSpec,
   type SlotEntry,
   type SlotName,
-  type SlotRegistry
+  type SlotRegistry,
+  type SlotSpec
 } from './registry'
 import { dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
 
@@ -29,7 +30,7 @@ import { dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
  * 拿它当快照会让 `useSyncExternalStore` 每次都判定「变了」。
  */
 export function useSlotEntries(
-  name: SlotName,
+  name: string,
   registry: SlotRegistry = slotRegistry
 ): readonly SlotEntry[] {
   const subscribe = useCallback(
@@ -85,11 +86,30 @@ function useDshProjection(key: string, select?: (value: unknown) => unknown): un
   return typeof select === 'function' ? select(value) : value
 }
 
-/** 座位名的两套写法都认（我们自己的 / dsh 的），认不出返回 null。 */
-function resolveAnySlotName(raw: string): SlotName | null {
+/** 座位名的两套写法都认（我们自己的 / dsh 的 / 父条目声明过的子座位），认不出返回 null。 */
+function resolveAnySlotName(raw: string, registry: SlotRegistry = slotRegistry): string | null {
   if (isSlotName(raw)) return raw
   const mapped = dshSlotToOurSlot(raw)
-  return mapped !== null && isSlotName(mapped) ? mapped : null
+  if (mapped !== null) return mapped
+  // T-429：子座位名不做映射，原样用（父条目 `register({ children })` 声明过就算数）
+  return registry.childSeats().has(raw) ? raw : null
+}
+
+/**
+ * T-429：出口自己的座位规格。
+ *
+ * 静态表优先；子座位从声明里取 `kind`（只认 single / list，其余降为 list）。
+ * 两边都没有时当 list —— 宁可多画一条，也不要因为一个还没声明的名字把整页炸掉。
+ */
+function resolveOutletSpec(name: string, registry: SlotRegistry = slotRegistry): SlotSpec {
+  if (isSlotName(name)) return slotSpec(name)
+  return (
+    registry.childSeats().get(name) ?? {
+      kind: 'list',
+      dsh: name,
+      description: '插件声明的子座位'
+    }
+  )
 }
 
 /**
@@ -110,20 +130,24 @@ function resolveAnySlotName(raw: string): SlotName | null {
  */
 const seatPropsCache = new WeakMap<SlotEntry, Record<string, unknown>>()
 
-function seatStandardProps(entry: SlotEntry, currentName: SlotName): Record<string, unknown> {
+function seatStandardProps(
+  entry: SlotEntry,
+  currentName: string,
+  registry: SlotRegistry = slotRegistry
+): Record<string, unknown> {
   const cached = seatPropsCache.get(entry)
   if (cached !== undefined) return cached
 
   const props: Record<string, unknown> = {
     useProjection: useDshProjection,
     renderSlot: (rawName: string, slotProps?: Record<string, unknown>): React.JSX.Element | null => {
-      const name = typeof rawName === 'string' ? resolveAnySlotName(rawName) : null
+      const name = typeof rawName === 'string' ? resolveAnySlotName(rawName, registry) : null
       if (name === null) {
         unimplementedSlots.note(String(rawName), entry.pluginId)
         return null
       }
       if (name === currentName) return null
-      return <SlotOutlet name={name} props={slotProps} />
+      return <DynamicSlotOutlet name={name} props={slotProps} registry={registry} />
     }
   }
   seatPropsCache.set(entry, props)
@@ -200,7 +224,7 @@ function anchorEntryIds(entries: readonly SlotEntry[]): Set<string> {
  * `lib/slots` 的测试包（`@shared/*` 解不开），现在回到纯函数。
  */
 export function useSlotAnchors(
-  name: SlotName,
+  name: string,
   registry: SlotRegistry = slotRegistry
 ): Array<{ id: string; label: string }> {
   const entries = useSlotEntries(name, registry)
@@ -224,14 +248,7 @@ export function useSlotAnchors(
  */
 const SETTINGS_CARD_CLASS = 'rounded-xl border border-border/60 bg-card/40 p-4'
 
-export function SlotOutlet({
-  name,
-  props,
-  registry,
-  anchorEntries = false,
-  cardEntries = false
-}: {
-  name: SlotName
+export interface SlotOutletProps {
   props?: Record<string, unknown>
   registry?: SlotRegistry
   /**
@@ -255,9 +272,30 @@ export function SlotOutlet({
    * div 把 `composer.input.right` 塌成 1px 出过事故。
    */
   cardEntries?: boolean
-}): React.JSX.Element | null {
-  const entries = useSlotEntries(name, registry)
-  const spec = slotSpec(name)
+  /**
+   * T-429：只要这一条（`SlotEntry.id`）。
+   *
+   * 设置页的「插件页签」每一条 section 一个页签，切到哪个就只渲染哪一条；
+   * 不传则渲染整个座位（与以前一致）。
+   */
+  only?: string
+}
+
+/** 真正的实现：名字是 `string`（子座位名只能在运行期知道）。 */
+function SlotOutletImpl({
+  name,
+  props,
+  registry,
+  anchorEntries = false,
+  cardEntries = false,
+  only
+}: SlotOutletProps & { name: string }): React.JSX.Element | null {
+  const all = useSlotEntries(name, registry)
+  const entries = useMemo(
+    () => (only === undefined ? all : all.filter((entry) => entry.id === only)),
+    [all, only]
+  )
+  const spec = resolveOutletSpec(name, registry)
   const anchorIds = useMemo(
     () => (anchorEntries ? anchorEntryIds(entries) : new Set<string>()),
     [anchorEntries, entries]
@@ -277,7 +315,7 @@ export function SlotOutlet({
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
     const element = (
-      <Item {...seatStandardProps(entry, name)} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
+      <Item {...seatStandardProps(entry, name, registry)} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
     )
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
     const bounded = (
@@ -361,4 +399,20 @@ export function SlotOutlet({
       })}
     </>
   )
+}
+
+/**
+ * 静态座位的出口 —— 布局里写 `<SlotOutlet name="sidebar" />`，名字写错编译期就报。
+ *
+ * 子座位（运行期才知道名字的）用 `DynamicSlotOutlet`；两者实现是同一个。
+ */
+export function SlotOutlet(props: SlotOutletProps & { name: SlotName }): React.JSX.Element | null {
+  return <SlotOutletImpl {...props} />
+}
+
+/** T-429：运行期才知道名字的座位（插件声明的子座位、`renderSlot` 拿到的名字）。 */
+export function DynamicSlotOutlet(
+  props: SlotOutletProps & { name: string }
+): React.JSX.Element | null {
+  return <SlotOutletImpl {...props} />
 }

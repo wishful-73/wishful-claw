@@ -103,7 +103,14 @@ export type SlotComponent = ComponentType<Record<string, unknown>>
 export interface SlotEntry {
   /** 座位内唯一（`<name>#<seq>`）。 */
   id: string
-  name: SlotName
+  /**
+   * 座位名：静态表里的（`SlotName`），或**父条目声明过的子座位名**（T-429）。
+   *
+   * dsh 插件会自己声明一层子座位（`settings.550c.anim.550c` 这类），行注册在子名上。
+   * 那些名字在运行期才知道，不可能进静态 `SLOTS`，所以这里放宽成 `string` ——
+   * **合法性由 `register` 校验**，不是由类型校验。
+   */
+  name: string
   /** 归属插件；内置界面是 `builtin`。 */
   pluginId: string
   /** T-401：插件清单里的名字（只用于界面文案，不参与归属判断）。 */
@@ -112,6 +119,13 @@ export interface SlotEntry {
   component: SlotComponent
   /** 注册序号：同优先级时后注册者胜 / 排在后面。 */
   seq: number
+  /**
+   * T-429：插件在注册项里声明的**子座位**（dsh `slots.register({ children })` 原样收下）。
+   *
+   * 只存不解释：子座位名进 `childSeats()`，父组件在自己的渲染里用
+   * `props.renderSlot('settings.550c.anim.550c')` 取用。
+   */
+  children?: Record<string, unknown>
   /**
    * 渲染前现算的 props（T-393 刀 3）。
    *
@@ -130,7 +144,7 @@ export interface SlotEntry {
 }
 
 export interface SlotRegistration {
-  name: SlotName
+  name: string
   pluginId: string
   /** T-401：插件清单名，见 `SlotEntry.pluginName`。 */
   pluginName?: string
@@ -140,6 +154,8 @@ export interface SlotRegistration {
   composeProps?: () => Record<string, unknown>
   /** T-401：可选锚点名，见 `SlotEntry.title`。 */
   title?: string
+  /** T-429：子座位声明，见 `SlotEntry.children`。 */
+  children?: Record<string, unknown>
 }
 
 export function isSlotName(name: string): name is SlotName {
@@ -177,7 +193,15 @@ export interface SlotRegistry {
   register(registration: SlotRegistration): () => void
   /** 撤掉某插件的全部注册项，返回撤了几条（卸载/崩溃统一走这里）。 */
   disposeByPlugin(pluginId: string): number
-  entries(name: SlotName): readonly SlotEntry[]
+  /** 按座位名取条目 —— 静态座位名与子座位名走同一条路。 */
+  entries(name: string): readonly SlotEntry[]
+  /**
+   * T-429：当前被某个条目声明过的子座位（名字 → 座位规格）。
+   *
+   * 只来自 `SlotEntry.children`；没有条目声明时为空。它在增删条目时会跟着变 ——
+   * 这就是「插件声明的座位晚于别人 inject」能补跑的依据。
+   */
+  childSeats(): ReadonlyMap<string, SlotSpec>
   subscribe(listener: () => void): () => void
   /** 单调递增的版本号 —— `useSyncExternalStore` 的快照只能是个稳定标量。 */
   version(): number
@@ -185,49 +209,97 @@ export interface SlotRegistry {
   reset(): void
 }
 
+/** 子座位声明里的 `kind`：只认 single / list，其余（keyed / chain）降为 list。 */
+function normalizeChildKind(raw: unknown): SlotKind {
+  return raw === 'single' ? 'single' : 'list'
+}
+
 export function createSlotRegistry(): SlotRegistry {
-  const entries = new Map<SlotName, SlotEntry[]>()
+  const entries = new Map<string, SlotEntry[]>()
   const listeners = new Set<() => void>()
   let seq = 0
   let revision = 0
+
+  /** T-429：子座位名 → 规格 + 声明者集合（最后一个声明者走了名字才算消失）。 */
+  const childDecls = new Map<string, { spec: SlotSpec; owners: Set<string> }>()
 
   const notify = (): void => {
     revision += 1
     for (const listener of [...listeners]) listener()
   }
 
-  const remove = (name: SlotName, id: string): boolean => {
+  /** 声明子座位。同名字被两个条目声明时保留先到者的 kind（后来者只加 owner）。 */
+  const declareChildren = (entry: SlotEntry): void => {
+    const declared = entry.children
+    if (!declared || typeof declared !== 'object') return
+    for (const [childName, decl] of Object.entries(declared)) {
+      if (typeof childName !== 'string' || childName.length === 0) continue
+      const existing = childDecls.get(childName)
+      if (existing !== undefined) {
+        existing.owners.add(entry.id)
+        continue
+      }
+      const rawKind = (decl as { kind?: unknown } | null)?.kind
+      childDecls.set(childName, {
+        spec: {
+          kind: normalizeChildKind(rawKind),
+          dsh: childName,
+          description: `插件声明的子座位（父条目 ${entry.name}）`
+        },
+        owners: new Set([entry.id])
+      })
+    }
+  }
+
+  const releaseChildren = (entry: SlotEntry): void => {
+    const declared = entry.children
+    if (!declared || typeof declared !== 'object') return
+    for (const childName of Object.keys(declared)) {
+      const existing = childDecls.get(childName)
+      if (existing === undefined) continue
+      existing.owners.delete(entry.id)
+      if (existing.owners.size === 0) childDecls.delete(childName)
+    }
+  }
+
+  const remove = (name: string, id: string): boolean => {
     const bucket = entries.get(name)
     if (!bucket) return false
     const index = bucket.findIndex((entry) => entry.id === id)
     if (index < 0) return false
-    bucket.splice(index, 1)
+    const [removed] = bucket.splice(index, 1)
+    if (removed) releaseChildren(removed)
     return true
   }
 
   return {
     register(registration) {
-      if (!isSlotName(registration.name)) {
-        // 座位名写错必须当场炸：静默忽略等于「插件装好了但什么都没出现」，最难查。
+      const name = registration.name
+      // 座位名写错必须当场炸：静默忽略等于「插件装好了但什么都没出现」，最难查。
+      // 合法集 = 静态 `SLOTS` ∪ 别人已经声明过的子座位。
+      if (typeof name !== 'string' || name.length === 0 || (!isSlotName(name) && !childDecls.has(name))) {
         throw new Error(
-          `未知座位 "${String(registration.name)}"。可用：${Object.keys(SLOTS).join(' / ')}`
+          `未知座位 "${String(name)}"。可用：${Object.keys(SLOTS).join(' / ')}` +
+            (childDecls.size > 0 ? `；已声明的子座位：${[...childDecls.keys()].join(' / ')}` : '')
         )
       }
       if (typeof registration.component !== 'function' && typeof registration.component !== 'object') {
-        throw new Error(`座位 "${registration.name}" 的 component 必须是 React 组件`)
+        throw new Error(`座位 "${name}" 的 component 必须是 React 组件`)
       }
       seq += 1
       const entry: SlotEntry = {
-        id: `${registration.name}#${seq}`,
-        name: registration.name,
+        id: `${name}#${seq}`,
+        name,
         pluginId: registration.pluginId,
         ...(registration.pluginName ? { pluginName: registration.pluginName } : {}),
         priority: registration.priority ?? 0,
         component: registration.component,
         seq,
         ...(registration.composeProps ? { composeProps: registration.composeProps } : {}),
-        ...(registration.title ? { title: registration.title } : {})
+        ...(registration.title ? { title: registration.title } : {}),
+        ...(registration.children ? { children: registration.children } : {})
       }
+      declareChildren(entry)
       const bucket = entries.get(entry.name) ?? []
       bucket.push(entry)
       entries.set(entry.name, bucket)
@@ -244,8 +316,13 @@ export function createSlotRegistry(): SlotRegistry {
     disposeByPlugin(pluginId) {
       let removed = 0
       for (const [name, bucket] of entries) {
-        const kept = bucket.filter((entry) => entry.pluginId !== pluginId)
-        removed += bucket.length - kept.length
+        const kept: SlotEntry[] = []
+        for (const entry of bucket) {
+          if (entry.pluginId === pluginId) {
+            releaseChildren(entry)
+            removed += 1
+          } else kept.push(entry)
+        }
         entries.set(name, kept)
       }
       if (removed > 0) notify()
@@ -254,6 +331,10 @@ export function createSlotRegistry(): SlotRegistry {
 
     entries(name) {
       return entries.get(name) ?? []
+    },
+
+    childSeats() {
+      return new Map([...childDecls].map(([childName, record]) => [childName, record.spec]))
     },
 
     subscribe(listener) {
@@ -269,6 +350,7 @@ export function createSlotRegistry(): SlotRegistry {
 
     reset() {
       entries.clear()
+      childDecls.clear()
       notify()
     }
   }

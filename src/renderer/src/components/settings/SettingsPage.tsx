@@ -27,7 +27,7 @@ import { UsagePanel } from '@renderer/components/settings/UsagePanel'
 import { ShortcutsPanel } from '@renderer/components/settings/ShortcutsPanel'
 import { SectionAnchorNav, type SectionAnchor } from '@renderer/components/settings/section-anchor-nav'
 import { SettingsSection } from '@renderer/components/settings/settings-primitives'
-import { SlotOutlet, useSlotAnchors } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotAnchors, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { Switch } from '@renderer/components/ui/switch'
 import { toast } from 'sonner'
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
@@ -85,6 +85,14 @@ function SettingsPage(): React.JSX.Element {
     () => [...GENERAL_ANCHORS, ...generalSlotAnchors],
     [generalSlotAnchors]
   )
+  /**
+   * T-429：插件声明的设置页（dsh `settings.section` 座）。
+   *
+   * dsh 的语义就是「一个 section 一个页签」—— 插件自己 `register({ name:'settings.section', label })`
+   * 声明一整页，行则注册在它 `children` 声明的子座位里。以前我们的出口只在插件中心弹窗，
+   * 设置页这边一个都看不到（550c 的「550C」页就是这么消失的）。
+   */
+  const pluginSectionEntries = useSlotEntries('settings.section')
 
   const menuGroups: Array<{
     label: string
@@ -123,7 +131,13 @@ function SettingsPage(): React.JSX.Element {
         { id: 'webSearch', icon: <Globe className="size-4" />, label: t('tabs.webSearch.label', { defaultValue: '网络搜索' }) },
         { id: 'extension', icon: <Puzzle className="size-4" />, label: t('tabs.extensions.label', { defaultValue: '自定义扩展' }) },
         { id: 'skills', icon: <Puzzle className="size-4" />, label: t('tabs.skills.label', { defaultValue: 'Skills' }) },
-        { id: 'mcp', icon: <Cable className="size-4" />, label: t('tabs.mcp.label', { defaultValue: 'MCP' }) }
+        { id: 'mcp', icon: <Cable className="size-4" />, label: t('tabs.mcp.label', { defaultValue: 'MCP' }) },
+        // T-429：插件声明的设置页接在后面。没有条目时这一段是空的（不出空页签）。
+        ...pluginSectionEntries.map((entry) => ({
+          id: `slot:${entry.id}` as SettingsTab,
+          icon: <Puzzle className="size-4" />,
+          label: entry.title ?? entry.pluginName ?? entry.pluginId
+        }))
       ]
     },
     {
@@ -300,6 +314,16 @@ function SettingsPage(): React.JSX.Element {
             ) : settingsTab === 'mcp' ? (
               <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
                 <McpPanel />
+              </div>
+            ) : settingsTab.startsWith('slot:') ? (
+              /* T-429：插件自己画整页（550C 就是一页），宿主管容器与留白，内容全是它的。 */
+              <div className="flex-1 overflow-y-auto">
+                <div className="mx-auto max-w-4xl px-8 py-8">
+                  <SlotOutlet
+                    name="settings.section"
+                    only={settingsTab.slice('slot:'.length)}
+                  />
+                </div>
               </div>
             ) : settingsTab === 'logs' ? (
               <LogsPanel />

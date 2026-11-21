@@ -36,7 +36,8 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | dsh 插件宿主侧（`src/host/extensions/*.ts`）搜 `compress` / `compact` | **0 命中** —— 宿主没有向插件开放压缩能力 |
 
 ⇒ **结论**：这条在 WishfulClaw 里已经没有对应代码，谈不上兼容或退化。
-若老大指的是**某个具体插件**上的压缩按钮点不动，请点名插件名 + 入口，再单独立单（T-453）。
+若老大指的是**某个具体插件**上的压缩按钮点不动，请点名插件名 + 入口，再单独立单（用下一个可用号）。
+（原写「再单独立单（T-453）」是笔误：T-453 已给了 f 条门面误判，别拿它顶这个坑。）
 
 **「退化成文本输出」这条口径存档备用（且已有现成落点）**：将来若要恢复渠道压缩，因 provider payload 的唯一真源在
 渲染层（`resolveSendModel` + `buildProviderPayload`），main 侧无法真压；届时只允许回**纯文本**，
@@ -59,8 +60,8 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 
 | # | 单号 | 项 | 坐标（2026-11-21 已核存在） | 严重度 |
 |---|---|---|---|---|
-| a | ~~无~~ | ~~宿主路由没兜住插件的 `/api` 子路径~~ —— **已由 T-444 关闭** | `client-plugin-boot.ts:246`（`createConnectionRouteHandler`）+ `:438-440`（挂在 `/api/*` 最后一遭）；T-444 真机三判据全过（2026-11-20） | 已阴 |
-| c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源 | `DbGlobalTaskDispatchTools.cs:20-59`（无 LIMIT）、`:17-18`（无产出物列）、`DbGlobalTaskTools.cs:120`（Update 存在但无回写触发） | P2 |
+| a | ~~无~~ | ~~宿主路由没兜住插件的 `/api` 子路径~~ —— **已由 T-444 关闭** | `client-plugin-routes.ts:204`（`createConnectionRouteHandler`）+ `client-plugin-boot.ts:197-200`（挂在 `/api/*` 最后一遭）；T-444 真机三判据全过（2026-11-20） | 已阴 |
+| c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源 —— **刀 1 分页 ✅ 2026-11-21；刀 3 形态已定，刀 2/4 待做** | `DbGlobalTaskDispatchTools.cs:20-59`（无 LIMIT）、`:17-18`（无产出物列）、`DbGlobalTaskTools.cs:120`（Update 存在但无回写触发） | P2 |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` | `DbCronTools.cs:15`、`DbService.cs:11-57`、`DbClient.cs:88/98-111` | P3 |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3 |
 

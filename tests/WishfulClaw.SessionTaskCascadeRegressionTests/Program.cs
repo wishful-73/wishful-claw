@@ -74,6 +74,7 @@ internal static partial class Program
         RunSessionContextCapSuite(dbPath, db);
                 RunClearAllSuite(dbPath, db);
                 RunGlobalTaskSuite(dbPath, db);
+                RunDispatchPagingSuite(dbPath);
                 RunGlobalToolProviderSuite();
                 RunChannelToolProviderSuite();
                 await RunGlobalTaskExecutorSuiteAsync(dbPath);

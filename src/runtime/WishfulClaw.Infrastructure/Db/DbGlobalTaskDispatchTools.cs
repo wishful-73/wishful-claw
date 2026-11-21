@@ -17,6 +17,23 @@ public static class DbGlobalTaskDispatchTools
         "SELECT id, global_task_id, project_id, session_id, source_session_id, kind, instruction, status, latest_report, error, " +
         "created_at, updated_at, completed_at FROM global_task_dispatches";
 
+    /// <summary>
+    /// 一页最多这么多条（T-454 刀 1）。
+    ///
+    /// 存在意义是防止模型传 `limit: 100000` —— 那等于把「1MB 被截断」原样搬回来，
+    /// 只是多了一个看起来在解决问题的参数。夹过的实际值会写在回包的 `limit` 里。
+    /// </summary>
+    public const int MaxPageSize = 500;
+
+    /// <summary>
+    /// 读派发记录（T-454 刀 1：分页）。
+    ///
+    /// **传了 `limit` 才分页**：返回带 `total` 的 `GlobalTaskDispatchPageResult`；
+    /// 不传时保持旧形状直接回裸数组 —— 任务板（`task-board-store.ts` 的 `loadDispatches`）
+    /// 与既有回归测试都按数组读，不能为了加个分页把它们的读法一起改掉。
+    /// 不传时也不做隐式截断：那是渲染层的本地读取，条数受「单个任务」限制；
+    /// 真正会撞 1MB 的是模型侧入口，那一侧由 `AgentRuntimeGlobalTaskExecutor` 默认补 `limit`。
+    /// </summary>
     public static WorkerResponse List(JsonElement parameters)
     {
         try
@@ -24,38 +41,70 @@ public static class DbGlobalTaskDispatchTools
             DbClient.EnsureInitialized(parameters);
             var db = DbClient.GetClient(parameters);
 
-            var sql = $"{DispatchSelect} WHERE 1=1";
-            var sqlParams = new List<SqliteParameter>();
-            var globalTaskId = GetString(parameters, "globalTaskId");
-            var sessionId = GetString(parameters, "sessionId");
-            var projectId = GetString(parameters, "projectId");
-            var status = GetString(parameters, "status");
-            if (!string.IsNullOrEmpty(globalTaskId))
-            {
-                sql += " AND global_task_id = @gtid";
-                sqlParams.Add(new SqliteParameter("@gtid", globalTaskId));
-            }
-            if (!string.IsNullOrEmpty(sessionId))
-            {
-                sql += " AND session_id = @sid";
-                sqlParams.Add(new SqliteParameter("@sid", sessionId));
-            }
-            if (!string.IsNullOrEmpty(projectId))
-            {
-                sql += " AND project_id = @pid";
-                sqlParams.Add(new SqliteParameter("@pid", projectId));
-            }
-            if (!string.IsNullOrEmpty(status))
-            {
-                sql += " AND status = @status";
-                sqlParams.Add(new SqliteParameter("@status", status));
-            }
-            sql += " ORDER BY updated_at DESC";
+            var (where, sqlParams) = BuildFilter(parameters);
 
-            var rows = db.Query(sql, r => GlobalTaskDispatchRow.FromEntity(EntityMappers.MapGlobalTaskDispatch(r)), sqlParams.ToArray());
-            return WorkerResponse.Json(rows, InfrastructureJsonContext.Default.ListGlobalTaskDispatchRow);
+            var requestedLimit = GetInt(parameters, "limit");
+            if (requestedLimit <= 0)
+            {
+                var all = db.Query(
+                    $"{DispatchSelect}{where} ORDER BY updated_at DESC",
+                    r => GlobalTaskDispatchRow.FromEntity(EntityMappers.MapGlobalTaskDispatch(r)),
+                    sqlParams.ToArray());
+                return WorkerResponse.Json(all, InfrastructureJsonContext.Default.ListGlobalTaskDispatchRow);
+            }
+
+            var limit = Math.Min(requestedLimit, MaxPageSize);
+            var offset = Math.Max(0, GetInt(parameters, "offset"));
+            // 总数用同一组过滤条件单独数一遍：模型靠它判断「还有没有下一页」，
+            // 不靠「这一页不满 50 条＝到底了」这种碰到整页边界就错的推断。
+            var total = db.QueryScalar<long>(
+                $"SELECT COUNT(*) FROM global_task_dispatches{where}",
+                sqlParams.ToArray());
+
+            var pageParams = sqlParams.ToList();
+            pageParams.Add(new SqliteParameter("@limit", limit));
+            pageParams.Add(new SqliteParameter("@offset", offset));
+            var rows = db.Query(
+                $"{DispatchSelect}{where} ORDER BY updated_at DESC LIMIT @limit OFFSET @offset",
+                r => GlobalTaskDispatchRow.FromEntity(EntityMappers.MapGlobalTaskDispatch(r)),
+                pageParams.ToArray());
+            return WorkerResponse.Json(
+                new GlobalTaskDispatchPageResult(true, rows, total, limit, offset, null),
+                InfrastructureJsonContext.Default.GlobalTaskDispatchPageResult);
         }
         catch (Exception ex) { WorkerLog.Error($"DbGlobalTaskDispatchTools.List failed: {ex.Message}"); return WorkerResponse.Error(ex.Message); }
+    }
+
+    /// <summary>四个可选过滤条件 —— `List` 的 COUNT 与 SELECT 必须用同一份，不然 total 对不上页数。</summary>
+    private static (string Where, List<SqliteParameter> Parameters) BuildFilter(JsonElement parameters)
+    {
+        var where = " WHERE 1=1";
+        var sqlParams = new List<SqliteParameter>();
+        var globalTaskId = GetString(parameters, "globalTaskId");
+        var sessionId = GetString(parameters, "sessionId");
+        var projectId = GetString(parameters, "projectId");
+        var status = GetString(parameters, "status");
+        if (!string.IsNullOrEmpty(globalTaskId))
+        {
+            where += " AND global_task_id = @gtid";
+            sqlParams.Add(new SqliteParameter("@gtid", globalTaskId));
+        }
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            where += " AND session_id = @sid";
+            sqlParams.Add(new SqliteParameter("@sid", sessionId));
+        }
+        if (!string.IsNullOrEmpty(projectId))
+        {
+            where += " AND project_id = @pid";
+            sqlParams.Add(new SqliteParameter("@pid", projectId));
+        }
+        if (!string.IsNullOrEmpty(status))
+        {
+            where += " AND status = @status";
+            sqlParams.Add(new SqliteParameter("@status", status));
+        }
+        return (where, sqlParams);
     }
 
     public static WorkerResponse Get(JsonElement parameters)
@@ -293,5 +342,12 @@ public static class DbGlobalTaskDispatchTools
         return parameters.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number
             ? el.GetInt64()
             : fallback;
+    }
+
+    private static int GetInt(JsonElement parameters, string name)
+    {
+        return parameters.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number
+            ? el.GetInt32()
+            : 0;
     }
 }

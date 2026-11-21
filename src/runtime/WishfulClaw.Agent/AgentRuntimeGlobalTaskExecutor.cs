@@ -219,6 +219,15 @@ public static class AgentRuntimeGlobalTaskExecutor
 
     // ── list_global_dispatches ──
 
+    /// <summary>
+    /// 模型不传 `limit` 时给的一页条数（T-454 刀 1）。
+    ///
+    /// 选 50：过去这里全量返回，2026-11-02 实测单次 1 097 573 字节落 spill 后被截断，
+    /// 模型拿到的是一份尾巴断掉的流水 —— 比少拿一些还坏。
+    /// 50 条足够看清「最近到底派了什么」，再往后靠 `total` + `offset` 翻。
+    /// </summary>
+    private const int DefaultDispatchPageSize = 50;
+
     private static string ListGlobalDispatches(JsonElement input, JsonElement parameters)
     {
         try
@@ -230,6 +239,13 @@ public static class AgentRuntimeGlobalTaskExecutor
                 CopyStringProperty(input, w, "sessionId");
                 CopyStringProperty(input, w, "projectId");
                 CopyStringProperty(input, w, "status");
+                // T-454 刀 1：分页。不传 limit 就补一个安全值；
+                // 显式传 limit: 0 是「确实要全量」的逃逸口，DB 层会按旧形状回裸数组。
+                if (input.TryGetProperty("limit", out _))
+                    CopyNumberProperty(input, w, "limit");
+                else
+                    w.WriteNumber("limit", DefaultDispatchPageSize);
+                CopyNumberProperty(input, w, "offset");
                 w.WriteEndObject();
             });
             var response = DbGlobalTaskDispatchTools.List(dbParams);

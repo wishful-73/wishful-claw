@@ -21,6 +21,7 @@
 | 编号 | 一句话 | 结果 |
 |---|---|---|
 | [T-452](../plans/t3-iter-10/requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`；单测 14/14、typecheck exit 0、115/115、dev 真机目录 509 页出得来） |
+| [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`） | ✅ 已实施（2026-11-21；新套件 10 条断言，`npm test` 160/160） |
 
 ## 待拍板的路
 
@@ -28,7 +29,7 @@
 
 | 类别 | 条数 | 状态 |
 |---|---|---|
-| 真 bug（**T-453 / T-454 / T-455**） | 3 | ⏳ 已立单，待老大点单 |
+| 真 bug（**T-453 / T-454 / T-455**） | 3 | ⏳ T-454 刀 1 ✅；余下待老大点单 |
 | 验收债（28 + 3 条判据） | 31 | ⏳ 待排期 |
 | 待决策 | 3 | ⏳ 老大未答 |
 | 已拼板出局 | 3 | a 已由 T-444 关闭；b 不处理；d 已核实作废 |
@@ -48,10 +49,33 @@
 | 单号 | 一句话 | 根因状态 |
 |---|---|---|
 | [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context | 已定位到行（dev 日志 3 处实证） |
-| [T-454](../plans/t3-iter-10/requirements/T-454.md) | 全局任务无单一事实源 | 四项根因已逐条定位；刀 3 形态待拍 |
+| [T-454](../plans/t3-iter-10/requirements/T-454.md) | 全局任务无单一事实源 | 四项根因已逐条定位；**刀 1 ✅ / 刀 3 形态已定 / 刀 2·4 待做** |
 | [T-455](../plans/t3-iter-10/requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed` | **未定位**，已写排除项与取证手段 |
 
 另外 a（插件 `/api` 子路径）**不立单**：查证时发现已被 **T-444** 修掉并真机验过三条判据。
+
+### 10:1x T-452 遗留：文件体量红灯已清
+
+`client-plugin-boot.ts` 被 T-452 顶到 508 行，`check-file-size` 红在「无标记 1」。
+已把路由转接（路由表缓存 / `/<包名>/…` / `/api/*` 兜底）拆到 `client-plugin-routes.ts`：
+**267 + 196 行**，无反向依赖、无新增中间层。
+验证：`check-file-size` exit 0（无标记 0）、`typecheck` 三面全过、`npm test -- --ts-only` **115/115**。
+同步改了 a 条失效的旧行号，以及 `backlog.md` 里误把 T-453 当空号的笔误。
+**改动已随本迭代提交**（`eebf5a8`，与 T-454 刀 1 分两笔走）。
+
+### 13:2x T-454 刀 1：分页落地
+
+老大拍板「把分页搞起，避免被截断，其它按推荐登记」。
+
+- **DB 层**：`DbGlobalTaskDispatchTools.List` 接可选 `limit`/`offset`。传了 `limit` 才回
+  `{ dispatches, total, limit, offset }`；不传保持裸数组（任务板与旧测试按数组读）。
+  过滤条件抽 `BuildFilter`，COUNT 与 SELECT 共用；`limit` 夹到 500。
+- **模型入口**：`list_global_dispatches` 不传 `limit` 时补 50；`limit: 0` 是显式要全量的逃逸口。
+- **刀 3 形态定案**：只新増 `get_project_status`，不给 `list_global_tasks` 加 `summary: true`；
+  按项目聚合 `stage` / `progress{done,total}` / `lastCommit` / `activeDispatches` / `updatedAt`。
+  刀 2（`artifacts` 列）是 `lastCommit` 的数据源，顺序不变。
+- **验证**：`dotnet build` 0 错 0 警；新增 `RunDispatchPagingSuite` 120 条造数 / 10 断言全过；
+  `npm test` **160/160**；`check-file-size` 无标记 0；`typecheck` exit 0。
 
 ## 口径备忘
 

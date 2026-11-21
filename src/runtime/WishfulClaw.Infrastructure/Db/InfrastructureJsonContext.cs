@@ -77,6 +77,7 @@ namespace WishfulClaw.Infrastructure;
 [JsonSerializable(typeof(List<GlobalTaskRow>))]
 [JsonSerializable(typeof(GlobalTaskDispatchFindResult))]
 [JsonSerializable(typeof(GlobalTaskDispatchListResult))]
+[JsonSerializable(typeof(GlobalTaskDispatchPageResult))]
 [JsonSerializable(typeof(GlobalTaskDispatchMutationResult))]
 [JsonSerializable(typeof(GlobalTaskDispatchRow))]
 [JsonSerializable(typeof(List<GlobalTaskDispatchRow>))]

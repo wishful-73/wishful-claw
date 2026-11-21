@@ -5,6 +5,66 @@
 
 ---
 
+## 13:2x T-454 刀 1：`list_global_dispatches` 分页，1MB 那次截断不再可能发生
+
+老大拍板：「把分页搞起，避免被截断，然后其它按照你的推荐来登记」。
+
+**先拆完手头那个红灯**：`client-plugin-boot.ts` 的拆分落定（267 行 + `client-plugin-routes.ts`），
+`check-file-size` 回绿（无标记 0），才动 C#。
+
+**刀 1 的做法**（详见 [T-454 §七](requirements/T-454.md)）：
+
+| 层 | 改动 |
+|---|---|
+| `DbGlobalTaskDispatchTools.List` | 可选 `limit` / `offset`。**传了 `limit` 才回分页对象**（`dispatches` + `total` + 实际 `limit` + `offset`）；不传保持裸数组。四个过滤条件抽 `BuildFilter`，COUNT 与 SELECT 共用一份 WHERE。`limit` 硬夹到 500 |
+| `AgentRuntimeGlobalTaskExecutor` | 模型入口不传 `limit` 时补 **50**；`limit: 0` 是「要全量」的显式逃逸口 |
+| `GlobalTaskToolsProvider` | schema 加 `limit` / `offset`，描述里写清默认值、上限、翻页方式 |
+
+**为什么不一刀子改成对象**：`db/global-task-dispatches-list` 的第二个调用方是渲染层任务板
+（`task-board-store.ts:203-219` 按数组读，拿到对象会被 `Array.isArray` 静默换成空数组）。
+旧测试也是按数组读的（`ResultArray`）。所以形状切换挂在「传没传 `limit`」这个显式信号上，
+默认路径的行为一个字没变。
+
+**刀 3 形态定案**（老大授权按推荐登记）：只新增 `get_project_status`，**不给
+`list_global_tasks` 加 `summary: true`** —— 两套并存等于两套口径。按**项目**聚合，字段：
+`stage` / `progress{done,total}` / `lastCommit`（读刀 2 的 `artifacts`）/ `activeDispatches` / `updatedAt`。
+刀 2 / 4 仍待做。
+
+**验证**：
+
+| 项 | 结果 |
+|---|---|
+| `dotnet build`（测试项目连带 runtime） | 0 错 0 警 |
+| 新增 `RunDispatchPagingSuite` | 120 条造数 / 10 条断言全过（旧形状 120 条、`total=120`、`offset` 跳过最新行、`limit` 夹到 500） |
+| `npm test` | **160/160**（SessionTaskCascade 261 断言） |
+| `npm run typecheck` | exit 0 |
+
+## 10:1x T-452 遗留：`client-plugin-boot.ts` 拆分清掉文件体量红灯
+
+T-452 加完「宿主判归属」的转发辅助，把 `client-plugin-boot.ts` 顶到 508 行，
+`node scripts/check-file-size.mjs` 从迭代 9 收尾的全绿变成「无标记 1」红。
+
+**拆法（逻辑等价，不改行为）**：把与「启动时装插件」不同一件事的两块 handler 搬到
+`src/renderer/src/lib/extensions/client-plugin-routes.ts` —— 它们读的是宿主路由表，
+不在启动编排的职责里：
+
+| 搬走的 | 留下的 |
+|---|---|
+| 路由表缓存与叫醒冷却、`requestBody`、`forwardToHost`、`fallbackRouteOwner`、`createPluginRouteHandler`、`createConnectionRouteHandler`、`base64ToBytes` | 安装线 `runInstallAndWait`、市场目录、宿主座位装配、`startClientPluginLoading` / `runClientPluginBoot` |
+
+两边无反向依赖（新文件只 import `ipcClient` / `extension-store` / 路由匹配与类型），
+不存在循环引用，也没有新增中间层。
+
+**验证**：`check-file-size` → 超行 66 / 豁免 60 / 待拆分 6 / **无标记 0**（exit 0）；
+`npm run typecheck` 三面全过；`npm test -- --ts-only` **115/115**。
+
+**顺带改的文档坐标**（拆分后旧行号全部失效）：`backlog.md` / `plan.md` / 本文件里
+a 条（T-444）的 `client-plugin-boot.ts:246`、`:438-440` → `client-plugin-routes.ts:204`、
+`client-plugin-boot.ts:197-200`；`backlog.md` §2.1 那处「再单独立单（T-453）」是笔误，
+T-453 已给了 f 条，改为「用下一个可用号」。
+
+---
+
 ## 09:5x 三条真 bug 立单（T-453 / T-454 / T-455），a 条查出来早修好了
 
 老大一句「真 bug 已经登记成需求文档了么」点到痛处：上一轮我只在 `backlog.md` 里列了张表，
@@ -15,7 +75,7 @@
 
 | 原记项 | 查证结果 |
 |---|---|
-| a 宿主路由没兜住插件 `/api` 子路径 | **已被 T-444 修掉**。`client-plugin-boot.ts:246` 的 `createConnectionRouteHandler` 就是干这个的，`:438-440` 挂在 `/api/*` 最后一遭；T-444 真机三判据 2026-11-20 全过。**不立单，在台账里标已阴** |
+| a 宿主路由没兜住插件 `/api` 子路径 | **已被 T-444 修掉**。`client-plugin-routes.ts:204` 的 `createConnectionRouteHandler` 就是干这个的，`client-plugin-boot.ts:197-200` 挂在 `/api/*` 最后一遭；T-444 真机三判据 2026-11-20 全过。**不立单，在台账里标已阴** |
 | d 插件压缩会话 no-op | **链路早随主仓 S-292「删命令」删除**，本仓全 src 零命中 |
 | b 微信重复投递 | 老大口径：不处理 |
 

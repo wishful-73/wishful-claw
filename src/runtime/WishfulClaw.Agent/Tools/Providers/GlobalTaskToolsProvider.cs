@@ -114,14 +114,21 @@ public sealed class GlobalTaskToolsProvider : IToolProvider
         registry.Register(new ToolDefinitionPlaceholder(
             "list_global_dispatches",
             "List your dispatch records (messages / work requests sent to project sessions) with their " +
-            "status, latest explicit reply and failure reason. Filter by task, session or project.",
+            "status, latest explicit reply and failure reason. Filter by task, session or project. " +
+            "Returns one page (default 50, max 500) plus `total`, so it can never blow up the context: " +
+            "page with `offset` when `total` is larger than what you got back. Pass `limit: 0` only " +
+            "when you really need every row unfiltered (legacy shape, no `total`).",
             ToolSchemaBuilder.Object(
                 new Dictionary<string, System.Text.Json.JsonElement>
                 {
                     ["globalTaskId"] = ToolSchemaBuilder.String("Optional global task id filter."),
                     ["sessionId"] = ToolSchemaBuilder.String("Optional target session id filter."),
                     ["projectId"] = ToolSchemaBuilder.String("Optional target project id filter."),
-                    ["status"] = ToolSchemaBuilder.String("Optional dispatch status filter.")
+                    ["status"] = ToolSchemaBuilder.String("Optional dispatch status filter."),
+                    ["limit"] = ToolSchemaBuilder.Integer(
+                        "Page size. Defaults to 50, capped at 500. `0` returns every row as a plain array (legacy shape)."),
+                    ["offset"] = ToolSchemaBuilder.Integer(
+                        "Rows to skip before this page. Only used together with a positive `limit`.")
                 },
                 []),
                 availableModes: new[] { "global" },

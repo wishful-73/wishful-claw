@@ -24,7 +24,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 |---|---|---|---|
 | 1 | [T-452](requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`） |
 | 2 | [T-454](requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`），不再一次吐 1MB | ✅ 已实施（2026-11-21） |
-| 3 | T-453 / T-454 刀 2-4 / T-455 | 余下三刀（artifacts 列 / 聚合视图 / 压缩锚点）+ 两条真 bug | ⏳ 待老大点单 |
+| 3 | T-453 / T-454 刀 2-4 / T-455 | 余下三刀（artifacts 列 / 聚合视图 / 压缩锚点）+ 两条真 bug | ⏳ T-453 ✅ 已实施待真机验；余下待接 |
 | 4 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
 | 5 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
 
@@ -50,7 +50,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源（描述不更新 / dispatch 列表无分页 / 产出物无字段 / 压缩后无锚点）—— **刀 1 分页已实施，刀 3 形态已定** | `DbGlobalTaskDispatchTools.cs:20-59`、`DbGlobalTaskTools.cs:120` | P2 |
 | ~~d~~ | — | ~~插件「压缩会话」是 no-op~~ —— **已核实：链路随主仓 S-292「删命令」早已删除，本仓无残留、无可兼容对象**（详见 `backlog.md` §2.1） | `DbMessageCompactTools.cs` 现只剩 `UsageStats` | — |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩；**根因未定位**） | `DbCronTools.cs:15`、`DbService.cs`、`DbClient.cs` | P3 |
-| f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件） | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
+| f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件）—— **已实施，待真机验** | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 

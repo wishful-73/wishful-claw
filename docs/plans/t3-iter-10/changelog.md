@@ -187,3 +187,22 @@ wire 用 snake_case（与库里其它 DTO 一致）。
 **验证**：`dotnet build` 0 错 0 警；新增 `Program.ProjectStatus.cs` 18 条断言（造 5 条本项目 + 1 条隔壁项目，
 逐项对账数字：done=2 / total=5 / stage 取在跑的那件 / last_commit=bbb222 而非隔壁的 ccc333）；
 SessionTaskCascade **297** 条断言全过。
+
+## 15:2x T-454 刀 4：压缩前落一份进度快照，压缩后不靠记忆
+
+`ContextCompression.CompactAsync` 在压缩前调用一次 `ProjectProgressSnapshot.TryWriteAndAnchor(sessionId)`：
+
+- 文件写到 `<项目工作目录>/.wishful-work/notes/progress-snapshot.md`（路径固定，不看摘要也找得到）；
+- 压缩摘要正文里多一段【项目进度快照 · projectId】：阶段 + 进度 + 最后 commit + **文件路径**，
+  只带「到哪一步 + 去哪读」，不把整份快照塞回上下文。
+
+**三条硬约束**：①绝不抛（写盘失败只 warn，压缩照走）②非项目会话与 SSH 远端项目直接跳过
+（前者没有项目进度可言，后者写本地盘没人会读）③不自动建库（no-arg `EnsureInitialized()`，
+库没初始化就跳过，免得纯逻辑测试凭空冒出用户数据目录）。
+
+**口径不重算**：快照直接调刀 3 的 `DbProjectStatusTools.Get`。
+
+**验证**：`dotnet build` 0 错 0 警；`Program.ProgressSnapshot.cs` 19 条断言；
+SessionTaskCascade **316** 条全过；压缩链路动了就必须复跑 `CompactionSnapshotRegressionTests` ——
+278 条断言全过（直接跑 exe exit 0；`dotnet run` 那个 exit=1 是 PowerShell 把 stderr 的 WARN
+当 NativeCommandError 的假象，别被它骗）。

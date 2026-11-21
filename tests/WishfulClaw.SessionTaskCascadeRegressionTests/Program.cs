@@ -80,6 +80,7 @@ internal static partial class Program
                 RunChannelToolProviderSuite();
                 await RunGlobalTaskExecutorSuiteAsync(dbPath);
                 await RunProjectStatusSuiteAsync(dbPath);
+                RunProgressSnapshotSuite(dbPath);
                 await RunProjectTaskScopeSuiteAsync(dbPath);
                 await RunDispatchProtocolSuiteAsync(dbPath);
                 RunDeleteBySessionSuite(dbPath, db);

@@ -24,6 +24,7 @@
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`） | ✅ 已实施（2026-11-21；新套件 10 条断言，`npm test` 160/160） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 2 | `global_task_dispatches` 加 `artifacts`（产出物：commit / 文件 / 实核结论） | ✅ 已实施（2026-11-21；新套件 9 条断言，`ci:checks` 116/116） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 3 | 新增只读 `get_project_status`（按项目聚合进度 / 阶段 / 最后一笔 commit / 在跑的单） | ✅ 已实施（2026-11-21；18 条断言，297 断言全过） |
+| [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 4 | 压缩前进度快照落到项目 `.wishful-work/notes/progress-snapshot.md`，摘要留锚点 | ✅ 已实施（2026-11-21；19 条断言，316 断言 + 压缩回归 278 全过） |
 | [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，**待真机验收**） |
 
 ## 待拍板的路
@@ -90,6 +91,16 @@
 - **只加在任务派活表**：`global_message_dispatches` 不动，它的 mapper 也不读这列（那张表没有）。
 - **验证**：`dotnet build` 0 错 0 警；`RunDispatchArtifactsSuite` 9 条断言全过；`ci:checks` **116/116**。
 - **坑**：wire 序列化「null 不写字段」，空 `artifacts` 在回包里没有 key，测试要用 `TryGetProperty`。
+
+### 15:2x T-454 刀 4：压缩边界不再丢进度
+
+`ProjectProgressSnapshot.TryWriteAndAnchor` 落在 `CompactAsync` 最前面，压缩摘要开头多一行
+【项目进度快照 · projectId】：阶段 / 进度 / 最后 commit / **快照文件路径**。
+快照本体写进项目自己的 `.wishful-work/notes/progress-snapshot.md`，压缩后哪怕摘要被再压一次，
+顺着路径还能把「到哪一步了」原样捞回来。
+
+刻意做成「失败也无所谓」：写盘失败只 warn、非项目会话与 SSH 项目直接跳过、不自动建库。
+压缩是主链路，不能让一个副产物把它弄挂。口径直接复用刀 3 的 `DbProjectStatusTools.Get`，一处算两处用。
 
 ### 15:1x T-454 刀 3：`get_project_status` 落地
 

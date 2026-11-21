@@ -38,9 +38,22 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 ⇒ **结论**：这条在 WishfulClaw 里已经没有对应代码，谈不上兼容或退化。
 若老大指的是**某个具体插件**上的压缩按钮点不动，请点名插件名 + 入口，再单独立单（T-453）。
 
-**「退化成文本输出」这条口径存档备用**：将来若要恢复渠道压缩，因 provider payload 的唯一真源在
-渲染层（`resolveSendModel` + `buildProviderPayload`），main 侧无法真压；届时只允许回**纯文本**说明，
+**「退化成文本输出」这条口径存档备用（且已有现成落点）**：将来若要恢复渠道压缩，因 provider payload 的唯一真源在
+渲染层（`resolveSendModel` + `buildProviderPayload`），main 侧无法真压；届时只允许回**纯文本**，
 **不得**再出现「Context is already compact.」这类假话（留假话比没有这个命令更糟）。
+
+现成机制：`src/host/channels/plugin-commands.ts:83-100` 的 `CommandResult.rewriteContent` ——
+命令可以把消息**改写成自然语言后交给 agent loop**（`return result.rewriteContent`），而不是自己在 main 里干活。
+所以「兼容」最省事的一条路是：`/compress` → 返回 `rewriteContent: '压缩当前会话上下文'` → 由 agent 用它自己的
+压缩工具真压，main 侧一行 provider payload 代码都不用碰。若 agent 侧没有对应工具，就只回一句纯文本说明。
+**这仍是一条新功能（要重新注册命令），不在本迭代「只销账」的范围内 —— 等老大点名再动。**
+
+### 2.2 两条校验顺便把坐标钉死了
+
+| 文件 | 现状 |
+|---|---|
+| `src/host/channels/plugin-commands.ts` | 注册命令只有 `help` / `new` / `init` / `status` / `stats` 五个，**无 `compress`** |
+| `src/host/channels/plugin-command-handlers.ts` | 搜 `compress` / `compact` **0 命中** |
 
 ## 二、真 bug（待老大点单）
 

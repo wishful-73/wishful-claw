@@ -1,0 +1,103 @@
+# t3-iter-10 欠账登记台账（2026-11-21 立）
+
+> 用途：本迭代「不接新功能，只销账」。这份台账是**「还有哪些没做」的单一入口**，
+> 逐条带代码坐标、严重度与当前归属。做掉一条就把该行状态改掉，并补 commit / 证据。
+>
+> 登记纪律：**登记 ≠ 开工**。老大没点单的条目一律不动手（AGENTS「迭代范围必须先与老大确认」）。
+> 老大 2026-11-21 09:40 口径：**b 不处理**（重复投递那事已处理过，说的是别的情况）；
+> **d 先核实能不能兼容**；**其余先梳理登记**。
+
+## 一、老大已拍板 —— 不在待办里
+
+| # | 项 | 拍板口径 | 核实结论（2026-11-21） |
+|---|---|---|---|
+| b | 微信渠道重复投递 | **不处理** —— 老大原话「之前说的重复投递是其它的情况，已经处理过的」 | 知识库 `bugs.md` 该条本身已标「🟡 已修复，待更新软件后实测确认」；本条不再跟踪。旧坐标 `src/hatch/…` 在本仓不存在，实际在 `src/host/channels/providers/weixin/weixin-service.ts`（`handleIncomingMessage`） |
+| d | 插件「压缩会话」是 no-op | **先核实能不能兼容；不能就退化成文本输出** | **本仓已无这条链路，没有可兼容的对象** —— 见 §2.1 |
+
+### 2.1 d 条核实：链路已被 S-292 删除，不是「no-op」而是「不存在」
+
+知识库 `bugs.md` 那条（2026-10-30）指的是一次历史缺陷：渠道插件命令 `/compress` →
+`db/messages-compact-session` → `DbMessageCompactTools.CompactSession`，
+而 `TryCompactMessageContent` 只认 `content` 是 JSON Array，S-285 之后 `content` 是纯文本 ⇒
+全部跳过 ⇒ `compacted = 0` ⇒ 回假话「Context is already compact.」
+
+**那个修法在主仓 v3-iter-6 已经落地了（S-292，2026-11-02），决策是「删命令」**：
+删 `handleCompress` + 命令注册 + `messages-compact-session` 端点 + `CompactSession` 与三个
+compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代码基线已含这次删除。
+
+**本仓实测（2026-11-21）**：
+
+| 检查 | 结果 |
+|---|---|
+| `src/runtime/WishfulClaw.Infrastructure/Db/DbMessageCompactTools.cs` | 全文 142 行，只有 `UsageStats`，无 `CompactSession` / `TryCompactMessageContent` |
+| 全 `src` 搜 `messages-compact-session` / `CompactSession` / `TryCompactMessageContent` | **0 命中**（只在 `docs/archive/main-repo/` 的历史文档里） |
+| `src/host/channels/*.ts` 搜 `compress` / `compact` | **0 命中** |
+| 界面「压缩会话」主路径 | ✅ 完好：`src/renderer/src/hooks/use-chat-actions.ts:593 compressSessionContext` → worker `agent/compress-context` |
+| dsh 插件宿主侧（`src/host/extensions/*.ts`）搜 `compress` / `compact` | **0 命中** —— 宿主没有向插件开放压缩能力 |
+
+⇒ **结论**：这条在 WishfulClaw 里已经没有对应代码，谈不上兼容或退化。
+若老大指的是**某个具体插件**上的压缩按钮点不动，请点名插件名 + 入口，再单独立单（T-453）。
+
+**「退化成文本输出」这条口径存档备用**：将来若要恢复渠道压缩，因 provider payload 的唯一真源在
+渲染层（`resolveSendModel` + `buildProviderPayload`），main 侧无法真压；届时只允许回**纯文本**说明，
+**不得**再出现「Context is already compact.」这类假话（留假话比没有这个命令更糟）。
+
+## 二、真 bug（待老大点单）
+
+| # | 项 | 坐标（2026-11-21 已核存在） | 严重度 | 一句话 |
+|---|---|---|---|---|
+| a | 宿主路由没兜住插件的 `/api` 子路径（T-441 遗留断点） | `src/renderer/src/lib/plugins/dsh-host-routes.ts` | P2 | 插件的 `/api` 子请求落不到宿主路由表上 |
+| c | 全局任务没有单一事实源 | `src/runtime/WishfulClaw.Agent/AgentRuntimeGlobalTaskExecutor.cs`、`AgentRuntimeGlobalDispatchReplyExecutor.cs`、`list_global_dispatches` | P2 | 任务描述不随进度更新；dispatch 列表 ≈1MB 不可读、无分页；无「当前状态」聚合视图 |
+| e | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` | `src/runtime/WishfulClaw.Infrastructure/Db/DbCronTools.cs`、`DbClient.cs` | P3 | 纯 `SELECT`，进程不崩；建议给 `DbClient` 重建加锁 |
+| f | `uiConversation` 被判「未激活」，报错文案误导 | `src/renderer/src/lib/extensions/guard.ts:129`、`:141`（`looksLikeContext` 把桩 Proxy 误判成 Cordis Context） | P3 | 不影响功能，**优先只改文案** |
+
+> a 与 T-452 同族但不同层：T-452 修的是「渲染层不再自己判归属」，
+> a 是「宿主侧对 `/api` 子路径的具体匹配」。T-452 已把归属权交给宿主，a 需重新实测是否已被顺带修掉
+> —— **点单时先复现，不要直接改**。
+
+## 三、验收债（代码已改，只差真人按过）
+
+> 单据留在 `docs/plans/t3-iter-8/requirements/`，不搬（沿用 t3-iter-7 §2.1 口径）。
+> 「真机」含 dev 壳；只有安装器行为必须用正式包。**「这条算通过」由老大定，agent 不许自己写已通过。**
+
+| 批次 | 单据 | 一句话 |
+|---|---|---|
+| 装包与启动 | T-372 T-377 T-397 T-399 T-401 T-404 | 欢迎页/进度页、安装目录口径、工具审计、片头时序、设置页导航、免费对话标题色 |
+| 进程与 sidecar | T-378 T-379 T-380 T-381 T-408 | 断线标死与重连对账、收尾日志、空闲回收不连坐 pty、日志等级、签到调度 |
+| 插件体系 | T-383 T-385 T-386 T-387 T-389 T-390 T-417 T-418 T-419 | 主题运行时、客户端宿主流水线、座位注册、市场可用性徽标、安装流水线、ctx 门面、设备栏层级、设置页卡片单位、扩展执行器 cwd |
+| 编辑与终端 | T-367 T-368 T-373 T-376 T-398 T-409 | 编辑工具参数边界、检索、快捷键注册可见、面板、候选弹层、快捷键迁移 |
+| 面板像素与焦点 | T-402 T-403 T-410 | 免费对话独立窗、设置页卡片宽度、内置浏览器截图回执 |
+
+外加迭代 9 移交的三条判据：
+
+| 项 | 卡在哪 |
+|---|---|
+| T-426 判据 2/3/4 | 5/6 只有单测；市场端到端老大已确认，单项勾选待补 |
+| T-443 判据 4 | 环境缺 550C，验不了 |
+| T-447 判据 3 | 交 UI 实测；市场已跑通，勾选待补 |
+
+**合计 28 + 3 = 31 条**。一条未销，整批留存本迭代。
+
+## 四、待决策（老大未答，agent 不得代决）
+
+| # | 问题 | 影响 | 当前倾向 |
+|---|---|---|---|
+| 1 | 自制市场页（`plugin-center-market.tsx` + `dsh-market.ts`）是否退役 | 留着 = 两套市场并存，入口/状态容易打架 | 倾向退役，等官方 `dshmarket` 稳定后再动 |
+| 2 | T-423 `entries()` 返回哪些条目：全部已装扩展，还是只返回「能被市场管」的 | 返回少了显示不全；返回多了它会去管我们内置的插件 | 未定 |
+| 3 | primitives 的视觉语言要不要往我们自己的 UI 渗透 | 现在只挂在平台表上给插件用，我们自己的组件不碰 | 事后议题，不是门槛 |
+
+## 五、已知不支持（口径已定，别再翻 —— 老大点头前不改）
+
+| 项 | 口径 |
+|---|---|
+| `dsh-composer-plus` 的 host 半要 `sessionQuery` / `sessionController`（背后是 dsh 整套会话引擎） | **不接**；状态如实显示 `waiting` |
+| `dsh-chubby-whale` 缺本机 Python + `edge_tts` | **不内置 Python、不自动 pip install**；插件自己的降级链路照跑 |
+| 代官方 `dshmarket` 实现市场协议 | 不做；市场是用户自装的上游插件，不跟着改 |
+
+## 六、登记之外的现场事实（供排刀参考）
+
+- `dsh-progress-nudge` / `dsh-evokit` 在 `~/.wishful-work-dev/extensions/` 下目录缺失，原因**未查**；
+  两者是否影响市场行为未知 —— 若老大点名插件相关问题，先查这条。
+- `release/` 已有 `WishfulWork_2.0.4_x64-setup.exe`；`D:\tools\WishfulWork` **仍不是 2.0.4**，
+  要铺新版得先让老大退出正式包（脚本不替人杀进程）。
+- 遗留分支 `dev/t3-iter-6` 仍 `ahead 29`，是否清理未答。

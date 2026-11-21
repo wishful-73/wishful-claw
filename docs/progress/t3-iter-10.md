@@ -24,8 +24,24 @@
 
 ## 待拍板的路
 
-迭代 9 §十移交 + 知识库未处理条目，共 6 条真 bug + 4 组验收债，清单在
-[plan §三](../plans/t3-iter-10/plan.md)。老大没点单之前不擅自动手。
+台账已立：[`backlog.md`](../plans/t3-iter-10/backlog.md)（2026-11-21）。逐条带坐标与严重度。
+
+| 类别 | 条数 | 状态 |
+|---|---|---|
+| 真 bug（a / c / e / f） | 4 | ⏳ 待老大点单 |
+| 验收债（28 + 3 条判据） | 31 | ⏳ 待排期 |
+| 待决策 | 3 | ⏳ 老大未答 |
+| 已拼板出局 | 2 | b 不处理；d 已核实作废 |
+
+2026-11-21 老大口径：
+
+- **b（微信重复投递）不处理** —— 「之前说的重复投递是其它的情况，已经处理过的」。
+- **d（插件压缩会话）已核实作废** —— 链路随主仓 S-292「删命令」早已删除，
+  `DbMessageCompactTools.cs` 只剩 `UsageStats`，全 src 搜 `messages-compact-session` / `CompactSession` /
+  `TryCompactMessageContent` **0 命中**；dsh 插件宿主侧也无压缩能力出口。
+  界面「压缩会话」主路径完好（`use-chat-actions.ts:593` → worker `agent/compress-context`）。
+  若指的是某个具体插件上的按钮，需点名后再立单。
+- **其它先登记不动手**。
 
 ## 口径备忘
 

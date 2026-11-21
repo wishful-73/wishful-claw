@@ -23,7 +23,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | # | 单 | 一句话 | 状态 |
 |---|---|---|---|
 | 1 | [T-452](requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`） |
-| 2 | 待定 | 真 bug a / c / e / f（b 已不处理、d 已核实作废） | ⏳ 待老大点单 |
+| 2 | T-453 / T-454 / T-455 | 三条真 bug 已立单（f 门面误判 / c 全局任务无单一事实源 / e 偶发 `ObjectDisposed`） | ⏳ 待老大点单 |
 | 3 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
 | 4 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
 
@@ -40,16 +40,16 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 > **逐条台账见 [`backlog.md`](backlog.md)**（2026-11-21 立）：本节只留摘要与拍板口径，
 > 代码坐标、验收债批次、待决策清单、已知不支持都记在那份文件里，做掉一条改那边。
 
-### 3.1 真 bug（待老大点单）
+### 3.1 真 bug（已立单，待老大点单）
 
-| # | 项 | 位置 | 严重度 |
-|---|---|---|---|
-| a | 宿主路由没兜住插件的 `/api` 子路径（迭代 9 里 T-441 的遗留断点） | `src/renderer/src/lib/plugins/dsh-host-routes.ts` | P2 |
-| ~~b~~ | ~~微信渠道重复投递~~ —— **不处理**（老大 11-21：「之前说的重复投递是其它的情况，已经处理过的」） | 旧坐标 `src/hatch/…` 在本仓不存在，实际在 `src/host/channels/providers/weixin/weixin-service.ts` | — |
-| c | 全局任务没有单一事实源 | `AgentRuntimeGlobal*Executor.cs`、`list_global_dispatches` | P2 |
-| ~~d~~ | ~~插件「压缩会话」是 no-op~~ —— **已核实：链路随主仓 S-292「删命令」早已删除，本仓无残留、无可兼容对象**（详见 `backlog.md` §2.1） | `DbMessageCompactTools.cs` 现只剩 `UsageStats` | — |
-| e | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩） | `DbClient` 重建需加锁 | P3 |
-| f | `uiConversation` 被判「未激活」，报错文案误导（不影响功能） | `guard.ts:129/141` 的 `looksLikeContext` 把桩 Proxy 误判成 Cordis Context | P3，优先只改文案 |
+| # | 单号 | 项 | 位置 | 严重度 |
+|---|---|---|---|---|
+| ~~a~~ | — | ~~宿主路由没兜住插件的 `/api` 子路径~~ —— **已由 T-444 关闭**（`createConnectionRouteHandler` 就是兜这一层，2026-11-20 真机三判据全过） | `src/renderer/src/lib/plugins/dsh-host-routes.ts`、`client-plugin-boot.ts:246/438-440` | 已阴 |
+| ~~b~~ | — | ~~微信渠道重复投递~~ —— **不处理**（老大 11-21：「之前说的重复投递是其它的情况，已经处理过的」） | 旧坐标 `src/hatch/…` 在本仓不存在，实际在 `src/host/channels/providers/weixin/weixin-service.ts` | — |
+| c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源（描述不更新 / dispatch 列表无分页 / 产出物无字段 / 压缩后无锚点） | `DbGlobalTaskDispatchTools.cs:20-59`、`DbGlobalTaskTools.cs:120` | P2 |
+| ~~d~~ | — | ~~插件「压缩会话」是 no-op~~ —— **已核实：链路随主仓 S-292「删命令」早已删除，本仓无残留、无可兼容对象**（详见 `backlog.md` §2.1） | `DbMessageCompactTools.cs` 现只剩 `UsageStats` | — |
+| e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩；**根因未定位**） | `DbCronTools.cs:15`、`DbService.cs`、`DbClient.cs` | P3 |
+| f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件） | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 

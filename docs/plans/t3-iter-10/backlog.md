@@ -55,18 +55,18 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | `src/host/channels/plugin-commands.ts` | 注册命令只有 `help` / `new` / `init` / `status` / `stats` 五个，**无 `compress`** |
 | `src/host/channels/plugin-command-handlers.ts` | 搜 `compress` / `compact` **0 命中** |
 
-## 二、真 bug（待老大点单）
+## 二、真 bug（已立需求单，待老大点单）
 
-| # | 项 | 坐标（2026-11-21 已核存在） | 严重度 | 一句话 |
+| # | 单号 | 项 | 坐标（2026-11-21 已核存在） | 严重度 |
 |---|---|---|---|---|
-| a | 宿主路由没兜住插件的 `/api` 子路径（T-441 遗留断点） | `src/renderer/src/lib/plugins/dsh-host-routes.ts` | P2 | 插件的 `/api` 子请求落不到宿主路由表上 |
-| c | 全局任务没有单一事实源 | `src/runtime/WishfulClaw.Agent/AgentRuntimeGlobalTaskExecutor.cs`、`AgentRuntimeGlobalDispatchReplyExecutor.cs`、`list_global_dispatches` | P2 | 任务描述不随进度更新；dispatch 列表 ≈1MB 不可读、无分页；无「当前状态」聚合视图 |
-| e | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` | `src/runtime/WishfulClaw.Infrastructure/Db/DbCronTools.cs`、`DbClient.cs` | P3 | 纯 `SELECT`，进程不崩；建议给 `DbClient` 重建加锁 |
-| f | `uiConversation` 被判「未激活」，报错文案误导 | `src/renderer/src/lib/extensions/guard.ts:129`、`:141`（`looksLikeContext` 把桩 Proxy 误判成 Cordis Context） | P3 | 不影响功能，**优先只改文案** |
+| a | ~~无~~ | ~~宿主路由没兜住插件的 `/api` 子路径~~ —— **已由 T-444 关闭** | `client-plugin-boot.ts:246`（`createConnectionRouteHandler`）+ `:438-440`（挂在 `/api/*` 最后一遭）；T-444 真机三判据全过（2026-11-20） | 已阴 |
+| c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源 | `DbGlobalTaskDispatchTools.cs:20-59`（无 LIMIT）、`:17-18`（无产出物列）、`DbGlobalTaskTools.cs:120`（Update 存在但无回写触发） | P2 |
+| e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` | `DbCronTools.cs:15`、`DbService.cs:11-57`、`DbClient.cs:88/98-111` | P3 |
+| f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3 |
 
-> a 与 T-452 同族但不同层：T-452 修的是「渲染层不再自己判归属」，
-> a 是「宿主侧对 `/api` 子路径的具体匹配」。T-452 已把归属权交给宿主，a 需重新实测是否已被顺带修掉
-> —— **点单时先复现，不要直接改**。
+> **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
+> 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。
+> b（微信重复投递）与 d（插件压缩会话）已出局，见 §一。
 
 ## 三、验收债（代码已改，只差真人按过）
 

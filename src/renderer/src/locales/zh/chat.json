@@ -696,6 +696,7 @@
       "send_work_request": "派发工作请求",
       "update_dispatch": "更新派发记录",
       "list_global_dispatches": "派发记录列表",
+      "get_project_status": "项目当前状态",
       "list_project_tasks": "本项目任务列表",
       "list_user_messages": "本会话用户发言",
       "reply_global_dispatch": "回复全局派发",

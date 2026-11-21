@@ -187,5 +187,24 @@ public sealed class GlobalTaskToolsProvider : IToolProvider
                 ["dispatchId", "patch"]),
                 availableModes: new[] { "global" },
                 visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
+
+        // get_project_status: T-454 刀 3 —— one read that answers "这个项目现在到哪一步了"
+        registry.Register(new ToolDefinitionPlaceholder(
+            "get_project_status",
+            "Read the current status of a project as one aggregate: `stage` (the global task it is " +
+            "working on now, or the last one finished), `progress.done` / `progress.total` counted over " +
+            "its dispatch records, `last_commit` (the newest commit reported in a dispatch's artifacts), " +
+            "and `active_dispatches` (the ones still running). Use this instead of stitching status " +
+            "together from list_global_tasks + list_global_dispatches by hand — one read, one口径. " +
+            "Read-only: it never changes anything.",
+            ToolSchemaBuilder.Object(
+                new Dictionary<string, System.Text.Json.JsonElement>
+                {
+                    ["projectId"] = ToolSchemaBuilder.String(
+                        "The project id to aggregate (from get_project_details).")
+                },
+                ["projectId"]),
+                availableModes: new[] { "global" },
+                visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
     }
 }

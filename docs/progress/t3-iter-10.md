@@ -23,6 +23,7 @@
 | [T-452](../plans/t3-iter-10/requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`；单测 14/14、typecheck exit 0、115/115、dev 真机目录 509 页出得来） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`） | ✅ 已实施（2026-11-21；新套件 10 条断言，`npm test` 160/160） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 2 | `global_task_dispatches` 加 `artifacts`（产出物：commit / 文件 / 实核结论） | ✅ 已实施（2026-11-21；新套件 9 条断言，`ci:checks` 116/116） |
+| [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 3 | 新增只读 `get_project_status`（按项目聚合进度 / 阶段 / 最后一笔 commit / 在跑的单） | ✅ 已实施（2026-11-21；18 条断言，297 断言全过） |
 | [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，**待真机验收**） |
 
 ## 待拍板的路
@@ -89,6 +90,15 @@
 - **只加在任务派活表**：`global_message_dispatches` 不动，它的 mapper 也不读这列（那张表没有）。
 - **验证**：`dotnet build` 0 错 0 警；`RunDispatchArtifactsSuite` 9 条断言全过；`ci:checks` **116/116**。
 - **坑**：wire 序列化「null 不写字段」，空 `artifacts` 在回包里没有 key，测试要用 `TryGetProperty`。
+
+### 15:1x T-454 刀 3：`get_project_status` 落地
+
+- **新端点** `db/project-status-get`（`DbProjectStatusTools.cs` + `Entities/ProjectStatusEntity.cs`）：
+  一次读回 `progress{done,total}` / `stage` / `last_commit` / `active_dispatches` / `updated_at`。
+- **口径写死**：`done` 只认 `completed` + `completed_implicit`；零派单不编 `stage`；
+  `last_commit` 只从 `artifacts` 里找 `kind=commit`、不跨项目借。
+- **只做一份**：聚合在 DB 层，executor 只转发 —— 不做两套口径。
+- **验证**：`dotnet build` 0 错 0 警；`Program.ProjectStatus.cs` 18 条断言；全套 **297** 条断言全过。
 
 ## 口径备忘
 

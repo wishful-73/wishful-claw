@@ -25,6 +25,9 @@ public static class AgentRuntimeGlobalTaskExecutor
     {
         "list_global_tasks", "create_global_task", "update_global_task",
         "list_global_dispatches", "send_work_request", "update_dispatch",
+        // T-454 刀 3：按项目聚合的只读视图。「这个项目现在到哪一步了」只该有一个答案来源，
+        // 不让模型自己拿 list_global_tasks + list_global_dispatches 拼。
+        "get_project_status",
         // S-300: the project side's read-only view of what was assigned to it. Same family,
         // opposite direction — it lives here so one file holds both ends of the boundary.
         "list_project_tasks"
@@ -50,6 +53,7 @@ public static class AgentRuntimeGlobalTaskExecutor
             "list_global_dispatches" => ListGlobalDispatches(call.Input, parameters),
             "send_work_request" => await SendWorkRequestAsync(call.Input, parameters, context, cancellationToken),
             "update_dispatch" => await UpdateDispatchAsync(call.Input, parameters, context),
+            "get_project_status" => GetProjectStatus(call.Input),
             _ => EncodeError($"Global task tool not registered: {call.Name}")
         };
     }
@@ -254,6 +258,34 @@ public static class AgentRuntimeGlobalTaskExecutor
         catch (Exception ex)
         {
             return EncodeError($"Failed to list dispatches: {ex.Message}");
+        }
+    }
+
+    // ── get_project_status ──
+
+    /// <summary>
+    /// T-454 刀 3：一次读回「这个项目现在到哪一步了」。
+    ///
+    /// 只转发，不在这里算任何东西 —— 聚合口径必须只有一份，放在 DB 层（`DbProjectStatusTools`），
+    /// 这样任务板的渲染读取和模型这一路拿到的是同一个答案。这里算一遍、那边再算一遍，
+    /// 就是下一个「两个数据源对不上」的事故。
+    /// </summary>
+    private static string GetProjectStatus(JsonElement input)
+    {
+        try
+        {
+            var projectId = RequireString(input, "projectId");
+            var dbParams = WorkerJsonHelper.BuildJsonElement(w =>
+            {
+                w.WriteStartObject();
+                w.WriteString("projectId", projectId);
+                w.WriteEndObject();
+            });
+            return ForwardDbResult(DbProjectStatusTools.Get(dbParams));
+        }
+        catch (Exception ex)
+        {
+            return EncodeError($"Failed to get project status: {ex.Message}");
         }
     }
 

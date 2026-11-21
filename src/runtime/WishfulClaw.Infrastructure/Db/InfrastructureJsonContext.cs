@@ -81,6 +81,9 @@ namespace WishfulClaw.Infrastructure;
 [JsonSerializable(typeof(GlobalTaskDispatchMutationResult))]
 [JsonSerializable(typeof(GlobalTaskDispatchRow))]
 [JsonSerializable(typeof(List<GlobalTaskDispatchRow>))]
+// T-454 刀 3: project status aggregate (read-only).
+[JsonSerializable(typeof(ProjectStatusResult))]
+[JsonSerializable(typeof(ProjectStatusRow))]
 [JsonSerializable(typeof(PluginRouteSessionResult))]
 [JsonSerializable(typeof(PluginSessionFindResult))]
 [JsonSerializable(typeof(PluginSessionMutationResult))]

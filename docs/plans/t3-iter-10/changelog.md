@@ -168,3 +168,22 @@ dev 壳把调试端口开在 **9334**，`/json/list` 取 `webSocketDebuggerUrl`�
 
 **验证**：`npm run test:ui-conversation-stub` 5/5；`npm run ci:checks` 116/116。
 **待真机**：dev 起壳看日志，不再出现那句拒绝。
+
+## 15:1x T-454 刀 3：`get_project_status`，进度不再靠印象拼
+
+新增只读工具 `get_project_status`（`db/project-status-get`）。**没有**给 `list_global_tasks` 加
+`summary: true` —— 两套并存等于两套口径，以后没人说得清该读哪个（这条 11-21 就定过，实施时没改）。
+
+按**项目**聚合五个字段：`progress{done,total}`、`stage`、`last_commit`、`active_dispatches`、`updated_at`，
+wire 用 snake_case（与库里其它 DTO 一致）。
+
+**几条写死的口径**：
+
+- `done` 只认 `completed` 与 `completed_implicit`；取消、失败、阻塞都不算做完 —— 宁可让进度条停着。
+- 零派单的项目 `stage` 是 `null`，**不编「未开始」**。
+- `last_commit` 只认产出物里 `kind=commit`，且不跨项目借；脏数据解析失败跳过，不让整次查询失败。
+- 聚合口径只放在 DB 层一份，executor 只转发 —— 这里算一遍、渲染层再算一遍，就是下一个对不上的事故。
+
+**验证**：`dotnet build` 0 错 0 警；新增 `Program.ProjectStatus.cs` 18 条断言（造 5 条本项目 + 1 条隔壁项目，
+逐项对账数字：done=2 / total=5 / stage 取在跑的那件 / last_commit=bbb222 而非隔壁的 ccc333）；
+SessionTaskCascade **297** 条断言全过。

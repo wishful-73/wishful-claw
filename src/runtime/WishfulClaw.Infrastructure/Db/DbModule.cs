@@ -132,6 +132,9 @@ public sealed class DbModule : IWorkerModule
         context.Register("db/global-task-dispatches-update", DbGlobalTaskDispatchTools.Update);
         context.Register("db/global-task-dispatches-cancel", DbGlobalTaskDispatchTools.Cancel);
 
+        // ── Project status (T-454 刀 3: read-only aggregate over the dispatch chain) ──
+        context.Register("db/project-status-get", DbProjectStatusTools.Get);
+
         // ── Global Message Dispatches (S-279: plain-message dispatch records) ──
         // 与任务派活分开一张表：普通消息没有 global_task_id 可挂，而任务表的该列是 NOT NULL。
         context.Register("db/global-message-dispatches-list", DbGlobalMessageDispatchTools.List);

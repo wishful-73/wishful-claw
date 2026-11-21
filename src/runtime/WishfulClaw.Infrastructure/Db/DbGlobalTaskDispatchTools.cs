@@ -15,7 +15,7 @@ public static class DbGlobalTaskDispatchTools
 {
     private const string DispatchSelect =
         "SELECT id, global_task_id, project_id, session_id, source_session_id, kind, instruction, status, latest_report, error, " +
-        "created_at, updated_at, completed_at FROM global_task_dispatches";
+        "artifacts, created_at, updated_at, completed_at FROM global_task_dispatches";
 
     /// <summary>
     /// 一页最多这么多条（T-454 刀 1）。
@@ -138,6 +138,13 @@ public static class DbGlobalTaskDispatchTools
             DbClient.EnsureInitialized(parameters);
             var db = DbClient.GetClient(parameters);
 
+            // 产出物是给调度侧人眼/机器都能读的东西，存进库前先确认它是合法 JSON 数组 ——
+            // 宁可当场拒掉，也不要在库里留一段谁也解析不了、还得回头猜的文本。
+            var artifacts = GetString(parameters, "artifacts");
+            var artifactsError = ValidateArtifacts(artifacts);
+            if (artifactsError != null)
+                return WorkerResponse.Json(new GlobalTaskDispatchMutationResult(false, 0, artifactsError), InfrastructureJsonContext.Default.GlobalTaskDispatchMutationResult);
+
             var mutation = db.ExecuteInTransaction((conn, tx) =>
             {
                 // Validate the parent task and target session on the same
@@ -181,8 +188,8 @@ public static class DbGlobalTaskDispatchTools
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 var changed = db.Execute(conn, tx,
                     "INSERT INTO global_task_dispatches (id, global_task_id, project_id, session_id, source_session_id, kind, instruction, status, " +
-                    "latest_report, error, created_at, updated_at, completed_at) VALUES " +
-                    "(@id, @gtid, @pid, @sid, @srcid, @kind, @instruction, @status, NULL, NULL, @createdAt, @updatedAt, NULL)",
+                    "latest_report, error, artifacts, created_at, updated_at, completed_at) VALUES " +
+                    "(@id, @gtid, @pid, @sid, @srcid, @kind, @instruction, @status, NULL, NULL, @artifacts, @createdAt, @updatedAt, NULL)",
                     new SqliteParameter("@id", id),
                     new SqliteParameter("@gtid", globalTaskId),
                     new SqliteParameter("@pid", sessionProjectId),
@@ -191,6 +198,7 @@ public static class DbGlobalTaskDispatchTools
                     new SqliteParameter("@kind", kind),
                     new SqliteParameter("@instruction", GetString(parameters, "instruction") ?? ""),
                     new SqliteParameter("@status", GetString(parameters, "status") ?? GlobalTaskDispatchStatusValues.Pending),
+                    new SqliteParameter("@artifacts", (object?)artifacts ?? DBNull.Value),
                     new SqliteParameter("@createdAt", GetLong(parameters, "createdAt", now)),
                     new SqliteParameter("@updatedAt", GetLong(parameters, "updatedAt", now)));
                 return new GlobalTaskDispatchMutationResult(changed > 0, changed, changed > 0 ? null : "Dispatch was not created");
@@ -232,6 +240,14 @@ public static class DbGlobalTaskDispatchTools
             AddStringPatch(patch, "status", "status", assignments, sqlParams);
             AddNullableStringPatch(patch, "latestReport", "latest_report", assignments, sqlParams);
             AddNullableStringPatch(patch, "error", "error", assignments, sqlParams);
+            // 产出物（T-454 刀 2）：`null` 表示清空，其它值必须是 JSON 数组文本。
+            if (patch.TryGetProperty("artifacts", out var artifactsPatch) && artifactsPatch.ValueKind == JsonValueKind.String)
+            {
+                var artifactsError = ValidateArtifacts(artifactsPatch.GetString());
+                if (artifactsError != null)
+                    return WorkerResponse.Json(new GlobalTaskDispatchMutationResult(false, 0, artifactsError), InfrastructureJsonContext.Default.GlobalTaskDispatchMutationResult);
+            }
+            AddNullableStringPatch(patch, "artifacts", "artifacts", assignments, sqlParams);
             AddNullableLongPatch(patch, "completedAt", "completed_at", assignments, sqlParams);
             if (assignments.Count == 0)
                 return WorkerResponse.Json(new GlobalTaskDispatchMutationResult(false, 0, "patch has no supported fields"), InfrastructureJsonContext.Default.GlobalTaskDispatchMutationResult);
@@ -280,6 +296,31 @@ public static class DbGlobalTaskDispatchTools
     }
 
     // ─── Private helpers ───
+
+    /// <summary>
+    /// 校验 dispatch 的产出物文本（T-454 刀 2）。返回 null 表示可以写库，
+    /// 否则返回给人看的一句话错误。空值（不传 / NULL / 空串）= 没有产出物，放行。
+    ///
+    /// 为什么收 JSON 数组文本而不是结构体：这一列的内容由目标会话的 agent 自己决定
+    /// （commit / 文件路径 / 实核结论都在用），我们不做语义解释，只保证「读的人能 JSON.parse」。
+    /// </summary>
+    private static string? ValidateArtifacts(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                return "artifacts must be a JSON array, e.g. [{\"kind\":\"commit\",\"value\":\"abc1234\"}]";
+            return null;
+        }
+        catch (JsonException)
+        {
+            return "artifacts is not valid JSON";
+        }
+    }
 
     private static void AddStringPatch(
         JsonElement patch,

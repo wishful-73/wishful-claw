@@ -22,6 +22,8 @@
 |---|---|---|
 | [T-452](../plans/t3-iter-10/requirements/T-452.md) | 正式包 `/dsh-market/*` 没人认领，目录永远「carried no data」 | ✅ 已验收（`5ff7338`；单测 14/14、typecheck exit 0、115/115、dev 真机目录 509 页出得来） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`） | ✅ 已实施（2026-11-21；新套件 10 条断言，`npm test` 160/160） |
+| [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 2 | `global_task_dispatches` 加 `artifacts`（产出物：commit / 文件 / 实核结论） | ✅ 已实施（2026-11-21；新套件 9 条断言，`ci:checks` 116/116） |
+| [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，**待真机验收**） |
 
 ## 待拍板的路
 
@@ -76,6 +78,17 @@
   刀 2（`artifacts` 列）是 `lastCommit` 的数据源，顺序不变。
 - **验证**：`dotnet build` 0 错 0 警；新增 `RunDispatchPagingSuite` 120 条造数 / 10 断言全过；
   `npm test` **160/160**；`check-file-size` 无标记 0；`typecheck` exit 0。
+
+### 14:5x T-454 刀 2：产出物列落地
+
+刀 3 要读 `lastCommit`，它没有数据来源 —— 先补这一列，再谈聚合。
+
+- **DB 层**：`global_task_dispatches.artifacts`（TEXT，JSON 数组文本）。新库建表直接带列；
+  老库靠 `EnsureColumn` 补，老行留 `NULL`，不回填。
+- **写入校验**：`Create` / `Update` 都过 `ValidateArtifacts`，非 JSON 数组当场拒；`patch.artifacts = null` 是明确的清空。
+- **只加在任务派活表**：`global_message_dispatches` 不动，它的 mapper 也不读这列（那张表没有）。
+- **验证**：`dotnet build` 0 错 0 警；`RunDispatchArtifactsSuite` 9 条断言全过；`ci:checks` **116/116**。
+- **坑**：wire 序列化「null 不写字段」，空 `artifacts` 在回包里没有 key，测试要用 `TryGetProperty`。
 
 ## 口径备忘
 

@@ -60,6 +60,14 @@ public class GlobalTaskDispatchEntity
     /// <summary>Failure reason when delivery fails (target missing/deleted etc.).</summary>
     public string? Error { get; set; }
 
+    /// <summary>
+    /// T-454 刀 2：这件活产出了什么 —— JSON 数组文本，元素形如
+    /// <c>{"kind":"commit","value":"abc1234"}</c>。NULL = 没回报过产出物（老行如此）。
+    /// 存文本而不是结构化类型，是为了与 <c>global_tasks.tags</c> 同一种存法：
+    /// 这一列永远由回报方追加，我们不做语义解释，解析交给读的人。
+    /// </summary>
+    public string? Artifacts { get; set; }
+
     public long CreatedAt { get; set; }
 
     public long UpdatedAt { get; set; }
@@ -96,6 +104,9 @@ public sealed class GlobalTaskDispatchRow
 
     public string? Error { get; set; }
 
+    /// <summary>产出物：JSON 数组文本，NULL = 没回报过（T-454 刀 2）。</summary>
+    public string? Artifacts { get; set; }
+
     [JsonPropertyName("created_at")]
     public long CreatedAt { get; set; }
 
@@ -117,6 +128,7 @@ public sealed class GlobalTaskDispatchRow
         Status = e.Status,
         LatestReport = e.LatestReport,
         Error = e.Error,
+        Artifacts = e.Artifacts,
         CreatedAt = e.CreatedAt,
         UpdatedAt = e.UpdatedAt,
         CompletedAt = e.CompletedAt

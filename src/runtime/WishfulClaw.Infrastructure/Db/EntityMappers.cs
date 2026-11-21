@@ -137,6 +137,7 @@ public static class EntityMappers
         Status = r.GetString("status"),
         LatestReport = r.GetNullableString("latest_report"),
         Error = r.GetNullableString("error"),
+        Artifacts = r.GetNullableString("artifacts"),
         CreatedAt = r.GetInt64("created_at"),
         UpdatedAt = r.GetInt64("updated_at"),
         CompletedAt = r.GetNullableInt64("completed_at")

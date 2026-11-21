@@ -132,3 +132,39 @@ dev 壳把调试端口开在 **9334**，`/json/list` 取 `webSocketDebuggerUrl`�
 插件闭包、不 patch 全局，那样拿到 `200 text/html` 是正常现象而不是复现。
 
 **没验的**：正式包本身还没重出包装机（要等这一轮整体收尾出包）。
+
+## 14:5x T-454 刀 2：dispatch 加 artifacts，产出物不再只能靠一句「我做完了」
+
+`global_task_dispatches` 加了 `artifacts`（TEXT，JSON 数组文本）。老库由 `EnsureColumn` 补列，
+老行留 NULL —— 不回填，一个空答案就是当时唯一诚实的答案。
+
+**存文本不存结构体**：这一列写什么由目标会话决定（commit / 文件路径 / 实核结论都在用），
+我们不做语义解释，只保证读的人能 `JSON.parse`。与 `global_tasks.tags` 同一种存法，库里不长出第二套规矩。
+
+**写入要校验**：`Create` 与 `Update` 都过 `ValidateArtifacts`，非 JSON 数组当场拒掉。
+宁可让调用方看见一句错误，也不要在库里留一段谁也解析不了、日后还得回头猜的文本。
+`patch.artifacts = null` 是明确的「清空」，与「没传」区分开。
+
+**只在任务派活表加列**：`global_message_dispatches`（S-279 的普通消息派活）不动，
+`MapGlobalMessageDispatch` 也不读这一列 —— 那张表没有它，硬读会抛。
+
+**踩坑（写进单里了）**：wire 序列化开着「null 不写字段」，空 `artifacts` 在 `get` 回包里根本没有这个 key，
+测试第一次用 `GetProperty` 直接 `KeyNotFound` 崩。改用 `TryGetProperty`，这不是丢列，是这一行诚实的「没有」。
+
+**验证**：`dotnet build` 0 错 0 警；SessionTaskCascade 274 条断言（新增 `Program.Artifacts.cs` 9 条）；
+`npm run ci:checks` 116/116。
+
+## 14:5x T-453：门面不再把 uiConversation 桩当成 Cordis Context
+
+`dsh-composer-plus` 装得上却激活不了，dev 日志里三处同一句
+`服务 "uiConversation" 返回了一个 Cordis Context`。
+
+**根因**：`guard.ts` 的 `looksLikeContext` 拿 `plugin` / `provide` / `get` 三件套判真假；
+`dsh-ui-conversation.ts` 返回的 Proxy「访问任何成员都当场抛」，恰好对这三个属性都返回函数 →
+三件套齐 → 判成真 Context → 拒绝。桩自己长得像它要冒充的东西，那是我们的桩，不是插件的错。
+
+**改法**：桩挂一个 `Symbol.for('wishful.dsh-stub')` 标记（用 `for` 而不是 `Symbol()`，HMR 重新求值后
+新旧实例同键），`guard` 先认标记再判三件套；拒绝文案改成说清「拦的是宿主 Context」并给出误报自查方向。
+
+**验证**：`npm run test:ui-conversation-stub` 5/5；`npm run ci:checks` 116/116。
+**待真机**：dev 起壳看日志，不再出现那句拒绝。

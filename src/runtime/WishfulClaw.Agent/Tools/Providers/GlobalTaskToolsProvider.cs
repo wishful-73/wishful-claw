@@ -176,6 +176,11 @@ public sealed class GlobalTaskToolsProvider : IToolProvider
                             ["latestReport"] = ToolSchemaBuilder.String(
                                 "Summary of the target session's latest explicit reply."),
                             ["error"] = ToolSchemaBuilder.String("Failure reason when the delivery or work failed."),
+                            ["artifacts"] = ToolSchemaBuilder.String(
+                                "What this dispatch produced, as a JSON array string — e.g. " +
+                                "[{\"kind\":\"commit\",\"value\":\"abc1234\"},{\"kind\":\"file\",\"value\":\".wishful-work/notes/x.md\"}," +
+                                "{\"kind\":\"finding\",\"value\":\"…\"}]. null clears it. Do not invent entries: " +
+                                "only write what the target session actually reported."),
                             ["completedAt"] = ToolSchemaBuilder.Number("Completion timestamp (unix milliseconds).")
                         })
                 },

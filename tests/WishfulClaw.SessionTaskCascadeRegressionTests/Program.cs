@@ -75,6 +75,7 @@ internal static partial class Program
                 RunClearAllSuite(dbPath, db);
                 RunGlobalTaskSuite(dbPath, db);
                 RunDispatchPagingSuite(dbPath);
+                RunDispatchArtifactsSuite(dbPath);
                 RunGlobalToolProviderSuite();
                 RunChannelToolProviderSuite();
                 await RunGlobalTaskExecutorSuiteAsync(dbPath);

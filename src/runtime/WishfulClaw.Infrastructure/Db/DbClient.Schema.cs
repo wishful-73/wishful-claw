@@ -390,6 +390,10 @@ public static partial class DbClient
                 status TEXT NOT NULL DEFAULT 'pending',
                 latest_report TEXT,
                 error TEXT,
+                -- T-454 刀 2：这件活产出了什么。JSON 数组文本（与 global_tasks.tags 同一种存法），
+                -- 元素是含 kind/value 两项的对象（commit / file / finding 三种 kind）。
+                -- 老库由 EnsureColumn 补列，老行留 NULL = 没回报过产出物。
+                artifacts TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 completed_at INTEGER

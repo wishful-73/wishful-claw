@@ -206,3 +206,25 @@ SessionTaskCascade **297** 条断言全过。
 SessionTaskCascade **316** 条全过；压缩链路动了就必须复跑 `CompactionSnapshotRegressionTests` ——
 278 条断言全过（直接跑 exe exit 0；`dotnet run` 那个 exit=1 是 PowerShell 把 stderr 的 WARN
 当 NativeCommandError 的假象，别被它骗）。
+
+## 15:4x T-455：那两行日志根本不是人话，是资源键
+
+取证结论先摆这儿：`ObjectDisposed_Generic` 不是消息，是 `ObjectDisposedException` 的资源键；
+`ObjectDisposed_ObjectName_Name, SQLitePCL.sqlite3` 是带 ObjectName 那条资源键的展开。
+AOT 打包把 CoreLib 的本地化资源裁掉，`ex.Message` 就只剩键名 —— 所以这条日志**照着也查不出东西**。
+
+排除面收紧（全部可复核）：`src/**` 里 `new SqliteConnection` 只有 `DbService.cs:26` 一处、
+所有 `Query/Execute/Exists` 都是 `using var conn`、`ExecuteReader` 的 8 个调用点全部 `using`、
+全仓 `ClearPool` 调用 0 次、`Initialize` 全程在 `InitLock` 内。
+
+新增并发压测（`Program.ConcurrencyStress.cs`，子模式 `--stress-dispose`）：16 路 `cron-list` +
+4 路 `Update` 同库打 3 秒 → `reads=10046 writes=1724 disposed=0 failures=0`。
+日常并发竞争不复发，假设 A 的触发条件不在并发而在进程生命周期边界。
+
+新增诊断点 `WorkerLog.ErrorException`：`type=` + `message=` + `innerMessage=` 链 + `stack:`，
+不强依赖本地化资源；消息长得像资源键时标 `[resource-key]`。
+`DbCronTools.List` 的 catch 改用它。`Program.Diagnostics.cs` 7 条断言钉住这个形状。
+
+**没做**：没关连接池（`Pooling=False`）。压测 10k+ 读 0 复发，为一个 P3 偶发拿全仓每次查询
+建连的代价去换一个未证实的假设，不值。根因仍开放（最可能是退/重启窗口 B），
+等一次真实复现的堆栈来收口。Cron 回归全量 50 条 parent checks 过。

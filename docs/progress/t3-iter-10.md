@@ -24,6 +24,7 @@
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`） | ✅ 已实施（2026-11-21；新套件 10 条断言，`npm test` 160/160） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 2 | `global_task_dispatches` 加 `artifacts`（产出物：commit / 文件 / 实核结论） | ✅ 已实施（2026-11-21；新套件 9 条断言，`ci:checks` 116/116） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 3 | 新增只读 `get_project_status`（按项目聚合进度 / 阶段 / 最后一笔 commit / 在跑的单） | ✅ 已实施（2026-11-21；18 条断言，297 断言全过） |
+| [T-455](../plans/t3-iter-10/requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` 取证：排除面收紧 + 并发压测 + 异常日志诊断点 | 🔍 已取证，降级观察项（2026-11-21；压测 0 复发，Cron 回归 50 条 parent checks 过） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 4 | 压缩前进度快照落到项目 `.wishful-work/notes/progress-snapshot.md`，摘要留锚点 | ✅ 已实施（2026-11-21；19 条断言，316 断言 + 压缩回归 278 全过） |
 | [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，**待真机验收**） |
 
@@ -91,6 +92,22 @@
 - **只加在任务派活表**：`global_message_dispatches` 不动，它的 mapper 也不读这列（那张表没有）。
 - **验证**：`dotnet build` 0 错 0 警；`RunDispatchArtifactsSuite` 9 条断言全过；`ci:checks` **116/116**。
 - **坑**：wire 序列化「null 不写字段」，空 `artifacts` 在回包里没有 key，测试要用 `TryGetProperty`。
+
+### 15:4x T-455：日志里的「错误」其实是资源键
+
+`DbCronTools.List failed: ObjectDisposed_Generic` 这句挂了快一天，谁都以为是条能读的错误。
+它不是：AOT 打包把 CoreLib 的本地化资源裁掉了，`ex.Message` 退化成资源键名。
+带 ObjectName 的那条（`ObjectDisposed_ObjectName_Name, SQLitePCL.sqlite3`）同理。
+
+所以这一单的实际价值分两半：
+
+- **排除面收紧**：`new SqliteConnection` 全仓只一处、所有连接都 `using`、`ExecuteReader` 八个调用点
+  全部 `using`、无 `ClearPool`、`Initialize` 有锁 —— 假设 C 出局；
+- **加了一层能查的日志**：`WorkerLog.ErrorException` 输出类型名 + 内部异常链 + 堆栈，
+  并把「长得像资源键的消息」标 `[resource-key]`。下次真复现，看堆栈就能落在 A 还是 B。
+
+并发压测（16 读 + 4 写 × 3 秒 = 10046 读 / 1724 写）**0 次** `ObjectDisposed`，
+说明日常并发不是触发条件；最可能是进程退出/重启的窗口，但没证据前不写结论，也不关连接池。
 
 ### 15:2x T-454 刀 4：压缩边界不再丢进度
 

@@ -29,16 +29,22 @@ internal static partial class Program
                 return RunChildMode(args[0], args[1]);
 
             RunSchemaRegressionSuite();
+            // T-455：异常日志不许只剩一个资源键。
+            RunDiagnosticsSuite();
             var testRoot = Path.Combine(TestOutputRoot.Resolve(), $"wishful-cron-regression-{Guid.NewGuid():N}");
             Directory.CreateDirectory(testRoot);
             try
             {
                 var legacyDbPath = Path.Combine(testRoot, "legacy.db");
                 var newDbPath = Path.Combine(testRoot, "new.db");
+                var stressDbPath = Path.Combine(testRoot, "stress.db");
                 SeedLegacyCronDatabase(legacyDbPath);
                 RunChild("--exercise-legacy", legacyDbPath);
                 RunChild("--verify-reopen", legacyDbPath);
                 RunChild("--verify-new", newDbPath);
+                // T-455：并发压测放在独立子进程里跑，避免前面的套件先把 DbClient
+                // 指到别的库上（Initialize 对换库是直接忽略的）。
+                RunChild("--stress-dispose", stressDbPath);
             }
             finally
             {
@@ -69,6 +75,9 @@ internal static partial class Program
                     break;
                 case "--verify-new":
                     RunNewDatabaseSuite(dbPath);
+                    break;
+                case "--stress-dispose":
+                    RunDisposeStressSuite(dbPath);
                     break;
                 case "--seed-smoke":
                     SeedSmokeTask(dbPath);

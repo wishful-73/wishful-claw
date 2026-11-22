@@ -38,6 +38,7 @@ import { isExtensionEnabled, setExtensionEnabled } from './extension-enablement'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
+import { ensureProfileLinks } from './profile-links'
 import { hasClientHalf } from './extension-client-bundle'
 import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
@@ -229,6 +230,11 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   // T-448：启用状态是第一道门，且每次问都重新判（写者是 C# 进程，随时可能在改）。
   // 放在缓存之前：用户刚关掉一个插件时，缓存里可能还挂着它的活容器。
   if (!isExtensionEnabled(id)) return disabledRuntime(id)
+
+  // T-462：市场判「装没装」要 `extensions/node_modules/<name>` 是真实包，而 worker 在
+  // Windows 上补不了这条链接（junction 要走 FSCTL，`Directory.CreateSymbolicLink` 报无特权）。
+  // 第一问谁就先把能补的补掉 —— `ensureProfileLinks` 自己只扫一次。
+  ensureProfileLinks(extensionsRoot())
 
   const cached = runtimeStates.get(id)
   // T-448：缓存里的 `disabled` 是「上次问的时候它是关的」，不是可复用的装载结果。

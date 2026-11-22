@@ -102,8 +102,9 @@ public static partial class ExtensionManifestStore
                 var manifest = ReadNormalizedManifestNode(ResolveExtensionPath(id));
                 var stateRoot = ReadStateRoot();
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                // T-448：同上 —— 缺条目视为启用，否则「只改配置」会把一个能用的插件写成停用。
-                var state = GetOrCreateState(stateRoot, id, manifest, enabled: true, now);
+                // T-457：缺条目按「未启用」登记 —— 改配置不等于要用它。
+                // patch 里显式带 enabled 时会覆盖这个默认值（下面那段）。
+                var state = GetOrCreateState(stateRoot, id, manifest, enabled: false, now);
 
                 if (patchElement.TryGetProperty("enabled", out var enabledElement) &&
                     enabledElement.ValueKind is JsonValueKind.True or JsonValueKind.False)

@@ -26,7 +26,7 @@
  * 此时保守按「全部启用」处理 —— 否则一次竞态就能让整机插件全灭。
  */
 
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { resolveDataPath } from '../lib/data-dir'
 
 const STATE_FILE = 'extensions.json'
@@ -109,5 +109,56 @@ export function isExtensionEnabled(id: string, path?: string): boolean {
 
 /** 只给测试用：清掉缓存，别让上一个夹具的状态漏到下一个。 */
 export function resetEnablementCache(): void {
+  cache = null
+}
+
+/**
+ * T-461：把启用状态写进 `extensions.json` —— 与 C# 写的是**同一份文件、同一个形状**。
+ *
+ * 为什么宿主半要自己写：市场停用插件走的是 loader entry 的 `update`（见 `extension-service-stubs`
+ * 的 `LoaderEntryView`），那条路在 node 侧，回不到渲染层的 `extension:update`。
+ * 而 `ensureRuntime` / `enabledExtensionIds` 读的本来就是这份文件，写完立刻生效。
+ *
+ * 三条规矩：
+ * 1. **读不出来就抛**，绝不拿空对象覆盖 —— 半截 JSON 时覆盖等于把用户所有插件的配置一键清零；
+ * 2. 写临时文件再 `rename`，与 C# 侧同一种原子写法（它也会读这个文件）；
+ * 3. 写完清缓存，下一次 `isExtensionEnabled` 立刻看到新值（不必等 mtime 精度）。
+ */
+export function setExtensionEnabled(
+  id: string,
+  enabled: boolean,
+  path: string = extensionsStatePath()
+): void {
+  let root: Record<string, unknown> = {}
+  if (existsSync(path)) {
+    const raw = readFileSync(path, 'utf8').replace(/^\uFEFF/, '')
+    if (raw.trim().length > 0) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        throw new Error('extensions.json 读不出来（可能是另一个进程正在写），这次启停没有生效')
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('extensions.json 不是对象，拒绝覆盖')
+      }
+      root = parsed as Record<string, unknown>
+    }
+  }
+
+  const previous = root[id]
+  const entry =
+    previous && typeof previous === 'object' && !Array.isArray(previous)
+      ? { ...(previous as Record<string, unknown>) }
+      : {}
+  entry.enabled = enabled
+  // 缺这两项的不是我们装出来的（市场侧车拷进来的），补上最小形状，C# 下次读得懂。
+  if (typeof entry.installedAt !== 'number') entry.installedAt = Date.now()
+  if (entry.config === undefined) entry.config = {}
+  root[id] = entry
+
+  const temp = `${path}.t461-${process.pid}.tmp`
+  writeFileSync(temp, JSON.stringify(root, null, 2), 'utf8')
+  renameSync(temp, path)
   cache = null
 }

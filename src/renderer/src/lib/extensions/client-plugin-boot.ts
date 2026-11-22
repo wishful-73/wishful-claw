@@ -262,6 +262,13 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
     if (state.extensions !== previous.extensions) void sync()
   })
 
+  // T-461：宿主半改了启用状态（市场点「停止/启用」走 loader entry 的 update）。
+  // 本子的 store 是另一本账，不重拉就会「市场说停了、侧栏入口还在」。
+  // 重拉后落回上面的 subscribe ⇒ `sync()` ⇒ 浏览器半卸载/装载，一次通知两步都到位。
+  ipcClient.on('extension:state-changed', () => {
+    void useExtensionStore.getState().loadExtensions()
+  })
+
   await initExtensionStore()
   await sync()
 }

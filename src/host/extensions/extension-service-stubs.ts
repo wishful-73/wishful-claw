@@ -58,13 +58,24 @@ export interface HostServiceHooks {
    * 不给时按「装着就算跑着」处理 —— 清单里有、运行时还没加载，对消费方仍是可管条目。
    */
   isActive?: (extensionId: string) => boolean
+  /**
+   * T-461：启停的真动作。不给时 `entry.update` 明确抛错 ——
+   * 宁可让市场看到一条错误，也不能像以前那样「静默成功、实际没停」。
+   */
+  setEnabled?: (extensionId: string, enabled: boolean) => Promise<void>
 }
 
-/** `loader.entries()` 的元素。字段只列 dshmarket 真会读的那几个（T-423 §二）。 */
+/** `loader.entries()` 的元素。字段只列 dshmarket 真会读的那几个（T-423 §二，T-461 补写侧）。 */
 export interface LoaderEntryView {
-  options: { id: string | number; name: string; config?: unknown }
-  /** 只用来判「挂没挂上」（`entry.fiber === undefined`），内部结构消费方不读。 */
-  fiber: Record<string, never> | undefined
+  /** `disabled` 是 getter：市场会让回滚时读它（`themes.js` 的 `previous.push`）。 */
+  options: { id: string | number; name: string; config?: unknown; readonly disabled: boolean }
+  /** 只用来判「挂没挂上」（`entry.fiber === undefined`）。T-461 起是 getter，不是快照。 */
+  readonly fiber: Record<string, never> | undefined
+  /**
+   * T-461：上游 `dshmarket/lib/themes.js` 停/启用插件就是调这个。
+   * 签名照抄上游：`entry.update({ disabled }, false, true)`，后两个参数我们不用。
+   */
+  update: (patch?: unknown, ...rest: unknown[]) => Promise<void>
 }
 
 /** 挂上了的标记。给个真值即可，dshmarket 只判 `=== undefined`。 */
@@ -76,7 +87,10 @@ const MOUNTED_FIBER: Record<string, never> = {}
  * 数据源是 `<dataDir>/extensions/<id>/extension.json`（`install-runner` 落的同一份），
  * 不引第二个真相源。**每次调用重算**：装完插件 dshmarket 会重新遍历，快照会让它看不见新条目。
  */
-export function loaderEntries(isActive: (id: string) => boolean): LoaderEntryView[] {
+export function loaderEntries(
+  isActive: (id: string) => boolean,
+  setEnabled?: (id: string, enabled: boolean) => Promise<void>
+): LoaderEntryView[] {
   const root = resolveDataPath('extensions')
   if (!existsSync(root)) return []
 
@@ -115,13 +129,33 @@ export function loaderEntries(isActive: (id: string) => boolean): LoaderEntryVie
           : dir
     const name = typeof manifest.name === 'string' && manifest.name ? manifest.name : String(id)
 
+    const idText = String(id)
+
     entries.push({
       options: {
         id,
         name,
-        ...(manifest.config === undefined ? {} : { config: manifest.config })
+        ...(manifest.config === undefined ? {} : { config: manifest.config }),
+        // 市场把 `options.disabled` 当作「之前是什么状态」记下来供回滚用（`themes.js:245`）。
+        // 写成 getter：它读的时候必须是眼下的事实，不能是构造时那次快照。
+        get disabled(): boolean {
+          return !isActive(idText)
+        }
       },
-      fiber: isActive(String(id)) ? MOUNTED_FIBER : undefined
+      get fiber(): Record<string, never> | undefined {
+        return isActive(idText) ? MOUNTED_FIBER : undefined
+      },
+      async update(patch?: unknown): Promise<void> {
+        if (!setEnabled) {
+          // 抛错是故意：旧实现让市场以为「off ok=true」，实际插件一直在跑，
+          // 用户看到的就是「停止不了」。现在至少失败会被它记进日志并回滚 UI。
+          throw new Error('宿主没有提供启停能力（loader.update 不可用）')
+        }
+        const wanted = (patch ?? {}) as { disabled?: unknown }
+        // 上游语义：`{ disabled: true }` = 停用。没给 `disabled` 就是启用。
+        const enabled = wanted.disabled !== true
+        await setEnabled(idText, enabled)
+      }
     })
   }
 
@@ -190,7 +224,7 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   // 所以这里给一个只读视图，不给 commit / create / update / remove。
   const isActive = hooks.isActive ?? ((): boolean => true)
   ctx.provide('loader', {
-    entries: (): LoaderEntryView[] => loaderEntries(isActive)
+    entries: (): LoaderEntryView[] => loaderEntries(isActive, hooks.setEnabled)
   })
 
   // T-426：第三方壳契约。`current.dir` 是本实例自己的扩展目录（绝不碰 `~/.dsh/profiles/*`）；

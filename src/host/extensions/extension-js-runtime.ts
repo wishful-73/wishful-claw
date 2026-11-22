@@ -34,7 +34,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
-import { isExtensionEnabled } from './extension-enablement'
+import { isExtensionEnabled, setExtensionEnabled } from './extension-enablement'
+import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
 import { hasClientHalf } from './extension-client-bundle'
@@ -322,7 +323,17 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       onTool: (definition) => harvested.push(definition as HarvestedTool),
       onSection: (text) => state.sections.push(text),
       // T-423：`fiber` 的真假由运行时状态决定 —— 加载失败的条目自己也不装作挂上了。
-      isActive: (extensionId) => runtimeStates.get(extensionId)?.error === null
+      isActive: (extensionId) => runtimeStates.get(extensionId)?.error === null,
+      // T-461：市场点「停止/启用」走的是这条（`entry.update`）。
+      // 落盘 + 真释放/真装载 + 广播给渲染层，三件缺一件就会「界面说停了、实际还在跑」。
+      setEnabled: async (extensionId, enabled) => {
+        setExtensionEnabled(extensionId, enabled)
+        if (enabled) await ensureRuntime(extensionId)
+        else await releaseRuntime(extensionId)
+        // 渲染层的 store 是另一本账（侧栏座位、插件中心都读它），
+        // 不通知它就会「停用成功但入口还在」—— 老大看到的那一条。
+        safeSendMessagePackToAllWindows('extension:state-changed', { extensionId, enabled })
+      }
     })
     // T-413：`skills` 要 await 加载 vendor 的 `SkillRegistry`，所以单列在名单之后。
     const skillsMode = await provideSkillsService(ctx)

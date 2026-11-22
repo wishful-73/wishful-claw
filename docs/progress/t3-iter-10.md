@@ -26,7 +26,8 @@
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 3 | 新增只读 `get_project_status`（按项目聚合进度 / 阶段 / 最后一笔 commit / 在跑的单） | ✅ 已实施（2026-11-21；18 条断言，297 断言全过） |
 | [T-455](../plans/t3-iter-10/requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` 取证：排除面收紧 + 并发压测 + 异常日志诊断点 | 🔍 已取证，降级观察项（2026-11-21；压测 0 复发，Cron 回归 50 条 parent checks 过） |
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 4 | 压缩前进度快照落到项目 `.wishful-work/notes/progress-snapshot.md`，摘要留锚点 | ✅ 已实施（2026-11-21；19 条断言，316 断言 + 压缩回归 278 全过） |
-| [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，**待真机验收**） |
+| [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，人眼判据 2026-11-22 实测无命中，待老大确认） |
+| [T-456](../plans/t3-iter-10/requirements/T-456.md) | 崩溃按「插件 × 座位」收敛：一处原因不再糊满屏 | 🔧 已实施（2026-11-22；`test:slot-registry` 21/21、`ci:checks` 116/116，**待真机验收**） |
 
 ## 待拍板的路
 

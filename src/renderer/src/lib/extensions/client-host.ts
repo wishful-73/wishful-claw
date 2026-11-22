@@ -20,7 +20,7 @@
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
-import { unimplementedSlots } from '../slots/dsh-slot-names'
+import { crashedSeats, unimplementedSlots } from '../slots/dsh-slot-names'
 import { inputTriggerLedger } from '../plugins/dsh-input-trigger-ledger'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import {
@@ -141,6 +141,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
     unimplementedSlots.forget(pluginId)
+    // T-456：座位崩溃账跟着插件走 —— 不清的话重装后它会被自己上一次的崩溃记录挡住，永远不再挂载。
+    crashedSeats.forget(pluginId)
     inputTriggerLedger.forget(pluginId)
     input.onFailure?.({ pluginId, reason })
     return { ok: false, pluginId, reason }
@@ -384,6 +386,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       disposePluginSlots(pluginId, slots)
       // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。
       unimplementedSlots.forget(pluginId)
+      // T-456：崩溃账同理 —— 卸载后再装，应当重新给一次机会。
+      crashedSeats.forget(pluginId)
       inputTriggerLedger.forget(pluginId)
     }
   }

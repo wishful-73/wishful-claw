@@ -11,8 +11,20 @@ interface Props {
    * 崩溃就被限制在那一次视图的生命周期里，切走再切回来即可恢复。
    */
   resetKey?: unknown
-  /** 自定义兜底。`retry` 会原地重试一次；不传就退回原始的堆栈面板。 */
+  /**
+   * 自定义兜底。`retry` 会原地重试一次；不传就退回原始的堆栈面板。
+   */
   fallback?: (error: Error | null, retry: () => void) => ReactNode
+  /**
+   * T-456：接管报错日志。
+   *
+   * 座位里的插件部件经常**成片**崩（一个插件在同一个座位注册十来个部件，
+   * 全都依赖本壳没提供的服务），每个边界都 `console.error` 一遍同一个堆栈，
+   * 一次启动就是几十条 —— 真正要紧的错误被埋掉。
+   *
+   * 传了它就由调用方决定怎么记（去重、带上座位名），这里不再自己打。
+   */
+  onError?: (error: Error | null) => void
 }
 
 interface State {
@@ -50,6 +62,11 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    // T-456：调用方接管日志时（座位层级）不再自己刷 —— 成片崩溃会淹掉真正的错误。
+    if (this.props.onError !== undefined) {
+      this.props.onError(error)
+      return
+    }
     console.error('ErrorBoundary caught:', error, info)
   }
 

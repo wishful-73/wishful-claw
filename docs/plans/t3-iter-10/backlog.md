@@ -64,7 +64,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源 —— **四刀全部实施**（`2d7ceda` 分页 / `f840e82` artifacts 列 / `6e61525` `get_project_status` / `4cb0097` 压缩快照），**待真机验收** | `DbGlobalTaskDispatchTools.cs`、`DbGlobalTaskTools.cs:120`、`DbProjectStatusTools.cs`（新）、`ProjectProgressSnapshot.cs`（新） | P2 |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` —— **已取证 + 诊断点落地**（`5cc585e`），根因未定位，降级为观察项 | `DbCronTools.cs:15`、`DbService.cs:11-57`、`DbClient.cs:88/98-111` | P3（观察） |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context —— **已实施**（`6aa00fc`），人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3 |
-| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已登记，待点单** | `client-plugin-loader.ts:127-137`、`client-host.ts:283-321`、`client-graph.ts:260-270`、`dsh-platform-modules.ts:23-33` | P2 |
+| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底：`crashedSeats` 账本 + 红条带计数 + 日志只说一次），待真机验收。「按 inject 不装载」方案已实测否决（会连能用的插件一起拦） | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts` | P2 |
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

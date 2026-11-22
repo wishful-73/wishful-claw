@@ -52,7 +52,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | ~~d~~ | — | ~~插件「压缩会话」是 no-op~~ —— **已核实：链路随主仓 S-292「删命令」早已删除，本仓无残留、无可兼容对象**（详见 `backlog.md` §2.1） | `DbMessageCompactTools.cs` 现只剩 `UsageStats` | — |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩）—— **已取证：排除面收紧，降级观察项；异常日志已改到可查** | `DbCronTools.cs:15`、`DbService.cs`、`DbClient.cs` | P3 |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件）—— **已实施**，人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
-| g | [**T-456**](requirements/T-456.md) | client 半声明了 12 个 dsh 客户端 inject 服务，本壳一个不提供，装载器「不拦安装」→ 渲染期整屏 `useSession is not a function`，每次启动刷数十条 ERROR —— **已登记，待老大点单** | `client-plugin-loader.ts:127-137`、`client-host.ts:283-321`、`client-graph.ts:260-270`、`dsh-platform-modules.ts:23-33` | P2 |
+| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底），待真机验收 | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts` | P2 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 

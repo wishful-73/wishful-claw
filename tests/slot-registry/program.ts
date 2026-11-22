@@ -22,7 +22,7 @@ import {
 } from '../../src/renderer/src/lib/slots/registry'
 import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
 import { SlotOutlet } from '../../src/renderer/src/lib/slots/slot-outlet'
-import { unimplementedSlots } from '../../src/renderer/src/lib/slots/dsh-slot-names'
+import { createCrashedSeatLedger, unimplementedSlots } from '../../src/renderer/src/lib/slots/dsh-slot-names'
 
 const tests: Array<[string, () => void]> = []
 
@@ -378,6 +378,52 @@ test('T-429：父条目的 children 声明出子座位，且 inject 晚到会补
   stopParent()
   assert.equal(registry.childSeats().size, 0)
   stopChild()
+})
+
+test('T-456：同一插件在同一座位崩多个部件，只留一条崩溃账（红条不铺满屏）', () => {
+  const ledger = createCrashedSeatLedger()
+  // 现场：dsh-composer-plus 在 composer.input.right 注册了 8 个部件，全都崩。
+  assert.equal(
+    ledger.note({ slot: 'composer.input.right', pluginId: 'dsh-composer-plus', entryId: 'e1', reason: 'useSession is not a function' }),
+    true,
+    '第一条要返回 true（只有它该打日志）'
+  )
+  for (let i = 2; i <= 8; i += 1) {
+    assert.equal(
+      ledger.note({ slot: 'composer.input.right', pluginId: 'dsh-composer-plus', entryId: `e${i}`, reason: 'useSession is not a function' }),
+      false,
+      '后续每条都要返回 false（不重复打日志）'
+    )
+  }
+  assert.equal(ledger.countFor('composer.input.right', 'dsh-composer-plus'), 8)
+  // 渲染侧据 first() 决定：第一条画红条、其余返回 null。
+  assert.equal(ledger.first('composer.input.right', 'dsh-composer-plus')?.entryId, 'e1')
+
+  // 座位之间互不干扰：同一个插件在别处崩了，不影响这个座位。
+  assert.equal(ledger.has('message.bubble.tail', 'dsh-composer-plus'), false)
+  ledger.note({ slot: 'message.bubble.tail', pluginId: 'dsh-composer-plus', entryId: 'b1', reason: 'boom' })
+  assert.equal(ledger.has('message.bubble.tail', 'dsh-composer-plus'), true)
+  assert.equal(ledger.countFor('composer.input.right', 'dsh-composer-plus'), 8, '另一个座位不该改动这里的计数')
+
+  // 别的插件在同座位崩了，不能被这个插件挡住。
+  assert.equal(ledger.has('composer.input.right', 'dsh-other'), false)
+
+  // 重装/重新启用：销账后必须重新给一次机会。
+  assert.equal(ledger.forget('dsh-composer-plus'), 9)
+  assert.equal(ledger.has('composer.input.right', 'dsh-composer-plus'), false)
+  assert.equal(ledger.countFor('message.bubble.tail', 'dsh-composer-plus'), 0)
+  assert.equal(ledger.entries().length, 0)
+})
+
+test('T-456：崩溃账本 reset 清空，且不误伤未崩溃的插件', () => {
+  const ledger = createCrashedSeatLedger()
+  ledger.note({ slot: 'settings.section', pluginId: 'a', entryId: 'a1', reason: 'x' })
+  ledger.note({ slot: 'settings.section', pluginId: 'b', entryId: 'b1', reason: 'y' })
+  assert.deepEqual(ledger.entries().map((e) => e.pluginId).sort(), ['a', 'b'])
+  assert.equal(ledger.forget('a'), 1)
+  assert.deepEqual(ledger.entries().map((e) => e.pluginId), ['b'], '销一个不能带走另一个')
+  ledger.reset()
+  assert.equal(ledger.entries().length, 0)
 })
 
 let failed = 0

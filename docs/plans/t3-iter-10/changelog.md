@@ -5,6 +5,32 @@
 
 ---
 
+## 19:4x T-456：一处原因不该糊满屏 —— 崩溃按「插件 × 座位」收敛
+
+老大指着截图问：「页面显示崩了的好多，这个是之前的不知道你修复了没」。
+
+红条是真的（`T-391` 的兜底在挡白屏，不是回归），问题在**同一个原因被画了 N 次**：
+`dsh-composer-plus` 在 `message.bubble.tail` 和 composer 工具栏各注册了一串部件，
+每个都因为 `useSession is not a function` 崩，于是每个都画一条红条、每个都打一条 ERROR，
+一次启动 12+ 条。
+
+**原先拟的方案被实测否掉了**：本打算「装之前算缺不缺服务，缺就不挂座位」。翻遍装了 client 半的 7 个插件，
+`inject` 里写的全是平台表没有的 dsh 服务名 —— 连现在好用的生图工作台、dshmarket 也一样。
+按它拦会把能用的插件一起打死。`inject` 是声明式依赖顺序，不等于「宿主必须供」。
+
+**改成按「插件 × 座位」收敛**：
+
+- `dsh-slot-names.ts` 新增 `crashedSeats` 账本，形状照 `unimplementedSlots`（`note` / `has` / `first` / `countFor` / `entries` / `forget` / `reset`）；
+- `slot-outlet.tsx` 的 `renderEntry` 先查账：该插件在该座位已崩过，除「第一条崩掉的」以外一律不渲染，红条上写「共 N 个部件未加载」；
+- `ErrorBoundary` 增可选 `onError`，传了就由调用方记账，自己不再 `console.error` —— 成片崩溃时日志只说一次；
+- `client-host.ts` 在 `dispose` 与失败路径 `forget` 掉该插件的账，与 `unimplementedSlots.forget` 并列，否则重装后永远不再试。
+
+**不假装修好了它**：`dsh-composer-plus` 确实需要本壳没有的 dsh 会话服务（`sessionQuery` / `sessionController`），
+少几个按钮是它的真实状态。这一刀解决的是「糊满屏」，不是让它跑起来。
+
+验证：`test:slot-registry` **21/21**（新增 2 条账本用例）、`typecheck` 三面 0、`ci:checks` **116/116**、文件行数门禁无标记 0。
+真机人眼判据在 [`requirements/T-456.md`](requirements/T-456.md) §五 等老大。
+
 ## 13:2x T-454 刀 1：`list_global_dispatches` 分页，1MB 那次截断不再可能发生
 
 老大拍板：「把分页搞起，避免被截断，然后其它按照你的推荐来登记」。

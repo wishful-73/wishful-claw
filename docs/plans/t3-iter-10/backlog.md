@@ -69,7 +69,6 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现（弹窗根 `rgb(244,247,251)` 不透明，906 张卡 55 painted / 145 transparent），按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `tokens.css`、`plugin-center-dialog.tsx`、`plugin-center-market-host.tsx`、`style-registry.ts` | P2 |
 | j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。**三刀已实施**：`source` 透传 / `update-check.ts`（+30 项单测）/ 面板按钮复用安装管线 | `ExtensionManifestNormalizer.cs`、`extension-types.ts`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
 | k | [**T-460**](requirements/T-460.md) | 卸载不清 T-438 的投影 ⇒ 悬空 junction + 幽灵依赖（市场读门面读到的是尸体）—— **已实施**：卸载前撤投影 + 每进程对账；受控实验：清掉悬空两条、真实目录一条未动 | `ExtensionProfileProjection.cs`（新）、`ExtensionManifestStore.cs` | P2 |
-| l | [**T-461**](requirements/T-461.md) | 市场里「停止」停不掉：loader entry 只读（无 `update`、`fiber` 是快照），市场自己记 `state.json`、宿主 `extensions.json` 一动不动 ⇒ 侧栏「未启用插件还占座」+「停不了」是同一病灶 —— **已实施**（`5258e81`）：entry 补 `update` + `fiber`/`disabled` 改 getter，宿主落盘 + 真释放 + 广播，渲染层重拉，待真机验收 | `extension-service-stubs.ts`、`extension-js-runtime.ts`、`extension-enablement.ts`、`client-plugin-boot.ts` | **P1** |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），

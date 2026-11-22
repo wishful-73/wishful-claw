@@ -89,9 +89,20 @@
   /* dsh 的静态色（品牌蓝、纯白），与主题无关 */
   --dsw-static-deepseek-400: #4d6bfe;
   --dsw-static-neutral-bluish-00: #ffffff;
+
+  /* T-458：市场插件实际引用、我们当初没供的一批（2026-11-22 CDP 实测 18 个变量为空）。
+   * 它们大多在插件里带 fallback，所以不至于全透明；但只要某处不带 fallback、
+   * 或 fallback 是深色写死值，浅色主题下就会出现「没底色 / 白字白底」。补齐成本很低。 */
+  --ds-font-family-code: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --dsw-alias-link: var(--primary);
+  --dsw-alias-settings-card-fill: var(--card);
+  --dsw-alias-settings-card-stroke: var(--border);
+  --dsw-radius-xl: calc(var(--radius) + 8px);
+  --dsw-shadow-lv1: 0 4px 12px rgb(31 35 40 / 0.08);
 }
 
 .dark {
+  --dsw-shadow-lv1: 0 4px 16px rgb(0 0 0 / 0.45);
   --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.55);
   --dsw-alias-state-warn-label: #fbbf24;
   --dsw-alias-switch-thumb: #f5f5f5;

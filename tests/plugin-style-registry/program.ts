@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import {
   createPluginStyleRegistry,
+  hostTokenOverrides,
   PLUGIN_STYLE_ATTR,
   type PluginStyleDocument,
   type PluginStyleElement
@@ -125,6 +126,20 @@ function makeDoc(): { doc: PluginStyleDocument; made: StyleEl[]; head: StyleEl[]
   assert.throws(() => registry.insertStyle('', 'x{}'), /pluginId 不能为空/, '空 id 应抛错')
   assert.throws(() => registry.insertStyle('   ', 'x{}'), /pluginId 不能为空/, '空白 id 应抛错')
   checks += 2
+}
+
+// ── 7. T-458：认得出「插件改了宿主保留 token」 ────────────────────
+{
+  eq(hostTokenOverrides('a{color:red}').length, 0, '不写 token 的 CSS 不报')
+  eq(hostTokenOverrides('var(--background)').length, 0, '只是引用 var() 不算改写')
+  eq(hostTokenOverrides(':root{--background:transparent}').join(','), '--background', '改写 --background 被认出')
+  eq(hostTokenOverrides(':root{--radius:0}').join(','), '--radius', '改写 --radius 被认出')
+  eq(
+    hostTokenOverrides(':root{--dsw-alias-background:#fff;--card:#000}').join(','),
+    '--card',
+    '同尾词（--dsw-alias-background）不算改写 --background'
+  )
+  eq(hostTokenOverrides('.x{--muted-foreground:red}').join(','), '--muted-foreground', '带后缀的 token 也要认出')
 }
 
 console.log(`plugin-style-registry: ${checks} 项检查通过`)

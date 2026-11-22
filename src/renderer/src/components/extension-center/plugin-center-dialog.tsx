@@ -106,7 +106,10 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
             </DialogClose>
           </div>
 
-          <div className="min-h-0 flex-1">
+          {/* T-458：`bg-background` 显式写在这里，不靠 `DialogContent` 的默认值。
+              市场页整块是插件自己画的，它的 token 缺一个就可能透出底下的聊天 ——
+              内容区自己是兜底的那一层。 */}
+          <div className="min-h-0 flex-1 bg-background">
             {/* 市场插件在场就让它自己画；没装 / 它崩了才走兜底（理由见 market-host 文件头）。 */}
             <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
           </div>

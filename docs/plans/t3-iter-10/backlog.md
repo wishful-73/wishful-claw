@@ -64,7 +64,17 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | c | [**T-454**](requirements/T-454.md) | 全局任务没有单一事实源 —— **四刀全部实施**（`2d7ceda` 分页 / `f840e82` artifacts 列 / `6e61525` `get_project_status` / `4cb0097` 压缩快照），**待真机验收** | `DbGlobalTaskDispatchTools.cs`、`DbGlobalTaskTools.cs:120`、`DbProjectStatusTools.cs`（新）、`ProjectProgressSnapshot.cs`（新） | P2 |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` —— **已取证 + 诊断点落地**（`5cc585e`），根因未定位，降级为观察项 | `DbCronTools.cs:15`、`DbService.cs:11-57`、`DbClient.cs:88/98-111` | P3（观察） |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context —— **已实施**（`6aa00fc`），人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3 |
-| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底：`crashedSeats` 账本 + 红条带计数 + 日志只说一次），待真机验收。「按 inject 不装载」方案已实测否决（会连能用的插件一起拦） | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts` | P2 |
+| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底：`crashedSeats` 账本 + 红条带计数 + 日志只说一次），待真机验收。「按 inject 不装载」方案已实测否决（会连能用的插件一起拦） | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts`、`sidebar-plugin-items.tsx` | P2 |
+| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉（`changed` 判断写在 `GetOrCreateState` 之后，永远不落盘）—— **已登记待实施**，反转 T-448 口径 | `ExtensionStateStore.cs:99-103`、`ExtensionManifestStore.cs:74/106`、宿主半装载处 | **P1** |
+| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明：`bg-background` 展开的 `var(--background)` 取不到值 ⇒ 声明整条失效（`className` 全量覆盖、没写 `bg-*`，完全依赖默认）—— **根因未定位，需 CDP 取证** | `plugin-center-dialog.tsx:91`、`ui/dialog.tsx:56`、`style-registry.ts` | P2 |
+| j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。三刀：`source` / 检查更新 / 复用安装管线执行 | `ExtensionStateStore.cs`、`extension-store.ts`、`ExtensionPanel.tsx`、`lib/extensions/` | P2 |
+
+> **2026-11-22 19:46 口径变更（老大原话登记）**：
+> 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），
+> **反转 T-448 的「缺条目 = 启用」**；
+> 「dsh市场弹窗怎么变成透明了？」⇒ 立 i（T-458）；
+> 「市场本身怎么更新」⇒ 立 j（T-459）。
+> 三单的刀序：**h → i → j**（j 内部再分三刀）。
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

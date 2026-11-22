@@ -26,10 +26,23 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 2 | [T-454](requirements/T-454.md) 刀 1 | `list_global_dispatches` 分页（`limit`/`offset`/`total`），不再一次吐 1MB | ✅ 已实施（2026-11-21） |
 | 3 | T-454 刀 2-4 | 产出物列 `artifacts` / 只读 `get_project_status` 聚合视图 / 压缩前进度快照 | ✅ 全部已实施（2026-11-21），待真机验收 |
 | 4 | [T-453](requirements/T-453.md) + [T-455](requirements/T-455.md) | 门面误判 Cordis Context（已实施待真机验）+ `DbCronTools.List` 偶发 `ObjectDisposed`（已取证、诊断点已落地、降级观察项） | 🔧 实施完成，待真机/真复现 |
-| 5 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
-| 6 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
+| 5 | [**T-456**](requirements/T-456.md) | 插件成片崩溃糊满屏 —— 按「插件 × 座位」收敛（日志 522 → 0） | 🔧 已实施，待真机验收 |
+| 6 | [**T-457**](requirements/T-457.md) | 未启用插件照样装载占座：「有目录」被当成「已启用」 | 🔧 进行中 |
+| 7 | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明（根因待 CDP 取证） | 📋 已登记 |
+| 8 | [**T-459**](requirements/T-459.md) | 插件（含市场本体）没有更新通道 —— 三刀：记来源 / 检查更新 / 执行更新 | 📋 已登记 |
+| 9 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
+| 10 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
 
-### 2.1 为什么 T-452 必须第一刀
+### 2.1 为什么 T-457 排在 T-458 / T-459 前面
+
+T-457 是**口径错**：它决定了「哪些插件该存在」这个底层事实。
+T-458 取证（起壳 + CDP 读样式）和 T-459 验收（看版本、点更新）都要在**正确的插件集合**上做 ——
+先修好集合，后两件的现场才干净。
+
+T-459 内部三刀也定死顺序：**先记来源**（没有 `source` 就无从「按原来源更新」），
+再检查版本，最后才执行 —— 底座先于上层，这是工作流 §3.3 的硬规矩。
+
+### 2.2 为什么 T-452 必须第一刀
 
 它是最外层的一道门：市场自己打不开，后面任何「市场里装的插件能不能跑」都无从验起。
 而且它挡住的是**正式包**，不是 dev —— 开发时永远看不见，只有出包装机才暴露，
@@ -52,7 +65,10 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | ~~d~~ | — | ~~插件「压缩会话」是 no-op~~ —— **已核实：链路随主仓 S-292「删命令」早已删除，本仓无残留、无可兼容对象**（详见 `backlog.md` §2.1） | `DbMessageCompactTools.cs` 现只剩 `UsageStats` | — |
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩）—— **已取证：排除面收紧，降级观察项；异常日志已改到可查** | `DbCronTools.cs:15`、`DbService.cs`、`DbClient.cs` | P3 |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件）—— **已实施**，人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
-| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底），待真机验收 | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts` | P2 |
+| g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底），待真机验收 | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts`、`sidebar-plugin-items.tsx` | P2 |
+| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉 —— **已登记待实施**（反转 T-448 口径） | `ExtensionStateStore.cs:99-103`、宿主半装载处 | P1 |
+| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明：`bg-background` 展开的 `var(--background)` 取不到值 ⇒ 声明整条失效 —— **根因未定位，需 CDP 取证** | `plugin-center-dialog.tsx:91`、`ui/dialog.tsx:56`、`style-registry.ts` | P2 |
+| j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装 | `ExtensionStateStore.cs`、`extension-store.ts`、`ExtensionPanel.tsx`、`lib/extensions/` | P2 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 

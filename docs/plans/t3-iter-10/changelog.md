@@ -5,6 +5,28 @@
 
 ---
 
+## 21:0x T-461：市场点「停止」停不掉 —— 两本启用账，宿主那本从来没被写过
+
+老大两句：「侧栏还显示未启用的生图工坊」+「市场里两个已启用插件停不了」。同一病灶。
+
+市场停用走的是 loader entry 的 `update`（`dshmarket/lib/themes.js:183`），我们给的 entry 只有只读字段：
+没有 `update`、`fiber` 是构造时的快照。市场自己把结果记进 `.dsh-market/state.json` 的 `disabled[]`，
+`log.ndjson` 两行并排看着特讽刺 —— `entry update failed — entry.update is not a function`，紧接着 `-> off ok=true`。
+而宿主只认 `extensions.json`（T-457），于是侧栏座位照旧、插件照跑。
+
+**修法**（详见 [T-461](requirements/T-461.md)）：
+
+| 刀 | 做法 |
+|---|---|
+| entry 补写口 | `LoaderEntryView` 加 `update(patch)`；`options.disabled` 与 `fiber` 改 getter 实时问 `isActive` —— 市场回滚时读的就是它 |
+| 宿主落盘 | `setExtensionEnabled`：只改 `enabled`，其余字段不动，写临时文件再 `rename`（与 C# 同一形状），文件坏了抛错**不覆盖** |
+| 真启停 + 通知 | `extension-js-runtime` 注入 `setEnabled`：落盘 → `releaseRuntime`/`ensureRuntime` → 广播 `extension:state-changed`；渲染层收下重拉 store，侧栏入口当场消失 |
+
+没注入 `setEnabled` 时 `update` **明确抛错**：以前那种「静默成功、实际没停」比报错更难查。
+
+**验证**：`test:extension-loader-entries` **11/11**、`test:extension-enablement` **12/12**、`ci:checks` **117/117**、
+行数门禁无标记 0。真机（市场点停止 → 侧栏消失 → `extensions.json` 变 false）待老大。
+
 ## 20:5x T-460：卸载不清投影 —— 悬空 junction 是「装了又卸」留下的尸体
 
 查 `backlog` §六-1 那条「`dsh-progress-nudge` / `dsh-evokit` 目录缺失，原因未查」时撞见真 bug：

@@ -119,6 +119,10 @@
 刻意做成「失败也无所谓」：写盘失败只 warn、非项目会话与 SSH 项目直接跳过、不自动建库。
 压缩是主链路，不能让一个副产物把它弄挂。口径直接复用刀 3 的 `DbProjectStatusTools.Get`，一处算两处用。
 
+- **验证**：`dotnet build` 0 错 0 警；`Program.ProgressSnapshot.cs` 19 条断言；全套 **316** 条全过；
+  压缩链路动了必须复跑 `CompactionSnapshotRegressionTests` —— 278 条全过。
+  （坑：`dotnet run` 报 exit=1 是 PowerShell 把 stderr 的 WARN 当 NativeCommandError，直接跑 exe 是 0。）
+
 ### 15:1x T-454 刀 3：`get_project_status` 落地
 
 - **新端点** `db/project-status-get`（`DbProjectStatusTools.cs` + `Entities/ProjectStatusEntity.cs`）：

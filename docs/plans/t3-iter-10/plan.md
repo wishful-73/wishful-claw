@@ -66,9 +66,9 @@ T-459 内部三刀也定死顺序：**先记来源**（没有 `source` 就无从
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic`（纯 `SELECT`，进程不崩）—— **已取证：排除面收紧，降级观察项；异常日志已改到可查** | `DbCronTools.cs:15`、`DbService.cs`、`DbClient.cs` | P3 |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context，插件激活被拒（报错文案把排查引向插件）—— **已实施**，人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3，修法已定 |
 | g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底），待真机验收 | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts`、`sidebar-plugin-items.tsx` | P2 |
-| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉 —— **已登记待实施**（反转 T-448 口径） | `ExtensionStateStore.cs:99-103`、宿主半装载处 | P1 |
-| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明：`bg-background` 展开的 `var(--background)` 取不到值 ⇒ 声明整条失效 —— **根因未定位，需 CDP 取证** | `plugin-center-dialog.tsx:91`、`ui/dialog.tsx:56`、`style-registry.ts` | P2 |
-| j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装 | `ExtensionStateStore.cs`、`extension-store.ts`、`ExtensionPanel.tsx`、`lib/extensions/` | P2 |
+| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉 —— **已实施**（`346a6ed`，反转 T-448 口径），待真机验收 | `ExtensionStateStore.cs`、`ExtensionManifestStore.cs`、`extension-enablement.ts` | P1 |
+| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现，按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `plugin-center-dialog.tsx`、`tokens.css`、`style-registry.ts` | P2 |
+| j | [**T-459**](requirements/T-459.md) | 插件（含市场本体）没有更新通道 —— **三刀已实施**（`bd971d4`）：`source` 透传 / `update-check.ts` / 面板复用安装管线 | `ExtensionManifestNormalizer.cs`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 
@@ -101,6 +101,6 @@ T-459 内部三刀也定死顺序：**先记来源**（没有 `source` 就无从
 
 | 项 | 命令 | 基线 |
 |---|---|---|
-| 门禁总集 | `npm run ci:checks` | 待跑（迭代 9 收尾值 114/114；T-452 新增 1 个 `test:` 脚本，实际 **115/115 已过**） |
+| 门禁总集 | `npm run ci:checks` | **117/117 已过**（2026-11-22，T-459 后；迭代 9 收尾值 114/114） |
 | 文件体量 | `node scripts/check-file-size.mjs` | **已跑绿**（2026-11-21：超行 66 / 豁免 60 / 待拆分 6 / 无标记 0；`client-plugin-boot.ts` 508 行已在 T-452 拆成 267 + `client-plugin-routes.ts` 196） |
 | 版本一致性 | `node scripts/check-version.mjs` | 2.0.4（收尾时 PATCH +1） |

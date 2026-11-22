@@ -16,6 +16,7 @@
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { resolveList } from '@renderer/lib/slots/registry'
+import { crashedSeats } from '@renderer/lib/slots/dsh-slot-names'
 import { useMainPanelStore } from '@renderer/stores/main-panel-store'
 import { cn } from '@renderer/lib/utils'
 
@@ -28,6 +29,9 @@ export function SidebarPluginItems(): React.JSX.Element | null {
   return (
     <>
       {resolveList(entries).map((entry) => {
+        // T-456：这条插件项崩过就不再重试。侧栏是竖排的，一行红字最刺眼，
+        // 而崩掉的图标本来就点不进任何东西 —— 安静让位，日志里留一条即可。
+        if (crashedSeats.has('sidebar.item', entry.pluginId)) return null
         const Icon = entry.component
         // 配对名：dsh 侧栏项用 `id`、主区面板用 `key`，两个名字必须对上（T-441）
         const key = entry.panelId ?? entry.key ?? entry.pluginId
@@ -38,6 +42,15 @@ export function SidebarPluginItems(): React.JSX.Element | null {
           <ErrorBoundary
             key={entry.id}
             resetKey={`${entry.pluginId}:${entry.id}:${entries.length}`}
+            onError={(error) => {
+              if (error === null) return
+              crashedSeats.note({
+                slot: 'sidebar.item',
+                pluginId: entry.pluginId,
+                entryId: entry.id,
+                reason: `[sidebar.item icon] ${error.message}`
+              })
+            }}
             fallback={() => (
               <div className="truncate px-2 py-1 text-xs text-destructive">插件 {entry.pluginId} 崩了</div>
             )}

@@ -130,3 +130,8 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 - `release/` 已有 `WishfulWork_2.0.4_x64-setup.exe`；`D:\tools\WishfulWork` **仍不是 2.0.4**，
   要铺新版得先让老大退出正式包（脚本不替人杀进程）。
 - 遗留分支 `dev/t3-iter-6` 仍 `ahead 29`，是否清理未答。
+- **启动日志里的 `extension assets skipped id=dsh-fs / dsh-todo error=tool "fs_read" kind must be "http" or "js"` 不是 bug**（2026-11-22 核实）：
+  `CollectAssetDeclarations()`（`ExtensionManifestReader.cs:38`）只认 **native 插件**的 schema v1，它给每个目录跑一遍完整 `ReadManifest`；
+  而 `dsh-fs` 这些是 Cordis 插件，走的是 `ExtensionManifestNormalizer`（那里 kind 允许 `cordis`）。
+  两份判据不一致是**有意的**（两套 schema 各守各的），后果仅是每个 dsh 插件少一条 `assets` 声明 ——
+  它们本来不走 native 资产管线，功能无损。代价是每次启动打两条 warn，**算噪音，未列入待办**。

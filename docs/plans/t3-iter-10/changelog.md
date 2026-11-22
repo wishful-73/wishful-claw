@@ -5,6 +5,71 @@
 
 ---
 
+## 20:5x T-460：卸载不清投影 —— 悬空 junction 是「装了又卸」留下的尸体
+
+查 `backlog` §六-1 那条「`dsh-progress-nudge` / `dsh-evokit` 目录缺失，原因未查」时撞见真 bug：
+它们**根本不在 `extensions/` 下**，而是 `extensions/node_modules/` 里两条悬空 junction（`Test-Path` 为 True，
+`<它>/package.json` 为 False），根 `package.json` 里还留着两条幽灵依赖。
+
+真因是两处叠加：T-438 的投影（`install-projection.ts`）只加不减；卸载路径 `ExtensionManifestStore.Remove()`
+只删 `extensions/<id>`，门面（根 `package.json` + `node_modules` junction）没人管。
+而 dsh 市场的安装判定读的恰恰是这份门面 —— 它看到的是一具尸体。
+
+**修法**（详见 [T-460](requirements/T-460.md)）：
+
+| 刀 | 做法 |
+|---|---|
+| 卸载前 | `Remove()` 先读 manifest 拿包名 → `UnprojectFromProfile`：只删「确实是链接」的那一层，不递归进目标；删成了才摘 `dependencies` |
+| 对账 | `List()` 每进程跑一次：链接目标**落在本仓 `extensions/` 下且已不存在** ⇒ 清。市场自己 pnpm 装的、checkout 的，目标不在这下面，一条不碰 |
+
+**没在 TS 侧加对称的 unproject**：投影是安装流程最后一步、而且自己会抛 —— 它之前任何回滚时投影还没建，
+加了就是死代码。
+
+**验证**：现场两条脏数据被启动对账清掉；手造悬空 `dsh-probe-stale` 被清；手造**真实目录**
+`dsh-probe-real` 重启后原封不动（「不误删」判据）。`build:worker` 0 警告、`ci:checks` **117/117**、行数门禁无标记 0。
+
+## 20:3x T-459：插件（含市场本体）终于有更新通道
+
+老大问「市场本身怎么更新」。三刀：
+
+1. **记来源** —— 安装器一直在 `extension.json` 里写 `source{kind,spec}`，但宿主 normalizer 白名单把它整条丢了，
+   渲染层从来没看见过。补透传 + 详情页来源徽章（`来源：dshmarket@1.73.23` / `来源未知（手动拷入）`）；
+2. **检查更新** —— 新增 `lib/extensions/update-check.ts`（`packageNameOfSpec` / `updateSpecOf` / `compareVersions` /
+   `decideUpdate` / `checkExtensionUpdate`）。**只有 `registry` 来源去查 npm `dist-tags.latest`**，
+   `git` / `tarball` / `path` / 无 source 一律回 `unknown` 并给理由 —— 不编「已是最新」。`tests/update-check` 30 项；
+3. **执行更新** —— 复用已经跑通的 `extension-js/install-from-spec`，不自建下载器；
+   终态收 `:install-progress` 广播（按 `requestId` 过滤）。市场本体也是 registry 插件，同一条路。
+
+**dev 实测**（CDP）：dshmarket 显来源 → 点「检查更新」→ `v1.73.23 → v1.78.0` + 「更新」按钮；
+`dsh-todo`（手拷进来的）显「来源未知」且**不渲染按钮**。真点「更新」会换掉用户的插件版本，留给老大。
+
+## 20:2x T-458：市场弹窗透明 —— dev 浅色下不复现，按「补 token + 宿主兜底不透明」收口
+
+CDP 读数：弹窗根 `[role=dialog]` 背景为 `rgb(244,247,251)`（**不透明**），906 张卡里 painted 55 / transparent 145。
+也就是说那条红框截图里的「透明」在 dev 浅色主题下测不出来。
+
+不硬猜一个根因（工作流不放行），改成两层都堵：
+
+- `tokens.css` 补上插件引用却没人定义的那批 `--dsw-*`（`--dsw-static-deepseek-400` 等 6 项）；
+- 弹窗内容区与市场宿主自带 `bg-background` 兜底；
+- `style-registry.ts` 新增 `HOST_RESERVED_TOKENS` —— 插件覆盖宿主保留 token 时**只告警不硬拦**。
+
+验收判据里写明「待正式包真机看」，没把「dev 没复现」当成「已修」。[`T-458`](requirements/T-458.md) §七 有完整读数表。
+
+## 19:5x T-457：没装过的插件也占座 —— 「有目录」不等于「已启用」
+
+老大原话：「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」。
+
+三处一起翻：
+
+- `ExtensionStateStore.cs`：补登记改 `enabled: false`，并把 `ContainsKey` 提到 `GetOrCreateState` **之前**
+  —— 原来的 `changed` 判断写在 `GetOrCreateState` 之后，恒为 false，永远不落盘；
+- `extension-enablement.ts`：判据翻成**只有显式 `enabled === true` 才算启用**；
+  **坏 JSON 例外**（读不出来按启用兜底，避免竞态把全量插件一起打死）；
+- `tests/extension-enablement` 重写成 9 条，9/9 通过。
+
+dev 实测：`extensions.json` 里 4 条新登记的都是 False，装载只剩启用中的三条（image-workbench / dsh-todo / dshmarket）。
+
 ## 19:4x T-456：一处原因不该糊满屏 —— 崩溃按「插件 × 座位」收敛
 
 老大指着截图问：「页面显示崩了的好多，这个是之前的不知道你修复了没」。

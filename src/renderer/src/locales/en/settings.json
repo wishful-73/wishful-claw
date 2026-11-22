@@ -1825,6 +1825,7 @@
     "removeConfirm": "Remove this extension?",
     "removed": "Extension removed",
     "installed": "Extension installed",
+    "updateDone": "Updated — restart to use the new version",
     "title": "Custom Extensions",
     "subtitle": "Install and manage local extensions that provide tools and components for the agent.",
     "assets": {

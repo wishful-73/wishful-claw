@@ -20,6 +20,7 @@ import {
   type ExtensionInstallPreview
 } from '@renderer/lib/extensions/extension-install-guard'
 import { useExtensionStore } from '@renderer/stores/extension-store'
+import { checkExtensionUpdate, updateSpecOf, type UpdateCheckResult } from '@renderer/lib/extensions/update-check'
 import { ExtensionAssets } from './extension-assets'
 import { ExtensionInstallDialog } from './extension-install-dialog'
 import { PluginAssetsStorage } from './plugin-assets-storage'
@@ -55,8 +56,13 @@ function ExtensionDetail({
   const updateExtension = useExtensionStore((state) => state.updateExtension)
   const removeExtension = useExtensionStore((state) => state.removeExtension)
   const openExtensionFolder = useExtensionStore((state) => state.openExtensionFolder)
+  const loadExtensions = useExtensionStore((state) => state.loadExtensions)
   const [config, setConfig] = useState(extension.config)
   const [saving, setSaving] = useState(false)
+  // T-459：更新三态。`null` = 还没查过。
+  const [check, setCheck] = useState<UpdateCheckResult | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null)
 
   useEffect(() => setConfig(extension.config), [extension.config])
 
@@ -95,6 +101,57 @@ function ExtensionDetail({
     toast.success(t('extension.removed', { defaultValue: '扩展已移除' }))
   }
 
+  const runCheck = async (): Promise<void> => {
+    setChecking(true)
+    try {
+      setCheck(await checkExtensionUpdate(extension.manifest.source, extension.manifest.version))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  /**
+   * 更新 = 按原来源再装一次（T-459 定：不另写下载器，复用已经跑通的安装管线）。
+   * spec 收成裸包名，否则会把同一个旧版本再装一遍。
+   */
+  const runUpdate = (): void => {
+    const source = extension.manifest.source
+    if (!source || updatingRequestId !== null) return
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}`
+    setUpdatingRequestId(requestId)
+    void ipcClient
+      .invoke('extension-js:install-from-spec', { requestId, spec: updateSpecOf(source) })
+      .catch((error: unknown) => {
+        setUpdatingRequestId(null)
+        toast.error(error instanceof Error ? error.message : String(error))
+      })
+  }
+
+  // 装完/装坏都要收尾：安装器的终态是广播，不是返回値。
+  useEffect(() => {
+    if (updatingRequestId === null) return
+    const off = ipcClient.on('extension:install-progress', (payload: unknown) => {
+      const data = payload as { requestId?: string; phase?: string; note?: string; error?: string }
+      if (data?.requestId !== updatingRequestId) return
+      if (data.phase === 'done') {
+        setUpdatingRequestId(null)
+        setCheck(null)
+        toast.success(t('extension.updateDone', { defaultValue: '已更新，重启后新版本生效' }))
+        void loadExtensions()
+        void refreshExtensionTools()
+        return
+      }
+      if (data.phase === 'failed' || data.phase === 'cancelled') {
+        setUpdatingRequestId(null)
+        toast.error(data.note ?? data.error ?? '更新没成功')
+      }
+    })
+    return off
+  }, [updatingRequestId, loadExtensions, t])
+
   return (
     <div className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4">
       <div className="flex items-start justify-between gap-3">
@@ -109,6 +166,10 @@ function ExtensionDetail({
         <Badge variant={extension.enabled ? 'secondary' : 'outline'}>{extension.enabled ? '已启用' : '已禁用'}</Badge>
         <Badge variant="outline">{extension.manifest.tools.length} 个工具</Badge>
         <Badge variant="outline">{extension.manifest.components?.length ?? 0} 个组件</Badge>
+        {/* T-459：从哪儿装的 —— 没这个字段就如实说「来源未知」，不编一个。 */}
+        <Badge variant="outline" className="max-w-[22rem] truncate" title={extension.manifest.source?.spec ?? ''}>
+          {extension.manifest.source ? `来源：${extension.manifest.source.spec}` : '来源未知（手动拷入）'}
+        </Badge>
       </div>
       {(extension.manifest.configSchema ?? []).length > 0 ? (
         <div className="grid gap-3 md:grid-cols-2">
@@ -129,11 +190,38 @@ function ExtensionDetail({
       {(extension.manifest.assets ?? []).length > 0 ? (
         <ExtensionAssets assets={extension.manifest.assets ?? []} />
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => void save()} disabled={saving}><Save className="mr-2 size-3.5" />保存配置</Button>
         <Button size="sm" variant="outline" onClick={() => void openExtensionFolder(extension.id)}><FolderOpen className="mr-2 size-3.5" />打开目录</Button>
+        {/* T-459：只有查得了的来源才给按钮；查不了的只有一个「来源未知」徽章，不弄假开关。 */}
+        {extension.manifest.source ? (
+          <Button size="sm" variant="outline" onClick={() => void runCheck()} disabled={checking}>
+            {checking ? '检查中…' : '检查更新'}
+          </Button>
+        ) : null}
         <Button size="sm" variant="destructive" onClick={() => void remove()}><Trash2 className="mr-2 size-3.5" />移除</Button>
       </div>
+      {check ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {check.status === 'update-available' ? (
+            <>
+              <span className="text-muted-foreground">
+                v{check.current} → <span className="font-medium text-foreground">v{check.latest}</span>
+              </span>
+              <Button size="sm" onClick={runUpdate} disabled={updatingRequestId !== null}>
+                {updatingRequestId !== null ? '更新中…' : '更新'}
+              </Button>
+            </>
+          ) : check.status === 'up-to-date' ? (
+            <span className="text-muted-foreground">已是最新（v{check.latest}）</span>
+          ) : (
+            <span className="text-muted-foreground">
+              {check.status === 'error' ? '这次没查到：' : ''}
+              {check.reason ?? '不支持自动检查'}
+            </span>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }

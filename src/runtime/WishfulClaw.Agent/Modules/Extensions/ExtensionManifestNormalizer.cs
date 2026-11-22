@@ -119,6 +119,15 @@ public static partial class ExtensionManifestStore
             manifest["permissions"] = new JsonObject { ["network"] = network };
         }
 
+        // T-459：安装来源（`{ kind: registry|git|tarball|path, spec }`）。
+        // 安装器一直往 extension.json 里写这字段，但这个白名单以前没透 —— 于是设置面板
+        // 看不到「从哪儿装的」，也就无从「按原来源更新」。缺失时整段不出，不补假值。
+        if (root.TryGetProperty("source", out var source) &&
+            source.ValueKind == JsonValueKind.Object)
+        {
+            manifest["source"] = JsonNode.Parse(source.GetRawText());
+        }
+
         var renderers = NormalizeRenderers(root);
         if (renderers.Count > 0)
         {

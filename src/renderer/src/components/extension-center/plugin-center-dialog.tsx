@@ -44,6 +44,7 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
   const { t } = useTranslation('settings')
   const [session, setSession] = useState<InstallSession | null>(null)
   const loadExtensions = useExtensionStore((state) => state.loadExtensions)
+  const updateExtension = useExtensionStore((state) => state.updateExtension)
 
   /** 受理一次安装：先开弹窗，再把 spec 交给 host。返回值只说「已开始」，成败看广播。 */
   const begin = useCallback((name: string, spec: string) => {
@@ -72,16 +73,27 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
     (result: InstallResult) => {
       if (result.phase === 'done') {
         toast.success(t('pluginCenter.installDone', { defaultValue: '装好了，可以用了' }))
-        // 装完立刻能看见：列表现读，工具清单也要重取，否则 `use_capability` 那边还不知道有它。
-        void loadExtensions()
-        void refreshExtensionTools()
+        // T-459：「用户主动点了安装」就是「他要用它」。T-457 之后缺条目算未启用，
+        // 不补这一步，用户会以为「装了没反应」（市场里显示已安装、面板里却是关着的）。
+        // 与 `client-plugin-boot` 自动装官方市场那条路同一个口径。
+        const reload = (): void => {
+          // 装完立刻能看见：列表现读，工具清单也要重取，否则 `use_capability` 那边还不知道有它。
+          void loadExtensions()
+          void refreshExtensionTools()
+        }
+        const installedId = result.extensionId?.trim() ?? ''
+        if (installedId === '') {
+          reload()
+          return
+        }
+        void updateExtension(installedId, { enabled: true }).then(reload, reload)
         return
       }
       if (result.phase === 'failed') {
         toast.error(result.note ?? t('pluginCenter.installFailed', { defaultValue: '安装失败' }))
       }
     },
-    [loadExtensions, t]
+    [loadExtensions, updateExtension, t]
   )
 
   return (

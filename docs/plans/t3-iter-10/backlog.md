@@ -65,9 +65,9 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | e | [**T-455**](requirements/T-455.md) | `DbCronTools.List` 偶发 `ObjectDisposed_Generic` —— **已取证 + 诊断点落地**（`5cc585e`），根因未定位，降级为观察项 | `DbCronTools.cs:15`、`DbService.cs:11-57`、`DbClient.cs:88/98-111` | P3（观察） |
 | f | [**T-453**](requirements/T-453.md) | `uiConversation` 桩被门面误判成 Cordis Context —— **已实施**（`6aa00fc`），人眼判据 2026-11-22 实测无命中，待老大确认 | `guard.ts:129-148`、`dsh-ui-conversation.ts:30-47` | P3 |
 | g | [**T-456**](requirements/T-456.md) | client 半缺服务照样装载 → 渲染期整屏 `useSession is not a function`（host 半已正确判不可用，client 半不认这结论）—— **已实施**（按「插件 × 座位」收敛崩溃兜底：`crashedSeats` 账本 + 红条带计数 + 日志只说一次），待真机验收。「按 inject 不装载」方案已实测否决（会连能用的插件一起拦） | `slot-outlet.tsx`、`dsh-slot-names.ts`、`ErrorBoundary.tsx`、`client-host.ts`、`sidebar-plugin-items.tsx` | P2 |
-| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉（`changed` 判断写在 `GetOrCreateState` 之后，永远不落盘）—— **已登记待实施**，反转 T-448 口径 | `ExtensionStateStore.cs:99-103`、`ExtensionManifestStore.cs:74/106`、宿主半装载处 | **P1** |
-| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明：`bg-background` 展开的 `var(--background)` 取不到值 ⇒ 声明整条失效（`className` 全量覆盖、没写 `bg-*`，完全依赖默认）—— **根因未定位，需 CDP 取证** | `plugin-center-dialog.tsx:91`、`ui/dialog.tsx:56`、`style-registry.ts` | P2 |
-| j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。三刀：`source` / 检查更新 / 复用安装管线执行 | `ExtensionStateStore.cs`、`extension-store.ts`、`ExtensionPanel.tsx`、`lib/extensions/` | P2 |
+| h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉（`changed` 判断写在 `GetOrCreateState` 之后，永远不落盘）—— **已实施**（`346a6ed`，反转 T-448 口径），待真机验收 | `ExtensionStateStore.cs`、`ExtensionManifestStore.cs`、`extension-enablement.ts` | **P1** |
+| i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现（弹窗根 `rgb(244,247,251)` 不透明，906 张卡 55 painted / 145 transparent），按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `tokens.css`、`plugin-center-dialog.tsx`、`plugin-center-market-host.tsx`、`style-registry.ts` | P2 |
+| j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。**三刀已实施**：`source` 透传 / `update-check.ts`（+30 项单测）/ 面板按钮复用安装管线 | `ExtensionManifestNormalizer.cs`、`extension-types.ts`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），

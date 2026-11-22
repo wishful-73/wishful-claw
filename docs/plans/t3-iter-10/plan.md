@@ -29,9 +29,10 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 5 | [**T-456**](requirements/T-456.md) | 插件成片崩溃糊满屏 —— 按「插件 × 座位」收敛（日志 522 → 0） | 🔧 已实施，待真机验收 |
 | 6 | [**T-457**](requirements/T-457.md) | 未启用插件照样装载占座：「有目录」被当成「已启用」 | 🔧 已实施（`346a6ed`），待真机验收 |
 | 7 | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明（根因待 CDP 取证） | 🔧 已实施（`5e60f11`），dev 未复现，待正式包真机验收 |
-| 8 | [**T-459**](requirements/T-459.md) | 插件（含市场本体）没有更新通道 —— 三刀：记来源 / 检查更新 / 执行更新 | 🔧 三刀已实施，待真机验收 |
-| 9 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
-| 10 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
+| 8 | [**T-459**](requirements/T-459.md) | 插件（含市场本体）没有更新通道 —— 三刀：记来源 / 检查更新 / 执行更新 | 🔧 三刀已实施（`bd971d4` / `2cc714c`），dev 实测过，待老大真机点一次「更新」 |
+| 9 | [**T-460**](requirements/T-460.md) | 卸载不清 T-438 投影 ⇒ 悬空 junction + 幽灵依赖（`backlog` §六-1「目录缺失」的真因） | ✅ 已实施，受控实验双判据通过（清残留 / 不误删） |
+| 10 | 待定 | 验收债 31 条（28 + T-426/T-443/T-447 三条判据） | ⏳ 待老大排期 |
+| 11 | 待定 | 三条待决策（自制市场页退役 / `entries()` 返回范围 / primitives 视觉语言） | ⏳ 老大未答 |
 
 ### 2.1 为什么 T-457 排在 T-458 / T-459 前面
 
@@ -69,6 +70,7 @@ T-459 内部三刀也定死顺序：**先记来源**（没有 `source` 就无从
 | h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉 —— **已实施**（`346a6ed`，反转 T-448 口径），待真机验收 | `ExtensionStateStore.cs`、`ExtensionManifestStore.cs`、`extension-enablement.ts` | P1 |
 | i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现，按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `plugin-center-dialog.tsx`、`tokens.css`、`style-registry.ts` | P2 |
 | j | [**T-459**](requirements/T-459.md) | 插件（含市场本体）没有更新通道 —— **三刀已实施**（`bd971d4`）：`source` 透传 / `update-check.ts` / 面板复用安装管线 | `ExtensionManifestNormalizer.cs`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
+| k | [**T-460**](requirements/T-460.md) | 卸载只删 `extensions/<id>`，T-438 写在门面的 junction / 依赖条目留着 ⇒ 悬空链接 + 幽灵依赖，市场读到的是尸体 —— **已实施**：卸载前撤投影 + 每进程一次对账（只认「目标在本仓 `extensions/` 下且已不存在」） | `ExtensionProfileProjection.cs`（新）、`ExtensionManifestStore.cs` | P2 |
 
 ### 3.2 验收债（不是代码问题，是「改了没真人按过」）
 

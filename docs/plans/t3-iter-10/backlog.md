@@ -68,6 +68,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | h | [**T-457**](requirements/T-457.md) | 磁盘有目录、`extensions.json` 无条目的插件被补成「已启用」⇒ 没装过的插件也占座、还关不掉（`changed` 判断写在 `GetOrCreateState` 之后，永远不落盘）—— **已实施**（`346a6ed`，反转 T-448 口径），待真机验收 | `ExtensionStateStore.cs`、`ExtensionManifestStore.cs`、`extension-enablement.ts` | **P1** |
 | i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现（弹窗根 `rgb(244,247,251)` 不透明，906 张卡 55 painted / 145 transparent），按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `tokens.css`、`plugin-center-dialog.tsx`、`plugin-center-market-host.tsx`、`style-registry.ts` | P2 |
 | j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。**三刀已实施**：`source` 透传 / `update-check.ts`（+30 项单测）/ 面板按钮复用安装管线 | `ExtensionManifestNormalizer.cs`、`extension-types.ts`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
+| k | [**T-460**](requirements/T-460.md) | 卸载不清 T-438 的投影 ⇒ 悬空 junction + 幽灵依赖（市场读门面读到的是尸体）—— **已实施**：卸载前撤投影 + 每进程对账；受控实验：清掉悬空两条、真实目录一条未动 | `ExtensionProfileProjection.cs`（新）、`ExtensionManifestStore.cs` | P2 |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），
@@ -121,8 +122,9 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 
 ## 六、登记之外的现场事实（供排刀参考）
 
-- `dsh-progress-nudge` / `dsh-evokit` 在 `~/.wishful-work-dev/extensions/` 下目录缺失，原因**未查**；
-  两者是否影响市场行为未知 —— 若老大点名插件相关问题，先查这条。
+- ~~`dsh-progress-nudge` / `dsh-evokit` 在 `~/.wishful-work-dev/extensions/` 下目录缺失，原因未查~~ ——
+  **已查（2026-11-22）并立单修掉**：它们不是「该装没装」，而是装过又卸了、门面没跟着删。
+  真因与修法见 [T-460](requirements/T-460.md)；这两条脏数据已被启动对账清掉。
 - `release/` 已有 `WishfulWork_2.0.4_x64-setup.exe`；`D:\tools\WishfulWork` **仍不是 2.0.4**，
   要铺新版得先让老大退出正式包（脚本不替人杀进程）。
 - 遗留分支 `dev/t3-iter-6` 仍 `ahead 29`，是否清理未答。

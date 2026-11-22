@@ -36,6 +36,8 @@ public static partial class ExtensionManifestStore
         lock (ManagementSync)
         {
             EnsureBuiltinExtensions(parameters);
+            // T-460：历史卸载留下的悬空投影在这里一次性清掉（每进程一次）。
+            ReconcileProfileProjection();
             return ToResponse(ListExtensionsCore());
         }
     }
@@ -159,6 +161,9 @@ public static partial class ExtensionManifestStore
                 {
                     manifest = ReadNormalizedManifestNode(extensionPath);
                 }
+
+                // T-460：先撤投影再删目录 —— 反过来删，junction 的目标先没掉，链接就查不出来了。
+                UnprojectFromProfile(manifest is null ? null : ReadNodeString(manifest, "name"));
 
                 if (Directory.Exists(extensionPath))
                 {

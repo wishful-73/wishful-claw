@@ -3,6 +3,30 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 11:2x T-465：市场「更多」菜单透明 + 已安装页卸载没反应
+
+老大甩来两张图：菜单只剩文字、底下推荐语透出来；`dsh-chubby-whale` 点卸载没动静。
+两件事**毫无关系**，各查各的：
+
+| # | 根因 | 证据 |
+|---|---|---|
+| 菜单透明 | 我们 vendor 的 primitives 缺**组件级** token。`MenuSurface.module.css` 的 `.material` 读 `--dsw-menu-surface-fill` / `--dsw-menu-backdrop-filter`，而 `tokens.css` 只映射了 alias 那一层 ⇒ `background: var(<空>)` 整条作废 | 计算样式：`.material` `bg rgba(0,0,0,0)`；`document.styleSheets` 里命中该类名规则 **0 条**；token 体检 6 条「在用但算出来是空」；市场 `client.js` 对 `data-menu-material` `indexOf === -1`（不是它的锅） |
+| 卸载失败 | 壳契约里 `desktopPnpm` 认 `remove`，但**从来没实现**：只往 stderr 回一句「卸载还没接到安装器」并判 `exitCode: 1`。市场只看 `exitCode`，于是表现成「点了没反应」 | `desktop-pnpm.ts:109` 自己写的注释；复现时市场只拿到 `done.exitCode=1`，插件仍在列表 |
+
+**修法**（[T-465](requirements/T-465.md)）：
+
+- `tokens.css` 一次补齐 6 条（含上游双写名字那条 `--dsw-alias-brand-primary-new-colorprimary-new-color`）；
+  修后 `.material` `bg rgb(255,255,255)` + `radius 10px`，surface `shadow rgba(0,0,0,0.18) 0 12 32`，菜单项读到 `已屏蔽 / 高级 / 任务 / 导出日志`。
+- `remove` 真接到 worker 的 `extension/remove`（那里已经把投影撤销、删目录、清 state/storage/密钥做全了，壳里再写一份只会分叉）；
+  包名按 `extensionIdForSpec` 转 id，对不上就扫目录读 `extension.json.name` 兜底；**盘上没了才算卸掉**；成功后广播 `extension:state-changed`。
+- 顺手修掉自己踩的坑：`remove` 分支早期版本没关 `stdout/stderr`，市场在 `done` 之后不再读 ⇒ 流程挂住（单测里表现为进程静默退出）。现在装/卸/拒收三路统一 `finally` 收尾。
+
+**验证**：`test:desktop-pnpm` **13/13**（新增 4 条卸载用例，替掉原来那条「remove 必须被拒收」的旧契约）；
+`typecheck` 0 错；`ci:checks` **119/119**。
+**dev 壳实测（重启到新 sidecar 后）**：走完整 UI 路径卸 `dsh-chubby-whale` —— 页面已无它、「已安装」`(6)→(5)`、
+市场 `GET /dsh-market/installed` 不再包含、盘上目录与 `extensions/package.json` 依赖、`node_modules/` 链接一并没了。
+**待老大**：菜单人眼不再透、这算不算通过。
+
 ## 11:1x T-464：侧栏两扇门 —— 内置「DSH市场」给市场插件自己的入口让位
 
 老大截图：左侧 `DSH市场` 与 `插件市场` 上下并排，「这就两份了」。查下去不是两个市场，是**一个市场的两扇门**：

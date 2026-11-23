@@ -56,6 +56,8 @@ interface Harness {
   root: string
   spawned: string[][]
   children: FakeChild[]
+  /** `runPlugin` 广播出去的每一帧（T-465：卸载成功后要能看见 `extension:state-changed`）。 */
+  emitted: Array<{ channel: string; payload: unknown }>
 }
 
 function harness(script: {
@@ -67,6 +69,7 @@ function harness(script: {
   const root = mkdtempSync(join(tmpdir(), 'wishful-desktop-pnpm-'))
   const spawned: string[][] = []
   const children: FakeChild[] = []
+  const emitted: Array<{ channel: string; payload: unknown }> = []
   const options: DesktopPnpmOptions = {
     spawn: ((_command: string, args: string[]) => {
       spawned.push(args.slice())
@@ -76,9 +79,11 @@ function harness(script: {
       return child
     }) as unknown as DesktopPnpmOptions['spawn'],
     extensionsRootDir: () => root,
-    emit: () => undefined
+    emit: (channel, payload) => {
+      emitted.push({ channel, payload })
+    }
   }
-  return { options, root, spawned, children }
+  return { options, root, spawned, children, emitted }
 }
 
 /** 成功路径要求包真的在 node_modules 里；替 npm 干这一步。 */
@@ -225,14 +230,92 @@ test('cancel()：市场的取消按钮走的那条路，同样真杀进程', asy
   }
 })
 
-test('拒收：remove / 认不出的参数都给 exitCode 1 + 人话到 stderr，且不 spawn', async () => {
+test('卸载：remove <包名> 真的调卸载器，目录消失就 exitCode 0，并广播 state-changed', async () => {
+  const calls: string[] = []
   const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async (id) => {
+    calls.push(id)
+    rmSync(join(h.root, id), { recursive: true, force: true })
+    return { ok: true }
+  }
+  try {
+    mkdirSync(join(h.root, 'dsh-todo'), { recursive: true })
+    writeFileSync(join(h.root, 'dsh-todo', 'extension.json'), JSON.stringify({ name: 'dsh-todo' }), 'utf8')
+    const { done, stdout, stderr } = await drain(createDesktopPnpm(h.options).runPlugin(['remove', 'dsh-todo']))
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
+    assert.deepEqual(calls, ['dsh-todo'], '卸载器要拿到扩展 id')
+    assert.match(stdout, /已卸载/)
+    assert.equal(h.spawned.length, 0, '卸载不许落 npm')
+    const broadcast = h.emitted.find((frame) => frame.channel === 'extension:state-changed')
+    assert.ok(broadcast, '卸载完要告诉渲染层重拉列表')
+    assert.deepEqual(broadcast?.payload, { extensionId: 'dsh-todo', enabled: false })
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('卸载：目录名与包名不一致时按 extension.json 的 name 找 id（scoped 包 slug 过）', async () => {
+  const calls: string[] = []
+  const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async (id) => {
+    calls.push(id)
+    rmSync(join(h.root, id), { recursive: true, force: true })
+    return { ok: true }
+  }
+  try {
+    const dir = join(h.root, 'linxin666-dsh-client-ui-session-id')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'extension.json'), JSON.stringify({ name: '@linxin666/dsh-client-ui-session-id' }), 'utf8')
+    const { done, stderr } = await drain(
+      createDesktopPnpm(h.options).runPlugin(['remove', '@linxin666/dsh-client-ui-session-id'])
+    )
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
+    assert.deepEqual(calls, ['linxin666-dsh-client-ui-session-id'])
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('卸载：卸载器说成功但目录还在 → exitCode 1（与市场同一份盘上判据）', async () => {
+  const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async () => ({ ok: true })
+  try {
+    mkdirSync(join(h.root, 'dsh-todo'), { recursive: true })
+    const { done, stderr } = await drain(createDesktopPnpm(h.options).runPlugin(['remove', 'dsh-todo']))
+    assert.equal(done.exitCode, 1, JSON.stringify(done))
+    assert.match(stderr, /还在/)
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('卸载：卸载器报错 / 目标不在盘上 / 没给包名 → 都给 exitCode 1 + 人话，且不 spawn', async () => {
+  const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async () => ({ ok: false, error: '目录被占用' })
   try {
     const pnpm = createDesktopPnpm(h.options)
-    const removed = await drain(pnpm.runPlugin(['remove', 'dsh-todo']))
-    assert.equal(removed.done.exitCode, 1)
-    assert.match(removed.stderr, /卸载/)
-    const weird = await drain(pnpm.runPlugin(['--version']))
+    mkdirSync(join(h.root, 'dsh-todo'), { recursive: true })
+    const failed = await drain(pnpm.runPlugin(['remove', 'dsh-todo']))
+    assert.equal(failed.done.exitCode, 1)
+    assert.match(failed.stderr, /目录被占用/)
+
+    const missing = await drain(pnpm.runPlugin(['remove', 'dsh-nope']))
+    assert.equal(missing.done.exitCode, 1)
+    assert.match(missing.stderr, /磁盘上没有这个插件/)
+
+    const nameless = await drain(pnpm.runPlugin(['remove']))
+    assert.equal(nameless.done.exitCode, 1)
+    assert.match(nameless.stderr, /没说卸哪个/)
+    assert.equal(h.spawned.length, 0, '拒收的调用不许落到真进程上')
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('拒收：认不出的参数给 exitCode 1 + 人话到 stderr，且不 spawn', async () => {
+  const h = harness({ lines: [], code: 0 })
+  try {
+    const weird = await drain(createDesktopPnpm(h.options).runPlugin(['--version']))
     assert.equal(weird.done.exitCode, 1)
     assert.equal(h.spawned.length, 0, '拒收的调用不许落到真进程上')
   } finally {

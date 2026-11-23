@@ -99,6 +99,23 @@
   --dsw-alias-settings-card-stroke: var(--border);
   --dsw-radius-xl: calc(var(--radius) + 8px);
   --dsw-shadow-lv1: 0 4px 12px rgb(31 35 40 / 0.08);
+
+  /* T-465：市场卡片「更多」菜单透明 —— 那层材质底读的是**组件级** token
+   * （`MenuSurface.module.css` 的 `.material`：`--dsw-menu-surface-fill` /
+   * `--dsw-menu-backdrop-filter`），而我们只映射了 alias 那一层（`--dsw-alias-menu-*`），
+   * 于是 `background: var(<空>)` 整条退化 ⇒ 菜单只剩文字。dev 壳实测：
+   * 页面里被用到的 `--dsw-*` 里有 6 条算出来是空，这里一次补齐。 */
+  --dsw-menu-surface-fill: var(--dsw-alias-menu-surface-fill);
+  --dsw-menu-backdrop-filter: var(--dsw-alias-menu-backdrop-filter);
+  /* 比 layer-3 再浮一档：dockkit 的 help 按钮 hover / 展开时用它 */
+  --dsw-alias-bg-layer-4: var(--accent);
+  --dsw-alias-label-error: var(--destructive);
+  /* dockkit 的活动页签底色（名字取自 markdown 行内标签底） */
+  --dsw-alias-markdown-tag: var(--muted);
+  /* 上游把两句 token 名拼塔了（`brand-primary-new-color` + `primary-new-color`），
+   * 但它就是 dockkit 注释里说的「平台强调色」（不是被绑成前景色的 `brand-primary`）。
+   * 名字丑也别改：改名等于改上游契约，它引用哪个我们就供哪个。 */
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--primary);
 }
 
 .dark {

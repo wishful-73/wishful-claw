@@ -72,6 +72,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | l | [**T-461**](requirements/T-461.md) | 市场点「停止」停不掉：entry 没有 `update`、`fiber` 是构造时的死快照 ⇒ 市场账面 `ok=true`、宿主一动不动 —— **已实施**（`5258e81` + `b875947`），待真机验收 | `extension-service-stubs.ts`、`extension-enablement.ts`、`extension-js-runtime.ts`、`client-plugin-boot.ts` | **P1** |
 | m | [**T-462**](requirements/T-462.md) | 市场「已安装」页空着：市场只认门面 `extensions/package.json` + `node_modules/<pkg>`，而 T-438 只在安装那一刻补投影，老插件从来没登记过 —— **已实施**（`afa4a17`）：worker 启动对账补 `dependencies`，TS 侧 `profile-links.ts` 补 junction | `ExtensionProfileProjection.cs`、`profile-links.ts`（新）、`extension-js-runtime.ts` | P2 |
 | o | [**T-464**](requirements/T-464.md) | 侧栏同一个市场两扇门：内置「DSH市场」（弹窗容器）+ 市场插件自己注册的「插件市场」（全页），互不知情 ⇒ 内置项改为**运行时判据**让位（座位里市场那条在且没崩才隐藏），市场没装/没起来/崩了时内置入口自己回来 —— **已实施**，dev 壳实测侧栏只剩 1 条 | `components/layout/WorkspaceSidebar.tsx:78-86,245-262` | P2 |
+| p | [**T-465**](requirements/T-465.md) | 市场两个现场问题：① 卡片「…」菜单**透明**（我们 vendor 的 primitives 少了 6 条**组件级** token，`--dsw-menu-surface-fill` 等算出来是空）；② 已安装页点**卸载没反应**（壳契约 `desktopPnpm` 认 `remove` 却从来没实现，只回一句人话判 1）—— **已实施**：token 一次补齐 + `remove` 真接 worker `extension/remove`（盘上判据 + 广播 `extension:state-changed`），卸载单测 4 条新增 | `vendor/dsh-primitives/tokens.css`、`src/host/extensions/desktop-pnpm.ts`、`tests/desktop-pnpm/program.ts` | **P1** |
 | n | [**T-463**](requirements/T-463.md) | 市场「任务」页说「composer-plus 设置面板读不到配置」—— 两件事：① 我们确实没提供 `configForms` 服务（官方 `dsh-client-locale` 与 composer-plus 都 `inject` 它）**已实施**；② 那行提示本身是市场的静态判据（拿 `configForms.get('locale')` 比 **loader 条目 id**），我们壳里没那套条目 ⇒ **补服务也消不掉，不做伪造** | `lib/plugins/dsh-client-runtime.ts`、`lib/plugins/dsh-config-forms.ts`（新）、`tests/dsh-config-forms/program.ts`（新） | P2 |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
@@ -93,6 +94,10 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 > **2026-11-23 11:0x 口径补充**：老大截图「左侧本身DSH市场就是插件市场，现在又放出来插件市场。这就两份了」
 > ⇒ 立 o（T-464）。查下去不是两个市场，是**一个市场的两扇门**：内置项是 T-432 的容器入口，
 > 市场插件装好后自己在 `sidebar.item` 又注册了一条。修法用运行时座位判据让位，兜底不丢。
+
+> **2026-11-23 11:2x 口径补充**：老大截图市场「更多」菜单透明 + 报「已安装里面点击卸载，卸载不掉失败了」
+> ⇒ 立 p（T-465）。查下去两件事毫无关系：前者是我们少喂 6 条组件级 token，后者是壳契约里 `remove` 这个词
+> 一直没实现（市场只看得见 `exitCode`，所以表现成「点了没反应」而不是报错）。
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

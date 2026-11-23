@@ -3,30 +3,40 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
-## 10:0x T-463：市场那句「composer-plus 读不到配置」——真因是我们没给 `configForms`
+## 10:5x T-463：补上 `configForms` 服务 —— 但市场那行提示不会因此消失
 
 老大贴的市场提示：「它按「locale」读取…插件客户端应该改成读那个——这是插件自身的问题，市场无法代改」。
+先查这句话是谁写的：`src/`、sidecar、`dshmarket` 的 `lib`/`client`、`dsh-composer-plus` 自身——
+当时全无此串（那台机器上市场还是 1.73.23）。
 
-先查这句话是谁写的：`src/`、sidecar、`dshmarket` 1.73.23 的 `lib`/`client`、`dsh-composer-plus` 自身——
-全无此串。它在市场的「任务」页里，是那侧运行期给出的解释，不是我们的文案。
+**市场升到 1.80.0 后找到了原文**（`dshmarket/lib/verify.js:847 findUnservedConfigNamespaces`，
+文案在 `client/client.js:1068` 的 `checkConfigNamespaces`）。它的判据是**静态扫描**：
+读每个已装插件的 client bundle，抽出 `configForms.get('<名字>')` 的名字，再拿
+**profile 组合里的 loader 条目 id** 去比对；对不上就报这一行。`locale` 不是我们
+任何一条 loader 条目 id（那是 dsh 官方桌面里 `dsh-client-locale` 的条目名），所以这行会一直亮——
+**它量的是条目 id，不是服务**，我们渲染层补什么都不会让它消失。
 
-再查事实。插件客户端 `dsh-composer-plus/client.js`：
+反过来，**服务确实是我们缺的那一块**（真 bug，与那行提示无关）：
 
 ```js
 inject: ['slots', 'sessions', 'locale', 'remote', 'remote.commands', 'configForms'],
 languageForm: ctx.configForms.get('locale'),
 ```
 
-而官方 `@deepseek-ai/dsh-client-locale/lib/client.js` 自己也写 `inject = ['slots','remote','configForms']`
-+ `ctx.configForms.get(LOCALE_SETTINGS_NAMESPACE)` —— **`locale` 就是 dsh 语言表单的 id**，插件借它是对的，
-「改成读 composer-plus」是错的（它自己压根没有 configForms 条目）。
+官方 `@deepseek-ai/dsh-client-locale` 同样 `inject` 它并 `ctx.configForms.get(LOCALE_SETTINGS_NAMESPACE)` ——
+`locale` 就是 dsh 语言表单的 id，插件借它是对的；「改成读 composer-plus」才是错的。
+而 `sharedDshServices()` 一直只给 `locale / remote / remote.<ns> / uiConversation / inputTriggers / theme / sessions`，
+门面（`client-host.ts`）又是「表里没有就拒」——插件一碰就整段 apply 被拒。
 
-真因：`sharedDshServices()` 只给 `locale / remote / remote.<ns> / uiConversation / inputTriggers / theme / sessions`，
-**没有 `configForms`**；门面（`client-host.ts:71`）又是「表里没有就拒」，于是插件一碰就拒。
-官方那颗 `ConfigForms` 的 `get(entryId)` 从不返回 undefined，是按命名空间现造 controller（数据源 `remote.settings.describe()`）。
+**修法**（详见 [T-463](requirements/T-463.md)）：新文件 `lib/plugins/dsh-config-forms.ts`，
+`get(ns)` 永不返回 undefined；`locale` 那条接 `sharedDshLocale()`（快照 `{ value: { preference } }`，
+`set/unset('preference')` 真写、非法值返回 `false`）；其它命名空间给惰性空表单（`value` undefined、
+`set/unset` 返回 `false`，不抛）。同一份快照只广播一次（`preference|active` 去重）。
 
-修法（详见 [T-463](requirements/T-463.md)）：补最小 `configForms`，`locale` 一条接我们自己的 `sharedDshLocale()`，
-其它命名空间给惰性空表单（`value` undefined、`set/unset` 返回 `false`，不抛）。不改插件、不改市场。
+**验证**：新单测 `test:dsh-config-forms` 7/7；`ci:checks` 119/119；真机（dev 壳 5273）探到
+`sharedDshServices()` 实值 = `configForms, inputTriggers, locale, remote, sessions, theme, uiConversation`，
+`configForms.get('locale').getSnapshot()` = `{ value: { preference: 'system' } }`。
+**不做**：不往 profile 里伪造一条 `locale` 条目 id 去消那行提示（那是骗市场，也是骗用户）。
 
 ## 21:1x T-462：市场「已安装」页空着 —— 门面登记没人补
 

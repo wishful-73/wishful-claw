@@ -27,8 +27,15 @@ vendor primitives 组件引用的 60 个**全部有定义**；真缺口是**已�
 刀 1：`SlotSpec` 加 `upstream?: false`，`implementedDshSlots()` 不再把它算成「已实现」（反查保留）。
 刃 2（会话区 52 个只覆盖 3 个）按「至少 1 个已装插件要才补」推进，不预铺 131 个座位。
 
-**验证**：`typecheck:web` 0 错；`check-file-size` 超行 66 / 豁免 60 / 待拆分 6 / 无标记 0；
+**验证**：`typecheck:web` 0 错；`ci:checks` **121/121**（`test:dsh-module-loader` 27/27，新增一条
+「自造名不计入已实现座位」的断言）；`check-file-size` 超行 66 / 豁免 60 / 待拆分 6 / 无标记 0；
 `check-mojibake` 3424 文件干净；探针三绿（座位差集 1、token 插件缺口 0、组件缺口 0）。
+
+**刃 2 取证**（`probe-slot-demand.mjs`）：白名单取上游 131 个 key，扫已装插件实际引用 ——
+**28 个上游座位被要而我们没实现**，但其中 24 个全落在「已知不支持」的 `dsh-composer-plus` 上
+（它 host 半缺会话引擎，口径已定不接），`settings.general.item` 是老大已裁定撤掉的，
+真正值得下一步做的只有 **dshmarket 的 4 个**（`plugins.tab` / `plugins.detail.section` /
+`plugins.add.actions` / `settings.section.icon`）—— 那要插件中心先有分页签/详情段，属功能活，下一轮开单。
 
 
 ## 14:0x T-468：插件读不到宿主的模型列表

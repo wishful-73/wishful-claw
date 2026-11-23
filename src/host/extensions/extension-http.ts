@@ -59,21 +59,30 @@ export interface PluginHttpRequest {
 export interface PluginHttpResponse {
   statusCode: number
   headers: Record<string, string>
-  /** 已写出的正文。插件调 `res.end(body)` 或多次 `res.write` 都落在这里。 */
+  /** 已写出的正文（可无损 UTF-8 往返时的文本投影；二进制时为空串）。 */
   body: string
   finished: boolean
   headersSent: boolean
   writeHead: (code: number, headers?: Record<string, string>) => void
   setHeader: (name: string, value: string) => void
-  write: (chunk: string) => boolean
-  end: (chunk?: string) => void
+  /**
+   * T-472：收 `Uint8Array`。
+   *
+   * 插件 `sendFile` 走的是 `res.end(buffer)` —— 以前这里只声明 `string`，`res.body += chunk`
+   * 会触发 `Buffer.toString()`，JPEG/MP4 当场被 UTF-8 解码成乱码。字节必须原样留下。
+   */
+  write: (chunk: string | Uint8Array) => boolean
+  end: (chunk?: string | Uint8Array) => void
 }
 
 /** 一次分发的结论。`status` 恒有值，失败也如实回状态码 —— 不静默。 */
 export interface PluginHttpResult {
   status: number
   headers: Record<string, string>
+  /** 文本响应。二进制响应为空串（见 `bodyBase64`）—— 不给「乱码当正文」的机会。 */
   body: string
+  /** T-472：二进制响应（图片 / 视频 / 附件）走这里，渲染层拼回字节或 data: URL。 */
+  bodyBase64?: string
   /** 命中的路由（诊断用）。未命中为 undefined。 */
   route?: string
   error?: string
@@ -178,7 +187,14 @@ function pickRoute(list: PluginHttpRoute[], pathname: string): PluginHttpRoute |
   return hit[0]
 }
 
-function createResponse(): PluginHttpResponse {
+/**
+ * T-472：响应体按字节累积。
+ *
+ * `res.body` 仍然只拼入 `string` 片段（诊断与后向兼容用），真正的回答从 `bytes()` 读：
+ * 只有这样 `sendFile()` 给的 JPEG/MP4 才不会被 UTF-8 解码弄坏。
+ */
+function createResponse(): { res: PluginHttpResponse; bytes: () => Buffer } {
+  const chunks: Buffer[] = []
   const res: PluginHttpResponse = {
     statusCode: 200,
     headers: {},
@@ -194,15 +210,19 @@ function createResponse(): PluginHttpResponse {
       res.headers[name.toLowerCase()] = value
     },
     write: (chunk) => {
-      res.body += chunk
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk))
+      if (typeof chunk === 'string') res.body += chunk
       return true
     },
     end: (chunk) => {
-      if (chunk !== undefined) res.body += chunk
+      if (chunk !== undefined) {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk))
+        if (typeof chunk === 'string') res.body += chunk
+      }
       res.finished = true
     }
   }
-  return res
+  return { res, bytes: () => Buffer.concat(chunks) }
 }
 
 function createRequest(
@@ -231,7 +251,7 @@ async function runHandler(
   req: PluginHttpRequest,
   overrideTimeoutMs?: number
 ): Promise<PluginHttpResult> {
-  const res = createResponse()
+  const { res, bytes } = createResponse()
   const timeoutMs = overrideTimeoutMs ?? handlerTimeoutMs(req.method)
   try {
     const outcome = route.handler(req, res)
@@ -272,10 +292,16 @@ async function runHandler(
     }
   }
 
+  // T-472：能无损 UTF-8 往返就是文本，否则就是二进制 —— 判据是「解完再编码是否等长等值」，
+  // 不靠 `content-type` 猜（插件经常不设头，`sendFile` 默认的猜测也不可尽信）。
+  const raw = bytes()
+  const text = raw.toString('utf8')
+  const textual = Buffer.from(text, 'utf8').equals(raw)
   return {
     status: res.statusCode,
     headers: res.headers,
-    body: res.body,
+    body: textual ? text : '',
+    ...(textual ? {} : { bodyBase64: raw.toString('base64') }),
     route: route.path
   }
 }

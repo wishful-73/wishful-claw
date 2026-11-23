@@ -127,7 +127,15 @@ async function forwardToHost(
     url: `${url.pathname}${url.search}`,
     ...requestBody(init?.body)
   })) as
-    | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string; extensionId?: string | null }
+    | {
+        success?: boolean
+        status?: number
+        headers?: Record<string, string>
+        body?: string
+        /** T-472：二进制响应（图片 / 视频）—— 与 `body` 二选一。 */
+        bodyBase64?: string
+        extensionId?: string | null
+      }
     | { notFound?: boolean }
     | { unavailable?: boolean; error?: string }
     | undefined
@@ -146,13 +154,14 @@ async function forwardToHost(
   }
 
   const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200
-  return new Response(('body' in answer ? answer.body : '') ?? '', {
-    status,
-    headers:
-      'headers' in answer && answer.headers
-        ? answer.headers
-        : { 'content-type': 'application/json; charset=utf-8' }
-  })
+  const headers =
+    'headers' in answer && answer.headers ? answer.headers : { 'content-type': 'application/json; charset=utf-8' }
+  // T-472：二进制必须先于文本判定 —— `body` 在二进制响应里是空串，
+  // 先去读它会把一张正常图片变成「200 + 空」。
+  if ('bodyBase64' in answer && typeof answer.bodyBase64 === 'string') {
+    return new Response(base64ToBytes(answer.bodyBase64), { status, headers })
+  }
+  return new Response(('body' in answer ? answer.body : '') ?? '', { status, headers })
 }
 
 export function createPluginRouteHandler(): DshPluginRouteHandler {

@@ -229,6 +229,8 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
         status: result.status,
         headers: result.headers,
         body: result.body,
+        // T-472：图片 / 视频 / 附件走 base64 —— `body` 是空串，不拿乱码冒充正文。
+        ...(result.bodyBase64 === undefined ? {} : { bodyBase64: result.bodyBase64 }),
         route: result.route,
         extensionId: extensionId || null,
         ...(result.error === undefined ? {} : { error: result.error })

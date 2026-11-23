@@ -113,6 +113,49 @@ test('写操作超时的文案说清「可能仍在后台」', async () => {
   }
 })
 
+test('二进制响应走 bodyBase64，不被 UTF-8 解码弄坏（T-472）', async () => {
+  const id = 'probe-binary'
+  // 一段 JPEG 头 + 非法 UTF-8 字节：以前 `res.body += chunk` 会把它变成 U+FFFD。
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/cover',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/jpeg' })
+      res.end(jpeg)
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({ extensionId: id, method: 'GET', url: '/probe/cover' })
+    assert.equal(result.status, 200)
+    // 文本位留空：不拿乱码冒充正文（调用方靠 bodyBase64 判二进制）。
+    assert.equal(result.body, '')
+    assert.ok(result.bodyBase64, '二进制响应必须给 bodyBase64')
+    assert.deepEqual(Buffer.from(result.bodyBase64, 'base64'), jpeg, '字节必须与插件写出的完全一致')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('文本响应仍然走 body，且不额外给 bodyBase64', async () => {
+  const id = 'probe-text'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/json',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({ extensionId: id, method: 'GET', url: '/probe/json' })
+    assert.equal(result.body, JSON.stringify({ ok: true }))
+    assert.equal(result.bodyBase64, undefined, '文本不该走 base64（插件读到的是 JSON 不是 base64）')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

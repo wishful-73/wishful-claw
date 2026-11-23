@@ -123,6 +123,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | t | [**T-469**](requirements/T-469.md) | 上游基线缺失：副本落后 8689 提交、依赖 0.2.2-rc.5 无对照 | `docs/upstream-baseline.md`（新）、`.wishful-work/notes/probe-slot-parity.mjs` 等 4 个探针 | ✅ 已实施（上游 `4b399c39a6`） |
 | u | [**T-470**](requirements/T-470.md) | `--dsw-*` 缺口无分母：上游 237 / 我们 70；真缺口是已装插件引用的 22 个 / 120 次 | `vendor/dsh-primitives/tokens.css` | 🔧 已实施（70 → 92，探针 `missing: 0`），待真机 |
 | v | [**T-471**](requirements/T-471.md) | 座位名 1 个自造（`conversation`）；上游 `conversation.*` 52 个我们只覆盖 3 个 | `lib/slots/registry.ts`、`lib/slots/dsh-slot-names.ts` | 🔧 刀 1 已实施；刃 2（按需补座位）待定范围 |
+| w | [**T-472**](requirements/T-472.md) | 插件里的图/视频全破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到页面 origin 的静态兜底（Vite / `tauri.localhost`，200 `text/html`）；`PluginHttpResponse.body` 只收 string，二进制也过不去 | `lib/plugins/dsh-host-routes.ts:116`、`lib/extensions/client-plugin-routes.ts:158`、`extensions/extension-http.ts:196`、`tauri` `boot_window.rs` | 🔧 4.1 已实施（二进制通道 + 7/7 单测）；4.2（宿主真监听 + 同源）待点单 |
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

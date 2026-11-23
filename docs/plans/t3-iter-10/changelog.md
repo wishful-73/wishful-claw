@@ -3,6 +3,31 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 17:4x T-472 登记：插件里的图全是破图（只取证，未动代码）
+
+老大截图：自媒体工作台看板四列封面全是破图。CDP 实测把链路走通了 ——
+
+- dev 页面 origin `http://127.0.0.1:5273`（Vite），`document.images` **19 张全 `naturalWidth = 0`**；
+- `curl /media-desk/assets/hills.jpg` → **200 `text/html` 569 B**，就是 Vite 的 `index.html` 兜底；
+- 宿主日志里 `dsh-media-desk 注册路由 prefix /media-desk` 一切正常 ⇒ **路由没坏，请求没到**。
+
+根因：`dsh-host-routes.ts:116` 的 shim 是**注入给插件脚本闭包**的（文件头 `:20-24` 自己写明了），
+`<img>/<video>/CSS url()` 由 WebView 自己发，根本不进这层；于是落到页面 origin 的静态服务。
+正式包 `frontendDist: dist-renderer` 的 origin 是 `tauri.localhost`，**同样到不了宿主**，不是 dev-only。
+
+附带的第二处硬伤：`extension-http.ts:196-203` 的 `res.body += chunk` 收 `string`，
+插件 `sendFile` 给的是 `Buffer`，`+=` 走 UTF-8 解码 ⇒ 就算请求送到了，JPEG 也会被改成乱码。
+
+单见 [`requirements/T-472.md`](requirements/T-472.md)：4.1（二进制通道）已实施 ——
+`extension-http.ts` 的响应体改成按 `Buffer[]` 累积，`write/end` 收 `string \| Uint8Array`，
+`PluginHttpResult` 增 `bodyBase64`（判据是「UTF-8 解完再编是否等值」，不猜 `content-type`）；
+`extension-js-handlers.ts` 透传；`client-plugin-routes.ts` 的 `forwardToHost` 先判 `bodyBase64` 再读 `body`。
+`test:extension-http-timeout` **7/7**（新增 JPEG 头字节往返与「文本不走 base64」两条）。
+
+4.2（请求怎么到宿主）给了三选一，推荐「宿主真监听 HTTP 端口 + 页面同源」（= 上游 dsh 的形状），
+否决 Rust `on_web_resource_request`（回调同步、宿主在另一个进程，会阻塞 WebView 事件线程）
+和渲染层改写 `img.src`（CSS/视频/后插节点全漏）。**4.2 未点单前不动 —— 图还不会出来。**
+
 ## 11:0x T-469～T-471：上游基线落地 + 两张由它派生的短板单
 
 老大 11-23 14:14 定口径：「`D:\claw\deepseek-harness` 多看源码，包括需要更新最新源码，

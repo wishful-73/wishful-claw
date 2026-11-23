@@ -3,6 +3,34 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 12:1x T-466：自媒体工作台「工作台加载失败：未授权」
+
+老大截图 `自媒体工作台` 面板正文只有一行红字。先看是谁拒的：响应链上 IPC 层是 **200**，
+是插件自己回 `401 {"error":"未授权"}`。
+
+| 环节 | 结果 |
+|---|---|
+| 渲染层 `fetch('/media-desk/settings')` → `extension-js/http` | 桥 200 |
+| `dispatchPluginHttp` 合成 req → 插件 `prefix /media-desk` 的 handler | 进到了 |
+| 插件 `requestRejection(ctx, req)` → `connection.requestRejection({ headers })` | 回 **401** |
+
+根因：上游那道门查两件事 —— Host/Origin 围栏（我们合成 req 时硬塞了 `host: 127.0.0.1`，过了）
+和**浏览器登录 cookie**（`browser-auth.ts:366`，只认本进程激活时签发的 cookie）。这条请求是渲染层经 IPC
+由宿主**代发**的，从来不是浏览器发的，也从来没签过 cookie ⇒ 第二道门必死。**是我们少了一档身份，不是插件的错。**
+
+**修法**（[T-466](requirements/T-466.md)）：
+
+- 新 `host-request-trust.ts`：`x-wishful-host-request` = 进程级随机 token（重启即换、不落盘）；
+  `stampHostRequest()` **最后**盖章（渲染层传同名头盖不过），`trustHostRequests()` 把 `requestRejection`
+  换成「带标记 ⇒ `undefined`，不带 ⇒ 原样转上游」。
+- `extension-http.ts` 的 `createRequest` 盖章；`extension-vendor-services.ts` 在共享 connection 上打补丁。
+- 第一版用的是「Proxy 包一层再 `provide`」—— **真机仍 401**：cordis 服务表里 `connection` 这个名字不归我们说了算，
+  插件 `ctx.get('connection')` 拿到的还是原实例。改成打在实例自己身上（全进程就这一份，T-442）才生效。
+
+**验证**：`test:host-request-trust` **4/4**（新）；`typecheck` 0 错。dev 壳重启到新 sidecar 后，
+`/media-desk/settings` `/state` `/version` 三条全 **200**，面板出真实内容（「助手模型」「还有 13 个灵感 等你成稿」），
+红字消失。**待老大**：判据 2、3。
+
 ## 11:2x T-465：市场「更多」菜单透明 + 已安装页卸载没反应
 
 老大甩来两张图：菜单只剩文字、底下推荐语透出来；`dsh-chubby-whale` 点卸载没动静。

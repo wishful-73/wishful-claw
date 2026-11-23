@@ -74,6 +74,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | o | [**T-464**](requirements/T-464.md) | 侧栏同一个市场两扇门：内置「DSH市场」（弹窗容器）+ 市场插件自己注册的「插件市场」（全页），互不知情 ⇒ 内置项改为**运行时判据**让位（座位里市场那条在且没崩才隐藏），市场没装/没起来/崩了时内置入口自己回来 —— **已实施**，dev 壳实测侧栏只剩 1 条 | `components/layout/WorkspaceSidebar.tsx:78-86,245-262` | P2 |
 | p | [**T-465**](requirements/T-465.md) | 市场两个现场问题：① 卡片「…」菜单**透明**（我们 vendor 的 primitives 少了 6 条**组件级** token，`--dsw-menu-surface-fill` 等算出来是空）；② 已安装页点**卸载没反应**（壳契约 `desktopPnpm` 认 `remove` 却从来没实现，只回一句人话判 1）—— **已实施**：token 一次补齐 + `remove` 真接 worker `extension/remove`（盘上判据 + 广播 `extension:state-changed`），卸载单测 4 条新增 | `vendor/dsh-primitives/tokens.css`、`src/host/extensions/desktop-pnpm.ts`、`tests/desktop-pnpm/program.ts` | **P1** |
 | n | [**T-463**](requirements/T-463.md) | 市场「任务」页说「composer-plus 设置面板读不到配置」—— 两件事：① 我们确实没提供 `configForms` 服务（官方 `dsh-client-locale` 与 composer-plus 都 `inject` 它）**已实施**；② 那行提示本身是市场的静态判据（拿 `configForms.get('locale')` 比 **loader 条目 id**），我们壳里没那套条目 ⇒ **补服务也消不掉，不做伪造** | `lib/plugins/dsh-client-runtime.ts`、`lib/plugins/dsh-config-forms.ts`（新）、`tests/dsh-config-forms/program.ts`（新） | P2 |
+| q | [**T-466**](requirements/T-466.md) | 「自媒体工作台」面板一句「工作台加载失败：未授权」—— 插件照 dsh 契约自己把门（`connection.requestRejection`），上游那道门后半截查**浏览器登录 cookie**，而我们的请求是渲染层经 IPC 代发的、永远拿不到 ⇒ **已实施**：宿主代发时盖进程级随机 token（`x-wishful-host-request`），在 connection 实例上就地补丁只改 `requestRejection`，带标记放行、其余照上游判；单测 4 条 | `src/host/extensions/host-request-trust.ts`（新）、`extension-http.ts`、`extension-vendor-services.ts`、`tests/host-request-trust/program.ts`（新） | **P1** |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），
@@ -98,6 +99,10 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 > **2026-11-23 11:2x 口径补充**：老大截图市场「更多」菜单透明 + 报「已安装里面点击卸载，卸载不掉失败了」
 > ⇒ 立 p（T-465）。查下去两件事毫无关系：前者是我们少喂 6 条组件级 token，后者是壳契约里 `remove` 这个词
 > 一直没实现（市场只看得见 `exitCode`，所以表现成「点了没反应」而不是报错）。
+
+> **2026-11-23 11:47 口径补充**：老大截图「自媒体工作台」面板红字「工作台加载失败：未授权」，问「这个是我们的问题还是，插件本身的问题」
+> ⇒ 立 q（T-466）。**是我们的问题**：插件按上游契约自己把门，我们给它的 `connection` 缺了「宿主内部请求」这一档身份，
+> 它只能把 IPC 代发的请求当浏览器请求判，于是永远缺那个 cookie。
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

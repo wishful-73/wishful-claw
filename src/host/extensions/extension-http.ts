@@ -30,6 +30,7 @@
  */
 
 import { logError, logInfo } from '../lib/logger'
+import { stampHostRequest } from './host-request-trust'
 
 /** dsh 的 `webServer.register` 入参（只认这两类 kind，与上游一致）。 */
 export interface PluginHttpRoute {
@@ -215,7 +216,7 @@ function createRequest(
   return {
     method: method.toUpperCase(),
     url,
-    headers: { ...headers, host: '127.0.0.1' },
+    headers: stampHostRequest({ ...headers, host: '127.0.0.1' }),
     socket: { remoteAddress: '127.0.0.1', remotePort: 0 },
     body: body === undefined ? undefined : payload,
     // 只发一块再 done：插件侧要的是「把体读完」，不是真流。

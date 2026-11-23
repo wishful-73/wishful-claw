@@ -76,6 +76,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | n | [**T-463**](requirements/T-463.md) | 市场「任务」页说「composer-plus 设置面板读不到配置」—— 两件事：① 我们确实没提供 `configForms` 服务（官方 `dsh-client-locale` 与 composer-plus 都 `inject` 它）**已实施**；② 那行提示本身是市场的静态判据（拿 `configForms.get('locale')` 比 **loader 条目 id**），我们壳里没那套条目 ⇒ **补服务也消不掉，不做伪造** | `lib/plugins/dsh-client-runtime.ts`、`lib/plugins/dsh-config-forms.ts`（新）、`tests/dsh-config-forms/program.ts`（新） | P2 |
 | q | [**T-466**](requirements/T-466.md) | 「自媒体工作台」面板一句「工作台加载失败：未授权」—— 插件照 dsh 契约自己把门（`connection.requestRejection`），上游那道门后半截查**浏览器登录 cookie**，而我们的请求是渲染层经 IPC 代发的、永远拿不到 ⇒ **已实施**：宿主代发时盖进程级随机 token（`x-wishful-host-request`），在 connection 实例上就地补丁只改 `requestRejection`，带标记放行、其余照上游判；单测 4 条 | `src/host/extensions/host-request-trust.ts`（新）、`extension-http.ts`、`extension-vendor-services.ts`、`tests/host-request-trust/program.ts`（新） | **P1** |
 | r | [**T-467**](requirements/T-467.md) | 侧栏「插件市场」要排第一 —— 原来 `resolveList` 按插件自己声明的 `priority` 排，位置归插件说了算 ⇒ **已实施**：官方市场条目在宿主侧固定提到最前（稳定排序，其余不动），认市场的尺子复用 `isOfficialMarketId`；单测 +5 | `lib/extensions/sidebar-order.ts`（新）、`components/layout/sidebar-plugin-items.tsx`、`tests/dsh-market-entry/program.ts` | P2 |
+| s | [**T-468**](requirements/T-468.md) | 插件读不到宿主的模型列表：`dsh-media-desk` 的助手模型选择器读 `ctx.get('llm').listProviders()/listModels()`、`ctx.get('agentDefaultModel').currentSelection()`，而我们**一个都没提供**（服务名单里没 `llm`）⇒ **已实施**：挂 vendor `LlmRuntime` + 注册一个宿主 adapter（目录读 `ai-provider`，HTTP 那一跳交给 Worker `provider/complete`），provider 变了就 `replace()` 换表；单测 6 条 | `src/host/extensions/host-llm-service.ts`（新）、`host-llm-mount.ts`（新）、`extension-js-runtime.ts`、`extension-service-stubs.ts`、`tests/host-llm-adapter/program.ts`（新） | **P1** |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），
@@ -107,6 +108,10 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 
 > **2026-11-23 12:05 口径补充**：老大「插件市场我希望排序在第一」⇒ 立 r（T-467）。
 > 查下去不是市场插件写错 `order` 的问题，而是**侧栏位置一直归插件说了算** —— 我们的导航区不该这样。
+
+> **2026-11-23 13:52 口径补充**：老大「现在还是提供的不足，我看到插件自媒体工作台需要获取模型列表，然后拿不到我们的模型列表」⇒ 立 s（T-468）。
+> 同 T-466 一类：插件没写错，是我们少给了一整面服务（`llm` / `agentDefaultModel`）。
+> 边界当场划清：**不桥工具调用、不桥图片、不做真流式**，`provider/complete` 回多少就是多少。
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

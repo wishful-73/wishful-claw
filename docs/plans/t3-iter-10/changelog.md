@@ -3,6 +3,31 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 14:0x T-468：插件读不到宿主的模型列表
+
+老大「现在还是提供的不足，我看到插件自媒体工作台需要获取模型列表，然后拿不到我们的模型列表」。
+查下去不是插件的问题，是我们**少给了一整面服务**：`dsh-media-desk` 照 dsh 的契约读
+`ctx.get('llm').listProviders()/listModels()`（`host.js:315` 的 `models` 路由）和
+`ctx.get('agentDefaultModel').currentSelection()`（`ai.js:30`），而 `HOST_PROVIDED_SERVICES` 里
+没有 `llm` —— `ctx.get('llm')` 一直是 `undefined`，选择器就只能空着。
+
+**修法**（[T-468](requirements/T-468.md)）：挂 vendor 的 `LlmRuntime`（`ctx.plugin`），
+再注册一个宿主 adapter —— 目录面读 `<dataDir>/ai-provider/`（过滤停用 provider / 停用模型 /
+缺 type / 缺 baseUrl / 缺密钥），HTTP 那一跳交给 Worker 的 `provider/complete`（密钥不出宿主，
+插件进程拿不到）。provider 快照变了就 `handle.replace()` 原子换表，不用重开插件。
+
+拍平成文本：`image` → `[图片]`、`tool-call` → `[调用工具 x]`；**不桥工具、不桥图片、不做真流式**
+（`provider/complete` 一次性返回，当一整块 `text-delta` 发出去，协议合法）。
+
+**验证**：`test:host-llm-adapter` **6/6**；`ci:checks` **121/121**（新增 1 套）；
+dev 壳日志 `[extension] dsh-media-desk llm 服务：vendor LlmRuntime + 宿主 adapter`；
+`GET /media-desk/models` 返回 7 个 provider（含各自模型）且 `default` 非空；
+`POST /media-desk/chat` 实测 `modelOk=true`、`modelError=null`、`answer.engine=deepseek-flash`，
+`answer.text` 是一句完整中文 —— 人在界面上能看到模型真的在说话。
+
+> 中间误判过一次「模型出文为空」：探针从 chat 响应的顶层读 `reply`，而插件真正把文本放在
+> `answer.text`（`host.js:152-165`），顶层 `reply` 恒空。教训记在 T-468 §7.1。
+
 ## 12:0x T-467：侧栏「插件市场」排第一
 
 老大一句「插件市场我希望排序在第一」。查下去不是市场插件的 `order` 写错了，是**侧栏位置一直归插件说了算**：

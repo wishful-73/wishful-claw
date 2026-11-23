@@ -44,6 +44,7 @@ import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } 
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import { provideVendorHostServices, connectionRouteCount } from './extension-vendor-services'
+import { provideHostLlm } from './host-llm-mount'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -367,6 +368,16 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     state.provided = [...provided]
     process.stderr.write(
       `[extension] ${id} vendor 服务：${vendorServices.length > 0 ? vendorServices.join(', ') : '无'}\n`
+    )
+
+    // T-468：`llm` + `agentDefaultModel`。插件按 dsh 的契约读模型列表 / 调模型
+    // （`ctx.get('llm').listProviders()`、`prepareCall(...).stream(...)`），宿主这边把它
+    // 桥到自己的 provider 面 —— 详见 `host-llm-service.ts` 的头注释。
+    const llmMode = await provideHostLlm(ctx)
+    if (llmMode === 'vendor') provided.push('llm', 'agentDefaultModel')
+    state.provided = [...provided]
+    process.stderr.write(
+      `[extension] ${id} llm 服务：${llmMode === 'vendor' ? 'vendor LlmRuntime + 宿主 adapter' : '不可用'}\n`
     )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。

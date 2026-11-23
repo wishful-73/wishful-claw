@@ -35,7 +35,11 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   'desktopPnpm',
   // T-447：市场靠 `profileContext.installAnchor` 找 `@deepseek-ai/dsh` 的版本；
   // 不给它，声明过 `engines.dsh` 的插件一律显示「未知版本」并被挡下安装。
-  'profileContext'
+  'profileContext',
+  // T-468：`llm` / `agentDefaultModel` 由 `host-llm-service.ts` 挂（vendor `LlmRuntime`
+  // + 宿主 adapter）。名单在这里是因为报「缺服务」时算的是这张表。
+  'llm',
+  'agentDefaultModel'
 ]
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，

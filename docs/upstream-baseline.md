@@ -82,9 +82,17 @@ WishfulClaw 不是「自己发明一套插件体系」，而是**在 dsh 之上�
 
 ### 4.3 宿主服务面
 
-- 契约清单：`src/host/extensions/extension-service-stubs.ts` 的 `HOST_PROVIDED_SERVICES`
-  （现有 `llm`、`agentDefaultModel` 为 T-468 落地；`tools` / `sessionProjections` / `systemPrompt` 仍空实现；
-  `webServer` 真实现；`loader` 为 T-423 只读视图）。
+- 上游服务名的权威来源：`super(ctx, '<name>')` 的声明处（`packages/*/src/**`），基线 **130** 个
+  （已剔除 fixtures）；命令 `node .wishful-work/notes/probe-service-parity.mjs`。
+- 我们 provide **14** 个：`tools` / `sessionProjections` / `systemPrompt` / `webServer` / `loader` /
+  `commands` / `desktopProfiles` / `desktopPnpm` / `profileContext` / `llm` / `agentDefaultModel` /
+  `fs`（vendor `LocalFileSystem`）/ `skills`（runtime 单独 push）/ `tools`。
+- **差距 122 个** —— 这就是 T-464～T-468 全部现场的共同背景：插件按完整 dsh 契约写，
+  我们只实现了其中能用原生能力顶上的一小块。**这不是「缺 bug」，是产品面取舍**：
+  会话引擎（`sessions` / `sessionQuery` / `sessionController`）、终端、MCP、子代理、
+  plan mode、workflow 等整套服务都在缺口里。
+- 契约清单所在：`src/host/extensions/extension-service-stubs.ts` 的 `HOST_PROVIDED_SERVICES`
+  （`tools` / `sessionProjections` / `systemPrompt` 是**空实现**；`webServer` 真实现；`loader` 为只读视图）。
 - 装载语义：`extension-cordis-loader.ts:26-29`，`state=0` = pending（`inject` 缺服务就等，不报错）。
 - 插件侧取服务靠 `ctx.get('xxx')` / `inject`：**每接一个新插件，先 grep 它的源码，把要的服务对着 `HOST_PROVIDED_SERVICES` 点名**。
 - 已知不接（口径已定）：`sessionQuery` / `sessionController`（背后是整套会话引擎）→ 状态如实显示 `waiting`。
@@ -120,8 +128,12 @@ Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'clash-verge.exe','ve
 | 想知道 | 命令 / 位置 |
 |---|---|
 | 全部座位 key | `Grep`：`packages/extensions/cordis-client-runner/src/client/slot-catalog.ts` 里的 `^\s+key: '([^']+)'` |
+| 我们 vs 上游座位差集 | `node .wishful-work/notes/probe-slot-parity.mjs` |
+| 已装插件要哪些我们没实现的座位 | `node .wishful-work/notes/probe-slot-demand.mjs` |
 | 布局根座位 | `packages/client/ui-layout/src/client/index.ts` 的 `SlotMap` |
 | 全部 `--dsw-*` token | `packages/client/ui-theme/src/styles/design-platform.css` |
+| token 三层差集 | `probe-dsw-token-parity.mjs` / `-usage.mjs`（vendor 组件）/ `-plugins.mjs`（已装插件）/ `-fallbacks.mjs`（取 fallback 值） |
+| 上游服务名清单 | `node .wishful-work/notes/probe-service-parity.mjs`（扫 `super(ctx, '<name>')`） |
 | 服务契约类型 | `packages/*/src/index.ts` 的 `Context` 声明 / `declare module '@deepseek-ai/cordis'` |
 | 某插件要什么服务 | `Grep` 插件源码里的 `ctx.get('` / `inject:` |
 

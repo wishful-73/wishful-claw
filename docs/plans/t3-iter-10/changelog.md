@@ -37,6 +37,11 @@ vendor primitives 组件引用的 60 个**全部有定义**；真缺口是**已�
 真正值得下一步做的只有 **dshmarket 的 4 个**（`plugins.tab` / `plugins.detail.section` /
 `plugins.add.actions` / `settings.section.icon`）—— 那要插件中心先有分页签/详情段，属功能活，下一轮开单。
 
+**服务面补一课**（`probe-service-parity.mjs`）：上游 `super(ctx, '<name>')` 共声明 **130** 个服务
+（剔 fixtures），我们 provide **14** 个 —— 差 **122**。这不是「缺 bug」而是产品面取舍
+（会话引擎 / 终端 / MCP / 子代理 / plan mode / workflow 都在缺口里），但它解释了 T-464～T-468
+为什么全是一类现场。以后插件报「等某服务」，先跑这条命令确认上游有这个服务，再决定接不接。
+
 
 ## 14:0x T-468：插件读不到宿主的模型列表
 

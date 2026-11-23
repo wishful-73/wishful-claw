@@ -18,6 +18,7 @@ import {
   isOfficialMarketId,
   type InstalledExtensionLike
 } from '../../src/renderer/src/lib/extensions/official-market'
+import { orderPluginSidebarEntries } from '../../src/renderer/src/lib/extensions/sidebar-order'
 
 const tests: Array<[string, () => void]> = []
 
@@ -94,6 +95,55 @@ test('isOfficialMarketId：已装插件的 pluginId 不误命中', () => {
   assert.equal(isOfficialMarketId('dsh-tool-fs'), false)
   assert.equal(isOfficialMarketId(undefined), false)
   assert.equal(isOfficialMarketId(''), false)
+})
+
+// ── T-467：侧栏插件项里官方市场固定排第一 ────────────────────────────────
+// 老大口径「插件市场我希望排序在第一」。插件自己的 `order` 只管它自己那一段，
+// 抢不走产品的首页入口位置。
+test('侧栏排序：市场从中间提到最前，其余相对顺序不动', () => {
+  const entries = [
+    { pluginId: 'dsh-media-desk', pluginName: 'dsh-media-desk' },
+    { pluginId: 'dshmarket', pluginName: 'dshmarket' },
+    { pluginId: 'dsh-composer-ease', pluginName: 'dsh-composer-ease' }
+  ]
+  const ordered = orderPluginSidebarEntries(entries).map((e) => e.pluginId)
+  assert.deepEqual(ordered, ['dshmarket', 'dsh-media-desk', 'dsh-composer-ease'])
+})
+
+test('侧栏排序：市场本来就第一时顺序不变', () => {
+  const entries = [{ pluginId: 'dshmarket' }, { pluginId: 'dsh-media-desk' }]
+  assert.deepEqual(
+    orderPluginSidebarEntries(entries).map((e) => e.pluginId),
+    ['dshmarket', 'dsh-media-desk']
+  )
+})
+
+test('侧栏排序：没有市场时一条都不动（不误伤、不重排）', () => {
+  const entries = [{ pluginId: 'a' }, { pluginId: 'b' }, { pluginId: 'c' }]
+  assert.deepEqual(
+    orderPluginSidebarEntries(entries).map((e) => e.pluginId),
+    ['a', 'b', 'c']
+  )
+})
+
+test('侧栏排序：pluginId 认不出时按 pluginName 认市场', () => {
+  const entries = [
+    { pluginId: 'random-dir-name', pluginName: 'dshmarket' },
+    { pluginId: 'dsh-media-desk', pluginName: 'dsh-media-desk' }
+  ]
+  assert.deepEqual(
+    orderPluginSidebarEntries(entries).map((e) => e.pluginId),
+    ['random-dir-name', 'dsh-media-desk']
+  )
+})
+
+test('侧栏排序不改原数组（调用方可能还拿着它）', () => {
+  const entries = [{ pluginId: 'dsh-media-desk' }, { pluginId: 'dshmarket' }]
+  orderPluginSidebarEntries(entries)
+  assert.deepEqual(
+    entries.map((e) => e.pluginId),
+    ['dsh-media-desk', 'dshmarket']
+  )
 })
 
 let failed = 0

@@ -3,6 +3,19 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 12:0x T-467：侧栏「插件市场」排第一
+
+老大一句「插件市场我希望排序在第一」。查下去不是市场插件的 `order` 写错了，是**侧栏位置一直归插件说了算**：
+`sidebar-plugin-items.tsx` 直接 `resolveList(entries)`，而它按插件声明的 `priority` 升序排 ——
+media-desk 把市场挤到了第二。
+
+**修法**（[T-467](requirements/T-467.md)）：新 `lib/extensions/sidebar-order.ts`，
+官方市场那条在宿主侧固定提到最前（`isOfficialMarketId` 认 pluginId / pluginName，与 T-434 / T-464 同一把尺），
+稳定排序保证其余条目一个字不动。
+
+**验证**：`test:dsh-market-entry` **16/16**（+5 条排序用例）；`typecheck:web` 0 错；
+dev 壳 `aside button` 顺序：`新对话 / 免费对话 / 插件市场 / 自媒体工作台 / 扩展`。
+
 ## 12:1x T-466：自媒体工作台「工作台加载失败：未授权」
 
 老大截图 `自媒体工作台` 面板正文只有一行红字。先看是谁拒的：响应链上 IPC 层是 **200**，

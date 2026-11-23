@@ -17,6 +17,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { resolveList } from '@renderer/lib/slots/registry'
 import { crashedSeats } from '@renderer/lib/slots/dsh-slot-names'
+import { orderPluginSidebarEntries } from '@renderer/lib/extensions/sidebar-order'
 import { useMainPanelStore } from '@renderer/stores/main-panel-store'
 import { cn } from '@renderer/lib/utils'
 
@@ -28,7 +29,7 @@ export function SidebarPluginItems(): React.JSX.Element | null {
 
   return (
     <>
-      {resolveList(entries).map((entry) => {
+      {orderPluginSidebarEntries(resolveList(entries)).map((entry) => {
         // T-456：这条插件项崩过就不再重试。侧栏是竖排的，一行红字最刺眼，
         // 而崩掉的图标本来就点不进任何东西 —— 安静让位，日志里留一条即可。
         if (crashedSeats.has('sidebar.item', entry.pluginId)) return null

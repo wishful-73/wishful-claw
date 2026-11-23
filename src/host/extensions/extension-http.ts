@@ -29,6 +29,7 @@
  * 卸载 / 重载时按 id 一把清掉，不留孤儿 handler 指向已 dispose 的容器闭包。
  */
 
+import { Writable } from 'node:stream'
 import { logError, logInfo } from '../lib/logger'
 import { stampHostRequest } from './host-request-trust'
 
@@ -192,37 +193,82 @@ function pickRoute(list: PluginHttpRoute[], pathname: string): PluginHttpRoute |
  *
  * `res.body` 仍然只拼入 `string` 片段（诊断与后向兼容用），真正的回答从 `bytes()` 读：
  * 只有这样 `sendFile()` 给的 JPEG/MP4 才不会被 UTF-8 解码弄坏。
+ *
+ * ## 为什么是真正的 `Writable`，而不是一个“看起来像”的对象
+ *
+ * 插件的 `sendFile` 写的是：
+ *
+ * ```js
+ * return createReadStream(file).pipe(res)
+ * ```
+ *
+ * `pipe()` 不认“有 `write`/`end` 就当目标”，它会直接叫 `dest.on(...)` / `dest.emit('pipe')`
+ * / 把背压交给 `dest.write()` 的返回值 —— 只实现四个方法的对象当场 `dest.on is not a function`，
+ * 图片全部破。上游 dsh 是真 http server，插件拿到的本来就是 `ServerResponse`；
+ * 我们用合成对象已经与它错位一次，这里补上流的那一面。
+ *
+ * ## `done` 为什么必须等
+ *
+ * `pipe` 是异步的，而 handler 通常**同步返回** `res`（不是 Promise）。
+ * 拿 `bytes()` 当结论就会在文件还没读完时快照到一个空 body —— 200 + 0 字节。
+ * 所以只有“确实有人 pipe 进来”时才等 `finish`；已经 `end()` 的同步 handler 不等，
+ * 否则每个请求都得白等一个 tick。
  */
-function createResponse(): { res: PluginHttpResponse; bytes: () => Buffer } {
+function createResponse(): {
+  res: PluginHttpResponse
+  bytes: () => Buffer
+  pipeStarted: () => boolean
+  done: Promise<Error | null>
+} {
   const chunks: Buffer[] = []
-  const res: PluginHttpResponse = {
-    statusCode: 200,
-    headers: {},
-    body: '',
-    finished: false,
-    headersSent: false,
-    writeHead: (code, headers) => {
-      res.statusCode = code
-      res.headersSent = true
-      if (headers) for (const [key, value] of Object.entries(headers)) res.headers[key.toLowerCase()] = value
-    },
-    setHeader: (name, value) => {
-      res.headers[name.toLowerCase()] = value
-    },
-    write: (chunk) => {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk))
-      if (typeof chunk === 'string') res.body += chunk
-      return true
-    },
-    end: (chunk) => {
-      if (chunk !== undefined) {
-        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk))
-        if (typeof chunk === 'string') res.body += chunk
+  let piped = false
+  const sink = new Writable({
+    // 不解码成 Buffer：要分得清“插件写的是字符串”（进 `res.body` 文本投影）
+    // 还是“字节”（只进 chunks，绝不当 UTF-8 文本处理）。
+    decodeStrings: false,
+    write(this: Writable, chunk: unknown, encoding, callback): void {
+      const self = this as unknown as PluginHttpResponse
+      if (typeof chunk === 'string') {
+        chunks.push(Buffer.from(chunk, encoding))
+        self.body += chunk
+      } else {
+        chunks.push(Buffer.from(chunk as Uint8Array))
       }
-      res.finished = true
+      callback()
+    },
+    final(this: Writable, callback): void {
+      ;(this as unknown as PluginHttpResponse).finished = true
+      callback()
     }
+  })
+  const res = sink as unknown as PluginHttpResponse
+  res.statusCode = 200
+  res.headers = {}
+  res.body = ''
+  res.finished = false
+  res.headersSent = false
+  res.writeHead = (code, headers) => {
+    res.statusCode = code
+    res.headersSent = true
+    if (headers) for (const [key, value] of Object.entries(headers)) res.headers[key.toLowerCase()] = value
   }
-  return { res, bytes: () => Buffer.concat(chunks) }
+  res.setHeader = (name, value) => {
+    res.headers[name.toLowerCase()] = value
+  }
+  // `pipe` 会先 `emit('pipe', src)`：这是“有人在异步写”的唯一信号。
+  sink.on('pipe', () => {
+    piped = true
+  })
+  const done = new Promise<Error | null>((resolve) => {
+    sink.once('finish', () => resolve(null))
+    // 不接 'error' 就不是“响应失败”，而是**整个 sidecar 被一个没监听的 error 事件带走**。
+    sink.once('error', (error: Error) => resolve(error))
+    sink.once('close', () => {
+      res.finished = true
+      resolve(null)
+    })
+  })
+  return { res, bytes: () => Buffer.concat(chunks), pipeStarted: () => piped, done }
 }
 
 function createRequest(
@@ -251,28 +297,36 @@ async function runHandler(
   req: PluginHttpRequest,
   overrideTimeoutMs?: number
 ): Promise<PluginHttpResult> {
-  const { res, bytes } = createResponse()
+  const { res, bytes, pipeStarted, done } = createResponse()
   const timeoutMs = overrideTimeoutMs ?? handlerTimeoutMs(req.method)
+  let timer: NodeJS.Timeout | undefined
   try {
     const outcome = route.handler(req, res)
-    if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
-      let timer: NodeJS.Timeout | undefined
-      const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), timeoutMs)
-      })
-      const settled = await Promise.race([
-        (outcome as Promise<unknown>).then(() => 'done' as const),
-        timeout
-      ])
-      if (timer) clearTimeout(timer)
-      if (settled === 'timeout') {
-        return {
-          status: 504,
-          headers: { 'content-type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({ error: timeoutMessage(route.path, timeoutMs, req.method) }),
-          route: route.path,
-          error: 'timeout'
-        }
+    // 等两手：handler 自己的 Promise，和「已经 pipe 进来的流真的写完」。
+    // 同步 handler 且没 pipe（最常见：`res.end(json)`）一个 tick 都不等 —— 数据已在 chunks 里。
+    const pending = (async () => {
+      if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
+        await (outcome as Promise<unknown>)
+      }
+      if (pipeStarted() && !res.finished) {
+        const error = await done
+        if (error) throw error
+      }
+    })()
+    // 超时先赢时 `pending` 仍在跑：不抽一份吞错的消费者，它迟到的 rejection 会变成
+    // unhandled —— 一个读盘失败就能把 sidecar 带走。
+    void pending.catch(() => {})
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs)
+    })
+    const settled = await Promise.race([pending.then(() => 'done' as const), timeout])
+    if (settled === 'timeout') {
+      return {
+        status: 504,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: timeoutMessage(route.path, timeoutMs, req.method) }),
+        route: route.path,
+        error: 'timeout'
       }
     }
   } catch (error) {
@@ -290,6 +344,8 @@ async function runHandler(
       route: route.path,
       error: message
     }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 
   // T-472：能无损 UTF-8 往返就是文本，否则就是二进制 —— 判据是「解完再编码是否等长等值」，

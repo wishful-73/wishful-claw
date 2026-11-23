@@ -43,6 +43,44 @@ import { capabilitySnapshot } from './plugin-capability'
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
 const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
 
+/**
+ * T-472：把页面的相对资源基准指向宿主的本机 HTTP 出口。
+ *
+ * ## 为什么是 `<base>` 而不是逐张改写 `img.src`
+ *
+ * 插件用相对路径引资源（`media-desk/assets/hills.jpg`），这些请求由 **WebView 自己发**，
+ * 不经过我们注入给插件闭包的那个 `fetch`（见 `dsh-host-routes.ts:20-24`）。
+ * 逐张改写只能盖住 `<img>`，`<video>` / CSS `url()` / 插件后插的节点全漏；
+ * `<base>` 是浏览器解析相对 URL 的**唯一权威**，一次设定全类型生效。
+ *
+ * ## 为什么不掏其他两条看起来更直的路
+ *
+ * - 改窗口 URL 指向本机端口：Tauri IPC / HMR / 我们的 fetch shim 全都要重新配额，且正式包要重新报权限；
+ * - Rust `on_web_resource_request`：同步回调，宿主在另一个进程，一张看板 19 张图就是 19 次堵事件线程。
+ *
+ * ## 风险与边界
+ *
+ * `<base>` 是文档级的，影响**所有**相对 URL。本仓渲染层写的是绝对路径（`/api/…`、`/src/…`），
+ * 所以影响面实际只有插件那些相对资源 —— 这也正是要解决的。
+ * 拿不到出口就静默降级：图片不显示，其余功能不受影响。
+ */
+async function installPluginAssetBase(): Promise<void> {
+  try {
+    const answer = (await ipcClient.invoke('extension-js/asset-origin', {})) as
+      | { success?: boolean; origin?: string; error?: string }
+      | undefined
+    const origin = answer?.origin
+    if (typeof origin !== 'string' || origin === '' || typeof document === 'undefined') return
+    const existing = document.querySelector<HTMLBaseElement>('base[data-dsh-plugin-assets]')
+    const base = existing ?? document.createElement('base')
+    base.setAttribute('data-dsh-plugin-assets', '')
+    if (base.getAttribute('href') !== origin) base.setAttribute('href', origin)
+    if (!base.isConnected) document.head.prepend(base)
+  } catch {
+    // 出口没起来（端口冲突 / sidecar 未就绪）就当没有：图不显示，别连坐整个启动。
+  }
+}
+
 function newRequestId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -157,6 +195,10 @@ export function startClientPluginLoading(options: ClientPluginBootOptions = {}):
 
 async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promise<void> {
   if (loader !== null) return
+
+  // T-472：先给插件资源定一个「相对路径基准」。
+  // 必须早于插件首次渲染 —— 已经解析失败的 `<img>` 不会自己重试。
+  await installPluginAssetBase()
 
   // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），
   // 否则市场插件拉 `/api/agent-plugins/*` 只能拿到 404，界面停在「读不到状态」。

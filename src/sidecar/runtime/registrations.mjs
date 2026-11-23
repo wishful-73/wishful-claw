@@ -14,6 +14,7 @@ import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
 import { activityHandlers } from './activity.mjs'
 import { runtimeHandlers } from './handlers.mjs'
+import { pluginAssetOrigin, startPluginHttpServer } from './plugin-http-server.mjs'
 
 /**
  * 渠道特定工具（T-160）。
@@ -176,5 +177,28 @@ Object.assign(runtimeHandlers, extensionClientBundleHandlers)
  * 合并必须放在各域之后：它本质上是对前面四张表的**汇总**。
  */
 Object.assign(runtimeHandlers, activityHandlers)
+
+// ── 插件资源的本机 HTTP 出口（T-472）────────────────────
+
+/**
+ * 1 条 `extension-js/asset-origin`：告诉渲染层「相对资源该指向哪」。
+ *
+ * 插件用相对路径引图（`media-desk/assets/hills.jpg`），而那几个包是 WebView 自己发的，
+ * 不经过我们给插件注入的 fetch —— 所以宿主得真的听得见 HTTP。
+ * 渲染层拿到这个 origin 后把它当 `<base href>` 用（见 `client-plugin-boot.ts`）。
+ *
+ * 启动放在合并时立即发起：图可能比任何一次 fetch 都早。
+ */
+Object.assign(runtimeHandlers, {
+  'extension-js/asset-origin': async () => {
+    // 「没起来」与「还没起来完」分开：前者降级（图不显示），后者等它一下。
+    const origin = pluginAssetOrigin() ?? (await startPluginHttpServer())
+    return origin
+      ? { success: true, origin }
+      : { success: false, error: '插件 HTTP 出口没起来（端口绑不上）' }
+  }
+})
+
+void startPluginHttpServer()
 
 export { runtimeHandlers }

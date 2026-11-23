@@ -113,6 +113,17 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 > 同 T-466 一类：插件没写错，是我们少给了一整面服务（`llm` / `agentDefaultModel`）。
 > 边界当场划清：**不桥工具调用、不桥图片、不做真流式**，`provider/complete` 回多少就是多少。
 
+> **2026-11-23 14:14 口径补充（这一轮的转向）**：老大「`D:\claw\deepseek-harness` 多看源码，
+> 包括需要更新最新源码，我们相当于是自定义的 dsh 客户端了」⇒ 立 t（T-469）、u（T-470）、v（T-471）。
+> 不再「来一个插件查一次」，先把上游基线落到盘上（[`docs/upstream-baseline.md`](../../../docs/upstream-baseline.md)：
+> 基线 commit、依赖版本、vendor 映射、座位/token/服务面差异、同步流程、4 个可重跑探针）。
+
+| # | 单号 | 项 | 坐标 | 状态 |
+|---|---|---|---|---|
+| t | [**T-469**](requirements/T-469.md) | 上游基线缺失：副本落后 8689 提交、依赖 0.2.2-rc.5 无对照 | `docs/upstream-baseline.md`（新）、`.wishful-work/notes/probe-slot-parity.mjs` 等 4 个探针 | ✅ 已实施（上游 `4b399c39a6`） |
+| u | [**T-470**](requirements/T-470.md) | `--dsw-*` 缺口无分母：上游 237 / 我们 70；真缺口是已装插件引用的 22 个 / 120 次 | `vendor/dsh-primitives/tokens.css` | 🔧 已实施（70 → 92，探针 `missing: 0`），待真机 |
+| v | [**T-471**](requirements/T-471.md) | 座位名 1 个自造（`conversation`）；上游 `conversation.*` 52 个我们只覆盖 3 个 | `lib/slots/registry.ts`、`lib/slots/dsh-slot-names.ts` | 🔧 刀 1 已实施；刃 2（按需补座位）待定范围 |
+
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。
 > b（微信重复投递）与 d（插件压缩会话）已出局，见 §一。

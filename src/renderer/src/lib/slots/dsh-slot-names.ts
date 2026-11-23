@@ -10,7 +10,8 @@
  *
  * ## 未实现的座位必须记账
  *
- * 38 条 ui 插件会 inject 几十个座位名，我们眼下只实现了 4 个。**静默丢弃**的后果是
+ * 38 条 ui 插件会 inject 几十个座位名，我们眼下实现了 11 个（上游 `conversation.*` 一族 52 个里
+ * 只覆盖 3 个，缺口记在 T-471）。**静默丢弃**的后果是
  * 「插件装好了、也装对了，界面上什么都没出现」，而面板说它一切正常 —— 这是最难查的一类。
  * 所以：认不出来的一律进账本，面板能显示「座位未实现：conversation.input.right（3 个插件要）」。
  */
@@ -30,9 +31,17 @@ export function ourSlotToDshSlot(name: SlotName): string {
   return SLOTS[name].dsh
 }
 
-/** 我们到底实现了哪些 dsh 座位名（面板/文档都用这一份，别各处自己列）。 */
+/**
+ * 我们到底实现了哪些 dsh 座位名（面板/文档都用这一份，别各处自己列）。
+ *
+ * T-471：`upstream: false` 的自造名不算 —— 上游 slot-catalog 里没有这一项，
+ * 计进来会让面板报出一个插件永远不会注册的座位。
+ */
 export function implementedDshSlots(): string[] {
-  return (Object.values(SLOTS) as Array<{ dsh: string }>).map((spec) => spec.dsh).sort()
+  return (Object.values(SLOTS) as Array<{ dsh: string; upstream?: false }>)
+    .filter((spec) => spec.upstream !== false)
+    .map((spec) => spec.dsh)
+    .sort()
 }
 
 export interface UnimplementedSlotEntry {

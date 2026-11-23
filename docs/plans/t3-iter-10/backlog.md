@@ -69,6 +69,9 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | i | [**T-458**](requirements/T-458.md) | DSH 市场弹窗透明 —— **已实施**（`5e60f11`）：CDP 取证表明 dev 浅色下不复现（弹窗根 `rgb(244,247,251)` 不透明，906 张卡 55 painted / 145 transparent），按「补 token + 宿主兜底不透明」收口，待正式包真机看 | `tokens.css`、`plugin-center-dialog.tsx`、`plugin-center-market-host.tsx`、`style-registry.ts` | P2 |
 | j | [**T-459**](requirements/T-459.md) | 插件装完没有更新通道：不记来源、无版本比对、无更新入口 —— 市场本体也只能卸了重装。**三刀已实施**：`source` 透传 / `update-check.ts`（+30 项单测）/ 面板按钮复用安装管线 | `ExtensionManifestNormalizer.cs`、`extension-types.ts`、`ExtensionPanel.tsx`、`lib/extensions/update-check.ts` | P2 |
 | k | [**T-460**](requirements/T-460.md) | 卸载不清 T-438 的投影 ⇒ 悬空 junction + 幽灵依赖（市场读门面读到的是尸体）—— **已实施**：卸载前撤投影 + 每进程对账；受控实验：清掉悬空两条、真实目录一条未动 | `ExtensionProfileProjection.cs`（新）、`ExtensionManifestStore.cs` | P2 |
+| l | [**T-461**](requirements/T-461.md) | 市场点「停止」停不掉：entry 没有 `update`、`fiber` 是构造时的死快照 ⇒ 市场账面 `ok=true`、宿主一动不动 —— **已实施**（`5258e81` + `b875947`），待真机验收 | `extension-service-stubs.ts`、`extension-enablement.ts`、`extension-js-runtime.ts`、`client-plugin-boot.ts` | **P1** |
+| m | [**T-462**](requirements/T-462.md) | 市场「已安装」页空着：市场只认门面 `extensions/package.json` + `node_modules/<pkg>`，而 T-438 只在安装那一刻补投影，老插件从来没登记过 —— **已实施**（`afa4a17`）：worker 启动对账补 `dependencies`，TS 侧 `profile-links.ts` 补 junction | `ExtensionProfileProjection.cs`、`profile-links.ts`（新）、`extension-js-runtime.ts` | P2 |
+| n | [**T-463**](requirements/T-463.md) | 市场「任务」页说「composer-plus 设置面板读不到配置」——真因是渲染层没提供 `configForms` 服务（官方 `dsh-client-locale` 也靠它，`locale` 就是语言表单的 id）—— **已登记**，待实施 | `lib/plugins/dsh-client-runtime.ts`、`lib/plugins/dsh-config-forms.ts`（新） | P2 |
 
 > **2026-11-22 19:46 口径变更（老大原话登记）**：
 > 「未启用的插件怎么也占用了插槽，只有安装并且启用的插件才可以」⇒ 立 h（T-457），
@@ -80,6 +83,9 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 > **2026-11-22 20:37 口径补充**：「侧栏还显示未启用的生图工坊」与「市场里两个已启用插件停不了」
 > ⇒ 立 l（T-461）。这两句看着是两个问题，查下去是**同一个**：市场停用走 loader entry，
 > 而我们的 entry 是只读的，它改不动宿主那本账。
+>
+> **2026-11-23 10:0x 口径补充**：老大转述市场提示「composer-plus 设置面板读不到配置…插件客户端应该改成读那个」
+> ⇒ 立 m（T-463）。查下去是**我们这边缺服务**：`configForms` 从来没提供过，官方 locale 插件自己也读它。
 
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。

@@ -3,7 +3,54 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:0x T-463：市场那句「composer-plus 读不到配置」——真因是我们没给 `configForms`
 
+老大贴的市场提示：「它按「locale」读取…插件客户端应该改成读那个——这是插件自身的问题，市场无法代改」。
+
+先查这句话是谁写的：`src/`、sidecar、`dshmarket` 1.73.23 的 `lib`/`client`、`dsh-composer-plus` 自身——
+全无此串。它在市场的「任务」页里，是那侧运行期给出的解释，不是我们的文案。
+
+再查事实。插件客户端 `dsh-composer-plus/client.js`：
+
+```js
+inject: ['slots', 'sessions', 'locale', 'remote', 'remote.commands', 'configForms'],
+languageForm: ctx.configForms.get('locale'),
+```
+
+而官方 `@deepseek-ai/dsh-client-locale/lib/client.js` 自己也写 `inject = ['slots','remote','configForms']`
++ `ctx.configForms.get(LOCALE_SETTINGS_NAMESPACE)` —— **`locale` 就是 dsh 语言表单的 id**，插件借它是对的，
+「改成读 composer-plus」是错的（它自己压根没有 configForms 条目）。
+
+真因：`sharedDshServices()` 只给 `locale / remote / remote.<ns> / uiConversation / inputTriggers / theme / sessions`，
+**没有 `configForms`**；门面（`client-host.ts:71`）又是「表里没有就拒」，于是插件一碰就拒。
+官方那颗 `ConfigForms` 的 `get(entryId)` 从不返回 undefined，是按命名空间现造 controller（数据源 `remote.settings.describe()`）。
+
+修法（详见 [T-463](requirements/T-463.md)）：补最小 `configForms`，`locale` 一条接我们自己的 `sharedDshLocale()`，
+其它命名空间给惰性空表单（`value` undefined、`set/unset` 返回 `false`，不抛）。不改插件、不改市场。
+
+## 21:1x T-462：市场「已安装」页空着 —— 门面登记没人补
+
+市场判「装没装」只读 `extensions/package.json` 的 `dependencies` + `node_modules/<pkg>` 里的真包
+（`dshmarket/lib/profile.js:56 readInstalled`）。而我们那份门面**只有一条** —— 写它的是 T-438 的安装投影，
+**只在安装那一刻**补；装在 T-438 之前的那批（`dshmarket`、`dsh-todo`、`dsh-chubby-whale` …）从来没登记过，
+T-460 的卸载又会摘掉，于是门面长期只剩「最后一次安装的那条」，市场里连「停止」按钮都不给。
+
+真源（`extensions/<id>/extension.json`）与门面之间只有**单向**同步 —— 这是根因。
+
+**修法**（详见 [T-462](requirements/T-462.md)）：启动对账补齐，两步分工
+
+| 一半 | 做法 |
+|---|---|
+| 账（worker C#） | `ReconcileProfileRegistration()`：只补 `source.kind=registry` + `source.spec` + 真实包目录存在的条目；只写 `dependencies`，不覆盖用户改过的版本号 |
+| 链接（TS） | `profile-links.ts` 的 `ensureProfileLinks()`：`symlinkSync(target, link, 'junction')` 补 `node_modules/<pkg>`，已有（含悬空）一律跳过，失败只 WARN |
+
+否决「每次 `List()` 都写门面」（高频调用，会和市场的并发写打架）与「安装管线里补一遍了事」（老插件的账永远补不上）。
+
+**验证**：dev 壳打开市场后 `extensions/node_modules` 补齐 7 条（`dsh-chubby-whale` / `dsh-composer-ease` /
+`dsh-composer-plus` / `dsh-media-desk` / `dsh-plugin-image-workbench` / `dshmarket` / `@linxin666/dsh-client-ui-session-id`
+全是 Junction），市场「已安装」页显示 **已安装 (6)**。人眼逐行验收待老大。
+
+## 21:0x T-461：市场里「停止」停不掉 —— entry 补 `update`，状态改由宿主落盘并广播
 
 老大两句：「侧栏还显示未启用的生图工坊」+「市场里两个已启用插件停不了」。同一病灶。
 

@@ -3,6 +3,22 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 11:1x T-464：侧栏两扇门 —— 内置「DSH市场」给市场插件自己的入口让位
+
+老大截图：左侧 `DSH市场` 与 `插件市场` 上下并排，「这就两份了」。查下去不是两个市场，是**一个市场的两扇门**：
+
+| 入口 | 谁画的 | 点开 |
+|---|---|---|
+| `DSH市场` | 我们内置 `WorkspaceSidebar.tsx` `navItems`（T-432 的容器入口） | `PluginCenterDialog` 弹窗 |
+| `插件市场` | 市场插件自己往 `sidebar.item` 注册 | `layout.main` 的 `dsh-market` 全页面板 |
+
+dev 壳座位实测：`sidebar.item#10 pluginId=dshmarket panelId=dsh-market` + `layout.main#9 pluginId=dshmarket key=dsh-market`，两条配对着一个面板。
+
+**修法**（[T-464](requirements/T-464.md)）：内置项改成**运行时判据**——`sidebar.item` 里有官方市场那条、且它没进 `crashedSeats`，就不放内置项；否则（没装 / 没启用 / client 半没起来 / 它的侧栏项崩了）内置入口自己回来，T-432 的一键安装与兜底仍在。
+
+**验证**：`typecheck` 0 错；dev 壳 HMR 后侧栏含「插件市场/DSH市场」的按钮 **count=1**（只剩插件自己那条）；点击后 `activeKey` 落 `dsh-market` 并保持，主区出现 `dsh-market v1.80.0 … 发现 主题 收藏 已安装`。
+**待老大**：停用市场插件后内置入口是否回来（判据 3/4）。
+
 ## 10:5x T-463：补上 `configForms` 服务 —— 但市场那行提示不会因此消失
 
 老大贴的市场提示：「它按「locale」读取…插件客户端应该改成读那个——这是插件自身的问题，市场无法代改」。

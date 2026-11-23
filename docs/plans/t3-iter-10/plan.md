@@ -37,7 +37,8 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 13 | [**T-469**](requirements/T-469.md) | 上游 `deepseek-harness` 源码基线：更新到 `dsh-v0.2.3-alpha.2`，把「对着谁做客户端」写成 [`docs/upstream-baseline.md`](../../../docs/upstream-baseline.md) + 4 个可重跑探针 | ✅ 已实施（2026-11-23） |
 | 14 | [**T-470**](requirements/T-470.md) | `--dsw-*` 令牌按「上游定义 + 插件实际引用」补：22 条 / 120 次引用，定义数 70 → 92 | 🔧 已实施，待真机验收 |
 | 15 | [**T-471**](requirements/T-471.md) | 座位名对齐：标出自造名 `conversation`（刀 1 已实施）；刃 2 取证完成 —— 28 个上游座位被插件引用而我们没实现，但 24 个都落在「已知不支持」的 composer-plus 上，只剩 dshmarket 的 4 个值得下一轮补 | 🔧 刀 1 已实施，刃 2 取证完成 |
-| 16 | [**T-472**](requirements/T-472.md) | 插件里的图全是破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到 Vite/`tauri.localhost` 静态兜底（200 `text/html`）；宿主 `PluginHttpResponse.body` 只收 string，二进制也会坏 | 🔧 4.1（二进制通道）已实施，4.2（同源宿主端口）待点单 |
+| 16 | [**T-472**](requirements/T-472.md) | 插件里的图全是破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到 Vite/`tauri.localhost` 静态兜底（200 `text/html`）；宿主 `PluginHttpResponse.body` 只收 string，二进制也会坏；合成 `res` 不是流，`pipe()` 当场炸 | ✅ 4.1 + 4.2 均已实施，dev 真机 25/25 封面有像素（2026-11-23） |
+| 17 | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin） | 📋 已登记，等现场证据（当前无插件受影响） |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），

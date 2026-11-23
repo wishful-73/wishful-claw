@@ -3,6 +3,37 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 18:0x T-472 4.2 实施 + dev 真机验收：图真的出来了（25/25）
+
+T-472 4.1 只修了「字节不被 UTF-8 弄坏」，请求还是到不了宿主。这刀把最后一截接上：
+
+- **宿主真监听一个本机 HTTP 端口**（`src/sidecar/runtime/plugin-http-server.mjs`，新增 130 行）：
+  绑 `127.0.0.1:0` 由系统分配端口，路径带一段**每进程随机**的 `TOKEN` 前缀 ——
+  这张路由表里有市场的安装/卸载入口，不是「知道端口就能使」，不知道口令只能摸到 404；
+- **页面用 `<base>` 指过去**（`client-plugin-boot.ts` 的 `installPluginAssetBase()`）：
+  一次设定盖住 `<img>` / `<video>` / CSS `url()` / `<a download>`，与「逐张改写 `img.src`」相比不会漏类型，
+  也不动窗口 URL —— Tauri IPC / 权限 / HMR 一条都不用重配；
+- **合成 `res` 换成真 `Writable`**（`extension-http.ts`）：上一轮现场回的是
+  `{"error":"dest.on is not a function"}` —— 插件的 `sendFile` 写的是
+  `createReadStream(file).pipe(res)`，而 `pipe()` 不认「有 `write`/`end` 就算可写」；
+  顺带一个坑：`pipe` 是异步的，handler 却多半**同步返回** `res`，所以只对「真的有人 pipe」等 `finish`，
+  同步 `res.end(json)` 一秒都不等。`error` 事件必须接住，否则一个读盘失败就带走整个 sidecar。
+
+验证：
+
+| 项 | 结果 |
+|---|---|
+| 单测 | `test:extension-http-timeout` **10/10**（新增：本机出口字节一致 + `no-store`；口令前缀 404 且只绑环回；`pipe` 延迟 20ms 的图必须等流写完） |
+| 门禁 | `ci:checks` **121/121**；三份 typecheck 0 错；`check-file-size` 无标记超行 0；`check-mojibake` 3426 文件干净 |
+| curl | `/media-desk/assets/hills.jpg` → **200 image/jpeg 88797 B**；`Range: bytes=0-999` → **206 / 1000 B**；魔数 `255,216,255,224` |
+| CDP | 看板 **25 张封面 `naturalWidth` 全 > 0**（此前 19 张全 0）；`baseHref` = 出口 |
+
+一个假警报记在这儿，免得下次又追：首轮探针报 3 张破图，查下来是 `loading="lazy"` 且在视口外**还没开始加载**
+（`complete:false`）；同 URL 在页面里 `fetch` 28–53ms 拿全字节，改 eager 后 25/25 有像素。
+
+同一轮登记了残余缺口 **T-473**（插件写 `/` 开头的绝对路径时 `<base>` 盖不住）—— 当前无插件受影响，
+不现在动启动架构，等现场证据。
+
 ## 17:4x T-472 登记：插件里的图全是破图（只取证，未动代码）
 
 老大截图：自媒体工作台看板四列封面全是破图。CDP 实测把链路走通了 ——

@@ -209,7 +209,11 @@
 - **服务面分母（同一脚本给出）**：已启用 4 个插件里缺 3 个 —— `agents`（dshmarket）、
   `codeRuntime` + `approval`（dsh-todo）。与 M4 列的 3 个服务完全吻合，M4 的账这次有分母了。
 
-### M4 · 座位 7 个 + 服务 6 个（P2，排期）
+### M4 · 座位 7 个 + 服务 6 个（P2，排期）→ **已落成单据 [T-480](requirements/T-480.md)**
+
+M3 的探针跑出可信分母后，这一节改写成单（2026-11-24）：日志实测 6 个座位（不是 7 —— 第 7 个
+`sidebar.right.pane.tab` 已由 T-478 落地），6 个里 `conversation.chat.commandview` 随 T-477 出局，
+剩 **5 个座位 + 3 个服务**，全部写进 T-480，含「插件页取向须先由老大定（T-464 刀 0）」这条前置。
 
 - **座位**：`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` /
   `plugins.detail.section` / `settings.section.icon` / `conversation.chat.commandview` /
@@ -217,7 +221,7 @@
   是同一件事的另一半：市场想嵌进插件页，我们没给位置，它只能另开全页。
 - **服务**：`agents`（市场）、`codeRuntime` + `approval`（待办）。壁纸引擎那三个
   （`sidebarRight` / `sidebarRightTabs` / `shortcuts`）+ `sidebar.right.pane.tab` 座位
-  **已单独立单 T-478**（客户端侧整条链路），在 §四 M5 —— 切片更干净，回滚也干净。
+  **已由 T-478 落地**（客户端侧整条链路），不在本节范围。
 - **`settings.section.icon` 放最后**：纯装饰，缺了只少一个图标。
 
 ### M5 · T-478 壁纸引擎侧栏链路（P1，工作量中，必须排 M1 之后）

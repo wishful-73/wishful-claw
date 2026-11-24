@@ -32,6 +32,7 @@
 | [T-477](../plans/t3-iter-10/requirements/T-477.md) | 宿主不发 `command/executed`（市场 `/find-plugin` 永不响） | ❌ 不做（2026-11-24 取证改判：`commands.register` 是空壳，无事实源可发；代价写 backlog §五） |
 | [T-478](../plans/t3-iter-10/requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 3 服务 + 1 座位 | 🔧 两刀已实施（2026-11-24；`test:dsh-right-sidebar` 8/8，dev 实测「壁纸」tab 出现且点开有内容、`Ctrl+Alt+W` 可开可关） |
 | [T-479](../plans/t3-iter-10/requirements/T-479.md) | 行级启停：单独关掉一条 patch 行 | 📋 已登记（P2，T-475 刀 3 拆出，当前无消费方） |
+| [T-480](../plans/t3-iter-10/requirements/T-480.md) | 插件页座位族 5 个 + 服务 3 个（`agents` / `codeRuntime` / `approval`） | 📋 已登记（P2；刀 0 = 老大在 T-464 定插件页取向，定了才动手） |
 
 ## 待拍板的路
 

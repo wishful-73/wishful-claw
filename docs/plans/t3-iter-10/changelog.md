@@ -3,6 +3,21 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:4x T-480 登记：M4 落成单据（5 座位 + 3 服务），前置是 T-464 的取向
+
+`ledger.md` §四 M4 一直是一段散文（「座位 7 个 + 服务 6 个」），没有分母也没有落点。M3 的探针
+跑出可信数字后把它落成 T-480：
+
+- 座位实测 **6** 个（不是 7 —— `sidebar.right.pane.tab` 已被 T-478 落地）；
+- 6 个里 `conversation.chat.commandview` **随 T-477 出局**（命令从不执行，命令行没有事实源）；
+- 剩 5 个座位（`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` /
+  `plugins.detail.section` / `settings.section.icon`）+ 3 个服务（`agents` / `codeRuntime` / `approval`）。
+
+单子里写清了两条不能顺手修的硬理由：① 插件页要改成座位宿主，属信息架构重排，**得先有老大对
+T-464「三扇门」的取向**（刀 0）；② `settings.section.icon` **声明了必须真画** —— 市场在没见到这个
+座位时才用 MutationObserver 兜底改图标，我们声明了却不渲染，图标会比现在更糟。
+
+
 ## 10:3x M3 探针口径修正：座位账从「瞎猫撞死耗子」变成能和日志对账
 
 上一轮我拿 `includes` 子串匹配扫插件源码，报出 32 个假座位缺口，把 P 级判错一整轮

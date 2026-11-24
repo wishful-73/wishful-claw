@@ -48,6 +48,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 21 | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN），`/find-plugin` 执行后界面不动 | ❌ **不做（2026-11-24 取证改判）**：`commands.register` 是空壳，命令从不执行，无 `(sessionId,name,result)` 事实可发；真要做 = 另开「插件命令通道」单 |
 | 22 | [**T-478**](requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三个服务 + `sidebar.right.pane.tab` 一个座位 | 🔧 两刀已实施（2026-11-24）：三服务 + 座位 + 全局键位监听；dev 实测右侧栏出现「壁纸」tab、点开有内容、`Ctrl+Alt+W` 可开可关 |
 | 23 | [**T-479**](requirements/T-479.md) | 行级启停：单独关掉一个 patch 行（`wallpaper-engine-glass` 这类），含持久化与 UI | 📋 已登记 **P2**，T-475 刀 3 拆出，**当前无消费方** |
+| 24 | [**T-480**](requirements/T-480.md) | 插件页座位族 5 个（`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` / `plugins.detail.section` / `settings.section.icon`）+ 服务 3 个（`agents` / `codeRuntime` / `approval`） | 📋 已登记 **P2**；刀 0 是老大在 T-464 上定插件页取向，定了才动手 |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），

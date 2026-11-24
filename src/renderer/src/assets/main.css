@@ -847,13 +847,26 @@ textarea.composer-aux-textarea {
  * 三个占比是实测出来的：中栏 76% —— 再低正文发飘，再高壁纸只剩边框一线；
  * 侧栏 52% —— 侧栏文字少、行高大，透得狠一点壁纸才真的「铺满」；
  * 卡片 68% —— 卡片本身有边框，比中栏实一点才不像浮在壁纸上的白纸。
+ *
+ * 每条都写两个选择器：精确类名 + 带斜杠的透明度变体。顶栏是 `bg-background/90`，
+ * Tailwind 给它生成的是 `.bg-background\/90`，`.bg-background` 这条**匹配不到** ——
+ * 老大 2026-11-24 报的「聊天窗顶部的顶栏还是老样子」就是它（实测 90% 白、高 40px）。
  */
-body[data-we-wallpaper] .bg-background {
+body[data-we-wallpaper] .bg-background,
+body[data-we-wallpaper] [class*="bg-background/"] {
   background-color: color-mix(in srgb, var(--background) 76%, transparent);
 }
-body[data-we-wallpaper] .bg-sidebar {
+body[data-we-wallpaper] .bg-sidebar,
+body[data-we-wallpaper] [class*="bg-sidebar/"] {
   background-color: color-mix(in srgb, var(--sidebar) 52%, transparent);
 }
-body[data-we-wallpaper] .bg-card {
+body[data-we-wallpaper] .bg-card,
+body[data-we-wallpaper] [class*="bg-card/"] {
   background-color: color-mix(in srgb, var(--card) 68%, transparent);
+}
+
+/* 顶栏单独再透一档：它只有 40px 高、字少，跟中栏同一个 76% 时肉眼几乎看不出差别
+   （老大原话「还是老样子」）。60% 才像一条玻璃，壁纸从底下过。 */
+body[data-we-wallpaper] header[class*="bg-background"] {
+  background-color: color-mix(in srgb, var(--background) 60%, transparent);
 }

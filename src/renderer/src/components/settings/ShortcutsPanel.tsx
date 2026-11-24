@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { AppWindow, Clipboard, Search, AlertTriangle } from 'lucide-react'
 import { Switch } from '@renderer/components/ui/switch'
 import { MultiShortcutEditor } from './multi-shortcut-editor'
+import { PluginShortcutsSection } from './plugin-shortcuts-section'
 
 interface ShortcutConfig {
   enabled: boolean
@@ -304,6 +305,9 @@ function ShortcutsPanel(): React.JSX.Element {
             </div>
           </div>
         )}
+
+        {/* T-483：插件自己注册的键位（有才出现；与上面三组主进程快捷键是两套机制） */}
+        <PluginShortcutsSection />
       </div>
     </div>
   )

@@ -3,6 +3,33 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 12:1x T-483：插件快捷键不再是无出处的黑键 —— 看得见、能关掉
+
+老大 11:53 问「壁纸怎么还给上快捷键了？这个壁纸是插件带的，快捷键是你自己弄的？」答：**键位是插件声明的**
+（`dsh-plugin-wallpaper-engine/lib/client.js:4990-5006`，`id: wallpaper.sidebar.toggle`，
+三平台 `defaults` 都是 `KeyW + primary + alt`）。但老大直觉对了一半 —— 那个插件的注释写着
+「别名是搜索关键词（**宿主快捷键编辑器**里按名字找）」，说明上游契约里 `label` / `aliases` /
+`defaults` 本来就是交给宿主编辑器用的。我们 T-478 只做了注册表与分发，「编辑器」那层写着「不做」。
+
+→ 立 T-483，当天做完两刀之第一刀：
+
+- 覆盖层：`setOverride(id, { disabled, binding })`；`disabled` 时**连插件的 `resolve` 都不问**
+  （它没有「被关掉时该干什么」的语义）；条目撤掉连带清覆盖项；
+- 归属：插件契约里 `register(spec)` 不带「我是谁」，在 `client-plugin-loader` 把服务递给插件那一刻
+  用 `scopedDshShortcuts(base, owner)` 写进去（按 owner 复用同一对象，插件比身份不会看到「服务换了」）；
+- 持久化：`localStorage['dsh.shortcut.overrides']`，`installDshShortcutListener()` 挂监听前先 hydrate
+  —— 不然重启后「已关掉的键」会先响一次；
+- UI：设置 → 快捷键 → 滚到底一段「插件快捷键」（不占 tab：上面三组是主进程 `globalShortcut`，
+  系统级独占；这个是渲染层 capture，混在一起会让人以为「关了插件键系统键也关」）。
+
+改键**没做**：录制要按 `{ code, modifiers }` 采集，现成 `MultiShortcutEditor` 收的是 accelerator 字符串，
+硬接是两套表示来回翻译（症状：显示对了但按下去不响应）。先「看得见 + 能关」，改键单独一刀。
+
+验证：`test:dsh-right-sidebar` **20/20**（新 7 条）；typecheck 三跑过；dev 真机 CDP 看到
+「壁纸侧栏（呼出 / 关闭）· 来自 dsh-plugin-wallpaper-engine · Ctrl+Alt+W」+ 开关；
+点开关 → `{"wallpaper.sidebar.toggle":{"disabled":true}}`，点回 → `{}`；开着时按 `Ctrl+Alt+W`
+确实被 `preventDefault`（证明键由插件接管，不是宿主写死）。
+
 ## 11:0x T-481 刀 2 + T-482：agent 能装插件了，而「从文件夹安装」原来是坏的
 
 **T-481 刀 2**（`bf1a323`）：`ExtensionInstall` 工具 + `extension:install` 反向通道 +

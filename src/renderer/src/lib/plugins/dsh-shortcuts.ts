@@ -26,10 +26,17 @@
  *
  * ## 不做的事
  *
- * - 不做快捷键**编辑器 UI**（插件注释里说的「出现在宿主编辑器里」是上游形态）；
- *   本仓没有快捷键设置页，`label` / `aliases` 原样存下，等有了再显示。
  * - 不改用户自定义键位（没有可存的地方）。插件给的 `defaults` 即生效键位。
+ *   → T-483 补上了「可存的地方」：覆盖层（`setOverride`）+ localStorage，见文件下半段。
  */
+
+/** T-483：宿主侧覆盖项。`disabled` 优先于 `binding`。 */
+export interface DshShortcutOverride {
+  /** 用户在设置页关掉它 —— 整条跳过，插件自己的 `resolve` 都不会被问。 */
+  disabled?: boolean
+  /** 用户改了键位 —— 顶替插件的 `defaults[platform]`；`null` 表示「这个平台不绑」。 */
+  binding?: DshShortcutBinding | null
+}
 
 export interface DshShortcutBinding {
   code: string
@@ -47,6 +54,8 @@ export interface DshShortcutRegistration {
   modals?: string[]
   /** 按下时问插件「这一次算不算你的」；`handled` 才 `preventDefault` 并 `run`。 */
   resolve?: () => { status: 'handled'; run?: () => void } | { status: 'pass' } | undefined
+  /** T-483：宿主填的归属 —— 插件自己不会写这个字段。 */
+  owner?: string
 }
 
 export interface DshShortcutsService {
@@ -55,6 +64,17 @@ export interface DshShortcutsService {
   list(): DshShortcutRegistration[]
   /** 宿主内部：把一次按键交给注册表。返回 `true` 表示已被处理（调用方应 `preventDefault`）。 */
   handleKey(event: DshShortcutKeyEvent, answer: { editable: boolean; terminal?: boolean }): boolean
+  /** T-483：宿主登记「这条 id 是哪个插件注册的」。 */
+  registerOwned(registration: DshShortcutRegistration, owner: string): () => void
+  /** T-483：设置页用 —— 关掉 / 改键 / 复位。 */
+  setOverride(id: string, override: DshShortcutOverride): void
+  getOverride(id: string): DshShortcutOverride | undefined
+  getOverrides(): Record<string, DshShortcutOverride>
+  clearOverride(id: string): void
+  /** T-483：覆盖项变了要通知设置页刷新（与 `subscribe` 分开：那个是给插件的）。 */
+  subscribeOverrides(listener: () => void): () => void
+  /** T-483：启动时灌入持久化的覆盖项（渲染层从 localStorage 读，本模块不碰存储）。 */
+  hydrateOverrides(source: Record<string, DshShortcutOverride>): void
 }
 
 /** 只取用得到的字段 —— 便于单测造事件。 */
@@ -97,34 +117,53 @@ export function shortcutMatches(binding: DshShortcutBinding, event: DshShortcutK
 export function createDshShortcuts(): DshShortcutsService {
   const entries: DshShortcutRegistration[] = []
   const listeners = new Set<() => void>()
+  /** T-483：用户覆盖项 —— 只存「跟默认不一样」的，插件卸载后自然失效。 */
+  const overrides = new Map<string, DshShortcutOverride>()
+  const overrideListeners = new Set<() => void>()
 
   const notify = (): void => {
     for (const listener of [...listeners]) listener()
   }
 
+  const notifyOverrides = (): void => {
+    for (const listener of [...overrideListeners]) listener()
+  }
+
+  const registerInner = (registration: DshShortcutRegistration): (() => void) => {
+    if (typeof registration !== 'object' || registration === null) {
+      throw new Error('shortcuts.register(spec) 的 spec 必须是对象')
+    }
+    if (typeof registration.id !== 'string' || registration.id.length === 0) {
+      throw new Error('shortcuts.register 的 spec.id 必须是非空字符串')
+    }
+    if (entries.some((entry) => entry.id === registration.id)) {
+      throw new Error(`快捷键「${registration.id}」已经注册过了`)
+    }
+    entries.push(registration)
+    notify()
+
+    let disposed = false
+    return (): void => {
+      if (disposed) return
+      disposed = true
+      const index = entries.findIndex((entry) => entry.id === registration.id)
+      if (index < 0) return
+      entries.splice(index, 1)
+      // T-483：插件走了，它的覆盖项也没有意义了 —— 一起清掉，别留幽灵设置。
+      if (overrides.delete(registration.id)) notifyOverrides()
+      notify()
+    }
+  }
+
   return {
     register(registration) {
-      if (typeof registration !== 'object' || registration === null) {
-        throw new Error('shortcuts.register(spec) 的 spec 必须是对象')
-      }
-      if (typeof registration.id !== 'string' || registration.id.length === 0) {
-        throw new Error('shortcuts.register 的 spec.id 必须是非空字符串')
-      }
-      if (entries.some((entry) => entry.id === registration.id)) {
-        throw new Error(`快捷键「${registration.id}」已经注册过了`)
-      }
-      entries.push(registration)
-      notify()
+      return registerInner(registration)
+    },
 
-      let disposed = false
-      return (): void => {
-        if (disposed) return
-        disposed = true
-        const index = entries.findIndex((entry) => entry.id === registration.id)
-        if (index < 0) return
-        entries.splice(index, 1)
-        notify()
-      }
+    registerOwned(registration, owner) {
+      const withOwner: DshShortcutRegistration =
+        typeof owner === 'string' && owner !== '' ? { ...registration, owner } : registration
+      return registerInner(withOwner)
     },
 
     subscribe(listener) {
@@ -134,14 +173,74 @@ export function createDshShortcuts(): DshShortcutsService {
       }
     },
 
+    subscribeOverrides(listener) {
+      overrideListeners.add(listener)
+      return (): void => {
+        overrideListeners.delete(listener)
+      }
+    },
+
     list() {
       return [...entries]
+    },
+
+    setOverride(id, override) {
+      if (typeof id !== 'string' || id === '') return
+      overrides.set(id, { ...override })
+      notifyOverrides()
+    },
+
+    getOverride(id) {
+      const found = overrides.get(id)
+      return found === undefined ? undefined : { ...found }
+    },
+
+    getOverrides() {
+      const out: Record<string, DshShortcutOverride> = {}
+      for (const [id, override] of overrides) out[id] = { ...override }
+      return out
+    },
+
+    clearOverride(id) {
+      if (!overrides.delete(id)) return
+      notifyOverrides()
+    },
+
+    hydrateOverrides(source) {
+      if (typeof source !== 'object' || source === null) return
+      let changed = false
+      for (const [id, value] of Object.entries(source)) {
+        if (typeof id !== 'string' || id === '') continue
+        if (typeof value !== 'object' || value === null) continue
+        const next: DshShortcutOverride = {}
+        if (value.disabled === true) next.disabled = true
+        const binding = value.binding
+        if (binding === null) next.binding = null
+        else if (
+          typeof binding === 'object' &&
+          binding !== null &&
+          typeof (binding as DshShortcutBinding).code === 'string' &&
+          Array.isArray((binding as DshShortcutBinding).modifiers)
+        ) {
+          next.binding = {
+            code: (binding as DshShortcutBinding).code,
+            modifiers: (binding as DshShortcutBinding).modifiers.map((item) => String(item))
+          }
+        }
+        overrides.set(id, next)
+        changed = true
+      }
+      if (changed) notifyOverrides()
     },
 
     handleKey(event, answer) {
       const platform = currentShortcutPlatform()
       for (const entry of [...entries]) {
-        const binding = entry.defaults?.[platform]
+        const override = overrides.get(entry.id)
+        // T-483：用户关掉的键位连问都不问插件 —— 它没有「被关掉时该干什么」的语义。
+        if (override?.disabled === true) continue
+        const binding =
+          override !== undefined && 'binding' in override ? override.binding : entry.defaults?.[platform]
         if (!binding || typeof binding.code !== 'string') continue
         if (!shortcutMatches(binding, event)) continue
         const regions = entry.regions ?? ['page']
@@ -170,14 +269,82 @@ export function createDshShortcuts(): DshShortcutsService {
 
 let shared: DshShortcutsService | null = null
 
+/** T-483：覆盖项的存储键（渲染层 localStorage，宿主自己的偏好，与插件升级无关）。 */
+export const SHORTCUT_OVERRIDES_STORAGE_KEY = 'dsh.shortcut.overrides'
+
 export function sharedDshShortcuts(): DshShortcutsService {
   if (shared === null) shared = createDshShortcuts()
   return shared
 }
 
+/**
+ * T-483：把 localStorage 里的覆盖项灌进注册表。
+ *
+ * 只读，不写回；坏数据（旧版本 / 手改）整条跳过，不许因此让启动挂掉。
+ */
+export function hydrateShortcutOverridesFromStorage(): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const raw = localStorage.getItem(SHORTCUT_OVERRIDES_STORAGE_KEY)
+    if (raw === null || raw === '') return
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return
+    sharedDshShortcuts().hydrateOverrides(parsed as Record<string, DshShortcutOverride>)
+  } catch (error) {
+    console.warn('[dsh-shortcuts] 覆盖项读不出来，按默认键位走：', error)
+  }
+}
+
+/** T-483：设置页写完覆盖项调这里落盘。 */
+export function persistShortcutOverrides(overrides: Record<string, DshShortcutOverride>): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(SHORTCUT_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides))
+  } catch (error) {
+    console.warn('[dsh-shortcuts] 覆盖项存不下去：', error)
+  }
+}
+
 /** 仅测试用：清空单例。 */
 export function resetDshShortcutsForTests(): void {
   shared = null
+  scopedCache.clear()
+}
+
+/**
+ * T-483：给某个插件看的 `shortcuts` 面 —— 形状与契约完全一致，只多记一个归属。
+ *
+ * 为什么要有它：插件契约里 `register(spec)` 不带「我是谁」，而设置页必须能说清
+ * 「这条是哪个插件塞给我的」。归属只能由宿主在把服务递给插件的那一刻写进去。
+ *
+ * 同一个 owner + 同一个底层服务复用同一个包装对象 —— 插件可能 `ctx.get('shortcuts')`
+ * 两次并比较身份，每次给新对象会让它以为服务换了。
+ */
+const scopedCache = new Map<DshShortcutsService, Map<string, DshShortcutsService>>()
+
+export function scopedDshShortcuts(base: DshShortcutsService, owner: string): DshShortcutsService {
+  let byOwner = scopedCache.get(base)
+  if (byOwner === undefined) {
+    byOwner = new Map<string, DshShortcutsService>()
+    scopedCache.set(base, byOwner)
+  }
+  const hit = byOwner.get(owner)
+  if (hit !== undefined) return hit
+  const face: DshShortcutsService = {
+    register: (registration) => base.registerOwned(registration, owner),
+    registerOwned: (registration, innerOwner) => base.registerOwned(registration, innerOwner),
+    subscribe: (listener) => base.subscribe(listener),
+    subscribeOverrides: (listener) => base.subscribeOverrides(listener),
+    list: () => base.list(),
+    handleKey: (event, answer) => base.handleKey(event, answer),
+    setOverride: (id, override) => base.setOverride(id, override),
+    getOverride: (id) => base.getOverride(id),
+    getOverrides: () => base.getOverrides(),
+    clearOverride: (id) => base.clearOverride(id),
+    hydrateOverrides: (source) => base.hydrateOverrides(source)
+  }
+  byOwner.set(owner, face)
+  return face
 }
 
 /** 焦点是否落在可编辑区（输入框 / 文本域 / contenteditable）。 */
@@ -201,6 +368,8 @@ export function installDshShortcutListener(): () => void {
   if (typeof window === 'undefined') return (): void => undefined
 
   const service = sharedDshShortcuts()
+  // T-483：监听挂上之前先吃一遍用户覆盖项 —— 否则重启后「已关掉的键」会先响一次。
+  hydrateShortcutOverridesFromStorage()
   const onKeyDown = (event: KeyboardEvent): void => {
     const handled = service.handleKey(
       {

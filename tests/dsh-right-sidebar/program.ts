@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 
 import { createDshSidebarRight } from '../../src/renderer/src/lib/plugins/dsh-sidebar-right'
-import { createDshShortcuts, shortcutMatches } from '../../src/renderer/src/lib/plugins/dsh-shortcuts'
+import { createDshShortcuts, scopedDshShortcuts, shortcutMatches } from '../../src/renderer/src/lib/plugins/dsh-shortcuts'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -227,6 +227,98 @@ test('重复 id 的键位注册当场抛', () => {
   const service = createDshShortcuts()
   service.register({ id: 'dup', defaults: {} })
   assert.throws(() => service.register({ id: 'dup', defaults: {} }), /已经注册过了/)
+})
+
+// ── T-483：用户覆盖层（设置页能看见、能关、能改） ─────────────────────────────
+
+const CTRL_ALT_W = { code: 'KeyW', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }
+const CTRL_ALT_Q = { code: 'KeyQ', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }
+
+function wallpaperShortcut(service: ReturnType<typeof createDshShortcuts>): { disposed: () => void; hits: () => number } {
+  let hits = 0
+  const disposed = service.registerOwned(
+    {
+      id: 'wallpaper.sidebar.toggle',
+      label: () => '壁纸侧栏（呼出 / 关闭）',
+      defaults: { 'desktop:windows': { code: 'KeyW', modifiers: ['primary', 'alt'] } },
+      regions: ['page', 'editable', 'terminal'],
+      resolve: () => ({ status: 'handled', run: () => { hits += 1 } })
+    },
+    'dsh-plugin-wallpaper-engine'
+  )
+  return { disposed, hits: () => hits }
+}
+
+test('T-483：注册时记下归属，设置页才说得清「谁塞的」', () => {
+  const service = createDshShortcuts()
+  const { disposed } = wallpaperShortcut(service)
+  assert.equal(service.list()[0]?.owner, 'dsh-plugin-wallpaper-engine')
+  const label = service.list()[0]?.label
+  assert.equal(typeof label === 'function' ? label() : label, '壁纸侧栏（呼出 / 关闭）')
+  disposed()
+  assert.equal(service.list().length, 0)
+})
+
+test('T-483：关掉之后按键不再被拦，插件连问都不被问', () => {
+  const service = createDshShortcuts()
+  const { hits } = wallpaperShortcut(service)
+  assert.equal(service.handleKey(CTRL_ALT_W, { editable: false }), true)
+  service.setOverride('wallpaper.sidebar.toggle', { disabled: true })
+  assert.equal(service.handleKey(CTRL_ALT_W, { editable: false }), false, '关掉的键不许再 preventDefault')
+  assert.equal(hits(), 1, '关掉之后 run 一次都不该再被调用')
+})
+
+test('T-483：改键后旧键失效、新键生效', () => {
+  const service = createDshShortcuts()
+  const { hits } = wallpaperShortcut(service)
+  service.setOverride('wallpaper.sidebar.toggle', { binding: { code: 'KeyQ', modifiers: ['primary', 'alt'] } })
+  assert.equal(service.handleKey(CTRL_ALT_W, { editable: false }), false, '旧键要让回去')
+  assert.equal(service.handleKey(CTRL_ALT_Q, { editable: false }), true)
+  assert.equal(hits(), 1)
+})
+
+test('T-483：clearOverride 回落到插件 defaults', () => {
+  const service = createDshShortcuts()
+  wallpaperShortcut(service)
+  service.setOverride('wallpaper.sidebar.toggle', { binding: { code: 'KeyQ', modifiers: ['primary', 'alt'] } })
+  service.clearOverride('wallpaper.sidebar.toggle')
+  assert.equal(service.handleKey(CTRL_ALT_W, { editable: false }), true)
+  assert.equal(service.handleKey(CTRL_ALT_Q, { editable: false }), false)
+})
+
+test('T-483：hydrate 坏数据整条跳过，不许把启动带沟里', () => {
+  const service = createDshShortcuts()
+  wallpaperShortcut(service)
+  service.hydrateOverrides({
+    'wallpaper.sidebar.toggle': { disabled: true },
+    garbage: 'not-an-object',
+    'weird-binding': { binding: { code: 42 } }
+  } as unknown as Parameters<typeof service.hydrateOverrides>[0])
+  assert.equal(service.getOverride('wallpaper.sidebar.toggle')?.disabled, true)
+  assert.equal(service.getOverride('garbage'), undefined)
+  assert.deepEqual(service.getOverride('weird-binding'), {}, 'code 不是字符串 ⇒ 不认这个 binding')
+})
+
+test('T-483：插件卸载带着它的覆盖项一起清（不留幽灵设置）', () => {
+  const service = createDshShortcuts()
+  const { disposed } = wallpaperShortcut(service)
+  service.setOverride('wallpaper.sidebar.toggle', { disabled: true })
+  let notified = 0
+  service.subscribeOverrides(() => { notified += 1 })
+  disposed()
+  assert.equal(service.getOverride('wallpaper.sidebar.toggle'), undefined)
+  assert.ok(notified > 0, '设置页要收到「这条没了」的通知')
+})
+
+test('T-483：scoped 面形状与契约一致，且同一 owner 复用同一个对象', () => {
+  const base = createDshShortcuts()
+  const a = scopedDshShortcuts(base, 'dsh-plugin-wallpaper-engine')
+  const b = scopedDshShortcuts(base, 'dsh-plugin-wallpaper-engine')
+  assert.equal(a, b, '插件比 `ctx.get` 的身份时不许看到「服务换了」')
+  const dispose = a.register({ id: 'x.scoped', defaults: { 'desktop:windows': { code: 'KeyZ', modifiers: ['primary'] } } })
+  assert.equal(base.list()[0]?.owner, 'dsh-plugin-wallpaper-engine', '包装面注册的条目也要带归属')
+  dispose()
+  assert.equal(base.list().length, 0)
 })
 
 async function main(): Promise<void> {

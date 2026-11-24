@@ -26,6 +26,8 @@
  */
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
+import { scopedDshShortcuts } from '../plugins/dsh-shortcuts'
+import type { DshShortcutsService } from '../plugins/dsh-shortcuts'
 import type { SlotSeat, ThemeSeat } from './guard'
 import type { ClientHostBridge } from './client-runner'
 import { loadClientPlugin } from './client-host'
@@ -116,6 +118,21 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
   /** 这一轮判过的类别 —— `sync` 汇总进 `classified`。 */
   const classified = new Map<string, PluginCapability>()
 
+  /**
+   * T-483：把 `shortcuts` 换成「带归属」的那一面。
+   *
+   * 插件契约里 `register(spec)` 不带「我是谁」，而设置页必须说清「这条是哪个插件塞的」，
+   * 所以归属只能在宿主把服务递出去的这一刻写进去。其余服务原样透传。
+   * 包装对象按 owner 复用（见 `scopedDshShortcuts`），插件比身份也不会看到「服务换了」。
+   */
+  const scopeServicesFor = (owner: string, table: Record<string, unknown>): Record<string, unknown> => {
+    const shortcuts = table['shortcuts']
+    if (shortcuts === undefined || shortcuts === null) return table
+    const service = shortcuts as DshShortcutsService
+    if (typeof service.registerOwned !== 'function') return table
+    return { ...table, shortcuts: scopedDshShortcuts(service, owner) }
+  }
+
   const installOne = async (candidate: ClientPluginCandidate): Promise<'loaded' | 'skipped' | { reason: string }> => {
     const extensionId = candidate.id
     const bundle = await options.fetchBundle(extensionId)
@@ -144,9 +161,11 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
       slots: options.slots,
       React: options.React,
       host: options.host,
-      services: options.services?.(),
+      services: scopeServicesFor(extensionId, options.services?.() ?? {}),
       // T-394 刀 A：成对插件要看得到自己刚 `$mount` 出来的 `remote.<ns>`。
-      servicesProvider: options.services,
+      servicesProvider: options.services
+        ? () => scopeServicesFor(extensionId, options.services?.() ?? {})
+        : undefined,
       // 归属要用**外层** extensionId：failure.pluginId 是产物自报的注册 id，
       // 共享门面下一次求值期间串进来的别的插件也会走到这里，拿它记归属就会张冠李戴。
       onFailure: (failure) => options.onFailure?.({ extensionId, reason: failure.reason })

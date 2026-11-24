@@ -35,6 +35,7 @@
 | [T-480](../plans/t3-iter-10/requirements/T-480.md) | 插件页座位族 5 个 + 服务 3 个（`agents` / `codeRuntime` / `approval`） | 📋 已登记（P2；刀 0 = 老大已定「插件页走市场全页」，前置是 T-481） |
 | [T-481](../plans/t3-iter-10/requirements/T-481.md) | agent 自己写插件、装给自己用（市场装不了本地目录，agent 侧无安装工具） | 🔧 实施中（P1；刀 1 契约文档 + 刀 2 `ExtensionInstall` 已落地并在 dev 真机装成一次；判据 1 待老大手验） |
 | [T-482](../plans/t3-iter-10/requirements/T-482.md) | 从本地目录装插件必然失败（npm 建链接 / 收尾只认实体目录）+ 纯 host 半插件卸载不掉 | ✅ 已实施（P1；dev 实测装成 / 卸载都通，四处痕迹全清） |
+| [T-483](../plans/t3-iter-10/requirements/T-483.md) | 插件注册的快捷键（壁纸引擎的 `Ctrl+Alt+W`）在设置页看不见、也关不掉 | 🔧 已实施（P1；覆盖层 + 设置页「插件快捷键」一段，dev 实测落盘；改键未做） |
 
 ## 待拍板的路
 

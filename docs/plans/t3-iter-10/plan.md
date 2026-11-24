@@ -51,6 +51,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 24 | [**T-480**](requirements/T-480.md) | 插件页座位族 5 个（`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` / `plugins.detail.section` / `settings.section.icon`）+ 服务 3 个（`agents` / `codeRuntime` / `approval`） | 📋 已登记 **P2**；刀 0 = 老大已定「插件页走市场全页」，**但前置是 T-481** |
 | 25 | [**T-481**](requirements/T-481.md) | agent 自己写插件、装给自己用：市场只认 npm/GitHub 装不了本地目录；宿主 `parseInstallSpec` 认绝对路径，但入口只在人手按钮上，agent 侧无工具 | 🔧 实施中 **P1**；刀 1 契约文档 + 刀 2 `ExtensionInstall` 工具已落地（`bf1a323`），dev 实测装成/启用/重载全通；判据 1「agent 全自动」待老大手验 |
 | 26 | [**T-482**](requirements/T-482.md) | 从本地目录装插件必然失败：npm 建链接、收尾只认实体目录 ⇒「node_modules: 空」→ 回滚；连带纯 host 半插件卸载不掉 | ✅ 已实施 **P1**（`--install-links` + 跟随链接判定 + 认 `source.kind`），dev 实测装/卸全通 |
+| 27 | [**T-483**](requirements/T-483.md) | 插件注册的快捷键在设置页里看不见也关不掉 —— `Ctrl+Alt+W` 是壁纸引擎按 dsh 契约自己声明的 `defaults`，我们只给了注册表、没给「看得见 / 能关」 | 🔧 **已实施**：覆盖层 + `registerOwned` 归属 + 设置页「插件快捷键」一段（`20/20`）；改键留待下一刀 |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），

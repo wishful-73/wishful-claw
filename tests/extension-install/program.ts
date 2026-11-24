@@ -30,7 +30,7 @@ import {
   type ManifestWriteDeps
 } from '../../src/host/extensions/extension-manifest-writer'
 import { parseInstallSpec } from '../../src/host/extensions/install-spec'
-import { readClientBundle } from '../../src/host/extensions/extension-client-bundle'
+import { registerClientBundleTests } from './client-bundle'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -314,94 +314,8 @@ test('T-482：@scope 形态的本地包装完也能找到（node_modules 一级�
   }
 })
 
-/** 造一个已装扩展的目录：`extension.json` + 浏览器半源码。 */
-function installedExtension(root: string, id: string, manifest: Record<string, unknown>): void {
-  const dir = join(root, id)
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'extension.json'), JSON.stringify(manifest), 'utf8')
-}
-
-test('浏览器半：能读回 dshClientEntry 指向的源码', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'client-resume-button', {
-      schemaVersion: 1,
-      id: 'client-resume-button',
-      name: 'client-resume-button',
-      version: '0.1.9',
-      dshClientEntry: './node_modules/client-resume-button/lib/client.js'
-    })
-    mkdirSync(join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib'), { recursive: true })
-    writeFileSync(
-      join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib', 'client.js'),
-      'window.__ModuleLoader__.load({ id: "x", factory: () => ({ apply() {} }) })',
-      'utf8'
-    )
-    const result = await readClientBundle('client-resume-button', root)
-    assert.equal(result.ok, true, result.ok ? '' : result.reason)
-    if (result.ok) {
-      assert.match(result.source, /__ModuleLoader__/)
-      assert.equal(result.entry, './node_modules/client-resume-button/lib/client.js')
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：纯宿主插件说「没有浏览器半」，不报路径错', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'host-only', { schemaVersion: 1, id: 'host-only', name: 'h', version: '1.0.0' })
-    const result = await readClientBundle('host-only', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /没有浏览器半/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：清单写了文件却不在 → 说清是「清单骗人」', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'ghost', {
-      schemaVersion: 1,
-      id: 'ghost',
-      name: 'g',
-      version: '1.0.0',
-      dshClientEntry: './lib/client.js'
-    })
-    const result = await readClientBundle('ghost', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /文件不存在/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：路径穿越被拒（清单可能是手写的）', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'sneaky', {
-      schemaVersion: 1,
-      id: 'sneaky',
-      name: 's',
-      version: '1.0.0',
-      dshClientEntry: '../../../etc/passwd'
-    })
-    const result = await readClientBundle('sneaky', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /越出了扩展目录/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：扩展 id 不合规直接拒', async () => {
-  const result = await readClientBundle('../etc', join(tmpdir(), 'nope'))
-  assert.equal(result.ok, false)
-  if (!result.ok) assert.match(result.reason, /id 不合法/)
-})
-
+// 浏览器半（T-390）与补丁行半（T-484）在单独一份里 —— 本文件已贴 500 行门禁。
+registerClientBundleTests(test)
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

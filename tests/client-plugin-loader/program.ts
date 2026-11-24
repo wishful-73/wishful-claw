@@ -159,6 +159,71 @@ test('forget 之后可以重试（重装插件的场景）', async () => {
   assert.deepEqual(log, ['ok'])
 })
 
+test('T-484：主包导出进平台表，兄弟半装得起来；卸载逆序撤（兄弟 → 主包 → 平台表）', async () => {
+  const log: string[] = []
+  ;(globalThis as Record<string, unknown>).__applyLog = log
+  const loader = createClientPluginLoader({
+    styles: fakeStyles(),
+    fetchBundle: async (extensionId) => {
+      if (extensionId !== 'we') return { ok: false, code: 'no-client-half', reason: '没有浏览器半' }
+      return {
+        ok: true,
+        packageName: 'we-main',
+        // 主包：导出上挂着子包要的键集（壁纸引擎的 71 个 getter 就是这个形状）。
+        source: `
+          window.__ModuleLoader__.load({
+            id: 'we-main',
+            factory: () => {
+              window.__applyLog.push('main')
+              return {
+                inject: [],
+                hostBridgeKeys: ['registerPanelSection', 'weT'],
+                apply: async () => () => { window.__applyLog.push('main:disposed') }
+              }
+            }
+          })
+        `,
+        // 子包：**求值期**就 require 主包（真插件正是这样注册页签的，apply 空转）。
+        siblings: [
+          {
+            packageName: 'we-sib',
+            source: `
+              window.__ModuleLoader__.load({
+                id: 'we-sib',
+                factory: (require) => {
+                  const host = require('we-main')
+                  window.__applyLog.push('sib:' + host.hostBridgeKeys.join('+'))
+                  return { inject: [], apply: async () => () => { window.__applyLog.push('sib:disposed') } }
+                }
+              })
+            `
+          }
+        ]
+      }
+    }
+  })
+
+  const out = await loader.sync([enabled('we')])
+  assert.deepEqual(out.loaded, ['we'], '兄弟半出问题不该把整个扩展判成失败')
+  assert.deepEqual(
+    log,
+    ['main', 'sib:registerPanelSection+weT'],
+    '子包 require(主包名) 拿不到导出 = 整页注册不上去（T-484 的核心）'
+  )
+
+  await loader.sync([{ id: 'we', enabled: false }])
+  assert.deepEqual(
+    log,
+    ['main', 'sib:registerPanelSection+weT', 'sib:disposed', 'main:disposed'],
+    '先撤兄弟再撤主包 —— 反过来兄弟的注册表已经没了'
+  )
+
+  // 重新启用：平台表那份登记撤过，主包会重新登记一遍，子包照样 require 得到。
+  const again = await loader.sync([enabled('we')])
+  assert.deepEqual(again.loaded, ['we'])
+  assert.deepEqual(log.slice(4), ['main', 'sib:registerPanelSection+weT'])
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

@@ -26,6 +26,7 @@
  */
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
+import { primePlatformModules } from '../plugins/dsh-client-runtime'
 import { scopedDshShortcuts } from '../plugins/dsh-shortcuts'
 import type { DshShortcutsService } from '../plugins/dsh-shortcuts'
 import type { SlotSeat, ThemeSeat } from './guard'
@@ -51,8 +52,26 @@ export interface ClientPluginCandidate {
   name?: string
 }
 
+/**
+ * 补丁行里带浏览器半的子包（T-484）。
+ *
+ * 宿主多给的 `entry` 这里用不上 —— 装载只需要包名与源码。
+ */
+export interface ClientBundleSibling {
+  /** 子包真名（模块表里的 id）。 */
+  packageName: string
+  source: string
+}
+
 export type ClientBundleFetch =
-  | { ok: true; source: string }
+  | {
+      ok: true
+      source: string
+      /** 主包的 npm 包名 —— 子包半 `require(它)` 要的键（T-484）。 */
+      packageName?: string
+      /** 补丁行里带浏览器半的子包；没有就不给。 */
+      siblings?: ClientBundleSibling[]
+    }
   | { ok: false; code: string; reason: string }
 
 export interface ClientPluginLoaderOptions {
@@ -171,7 +190,55 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
       onFailure: (failure) => options.onFailure?.({ extensionId, reason: failure.reason })
     })
     if (!outcome.ok) return { reason: outcome.reason }
-    disposers.set(extensionId, outcome.dispose)
+
+    /**
+     * T-484：主半的模块导出登记进平台表 —— 补丁行的子包靠 `require(主包名)` 取整份宿主键集
+     * （壁纸引擎用 `defineProperty` 挂了 71 个 getter 在 `module.exports` 上）。
+     *
+     * 不登记的话子包一 `require` 就抛「拿不到模块」，而它的整块界面（「壁纸库」那一页）
+     * 连注册都发生不了。撤回时一并撤，否则重装会拿到上一份的导出（getter 指向旧作用域）。
+     */
+    const packageName = bundle.packageName
+    const sharedExports = packageName !== undefined && outcome.exports !== undefined
+    if (sharedExports) primePlatformModules({ [packageName]: outcome.exports })
+
+    const siblingDisposers: Array<() => void> = []
+    const siblingFailures: string[] = []
+    for (const sibling of bundle.siblings ?? []) {
+      const siblingOutcome = await loadClientPlugin({
+        pluginId: sibling.packageName,
+        source: sibling.source,
+        styles: options.styles,
+        theme: options.theme,
+        slots: options.slots,
+        React: options.React,
+        host: options.host,
+        services: scopeServicesFor(sibling.packageName, options.services?.() ?? {}),
+        servicesProvider: options.services
+          ? () => scopeServicesFor(sibling.packageName, options.services?.() ?? {})
+          : undefined,
+        // 子包半自己坏掉**不进失败表**：失败表是按扩展 id 记的，记进去会把整个插件判死，
+        // 而主半与其余兄弟明明还活着。只留日志。
+        onFailure: (failure) => siblingFailures.push(`${sibling.packageName}：${failure.reason}`)
+      })
+      if (siblingOutcome.ok) {
+        siblingDisposers.push(siblingOutcome.dispose)
+      } else {
+        siblingFailures.push(`${sibling.packageName}：${siblingOutcome.reason}`)
+      }
+    }
+    if (siblingFailures.length > 0) {
+      console.warn(
+        `[dsh-client] ${extensionId} 的补丁行半有 ${siblingFailures.length} 个没装上：${siblingFailures.join('；')}`
+      )
+    }
+
+    disposers.set(extensionId, () => {
+      // 逆序：兄弟半依赖主半的注册表，先撤兄弟再撤主半。
+      for (const dispose of siblingDisposers.reverse()) dispose()
+      outcome.dispose()
+      if (sharedExports) primePlatformModules({ [packageName]: undefined })
+    })
     options.onLoaded?.(extensionId)
     return 'loaded'
   }

@@ -42,6 +42,8 @@ import { ensureProfileLinks } from './profile-links'
 import { hasClientHalf } from './extension-client-bundle'
 import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
+import type { PatchRowLoadState } from './extension-patch-rows'
+import { loadPatchRows } from './extension-patch-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import { provideVendorHostServices, connectionRouteCount } from './extension-vendor-services'
 import { provideHostLlm } from './host-llm-mount'
@@ -98,7 +100,16 @@ export interface RuntimeState {
   provided: string[]
   /** 实际 import 过的包名，重判时要拼同一套文案。 */
   packages: string[]
+  /**
+   * T-475：`cordis.patch.yml` 的附加行状态，一行一条（没 patch 时为空）。
+   *
+   * 与 `error` 分开存：行级失败**不应**把整个插件判死（主行还在干活），但要看得见 ——
+   * 以前子包一条不装、一声不响，壁纸库永远是空的，就是这里没账。
+   */
+  rows: PatchRowLoadState[]
 }
+
+export type { PatchRowLoadState }
 
 /** 唯一的运行时表。读侧在 `extension-runtime-query.ts` 里也拿这份，别各存一份。 */
 export const runtimeStates = new Map<string, RuntimeState>()
@@ -217,7 +228,8 @@ async function disabledRuntime(id: string): Promise<RuntimeState> {
     harvested: [],
     provided: [],
     packages: [],
-    clientHalf: false
+    clientHalf: false,
+    rows: []
   }
   runtimeStates.set(id, state)
   return state
@@ -262,7 +274,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     harvested: [],
     provided: [],
     packages: [],
-    clientHalf: false
+    clientHalf: false,
+    rows: []
   }
   runtimeStates.set(id, state)
 
@@ -413,6 +426,28 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
         continue
       }
       logInfo('main', `[extension] ${id} 载入 ${spec}，累计收割 ${harvested.length} 个工具`)
+    }
+
+    // T-475 刀 2：主行装完后装 `cordis.patch.yml` 的附加行。
+    // 这一步以前**完全不存在** —— 子包一条不装、也不报错，壁纸引擎的 `/inventory`、
+    // `/media`、字体集、头像全在 8 个子包行里，所以壁纸库永远是空的（T-475 §二）。
+    // 行级失败不牵连主行：只进 `state.rows`，主行的工具与路由照旧可用。
+    state.rows = await loadPatchRows({
+      extDir: dir,
+      manifest,
+      extensionId: id,
+      ctx,
+      provided,
+      loadedModules,
+      fibers: state.fibers,
+      mainWaiting: waitingFor.length > 0
+    })
+    const rowStarted = state.rows.filter((row) => row.status === 'started').length
+    const rowFailed = state.rows.filter((row) => row.status === 'failed').length
+    if (state.rows.length > 0) {
+      process.stderr.write(
+        `[extension] ${id} 补丁行：${state.rows.length} 条（启动 ${rowStarted} / 失败 ${rowFailed}）\n`
+      )
     }
 
     syncTools(state, harvested)

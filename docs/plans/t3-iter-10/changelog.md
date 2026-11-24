@@ -3,6 +3,49 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:0x T-475 刀 1+2 实施：补丁行真装起来了（路由 9→52），刀 3 拆 T-479
+
+老大 10:00：「根据开发工作流开始推进」。先读 `AGENTS.md` 确认规矩（一需求一 commit、迭代内
+不 push、提交前必须测通），然后开 M1。
+
+**新文件两个**（均无状态、可单测）：
+
+| 文件 | 行数 | 做什么 |
+|---|---:|---|
+| `src/host/extensions/extension-patch-rows.ts` | ~270 | 定位 `cordis.patch.yml`（按 `entry` 推包根，不靠声明）+ 解析 `insert` 行表 |
+| `src/host/extensions/extension-patch-loader.ts` | ~140 | 逐行 `ctx.plugin`，记账 `bundled / disabled / started / waiting / failed` |
+
+**改**：`extension-js-runtime.ts`（`RuntimeState.rows` + 主行后调 `loadPatchRows`）、
+`package.json`（`test:extension-patch-rows`）、新单 `T-479.md`。
+
+**首轮真机就撞到一个坑**（写下来免得下轮再踩）：壁纸引擎首行是 `id: wallpaper-engine` /
+`name: 'dsh-plugin-wallpaper-engine'`，而行 id 与清单 id 不同名、`loadedModules` 存的是 entry
+相对路径 —— 老一套判据全对不上，于是把主包装了第二遍，cordis 报
+`service "wallpaperEngineHost" has been registered at <root>`。改成比 `realpathSync`：
+同一文件 = 同一行，与写法无关。第二轮 9 行全绿。
+
+**dev 实测（restart 后）**：
+
+| 项 | 修前 | 修后 |
+|---|---|---|
+| 壁纸引擎补丁行 | 一条不装、一声不响 | `9 条（启动 8 / 失败 0）` |
+| 注册路由 | **9** 条 | **52** 条 |
+| `GET /wallpaper-engine/inventory` | 404（无插件认领） | **200**，`components` 三行全 `started` |
+| 设置面板 | 4 页签、「宿主不可达」 | **5 页签**（多了「扩展」），0 命中报错词 |
+| 其它插件 | — | `dshmarket` / `dsh-media-desk` 均 `1 条（启动 0 / 失败 0）`（首行即自身，正确判 bundled） |
+
+**一个必须说清的事实**：老大机器**没装 Wallpaper Engine 本体**（`installDir: null`，
+Steam 注册表键不存在，五个盘符无 `steamapps/common/wallpaper_engine`），所以
+`total: 0` / `weAssetsAvailable: false` 是**正确结果**，不是没修好。面板已从「报错」变成
+「选择一款壁纸后…」。要验「真能列出壁纸」必须先在机器上装 WE —— 已写入 manual-verification。
+
+**四条设计决定**（详 T-475 §五之二）：只认 `insert` 不认 `update`（后者带 `!!js`）｜
+`entries()` 不混入 patch 行（否则市场列表凭空多 9 条）｜首行按 realpath 判 bundled｜
+行级失败不牵连主行。
+
+单测 `test:extension-patch-rows` **8/8**；`typecheck:node` 干净；
+`check-file-size` 66/60/6/0；`check-mojibake` 3441 文件干净。
+
 ## 09:2x 「壁纸引擎还是老样子」→ T-475 升级 P0 + 立 T-478
 
 老大 09:08：「登记成需求文档，现在壁纸引擎还是老样子」。

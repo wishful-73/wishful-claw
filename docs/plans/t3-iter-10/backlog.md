@@ -127,7 +127,8 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | x | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin）；真解要页面同源 | ——（等现场证据再选方案） | 📋 已登记 |
 | y | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个客户端事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN） | `lib/extensions/client-events.ts:16`、`lib/extensions/guard.ts:353`、`dshmarket/client/client.js:25497` | 📋 已登记（发事件点待取证） |
 | z | [**T-478**](requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三服务 + `sidebar.right.pane.tab` 一座位（日志 3 次） | 渲染侧服务图（T-435 刀 A 之后）、座位渲染端 | 📋 已登记，P1，必须排 T-475 之后 |
-| zz | [**T-475 升级**](requirements/T-475.md) | 补铁证：主包 `apply()` 自己就不注册 `/inventory`（全「已出户」），注册端在 `subpackage-boot.js:233`；patch 自述 9 行 | —— | 📋 已登记，升 P0 |
+| zz | [**T-475**](requirements/T-475.md) | `cordis.patch.yml` 补丁行从不装载 ⇒ 子包 8 行整族缺失（壁纸库永远 404） | `host/extensions/extension-patch-rows.ts`（新）、`extension-patch-loader.ts`（新）、`extension-js-runtime.ts` | ✅ 刀 1+2 已实施（路由 9→52，`/inventory` 200，9 行全绿）；刀 3 拆 T-479 |
+| zzz | [**T-479**](requirements/T-479.md) | 行级启停：单独关掉一个 patch 行（持久化 + IPC + UI），当前无消费方 | ——（`extension-patch-loader.ts` 延伸） | 📋 已登记（P2，T-475 刀 3 拆出） |
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。
 > b（微信重复投递）与 d（插件压缩会话）已出局，见 §一。

@@ -58,11 +58,26 @@ const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
  * - 改窗口 URL 指向本机端口：Tauri IPC / HMR / 我们的 fetch shim 全都要重新配额，且正式包要重新报权限；
  * - Rust `on_web_resource_request`：同步回调，宿主在另一个进程，一张看板 19 张图就是 19 次堵事件线程。
  *
+ * ## 铁律：这个 base 的 pathname 必须是 `/`
+ *
+ * 市场客户端（`dshmarket/client/client.js` 的 `api()`）是
+ *
+ * ```js
+ * new URL(path.replace(/^\/+/, ''), document.baseURI).pathname
+ * ```
+ *
+ * 它**故意**锚 `document.baseURI`（上游修复 #345），并且只取 pathname。
+ * 曾经在这个 origin 后面缀过一段随机 token（`/<token>/`），结果市场的每个请求
+ * 都变成 `/<token>/dsh-market/…`，而宿主路由判据只认 `/dsh-market/…` ——
+ * 市场全瘫：状态读不到、插件装不上（表现为「安装失败」）。
+ * 护栏放在服务端：那个出口只放行 `GET` / `HEAD`，写操作仍走 IPC。
+ *
  * ## 风险与边界
  *
  * `<base>` 是文档级的，影响**所有**相对 URL。本仓渲染层写的是绝对路径（`/api/…`、`/src/…`），
- * 所以影响面实际只有插件那些相对资源 —— 这也正是要解决的。
- * 拿不到出口就静默降级：图片不显示，其余功能不受影响。
+ * 市场的 `fetch` 也是以 `/` 开头的绝对路径（不受 base 影响），所以影响面实际只有
+ * 插件那些相对资源 —— 这也正是要解决的。
+ * 拿不到出口就静默降级：图不显示，其余功能不受影响。
  */
 async function installPluginAssetBase(): Promise<void> {
   try {

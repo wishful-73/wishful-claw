@@ -188,11 +188,15 @@ test('本机 HTTP 出口真的把字节发给 WebView（T-472 的 `<base>` 落�
   }
 })
 
-test('口令前缀不对一律 404（路由表里有市场的安装入口）', async () => {
+test('本机出口只读：写方法一律 405（市场的安装入口从这条路走不到）', async () => {
   const id = 'probe-http-guard'
+  let leaked = false
   const off = registerPluginHttpRoute(id, {
+    // 故意挂成 POST 处理器：如果出口放行了写方法，这里就会被叫到。
+    // 路径挑 `/dsh-market/install` 一样的形状，就是真实威胁面。
     path: '/probe/secret',
     handler: (_req, res) => {
+      leaked = true
       res.writeHead(200, { 'content-type': 'text/plain' })
       res.end('should-not-leak')
     }
@@ -202,10 +206,18 @@ test('口令前缀不对一律 404（路由表里有市场的安装入口）', a
   try {
     const origin = await startPluginHttpServer()
     assert.ok(origin, '出口必须绑得上端口')
-    const { host } = new URL(origin)
-    const bad = await fetch(`http://${host}/probe/secret`)
-    assert.equal(bad.status, 404, '不知道口令就只能摸到 404')
-    assert.notEqual(await bad.text(), 'should-not-leak')
+
+    // pathname 必须是 `/`：市场的 `api()` 靠它拼 `/dsh-market/…`（见 T-472 §七 11-24）。
+    const url = new URL(origin)
+    assert.equal(url.pathname, '/', `出口的 pathname 必须是 /，实际 ${url.pathname}`)
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const response = await fetch(`${origin}probe/secret`, { method })
+      assert.equal(response.status, 405, `${method} 必须被挡在 405`)
+      assert.equal(response.headers.get('allow'), 'GET, HEAD')
+    }
+    assert.equal(leaked, false, '写方法不许真的叫到插件 handler')
+
     // 绑定在环回上，不对外网开放。
     assert.ok(origin.startsWith('http://127.0.0.1:'), `必须只绑 127.0.0.1，实际 ${origin}`)
   } finally {

@@ -3,6 +3,36 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 08:2x T-472 回归修复：口令前缀把市场打瘫，改成只读出口
+
+老大原话：「在 dev 上安装了一个主题，然后显示安装失败」。查下来不是主题的问题，
+是昨天 4.2 那刀的 `TOKEN` 路径前缀把**整个市场**打瘫了。
+
+- **日志位置**：导出的那份在 `C:\Users\龚翼\Downloads\dsh-market-log.txt`，
+  与市场自持的 `~\.wishful-work-dev\extensions\.dsh-market\log.ndjson` 同源。
+  两份都停在 `11-24T00:19:31Z` 的 `agent-guard` —— **之后没有任何 `install-start`**，
+  安装请求压根没到达市场后端；
+- **真凶**：市场客户端的 `api()`（`dshmarket/client/client.js:3776`）是
+  `new URL(path.replace(/^\/+/, ''), document.baseURI).pathname` —— 它**故意**锚 `document.baseURI`
+  （上游修复 #345）且**只取 pathname**。我们把 base 指到 `http://127.0.0.1:2950/<token>/`，
+  于是 `/dsh-market/install` 被拼成 `/<token>/dsh-market/install`，而宿主路由判据只认 `/dsh-market/…`
+  ⇒ 全部落空 ⇒ 前端拿不到正常响应，报「安装失败」；
+- **修法**：出口的 `origin` 改成 `http://127.0.0.1:<port>/`（pathname 必须是 `/`），
+  口令改由方法承担 —— 只放行 `GET`/`HEAD`，其余一律 `405`。市场的写操作走注入的 shim → IPC，
+  本来就不经过这个端口，安全性不降；
+- **护栏**：`plugin-http-server.mjs` 文件头与 `installPluginAssetBase()` 各写一段
+  「base 的 pathname 必须是 `/`，不许再加前缀」，附 `api()` 源码与 #345。
+
+验证：出口 `http://127.0.0.1:54008/`；`document.baseURI` = `http://127.0.0.1:54008/`、
+`location.href` 仍 `127.0.0.1:5273`、`new URL('dsh-market/installed', document.baseURI).pathname`
+= **`/dsh-market/installed`**；`GET /media-desk/assets/hills.jpg` → **200 image/jpeg 88797**；
+`GET /dsh-market/installed` → **200 application/json 3960**；`POST /dsh-market/install` → **405**；
+`GET /nope/assets/x.png` → **404**。
+单测 `test:extension-http-timeout` **10/10**（原「口令 404」那条改成「写方法一律 405 且叫不到 handler」）；
+`ci:checks` **121/121**；`check-file-size` 无标记超行 0；`check-mojibake` 3433 文件干净。
+
+教训写进验收判据了：**动 `<base>` 这类全局量，必须同时跑一遍市场读写，只看图不算过。**
+
 ## 18:0x T-472 4.2 实施 + dev 真机验收：图真的出来了（25/25）
 
 T-472 4.1 只修了「字节不被 UTF-8 弄坏」，请求还是到不了宿主。这刀把最后一截接上：

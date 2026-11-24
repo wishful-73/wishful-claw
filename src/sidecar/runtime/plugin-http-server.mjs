@@ -10,28 +10,29 @@
  *
  * 所以宿主必须真的**听得见 HTTP**，页面才能把相对资源指过来。
  *
- * ## 为什么带一段随机前缀
+ * ## 为什么路径上不带口令
  *
- * 端口绑在 `127.0.0.1`，本机任何进程都能连 —— 而这张路由表里有市场的安装 / 卸载入口。
- * 前缀是每次启动随机生成的一次性口令：不知道它就只能摸到 404，
- * 也不会误伤同机其他服务（端口是 `0`，系统分配，不存在「撞端口」）。
+ * 曾经带过一段随机 token（`/<token>/…`），被市场客户端打回：市场的 `api()` 是
  *
- * ## 为什么不用 base 之外的办法
+ * ```js
+ * new URL(path.replace(/^\/+/, ''), document.baseURI).pathname
+ * ```
  *
- * 见 `T-472` §4.2：Rust `on_web_resource_request` 是同步回调，宿主在另一个进程，
- * 一张看板 19 张图就是 19 次阻塞事件线程；渲染层改 `img.src` 只能救 `<img>`。
- * 本机端口是唯一能同时覆盖图片 / 视频 / CSS / 下载的形态，也正是上游 dsh 的形状。
+ * 它故意锚 `document.baseURI`（上游修复 #345），只取 pathname。base 一旦带上
+ * `/<token>/`，市场的每个请求就都变成 `/<token>/dsh-market/…`，
+ * 而宿主路由判据只认 `/dsh-market/…`，于是安装 / 卸载 / 状态全数落空。
+ * 所以 base 的 pathname 必须是 `/`。
+ *
+ * 口令改由**方法**承担：这个出口只放行 `GET`/`HEAD`。
+ * 市场那些写操作（`/dsh-market/install` 等）是 JS `fetch` 发的，走的是我们注入的
+ * shim → IPC，根本不经过本端口。就算本机有进程枚举到这个端口，也只能读到静态资源。
  */
 
-import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 
 import { dispatchPluginHttp } from '../../host/extensions/extension-http'
 
-/** 每次进程启动换一次，不落盘。 */
-const TOKEN = randomUUID().replace(/-/g, '')
-
-/** 就绪后的相对资源基准，形如 `http://127.0.0.1:53124/<token>/`。 */
+/** 就绪后的相对资源基准，形如 `http://127.0.0.1:53124/`。 */
 let origin = null
 /** 启动中的 promise —— 并发调用不许起第二个监听。 */
 let starting = null
@@ -48,33 +49,26 @@ function flattenHeaders(raw) {
   return out
 }
 
-async function readBody(req) {
-  const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  if (chunks.length === 0) return undefined
-  return Buffer.concat(chunks).toString('utf8')
-}
-
 function plain(res, status, text) {
   res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
   res.end(text)
 }
 
 async function handle(req, res) {
-  const prefix = `/${TOKEN}`
   const url = req.url || '/'
-  // 口令不对一律 404：不透露「这里有个插件 HTTP 出口」。
-  if (url !== prefix && !url.startsWith(`${prefix}/`)) return plain(res, 404, 'not found')
-
-  const rest = url === prefix ? '/' : url.slice(prefix.length)
   const method = (req.method || 'GET').toUpperCase()
-  const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req)
 
+  // 只读。写操作属于 IPC 的地盘，见文件头。
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' })
+    return res.end('只读出口')
+  }
+
+  const rest = url === '' ? '/' : url
   const result = await dispatchPluginHttp({
     method,
     url: rest,
-    headers: flattenHeaders(req.headers),
-    body
+    headers: flattenHeaders(req.headers)
   })
 
   if (result.status === 404 && result.error === 'no-route') {
@@ -116,7 +110,9 @@ export function startPluginHttpServer() {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address()
       const port = typeof address === 'object' && address !== null ? address.port : 0
-      origin = `http://127.0.0.1:${port}/${TOKEN}/`
+      // 尾斜杠必须留：`client-plugin-boot.ts` 直接拿它当 `<base href>`，
+      // 而市场的 `api()` 靠这个 base 的 pathname 为 `/` 才拼得对。
+      origin = `http://127.0.0.1:${port}/`
       listening = server
       // 走 stderr 的理由与 `extension-http.ts` 的注册日志一致：
       // 正式包 `logLevel` 是 error，info 会被过滤，现场就查不到这条。

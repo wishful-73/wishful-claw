@@ -194,3 +194,8 @@ window.__ModuleLoader__.load({
 5. **`commands.register` 是空壳**：别指望命令被执行（T-477 已改判不做，等「插件命令通道」单）。
 6. **`extensions.json` 只有显式 `enabled: true` 才算启用**；装完不启用 = 工具不进表、座位不出现、提示词不注入。
 7. **host 半起不来时静默**：`ensureRuntime` 失败只记状态，`list-tools` 里看到 `status: 'failed'` 才是线索（`extension-runtime-status.ts`）。
+8. **引资源只能写相对路径，别用 `/` 开头**（T-473 定下的口径）：宿主靠 `<base href="http://127.0.0.1:PORT/">` 把插件的相对 URL 送到本机 HTTP 出口（`client-plugin-boot.ts:83`），而 `<base>` 按 HTML 标准只接管**相对** URL。
+   - 对：`media-desk/assets/hills.jpg`、`./cover.png`
+   - 错：`/media-desk/assets/hills.jpg`、`url(/pkg-x/cover.png)` —— 会被解析成页面 origin：dev 下 Vite SPA fallback 回 200 `text/html`（假成功、图照样破），正式包下 `tauri.localhost` 直接 404。
+   - 市场能通是因为它先剥了前缀：`api()` 里 `new URL(path.replace(/^\/+/, ''), document.baseURI)` —— 剥完就是相对路径，才吃到 `<base>`。
+   - 判据口径（别靠肉眼）：拿 CDP 看 `document.querySelector('img[src]')?.naturalWidth`，破图是 `0`。

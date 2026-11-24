@@ -13,6 +13,9 @@ import { randomUUID } from 'node:crypto'
 
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { activeInstallCount, cancelInstall, startInstall } from './install-runner'
+import { setExtensionEnabled } from './extension-enablement'
+import { runInstallSync } from './extension-install-sync'
+import { reload } from './extension-runtime-query'
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -77,5 +80,24 @@ export const extensionInstallHandlers: Record<string, (params: unknown) => Promi
   },
 
   /** 有几个安装正在跑 —— 面板不用自己数，`sidecar/activity` 也可复用同一口径。 */
-  'extension-js/install-active': async () => ({ count: activeInstallCount() })
+  'extension-js/install-active': async () => ({ count: activeInstallCount() }),
+
+  /**
+   * T-481：同一套安装流水线的「等到底」版本 —— **给 agent 用的**。
+   *
+   * `install-from-spec` 只受理不回话（T-389 的取舍：npm 装几分钟，占住 IPC 会让刷新与取消排队）。
+   * 人不需要等，agent 需要：它得拿到终态才知道下一步干什么。所以这里 `await startInstall(...)`
+   * —— 终态本来就是那个 Promise 的返回值（`install-runner.ts:237`），没必要另造一套轮询。
+   *
+   * 三道动作按顺序，各自**独立报错**，一个失败不影响后面的诊断：
+   * 1. 装（预检不过、npm 报错 —— 原样回 `phase: 'failed'` 与 `note` / `error`）；
+   * 2. 启用（`extensions.json` 显式 `enabled: true`，T-457 口径：不写就不算启用）；
+   * 3. 重载（让 host 半与工具立刻可用，不必重启壳）。
+   *
+   * 入参：`{ spec | path }` 二选一，`enable` 默认 true。
+   */
+  'extension-js/install-sync': async (params) =>
+    // 编排本身在 `extension-install-sync.ts`（可测）；这里只把真实现绑进去。
+    // 入参：`{ spec | path | npm | repo }` 二选一，`enable` 默认 true。
+    runInstallSync(params, { startInstall, setExtensionEnabled, reload, newRequestId: randomUUID })
 }

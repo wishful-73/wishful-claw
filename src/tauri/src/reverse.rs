@@ -541,6 +541,9 @@ pub fn handle_reverse_request(
             // worker 只能 reverse（渲染层不在它的视野里），而扩展运行时在 sidecar，
             // 所以单独给一条「列全部」的通道，worker 自己按 id+名过滤。
             "extension:list-js-tools" => "extension-js/list-tools",
+            // T-481：agent 自己写插件再装给自己用 —— 同一套安装流水线的「等到底」版本。
+            // 映射写在这里而不是渲染层：worker 看不见渲染层，它只能反向请求。
+            "extension:install" => "extension-js/install-sync",
             _ => {
                 log_line(&format!("未知的扩展反向请求：{method}"));
                 respond_error(

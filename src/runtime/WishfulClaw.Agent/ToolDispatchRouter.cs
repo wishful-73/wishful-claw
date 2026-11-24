@@ -380,6 +380,22 @@ public static class ToolDispatchRouter
                 isToolError = true;
             }
         }
+        // T-481：装插件 —— reverse-request 到 sidecar 的安装流水线（等到底才回话）
+        else if (AgentRuntimeExtensionToolExecutor.IsExtensionTool(toolCall.Name))
+        {
+            try
+            {
+                toolOutput = await AgentRuntimeExtensionToolExecutor.ExecuteAsync(
+                toolCall, state.Parameters, context, state.CancellationToken);
+                isToolError = IsJsonError(toolOutput);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                toolOutput = $"Extension tool execution failed: {ex.Message}";
+                isToolError = true;
+            }
+        }
         // Plugin: reverse-request to Main process
         else if (AgentRuntimePluginExecutor.IsPluginTool(toolCall.Name))
         {

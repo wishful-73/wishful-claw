@@ -125,7 +125,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | v | [**T-471**](requirements/T-471.md) | 座位名 1 个自造（`conversation`）；上游 `conversation.*` 52 个我们只覆盖 3 个 | `lib/slots/registry.ts`、`lib/slots/dsh-slot-names.ts` | 🔧 刀 1 已实施；刃 2（按需补座位）待定范围 |
 | w | [**T-472**](requirements/T-472.md) | 插件里的图/视频全破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到页面 origin 的静态兜底（Vite / `tauri.localhost`，200 `text/html`）；`PluginHttpResponse.body` 只收 string，二进制也过不去；合成 `res` 不是流 | `sidecar/runtime/plugin-http-server.mjs`、`lib/extensions/client-plugin-boot.ts`、`extensions/extension-http.ts`、`extensions/extension-js-handlers.ts`、`lib/extensions/client-plugin-routes.ts` | ✅ 已实施（4.1 二进制通道 + 4.2 本机出口/<base> + 真 Writable，10/10 单测）；dev 看板 25/25 封面有像素 |
 | x | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin）；真解要页面同源 | ——（等现场证据再选方案） | 📋 已登记 |
-| y | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个客户端事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN） | `lib/extensions/client-events.ts:16`、`lib/extensions/guard.ts:353`、`dshmarket/client/client.js:25497` | 📋 已登记（发事件点待取证） |
+| y | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个客户端事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN） | ——（取证后确认无需改代码） | ❌ **不做**（2026-11-24 取证改判）：`commands.register` 空壳 ⇒ 无事件事实源；代价见 §五 |
 | z | [**T-478**](requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三服务 + `sidebar.right.pane.tab` 一座位（日志 3 次） | 渲染侧服务图（T-435 刀 A 之后）、座位渲染端 | 📋 已登记，P1，必须排 T-475 之后 |
 | zz | [**T-475**](requirements/T-475.md) | `cordis.patch.yml` 补丁行从不装载 ⇒ 子包 8 行整族缺失（壁纸库永远 404） | `host/extensions/extension-patch-rows.ts`（新）、`extension-patch-loader.ts`（新）、`extension-js-runtime.ts` | ✅ 刀 1+2 已实施（路由 9→52，`/inventory` 200，9 行全绿）；刀 3 拆 T-479 |
 | zzz | [**T-479**](requirements/T-479.md) | 行级启停：单独关掉一个 patch 行（持久化 + IPC + UI），当前无消费方 | ——（`extension-patch-loader.ts` 延伸） | 📋 已登记（P2，T-475 刀 3 拆出） |
@@ -173,6 +173,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | `dsh-composer-plus` 的 host 半要 `sessionQuery` / `sessionController`（背后是 dsh 整套会话引擎） | **不接**；状态如实显示 `waiting` |
 | `dsh-chubby-whale` 缺本机 Python + `edge_tts` | **不内置 Python、不自动 pip install**；插件自己的降级链路照跑 |
 | 代官方 `dshmarket` 实现市场协议 | 不做；市场是用户自装的上游插件，不跟着改 |
+| 市场「聊天里的 `/find-plugin`」 / 插件命令通道（T-477） | **不做**（2026-11-24 取证改判）：宿主 `commands.register` 是空壳（T-413 §五），命令从不执行，`command/executed` 无事实源。找插件请走市场搜索框。真要做需另开「插件命令通道」单（注册表 + `/` 菜单 + 执行 + commandview 座位），**本迭代不做** |
 
 ## 六、登记之外的现场事实（供排刀参考）
 

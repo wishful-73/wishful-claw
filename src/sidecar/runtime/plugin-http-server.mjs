@@ -49,8 +49,21 @@ function flattenHeaders(raw) {
   return out
 }
 
-function plain(res, status, text) {
-  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })
+/**
+ * 纯文本答复。
+ *
+ * CORS 头在这里也必须给：页面 origin（dev `127.0.0.1:5273` / 正式包 `tauri.localhost`）
+ * 与本端口跨源，缺了这个头的 **404 / 405 / 500 会被 WebView 直接报成 `Failed to fetch`**，
+ * 插件拿到的 `status` 是 0 ⇒ 面板只能显示「宿主不可达（请求未完成）」，而真实答案是
+ * 「没有插件认领 /wallpaper-engine/inventory」这类可读结论（2026-11-24 现场即是如此）。
+ */
+function plain(res, status, text, extra = {}) {
+  res.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'access-control-allow-origin': '*',
+    'cache-control': 'no-store',
+    ...extra
+  })
   res.end(text)
 }
 
@@ -60,8 +73,7 @@ async function handle(req, res) {
 
   // 只读。写操作属于 IPC 的地盘，见文件头。
   if (method !== 'GET' && method !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' })
-    return res.end('只读出口')
+    return plain(res, 405, '只读出口', { allow: 'GET, HEAD' })
   }
 
   const rest = url === '' ? '/' : url

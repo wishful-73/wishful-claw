@@ -831,3 +831,29 @@ textarea.composer-aux-textarea {
 }
 
  /* end @layer components */
+
+/*
+ * T-485 壁纸插槽：让插件的壁纸层真正透出来。
+ *
+ * 壁纸引擎把媒体层挂成 <body> 的 fixed 子节点（`#dsh-wallpaper-engine-layer`，
+ * z-index:-2、全屏、visibility:visible），然后靠一套「宿主外壳锚点」CSS 清掉宿主的实色底。
+ * 那套锚点是 dsh 官方布局的类名（`#root > [data-slot="root"] > [class*="_frame"]`、
+ * `[class*="_root"]`、`[data-shell-overlay]`），我们这套 App 一层都不命中 —— 实测壁纸层
+ * 尺寸 1440×940、opacity:1、就在 DOM 里，却被内容面板的 rgb(255,255,255) 整片盖死，
+ * 于是「壁纸只在插件自己的预览里看得见」。
+ *
+ * 这里补宿主这一半：**壁纸在场时**（插件自己往 body 写 `data-we-wallpaper="on"`）
+ * 把实色底换成半透明，壁纸透出来、正文仍压得住。没装插件 / 没开壁纸时逐字节不变。
+ * 三个占比是实测出来的：中栏 76% —— 再低正文发飘，再高壁纸只剩边框一线；
+ * 侧栏 52% —— 侧栏文字少、行高大，透得狠一点壁纸才真的「铺满」；
+ * 卡片 68% —— 卡片本身有边框，比中栏实一点才不像浮在壁纸上的白纸。
+ */
+body[data-we-wallpaper] .bg-background {
+  background-color: color-mix(in srgb, var(--background) 76%, transparent);
+}
+body[data-we-wallpaper] .bg-sidebar {
+  background-color: color-mix(in srgb, var(--sidebar) 52%, transparent);
+}
+body[data-we-wallpaper] .bg-card {
+  background-color: color-mix(in srgb, var(--card) 68%, transparent);
+}

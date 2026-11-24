@@ -3,6 +3,36 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:2x T-478 两刀落地：壁纸引擎的右侧栏 tab 点得开了（服务 3 个 + 座位 1 个）
+
+接 T-475 之后推 M5。上一轮修的是**宿主侧**（补丁行、路由），这一轮补的是**渲染侧**：
+壁纸引擎在客户端要 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三个服务，
+再加一个 `sidebar.right.pane.tab` 座位——三缺三、座位缺一，所以它「装上了、设置也在，
+主入口不在」。三个服务与座位**合成一次提交**：服务注册完没人画，会出现
+「插件以为自己激活了、用户看到空白 tab」的中间态，比不实现更难查。
+
+**新增两个模块（纯状态、可单测）** + **一个身体组件 + 座位一行 + RightPanel 合成**：
+
+| 文件 | 做什么 |
+|---|---|
+| `lib/plugins/dsh-sidebar-right.ts` | `sidebarRightTabs`（注册 / 撤注册 / `listTabs`，同 id 重复注册当场抛）+ `sidebarRight`（`isExpanded` / `openTab` / `close` / `active` 真源；UI 未绑定时 `openTab` 返 `false` 并记 `pendingKind`，绑定后补做） |
+| `lib/plugins/dsh-shortcuts.ts` | `shortcuts.register` + 修饰键逐项比对（`primary`=Ctrl）+ 幂等全局 `keydown` 监听（随 disposer 撤销，不留幽灵键位） |
+| `components/layout/PluginRightPaneTab.tsx` | 按 `key === tabId` 从座位取身体；取不到画一句人话；崩溃兜底走 T-456 的红条 |
+| `components/layout/RightPanel.tsx` | 插件 tab 合成 `kind: 'plugin'` 条目（id 带 `plugin:` 前缀）；`bindAdapter` 让 `openTab` 真展开右栏 |
+
+**dev 实测（重启后）**：点「切换右侧面板」→ 384px，tab 条出现**「壁纸」**；点开是插件自己的
+QuickPanel（`未选择壁纸 / 从下面列表挑一张 / 壁纸 外观 播放 / 内容分级 / 声音 / 壁纸引擎设置 ›`）；
+`Ctrl+Alt+W` 连按两次 384 → 0 → 384，可逆。宿主侧同时是 `补丁行：9 条（启动 8 / 失败 0）`
++ `注册 52 条路由`（T-475 没回退）。
+
+**顺手记一笔坑**：`typecheck:web` 首跑挂在
+`RightPanel.tsx(312,9): error TS2367 ... 'RightPanelTabKind' and '"plugin"' have no overlap`——
+合成条目的 `kind` 不在 `ui-types.ts` 的联合里。加 `'plugin'` 才过。**这类「UI 层自己造的
+联合类型」改一处必须回头看 typecheck，别等 HMR 跑通了就当没事**。
+
+**未验（写进单子留手验）**：壁纸列表仍空（本机无 WE 本体）；「插件停用后 tab / 快捷键撤干净」
+只有单测覆盖，真机停用路径待验收时顺手过。
+
 ## 10:0x T-475 刀 1+2 实施：补丁行真装起来了（路由 9→52），刀 3 拆 T-479
 
 老大 10:00：「根据开发工作流开始推进」。先读 `AGENTS.md` 确认规矩（一需求一 commit、迭代内

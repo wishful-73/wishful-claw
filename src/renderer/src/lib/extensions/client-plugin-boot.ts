@@ -23,6 +23,7 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import * as React from 'react'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
 import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
+import { installDshShortcutListener } from '@renderer/lib/plugins/dsh-shortcuts'
 import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
 import {
   installDshHostHandlers,
@@ -214,6 +215,10 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
   // T-472：先给插件资源定一个「相对路径基准」。
   // 必须早于插件首次渲染 —— 已经解析失败的 `<img>` 不会自己重试。
   await installPluginAssetBase()
+
+  // T-478：插件键位（`shortcuts` 服务）的全局监听。幂等，装一次。
+  // 放在插件装载前：壁纸引擎在 `apply` 里就注册键位，监听晚到的话第一次按键会漏。
+  installDshShortcutListener()
 
   // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），
   // 否则市场插件拉 `/api/agent-plugins/*` 只能拿到 404，界面停在「读不到状态」。

@@ -1,0 +1,248 @@
+/*
+ * T-478 回归：右侧栏两个服务（`sidebarRightTabs` / `sidebarRight`）+ `shortcuts`。
+ *
+ * 病根：壁纸引擎按 dsh 的公开路径要「tab 类型（服务）+ tab 身体（座位）+ 控制器 + 键位」
+ * 四样东西，我们一样都没给 —— 于是它悄悄落回抽屉态，用户看到的是「这插件没用」。
+ *
+ * 钉七件事：
+ *   1. `register` 进去能查出来、撤销后查不到（不留幽灵 tab）；
+ *   2. 同 id 重复注册要当场抛 —— 静默覆盖等于「两个插件共用一个 tab」；
+ *   3. UI 未就位时的 `openTab` 不假装成功（返回 false），绑上 UI 后补做一次；
+ *   4. `isExpanded` / `active` 跟着 UI 走（插件靠它决定吉祥物点击行为）；
+ *   5. 撤掉正显示的那个 tab 要顺手收起面板（否则留一块空白）；
+ *   6. 键位：code + 修饰键都对上才算；`resolve` 说 pass 就不拦；
+ *   7. 没声明 `editable` 的键位不许在输入框里抢键（数据丢失级事故）。测试直接对照壁纸引擎的真实形状。
+ */
+
+import assert from 'node:assert/strict'
+
+import { createDshSidebarRight } from '../../src/renderer/src/lib/plugins/dsh-sidebar-right'
+import { createDshShortcuts, shortcutMatches } from '../../src/renderer/src/lib/plugins/dsh-shortcuts'
+
+const tests: Array<[string, () => Promise<void> | void]> = []
+
+function test(name: string, run: () => Promise<void> | void): void {
+  tests.push([name, run])
+}
+
+function fakeAdapter(): {
+  adapter: Parameters<ReturnType<typeof createDshSidebarRight>['bindAdapter']>[0]
+  calls: { openTab: string[]; toggles: number; expanded: boolean; activeKind: string | null }
+  notify: () => void
+} {
+  const calls = {
+    openTab: [] as string[],
+    toggles: 0,
+    expanded: false,
+    activeKind: null as string | null
+  }
+  const listeners = new Set<() => void>()
+  const adapter = {
+    isExpanded: () => calls.expanded,
+    activeKind: () => calls.activeKind,
+    openTab: (kind: string) => {
+      calls.openTab.push(kind)
+      calls.expanded = true
+      calls.activeKind = kind
+    },
+    toggleExpanded: () => {
+      calls.toggles += 1
+      calls.expanded = !calls.expanded
+      if (!calls.expanded) calls.activeKind = null
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
+  }
+  return { adapter, calls, notify: () => { for (const l of [...listeners]) l() } }
+}
+
+// ── sidebarRightTabs / sidebarRight ─────────────────────────────────────────
+
+test('注册一个 tab 能查出来，撤销后查不到', () => {
+  const service = createDshSidebarRight()
+  const before = service.version()
+  const dispose = service.register({
+    id: 'dsh-plugin-wallpaper-engine/library',
+    kind: 'wallpaper-library',
+    keepMounted: true,
+    title: () => '壁纸'
+  })
+  assert.equal(service.listTabs().length, 1)
+  assert.equal(service.listTabs()[0]?.kind, 'wallpaper-library')
+  assert.ok(service.version() > before, '注册后版本号要变')
+  dispose()
+  assert.equal(service.listTabs().length, 0)
+  // 幂等：再撤一次不出错，也不会多减一条。
+  dispose()
+  assert.equal(service.listTabs().length, 0)
+})
+
+test('同 id 重复注册当场抛（不静默覆盖）', () => {
+  const service = createDshSidebarRight()
+  service.register({ id: 'a/library', kind: 'lib' })
+  assert.throws(() => service.register({ id: 'a/library', kind: 'lib2' }), /已经注册过了/)
+})
+
+test('缺 id / kind 的 spec 当场抛', () => {
+  const service = createDshSidebarRight()
+  assert.throws(() => service.register({ id: '', kind: 'x' }), /spec\.id/)
+  assert.throws(() => service.register({ id: 'a', kind: '' }), /spec\.kind/)
+})
+
+test('UI 未就位时 openTab 不假装成功，绑上 UI 后补做一次', () => {
+  const service = createDshSidebarRight()
+  assert.equal(service.openTab('wallpaper-library'), false)
+  assert.equal(service.isExpanded(), false)
+  const { adapter, calls } = fakeAdapter()
+  const unbind = service.bindAdapter(adapter)
+  assert.deepEqual(calls.openTab, ['wallpaper-library'], '挂上 UI 那一刻要把攒下的请求补做')
+  unbind()
+  assert.equal(service.isExpanded(), false, '解绑后不再假装知道自己展开着')
+})
+
+test('isExpanded / active 跟着 UI 走', () => {
+  const service = createDshSidebarRight()
+  service.register({ id: 'we/library', kind: 'wallpaper-library', title: () => '壁纸' })
+  const { adapter, calls } = fakeAdapter()
+  service.bindAdapter(adapter)
+  assert.equal(service.isExpanded(), false)
+  assert.equal(service.active(), null)
+  calls.expanded = true
+  calls.activeKind = 'wallpaper-library'
+  assert.equal(service.isExpanded(), true)
+  assert.equal(service.active()?.id, 'we/library')
+  // 激活的是别的（内置）tab 时，active 不冒充插件 tab
+  calls.activeKind = null
+  assert.equal(service.active(), null)
+})
+
+test('撤掉正显示的那个 tab 会收起面板（不留空白）', () => {
+  const service = createDshSidebarRight()
+  const dispose = service.register({ id: 'we/library', kind: 'wallpaper-library' })
+  const { adapter, calls } = fakeAdapter()
+  service.bindAdapter(adapter)
+  service.openTab('wallpaper-library')
+  assert.equal(calls.toggles, 0)
+  dispose()
+  assert.equal(calls.toggles, 1, '当前正显示它 ⇒ 收起')
+})
+
+test('UI 侧变化会通知插件的订阅者', () => {
+  const service = createDshSidebarRight()
+  let notified = 0
+  service.subscribe(() => {
+    notified += 1
+  })
+  const { adapter, notify } = fakeAdapter()
+  service.bindAdapter(adapter)
+  const baseline = notified
+  notify()
+  assert.ok(notified > baseline, 'UI 自己的变化（切 tab / 收起）要能让插件知道')
+})
+
+// ── shortcuts ───────────────────────────────────────────────────────────────
+
+test('修饰键逐项比对：primary 在 Windows 是 Ctrl', () => {
+  const binding = { code: 'KeyW', modifiers: ['primary', 'alt'] }
+  assert.equal(
+    shortcutMatches(binding, { code: 'KeyW', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }),
+    true
+  )
+  assert.equal(
+    shortcutMatches(binding, { code: 'KeyW', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }),
+    false,
+    '少一个 alt 不算命中'
+  )
+  assert.equal(
+    shortcutMatches(binding, { code: 'KeyW', ctrlKey: true, metaKey: false, altKey: true, shiftKey: true }),
+    false,
+    '多一个 shift 不算命中'
+  )
+})
+
+test('注册的键位按下 → run 被调用并返回 handled', () => {
+  const service = createDshShortcuts()
+  let ran = 0
+  const dispose = service.register({
+    id: 'wallpaper.sidebar.toggle',
+    label: () => '壁纸侧栏（呼出 / 关闭）',
+    defaults: { 'desktop:windows': { code: 'KeyW', modifiers: ['primary', 'alt'] } },
+    regions: ['page', 'editable', 'terminal'],
+    resolve: () => ({ status: 'handled', run: () => { ran += 1 } })
+  })
+  const event = { code: 'KeyW', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }
+  assert.equal(service.handleKey(event, { editable: false }), true)
+  assert.equal(ran, 1)
+  dispose()
+  assert.equal(service.handleKey(event, { editable: false }), false, '撤销后不再拦按键')
+})
+
+test('resolve 说 pass 就不拦（不吞按键）', () => {
+  const service = createDshShortcuts()
+  service.register({
+    id: 'x.pass',
+    defaults: { 'desktop:windows': { code: 'KeyB', modifiers: ['primary', 'alt'] } },
+    resolve: () => ({ status: 'pass' })
+  })
+  assert.equal(
+    service.handleKey({ code: 'KeyB', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }, { editable: false }),
+    false
+  )
+})
+
+test('没声明 editable 的键位不许在输入框里抢键', () => {
+  const service = createDshShortcuts()
+  let ran = 0
+  service.register({
+    id: 'x.page-only',
+    defaults: { 'desktop:windows': { code: 'KeyK', modifiers: ['primary'] } },
+    regions: ['page'],
+    resolve: () => ({ status: 'handled', run: () => { ran += 1 } })
+  })
+  const event = { code: 'KeyK', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false }
+  assert.equal(service.handleKey(event, { editable: true }), false)
+  assert.equal(ran, 0)
+  assert.equal(service.handleKey(event, { editable: false }), true)
+  assert.equal(ran, 1)
+})
+
+test('没给当前平台档则不响应', () => {
+  const service = createDshShortcuts()
+  service.register({
+    id: 'x.mac-only',
+    defaults: { 'desktop:macos': { code: 'KeyW', modifiers: ['primary', 'alt'] } },
+    resolve: () => ({ status: 'handled', run: () => undefined })
+  })
+  assert.equal(
+    service.handleKey({ code: 'KeyW', ctrlKey: true, metaKey: false, altKey: true, shiftKey: false }, { editable: false }),
+    false
+  )
+})
+
+test('重复 id 的键位注册当场抛', () => {
+  const service = createDshShortcuts()
+  service.register({ id: 'dup', defaults: {} })
+  assert.throws(() => service.register({ id: 'dup', defaults: {} }), /已经注册过了/)
+})
+
+async function main(): Promise<void> {
+  let failed = 0
+  for (const [name, run] of tests) {
+    try {
+      await run()
+      console.log(`ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`FAIL ${name}`)
+      console.error(error instanceof Error ? error.stack ?? error.message : String(error))
+    }
+  }
+  console.log(`\n${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exitCode = 1
+}
+
+void main()

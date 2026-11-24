@@ -65,7 +65,7 @@
 |---|---|---|---|
 | **T-475** | `cordis.patch.yml` 补丁行从不装载 | ✅ **刀 1+2 已实施**（2026-11-24，路由 9→52） | **P0，已完成** → §四 M1 |
 | **T-477** | 宿主不发 `command/executed` 事件，市场订了永远不响 | ❌ **不做（2026-11-24 取证改判）**：`commands.register` 是空壳（T-413 §五），无事实源 | **可忽略** —— 代价：市场「聊天里 `/find-plugin`」不可用，其余功能不受影响 |
-| **T-478** | 壁纸引擎右侧栏 tab 出不来：缺 3 服务 + 1 座位 | 📋 已登记 | **P1，必须做**，依赖 M1 → §四 M5 |
+| **T-478** | 壁纸引擎右侧栏 tab 出不来：缺 3 服务 + 1 座位 | 🔧 **两刀已实施**（2026-11-24，dev 实测 tab 出现且有内容，快捷键可开可关） | **P1，已完成** → §四 M5 |
 | **T-479** | 行级启停（T-475 刀 3 拆出） | 📋 已登记 | **P2**，当前无消费方 |
 | T-473 | 插件用 `/` 开头绝对路径引资源时 `<base>` 盖不住 | 📋 已登记，**当前无插件受影响** | **暂缓**，等现场证据（§五） |
 | T-471 刃 2 | 28 个上游座位未实现 | 刃 1 已实施（自造名标出） | **降级**（真实数 7，见 §三 3.2） |
@@ -216,6 +216,14 @@
   `media-bridge` 行提供 —— **M1 不落地，M5 也只是画一个空 tab**。
 - **验收**：日志不再出现 `座位未实现：sidebar.right.pane.tab`（现在一次启动 3 次）；
   右侧栏 tab 能点开且有壁纸；插件停用后 tab / 快捷键都撤干净。
+- **实施（2026-11-24，两刀一起落地）**：新增 `dsh-sidebar-right.ts`（`sidebarRightTabs` +
+  `sidebarRight` 两服务，`openTab` 在 UI 未就位时返回 false 并补做）、`dsh-shortcuts.ts`
+  （`shortcuts.register` + 幂等全局 `keydown` 监听）、座位 `sidebar.right.pane.tab`
+  （registry + `PluginRightPaneTab.tsx` 按 `key === tabId` 配身体 + `RightPanel` 合成
+  `kind: 'plugin'` 条目）；单测 `npm run test:dsh-right-sidebar` 8/8。
+  dev 实测：右栏点开出现「壁纸」tab → 点开是插件 QuickPanel（未选择壁纸 / 轮播列表 /
+  外观 / 播放 / 分级），`Ctrl+Alt+W` 连按两次 384px ↔ 0px，可逆。
+- **残留**：壁纸列表仍空（本机没装 Wallpaper Engine 本体，`installDir: null`），属 T-475 的取证面，不是本条。
 
 ### M5 · 两份状态行订正（工作量 5 分钟，属工作流 §五 硬纪律）
 

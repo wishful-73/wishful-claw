@@ -52,7 +52,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'shell.overlay',
     'sidebar',
     'sidebar.footer',
-    'sidebar.item'
+    'sidebar.item',
+    // T-478：壁纸引擎的右侧栏 tab 身体 —— 服务给 tab 类型，座位给身体，靠 `key` 配对。
+    'sidebar.right.pane.tab'
   ])
   assert.equal(SLOTS.sidebar.kind, 'single')
   // T-441：dsh 的 `sidebar.panellist` 是「侧栏里的面板项列表」，不是整块侧栏。
@@ -79,6 +81,9 @@ test('座位都在表里，且 kind 与单据一致', () => {
   // T-431：`settings.general.item` 已从座位表撤掉（设置→外观不再承载插件行），
   // 它不能再悄悄回来 —— 回来的话同一批开关又会分居两处。
   assert.equal(Object.prototype.hasOwnProperty.call(SLOTS, 'settings.general.item'), false)
+  // T-478：右侧栏 tab 座位是 list（一个 tab 一条），dsh 名同名。
+  assert.equal(SLOTS['sidebar.right.pane.tab'].kind, 'list')
+  assert.equal(SLOTS['sidebar.right.pane.tab'].dsh, 'sidebar.right.pane.tab')
 })
 
 test('空座没有任何条目（Outlet 据此渲染 null，不留占位）', () => {

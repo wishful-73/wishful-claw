@@ -238,7 +238,9 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
     'shell.overlay',
     'sidebar',
     'sidebar.footer.action',
-    'sidebar.panellist'
+    'sidebar.panellist',
+    // T-478：壁纸引擎的右侧栏 tab 座位（座位给身体，服务给 tab 类型）。
+    'sidebar.right.pane.tab'
   ])
   // T-391 刀 2：市场插件真写的三个座位名都能落到我们的座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.left'), 'composer.input.left')

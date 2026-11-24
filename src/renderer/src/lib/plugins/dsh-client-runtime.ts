@@ -48,6 +48,8 @@ import {
 import { createDshUiConversation } from './dsh-ui-conversation'
 import { createDshConfigForms, type DshConfigFormsService } from './dsh-config-forms'
 import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
+import { sharedDshSidebarRight, type DshSidebarRightTabSpec } from './dsh-sidebar-right'
+import { sharedDshShortcuts } from './dsh-shortcuts'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -238,6 +240,42 @@ export function sharedDshRemote(): DshRemoteService {
 }
 
 /**
+ * T-478：`sidebarRightTabs` 面 —— 只给注册面。
+ *
+ * 与 `sidebarRight` 共用同一个底层实例（注册的 tab 即控制器要找的那一个），但**分成两个名字**
+ * 递给插件：壁纸引擎分别 `ctx.get('sidebarRightTabs')` 和 `ctx.get('sidebarRight')`，
+ * 合成一个对象也能跑，但「拿注册面当控制器用」的误用在这里就不会发生。
+ */
+let sidebarRightTabsFace: Record<string, unknown> | null = null
+let sidebarRightFace: Record<string, unknown> | null = null
+
+export function sharedDshSidebarRightTabsFace(): Record<string, unknown> {
+  if (sidebarRightTabsFace === null) {
+    const service = sharedDshSidebarRight()
+    sidebarRightTabsFace = {
+      register: (spec: DshSidebarRightTabSpec) => service.register(spec),
+      listTabs: () => service.listTabs()
+    }
+  }
+  return sidebarRightTabsFace
+}
+
+export function sharedDshSidebarRightFace(): Record<string, unknown> {
+  if (sidebarRightFace === null) {
+    const service = sharedDshSidebarRight()
+    sidebarRightFace = {
+      isExpanded: () => service.isExpanded(),
+      active: () => service.active(),
+      openTab: (kind: string) => service.openTab(kind),
+      closeTab: (kind: string) => service.closeTab(kind),
+      toggleExpanded: () => service.toggleExpanded(),
+      subscribe: (listener: () => void) => service.subscribe(listener)
+    }
+  }
+  return sidebarRightFace
+}
+
+/**
  * `ctx` 服务表 —— 市场类插件能拿到的那几项。
  *
  * 只有 `locale` / `remote` / `sessions`：`slots` 是**座位**不是服务，由 `client-host` 单独递；
@@ -275,6 +313,11 @@ export function sharedDshServices(): Record<string, unknown> {
     configForms: sharedDshConfigForms(),
     // T-430：主题的服务面（getTheme / setTheme / exportInspectTokens），座位面是同一个对象上的 overrideTokens。
     theme: sharedDshTheme(),
+    // T-478：右侧栏的 tab 类型注册表与控制器（两个名字、同一个底层实例）。
+    sidebarRightTabs: sharedDshSidebarRightTabsFace(),
+    sidebarRight: sharedDshSidebarRightFace(),
+    // T-478：全局键位注册表（真监听在 `installDshShortcutListener`）。
+    shortcuts: sharedDshShortcuts(),
     ...(sessions === null ? {} : { sessions })
   }
 }

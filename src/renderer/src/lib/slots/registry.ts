@@ -128,6 +128,18 @@ export const SLOTS = {
     description: '左侧栏面板项（插件图标 + 主区面板入口）'
   },
   /**
+   * T-478：右侧栏里插件 tab 的**身体**（插件注册的 tab 类型在 `sidebarRightTabs` 服务上）。
+   *
+   * 两段注册各管一半：服务给 tab 类型（标题 / 图标 / 排序），这一座给内容组件，
+   * 靠 `key` 与 tab 的 `id` 配对（壁纸引擎：`key: 'dsh-plugin-wallpaper-engine/library'`）。
+   * 由 `RightPanel` 渲染 —— 激活哪个插件 tab 就画哪一条。
+   */
+  'sidebar.right.pane.tab': {
+    kind: 'list',
+    dsh: 'sidebar.right.pane.tab',
+    description: '右侧栏插件 tab 的内容'
+  },
+  /**
    * T-441：主区面板（dsh 的 `main`）。
    *
    * dsh 的 `main` 是「按 key 选一个显示」：会话自己是 `key: 'conversation'`，

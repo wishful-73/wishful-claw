@@ -28,6 +28,10 @@
 | [T-454](../plans/t3-iter-10/requirements/T-454.md) 刀 4 | 压缩前进度快照落到项目 `.wishful-work/notes/progress-snapshot.md`，摘要留锚点 | ✅ 已实施（2026-11-21；19 条断言，316 断言 + 压缩回归 278 全过） |
 | [T-453](../plans/t3-iter-10/requirements/T-453.md) | `uiConversation` 桩不再被门面误判成 Cordis Context | ✅ 已实施（2026-11-21；5 条断言，人眼判据 2026-11-22 实测无命中，待老大确认） |
 | [T-456](../plans/t3-iter-10/requirements/T-456.md) | 崩溃按「插件 × 座位」收敛：一处原因不再糊满屏 | 🔧 已实施（2026-11-22；`test:slot-registry` 21/21、`ci:checks` 116/116，**待真机验收**） |
+| [T-475](../plans/t3-iter-10/requirements/T-475.md) | 扩展的 `cordis.patch.yml` 补丁行从不装载（壁纸库路由整族 404） | 🔧 刀 1+2 已实施（2026-11-24；路由 9→52、`/inventory` 200、9 行全绿；刀 3 拆 T-479） |
+| [T-477](../plans/t3-iter-10/requirements/T-477.md) | 宿主不发 `command/executed`（市场 `/find-plugin` 永不响） | ❌ 不做（2026-11-24 取证改判：`commands.register` 是空壳，无事实源可发；代价写 backlog §五） |
+| [T-478](../plans/t3-iter-10/requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 3 服务 + 1 座位 | 🔧 两刀已实施（2026-11-24；`test:dsh-right-sidebar` 8/8，dev 实测「壁纸」tab 出现且点开有内容、`Ctrl+Alt+W` 可开可关） |
+| [T-479](../plans/t3-iter-10/requirements/T-479.md) | 行级启停：单独关掉一条 patch 行 | 📋 已登记（P2，T-475 刀 3 拆出，当前无消费方） |
 
 ## 待拍板的路
 

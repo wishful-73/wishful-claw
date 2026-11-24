@@ -41,7 +41,7 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 14 | [**T-470**](requirements/T-470.md) | `--dsw-*` 令牌按「上游定义 + 插件实际引用」补：22 条 / 120 次引用，定义数 70 → 92 | 🔧 已实施，待真机验收 |
 | 15 | [**T-471**](requirements/T-471.md) | 座位名对齐：标出自造名 `conversation`（刀 1 已实施）；**刃 2 取证的 28 个已降级** —— 旧探针用 `includes` 子串匹配，运行时日志实测真实缺口只有 **7 个**（见 `ledger.md` §3.2） | 🔧 刀 1 已实施；刃 2 改为「按日志逐条补」 |
 | 16 | [**T-472**](requirements/T-472.md) | 插件里的图全是破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到 Vite/`tauri.localhost` 静态兜底（200 `text/html`）；宿主 `PluginHttpResponse.body` 只收 string，二进制也会坏；合成 `res` 不是流，`pipe()` 当场炸 | 🔧 4.1 + 4.2 已实施；11-24 修掉「口令前缀打瘫市场」的回归（出口改只读），dev 复验通过；正式包待出包复核 |
-| 17 | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin） | 📋 已登记，等现场证据（当前无插件受影响） |
+| 17 | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin） | ✅ 按丙落地（2026-11-24）：口径写进 `dsh-plugin-api.md` §八 第 8 条，运行时代码不动 |
 | 18 | [**T-474**](requirements/T-474.md) | 壁纸引擎设置面板永远「宿主不可达」：插件把合成 `req` 当 Node `IncomingMessage` 用（`req.on is not a function`） | 🔧 已实施（`c33ef0b`），单测 12/12，`GET /settings` 500 → 200，待真机点一次 |
 | 19 | [**T-475**](requirements/T-475.md) | 扩展的 `cordis.patch.yml` 补丁行**从不装载** ⇒ 子包 8 行的路由/界面整族缺失（壁纸库 `/inventory`、`/media`、`/preview`、字体集… 全 404） | 🔧 刀 1+2 已实施（2026-11-24）：路由 **9 → 52**，9 行全绿，`/inventory` 200；刀 3 拆 T-479 |
 | 20 | [**T-476**](requirements/T-476.md) | 插件 HTTP 出口的 404/405 缺 CORS 头 ⇒ 跨源失败一律报 `Failed to fetch`，真答案（「没有插件认领」）被吃掉 | 🔧 已实施（`f5b6e80`），dev 重启后实测 404/405 + CORS 头均在 |

@@ -125,7 +125,7 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | v | [**T-471**](requirements/T-471.md) | 座位名 1 个自造（`conversation`）；上游 `conversation.*` 52 个我们只覆盖 3 个 | `lib/slots/registry.ts`、`lib/slots/dsh-slot-names.ts` | 🔧 刀 1 已实施；刃 2（按需补座位）待定范围 |
 | w | [**T-472**](requirements/T-472.md) | 插件里的图/视频全破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到页面 origin 的静态兜底（Vite / `tauri.localhost`，200 `text/html`）；`PluginHttpResponse.body` 只收 string，二进制也过不去；合成 `res` 不是流 | `sidecar/runtime/plugin-http-server.mjs`、`lib/extensions/client-plugin-boot.ts`、`extensions/extension-http.ts`、`extensions/extension-js-handlers.ts`、`lib/extensions/client-plugin-routes.ts` | ✅ 已实施（4.1 二进制通道 + 4.2 本机出口/<base> + 真 Writable，10/10 单测）；dev 看板 25/25 封面有像素 |
 | x | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin）；真解要页面同源 | ——（等现场证据再选方案） | 📋 已登记 |
-
+| y | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个客户端事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN） | `lib/extensions/client-events.ts:16`、`lib/extensions/guard.ts:353`、`dshmarket/client/client.js:25497` | 📋 已登记（发事件点待取证） |
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。
 > b（微信重复投递）与 d（插件压缩会话）已出局，见 §一。
@@ -192,3 +192,10 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
   两条路都在插件自己的代码与 registry 数据里，我们改不了；错位只在「仓库名 ≠ npm 包名」，属于插件/市场登记不规范。
   可行的用户侧绕法（未验证）：把 profile `extensions/package.json` 里那条依赖改成 git spec（`github:elysia395/dsh-wallpaper-engine`），
   让 `repoOfTarget` 命中 —— 但要走一次 `pnpm install`，不建议代做。
+- **「座位缺口 32 个」是假账（2026-11-24）**：`probe-slot-demand.mjs` 用 `text.includes()` 匹座位名，
+  `root` 命中 `data-dsh-market-root` / `rootRef` / CSS 类名。真缺口以运行时日志
+  `[dsh-slots] 座位未实现：X（Y 要它）` 为准 —— 实测 **7 个**（市场 6 + 壁纸引擎 1）。该探针已标弃用。
+- **补丁分母（2026-11-24）**：已装插件共 **23 条** `cordis.patch.yml` 行，其中壁纸引擎 **17 条**
+  （9 个 patch 文件 / 8 个子包）；我们装载 **0 条**。`node .wishful-work/notes/probe-patch-rows.mjs` 可重跑。
+- **两份停用账并存（待观察）**：市场把停用记录写进 `extensions/cordis.patch.yml`（4 条 `disabled: true`），
+  我们又有一本 `extensions.json.enabled`。目前两边结果一致（T-461 修完后由宿主落盘），但谁是真源没写死。

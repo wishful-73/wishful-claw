@@ -5,6 +5,9 @@
 > 日期：2026-11-20 →｜新增需求从 **T-452** 起
 >
 > **目录**：一、为何开这一轮｜二、刀序｜三、移交欠账清单｜四、范围边界｜五、门禁基线
+>
+> **📊 总账在 [`ledger.md`](ledger.md)**（2026-11-24 立）：一页看清「做了什么 / 没做什么 / 必须做还是可忽略」，
+> 每个数字都跟着产生它的命令。**排刀前先看总账，别再从单据里一条条翻。**
 
 ## 一、为何开这一轮
 
@@ -36,12 +39,13 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 12 | [**T-468**](requirements/T-468.md) | 插件读不到宿主的模型列表（`llm` / `agentDefaultModel` 一个都没给） ⇒ 挂 vendor `LlmRuntime` + 宿主 adapter | 🔧 已实施，待真机验收 |
 | 13 | [**T-469**](requirements/T-469.md) | 上游 `deepseek-harness` 源码基线：更新到 `dsh-v0.2.3-alpha.2`，把「对着谁做客户端」写成 [`docs/upstream-baseline.md`](../../../docs/upstream-baseline.md) + 4 个可重跑探针 | ✅ 已实施（2026-11-23） |
 | 14 | [**T-470**](requirements/T-470.md) | `--dsw-*` 令牌按「上游定义 + 插件实际引用」补：22 条 / 120 次引用，定义数 70 → 92 | 🔧 已实施，待真机验收 |
-| 15 | [**T-471**](requirements/T-471.md) | 座位名对齐：标出自造名 `conversation`（刀 1 已实施）；刃 2 取证完成 —— 28 个上游座位被插件引用而我们没实现，但 24 个都落在「已知不支持」的 composer-plus 上，只剩 dshmarket 的 4 个值得下一轮补 | 🔧 刀 1 已实施，刃 2 取证完成 |
+| 15 | [**T-471**](requirements/T-471.md) | 座位名对齐：标出自造名 `conversation`（刀 1 已实施）；**刃 2 取证的 28 个已降级** —— 旧探针用 `includes` 子串匹配，运行时日志实测真实缺口只有 **7 个**（见 `ledger.md` §3.2） | 🔧 刀 1 已实施；刃 2 改为「按日志逐条补」 |
 | 16 | [**T-472**](requirements/T-472.md) | 插件里的图全是破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到 Vite/`tauri.localhost` 静态兜底（200 `text/html`）；宿主 `PluginHttpResponse.body` 只收 string，二进制也会坏；合成 `res` 不是流，`pipe()` 当场炸 | 🔧 4.1 + 4.2 已实施；11-24 修掉「口令前缀打瘫市场」的回归（出口改只读），dev 复验通过；正式包待出包复核 |
 | 17 | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin） | 📋 已登记，等现场证据（当前无插件受影响） |
 | 18 | [**T-474**](requirements/T-474.md) | 壁纸引擎设置面板永远「宿主不可达」：插件把合成 `req` 当 Node `IncomingMessage` 用（`req.on is not a function`） | 🔧 已实施（`c33ef0b`），单测 12/12，`GET /settings` 500 → 200，待真机点一次 |
 | 19 | [**T-475**](requirements/T-475.md) | 扩展的 `cordis.patch.yml` 补丁行**从不装载** ⇒ 子包 8 行的路由/界面整族缺失（壁纸库 `/inventory`、`/media`、`/preview`、字体集… 全 404） | 📋 已登记，建议拆三刀（底座，动 loader 契约） |
-| 20 | [**T-476**](requirements/T-476.md) | 插件 HTTP 出口的 404/405 缺 CORS 头 ⇒ 跨源失败一律报 `Failed to fetch`，真答案（「没有插件认领」）被吃掉 | 🔧 已实施（`f5b6e80`），待重启 dev 复核 |
+| 20 | [**T-476**](requirements/T-476.md) | 插件 HTTP 出口的 404/405 缺 CORS 头 ⇒ 跨源失败一律报 `Failed to fetch`，真答案（「没有插件认领」）被吃掉 | 🔧 已实施（`f5b6e80`），dev 重启后实测 404/405 + CORS 头均在 |
+| 21 | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN），`/find-plugin` 执行后界面不动 | 📋 已登记，待取证「命令执行收口点」 |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），

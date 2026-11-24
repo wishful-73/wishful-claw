@@ -39,6 +39,9 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 15 | [**T-471**](requirements/T-471.md) | 座位名对齐：标出自造名 `conversation`（刀 1 已实施）；刃 2 取证完成 —— 28 个上游座位被插件引用而我们没实现，但 24 个都落在「已知不支持」的 composer-plus 上，只剩 dshmarket 的 4 个值得下一轮补 | 🔧 刀 1 已实施，刃 2 取证完成 |
 | 16 | [**T-472**](requirements/T-472.md) | 插件里的图全是破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到 Vite/`tauri.localhost` 静态兜底（200 `text/html`）；宿主 `PluginHttpResponse.body` 只收 string，二进制也会坏；合成 `res` 不是流，`pipe()` 当场炸 | 🔧 4.1 + 4.2 已实施；11-24 修掉「口令前缀打瘫市场」的回归（出口改只读），dev 复验通过；正式包待出包复核 |
 | 17 | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin） | 📋 已登记，等现场证据（当前无插件受影响） |
+| 18 | [**T-474**](requirements/T-474.md) | 壁纸引擎设置面板永远「宿主不可达」：插件把合成 `req` 当 Node `IncomingMessage` 用（`req.on is not a function`） | 🔧 已实施（`c33ef0b`），单测 12/12，`GET /settings` 500 → 200，待真机点一次 |
+| 19 | [**T-475**](requirements/T-475.md) | 扩展的 `cordis.patch.yml` 补丁行**从不装载** ⇒ 子包 8 行的路由/界面整族缺失（壁纸库 `/inventory`、`/media`、`/preview`、字体集… 全 404） | 📋 已登记，建议拆三刀（底座，动 loader 契约） |
+| 20 | [**T-476**](requirements/T-476.md) | 插件 HTTP 出口的 404/405 缺 CORS 头 ⇒ 跨源失败一律报 `Failed to fetch`，真答案（「没有插件认领」）被吃掉 | 🔧 已实施（`f5b6e80`），待重启 dev 复核 |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），

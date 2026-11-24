@@ -184,3 +184,11 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
   而 `dsh-fs` 这些是 Cordis 插件，走的是 `ExtensionManifestNormalizer`（那里 kind 允许 `cordis`）。
   两份判据不一致是**有意的**（两套 schema 各守各的），后果仅是每个 dsh 插件少一条 `assets` 声明 ——
   它们本来不走 native 资产管线，功能无损。代价是每次启动打两条 warn，**算噪音，未列入待办**。
+- **市场「主题」点「使用」报 `not an installed theme` 是市场侧的判据缺陷，不是我们宿主**（2026-11-24 取证）：
+  `dshmarket/lib/routes.js:4900` 判的是 `installed[name] && themeNames.has(name)`；
+  `themeNames`（`lib/themes.js:96-150`）一是拿 registry 的 `entry.name`，二是拿**已装 spec 的 repo 身份**（`repoOfTarget(spec)`）。
+  现场：registry 里这条叫 **`dsh-wallpaper-engine`**（同名的仓库还有 3 个），而 npm 包名是 **`dsh-plugin-wallpaper-engine`**，
+  都已装 dependenc 写的是版本号 `1.4.3` ⇒ `repoOfTarget('1.4.3')` 为 `null` ⇒ 两条路都不命中。
+  两条路都在插件自己的代码与 registry 数据里，我们改不了；错位只在「仓库名 ≠ npm 包名」，属于插件/市场登记不规范。
+  可行的用户侧绕法（未验证）：把 profile `extensions/package.json` 里那条依赖改成 git spec（`github:elysia395/dsh-wallpaper-engine`），
+  让 `repoOfTarget` 命中 —— 但要走一次 `pnpm install`，不建议代做。

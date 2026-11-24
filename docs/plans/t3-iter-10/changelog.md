@@ -3,6 +3,52 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 08:5x T-474 / T-476 实施 + T-475 立单：壁纸引擎的两条断链
+
+老大现场：「未检测到 Wallpaper Engine：宿主不可达（请求未完成）」。拆成三条，两条已修，一条立单。
+
+**T-474（`c33ef0b`）· 合成 `req` 不是 Node 的 `IncomingMessage`**
+
+日志实证（`~\.wishful-work-dev\logs\2026-11-24.log` @00:37:13）：
+
+```
+插件路由 /wallpaper-engine/settings 抛错：req.on is not a function
+    at armBodyIdleTimeout (lib/http-lifecycle.js:32) ← readSettingsBody (lib/routes/settings.js:119)
+```
+
+插件用事件派读体（`req.on('data'|'end')`），我们只给了裸对象 + `[Symbol.asyncIterator]`
+（T-435 为 `for await` 那一派加的）。修法：`createRequest()` 改用真 `Readable` + `Object.assign`
+（事件与迭代器两套面一次覆盖），返回 `{ req, feed }`，handler 同步段跑完再**同步** `feed()`
+（推迟到 `setImmediate` 会输给 `Promise.race`，实测取到空体）；等待语义改成「响应没写完就等它」，
+不再只在 `pipeStarted()` 时等 —— 回调式插件（`req.on('end')` 里才 `res.end()`）以前会拿到空体 + 假 200。
+副作用是**不写响应的 handler 现在拿 504 而不是假 200**，这是有意的诚实。
+
+验证：`test:extension-http-timeout` **12/12**（新增「事件派读体」「`await` 后才挂监听」两条）；
+`typecheck:node` / `typecheck:test` 干净；dev 00:45 那轮启动日志无 `req.on` 报错；
+`GET /wallpaper-engine/settings` **500 → 200**（正文含 `{"settings":{"id":"",…}}`）。
+
+**T-476（`f5b6e80`）· 出口的 404/405 缺 CORS 头**
+
+页面里 `fetch('/wallpaper-engine/inventory')` **7 ms 抛 `Failed to fetch`**，
+而 Node 直接打同一端口得到的是清楚的 `404 没有插件认领 …`。差别只在头部：成功分支有
+`access-control-allow-origin: *`，`plain()`（404/405/500）没有 ⇒ 跨源被 WebView 拦掉
+⇒ 插件拿到 `status: 0` ⇒ 面板只能显示「宿主不可达」。真答案被文案吃掉，排查时白走一轮。
+修法：`plain()` 统一补 CORS + `no-store`，405 也走它（保留 `allow: GET, HEAD`）。
+
+**T-475（立单，未实施）· `cordis.patch.yml` 补丁行从不装载**
+
+设置面板通了之后壁纸库依旧空。取证：出口明确回
+`404 {"error":"没有插件认领 /wallpaper-engine/inventory"}`，而该插件当轮只注册了
+**9 条**路由（`/settings`、`/diag`、`/diag-log`、`/client-diag`、`/glass-presets`、`/cache-dir`、
+`/cache-dir/browse`、`/rope-art`）—— 全是**主包裸行**。
+
+`/inventory`、`/media/*`、`/preview/*`、`/scene-frame`、字体集七端点、头像/立绘、
+`/api/local-assets`、关于页两条腿、媒体状态族，全在 `cordis.patch.yml` 的 **8 个补丁行**
+（about-notice / mascot-avatar / media-bridge / pet-link / fx / parallax / fonts / glass）里。
+而全仓 `src/` grep `cordis.patch` **零命中** —— 我们从不装载补丁行，子包行既不起、也不报错。
+这是插件生态的地基，动的是 loader 契约（行表真源 / 装载时机 / 行级启停 / 客户端半边），
+已按三刀写进 [T-475](requirements/T-475.md)，等老大排期。
+
 ## 08:2x T-472 回归修复：口令前缀把市场打瘫，改成只读出口
 
 老大原话：「在 dev 上安装了一个主题，然后显示安装失败」。查下来不是主题的问题，

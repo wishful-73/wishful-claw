@@ -230,12 +230,29 @@ M3 的探针跑出可信分母后，这一节改写成单（2026-11-24）：日�
 市场满足不了就还得留着自研插件管理页。当天核查（写进 T-481 §一）：
 
 - 市场侧只能装 **npm 包名 / GitHub 仓库**（`.dsh-market/lib/sources.js`）—— 本地目录装不了；
-- 宿主这一半是通的：`parseInstallSpec` 认**绝对路径**（`kind:'path'`），`extension:install-from-folder`
-  → `install-runner`（pnpm + 投影）齐活；
+- 宿主这一半**看着**是通的（原文：`parseInstallSpec` 认**绝对路径**（`kind:'path'`），
+  `extension:install-from-folder` → `install-runner`（pnpm + 投影）齐活）—— 2026-11-24 实测订正：
+  只通到 spec 解析，收尾写清单对 path 型是坏的，见 M4.6；
 - 断在最后一厘米：这个入口只挂在**人手按钮**上（`ExtensionPanel.tsx:262` 弹选目录），
   agent 侧**没有任何工具**能触发安装 —— `use_capability` 能调的 extension-tool 全都要求插件已装好在跑。
 
 → 这就是 T-480 的「刀 0」：**T-481 不通，自研插件页不能整页退役**。
+
+### M4.6 · 本地目录装插件一直是坏的 → **[T-482](requirements/T-482.md)**（P1，已实施）
+
+T-481 刀 2 真机实测时撞出来，不是推演：
+
+- `npm install <本地目录>` 默认只建**符号链接**（npm 11 实测 `isSymbolicLink=true`），
+  而收尾 `packageSegments()` 只认 `Dirent.isDirectory()` ⇒ 认为 `node_modules` 是空的
+  ⇒「装完了但找不到唯一的目标包」⇒ 回滚 ⇒ **设置页「从文件夹安装」从来没能装成过**。
+- 修完第一处又撞第二处：纯 host 半插件（只有 `entry`，没有 `dshClientEntry` / `dshBundle`）
+  在清单归一化处被判空壳 ⇒ 列表里静默消失、`extension:remove` 回
+  `extension must define at least one tool or view`（删不掉）。判据改成认安装器写的 `source.kind`。
+
+两处都修完的 dev 实测：装 `.wishful-work/tmp/wishful-probe-echo` → `done / enabled / reloaded /
+tools:["probe_echo"]`；`extension:remove` → `{"success":true}`，四处痕迹全清。
+
+> 订正 M4.5 里那句「宿主这一半是通的」—— 只通到 `parseInstallSpec`，收尾那一步是坏的。
 
 ### M5 · T-478 壁纸引擎侧栏链路（P1，工作量中，必须排 M1 之后）
 

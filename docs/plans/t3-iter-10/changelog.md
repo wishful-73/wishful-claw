@@ -3,6 +3,39 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 11:0x T-481 刀 2 + T-482：agent 能装插件了，而「从文件夹安装」原来是坏的
+
+**T-481 刀 2**（`bf1a323`）：`ExtensionInstall` 工具 + `extension:install` 反向通道 +
+`extension-js/install-sync`（装 → 启用 → 重载，等到底）。编排抽到 `extension-install-sync.ts`，
+配 10 条单测（全假 deps，真 npm 一次不跑）。
+
+三处只有真机能抓到、单测抓不到的漏：
+
+1. **provider 没进 `ToolModule.cs` 的注册表** —— 类写完了，`tool/list` 里没有。教训：新增 provider
+   必须同时改 `ToolModule.cs`、`ChannelToolVisibilityRegressionTests/Program.cs`、
+   `ProviderHeaderRegressionTests/VisibilitySnapshotDump.cs`（`check-provider-parity` 会拦）。
+2. **新工具缺中文标签** —— `test:tool-labels-coverage` 拦下，补 `ExtensionInstall: 安装插件`。
+3. **本地目录装不上（立 T-482）** —— 见下。
+
+**T-482**：`npm install <本地目录>` 只建符号链接，而收尾 `packageSegments()` 只认
+`Dirent.isDirectory()` ⇒ 认为 `node_modules` 空 ⇒「装好了但写不进扩展清单」⇒ 回滚。
+**设置页「从文件夹安装」从来没能装成过**，只是这个错落在安装广播里、按钮只看进度，没人发现。
+
+修法：`path` 型补 `--install-links`（复制进来，不是引用用户目录）；条目判定跟随链接看真实类型
+（`statSync`），顺带支持 `@scope` 下钻。修完又撞第二处：纯 host 半插件被判空壳
+（`extension must define at least one tool or view`）⇒ 列表静默消失、卸载删不掉 ⇒
+判据改成认安装器写的 `source.kind`（**不**放宽到 entry，否则拆了 S-240 的守卫）。
+
+dev 真机（2026-11-24）：装 `.wishful-work/tmp/wishful-probe-echo` →
+`{phase: done, enabled: true, reloaded: true, tools: ["probe_echo"]}`；重启壳后 host 半自动装载；
+`extension:remove` → `{"success":true}`，目录 / 投影 / `extensions.json` / 根 `package.json` 四处全清。
+
+**顺手做的结构事**：`install-runner.ts` 因 T-482 涨到 523 行撞 500 行门禁，按生命周期拆出
+`extension-manifest-writer.ts`（写清单 + profile 投影），install-runner 回到 384 行。
+
+门禁：`npm run ci:checks` **124/124 通过**（基线 117 → 124，新增的两个套件是
+`test:extension-install-sync` 与本轮补的三条用例）。
+
 ## 10:5x T-481 登记：agent 自造插件——市场装不了本地目录，agent 侧也没安装工具
 
 老大 10:44 的取向（「插件页直接走市场全页，但前置是 agent 能自己写插件装给自己用」）当场核查，

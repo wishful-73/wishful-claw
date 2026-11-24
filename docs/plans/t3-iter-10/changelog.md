@@ -3,6 +3,20 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:5x T-481 登记：agent 自造插件——市场装不了本地目录，agent 侧也没安装工具
+
+老大 10:44 的取向（「插件页直接走市场全页，但前置是 agent 能自己写插件装给自己用」）当场核查，
+结论落成 T-481：
+
+- 市场侧 `lib/sources.js` 只认 npm 包名 / GitHub 仓库 —— **本地目录装不了**；
+- 宿主这一半是通的：`parseInstallSpec` 认绝对路径（`kind:'path'`），`extension:install-from-folder`
+  → `install-runner`（pnpm + 投影）全在；
+- 断在最后一厘米：这个入口只挂人手按钮（`ExtensionPanel.tsx:262` 弹选目录），C# 工具集里没有任何
+  一件能触发安装（`use_capability` 的 extension-tool 要求插件**已装好在跑**）。
+
+→ T-480 刀 0 有答案了：T-481 不通，自研插件页不能整页退役。推荐做法写在单内 = 内置「插件工厂」
+插件，注册 `plugin_scaffold` / `plugin_install`，不动 C#。
+
 ## 10:4x T-480 登记：M4 落成单据（5 座位 + 3 服务），前置是 T-464 的取向
 
 `ledger.md` §四 M4 一直是一段散文（「座位 7 个 + 服务 6 个」），没有分母也没有落点。M3 的探针

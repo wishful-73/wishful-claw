@@ -29,7 +29,7 @@
  * 卸载 / 重载时按 id 一把清掉，不留孤儿 handler 指向已 dispose 的容器闭包。
  */
 
-import { Writable } from 'node:stream'
+import { Readable, Writable } from 'node:stream'
 import { logError, logInfo } from '../lib/logger'
 import { stampHostRequest } from './host-request-trust'
 
@@ -53,6 +53,20 @@ export interface PluginHttpRequest {
    * 所以除了这个字段，下面那个 `[Symbol.asyncIterator]` 才是真接口 —— 字段只是诊断方便。
    */
   body?: string
+  /**
+   * T-474：请求体已预读完毕。
+   *
+   * 插件用 `req.complete` / `req.readableEnded` 判「体读完了没」
+   * （`dsh-plugin-wallpaper-engine/lib/http-lifecycle.js` 的 `lingerClose`），
+   * 我们会把体一次性喂完，所以恒 `true`。
+   */
+  complete: boolean
+  /** 真 EventEmitter 面：插件里有 `req.on('data')` / `req.once('end')` 这种写法（T-474）。 */
+  on: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  once: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  off: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  /** 插件放弃请求体时调它（`lingerClose` 的超时兜底）；实现是真 `Readable.destroy()`。 */
+  destroy: (error?: Error) => void
   [Symbol.asyncIterator]: () => AsyncIterator<Buffer>
 }
 
@@ -271,44 +285,89 @@ function createResponse(): {
   return { res, bytes: () => Buffer.concat(chunks), pipeStarted: () => piped, done }
 }
 
+/**
+ * 造合成请求。
+ *
+ * ## 为什么是「真 Readable」而不是一个带 asyncIterator 的裸对象
+ *
+ * T-474：`dsh-plugin-wallpaper-engine` 的 `readSettingsBody()` 是
+ *
+ * ```js
+ * armBodyIdleTimeout(req, ...)   // req.on('data'|'end'|'close')
+ * req.on('data', reader.onData)
+ * req.on('end', () => { ... })
+ * ```
+ *
+ * 它把 `req` 当 Node 的 `IncomingMessage` 用。旧对象只给了 `[Symbol.asyncIterator]`，
+ * 于是第一行就是 `TypeError: req.on is not a function` —— 设置面板因此永远报
+ * 「未检测到 Wallpaper Engine：宿主不可达（请求未完成）」。
+ * 只有 `for await` 和只有 `.on()` 的两类插件都得能跑，而 `Readable` 同时具备两套接口
+ * （事件 + 异步迭代器 + `destroy()` + `readableEnded`），是唯一不用两套实现的选择。
+ *
+ * ## 为什么要单独把 `feed` 拿出来
+ *
+ * 插件的监听是在 handler **同步段**里挂的。如果我们一造完就把体 `push` 进去再 `push(null)`，
+ * 晚挂的监听就再也拿不到 `data` / `end`（流已读完）。所以调用方必须在 handler 返回后
+ * 才调 `feed()`；`Readable` 会把没人读的数据留在缓冲区，晚到的监听照样读得到。
+ */
 function createRequest(
   method: string,
   url: string,
   headers: Record<string, string>,
   body?: string
-): PluginHttpRequest {
+): { req: PluginHttpRequest; feed: () => void } {
   const payload = body === undefined ? '' : body
   const bytes = Buffer.from(payload, 'utf8')
-  return {
+  const stream = new Readable({ read() {} })
+  const req = Object.assign(stream, {
     method: method.toUpperCase(),
     url,
     headers: stampHostRequest({ ...headers, host: '127.0.0.1' }),
     socket: { remoteAddress: '127.0.0.1', remotePort: 0 },
     body: body === undefined ? undefined : payload,
+    complete: true
+  }) as unknown as PluginHttpRequest
+  const feed = (): void => {
     // 只发一块再 done：插件侧要的是「把体读完」，不是真流。
-    async *[Symbol.asyncIterator](): AsyncIterator<Buffer> {
-      if (bytes.length > 0) yield bytes
-    }
+    if (bytes.length > 0) stream.push(bytes)
+    stream.push(null)
   }
+  return { req, feed }
 }
 
 async function runHandler(
   route: PluginHttpRoute,
-  req: PluginHttpRequest,
+  request: { req: PluginHttpRequest; feed: () => void },
   overrideTimeoutMs?: number
 ): Promise<PluginHttpResult> {
-  const { res, bytes, pipeStarted, done } = createResponse()
+  const { req, feed } = request
+  const { res, bytes, done } = createResponse()
   const timeoutMs = overrideTimeoutMs ?? handlerTimeoutMs(req.method)
   let timer: NodeJS.Timeout | undefined
   try {
     const outcome = route.handler(req, res)
-    // 等两手：handler 自己的 Promise，和「已经 pipe 进来的流真的写完」。
-    // 同步 handler 且没 pipe（最常见：`res.end(json)`）一个 tick 都不等 —— 数据已在 chunks 里。
+    // T-474：体在 handler 同步段跑完之后喂。
+    //
+    // 必须**同步**喂，不能推迟到 `setImmediate`：那样 `Promise.race` 会先赢，
+    // 取字节时体还没写进去（单测实测过：body 为 `''`）。
+    // 「`await` 之后才挂监听」的插件也不会漏 —— `Readable` 会把没人读的数据留在缓冲区，
+    // 晚挂上的 `data` / `end` 照样能读到。
+    feed()
+    // 等两手：handler 自己的 Promise，和「响应真的写完」。
+    //
+    // T-474：原来只在「有人 pipe」时才等 finish，靠“同步 handler 已经 res.end 了”
+    // 这个假设短路。回调式插件打破这个假设：`dsh-plugin-wallpaper-engine` 的
+    // `readSettingsBody()` 是在 `req.on('end')` 的回调里才 `res.end()`，handler 本身
+    // **同步返回** —— 于是我们拿着空 body、200 就去回前端，设置面板就是
+    // 「宿主不可达（请求未完成）」。
+    //
+    // 现在按真 HTTP 的语义：响应没写完就等它，由下面的超时兜底。
+    // 反过来说，一个不写响应的 handler 会得到 504 而不是假的 200 —— 这是想要的诚实。
     const pending = (async () => {
       if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
         await (outcome as Promise<unknown>)
       }
-      if (pipeStarted() && !res.finished) {
+      if (!res.finished) {
         const error = await done
         if (error) throw error
       }

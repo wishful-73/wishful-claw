@@ -254,6 +254,74 @@ test('插件 `stream.pipe(res)` 的图片要等流写完才取字节（T-472）'
   }
 })
 
+test('插件用 `req.on(\'data\'|\'end\')` 读体（T-474 壁纸引擎的设置面板）', async () => {
+  const id = 'probe-stream-events'
+  const payload = JSON.stringify({ glassAlpha: 70, 备注: '中文也要原样过去' })
+  let ended = false
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/settings',
+    handler: (req, res) => {
+      // `dsh-plugin-wallpaper-engine/lib/routes/settings.js:119` 就是这样写的：
+      // `armBodyIdleTimeout(req, …)` → `req.on('data', …)` → `req.on('end', …)`。
+      // 旧实现只给了 `[Symbol.asyncIterator]`，这里第一行就是 TypeError。
+      assert.equal(typeof (req as never as { on?: unknown }).on, 'function', '`req.on` 必须存在')
+      assert.equal(req.complete, true)
+      const chunks: Buffer[] = []
+      ;(req as never as Readable).on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+      ;(req as never as Readable).on('end', () => {
+        ended = true
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ got: Buffer.concat(chunks).toString('utf8') }))
+      })
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'PUT',
+      url: '/probe/settings',
+      body: payload
+    })
+    assert.equal(result.status, 200)
+    assert.equal(ended, true, '`end` 必须真的发出来')
+    assert.equal(JSON.parse(result.body).got, payload, '事件方式读到的体必须一字不差')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('handler 在 `await` 之后才挂监听也能拿到体（T-474）', async () => {
+  const id = 'probe-stream-late'
+  const payload = 'late-listener'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/late',
+    handler: async (req, res) => {
+      // 先 await 一拍再挂监听 —— 微任务时机的实现会在这里落空。
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const chunks: Buffer[] = []
+      ;(req as never as Readable).on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+      ;(req as never as Readable).on('end', () => {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(Buffer.concat(chunks).toString('utf8'))
+      })
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'PUT',
+      url: '/probe/late',
+      body: payload
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.body, payload, '晚会听的 `data` + `end` 也必须收到')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

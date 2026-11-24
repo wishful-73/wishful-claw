@@ -3,6 +3,31 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 09:2x 「壁纸引擎还是老样子」→ T-475 升级 P0 + 立 T-478
+
+老大 09:08：「登记成需求文档，现在壁纸引擎还是老样子」。
+
+**先把「老样子」到底哪句取证完**（不是猜，是逐行钉）：
+
+| 证据 | 内容 |
+|---|---|
+| 文案源头 | 插件 `lib/client.js:16502` `weT("未检测到 Wallpaper Engine：{error}", { error: weT(sel.inventory.error) })` —— 面板显示什么完全取决于 `/inventory` 那一跳 |
+| 主包自己就不注册它 | `lib/index.js` 里 `3c-5`/`3c-3d`/`6b`/`6c′`/`6e` 各段全是「已出户 → 子包」；`buildInventory` 只在主包**创建**，注册端在 `lib/subpackage-boot.js:233` `buildInventory: 'apply:buildInventory'`（交给子包） |
+| 补丁文件自述 | 开头原文「This bundle contributes **NINE host rows**」，4 条归主包、5 条归子包（`fx/parallax/fonts/glass/pet-link`），且「子包自己的 patch 只在独立安装时生效」 |
+| 九行全表 | `Select-String "^\s+- id:"` 现读，9 行 id 逐行可复现（`wallpaper-engine` 已装载，其余 8 行全 ❌） |
+| 座位实测 | 日志 `座位未实现：sidebar.right.pane.tab（dsh-plugin-wallpaper-engine 要它）` × **3** |
+
+**结论：设置面板能说话了（T-474/T-476 修的），但说话的内容永远来自一个没启动的子包。**
+
+所以分两单，不是一单拆三份：
+
+- [**T-475**](requirements/T-475.md) 状态升 **P0**：补铁证一/二/三、九行全表、用户视角验收第一条（「不再显示未检测到」）。
+- 新立 [**T-478**](requirements/T-478.md)：客户端侧那一半 —— `sidebarRightTabs` / `sidebarRight` /
+  `shortcuts` 三个服务 + `sidebar.right.pane.tab` 一个座位。风险源与 T-475 不同（渲染层控件 vs
+  宿主 loader 契约），单独立单才能单独回滚；且它必须排 T-475 之后（否则只是画个空 tab）。
+
+`ledger.md` §四 新增 **M5 = T-478**，M4 里壁纸引擎那三项指向 M5；`plan.md` 刀序加 **22 T-478**。
+
 ## 09:1x 立总账 `ledger.md` + T-477 立单 + 推掉一条假账
 
 老大原话：「这个测试让我难以下手……缺一个总账清单，哪些做了、哪些没做，然后判断没做的

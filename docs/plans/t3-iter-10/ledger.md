@@ -63,8 +63,9 @@
 
 | 单 | 一句话 | 现状 | 判定 |
 |---|---|---|---|
-| **T-475** | `cordis.patch.yml` 补丁行从不装载 | 📋 已登记，代码零改动 | **P0，必须做** → §四 M1 |
-| **新（待立单）** | 宿主不发 `command/executed` 事件，市场订了永远不响 | 日志 6 次 WARN 亲口说 | **P1，必须做** → §四 M2 |
+| **T-475** | `cordis.patch.yml` 补丁行从不装载 | 📋 已登记，**P0**，代码零改动 | **P0，必须做** → §四 M1 |
+| **T-477** | 宿主不发 `command/executed` 事件，市场订了永远不响 | 📋 已登记 | **P1，必须做** → §四 M2 |
+| **T-478** | 壁纸引擎右侧栏 tab 出不来：缺 3 服务 + 1 座位 | 📋 已登记 | **P1，必须做**，依赖 M1 → §四 M5 |
 | T-473 | 插件用 `/` 开头绝对路径引资源时 `<base>` 盖不住 | 📋 已登记，**当前无插件受影响** | **暂缓**，等现场证据（§五） |
 | T-471 刃 2 | 28 个上游座位未实现 | 刃 1 已实施（自造名标出） | **降级**（真实数 7，见 §三 3.2） |
 
@@ -193,10 +194,20 @@
   `plugins.detail.section` / `settings.section.icon` / `conversation.chat.commandview` /
   `sidebar.right.pane.tab`。**先做 `plugins.*` 那 4 个**——它们和市场「两扇门」（T-464）
   是同一件事的另一半：市场想嵌进插件页，我们没给位置，它只能另开全页。
-- **服务**：`agents`（市场）、`codeRuntime` + `approval`（待办）、`sidebarRight` +
-  `sidebarRightTabs` + `shortcuts`（壁纸引擎）。**后三个必须排在 M1 之后** —— 补丁行不装载，
-  服务给了也没人接。
+- **服务**：`agents`（市场）、`codeRuntime` + `approval`（待办）。壁纸引擎那三个
+  （`sidebarRight` / `sidebarRightTabs` / `shortcuts`）+ `sidebar.right.pane.tab` 座位
+  **已单独立单 T-478**（客户端侧整条链路），在 §四 M5 —— 切片更干净，回滚也干净。
 - **`settings.section.icon` 放最后**：纯装饰，缺了只少一个图标。
+
+### M5 · T-478 壁纸引擎侧栏链路（P1，工作量中，必须排 M1 之后）
+
+- **为什么单独立单**：它的风险源与 M1 不同 —— M1 动的是宿主 loader 契约（路由注册），
+  M5 动的是渲染层控件（`sidebarRightTabs` / `sidebarRight` / `shortcuts` ＋ 座位）。
+  合成一刀的话回滚不干净。
+- **依赖**：`sidebar.right.pane.tab` 的 tab 身体要读 `/inventory`，而它由 M1 的
+  `media-bridge` 行提供 —— **M1 不落地，M5 也只是画一个空 tab**。
+- **验收**：日志不再出现 `座位未实现：sidebar.right.pane.tab`（现在一次启动 3 次）；
+  右侧栏 tab 能点开且有壁纸；插件停用后 tab / 快捷键都撤干净。
 
 ### M5 · 两份状态行订正（工作量 5 分钟，属工作流 §五 硬纪律）
 

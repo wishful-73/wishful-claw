@@ -126,6 +126,8 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | w | [**T-472**](requirements/T-472.md) | 插件里的图/视频全破图：私有路由只挂在插件闭包 fetch 上，`<img>` 打到页面 origin 的静态兜底（Vite / `tauri.localhost`，200 `text/html`）；`PluginHttpResponse.body` 只收 string，二进制也过不去；合成 `res` 不是流 | `sidecar/runtime/plugin-http-server.mjs`、`lib/extensions/client-plugin-boot.ts`、`extensions/extension-http.ts`、`extensions/extension-js-handlers.ts`、`lib/extensions/client-plugin-routes.ts` | ✅ 已实施（4.1 二进制通道 + 4.2 本机出口/<base> + 真 Writable，10/10 单测）；dev 看板 25/25 封面有像素 |
 | x | [**T-473**](requirements/T-473.md) | T-472 的残余缺口：插件用以 `/` 开头的绝对路径引资源时 `<base>` 盖不住（页面 origin ≠ 资源 origin）；真解要页面同源 | ——（等现场证据再选方案） | 📋 已登记 |
 | y | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个客户端事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN） | `lib/extensions/client-events.ts:16`、`lib/extensions/guard.ts:353`、`dshmarket/client/client.js:25497` | 📋 已登记（发事件点待取证） |
+| z | [**T-478**](requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三服务 + `sidebar.right.pane.tab` 一座位（日志 3 次） | 渲染侧服务图（T-435 刀 A 之后）、座位渲染端 | 📋 已登记，P1，必须排 T-475 之后 |
+| zz | [**T-475 升级**](requirements/T-475.md) | 补铁证：主包 `apply()` 自己就不注册 `/inventory`（全「已出户」），注册端在 `subpackage-boot.js:233`；patch 自述 9 行 | —— | 📋 已登记，升 P0 |
 > **a 这条的经验值得留给下一轮**：plan 里写「待开单」不代表真的还没修。
 > 登记前查一眼同主题的历史单（a → T-444），比重新改一遍代码便宜得多。
 > b（微信重复投递）与 d（插件压缩会话）已出局，见 §一。

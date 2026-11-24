@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -25,6 +25,10 @@ import {
   type InstallDeps,
   type InstallProgress
 } from '../../src/host/extensions/install-runner'
+import {
+  writeExtensionManifest,
+  type ManifestWriteDeps
+} from '../../src/host/extensions/extension-manifest-writer'
 import { parseInstallSpec } from '../../src/host/extensions/install-spec'
 import { readClientBundle } from '../../src/host/extensions/extension-client-bundle'
 
@@ -106,6 +110,13 @@ test('参数：spec 在第一段，不带 --prefix（装到哪由 cwd 决定）�
 test('参数：带 --legacy-peer-deps（dsh 生态 peer 版本互抑，npm 默认会 ERESOLVE）', () => {
   const args = buildInstallArgs(parseInstallSpec('dsh-agent-plugins-market'))
   assert.ok(args.includes('--legacy-peer-deps'))
+})
+
+test('参数 T-482：本地目录要 --install-links（否则 npm 只建链接，装完即回滚）', () => {
+  const dir = join(tmpdir(), 'some-plugin')
+  assert.ok(buildInstallArgs(parseInstallSpec(dir)).includes('--install-links'))
+  // registry 装的是包，不是本地目录 —— 多这个开关只是噪音。
+  assert.ok(!buildInstallArgs(parseInstallSpec('dsh-todo')).includes('--install-links'))
 })
 
 test('日志：抓 added N packages，抓不到就不编', () => {
@@ -239,6 +250,68 @@ test('非法 spec：不 spawn、不回环，理由原样带出', async () => {
 
 test('取消一个不存在的安装 → not-running', () => {
   assert.deepEqual(cancelInstall('req-none'), { status: 'not-running' })
+})
+
+/** T-482：一个「path 型安装」跑完时的 Run —— 只带收尾要用的字段。 */
+function pathRun(dir: string, id: string): unknown {
+  return {
+    requestId: 'req-path',
+    extensionId: id,
+    spec: { kind: 'path', spec: dir, path: dir },
+    dir,
+    freshDir: true,
+    child: null,
+    cancelled: false,
+    logs: [],
+    settled: true
+  }
+}
+
+/** 投影到 profile 根只写日志、不抛，所以这里给一个够用的假 deps 就行。 */
+function manifestDeps(root: string): ManifestWriteDeps {
+  return { extensionsRootDir: () => root }
+}
+
+test('T-482：node_modules 里是符号链接时照样写出清单（npm 装本地目录的默认形态）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-link-'))
+  try {
+    const source = join(root, 'source-plugin')
+    mkdirSync(source, { recursive: true })
+    writeFileSync(
+      join(source, 'package.json'),
+      JSON.stringify({ name: 'linked-plugin', version: '1.2.3', main: 'index.js' }),
+      'utf8'
+    )
+    mkdirSync(join(root, 'node_modules'), { recursive: true })
+    // junction：Windows 下不需要管理员权限，Dirent 照样报 isSymbolicLink。
+    symlinkSync(source, join(root, 'node_modules', 'linked-plugin'), 'junction')
+
+    await writeExtensionManifest(pathRun(root, 'linked-plugin') as never, manifestDeps(root))
+    const manifest = JSON.parse(readFileSync(join(root, 'extension.json'), 'utf8')) as Record<string, unknown>
+    assert.equal(manifest.entry, './node_modules/linked-plugin/index.js', '链接必须被当成存在的包')
+    assert.equal(manifest.version, '1.2.3')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('T-482：@scope 形态的本地包装完也能找到（node_modules 一级是 namespace）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-scope-'))
+  try {
+    const pkgDir = join(root, 'node_modules', '@acme', 'plugin-x')
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({ name: '@acme/plugin-x', version: '0.1.0', main: 'index.js' }),
+      'utf8'
+    )
+    await writeExtensionManifest(pathRun(root, 'plugin-x') as never, manifestDeps(root))
+    const manifest = JSON.parse(readFileSync(join(root, 'extension.json'), 'utf8')) as Record<string, unknown>
+    assert.equal(manifest.entry, './node_modules/@acme/plugin-x/index.js')
+    assert.equal(manifest.name, '@acme/plugin-x')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 /** 造一个已装扩展的目录：`extension.json` + 浏览器半源码。 */

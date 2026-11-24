@@ -167,7 +167,30 @@ public static partial class ExtensionManifestStore
     private static bool IsDshPluginManifest(JsonElement root) =>
         ReadOptionalString(root, "dshClientEntry") is { Length: > 0 } ||
         HasObjectProperty(root, "dshClient") ||
-        HasObjectProperty(root, "dshBundle");
+        HasObjectProperty(root, "dshBundle") ||
+        HasKnownInstallSource(root);
+
+    /// <summary>
+    /// 清单里有没有安装器写下的来源标记（T-482）。
+    ///
+    /// 纯 host 半的 dsh 插件（agent 自造插件的最常见形态）既没有 <c>dshClientEntry</c> 也没有
+    /// <c>dshBundle</c>，能证明「这不是空壳」的只有 <c>entry</c> 与安装器收尾时写下的
+    /// <c>source: { kind, spec }</c>。少了这条判据，它在归一化处被判成空壳：列表里静默消失
+    /// （ListExtensionsCore 只记 Warn 后 continue），卸载还会回
+    /// <c>extension must define at least one tool or view</c> —— 装了删不掉。
+    ///
+    /// 认 <c>source.kind</c> 而不是认 <c>entry</c>：老格式的空壳插件同样有 entry，放宽到 entry
+    /// 就等于把 S-240 那道守卫拆了。
+    /// </summary>
+    private static bool HasKnownInstallSource(JsonElement root)
+    {
+        if (!root.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+        var kind = ReadString(source, "kind").Trim();
+        return kind is "registry" or "path" or "git" or "tarball";
+    }
 
     private static bool HasObjectProperty(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object;

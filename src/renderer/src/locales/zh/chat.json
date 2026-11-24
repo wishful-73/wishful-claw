@@ -724,6 +724,7 @@
       "PluginGetGroupMessages": "群消息",
       "PluginListGroups": "群列表",
       "PluginSummarizeGroup": "群聊摘要",
+      "ExtensionInstall": "安装插件",
       "ChannelSendFile": "渠道发送文件",
       "ChannelSendImage": "渠道发送图片",
       "FeishuSendFile": "飞书发送文件",

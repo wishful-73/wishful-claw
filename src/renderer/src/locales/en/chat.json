@@ -724,6 +724,7 @@
       "PluginGetGroupMessages": "Group Messages",
       "PluginListGroups": "List Groups",
       "PluginSummarizeGroup": "Summarize Group Chat",
+      "ExtensionInstall": "Install Plugin",
       "ChannelSendFile": "Send File to Channel",
       "ChannelSendImage": "Send Image to Channel",
       "FeishuSendFile": "Send File in Feishu",

@@ -195,6 +195,19 @@
   不许再用 `includes`；同时给 `probe-plugin-demands.mjs` 的 provide 名单接两侧并集
   （我这次已经手工补上，得固化成脚本读源码，不靠人手同步）。
 - **验收**：探针输出 = 日志实测值（座位 7）。
+- **实施（2026-11-24）**：两个探针从 `.wishful-work/notes/`（不入 git、随时会丢）搬进
+  `scripts/probes/`，口径按上面三条收紧：
+  | 脚本 | 口径 |
+  |---|---|
+  | `slot-demand.mjs` | ① 只认 `slots.register({name:'X'})` / `slots.inject('X')` 的**精确字面量**（子串匹配彻底去掉）；② 已实现名单解析 `registry.ts` 的 `dsh:` 字段（`upstream:false` 的自造名不算），不手抄；③ **只算显式 `enabled:true` 的插件** —— 旧版把停用的 composer-plus 也算进去，所以永远对不上账；④ `--log` 与运行时日志对账：「只在日志」= 解析漏了 → exit 1，「只在静态」= 注册点在缺服务的条件分支里没跑到 → 只提示 |
+  | `service-demands.mjs` | provide 名单四个来源全读源码（`HOST_PROVIDED_SERVICES` / 各处 `.provide('X')` / vendor 三件套 / `sharedDshServices()` 顶层键，含 `...(cond ? {} : { sessions })` 简写），不再手抄 |
+- **对账结果（2026-11-24 10:3x dev 那次启动）**：日志实测未实现座位 **6 个**（`settings.section.icon` /
+  `conversation.chat.commandview` / `settings.plugins.tab` / `plugins.tab` / `plugins.add.actions` /
+  `plugins.detail.section`，全来自 dshmarket），静态解析 7 个，多出的 `settings.plugin.item` 包在
+  `ctx.inject(['settingsScope'])` 里（我们没这个服务，回调没跑）—— 属服务面的账，已提示。
+  **`sidebar.right.pane.tab` 不再出现**，T-478 判据 1 达成。
+- **服务面分母（同一脚本给出）**：已启用 4 个插件里缺 3 个 —— `agents`（dshmarket）、
+  `codeRuntime` + `approval`（dsh-todo）。与 M4 列的 3 个服务完全吻合，M4 的账这次有分母了。
 
 ### M4 · 座位 7 个 + 服务 6 个（P2，排期）
 

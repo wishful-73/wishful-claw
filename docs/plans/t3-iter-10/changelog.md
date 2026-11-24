@@ -3,6 +3,27 @@
 > 本迭代从 2026-11-20 起。此前的日志在 [`../t3-iter-9/changelog.md`](../t3-iter-9/changelog.md)。
 > 格式沿用主仓：`## HH:MM T-xxx 标题`，下面写做了什么、为什么、验证结果。新条目在上。
 
+## 10:3x M3 探针口径修正：座位账从「瞎猫撞死耗子」变成能和日志对账
+
+上一轮我拿 `includes` 子串匹配扫插件源码，报出 32 个假座位缺口，把 P 级判错一整轮
+（老大原话「瞎猫撞死耗子」）。两个探针本来在 `.wishful-work/notes/`（不入 git，随时会丢），
+这次搬进 `scripts/probes/` 并按真口径重写：
+
+| 脚本 | 改了什么 |
+|---|---|
+| `slot-demand.mjs` | ① 只认 `slots.register({name:'X'})` / `slots.inject('X')` 的**精确字面量**；② 已实现名单解析 `registry.ts` 的 `dsh:`（`upstream:false` 不算），不手抄；③ **只算显式 `enabled:true` 的插件**（旧版把停用的 composer-plus 算进去，所以永远对不上）；④ `--log` 对账：`[main] WishfulWork … 启动` 之后那段才算本次启动，「只在日志」→ exit 1，「只在静态」→ 只提示 |
+| `service-demands.mjs` | provide 名单四来源全读源码（`HOST_PROVIDED_SERVICES` / 各处 `.provide('X')` / vendor 三件套 / `sharedDshServices()` 顶层键），连 `...(cond ? {} : { sessions })` 这种简写也认 |
+
+**对账结果（dev 10:23 那次启动）**：日志实测未实现座位 **6 个**，全来自 dshmarket
+（`plugins.tab` / `plugins.add.actions` / `plugins.detail.section` / `settings.plugins.tab` /
+`settings.section.icon` / `conversation.chat.commandview`）；静态解析 7 个，多的
+`settings.plugin.item` 包在 `ctx.inject(['settingsScope'])` 里 —— 我们没这个服务，回调没跑，
+属服务面的账。**`sidebar.right.pane.tab` 已从日志里消失**（T-478 判据 1 达成）。
+
+**服务面分母也一起有了**：已启用的 4 个插件缺 3 个服务 —— `agents`（dshmarket）、
+`codeRuntime` + `approval`（dsh-todo），与 M4 列的三个完全吻合。
+
+
 ## 10:2x T-478 两刀落地：壁纸引擎的右侧栏 tab 点得开了（服务 3 个 + 座位 1 个）
 
 接 T-475 之后推 M5。上一轮修的是**宿主侧**（补丁行、路由），这一轮补的是**渲染侧**：

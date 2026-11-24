@@ -94,6 +94,16 @@
 | `count-rust.mjs` / `count-rust-lines.mjs` / `count-all-lines.mjs` / `count-channels.mjs` | 行数与通道计数 |
 | `check-doc-ids.mjs` | 文档引用的需求编号是否真实存在 |
 
+### 插件契约对账（座位 / 服务）
+
+| 脚本 | 用途 |
+|---|---|
+| `slot-demand.mjs` | 已装（**只算显式 `enabled:true`**）插件在 `slots.register({name:'X'})` / `slots.inject('X')` 里真注册的座位，减去 `registry.ts` 已实现的（已实现名单也读源码，不手抄）。`--log` 与运行时日志对账：日志里出现的座位静态必须解析到，否则 exit 1（T-471 刃 2 / M3 口径修正） |
+| `service-demands.mjs` | 插件 `inject` / `ctx.get` 要的服务，减去宿主真的 provide 的那面（四个来源全读源码：`HOST_PROVIDED_SERVICES`、各处 `.provide('X')`、vendor 三件套、`sharedDshServices()` 顶层键）。它回答「服务缺口里哪些是已装插件真要的」 |
+
+> 这两个脚本存在的理由：上一轮用 `includes` 子串匹配 + 手抄 provide 名单，报出 32 个假座位缺口，
+> 把 P 级判错了一整轮。**判级只信运行时日志，静态解析只用来提前发现和解释**。
+
 ### 主仓同步审计
 
 本仓基线落后主仓，迭代只跟「缺陷类」需求。这套脚本用来回答「主仓修了什么、本仓还缺什么」，

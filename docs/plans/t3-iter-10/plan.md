@@ -47,11 +47,15 @@ dev 壳里同一个插件、同一份 `client.js` 目录出得来 —— 这正�
 | 20 | [**T-476**](requirements/T-476.md) | 插件 HTTP 出口的 404/405 缺 CORS 头 ⇒ 跨源失败一律报 `Failed to fetch`，真答案（「没有插件认领」）被吃掉 | 🔧 已实施（`f5b6e80`），dev 重启后实测 404/405 + CORS 头均在 |
 | 21 | [**T-477**](requirements/T-477.md) | 宿主只发 `theme/change` 一个事件 —— 市场订的 `command/executed` 永远不响（日志 6 次 WARN），`/find-plugin` 执行后界面不动 | ❌ **不做（2026-11-24 取证改判）**：`commands.register` 是空壳，命令从不执行，无 `(sessionId,name,result)` 事实可发；真要做 = 另开「插件命令通道」单 |
 | 22 | [**T-478**](requirements/T-478.md) | 壁纸引擎右侧栏 tab 出不来：缺 `sidebarRightTabs` / `sidebarRight` / `shortcuts` 三个服务 + `sidebar.right.pane.tab` 一个座位 | 🔧 两刀已实施（2026-11-24）：三服务 + 座位 + 全局键位监听；dev 实测右侧栏出现「壁纸」tab、点开有内容、`Ctrl+Alt+W` 可开可关 |
-| 23 | [**T-479**](requirements/T-479.md) | 行级启停：单独关掉一个 patch 行（`wallpaper-engine-glass` 这类），含持久化与 UI | 📋 已登记 **P2**，T-475 刀 3 拆出，**当前无消费方** |
-| 24 | [**T-480**](requirements/T-480.md) | 插件页座位族 5 个（`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` / `plugins.detail.section` / `settings.section.icon`）+ 服务 3 个（`agents` / `codeRuntime` / `approval`） | 📋 已登记 **P2**；刀 0 = 老大已定「插件页走市场全页」，**但前置是 T-481** |
-| 25 | [**T-481**](requirements/T-481.md) | agent 自己写插件、装给自己用：市场只认 npm/GitHub 装不了本地目录；宿主 `parseInstallSpec` 认绝对路径，但入口只在人手按钮上，agent 侧无工具 | 🔧 实施中 **P1**；刀 1 契约文档 + 刀 2 `ExtensionInstall` 工具已落地（`bf1a323`），dev 实测装成/启用/重载全通；判据 1「agent 全自动」待老大手验 |
+| 23 | [**T-479**](requirements/T-479.md) | 行级启停：单独关掉一个 patch 行（`wallpaper-engine-glass` 这类），含持久化与 UI | 📋 已登记 **P2**，T-475 刀 3 拆出，**当前无消费方**；刀 3 UI 要挂插件详情页，形态随 T-480 刀 1 定 ⇒ **移交 t3-iter-11** |
+| 24 | [**T-480**](requirements/T-480.md) | 插件页座位族 5 个（`plugins.tab` / `settings.plugins.tab` / `plugins.add.actions` / `plugins.detail.section` / `settings.section.icon`）+ 服务 3 个（`agents` / `codeRuntime` / `approval`） | 🟡 **部分落地**：刀 3 三服务已按「不做」关闭（`backlog.md` §五）；剩刀 1 卡 T-481 判据 1 ⇒ **移交 t3-iter-11** |
+| 25 | [**T-481**](requirements/T-481.md) | agent 自己写插件、装给自己用：市场只认 npm/GitHub 装不了本地目录；宿主 `parseInstallSpec` 认绝对路径，但入口只在人手按钮上，agent 侧无工具 | 🔧 实施中 **P1**；刀 1 契约文档 + 刀 2 `ExtensionInstall` 工具已落地（`bf1a323`），dev 实测装成/启用/重载全通；判据 1「agent 全自动」只要在本机 agent 会话里验，**旧包无该工具 ⇒ t3-iter-11 首验项** |
 | 26 | [**T-482**](requirements/T-482.md) | 从本地目录装插件必然失败：npm 建链接、收尾只认实体目录 ⇒「node_modules: 空」→ 回滚；连带纯 host 半插件卸载不掉 | ✅ 已实施 **P1**（`--install-links` + 跟随链接判定 + 认 `source.kind`），dev 实测装/卸全通 |
 | 27 | [**T-483**](requirements/T-483.md) | 插件注册的快捷键在设置页里看不见也关不掉 —— `Ctrl+Alt+W` 是壁纸引擎按 dsh 契约自己声明的 `defaults`，我们只给了注册表、没给「看得见 / 能关」 | 🔧 **已实施**：覆盖层 + `registerOwned` 归属 + 设置页「插件快捷键」一段（`20/20`）；改键留待下一刀 |
+| 28 | [**T-484**](requirements/T-484.md) | 补丁行的**浏览器半**从不装载 —— 「壁纸库」整页消失，上传/URL/Bing 三个入口全摸不到 | 🔧 已实施（2026-11-24），dev 实测「壁纸库」与四节全部回来 |
+| 29 | [**T-485**](requirements/T-485.md) | 壁纸「只在插件里看得见」—— 宿主不给插槽，实色底把 `z-index:-2` 的壁纸层整片盖死 | 🔧 已实施（2026-11-24），dev 实测壁纸铺满整个窗口（左栏 / 顶栏 / 中栏全透）；另含「顶栏 90% 带斜杠类名匹配不到」的补修 |
+| 30 | [**T-486**](requirements/T-486.md) | 市场「使用」按钮对非主题插件也出现，点了必报 `not an installed theme` | 🔍 已结案 · 上游缺陷不接管（2026-11-24 取证）：接口只认 `theme` 分类，而 `dshmarket` 自身分类是 `ui`；两条判据都在插件自己的代码与 registry 数据里 |
+| 31 | [**T-487**](requirements/T-487.md) | dsh 运行时代际由「谁先装载」决定，两台机器长出两代（正式包 0.2.1-rc.5 / dev 0.2.2-rc.5） | ✅ 已实施（2026-11-25，`bc2ee3a`）：代际改按全机 peer 合集算，`prepared` 标记挪到装树成功之后；**正式包已固定的 0.2.1-rc.5 要新包才自愈** |
 
 > **T-469～T-471 是这一轮的转向**：老大 11-23 14:14 定口径「我们相当于是自定义的 dsh 客户端」——
 > 于是不再「来一个插件查一次」，而是先把上游基线落到盘上（版本 / 座位 / token / 服务面 / 同步流程），
@@ -133,4 +137,46 @@ T-459 内部三刀也定死顺序：**先记来源**（没有 `source` 就无从
 |---|---|---|
 | 门禁总集 | `npm run ci:checks` | **117/117 已过**（2026-11-22，T-459 后；迭代 9 收尾值 114/114） |
 | 文件体量 | `node scripts/check-file-size.mjs` | **已跑绿**（2026-11-21：超行 66 / 豁免 60 / 待拆分 6 / 无标记 0；`client-plugin-boot.ts` 508 行已在 T-452 拆成 267 + `client-plugin-routes.ts` 196） |
-| 版本一致性 | `node scripts/check-version.mjs` | 2.0.4（收尾时 PATCH +1） |
+| 版本一致性 | `node scripts/check-version.mjs` | **2.0.4 → 2.0.5**（本迭代收尾 PATCH +1） |
+
+## 六、收尾与移交（2026-11-25）
+
+本节是 workflow §3.6.3 的落点：**未做的、延后的、挂账的，全在这里点名交下一轮**，
+不留「好像还有点什么」的模糊。
+
+### 6.1 代码未完成（有单，卡外部条件）
+
+| 项 | 卡在哪（不是「不想做」） | 下一轮怎么解 |
+|---|---|---|
+| [T-481](requirements/T-481.md) 判据 1 | `ExtensionInstall` 工具已落地但**只在新包里**；本机跑着的 2.0.4 旧产物没有它，agent 无法在会话里验「自己写插件装给自己」 | **t3-iter-11 首验项**：新包起壳后，让 agent 在会话里从零写一个插件并装成 |
+| [T-480](requirements/T-480.md) 刀 1（5 个座位） | 刀 0 已定「插件页走市场全页」，但**前者依赖 T-481 判据 1**：能退役自研插件页则只做 2 个座，不能就得 5 个全做 | T-481 判据 1 出来后当天定形状 |
+| [T-479](requirements/T-479.md)（行级启停 P2） | 无消费方（§四 已论证）；且刀 3 的 UI 要挂插件详情页，而那个页面形态正是 T-480 刀 1 要定的事 | 等 T-480 刀 1 落地后一并做，否则做出来是半成品 |
+
+### 6.2 验收债（代码已改，只差人眼）
+
+**31 条一条未销，整批移交**（明细在 [`backlog.md`](backlog.md) §三）。
+本迭代 11-21 之后新增的待验项另列：
+
+| 单 | 待验的那一下 |
+|---|---|
+| T-459 | 市场里点一次「更新」，看版本真的变 |
+| T-474 | 壁纸引擎设置面板不再「宿主不可达」 |
+| T-482 | 从本地文件夹装一个插件，能装成也能卸干净 |
+| T-483 | 设置页能看到壁纸引擎的 `Ctrl+Alt+W` 并能关 |
+| T-485 | 壁纸铺满全窗口（含顶栏）；右侧栏面板底色 |
+| T-487 | **新包后** `dsh-host` 从 0.2.1-rc.5 自愈到 0.2.2-rc.5 |
+
+### 6.3 口径/观察项（不改代码，但别忘）
+
+| 项 | 现状 |
+|---|---|
+| [T-455](requirements/T-455.md) `ObjectDisposed_Generic` | 观察项，根因未定位；已加诊断点。**不是崩溃，不阻塞** |
+| [T-471](requirements/T-471.md) 刃 2 | 旧探针 28 个假缺口已弃用，真缺口以运行时日志为准（现 0） |
+| [T-483](requirements/T-483.md) 改键 | 能看能关，不能改键；无消费方提过 |
+| `client-graph.ts` 死代码 | 298 行零消费，`test:client-graph` 白占 CI 一项；**建议下一轮连测试一并删**（`backlog.md` §六） |
+| 两份停用账并存 | 市场写 `cordis.patch.yml`、我们写 `extensions.json`，目前结果一致但真源未写死 |
+
+### 6.4 三条待决策（仍待老大，agent 不代决）
+
+自制市场页是否退役 / `entries()` 返回范围 / primitives 视觉语言 —— 见 [`decisions.md`](decisions.md)。
+**这三条不得在 t3-iter-11 开工时被默认重启**，需老大先给口径。

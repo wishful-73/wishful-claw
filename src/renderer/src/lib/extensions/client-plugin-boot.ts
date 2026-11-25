@@ -327,7 +327,18 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
   const sync = async (): Promise<void> => {
     const state = useExtensionStore.getState()
     if (!state.loaded) return
-    await created.sync(state.extensions.map((extension) => ({ id: extension.id, enabled: extension.enabled })))
+    try {
+      await created.sync(
+        state.extensions.map((extension) => ({ id: extension.id, enabled: extension.enabled }))
+      )
+    } catch (error) {
+      // T-490：订阅里是 `void sync()`，这里若不接，失败会变成一条没有上下文的
+      // unhandled rejection。刀 2 之后 loader 已逐条兜住，这条是最后一道网。
+      console.warn(
+        '[dsh-client] 同步插件清单失败：',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
   }
 
   useExtensionStore.subscribe((state, previous) => {

@@ -80,8 +80,11 @@ export function PluginCenterMarketHost({
   const extensions = useExtensionStore((state) => state.extensions)
   const status = officialMarketState(
     extensions.map((extension) => ({
-      id: extension.manifest.id,
+      // 认插件看三个字段，但**写回用的是实例 id** —— `updateExtension` / loader 都认它，
+      // `manifest.id` 是插件自报名（两者在第三方壳里可以不一样）。
+      id: extension.id,
       name: extension.manifest.name,
+      packageName: extension.manifest.id,
       enabled: extension.enabled
     }))
   )

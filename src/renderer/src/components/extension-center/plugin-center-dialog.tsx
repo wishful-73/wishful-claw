@@ -8,7 +8,6 @@ import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { PluginCenterMarketHost } from './plugin-center-market-host'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
-import type { DshMarketItem } from '@renderer/lib/extensions/dsh-market'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
 
 interface PluginCenterDialogProps {
@@ -54,18 +53,6 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
       toast.error(error instanceof Error ? error.message : String(error))
     })
   }, [])
-
-  const startInstall = useCallback(
-    (item: DshMarketItem) => {
-      const source = item.npm?.trim() || item.repo?.trim() || ''
-      if (source === '') {
-        toast.error(t('pluginCenter.installNoSource', { defaultValue: '这条既没有包名也没有仓库地址' }))
-        return
-      }
-      begin(item.name, source)
-    },
-    [begin, t]
-  )
 
   const startSpecInstall = useCallback((spec: InstallSpec) => begin(spec.label, spec.spec), [begin])
 
@@ -122,8 +109,8 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
               市场页整块是插件自己画的，它的 token 缺一个就可能透出底下的聊天 ——
               内容区自己是兜底的那一层。 */}
           <div className="min-h-0 flex-1 bg-background">
-            {/* 市场插件在场就让它自己画；没装 / 它崩了才走兜底（理由见 market-host 文件头）。 */}
-            <PluginCenterMarketHost onInstall={startInstall} onInstallSpec={startSpecInstall} />
+            {/* T-488：市场页只有官方市场一种画法 —— 没装/没启用/画不出来各自给卡，不再有自制兜底。 */}
+            <PluginCenterMarketHost onInstallSpec={startSpecInstall} />
           </div>
         </DialogContent>
       </Dialog>

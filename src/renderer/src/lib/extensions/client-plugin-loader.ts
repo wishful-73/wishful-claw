@@ -293,6 +293,14 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
           failed.set(extensionId, outcome.reason)
           result.failed.push({ extensionId, reason: outcome.reason })
         }
+      } catch (error) {
+        // T-490：一条插件在装载途中抛错（取源码 / 求值 / 注册座位），只判它自己失败。
+        // 让异常穿出去会跳出整个 for 循环 —— 排在它后面的插件明明没问题，也一起不装，
+        // 而且失败表里什么都没记，界面上就是「插件莫名少了几个」，查无对证。
+        const reason = error instanceof Error ? error.message : String(error)
+        failed.set(extensionId, reason)
+        result.failed.push({ extensionId, reason })
+        options.onFailure?.({ extensionId, reason })
       } finally {
         installing.delete(extensionId)
       }

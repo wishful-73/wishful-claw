@@ -9,13 +9,16 @@
  *
  * `tools` / `sessionProjections` / `systemPrompt` 是**空实现**：工具能跑、能返回、
  * 片段能进 prompt，但 dsh 的会话事件模型本仓不认。
- * `webServer` 是**真实现**：路由表在 `extension-http.ts`，插件注册的 handler 会被真正调用。
  * `loader`（T-423）是**只读视图**：`entries()` 每次重算已装扩展清单，不持有插件树。
+ *
+ * T-491：`webServer` **不在这张名单里，也不在这里实现** —— 它挂的是官方
+ * `@deepseek-ai/dsh-host-webserver`（见 `extension-vendor-services.ts`）。
+ * 手写那个桩只兑了 11 个成员里的 `register`，`tapIndex` 一缺就把 `dsh-boot-suite`
+ * 的服务端半整个判死（`lib/host-startup.js:2130`）。服务面要么真、要么没有，不给半真的。
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { registerPluginHttpRoute, type PluginHttpRoute } from './extension-http'
 import { createProfileContext } from './extension-profile-context'
 import { loadVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
@@ -26,7 +29,6 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   'tools',
   'sessionProjections',
   'systemPrompt',
-  'webServer',
   'loader',
   'commands',
   // T-426：dshmarket 的第三方壳分支。两个必须同时在场 —— 它先探 `desktopProfiles`
@@ -44,6 +46,7 @@ export const HOST_PROVIDED_SERVICES: string[] = [
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，
 // 由 runtime 在 `provideHostServices` 之后单独 `push`，名单与实况仍是一处算的。
+// `webServer`（T-491）同理 —— 官方包挂上才有，挂不上就如实报缺，不是「先声明后兑现」。
 
 /** 我们只用到 Context 的 `provide`，其余一概不碰（与 runtime 的 ContextLike 同口径）。 */
 interface ContextProvideLike {
@@ -200,17 +203,9 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
     }
   })
 
-  // dsh 的 webServer 语义：`register({ kind, path, handler })` 返回一个 disposer。
-  // 插件普遍把它 push 进自己的 disposers 数组（composer-ease 的 `apply` 就是这样）。
-  ctx.provide('webServer', {
-    register: (route: unknown): (() => void) => {
-      const candidate = route as PluginHttpRoute | null
-      if (!candidate || typeof candidate.path !== 'string' || typeof candidate.handler !== 'function') {
-        throw new Error('webServer.register 需要 { path, handler }')
-      }
-      return registerPluginHttpRoute(hooks.extensionId, candidate)
-    }
-  })
+  // T-491：`webServer` 的桩已删。它现在由官方 `@deepseek-ai/dsh-host-webserver`
+  // 在进程级共享容器上挂载（`extension-vendor-services.ts`），各扩展拿到的是同一个实例的
+  // 记账代理 —— 这里再 provide 一次会和它撞服务名。
 
   // T-413：`commands` **必须提供，哪怕是空的**。
   // cordis 的 `inject` 缺服务时插件永远停在 pending、`apply` 一句都不跑 ——

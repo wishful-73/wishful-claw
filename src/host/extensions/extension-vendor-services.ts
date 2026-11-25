@@ -37,6 +37,15 @@
  * `/api` prefix 路由不会挂到我们的 webServer 上。客户端 fetch 由 `extension-js/fetch`
  * 直接调 `createSharedFetchHandler('/api')` 分发 —— 绕开 BrowserAuth（它要 cookie / Origin，
  * 而我们的渲染层既不登录也没有同源 HTTP 服务器）。
+ * T-491：从这一刀起，`webServer` 也走这条路。老大的话是判据：「dsh 已经实现的，一律挂它的官方包」，
+ * 手写桩缺 `tapIndex` 把 `dsh-boot-suite` 的服务端半整个判死（`lib/host-startup.js:2130`）。
+ *
+ * 为什么 `webServer` 必须挂在**进程级共享容器**上：路由表只有一张才算数（T-442 的教训）。
+ * 按扩展各挂一份 ⇒ 插件 A 注册的路由在 B 的表里看不见，而分发只发生在一处。
+ *
+ * 为什么各扩展拿到的是**记账代理**而不是裸实例：`resolveRuntimeStatus` 用路由数判「host 半起没起」
+ * （T-444）。路由改挂真 server 后，我们的合成表恒为 0，所有插件会被判成「加载成功但没注册东西」。
+ * 代理只做记录，行为与官方逐字一致（`register` 返回的就是官方的 disposer）。
  */
 
 import { join } from 'node:path'
@@ -47,6 +56,17 @@ import { trustHostRequests } from './host-request-trust'
 const CREDENTIALS_PACKAGE = '@deepseek-ai/dsh-credentials-local'
 const CONNECTION_PACKAGE = '@deepseek-ai/dsh-client-connection'
 const SUBPROCESS_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
+const WEBSERVER_PACKAGE = '@deepseek-ai/dsh-host-webserver'
+
+/**
+ * T-491：官方 webServer 的绑定参数。
+ *
+ * - `host` 固定环回：官方 schema 主动拒绝通配地址（`index.js:255` 原话「binding every interface would
+ *   expose remote code execution to the network」），这正好等于我们要的信任边界。
+ * - `port: 0` 是官方支持的语义（`get port()` 注释：「the OS-assigned value when config.port is 0」），
+ *   探针实测分配到 16328 / 16345，不需要固定端口，也就没有占用这回事。
+ */
+const WEBSERVER_CONFIG = { host: '127.0.0.1', port: 0 } as const
 
 /** vendor 插件容器只用到这三个面。`get` 缺了就退回「每扩展一份」的老路（见下）。 */
 interface PluginHost {
@@ -72,6 +92,8 @@ interface SharedServices {
   credentials?: unknown
   connection?: unknown
   subprocess?: unknown
+  /** T-491：官方 `@deepseek-ai/dsh-host-webserver` 实例（真 HTTP 服务器，端口由 OS 分配）。 */
+  webServer?: unknown
   fetchHandler: SharedFetchHandler | null
 }
 
@@ -80,6 +102,102 @@ let mounting: Promise<SharedServices> | null = null
 
 /** 每个扩展在 connection 上注册的 Fetch 路由（`ctx.connection.fetch.register({path})`）。 */
 const connectionRoutes = new Map<string, string[]>()
+
+/** 一条已注册的插件路由（`kind` 决定精确匹配还是前缀匹配）。 */
+interface WebServerRoute {
+  kind: string
+  path: string
+}
+
+/**
+ * T-491：官方 webServer 上**当前活着**的路由（全局一张表）。
+ *
+ * 为什么不是按扩展分桶：真机实测（2026-11-25 14:00）证明插件取 webServer 走
+ * `ctx.get('webServer')`，拿到的是官方 Service 实例本身，**不是**我们 provide 的代理——
+ * 所以代理裹在那条路上永远看不到 register（boot-suite 一条路由也没记到，而路由真在）。
+ * 真正的公共入口是实例自己的 `register`，只能在实例上装表。
+ */
+const webServerRoutes: WebServerRoute[] = []
+
+/** 实例包装过的标记（同一个实例不要包两次，否则重载一次多记一遍）。 */
+const INSTRUMENTED = Symbol.for('wishful.webServer.instrumented')
+
+/** 从一个 `register` 实参里取出路径（`path` 单值或数组，兼容 `paths`）。 */
+function routePathsFrom(route: unknown): string[] {
+  const record = route as { path?: unknown; paths?: unknown } | null
+  const out: string[] = []
+  for (const candidate of [record?.path, record?.paths]) {
+    for (const value of Array.isArray(candidate) ? candidate : [candidate]) {
+      if (typeof value === 'string' && value.trim()) out.push(value)
+    }
+  }
+  return out
+}
+
+/** `register` 实参里的匹配方式（`exact` / `prefix`，缺省当精确）。 */
+function routeKindFrom(route: unknown): string {
+  const kind = (route as { kind?: unknown } | null)?.kind
+  return typeof kind === 'string' && kind.trim() ? kind.trim() : 'exact'
+}
+
+/**
+ * 在官方实例上把 `register` 包一层账本：先记账，再原样转发，`dispose` 时消账。
+ *
+ * 只多记一笔，不分发、不改语义（返回的仍是官方的 disposer）。
+ */
+function instrumentWebServer(instance: unknown): unknown {
+  if (!instance || typeof instance !== 'object') return instance
+  const target = instance as Record<string | symbol, unknown>
+  if (target[INSTRUMENTED]) return instance
+  const original = target.register
+  if (typeof original !== 'function') return instance
+
+  const register = (route: unknown): unknown => {
+    const paths = routePathsFrom(route)
+    const kind = routeKindFrom(route)
+    for (const path of paths) {
+      if (!webServerRoutes.some((item) => item.path === path && item.kind === kind)) {
+        webServerRoutes.push({ kind, path })
+      }
+    }
+    const disposer = (original as (r: unknown) => unknown).call(instance, route)
+    if (typeof disposer !== 'function' || paths.length === 0) return disposer
+    return () => {
+      for (const path of paths) {
+        const at = webServerRoutes.findIndex((item) => item.path === path && item.kind === kind)
+        if (at >= 0) webServerRoutes.splice(at, 1)
+      }
+      return (disposer as () => unknown)()
+    }
+  }
+
+  target.register = register
+  target[INSTRUMENTED] = true
+  return instance
+}
+
+/** 诊断 / 判定：官方 webServer 上现在一共几条活路由。 */
+export function webServerRouteCount(): number {
+  return webServerRoutes.length
+}
+
+/** 诊断：具体路径列表（探针核对到底注册了什么）。 */
+export function webServerRoutePaths(): string[] {
+  return webServerRoutes.map((item) => `${item.kind} ${item.path}`)
+}
+
+/**
+ * T-491 刀 2：这个路径是不是由某个插件声明过。
+ *
+ * 刀 2 要把未命中的请求转投官方 server，但**不能**把静态资源也转过去：
+ * 只有插件真声明过的路径才转，剩下的一律维持「没路由」的旧语义（透传）。
+ */
+export function webServerHasRoute(pathname: string): boolean {
+  if (!pathname) return false
+  return webServerRoutes.some((item) =>
+    item.kind === 'prefix' ? pathname.startsWith(item.path) : pathname === item.path
+  )
+}
 
 /** 诊断 / 判定用：这个扩展在 connection 上注册了几条路由。 */
 export function connectionRouteCount(extensionId: string): number {
@@ -176,7 +294,10 @@ export async function provideVendorHostServices(
   const pairs: [string, unknown][] = [
     ['credentials', services.credentials],
     ['connection', connection],
-    ['subprocess', services.subprocess]
+    ['subprocess', services.subprocess],
+    // T-491：直接给共享实例 —— 记账已装在实例的 `register` 上（`instrumentWebServer`），
+    // 不用再包代理（实测 `ctx.get('webServer')` 根本不走我们 provide 的那个代理）。
+    ['webServer', services.webServer]
   ]
 
   const provided: string[] = []
@@ -204,19 +325,46 @@ export function sharedVendorState(): { mounted: boolean; services: string[] } {
   if (shared.credentials !== undefined) services.push('credentials')
   if (shared.connection !== undefined) services.push('connection')
   if (shared.subprocess !== undefined) services.push('subprocess')
+  if (shared.webServer !== undefined) services.push('webServer')
   return { mounted: true, services }
+}
+
+/**
+ * T-491：官方 webServer 实际监听的地址（`null` = 没挂上）。
+ *
+ * 刀 2 要把渲染层的插件路由从 IPC 切到真 HTTP，端口是必需品；
+ * `port` 由官方实例给出（`port: 0` 时就是 OS 分配的那个值）。
+ */
+export function sharedWebServerOrigin(): string | null {
+  const instance = shared?.webServer as { port?: unknown; host?: unknown } | undefined
+  const port = instance?.port
+  if (typeof port !== 'number' || port <= 0) return null
+  const host = typeof instance?.host === 'string' ? instance.host : '127.0.0.1'
+  return `http://${host}:${port}`
 }
 
 /** 测试与「重置数据目录」用：把共享实例丢掉，下次重新挂。 */
 export function resetSharedVendorServices(): void {
   shared = null
   mounting = null
+  webServerRoutes.length = 0
 }
 
 async function ensureShared(owner: PluginHost): Promise<SharedServices> {
   if (shared) return shared
   if (mounting) return mounting
   mounting = (async (): Promise<SharedServices> => {
+    // T-491：webServer 第一个挂 —— `connection` 自己也 inject 它，排在后面就赶不上 apply，
+    // 它那条 `/api` prefix 路由也就不会注册到真 server 上。
+    const webServer = await mountInstance(owner, WEBSERVER_PACKAGE, 'webServer', WEBSERVER_CONFIG)
+    if (webServer) {
+      // T-491：先装账本再施人 —— 之后无论谁拿这个实例，`register` 都过账。
+      instrumentWebServer(webServer)
+      const port = (webServer as { port?: unknown }).port
+      process.stderr.write(`[extension] webServer 官方实现已监听 127.0.0.1:${String(port)}\n`)
+    } else {
+      process.stderr.write('[extension] webServer 官方实现未挂上：插件会停在「依赖未提供的服务：webServer」\n')
+    }
     const credentials = await mountInstance(owner, CREDENTIALS_PACKAGE, 'credentials', {
       // 与 dsh 的 `$DSH_HOME/.credentials.yaml` 同一语义，只是放在我们的数据目录里。
       path: join(dshHostDir(), '.credentials.yaml')
@@ -244,6 +392,7 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
       credentials,
       connection: trusted,
       subprocess,
+      webServer,
       fetchHandler:
         handler && typeof handler.fetch === 'function'
           ? (request: Request) => handler.fetch(request, OWNER_PEER)

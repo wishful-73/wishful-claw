@@ -28,6 +28,10 @@
  * 也就是说：工具能跑、能返回、能被模型用；但它「往会话里记事件」这件事，本仓目前不认。
  *
  * 这不是偷懒，是如实：把 dsh 的会话事件模型整个接过来是另一个量级的活。此处不装无事。
+ *
+ * 超标待拆分（2026-11-25，行数以实际为准）：一个文件塞了装载、补丁行、状态分级、服务账本四件事。
+ * 拆分方向：`loadPatchRows` 及其行状态整理 → `extension-patch-rows-apply.ts`；
+ * `ensureRuntime` 的容器/服务提供段 → `extension-runtime-boot.ts`。本轮只动 webServer 记账，不顺手搬。
  */
 
 import { join } from 'node:path'
@@ -45,7 +49,7 @@ import { manifestTools, readManifest, resolveModule, toInputSchema } from './ext
 import type { PatchRowLoadState } from './extension-patch-rows'
 import { loadPatchRows } from './extension-patch-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
-import { provideVendorHostServices, connectionRouteCount } from './extension-vendor-services'
+import { provideVendorHostServices, connectionRouteCount, webServerRouteCount } from './extension-vendor-services'
 import { provideHostLlm } from './host-llm-mount'
 import {
   pendingServices,
@@ -107,6 +111,8 @@ export interface RuntimeState {
    * 以前子包一条不装、一声不响，壁纸库永远是空的，就是这里没账。
    */
   rows: PatchRowLoadState[]
+  /** T-491：本扩展在官方 webServer 上实际落了几条活路由（装载前后全局快照相减，见下方赋值处）。 */
+  webServerRoutes: number
 }
 
 export type { PatchRowLoadState }
@@ -171,8 +177,8 @@ function reevaluate(state: RuntimeState): void {
     provided: state.provided,
     loadedPackages: state.packages,
     toolCount: state.tools.size,
-    // T-444：等依赖等到之后同样要把 connection 上的路由算上，否则刚转 ready 又会被判回失败。
-    routeCount: pluginHttpRouteCount(state.id) + connectionRouteCount(state.id),
+    // T-444 / T-491：connection 表 + 插件 http 表 + 官方 webServer 记账，三表相加才算“这插件干了什么”。
+    routeCount: pluginHttpRouteCount(state.id) + connectionRouteCount(state.id) + state.webServerRoutes,
     // T-445：浏览器半也要算 —— 否则 UI-only 插件等完依赖还是会被判「装了没东西」。
     clientCount: state.clientHalf ? 1 : 0
   })
@@ -199,6 +205,7 @@ export async function releaseRuntime(id: string): Promise<void> {
       }
     }
     // T-407：路由表按 id 分桶，释放时一把清掉 —— 旧 handler 闭包指着已 dispose 的容器。
+    // T-491：官方 webServer 上的路由由官方 server 随 fiber 撤，账本跟着实例的 register 走。
     disposePluginHttpRoutes(id)
     runtimeStates.delete(id)
   }
@@ -229,7 +236,8 @@ async function disabledRuntime(id: string): Promise<RuntimeState> {
     provided: [],
     packages: [],
     clientHalf: false,
-    rows: []
+    rows: [],
+    webServerRoutes: 0
   }
   runtimeStates.set(id, state)
   return state
@@ -275,7 +283,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     provided: [],
     packages: [],
     clientHalf: false,
-    rows: []
+    rows: [],
+    webServerRoutes: 0
   }
   runtimeStates.set(id, state)
 
@@ -394,6 +403,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
+    // T-491：官方 webServer 是全局一张表；插件取的是官方 Service 实例（`ctx.get()`），
+    // 所以按 id 现查永远是 0 —— 靠装载前后快照相减，路真活着数才真对。
+    const webServerBefore = webServerRouteCount()
     const loadedModules = new Set<string>()
     // T-385：缺服务不再当场认定失败 —— 服务可能稍后由别的插件提供。
     // 先记账，循环走完再统一分级，不然第一个缺依赖的包会把后面的包一起掐掉。
@@ -442,6 +454,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       fibers: state.fibers,
       mainWaiting: waitingFor.length > 0
     })
+    state.webServerRoutes = Math.max(0, webServerRouteCount() - webServerBefore)
     const rowStarted = state.rows.filter((row) => row.status === 'started').length
     const rowFailed = state.rows.filter((row) => row.status === 'failed').length
     if (state.rows.length > 0) {
@@ -451,9 +464,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     }
 
     syncTools(state, harvested)
-    // T-444：插件 host 半的路由可能注册在 dsh 自己的 connection 服务上（大多数 dsh 插件都是），
-    // 那条路不经过我们的插件 http 表 —— 两边相加才是「这个插件到底干了什么」。
-    const routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)
+    // T-444 / T-491：同上，三表相加。“零路由”那句告警以前把 webServer 上的注册数掉了。
+    const routeCount =
+      pluginHttpRouteCount(id) + connectionRouteCount(id) + state.webServerRoutes
     if (routeCount > 0) {
       // T-452：同 `fs 服务` / `vendor 服务` 走 stderr，正式包（logLevel=error）里也看得见。
       process.stderr.write(`[extension] ${id} host 半注册了 ${routeCount} 条路由\n`)

@@ -13,6 +13,10 @@
 - **试过不行的做法：把 `dsh-market.ts` 数据层一起删**。不行 —— `client-plugin-boot.ts` 的宿主 API（`catalog()`、`specOfSuite()`、`write.install`）仍在用它，删了官方市场插件的安装路就断。所以只退役 369 行的界面，186 行数据层留着；`tests/dsh-market-entry` 因此也留着。
 - **试过不行的做法：启用/重试直接用 `manifest.id`**。不行 —— `ExtensionInstance.id` 才是 `updateExtension` 与 loader 认的键，`manifest.id` 是插件自报名，第三方壳里两者可以不同（`a650d58` 改回实例 id）。
 - **补一个形态：boot 未完成时先给 3 秒宽限**。否则开机秒开市场页会把「还在加载」报成「崩了」。这不是兜底，是同一态的时间下限。
+- **11:00 T-489 根因不是「文件没打进包」，是 CORS**。exe 内嵌表里 `xterm-DOrYoP_4.css` 与 `FreeChatPage-nWtAUGwW.js` 都在，磁盘也在；真正的原因是 Vite 5 给动态 CSS 生成 `crossorigin=""` 的 `link`，而 `tauri.localhost` 不带 `Access-Control-Allow-Origin` ⇒ `error` ⇒ 整条 `import()` reject。据此否决了「重新打包就好」的判断 —— 重打多少次都一样。
+- **11:10 修法选「静态化 + 全局兜底」，不选 `cssCodeSplit: false`**。一把梭会把 `override-bridge`（230 KB）与 `setup`（146 KB）全塞进首屏，与 T-026 正相反。改成：xterm 样式静态并入 index CSS（+5.2 KB），其余动态 CSS 交给 `vite:preloadError` 兜底降级。
+- **11:12 兜底只管 CSS，不管 JS**。`vite:preloadError` 对 chunk 加载失败也派发；一律 `preventDefault()` 会把「JS 真没加载上」掩盖成白屏无日志。所以按 `Unable to preload CSS` 前缀精确放行。
+- **11:14 两刀合并进一笔的诱惑被否掉**。刀 1（兜底）与刀 2（静态化）虽然同根因，但刀 1 改了启动路径、刀 2 只搬样式，回滚粒度不同，仍分 `e68fcbd` / `7787a9c` 两笔提交。
 
 ## 收尾（未收，进行中）
 
@@ -23,7 +27,16 @@
 | 类型检查 `npm run typecheck` | 0 错（node / web / test 三段） |
 | 测试 `npm run ci:checks` | 125/125 通过 |
 
-**本轮实施**：T-488 刀 1-4 + 1 处隐患修复（`d6f9b59` / `543610a` / `1f74193` / `13abb96` / `a650d58`）。
+**本轮实施**：T-488 刀 1-4 + 1 处隐患修复（`d6f9b59` / `543610a` / `1f74193` / `13abb96` / `a650d58`）；T-489 刀 1-2（`e68fcbd` / `7787a9c`）。
+
+**T-489 自动验证**（2026-11-25 11:15）：
+
+| 项 | 结果 |
+|---|---|
+| `npm run typecheck` | 0 错（三段） |
+| `npm run ci:checks` | 125/125 通过 |
+| 重建 `dist-renderer` | `xterm-*.css` **0 个**；index CSS 52 632 → 57 806 B（+5 174，即 xterm.css 原体积）；index CSS 内 `.xterm` 规则 80 条 |
+| 剩余动态 CSS | `override-bridge` / `pdf-viewer` / `setup` 三个，由刀 1 兜底降级 |
 
 **移交下一轮**：
 

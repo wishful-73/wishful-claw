@@ -106,6 +106,7 @@
     "test:dsh-right-sidebar": "esbuild tests/dsh-right-sidebar/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-right-sidebar/out/program.cjs && node tests/dsh-right-sidebar/out/program.cjs",
     "test:extension-patch-rows": "esbuild tests/extension-patch-rows/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-patch-rows/out/program.cjs && node tests/extension-patch-rows/out/program.cjs",
     "test:host-request-trust": "esbuild tests/host-request-trust/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-request-trust/out/program.cjs && node tests/host-request-trust/out/program.cjs",
+    "test:host-service-contract": "esbuild tests/host-service-contract/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-service-contract/out/program.cjs && node tests/host-service-contract/out/program.cjs",
     "test:host-llm-adapter": "esbuild tests/host-llm-adapter/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-llm-adapter/out/program.cjs && node tests/host-llm-adapter/out/program.cjs",
     "test:profile-links": "esbuild tests/profile-links/program.ts --bundle --platform=node --format=cjs --outfile=tests/profile-links/out/program.cjs && node tests/profile-links/out/program.cjs",
     "test:client-graph": "esbuild tests/client-graph/program.ts --bundle --platform=node --format=cjs --outfile=tests/client-graph/out/program.cjs && node tests/client-graph/out/program.cjs",

@@ -17,6 +17,9 @@
 - **11:10 修法选「静态化 + 全局兜底」，不选 `cssCodeSplit: false`**。一把梭会把 `override-bridge`（230 KB）与 `setup`（146 KB）全塞进首屏，与 T-026 正相反。改成：xterm 样式静态并入 index CSS（+5.2 KB），其余动态 CSS 交给 `vite:preloadError` 兜底降级。
 - **11:12 兜底只管 CSS，不管 JS**。`vite:preloadError` 对 chunk 加载失败也派发；一律 `preventDefault()` 会把「JS 真没加载上」掩盖成白屏无日志。所以按 `Unable to preload CSS` 前缀精确放行。
 - **11:14 两刀合并进一笔的诱惑被否掉**。刀 1（兜底）与刀 2（静态化）虽然同根因，但刀 1 改了启动路径、刀 2 只搬样式，回滚粒度不同，仍分 `e68fcbd` / `7787a9c` 两笔提交。
+- **11:19 T-490 的定性：不是插件代码坏了，是取源码那一步没兜住**。查证后插件求值/`apply` 抛错早被 `client-host.ts:383` 接住并返回 `{ok:false}`，那层是对的；漏的是 `fetchBundle` 的裸 `await` 与 `syncOnce` 「只有 finally 没有 catch」——异常一冒就跳出整个 for 循环，后面插件全不装且失败账不记。
+- **11:21 只修「不连累 + 有日志」，不做失败 UI**。给侧栏/设置页加「加载失败」提示要动 store 结构与三处消费方，属另一件事；本单按最小面收。
+- **11:23 刀 3 不是重复劳动**。刀 2 之后 loader 已逐条兜住，但入口是 `void sync()`，任何漏网错误都会变成一条没有上下文的 unhandled rejection —— 最后一道网必须自己接。
 
 ## 收尾（未收，进行中）
 

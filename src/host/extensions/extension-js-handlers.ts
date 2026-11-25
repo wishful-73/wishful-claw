@@ -21,7 +21,70 @@ import {
   runtimeName
 } from './extension-runtime-query'
 import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
-import { sharedConnectionFetch, sharedVendorState } from './extension-vendor-services'
+import { stampHostRequest } from './host-request-trust'
+import {
+  sharedConnectionFetch,
+  sharedVendorState,
+  sharedWebServerOrigin,
+  webServerHasRoute
+} from './extension-vendor-services'
+
+/** 官方 server 自己回的响应头里这些不该原样转给渲染层（逐跳 / 已过期）。 */
+const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
+
+/**
+ * T-491 刀 2：合成表没命中时，把请求转投官方 webServer（真 HTTP）。
+ *
+ * ## 为什么不把端口下发给渲染层、让前端直连
+ *
+ * 渲染层跑在 `tauri.localhost`，直连 `http://127.0.0.1:<port>` 就是跳 origin，
+ * 官方 server 不发 `Access-Control-Allow-Origin`，请求会被浏览器直接拦。
+ * 走宿主侧 IPC 转投：没有 CORS、端口不用下发、也不存在「两边记的端口不一样」。
+ *
+ * 权威路由表始原只有官方 server 那一张 —— T-491 否决 A4（双通道）就是这个理由。
+ *
+ * 返回 `null` = 官方 server 没挂上，调用方按旧语义（没路由）处理。
+ */
+async function forwardToOfficialWebServer(input: {
+  url: string
+  method: string
+  headers: Record<string, string>
+  body?: string
+}): Promise<{ status: number; headers: Record<string, string>; body: string; bodyBase64?: string } | null> {
+  const origin = sharedWebServerOrigin()
+  if (!origin) return null
+  const forwarded: Record<string, string> = {}
+  for (const [key, value] of Object.entries(input.headers)) {
+    const name = key.toLowerCase()
+    // `host` 由 fetch 按目标 URL 重建；逐跳头会误导服务端连接处理。
+    if (name === 'host' || HOP_BY_HOP.has(name) || name.startsWith('sec-fetch-')) continue
+    forwarded[key] = value
+  }
+  // T-491 刀 3：**必须**盖宿主标记，否则官方 server 上的路由一条都进不去。
+  //
+  // 插件的 host 半普遍照 dsh 的写法先过 `connection.requestRejection`，那道门的后半截
+  // 查的是「本进程激活时签发的浏览器 cookie」。我们是从宿主进程代发的，永远没有 cookie
+  // —— T-466 的正解是盖一枚只有本进程知道的随机 header，`trustHostRequests` 见到它就放行。
+  // 实测（T-491 刀 1）：不盖章时 `/dsh-startup/config` 一律 401。
+  //
+  // 这也正是**信任边界本身**：外部进程 / 任意网页打 `127.0.0.1:<port>` 猜不到这枚 token，
+  // 仍然吃到 401；环回 Host 只放行「地址」，不放行「身份」。
+  const init: RequestInit = { method: input.method, headers: stampHostRequest(forwarded) }
+  if (input.body !== undefined && input.method !== 'GET' && input.method !== 'HEAD') init.body = input.body
+
+  const response = await fetch(new URL(input.url, origin), init)
+  const headers: Record<string, string> = {}
+  response.headers.forEach((value, key) => {
+    if (!HOP_BY_HOP.has(key.toLowerCase())) headers[key] = value
+  })
+  const bytes = Buffer.from(await response.arrayBuffer())
+  const contentType = response.headers.get('content-type') ?? ''
+  // 文本类给字串（插件 99% 是 JSON）；图片 / 附件给 base64，渲染层拼 data: URL。
+  if (/json|text|javascript|xml|svg|css|html/i.test(contentType)) {
+    return { status: response.status, headers, body: bytes.toString('utf8') }
+  }
+  return { status: response.status, headers, body: '', bodyBase64: bytes.toString('base64') }
+}
 
 /** 与 `mcp-runtime.ts` 同一套入参收敛习惯：两个入口（面板 / 反向链路）喂的形状不一样。 */
 function asRecord(value: unknown): Record<string, unknown> {
@@ -222,6 +285,23 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
       }
       const result = await dispatchPluginHttp({ extensionId, method, url, headers, body })
       if (result.status === 404 && result.error === 'no-route') {
+        // T-491 刀 2：合成表里没有 ≠ 插件没这条路由 —— 插件现在挂在官方 server 上。
+        // 只有插件**真声明过**的路径才转投；静态资源保持旧语义（透传），不能被抓进 HTTP 层。
+        const pathname = new URL(url, 'http://127.0.0.1').pathname
+        if (webServerHasRoute(pathname)) {
+          const forwarded = await forwardToOfficialWebServer({ url, method, headers, body })
+          if (forwarded) {
+            return {
+              success: forwarded.status < 400,
+              status: forwarded.status,
+              headers: forwarded.headers,
+              body: forwarded.body,
+              ...(forwarded.bodyBase64 === undefined ? {} : { bodyBase64: forwarded.bodyBase64 }),
+              extensionId: extensionId || null,
+              via: 'webServer'
+            }
+          }
+        }
         return { success: true, extensionId: extensionId || null, notFound: true }
       }
       return {

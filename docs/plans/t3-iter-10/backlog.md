@@ -174,6 +174,9 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
 | `dsh-chubby-whale` 缺本机 Python + `edge_tts` | **不内置 Python、不自动 pip install**；插件自己的降级链路照跑 |
 | 代官方 `dshmarket` 实现市场协议 | 不做；市场是用户自装的上游插件，不跟着改 |
 | 市场「聊天里的 `/find-plugin`」 / 插件命令通道（T-477） | **不做**（2026-11-24 取证改判）：宿主 `commands.register` 是空壳（T-413 §五），命令从不执行，`command/executed` 无事实源。找插件请走市场搜索框。真要做需另开「插件命令通道」单（注册表 + `/` 菜单 + 执行 + commandview 座位），**本迭代不做** |
+| `agents` 服务（dshmarket 要「可派活的 agent 注册表」） | **不做**（2026-11-25 落地 [T-480](requirements/T-480.md) §8.2 分流）：我们是单 agent 运行时，没有「可派活的 agent 注册表」这种东西；真接 = 先做多 agent 派活，超出本迭代。造空壳会让市场以为「委托」半边能用，比缺席更糟。代价：市场那半边界面不出，不崩不挡主流程 |
+| `codeRuntime` 服务（dsh-todo 要「插件能调的代码运行时」） | **不做**（同上）：我们有 shell 工具，但那是给 agent 用的工具，不是插件可调的代码运行时 API。造空壳会让待办以为能跑代码（`commands` 空壳的教训见 T-413 §五） |
+| `approval` 服务（dsh-todo 要的审批面） | **不做**（同上）：工具审批面是真的（`ToolCallProcessor.Approval.cs`），但形状是我们的工具审批，不是 dsh 那个 `approval` 服务契约。真要接得先读上游接口并单独立单 —— **本迭代不做，也不留空壳** |
 
 ## 六、登记之外的现场事实（供排刀参考）
 
@@ -201,5 +204,12 @@ compaction 辅助，`DbMessageCompactTools.cs` 只留 `UsageStats`。本仓代�
   `[dsh-slots] 座位未实现：X（Y 要它）` 为准 —— 实测 **7 个**（市场 6 + 壁纸引擎 1）。该探针已标弃用。
 - **补丁分母（2026-11-24）**：已装插件共 **23 条** `cordis.patch.yml` 行，其中壁纸引擎 **17 条**
   （9 个 patch 文件 / 8 个子包）；我们装载 **0 条**。`node .wishful-work/notes/probe-patch-rows.mjs` 可重跑。
+- **`client-graph.ts` 是孤岛死代码（2026-11-25 核实，未删）**：`src/host/extensions/client-graph.ts` 298 行，
+  头部标 T-424「客户端插件发现与图生成（`WebBootGraph`）」；`CLIENT_ASSET_PREFIX` / `buildWebBootGraph` /
+  `WebBootGraph` / `BASELINE_MODULES` 在 `src` 下**零消费**（只在本文件内互相引用），唯一调用方是它自己的
+  `test:client-graph`（CI 125 项里占一项）。真正的客户端插件发现走 B 路线 `extension-client-bundle.ts`
+  （T-390 刀 2 + T-484）。T-424 / T-425 两张单在 `requirements/` 下**不存在**（历史遗留）。
+  零运行时影响，代价是 CI 多跑一项 + 误导后来人。**建议：本迭代不动，下一轮连同测试一起删**
+  （删前只需确认 `BASELINE_MODULES` 那份宿主自带模块白名单没有别的用处）。
 - **两份停用账并存（待观察）**：市场把停用记录写进 `extensions/cordis.patch.yml`（4 条 `disabled: true`），
   我们又有一本 `extensions.json.enabled`。目前两边结果一致（T-461 修完后由宿主落盘），但谁是真源没写死。

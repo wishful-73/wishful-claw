@@ -318,23 +318,23 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 **代理在哪（关键，容易误判）**：
 
-- **⚠️ 代理默认是关的**（服务 `clash_verge_service` 为 Manual，`verge-mihomo` 不常驻，系统代理 `ProxyEnable = 0`）。直连不通时 **agent 自己把代理拉起来，不用等老大批准**（2026-11-20 老大口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）：
+- **启停只认 GUI 软件，服务不碰**（2026-11-25 老大口径：「以后开代理是启动 GUI 软件，而不是启动服务，关也是退出软件，服务不管」）。直连不通时 **agent 自己把 GUI 拉起来，不用等老大批准**（2026-11-20 口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）：
   ```powershell
-  # 首选：起 GUI，内核自己监听 7897，不需要管理员权限
+  # 开代理：起 GUI，内核自己监听 7897，不需要管理员权限
   Start-Process "C:\Program Files\Clash Verge\clash-verge.exe"
   # 等 5~10s 内核起来，确认 7897 在听再推
   Get-NetTCPConnection -LocalPort 7897 -State Listen
   ```
-  - 服务方式 `Start-Service clash_verge_service` **需要管理员 PowerShell**，非提权会报「无法打开计算机 . 上的服务」；GUI 方式已实测可行（`verge-mihomo` 起来即监听 7897），优先它
+  - 服务方式 `Start-Service clash_verge_service` **不用了** —— 服务起来会自己拉起内核并接管请求，把它的启动类型改成自动后直接影响了我们自己的请求连通性（2026-11-25 踩的坑）。当前实测：服务 `AUTO_START` + `STOPPED`、GUI `clash-verge` 在跑、内核监听 7897 —— **保持这个形态**，不主动启服务、不主动停服务、不改它的启动类型
+  - 关代理 = **退出 `clash-verge` 软件进程**，不是关窗口、不是最小化到托盘（2026-11-25 前的老做法是「先停服务再杀进程」，已作废，别照抄）
 - 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
-- **关掉 Clash Verge 的 GUI 窗口 ≠ 代理停了** —— 内核和服务是常驻的，托盘里可能看不到但端口照样在听。这就是「我看不到结果又在翻墙」的来源
 - 判断代理是否可用，只看端口有没有人听，不看 GUI：
   ```powershell
   Get-NetTCPConnection -LocalPort 7897 -State Listen | ForEach-Object {
       Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
   }
   ```
-  没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）
+  没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）；有输出但 `clash-verge` 已退出 ⇒ 说明有服务在守护内核，**停下报告老大**，别自己去杀
 
 **五条硬规矩**：
 
@@ -342,16 +342,15 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
 3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
 4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
-5. **推完就关代理** —— 推送成功后要把代理真关掉，7897 恢复没人听（2026-11-20 老大口径：“推送完毕后需要关闭代理工具”）。
-   **只关 GUI 窗口不管用**：`clash_verge_service` 是系统服务，GUI 一启动会把它的 `StartType` 改回 `Automatic` 并拉起内核 —— 关掉窗口后 `clash-verge-service` + `verge-mihomo` 照样在跑、7897 照样监听（2026-11-20 实测，老大当场骂了一句“这么扯淡么”）。正确顺序是**先停服务、再杀进程**，两步都要管理员：
+5. **推完就关代理 —— 退出 GUI 软件，服务不管**（2026-11-20 老大口径："推送完毕后需要关闭代理工具"；2026-11-25 修订启停方式）：
    ```powershell
-   # 会弹 UAC，点“是”；-WindowStyle Hidden 不弹黑窗
-   Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','sc.exe stop clash_verge_service; Start-Sleep -Seconds 2; Stop-Process -Name verge-mihomo,clash-verge-service,clash-verge -Force -ErrorAction SilentlyContinue'
-   Get-NetTCPConnection -LocalPort 7897 -State Listen   # 应无输出
+   Stop-Process -Name clash-verge -ErrorAction SilentlyContinue   # 退出软件本体（等价于点托盘「退出」），不需要管理员
+   Start-Sleep -Seconds 3
+   Get-NetTCPConnection -LocalPort 7897 -State Listen             # 应无输出
    ```
-   - 普通权限下 `Stop-Process -Force` 也没用：进程由服务守护，杀了会被拉回来（实测 PID 不变）
-   - 要彻底干净，顺手把服务改回手动：`sc.exe config clash_verge_service start= demand`（同样需管理员）
-   （“不许 Stop-Process 杀进程”那条只管 WishfulWork 自己的 exe；第三方代理工具照上面关，别留着过夜）
+   - 退出软件后内核 `verge-mihomo` 随之退出、7897 不再监听；**不碰 `clash_verge_service`** —— 不 stop、不改启动类型、不杀 `clash-verge-service.exe`
+   - 若 GUI 已退出但 7897 仍在听 ⇒ 有服务在守护内核，**报告老大**，不自行处置（别再用旧办法「先停服务再杀进程」）
+   （"不许 Stop-Process 杀进程"那条只管 WishfulWork 自己的 exe；第三方代理工具照上面退出，别留着过夜）
 
 **排查顺序（照这个走，别猜权限）**：
 
@@ -364,7 +363,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-
 
 端口没人听 ⇒ 代理没起，**自己拉起 GUI 再推**（见上）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
 
-**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「GUI 关了」和「代理停了」也是两码事，别混着看。**
+**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「关窗口」和「退出软件」也是两码事，别混着看。**
 
 ### 知识库（Obsidian）
 

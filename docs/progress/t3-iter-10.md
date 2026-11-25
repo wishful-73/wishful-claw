@@ -1,8 +1,10 @@
 # t3-iter-10：市场路由断链与迭代 9 移交欠账
 
-- 状态：**🔧 进行中**（2026-11-20 开）
-- 版本：`2.0.4`
-- 分支：**`dev/t3-iter-10`**（从 `main` 的 `a4defbe` 切出 = t3-iter-9 收尾 merge）
+- 状态：**✅ 已完成，已合并 main**（2026-11-20 开，2026-11-25 收尾）
+- 版本：`2.0.5`
+- Tag: `work-plugin-contract-20261125`
+- Commit: 合并 `--no-ff`，见 tag
+- 分支：**`dev/t3-iter-10`**（从 `main` 的 `a4defbe` 切出 = t3-iter-9 收尾 merge；已合并，已删）
 - Plan: [`docs/plans/t3-iter-10/plan.md`](../plans/t3-iter-10/plan.md)
 - 变更日志：[`changelog.md`](../plans/t3-iter-10/changelog.md)
 - 需求编号：**T-452 起**
@@ -146,3 +148,20 @@
 - 讨论态不改码不提交；只有说「动手」才切实施态。
 - 一个需求一个 commit；迭代内不 push，收尾合 main + tag 才一次推。
 - 发布流程照走（先出包 → 再跑门禁 → 再合并），只砍对外渠道；代理 agent 自己拉起，推完关代理。
+
+## 收尾记录（2026-11-25）
+
+| 项 | 做了什么 |
+|---|---|
+| 版本 | `2.0.4` → **`2.0.5`**（五文件六位置 + `installer.nsi` 的 `VERSIONWITHBUILD`；`dist-renderer` 由打包重建） |
+| 门禁 | `npm run ci:checks` **125/125**（包后跑，版本守卫核到前端产物，五处一致） |
+| 打包 | `npm run build:tauri:bundle` → `release/WishfulWork-2.0.5-x64-setup.exe`（37.61 MB），`release/` 只留当前版本 |
+| 合并 | `dev/t3-iter-10` → `main`（`--no-ff`，`3099b41`） |
+| Tag | `work-plugin-contract-20261125` |
+| 推送 | `main` + tag 已推远程（推时临时带 `-c http.proxy=…`，未写全局配置） |
+| 代理 | 按 2026-11-25 新口径关闭：**退出 `clash-verge` 软件本体，不碰 `clash_verge_service`**；实测退出后 `verge-mihomo` 随之退出、7897 无监听 |
+| 台账 | `docs/PROGRESS.md` 补本迭代行；`manual-verification.md` 新增「F.2 插件体系」12 条待手验；能力账见 `docs/platform-ledger/` |
+| 移交 | 4 项（T-481 判据 1 / 验收债 / 口径观察项 / 三条待决策），细节见 `plan.md` §六 |
+| 分支 | `dev/t3-iter-10` 已删；`dev/t3-iter-6` 为更早欠账，未动 |
+
+> 收尾后仍有 3 张单未完全结案：T-481 判据 1（agent 自己写插件装给自己）只能在**新包后的 agent 会话**里验；T-456 / T-453 判据待真机人验。

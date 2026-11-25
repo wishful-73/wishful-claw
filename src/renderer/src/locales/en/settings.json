@@ -1768,7 +1768,7 @@
     "cacheTokenShare": "Cached Token Share"
   },
   "pluginCenter": {
-    "title": "DSH Market",
+    "title": "Plugin Market (DSH)",
     "toolCount": "{{count}} tools",
     "officialMissingTitle": "The official plugin market isn't installed yet",
     "officialMissingBody": "The market UI is drawn by the official plugin: search, install and GitHub sources all live in it, and we follow its releases. Once installed, this page is handed over to it.",

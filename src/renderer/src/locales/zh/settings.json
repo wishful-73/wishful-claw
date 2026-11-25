@@ -1923,7 +1923,7 @@
     "cacheTokenShare": "缓存 Token 占比"
   },
   "pluginCenter": {
-    "title": "DSH市场",
+    "title": "插件市场(DSH)",
     "toolCount": "{{count}} 个工具",
     "officialMissingTitle": "官方插件市场还没装",
     "officialMissingBody": "市场界面由官方插件自己画：搜索、安装、GitHub 源都在里面，我们跟着它升级。装上之后这个页面就归它接管。",

@@ -244,7 +244,7 @@
     "loadMoreSessions": "加载更多（还有 {{count}} 个）",
     "collapseSessions": "收起会话",
     "openFailed": "打开文件夹失败",
-    "pluginsLabel": "DSH市场"
+    "pluginsLabel": "插件市场(DSH)"
   },
   "sectionExecution": {
     "title": "执行"

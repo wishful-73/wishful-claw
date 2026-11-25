@@ -23,7 +23,7 @@ function newRequestId(): string {
 }
 
 /**
- * DSH 市场弹窗 —— 左侧栏「DSH市场」点开的那个东西。
+ * 插件市场弹窗 —— 左侧栏「插件市场(DSH)」点开的那个东西。
  *
  * **只有一页**：整篇交给 `dshmarket` 自己画（T-432 → T-443）。原顶部分段
  * 「已安装 / 市场」已撤，理由是它与市场插件肚子里的「已安装 (N)」同名不同源，
@@ -90,11 +90,11 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
           className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
           showCloseButton={false}
         >
-          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: 'DSH市场' })}</DialogTitle>
+          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}</DialogTitle>
 
           <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
             <span className="text-xs font-medium">
-              {t('pluginCenter.title', { defaultValue: 'DSH市场' })}
+              {t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}
             </span>
             <div className="flex-1" />
             <DialogClose

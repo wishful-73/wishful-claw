@@ -11,7 +11,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import '@xterm/xterm/css/xterm.css'
+// xterm 样式已在 main.tsx 静态引入（T-489），勿在此处再引。
 import { useTheme } from 'next-themes'
 import { useTranslation } from 'react-i18next'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'

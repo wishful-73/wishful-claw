@@ -23,7 +23,9 @@ import { SessionItem, ProjectItem, sortProjects, sortSessions, readProjectSortMo
 import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
 import { SidebarPluginItems } from './sidebar-plugin-items'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { crashedSeats } from '@renderer/lib/slots/dsh-slot-names'
+import { isOfficialMarketId } from '@renderer/lib/extensions/official-market'
 import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
 import { clampLeftSidebarWidth } from './right-panel-defs'
 import * as React from 'react'
@@ -73,6 +75,16 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   // across collapsed/expanded renders (React error #300 otherwise).
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const extensionsHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // T-464：市场插件自己会往 `sidebar.item` 注册「插件市场」（还配套 `layout.main` 的
+  // `dsh-market` 面板）。它真画出来时，内置的「DSH市场」就是同一个市场的第二扇门。
+  // 判据用**运行时座位**而不是清单：插件崩了、没起到、或没装，这一行就是 false，
+  // 内置入口自己回来 —— 一键安装引导与兜底都还在。
+  const sidebarSlotItems = useSlotEntries('sidebar.item')
+  const marketOwnsSidebarEntry = sidebarSlotItems.some(
+    (entry) =>
+      (isOfficialMarketId(entry.pluginId) || isOfficialMarketId(entry.pluginName)) &&
+      !crashedSeats.has('sidebar.item', entry.pluginId)
+  )
 
   const openExtensions = useCallback(() => {
     if (extensionsHoverTimer.current) {
@@ -230,13 +242,18 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       active: false,
       onClick: handleNewChat
     },
-    {
-      key: 'plugins',
-      label: t('sidebar.pluginsLabel', { defaultValue: 'DSH市场' }),
-      icon: <Puzzle className="size-4 shrink-0" />,
-      active: false,
-      onClick: () => setPluginCenterOpen(true)
-    }
+    // T-464：市场插件在场时让位（它自己的「插件市场」入口就在下面 SidebarPluginItems 里）。
+    ...(marketOwnsSidebarEntry
+      ? []
+      : [
+          {
+            key: 'plugins',
+            label: t('sidebar.pluginsLabel', { defaultValue: 'DSH市场' }),
+            icon: <Puzzle className="size-4 shrink-0" />,
+            active: false,
+            onClick: () => setPluginCenterOpen(true)
+          }
+        ])
   ]
 
   // ─── Extension items ───

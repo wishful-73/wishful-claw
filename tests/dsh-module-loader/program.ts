@@ -225,8 +225,10 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(dshSlotToOurSlot('conversation.input.right'), 'composer.input.right')
   assert.equal(ourSlotToDshSlot('composer.input.right'), 'conversation.input.right')
   assert.equal(ourSlotToDshSlot('chat.frame'), 'conversation')
+  // T-471：`conversation` 是自造名（上游 131 个 key 里没有它），反查仍在，但不计入「已实现座位」。
+  assert.equal(dshSlotToOurSlot('conversation'), 'chat.frame')
+  assert.equal(implementedDshSlots().includes('conversation'), false)
   assert.deepEqual(implementedDshSlots(), [
-    'conversation',
     'conversation.chat.turnTail',
     'conversation.input.left',
     'conversation.input.right',
@@ -236,7 +238,9 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
     'shell.overlay',
     'sidebar',
     'sidebar.footer.action',
-    'sidebar.panellist'
+    'sidebar.panellist',
+    // T-478：壁纸引擎的右侧栏 tab 座位（座位给身体，服务给 tab 类型）。
+    'sidebar.right.pane.tab'
   ])
   // T-391 刀 2：市场插件真写的三个座位名都能落到我们的座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.left'), 'composer.input.left')

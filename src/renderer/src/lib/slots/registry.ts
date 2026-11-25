@@ -27,6 +27,14 @@ export interface SlotSpec {
   kind: SlotKind
   /** dsh 侧对应座位名，方便拿上游文档对照。 */
   dsh: string
+  /**
+   * T-471：`false` 表示这个名字在上游 `slot-catalog.ts` 里**不存在**，是我们自造的。
+   *
+   * 上游基线 `dsh-v0.2.3-alpha.2` 共 131 个 key，逐个对照过（`.wishful-work/notes/probe-slot-parity.mjs`）。
+   * 记账（面板「已实现座位」/文档对照）要把自造名排除 —— 否则会声称「我们实现了 conversation」，
+   * 而插件根本不会往这个名字注册。反查（`dshSlotToOurSlot`）仍然保留，真有插件按它注册时兜住。
+   */
+  upstream?: false
   description: string
 }
 
@@ -43,7 +51,17 @@ export const SLOTS = {
    * 面板项请往 `sidebar.item` 注册。
    */
   sidebar: { kind: 'single', dsh: 'sidebar', description: '左侧栏内容（整块接管）' },
-  'chat.frame': { kind: 'single', dsh: 'conversation', description: '聊天区外框' },
+  /**
+   * T-471：`dsh: 'conversation'` 是**自造名**。上游 131 个 key 里没有裸 `conversation`：
+   * 会话区是 `conversation.*` 这一族（52 个，T-471 记了缺口），宿主侧是 `main`。
+   * 留着只做反查兜底，`upstream: false` 让它不进「已实现座位」清单。
+   */
+  'chat.frame': {
+    kind: 'single',
+    dsh: 'conversation',
+    upstream: false,
+    description: '聊天区外框（我们的私有名，上游无对应 key）'
+  },
   'message.bubble.tail': {
     kind: 'list',
     dsh: 'conversation.chat.turnTail',
@@ -108,6 +126,18 @@ export const SLOTS = {
     kind: 'list',
     dsh: 'sidebar.panellist',
     description: '左侧栏面板项（插件图标 + 主区面板入口）'
+  },
+  /**
+   * T-478：右侧栏里插件 tab 的**身体**（插件注册的 tab 类型在 `sidebarRightTabs` 服务上）。
+   *
+   * 两段注册各管一半：服务给 tab 类型（标题 / 图标 / 排序），这一座给内容组件，
+   * 靠 `key` 与 tab 的 `id` 配对（壁纸引擎：`key: 'dsh-plugin-wallpaper-engine/library'`）。
+   * 由 `RightPanel` 渲染 —— 激活哪个插件 tab 就画哪一条。
+   */
+  'sidebar.right.pane.tab': {
+    kind: 'list',
+    dsh: 'sidebar.right.pane.tab',
+    description: '右侧栏插件 tab 的内容'
   },
   /**
    * T-441：主区面板（dsh 的 `main`）。

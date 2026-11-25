@@ -34,14 +34,19 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
-import { isExtensionEnabled } from './extension-enablement'
+import { isExtensionEnabled, setExtensionEnabled } from './extension-enablement'
+import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { disposePluginHttpRoutes, pluginHttpRouteCount } from './extension-http'
 import { prepareDshHostFor } from './dsh-platform'
+import { ensureProfileLinks } from './profile-links'
 import { hasClientHalf } from './extension-client-bundle'
 import { loadContextClass, pickPluginModule, type ContextLike, type FiberLike } from './extension-cordis-loader'
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
+import type { PatchRowLoadState } from './extension-patch-rows'
+import { loadPatchRows } from './extension-patch-loader'
 import { provideFsService, provideHostServices, provideSkillsService } from './extension-service-stubs'
 import { provideVendorHostServices, connectionRouteCount } from './extension-vendor-services'
+import { provideHostLlm } from './host-llm-mount'
 import {
   pendingServices,
   resolveRuntimeStatus,
@@ -95,7 +100,16 @@ export interface RuntimeState {
   provided: string[]
   /** 实际 import 过的包名，重判时要拼同一套文案。 */
   packages: string[]
+  /**
+   * T-475：`cordis.patch.yml` 的附加行状态，一行一条（没 patch 时为空）。
+   *
+   * 与 `error` 分开存：行级失败**不应**把整个插件判死（主行还在干活），但要看得见 ——
+   * 以前子包一条不装、一声不响，壁纸库永远是空的，就是这里没账。
+   */
+  rows: PatchRowLoadState[]
 }
+
+export type { PatchRowLoadState }
 
 /** 唯一的运行时表。读侧在 `extension-runtime-query.ts` 里也拿这份，别各存一份。 */
 export const runtimeStates = new Map<string, RuntimeState>()
@@ -214,7 +228,8 @@ async function disabledRuntime(id: string): Promise<RuntimeState> {
     harvested: [],
     provided: [],
     packages: [],
-    clientHalf: false
+    clientHalf: false,
+    rows: []
   }
   runtimeStates.set(id, state)
   return state
@@ -228,6 +243,11 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   // T-448：启用状态是第一道门，且每次问都重新判（写者是 C# 进程，随时可能在改）。
   // 放在缓存之前：用户刚关掉一个插件时，缓存里可能还挂着它的活容器。
   if (!isExtensionEnabled(id)) return disabledRuntime(id)
+
+  // T-462：市场判「装没装」要 `extensions/node_modules/<name>` 是真实包，而 worker 在
+  // Windows 上补不了这条链接（junction 要走 FSCTL，`Directory.CreateSymbolicLink` 报无特权）。
+  // 第一问谁就先把能补的补掉 —— `ensureProfileLinks` 自己只扫一次。
+  ensureProfileLinks(extensionsRoot())
 
   const cached = runtimeStates.get(id)
   // T-448：缓存里的 `disabled` 是「上次问的时候它是关的」，不是可复用的装载结果。
@@ -254,7 +274,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     harvested: [],
     provided: [],
     packages: [],
-    clientHalf: false
+    clientHalf: false,
+    rows: []
   }
   runtimeStates.set(id, state)
 
@@ -322,7 +343,17 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       onTool: (definition) => harvested.push(definition as HarvestedTool),
       onSection: (text) => state.sections.push(text),
       // T-423：`fiber` 的真假由运行时状态决定 —— 加载失败的条目自己也不装作挂上了。
-      isActive: (extensionId) => runtimeStates.get(extensionId)?.error === null
+      isActive: (extensionId) => runtimeStates.get(extensionId)?.error === null,
+      // T-461：市场点「停止/启用」走的是这条（`entry.update`）。
+      // 落盘 + 真释放/真装载 + 广播给渲染层，三件缺一件就会「界面说停了、实际还在跑」。
+      setEnabled: async (extensionId, enabled) => {
+        setExtensionEnabled(extensionId, enabled)
+        if (enabled) await ensureRuntime(extensionId)
+        else await releaseRuntime(extensionId)
+        // 渲染层的 store 是另一本账（侧栏座位、插件中心都读它），
+        // 不通知它就会「停用成功但入口还在」—— 老大看到的那一条。
+        safeSendMessagePackToAllWindows('extension:state-changed', { extensionId, enabled })
+      }
     })
     // T-413：`skills` 要 await 加载 vendor 的 `SkillRegistry`，所以单列在名单之后。
     const skillsMode = await provideSkillsService(ctx)
@@ -350,6 +381,16 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     state.provided = [...provided]
     process.stderr.write(
       `[extension] ${id} vendor 服务：${vendorServices.length > 0 ? vendorServices.join(', ') : '无'}\n`
+    )
+
+    // T-468：`llm` + `agentDefaultModel`。插件按 dsh 的契约读模型列表 / 调模型
+    // （`ctx.get('llm').listProviders()`、`prepareCall(...).stream(...)`），宿主这边把它
+    // 桥到自己的 provider 面 —— 详见 `host-llm-service.ts` 的头注释。
+    const llmMode = await provideHostLlm(ctx)
+    if (llmMode === 'vendor') provided.push('llm', 'agentDefaultModel')
+    state.provided = [...provided]
+    process.stderr.write(
+      `[extension] ${id} llm 服务：${llmMode === 'vendor' ? 'vendor LlmRuntime + 宿主 adapter' : '不可用'}\n`
     )
 
     // 同一个插件包可能被多条工具声明引用，只加载一次。
@@ -387,12 +428,39 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
       logInfo('main', `[extension] ${id} 载入 ${spec}，累计收割 ${harvested.length} 个工具`)
     }
 
+    // T-475 刀 2：主行装完后装 `cordis.patch.yml` 的附加行。
+    // 这一步以前**完全不存在** —— 子包一条不装、也不报错，壁纸引擎的 `/inventory`、
+    // `/media`、字体集、头像全在 8 个子包行里，所以壁纸库永远是空的（T-475 §二）。
+    // 行级失败不牵连主行：只进 `state.rows`，主行的工具与路由照旧可用。
+    state.rows = await loadPatchRows({
+      extDir: dir,
+      manifest,
+      extensionId: id,
+      ctx,
+      provided,
+      loadedModules,
+      fibers: state.fibers,
+      mainWaiting: waitingFor.length > 0
+    })
+    const rowStarted = state.rows.filter((row) => row.status === 'started').length
+    const rowFailed = state.rows.filter((row) => row.status === 'failed').length
+    if (state.rows.length > 0) {
+      process.stderr.write(
+        `[extension] ${id} 补丁行：${state.rows.length} 条（启动 ${rowStarted} / 失败 ${rowFailed}）\n`
+      )
+    }
+
     syncTools(state, harvested)
     // T-444：插件 host 半的路由可能注册在 dsh 自己的 connection 服务上（大多数 dsh 插件都是），
     // 那条路不经过我们的插件 http 表 —— 两边相加才是「这个插件到底干了什么」。
     const routeCount = pluginHttpRouteCount(id) + connectionRouteCount(id)
     if (routeCount > 0) {
-      logInfo('main', `[extension] ${id} host 半注册了 ${routeCount} 条路由`)
+      // T-452：同 `fs 服务` / `vendor 服务` 走 stderr，正式包（logLevel=error）里也看得见。
+      process.stderr.write(`[extension] ${id} host 半注册了 ${routeCount} 条路由\n`)
+    } else {
+      // T-452：零路由同样要出声。以前这里一声不咕，与「插件本来就没路由」长得一模一样，
+      // 而它就是「市场目录永远空」的直接前兆。
+      process.stderr.write(`[extension] ${id} host 半一条路由也没注册\n`)
     }
 
     // T-368：插件起来了、却一个工具也没注册 —— 同样不该静默算成功。

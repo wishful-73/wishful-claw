@@ -92,14 +92,17 @@ public static partial class ExtensionManifestStore
 
                 seen.Add(id);
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                // T-448：缺状态条目时补成「已启用」，不再补成停用。
-                // 这个文件里只有「用户显式关过」才该是 false；缺条目的是以前装的 / 侧车装的，
-                // 宿主半也按「缺条目 = 启用」判。两边口径不一致一次，用户打开面板那一瞬
-                // 所有插件会被补成停用并写盘 —— 那是比「关了还在跑」更坏的事故。
-                var extensionState = GetOrCreateState(state, id, manifest, enabled: true, now);
-                if (!state.ContainsKey(id))
+                // T-457：磁盘上有目录、状态里没条目 —— 那不是「用户启用过」，是「从没登记」。
+                // T-448 当初把缺条目补成「已启用」，理由是不想升级一次把用户插件全关；
+                // 代价是市场侧车直接拷进 extensions/ 的插件（不经过 install）永远自动启用、
+                // 座位永远占着，用户关都关不掉（老大 11-22：「只有安装并且启用的插件才可以」）。
+                // 现在按未启用登记并**落盘**，变成用户能看见、能一键打开的一条记录。
+                var wasRegistered = state.ContainsKey(id);
+                var extensionState = GetOrCreateState(state, id, manifest, enabled: false, now);
+                if (!wasRegistered)
                 {
                     changed = true;
+                    WorkerLog.Info($"extension unregistered id={id} 目录存在但从未启用，按未启用登记");
                 }
 
                 instances.Add((JsonNode?)new JsonObject

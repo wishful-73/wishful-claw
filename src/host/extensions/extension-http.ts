@@ -29,7 +29,9 @@
  * 卸载 / 重载时按 id 一把清掉，不留孤儿 handler 指向已 dispose 的容器闭包。
  */
 
+import { Readable, Writable } from 'node:stream'
 import { logError, logInfo } from '../lib/logger'
+import { stampHostRequest } from './host-request-trust'
 
 /** dsh 的 `webServer.register` 入参（只认这两类 kind，与上游一致）。 */
 export interface PluginHttpRoute {
@@ -51,6 +53,20 @@ export interface PluginHttpRequest {
    * 所以除了这个字段，下面那个 `[Symbol.asyncIterator]` 才是真接口 —— 字段只是诊断方便。
    */
   body?: string
+  /**
+   * T-474：请求体已预读完毕。
+   *
+   * 插件用 `req.complete` / `req.readableEnded` 判「体读完了没」
+   * （`dsh-plugin-wallpaper-engine/lib/http-lifecycle.js` 的 `lingerClose`），
+   * 我们会把体一次性喂完，所以恒 `true`。
+   */
+  complete: boolean
+  /** 真 EventEmitter 面：插件里有 `req.on('data')` / `req.once('end')` 这种写法（T-474）。 */
+  on: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  once: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  off: (event: string, listener: (...args: unknown[]) => void) => PluginHttpRequest
+  /** 插件放弃请求体时调它（`lingerClose` 的超时兜底）；实现是真 `Readable.destroy()`。 */
+  destroy: (error?: Error) => void
   [Symbol.asyncIterator]: () => AsyncIterator<Buffer>
 }
 
@@ -58,21 +74,30 @@ export interface PluginHttpRequest {
 export interface PluginHttpResponse {
   statusCode: number
   headers: Record<string, string>
-  /** 已写出的正文。插件调 `res.end(body)` 或多次 `res.write` 都落在这里。 */
+  /** 已写出的正文（可无损 UTF-8 往返时的文本投影；二进制时为空串）。 */
   body: string
   finished: boolean
   headersSent: boolean
   writeHead: (code: number, headers?: Record<string, string>) => void
   setHeader: (name: string, value: string) => void
-  write: (chunk: string) => boolean
-  end: (chunk?: string) => void
+  /**
+   * T-472：收 `Uint8Array`。
+   *
+   * 插件 `sendFile` 走的是 `res.end(buffer)` —— 以前这里只声明 `string`，`res.body += chunk`
+   * 会触发 `Buffer.toString()`，JPEG/MP4 当场被 UTF-8 解码成乱码。字节必须原样留下。
+   */
+  write: (chunk: string | Uint8Array) => boolean
+  end: (chunk?: string | Uint8Array) => void
 }
 
 /** 一次分发的结论。`status` 恒有值，失败也如实回状态码 —— 不静默。 */
 export interface PluginHttpResult {
   status: number
   headers: Record<string, string>
+  /** 文本响应。二进制响应为空串（见 `bodyBase64`）—— 不给「乱码当正文」的机会。 */
   body: string
+  /** T-472：二进制响应（图片 / 视频 / 附件）走这里，渲染层拼回字节或 data: URL。 */
+  bodyBase64?: string
   /** 命中的路由（诊断用）。未命中为 undefined。 */
   route?: string
   error?: string
@@ -112,7 +137,15 @@ export function registerPluginHttpRoute(extensionId: string, route: PluginHttpRo
   const list = routes.get(extensionId) ?? []
   list.push(route)
   routes.set(extensionId, list)
-  logInfo('main', `[extension] ${extensionId} 注册路由 ${route.kind ?? 'exact'} ${route.path}`)
+  // T-452：改用 stderr 桥，不用 `logInfo`。
+  //
+  // 正式包的 `logLevel` 是 `error`，`writeLog` 会把 info 全过滤掉 —— 于是「路由到底注册没注册」
+  // 在现场日志里根本不存在，排查时只能靠猜（本次为此白走了两轮弯路）。
+  // 同文件的 `fs 服务` / `vendor 服务` 已经走 stderr，壳侧统一记成 `[worker] [sidecar]`，
+  // 不受级别过滤影响。注册是低频事件（一次插件启动最多几十条），不会淹日志。
+  process.stderr.write(
+    `[extension] ${extensionId} 注册路由 ${route.kind ?? 'exact'} ${route.path}\n`
+  )
   return (): void => {
     const current = routes.get(extensionId)
     if (!current) return
@@ -169,81 +202,190 @@ function pickRoute(list: PluginHttpRoute[], pathname: string): PluginHttpRoute |
   return hit[0]
 }
 
-function createResponse(): PluginHttpResponse {
-  const res: PluginHttpResponse = {
-    statusCode: 200,
-    headers: {},
-    body: '',
-    finished: false,
-    headersSent: false,
-    writeHead: (code, headers) => {
-      res.statusCode = code
-      res.headersSent = true
-      if (headers) for (const [key, value] of Object.entries(headers)) res.headers[key.toLowerCase()] = value
+/**
+ * T-472：响应体按字节累积。
+ *
+ * `res.body` 仍然只拼入 `string` 片段（诊断与后向兼容用），真正的回答从 `bytes()` 读：
+ * 只有这样 `sendFile()` 给的 JPEG/MP4 才不会被 UTF-8 解码弄坏。
+ *
+ * ## 为什么是真正的 `Writable`，而不是一个“看起来像”的对象
+ *
+ * 插件的 `sendFile` 写的是：
+ *
+ * ```js
+ * return createReadStream(file).pipe(res)
+ * ```
+ *
+ * `pipe()` 不认“有 `write`/`end` 就当目标”，它会直接叫 `dest.on(...)` / `dest.emit('pipe')`
+ * / 把背压交给 `dest.write()` 的返回值 —— 只实现四个方法的对象当场 `dest.on is not a function`，
+ * 图片全部破。上游 dsh 是真 http server，插件拿到的本来就是 `ServerResponse`；
+ * 我们用合成对象已经与它错位一次，这里补上流的那一面。
+ *
+ * ## `done` 为什么必须等
+ *
+ * `pipe` 是异步的，而 handler 通常**同步返回** `res`（不是 Promise）。
+ * 拿 `bytes()` 当结论就会在文件还没读完时快照到一个空 body —— 200 + 0 字节。
+ * 所以只有“确实有人 pipe 进来”时才等 `finish`；已经 `end()` 的同步 handler 不等，
+ * 否则每个请求都得白等一个 tick。
+ */
+function createResponse(): {
+  res: PluginHttpResponse
+  bytes: () => Buffer
+  pipeStarted: () => boolean
+  done: Promise<Error | null>
+} {
+  const chunks: Buffer[] = []
+  let piped = false
+  const sink = new Writable({
+    // 不解码成 Buffer：要分得清“插件写的是字符串”（进 `res.body` 文本投影）
+    // 还是“字节”（只进 chunks，绝不当 UTF-8 文本处理）。
+    decodeStrings: false,
+    write(this: Writable, chunk: unknown, encoding, callback): void {
+      const self = this as unknown as PluginHttpResponse
+      if (typeof chunk === 'string') {
+        chunks.push(Buffer.from(chunk, encoding))
+        self.body += chunk
+      } else {
+        chunks.push(Buffer.from(chunk as Uint8Array))
+      }
+      callback()
     },
-    setHeader: (name, value) => {
-      res.headers[name.toLowerCase()] = value
-    },
-    write: (chunk) => {
-      res.body += chunk
-      return true
-    },
-    end: (chunk) => {
-      if (chunk !== undefined) res.body += chunk
-      res.finished = true
+    final(this: Writable, callback): void {
+      ;(this as unknown as PluginHttpResponse).finished = true
+      callback()
     }
+  })
+  const res = sink as unknown as PluginHttpResponse
+  res.statusCode = 200
+  res.headers = {}
+  res.body = ''
+  res.finished = false
+  res.headersSent = false
+  res.writeHead = (code, headers) => {
+    res.statusCode = code
+    res.headersSent = true
+    if (headers) for (const [key, value] of Object.entries(headers)) res.headers[key.toLowerCase()] = value
   }
-  return res
+  res.setHeader = (name, value) => {
+    res.headers[name.toLowerCase()] = value
+  }
+  // `pipe` 会先 `emit('pipe', src)`：这是“有人在异步写”的唯一信号。
+  sink.on('pipe', () => {
+    piped = true
+  })
+  const done = new Promise<Error | null>((resolve) => {
+    sink.once('finish', () => resolve(null))
+    // 不接 'error' 就不是“响应失败”，而是**整个 sidecar 被一个没监听的 error 事件带走**。
+    sink.once('error', (error: Error) => resolve(error))
+    sink.once('close', () => {
+      res.finished = true
+      resolve(null)
+    })
+  })
+  return { res, bytes: () => Buffer.concat(chunks), pipeStarted: () => piped, done }
 }
 
+/**
+ * 造合成请求。
+ *
+ * ## 为什么是「真 Readable」而不是一个带 asyncIterator 的裸对象
+ *
+ * T-474：`dsh-plugin-wallpaper-engine` 的 `readSettingsBody()` 是
+ *
+ * ```js
+ * armBodyIdleTimeout(req, ...)   // req.on('data'|'end'|'close')
+ * req.on('data', reader.onData)
+ * req.on('end', () => { ... })
+ * ```
+ *
+ * 它把 `req` 当 Node 的 `IncomingMessage` 用。旧对象只给了 `[Symbol.asyncIterator]`，
+ * 于是第一行就是 `TypeError: req.on is not a function` —— 设置面板因此永远报
+ * 「未检测到 Wallpaper Engine：宿主不可达（请求未完成）」。
+ * 只有 `for await` 和只有 `.on()` 的两类插件都得能跑，而 `Readable` 同时具备两套接口
+ * （事件 + 异步迭代器 + `destroy()` + `readableEnded`），是唯一不用两套实现的选择。
+ *
+ * ## 为什么要单独把 `feed` 拿出来
+ *
+ * 插件的监听是在 handler **同步段**里挂的。如果我们一造完就把体 `push` 进去再 `push(null)`，
+ * 晚挂的监听就再也拿不到 `data` / `end`（流已读完）。所以调用方必须在 handler 返回后
+ * 才调 `feed()`；`Readable` 会把没人读的数据留在缓冲区，晚到的监听照样读得到。
+ */
 function createRequest(
   method: string,
   url: string,
   headers: Record<string, string>,
   body?: string
-): PluginHttpRequest {
+): { req: PluginHttpRequest; feed: () => void } {
   const payload = body === undefined ? '' : body
   const bytes = Buffer.from(payload, 'utf8')
-  return {
+  const stream = new Readable({ read() {} })
+  const req = Object.assign(stream, {
     method: method.toUpperCase(),
     url,
-    headers: { ...headers, host: '127.0.0.1' },
+    headers: stampHostRequest({ ...headers, host: '127.0.0.1' }),
     socket: { remoteAddress: '127.0.0.1', remotePort: 0 },
     body: body === undefined ? undefined : payload,
+    complete: true
+  }) as unknown as PluginHttpRequest
+  const feed = (): void => {
     // 只发一块再 done：插件侧要的是「把体读完」，不是真流。
-    async *[Symbol.asyncIterator](): AsyncIterator<Buffer> {
-      if (bytes.length > 0) yield bytes
-    }
+    if (bytes.length > 0) stream.push(bytes)
+    stream.push(null)
   }
+  return { req, feed }
 }
 
 async function runHandler(
   route: PluginHttpRoute,
-  req: PluginHttpRequest,
+  request: { req: PluginHttpRequest; feed: () => void },
   overrideTimeoutMs?: number
 ): Promise<PluginHttpResult> {
-  const res = createResponse()
+  const { req, feed } = request
+  const { res, bytes, done } = createResponse()
   const timeoutMs = overrideTimeoutMs ?? handlerTimeoutMs(req.method)
+  let timer: NodeJS.Timeout | undefined
   try {
     const outcome = route.handler(req, res)
-    if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
-      let timer: NodeJS.Timeout | undefined
-      const timeout = new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), timeoutMs)
-      })
-      const settled = await Promise.race([
-        (outcome as Promise<unknown>).then(() => 'done' as const),
-        timeout
-      ])
-      if (timer) clearTimeout(timer)
-      if (settled === 'timeout') {
-        return {
-          status: 504,
-          headers: { 'content-type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({ error: timeoutMessage(route.path, timeoutMs, req.method) }),
-          route: route.path,
-          error: 'timeout'
-        }
+    // T-474：体在 handler 同步段跑完之后喂。
+    //
+    // 必须**同步**喂，不能推迟到 `setImmediate`：那样 `Promise.race` 会先赢，
+    // 取字节时体还没写进去（单测实测过：body 为 `''`）。
+    // 「`await` 之后才挂监听」的插件也不会漏 —— `Readable` 会把没人读的数据留在缓冲区，
+    // 晚挂上的 `data` / `end` 照样能读到。
+    feed()
+    // 等两手：handler 自己的 Promise，和「响应真的写完」。
+    //
+    // T-474：原来只在「有人 pipe」时才等 finish，靠“同步 handler 已经 res.end 了”
+    // 这个假设短路。回调式插件打破这个假设：`dsh-plugin-wallpaper-engine` 的
+    // `readSettingsBody()` 是在 `req.on('end')` 的回调里才 `res.end()`，handler 本身
+    // **同步返回** —— 于是我们拿着空 body、200 就去回前端，设置面板就是
+    // 「宿主不可达（请求未完成）」。
+    //
+    // 现在按真 HTTP 的语义：响应没写完就等它，由下面的超时兜底。
+    // 反过来说，一个不写响应的 handler 会得到 504 而不是假的 200 —— 这是想要的诚实。
+    const pending = (async () => {
+      if (outcome && typeof (outcome as Promise<unknown>).then === 'function') {
+        await (outcome as Promise<unknown>)
+      }
+      if (!res.finished) {
+        const error = await done
+        if (error) throw error
+      }
+    })()
+    // 超时先赢时 `pending` 仍在跑：不抽一份吞错的消费者，它迟到的 rejection 会变成
+    // unhandled —— 一个读盘失败就能把 sidecar 带走。
+    void pending.catch(() => {})
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs)
+    })
+    const settled = await Promise.race([pending.then(() => 'done' as const), timeout])
+    if (settled === 'timeout') {
+      return {
+        status: 504,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ error: timeoutMessage(route.path, timeoutMs, req.method) }),
+        route: route.path,
+        error: 'timeout'
       }
     }
   } catch (error) {
@@ -261,12 +403,20 @@ async function runHandler(
       route: route.path,
       error: message
     }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 
+  // T-472：能无损 UTF-8 往返就是文本，否则就是二进制 —— 判据是「解完再编码是否等长等值」，
+  // 不靠 `content-type` 猜（插件经常不设头，`sendFile` 默认的猜测也不可尽信）。
+  const raw = bytes()
+  const text = raw.toString('utf8')
+  const textual = Buffer.from(text, 'utf8').equals(raw)
   return {
     status: res.statusCode,
     headers: res.headers,
-    body: res.body,
+    body: textual ? text : '',
+    ...(textual ? {} : { bodyBase64: raw.toString('base64') }),
     route: route.path
   }
 }

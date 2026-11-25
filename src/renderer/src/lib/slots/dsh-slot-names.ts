@@ -10,7 +10,8 @@
  *
  * ## 未实现的座位必须记账
  *
- * 38 条 ui 插件会 inject 几十个座位名，我们眼下只实现了 4 个。**静默丢弃**的后果是
+ * 38 条 ui 插件会 inject 几十个座位名，我们眼下实现了 11 个（上游 `conversation.*` 一族 52 个里
+ * 只覆盖 3 个，缺口记在 T-471）。**静默丢弃**的后果是
  * 「插件装好了、也装对了，界面上什么都没出现」，而面板说它一切正常 —— 这是最难查的一类。
  * 所以：认不出来的一律进账本，面板能显示「座位未实现：conversation.input.right（3 个插件要）」。
  */
@@ -30,9 +31,17 @@ export function ourSlotToDshSlot(name: SlotName): string {
   return SLOTS[name].dsh
 }
 
-/** 我们到底实现了哪些 dsh 座位名（面板/文档都用这一份，别各处自己列）。 */
+/**
+ * 我们到底实现了哪些 dsh 座位名（面板/文档都用这一份，别各处自己列）。
+ *
+ * T-471：`upstream: false` 的自造名不算 —— 上游 slot-catalog 里没有这一项，
+ * 计进来会让面板报出一个插件永远不会注册的座位。
+ */
 export function implementedDshSlots(): string[] {
-  return (Object.values(SLOTS) as Array<{ dsh: string }>).map((spec) => spec.dsh).sort()
+  return (Object.values(SLOTS) as Array<{ dsh: string; upstream?: false }>)
+    .filter((spec) => spec.upstream !== false)
+    .map((spec) => spec.dsh)
+    .sort()
 }
 
 export interface UnimplementedSlotEntry {
@@ -93,3 +102,104 @@ export function createUnimplementedSlotLedger(): UnimplementedSlotLedger {
 
 /** 全局那一份：渲染层只有一个界面，未实现座位账本也不需要多实例。 */
 export const unimplementedSlots = createUnimplementedSlotLedger()
+
+/**
+ * T-456：**座位里的插件组件崩了**的账本。
+ *
+ * ## 为什么要有这一本
+ *
+ * 一个插件往同一个座位注册十来个部件（`dsh-composer-plus` 在 composer 工具栏注册了 8 个），
+ * 而它依赖的 dsh 运行时服务（`useSession` 这类）本壳没提供 —— 于是这十来个部件**逐个炸一遍**，
+ * 每个都要画一条「插件崩了」的红条：界面上是一排重复红条，日志是几十条同一个堆栈。
+ *
+ * 用户看到的是「页面显示崩了好多」，实际只有一个原因。所以：
+ *
+ * 1. **同一插件同一座位只画一条** —— 第一条崩了就记账，同座位同插件的其余条目直接不渲染；
+ * 2. **不反复重试** —— 崩过的条目不重新挂载，否则每帧都可能再炸一次；
+ * 3. **插件重装/重新启用时销账** —— 由 `client-host` 在 dispose 时清，否则它永远没第二次机会。
+ *
+ * 记账不是掩盖：账本 `entries()` 是面板可以读的事实，红条上也写着「共 N 个部件未加载」。
+ */
+export interface CrashedSeatEntry {
+  /** 我们的座位名（不是 dsh 原名 —— 红条上显示的是用户看得见的那一个）。 */
+  slot: string
+  pluginId: string
+  /** 第一条崩掉的条目 id（重试/销账按它定位）。 */
+  entryId: string
+  /** 第一条崩掉的原因，红条的 title 用它。 */
+  reason: string
+}
+
+export interface CrashedSeatLedger {
+  /** 记一笔；返回 `true` 表示这是该插件在该座位的第一笔（决定要不要打日志）。 */
+  note(entry: CrashedSeatEntry): boolean
+  /** 该插件在这个座位有没有崩过（有的话同座位的其余条目不再渲染）。 */
+  has(slot: string, pluginId: string): boolean
+  /** 崩掉的第一条（渲染侧靠它决定「画哪一条、其余跳过」）。 */
+  first(slot: string, pluginId: string): CrashedSeatEntry | undefined
+  /** 该插件在这个座位崩了几个部件。 */
+  countFor(slot: string, pluginId: string): number
+  entries(): CrashedSeatEntry[]
+  /** 某插件重装/禁用时销账。 */
+  forget(pluginId: string): number
+  reset(): void
+}
+
+export function createCrashedSeatLedger(): CrashedSeatLedger {
+  const rows = new Map<string, CrashedSeatEntry>()
+  const keyOf = (slot: string, pluginId: string, entryId: string): string =>
+    `${slot}\u0000${pluginId}\u0000${entryId}`
+
+  return {
+    note(entry) {
+      const firstForSeat = ![...rows.values()].some(
+        (row) => row.slot === entry.slot && row.pluginId === entry.pluginId
+      )
+      rows.set(keyOf(entry.slot, entry.pluginId, entry.entryId), entry)
+      return firstForSeat
+    },
+
+    has(slot, pluginId) {
+      for (const row of rows.values()) {
+        if (row.slot === slot && row.pluginId === pluginId) return true
+      }
+      return false
+    },
+
+    first(slot, pluginId) {
+      for (const row of rows.values()) {
+        if (row.slot === slot && row.pluginId === pluginId) return row
+      }
+      return undefined
+    },
+
+    countFor(slot, pluginId) {
+      let count = 0
+      for (const row of rows.values()) {
+        if (row.slot === slot && row.pluginId === pluginId) count += 1
+      }
+      return count
+    },
+
+    entries() {
+      return [...rows.values()]
+    },
+
+    forget(pluginId) {
+      let removed = 0
+      for (const [key, row] of [...rows.entries()]) {
+        if (row.pluginId !== pluginId) continue
+        rows.delete(key)
+        removed += 1
+      }
+      return removed
+    },
+
+    reset() {
+      rows.clear()
+    }
+  }
+}
+
+/** 全局那一份：与 `unimplementedSlots` 同理，界面只有一个。 */
+export const crashedSeats = createCrashedSeatLedger()

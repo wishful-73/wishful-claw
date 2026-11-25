@@ -42,6 +42,7 @@
 import { join } from 'node:path'
 import type { ContextLike } from './extension-cordis-loader'
 import { dshHostDir, loadVendorModule } from './dsh-platform'
+import { trustHostRequests } from './host-request-trust'
 
 const CREDENTIALS_PACKAGE = '@deepseek-ai/dsh-credentials-local'
 const CONNECTION_PACKAGE = '@deepseek-ai/dsh-client-connection'
@@ -221,6 +222,10 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
       path: join(dshHostDir(), '.credentials.yaml')
     })
     const connection = await mountInstance(owner, CONNECTION_PACKAGE, 'connection', {})
+    // T-466：插件照 dsh 的写法把门（`connection.requestRejection`），而上游那道门的
+    // 后半截查的是**浏览器登录 cookie** —— 我们的请求是渲染层经 IPC 代发的，永远拿不到。
+    // 见 `host-request-trust.ts`：带宿主标记放行，其余照上游判。
+    const trusted = trustHostRequests(connection)
     const subprocess = await mountInstance(owner, SUBPROCESS_PACKAGE, 'subprocess', {})
 
     // `createSharedFetchHandler` 是 connection 唯一公开的分发入口（路由表是 private）。
@@ -237,7 +242,7 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
 
     const services: SharedServices = {
       credentials,
-      connection,
+      connection: trusted,
       subprocess,
       fetchHandler:
         handler && typeof handler.fetch === 'function'

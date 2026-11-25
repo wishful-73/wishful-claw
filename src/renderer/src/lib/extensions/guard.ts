@@ -22,6 +22,7 @@
  */
 
 import { isEmittedClientEvent, onDshClientEvent } from './client-events'
+import { DSH_STUB_MARK } from '../plugins/dsh-ui-conversation'
 
 /** 定时器动词。要用这些，插件必须声明 `inject: ['timer']`。 */
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval'])
@@ -125,10 +126,14 @@ function reject(env: GuardEnvironment, message: string): never {
 /**
  * Cordis `Context` 特征：有 `plugin` / `provide` / `get` 三个函数。
  * 不 import 真实类 —— 渲染侧没有 cordis 依赖，也不该为了一个 `instanceof` 把它拉进来。
+ *
+ * T-453：先认本壳桩的标记。`uiConversation` 桩对任何属性都返回函数，三件套天然凑齐，
+ * 不先排除就会把「我们自己发的桩」误判成「宿主 Context」，插件在激活阶段就被拒。
  */
 export function looksLikeContext(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const probe = value as Record<string, unknown>
+  if ((probe as Record<symbol, unknown>)[DSH_STUB_MARK] === true) return false
   return (
     typeof probe.plugin === 'function' &&
     typeof probe.provide === 'function' &&
@@ -139,9 +144,12 @@ export function looksLikeContext(value: unknown): boolean {
 /** 服务返回值里一旦出现 Context 就拒，别让插件顺着它摸到别家的 fiber。 */
 function denyContext(env: GuardEnvironment, value: unknown, service: string): unknown {
   if (looksLikeContext(value)) {
+    // T-453：以前这句把「我们自己发的 uiConversation 桩」也说成 Cordis Context，
+    // 排查方向被指到插件身上。现在说清拦的是什么、遇到误报该查哪里。
     reject(
       env,
-      `服务 "${service}" 返回了一个 Cordis Context，门面不提供这个。请只用自己那份 ctx 和你声明过的服务。`
+      `服务 "${service}" 返回了宿主的 Cordis Context，门面不转发（顺着它能摸到别家的 fiber）。` +
+        `请只用自己那份 ctx 和你声明过的服务；如果你没这么干，那这是本壳的桩没打 DSH_STUB_MARK。`
     )
   }
   return value

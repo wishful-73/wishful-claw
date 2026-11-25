@@ -69,6 +69,9 @@ public static partial class DbClient
         EnsureColumn("projects", "ssh_connection_id", "TEXT");
         EnsureColumn("projects", "plugin_id", "TEXT");
         EnsureColumn("global_task_dispatches", "source_session_id", "TEXT");
+        // T-454 刀 2: what this dispatch produced (JSON array text: commit / file / finding).
+        // Old rows stay NULL — nothing is backfilled, an empty answer is the honest one.
+        EnsureColumn("global_task_dispatches", "artifacts", "TEXT");
         // S-300: an optional owning project on the task itself. Old rows stay NULL = a pure
         // global task, which is the only thing an old row can honestly mean — no backfill.
         EnsureColumn("global_tasks", "project_id", "TEXT");

@@ -11,18 +11,23 @@
  * 列表变化只发生在装/卸/启用/禁用四个动作上。订阅一次，变化才同步一次；
  * 放在 React 渲染里就是每个无关状态变化都算一遍差集，还容易和 StrictMode 的双调用打架
  * （`client-plugin-loader` 的不变式扛得住，但它本来不该被叫那么多次）。
+ *
+ * ## 路由转接不在这里
+ *
+ * `fetch` 转给宿主那一整块（路由表缓存、`/<包名>/…`、`/api/*` 兜底）已拆到
+ * `./client-plugin-routes.ts`。拆的理由：那两块 handler 读的是宿主路由表，与「启动时
+ * 把插件装进渲染层」不是一件事，挤在一个文件里被 T-452 的转发辅助顶破了 500 行硬线。
  */
 
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import * as React from 'react'
 import { getPluginStyleRegistry } from '@renderer/lib/plugins/style-registry'
 import { sharedDshServices } from '@renderer/lib/plugins/dsh-client-runtime'
+import { installDshShortcutListener } from '@renderer/lib/plugins/dsh-shortcuts'
 import { createDshHostHandlers } from '@renderer/lib/plugins/dsh-host-api'
 import {
   installDshHostHandlers,
-  installDshPluginRouteHandlers,
-  type DshHostRouteHandler,
-  type DshPluginRouteHandler
+  installDshPluginRouteHandlers
 } from '@renderer/lib/plugins/dsh-host-routes'
 import { overrideTokens } from '@renderer/lib/theme/runtime'
 import { initExtensionStore, useExtensionStore } from '@renderer/stores/extension-store'
@@ -33,228 +38,63 @@ import {
   type ClientPluginLoader
 } from './client-plugin-loader'
 import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
-import {
-  matchPluginRoute,
-  normalizePluginRoutes,
-  type DshPluginRouteView
-} from '@renderer/lib/plugins/dsh-plugin-route-match'
+import { createConnectionRouteHandler, createPluginRouteHandler } from './client-plugin-routes'
 import { capabilitySnapshot } from './plugin-capability'
 
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
 const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
 
 /**
- * T-407 刀 1：把 `/<包名>/…` 的 `fetch` 转给插件的 host 半。
+ * T-472：把页面的相对资源基准指向宿主的本机 HTTP 出口。
  *
- * ## 归属由宿主路由表判（T-435 刀 C）
+ * ## 为什么是 `<base>` 而不是逐张改写 `img.src`
  *
- * 原来的判据是「路径第一段等于扩展 id」，对 `dsh-composer-ease` 巧合成立，
- * 但官方市场 id 是 `dshmarket`、路由是 `/dsh-market/…`，于是它的请求全被透传给 Vite：
- * `index.html` 冒充 200 JSON → 插件拿到 `{}` → 「the catalog response carried no data」。
- * 现在以 `extension-js/routes`（宿主半真实注册的那张表）为准，判据摆到
- * `dsh-plugin-route-match.ts`；老的第一段兜底留着，只作兜底。
+ * 插件用相对路径引资源（`media-desk/assets/hills.jpg`），这些请求由 **WebView 自己发**，
+ * 不经过我们注入给插件闭包的那个 `fetch`（见 `dsh-host-routes.ts:20-24`）。
+ * 逐张改写只能盖住 `<img>`，`<video>` / CSS `url()` / 插件后插的节点全漏；
+ * `<base>` 是浏览器解析相对 URL 的**唯一权威**，一次设定全类型生效。
  *
- * ## 三种回答怎么处理
+ * ## 为什么不掏其他两条看起来更直的路
  *
- * - 命中 → 原样封成 `Response`（插件自己拼的 JSON，我们不解析）；
- * - `notFound` → 返回 `undefined` 让**原请求透传** —— 插件没注册这条路由，
- *   可能就是它自己的静态文件；
- * - `unavailable` → 503 + 人话。这里必须开口，不能回空数组：
- *   空数据会让插件「安安静静地什么也没有」，跟「装了但坏了」看起来一模一样。
+ * - 改窗口 URL 指向本机端口：Tauri IPC / HMR / 我们的 fetch shim 全都要重新配额，且正式包要重新报权限；
+ * - Rust `on_web_resource_request`：同步回调，宿主在另一个进程，一张看板 19 张图就是 19 次堵事件线程。
+ *
+ * ## 铁律：这个 base 的 pathname 必须是 `/`
+ *
+ * 市场客户端（`dshmarket/client/client.js` 的 `api()`）是
+ *
+ * ```js
+ * new URL(path.replace(/^\/+/, ''), document.baseURI).pathname
+ * ```
+ *
+ * 它**故意**锚 `document.baseURI`（上游修复 #345），并且只取 pathname。
+ * 曾经在这个 origin 后面缀过一段随机 token（`/<token>/`），结果市场的每个请求
+ * 都变成 `/<token>/dsh-market/…`，而宿主路由判据只认 `/dsh-market/…` ——
+ * 市场全瘫：状态读不到、插件装不上（表现为「安装失败」）。
+ * 护栏放在服务端：那个出口只放行 `GET` / `HEAD`，写操作仍走 IPC。
+ *
+ * ## 风险与边界
+ *
+ * `<base>` 是文档级的，影响**所有**相对 URL。本仓渲染层写的是绝对路径（`/api/…`、`/src/…`），
+ * 市场的 `fetch` 也是以 `/` 开头的绝对路径（不受 base 影响），所以影响面实际只有
+ * 插件那些相对资源 —— 这也正是要解决的。
+ * 拿不到出口就静默降级：图不显示，其余功能不受影响。
  */
-
-/** 路由表缓存：非空时 3s，空表时 1s（空表通常是「宿主半还没加载完」，等不起那么久）。 */
-const ROUTE_CACHE_TTL_MS = 3000
-const ROUTE_CACHE_EMPTY_TTL_MS = 1000
-
-/**
- * T-435 刀 D：把 `fetch` 的请求体减成一根字串交给宿主。
- *
- * 只收字串与 `URLSearchParams`。`FormData` / `Blob` / 流一律不带 —— 带一半的二进制
- * 比不带更坏（插件会看见一个「有体但解析不了」的请求，报错完全指不到这里）。
- * 现在要这个的只有市场的 JSON 写入口。
- */
-function requestBody(body: BodyInit | null | undefined): { body?: string } {
-  if (typeof body === 'string') return { body }
-  if (body instanceof URLSearchParams) return { body: body.toString() }
-  return {}
-}
-
-let routeCache: { at: number; list: DshPluginRouteView[] } | null = null
-let routeInflight: Promise<DshPluginRouteView[]> | null = null
-
-/**
- * T-435 刀 E：空表时的叫醒冷却。
- *
- * 宿主路由表是「host 半 apply 完」的副产物，而 host 半是**懒加载**的
- * （`extension-js/http` 只在路径第一段就是扩展 id 时才 ensure）。
- * 市场的路由前缀是 `/dsh-market/*`、扩展 id 是 `dshmarket` —— 第一段对不上，
- * 于是首开市场时表是空的、判不出归属、请求透传给 Vite、目录加载失败，
- * 用户必须手动重载一次插件才能好（实测：刷新后表才从 0 变 52）。
- *
- * 所以空表不是「没有路由」，是「还没人叫醒它」：叫一次 `extension-js/list-tools`
- * （它本来的语义就是「把已启用的扩展都 ensure 一遍」），再读一次表。
- * 加冷却是因为叫醒要跑插件 apply，不能让每次静态资源请求都付一遍。
- */
-const WARM_COOLDOWN_MS = 10_000
-let warmedAt = 0
-
-async function readRouteTable(): Promise<DshPluginRouteView[]> {
-  const answer = (await ipcClient.invoke('extension-js/routes', {})) as { routes?: unknown } | undefined
-  return normalizePluginRoutes(answer?.routes)
-}
-
-/** 读路由表（带缓存）。插件重载 / 新装后最多晚一秒生效。 */
-async function pluginRouteTable(): Promise<DshPluginRouteView[]> {
-  const now = Date.now()
-  if (routeCache !== null) {
-    const ttl = routeCache.list.length === 0 ? ROUTE_CACHE_EMPTY_TTL_MS : ROUTE_CACHE_TTL_MS
-    if (now - routeCache.at < ttl) return routeCache.list
-  }
-  if (routeInflight !== null) return routeInflight
-  routeInflight = (async (): Promise<DshPluginRouteView[]> => {
-    try {
-      let list = await readRouteTable()
-      if (list.length === 0 && Date.now() - warmedAt >= WARM_COOLDOWN_MS) {
-        warmedAt = Date.now()
-        try {
-          await ipcClient.invoke('extension-js/list-tools', {})
-        } catch {
-          // 叫不醒就算了：返回空表，请求照旧透传，不因为叫醒失败而 500。
-        }
-        list = await readRouteTable()
-      }
-      routeCache = { at: Date.now(), list }
-      return list
-    } catch {
-      // 拿不到表不等于「没有路由」：当作空表并重新计时，下一次还会再问。
-      routeCache = { at: Date.now(), list: [] }
-      return []
-    } finally {
-      routeInflight = null
-    }
-  })()
-  return routeInflight
-}
-
-/**
- * 老判据：路径第一段恰好是已装扩展 id。
- *
- * 保留原因：宿主路由表要等 host 半 apply 完才有，而有些插件（`dsh-composer-ease`）
- * 的包名与目录名一致 —— 这条兜底能在表还没热起来时先顶一下，不误伤。
- */
-function fallbackRouteOwner(pathname: string): string | undefined {
-  const first = pathname.replace(/^\/+/, '').split('/')[0]
-  if (!first) return undefined
-  const installed = useExtensionStore.getState().extensions
-  return installed.some((extension) => extension.id === first) ? first : undefined
-}
-
-function createPluginRouteHandler(): DshPluginRouteHandler {
-  return async ({ url, init }) => {
-    // T-435 刀 C：不限方法。市场插件的写操作（安装 / 启停 / 收藏）全是 POST，
-    // 原来这里 GET/HEAD 之外的请求一律透传，等于把它所有写入口关掉。
-    const method = (init?.method ?? 'GET').toUpperCase()
-    const hit = matchPluginRoute(await pluginRouteTable(), url.pathname)
-    const extensionId = hit?.extensionId ?? fallbackRouteOwner(url.pathname)
-    if (extensionId === undefined) return undefined
-
-    const answer = (await ipcClient.invoke('extension-js/http', {
-      extensionId,
-      method,
-      url: `${url.pathname}${url.search}`,
-      ...requestBody(init?.body)
-    })) as
-      | { success?: boolean; status?: number; headers?: Record<string, string>; body?: string }
-      | { notFound?: boolean }
-      | { unavailable?: boolean; error?: string }
+async function installPluginAssetBase(): Promise<void> {
+  try {
+    const answer = (await ipcClient.invoke('extension-js/asset-origin', {})) as
+      | { success?: boolean; origin?: string; error?: string }
       | undefined
-
-    if (!answer) return undefined
-    if ('notFound' in answer && answer.notFound) return undefined
-    if ('unavailable' in answer && answer.unavailable) {
-      return new Response(
-        JSON.stringify({
-          ok: false,
-          error: `${extensionId} 的服务端半没有跑起来：${answer.error ?? '未知原因'}`
-        }),
-        { status: 503, headers: { 'content-type': 'application/json; charset=utf-8' } }
-      )
-    }
-
-    const status = 'status' in answer && typeof answer.status === 'number' ? answer.status : 200
-    return new Response(('body' in answer ? answer.body : '') ?? '', {
-      status,
-      headers:
-        'headers' in answer && answer.headers
-          ? answer.headers
-          : { 'content-type': 'application/json; charset=utf-8' }
-    })
+    const origin = answer?.origin
+    if (typeof origin !== 'string' || origin === '' || typeof document === 'undefined') return
+    const existing = document.querySelector<HTMLBaseElement>('base[data-dsh-plugin-assets]')
+    const base = existing ?? document.createElement('base')
+    base.setAttribute('data-dsh-plugin-assets', '')
+    if (base.getAttribute('href') !== origin) base.setAttribute('href', origin)
+    if (!base.isConnected) document.head.prepend(base)
+  } catch {
+    // 出口没起来（端口冲突 / sidecar 未就绪）就当没有：图不显示，别连坐整个启动。
   }
-}
-
-/**
- * T-444：`/api/*` 的最后一段路 —— 交给 connection 的共享分发器。
- *
- * ## 缺口在哪
- *
- * 插件 host 半把路由注册在*dsh 自己的* connection 服务上：
- * `ctx.connection.fetch.register({ path: '/api/image-workbench.status', ... })`。
- * 上一段路（`createDshHostHandlers`）只实现 dsh 市场那几条 `agent-plugins/*`，
- * 插件自己的 `/api/...` 到它面前没有人认领，落到默认处理器，回的就是一句
- * 「壳还没有实现宿主路由」—— 真机上 Bluxe 工作台因此顶着一红条「宿主接口返回 HTTP 404」，
- * 面板永远停在「正在连接工作台」。
- *
- * ## 为什么当作最后一道，而不是挨个登记路径
- *
- * 路由表是插件运行时注册的（可变），我们这边不可能静态列出。`extension-js/fetch`
- * 已经是 connection 的唯一入口，这里只要把 Web 请求原样搬过去、把回答包回 `Response`。
- *
- * 三种回答与 T-442 同口径：
- * - connection 没挂上 → `unavailable` → 503 人话；
- * - 没有路由认领 → dsh 自己回 `"not found"` 404（文本），当作「不归我」返回 `undefined`，
- *   让默认处理器统一回 JSON 404；
- * - 命中 → 原样状态码 + 响应头（二进制由 `bodyBase64` 拼回 data 不可行，大小按头判断）。
- */
-function createConnectionRouteHandler(): DshHostRouteHandler {
-  return async ({ url, init }) => {
-    const method = (init?.method ?? 'GET').toUpperCase()
-    const answer = (await ipcClient.invoke('extension-js/fetch', {
-      url: `${url.pathname}${url.search}`,
-      method,
-      ...requestBody(init?.body)
-    })) as Record<string, unknown> | undefined
-
-    if (!answer) return undefined
-    if (answer.unavailable === true) {
-      const reason = typeof answer.error === 'string' ? answer.error : '未知原因'
-      return new Response(JSON.stringify({ ok: false, error: `宿主的 connection 服务没跑起来：${reason}` }), {
-        status: 503,
-        headers: { 'content-type': 'application/json; charset=utf-8' }
-      })
-    }
-
-    const status = typeof answer.status === 'number' ? answer.status : 200
-    const body = typeof answer.body === 'string' ? answer.body : undefined
-    const bodyBase64 = typeof answer.bodyBase64 === 'string' ? answer.bodyBase64 : undefined
-    const headers =
-      typeof answer.headers === 'object' && answer.headers !== null
-        ? (answer.headers as Record<string, string>)
-        : { 'content-type': 'application/json; charset=utf-8' }
-
-    // 「没有路由认领」不是这条路的结论：交给后面的默认处理器回统一 404。
-    if (status === 404 && body === 'not found') return undefined
-
-    return new Response(bodyBase64 !== undefined ? base64ToBytes(bodyBase64) : (body ?? ''), { status, headers })
-  }
-}
-
-/** 二进制回应（图片 / 附件）走这条路：connection 那边给的是 base64。 */
-function base64ToBytes(value: string): ArrayBuffer {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes.buffer as ArrayBuffer
 }
 
 function newRequestId(): string {
@@ -372,6 +212,14 @@ export function startClientPluginLoading(options: ClientPluginBootOptions = {}):
 async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promise<void> {
   if (loader !== null) return
 
+  // T-472：先给插件资源定一个「相对路径基准」。
+  // 必须早于插件首次渲染 —— 已经解析失败的 `<img>` 不会自己重试。
+  await installPluginAssetBase()
+
+  // T-478：插件键位（`shortcuts` 服务）的全局监听。幂等，装一次。
+  // 放在插件装载前：壁纸引擎在 `apply` 里就注册键位，监听晚到的话第一次按键会漏。
+  installDshShortcutListener()
+
   // T-392 期 1：先把宿主能力挂上（`overview` / `tab-layout` / `progress`），
   // 否则市场插件拉 `/api/agent-plugins/*` 只能拿到 404，界面停在「读不到状态」。
   installDshHostHandlers([
@@ -474,6 +322,13 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
 
   useExtensionStore.subscribe((state, previous) => {
     if (state.extensions !== previous.extensions) void sync()
+  })
+
+  // T-461：宿主半改了启用状态（市场点「停止/启用」走 loader entry 的 update）。
+  // 本子的 store 是另一本账，不重拉就会「市场说停了、侧栏入口还在」。
+  // 重拉后落回上面的 subscribe ⇒ `sync()` ⇒ 浏览器半卸载/装载，一次通知两步都到位。
+  ipcClient.on('extension:state-changed', () => {
+    void useExtensionStore.getState().loadExtensions()
   })
 
   await initExtensionStore()

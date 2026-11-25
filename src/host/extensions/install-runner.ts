@@ -16,14 +16,15 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
-import { projectIntoProfile } from './install-projection'
+// 收尾（写清单 + profile 投影）在 T-482 拆到单独文件，边界是「装完之后」这件事本身。
+import { writeExtensionManifest } from './extension-manifest-writer'
 import {
   InvalidInstallSpecError,
   extensionIdForSpec,
@@ -158,7 +159,12 @@ export function buildInstallArgs(spec: ParsedInstallSpec): string[] {
     '--loglevel',
     'info',
     '--save',
-    '--legacy-peer-deps'
+    '--legacy-peer-deps',
+    // T-482：本地目录默认只建一个符号链接（npm 11 实测：`isSymbolicLink=true`），
+    // 于是收尾扫 `node_modules` 时认不出来、装完即回滚；更要紧的是「安装」语义上
+    // 就该复制进来 —— 源目录一挪一删插件就死，我们要投到 profile 根的那层 junction
+    // 也会变成二层链接。只对 path 型加：registry 装的是包，多这个开关只是噪音。
+    ...(spec.kind === 'path' ? ['--install-links'] : [])
   ]
 }
 
@@ -359,116 +365,6 @@ export async function startInstall(
 
   logInfo('ipc', `extension-install done ${requestId} → ${extensionId}`)
   return publish(run, 'done', '已安装，可以用了', undefined, deps)
-}
-
-/** 包的入口，按 package.json 的声明顺序取：`main` → `exports["."]`（可能是字符串或 {default}）。 */
-function packageEntry(pkg: Record<string, unknown>): string | undefined {
-  if (typeof pkg.main === 'string' && pkg.main.trim()) return pkg.main.trim()
-  return exportTarget(pkg.exports, '.')
-}
-
-/**
- * 取某个 export 子路径指向的文件。
- *
- * `exports` 在真实包里有三种写法（都在市面产物里撞得到）：
- * `"main"` 式字符串 / `{ "./client": "./lib/client.js" }` / `{ "./client": { default: … } }`。
- * 少认一种，就有一类 UI 插件装上之后「找不到客户端入口」。
- */
-function exportTarget(exports: unknown, key: string): string | undefined {
-  if (typeof exports === 'string') return key === '.' ? exports : undefined
-  if (!exports || typeof exports !== 'object') return undefined
-  const map = exports as Record<string, unknown>
-  const value = map[key]
-  if (typeof value === 'string') return value
-  if (value && typeof value === 'object') {
-    const def = (value as Record<string, unknown>).default
-    if (typeof def === 'string') return def
-  }
-  return undefined
-}
-
-/**
- * dsh 客户端入口（浏览器半）。没有就是纯 host 插件，不算错。
- *
- * 优先看包自己声明的 `dsh.client.entry`（少数包这么做），否则走 `exports["./client"]` ——
- * 后者是 dsh 构建的约定，`client-resume-button@0.1.9` 就是这个形状。
- */
-export function resolveClientEntry(pkg: Record<string, unknown>): string | undefined {
-  const dsh = pkg.dsh && typeof pkg.dsh === 'object' ? (pkg.dsh as Record<string, unknown>) : undefined
-  const client = dsh?.client && typeof dsh.client === 'object' ? (dsh.client as Record<string, unknown>) : undefined
-  if (typeof client?.entry === 'string' && client.entry.trim()) return client.entry.trim()
-  return exportTarget(pkg.exports, './client')
-}
-
-/**
- * 收尾：把装下来的包写成我们的扩展清单。
- *
- * 只做**如实转写**：包怎么声明就怎么写，不猜、不补默认。
- * `dsh.client` / `dsh.bundle.patch` 原样记下，交给 T-390 / T-391 消费。
- */
-export async function writeExtensionManifest(run: Run, deps: InstallDeps = defaultDeps): Promise<void> {
-  const pkgPath = join(run.dir, 'node_modules', ...packageSegments(run))
-  const pkgJsonPath = join(pkgPath, 'package.json')
-  if (!existsSync(pkgJsonPath)) {
-    throw new Error(`包里没有 package.json：${pkgJsonPath}`)
-  }
-  const pkg = JSON.parse(await readFile(pkgJsonPath, 'utf8')) as Record<string, unknown>
-  const name = typeof pkg.name === 'string' ? pkg.name : run.extensionId
-  const version = typeof pkg.version === 'string' ? pkg.version : '0.0.0'
-  const dsh = pkg.dsh && typeof pkg.dsh === 'object' ? (pkg.dsh as Record<string, unknown>) : undefined
-  const client = dsh?.client
-  const bundle = dsh?.bundle
-
-  const entry = packageEntry(pkg)
-  const clientEntry = resolveClientEntry(pkg)
-  const manifest: Record<string, unknown> = {
-    schemaVersion: 1,
-    id: run.extensionId,
-    name,
-    version,
-    ...(typeof pkg.description === 'string' ? { description: pkg.description } : {}),
-    // entry 走包自身的出口；`resolveModule` 认得 `./` 开头的相对路径。
-    ...(entry === undefined
-      ? {}
-      : { entry: `./node_modules/${name}/${entry.replace(/^\.\//, '')}` }),
-    // 浏览器半的入口：只有 UI 插件有。路径同样是相对扩展目录。
-    ...(clientEntry === undefined
-      ? {}
-      : { dshClientEntry: `./node_modules/${name}/${clientEntry.replace(/^\.\//, '')}` }),
-    ...(client === undefined ? {} : { dshClient: client }),
-    ...(bundle === undefined ? {} : { dshBundle: bundle }),
-    source: { kind: run.spec.kind, spec: run.spec.spec }
-  }
-  await writeFile(join(run.dir, 'extension.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-
-  // T-438：装完投影到 profile 根（根 package.json + junction），否则市场判「什么都没装」。
-  const projection = await projectIntoProfile({
-    root: deps.extensionsRootDir(),
-    packagePath: pkgPath,
-    name,
-    version
-  })
-  if (projection.error !== undefined) {
-    logInfo('ipc', `extension-install 投影 profile 失败 ${run.extensionId}：${projection.error}`)
-  }
-}
-
-/**
- * 包在 `node_modules` 里的路径段。
- *
- * registry spec 自带包名；git / tarball / path 装完后 npm 把它放在**包自己声明的名字**下，
- * 这时只能扫 `node_modules` 找唯一的一级条目 —— 不猜名字，直接看目录。
- */
-function packageSegments(run: Run): string[] {
-  if (run.spec.kind === 'registry') return run.spec.name.split('/')
-  const nm = join(run.dir, 'node_modules')
-  const entries = existsSync(nm)
-    ? readdirSync(nm, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
-        .map((d) => d.name)
-    : []
-  if (entries.length === 1) return [entries[0]]
-  throw new Error(`装完了但找不到唯一的目标包（node_modules: ${entries.join(', ') || '空'}）`)
 }
 
 /** 取消：杀进程 → 回滚（由 `startInstall` 的收尾统一做）→ 回报三种结果。 */

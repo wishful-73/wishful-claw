@@ -38,6 +38,54 @@ export interface PluginStyleRegistry {
 
 export const PLUGIN_STYLE_ATTR = 'data-wc-plugin'
 
+/**
+ * T-458：宿主保留的 token —— 插件可以读，但**不该改写**。
+ *
+ * 弹窗、侧栏、输入框的底色全靠这几个变量。一个插件往 `:root` 里写一句
+ * `--background: transparent`（或写出一个打错的值），整机界面就透出桌面，
+ * 而错误现场出现在市场页，排查会被引到市场插件身上。
+ *
+ * 这里只**认出来并告警**，不硬拦：插件确实可能有意改皮肤（T-383 的 token 覆盖是正当路径），
+ * 真正拦不拦该由那条路径决定，而不是在一个注入函数里偷偷改人家的 CSS。
+ */
+const HOST_RESERVED_TOKENS = [
+  'background',
+  'foreground',
+  'card',
+  'card-foreground',
+  'popover',
+  'popover-foreground',
+  'primary',
+  'primary-foreground',
+  'secondary',
+  'secondary-foreground',
+  'muted',
+  'muted-foreground',
+  'accent',
+  'accent-foreground',
+  'destructive',
+  'destructive-foreground',
+  'border',
+  'input',
+  'ring',
+  'radius'
+] as const
+
+/**
+ * 纯函数：这段 CSS 里有没有改写宿主保留 token，返回被改写的变量名。
+ *
+ * 只认 `--name:` 形式的声明；`var(--name)` 引用不算。
+ */
+export function hostTokenOverrides(css: string): string[] {
+  const hits: string[] = []
+  for (const token of HOST_RESERVED_TOKENS) {
+    // 前置得是分隔符，避免 `--dsw-alias-background` 这类同尾词误判
+    const pattern = new RegExp(`(^|[^\\w-])--${token}\\s*:`, 'm')
+    if (pattern.test(css)) hits.push(`--${token}`)
+  }
+  return hits
+}
+
 function assertPluginId(pluginId: string): void {
   if (!pluginId || !pluginId.trim()) {
     throw new Error('insertStyle: pluginId 不能为空')
@@ -66,6 +114,16 @@ export function createPluginStyleRegistry(doc: PluginStyleDocument): PluginStyle
     el.setAttribute(PLUGIN_STYLE_ATTR, pluginId)
     el.textContent = css
     doc.head.appendChild(el)
+
+    // T-458：改了宿主保留 token 的插件，现场留一条线索（只告警，不改写）。
+    if (typeof console !== 'undefined') {
+      const overrides = hostTokenOverrides(css)
+      if (overrides.length > 0) {
+        console.warn(
+          `[plugin-styles] ${pluginId} 改写了宿主保留 token：${overrides.join(', ')}（界面底色可能被它改掉）`
+        )
+      }
+    }
 
     const list = byPlugin.get(pluginId) ?? []
     list.push(el)

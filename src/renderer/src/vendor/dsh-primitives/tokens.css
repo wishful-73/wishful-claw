@@ -89,9 +89,74 @@
   /* dsh 的静态色（品牌蓝、纯白），与主题无关 */
   --dsw-static-deepseek-400: #4d6bfe;
   --dsw-static-neutral-bluish-00: #ffffff;
+
+  /* T-458：市场插件实际引用、我们当初没供的一批（2026-11-22 CDP 实测 18 个变量为空）。
+   * 它们大多在插件里带 fallback，所以不至于全透明；但只要某处不带 fallback、
+   * 或 fallback 是深色写死值，浅色主题下就会出现「没底色 / 白字白底」。补齐成本很低。 */
+  --ds-font-family-code: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --dsw-alias-link: var(--primary);
+  --dsw-alias-settings-card-fill: var(--card);
+  --dsw-alias-settings-card-stroke: var(--border);
+  --dsw-radius-xl: calc(var(--radius) + 8px);
+  --dsw-shadow-lv1: 0 4px 12px rgb(31 35 40 / 0.08);
+
+  /* T-465：市场卡片「更多」菜单透明 —— 那层材质底读的是**组件级** token
+   * （`MenuSurface.module.css` 的 `.material`：`--dsw-menu-surface-fill` /
+   * `--dsw-menu-backdrop-filter`），而我们只映射了 alias 那一层（`--dsw-alias-menu-*`），
+   * 于是 `background: var(<空>)` 整条退化 ⇒ 菜单只剩文字。dev 壳实测：
+   * 页面里被用到的 `--dsw-*` 里有 6 条算出来是空，这里一次补齐。 */
+  --dsw-menu-surface-fill: var(--dsw-alias-menu-surface-fill);
+  --dsw-menu-backdrop-filter: var(--dsw-alias-menu-backdrop-filter);
+  /* 比 layer-3 再浮一档：dockkit 的 help 按钮 hover / 展开时用它 */
+  --dsw-alias-bg-layer-4: var(--accent);
+  --dsw-alias-label-error: var(--destructive);
+  /* dockkit 的活动页签底色（名字取自 markdown 行内标签底） */
+  --dsw-alias-markdown-tag: var(--muted);
+  /* 上游把两句 token 名拼塔了（`brand-primary-new-color` + `primary-new-color`），
+   * 但它就是 dockkit 注释里说的「平台强调色」（不是被绑成前景色的 `brand-primary`）。
+   * 名字丑也别改：改名等于改上游契约，它引用哪个我们就供哪个。 */
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--primary);
+
+  /* T-470：把「缺 token」从凭感觉补，改成对着**上游定义 + 已装插件实际引用**补。
+   *
+   * 取证（`.wishful-work/notes/probe-dsw-token-*.mjs`，2026-11-23）：
+   * - 上游 `design-platform.css` 定义 237 个 `--dsw-*`，我们 70 个；
+   * - 我们 vendor 的 primitives 组件引用 60 个，**全部有定义**（组件面零缺口）；
+   * - 已装插件（`extensions/*/node_modules/**` 的 css/js）引用而缺失 22 个、共 120 次。
+   *   这 22 个里只有 6 个在上游有定义，其余 16 个上游也没有（插件作者自造或来自别的 dsh 版本），
+   *   但它们自带 fallback，缺了就是「换了个颜色」，不是白屏。
+   *
+   * 所以这里补的是**插件真在用**的那一批；上游有定义的照上游语义（名字不改），
+   * 上游没有的按我们现有变量推导。纯新增，不改任何既有映射值。
+   */
+  /* 上游有定义、插件在用的 6 条 */
+  --dsw-specific-input-major: var(--background);
+  --dsw-specific-menu: var(--dsw-menu-surface-fill);
+  --dsw-alias-interactive-bg-hover-solid: var(--accent);
+  --dsw-alias-label-primary-dimmed: color-mix(in oklab, var(--foreground) 55%, var(--muted-foreground));
+  --dsw-alias-button-elevated-fill: var(--card);
+  --dsw-alias-label-primary-inverted: var(--background);
+  /* 上游没有、插件在用的高频项（引用次数最多的 `state-error-label` 24 次、`bg-l1` 16 次） */
+  --dsw-alias-bg-l1: var(--card);
+  --dsw-alias-bg-l2: var(--popover);
+  --dsw-alias-danger: var(--destructive);
+  --dsw-alias-state-error-label: var(--destructive);
+  --dsw-alias-state-error-tertiary: color-mix(in oklab, var(--destructive) 15%, transparent);
+  --dsw-alias-state-success-label: #15803d;
+  --dsw-alias-state-warning-primary: var(--dsw-alias-state-warn-primary);
+  --dsw-alias-interactive-bg-selected: var(--accent);
+  --dsw-alias-interactive-border-focus: var(--ring);
+  --dsw-alias-label-quaternary: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+  --dsw-font-family: inherit;
+  --dsw-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --dsw-font-xs: 12.5px;
+  --dsw-font-xs-13: 13px;
+  --dsw-shadow-lv2: 0 6px 20px rgb(0 0 0 / 0.12);
+  --dsw-elevation-panel: 0 10px 28px rgb(0 0 0 / 0.14);
 }
 
 .dark {
+  --dsw-shadow-lv1: 0 4px 16px rgb(0 0 0 / 0.45);
   --dsw-alias-bg-mask-1: rgb(0 0 0 / 0.55);
   --dsw-alias-state-warn-label: #fbbf24;
   --dsw-alias-switch-thumb: #f5f5f5;
@@ -99,4 +164,8 @@
   --dsw-elevation-prominent: 0 12px 32px rgb(0 0 0 / 0.5);
   --dsw-shadow-lv3: 0 8px 24px rgb(0 0 0 / 0.45);
   --dsw-alias-tooltip-bg: color-mix(in oklab, var(--popover) 96%, transparent);
+  /* T-470：深色下与浅色写死值对齐的那几条 */
+  --dsw-alias-state-success-label: #4ade80;
+  --dsw-shadow-lv2: 0 8px 28px rgb(0 0 0 / 0.5);
+  --dsw-elevation-panel: 0 12px 32px rgb(0 0 0 / 0.55);
 }

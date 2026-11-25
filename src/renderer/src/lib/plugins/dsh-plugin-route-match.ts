@@ -47,6 +47,19 @@ export function normalizePluginRoutes(value: unknown): DshPluginRouteView[] {
   return out
 }
 
+/**
+ * T-452：这条路径像不像插件自己的路由（而不是静态资源）。
+ *
+ * 判据是「第一段含 `-`」—— dsh 系插件的路由前缀全是连字符形态
+ * （`dsh-market` / `dsh-composer-ease` / `dsh-media-desk`），而静态资源目录是
+ * `assets` / `src` / `static`，一个都不含。宁可漏判也不能误伤：漏判只会退化成旧行为，
+ * 误判会把每个静态请求都拖进一次跨进程调用。
+ */
+export function looksLikePluginPath(pathname: string): boolean {
+  const first = pathname.replace(/^\/+/, '').split('/')[0] ?? ''
+  return first !== '' && first.includes('-')
+}
+
 /** 一条路径算不算某条路由。与宿主侧 `matches()` 同口径。 */
 export function pluginRouteMatches(route: DshPluginRouteView, pathname: string): boolean {
   if (route.kind === 'exact') return pathname === route.path

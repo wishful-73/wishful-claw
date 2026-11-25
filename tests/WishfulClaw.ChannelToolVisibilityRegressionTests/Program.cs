@@ -304,6 +304,8 @@ internal static partial class Program
             new CodeCompatibleToolProvider(),
             new CronToolProvider(),
             new DesktopToolProvider(),
+            // T-481：装插件的工具（与生产 ToolModule.cs 同步）。
+            new ExtensionToolProvider(),
             new GlobalDispatchReplyToolProvider(),
             new GlobalTaskToolsProvider(),
             new GoalToolProvider(),

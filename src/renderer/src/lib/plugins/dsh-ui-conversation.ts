@@ -27,9 +27,25 @@
 /** 这些属性是 JS/React 自己来探的（`then` 判 thenable、`Symbol.iterator` 判可迭代），不该抛。 */
 const PROBES = new Set(['then', 'toJSON', 'constructor', 'valueOf', 'toString', 'inspect'])
 
+/**
+ * 桩的内部标记（T-453）。
+ *
+ * 存在的理由：`guard.ts` 的 `looksLikeContext` 用「`plugin` / `provide` / `get` 三件套都是函数」
+ * 判 Cordis Context，而这个桩对**任何**属性都返回函数 —— 三件套天然凑齐，于是我们自己发的服务
+ * 被自己的门面判成「宿主 Context」拒掉，报错还把矛头指向插件。
+ *
+ * 用 `Symbol.for` 而不是普通 `Symbol()`：dev 下 HMR 会重新求值模块，全局符号注册表保证
+ * 新旧实例拿到同一个键 —— 普通 Symbol 每份模块各有一个，标记就会「看不清自己人」。
+ *
+ * 别把它当公开 API：插件不该读这个键，它只服务于门面判定。
+ */
+export const DSH_STUB_MARK = Symbol.for('wishful.dsh-stub')
+
 export function createDshUiConversation(): Record<string, unknown> {
   return new Proxy({} as Record<string, unknown>, {
     get(_target, property) {
+      // 必须排在 symbol 早退**之前** —— 标记本身就是 symbol，放后面会被当成普通 symbol 返回 undefined。
+      if (property === DSH_STUB_MARK) return true
       if (typeof property === 'symbol') return undefined
       const name = property
       if (PROBES.has(name)) return undefined

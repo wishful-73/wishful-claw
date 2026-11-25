@@ -28,9 +28,9 @@ import {
   type LoaderEntryView
 } from '../../src/host/extensions/extension-service-stubs'
 
-const tests: Array<[string, () => void]> = []
+const tests: Array<[string, () => Promise<void> | void]> = []
 
-function test(name: string, run: () => void): void {
+function test(name: string, run: () => Promise<void> | void): void {
   tests.push([name, run])
 }
 
@@ -142,21 +142,80 @@ test('目录里没有 extension.json 的条目不算已装扩展', () => {
   assert.equal(loaderEntries(() => true).length, 0)
 })
 
-let failed = 0
-for (const [name, run] of tests) {
-  try {
-    run()
-    console.log(`  ok   ${name}`)
-  } catch (error) {
-    failed += 1
-    console.error(`  FAIL ${name}`)
-    console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+// ── T-461：市场停用走的是 entry.update，fiber 还必须是活的 ──────────────
+
+test('没有 setEnabled 时 update 明确抛错（不许再「静默成功」）', async () => {
+  resetExtensions()
+  placeExtension('plug', { id: 'plug', name: 'dsh-plug' })
+
+  const entry = loaderEntries(() => true)[0]
+  await assert.rejects(() => entry.update({ disabled: true }), /启停能力/)
+})
+
+test('update({disabled:true}) 把 enabled=false 交给宿主，fiber 当场变 undefined', async () => {
+  resetExtensions()
+  placeExtension('plug', { id: 'plug', name: 'dsh-plug' })
+
+  // 宿主侧的真相用这个闭包模拟：setEnabled 改它，isActive 读它。
+  let live = true
+  const calls: Array<[string, boolean]> = []
+  const entry = loaderEntries(
+    () => live,
+    async (id, enabled) => {
+      calls.push([id, enabled])
+      live = enabled
+    }
+  )[0]
+
+  assert.notEqual(entry.fiber, undefined)
+  await entry.update({ disabled: true }, false, true)
+
+  assert.deepEqual(calls, [['plug', false]])
+  // 关键：同一个 entry 对象上再读，必须是「已停」—— 这是市场判断成功与否的唯一依据。
+  assert.equal(entry.fiber, undefined)
+  assert.equal(entry.options.disabled, true)
+})
+
+test('update 不给 disabled 字段 = 启用；回滚路径（options.disabled 读回）也对得上', async () => {
+  resetExtensions()
+  placeExtension('plug', { id: 'plug', name: 'dsh-plug' })
+
+  let live = false
+  const entry = loaderEntries(
+    () => live,
+    async (_id, enabled) => {
+      live = enabled
+    }
+  )[0]
+
+  assert.equal(entry.options.disabled, true)
+  await entry.update({}, false, true)
+  assert.notEqual(entry.fiber, undefined)
+  assert.equal(entry.options.disabled, false)
+})
+
+// T-461：有用例是 async，而打包目标是 cjs（不支持 top-level await），
+// 所以整段包进 `main()`。
+async function main(): Promise<void> {
+  let failed = 0
+  for (const [name, run] of tests) {
+    try {
+      // 用例可能是 async（T-461 的 entry.update）—— 一律 await，串行跑。
+      await run()
+      console.log(`  ok   ${name}`)
+    } catch (error) {
+      failed += 1
+      console.error(`  FAIL ${name}`)
+      console.error(`       ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
+
+  rmSync(sandbox, { recursive: true, force: true })
+  if (previousDataDir === undefined) delete process.env[DATA_DIR_ENV]
+  else process.env[DATA_DIR_ENV] = previousDataDir
+
+  console.log(`extension-loader-entries: ${tests.length - failed}/${tests.length} 通过`)
+  if (failed > 0) process.exitCode = 1
 }
 
-rmSync(sandbox, { recursive: true, force: true })
-if (previousDataDir === undefined) delete process.env[DATA_DIR_ENV]
-else process.env[DATA_DIR_ENV] = previousDataDir
-
-console.log(`extension-loader-entries: ${tests.length - failed}/${tests.length} 通过`)
-if (failed > 0) process.exitCode = 1
+void main()

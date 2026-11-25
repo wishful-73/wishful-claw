@@ -23,7 +23,7 @@ import {
   type SlotRegistry,
   type SlotSpec
 } from './registry'
-import { dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
+import { crashedSeats, dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
 
 /**
  * 读某座当前的条目。订阅的是版本号而不是数组 —— 数组每次都是新引用，
@@ -57,18 +57,21 @@ export function useSlotEntries(
 function SlotCrashed({
   pluginId,
   slot,
-  error
+  error,
+  count
 }: {
   pluginId: string
   slot: string
   error: Error | null
+  /** T-456：这个插件在这个座位一共坏了几个部件（>1 时收进一条横条）。 */
+  count: number
 }): React.JSX.Element {
   return (
     <div
       className="mx-1 inline-flex max-w-full items-center gap-1 truncate rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive"
       title={`${pluginId} 在座位 ${slot} 渲染失败：${error?.message ?? '未知错误'}`}
     >
-      插件 {pluginId} 崩了（座位 {slot}）
+      插件 {pluginId} 崩了（座位 {slot}{count > 1 ? ` · 共 ${count} 个部件未加载` : ''}）
     </div>
   )
 }
@@ -326,6 +329,22 @@ function SlotOutletImpl({
    */
   const renderEntry = (entry: SlotEntry, key: string, withAnchor = true): React.JSX.Element => {
     const Item = entry.component
+    /**
+     * T-456：同一个插件在同一个座位里，坏一个就不再挨个试。
+     *
+     * 现场：`dsh-composer-plus` 在 composer 工具栏注册了 8 个部件，全都依赖本壳没提供的
+     * dsh 会话服务 —— 于是 8 条「插件崩了」并排铺在输入框上面。原因只有一个，
+     * 界面不该显示 8 次。
+     *
+     * 收敛规则：该插件在该座位已有崩溃记录时 —— 记录里那一条继续画（它自己由 ErrorBoundary
+     * 兜着，重渲染不会再崩第二次），**其余条目不再挂载**，一条红条带「共 N 个部件未加载」。
+     */
+    if (entry.pluginId !== 'builtin') {
+      const crashed = crashedSeats.first(name, entry.pluginId)
+      if (crashed !== undefined && crashed.entryId !== entry.id) {
+        return <Fragment key={key} />
+      }
+    }
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
     const element = (
@@ -336,8 +355,29 @@ function SlotOutletImpl({
       <ErrorBoundary
         key={key}
         // 座位版本或条目变了就复位 —— 插件重装/重新启用后应该给它一次干净的机会。
-        resetKey={`${entry.pluginId}:${entry.id}:${entries.length}`}
-        fallback={(error) => <SlotCrashed pluginId={entry.pluginId} slot={name} error={error} />}
+        resetKey={`${entry.pluginId}:${entry.id}:${entries.length}:${crashedSeats.countFor(name, entry.pluginId)}`}
+        // T-456：日志也收敛 —— 同一插件同一座位只说一次，否则每次启动刷几十条同一堆栈。
+        onError={(error) => {
+          const first = crashedSeats.note({
+            slot: name,
+            pluginId: entry.pluginId,
+            entryId: entry.id,
+            reason: error?.message ?? '未知错误'
+          })
+          if (first) {
+            console.warn(
+              `[dsh-slots] ${entry.pluginId} 在座位 ${name} 崩溃，该座位的其余部件不再挂载：${error?.message ?? '未知错误'}`
+            )
+          }
+        }}
+        fallback={(error) => (
+          <SlotCrashed
+            pluginId={entry.pluginId}
+            slot={name}
+            error={error}
+            count={crashedSeats.countFor(name, entry.pluginId)}
+          />
+        )}
       >
         {element}
       </ErrorBoundary>

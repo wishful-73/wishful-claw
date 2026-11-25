@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -25,8 +25,12 @@ import {
   type InstallDeps,
   type InstallProgress
 } from '../../src/host/extensions/install-runner'
+import {
+  writeExtensionManifest,
+  type ManifestWriteDeps
+} from '../../src/host/extensions/extension-manifest-writer'
 import { parseInstallSpec } from '../../src/host/extensions/install-spec'
-import { readClientBundle } from '../../src/host/extensions/extension-client-bundle'
+import { registerClientBundleTests } from './client-bundle'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -106,6 +110,13 @@ test('参数：spec 在第一段，不带 --prefix（装到哪由 cwd 决定）�
 test('参数：带 --legacy-peer-deps（dsh 生态 peer 版本互抑，npm 默认会 ERESOLVE）', () => {
   const args = buildInstallArgs(parseInstallSpec('dsh-agent-plugins-market'))
   assert.ok(args.includes('--legacy-peer-deps'))
+})
+
+test('参数 T-482：本地目录要 --install-links（否则 npm 只建链接，装完即回滚）', () => {
+  const dir = join(tmpdir(), 'some-plugin')
+  assert.ok(buildInstallArgs(parseInstallSpec(dir)).includes('--install-links'))
+  // registry 装的是包，不是本地目录 —— 多这个开关只是噪音。
+  assert.ok(!buildInstallArgs(parseInstallSpec('dsh-todo')).includes('--install-links'))
 })
 
 test('日志：抓 added N packages，抓不到就不编', () => {
@@ -241,94 +252,70 @@ test('取消一个不存在的安装 → not-running', () => {
   assert.deepEqual(cancelInstall('req-none'), { status: 'not-running' })
 })
 
-/** 造一个已装扩展的目录：`extension.json` + 浏览器半源码。 */
-function installedExtension(root: string, id: string, manifest: Record<string, unknown>): void {
-  const dir = join(root, id)
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'extension.json'), JSON.stringify(manifest), 'utf8')
+/** T-482：一个「path 型安装」跑完时的 Run —— 只带收尾要用的字段。 */
+function pathRun(dir: string, id: string): unknown {
+  return {
+    requestId: 'req-path',
+    extensionId: id,
+    spec: { kind: 'path', spec: dir, path: dir },
+    dir,
+    freshDir: true,
+    child: null,
+    cancelled: false,
+    logs: [],
+    settled: true
+  }
 }
 
-test('浏览器半：能读回 dshClientEntry 指向的源码', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+/** 投影到 profile 根只写日志、不抛，所以这里给一个够用的假 deps 就行。 */
+function manifestDeps(root: string): ManifestWriteDeps {
+  return { extensionsRootDir: () => root }
+}
+
+test('T-482：node_modules 里是符号链接时照样写出清单（npm 装本地目录的默认形态）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-link-'))
   try {
-    installedExtension(root, 'client-resume-button', {
-      schemaVersion: 1,
-      id: 'client-resume-button',
-      name: 'client-resume-button',
-      version: '0.1.9',
-      dshClientEntry: './node_modules/client-resume-button/lib/client.js'
-    })
-    mkdirSync(join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib'), { recursive: true })
+    const source = join(root, 'source-plugin')
+    mkdirSync(source, { recursive: true })
     writeFileSync(
-      join(root, 'client-resume-button', 'node_modules', 'client-resume-button', 'lib', 'client.js'),
-      'window.__ModuleLoader__.load({ id: "x", factory: () => ({ apply() {} }) })',
+      join(source, 'package.json'),
+      JSON.stringify({ name: 'linked-plugin', version: '1.2.3', main: 'index.js' }),
       'utf8'
     )
-    const result = await readClientBundle('client-resume-button', root)
-    assert.equal(result.ok, true, result.ok ? '' : result.reason)
-    if (result.ok) {
-      assert.match(result.source, /__ModuleLoader__/)
-      assert.equal(result.entry, './node_modules/client-resume-button/lib/client.js')
-    }
+    mkdirSync(join(root, 'node_modules'), { recursive: true })
+    // junction：Windows 下不需要管理员权限，Dirent 照样报 isSymbolicLink。
+    symlinkSync(source, join(root, 'node_modules', 'linked-plugin'), 'junction')
+
+    await writeExtensionManifest(pathRun(root, 'linked-plugin') as never, manifestDeps(root))
+    const manifest = JSON.parse(readFileSync(join(root, 'extension.json'), 'utf8')) as Record<string, unknown>
+    assert.equal(manifest.entry, './node_modules/linked-plugin/index.js', '链接必须被当成存在的包')
+    assert.equal(manifest.version, '1.2.3')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('浏览器半：纯宿主插件说「没有浏览器半」，不报路径错', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
+test('T-482：@scope 形态的本地包装完也能找到（node_modules 一级是 namespace）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wishful-scope-'))
   try {
-    installedExtension(root, 'host-only', { schemaVersion: 1, id: 'host-only', name: 'h', version: '1.0.0' })
-    const result = await readClientBundle('host-only', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /没有浏览器半/)
+    const pkgDir = join(root, 'node_modules', '@acme', 'plugin-x')
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({ name: '@acme/plugin-x', version: '0.1.0', main: 'index.js' }),
+      'utf8'
+    )
+    await writeExtensionManifest(pathRun(root, 'plugin-x') as never, manifestDeps(root))
+    const manifest = JSON.parse(readFileSync(join(root, 'extension.json'), 'utf8')) as Record<string, unknown>
+    assert.equal(manifest.entry, './node_modules/@acme/plugin-x/index.js')
+    assert.equal(manifest.name, '@acme/plugin-x')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('浏览器半：清单写了文件却不在 → 说清是「清单骗人」', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'ghost', {
-      schemaVersion: 1,
-      id: 'ghost',
-      name: 'g',
-      version: '1.0.0',
-      dshClientEntry: './lib/client.js'
-    })
-    const result = await readClientBundle('ghost', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /文件不存在/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：路径穿越被拒（清单可能是手写的）', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wishful-bundle-'))
-  try {
-    installedExtension(root, 'sneaky', {
-      schemaVersion: 1,
-      id: 'sneaky',
-      name: 's',
-      version: '1.0.0',
-      dshClientEntry: '../../../etc/passwd'
-    })
-    const result = await readClientBundle('sneaky', root)
-    assert.equal(result.ok, false)
-    if (!result.ok) assert.match(result.reason, /越出了扩展目录/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test('浏览器半：扩展 id 不合规直接拒', async () => {
-  const result = await readClientBundle('../etc', join(tmpdir(), 'nope'))
-  assert.equal(result.ok, false)
-  if (!result.ok) assert.match(result.reason, /id 不合法/)
-})
-
+// 浏览器半（T-390）与补丁行半（T-484）在单独一份里 —— 本文件已贴 500 行门禁。
+registerClientBundleTests(test)
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

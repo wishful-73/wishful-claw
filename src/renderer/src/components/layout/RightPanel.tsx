@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
@@ -9,6 +9,8 @@ import { useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { BROWSER_PLUGIN_ID } from '@renderer/lib/app-plugin/types'
 import { cn } from '@renderer/lib/utils'
 import { RightPanelHeader } from './RightPanelHeader'
+import { PluginRightPaneTab } from './PluginRightPaneTab'
+import { sharedDshSidebarRight } from '@renderer/lib/plugins/dsh-sidebar-right'
 import { PaneResizeHandle } from './PaneResizeHandle'
 import { ActivityPanel } from '@renderer/components/activity/ActivityPanel'
 import { MemoryPanel } from '@renderer/components/memory/MemoryPanel'
@@ -67,6 +69,57 @@ export function RightPanel(): React.JSX.Element {
     () => rightPanelTabs.filter((tab) => rightPanelTabScope(tab) === panelScopeId),
     [rightPanelTabs, panelScopeId]
   )
+
+  /**
+   * T-478：插件注册的右侧栏 tab（`sidebarRightTabs`）。
+   *
+   * 它们不进 `useUIStore.rightPanelTabs` —— 那本账与会话作用域绑在一起，
+   * 而插件 tab 是全局的（壁纸库不属于某个会话）。合成在下面 `tabs` 里一起画。
+   */
+  const sidebarRight = sharedDshSidebarRight()
+  const pluginTabRevision = useSyncExternalStore(
+    useCallback((listener: () => void) => sidebarRight.subscribe(listener), [sidebarRight]),
+    useCallback(() => sidebarRight.version(), [sidebarRight]),
+    useCallback(() => sidebarRight.version(), [sidebarRight])
+  )
+  const pluginTabSpecs = useMemo(
+    () => sidebarRight.listTabs(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 版本号才是快照标量
+    [sidebarRight, pluginTabRevision]
+  )
+
+  /** 当前聚焦的插件 tab（kind）；`null` = 显示内置 tab。 */
+  const [pluginTabKind, setPluginTabKind] = useState<string | null>(null)
+  const pluginTabKindRef = useRef<string | null>(null)
+  useEffect(() => {
+    pluginTabKindRef.current = pluginTabKind
+  }, [pluginTabKind])
+  /** tab 被摘掉（插件停用）时不能留着「激活一个不存在的 tab」。 */
+  const activePluginSpec = useMemo(
+    () => (pluginTabKind === null ? null : pluginTabSpecs.find((spec) => spec.kind === pluginTabKind) ?? null),
+    [pluginTabKind, pluginTabSpecs]
+  )
+
+  /**
+   * 把 UI 绑定给 `sidebarRight` 服务：插件 `openTab(kind)` 能真展开右侧栏，
+   * 反过来用户收起面板时插件也能通过 `isExpanded()` 看到（否则壁纸吉祥物会一直以为自己展开着）。
+   */
+  useEffect(() => {
+    return sidebarRight.bindAdapter({
+      isExpanded: () => useUIStore.getState().rightPanelOpen,
+      activeKind: () => pluginTabKindRef.current,
+      openTab: (kind: string) => {
+        pluginTabKindRef.current = kind
+        setPluginTabKind(kind)
+        useUIStore.getState().setRightPanelOpen(true)
+      },
+      toggleExpanded: () => {
+        const state = useUIStore.getState()
+        state.setRightPanelOpen(!state.rightPanelOpen)
+      },
+      subscribe: (listener: () => void) => useUIStore.subscribe(listener)
+    })
+  }, [sidebarRight])
   const memoryProject = useChatStore((state) => {
     const targetSessionId = activeScopedSessionId ?? state.activeSessionId
     const targetSession = targetSessionId
@@ -83,8 +136,19 @@ export function RightPanel(): React.JSX.Element {
   )
 
   const tabs = useMemo(() => {
-    if (!rightPanelOpen) return scopedTabs
-    return scopedTabs.map((tab: any) => {
+    /** T-478：插件 tab 的伪条目（id 带 `plugin:` 前缀，与 store 的 id 不会撞）。 */
+    const pluginTabs: RightPanelTabInstance[] = pluginTabSpecs.map(
+      (spec) =>
+        ({
+          id: `plugin:${spec.kind}`,
+          kind: 'plugin',
+          title: spec.title?.() ?? spec.id,
+          closable: true,
+          createdAt: 0
+        }) as unknown as RightPanelTabInstance
+    )
+    if (!rightPanelOpen) return [...scopedTabs, ...pluginTabs]
+    const builtin = scopedTabs.map((tab: any) => {
       if (tab.kind === 'activity') {
         return { ...tab, title: t('sectionExecution.title', { defaultValue: 'Activity' }) }
       }
@@ -109,10 +173,38 @@ export function RightPanel(): React.JSX.Element {
       // subagent tabs keep their own title (set from task description)
       return tab
     })
-  }, [rightPanelOpen, scopedTabs, t])
+    return [...builtin, ...pluginTabs]
+  }, [rightPanelOpen, scopedTabs, pluginTabSpecs, t])
+
+  /** T-478：插件 tab 的选中/关闭走服务，不写 store（它们不在那本账里）。 */
+  const selectTab = useCallback(
+    (tabId: string) => {
+      if (tabId.startsWith('plugin:')) {
+        const kind = tabId.slice('plugin:'.length)
+        setPluginTabKind(kind)
+        setRightPanelOpen(true)
+        return
+      }
+      setPluginTabKind(null)
+      setRightPanelActiveTab(tabId)
+    },
+    [setRightPanelActiveTab, setRightPanelOpen]
+  )
+  const closeTab = useCallback(
+    (tabId: string) => {
+      if (tabId.startsWith('plugin:')) {
+        setPluginTabKind(null)
+        return
+      }
+      closeRightPanelTab(tabId)
+    },
+    [closeRightPanelTab]
+  )
 
   const selectedTab =
-    tabs.find((tab: any) => tab.id === activeTabId) ?? tabs[0]
+    activePluginSpec !== null
+      ? tabs.find((tab: any) => tab.id === `plugin:${activePluginSpec.kind}`)
+      : tabs.find((tab: any) => tab.id === activeTabId) ?? tabs[0]
 
   // The browser webview stays mounted whenever a browser tab exists and the plugin
   // is enabled — independent of whether the panel is open. This lets agent-driven
@@ -216,6 +308,10 @@ export function RightPanel(): React.JSX.Element {
 
   const renderActivePanel = (tab: RightPanelTabInstance | undefined): React.ReactNode => {
     if (!tab) return null
+    // T-478：插件 tab 的身体在座位 `sidebar.right.pane.tab` 里，按 tab id 配对。
+    if (tab.kind === 'plugin') {
+      return activePluginSpec !== null ? <PluginRightPaneTab tabId={activePluginSpec.id} /> : null
+    }
     if (tab.kind === 'activity') {
       return <ActivityPanel />
     }
@@ -286,12 +382,15 @@ export function RightPanel(): React.JSX.Element {
           <>
             <RightPanelHeader
               tabs={tabs}
-              activeTabId={activeTab?.id ?? ''}
+              activeTabId={activePluginSpec !== null ? `plugin:${activePluginSpec.kind}` : activeTab?.id ?? ''}
               browserEnabled={browserPluginEnabled}
-              onSelectTab={setRightPanelActiveTab}
-              onCloseTab={closeRightPanelTab}
+              onSelectTab={selectTab}
+              onCloseTab={closeTab}
               onCloseOtherTabs={closeOtherRightPanelTabs}
-              onCloseAllTabs={closeAllRightPanelTabs}
+              onCloseAllTabs={() => {
+                setPluginTabKind(null)
+                closeAllRightPanelTabs()
+              }}
               onAddActivity={ensureActivityTab}
               onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
               onOpenFile={() => ensureFilesTab(panelSessionId)}

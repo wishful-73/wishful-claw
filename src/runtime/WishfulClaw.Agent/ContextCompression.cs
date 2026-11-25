@@ -331,9 +331,17 @@ public static partial class ContextCompression
         // 破坏 one-summary 不变式（S-95）。
         var latestUser = FindLatestUserSnapshot(conversation);
         var compactedAt = DateTimeOffset.Now;
-        var summaryBody = latestUser is null
-            ? summary
-            : BuildLatestUserSnapshotBlock(latestUser, compactedAt) + "\n\n" + summary;
+        // T-454 刀 4：压缩前把项目进度落到项目里的固定文件，摘要里留一行锚点 ——
+        // 压缩之后不靠记忆，靠文件。写不成（非项目会话 / 远端项目 / 盘写满）只是少一行，
+        // 压缩本身照走：那边自己全包了 try/catch，这里不做任何「失败就算了整次压缩」的判断。
+        var progressAnchor = ProjectProgressSnapshot.TryWriteAndAnchor(sessionId);
+        var summaryParts = new List<string>();
+        if (latestUser is not null)
+            summaryParts.Add(BuildLatestUserSnapshotBlock(latestUser, compactedAt));
+        if (!string.IsNullOrWhiteSpace(progressAnchor))
+            summaryParts.Add(progressAnchor!);
+        summaryParts.Add(summary);
+        var summaryBody = string.Join("\n\n", summaryParts);
         var summaryContent = $"{SummaryTagOpen}\n{summaryBody}\n{SummaryTagClose}";
         var summaryMessage = AgentRuntimeChatMessage.User(summaryContent);
         var summaryMessageId = $"compact-summary-{Guid.NewGuid():N}";

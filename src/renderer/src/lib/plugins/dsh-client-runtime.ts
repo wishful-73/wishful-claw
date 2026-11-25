@@ -46,7 +46,10 @@ import {
   type DshInputTriggersService
 } from './dsh-input-triggers'
 import { createDshUiConversation } from './dsh-ui-conversation'
+import { createDshConfigForms, type DshConfigFormsService } from './dsh-config-forms'
 import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
+import { sharedDshSidebarRight, type DshSidebarRightTabSpec } from './dsh-sidebar-right'
+import { sharedDshShortcuts } from './dsh-shortcuts'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -74,6 +77,11 @@ let sharedUiConversation: Record<string, unknown> | null = null
  * （`sessionOf` 读的就是同一份快照），各拿一份等于各挂各的。
  */
 let sharedInputTriggers: DshInputTriggersService | null = null
+/**
+ * T-463：`configForms` 服务（dsh 自己的 locale 插件与第三方插件都读它）。同样单例 ——
+ * `locale` 那条表单背后是同一份 `sharedDshLocale()`，各拿一份等于各写各的。
+ */
+let sharedConfigForms: DshConfigFormsService | null = null
 
 /** 宿主能力卖给 remote 层：`{ 'resumeButton/resume': async ([sessionId]) => … }`。 */
 export function installDshRemoteHandlers(table: DshRemoteHandlerTable): void {
@@ -173,6 +181,7 @@ export function resetDshClientRuntime(): void {
   sharedRemote = null
   sharedUiConversation = null
   sharedInputTriggers = null
+  sharedConfigForms = null
   remoteHandlers = {}
 }
 
@@ -215,10 +224,55 @@ export function sharedDshInputTriggers(): DshInputTriggersService {
   return sharedInputTriggers
 }
 
+/**
+ * `configForms` 服务（T-463）—— 只做 `get(ns)` 与那条真实的 `locale` 表单。
+ * 其它命名空间惰性返回空表单（不抛、不编）。背后是 `sharedDshLocale()`，两者永远同一份语言状态。
+ */
+export function sharedDshConfigForms(): DshConfigFormsService {
+  if (sharedConfigForms === null) sharedConfigForms = createDshConfigForms(sharedDshLocale())
+  return sharedConfigForms
+}
+
 /** 渲染层唯一的 remote 服务（挂载表要跨插件共享）。 */
 export function sharedDshRemote(): DshRemoteService {
   if (sharedRemote === null) sharedRemote = createDshRemote(() => remoteHandlers)
   return sharedRemote
+}
+
+/**
+ * T-478：`sidebarRightTabs` 面 —— 只给注册面。
+ *
+ * 与 `sidebarRight` 共用同一个底层实例（注册的 tab 即控制器要找的那一个），但**分成两个名字**
+ * 递给插件：壁纸引擎分别 `ctx.get('sidebarRightTabs')` 和 `ctx.get('sidebarRight')`，
+ * 合成一个对象也能跑，但「拿注册面当控制器用」的误用在这里就不会发生。
+ */
+let sidebarRightTabsFace: Record<string, unknown> | null = null
+let sidebarRightFace: Record<string, unknown> | null = null
+
+export function sharedDshSidebarRightTabsFace(): Record<string, unknown> {
+  if (sidebarRightTabsFace === null) {
+    const service = sharedDshSidebarRight()
+    sidebarRightTabsFace = {
+      register: (spec: DshSidebarRightTabSpec) => service.register(spec),
+      listTabs: () => service.listTabs()
+    }
+  }
+  return sidebarRightTabsFace
+}
+
+export function sharedDshSidebarRightFace(): Record<string, unknown> {
+  if (sidebarRightFace === null) {
+    const service = sharedDshSidebarRight()
+    sidebarRightFace = {
+      isExpanded: () => service.isExpanded(),
+      active: () => service.active(),
+      openTab: (kind: string) => service.openTab(kind),
+      closeTab: (kind: string) => service.closeTab(kind),
+      toggleExpanded: () => service.toggleExpanded(),
+      subscribe: (listener: () => void) => service.subscribe(listener)
+    }
+  }
+  return sidebarRightFace
 }
 
 /**
@@ -255,8 +309,15 @@ export function sharedDshServices(): Record<string, unknown> {
     uiConversation: (sharedUiConversation ??= createDshUiConversation()),
     // T-395：`/` 与 `@` 的补全源。注册收下、菜单未接 —— 每收一条都有 onRegister 喊实话。
     inputTriggers: sharedDshInputTriggers(),
+    // T-463：设置表单服务。dsh 自己的 locale 插件 inject 它，第三方插件（composer-plus）也 inject 它。
+    configForms: sharedDshConfigForms(),
     // T-430：主题的服务面（getTheme / setTheme / exportInspectTokens），座位面是同一个对象上的 overrideTokens。
     theme: sharedDshTheme(),
+    // T-478：右侧栏的 tab 类型注册表与控制器（两个名字、同一个底层实例）。
+    sidebarRightTabs: sharedDshSidebarRightTabsFace(),
+    sidebarRight: sharedDshSidebarRightFace(),
+    // T-478：全局键位注册表（真监听在 `installDshShortcutListener`）。
+    shortcuts: sharedDshShortcuts(),
     ...(sessions === null ? {} : { sessions })
   }
 }

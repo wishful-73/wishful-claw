@@ -39,13 +39,15 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { PassThrough, type Readable } from 'node:stream'
 
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { cancelInstall, startInstall, type InstallDeps } from './install-runner'
+import { extensionIdForSpec, parseInstallSpec } from './install-spec'
 
 /** 内部用（流水线自己的结果形状）。市场拿到的是下面的句柄。 */
 export interface DesktopPnpmRunResult {
@@ -91,6 +93,13 @@ export interface DesktopPnpmOptions {
   extensionsRootDir?: () => string
   /** 广播通道。不传 = 真窗口（单测里没有 Electron，必须能换掉）。 */
   emit?: (channel: string, payload: unknown) => void
+  /**
+   * 真卸载一个扩展（T-465）。不传 = 走 worker 的 `extension/remove`。
+   *
+   * 抽成注入点是为了单测：真实现要经 `getNativeWorker()` 发一轮跨进程请求，
+   * 纯 node 单测里没有那条管道。
+   */
+  removeExtension?: (id: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 /**
@@ -106,9 +115,73 @@ export function createDesktopProfiles(rootDir?: () => string): DesktopProfilesSe
   return { current: { name: 'wishful-work', dir: (rootDir ?? desktopProfileDir)() } }
 }
 
-/** `add` / `install` 视为装；`remove` / `uninstall` 我们还没有对应的流水线。 */
+/** `add` / `install` 视为装；`remove` / `uninstall` 视为卸（T-465）。 */
 const ADD_VERBS = new Set(['add', 'i', 'install', 'isntall', 'a'])
 const REMOVE_VERBS = new Set(['remove', 'rm', 'uninstall', 'r', 'un'])
+
+/** 扩展目录名 → 它 `extension.json` 里的包名（读不到给空串，不猜）。 */
+function packageNameOfExtensionDir(root: string, dirName: string): string {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(root, dirName, 'extension.json'), 'utf8'))
+    if (parsed && typeof parsed === 'object' && 'name' in parsed) {
+      const name = (parsed as { name?: unknown }).name
+      return typeof name === 'string' ? name.trim() : ''
+    }
+  } catch {
+    /* 读不到就当认不出 */
+  }
+  return ''
+}
+
+/**
+ * 市场给的包名 → 我们的扩展 id（T-465）。
+ *
+ * 第一判据与**安装时同一份算法**（`extensionIdForSpec`）：`dsh-todo` → `dsh-todo`，
+ * `@scope/pkg` → `scope-pkg`。第二判据是兜底扫描：目录名未必等于包名（手拷进来的、
+ * 老版本装的），这时候读 `extension.json` 的 `name` 比，比用名字猜靠谱。
+ * 两条都不中就原样返回第一判据的结果，让调用方如实报「磁盘上没有」。
+ */
+export function extensionIdForRemove(spec: string, root: string): string {
+  let candidate = spec.trim()
+  try {
+    candidate = extensionIdForSpec(parseInstallSpec(spec))
+  } catch {
+    // 不是合法 spec（比如用户把路径粘进来了）：退化到末段当 id，别让卸载直接失败
+    candidate = basename(spec).replace(/^@/, '').replace(/[/\\]+/g, '-').toLowerCase()
+  }
+  if (existsSync(join(root, candidate))) return candidate
+
+  const wanted = spec.trim().toLowerCase()
+  try {
+    for (const dir of readdirSync(root, { withFileTypes: true })) {
+      if (!dir.isDirectory() || dir.name.startsWith('.') || dir.name === 'node_modules') continue
+      if (packageNameOfExtensionDir(root, dir.name).toLowerCase() === wanted) return dir.name
+    }
+  } catch {
+    /* 读不了目录 = 没有可退的，回候选值 */
+  }
+  return candidate
+}
+
+/**
+ * 默认卸载实现：交给 worker 的 `extension/remove`（`ExtensionManifestStore.Remove`）。
+ *
+ * 那一侧已经把整件事做全了 —— 撤 T-438/T-460 的 profile 投影（junction + 依赖行）、
+ * 删扩展目录、清 state/storage/密钥。壳里再写一份只会分叉。
+ *
+ * 动态 import 是故意的：单测（`tests/desktop-pnpm`，纯 node、没有 worker 管道）
+ * 不该为了「装」那条路径把 worker 客户端也拉进 bundle；sidecar 打包时
+ * `../lib/native-worker` 会被换成 shim（`scripts/build-sidecar.mjs` 的 onResolve）。
+ */
+async function removeExtensionViaWorker(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { getNativeWorker } = await import('../lib/native-worker')
+  const response = await getNativeWorker().request<{ success?: boolean; error?: string }>(
+    'extension/remove',
+    { id }
+  )
+  if (response?.success === true) return { ok: true }
+  return { ok: false, error: response?.error ?? 'worker 没有说成功' }
+}
 
 let requestSeq = 0
 
@@ -125,6 +198,7 @@ export function createDesktopPnpm(options: DesktopPnpmOptions = {}): DesktopPnpm
   const spawnImpl = options.spawn ?? spawn
   const rootDir = options.extensionsRootDir ?? desktopProfileDir
   const emit = options.emit ?? safeSendMessagePackToAllWindows
+  const removeExtension = options.removeExtension ?? removeExtensionViaWorker
   return {
     runPlugin(args, _cwd, signal) {
       const argv = Array.isArray(args) ? args.map((value) => String(value)) : []
@@ -155,42 +229,71 @@ export function createDesktopPnpm(options: DesktopPnpmOptions = {}): DesktopPnpm
           err.write(reason.endsWith('\n') ? reason : `${reason}\n`)
           return { exitCode: 1, signal: null }
         }
-        if (REMOVE_VERBS.has(verb)) return reject('卸载还没接到安装器：请到「设置 → 插件」里停用或删除。')
-        if (!ADD_VERBS.has(verb) || !spec) return reject(`不认识的 desktopPnpm 参数：${argv.join(' ') || '(空)'}`)
-
-        // 复用 install-runner 的广播通道：市场进度页读的是这两条流，
-        // 窗口那侧的「扩展中心」也照旧能看到同一份逐行日志（不抢它的消息）。
-        const deps: InstallDeps = {
-          spawn: spawnImpl,
-          emit: (channel, payload) => {
-            if (channel === 'extension:install-log') {
-              const line = payload as { stream?: unknown; text?: unknown } | null
-              const text = typeof line?.text === 'string' ? line.text : ''
-              if (text) {
-                const stream = line?.stream === 'stderr' ? err : out
-                stream.write(text.endsWith('\n') ? text : `${text}\n`)
-              }
-            }
-            emit(channel, payload)
-          },
-          extensionsRootDir: rootDir,
-          now: () => Date.now()
-        }
-
         try {
-          const progress = await startInstall(requestId, spec, deps)
-          logInfo('ipc', `desktopPnpm ${requestId} ${spec} → ${progress.phase}`)
-          // 用户主动取消不算失败：市场自己记了 userCancelled，这里给 0。
-          if (progress.phase === 'cancelled') return { exitCode: 0, signal: null }
-          if (progress.phase !== 'done') return reject(progress.error ?? progress.note ?? `安装停在 ${progress.phase}`)
-          return { exitCode: 0, signal: null }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          logInfo('ipc', `desktopPnpm ${requestId} 抛了：${message}`)
-          return reject(message)
+          if (REMOVE_VERBS.has(verb)) {
+            // T-465：市场点「卸载」就是这一条。卸载是真去删目录 ——
+            // 判据与市场同一份：**盘上没了才算卸掉**，它读的也是盘。
+            if (!spec) return reject('没说卸哪个：`remove <包名>`')
+            const id = extensionIdForRemove(spec, rootDir())
+            out.write(`正在卸载 ${spec}（扩展 id ${id}）\n`)
+            if (!existsSync(join(rootDir(), id))) {
+              return reject(`磁盘上没有这个插件：extensions/${id}`)
+            }
+            let removed: { ok: boolean; error?: string }
+            try {
+              removed = await removeExtension(id)
+            } catch (error) {
+              return reject(error instanceof Error ? error.message : String(error))
+            }
+            if (!removed.ok) return reject(removed.error ?? `卸载 ${spec} 失败`)
+            if (existsSync(join(rootDir(), id))) {
+              return reject(`${spec} 的目录还在（extensions/${id}），这次卸载没落盘，重试一次`)
+            }
+            // 渲染层那本账也得分得清：它听到这条会重拉扩展列表，侧栏入口随之消失。
+            emit('extension:state-changed', { extensionId: id, enabled: false })
+            out.write(`已卸载 ${spec}\n`)
+            logInfo('ipc', `desktopPnpm ${requestId} remove ${spec} → extensions/${id}`)
+            return { exitCode: 0, signal: null }
+          }
+          if (!ADD_VERBS.has(verb) || !spec) return reject(`不认识的 desktopPnpm 参数：${argv.join(' ') || '(空)'}`)
+
+          // 复用 install-runner 的广播通道：市场进度页读的是这两条流，
+          // 窗口那侧的「扩展中心」也照旧能看到同一份逐行日志（不抢它的消息）。
+          const deps: InstallDeps = {
+            spawn: spawnImpl,
+            emit: (channel, payload) => {
+              if (channel === 'extension:install-log') {
+                const line = payload as { stream?: unknown; text?: unknown } | null
+                const text = typeof line?.text === 'string' ? line.text : ''
+                if (text) {
+                  const stream = line?.stream === 'stderr' ? err : out
+                  stream.write(text.endsWith('\n') ? text : `${text}\n`)
+                }
+              }
+              emit(channel, payload)
+            },
+            extensionsRootDir: rootDir,
+            now: () => Date.now()
+          }
+
+          try {
+            const progress = await startInstall(requestId, spec, deps)
+            logInfo('ipc', `desktopPnpm ${requestId} ${spec} → ${progress.phase}`)
+            // 用户主动取消不算失败：市场自己记了 userCancelled，这里给 0。
+            if (progress.phase === 'cancelled') return { exitCode: 0, signal: null }
+            if (progress.phase !== 'done') {
+              return reject(progress.error ?? progress.note ?? `安装停在 ${progress.phase}`)
+            }
+            return { exitCode: 0, signal: null }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            logInfo('ipc', `desktopPnpm ${requestId} 抛了：${message}`)
+            return reject(message)
+          }
         } finally {
+          // 装、卸、拒收三条路都得走这里：市场在 `done` 之后就不再读了，
+          // 没收尾的流会把它挂在那儿（T-465：卸载那条路就漏过这一下）。
           signal?.removeEventListener('abort', onAbort)
-          // 结束两条流：市场在 `done` 之后就不再读了，没收尾的流会把它挂在那儿。
           out.end()
           err.end()
         }

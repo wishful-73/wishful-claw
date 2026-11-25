@@ -74,9 +74,13 @@ internal static partial class Program
         RunSessionContextCapSuite(dbPath, db);
                 RunClearAllSuite(dbPath, db);
                 RunGlobalTaskSuite(dbPath, db);
+                RunDispatchPagingSuite(dbPath);
+                RunDispatchArtifactsSuite(dbPath);
                 RunGlobalToolProviderSuite();
                 RunChannelToolProviderSuite();
                 await RunGlobalTaskExecutorSuiteAsync(dbPath);
+                await RunProjectStatusSuiteAsync(dbPath);
+                RunProgressSnapshotSuite(dbPath);
                 await RunProjectTaskScopeSuiteAsync(dbPath);
                 await RunDispatchProtocolSuiteAsync(dbPath);
                 RunDeleteBySessionSuite(dbPath, db);
@@ -289,12 +293,14 @@ internal static partial class Program
         var registry = new ToolRegistry();
         new GlobalTaskToolsProvider().RegisterTools(registry);
         var definitions = registry.GetToolDefinitions();
-        AssertEqual(7, definitions.Count, "global task provider registers 7 tools");
+        AssertEqual(8, definitions.Count, "global task provider registers 8 tools");
 
         var expected = new HashSet<string>
         {
             "list_global_tasks", "create_global_task", "update_global_task",
-            "list_global_dispatches", "send_work_request", "update_dispatch"
+            "list_global_dispatches", "send_work_request", "update_dispatch",
+            // T-454 刀 3：按项目聚合的只读视图，同一族、同一边界（global 侧）。
+            "get_project_status"
         };
         foreach (var definition in definitions)
         {

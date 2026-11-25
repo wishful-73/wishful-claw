@@ -23,7 +23,10 @@ public static partial class ExtensionManifestStore
     private static bool HasDshPayload(JsonElement root) =>
         ReadString(root, "dshClientEntry").Trim().Length > 0 ||
         (root.TryGetProperty("dshClient", out var client) && client.ValueKind == JsonValueKind.Object) ||
-        (root.TryGetProperty("dshBundle", out var bundle) && bundle.ValueKind == JsonValueKind.Object);
+        (root.TryGetProperty("dshBundle", out var bundle) && bundle.ValueKind == JsonValueKind.Object) ||
+        // T-482：纯 host 半的 dsh 插件只有 entry + 安装器写的 source，见
+        // ExtensionManifestNormalizer.HasKnownInstallSource 的注释。
+        HasKnownInstallSource(root);
 
     /// <summary>
     /// 汇总所有**已装插件**声明的资产（T-186）。资产目录拿它跟内置表合并。

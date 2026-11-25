@@ -14,6 +14,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
 
 import {
   dispatchPluginHttp,
@@ -113,6 +114,214 @@ test('写操作超时的文案说清「可能仍在后台」', async () => {
   }
 })
 
+test('二进制响应走 bodyBase64，不被 UTF-8 解码弄坏（T-472）', async () => {
+  const id = 'probe-binary'
+  // 一段 JPEG 头 + 非法 UTF-8 字节：以前 `res.body += chunk` 会把它变成 U+FFFD。
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/cover',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/jpeg' })
+      res.end(jpeg)
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({ extensionId: id, method: 'GET', url: '/probe/cover' })
+    assert.equal(result.status, 200)
+    // 文本位留空：不拿乱码冒充正文（调用方靠 bodyBase64 判二进制）。
+    assert.equal(result.body, '')
+    assert.ok(result.bodyBase64, '二进制响应必须给 bodyBase64')
+    assert.deepEqual(Buffer.from(result.bodyBase64, 'base64'), jpeg, '字节必须与插件写出的完全一致')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('文本响应仍然走 body，且不额外给 bodyBase64', async () => {
+  const id = 'probe-text'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/json',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({ extensionId: id, method: 'GET', url: '/probe/json' })
+    assert.equal(result.body, JSON.stringify({ ok: true }))
+    assert.equal(result.bodyBase64, undefined, '文本不该走 base64（插件读到的是 JSON 不是 base64）')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('本机 HTTP 出口真的把字节发给 WebView（T-472 的 `<base>` 落点）', async () => {
+  const id = 'probe-http-binary'
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/http-cover',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/jpeg' })
+      res.end(jpeg)
+    }
+  })
+  // `.mjs` 没有类型声明；运行时由 esbuild 内联成同一份模块实例（路由表才是同一张）。
+  // @ts-ignore
+  const { startPluginHttpServer } = await import('../../src/sidecar/runtime/plugin-http-server.mjs')
+  try {
+    const origin = await startPluginHttpServer()
+    assert.ok(origin, '出口必须绑得上端口')
+    const response = await fetch(`${origin}probe/http-cover`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'image/jpeg')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(
+      Buffer.from(await response.arrayBuffer()),
+      jpeg,
+      '`<img>` 拿到的必须是原字节，不是 UTF-8 解码后的乱码'
+    )
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('本机出口只读：写方法一律 405（市场的安装入口从这条路走不到）', async () => {
+  const id = 'probe-http-guard'
+  let leaked = false
+  const off = registerPluginHttpRoute(id, {
+    // 故意挂成 POST 处理器：如果出口放行了写方法，这里就会被叫到。
+    // 路径挑 `/dsh-market/install` 一样的形状，就是真实威胁面。
+    path: '/probe/secret',
+    handler: (_req, res) => {
+      leaked = true
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('should-not-leak')
+    }
+  })
+  // @ts-ignore
+  const { startPluginHttpServer } = await import('../../src/sidecar/runtime/plugin-http-server.mjs')
+  try {
+    const origin = await startPluginHttpServer()
+    assert.ok(origin, '出口必须绑得上端口')
+
+    // pathname 必须是 `/`：市场的 `api()` 靠它拼 `/dsh-market/…`（见 T-472 §七 11-24）。
+    const url = new URL(origin)
+    assert.equal(url.pathname, '/', `出口的 pathname 必须是 /，实际 ${url.pathname}`)
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const response = await fetch(`${origin}probe/secret`, { method })
+      assert.equal(response.status, 405, `${method} 必须被挡在 405`)
+      assert.equal(response.headers.get('allow'), 'GET, HEAD')
+    }
+    assert.equal(leaked, false, '写方法不许真的叫到插件 handler')
+
+    // 绑定在环回上，不对外网开放。
+    assert.ok(origin.startsWith('http://127.0.0.1:'), `必须只绑 127.0.0.1，实际 ${origin}`)
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('插件 `stream.pipe(res)` 的图片要等流写完才取字节（T-472）', async () => {
+  const id = 'probe-pipe'
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/piped',
+    handler: (_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/jpeg' })
+      // 真插件的 `sendFile` 就是这样发的：`createReadStream(file).pipe(res)`。
+      // 故意 20ms 后才给数据 —— 同步快照拿到的必然是空 body。
+      const source = new Readable({ read() {} })
+      setTimeout(() => {
+        source.push(jpeg)
+        source.push(null)
+      }, 20)
+      return source.pipe(res as never)
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({ extensionId: id, method: 'GET', url: '/probe/piped' })
+    assert.equal(result.status, 200)
+    assert.ok(result.bodyBase64, '图片必须走 bodyBase64')
+    assert.deepEqual(Buffer.from(result.bodyBase64, 'base64'), jpeg, 'pipe 的字节一个都不能少')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('插件用 `req.on(\'data\'|\'end\')` 读体（T-474 壁纸引擎的设置面板）', async () => {
+  const id = 'probe-stream-events'
+  const payload = JSON.stringify({ glassAlpha: 70, 备注: '中文也要原样过去' })
+  let ended = false
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/settings',
+    handler: (req, res) => {
+      // `dsh-plugin-wallpaper-engine/lib/routes/settings.js:119` 就是这样写的：
+      // `armBodyIdleTimeout(req, …)` → `req.on('data', …)` → `req.on('end', …)`。
+      // 旧实现只给了 `[Symbol.asyncIterator]`，这里第一行就是 TypeError。
+      assert.equal(typeof (req as never as { on?: unknown }).on, 'function', '`req.on` 必须存在')
+      assert.equal(req.complete, true)
+      const chunks: Buffer[] = []
+      ;(req as never as Readable).on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+      ;(req as never as Readable).on('end', () => {
+        ended = true
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ got: Buffer.concat(chunks).toString('utf8') }))
+      })
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'PUT',
+      url: '/probe/settings',
+      body: payload
+    })
+    assert.equal(result.status, 200)
+    assert.equal(ended, true, '`end` 必须真的发出来')
+    assert.equal(JSON.parse(result.body).got, payload, '事件方式读到的体必须一字不差')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
+test('handler 在 `await` 之后才挂监听也能拿到体（T-474）', async () => {
+  const id = 'probe-stream-late'
+  const payload = 'late-listener'
+  const off = registerPluginHttpRoute(id, {
+    path: '/probe/late',
+    handler: async (req, res) => {
+      // 先 await 一拍再挂监听 —— 微任务时机的实现会在这里落空。
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const chunks: Buffer[] = []
+      ;(req as never as Readable).on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+      ;(req as never as Readable).on('end', () => {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(Buffer.concat(chunks).toString('utf8'))
+      })
+    }
+  })
+  try {
+    const result = await dispatchPluginHttp({
+      extensionId: id,
+      method: 'PUT',
+      url: '/probe/late',
+      body: payload
+    })
+    assert.equal(result.status, 200)
+    assert.equal(result.body, payload, '晚会听的 `data` + `end` 也必须收到')
+  } finally {
+    off()
+    disposePluginHttpRoutes(id)
+  }
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {
@@ -127,6 +336,10 @@ async function main(): Promise<void> {
   }
 
   console.log(`extension-http-timeout: ${tests.length - failed}/${tests.length} 通过`)
+  // 本机 HTTP 出口是常驻监听，不关掉进程就不退（keep-alive 连接会一直 hold）。
+  // @ts-ignore
+  const { stopPluginHttpServer } = await import('../../src/sidecar/runtime/plugin-http-server.mjs')
+  await stopPluginHttpServer()
   if (failed > 0) process.exitCode = 1
 }
 

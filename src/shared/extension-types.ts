@@ -149,6 +149,17 @@ export interface ExtensionManifest {
   mcpServers?: Record<string, ExtensionMcpServerDefinition>
   state?: boolean
   interface?: ExtensionInterfaceMeta
+  /**
+   * T-459：安装来源。安装器写的，用于「检查更新 / 按原来源重新拉一次」。
+   * 老插件（或直接拷目录进来的）没有这个字段 —— 那种情况面板如实显示「来源未知」。
+   */
+  source?: ExtensionSource
+}
+
+/** 一次安装的来源。`kind` 与 `install-spec.ts` 的解析结果同一口径。 */
+export interface ExtensionSource {
+  kind: 'registry' | 'git' | 'tarball' | 'path' | string
+  spec: string
 }
 
 export interface ExtensionInstance {

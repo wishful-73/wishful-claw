@@ -39,6 +39,7 @@ import { pathToFileURL } from 'node:url'
 import { logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
 import { resolveNpmCommand } from './install-runner'
+import { scanExtensionIds } from './extension-directory-scan'
 import { compareVersions, floorOf, parseVersion, satisfies } from './dsh-semver'
 
 /**
@@ -304,18 +305,42 @@ function runNpmInstall(specs: readonly string[]): Promise<{ ok: boolean; error?:
 const prepared = new Set<string>()
 
 /**
- * 一个扩展 import 之前的一次性准备：注册 hook + 把这个扩展声明的平台包装进 vendor。
+ * 全部扩展目录（`<数据目录>/extensions/*`，判据同 `scanExtensionIds`）。
+ *
+ * T-487：`dsh-host/` 里那一代是**一台机器一份**的资源 —— 跨版本保留、所有插件共用一份顶层
+ * `node_modules`（`dsh-platform.ts:16`）。所以「装哪一代」的决策输入必须是**全机**的，
+ * 只喂当前要 import 的那一个扩展，装出来的代际就由「谁先装载」决定：
+ * 正式包上 `dshmarket@1.80.0`（peer floor `0.2.1-rc.1`）先跑，于是整台机器停在 `0.2.1-rc.5`；
+ * dev 上先跑的是新一代插件（floor `0.2.2-rc.3`），于是 `0.2.2-rc.5`。同一份代码，两代运行时。
+ */
+function allExtensionDirectories(): string[] {
+  const root = resolveDataPath('extensions')
+  return scanExtensionIds(root).map((id) => join(root, id))
+}
+
+/**
+ * 一个扩展 import 之前的一次性准备：注册 hook + 把**这台机器上**声明过的平台包装进 vendor。
  *
  * 不抛错：装不上就让插件的 `import` 自己炸（那时错误信息才指得准是哪个包）。
  */
 export async function prepareDshHostFor(dir: string): Promise<void> {
   ensureDshResolverRegistered()
   if (prepared.has(dir)) return
-  prepared.add(dir)
-  const ranges = collectDshPeers([dir])
-  if (Object.keys(ranges).length === 0) return
+  // T-487：合集而不是单点。`dir` 兜一层是为了测试用的临时目录（它不一定在 `extensions/` 下）。
+  const dirs = allExtensionDirectories()
+  if (!dirs.includes(dir)) dirs.push(dir)
+  const ranges = collectDshPeers(dirs)
+  if (Object.keys(ranges).length === 0) {
+    prepared.add(dir)
+    return
+  }
   const outcome = await ensureDshPackages(ranges)
-  if (!outcome.ok) logInfo('main', `[dsh-host] ${outcome.error ?? '未知错'}`)
+  if (!outcome.ok) {
+    // T-487：装失败不落「已准备」标记 —— 否则这个进程内再也不重试，只能重启壳。
+    logInfo('main', `[dsh-host] ${outcome.error ?? '未知错'}`)
+    return
+  }
+  prepared.add(dir)
 }
 
 /** 测试用：清掉「已注册」与去重表，让下个用例能重新来。 */

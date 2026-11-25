@@ -31,6 +31,13 @@ export type RightPanelTabKind =
   | 'goal'
   | 'summary'
   | 'timeline'
+  /**
+   * T-478：插件注册的右侧栏 tab（`sidebarRightTabs`）。
+   *
+   * 只作为**渲染层合成条目**的 kind：真身不在 `rightPanelTabs` 里，
+   * 内容由座位 `sidebar.right.pane.tab` 按 tab id 取。
+   */
+  | 'plugin'
 
 export interface RightPanelTabInstance {
   id: string

@@ -38,7 +38,9 @@ public static class DbCronTools
         }
         catch (Exception ex)
         {
-            WorkerLog.Error($"DbCronTools.List failed: {ex.Message}");
+            // T-455: 这里原来只打 ex.Message，而 AOT 包把 CoreLib 的本地化资源裁掉了，
+            // 于是日志里留下的是 `ObjectDisposed_Generic` 这种**资源键**，查不出任何东西。
+            WorkerLog.ErrorException("DbCronTools.List failed", ex);
             return WorkerResponse.Error(ex.Message);
         }
     }

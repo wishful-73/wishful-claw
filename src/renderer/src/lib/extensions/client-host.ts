@@ -20,7 +20,7 @@
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
-import { unimplementedSlots } from '../slots/dsh-slot-names'
+import { crashedSeats, unimplementedSlots } from '../slots/dsh-slot-names'
 import { inputTriggerLedger } from '../plugins/dsh-input-trigger-ledger'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import {
@@ -86,6 +86,14 @@ export type ClientPluginLoadOutcome =
   | {
       ok: true
       pluginId: string
+      /**
+       * T-484：这个产物的模块导出（`factory(require)` 的返回值）。
+       *
+       * 主包的浏览器半会把自己的宿主键集挂在它上面（壁纸引擎用 `defineProperty` 挂了 71 个
+       * getter），补丁行的子包靠 `require(主包名)` 取到同一份 —— 所以装载面必须把它交出去，
+       * 由调用方登记进平台表。legacy（非 `__ModuleLoader__`）产物没有这一项。
+       */
+      exports?: unknown
       /** 这个插件占过的座（`slot` + 影子优先级）。 */
       ledger: Array<{ slot: string; priority: number | undefined }>
       /** 撤干净：样式、主题层、定时器。幂等，可重复调用。 */
@@ -141,6 +149,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
     unimplementedSlots.forget(pluginId)
+    // T-456：座位崩溃账跟着插件走 —— 不清的话重装后它会被自己上一次的崩溃记录挡住，永远不再挂载。
+    crashedSeats.forget(pluginId)
     inputTriggerLedger.forget(pluginId)
     input.onFailure?.({ pluginId, reason })
     return { ok: false, pluginId, reason }
@@ -150,6 +160,12 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
 
   /** 求值结果归一：两条来源最后都要落到同一个插件对象上。 */
   let plugin: ClientPluginLike
+  /**
+   * T-484：dsh 产物的模块导出 —— 与 `plugin` 是同一个对象，但语义不同。
+   * 补丁行的子包靠 `require(主包名)` 取到它（壁纸引擎 71 个宿主键挂在这上面），
+   * 所以装载面必须把它交出去，由调用方登记进平台表。legacy 产物没有注册表，留 undefined。
+   */
+  let moduleExports: unknown
 
   const kind = input.sourceKind ?? (usesDshModuleLoader(input.source) ? 'dsh' : 'legacy')
   if (kind === 'dsh') {
@@ -161,6 +177,7 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     if (!dsh.ok) return fail(dsh.reason)
     bundleDisposers.push(dsh.dispose)
     plugin = dsh.plugin as ClientPluginLike
+    moduleExports = dsh.plugin
   } else {
     const legacy = await evaluateClientHalf({
       pluginId,
@@ -371,6 +388,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     ok: true,
     pluginId,
     ledger,
+    // T-484：只有 dsh 那一半有模块导出；legacy 产物只给 `plugin` 对象，没有注册表。
+    ...(moduleExports === undefined ? {} : { exports: moduleExports }),
     dispose: (): void => {
       for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
       ownDisposers.length = 0
@@ -384,6 +403,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       disposePluginSlots(pluginId, slots)
       // T-396：座位账本跟着插件走；不销账的话「未实现」列表只涨不落。
       unimplementedSlots.forget(pluginId)
+      // T-456：崩溃账同理 —— 卸载后再装，应当重新给一次机会。
+      crashedSeats.forget(pluginId)
       inputTriggerLedger.forget(pluginId)
     }
   }

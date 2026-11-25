@@ -157,12 +157,14 @@ function MarketSurface({
     }
   }, [control])
 
-  if (element !== null) return <div className="h-full min-h-0 overflow-hidden">{element}</div>
+  // T-458：插件画的那层自己兜底底色。它的 CSS 依赖 `--dsw-alias-*`，
+  // 变量一旦缺失，声明整条失效 —— 叠一层面就不会直接透到聊天区。
+  if (element !== null) return <div className="h-full min-h-0 overflow-hidden bg-background">{element}</div>
 
   // 老路：插件没 provide 服务，但在座位里画了界面。
   if (marketPluginId !== null) {
     return (
-      <div className="h-full min-h-0 overflow-y-auto">
+      <div className="h-full min-h-0 overflow-y-auto bg-background">
         <SlotOutlet name="settings.section" onlyPlugin={marketPluginId} />
       </div>
     )

@@ -55,6 +55,8 @@ public static partial class ToolCallProcessor
         {
             // File writes (incl. notebook rewrites)
             "Write", "Edit", "NotebookEdit",
+            // T-481：装插件 = 往宿主里塞可执行 JS，与写文件同档
+            "ExtensionInstall",
             // Desktop input (executes real UI actions on the user's machine)
             "DesktopClick", "DesktopType", "DesktopScroll"
         };

@@ -2,8 +2,8 @@
  * T-432：左侧面板「插件」＝官方 dsh 市场的入口。
  *
  * 老大 11-20 10:44 的裁定说得很直白：这个入口存在的**唯一目的**是把官方市场装上、并让它自己画。
- * 所以我们只需要回答一个问题 —— **官方市场到底装没装**。其余界面决定（谁画市场、兜底长什么样）
- * 留给组件，让这一个判断只有一处实现、一处测试。
+ * 所以我们只需要回答两个问题 —— **官方市场装没装**、**开了没开**（T-488 补的第二个）。
+ * 其余界面决定（谁画市场、没画出来怎么办）留给组件，让判断只有一处实现、一处测试。
  *
  * 为什么不去看「`settings.section` 座位上有没有条目」：条目要等插件 boot 完才出现，
  * 弹窗开得比 boot 早时会误判成「没装」，用户就会去点一键安装、于是装第二遍。
@@ -33,6 +33,11 @@ export interface InstalledExtensionLike {
   id?: string
   name?: string
   packageName?: string
+  /**
+   * T-488：启用与否。缺字段一律按**未启用**算 —— 与 T-457 同一口径
+   * （`extension-enablement.ts`：只有显式 `true` 才算启用）。
+   */
+  enabled?: boolean
 }
 
 export interface OfficialMarketHit {
@@ -73,4 +78,31 @@ export function findOfficialMarket(
     }
   }
   return null
+}
+
+/**
+ * T-488：市场入口的三态 —— 「没装」/「装了没启用」/「装了且启用」。
+ *
+ * 为什么要有这一层：`findOfficialMarket` 只回答「清单里有没有它」，而清单里有不等于
+ * 它能画（T-457 之后缺条目／未启用都算关着）。之前组件把这两个问题混成一个 `!== null`
+ * 判断，于是「装了没启用」被当成「装了并正常」，一路落到静默兜底的自制目录页。
+ *
+ * 判据只有一条：**命中的那一条自己**的 `enabled === true` 才算启用；
+ * 缺字段、非布尔、命中项没 id 可回查，全算未启用（宁可多问用户一次，不替他决定）。
+ */
+export type OfficialMarketState =
+  | { phase: 'missing' }
+  | { phase: 'disabled'; hit: OfficialMarketHit }
+  | { phase: 'enabled'; hit: OfficialMarketHit }
+
+export function officialMarketState(
+  installed: readonly InstalledExtensionLike[]
+): OfficialMarketState {
+  const hit = findOfficialMarket(installed)
+  if (hit === null) return { phase: 'missing' }
+  if (hit.extensionId === '') return { phase: 'disabled', hit }
+  const source = installed.find((extension) => (extension.id?.trim() ?? '') === hit.extensionId)
+  return source?.enabled === true
+    ? { phase: 'enabled', hit }
+    : { phase: 'disabled', hit }
 }

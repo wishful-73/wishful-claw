@@ -111,6 +111,7 @@
     "test:client-graph": "esbuild tests/client-graph/program.ts --bundle --platform=node --format=cjs --outfile=tests/client-graph/out/program.cjs && node tests/client-graph/out/program.cjs",
     "test:install-spec": "esbuild tests/install-spec/program.ts --bundle --platform=node --format=cjs --outfile=tests/install-spec/out/program.cjs && node tests/install-spec/out/program.cjs",
     "test:dsh-semver": "esbuild tests/dsh-semver/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-semver/out/program.cjs && node tests/dsh-semver/out/program.cjs",
+    "test:dsh-platform": "esbuild tests/dsh-platform/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-platform/out/program.cjs && node tests/dsh-platform/out/program.cjs",
     "test:extension-install": "esbuild tests/extension-install/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-install/out/program.cjs && node tests/extension-install/out/program.cjs",
     "test:extension-install-sync": "esbuild tests/extension-install-sync/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-install-sync/out/program.cjs && node tests/extension-install-sync/out/program.cjs",
     "test:desktop-pnpm": "esbuild tests/desktop-pnpm/program.ts --bundle --platform=node --format=cjs --outfile=tests/desktop-pnpm/out/program.cjs && node tests/desktop-pnpm/out/program.cjs",

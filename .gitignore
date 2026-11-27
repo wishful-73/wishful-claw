@@ -74,9 +74,15 @@ electron.vite.config.*.mjs
 \"root_out.txt\"  
 \"stderr.txt\"  
 \"stdout.txt\" 
-.wishful-claw/*
-.wishful-claw-dev/*
-.workbuddy-ai/*
+# 本地工作区与运行时数据：一律不入库（2026-11-27 定）
+#   .wishful-claw/       应用运行数据（数据库、日志、附件）
+#   .wishful-claw-dev/   dev 实例数据
+#   .wishful-work/       本地笔记、调研、计划草稿
+#   .wishful-work-dev/   dev 侧同类目录
+#   .workbuddy-ai/       历史遗留目录，挡住回流
+# 用通配而不是逐个列：以后新增同类目录自动挡住，不靠人记得回来改这一行
+.wishful-*/
+.workbuddy-*/
 
 # experiments/ 下的原型：源码入库（不然老大拉不到、数字也复现不了），构建产物不入库
 experiments/**/bin/

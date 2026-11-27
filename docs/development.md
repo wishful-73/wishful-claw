@@ -6,7 +6,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/.NET-11-blue" alt=".NET">
-  <img src="https://img.shields.io/badge/Electron-43-blue" alt="Electron">
+  <img src="https://img.shields.io/badge/Tauri-2-blue" alt="Tauri">
+  <img src="https://img.shields.io/badge/Rust-2021-orange" alt="Rust">
   <img src="https://img.shields.io/badge/React-19-blue" alt="React">
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License">
 </p>
@@ -72,14 +73,21 @@
 ## 🏗️ Architecture
 
 ```
-Renderer (React 19)  ←→  Preload (contextBridge)  ←→  Main Process  ←→  Native Worker (.NET 11)
-     │                                                      │                    │
-  UI / 状态管理 / 工具调用展示                          IPC 桥接 / 窗口管理     7 层架构（见下方）
-  SubAgentCard / 记忆面板 / 人格切换                     Worker 进程生命周期     Agent Loop / Provider 流式
-                                                                               SQLite + FTS5 索引
-                                                                               工具执行 / PromptBuilder
-                                                                               缓存计数器 / 上下文压缩
+Renderer (React 19)  ←→  Tauri IPC  ←→  Rust 壳 (src/tauri)  ←→  Node Sidecar (src/host)
+     │                       │                    │                        │
+  UI / 状态管理 / 工具展示  invoke + event    窗口 / 菜单 / 托盘           渠道 / SSH / MCP / 终端
+  SubAgentCard / 记忆面板                    更新检查 / 单实例             扩展宿主 / 剪贴板历史
+  人格切换                                   进程编排 ────────┐
+                                                                  ↓
+                                                       Native Worker (.NET 11)
+                                                       7 层架构（见下方）
+                                                       Agent Loop / Provider 流式
+                                                       SQLite + FTS5 索引
+                                                       工具执行 / PromptBuilder
+                                                       缓存计数器 / 上下文压缩
 ```
+
+两个后端进程，职责不重叠：**.NET Worker 是 Agent 本体**（会话、模型、工具、记忆），**Node Sidecar 是宿主能力**（渠道接入、SSH、MCP、终端、扩展）。壳只做操作系统接口与两者生命周期，不含业务逻辑 —— 所以换壳（Electron → Tauri）没有改动 Worker 一行代码。
 
 ### 7 层架构
 
@@ -113,34 +121,43 @@ Renderer (React 19)  ←→  Preload (contextBridge)  ←→  Main Process  ←�
 
 ## 🛠️ Quick Start
 
-**前置条件：** Node.js ≥ 18, npm ≥ 9, .NET SDK 11（AOT 发布需 preview 版，装系统默认位置即可）
+**前置条件：** Node.js ≥ 18、npm ≥ 9、Rust 工具链（stable，含 MSVC target）、.NET SDK 11（AOT 发布需 preview 版，装系统默认位置即可）
 
 ```bash
 cd wishful-claw
 npm install
-npm run dev
+npm run dev:full          # 编译 Worker + 起 Tauri 壳 + Vite 热重载
 ```
+
+> 只改前端时 `npm run dev:full` 同样可用（Worker 未变则跳过编译）；`npm run dev:stop` 收掉残留进程。
 
 ### Key Commands
 
 | Command | Description |
 | ------- | ----------- |
-| `npm run dev` | 启动 Electron + Vite 热重载 |
-| `npm run dev:full` | 先编译 .NET Worker 再启动前端 |
-| `npm run build` | TypeScript 检查 + 生产构建 |
-| `npm run typecheck` | TypeScript 类型检查（main + renderer） |
+| `npm run dev:full` | 起开发环境：.NET Worker + Tauri 壳 + Vite 热重载 |
+| `npm run dev:stop` | 收掉开发态残留进程 |
+| `npm run typecheck` | TypeScript 三配置检查（node / web / test） |
+| `npm run check:rust` | Rust 侧 `cargo check`（壳代码） |
+| `npm run test:rust` | Rust 侧单测 |
+| `npm test` | 全部专题回归（`scripts/run-tests.mjs` 串跑） |
+| `npm run ci:checks` | 一次性跑完全部门禁：类型 + 回归 + 合规 + 行数 + 编码 + 脚本入库 |
 | `npm run build:worker` | 编译 .NET Worker |
-| `npm run pack:installer:full` | AOT Worker + 前端 + electron-builder NSIS 安装包 |
+| `npm run build:worker:prod` | AOT 发布 Worker（产物进 `resources/worker/`） |
+| `npm run build:tauri` | 构建（`--no-bundle`，只出 exe） |
+| `npm run build:tauri:bundle` | 出安装包 + `latest.yml`（发版用） |
+| `npm run build:tauri:nsis` | 只重打 NSIS 安装包（壳已编译时用） |
 
 > **数据目录：** 全局生产 `~/.wishful-claw/`，开发态 `~/.wishful-claw-dev/` — SQLite 数据库、全局记忆/人格文件、日志；项目级同源区分，生产 `{工作区}/.wishful-claw/`，开发态 `{工作区}/.wishful-claw-dev/`（`WISHFULCLAW_PROJECT_DIR` 可覆盖，见 `data-storage.md`）
 
 ### 编译验证口径
 
 - **C#**：`dotnet build` 零错误零警告（AOT 同理，见 `scripts/publish-aot-worker.mjs`）
-- **TypeScript**：三个配置全绿，且必须带 `-p`
-  - `npx tsc --noEmit -p tsconfig.web.json`（渲染进程）
-  - `npx tsc --noEmit -p tsconfig.node.json`（主进程）
-  - `npx tsc --noEmit -p tsconfig.json`（根配置）
+- **TypeScript**：三个配置全绿（`npm run typecheck` 一次跑完）
+  - `tsc --noEmit -p tsconfig.web.json`（渲染层）
+  - `tsc --noEmit -p tsconfig.node.json`（宿主 / 脚本层）
+  - `tsc --noEmit -p tsconfig.test.json`（`tests/` 下的回归程序）
+- **Rust**：`npm run check:rust`（`cargo check --all-targets`）与 `npm run test:rust` 双绿
 - **AOT 约束**：禁反射与匿名类型序列化，新增序列化类型必须注册进对应 `JsonSerializerContext`，详见 [AGENTS.md](../AGENTS.md)
 
 ## 💻 Tech Stack
@@ -148,9 +165,10 @@ npm run dev
 | 层 | 技术 |
 |----|------|
 | 前端 | React 19 + TypeScript + Zustand + Tailwind CSS 4 |
-| 桌面壳 | Electron 43 + electron-vite |
-| 后端 | .NET 11 (C#) + Native AOT |
-| 通信 | MessagePack IPC（`@msgpack/msgpack` ↔ C# 侧 Protocol） |
+| 桌面壳 | Tauri 2 + Rust（`src/tauri/`，窗口 / 菜单 / 托盘 / 更新 / 安装器） |
+| Agent 后端 | .NET 11 (C#) + Native AOT（`src/runtime/`，作为 Worker 子进程运行） |
+| 宿主能力 | Node Sidecar（`src/host/` → `resources/sidecar/runtime.mjs`：渠道 / SSH / MCP / 终端 / 扩展） |
+| 通信 | 渲染层 ↔ 壳：`invoke` + 事件；壳 ↔ Worker：MessagePack（`@msgpack/msgpack` ↔ C# 侧 Protocol） |
 | 数据库 | SQLite（`Microsoft.Data.Sqlite` + FTS5） |
 | 记忆 | Markdown 文件 + FTS5 全文搜索 |
 | 编辑器 | Monaco Editor |

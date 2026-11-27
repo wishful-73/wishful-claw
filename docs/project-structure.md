@@ -9,22 +9,27 @@
 
 ```
 wishful-claw/
-├── package.json                          # Electron + 前端工程根
-├── electron.vite.config.ts
+├── package.json                          # 工程根（脚本入口）
 ├── src/
-│   ├── main/                             # Electron Main 进程（TS）
+│   ├── tauri/                            # Rust 壳（Tauri 2：窗口 / 菜单 / 托盘 / 更新 / 桥接）
 │   ├── renderer/                         # React 前端（TS）
-│   ├── preload/                          # Preload（TS）
+│   ├── host/                             # 宿主能力（TS：渠道 / SSH / MCP / 终端 / 扩展 / 本地库）
+│   ├── sidecar/                          # Sidecar 入口与运行时（.mjs，宿主能力的进程外载体）
 │   ├── shared/                           # 前后端共享类型（TS）
-│   └── runtime/                          # .NET 后端工程
+│   └── runtime/                          # .NET Agent 后端工程（7 层，见下）
+├── resources/                            # 打包进安装包的运行期资产（Worker / sidecar / node / es.exe）
 ├── docs/
 ├── scripts/                              # 构建 / 打包 / 部署 / 校验脚本（deploy.mjs 不入库，见发布文档）
 ├── site/                                 # 站点侧，与桌面端产品代码分开
 │   ├── website/                          #   官网（React + Vite，独立构建与发布）
 │   └── feedback/                         #   用户反馈服务（独立 Node 应用 + 自有 SQLite）
+├── experiments/                          # 一次性技术验证，留着当证据，不参与构建
 ├── tests/                                # 各专题的独立回归（node 直跑，不进 vitest）
+├── patches/                              # 同步规程的改造补丁（只入库 README，补丁内容不入库）
 └── README.md
 ```
+
+> `release/`、`out/`、`src/tauri/target/`、`resources/` 下的二进制产物都是**构建产物**，不入库 —— `npm run build:tauri:bundle` 一条命令就能再生。
 
 ## 7 层（`src/runtime/`）
 

@@ -1,19 +1,19 @@
 # 迭代收尾与发布（SOP）
 
-> ⚠️ **2.0 起本文的打包/更新章节已过期，正待重写（刀 4 / 刀 5 遗留）。**
->
-> 当前事实（2026-11-27，以代码为准）：
+> ✅ **本文已于 2026-11-27 按 2.0 重写（刀 4 / 刀 5）。** 下面这张表是全文的事实基座，与正文冲突时以表为准。
 >
 > | 项 | 2.0.x 实际做法 |
 > |---|---|
-> | 壳 | Tauri 2 + Rust（`src/tauri/`），不再有 `electron-builder.yml` / `app.asar` |
+> | 壳 | Tauri 2 + Rust（`src/tauri/`），不再有 `electron-builder.yml` / `app.asar` / `win-unpacked/` |
 > | 打包 | `npm run build:tauri:bundle` → 产物归集到仓库根 `release/` |
-> | 更新清单 | `release/latest.yml`，由 `scripts/lib/latest-manifest.mjs` 组装（`version` + `files[0].{url,sha512,size}`） |
+> | 更新清单 | `release/latest.yml`，由 `scripts/lib/latest-manifest.mjs` 组装（`version` + `files[0].{url,sha512,size}` + 顶层 `path`+`sha512`） |
 > | 更新源 | `https://wishful-claw.work/downloads/latest.yml`（`tauri.conf.json` 的 `plugins.updater.endpoints[0]`）；官网 `site/` 读同一个文件 |
 > | 壳侧更新实现 | `src/tauri/src/updater/`：自己解析清单、`sha512` 校验、起 NSIS 安装器（`/S /UPDATE /R`）。**不挂 `tauri-plugin-updater`**，也没有 minisign `.sig` |
+> | 差分 | **不做**（无 `.blockmap`），客户端全量下（S-365 列二期） |
 > | 安装器签名 | Authenticode（安装包本身），与更新清单无关 |
+> | 版本序列 | `2.0.{N}` / tag `v2.0.{N}` / 迭代代际 `v4` |
 >
-> 下文「Electron / electron-builder / GitHub Release 四件套」的部分读的时候按上表替换。
+> 仍待办两件（需真机或服务器）：本机首次 `--bundle` 出包验证；`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。
 
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
@@ -31,25 +31,28 @@
 
 ## 二、版本规则
 
-迭代编号与产品版本是**两条独立序列**：`v3-iter-{M}` 只是迭代编号，不是产品主版本号，对外版本与之无关。
+迭代编号与产品版本是**两条独立序列**：`v4-iter-{M}` 只是迭代编号，不是产品主版本号，对外版本与之无关。
 
-**迭代代际与产品主版本对齐**（2026-10-21 定）：`v1` = MVP 迭代 1~15，`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正），**`v3` = 正式版**，自 `v1.0.1` 起（`dev/v3-iter-1`、`dev/v3-iter-2`…）。**换代际的判据是产品主版本进位** —— 产品进 `2.x` 即开 `v4`。序号格式**不补零**（`v3-iter-1`，不写 `v3-iter-01`），与 v1 / v2 历史保持同一格式。
+**迭代代际与产品主版本对齐**（2026-10-21 定）：`v1` = MVP 迭代 1~15，`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正），`v3` = 正式版 `1.x`。**换代际的判据是产品主版本进位** —— 产品进 `2.x` 即开 `v4`（`dev/v4-iter-1`、`dev/v4-iter-2`…）。序号格式**不补零**（`v4-iter-1`，不写 `v4-iter-01`），与历史保持同一格式。
 
-**产品版本从 `1.0.0` 起走 `1.0.{N}`，Git tag 为 `v1.0.{N}`**（`1.0.0` 之前的 `0.2.{N}` 系列已随 `v0.2.39` 结束，见第七节清理口径）。应用 UI 从 `package.json` 读版本号，README 徽章同步。
+**产品版本从 2.0.0 起走 `2.0.{N}`，Git tag 为 `v2.0.{N}`**。**2.0.0 是断代全量升级**（壳从 Electron 换成 Tauri 2，安装布局、AUMID、数据目录全面变），从 1.x 升上来的用户一律走「卸了重装」—— 不为 1.x 做增量升级路径。
 
-**收尾第一步就是把版本号升到 `1.0.{N}`，共 4 处**：
+**收尾第一步就是把版本号升到 `2.0.{N}`，共 5 处**：
 
 | 文件 | 位置 |
 |------|------|
 | `package.json` | 顶层 `"version"` |
 | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏） |
+| `src/tauri/Cargo.toml` | `[package].version`（壳侧更新 UA 的版本号也取它） |
+| `src/tauri/tauri.conf.json` | 顶层 `"version"`（安装包文件名与安装目录都用它）；`npm run ci:checks` 里的 `check-nsis-template` 会把这三处对齐一遍 |
 | `README.md` | 版本徽章 |
-| `docs/PROGRESS.md` | 总览表格新增一行（见第五节） |
+
+另加 `docs/PROGRESS.md` 总览表格新增一行（见第五节）。
 
 扫旧版本号找遗漏的口径：
 
 ```
-全仓搜 1.0.NN，排除 node_modules / out / release / dist / .git
+全仓搜 2.0.NN，排除 node_modules / out / release / dist / .git / src/tauri/target
 ```
 
 逐条判断是**真版本引用**还是**历史文档 / 测试样本**——后者不要动。已知两处「看着像但不是」：
@@ -61,27 +64,27 @@
 
 ```bash
 # 0. 更新产品版本（见上节）+ 写好进度文档（见第五节）
-#    {M} = 迭代序号（v3 起从 1 计）　{N} = 产品版本序号 —— 两条序列，别混用
+#    {M} = 迭代序号（v4 起从 1 计）　{N} = 产品版本序号 —— 两条序列，别混用
 
 # 1. 合并到 main（--no-ff 保留迭代合并点）
 git checkout main
-git merge dev/v3-iter-{M} --no-ff -m "merge: v3-iter-{M} - {迭代名称}"
+git merge dev/v4-iter-{M} --no-ff -m "merge: v4-iter-{M} - {迭代名称}"
 
 # 2. 打 tag（annotated；message 格式见 4.3「tag message 口径」）
-git tag -a v1.0.{N} -m "v3-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
+git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
 
 # 3. 推送远程
 git push origin main
-git push origin v1.0.{N}
+git push origin v2.0.{N}
 
 # 4. 删除本地迭代分支
-git branch -d dev/v3-iter-{M}
+git branch -d dev/v4-iter-{M}
 
 # 5. 删除远程迭代分支（如果之前 push 过）
-git push origin --delete dev/v3-iter-{M}
+git push origin --delete dev/v4-iter-{M}
 ```
 
-> 起点映射：`v3-iter-1` ↔ `v1.0.1`（`v1.0.0` 是 v2 代际最后一版，对应 `v2-iter-40`）。版本线连续时两个数字恰好相同，一旦跳版本（如 `1.0.5` 之后直接 `1.1.0`）就分叉 —— 各按自己的序列走，不要拿一个推另一个。
+> 起点映射：`v3-iter-1` ↔ `v1.0.1`；**改壳那一次（`2.0.0`）开了 `v4`**。产品版本断了代，迭代序号也跟着重起 —— 两条序列各走各的，不要拿一个推另一个。
 
 **推送：优先直连，失败再走代理**
 
@@ -99,19 +102,19 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 ```bash
 git log --oneline -3        # main 顶部应是 merge commit
-git rev-list -n 1 v1.0.{N}  # tag 应指向那个 merge commit
+git rev-list -n 1 v2.0.{N}  # tag 应指向那个 merge commit
 git remote -v               # 确认 remote 是 wishful-73/wishful-claw
 ```
 
-> `git rev-parse v1.0.{N}^{commit}` 在 PowerShell 里会炸（`^` 是转义符），用 `git rev-list -n 1`。
+> `git rev-parse v2.0.{N}^{commit}` 在 PowerShell 里会炸（`^` 是转义符），用 `git rev-list -n 1`。
 
 ## 四、发布（官网是更新源，GitHub 是存档）
 
 > **两个发布面，顺序有讲究**（2026-09-23 调整）：
 >
 > 1. **官网下载目录**（`https://wishful-claw.work/downloads/`）= app 内自动更新的**唯一源**
->    —— S-129 起 `electron-builder.yml` 的 `publish` 是 `provider: generic` 指向它。
->    **漏传 = 所有已装客户端收不到更新** ⇒ **强制项**。
+>    —— 2.0 起由壳自己查 `downloads/latest.yml`（`src/tauri/tauri.conf.json` 的
+>    `plugins.updater.endpoints`）。**漏传 = 所有已装客户端收不到更新** ⇒ **强制项**。
 > 2. **GitHub Release**（<https://github.com/wishful-73/wishful-claw>）= **存档** + 「找旧版 / 回滚」
 >    入口（官网只放最新版）。**建议做**；不做只影响回滚，不影响更新。
 >
@@ -121,36 +124,27 @@ git remote -v               # 确认 remote 是 wishful-73/wishful-claw
 ### 4.1 打包安装包
 
 ```bash
-npm run pack:installer:full   # AOT Worker → 前端打包 → electron-builder NSIS
+npm run build:tauri:bundle   # AOT Worker → 前端打包 → tauri build（NSIS）→ 归集 + 产 latest.yml
 ```
 
-典型产物：
+典型产物（版本号由 `tauri.conf.json` 的 `version` 决定）：
 
 ```
-release/wishful-claw-1.0.{N}-setup.exe
+release/WishfulClaw-2.0.{N}-x64-setup.exe
 release/latest.yml
-release/wishful-claw-1.0.{N}-setup.exe.blockmap
+release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时才有
 ```
 
-- ⚠️ 打包前确认无残留 WishfulClaw / electron 进程（`tasklist` 检查），否则旧 `release/win-unpacked/` 被锁报 `EBUSY`
-- ⚠️ 若 `win-unpacked/app.asar` 被锁（杀软 / 索引句柄）且杀进程无效，换输出目录绕开：
-  `npx electron-builder --win -c.directories.output=release/v1.0.{N}`
-- ⚠️ 若报 `EPERM: operation not permitted, rename 'release\win-unpacked.tmp' -> 'release\win-unpacked'`：
-  上一次打包失败留下的 `win-unpacked.tmp` 残留所致。删掉 `release/win-unpacked.tmp` 与 `release/win-unpacked` 后重跑即过。
-- ✅ **更新源已指向官网**（S-129）：`electron-builder.yml` 用 `provider: generic` + `url: https://wishful-claw.work/downloads/`，
-  包内 `resources/app-update.yml` 同址。打包后可这样核验：
-
-  ```
-  provider: generic
-  url: https://wishful-claw.work/downloads/
-  updaterCacheDirName: wishful-claw-updater
-  ```
-
-- ⚠️ **`app-update.yml` 只在带目标的打包（`--win` / `pack:installer*`）里生成** —— `npm run pack`（`--dir`）不产出它，用它验更新源会验空。
+- Tauri 在 target 里写的名字是下划线（`WishfulClaw_2.0.{N}_x64-setup.exe`），归集时统一改成连字符（T-296）；`release/` 里不属于本次构建的旧安装包会被删掉（T-295）
+- `latest.yml` 由 `scripts/lib/latest-manifest.mjs` 现场算 `sha512` + `size` 产出，形状仍是 electron-builder 的那一套（`version` / `files[0]` / 顶层 `path`+`sha512` / `releaseDate`）—— 官网下载按钮按这个形状读
+- 壳侧的更新源写在 `src/tauri/tauri.conf.json` 的 `plugins.updater.endpoints`（`https://wishful-claw.work/downloads/latest.yml`），**没有 `app-update.yml` 这种东西**了
+- 不做 `.blockmap`：客户端全量下载，没消费方（S-365 差分开工时再说）
+- ⚠️ 打包前确认无残留 `WishfulClaw.exe` / `wishful-claw-worker.exe` 进程，否则 `target/release` 下的 exe 被锁，`cargo build` 直接失败
+- ⚠️ 本机首次 `--bundle` 前先确认 NSIS 构建链路可用（`npm run build:tauri:nsis` 可单独重打安装包，不重编壳）
 
 ### 4.2 上传到官网下载目录（更新源，必做）
 
-**这一步不做，所有客户端就收不到这次更新** —— 官网下载目录是 `provider: generic` 指向的更新源。
+**这一步不做，所有客户端就收不到这次更新** —— 官网下载目录就是壳查询的 `latest.yml` 所在。
 
 安装包与版本清单放在**站点目录之外**的下载目录，nginx 以 `/downloads` 映射对外 ——
 因为官网静态发布是**整体替换站点目录**（`deploy.mjs` 的 `deploySite`：先把线上目录 `mv` 走，
@@ -158,39 +152,33 @@ release/wishful-claw-1.0.{N}-setup.exe.blockmap
 
 ```
 /data/downloads/wishfulclaw/                              ← nginx: https://wishful-claw.work/downloads
-├── latest.yml
-├── release-notes-1.0.{N}.md                              ← 应用内更新弹窗的说明
-├── wishful-claw-1.0.{N}-setup.exe                        ← 只留当前版
-└── wishful-claw-1.0.{N}-setup.exe.blockmap               ← 最近 5 版都在
+├── latest.yml                                           ← 壳查更新读它（也是官网下载按钮的数据源）
+├── release-notes-2.0.{N}.md                              ← 应用内更新弹窗的说明
+└── WishfulClaw-2.0.{N}-x64-setup.exe                     ← 只留当前版
 ```
 
-**四件必须同目录、成套覆盖。** `latest.yml` 里的 `url` / `path` 都是相对文件名，updater 与站点
+**三件必须同目录、成套覆盖。** `latest.yml` 里的 `url` / `path` / `releaseNotesFile` 都是相对文件名，updater 与站点
 下载按钮一律按「同目录」解析 —— 少任何一个，更新或下载都会 404。
 
-`release-notes-1.0.{N}.md` 是**应用内更新弹窗**的正文（S-175 ②）：清单不带 `releaseNotes` 时，客户端
-按自己那一版去清单同目录拉这份同名文件 —— **文件名必须带版本号**，写错版本等于没有。内容与 GitHub
-Release 正文同源，见 4.3「一份真源喂两个发布面」。
+`release-notes-2.0.{N}.md` 是**应用内更新弹窗**的正文（S-175 ②）：壳拿到清单后按 `releaseNotesFile` 去清单同目录拉。
+文件名不必带版本号，但**必须与清单里写的那个名字完全一致**（当前由 `build-tauri.mjs` 按
+`release-notes-<版本>.md` 生成，清单存在就写字段、不存在就不写）—— 两边写错就是永远的 404，而这是个装饰项：
+拉不到不挡更新，只会让更新弹窗里少一段说明（`check.rs` 会 `log_line()` 留痕）。内容与 GitHub Release 正文同源，见 4.3。
 
-**保留策略**（2026-10-08 修订，S-175）：
+**保留策略**：
 
 | 文件 | 保留 | 理由 |
 |---|---|---|
 | `*-setup.exe` | **只留当前版**（老大 2026-09-23 定） | 不攒历史安装包，回滚靠 GitHub Release |
-| `*-setup.exe.blockmap` | **最近 5 版** | 差量下载要读**上一版**的 blockmap，那份 404 就整包回落全量 |
+| `latest.yml` | 只留当前版 | 只有一份，覆盖写 |
 
-单份 blockmap 约 116 KB，5 版不到 600 KB。数量由 `deploy.mjs` 的 `CFG.blockmapKeepCount` 控制。
-
-> ⚠️ 旧口径「差分不需要旧包」**只对 `.exe` 成立**。差分的旧安装包取**本地**
-> `%LOCALAPPDATA%\wishful-claw-updater\installer.exe`（NSIS 装机时自拷的上一次那个包），
-> 但旧 **blockmap 必须从服务器下** —— electron-updater 同时拉新旧两份 blockmap，任一 404 即
-> 回落全量（`AppUpdater.js` 的 `Promise.all(blockmapFileUrls.map(downloadBlockMap))`）。
-> 0.2.36 → 0.2.37 实测走全量 108 MB 就是这个原因，日志原文：
-> `Cannot download differentially, fallback to full download: … 0.2.36-setup.exe.blockmap, status 404`。
+> 2.0 **不产 `.blockmap`、也不做差分下载**：客户端全量下（S-364 只做了全量那半，S-365 差分已列二期）。
+> 所以公示目录里不需要攒历史 blockmap，nginx 侧也不用再为它留日志 —— 1.x 时代的「最近 5 版 blockmap」口径作废。
 
 一条命令搞定（上传三件 + 远端归位 + sha512 逐件校验 + 清旧包 + 报证书）：
 
 ```bash
-node scripts/deploy.mjs installer   # 更新下载目录（四件：exe + blockmap + latest.yml + 更新说明）
+node scripts/deploy.mjs installer   # 更新下载目录（三件：exe + latest.yml + 更新说明）
 node scripts/deploy.mjs site        # 官网自身内容有改动时才发 —— 发版不需要；**默认连带反馈服务**
 node scripts/deploy.mjs cert        # 查证书状态
 ```
@@ -212,43 +200,26 @@ curl -s -o /dev/null -w "%{http_code}\n" https://wishful-claw.work/downloads/lat
 curl -s https://wishful-claw.work/downloads/latest.yml | Select-String 'version:'
 ```
 
-> ✅ **脚本已四件化**（2026-09-23 三件 → 2026-10-08 加更新说明）：`deploy.mjs` 收 exe + `.blockmap` +
-> `latest.yml` + `release-notes-{版本}.md`（缺件直接报错），一次上传、远端解包归位、逐件 sha512 校验，
-> 并**清旧件**（`.exe` 只留当前版、`.blockmap` 保留最近 `CFG.blockmapKeepCount` 版 —— 2026-10-08 修订，见上）；
-> 人手写的 `latest.json` 已退役，清单唯一真源就是 electron-builder 的 `latest.yml`。
-> 变更明细见 [iter-v2-36/S-129.md](plans/iter-v2-36/requirements/S-129.md) §五。
+> ⚠️ **`deploy.mjs` 需要跟着 2.0 改，改之前 `installer` 动作会直接报缺件**：它现在按 1.x 口径把
+> `.blockmap` 当必填、并按 `wishful-claw-1.0.{N}-setup.exe` 这个名字找包。2.0 的产物是
+> `WishfulClaw-2.0.{N}-x64-setup.exe`（连字符 + 产品名大写），**没有 `.blockmap`**。
+> 三处要改：① 安装包名取 `release/` 里唯一那个 `*-setup.exe`，不拼死名字；
+> ② `.blockmap` 从必填降为「有就传」；③ 清旧件只按 `.exe` 做，不再算 `CFG.blockmapKeepCount`。
 
 > ⚠️ **`deploy.mjs` 不在版本库** —— `.gitignore:57` 的 `scripts/*`（白名单制）刻意排除它（内含服务器
 > 地址与部署密钥路径）。换机器时手动拷过去，密钥生成见知识库《官网部署》。
 
-#### 4.2.1 补传历史 blockmap（漏删时的补救）
+#### 4.2.1 历史 blockmap（只存档，2.0 不适用）
 
-`deploy.mjs installer` 只传当前版三件 —— **历史版的 blockmap 要单独补**：
+1.x 时代服务端要攒「最近 5 版 `.blockmap`」，漏删时得手工补传 —— 那套流程随差分下载一起停了：
+2.0 客户端全量下，块表没有消费方。本节保留作为历史记录（包括下面那条「Windows 的 `ssh.exe`
+吃引号、多行脚本走 base64」的教训，以后手工传文件还用得上）：
 
 ```bash
-# 1) 先落 /tmp（下载目录是 root 属主）
-scp -i ~/.ssh/wishfulclaw_deploy release/wishful-claw-1.0.{M}-setup.exe.blockmap \
-    ubuntu@119.45.103.252:/tmp/wc-patch.blockmap
-
-# 2) 归位 + 权限 + 校验
-ssh -i ~/.ssh/wishfulclaw_deploy ubuntu@119.45.103.252 \
-  "sudo mv -f /tmp/wc-patch.blockmap '/data/downloads/wishfulclaw/wishful-claw-1.0.{M}-setup.exe.blockmap' \
-   && sudo chown root:root '/data/downloads/wishfulclaw/wishful-claw-1.0.{M}-setup.exe.blockmap' \
-   && sudo chmod 644 '/data/downloads/wishfulclaw/wishful-claw-1.0.{M}-setup.exe.blockmap' \
-   && sha512sum '/data/downloads/wishfulclaw/wishful-claw-1.0.{M}-setup.exe.blockmap'"
-
-# 3) 线上确认（sha512 应与本地 Get-FileHash -Algorithm SHA512 一致，且返回 200）
-curl -s -o /dev/null -w '%{http_code}\n' \
-  https://wishful-claw.work/downloads/wishful-claw-1.0.{M}-setup.exe.blockmap
+# Windows → 远端传脚本的正确姿势（不用拼多行引号）
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
+ssh -i ~/.ssh/wishfulclaw_deploy ubuntu@119.45.103.252 "echo $b64 | base64 -d | bash"
 ```
-
-历史 blockmap 从哪来：GitHub Release 对应 tag 的资产里那份。
-
-> ⚠️ **Windows 的 `ssh.exe` 会把参数里的引号吃掉**，多行脚本不要直接拼在命令行上（远端 bash 会
-> 报语法错）。最稳的传法是 base64：
-> `$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))`，再
-> `ssh … "echo $b64 | base64 -d | bash"` —— base64 只含 `A-Za-z0-9+/=`，不被任何一层改写。
-> 2026-10-08 补传 0.2.36 的 blockmap（118,949 B）与验证新清理逻辑都是这么跑的。
 
 #### 4.2.2 官网统计口径（下载次数 / 访问次数，S-182）
 
@@ -262,8 +233,10 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 | `/var/log/nginx/wishfulclaw-clicks.log` | 官网点下载（中转页 `/go`） | 下载次数 · `web_click` | snippet `location = /go` |
 | `/var/log/nginx/wishfulclaw-downloads.log` | 安装包被下载 | 下载次数 · `web_download_local`（浏览器）/ `app_update`（updater） | snippet `location ^~ /downloads/` |
 
-- **`/downloads/` 原来是 `access_log off`** —— S-182 起改为记录；`latest.yml`（检查更新）与 `.blockmap` **不计入**。
-- **下载的两个来源靠 UA 分**：含 `electron-updater` / `electron-builder` ⇒ 应用内自动更新，否则 ⇒ 官网点的「本站直链」。
+- **`/downloads/` 原来是 `access_log off`** —— S-182 起改为记录；`latest.yml`（检查更新）**不计入**。
+- **下载的两个来源靠 UA 分**：含 `WishfulClaw-Updater` ⇒ 应用内自动更新，否则 ⇒ 官网点的「本站直链」。
+  这个 UA 由壳自己带（`src/tauri/src/updater/mod.rs` 的 `USER_AGENT`），所以 nginx snippet 的判据要从
+  1.x 的 `electron-updater` 换成 `WishfulClaw-Updater` —— **不改就分不出两类下载，app 更新会全部计成网页点击**。
 - **中转页 `/go` 不写任何上报代码** —— 页面请求本身就被 nginx 记下。location 里写了 `access_log` 会**覆盖** server 级的 ⇒ `/go` 的请求不会同时进 `access.log`（这是「两源正交」的前提）。
 
 **计数规则**：按「客户端 IP + User-Agent + 文件名」去重，**窗口 1 小时**（实现上按小时桶）。这样并掉浏览器多线程 `Range` 与 updater 的分段请求；代价是 NAT 出口同小时的多人并成 1 次。
@@ -315,11 +288,11 @@ node scripts/site-stats.mjs --json     # 原样打印 summary.json
 gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝对路径**调用）。
 
 ```bash
-# 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v1.0.{N}.md（按下面模板写）
-/d/claw/tools/gh/bin/gh.exe release create v1.0.{N} \
+# 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v2.0.{N}.md（按下面模板写）
+/d/claw/tools/gh/bin/gh.exe release create v2.0.{N} \
   --repo wishful-73/wishful-claw \
-  --title "v1.0.{N}" \
-  --notes-file ".wishful-claw/notes/release-notes-v1.0.{N}.md"
+  --title "v2.0.{N}" \
+  --notes-file ".wishful-claw/notes/release-notes-v2.0.{N}.md"
 ```
 
 - 直连失败加代理前缀：`HTTPS_PROXY=http://127.0.0.1:7897 /d/claw/tools/gh/bin/gh.exe ...`
@@ -329,7 +302,7 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 **基准 = v0.2.29 的写法，后续版本一律照此，不要每版换格式。**
 
-写 notes 前先用 `git log v1.0.{N-1}..v1.0.{N} --oneline` 拉一遍本迭代的提交（提交粒度已是一个需求一刀，提交标题可直接当素材）。
+写 notes 前先用 `git log v2.0.{N-1}..v2.0.{N} --oneline` 拉一遍本迭代的提交（提交粒度已是一个需求一刀，提交标题可直接当素材）。
 
 ```markdown
 ## 迭代 {N}
@@ -353,7 +326,7 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 **硬规则**：
 
-- 标题固定 `## 迭代 {M}` —— **不写** `v1.0.{N}` 前缀，**不加** `— v3-iter-{M}` 之类的后缀
+- 标题固定 `## 迭代 {M}` —— **不写** `v2.0.{N}` 前缀，**不加** `— v4-iter-{M}` 之类的后缀
 - 正文第一段是**范围概括**，不是标题的重复
 - 小节名固定这三个：`### 新增能力` / `### 修复` / `### 校验`。不要写「新增」「优化」「其它修复」「验证」这类同义变体
 - 条目固定 `- **{名字}（{编号}）** — {说明}`：**编号在括号内跟在名字后面**，不要写成 `- **S-26 名字** —`
@@ -362,19 +335,18 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 #### 一份真源喂两个发布面
 
-收尾时写的**那一份** `.wishful-claw/notes/release-notes-v1.0.{N}.md` 同时喂两个面，不另写第二份、不靠人工对齐：
+收尾时写的**那一份** `.wishful-claw/notes/release-notes-v2.0.{N}.md` 同时喂两个面，不另写第二份、不靠人工对齐：
 
 | 面 | 喂法 | 谁读 |
 |---|---|---|
 | GitHub Release 正文（存档） | `gh release create --notes-file …`（见上） | 人 —— 找旧版 / 回滚时看 |
-| 官网下载目录（应用内弹窗） | `deploy.mjs installer` 把它传成 `release-notes-{N}.md` | 应用 —— `src/main/lib/release-notes.ts` 按版本拉 |
+| 官网下载目录（应用内弹窗） | `deploy.mjs installer` 把它传成清单里 `releaseNotesFile` 写的那个名字 | 应用 —— `src/tauri/src/updater/check.rs` 按清单字段拉 |
 
-**为什么放清单外**：`latest.yml` 由 electron-builder 生成，本项目没配 `releaseInfo`、也没有
-`build/release-notes.md`，所以清单里**没有 `releaseNotes` 字段**。说明只能单独放一份，由客户端按自己那一版
-去清单同目录拉。**清单不带 `releaseNotes` 是正常状态，不是缺陷。**
+**为什么放清单外**：清单里只写**文件名**（`releaseNotesFile`），正文单独一份。这样清单本身仍然小、可 diff，
+说明文档也改得动而不用重算清单的 sha512。字段由 `build-tauri.mjs` 按「`release-notes/<版本>.md` 存不存在」决定写不写，
+**不写是正常状态，不是缺陷**。
 
-**拉不到就显示空态**：404 / 超时 / 空文档 / 版本对不上，一律当「没有说明」—— **绝不回落显示上一版的说明**
-（文件名带版本号就是为了这个）。与 blockmap 那条同一取向：宁缺勿错。
+**拉不到就显示空态**：404 / 超时 / 空文档，一律当「没有说明」，只 `log_line()` 留痕 —— **绝不回落显示上一版的说明**。
 
 **上传顺序**：`deploy.mjs installer` 把说明与三件一次打包上传，不存在「清单先到、说明还没到」的空窗。
 **若手工分传，说明 md 必须先传、`latest.yml` 后传。**
@@ -382,7 +354,7 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 tag message 与 Release notes 分工：**前者一行亮点摘要，后者完整清单**。
 
 ```bash
-git tag -a v1.0.{N} -m "v3-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
+git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
 ```
 
 亮点用 ` + ` 连接，取本迭代最值得说的几件事（3~5 个为宜），不写编号、不写「N 项需求」这种计数。
@@ -390,31 +362,25 @@ git tag -a v1.0.{N} -m "v3-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 ### 4.4 上传资产到 Release（存档）
 
 ```bash
-# setup.exe + latest.yml 必须一起传
-/d/claw/tools/gh/bin/gh.exe release upload v1.0.{N} \
+# setup.exe + latest.yml 必须一起传（更新说明有的话也一起）
+/d/claw/tools/gh/bin/gh.exe release upload v2.0.{N} \
   --repo wishful-73/wishful-claw \
-  "release/wishful-claw-1.0.{N}-setup.exe" \
+  "release/WishfulClaw-2.0.{N}-x64-setup.exe" \
   "release/latest.yml" \
-  --clobber
-
-# .blockmap 若生成，也必须传到同一个 Release
-/d/claw/tools/gh/bin/gh.exe release upload v1.0.{N} \
-  --repo wishful-73/wishful-claw \
-  "release/wishful-claw-1.0.{N}-setup.exe.blockmap" \
   --clobber
 ```
 
-**`latest.yml` 是 electron-updater 检查更新的必需元数据，不能只传 setup.exe。**
+**`latest.yml` 是壳检查更新的必需元数据，不能只传 setup.exe。**
 
 > ⚠️ **GitHub 是存档面**：app 内更新走官网（4.2），这里的资产用于「找旧版 / 回滚 / 手动下载」。
-> 但**仍要传全三件** —— 回滚时那份 `latest.yml` 就是历史版本的清单，缺了说不清那个版本对应哪个包。
+> 但**仍要传全两件** —— 回滚时那份 `latest.yml` 就是历史版本的清单，缺了说不清那个版本对应哪个包。
 
 ## 五、进度文档
 
 收尾时两步：
 
 1. `docs/PROGRESS.md` — 总览表格新增一行（迭代号 + Tag + 日期 + 简述），链接到明细
-2. `docs/progress/v3-iter-{M}.md` — 新建明细
+2. `docs/progress/v4-iter-{M}.md` — 新建明细
 
 明细格式见 `docs/dev-workflow.md`「进度文档结构」。
 
@@ -423,23 +389,21 @@ git tag -a v1.0.{N} -m "v3-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 **官网侧（更新源，必做）** —— 这一面不过，客户端就收不到更新：
 
 - `downloads/latest.yml` 可达（HTTP 200），且 `version` 与本次发布一致
-- `downloads/<setup>.exe` 与 `downloads/<setup>.exe.blockmap` 均非 404（差分下载靠 blockmap）
-- **最近 5 版的 `downloads/<setup>.exe.blockmap` 均非 404** —— 历史版 `.exe` 返回 404 是正常的
-  （官网不放历史安装包），但 blockmap 必须在，逐版 curl 一遍确认（见 4.2 保留策略）
-- 本地三件的 sha512 与线上一致（`deploy.mjs` 上传后已自动逐件校验，这里只需确认它没报错）
+- `downloads/<安装包名>` 非 404，且名字与清单里 `files[0].url` 逐字一致
+- 本地安装包的 sha512 与线上一致（`deploy.mjs` 上传后已自动校验，这里只需确认它没报错）
 - 站点下载按钮指向的地址能下到包（与 `latest.yml` 的 `files[0].url` 同源）
+- 发了更新说明的话：`downloads/<releaseNotesFile>` 非 404
 
 **GitHub 侧（存档）**：
 
 - main 分支 / tag / Release 三者均到位
-- Release 资产齐全且 `state=uploaded`：`setup.exe` + `latest.yml` + `.blockmap`（若有）
+- Release 资产齐全且 `state=uploaded`：`setup.exe` + `latest.yml`
 - `latest.yml` 与实际 setup.exe **逐项对上**：`version`、`path`、`files[].url`、`sha512`、`size`
 - `latest.yml` 的 `sha512` 与 setup.exe 的**实际 sha512 一致**
-- `.blockmap` 的下载地址不返回 404
 - Release 状态：`draft=false`、`prerelease=false`、**是 Latest**（`isLatest=true`）
 
-**端到端**：用低于当前版本的本地包实际跑一次 `electron-updater.checkForUpdates()`（此时更新源是官网），
-确认进入 `update-available`，再测下载确认与安装确认流程。
+**端到端**：用低于当前版本的包实际跑一次更新检查（此时更新源是官网），确认进入 `update-available`，
+再测下载（进度条 + `sha512` 校验通过）与安装（`/S /UPDATE /R` 静默装完、重启后版本号变了）全流程。
 
 > 核验 gh 输出时注意：`gh release view --json` 直接接 `ConvertFrom-Json` 会被流混入搞坏，**先重定向到临时文件再解析**。
 
@@ -454,39 +418,40 @@ git tag -a v1.0.{N} -m "v3-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 核验通过后，只保留当前版本的三个文件：
 
 ```
-release/wishful-claw-1.0.{N}-setup.exe
-release/wishful-claw-1.0.{N}-setup.exe.blockmap
+release/WishfulClaw-2.0.{N}-x64-setup.exe
 release/latest.yml
+release/release-notes-2.0.{N}.md        # 有的话
 ```
 
 清掉更早版本：
 
 ```powershell
-$keep = '1.0.{N}'   # 换成刚发布的版本号
+$keep = '2.0.{N}'   # 换成刚发布的版本号
 Get-ChildItem release -File |
-  Where-Object { $_.Name -match '^wishful-claw-\d+\.\d+\.\d+-' -and $_.Name -notlike "*$keep*" } |
+  Where-Object { $_.Name -match '^WishfulClaw-\d+\.\d+\.\d+-' -and $_.Name -notlike "*$keep*" } |
   Remove-Item -Force
 ```
 
-> ⚠️ **正则不许写死 `0\.2\.`** —— 转正 `1.0.0` 时踩过：`'^wishful-claw-0\.2\.\d+-'` 匹配不上 `wishful-claw-1.0.0-setup.exe`，
-> 清理**静默失效**（不报错、旧包一直堆着）。一律用 `\d+\.\d+\.\d+`，跨大版本无需再改。
+> ⚠️ **正则不许写死具体版本前缀** —— 转正 `1.0.0` 时踩过：写死 `0\.2\.` 的清理**静默失效**（不报错、旧包一直堆着）。
+> 一律用 `\d+\.\d+\.\d+`。2.0 多一个坑：Tauri 自己会在 `target/release/bundle/nsis/` 里写下划线名
+> （`WishfulClaw_2.0.{N}_x64-setup.exe`），那是构建产物、不在 `release/`，不用管它。
 
-> 📌 **实测**：iter-31 收尾时 `release/` 攒了 `0.2.23` ~ `0.2.31` 共 9 个版本、**4.9 GB**；2026-09-18 按本节清理后降到 **521 MB**。
-
-**历史版本目录才是大头，也要一并清** —— 每个旧版本目录（如 `v0.2.31/`）里都躺着一份完整的 `win-unpacked/`（300~570 MB），比根下的安装包还占地方：
+**`src/tauri/target/` 才是 2.0 的大头** —— 一次 `cargo build` 就能吃几十 GB（`release/` 里只有归集后的成品）：
 
 ```powershell
-Get-ChildItem release -Directory | Where-Object { $_.Name -match '^v\d+\.\d+\.\d+$' } | Remove-Item -Recurse -Force
+# 只清依赖编译产物，下次构建会重建（慢但安全）
+Remove-Item src/tauri/target/debug -Recurse -Force -ErrorAction SilentlyContinue
+# 彻底清（下次全量编译）
+cargo clean --manifest-path src/tauri/Cargo.toml
 ```
 
 清理后 `release/` 应只剩当前版本相关的东西：
 
 | 保留 | 说明 |
 |------|------|
-| `wishful-claw-1.0.{N}-setup.exe` + `.blockmap` | 当前版安装包（本地回滚用） |
-| `latest.yml` / `builder-debug.yml` / `builder-effective-config.yaml` | electron-builder 元数据 |
-| `win-unpacked/` | 当前版的解包目录（下次打包会重建，不需要本地回滚的话也可删，再省约 400 MB） |
-| `build/` | **仅当里面是当前版产物**；若是上古残留（如 `wishful-0.2.11.zip`）一并删 |
+| `WishfulClaw-2.0.{N}-x64-setup.exe` | 当前版安装包（本地回滚用） |
+| `latest.yml` | 当前版清单 |
+| `release-notes-2.0.{N}.md` | 当前版更新说明（有才留） |
 
 ### 7.2 顺带清掉临时验证产物
 
@@ -500,7 +465,7 @@ Get-ChildItem release -Directory | Where-Object { $_.Name -match '^v\d+\.\d+\.\d
 ```bash
 git checkout main
 git pull origin main
-git checkout -b dev/v3-iter-{M+1}
+git checkout -b dev/v4-iter-{M+1}
 ```
 
 > 新分支**必须从最新 main 拆出**，禁止从旧迭代分支拆 —— 否则会缺前序迭代的变更，导致编译错误或功能缺失。

@@ -154,6 +154,7 @@ async fn transfer(
     let client = crate::http::build_client()?;
     let response = client
         .get(&url)
+        .header(reqwest::header::USER_AGENT, super::USER_AGENT)
         .send()
         .await
         .map_err(|err| format!("下载更新失败：{err}"))?;

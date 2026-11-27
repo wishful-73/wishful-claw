@@ -81,6 +81,7 @@ async fn fetch_text(endpoint: &str, what: &str) -> Result<String, String> {
     let client = crate::http::build_client().map_err(|err| format!("检查更新失败：{err}"))?;
     let response = client
         .get(endpoint)
+        .header(reqwest::header::USER_AGENT, super::USER_AGENT)
         .timeout(MANIFEST_TIMEOUT)
         .send()
         .await

@@ -41,13 +41,23 @@ mod transfer;
 
 pub use state::UpdaterState;
 
+/// 更新链请求的 `User-Agent`。
+///
+/// 存在理由不是防盗链，是**统计要分得开**：官网 nginx 按 UA 把「安装包被下载」
+/// 拆成两个来源（应用内自动更新 / 浏览器点直链，S-182）。1.x 靠 `electron-updater`
+/// 这个字串认人，2.0 起壳自己发请求，不带这个值的话 nginx 只能看到 `reqwest/0.x`，
+/// 于是「应用内更新了多少次」这个数直接从统计里消失。
+///
+/// 取值固定为 `<产品名>-Updater/<版本>`，服务器侧判据从 `electron-updater` 改到
+/// `WishfulClaw-Updater`（nginx snippet 不在本仓，发版时同步一次）。
+pub(super) const USER_AGENT: &str = concat!("WishfulClaw-Updater/", env!("CARGO_PKG_VERSION"));
+
 use serde_json::Value as JsonValue;
 use tauri::AppHandle;
 
 use check::{configured_endpoint, failure_result};
 use manifest::release_page_url;
-use state::{lock_arc, shared};
-/// 返回 `None` 表示不归本模块管。
+use state::{lock_arc, shared};/// 返回 `None` 表示不归本模块管。
 pub async fn handle(
     app: &AppHandle,
     channel: &str,

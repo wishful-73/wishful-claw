@@ -20,7 +20,13 @@
 
 import type { PluginStyleRegistry } from '../plugins/style-registry'
 import { createSlotSeat, disposePluginSlots } from '../slots/slot-seat'
-import { crashedSeats, unimplementedSlots } from '../slots/dsh-slot-names'
+import { crashedSeats, isDeliberatelyUnprovided, unimplementedSlots } from '../slots/dsh-slot-names'
+
+/**
+ * T-497 §六（甲案）：有意不提供的座位每个名字只打一次 debug。
+ * 列表本身在 `dsh-slot-names`，这里只管「已提示过」——插件每次重载都会重注一遍，不拦就是刷屏。
+ */
+const notedDeliberateSlots = new Set<string>()
 import { inputTriggerLedger } from '../plugins/dsh-input-trigger-ledger'
 import { slotRegistry, type SlotRegistry } from '../slots/registry'
 import {
@@ -241,6 +247,19 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
        * 现在至少进全局账本 + 日志说一次，面板能查到「哪个插件要哪个座位」。
        */
       onUnimplementedSlot: (dshSlotName) => {
+        /*
+         * T-497 §六（甲案）：有意不提供的座位（`plugins.*` 一族等，见 §七）不该报 warn，
+         * 也不该进账本 —— 否则面板里永远挂着一条我们根本没打算做的「缺座位」。
+         * 但也不能全静音：装了个只依赖这些座位的插件会表现为「装了什么都没发生」，
+         * 所以留一条 debug，开发期开控制台就能看见。
+         */
+        if (isDeliberatelyUnprovided(dshSlotName)) {
+          if (!notedDeliberateSlots.has(dshSlotName)) {
+            notedDeliberateSlots.add(dshSlotName)
+            console.debug(`[dsh-slots] 座位有意不提供：${dshSlotName}（${pluginId} 要它）`)
+          }
+          return
+        }
         const isNew = unimplementedSlots.note(dshSlotName, pluginId)
         if (isNew) console.warn(`[dsh-slots] 座位未实现：${dshSlotName}（${pluginId} 要它）`)
       },

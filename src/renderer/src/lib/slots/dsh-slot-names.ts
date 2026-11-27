@@ -104,6 +104,31 @@ export function createUnimplementedSlotLedger(): UnimplementedSlotLedger {
 export const unimplementedSlots = createUnimplementedSlotLedger()
 
 /**
+ * T-497 §六（甲案，老大 11-27 拍板）：**我们有意不提供**的 dsh 座位。
+ *
+ * 总账 §七 的「接完」判据是「0 条 `座位未实现`」，但 §三 又明确不做这几个 ——
+ * 两条不能同时成立。甲案的口径是：warn 只代表「我们欠着」，有意不做的项
+ * 降级成 debug，不进账本，也不在插件面板挂一条永远消不掉的假账。
+ *
+ * 名单出处：T-497 §七「不做什么」。往这里加名字之前先问一句：
+ * 是**真的不做**，还是只是**还没做**——后者该去补座位，不该塞进来静音。
+ */
+export const DELIBERATELY_UNPROVIDED_SLOTS: ReadonlySet<string> = new Set([
+  'plugins.tab',
+  'settings.plugins.tab',
+  'plugins.add.actions',
+  'plugins.detail.section',
+  'conversation.chat.commandview',
+  'conversation.user.text.node',
+  'conversation.hero.options',
+  'sidebar.right.pane.tab.title'
+])
+
+export function isDeliberatelyUnprovided(dshName: string): boolean {
+  return DELIBERATELY_UNPROVIDED_SLOTS.has(dshName)
+}
+
+/**
  * T-456：**座位里的插件组件崩了**的账本。
  *
  * ## 为什么要有这一本

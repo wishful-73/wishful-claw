@@ -174,7 +174,7 @@ internal static partial class OpenAIChatProvider
             AppendReasoningDetails(delta, reasoningDetails);
             var reasoning = AgentLoop.ReadString(delta, "reasoning_content") ??
                 AgentLoop.ReadString(delta, "reasoning");
-            // T-065（主仓 S-319）：同 OpenAIChatProvider.cs，空白 reasoning 不显示也不构成语义边界。
+            // T-065（旧实现 S-319）：同 OpenAIChatProvider.cs，空白 reasoning 不显示也不构成语义边界。
             if (!string.IsNullOrWhiteSpace(reasoning))
             {
                 reasoningContent.Append(reasoning);

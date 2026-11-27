@@ -16,7 +16,7 @@ pub(super) fn resolve_worker_path() -> Option<PathBuf> {
         }
     }
 
-    // T-252：产物名与主仓区分。`concat!` 只吃字面量，`WORKER_EXE_NAME` 是 const，
+    // T-252：产物名与旧实现区分。`concat!` 只吃字面量，`WORKER_EXE_NAME` 是 const，
     // 所以后缀在运行时拼。下面 `.join()` 一律用 `&exe_name`。
     let exe_name = if cfg!(windows) {
         format!("{}.exe", crate::brand::WORKER_EXE_NAME)

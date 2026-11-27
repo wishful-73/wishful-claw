@@ -3,7 +3,7 @@
  *
  * ## 为什么在 sidecar 而不是壳里
  *
- * 主仓的 MCP 运行时是 Electron **主进程**里的 `McpManager`（`mcp-manager.ts` +
+ * 旧实现的 MCP 运行时是 Electron **主进程**里的 `McpManager`（`mcp-manager.ts` +
  * `mcp-client.ts`，共 548 行，基于官方 `@modelcontextprotocol/sdk`）。本仓没有
  * Electron 主进程，唯一能承载「长连接 + 子进程管理」的宿主进程就是 sidecar。
  *
@@ -21,9 +21,9 @@
  * 路径与 `mcp.rs` 的 `CONFIG_FILE_NAME` 必须一致）。读的是同一份文件，不存在
  * 双写窗口；壳写完之后这里下一次连接就读到新值。
  *
- * ## 懒连接（与主仓的一处刻意差异）
+ * ## 懒连接（与旧实现的一处刻意差异）
  *
- * 主仓里用户自己配的 server 必须手动点「连接」；内置的 codegraph server 则由
+ * 旧实现里用户自己配的 server 必须手动点「连接」；内置的 codegraph server 则由
  * 主进程启动时自动连。本仓没有"启动时"这个概念 —— sidecar 是按需拉起的
  * （`sidecar.ensure`）。若照抄"只连内置"，agent 第一次调 `mcp__*` 工具时
  * server 一定还没连上，报「not connected」。
@@ -143,7 +143,7 @@ function serverInfo(config: McpServerConfig): {
 } {
   const info = manager.getServerInfo(config.id)
   return {
-    // 主仓这里只回 `{ id }` 最小配置（它靠调用方自己去查完整配置）。
+    // 旧实现这里只回 `{ id }` 最小配置（它靠调用方自己去查完整配置）。
     // 本仓配置就在手边，回全量 —— 渲染层读的是 `info.config.id`，多余字段无害。
     config,
     status: info?.status ?? 'disconnected',
@@ -222,7 +222,7 @@ export const mcpHandlers: Record<string, (params: unknown) => Promise<unknown>> 
       await requireConnected(serverId)
       const uri = readString(record, 'uri')
       const resourceName = readString(record, 'resourceName')
-      // 主仓支持只给 resourceName：从已缓存的资源清单里反查 uri。
+      // 旧实现支持只给 resourceName：从已缓存的资源清单里反查 uri。
       const resolvedUri = uri || manager.getResources(serverId).find((r) => r.name === resourceName)?.uri
       if (!resolvedUri) {
         return {
@@ -248,7 +248,7 @@ export const mcpHandlers: Record<string, (params: unknown) => Promise<unknown>> 
     try {
       await requireConnected(serverId)
       const rawArgs = asRecord(record.arguments ?? record.args)
-      // 主仓签名是 `Record<string, string>`；非字符串值直接 stringify，
+      // 旧实现签名是 `Record<string, string>`；非字符串值直接 stringify，
       // 让 server 自己报参数错误，别在这里悄悄丢字段。
       const args: Record<string, string> = {}
       for (const [key, value] of Object.entries(rawArgs)) {

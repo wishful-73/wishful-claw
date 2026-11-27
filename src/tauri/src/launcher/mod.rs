@@ -1,6 +1,6 @@
 //! 快捷启动（T-175）：配置 / 索引 / 窗口 / 启动动作。
 //!
-//! 对应主仓 `src/main/quick-launcher.ts` + `src/main/quick-launcher/`（13 文件）。
+//! 对应旧实现 `src/main/quick-launcher.ts` + `src/main/quick-launcher/`（13 文件）。
 //! 渲染层资产本仓本来就完整存在（`src/renderer/src/launcher/main.tsx`，
 //! 多页入口见 `vite.renderer.config.mts:55`），缺的只有壳侧这条数据链。
 //!
@@ -75,14 +75,14 @@ pub fn handle(
         // 三件事缺一不可，理由与 `main-window:update-config` 完全相同（见 bridge.rs）：
         // 只存不重注册，用户把键位从 A 改成 B，按 B 没反应、按 A 还能用。
         //
-        // `shortcutRegistered` 是主仓 `ipc.ts:148` 的返回类型里就有的字段，
+        // `shortcutRegistered` 是旧实现 `ipc.ts:148` 的返回类型里就有的字段，
         // 渲染层拿它决定要不要提示「被其它程序占用」。少了它，用户改了个被占用的
         // 键位会以为改成功了，然后一直按不出来。
         "launcher:update-config" => {
             let patch = mp_to_json(args);
             let next = state.launcher.update(&patch);
             let mut shortcut_registered = true;
-            // 判据照主仓 `ipc.ts:154`：只有「开关变了」或「键位变了」才重注册。
+            // 判据照旧实现 `ipc.ts:154`：只有「开关变了」或「键位变了」才重注册。
             // 改自定义应用时重注册一遍会把正在按的键位短暂注销，白闪。
             if patch.get("enabled").is_some() || patch.get("accelerators").is_some() {
                 shortcut_registered = crate::shortcuts::apply(app).launcher_ok;
@@ -98,7 +98,7 @@ pub fn handle(
         //
         // 入参是**裸字符串**（`main.tsx:129` `invoke('launcher:search', q)`），
         // 不是 `{ query }`。`bridge_invoke` 不解包参数，所以这里要同时接受裸串和对象：
-        // 主仓的 `registerMessagePackHandler<string, ...>` 也是只认裸串。
+        // 旧实现的 `registerMessagePackHandler<string, ...>` 也是只认裸串。
         "launcher:search" => {
             let query = scalar_string(args).unwrap_or_default();
             let entries = state
@@ -116,7 +116,7 @@ pub fn handle(
         //
         // 入参同样是裸字符串（`main.tsx:163` `invoke('launcher:launch', app.path)`）。
         // 返回布尔：`false` 时渲染层**保持面板打开**让用户重试（`main.tsx:163`
-        // 没消费返回值，但主仓 `ipc.ts:84` 的注释写明了这个约定）。
+        // 没消费返回值，但旧实现 `ipc.ts:84` 的注释写明了这个约定）。
         "launcher:launch" => {
             let target = scalar_string(args).unwrap_or_default();
             if target.is_empty() {
@@ -144,8 +144,8 @@ pub fn handle(
 
         // ── 选 exe ──
         //
-        // 返回 `{ canceled, path?, name? }`，与主仓 `ipc.ts:103` 逐字段一致。
-        // `name` 由路径推出来（去掉扩展名），主仓也是这么干的（`:117`）。
+        // 返回 `{ canceled, path?, name? }`，与旧实现 `ipc.ts:103` 逐字段一致。
+        // `name` 由路径推出来（去掉扩展名），旧实现也是这么干的（`:117`）。
         "launcher:pick-exe" => Ok(pick_exe(app)),
 
         // ── 窗口 ──
@@ -154,7 +154,7 @@ pub fn handle(
         "launcher:hide" => window::hide(app).map(|()| JsonValue::Null),
         // `launcher:reset` 在壳侧是**出站事件**（窗口被唤起时推给渲染层清空输入），
         // 不是入站 invoke。渲染层确实不发它（`main.tsx:205` 是 `on(...)`），
-        // 这里登记成空操作而不是漏掉：主仓 `ipc.ts` 也没有它的 handler。
+        // 这里登记成空操作而不是漏掉：旧实现 `ipc.ts` 也没有它的 handler。
         "launcher:reset" => Ok(JsonValue::Null),
 
         // ── T-176：Everything / es.exe 探测 ──
@@ -177,7 +177,7 @@ pub fn handle(
         // 手选 / 清除 es.exe。
         "launcher:set-es-exe" => Ok(pick_es_exe(app, state)),
         "launcher:clear-es-exe" => Ok(clear_es(state)),
-        // 下载页跳转在主仓是 `shell.openExternal(EVERYTHING_DOWNLOAD_URL)`。
+        // 下载页跳转在旧实现是 `shell.openExternal(EVERYTHING_DOWNLOAD_URL)`。
         // 这条能真做 —— 它不依赖 Everything 本机存在。
         "launcher:open-everything-download" => {
             crate::bridge::open_external_str("https://www.voidtools.com/downloads/")
@@ -215,9 +215,9 @@ fn custom_apps_json(config: &config::Config) -> JsonValue {
 
 /// 加一条自定义应用。入参 `{ name, path }`。
 ///
-/// 三种拒绝条件与主仓 `ipc.ts:132-134` 逐条一致，**拒绝时返回原列表而不是报错**：
+/// 三种拒绝条件与旧实现 `ipc.ts:132-134` 逐条一致，**拒绝时返回原列表而不是报错**：
 /// 渲染层把返回值直接 `setCustomApps(...)`，报错会让它保持旧 state（也没差），
-/// 但主仓就是这么写的，保持一致便于对照。
+/// 但旧实现就是这么写的，保持一致便于对照。
 fn add_custom_app(state: &AppState, args: &MpValue) -> JsonValue {
     let name = crate::bridge::map_str(args, "name").unwrap_or_default();
     let path = crate::bridge::map_str(args, "path").unwrap_or_default();
@@ -244,7 +244,7 @@ fn remove_custom_app(state: &AppState, path: &str) -> JsonValue {
     custom_apps_json(&next)
 }
 
-/// 记一条启动历史（只对索引里认识的条目录，与主仓 `ipc.ts:88-89` 一致：
+/// 记一条启动历史（只对索引里认识的条目录，与旧实现 `ipc.ts:88-89` 一致：
 /// 从合并列表里找回 `name`，找不到就不记 —— 避免历史里出现一条没名字的死项）。
 fn record_launch_history(state: &AppState, path: &str) {
     let config = state.launcher.config();
@@ -284,7 +284,7 @@ fn pick_exe(app: &tauri::AppHandle) -> JsonValue {
         return json!({ "canceled": true });
     };
     let path = path.to_string();
-    // 名字 = 文件名去掉扩展名，与主仓 `ipc.ts:117` 的正则同口径。
+    // 名字 = 文件名去掉扩展名，与旧实现 `ipc.ts:117` 的正则同口径。
     let name = std::path::Path::new(&path)
         .file_stem()
         .map(|stem| stem.to_string_lossy().to_string())
@@ -330,7 +330,7 @@ fn pick_everything_exe(app: &tauri::AppHandle, state: &AppState) -> JsonValue {
     let path = picked.to_string();
 
     // 认文件名：用户很容易顺手选了 es.exe 或者别的 exe。
-    // 判据照主仓 `EVERYTHING_EXE_BASENAMES`（`:47`）—— 两个名字都认。
+    // 判据照旧实现 `EVERYTHING_EXE_BASENAMES`（`:47`）—— 两个名字都认。
     let stem = std::path::Path::new(&path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())

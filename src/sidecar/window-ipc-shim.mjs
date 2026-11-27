@@ -17,7 +17,7 @@
  * ## 为什么用 alias 而不是改 auto-reply.ts
  *
  * 和 `electron-shim` / `native-worker-shim` 同一个理由：`auto-reply.ts` 属于
- * 主仓的 `channels/`，改了它以后每次同步都是冲突点。alias 让原文件一行不动。
+ * 旧实现的 `channels/`，改了它以后每次同步都是冲突点。alias 让原文件一行不动。
  *
  * ## 后缀由壳加，这里不加
  *
@@ -52,7 +52,7 @@ export function safeSendMessagePackToAllWindows(channel, payload) {
  * 单窗口版本。
  *
  * sidecar 里只有一个「窗口」概念 —— 就是壳。所以它和「推给所有窗口」等价。
- * 保留这个导出是因为将来主仓可能有人用它推单窗口事件，缺了会在打包时才炸。
+ * 保留这个导出是因为将来旧实现可能有人用它推单窗口事件，缺了会在打包时才炸。
  */
 export function safeSendMessagePackToWindow(_win, channel, payload) {
   safeSendMessagePackToAllWindows(channel, payload)

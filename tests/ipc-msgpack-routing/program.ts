@@ -175,13 +175,13 @@ function callerOf(channel: string): string | null {
 // later assertion pass vacuously, so pin its output.
 //
 // T-170 口径变更：本仓已删除 `src/main`（Electron 主进程），宿主实现搬进了 Rust 壳
-// （`src/tauri/src`），TS 侧只剩 `src/host` 的渠道运行时会话 —— 注册面从主仓的 250+
+// （`src/tauri/src`），TS 侧只剩 `src/host` 的渠道运行时会话 —— 注册面从旧实现的 250+
 // 降到 43。阈值跟着收窄，但**不能取消**：这条断言的作用是「解析器别静默失灵」，
 // 数量归零同样会让后面所有断言真空通过。
 assert(registered.size >= 40, `scanner should find every msgpack registration, got ${registered.size}`)
 // 锚点同样按本仓口径挑：`fs:read-file` / `git:get-status` 这类的宿主实现已搬进 Rust 壳
 // （`src/tauri/src`），TS 侧的注册只剩 `src/host` 的渠道运行时（全是 `plugin:*`）。
-// 留这几个是为了钉住扫描器「还认得出注册」，而不是钉住主仓的注册面。
+// 留这几个是为了钉住扫描器「还认得出注册」，而不是钉住旧实现的注册面。
 for (const known of ['plugin:settings-get', 'plugin:settings-set', 'plugin:exec', 'plugin:sessions:list']) {
   assert(registered.has(known), `scanner lost a known msgpack registration: ${known}`)
 }
@@ -205,13 +205,13 @@ assert(
 
 // Group 3: the allowlists must not drift into a junk drawer.
 //
-// T-170 口径变更：这两份名单是**主仓**的注册面（`src/main` 里几百个宿主通道）。
+// T-170 口径变更：这两份名单是**旧实现**的注册面（`src/main` 里几百个宿主通道）。
 // 本仓那部分实现已搬进 Rust 壳，TS 侧只剩 `src/host` 的 43 个渠道运行时通道，
 // 所以「名单里的通道必须还被主进程注册」这条在本仓恒不成立。
 //
 // 保留的是不依赖注册面的一半：名单与路由表不能互相矛盾（前者查「重复分类」，
 // 后者查「标了无调用方却真有人调」）。注册面一条只在通道确实出现在本仓注册表时校验 ——
-// 同步主仓代码时名单不用改，多出来的条目也不会误报。
+// 同步旧实现代码时名单不用改，多出来的条目也不会误报。
 for (const channel of PRELOAD_BINARY_ONLY) {
   assert(
     !shouldUseMessagePackInvoke(channel, 1),

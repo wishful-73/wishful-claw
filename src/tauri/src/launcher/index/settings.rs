@@ -1,11 +1,11 @@
 //! 系统设置 / 工具入口表（`syscmd:` 前缀的命令，不是文件路径）。
 
-/// 系统设置 / 工具条目的标记前缀（不是文件路径）。与主仓 `constants.ts:16` 同值。
+/// 系统设置 / 工具条目的标记前缀（不是文件路径）。与旧实现 `constants.ts:16` 同值。
 pub const SYS_CMD_PREFIX: &str = "syscmd:";
 
 /// Windows 系统设置 / 工具的入口表。
 ///
-/// 主仓 `launcher-system-settings.ts` 有 179 行数据（几十条 `ms-settings:` URI +
+/// 旧实现 `launcher-system-settings.ts` 有 179 行数据（几十条 `ms-settings:` URI +
 /// `.cpl` / `.msc` / `shell:` 命令）。这里取**用户真正常用的那一批**而不是全抄：
 /// 那份表里过半是「高级显示设置」「显示适配器属性」这种一年点不了一次的页面，
 /// 全塞进索引只会把真正的应用挤下去（搜索结果只显示前 50 条）。

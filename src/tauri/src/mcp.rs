@@ -11,9 +11,9 @@
 //! 后果不是「MCP 面板空着」这么轻 —— `loadServers` 拿到错误后 `serversLoaded` 仍会被
 //! 置真，于是**整场会话都认为「用户一个 MCP server 都没配」**，内置代码图谱也跟着消失。
 //!
-//! ## 语义照抄主仓（`src/main/ipc/mcp-handlers.ts`）
+//! ## 语义照抄旧实现（`src/main/ipc/mcp-handlers.ts`）
 //!
-//! 主仓**不经 worker**，主进程直接读 `{dataDir}/mcp-servers.json`：
+//! 旧实现**不经 worker**，主进程直接读 `{dataDir}/mcp-servers.json`：
 //!
 //! 1. `loadPersistedServers`：读文件 → 必须是数组 → 把 legacy id `builtin:codegraph`
 //!    就地改名成 `builtin-codegraph` **并写回**（否则每次读都迁移一遍，而且那条记录
@@ -23,7 +23,7 @@
 //! 3. `readServers`：内置项排在**前面**；persisted 里凡是 id 等于内置 id 的一律剔除。
 //!
 //! 第 3 步用的是**两条**排除条件（`s.id !== BUILTIN_ID` 与 `!builtinIds.has(s.id)`），
-//! 不是一条。原因写在主仓注释里、也是这里最容易写错的地方：引擎没装时 `builtins`
+//! 不是一条。原因写在旧实现注释里、也是这里最容易写错的地方：引擎没装时 `builtins`
 //! 是空数组，`builtinIds` 是空集合，**只靠集合过滤挡不住** —— 那条 override 记录会
 //! 漏成普通条目，没有内置徽章、可删、点连接发的是空 command。
 
@@ -65,7 +65,7 @@ pub async fn handle(
         "mcp:update" => Some(Ok(update_server(&state.data_dir, args))),
         "mcp:remove" => {
             let result = remove_server(&state.data_dir, args);
-            // 主仓 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)` 再删配置。
+            // 旧实现 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)` 再删配置。
             // 本仓连接在 sidecar 里，同样要断 —— 否则那个 stdio 子进程会一直活着
             // 且持着命令的 exe（Windows 上重装同一条命令直接 EPERM）。
             //
@@ -92,7 +92,7 @@ pub async fn handle(
 
 /// 运行时层的 12 条。
 ///
-/// 主仓 `mcp-handlers.ts` 共 16 条，减去上面 4 条配置层，剩这 12 条。
+/// 旧实现 `mcp-handlers.ts` 共 16 条，减去上面 4 条配置层，剩这 12 条。
 /// 它们全都需要「长连接 + 子进程」，只有 sidecar 能承载 —— 见
 /// `src/host/mcp/mcp-runtime.ts` 文件头。
 const RUNTIME_CHANNELS: &[&str] = &[
@@ -163,12 +163,12 @@ fn log_line(message: &str) {
 ///
 /// 为什么不返回 `{ error }`：渲染层 `mcp-store.ts:139` 是
 /// `Array.isArray(servers) ? servers : []`，本来就把非数组当空处理。
-/// 这里保持和主仓一致 —— 主仓 `readServers` 也是全 try/catch 后回空。
+/// 这里保持和旧实现一致 —— 旧实现 `readServers` 也是全 try/catch 后回空。
 fn list_servers(data_dir: &Path) -> JsonValue {
     JsonValue::Array(read_servers(data_dir))
 }
 
-/// 持久化 + 内置，合并后的完整清单（对应主仓 `readServers()`）。
+/// 持久化 + 内置，合并后的完整清单（对应旧实现 `readServers()`）。
 ///
 /// 顺带做 legacy id 迁移并写回 —— 迁移后不写回的话每次读都要再迁一遍，
 /// 而且那条记录会以「用户自建 server」的样子在面板上多出一个可删的重复项。
@@ -183,7 +183,7 @@ fn read_servers(data_dir: &Path) -> Vec<JsonValue> {
 
 /// 引擎可执行文件的**绝对路径** —— 存在才算「装了」。
 ///
-/// 必须给绝对路径：主仓给的是 `resolveCodeGraphEnginePath()`，
+/// 必须给绝对路径：旧实现给的是 `resolveCodeGraphEnginePath()`，
 /// MCP 客户端拿相对路径起不来。
 fn engine_path_in(data_dir: &Path) -> Option<PathBuf> {
     let engine = data_dir.join(engine_relative_path());
@@ -192,16 +192,16 @@ fn engine_path_in(data_dir: &Path) -> Option<PathBuf> {
 
 // ─────────────────────────── add / update / remove ───────────────────────────
 //
-// 这三条在主仓（`mcp-handlers.ts:193/207/241`）都是**纯配置文件操作**，
+// 这三条在旧实现（`mcp-handlers.ts:193/207/241`）都是**纯配置文件操作**，
 // 不碰 MCP 连接。渲染层都在用：`mcp-store.ts:196/202/210`。
 //
-// ⚠️ 一处**做不到**的地方：主仓 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)`
+// ⚠️ 一处**做不到**的地方：旧实现 `mcp:remove` 会先 `await mcpManager.disconnectServer(id)`
 // 再删配置。壳里**没有 MCP 客户端**（Electron 版的 McpManager 在主进程，worker 侧
 // `mcp/list` 等全部零注册），所以只能删配置、没法主动断开。见 `mcp:connect` 那条缺口 ——
 // 连接能力整体缺失，不是这里漏写。
 
 fn add_server(data_dir: &Path, args: &MpValue) -> JsonValue {
-    // 主仓签名是 `(config)` —— 整个 payload 就是那条配置，不是 `{ config }`。
+    // 旧实现签名是 `(config)` —— 整个 payload 就是那条配置，不是 `{ config }`。
     let config = crate::bridge::mp_to_json(args);
     let config_file = data_dir.join(CONFIG_FILE_NAME);
     let (persisted, _) = load_persisted(&config_file);
@@ -216,7 +216,7 @@ fn add_server(data_dir: &Path, args: &MpValue) -> JsonValue {
 
 /// `mcp:add` 的纯逻辑：id 重复就拒，否则追加。
 ///
-/// 重复判据用**合并后**的清单 —— 跟主仓 `readServers()` 一致，
+/// 重复判据用**合并后**的清单 —— 跟旧实现 `readServers()` 一致，
 /// 这样用户手改配置文件塞一条内置 id 也会被挡。
 fn apply_add(servers: &mut Vec<JsonValue>, config: JsonValue) -> JsonValue {
     // payload 必须是对象。前端 `addServer(config)` 动作传空（Enter 直接提交、
@@ -256,7 +256,7 @@ fn update_server(data_dir: &Path, args: &MpValue) -> JsonValue {
 
 /// `mcp:update` 的纯逻辑，返回 `(要写回的清单, 结果)`。
 ///
-/// 内置项走**另一条路**（主仓 `mcp-handlers.ts:210`）：整条配置**不覆盖**，
+/// 内置项走**另一条路**（旧实现 `mcp-handlers.ts:210`）：整条配置**不覆盖**，
 /// 只持久化 `enabled` 这一个开关，`command` 故意写空、留给插件资产去填。
 /// 把 patch 整个合进去的话，用户改个名字就会把内置项的 command 写成空、或者
 /// 把引擎路径写死进配置文件，插件换了位置就失联。
@@ -326,7 +326,7 @@ fn merge_patch(existing: &JsonValue, patch: &JsonValue, id: &str) -> JsonValue {
 }
 
 fn remove_server(data_dir: &Path, args: &MpValue) -> JsonValue {
-    // 主仓签名是 `(id)` —— **裸字符串**，不是 `{ id }`。渲染层
+    // 旧实现签名是 `(id)` —— **裸字符串**，不是 `{ id }`。渲染层
     // `mcp-store.ts:210` 就是 `invoke(IPC.MCP_REMOVE, id)`。
     let id = read_id(args);
 
@@ -437,7 +437,7 @@ fn merge_servers(persisted: &[JsonValue], engine_path: Option<&Path>) -> Vec<Jso
 
     let mut out: Vec<JsonValue> = builtins;
     // 两条排除都要有：引擎没装时 `builtin_ids` 是空的，只靠集合过滤会让那条
-    // override 记录漏成用户自建 server（主仓注释点名的坑）。
+    // override 记录漏成用户自建 server（旧实现注释点名的坑）。
     out.extend(
         persisted
             .iter()
@@ -479,7 +479,7 @@ fn builtin_servers(persisted: &[JsonValue], engine_path: Option<&Path>) -> Vec<J
     })]
 }
 
-/// 写回配置文件。失败只记日志，不上抛 —— 主仓 `writeServers` 也是纯 try/catch。
+/// 写回配置文件。失败只记日志，不上抛 —— 旧实现 `writeServers` 也是纯 try/catch。
 fn write_persisted(config_file: &Path, servers: &[JsonValue]) {
     if let Some(parent) = config_file.parent() {
         let _ = std::fs::create_dir_all(parent);

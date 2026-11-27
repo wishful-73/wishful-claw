@@ -224,7 +224,7 @@ use super::policy::PREVIEW_MAX_CHARS;
         assert_eq!(next.accelerators, vec!["Ctrl+Shift+V".to_string()]);
     }
 
-    /// T-409：默认唤起键位是 `Alt+V`（不是主仓那个 `Ctrl+Shift+V`）。
+    /// T-409：默认唤起键位是 `Alt+V`（不是旧实现那个 `Ctrl+Shift+V`）。
     #[test]
     fn default_accelerator_is_alt_v() {
         let config = Config::default();
@@ -422,7 +422,7 @@ use super::policy::PREVIEW_MAX_CHARS;
         store.push_text("a", "1".into(), 100);
         store.push_text("b", "2".into(), 200);
         store.toggle_pin("1", 300);
-        // 照主仓语义：清空就是全清，固定项也不留。
+        // 照旧实现语义：清空就是全清，固定项也不留。
         let left = store.clear();
         assert!(left.is_empty());
     }

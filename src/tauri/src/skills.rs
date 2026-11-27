@@ -8,7 +8,7 @@
 //!
 //! ## `skills:open-folder` 为什么不能放 `local_channel`
 //!
-//! 主仓语义（`src/main/ipc/skill-handlers.ts:87`）是**两步**：
+//! 旧实现语义（`src/main/ipc/skill-handlers.ts:87`）是**两步**：
 //!
 //! 1. `nativeSkillsRequest('skills/resolve-path', { name })` ⇒ `{ success, path, error? }`
 //! 2. `shell.openPath(path)` ⇒ 成功空串，失败给错误文案
@@ -33,7 +33,7 @@ use crate::bridge::{call_worker_public, map_str, mp_to_json, AppState};
 //
 //   - `SkillCatalog.EnsureBuiltinsCore` 第一步就要 `bundledDirCandidates`，
 //     拿不到就 `return`（`SkillCatalog.cs:292-298`）；
-//   - 主仓 `skill-handlers.ts:60` 传的是空对象 `{}` ⇒ 主仓这发也是空操作；
+//   - 旧实现 `skill-handlers.ts:60` 传的是空对象 `{}` ⇒ 旧实现这发也是空操作；
 //   - 全仓唯一传该参数的是 `extension-native-bridge.ts:30`（扩展用，不关技能）；
 //   - 仓库与 `electron-builder.yml` 里**没有** `resources/skills` 这个目录，
 //     打包也不会注入。

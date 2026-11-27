@@ -1,23 +1,23 @@
 //! 内置渠道提供方描述符（T-153）。
 //!
 //! 这段是**纯静态数据**，不碰 worker、不碰 sidecar —— 抽出来单独一个文件，
-//! 是因为它改动的理由和别处完全不同：只有主仓 `channel-descriptors.ts` 变了
+//! 是因为它改动的理由和别处完全不同：只有旧实现 `channel-descriptors.ts` 变了
 //! 才需要动它。放在 `channel.rs` 中间会让人以为它和 CRUD 逻辑是一回事。
 //!
-//! ⚠️ `label` 是 i18n key，渲染层按 key 取译名。改字段名/类型必须同步主仓。
+//! ⚠️ `label` 是 i18n key，渲染层按 key 取译名。改字段名/类型必须同步旧实现。
 
 use serde_json::{json, Value as JsonValue};
 
 /// 内置渠道提供方描述符，逐字段对齐 `src/main/channels/channel-descriptors.ts`。
 ///
 /// 为什么要在壳里再存一份：`plugin:list-providers` 的返回值决定渠道面板上有哪几个
-/// 可选项、每个选项要填哪些字段。它纯粹是静态元数据，主仓也是常量。
+/// 可选项、每个选项要填哪些字段。它纯粹是静态元数据，旧实现也是常量。
 /// 真正的持久化配置在 worker 的 `plugins.json`，两者不冲突。
 ///
 /// ⚠️ 改这里必须同步改 `channel-descriptors.ts` —— 否则同一个配置项在
-/// 主仓和本仓显示成两个名字（`label` 是 i18n key，渲染层按 key 取译名）。
+/// 旧实现和本仓显示成两个名字（`label` 是 i18n key，渲染层按 key 取译名）。
 pub(super) fn providers() -> JsonValue {
-    // 主仓 `channel-descriptors.ts:19-25` 的 wsRelayField
+    // 旧实现 `channel-descriptors.ts:19-25` 的 wsRelayField
     let ws_relay = |required_note: &str| -> JsonValue {
         json!({
             "key": "wsUrl",
@@ -166,11 +166,11 @@ pub(super) fn providers() -> JsonValue {
     ])
 }
 
-/// 微信的默认服务端地址，主仓 `weixin-login.ts` 里同名常量。
+/// 微信的默认服务端地址，旧实现 `weixin-login.ts` 里同名常量。
 pub(super) const DEFAULT_WEIXIN_BASE_URL: &str = "https://ilinkai.weixin.qq.com";
 
 /// 实例允许保留的字段。老数据里带上来的其它键会在 `plugin:list` 里被删掉 ——
-/// 这是主仓的既有行为（`channel-plugin-handlers.ts:349-359`），不是这里加的。
+/// 这是旧实现的既有行为（`channel-plugin-handlers.ts:349-359`），不是这里加的。
 pub(super) const INSTANCE_KEYS: [&str; 10] = [
     "id",
     "type",

@@ -2,7 +2,7 @@
 
 use super::entry::AppEntry;
 
-/// 打分权重。数值与主仓 `app-list.ts:186-214` 逐档一致 ——
+/// 打分权重。数值与旧实现 `app-list.ts:186-214` 逐档一致 ——
 /// 这些常数是调出来的手感，自己重设一遍只会让排序看起来「说不清哪里不对」。
 pub(super) mod weights {
     pub const EXACT: i32 = 100;
@@ -23,7 +23,7 @@ pub(super) mod weights {
 
 /// 单条命中分数。`< 0` 表示没命中。
 ///
-/// 逐档照抄主仓 `app-list.ts:182-216`。**顺序有意义**：`85`（initials/compact 全等）
+/// 逐档照抄旧实现 `app-list.ts:182-216`。**顺序有意义**：`85`（initials/compact 全等）
 /// 必须排在子串命中之前，否则输入 `gc` 会被 Google Chrome 之外的
 /// 「某个名字里含 gc 的应用」抢到前面。
 pub(super) fn score_for(entry: &AppEntry, query: &str) -> i32 {
@@ -81,7 +81,7 @@ pub(super) fn score_for(entry: &AppEntry, query: &str) -> i32 {
 
 /// 搜索。空关键词返回空列表（渲染层此时显示「最近使用」，不去打 IPC）。
 ///
-/// 最多 50 条，与主仓 `app-list.ts:219` 同值 —— 渲染层列表按 8 条可视区域虚拟化，
+/// 最多 50 条，与旧实现 `app-list.ts:219` 同值 —— 渲染层列表按 8 条可视区域虚拟化，
 /// 多给的没用，只会让 IPC payload 变大。
 pub fn search(entries: &[AppEntry], query: &str) -> Vec<AppEntry> {
     let normalized = query.trim().to_lowercase();
@@ -139,7 +139,7 @@ mod tests {
 
     /// 历史条目的 +1000 必须压过任何非历史条目 —— **哪怕是更差的匹配方式**。
     ///
-    /// 主仓 `app-list.ts:214` 就是无条件 `score += 1000`：历史项用「前缀」命中，
+    /// 旧实现 `app-list.ts:214` 就是无条件 `score += 1000`：历史项用「前缀」命中，
     /// 也要排在非历史项的「全等」前面。这是刻意的产品口径 —— 刚用过的应用
     /// 比匹配得更准的陌生应用更可能是你要的。
     #[test]

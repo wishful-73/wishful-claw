@@ -16,14 +16,14 @@
 //!
 //! ## `agent:changes:get`（2026-11-09 补）
 //!
-//! 主仓有这条（`agent-change-handlers.ts:29`），本仓漏了。2026-11-09 对主仓
+//! 旧实现有这条（`agent-change-handlers.ts:29`），本仓漏了。2026-11-09 对旧实现
 //! 221 个注册通道做全量运行时探测时发现：本仓回「壳侧没有实现（兜底猜成
-//! `agent/changes-get`，worker 不认识）」，而主仓是通的。纯转发，补上即可。
+//! `agent/changes-get`，worker 不认识）」，而旧实现是通的。纯转发，补上即可。
 //!
 //! 前两条转发错名字必失败；后两条根本没人接。表现是**变更卡片右侧的 diff 打不开、
 //! 「撤销这一个文件 / 撤销整轮」点了没反应**，而且不弹错（调用方 catch 后静默）。
 //!
-//! ## 语义照抄主仓（`src/main/ipc/agent-change-handlers.ts`）
+//! ## 语义照抄旧实现（`src/main/ipc/agent-change-handlers.ts`）
 //!
 //! - `list-session` / `diff-content`：**原样透传** worker 的返回，不做形状加工。
 //! - `undo-file`：先 `get-hydrated` 拿到变更集，按 `changeId` 找到那一条，
@@ -31,7 +31,7 @@
 //! - `undo-run`：拿到变更集后**倒序**遍历，只处理 `status == "open"` 的条目
 //!   （已回滚过的跳过），逐个 rollback 并汇总成功/失败数。
 //!
-//! 失败一律走 `{ error }` 字段而不是抛 `Err` —— 和主仓的 `catch { return { error } }` 一致，
+//! 失败一律走 `{ error }` 字段而不是抛 `Err` —— 和旧实现的 `catch { return { error } }` 一致，
 //! 调用方 `isAgentChangeError(result)` 就是按这个字段判的。
 
 use rmpv::Value as MpValue;
@@ -70,7 +70,7 @@ fn mp_object(entries: &[(&str, &str)]) -> MpValue {
     )
 }
 
-/// 调 worker 并把错误折成 `{ error }`（对齐主仓 `catch { return { error } }`）。
+/// 调 worker 并把错误折成 `{ error }`（对齐旧实现 `catch { return { error } }`）。
 async fn call(worker: &crate::worker::Worker, method: &str, params: MpValue) -> JsonValue {
     match call_worker_public(worker, method, params).await {
         Ok(value) => mp_to_json(&value),
@@ -107,7 +107,7 @@ async fn list_session(state: &AppState, args: &MpValue) -> Result<JsonValue, Str
 
 /// 按 `runId` 取整轮变更集。
 ///
-/// 主仓 `agent-change-handlers.ts:29` 有这条，本仓此前漏了 —— 渲染层
+/// 旧实现 `agent-change-handlers.ts:29` 有这条，本仓此前漏了 —— 渲染层
 /// `run-changes-slice.ts` 的「重新拉取这一轮变更」走它，缺了就只能回落到
 /// 会话级的 `list-session`，多轮下来变更卡片会张冠李戴。
 async fn get(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
@@ -144,13 +144,13 @@ async fn undo_file(state: &AppState, args: &MpValue) -> Result<JsonValue, String
 
     // worker 自己炸了的话，必须把**它的话**原样交出去。否则会掉进下面「找不到变更」
     // 的分支，用户看到「Change not found」去翻文件，其实是 RPC 断了 ——
-    // 排查方向从一开始就被带偏。主仓 `catch` 里也是直接回抛 error。
+    // 排查方向从一开始就被带偏。旧实现 `catch` 里也是直接回抛 error。
     if let Some(reason) = fetched.get("error").and_then(|e| e.as_str()) {
         return Ok(json!({ "success": false, "error": reason }));
     }
 
     let Some(change) = pick_change(&fetched, &change_id) else {
-        // 两种失败分开报：主仓也是分开的，用户才知道是「这一轮没有记录」
+        // 两种失败分开报：旧实现也是分开的，用户才知道是「这一轮没有记录」
         // 还是「这一轮有记录但这一条不在了」。
         return Ok(match change_set_of(&fetched) {
             Some(_) => json!({ "success": false, "error": "Change not found" }),
@@ -207,7 +207,7 @@ fn pick_change(response: &JsonValue, change_id: &str) -> Option<JsonValue> {
 
 /// 待回滚的变更：**倒序**且只要 `status == "open"`。
 ///
-/// 倒序是主仓的语义（`[...changes].reverse()`）：同一文件被改多次时，
+/// 倒序是旧实现的语义（`[...changes].reverse()`）：同一文件被改多次时，
 /// 从最后一次往回退才不会互相覆盖。
 fn open_changes_reversed(change_set: &JsonValue) -> Vec<JsonValue> {
     let Some(changes) = change_set.get("changes").and_then(|c| c.as_array()) else {
@@ -223,10 +223,10 @@ fn open_changes_reversed(change_set: &JsonValue) -> Vec<JsonValue> {
         .collect()
 }
 
-/// 按主仓的形状汇总：`{ success, revertedCount, failureCount, failures[] }`。
+/// 按旧实现的形状汇总：`{ success, revertedCount, failureCount, failures[] }`。
 ///
 /// `success` 判据是 **`failureCount == 0`**，不是「至少成功一个」——
-/// 主仓 `success: failureCount === 0`。差一个都会让界面显示「已全部撤销」。
+/// 旧实现 `success: failureCount === 0`。差一个都会让界面显示「已全部撤销」。
 fn summarize_undo(targets: &[JsonValue], outcomes: &[JsonValue]) -> JsonValue {
     let mut reverted = 0usize;
     let mut failures = Vec::new();

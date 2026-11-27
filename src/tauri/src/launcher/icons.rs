@@ -1,23 +1,23 @@
 //! 文件搜索结果图标（T-176）：`SHGetFileInfoW` → HICON → PNG data URL。
 //!
-//! 对应主仓 `file-search.ts:160` 的 `getFileIconDataUrl`（Electron 用
+//! 对应旧实现 `file-search.ts:160` 的 `getFileIconDataUrl`（Electron 用
 //! `app.getFileIcon` + `image.toDataURL()`）。壳侧没有那层 API，只能自己走 Win32。
 //!
 //! ## 为什么不用 `ExtractIconEx`
 //!
 //! `SHGetFileInfoW` 走的是 **shell 的图标解析**，它认文件关联（`.psd` 给 PS 的图标、
 //! `.md` 给编辑器的图标），而 `ExtractIconEx` 只读 PE 资源 —— 对文档类文件几乎全是
-//! 白纸图标。主仓那个 `app.getFileIcon` 内部同样是 shell 解析，行为要一致。
+//! 白纸图标。旧实现那个 `app.getFileIcon` 内部同样是 shell 解析，行为要一致。
 //!
 //! ## 取不到就返回 `None`，不抛错
 //!
-//! 文件在「搜到」和「渲染」之间被删掉是常态（主仓注释原话）。此时渲染层退回通用图标
+//! 文件在「搜到」和「渲染」之间被删掉是常态（旧实现注释原话）。此时渲染层退回通用图标
 //! （`result-list.tsx` 的 `<File />`），不该因此丢掉整行结果。
 //!
 //! ## 缓存
 //!
 //! 同一目录下上百个文件的图标通常一样，命中率很高。上限 600 条、到顶按插入序丢最老
-//! 四分之一 —— 与主仓 `FILE_ICON_CACHE_LIMIT` 同口径，不做 LRU（够用且不会无界增长）。
+//! 四分之一 —— 与旧实现 `FILE_ICON_CACHE_LIMIT` 同口径，不做 LRU（够用且不会无界增长）。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -39,10 +39,10 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
 use windows::core::{Interface as _, PCWSTR};
 
-/// 缓存上限（与主仓 `file-search.ts:56` 同值）。
+/// 缓存上限（与旧实现 `file-search.ts:56` 同值）。
 const CACHE_LIMIT: usize = 600;
 
-/// 一次最多取多少个（主仓 `FILE_ICON_BATCH_LIMIT`）。整页 100 条，给 300 的余量足够。
+/// 一次最多取多少个（旧实现 `FILE_ICON_BATCH_LIMIT`）。整页 100 条，给 300 的余量足够。
 const BATCH_LIMIT: usize = 300;
 
 /// 图标缓存。`None` 也要缓存 —— 「这个文件没图标」是稳定结论，重复问一遍同样是白费。
@@ -130,7 +130,7 @@ fn cache_put(path: &str, icon: Option<String>) {
 ///
 /// 为什么要多这一步：`.lnk` 的图标里自带一个「快捷方式」箭头角标，那是 shell
 /// 拼进去的，传不传 `SHGFI_LINKOVERLAY` 都一样（实测不带那个标志仍有箭头）。
-/// 主仓没有箭头，因为它走 `app.getFileIcon`，那层解析的是快捷方式的**目标**。
+/// 旧实现没有箭头，因为它走 `app.getFileIcon`，那层解析的是快捷方式的**目标**。
 /// 这里照做：拿到目标再取图标，图标内容不变，只是不再带角标。
 ///
 /// 只处理 `.lnk`：`.url` 是纯文本、指向网络地址，没有本地图标资源可谈。

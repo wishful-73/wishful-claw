@@ -1,11 +1,11 @@
 // SSH SFTP file operation IPC handlers.
 // Mirrors the local fs-handlers API but routes through SFTP on a remote SSH host.
 //
-// 本仓改造（T-181）：主仓这套用 `registerMessagePackHandler` 直接注册到 Electron
+// 本仓改造（T-181）：旧实现这套用 `registerMessagePackHandler` 直接注册到 Electron
 // 主进程的 IPC 总线上。sidecar 没有那根总线 —— 它要的是一张「方法名 → 处理函数」
 // 的表，由 `runtime.mjs` 按 `:` → `/` 转换后查。所以这里把注册动作降级成一个
 // 局部收集器：**15 条处理函数一行没改**，只是把「注册到总线」换成「塞进对象」。
-// 这样主仓以后改某个 fs 通道，照抄过来依然零改动。
+// 这样旧实现以后改某个 fs 通道，照抄过来依然零改动。
 
 import { withSftp } from './connection-pool'
 import type { Stats, FileEntryWithStats } from 'ssh2'
@@ -39,7 +39,7 @@ function statInfo(stats: Stats) {
 export function registerSshFsHandlers(): Record<string, (params: unknown) => Promise<unknown>> {
   const handlers: Record<string, (params: unknown) => Promise<unknown>> = {}
 
-  // 主仓 `registerMessagePackHandler<TIn, TOut>(name, handler)` 的等价物：
+  // 旧实现 `registerMessagePackHandler<TIn, TOut>(name, handler)` 的等价物：
   // 保留调用点的两个泛型参数（只用于约束 handler 的入参/出参类型），实际只做收集。
   const registerMessagePackHandler = <TIn, TOut>(
     name: string,

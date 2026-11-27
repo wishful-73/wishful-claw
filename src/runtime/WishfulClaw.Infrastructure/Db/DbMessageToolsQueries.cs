@@ -122,7 +122,7 @@ public static partial class DbMessageTools
     /// <para><b>T-090 修复了一个静默失效</b>：这里原来用 <see cref="EntityMappers.MapMessage"/> 读一行只
     /// SELECT 了 7 列的结果集，而它按列名读 <c>meta</c> / <c>usage</c> —— <c>GetOrdinal</c> 直接抛，
     /// 又被下面的空 <c>catch</c> 吞掉，于是<b>任何会话都恒返回空数组</b>，右侧回合栏一直是空的。
-    /// 主仓同源同 bug。现在改成显式构造 <see cref="MessageRow"/>，不再依赖全列映射。</para>
+    /// 旧实现同源同 bug。现在改成显式构造 <see cref="MessageRow"/>，不再依赖全列映射。</para>
     ///
     /// <para><b>为什么不是「把 meta 列补进 SELECT」</b>：本仓 dev 库里 1275 行消息的 <c>meta</c>
     /// 合计 99.8 MB（老格式把 <c>segments</c> 内嵌在 meta 里），<c>content</c> 才 1.18 MB。

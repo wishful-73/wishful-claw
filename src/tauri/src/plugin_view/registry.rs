@@ -12,8 +12,8 @@
 //!
 //! ## 一个插件只有一个窗口
 //!
-//! 注册表键是 `pluginId` 而不是 `pluginId:viewId`（主仓需求 §7）。点同插件的另一个
-//! view 会复用到已有窗口、内容不换 —— 与主仓行为相同，但**必须记日志**，
+//! 注册表键是 `pluginId` 而不是 `pluginId:viewId`（旧实现需求 §7）。点同插件的另一个
+//! view 会复用到已有窗口、内容不换 —— 与旧实现行为相同，但**必须记日志**，
 //! 否则用户以为点了没反应。
 
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use tauri::Manager;
 
 use crate::bridge::map_str;
 
-/// 一个插件同时最多一个窗口（主仓需求 §7），所以键是 pluginId 而不是 pluginId:viewId。
+/// 一个插件同时最多一个窗口（旧实现需求 §7），所以键是 pluginId 而不是 pluginId:viewId。
 pub struct PluginViews {
     inner: Mutex<HashMap<String, ViewRecord>>,
 }
@@ -56,8 +56,8 @@ impl PluginViews {
 
     /// 已开窗口对应的 viewId。
     ///
-    /// 一个插件同时只有一个窗口（对应主仓需求 §7），所以点同一个插件的**另一个**
-    /// view 会复用到已有窗口、内容不换。主仓行为完全相同（注册表键是 pluginId），
+    /// 一个插件同时只有一个窗口（对应旧实现需求 §7），所以点同一个插件的**另一个**
+    /// view 会复用到已有窗口、内容不换。旧实现行为完全相同（注册表键是 pluginId），
     /// 不在这轮改变语义 —— 但**必须记日志**，否则用户以为点了没反应、实际上是
     /// 复用了别的视图，排查时无从下手。
     pub(super) fn view_id_of(&self, plugin_id: &str) -> Option<String> {
@@ -81,7 +81,7 @@ impl PluginViews {
     ///
     /// **判活只能靠 `webview_windows()` 集合比对**：Tauri 2.12.5 的 `WebviewWindow`
     /// 没有 `is_destroyed()`（`peek` 的注释已写），拿一个不存在的方法去问得不到答案。
-    /// 主仓 `listPluginViews` 也是同一套语义 —— 它靠 `isDestroyed()` 跳过，这里靠
+    /// 旧实现 `listPluginViews` 也是同一套语义 —— 它靠 `isDestroyed()` 跳过，这里靠
     /// 集合里还在不在。
     ///
     /// 顺手清理的意义：`on_window_event` 的 `Destroyed` 回调在进程崩、窗口被外部
@@ -129,7 +129,7 @@ impl PluginViews {
 
 /// 一条插件视图的对外状态。
 ///
-/// 字段与主仓 `PluginViewStatus` 对齐，但**去掉 `pid` 与 `crashed`**：
+/// 字段与旧实现 `PluginViewStatus` 对齐，但**去掉 `pid` 与 `crashed`**：
 ///
 /// - `pid`：Tauri 的 `WebviewWindow` 不暴露渲染进程 PID（WebView2 的进程归属是
 ///   浏览器进程统一管理的），没有可信来源的值不如不给 —— 给个恒 0 会被当真。
@@ -168,7 +168,7 @@ impl Default for PluginViews {
 
 /// 从入参取 pluginId。
 ///
-/// 两种形态都收（裸字符串 / `{pluginId}` 或 `{id}`），与主仓 `readPluginId` 等价：
+/// 两种形态都收（裸字符串 / `{pluginId}` 或 `{id}`），与旧实现 `readPluginId` 等价：
 /// `binary-ipc` 对不同调用形态的编码不完全一致，只认一种会漏。
 ///
 /// **不在这里 to_lowercase**：`close` / `status` 要拿它去比对注册表的键，

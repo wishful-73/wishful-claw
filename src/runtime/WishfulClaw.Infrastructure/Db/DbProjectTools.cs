@@ -104,7 +104,7 @@ public static class DbProjectTools
         if (workingFolder is not null && sshConnectionId is null)
         {
             Directory.CreateDirectory(workingFolder);
-            // T-144（主仓 S-313a）：顺手把通用开发工作流规范与三套模板放进 <项目>/.wishful-claw/workflow/。
+            // T-144（旧实现 S-313a）：顺手把通用开发工作流规范与三套模板放进 <项目>/.wishful-claw/workflow/。
             // 幂等（已存在的文件不覆盖）且不阻塞（写失败只记日志）—— 建项目是本体，这是附赠。
             WorkflowTemplateWriter.Ensure(workingFolder);
         }

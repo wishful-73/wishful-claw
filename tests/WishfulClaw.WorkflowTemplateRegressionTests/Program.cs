@@ -1,7 +1,7 @@
-// T-144（主仓 S-313a）回归：新建项目必须落一套开发工作流规范与模板。
+// T-144（旧实现 S-313a）回归：新建项目必须落一套开发工作流规范与模板。
 //
 // 病根：本仓完全没有 `WorkflowTemplateWriter`，也没有那四个模板资源，更没在
-// `DbProjectTools.CreateEntity` 里挂 `Ensure`。主仓 `ae7c9b8a` 已经把这件事做完了，
+// `DbProjectTools.CreateEntity` 里挂 `Ensure`。旧实现 `ae7c9b8a` 已经把这件事做完了，
 // 这条是把四块整体搬过来之后的守门测试。
 //
 // 四块缺一不可，所以这里分开钉：

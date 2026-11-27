@@ -19,7 +19,7 @@ import {
   mergeManagedModelMissingFields,
   normalizeModelKey
 } from './managed-models'
-// T-260（主仓 S-359）：挑选判据一律走 provider-materialization.ts 的纯函数。
+// T-260（旧实现 S-359）：挑选判据一律走 provider-materialization.ts 的纯函数。
 // 该文件不 import 任何 store，所以这里不会形成环。
 import { pickActiveProvider, pickDefaultModel } from './provider-materialization'
 import { mergePluginProviders } from './provider-plugin-directory'
@@ -46,7 +46,7 @@ export const useProviderStore = create<ProviderState>()(
         // S-318：activeProviderId 可能指向已被剔除的记录（preset 在公开面移除）。
         // 直接返回 null 会让所有 inherit 会话连消息都发不出去，所以落一手。
         //
-        // T-260（主仓 S-359）：兜底必须走 `pickActiveProvider`（已启用 + 能认证 +
+        // T-260（旧实现 S-359）：兜底必须走 `pickActiveProvider`（已启用 + 能认证 +
         // 有启用模型）。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
         // 会把未启用的 ollama 当成兜底。返回 null 是可接受的 —— 输入框横幅会引导
         // 用户去配置，比「静默选中一家用不了的」好。
@@ -95,7 +95,7 @@ export const useProviderStore = create<ProviderState>()(
           // auth-ready provider first so the composer doesn't show a stale
           // "no API key" banner while a fully configured provider exists.
           //
-          // T-260（主仓 S-359）：判据收敛到 `pickActiveProvider` —— 已启用 + 能认证
+          // T-260（旧实现 S-359）：判据收敛到 `pickActiveProvider` —— 已启用 + 能认证
           // + 有启用模型。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
           // 删掉激活项后会落到一家用户根本没启用的服务商上。
           if (state.activeProviderId === id && providers.length > 0) {
@@ -408,7 +408,7 @@ export function isProviderAuthReady(provider: AIProvider | null | undefined): bo
   }
   // S-229: 投影补上 `authMode` 之后，OAuth 服务商才会真的带着 `authMode: 'oauth'` 走这里。
   // 判据与授权页一致：有任一账号的 accessToken 即可用。
-  // T-298：本仓恢复这条分支 —— T-213 曾跟随主仓把它改成恒 `false`，那是公开面
+  // T-298：本仓恢复这条分支 —— T-213 曾跟随旧实现把它改成恒 `false`，那是公开面
   // 下线 OAuth 的配套；私有仓保留 OAuth，恒 `false` 会让登录过的服务商在模型选择器里消失。
   if (authMode === 'oauth') {
     return Boolean(provider.oauth?.accessToken) || (provider.oauthAccounts?.length ?? 0) > 0

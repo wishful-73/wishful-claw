@@ -8,28 +8,28 @@
 //!
 //! ## 为什么落文件而不是读管道
 //!
-//! 主仓（Electron）为这件事栽过两轮，根因都在**读管道**：PowerShell 的输出编码是 GBK，
+//! 旧实现（Electron）为这件事栽过两轮，根因都在**读管道**：PowerShell 的输出编码是 GBK，
 //! 按 UTF-16LE 解出来全是乱码 ⇒ 解析 0 条（`docs/archive/main-repo/plans/iter-17/plan.md` §8
 //! 「便签搜不到的最终根因」）。这里让脚本把字节**直接写进文件**（`UTF8Encoding($false)`，
 //! 无 BOM），Rust 侧读字节，绕开控制台代码页这一层。
 //!
-//! ## 另外两条主仓教训
+//! ## 另外两条旧实现教训
 //!
 //! 1. `GetDetailsOf($item, 2)` 在部分机器上返回空（同 §8「便签搜不到」）—— 脚本里按
 //!    `Path → 第 2 列 → 第 0 列` 三级兜底。
-//! 2. 主仓旧版会把**空结果也写进缓存且 24h 不过期**，用户得手删文件才能恢复。
+//! 2. 旧实现旧版会把**空结果也写进缓存且 24h 不过期**，用户得手删文件才能恢复。
 //!    这里 [`store`] 明确拒绝空列表。
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 缓存文件名（放数据目录根下，与主仓 `uwp-apps.json` 同名同位置）。
+/// 缓存文件名（放数据目录根下，与旧实现 `uwp-apps.json` 同名同位置）。
 pub const CACHE_FILE: &str = "uwp-apps.json";
 
 /// 缓存格式版本。解析形状变了就加一，老缓存直接作废重扫。
 const CACHE_VERSION: u32 = 1;
 
-/// 缓存有效期 24 小时（与主仓同口径）：应用装/卸不需要秒级可见。
+/// 缓存有效期 24 小时（与旧实现同口径）：应用装/卸不需要秒级可见。
 const TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// `shell:AppsFolder` 的固定前缀。
@@ -76,14 +76,14 @@ pub fn load_cached(data_dir: &Path, now_ms: u64) -> Option<Vec<UwpApp>> {
         return None;
     }
     // 空列表当无效缓存：写盘时已经拒了空，这里再扭一道是为了兼容旧版/手改的文件 ——
-    // 一份「有效期内但 0 条」的缓存会让 UWP 应用静默消失一整天（主仓踩过）。
+    // 一份「有效期内但 0 条」的缓存会让 UWP 应用静默消失一整天（旧实现踩过）。
     if parsed.apps.is_empty() {
         return None;
     }
     Some(parsed.apps)
 }
 
-/// 写缓存。**空列表直接拒绝**（主仓那条 24 小时空白缓存的坑）。
+/// 写缓存。**空列表直接拒绝**（旧实现那条 24 小时空白缓存的坑）。
 fn store(data_dir: &Path, apps: &[UwpApp], now_ms: u64) -> bool {
     if apps.is_empty() {
         return false;
@@ -182,7 +182,7 @@ fn collect_rows(value: &serde_json::Value) -> Vec<UwpApp> {
 
 /// 把一个原始 Id 变成可启动的目标。返回 `None` 表示这条不要。
 ///
-/// 三种形状（主仓 §8「AppsFolder 中路径型 AppId 直接用 exe 路径入池」）：
+/// 三种形状（旧实现 §8「AppsFolder 中路径型 AppId 直接用 exe 路径入池」）：
 /// - 含 `!` 的 AUMID（`Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`）→ 加 `shell:AppsFolder\` 前缀；
 /// - `.exe` 结尾的经典应用 → 原样当路径；
 /// - 已经是 `shell:AppsFolder\...` → 原样。
@@ -260,7 +260,7 @@ $utf8=New-Object System.Text.UTF8Encoding($false);\
 /// 跑 `powershell.exe`。返回是否正常退出。
 fn run_powershell(script: &str) -> bool {
     use std::os::windows::process::CommandExt;
-    /// `CREATE_NO_WINDOW`：不加这一句会闪一个控制台窗口，而且抢焦点（主仓同坑）。
+    /// `CREATE_NO_WINDOW`：不加这一句会闪一个控制台窗口，而且抢焦点（旧实现同坑）。
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let output = std::process::Command::new("powershell.exe")

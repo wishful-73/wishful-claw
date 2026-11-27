@@ -33,7 +33,7 @@
         // `starts_with(EXE_NAME)` 吞掉 —— 一旦被认成 main，worker 的 60~390 MB
         // 会算进「主进程」，内存面板和泄漏判据一起歪，而且歪得看不出来。
         assert_eq!(classify("wishful-claw-worker.exe", &[]), "other");
-        // 主仓（Electron）那个 worker 也不该被认成我们的壳。
+        // 旧实现（Electron）那个 worker 也不该被认成我们的壳。
         assert_eq!(classify("WishfulClaw.Worker.exe", &[]), "other");
     }
 

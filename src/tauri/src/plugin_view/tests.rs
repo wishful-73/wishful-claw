@@ -205,7 +205,7 @@ fn parses_view_definition_with_custom_window_size() {
     assert!(view.resizable, "没写 resizable 必须默认 true");
 }
 
-/// 清单没给 `window` ⇒ 用缺省 1100×760，与主仓 `DEFAULT_WIDTH/HEIGHT` 一致。
+/// 清单没给 `window` ⇒ 用缺省 1100×760，与旧实现 `DEFAULT_WIDTH/HEIGHT` 一致。
 #[test]
 fn defaults_window_size_when_absent() {
     let list = instances_json(

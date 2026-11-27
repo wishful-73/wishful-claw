@@ -6,12 +6,12 @@
 //! `plugin/open`（worker 没有），表现是点了毫无反应且不报错：`openPluginView`
 //! 的 `catch` 只 toast 一句，而 `result` 是 `undefined` 时连 toast 都不会弹。
 //!
-//! ## 与主仓的对应关系
+//! ## 与旧实现的对应关系
 //!
-//! 主仓 `src/main/ipc/plugin-view-handlers.ts` + `plugins/plugin-window.ts`。
+//! 旧实现 `src/main/ipc/plugin-view-handlers.ts` + `plugins/plugin-window.ts`。
 //! 语义按功能逐条对齐，实现方式必须换 —— Electron 那套在 Tauri 上没有对应物。
 //!
-//! | 主仓行为 | 本仓怎么做 | 说明 |
+//! | 旧实现行为 | 本仓怎么做 | 说明 |
 //! | --- | --- | --- |
 //! | `partition: 'persist:plugin-<id>'` | 每插件一个 `data_directory` | 同样达到「登录态/缓存不互相串」 |
 //! | `loadFile(abs)` | `WebviewUrl::External(file://...)` | 只读本地 html |
@@ -24,7 +24,7 @@
 //! 1. **插件视图里没有 `window.api`**。主窗口的 `window.api` 是 `main.rs` 用
 //!    `initialization_script` 注入的 shim，只装给主窗口。插件视图不注入 —— 注入
 //!    等于把整套 IPC 能力交给第三方插件页面，与 T-067 导航守卫的初衷相反。
-//! 2. **插件视图里没有 Node**。Electron 侧刻意开了 `nodeIntegration`（主仓注释
+//! 2. **插件视图里没有 Node**。Electron 侧刻意开了 `nodeIntegration`（旧实现注释
 //!    写明是 2026-10-27 定案的权限全开），Tauri 的 WebView2 没有对应开关。依赖
 //!    `require('fs')` 的插件视图在这里会直接报错。
 //!

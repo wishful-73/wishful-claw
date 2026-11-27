@@ -1,6 +1,6 @@
 //! 启动一个索引条目（T-175）。
 //!
-//! 对应主仓 `app-scan.ts:97` `spawnHidden` + `:110` `launchSystemCommand`，以及
+//! 对应旧实现 `app-scan.ts:97` `spawnHidden` + `:110` `launchSystemCommand`，以及
 //! `ipc.ts:67` 里 `launcher:launch` 的分流。
 //!
 //! ## 为什么不用 `rundll32 url.dll,FileProtocolHandler`
@@ -20,7 +20,7 @@
 //! ## `ShellExecuteW` 而不是 `Command::new`
 //!
 //! `Command::new("x.lnk")` 会直接失败（`lnk` 不是可执行映像）。`.lnk` 只有交给
-//! shell 才等价于双击 —— 这也是主仓走 `shell.openPath` 的原因（Electron 的
+//! shell 才等价于双击 —— 这也是旧实现走 `shell.openPath` 的原因（Electron 的
 //! `openPath` 内部就是 `ShellExecuteW`）。
 
 use std::path::Path;
@@ -30,7 +30,7 @@ use super::index::SYS_CMD_PREFIX;
 /// 启动目标。返回 `Ok(())` 表示**已经交出去**，不保证目标真的起来了
 /// （`ShellExecuteW` 成功只说明 shell 接了活）。
 ///
-/// 与主仓 `ipc.ts:77` 的差别：那边 `shell.openPath` 返回错误字符串，这里
+/// 与旧实现 `ipc.ts:77` 的差别：那边 `shell.openPath` 返回错误字符串，这里
 /// `ShellExecuteW` 返回值 > 32 算成功。两边语义一致 —— 都是「交出去成功」。
 pub fn launch(target: &str) -> Result<(), String> {
     if let Some(command) = target.strip_prefix(SYS_CMD_PREFIX) {
@@ -135,7 +135,7 @@ pub fn classify_system_command(command: &str) -> Result<SysCommand, String> {
     if let Some(space) = command.find(' ') {
         let program = &command[..space];
         let rest = command[space + 1..].trim();
-        // 主仓把整段剩余部分当作**一个**参数传（`args: [command.slice(space + 1)]`），
+        // 旧实现把整段剩余部分当作**一个**参数传（`args: [command.slice(space + 1)]`），
         // 而不是按空格再拆 —— `rundll32 sysdm.cpl,EditEnvironmentVariables` 就是这么写的，
         // 再拆一次会把 `EditEnvironmentVariables` 拆坏（虽然只一个词，但同样的写法
         // 在 `control.exe desk.cpl,,@display` 上就必须保持整段）。
@@ -150,7 +150,7 @@ pub fn classify_system_command(command: &str) -> Result<SysCommand, String> {
     Ok(SysCommand::ShellExecute(command.to_string()))
 }
 
-/// 启动 `syscmd:` 后面的命令。对应主仓 `app-scan.ts:110`。
+/// 启动 `syscmd:` 后面的命令。对应旧实现 `app-scan.ts:110`。
 ///
 /// 分流规则见 [`classify_system_command`]：
 ///
@@ -176,7 +176,7 @@ pub fn launch_system_command(command: &str) -> Result<(), String> {
 
 /// 在资源管理器里定位一个文件（T-176 `launcher:open-hit` 的 `reveal=true`）。
 ///
-/// 对应主仓 `file-search.ts:250` 的 `shell.showItemInFolder(fullPath)`。
+/// 对应旧实现 `file-search.ts:250` 的 `shell.showItemInFolder(fullPath)`。
 ///
 /// **`explorer /select,` 只认反斜杠**，所以先替换分隔符；同一个坑在
 /// `bridge.rs::show_item_in_folder` 里已经踩过（那边也是先 `replace('/', "\\")`）。

@@ -4,7 +4,7 @@
 //!
 //! **不依赖调用方先 resolve**：调用点多一处漏 resolve，这道闸就等于不存在。
 //! 统一分隔符再比前缀 —— `/` 与 `\` 混用是 Windows 上最常见的漏判来源。
-//! 与主仓 `plugin-view-rules.ts:isEntryInsideRoot` 逐条等价。
+//! 与旧实现 `plugin-view-rules.ts:isEntryInsideRoot` 逐条等价。
 //!
 //! ## 这是第二道闸
 //!
@@ -42,7 +42,7 @@ pub(super) fn resolve_entry(root: &str, entry: &str) -> Result<PathBuf, String> 
 ///
 /// 自己解析 `.` / `..`，**不依赖调用方先 resolve**：调用点多一处漏 resolve，
 /// 这道闸就等于不存在。统一分隔符再比前缀 —— `/` 与 `\` 混用是 Windows 上最
-/// 常见的漏判来源。与主仓 `plugin-view-rules.ts:isEntryInsideRoot` 逐条等价。
+/// 常见的漏判来源。与旧实现 `plugin-view-rules.ts:isEntryInsideRoot` 逐条等价。
 pub fn is_entry_inside_root(root: &str, target: &str) -> bool {
     if root.is_empty() || target.is_empty() {
         return false;

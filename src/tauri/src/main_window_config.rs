@@ -1,6 +1,6 @@
 //! 主窗口快捷键配置（`main-window:get-config` / `main-window:update-config`，T-177）。
 //!
-//! 对应主仓 `src/main/main-window-config.ts`。设置 → 快捷键 → **主窗口** tab 是
+//! 对应旧实现 `src/main/main-window-config.ts`。设置 → 快捷键 → **主窗口** tab 是
 //! 这个面板的默认 tab，所以在 T-177 之前用户一进「快捷键」看到的就是空白
 //! —— 两条通道壳侧都没实现，兜底猜成 `main-window/get-config` 发给 worker，
 //! worker 没有这个方法，界面拿到 `undefined` 就渲染成空。
@@ -29,13 +29,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
-/// 配置文件名。主仓 `main-window-config.ts:57` 用 `join(resolveDataDir(), ...)`，
+/// 配置文件名。旧实现 `main-window-config.ts:57` 用 `join(resolveDataDir(), ...)`，
 /// 文件名本身是 `main-window-config.json`。
 pub const CONFIG_FILE_NAME: &str = "main-window-config.json";
 
 /// 主窗口 tab 的整份配置。
 ///
-/// 字段顺序与主仓 `MainWindowConfig` 一致，便于两边对照；`camelCase` 是因为
+/// 字段顺序与旧实现 `MainWindowConfig` 一致，便于两边对照；`camelCase` 是因为
 /// 渲染层是 TypeScript。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,7 +90,7 @@ pub fn save_config(dir: &Path, config: &Config) {
 
 /// 从渲染层传来的 `Partial<Config>` 合并。
 ///
-/// 渲染端传的是 `Partial<MainWindowConfig>`（主仓 `registerMainWindowHandlers`
+/// 渲染端传的是 `Partial<MainWindowConfig>`（旧实现 `registerMainWindowHandlers`
 /// 的泛型就是 `Partial<MainWindowConfig>`）—— **只带改动字段**，所以逐字段
 /// 判存在，不能整体反序列化。
 pub fn apply_config_patch(current: &Config, patch: &JsonValue) -> Config {
@@ -100,7 +100,7 @@ pub fn apply_config_patch(current: &Config, patch: &JsonValue) -> Config {
     }
     if let Some(items) = patch.get("accelerators").and_then(|v| v.as_array()) {
         // **去重 + 去空白，但不回落默认值**（见模块头）。
-        // 去重照主仓 `indexOf(value) === index`：同一个键位注册两次，第二次必然
+        // 去重照旧实现 `indexOf(value) === index`：同一个键位注册两次，第二次必然
         // 失败并报「被占用」，用户会以为自己键位冲突。
         let mut seen: Vec<String> = Vec::new();
         for item in items.iter().filter_map(|item| item.as_str()) {

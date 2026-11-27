@@ -1,6 +1,6 @@
-//! 执行层：起子进程、读结果、清理临时文件（主仓 `file-search.ts` 的进程层）。
+//! 执行层：起子进程、读结果、清理临时文件（旧实现 `file-search.ts` 的进程层）。
 //!
-//! 与主仓的唯一差别是等待方式（见 [`run_with_timeout`]），口径一致。
+//! 与旧实现的唯一差别是等待方式（见 [`run_with_timeout`]），口径一致。
 
 use std::path::Path;
 use std::process::Command;

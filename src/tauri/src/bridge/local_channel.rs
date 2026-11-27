@@ -70,7 +70,7 @@ pub(super) fn local_channel(
         // 调用方是 `App.tsx:182` ← `notifyMemoryOrganizationSettingsChanged`，
         // 用户在设置页改了整理时间/开关时发一次。
         //
-        // 主仓这里是「重算一次性定时器 + 日志打印」，真正的重算逻辑在
+        // 旧实现这里是「重算一次性定时器 + 日志打印」，真正的重算逻辑在
         // `memory-organization-scheduler.ts:171`。壳侧的调度器是 30 秒轮询、
         // **每轮都重读设置**，所以这里不需要重算任何东西 —— 但必须回 `{ ok: true }`
         // 并且**不能落进兜底**：猜成 `memory-organization/settings-changed`
@@ -170,7 +170,7 @@ pub(super) fn local_channel(
         // `guess_worker_method` 被猜成 `main-window/get-config` 发给 worker，
         // worker 没有这个方法 ⇒ 设置 → 快捷键 → **主窗口**（面板默认 tab）全空白。
         //
-        // `update` 的语义照主仓 `registerMainWindowHandlers`：合并 patch → 落盘 →
+        // `update` 的语义照旧实现 `registerMainWindowHandlers`：合并 patch → 落盘 →
         // **按需重注册快捷键 / 重写自启项** → 返回整份配置 + `shortcutRegistered`。
         // 三件事缺一不可：
         //   - 只存不重注册 ⇒ 用户把键位从 A 改成 B，按 B 没反应、按 A 还能用；
@@ -188,7 +188,7 @@ pub(super) fn local_channel(
                 shortcut_registered = crate::shortcuts::apply(app).main_window_ok;
             }
             // 注册表是快照，不是对配置的引用 —— 改了必须重写，否则要等下次开机。
-            // 判据用「patch 里有没有这个字段」（照主仓 `patch.hideWindowOnLaunch
+            // 判据用「patch 里有没有这个字段」（照旧实现 `patch.hideWindowOnLaunch
             // !== undefined`），不是「值变没变」：用户把开关点成原值也是一次
             // 明确意图，顺手把条目修对没有坏处。
             if patch.get("hideWindowOnLaunch").is_some() {
@@ -234,15 +234,15 @@ pub(super) fn local_channel(
         // AES-GCM 逐行解 `Network/Cookies` 的 `v10/v11` 密文 —— 壳侧目前
         // **没有任何 SQLite 依赖**（数据库全在 C# worker 里），为一个按钮引
         // `rusqlite` + `aes-gcm` + 一个加密特性不划算。
-        // 主仓 Electron 版同样是零实现（`src/main` 搜 `import-cookies` 无命中），
-        // 所以这属于「补新功能」，不属主线「补齐主仓已有功能」。
+        // 旧实现 Electron 版同样是零实现（`src/main` 搜 `import-cookies` 无命中），
+        // 所以这属于「补新功能」，不属主线「补齐旧实现已有功能」。
         //
         // 但**不能让它落回 `guess_worker_method`**：那样渲染层拿到的是
         // 「worker 不认识 browser/import-cookies」，toast 上显示一句天书。
         // 这里给一条人话，兄弟一眼知道是「这个版本没做」，而不是「坏了」。
         "browser:import-cookies" => Ok(json!({
             "success": false,
-            "error": "本版本不支持从系统浏览器导入 Cookie（主仓 Electron 版同样未实现）。\
+            "error": "本版本不支持从系统浏览器导入 Cookie（旧实现 Electron 版同样未实现）。\
                       在内置浏览器里重新登录一次即可，登录态会存在本应用自己的分区里。"
         })),
 

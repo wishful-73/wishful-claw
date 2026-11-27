@@ -70,7 +70,7 @@ public static class MemoryPathResolver
     }
 
     /// <summary>
-    /// T-142（主仓 S-314）：scope 判定收敛到这里 —— 以前它在 <c>PromptBuilder.BuildMemoryContext</c> 里内联，
+    /// T-142（旧实现 S-314）：scope 判定收敛到这里 —— 以前它在 <c>PromptBuilder.BuildMemoryContext</c> 里内联，
     /// 于是「拼提示」和「算 cacheKey」要各写一遍，两处一旦分叉，缓存键就会跟提示内容脱钩，
     /// 表现为改过的记忆永远读不到。判定只看三个入口参数，不依赖 JSON。
     /// </summary>

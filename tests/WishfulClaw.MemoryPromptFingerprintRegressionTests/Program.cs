@@ -1,4 +1,4 @@
-// T-142（主仓 S-314）+ T-142 补完（主仓 S-313 §6.6）回归：热记忆改了必须读得到。
+// T-142（旧实现 S-314）+ T-142 补完（旧实现 S-313 §6.6）回归：热记忆改了必须读得到。
 //
 // 病根在 SystemPromptCache.ComputeKey —— 注释早就写着「MEMORY.md mtime rides along
 // so memory hot-writes rebuild on the next session too」，但 key 里从来没有它。

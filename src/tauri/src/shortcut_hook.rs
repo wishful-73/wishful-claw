@@ -16,9 +16,9 @@
 //! `WH_KEYBOARD_LL` 是**最底层**的钩子，按键在进入系统消息队列之前就经过它。
 //! 在这里 `return LRESULT(1)` 吃掉，`DefWindowProc` 根本没机会看到这个组合。
 //!
-//! ## 主仓的做法与本仓的区别
+//! ## 旧实现的做法与本仓的区别
 //!
-//! 主仓是 Electron，主进程挂不了 Win32 钩子，只能另起一个 PowerShell 进程编 C#
+//! 旧实现是 Electron，主进程挂不了 Win32 钩子，只能另起一个 PowerShell 进程编 C#
 //! （`priority-hotkey-bridge-script.ts`），再用 stdin/stdout 传 JSON。本仓是 Rust
 //! 常驻壳，**进程内直接挂**，少一个进程、少一套协议、少一处退出照料。
 //!

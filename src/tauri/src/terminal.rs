@@ -2,8 +2,8 @@
 //!
 //! ## 为什么终端必须活在一个 Node 进程里
 //!
-//! 主仓的终端就是 `node-pty`（613 行的会话管理 + 170 行的 agent 反向处理）。
-//! 本仓要的是「和主仓一样的终端」，而不是「一个能敲命令的框」—— 后者随便写个
+//! 旧实现的终端就是 `node-pty`（613 行的会话管理 + 170 行的 agent 反向处理）。
+//! 本仓要的是「和旧实现一样的终端」，而不是「一个能敲命令的框」—— 后者随便写个
 //! ConPTY 封装就行，但用户会立刻看出差别：历史回溯、PSReadLine 补全、
 //! 回车回显、Ctrl+C 只取消当前行而不杀 shell。
 //!
@@ -12,7 +12,7 @@
 //! ## 动手前验过的三件事
 //!
 //! 1. `node-pty` 在**纯 Node**（不是 Electron）下能加载并跑通 ConPTY ——
-//!    实测 spawn `cmd.exe` 有输出。主仓的 `node_modules` 若为 Electron ABI 重编过，
+//!    实测 spawn `cmd.exe` 有输出。旧实现的 `node_modules` 若为 Electron ABI 重编过，
 //!    这里会直接 `LOAD FAIL`，那整条路就得重来，所以先验再写。
 //! 2. `build-sidecar.mjs` 把 `node_modules` 里的一切标成 external ——
 //!    `node-pty` 不会被打进 bundle，运行时从 `node_modules` 加载。

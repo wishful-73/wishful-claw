@@ -272,7 +272,7 @@ fn skills_channels_map_to_registered_worker_methods() {
 
 // ─────────────────── web:fetch-rendered 的 URL 闸门（T-096） ───────────────────
 
-/// 只放行带主机名的 http(s)。挡的是主仓 `isRenderableHttpUrl` 挡掉的那批：
+/// 只放行带主机名的 http(s)。挡的是旧实现 `isRenderableHttpUrl` 挡掉的那批：
 /// `file://` 能读本机文件、`javascript:` 直接执行、自定义 scheme 能拉起别的应用。
 /// 这条 URL 会被原样取出网，闸门漏一个就等于开后门。
 #[test]

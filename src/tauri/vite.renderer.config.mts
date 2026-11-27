@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// 主仓根。渲染层一行不改，直接复用 src/renderer 的四个入口。
+// 旧实现根。渲染层一行不改，直接复用 src/renderer 的四个入口。
 // 本目录是 src/tauri，往上两级才是仓库根。
 const HERE = import.meta.dirname
 const REPO = resolve(HERE, '../..')
@@ -15,7 +15,7 @@ const REPO = resolve(HERE, '../..')
  * 只有一处不同：产物出到 src/tauri/dist-renderer，不覆盖 electron 的 out/。
  *
  * 端口 5273（T-057，2026-11-05）：曾经与 electron-vite 共用 5173，但「复用已有
- * 服务」分不清对面是本仓还是主仓/正式版的前端——端口分开后只可能复用本仓自己的。
+ * 服务」分不清对面是本仓还是旧实现/正式版的前端——端口分开后只可能复用本仓自己的。
  *
  * 注意本文件必须是 .mts：纯 vite 加载 .ts 配置会用 esbuild 打成 CJS，
  * 而 @tailwindcss/vite 是 ESM-only，会直接报错。

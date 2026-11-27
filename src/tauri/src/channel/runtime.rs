@@ -44,7 +44,7 @@ pub(crate) fn read_exec_target(value: &JsonValue) -> Option<(String, String)> {
 
 /// `plugin:exec` —— 渠道动作的统一入口，也是**回复消息的唯一出口**。
 ///
-/// 参数形状（主仓 `channel-plugin-handlers.ts:485-492`）：
+/// 参数形状（旧实现 `channel-plugin-handlers.ts:485-492`）：
 ///
 /// ```ts
 /// registerChannelMessagePackHandler<{ pluginId, action, params }>('plugin:exec', …)
@@ -75,7 +75,7 @@ pub(crate) async fn runtime_exec(
     let value = crate::bridge::mp_to_json(args);
 
     if read_exec_target(&value).is_none() {
-        // 与主仓文案一致地用 `error` 字段回业务失败，不是抛异常 ——
+        // 与旧实现文案一致地用 `error` 字段回业务失败，不是抛异常 ——
         // 渲染层那六处调用都是 `.catch()` 兜底，抛异常会被记成
         // 「渠道异常」而不是「参数问题」。
         let missing = |key: &str| {
@@ -99,7 +99,7 @@ pub(crate) async fn runtime_exec(
         Err(error) => return Ok(json!({ "error": error })),
     };
 
-    // 参数原样转发：sidecar 侧就是主仓那份 `executePluginAction`，
+    // 参数原样转发：sidecar 侧就是旧实现那份 `executePluginAction`，
     // 它认 `{ pluginId, action, params }`。**不要在这里重排字段** ——
     // 一旦两边形状漂移，症状是「发出去的 content 是空串」，很难查。
     match live.invoke("plugin/exec", args.clone()).await {
@@ -112,7 +112,7 @@ pub(crate) async fn runtime_exec(
 ///
 /// 这几条**不在** `plugin:exec` 的动作表里 —— `plugin:exec` 只认
 /// `sendMessage` / `replyMessage` / `getGroupMessages` / `listGroups` 四个动作，
-/// 而媒体发送、@提及、加急、多维表格是各平台自己的 API（主仓
+/// 而媒体发送、@提及、加急、多维表格是各平台自己的 API（旧实现
 /// `channel-handlers/channel-feishu-handlers.ts` 与 `channel-weixin-handlers.ts`）。
 ///
 /// ## 为什么排除 `install-*`
@@ -131,7 +131,7 @@ pub(crate) async fn runtime_exec(
 ///
 /// ## 为什么用前缀而不是白名单
 ///
-/// 主仓往 `plugin:feishu:` 下加新工具（比如将来的 `recall`）时，sidecar 侧
+/// 旧实现往 `plugin:feishu:` 下加新工具（比如将来的 `recall`）时，sidecar 侧
 /// 只要在 `runtime.mjs` 的 `CHANNEL_SPECIFIC_METHODS` 补一个字符串；
 /// 壳这侧**不用改**。白名单写法会让每次同步都漏一条，而漏的症状是
 /// 「工具莫名失败」，不比报错好查。
@@ -205,7 +205,7 @@ pub(crate) async fn runtime_feishu_install_start(
     args: &MpValue,
 ) -> Result<JsonValue, String> {
     let value = crate::bridge::mp_to_json(args);
-    // 主仓 `startFeishuInstall(domain)` 只认 `feishu` / `lark`，其它一律按 feishu。
+    // 旧实现 `startFeishuInstall(domain)` 只认 `feishu` / `lark`，其它一律按 feishu。
     let domain = match value.get("domain").and_then(JsonValue::as_str) {
         Some("lark") => "lark",
         _ => "feishu",
@@ -263,7 +263,7 @@ pub(crate) async fn runtime_feishu_install_poll(
 /// ## 参数整体透传，不要挑字段
 ///
 /// 渲染层 `plugin-panel-qr.tsx:96-102` 传的是
-/// `{ pluginId, baseUrl?, routeTag?, accountId?, force }`，主仓 handler
+/// `{ pluginId, baseUrl?, routeTag?, accountId?, force }`，旧实现 handler
 /// （`channel-plugin-handlers.ts:210-239`）至少吃 `accountId` / `baseUrl` /
 /// `routeTag` / `force` 四个。**少透一个就是一处静默降级** —— 比如丢了
 /// `accountId`，微信侧每次都会新建一个 sessionKey，扫码记录对不上。
@@ -368,7 +368,7 @@ pub(crate) async fn runtime_status(sidecar: &crate::sidecar::Slot, args: &MpValu
 ///
 /// ## 为什么回 `{ success: false }` 而不是报错
 ///
-/// 主仓语义（`channel-plugin-handlers.ts:494-497`）：
+/// 旧实现语义（`channel-plugin-handlers.ts:494-497`）：
 ///
 /// ```ts
 /// registerChannelMessagePackHandler<{ taskId }>(
@@ -388,13 +388,13 @@ pub(crate) async fn runtime_session_task_complete(
 
     if task_id.is_empty() {
         // 渲染层 `completeChannelTaskId` 已经 `if (!taskId) return`，
-        // 真走到这里是调用方有 bug。回 `false` 而不是报错：主仓也是这么做的。
+        // 真走到这里是调用方有 bug。回 `false` 而不是报错：旧实现也是这么做的。
         return Ok(json!({ "success": false }));
     }
 
     let Some(live) = sidecar.current().await else {
         // sidecar 没起来 ⇒ 队列必然为空 ⇒ 没有任务可完成。
-        // 这与主仓「taskId 未命中」是同一类结果，如实回 false。
+        // 这与旧实现「taskId 未命中」是同一类结果，如实回 false。
         return Ok(json!({ "success": false }));
     };
 

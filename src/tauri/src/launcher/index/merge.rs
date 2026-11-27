@@ -10,7 +10,7 @@ use super::settings::{SYS_CMD_PREFIX, SYSTEM_SETTINGS};
 use super::uwp::{self, UwpApp};
 use crate::launcher::config::{Config, CustomApp};
 
-/// 合并后应用列表的缓存时长。主仓 `constants.ts:19` 同值（5 分钟）。
+/// 合并后应用列表的缓存时长。旧实现 `constants.ts:19` 同值（5 分钟）。
 const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// 索引本体：带 5 分钟缓存的合并结果。
@@ -44,7 +44,7 @@ impl Index {
 
     /// 取合并后的应用列表（必要时重扫）。
     ///
-    /// 合并顺序照主仓 `app-list.ts:37-108`：**历史 → 自定义 → 开始菜单 → 系统设置**。
+    /// 合并顺序照旧实现 `app-list.ts:37-108`：**历史 → 自定义 → 开始菜单 → 系统设置**。
     /// 历史在前不只是排序好看 —— 后面的 `push` 按名字和路径去重，先来的占住位置，
     /// 于是「刚用过的应用」在搜索里天然排前面。
     ///
@@ -78,7 +78,7 @@ fn build_entries(config: &Config, uwp_apps: &[UwpApp]) -> Vec<AppEntry> {
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut seen_paths: HashSet<String> = HashSet::new();
 
-    // 去重按「小写名字 + 小写路径」双键。主仓还要解析 `.lnk` 的真实目标
+    // 去重按「小写名字 + 小写路径」双键。旧实现还要解析 `.lnk` 的真实目标
     // （`resolveTargetKey`），本仓按 `.lnk` 自身路径算 —— 差距见模块头。
     let mut push = |bucket: &mut Vec<AppEntry>, entry: AppEntry| {
         let name_key = entry.name.to_lowercase();
@@ -92,7 +92,7 @@ fn build_entries(config: &Config, uwp_apps: &[UwpApp]) -> Vec<AppEntry> {
         bucket.push(entry);
     };
 
-    // 1) 启动历史。**判存在性**，与主仓 `app-list.ts:57` 一致：应用卸载后
+    // 1) 启动历史。**判存在性**，与旧实现 `app-list.ts:57` 一致：应用卸载后
     //    历史里的条目要自动消失，而不是留一条点了没反应的死项。
     for entry in &config.launch_history {
         if launch_target_exists(&entry.path) {
@@ -116,7 +116,7 @@ fn build_entries(config: &Config, uwp_apps: &[UwpApp]) -> Vec<AppEntry> {
     }
 
     // 3.5) `shell:AppsFolder`：便签 / 计算器这类没有 `.lnk` 的内置应用（T-358）。
-    // 排在快捷方式之后、系统条目之前，与主仓 `app-list.ts` 的位置一致；
+    // 排在快捷方式之后、系统条目之前，与旧实现 `app-list.ts` 的位置一致；
     // 同名同路径会被上面的 `push` 去重丢掉，所以和 `.lnk` 代理重合不会出两条。
     for app in uwp_apps {
         push(&mut rest, AppEntry::new(&app.name, &app.path, false, false));
@@ -157,7 +157,7 @@ fn launch_target_exists(path: &str) -> bool {
     Path::new(path).exists()
 }
 
-/// 最近使用列表：取历史前 8 条（主仓 `ipc.ts:63` 同值）。
+/// 最近使用列表：取历史前 8 条（旧实现 `ipc.ts:63` 同值）。
 pub fn recent(config: &Config) -> Vec<AppEntry> {
     config
         .launch_history

@@ -13,7 +13,7 @@ const expect = [
   // 量具立刻报错，而不是等人去翻 101 条。
   ['ssh:fs:read-file-binary', false, 'ssh.rs:34 前缀族 ssh: 整族接管'],
   ['mcp:connect', false, 'mcp.rs:99 注册表有'],
-  // 真缺口样本（主仓与本仓两侧都没有实现，渲染层在调）—— 量具必须能报出来。
+  // 真缺口样本（旧实现与本仓两侧都没有实现，渲染层在调）—— 量具必须能报出来。
   ['process:kill', true, '缺口，2 处调用'],
   // `browser:clear-cookies` 原本也是这一栏的样本，T-242 补了 `pane/cdp.rs`
   // 的 `Network.clearBrowserCookies` 之后期望翻成 false。

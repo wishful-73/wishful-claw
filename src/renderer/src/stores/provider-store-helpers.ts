@@ -240,7 +240,7 @@ export function ensureBuiltinPresets(): void {
   // S-318：preset 被移除后，落盘的 activeProviderId 可能指向已不在列表里的记录。
   // 不拨正的话 `getActiveProvider()` 返回 null ⇒ 所有 inherit 会话都发不出消息。
   //
-  // T-260（主仓 S-359）：active 必须「存在 + 已启用 + 有凭据」，三者缺一都要重挑。
+  // T-260（旧实现 S-359）：active 必须「存在 + 已启用 + 有凭据」，三者缺一都要重挑。
   // 旧判据 `requiresApiKey === false || !!apiKey` 完全不看 `enabled`，而内置投影
   // 默认 `enabled: false`、ollama 免 key ⇒ 空配置启动必中它；挑选结果落盘后
   // `activeExists` 恒真 ⇒ 永久钉死，用户看到「选了服务商却没有模型」。

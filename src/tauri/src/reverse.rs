@@ -1,6 +1,6 @@
 // 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：有序分派链，分支顺序即契约。`handle_reverse_request` 是一条 if/else 判定链：先认领渲染层方法 → 再认领本地能力 → 兜底回执，
 // 任何一条提前或后退都会改变「谁先接住这个请求」。拆到多个文件后，「哪个分支赢」就变成必须同时打开几个文件才能回答的问题。
-// 与主仓 `ToolDispatchRouter.cs` 的豁免（500-line exemption）同一类理由。
+// 与旧实现 `ToolDispatchRouter.cs` 的豁免（500-line exemption）同一类理由。
 //! worker → 前端 的反向请求路由。
 //!
 //! ## 为什么需要这一层
@@ -348,7 +348,7 @@ pub fn handle_reverse_request(
     //
     // ## 参数不剥 `input`
     //
-    // 主仓 `reverse-handlers/index.ts:69-71` 是 `(p) => handleTerminalStart(p)` ——
+    // 旧实现 `reverse-handlers/index.ts:69-71` 是 `(p) => handleTerminalStart(p)` ——
     // 整份透传，`terminal-reverse-handler.ts` 自己读顶层 `command` / `cwd` /
     // `sessionId`。所以这里**不能**套 `unwrap_tool_input`：套了反而把
     // `sessionId` 这类外层字段弄丢，`handleTerminalStart` 会以
@@ -399,7 +399,7 @@ pub fn handle_reverse_request(
     //
     // worker 发的是 `{ toolName, input: {…真正的工具参数…}, parameters }`
     // （`AgentRuntimeCronExecutor.cs:55-65`），而 `cron::handle` 吃的是**扁平**参数。
-    // 主仓同一处也只做了一行解包（`cron-reverse-handler.ts:76`）：
+    // 旧实现同一处也只做了一行解包（`cron-reverse-handler.ts:76`）：
     //
     // ```ts
     // const args = (raw.input as Record<string, unknown>) ?? raw
@@ -454,7 +454,7 @@ pub fn handle_reverse_request(
         // **不能**用 `unwrap_tool_input`：`image:generate` 的 payload 是
         // 「扁平字段 + 外加一个 `input`」（`AgentRuntimeImageGenerateExecutor.cs:71-98`），
         // `imageProviderId` / `imageModelId` / `count` / `quality` 全在**外层**。
-        // 主仓同一处也是直接把整个 params 交给 `handleImageGenerate`
+        // 旧实现同一处也是直接把整个 params 交给 `handleImageGenerate`
         // （`reverse-handlers/index.ts:31`），读的就是外层 `params.prompt`。
         // 剥错了的症状：显式图片路由被静默忽略，用户选了模型却按别的出图。
         let args = merge_tool_input(&request_params);
@@ -522,7 +522,7 @@ pub fn handle_reverse_request(
 
     // ── 扩展 JS 工具（反向 `extension:execute-js-tool`，T-274-B → T-297 真转发）──
     //
-    // 这里原来是一句固定失败（照抄主仓 `stub-reverse-handler.ts:14-20` 的
+    // 这里原来是一句固定失败（照抄旧实现 `stub-reverse-handler.ts:14-20` 的
     // 「no extension runtime configured. Install extensions first.」）。
     // T-297 把 dsh（Cordis）运行时和 `extension-js/*` 方法表都做出来了，
     // 桩就没有存在的理由 —— 再留着它，扩展明明装好了、工具明明能调，
@@ -799,7 +799,7 @@ fn respond_result(worker_slot: &Arc<OnceLock<Arc<Worker>>>, worker_id: MpValue, 
 /// - 写成「`input` 存在就用」⇒ 碰到 `input: null` 会拿到 Nil，
 ///   然后所有字段校验一起报「缺参数」，看不出真原因。
 ///
-/// 与主仓 `cron-reverse-handler.ts:76` 的 `(raw.input ?? raw)` 同一个意思。
+/// 与旧实现 `cron-reverse-handler.ts:76` 的 `(raw.input ?? raw)` 同一个意思。
 fn unwrap_tool_input(params: &MpValue) -> MpValue {
     if let MpValue::Map(entries) = params {
         for (key, value) in entries {
@@ -824,10 +824,10 @@ fn unwrap_tool_input(params: &MpValue) -> MpValue {
 /// **扁平字段在外层**，`input` 只是模型原始参数的附带一份。而
 /// `imageProviderId` / `imageModelId` 来自用户设置，**只在**外层。
 /// 用 `unwrap_tool_input` 剥一次，这两个字段就没了 ⇒ 显式图片路由被静默忽略，
-/// 用户明明选了模型却按默认服务商出图 —— 与主仓 S-173 要禁止的「悄悄替换」
+/// 用户明明选了模型却按默认服务商出图 —— 与旧实现 S-173 要禁止的「悄悄替换」
 /// 是同一类错。
 ///
-/// 主仓也印证了这一点：`reverse-handlers/index.ts:31` 把整个 params 直接交给
+/// 旧实现也印证了这一点：`reverse-handlers/index.ts:31` 把整个 params 直接交给
 /// `handleImageGenerate`，那边读的就是 `params.prompt` / `params.imageProviderId`。
 ///
 /// 合并而不是二选一，是为了「外层缺的键还能从 `input` 兜回来」——

@@ -34,7 +34,7 @@ fn only_explicit_false_disables() {
     }))));
     assert!(!off.enabled);
 
-    // 缺字段 ≠ 关闭（主仓是 `!== false`，不是 `=== true`）
+    // 缺字段 ≠ 关闭（旧实现是 `!== false`，不是 `=== true`）
     let missing = parse_settings(Some(&settings_object(json!({}))));
     assert!(missing.enabled);
 
@@ -80,7 +80,7 @@ fn nightly_time_parses_to_minutes() {
 
 /// 形状不合法的一律回落 `00:00`。
 ///
-/// 主仓正则会放过 `"99:99"`，这里额外做范围校验 —— 差异是刻意的，
+/// 旧实现正则会放过 `"99:99"`，这里额外做范围校验 —— 差异是刻意的，
 /// 见 `parse_hhmm` 的注释。
 #[test]
 fn invalid_nightly_time_falls_back() {
@@ -169,7 +169,7 @@ fn crossed_target_is_left_open_right_closed() {
 
 /// 反向验证：把跨午夜的 `||` 改成 `&&`，这两条必须变红。
 ///
-/// 这是主仓 tick 路径的真实 bug：`target <= now` 在 `now` 只有个位数（00:03）
+/// 这是旧实现 tick 路径的真实 bug：`target <= now` 在 `now` 只有个位数（00:03）
 /// 时对 `target = 0` 成立，但对 `target = 1439` 就不成立 ——
 /// 23:59 那个目标跨午夜后永远触发不了。
 #[test]

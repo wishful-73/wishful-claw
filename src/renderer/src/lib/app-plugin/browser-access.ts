@@ -42,7 +42,7 @@ const SCHEMELESS_PROTOCOL = /^(?:file|about|data|blob|view-source|chrome|edge):/
 const HOST_WITH_PORT = /^(\[[^\]]+\]|[^\s/?#:]+):(\d+)(?:[/?#]|$)/
 
 /**
- * 回环地址。只有它们用 `http`；其余沿用主仓的 `https` 默认（不猜内网、不猜单段主机名）。
+ * 回环地址。只有它们用 `http`；其余沿用旧实现的 `https` 默认（不猜内网、不猜单段主机名）。
  */
 function isLoopbackHost(host: string): boolean {
   const name = host.toLowerCase()
@@ -59,7 +59,7 @@ export function normalizeBrowserUrl(value: string): string {
 
   // 1) 显式 `scheme://`：原样（`https://x`、`file:///c:/a.html`、`myapp://open`）。
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url
-  // 2) 本地路径 → `file://`（复用主仓既有规则，不在这里另造一套）。
+  // 2) 本地路径 → `file://`（复用旧实现既有规则，不在这里另造一套）。
   if (LOCAL_FILE_PATH.test(url)) return localPathToFileUrl(url)
   // 3) 不带 `//` 的本地类协议：原样。
   if (SCHEMELESS_PROTOCOL.test(url)) return url

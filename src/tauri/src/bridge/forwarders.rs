@@ -116,7 +116,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // `skills/add-from-folder`、`skills/save`、`skills/set-enabled`。
     //
     // 没在这里补 `skills/ensure-builtins`：它需要 `bundledDirCandidates`，
-    // 而仓库里没有内置技能源目录，主仓那发同样是空操作 —— 详见 `skills.rs` 顶部注释。
+    // 而仓库里没有内置技能源目录，旧实现那发同样是空操作 —— 详见 `skills.rs` 顶部注释。
     // 这条纪律来自本文件上面几次教训：映射写对了名字、worker 却没有那个方法，
     // 症状是「面板一片空白且不报错」。
     //
@@ -130,11 +130,11 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("skills:save", "skills/save", ParamShape::AsIs),
     ("skills:set-enabled", "skills/set-enabled", ParamShape::AsIs),
     // `mcp:list` 原来映射到 `mcp/list` —— worker 零注册，转发出去必失败。
-    // 主仓是**主进程本地读** `{dataDir}/mcp-servers.json`，改为壳本地实现（T-076）。
+    // 旧实现是**主进程本地读** `{dataDir}/mcp-servers.json`，改为壳本地实现（T-076）。
     ("extension:list", "extension/list", ParamShape::AsIs),
     // ── 扩展管理剩下四条（T-163）──
     //
-    // 主仓 `extension-handlers.ts` 这几条都是 `nativeExtensionRequest('extension/xxx')`
+    // 旧实现 `extension-handlers.ts` 这几条都是 `nativeExtensionRequest('extension/xxx')`
     // 的转发，而 `nativeExtensionRequest` 最终调 `getNativeWorker().request(...)`
     // —— **同一个 C# worker**，不是另起一个原生进程。
     // worker 侧在 `ExtensionModule.cs:25-29` 全部注册过，所以壳这边只差转发条目。
@@ -148,7 +148,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // `ExtensionManifestStore.Remove:140-143` 只认裸字符串或 `{ id }`，症状是
     // 「删除点了没反应」。
     //
-    // **两处主仓副作用刻意没跟**：`install-from-folder` 成功后主仓还会
+    // **两处旧实现副作用刻意没跟**：`install-from-folder` 成功后旧实现还会
     // `reconcileExtensionSync(getMcpManager())`，`update` 启用时还会
     // `syncExtensionResources` 并把 `syncWarnings` 带回来。那个同步是**给 MCP
     // 运行时准备资源**的，而壳侧 MCP 运行时还没做（`mcp:connect` 那批仍未接）。
@@ -163,7 +163,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     ("extension:read-asset", "extension/read-asset", ParamShape::AsIs),
     // ── 扩展键值存储三条（T-236，2026-11-10）──
     //
-    // 主仓 `extension-handlers.ts:152-167` 是纯转发 `nativeExtensionRequest('extension/storage-*')`,
+    // 旧实现 `extension-handlers.ts:152-167` 是纯转发 `nativeExtensionRequest('extension/storage-*')`,
     // 而 `nativeExtensionRequest` 最终调的**就是本仓这个 C# worker**
     // （`ExtensionManifestStore.StorageGet/Set/Delete`，`ExtensionModule.cs` 已注册三条）。
     // 所以和上面四条一样，壳侧只差转发条目 —— 不是新功能，是漏接线。
@@ -173,7 +173,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // 走 `AsIs` 原样透传。
     //
     // 当前渲染层**零调用方**（只有 `channels.ts` 与路由表里的声明），补它是为了让
-    // 主仓对账归零、以及给以后插件用 `storage` API 留通路。零调用方不等于不该补：
+    // 旧实现对账归零、以及给以后插件用 `storage` API 留通路。零调用方不等于不该补：
     // 这三条 worker 侧代码是活的，壳缺一条就是一个真实的能力洞。
     ("extension:storage-get", "extension/storage-get", ParamShape::AsIs),
     ("extension:storage-set", "extension/storage-set", ParamShape::AsIs),
@@ -181,7 +181,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // T-179：`plugin:sessions:list-all` —— 插件会话全量列表。
     //
     // 纯转发。worker 侧 `DbModule.cs:209` 注册了 `db/plugin-sessions-list-all`，
-    // 主仓 `channel-plugin-session-handlers.ts:64` 也是同一条链（`requestNativeDb`
+    // 旧实现 `channel-plugin-session-handlers.ts:64` 也是同一条链（`requestNativeDb`
     // 直接透传，无入参整形）。本仓壳此前零实现，落进兜底猜成
     // `plugin/sessions-list-all`，worker 不认识 ⇒ 一片空白且不报错。
     //
@@ -189,7 +189,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // `docs/plans/t3-iter-3/requirements/T-179.md`：这条通道属「插件会话」功能族，
     // 同族还有 `list` / `messages` / `create` / `clear` / `delete` / `rename` /
     // `find-by-chat` 共 7 条**本仓壳也全缺**。本轮只补这一条是因为需求单只登记了这一条；
-    // 其余七条要补得先确认渲染层谁会调，不能凭「主仓有」就照搬。
+    // 其余七条要补得先确认渲染层谁会调，不能凭「旧实现有」就照搬。
     ("plugin:sessions:list-all", "db/plugin-sessions-list-all", ParamShape::AsIs),
     // `session-follow-up:renderer-ready` 原来映射到 `session-follow-up/renderer-ready`
     // —— worker 零注册（真实方法是 `db/session-follow-ups-*`，差两层名字，
@@ -204,7 +204,7 @@ pub(crate) const THIN_FORWARDERS: &[(&str, &str, ParamShape)] = &[
     // 那个方法 worker 压根没有（真实名是 `agent-changes/list-session-hydrated`）。
     // 四条 `agent:changes:*` 全部由 `agent_changes.rs` 接管（T-075）。
     // `agent-runtime:sync` 原来映射到 `agent-runtime/sync` —— worker 零注册。
-    // 进一步核实：Electron 侧**也没有接收方**（主仓 `src/main` 全树 `ipcMain.on`
+    // 进一步核实：Electron 侧**也没有接收方**（旧实现 `src/main` 全树 `ipcMain.on`
     // 命中数为 0，本仓同理），它是 `MESSAGEPACK_SEND_CHANNELS` 里的 fire-and-forget，
     // 渲染层 `agent-runtime-sync.ts:67` 发出去之后就没人接。
     // 换句话说这条映射转发给 worker 只是在制造一个注定失败的 RPC 和一条噪音日志，

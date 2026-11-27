@@ -2,7 +2,7 @@
 //!
 //! ## 为什么只做「配置层」
 //!
-//! 主仓的 `plugin:*` 一共 13 条（`channel-plugin-handlers.ts`），但它们的依赖分两类：
+//! 旧实现的 `plugin:*` 一共 13 条（`channel-plugin-handlers.ts`），但它们的依赖分两类：
 //!
 //! | 类别 | 通道 | 依赖 |
 //! |---|---|---|
@@ -168,9 +168,9 @@ pub async fn handle(
         //
         // ## 为什么用前缀而不是白名单
         //
-        // 与 `is_channel_tool` 的理由相同：主仓往 `plugin:feishu:` 下加第 15 条时，
+        // 与 `is_channel_tool` 的理由相同：旧实现往 `plugin:feishu:` 下加第 15 条时，
         // sidecar 那边补个字符串就够，壳这边不用再改一次。写死白名单的话，
-        // 每次同步主仓都会漏，而漏的症状是「工具莫名失败」，不比报错好查。
+        // 每次同步旧实现都会漏，而漏的症状是「工具莫名失败」，不比报错好查。
         //
         // 注意 `plugin:feishu:install-*` 必须排除 —— 上面两条已有专门实现，
         // 它们要的是 `startFeishuInstall` 的模块级 `sessions` Map，
@@ -203,7 +203,7 @@ pub async fn handle(
 /// | 渲染层 `invoke(PLUGIN_START, { id })` | 对象 | `{ "id": "…" }` |
 /// | `call_worker_mp` 对标量的兜底包装 | `{ value }` | `{ "value": "…" }` |
 ///
-/// 主仓 `registerChannelMessagePackHandler<string>('plugin:start', async (id) => …)`
+/// 旧实现 `registerChannelMessagePackHandler<string>('plugin:start', async (id) => …)`
 /// 收的就是**裸字符串**。只判对象会让真实调用一律回「缺 id」，
 /// 而且不报错、不抛异常 —— 这正是 `plugin-asset:*`（T-151）踩过的同一个坑。
 pub(super) fn read_id(args: &MpValue) -> Option<String> {

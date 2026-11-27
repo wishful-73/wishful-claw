@@ -9,7 +9,7 @@
             .iter()
             .filter_map(|d| d.get("type").and_then(JsonValue::as_str))
             .collect();
-        assert_eq!(types.len(), 8, "provider 数量必须与主仓一致");
+        assert_eq!(types.len(), 8, "provider 数量必须与旧实现一致");
         for expected in [
             "weixin-official",
             "feishu-bot",
@@ -103,7 +103,7 @@
 
     #[test]
     fn weixin_default_base_url_matches_main_repo() {
-        // 主仓 `weixin-login.ts` 的 DEFAULT_WEIXIN_BASE_URL
+        // 旧实现 `weixin-login.ts` 的 DEFAULT_WEIXIN_BASE_URL
         assert_eq!(DEFAULT_WEIXIN_BASE_URL, "https://ilinkai.weixin.qq.com");
     }
 
@@ -113,7 +113,7 @@
     /// 而且报回来的错是「Plugin xxx is not running」—— 指向错的地方。
     #[test]
     fn read_exec_target_requires_both_fields() {
-        // 正常形态（主仓 `{ pluginId, action, params }`）
+        // 正常形态（旧实现 `{ pluginId, action, params }`）
         assert_eq!(
             read_exec_target(&json!({ "pluginId": "abc", "action": "sendMessage" })),
             Some(("abc".to_string(), "sendMessage".to_string()))
@@ -141,12 +141,12 @@
     }
 
     /// 回归闸：`read_id` 漏掉裸字符串会让 `plugin:start/stop/status` 一律「缺 id」，
-    /// 而且**不报错**（T-150 步骤 3 真实踩过）。主仓的注册签名是
+    /// 而且**不报错**（T-150 步骤 3 真实踩过）。旧实现的注册签名是
     /// `registerChannelMessagePackHandler<string>('plugin:start', async (id) => …)`，
     /// 渲染层传的就是裸字符串。
     #[test]
     fn read_id_accepts_bare_string_object_and_wrapped() {
-        // ① 裸字符串 —— 主仓的真实形态
+        // ① 裸字符串 —— 旧实现的真实形态
         assert_eq!(
             read_id(&MpValue::from("LqCD5uQB9EQXgQKYfbT4I")).as_deref(),
             Some("LqCD5uQB9EQXgQKYfbT4I")

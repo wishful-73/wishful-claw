@@ -32,7 +32,7 @@ pub(super) type PendingMap = HashMap<u64, tokio::sync::oneshot::Sender<Result<Va
 ///
 /// **② 不广播 `sidecar:lifecycle`，右侧的 spinner 会永远转下去。**
 /// 渲染端 `App.tsx` 才会调 `abortOrphanedSubAgents()` 把还挂着「工作中」的
-/// 子 agent 收敛为 aborted（主仓 S-191 的口径）。
+/// 子 agent 收敛为 aborted（旧实现 S-191 的口径）。
 ///
 /// 而这条路在 T-253 之前**从来没通过**：`events.rs` 的 `MESSAGEPACK_EVENTS`
 /// 名单里有 `sidecar:lifecycle`，渲染层两处都在订阅，壳侧却**没有任何一处
@@ -131,7 +131,7 @@ mod tests {
     ///
     /// `request()` 的默认超时是 `DEFAULT_TIMEOUT`（180 秒）。读循环一断，
     /// 挂在 `PendingMap` 里的 `tx` 再也没人会 send —— 用户看到的是
-    /// 「点什么都没反应，三分钟之后一起报错」。主仓 `closeWorker()`
+    /// 「点什么都没反应，三分钟之后一起报错」。旧实现 `closeWorker()`
     /// 干的就是这件事（`for (const pending of this.pending.values()) reject`）。
     #[test]
     fn disconnect_fails_all_in_flight_requests() {

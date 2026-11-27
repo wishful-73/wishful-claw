@@ -7,7 +7,7 @@
 //! **页面层就再也收不到 `dragover` / `dragover` / `drop`** —— 渲染层现有的
 //! `composer-editor-area.tsx:150-152` 那三个 DOM handler 一个都不会触发。
 //!
-//! 主仓走的是 Electron 的 `webUtils.getPathForFile`：那是 Electron 打过补丁的
+//! 旧实现走的是 Electron 的 `webUtils.getPathForFile`：那是 Electron 打过补丁的
 //! `DataTransfer`，能从 `File` 对象反查磁盘路径。WebView2 没有这个口子，
 //! 原生 Chromium 出于安全模型也不暴露 `File` 的磁盘路径 —— 所以只能让壳自己
 //! 接 OLE 拖放，把路径从「壳」递给「页面」。

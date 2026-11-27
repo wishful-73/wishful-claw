@@ -19,15 +19,15 @@
 //! worker 没有这个方法，表现是：剪贴板窗口里所有图片条目只剩占位图标，
 //! 点「复制图片」静默失败（`writeBase64ImageToClipboard` 只在拿到 `error` 时才抛）。
 //!
-//! ## 语义照抄主仓（`src/main/clipboard-enhancer.ts:426/444`）
+//! ## 语义照抄旧实现（`src/main/clipboard-enhancer.ts:426/444`）
 //!
 //! 1. **read**：只接受 `clipboard-images` 目录下的**纯文件名** ——
-//!    主仓用 `file !== basename(file)` 挡路径穿越，这里等价地拒绝两种分隔符与盘符冒号。
+//!    旧实现用 `file !== basename(file)` 挡路径穿越，这里等价地拒绝两种分隔符与盘符冒号。
 //!    成功返回 `{ dataUrl: 'data:image/png;base64,...' }`，失败返回 `{ error }`。
 //! 2. **write**：容错接受整个 data URL（按第一个 `,` 切），空数据报 `Missing image data`，
 //!    解不出图报 `Unsupported image data`，成功返回 `{}`。
 //!
-//! **两条都永远不抛 Err** —— 照主仓的写法，失败走 `{ error }` 字段。
+//! **两条都永远不抛 Err** —— 照旧实现的写法，失败走 `{ error }` 字段。
 //! 抛 Err 会让 msgpack 线上返回「编码过的 error」，调用方 `result?.error` 拿到 undefined，
 //! 错误就被彻底吞掉。
 
@@ -39,7 +39,7 @@ use serde_json::{json, Value as JsonValue};
 
 use crate::bridge::map_str;
 
-/// 图片条目落盘目录名。对齐主仓 `clipboard-enhancer.ts:56` 的 `IMAGES_DIR`。
+/// 图片条目落盘目录名。对齐旧实现 `clipboard-enhancer.ts:56` 的 `IMAGES_DIR`。
 pub const IMAGES_DIR_NAME: &str = "clipboard-images";
 
 // ─────────────────────────── write ───────────────────────────
@@ -73,7 +73,7 @@ pub async fn write_image(args: &MpValue) -> JsonValue {
 
     // Node 的 `Buffer.from(x, 'base64')` 对非法字符是宽容的（直接忽略），
     // 最终由 `nativeImage.createFromBuffer` 判空。这里解码失败和「解不出图」
-    // 走同一个文案，调用方看到的错误与主仓一致。
+    // 走同一个文案，调用方看到的错误与旧实现一致。
     let bytes = match base64::engine::general_purpose::STANDARD.decode(base64.trim().as_bytes()) {
         Ok(bytes) => bytes,
         Err(_) => return json!({ "error": "Unsupported image data" }),
@@ -105,7 +105,7 @@ pub fn read_image(images_dir: &Path, file: &str) -> JsonValue {
     };
 
     match std::fs::read(&path) {
-        // 主仓对空文件单独给文案：空文件不是「读失败」，是条目本身坏了
+        // 旧实现对空文件单独给文案：空文件不是「读失败」，是条目本身坏了
         Ok(bytes) if bytes.is_empty() => json!({ "error": "Empty image file" }),
         Ok(bytes) => json!({
             "dataUrl": format!(
@@ -125,7 +125,7 @@ fn resolve_image_path(images_dir: &Path, file: &str) -> Result<PathBuf, String> 
     Ok(images_dir.join(file))
 }
 
-/// 是否是「纯文件名」—— 等价于主仓的 `file === basename(file)`。
+/// 是否是「纯文件名」—— 等价于旧实现的 `file === basename(file)`。
 ///
 /// Node 的 `path.win32.basename` 同时把 `/` 和 `\` 当分隔符，所以 `a/b.png` 与
 /// `a\b.png` 的 basename 都不等于原串；`C:x.png` 的 basename 是 `x.png`，同样不等。
@@ -137,7 +137,7 @@ fn is_plain_file_name(file: &str) -> bool {
     !file.contains(['/', '\\', ':', '\0'])
 }
 
-/// 容错切掉 data URL 头。主仓用 `raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw`，
+/// 容错切掉 data URL 头。旧实现用 `raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : raw`，
 /// 取的是**第一个**逗号 —— 这里同样。
 fn extract_base64(raw: &str) -> &str {
     match raw.find(',') {

@@ -12,23 +12,23 @@
 //! ## 职责
 //!
 //! 一个**独立的小窗口**，420×560，无边框、不进任务栏、失焦自动隐藏 ——
-//! 与主仓 `clipboard-enhancer.ts:585-600` 的 `BrowserWindow` 参数逐项对应。
+//! 与旧实现 `clipboard-enhancer.ts:585-600` 的 `BrowserWindow` 参数逐项对应。
 //!
 //! ## 为什么用窗口而不是在主窗口里画一层浮层
 //!
-//! 主仓就是独立窗口，且必须是：面板要「盖在别的应用上面、并且抢焦点」，
+//! 旧实现就是独立窗口，且必须是：面板要「盖在别的应用上面、并且抢焦点」，
 //! 在主窗口内做浮层的话，主窗口被别家应用遮住时面板也跟着看不见。
 //! 也只有独立窗口才能在隐藏时把焦点干净地交回原应用。
 //!
 //! ## 窗口只在第一次显示时才建
 //!
-//! 主仓是懒建（`main.tsx:585` `new BrowserWindow` 在 `createClipboardWindow` 里，
+//! 旧实现是懒建（`main.tsx:585` `new BrowserWindow` 在 `createClipboardWindow` 里，
 //! 只在快捷键第一次按下时走）。照抄：不预热。少一个常驻 WebView 就少几十 MB
 //! —— 本仓主线是内存问题，这条别改成「启动就建好，响应更快」。
 //!
-//! ## 已知差距（相对主仓）
+//! ## 已知差距（相对旧实现）
 //!
-//! 主仓 `clipboard:copy` 之后会模拟 Ctrl+V 把内容直接打进原应用。壳侧没有
+//! 旧实现 `clipboard:copy` 之后会模拟 Ctrl+V 把内容直接打进原应用。壳侧没有
 //! 前景窗口追踪（`previousForegroundWindow`），硬模拟会往错的地方打字，
 //! 所以现在只「写进剪贴板 + 隐藏面板」，用户自己按 Ctrl+V。
 //! 见 `clipboard.rs::copy_entry` 的注释。
@@ -39,13 +39,13 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 /// 窗口 label。`hide` / 显示切换都按它找窗口，改名要全改。
 pub const WINDOW_LABEL: &str = "clipboard";
 
-/// 面板尺寸。主仓 `clipboard-enhancer.ts:566-567` 同值。
+/// 面板尺寸。旧实现 `clipboard-enhancer.ts:566-567` 同值。
 const WIDTH: f64 = 420.0;
 const HEIGHT: f64 = 560.0;
 
 /// 隐藏面板（如果开着）。
 ///
-/// T-333：双击条目粘贴后必须调一次 —— 主仓 `clipboard-enhancer.ts:419` 是
+/// T-333：双击条目粘贴后必须调一次 —— 旧实现 `clipboard-enhancer.ts:419` 是
 /// `clipboardWindow?.hide()`。不隐藏的话面板会盖在刚粘好的内容上面，
 /// 用户还得自己按一下快捷键关掉。
 ///
@@ -97,7 +97,7 @@ fn remember_previous_window(app: &AppHandle) {
 /// 三步都不能省：
 /// - `show` 只是「可见」，在 Windows 上**不抢焦点**
 /// - `set_focus` 才把键盘焦点拿过来，否则面板打开但按键还在原应用里
-/// - `center` 每次显示都居中 —— 主仓 `:576` 是 `setBounds(bounds)` 按光标位置算，
+/// - `center` 每次显示都居中 —— 旧实现 `:576` 是 `setBounds(bounds)` 按光标位置算，
 ///   这里退化成居中：没有前景窗口/光标坐标信息，居中至少不会飘到屏外
 fn show_existing(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), String> {
     window.center().map_err(|e| e.to_string())?;
@@ -200,7 +200,7 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     // 首帧渲染完成前推事件会丢（渲染层的 useEffect 还没挂监听）。
-    // 主仓也是等 `did-finish-load` + 100ms（`:627-631`）—— 这里交给前端
+    // 旧实现也是等 `did-finish-load` + 100ms（`:627-631`）—— 这里交给前端
     // 自己在 mount 时 invoke 一次 `get-history`，不依赖推送，所以不需要等。
     Ok(())
 }
@@ -253,7 +253,7 @@ pub fn notify_changed(app: &AppHandle) {
 
 // ─────────────────────────── 轮询捕获 ───────────────────────────
 
-/// 文本轮询间隔。主仓 `clipboard-enhancer.ts` 是 250 ms —— 再慢会出现「复制完
+/// 文本轮询间隔。旧实现 `clipboard-enhancer.ts` 是 250 ms —— 再慢会出现「复制完
 /// 马上切面板，最后一条还没进列表」的观感问题，再快只是白烧 CPU。
 ///
 /// T-266 之后这条不再意味着「每 250 ms 抢一次锁」：绝大多数轮次被序列号闸
@@ -483,7 +483,7 @@ fn clipboard_sequence_number() -> Option<u32> {
 
 /// 抓一张剪贴板图片并落盘，返回 `(文件名, 宽, 高)`。
 ///
-/// **文件名按内容哈希**（主仓 `clipboard-enhancer.ts:247` 同款）：
+/// **文件名按内容哈希**（旧实现 `clipboard-enhancer.ts:247` 同款）：
 /// 同一张图重复复制会落到同一个文件，去重靠文件名就够，不需要再算一次内容指纹。
 ///
 /// 与文本同理（T-266）：是否该读由 [`ClipboardGate`] 决定 —— 图片要拷几 MB
@@ -538,7 +538,7 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-/// 条目 id。主仓 `clipboard-enhancer.ts:243` 是 `${Date.now()}-${random}`。
+/// 条目 id。旧实现 `clipboard-enhancer.ts:243` 是 `${Date.now()}-${random}`。
 ///
 /// 这里加一个进程内自增序号：同一毫秒内连着复制两次时，`random` 有极小概率
 /// 撞上，撞了就 `delete` 一条带走两条。自增是确定性的，零成本。

@@ -4,13 +4,13 @@
 //!
 //! 它读写的 `plugins.json` 本来就在 worker 侧，但**迁移逻辑必须和读取在同一处**：
 //! `plugin:list` 返回的是迁移后的实例数组，迁移过就写回。放到壳里做，
-//! 壳就得自己解析文件格式，主仓一改 schema 这边全错。所以这里只做转发 +
+//! 壳就得自己解析文件格式，旧实现一改 schema 这边全错。所以这里只做转发 +
 //! 参数整形，真正的存取在 `channel/config-*`。
 //!
 //! ## 那些看着多余的 `json!` 包装
 //!
 //! worker 的 IPC 回的是 map，渲染层要的是对象。逐个手写 `json!({..})` 而不是
-//! 直接透传，是因为主仓返回的形状不统一（有的裸数组、有的包一层 `instances`），
+//! 直接透传，是因为旧实现返回的形状不统一（有的裸数组、有的包一层 `instances`），
 //! 这里对齐的是**渲染层实际拿到的形状**（`channel-store.ts`）。
 
 use rmpv::Value as MpValue;
@@ -25,7 +25,7 @@ use super::providers::{
     descriptor_of, new_instance_id, providers, DEFAULT_WEIXIN_BASE_URL, INSTANCE_KEYS,
 };
 
-/// `plugin:list` —— 读配置 + 迁移（逐条对齐主仓 `channel-plugin-handlers.ts:264-374`）。
+/// `plugin:list` —— 读配置 + 迁移（逐条对齐旧实现 `channel-plugin-handlers.ts:264-374`）。
 ///
 /// 返回值是迁移**之后**的实例数组；发生过迁移就写回，让下次读到的直接是新形态。
 pub(super) async fn list(worker: &Arc<Worker>) -> Result<JsonValue, String> {
@@ -269,7 +269,7 @@ pub(super) async fn list(worker: &Arc<Worker>) -> Result<JsonValue, String> {
     Ok(JsonValue::Array(plugins))
 }
 
-/// `plugin:add` —— 追加一条实例（主仓不校验重复，这里照旧）。
+/// `plugin:add` —— 追加一条实例（旧实现不校验重复，这里照旧）。
 pub(super) async fn add(worker: &Arc<Worker>, args: &MpValue) -> Result<JsonValue, String> {
     let result = worker.request("channel/config-add", args.clone(), None).await?;
     Ok(normalize_mutation(&result))
@@ -281,7 +281,7 @@ pub(super) async fn update(worker: &Arc<Worker>, args: &MpValue) -> Result<JsonV
     Ok(normalize_mutation(&result))
 }
 
-/// `plugin:remove` —— 内置实例不许删（主仓 `:422-425`）。
+/// `plugin:remove` —— 内置实例不许删（旧实现 `:422-425`）。
 ///
 /// 参数是**裸字符串 id**，不是 `{ id }`。worker 的 `ReadId` 两种都认，
 /// 但这里必须原样透传 —— 包成 `{value:...}` 就会被当成无效 id（T-151 的坑）。

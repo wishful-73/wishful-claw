@@ -164,7 +164,7 @@ internal static partial class AnthropicMessagesProvider
         if (deltaType == "thinking_delta")
         {
             var thinking = JsonHelpers.GetString(delta, "thinking") ?? string.Empty;
-            // T-065（主仓 S-319）：空白 thinking 既不显示也不构成语义边界，放行会切断连续工具调用的折叠链。
+            // T-065（旧实现 S-319）：空白 thinking 既不显示也不构成语义边界，放行会切断连续工具调用的折叠链。
             if (!string.IsNullOrWhiteSpace(thinking))
             {
                 await AgentRuntimeTools.EmitAsync(

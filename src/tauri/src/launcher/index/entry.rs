@@ -73,7 +73,7 @@ impl AppEntry {
 
 /// 拼出拼音两种形态。非中文名字返回 `(None, None)`。
 ///
-/// 主仓 `app-scan.ts:43` 是同一口径：只有 `/[\u4e00-\u9fff]/` 命中的名字才算。
+/// 旧实现 `app-scan.ts:43` 是同一口径：只有 `/[\u4e00-\u9fff]/` 命中的名字才算。
 /// 纯英文名字算出来的「拼音」就是它自己，加进去只让 payload 变大。
 fn pinyin_variants(name: &str) -> (Option<String>, Option<String>) {
     if !name.chars().any(is_han) {
@@ -97,7 +97,7 @@ pub(super) fn is_han(ch: char) -> bool {
     matches!(ch, '\u{4e00}'..='\u{9fff}')
 }
 
-/// 词首 / camelCase 首字母，对齐主仓 `app-scan.ts:142` `computeInitials`。
+/// 词首 / camelCase 首字母，对齐旧实现 `app-scan.ts:142` `computeInitials`。
 ///
 /// 逐字符判边界（分隔符之后、或小写/汉字后紧跟大写），拼成 lowercase 串。
 /// `"Wishful Claw"` / `"wishfulClaw"` / `"WeChat"` 都得到 `"wc"`。
@@ -120,7 +120,7 @@ fn compute_initials(name: &str) -> String {
     initials.to_lowercase()
 }
 
-/// 去掉分隔符并小写，对齐主仓 `app-list.ts:100`
+/// 去掉分隔符并小写，对齐旧实现 `app-list.ts:100`
 /// （`name.replace(/[\s\-_.]+/g, '').toLowerCase()`）。
 fn compact_form(name: &str) -> String {
     name.chars()

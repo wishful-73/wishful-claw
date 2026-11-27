@@ -51,7 +51,7 @@ pub(super) async fn dispatch(
         // RPC，还会把 `unhandledChannels` 诊断计数顶起来，让真正没接的域被淹没。
         //
         // 所以这里显式接住、返回 null，**语义与 Electron 完全一致**（发了没人接）。
-        // 不删渲染层那条：那样会和主仓分叉，将来同步主仓时又要合回去。
+        // 不删渲染层那条：那样会和旧实现分叉，将来同步旧实现时又要合回去。
         "agent-runtime:sync" => return Ok(MpValue::Nil),
         // T-039：会话缓存驻留规模。诊断用，走显式映射而不是靠 guessing ——
         // 这条通道的用途就是「确认 static 字典有没有无限膨胀」，它自己不能是猜出来的。
@@ -211,7 +211,7 @@ pub(super) async fn dispatch(
         let result = call_worker_mp(&state.worker, "web/fetch", args).await;
         return Ok(json_to_mp(&normalize_web_fetch(result)));
     }
-    // 浏览器渲染抓取（T-096）：主仓开隐藏 BrowserWindow 载页再取 outerHTML，
+    // 浏览器渲染抓取（T-096）：旧实现开隐藏 BrowserWindow 载页再取 outerHTML，
     // 只服务 `renderMode: 'rendered'` 的两个引擎 —— 百度（`engines.ts:19-27`）
     // 与 GitHub（`:72-80`）。壳这边不起 webview，理由见 `fetch_rendered` 的注释。
     if channel == "web:fetch-rendered" {
@@ -242,7 +242,7 @@ pub(super) async fn dispatch(
         return result.map(|value| json_to_mp(&value));
     }
     // 剪贴板图片（T-074）：read 读本目录文件转 data URL，write 解码后写系统剪贴板。
-    // 两条都**永远返回 Ok + { error }**，跟主仓一致 —— 抛 Err 会让 msgpack 线上的
+    // 两条都**永远返回 Ok + { error }**，跟旧实现一致 —— 抛 Err 会让 msgpack 线上的
     // `result?.error` 拿到 undefined，错误被彻底吞掉。
     // 早于兜底 —— 否则会被猜成 `clipboard/read-image`，worker 没这个方法，
     // 表现是剪贴板窗口图片全成占位图标、复制图片静默失败。
@@ -250,7 +250,7 @@ pub(super) async fn dispatch(
         return result.map(|value| json_to_mp(&value));
     }
     // MCP 服务器清单（T-076）：**壳本地读** `{dataDir}/mcp-servers.json`。
-    // 主仓就是主进程直接读文件，不经 worker。早于兜底 —— 否则会猜成 `mcp/list`，
+    // 旧实现就是主进程直接读文件，不经 worker。早于兜底 —— 否则会猜成 `mcp/list`，
     // worker 零注册，表现是 MCP 面板永远「一个 server 都没配」，内置代码图谱也消失。
     if let Some(result) = crate::mcp::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));

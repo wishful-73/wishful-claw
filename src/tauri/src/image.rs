@@ -7,7 +7,7 @@
 //! 壳侧没有实现时，兜底逻辑会把它猜成 `image/persist-generated` 发给 worker ——
 //! worker 没这个方法，表现是**截图成功后图片消失**，界面上只剩一个破图标。
 //!
-//! ## 语义照抄主仓（`src/main/lib/image-persist.ts` + `misc-handlers.ts:299`）
+//! ## 语义照抄旧实现（`src/main/lib/image-persist.ts` + `misc-handlers.ts:299`）
 //!
 //! 三件事必须一致，否则「同一张截图在两个壳上落点不同」：
 //!
@@ -43,7 +43,7 @@ pub fn handle(state: &AppState, channel: &str, args: &MpValue) -> Option<Result<
 
 /// 主入口。
 ///
-/// **永远返回 `Ok`** —— 照主仓的写法，失败走 `{ error }` 字段而不是抛异常：
+/// **永远返回 `Ok`** —— 照旧实现的写法，失败走 `{ error }` 字段而不是抛异常：
 /// 截图链路里 `persisted?.mediaType` 之类的可选链到处都在，抛异常会让整条工具调用
 /// 变成硬错误，用户看到的是「截图失败」，实际只是落盘没成功。
 fn persist_generated(state: &AppState, args: &MpValue) -> JsonValue {
@@ -91,7 +91,7 @@ fn persist_generated(state: &AppState, args: &MpValue) -> JsonValue {
     })
 }
 
-/// 把一段**已经解码好的字节**按 §「语义照抄主仓」那三条规则落盘。
+/// 把一段**已经解码好的字节**按 §「语义照抄旧实现」那三条规则落盘。
 ///
 /// 给截图那条线用（`desktop::capture`）：那边手里是 PNG 字节，没有也不会先 base64
 /// 再解码 —— 桌面截图动辄几 MB，绕一圈纯属白做。文件名由调用方按内容哈希给，
@@ -239,7 +239,7 @@ fn next_file_name(media_type: &str) -> String {
 ///
 /// 与 Node 的 `path.isAbsolute` 有一处差异：Rust 在 Windows 上认为 `/foo` **不是**绝对路径
 /// （缺盘符），而 Node 认为是。这里补齐，否则 `/tmp/a.png` 会被拼到 baseDir 下面，
-/// 落点跟主仓不一致。
+/// 落点跟旧实现不一致。
 fn is_absolute(path: &str) -> bool {
     Path::new(path).is_absolute() || path.starts_with('/') || path.starts_with('\\')
 }
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(extension_for("image/webp"), ".webp");
         assert_eq!(extension_for("image/gif"), ".gif");
         assert_eq!(extension_for("image/bmp"), ".bmp");
-        // 未知一律 png —— 主仓 default 分支也是这个
+        // 未知一律 png —— 旧实现 default 分支也是这个
         assert_eq!(extension_for("image/png"), ".png");
         assert_eq!(extension_for("application/octet-stream"), ".png");
         assert_eq!(extension_for(""), ".png");
@@ -343,7 +343,7 @@ mod tests {
 
     /// 绝对路径不受 baseDir 影响。
     ///
-    /// 这条防的是「给了 D:/shot.png 却落到工作目录下」—— 主仓 `isAbsolute` 分支
+    /// 这条防的是「给了 D:/shot.png 却落到工作目录下」—— 旧实现 `isAbsolute` 分支
     /// 直接 `normalize`，不拼 base。
     #[test]
     fn absolute_target_ignores_base_dir() {

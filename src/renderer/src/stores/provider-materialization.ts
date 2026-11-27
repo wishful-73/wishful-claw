@@ -41,7 +41,7 @@ function clonePlain<T>(value: T): T {
 function protocolFieldsOf(preset: BuiltinProviderPreset): Partial<AIProvider> {
   return {
     ...(preset.authMode !== undefined ? { authMode: preset.authMode } : {}),
-    // T-298：恢复。T-213 跟随主仓 S-318 把这一行删了 —— 删掉的后果不是「少的是一份端点
+    // T-298：恢复。T-213 跟随旧实现 S-318 把这一行删了 —— 删掉的后果不是「少的是一份端点
     // 配置」，而是 `ProviderAuthPanel` 的 `isServerPollProvider` 判 `oauthConfig.flowType`，
     // 投影不带 oauthConfig ⇒ 判据恒 false ⇒ **授权页永远空列表**（恢复 preset 注册也救不回来）。
     ...(preset.oauthConfig ? { oauthConfig: clonePlain(preset.oauthConfig) } : {}),
@@ -256,7 +256,7 @@ export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliat
   return { providers }
 }
 
-// ── T-260（主仓 S-359）：挑选服务商 / 模型必须已启用 ──────────────────────
+// ── T-260（旧实现 S-359）：挑选服务商 / 模型必须已启用 ──────────────────────
 //
 // 病根是**判据分裂**：输入框横幅（`use-input-area-selectors`）本来就写着
 // `enabled && (免 key || 有 key)`，而 store 侧五处全不看 `enabled`。
@@ -277,7 +277,7 @@ export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliat
  * 本文件刻意不 import store 才能从纯 node 回归测试）。
  *
  * T-298：`authMode` 要按类型分派，不能一句话 `!== 'apiKey' → false`。
- * 原来那行是主仓 OAuth 已下架语境下的简化；本仓恢复 OAuth 后留着它，
+ * 原来那行是旧实现 OAuth 已下架语境下的简化；本仓恢复 OAuth 后留着它，
  * 后果是**登录成功也选不到** —— `pickActiveProvider` / `resolveActiveProvider`
  * 从这道闸跳过所有 OAuth 服务商，用户看到「已连接」但模型选择器里没有它。
  */

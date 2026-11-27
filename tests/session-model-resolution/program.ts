@@ -109,7 +109,7 @@ function resolve(session: Record<string, unknown> | null, globalProviderId = 'b'
 }
 
 // ── manual: a binding that no longer resolves must not strand the session ────
-// T-145（主仓 S-318 刀 3）：服务商被移除后（公开面剔除了 preset 的记录不进列表），
+// T-145（旧实现 S-318 刀 3）：服务商被移除后（公开面剔除了 preset 的记录不进列表），
 // 会话还绑着它。此前 manual 分支不做检查，直接返回 provider: undefined ——
 // 这条会话每次发消息都拿不到 provider，模型选择器只显示空名，且没有任何退路。
 {

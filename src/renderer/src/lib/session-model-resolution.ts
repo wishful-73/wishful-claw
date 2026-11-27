@@ -110,7 +110,7 @@ export function resolveSessionModelSelection({
       session.providerId,
       session.modelId
     )
-    // T-145（主仓 S-318 刀 3）：会话绑定的服务商可能已被移除（公开面剔除 preset 的记录不进列表）。
+    // T-145（旧实现 S-318 刀 3）：会话绑定的服务商可能已被移除（公开面剔除 preset 的记录不进列表）。
     // 不回落的话这条会话每次发消息都拿不到 provider，模型选择器也只显示空名。
     if (provider && model) {
       return {

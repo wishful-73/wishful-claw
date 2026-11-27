@@ -12,7 +12,7 @@
 //! ## 静默启动的告知也在这里（T-177）
 //!
 //! 窗口建出来是藏着的，用户双击图标后屏幕上什么都没发生 —— 与「启动失败」
-//! 在观感上无法区分。主仓 `main-window-visibility.ts::notifyHiddenStartup`
+//! 在观感上无法区分。旧实现 `main-window-visibility.ts::notifyHiddenStartup`
 //! 为此弹一条通知，文案也是同一句。
 
 use std::sync::Arc;
@@ -129,7 +129,7 @@ login_item::reconcile(app.handle(), hide_on_launch);
 // ── T-177：静默启动的告知 ──
 //
 // 窗口建出来是藏着的（见上面 `.visible(!hidden_start)`），用户双击图标后
-// 屏幕上什么都没发生 —— 与「启动失败」在观感上无法区分。主仓
+// 屏幕上什么都没发生 —— 与「启动失败」在观感上无法区分。旧实现
 // `main-window-visibility.ts::notifyHiddenStartup` 为此弹一条通知，
 // 文案也是同一句。
 if hidden_start {

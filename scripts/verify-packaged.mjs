@@ -32,7 +32,7 @@
  * 前置：先 `node scripts/build-tauri.mjs --skip-worker` 出产物。
  *
  * 侧效应：探针会往 `~/.wishful-claw` 写测试数据（那是本仓打包版的正式库，
- * 不是主仓 `.wishful-claw`）。dev 壳可以同时开着，两边库互不相干。
+ * 不是旧实现 `.wishful-claw`）。dev 壳可以同时开着，两边库互不相干。
  * 写入组（--full）会真的装 Skill、建定时任务、发消息，跑完自行清理；
  * 中途崩了可能留残留，需要时手工删。
  */

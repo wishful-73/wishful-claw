@@ -24,7 +24,7 @@ use super::registry::{read_plugin_id, PluginViews, PluginViewStatus};
 
 /// 列出当前打开的插件视图。
 ///
-/// 返回**裸数组**，与主仓 `listPluginViews(): PluginViewStatus[]` 一致。
+/// 返回**裸数组**，与旧实现 `listPluginViews(): PluginViewStatus[]` 一致。
 pub(super) fn list(app: &tauri::AppHandle, state: &AppState) -> Result<JsonValue, String> {
     let rows: Vec<JsonValue> = state
         .plugin_views
@@ -35,7 +35,7 @@ pub(super) fn list(app: &tauri::AppHandle, state: &AppState) -> Result<JsonValue
     Ok(JsonValue::Array(rows))
 }
 
-/// 查询单个插件视图状态。不存在返回 `null`（主仓 `?? null`）。
+/// 查询单个插件视图状态。不存在返回 `null`（旧实现 `?? null`）。
 pub(super) fn status(
     app: &tauri::AppHandle,
     state: &AppState,
@@ -53,7 +53,7 @@ pub(super) fn status(
 
 /// 关闭指定插件视图。
 ///
-/// **窗口不存在时返回 `{success:true}`**，与主仓 `closePluginView` 一致：
+/// **窗口不存在时返回 `{success:true}`**，与旧实现 `closePluginView` 一致：
 /// 关一个已经不在的东西本来就是成功，报错只会让调用方多写一段无意义的分支。
 ///
 /// 这里主动从注册表删，不等 `Destroyed` 事件：`close()` 是**请求**关闭，用户可能
@@ -132,7 +132,7 @@ pub(super) async fn open(
         })();
         if revived {
             // 复用的是已有窗口 ⇒ 内容仍是**原来那个 view**。点同插件的另一个 view
-            // 时行为与主仓一致（注册表键是 pluginId），但必须留痕：否则用户以为
+            // 时行为与旧实现一致（注册表键是 pluginId），但必须留痕：否则用户以为
             // 点了没反应。真要做到「一个插件多视图并存」是独立需求，不在本轮。
             if let Some(existing) = state.plugin_views.view_id_of(&plugin_id) {
                 if existing != view_id {
@@ -151,7 +151,7 @@ pub(super) async fn open(
     }
 
     // id 是拼目录/分区名的一部分，必须先校验。不合法直接拒，**不许兜底拼字符串**
-    // —— 与主仓 `pluginPartitionName` 返回 null 的处理方式一致。
+    // —— 与旧实现 `pluginPartitionName` 返回 null 的处理方式一致。
     if !is_valid_extension_id(&plugin_id) {
         return Ok(json!({ "success": false, "error": "invalid pluginId" }));
     }

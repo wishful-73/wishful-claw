@@ -38,8 +38,8 @@ const root = join(here, '..', '..')
 /**
  * `--json` 时把报告静默，末尾只吐一份结构化结果。
  *
- * 用法注释里早就写了 `[--json]`，但一直没实现 —— 下游工具（`ipc-main-coverage.mjs`）
- * 于是没法消费本脚本的结论，只能复制一遍扫描逻辑，两份判据必然漂移。
+ * 用法注释里早就写了 `[--json]`，但一直没实现 —— 下游工具于是没法消费本脚本的
+ * 结论，只能复制一遍扫描逻辑，两份判据必然漂移。
  * 不加参数时行为与以前**逐字一致**。
  */
 const JSON_MODE = process.argv.includes('--json')
@@ -226,9 +226,9 @@ for (const { rel, source } of rendererFiles) {
 // `channels.ts` 里，无从反查。硬凑会引入一堆假阳性 —— 宁可把结论标成「未见痕迹」。
 //
 // 反过来，`:` → `/` 也不能无条件换形：`plugin:exec` 对应 worker 的
-// `plugin/exec`，但 `mcp:list` 在 worker 里根本没有（主仓主进程直接读文件）。
+// `plugin/exec`，但 `mcp:list` 在 worker 里根本没有（旧实现主进程直接读文件）。
 //
-// T-236 §八：这两个变量原来叫 `mainFiles` / `mainLiterals`，输出文案写「主仓侧」，
+// T-236 §八：这两个变量原来叫 `mainFiles` / `mainLiterals`，输出文案写「旧实现侧」，
 // 但它们扫的一直是**本仓** `src/host`。名字骗了三个月的排期，改成 `host*`。
 const hostFiles = walk(join(root, 'src/host'), ['.ts', '.tsx'])
 const hostSrc = hostFiles.map((f) => readFileSync(f, 'utf8')).join('\n')
@@ -249,7 +249,7 @@ for (const m of runtimeSrc.matchAll(/"([a-z][a-z0-9-]*\/[a-zA-Z0-9:/_.*-]+)"/g))
  *
  * `host` = `src/host` 下的 `.ts`（渠道运行时 + IPC handler）里有字面量；
  * `worker` = `src/runtime` 下的 `.cs` 注册了对应的 `ns/sub` 方法名。
- * **两者都不是「主仓有」** —— 主仓有没有是另一套量具（`main-repo-parity.mjs`）。
+ * 两者都不是「整个宿主都实现了」：宿主另有 Rust 壳侧一面，一条 channel 可能只在壳里接线。
  */
 function hostSideTrace(ch) {
   if (hostLiterals.has(ch)) return 'host'
@@ -293,7 +293,7 @@ if (withoutTrace.length > 0) {
   log('\n--- 本仓宿主侧未见痕迹 ---')
   log('渲染层在调，但 src/host 与 src/runtime 都没有这个功能。照着补等于自创语义，')
   log('先把整条链路（谁维护状态、谁响应）设计出来再说。')
-  log('（**这一栏不代表主仓没有** —— 主仓对账走 main-repo-parity.mjs，T-236）')
+  log('（**这一栏不代表壳里也没有** —— 壳侧接线不在本量具的分母里，T-236）')
   for (const { channel, sites } of withoutTrace) {
     log(`  ${channel.padEnd(34)} ${String(sites.length).padStart(2)} 处  ${sites[0]}`)
   }

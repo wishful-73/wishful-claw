@@ -64,12 +64,12 @@ export type SshConnectionPatch = Partial<Omit<SshConnectionInput, 'id'>> & {
 
 // ── Secret codec ──
 //
-// 主仓在 Electron 主进程里用 `safeStorage`（Windows 下即 DPAPI）加密。
+// 旧实现在 Electron 主进程里用 `safeStorage`（Windows 下即 DPAPI）加密。
 // 本仓没有 Electron，也刻意不为此引 native 依赖（sidecar 是打包后的单文件
 // `runtime.mjs`，native 模块要跟着 rebuild，代价远大于收益）。
 //
-// 现状：**只做 base64 混淆，不是加密**。安全等级等同主仓
-// 「OS 加密不可用」时的降级路径（`v1:plain:`），至少格式一致 —— 从主仓
+// 现状：**只做 base64 混淆，不是加密**。安全等级等同旧实现
+// 「OS 加密不可用」时的降级路径（`v1:plain:`），至少格式一致 —— 从旧实现
 // 迁过来的库能直接读，反向也读得懂。
 //
 // 已知欠缺，挂账（T-181 文档 §七）：若要真加密，最低成本是走 C# worker
@@ -93,10 +93,10 @@ function encodeSecret(plain: string): string {
 function decodeSecret(stored: string | null): string | null {
   if (!stored) return null
   if (stored.startsWith(SECRET_SAFE_PREFIX)) {
-    // 主仓加密过的记录本仓解不了（没有 DPAPI 密钥容器）。返回 null 而不是抛：
+    // 旧实现加密过的记录本仓解不了（没有 DPAPI 密钥容器）。返回 null 而不是抛：
     // 列表页照常显示，只在真正建连时给出「密码缺失」，用户重填即可。
     console.warn(
-      '[SSH Repository] 该记录用主仓 safeStorage 加密过，本壳无法解密；请在编辑页重填密码'
+      '[SSH Repository] 该记录用旧实现 safeStorage 加密过，本壳无法解密；请在编辑页重填密码'
     )
     return null
   }

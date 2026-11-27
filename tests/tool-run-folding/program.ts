@@ -309,7 +309,7 @@ test('普通成功的 run 也不 pin（回归：别把 force 判据改松）', (
   assert.equal(pinsOutOfCollapsedRun(outline, 't1', 'compact'), false)
 })
 
-// ── 判据 8：T-065 空白思考不打断工具链（主仓 S-319） ──
+// ── 判据 8：T-065 空白思考不打断工具链（旧实现 S-319） ──
 
 /**
  * 现场：模型在「本轮不需要思考」时返回的 reasoning_content 是纯空格，不是空串。
@@ -364,7 +364,7 @@ test('老格式 fallback：空白 thinking 同样不建块，明文照旧', () =
   assert.equal(countThinking(withText as ContentBlock[]), 1)
 })
 
-// ── 判据 9：T-065 封口判据（主仓 S-315） ──
+// ── 判据 9：T-065 封口判据（旧实现 S-315） ──
 
 test('连调三个工具：未封口期间 compact 档保持展开，只开合一次（T-065）', () => {
   // 只喂工具块、没有后续内容，且非流式 ⇒ 尾部兜底 closePendingRun(!isStreaming) = true。

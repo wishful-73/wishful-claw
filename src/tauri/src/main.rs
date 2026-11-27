@@ -1,7 +1,7 @@
 // WishfulClaw Tauri 2 壳 —— 真实应用入口。
 //
 // 与 experiments/tauri-shell 的区别：那个是验证样张，只放测试页；
-// 这个加载主仓真实的 React 前端，并把 window.api 桥到同一个 C# worker。
+// 这个加载旧实现真实的 React 前端，并把 window.api 桥到同一个 C# worker。
 //
 // 启动顺序：`startup::prepare`（身份与环境）→ `boot_worker`（单实例锁 + worker）
 // → `boot_window`（主窗口 + 托盘）→ `boot_services`（后台服务）。

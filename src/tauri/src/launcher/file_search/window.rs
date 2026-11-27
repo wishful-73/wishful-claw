@@ -1,6 +1,6 @@
 //! 文件搜索窗口（T-176 step2）。
 //!
-//! 对应主仓 `src/main/quick-launcher/file-search.ts:200-278` 的窗口部分。
+//! 对应旧实现 `src/main/quick-launcher/file-search.ts:200-278` 的窗口部分。
 //!
 //! ## 与启动器浮窗（[`crate::launcher::window`]）是**两种东西**
 //!
@@ -12,7 +12,7 @@
 //! | 置顶 | 是 | **否**（它要看文件，不是抢焦点打字） |
 //! | 失焦 | 隐藏 | **不隐藏**（用户要滚列表、连开好几个文件） |
 //!
-//! 这五条一条都不能照抄启动器 —— 主仓渲染层的注释写得很直白：
+//! 这五条一条都不能照抄启动器 —— 旧实现渲染层的注释写得很直白：
 //! 「原窗是搜应用的窄条，塞不下带路径/大小/时间的文件列表」（`file-search/main.tsx:5`）。
 //!
 //! ## 关闭语义
@@ -30,7 +30,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 /// 表现为「从启动器带过来的关键词丢了」。
 pub const WINDOW_LABEL: &str = "file-search";
 
-/// 默认尺寸（主仓 `file-search.ts:203` 同值）。
+/// 默认尺寸（旧实现 `file-search.ts:203` 同值）。
 const DEFAULT_WIDTH: f64 = 960.0;
 const DEFAULT_HEIGHT: f64 = 640.0;
 

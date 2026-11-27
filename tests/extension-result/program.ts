@@ -1,5 +1,5 @@
 /*
- * T-141（主仓 S-305）回归：插件卡片渲染通道的解析总闸。
+ * T-141（旧实现 S-305）回归：插件卡片渲染通道的解析总闸。
  *
  * 病根：`parseExtensionToolResult` 曾是 `return null` 空桩，而 C# 侧
  * `ExtensionHttpToolExecutor.Http.cs:90 EncodeExtensionToolResult` 一直在产出

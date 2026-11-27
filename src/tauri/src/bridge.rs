@@ -109,7 +109,7 @@ pub struct AppState {
     pub clipboard: Arc<crate::clipboard_history::Store>,
     /// 「剪贴板面板打开前，前台是哪个窗口」（T-333）。
     ///
-    /// 主仓叫 `previousForegroundWindow` / `previousFocusWindow`，靠 Electron 的
+    /// 旧实现叫 `previousForegroundWindow` / `previousFocusWindow`，靠 Electron 的
     /// `getForegroundWindow()` 拿。壳侧没有那套东西，所以自己在**显示面板之前**
     /// `GetForegroundWindow()` 存一份。
     ///

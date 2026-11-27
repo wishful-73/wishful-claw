@@ -11,7 +11,7 @@ use rmpv::Value as Mp;
 
 /// 裸字符串与 `{pluginId}` 两种形态都要认，且都 lowercase。
 ///
-/// 主仓 `readPluginId` 两种都收，理由写在 `binary-ipc` 那边：不同调用形态的
+/// 旧实现 `readPluginId` 两种都收，理由写在 `binary-ipc` 那边：不同调用形态的
 /// 编码不完全一致，只认一种必然漏掉一半。
 #[test]
 fn read_plugin_id_accepts_both_wire_shapes() {
@@ -22,7 +22,7 @@ fn read_plugin_id_accepts_both_wire_shapes() {
     );
 }
 
-/// `{id}` 也要认 —— 主仓 `args?.pluginId ?? args?.id`。
+/// `{id}` 也要认 —— 旧实现 `args?.pluginId ?? args?.id`。
 #[test]
 fn read_plugin_id_accepts_short_key() {
     assert_eq!(
@@ -66,7 +66,7 @@ fn read_plugin_id_returns_empty_for_foreign_shapes() {
 
 // ───────────────────────── 返回形状 ─────────────────────────
 
-/// JSON 字段名必须与主仓 `PluginViewStatus` 对齐（camelCase）。
+/// JSON 字段名必须与旧实现 `PluginViewStatus` 对齐（camelCase）。
 ///
 /// 渲染层按字段名取值，写成 snake_case 不报错、只是拿到 `undefined` ——
 /// 这正是本仓反复踩的「静默失败」那一类。
@@ -111,7 +111,7 @@ fn status_pid_is_explicit_null() {
 
 /// `crashed` 恒 false，但要出现在返回里。
 ///
-/// 主仓渲染层按这个字段决定要不要标红入口，缺字段会让 `result.crashed` 变成
+/// 旧实现渲染层按这个字段决定要不要标红入口，缺字段会让 `result.crashed` 变成
 /// `undefined`，条件判断跟着走偏。
 #[test]
 fn status_reports_crashed_false() {

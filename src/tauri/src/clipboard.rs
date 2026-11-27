@@ -10,10 +10,10 @@
 //! worker 没有这个方法，表现是：剪贴板窗口里所有图片条目只剩占位图标，
 //! 点「复制图片」静默失败（`writeBase64ImageToClipboard` 只在拿到 `error` 时才抛）。
 //!
-//! ## 语义照抄主仓（`src/main/clipboard-enhancer.ts:426/444`）
+//! ## 语义照抄旧实现（`src/main/clipboard-enhancer.ts:426/444`）
 //!
 //! 1. **read**：只接受 `clipboard-images` 目录下的**纯文件名** ——
-//!    主仓用 `file !== basename(file)` 挡路径穿越，这里等价地拒绝两种分隔符与盘符冒号。
+//!    旧实现用 `file !== basename(file)` 挡路径穿越，这里等价地拒绝两种分隔符与盘符冒号。
 //!    成功返回 `{ dataUrl: 'data:image/png;base64,...' }`，失败返回 `{ error }`。
 //! 2. **write**：容错接受整个 data URL（按第一个 `,` 切），空数据报 `Missing image data`，
 //!    解不出图报 `Unsupported image data`，成功返回 `{}`。
@@ -23,7 +23,7 @@
 //! 图片那半边（`read-image` / `write-image` / RGBA 解码）搬到了 `clipboard_image`，
 //! 这里只管**通道分发**与**面板/回填动作**。拆的是纯函数与副作用，行为没变。
 //!
-//! **图片通道都永远返回 `Ok`** —— 照主仓的写法，失败走 `{ error }` 字段。
+//! **图片通道都永远返回 `Ok`** —— 照旧实现的写法，失败走 `{ error }` 字段。
 //! 抛 Err 会让 msgpack 线上返回「编码过的 error」，调用方 `result?.error` 拿到 undefined，
 //! 错误就被彻底吞掉。
 
@@ -74,7 +74,7 @@ pub async fn handle(
             // 配置变了要立刻落盘 —— 用户改完设置就关掉面板，等 30 秒定时刷
             // 会丢；而且 `enabled` 关掉后捕获线程要马上停。
             state.clipboard.flush(data_dir);
-            // **键位或开关变了要重注册**（主仓 `clipboard-enhancer.ts:510-516` 同款）：
+            // **键位或开关变了要重注册**（旧实现 `clipboard-enhancer.ts:510-516` 同款）：
             // 只存配置不重注册的话，用户在设置面板里把快捷键从 A 改成 B，
             // 按 B 没反应、按 A 还能用 —— 看着像设置没保存。
             //
@@ -125,16 +125,16 @@ fn raw_id(args: &MpValue) -> String {
 ///
 /// 返回 `boolean`（`main.tsx:149` 拿它判断成败）。
 ///
-/// ## 与主仓的对应（T-333）
+/// ## 与旧实现的对应（T-333）
 ///
-/// 主仓 `clipboard-enhancer.ts:388-421`：写剪贴板 → 提条目到顶 → `hide()` →
+/// 旧实现 `clipboard-enhancer.ts:388-421`：写剪贴板 → 提条目到顶 → `hide()` →
 /// `pasteToForegroundWindow(targetWindow, targetFocus, true, clearMenu)`。
 /// 本仓之前少了最后一步（当时壳侧没有前景窗口追踪，注释见 git 历史）。
 /// 现在 `clipboard_window.rs::remember_previous_window` 补上了那个前提，
-/// 所以这条链路可以对齐主仓。
+/// 所以这条链路可以对齐旧实现。
 ///
 /// **抄错窗口的代价比不粘大得多**，因此 `paste_to_previous_window` 每一关都
-/// 验不过就不发按键（见它的注释）。这里的返回值语义保持与主仓一致：
+/// 验不过就不发按键（见它的注释）。这里的返回值语义保持与旧实现一致：
 /// 只要剪贴板写成功就算成功，回填是尽力而为。
 async fn copy_entry(app: &tauri::AppHandle, state: &AppState, args: &MpValue) -> JsonValue {
     let id = map_str(args, "id")
@@ -173,7 +173,7 @@ async fn copy_entry(app: &tauri::AppHandle, state: &AppState, args: &MpValue) ->
         let target = state
             .clipboard_prev_window
             .swap(0, std::sync::atomic::Ordering::SeqCst);
-        // 顺序照主仓 `clipboard-enhancer.ts:419-420`：**先 hide 再回填**。
+        // 顺序照旧实现 `clipboard-enhancer.ts:419-420`：**先 hide 再回填**。
         // 面板还占着前台的话 `SetForegroundWindow` 会跟它抢，而且用户看到的
         // 会是「内容粘进去了但面板还盖在上面」。
         crate::clipboard_window::hide(app);
@@ -200,7 +200,7 @@ async fn copy_entry(app: &tauri::AppHandle, state: &AppState, args: &MpValue) ->
 /// 4. `SetForegroundWindow` 后**复查前台**确实变了 —— 前台锁会让它静默失败，
 ///    此时发 `Ctrl+V` 就是把内容打进**当时真正在前台的那个窗口**。
 ///
-/// 第 4 条是主仓没有的（Electron 侧 `pasteToForegroundWindow` 只等一小段就发）。
+/// 第 4 条是旧实现没有的（Electron 侧 `pasteToForegroundWindow` 只等一小段就发）。
 /// 这里多验一次：宁可多按一次 Ctrl+V，也不能往错窗口里打字。
 fn paste_to_previous_window(target: isize) {
     use windows::Win32::Foundation::HWND;
@@ -225,7 +225,7 @@ fn paste_to_previous_window(target: isize) {
         // 返回 `FALSE` 不直接退 —— 有的窗口会延迟切成功，下面还要复查；
         // 但 `BOOL` 必须消费掉，这是 warning-free 与「真知道失败」的区别。
         let switched = SetForegroundWindow(hwnd).as_bool();
-        // 给系统一点时间真的切过去；这一步照抄主仓 `pasteToForegroundWindow`
+        // 给系统一点时间真的切过去；这一步照抄旧实现 `pasteToForegroundWindow`
         // 的等待节奏，太短会让复核立刻失败、太长则面板消失后手感发粘。
         std::thread::sleep(std::time::Duration::from_millis(120));
         // 闸 4b：**复查**前台真的是目标窗口才发按键。

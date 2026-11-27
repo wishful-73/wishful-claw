@@ -11,7 +11,6 @@
     "check:file-size:list": "node scripts/check-file-size.mjs --list",
     "check:provider-parity": "node scripts/check-provider-parity.mjs",
     "check:script-tracking": "node scripts/check-script-tracking.mjs",
-    "audit:api": "node scripts/probes/api-contract-audit.mjs",
     "dev:full": "node scripts/dev-tauri.mjs",
     "dev:stop": "node scripts/stop-dev.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",
@@ -159,9 +158,6 @@
     "clean:target:apply": "node scripts/clean-cargo-junk.mjs --apply",
     "test:clean-target": "esbuild tests/clean-cargo-junk/program.ts --bundle --platform=node --format=cjs --outfile=tests/clean-cargo-junk/out/program.cjs && node tests/clean-cargo-junk/out/program.cjs",
     "check:exe-lock": "node scripts/check-exe-lock.mjs",
-    "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs",
-    "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs",
-    "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs",
     "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs"
   },
   "dependencies": {

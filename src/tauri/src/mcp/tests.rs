@@ -29,7 +29,7 @@
 
     #[test]
     fn engine_missing_still_filters_override_record() {
-        // 这是主仓注释点名的坑：引擎没装时 builtins 为空、builtin_ids 为空集合，
+        // 这是旧实现注释点名的坑：引擎没装时 builtins 为空、builtin_ids 为空集合，
         // 只靠集合过滤会让那条 override 记录漏成「用户自建 server」。
         let merged = merge_servers(&[override_record(true), user_server("a")], None);
         let ids: Vec<&str> = merged

@@ -3,10 +3,10 @@
 //! ## 范围
 //!
 //! 只补**需要壳动手**的两条。其余 `extension:*` 通道（list / install / update / remove /
-//! read-asset / storage-*）主仓都是纯转发给 worker，本仓的 `THIN_FORWARDERS` 或兜底
+//! read-asset / storage-*）旧实现都是纯转发给 worker，本仓的 `THIN_FORWARDERS` 或兜底
 //! 猜测已经能吃下，不属于缺口。
 //!
-//! | channel | 主仓落点 | 为什么壳必须自己做 |
+//! | channel | 旧实现落点 | 为什么壳必须自己做 |
 //! | --- | --- | --- |
 //! | `extension:open-folder` | `extension-handlers.ts:127` | 先问 worker 要路径，再 `shell.openPath` —— 后半截是壳的能力 |
 //! | `extension:aggregate-info` | `extension-handlers.ts:105` | 要读 `extension.json` 与 `extensions-sync.json` 两个文件，worker 没有等价方法 |
@@ -14,7 +14,7 @@
 //! ## 参数形状的一个坑
 //!
 //! 这两条在渲染层传的是**裸字符串 id**（`extension-store.ts:129` / `:173` 都是
-//! `invoke(IPC.EXTENSION_*， id)`），而主仓 handler 的签名写成 `string | { id?: string }`
+//! `invoke(IPC.EXTENSION_*， id)`），而旧实现 handler 的签名写成 `string | { id?: string }`
 //! 两种都收。壳这边必须同样两种都收 —— 只认对象的话，界面上点「打开文件夹」会拿到
 //! 「缺少 id」，而代码看起来完全正常。
 
@@ -102,7 +102,7 @@ fn map_open_outcome(opened: Result<JsonValue, String>) -> JsonValue {
 /// ```
 ///
 /// 失败（插件不存在、manifest 读不出来）**不报错**，返回 `declared: 0, synced: null`
-/// —— 主仓那段也是这个策略：这个调用是界面上「详情」面板的补充信息，
+/// —— 旧实现那段也是这个策略：这个调用是界面上「详情」面板的补充信息，
 /// 它失败不该让整个面板弹红条。
 async fn aggregate_info(state: &AppState, args: &MpValue) -> Result<JsonValue, String> {
     let empty = json!({ "declared": { "mcpServers": 0 }, "synced": JsonValue::Null });
@@ -143,7 +143,7 @@ async fn aggregate_info(state: &AppState, args: &MpValue) -> Result<JsonValue, S
 
 /// 数一下 `extension.json` 里声明了几个 MCP server。
 ///
-/// 只数 `mcpServers` 对象的键数，**不解析具体内容** —— 主仓那段
+/// 只数 `mcpServers` 对象的键数，**不解析具体内容** —— 旧实现那段
 /// （`extension-plugin-sync.ts:readRawManifest` + `Object.keys(...).length`）也只做这件事。
 /// 解析器只要求 `id` 是字符串，其余字段一律不校验：manifest 的完整校验在 worker 侧。
 fn count_declared_mcp_servers(manifest_path: &Path) -> usize {
@@ -201,7 +201,7 @@ fn read_sync_record(sync_path: &Path, id: &str) -> JsonValue {
 
 /// 取插件 id：裸字符串与 `{ id }` 两种形态都收。
 ///
-/// 渲染层两条调用都是**裸字符串**（`invoke(channel, id)`），但主仓签名允许对象形式，
+/// 渲染层两条调用都是**裸字符串**（`invoke(channel, id)`），但旧实现签名允许对象形式，
 /// 这里两种都兜住。空串 / 全空白一律当缺失 —— 拿空 id 去问 worker 只会拿到一个
 /// 含糊的「找不到」。
 fn extension_id(args: &MpValue) -> Option<String> {
@@ -296,7 +296,7 @@ mod tests {
 
     /// 文件不存在 / 内容损坏 / 缺 id ⇒ 一律 0。
     ///
-    /// 缺 id 也算 0 这条与主仓一致（`readRawManifest` 要求 `typeof parsed.id === 'string'`）：
+    /// 缺 id 也算 0 这条与旧实现一致（`readRawManifest` 要求 `typeof parsed.id === 'string'`）：
     /// 一份没有 id 的清单不是本插件的清单，不能拿它的 mcpServers 去显示。
     #[test]
     fn unreadable_or_invalid_manifest_counts_zero() {
@@ -370,7 +370,7 @@ mod tests {
 
     /// 记录里 `mcpServerIds` 混了非字符串 ⇒ 只取字符串部分，不整体丢弃。
     ///
-    /// 这是「宁可少显示一个，也别整块空白」的选择；主仓直接 spread 数组也会保留
+    /// 这是「宁可少显示一个，也别整块空白」的选择；旧实现直接 spread 数组也会保留
     /// 垃圾值，但前端只拿它做长度/包含判断，过滤更安全。
     #[test]
     fn non_string_server_ids_are_filtered() {

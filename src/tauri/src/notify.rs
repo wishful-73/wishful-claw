@@ -10,7 +10,7 @@
 //!    那条分支，直接回错误。
 //!
 //! 两处必须走同一份实现，否则会出现「渲染端弹窗正常、agent 跑完不弹」这种半瘸状态。
-//! 主仓也是同一个思路：`misc-handlers.ts:30` 与 `native-agent-runtime.ts:204` 各自
+//! 旧实现也是同一个思路：`misc-handlers.ts:30` 与 `native-agent-runtime.ts:204` 各自
 //! 处理一个入口，但都落到 Electron 的 `new Notification(...)`。
 //!
 //! ## 为什么不用 `{success:true}` 糊过去

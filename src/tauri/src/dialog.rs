@@ -96,7 +96,7 @@ pub fn handle(
         // 图片超过 `fs:read-file-binary` 的体积上限时，先把原文件复制到用户选的位置，
         // 比把整张图塞进 IPC 更省内存。
         //
-        // **主仓没有这条的 handler**（`src/main` 零命中，只有渲染层声明），
+        // **旧实现没有这条的 handler**（`src/main` 零命中，只有渲染层声明），
         // 所以渲染层拿到 null 就回落到 base64 —— 即大图这条路一直是断的。
         "fs:download-file-copy" => Some(download_file_copy(app, args)),
 

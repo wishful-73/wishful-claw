@@ -73,7 +73,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     # T-374：解析 `.lnk` 的目标（`IShellLinkW` + `IPersistFile`）要 COM。
     # 快捷方式的图标由 shell 自己叠了个箭头小角标，只有拿到目标本身去取图标
-    # 才能与主仓一致。缺这个 feature `CoCreateInstance` 整条不编译。
+    # 才能与旧实现一致。缺这个 feature `CoCreateInstance` 整条不编译。
     "Win32_System_Com",
 ] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
@@ -127,13 +127,13 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 sha2 = "0.10"
 # T-175：快捷启动的拼音匹配。
 #
-# 主仓用的是 npm 的 `pinyin-pro`（`app-scan.ts:11`、`app-list.ts:11`），它给
+# 旧实现用的是 npm 的 `pinyin-pro`（`app-scan.ts:11`、`app-list.ts:11`），它给
 # 「微信 → weixin / wx」。壳侧原来完全没有这个能力，只能命中英文名 —— 中文应用的
 # 拼音搜索是启动器的主要用法，缺了等于一半搜不到。
 #
 # 选 `pinyin`（mozillazg/rust-pinyin）而不是 `pinyin-pro` 等价物：它把拼音表编进
 # 二进制、零运行期依赖，`plain` 特性直接给「无调全拼」和「首字母」两种形态，
-# 正好对应主仓的 `pinyinFull` / `pinyinInitials` 两个字段。
+# 正好对应旧实现的 `pinyinFull` / `pinyinInitials` 两个字段。
 pinyin = "0.11"
 
 [profile.release]

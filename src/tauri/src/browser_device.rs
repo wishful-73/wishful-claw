@@ -9,7 +9,7 @@
 //! 所以宽度/高度/DPR/是否 mobile 这几项壳得自己知道。
 //!
 //! 另一条路是让渲染层把算好的视口塞进 `browser:set-device` 的载荷，
-//! 但那要动主仓同源的 `apply-browser-device.ts`，多一处偏离。预设表是本仓
+//! 但那要动旧实现同源的 `apply-browser-device.ts`，多一处偏离。预设表是本仓
 //! 可以独立持有的稳定常量，复制一份更省事。
 //!
 //! ## 两边怎么保证不漂
@@ -55,7 +55,7 @@ impl Viewport {
     /// `screen.*`，`window.screen.width` 在仿真下报桌面分辨率 —— 站点用它做
     /// 「是不是手机」判断时会判错，然后就走了桌面布局。
     ///
-    /// `scale: 1` 显式声明「内容不缩放」，与主仓 Electron 的
+    /// `scale: 1` 显式声明「内容不缩放」，与旧实现 Electron 的
     /// `enableDeviceEmulation` 对齐（`misc-handlers.ts:249` 传的就是 `scale: 1`）。
     /// CDP 不给 `scale` 时缺省也是 1，这里写出来是为了让两边参数逐项对得上，
     /// 排查时不用猜壳和主进程差在哪。
@@ -143,7 +143,7 @@ pub fn resolve(mode: &str, custom_width: Option<f64>, custom_height: Option<f64>
             device_scale_factor: CUSTOM_DEVICE_SCALE_FACTOR,
             mobile: true,
         }),
-        // `pc` 与任何未知值都按「不仿真」处理。主仓 TS 的 `default: null`
+        // `pc` 与任何未知值都按「不仿真」处理。旧实现 TS 的 `default: null`
         // 也是这个行为：宁可回到桌面形态，也不要留一个半死的仿真状态。
         _ => None,
     }
@@ -165,7 +165,7 @@ pub fn success_payload(mode: &str, viewport: Option<&Viewport>) -> JsonValue {
     json!({ "success": true, "mode": mode, "viewport": viewport_json })
 }
 
-/// 失败返回值。形状与主仓 `misc-handlers.ts` 的 catch 分支一致。
+/// 失败返回值。形状与旧实现 `misc-handlers.ts` 的 catch 分支一致。
 pub fn failure_payload(error: &str) -> JsonValue {
     json!({ "success": false, "error": error })
 }
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(parsed["height"], json!(915));
         assert_eq!(parsed["deviceScaleFactor"], json!(2.625));
         assert_eq!(parsed["mobile"], json!(true));
-        // `scale: 1` 与主仓 `enableDeviceEmulation` 对齐，字段缺了就是两边参数漂了
+        // `scale: 1` 与旧实现 `enableDeviceEmulation` 对齐，字段缺了就是两边参数漂了
         assert_eq!(parsed["scale"], json!(1));
         // 屏幕尺寸跟视口同值，否则 `window.screen.width` 露桌面分辨率
         assert_eq!(parsed["screenWidth"], json!(412));

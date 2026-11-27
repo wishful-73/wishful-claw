@@ -4,7 +4,7 @@
 /*
  * Tauri 壳的 window.api / window.electron 注入层。
  *
- * 目标：让主仓 src/renderer 的前端**一行不用改**。
+ * 目标：让旧实现 src/renderer 的前端**一行不用改**。
  * 形状严格对齐 src/preload/index.ts（Electron 那边 contextBridge 暴露的对象）。
  *
  * 传输方式与 Electron 不同：
@@ -424,11 +424,11 @@
     /**
      * 抓一张远程图片的字节，返回 base64（T-208）。
      *
-     * ## 这个方法是补主仓的死声明
+     * ## 这个方法是补旧实现的死声明
      *
-     * `components/chat/ImagePreview.tsx:206` 预览网络图片时调它，但主仓
+     * `components/chat/ImagePreview.tsx:206` 预览网络图片时调它，但旧实现
      * `src/preload/index.ts` 的 `api` 对象里从来没有这个成员，`src/main` 也没有
-     * handler —— 只有 `preload/index.d.ts` 一行类型声明。主仓 Electron 版里
+     * handler —— 只有 `preload/index.d.ts` 一行类型声明。旧实现 Electron 版里
      * 这条路径一直是 `TypeError: not a function`。
      *
      * 壳侧新增 `image:fetch-base64`（`tauri/src/image_fetch.rs`）：抓字节 →
@@ -1308,7 +1308,7 @@
           this.__emit('new-window', payload)
           // Electron 侧 `new-window` 的处理是「用户点了链接 → 同一个面板里跳」。
           // 壳在 Rust 侧已经 `Allow` 了默认新窗，这里再显式导航一次，
-          // 保证行为与主仓一致（不弹第二个窗口）。
+          // 保证行为与旧实现一致（不弹第二个窗口）。
           if (payload.url) this.__navigate(payload.url)
           break
         default:

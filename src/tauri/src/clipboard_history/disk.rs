@@ -1,6 +1,6 @@
 //! 落盘与序列化：`clipboard-history.json` / `clipboard-config.json` 的读写。
 //!
-//! 容错口径全部照主仓：文件缺失 / 不是 JSON → 回默认；单条坏了 → **只跳过那一条**，
+//! 容错口径全部照旧实现：文件缺失 / 不是 JSON → 回默认；单条坏了 → **只跳过那一条**，
 //! 不让整份历史作废。写盘失败只记日志不上抛。
 
 use std::path::Path;
@@ -34,7 +34,7 @@ pub fn config_to_json(config: &Config) -> JsonValue {
 
 /// 读历史。
 ///
-/// 三条容错，全部照主仓 `readHistory()` 的行为：
+/// 三条容错，全部照旧实现 `readHistory()` 的行为：
 /// - 文件不存在 → 空列表（首次启动）
 /// - 不是 JSON / 不是数组 → 空列表
 /// - 单条解析失败 → **跳过该条，其余保留**
@@ -55,7 +55,7 @@ pub fn load_history(dir: &Path) -> Vec<Entry> {
         .iter()
         .filter_map(|item| serde_json::from_value::<Entry>(item.clone()).ok())
         // 图片文件被外部删掉时，条目留着也粘不回来 —— 直接丢掉。
-        // 主仓 `isEntryUsable`（`clipboard-enhancer.ts:153`）同款。
+        // 旧实现 `isEntryUsable`（`clipboard-enhancer.ts:153`）同款。
         // 不丢的话，面板上会出现一堆点不动的占位图标。
         .filter(|entry| is_entry_usable(dir, entry))
         .collect()
@@ -83,7 +83,7 @@ fn is_plain_file_name(file: &str) -> bool {
     !file.contains(['/', '\\', ':', '\0'])
 }
 
-/// 写历史。失败只记日志不上抛 —— 主仓 `writeHistory` 也是纯 try/catch。
+/// 写历史。失败只记日志不上抛 —— 旧实现 `writeHistory` 也是纯 try/catch。
 ///
 /// **不用临时文件 + rename 的原子写**：历史丢失的代价是「剪贴板面板空了」，
 /// 而原子写要多一次全量复制（100 条 × 数百字节，量不大但不必要），
@@ -114,7 +114,7 @@ pub fn load_config(dir: &Path) -> Config {
 
 /// 历史默认唤起键位迁移（T-409）。返回是否真的改了。
 ///
-/// 只认「恰好一条、且正好是主仓那个历史默认 `Ctrl+Shift+V`」—— 用户自己设过的键
+/// 只认「恰好一条、且正好是旧实现那个历史默认 `Ctrl+Shift+V`」—— 用户自己设过的键
 /// （例如 dev 目录里现在是 `Ctrl+Shift+F9`）一个字符都不碰。
 ///
 /// 纯函数、不写盘；落盘与留痕由 [`super::store::Store::load`] 做（与 launcher 同形）。

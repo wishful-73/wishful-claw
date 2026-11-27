@@ -21,7 +21,7 @@
 //!
 //! 为什么不能直接透传 `sysinfo` 的原始值
 //! ----------------------------------
-//! 渲染层是按 **Node 的语义**消费的（主仓 Electron 侧原样返回
+//! 渲染层是按 **Node 的语义**消费的（旧实现 Electron 侧原样返回
 //! `os.hostname()` / `process.platform` / `process.arch` / `os.release()`）：
 //!
 //! - `arch`：Node 给 `x64`，`sysinfo` 给 `x86_64`。直接透传会让

@@ -53,7 +53,7 @@ fn t358_classify_keeps_exe_paths() {
 fn t358_classify_rejects_noise() {
     assert_eq!(classify(""), None);
     assert_eq!(classify("   "), None);
-    // 网页快捷方式混进 AppsFolder 时不收（主仓同口径）
+    // 网页快捷方式混进 AppsFolder 时不收（旧实现同口径）
     assert_eq!(classify("https://example.com"), None);
     // 既不是 AUMID 也不是 exe
     assert_eq!(classify("SomeFolder"), None);
@@ -142,7 +142,7 @@ fn t358_cache_roundtrip() {
     assert_eq!(loaded, apps);
 }
 
-/// 主仓那条坑：空结果写进缓存且 24h 不过期 ⇒ 用户得手删文件。
+/// 旧实现那条坑：空结果写进缓存且 24h 不过期 ⇒ 用户得手删文件。
 #[test]
 fn t358_store_refuses_empty_list() {
     let dir = TempDir::new("empty");

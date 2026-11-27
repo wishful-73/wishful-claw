@@ -99,8 +99,8 @@ function assertCurrentBrowserAccess(ctx?: ToolContext): void {
  *
  * 真值只有壳知道。所以每次回执现问一次 `getLiveLocation()`
  * （shim 侧落到 `pane:nav-state`，取 `wv.url()` + `DocumentTitle`）。
- * 面板不是 shim 实现（Electron 主仓）时没有这个方法，退回 store ——
- * 主仓那边本来就是准的，不需要为它多一次 IPC。
+ * 面板不是 shim 实现（Electron 旧实现）时没有这个方法，退回 store ——
+ * 旧实现那边本来就是准的，不需要为它多一次 IPC。
  */
 async function readLiveLocation(
   webview: WebviewWithLiveLocation,
@@ -118,7 +118,7 @@ async function readLiveLocation(
   return { url: state.url, title: state.pageTitle }
 }
 
-/** 只在 shim（本仓 Tauri 壳）里有；主仓（Electron）没有这些方法。 */
+/** 只在 shim（本仓 Tauri 壳）里有；旧实现（Electron）没有这些方法。 */
 type WebviewWithLiveLocation = BrowserWebview & {
   getLiveLocation?: () => Promise<{ url: string; title: string }>
   isPaneReady?: () => Promise<boolean>
@@ -142,7 +142,7 @@ type WebviewWithLiveLocation = BrowserWebview & {
  * 壳不认识这个 id 时回的是 `{ exists: false }` 而不是错误，所以判据必须是
  * 「resolve 且 exists 为真」，不能是「resolve 了」。
  *
- * 主仓（Electron）两个方法都没有，直接放行：那边本来就没这个竞态。
+ * 旧实现（Electron）两个方法都没有，直接放行：那边本来就没这个竞态。
  */
 async function waitForNativePane(webview: WebviewWithLiveLocation): Promise<void> {
   if (typeof webview.isPaneReady !== 'function') return

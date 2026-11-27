@@ -44,7 +44,7 @@ pub(super) fn normalize_web_fetch(result: Result<MpValue, String>) -> JsonValue 
 }
 
 /// `web:fetch-rendered` 的实现（T-096）。永远返回 `{ content }` 或 `{ error }`，
-/// 形状对齐主仓 `fetchRenderedPage`（`web-fetch-handlers.ts:96-108`）—— 调用方
+/// 形状对齐旧实现 `fetchRenderedPage`（`web-fetch-handlers.ts:96-108`）—— 调用方
 /// `search.ts:25-33` 只认这两个字段。
 ///
 /// ## 为什么不起一个隐藏 webview
@@ -66,7 +66,7 @@ pub(super) fn normalize_web_fetch(result: Result<MpValue, String>) -> JsonValue 
 /// 别在别的模块偷偷假设它跑过 JS。
 pub(super) async fn fetch_rendered(worker: &Arc<Worker>, args: &MpValue) -> JsonValue {
     let url = map_str(args, "url").unwrap_or_default();
-    // 主仓在这里拒绝 `file://` / `javascript:` / 自定义 scheme
+    // 旧实现在这里拒绝 `file://` / `javascript:` / 自定义 scheme
     // （`web-fetch-handlers.ts:42-52`）。壳必须同样拒绝 —— 这条 URL 会被直接取出网。
     if !is_renderable_http_url(&url) {
         return json!({ "error": "Only http(s) URLs can be fetched" });
@@ -93,7 +93,7 @@ pub(super) async fn fetch_rendered(worker: &Arc<Worker>, args: &MpValue) -> Json
     }
 }
 
-/// 只放行 http/https，且必须带主机名。与主仓 `isRenderableHttpUrl` 等价
+/// 只放行 http/https，且必须带主机名。与旧实现 `isRenderableHttpUrl` 等价
 /// （`web-fetch-handlers.ts:44-52`，那个版本用 `new URL()` 解析，这里不引 url crate）。
 pub(crate) fn is_renderable_http_url(url: &str) -> bool {
     let trimmed = url.trim();

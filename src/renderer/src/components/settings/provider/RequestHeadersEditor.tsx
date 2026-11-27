@@ -63,7 +63,7 @@ export interface RequestHeadersEditorProps {
 /**
  * Key/value editor for extra provider request headers.
  *
- * Two states, unlike every other field in the provider panel（T-066 / 主仓 S-317）:
+ * Two states, unlike every other field in the provider panel（T-066 / 旧实现 S-317）:
  * this is a *group* of structured entries, and a half-applied group is worse than a
  * delayed one — one wrong `User-Agent` is enough to get 403 from a provider.
  * So edits stay in a local draft and only reach the store on 保存.
@@ -300,7 +300,7 @@ export function RequestHeadersEditor({
           // Passed through literally: i18next would otherwise treat these as
           // missing interpolations and warn on every render.
           // 只有本仓 ProviderRequestOverrides 真正支持的占位符才写在这里 ——
-          // 主仓的 organization / project 本仓未实现，不能照抄文案。
+          // 旧实现的 organization / project 本仓未实现，不能照抄文案。
           sessionId: '{{sessionId}}',
           model: '{{model}}',
           defaultValue: '值支持 {{sessionId}} 与 {{model}} 占位符；变量为空时该请求头不发送'

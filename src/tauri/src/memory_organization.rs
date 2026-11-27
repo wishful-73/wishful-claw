@@ -22,7 +22,7 @@
 //!    `memory-organization/settings-changed` 发给 worker，worker 零注册 ——
 //!    前端 `catch` 掉，静默。
 //!
-//! ## 语义照抄主仓，不重新设计
+//! ## 语义照抄旧实现，不重新设计
 //!
 //! | 项 | 值 | 出处 |
 //! |---|---|---|
@@ -33,19 +33,19 @@
 //! | 默认值 | 启用 / `nightly` / `00:00` | `readOrganizationSettings` |
 //!
 //! ⚠️ **设置键不是** `src/main/lib/settings-store.ts:8` 那个 `SETTINGS_STORAGE_KEY`
-//! （`'wishful-claw-settings'`，带连字符）。主仓调度器自己写死了
+//! （`'wishful-claw-settings'`，带连字符）。旧实现调度器自己写死了
 //! `'wishfulclaw-settings'`，跟渲染层 persist 的 name 一致。两个常量同名不同值，
 //! 抄错一个就变成「永远读到默认值」—— 设置在界面上改，调度器完全无感。
 //!
-//! ## 与主仓的两处刻意差异
+//! ## 与旧实现的两处刻意差异
 //!
-//! 1. **只有一条 poll 路径，周期 30 s**。主仓是「一次性定时器 + 5 分钟 tick 兜底」
+//! 1. **只有一条 poll 路径，周期 30 s**。旧实现是「一次性定时器 + 5 分钟 tick 兜底」
 //!    双路径，两条各自有边界 bug：tick 路径跨午夜时 `target <= now` 判不出来，
 //!    所以默认的 00:00 只能靠一次性定时器，定时器一漏就整天不跑。
 //! 2. **决策全部抽成纯函数**：`parse_settings` / `should_fire_startup` /
 //!    `crossed_target` 不读时钟、不碰全局、不发事件，单测能直接喂边界值。
 //!
-//! 另外 `parse_hhmm` 比主仓的正则多做了范围校验：`"99:99"` 在主仓能过正则，
+//! 另外 `parse_hhmm` 比旧实现的正则多做了范围校验：`"99:99"` 在旧实现能过正则，
 //! 然后 `setHours(99, 99)` 滚到四天后 —— 这里当无效值回落 `00:00`。
 
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ const RUN_CHANNEL: &str = "memory-organization:run";
 const STARTUP_DELAY: Duration = Duration::from_secs(60);
 /// 启动模式的节流窗口：20 小时内跑过就不再跑。
 const STARTUP_THROTTLE: Duration = Duration::from_secs(20 * 60 * 60);
-/// 主循环轮询周期。比主仓的 5 分钟 tick 细，一条路径取代「定时器 + 兜底」两条。
+/// 主循环轮询周期。比旧实现的 5 分钟 tick 细，一条路径取代「定时器 + 兜底」两条。
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,9 +113,9 @@ pub struct LocalStamp {
 /// 从持久化的 `{ state, version }` 里取调度设置。
 ///
 /// 入参是 `read_settings_map` 里 `wishfulclaw-settings` 那一项，可能就是 `null`
-/// （用户从没改过设置）—— 此时走默认值，与主仓 `persisted?.state ?? {}` 等价。
+/// （用户从没改过设置）—— 此时走默认值，与旧实现 `persisted?.state ?? {}` 等价。
 ///
-/// 三个字段各自的兜底规则照抄主仓：
+/// 三个字段各自的兜底规则照抄旧实现：
 /// - `memoryOrganizationEnabled`：`!== false` —— 只有显式 `false` 才算关；
 /// - `memoryOrganizationSchedule`：只有 `'startup'` 走启动模式，其余一律 `nightly`；
 /// - `memoryOrganizationNightlyTime`：必须形如 `HH:MM`，否则 `'00:00'`。
@@ -170,7 +170,7 @@ fn parse_hhmm(text: &str) -> Option<i64> {
 
 /// 启动模式该不该现在跑。
 ///
-/// 对应主仓 `runStartupCheck`：先看 `enabled`，再看 `schedule`，
+/// 对应旧实现 `runStartupCheck`：先看 `enabled`，再看 `schedule`，
 /// 最后看距离上次跑是否已过节流窗口。
 pub fn should_fire_startup(settings: &OrgSettings, last_run_ms: i64, now_ms: i64) -> bool {
     if !settings.enabled || settings.schedule != Schedule::Startup {
@@ -188,11 +188,11 @@ pub fn should_fire_startup(settings: &OrgSettings, last_run_ms: i64, now_ms: i64
 
 /// 两次采样之间是否**跨过了**目标时刻。
 ///
-/// 区间是左开右闭 `(prev, now]`，与主仓 `target > previousTickAt && target <= now`
+/// 区间是左开右闭 `(prev, now]`，与旧实现 `target > previousTickAt && target <= now`
 /// 一致：正好落在上一轮那一分钟的不重复触发，正好落在这一分钟的触发。
 ///
 /// 跨午夜时 `now < prev`，窗口变成 `(prev, 1440) ∪ [0, now]`。
-/// 主仓 tick 路径在这里是错的（`target <= now` 在 `now` 只有个位数时永远不成立），
+/// 旧实现 tick 路径在这里是错的（`target <= now` 在 `now` 只有个位数时永远不成立），
 /// 所以 00:00 那个默认时刻实际只能靠一次性定时器，定时器一漏就整天不跑。
 pub fn crossed_target(prev_mod: i64, now_mod: i64, target_mod: i64) -> bool {
     // 同一分钟既不算「跨过」，也不能掉进下面的跨午夜分支：

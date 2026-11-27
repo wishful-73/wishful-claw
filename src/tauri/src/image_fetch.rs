@@ -6,13 +6,13 @@
 //! `window.api.fetchImageBase64({ url })`，`:271` 下载时调
 //! `window.api.downloadImage({ url, defaultName })`。
 //!
-//! 这两个名字**从主仓就只活在 `preload/index.d.ts` 的类型声明里**：
+//! 这两个名字**从旧实现就只活在 `preload/index.d.ts` 的类型声明里**：
 //! `src/preload/index.ts` 的 `api` 对象里没有它们，`src/main` 也没有对应
 //! handler（全仓 `grep "fetchImageBase64\s*[:=]"` 只命中 d.ts 一处）。
-//! 也就是主仓 Electron 版里这条路径一直是 `TypeError: ... is not a function`。
+//! 也就是旧实现 Electron 版里这条路径一直是 `TypeError: ... is not a function`。
 //!
-//! 结论：**不是壳迁移引入的缺口，是主仓遗留的死声明**。但它是用户每天会
-//! 碰到的路径（聊天里点开一张网络图片），所以在壳侧补齐，而不是跟着主仓一起烂。
+//! 结论：**不是壳迁移引入的缺口，是旧实现遗留的死声明**。但它是用户每天会
+//! 碰到的路径（聊天里点开一张网络图片），所以在壳侧补齐，而不是跟着旧实现一起烂。
 //!
 //! ## 为什么不能复用 `api:request`（T-015）
 //!

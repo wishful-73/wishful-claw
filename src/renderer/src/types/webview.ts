@@ -12,11 +12,11 @@
  *
  * 只声明渲染层**实际调用**的成员，而不是照抄 Electron 的那 80 个。
  * 理由：多声明一个成员等于声称「polyfill 支持它」，而 polyfill 未必支持 ——
- * 类型系统不该撒谎。主仓同步过来的新用法如果用到新成员，typecheck 会直接报错，
+ * 类型系统不该撒谎。旧实现同步过来的新用法如果用到新成员，typecheck 会直接报错，
  * 那时按 polyfill 的真实能力补进来。
  *
  * 成员语义与 Electron `WebviewTag` 对齐（因为 polyfill 就是按它实现的），
- * 所以从主仓同步代码时不需要改调用点。
+ * 所以从旧实现同步代码时不需要改调用点。
  */
 
 /** `capturePage()` 返回值。与 `browser-webview-helpers.ts` 的 `NativeImageLike` 同形。 */
@@ -118,7 +118,7 @@ export interface WebviewEventMap {
 export interface WebviewElement extends HTMLElement {
   /** 导航目标。赋值触发导航；读取拿到的是最后一次设置的值，不是实际 URL。 */
   src: string
-  /** Electron 专有属性，polyfill 侧忽略。保留是为了同步主仓时不必删。 */
+  /** Electron 专有属性，polyfill 侧忽略。保留是为了同步旧实现时不必删。 */
   partition?: string
   useragent?: string
   allowpopups?: string

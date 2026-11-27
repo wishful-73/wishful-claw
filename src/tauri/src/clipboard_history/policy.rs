@@ -3,7 +3,7 @@
 //! 全部是**纯函数**（入参进、值出），不碰 IO / 锁 / 窗口 —— 这是整个剪贴板模块
 //! 唯一的可单测面，边界都在这里。
 //!
-//! 淘汰规则照主仓 `clipboard-enhancer.ts:63-69` 的默认配置；顺序不可调换：
+//! 淘汰规则照旧实现 `clipboard-enhancer.ts:63-69` 的默认配置；顺序不可调换：
 //! **先按天数清，再按条数砍**。
 
 use std::collections::hash_map::DefaultHasher;
@@ -13,7 +13,7 @@ use super::model::{Config, Entry};
 
 /// 摘要长度上限。
 ///
-/// 主仓 `clipboard-enhancer.ts` 的 `preview` 是给 420 px 宽的列表用的，
+/// 旧实现 `clipboard-enhancer.ts` 的 `preview` 是给 420 px 宽的列表用的，
 /// 按一行 40 个全角字符算，120 字符足够三行。**按字符数截，不是字节数** ——
 /// 中文一个字 3 字节，按字节截会把字劈成半个。
 pub(super) const PREVIEW_MAX_CHARS: usize = 120;
@@ -50,7 +50,7 @@ pub fn fingerprint(text: &str) -> u64 {
 
 /// 图片条目的指纹：按文件名 + 尺寸算。
 ///
-/// 图片内容已经落在 `clipboard-images/` 里，文件名是内容哈希（主仓同款做法），
+/// 图片内容已经落在 `clipboard-images/` 里，文件名是内容哈希（旧实现同款做法），
 /// 所以拿文件名当指纹就够了。
 pub fn image_fingerprint(file: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -69,12 +69,12 @@ pub fn image_fingerprint(file: &str) -> u64 {
 /// 2. 按 `max_items` 从尾部砍**非固定项**
 /// 3. 固定项始终保留，即使超出 `max_items`
 ///
-/// **时间基准是 `lastUsed ?? timestamp`**（主仓 `clipboard-enhancer.ts:220` 同款）：
+/// **时间基准是 `lastUsed ?? timestamp`**（旧实现 `clipboard-enhancer.ts:220` 同款）：
 /// 一条 3 天前复制、今天又用过一次的条目，按 `timestamp` 判会算成 3 天前 —— 但它
 /// 今天刚被用过，不该过期。`copy` 时会同时刷新这两个字段，所以对 `copy` 过的条目
 /// 两者一致；只有「复制后又被用过」的分叉才需要 `lastUsed`。
 pub fn prune(entries: Vec<Entry>, config: &Config, now: i64) -> Vec<Entry> {
-    // `maxDays <= 0` 表示不按天数清（主仓 `purgeExpired` 开头就 return）。
+    // `maxDays <= 0` 表示不按天数清（旧实现 `purgeExpired` 开头就 return）。
     let cutoff = if config.max_days == 0 {
         i64::MIN
     } else {
@@ -112,7 +112,7 @@ pub fn prune(entries: Vec<Entry>, config: &Config, now: i64) -> Vec<Entry> {
 
 /// 把一条文本插到列表头部，并做去重。
 ///
-/// 去重语义（主仓 `clipboard-enhancer.ts:301/320` 的 `unshift` 前会先判）：
+/// 去重语义（旧实现 `clipboard-enhancer.ts:301/320` 的 `unshift` 前会先判）：
 /// **同样内容再次复制，把它提到最前并更新时间，不新增一条。**
 /// 固定项也一样被提到最前 —— 用户刚复制的就是最新用的。
 pub fn push_text(entries: &mut Vec<Entry>, text: &str, now: i64, id: String) {
@@ -200,7 +200,7 @@ pub fn delete(entries: &mut Vec<Entry>, id: &str) -> bool {
 
 /// 固定 / 取消固定。返回是否找到。
 ///
-/// **固定时同时把 `lastUsed` 刷成当前时间**（主仓 `clipboard-enhancer.ts:473-475` 同款）。
+/// **固定时同时把 `lastUsed` 刷成当前时间**（旧实现 `clipboard-enhancer.ts:473-475` 同款）。
 /// 不刷的话，一条 6 天前复制、今天才钉住的条目，明天就会因为「7 天前」被别的规则判走 ——
 /// 用户刚钉的就消失了，看起来像钉了个假的。
 pub fn toggle_pin(entries: &mut Vec<Entry>, id: &str, now: i64) -> bool {

@@ -57,7 +57,7 @@ public static partial class PromptBuilder
         if (!string.IsNullOrWhiteSpace(workingFolder))
         {
             parts.Add(BuildProjectContext(workingFolder, JsonHelpers.GetString(parameters, "sshConnectionId")));
-            // T-144（主仓 S-313a）：只给指针，规范正文不进上下文。文件不在就一个字都不提。
+            // T-144（旧实现 S-313a）：只给指针，规范正文不进上下文。文件不在就一个字都不提。
             var workflowPointer = BuildWorkflowPointer(workingFolder);
             if (workflowPointer is not null)
             {
@@ -239,7 +239,7 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
     /// <summary>
     /// 热记忆（MEMORY.md）在系统提示里的呈现方式。
     ///
-    /// T-142 补完（主仓 S-313 §6.6 / S-314）：默认只给一行**指针**，不再塞全文。
+    /// T-142 补完（旧实现 S-313 §6.6 / S-314）：默认只给一行**指针**，不再塞全文。
     /// 全文坐在提示最前面，想让内容新就得重算前缀 ⇒ 提供商的前缀缓存全失效；
     /// 不重算又永远过期。两头都没占到，还白占 6,000 字符。
     ///
@@ -257,7 +257,7 @@ Runtime: **WishfulClaw** — a desktop AI agent application.
         var sshConnectionId = JsonHelpers.GetString(parameters, "sshConnectionId");
         var workingFolder = JsonHelpers.GetString(parameters, "workingFolder");
 
-        // T-142（主仓 S-314）：scope 判定收敛到 MemoryPathResolver.ResolveScope ——
+        // T-142（旧实现 S-314）：scope 判定收敛到 MemoryPathResolver.ResolveScope ——
         // 「拼提示」和「算 cacheKey」必须共用同一份判定，否则两处一旦分叉，
         // 缓存键就会跟提示内容脱钩，表现为改过的记忆永远读不到。
         var scope = MemoryPathResolver.ResolveScope(sshConnectionId, projectId, workingFolder);

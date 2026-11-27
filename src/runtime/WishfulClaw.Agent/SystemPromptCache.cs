@@ -75,7 +75,7 @@ public static class SystemPromptCache
             pluginId ?? string.Empty,
             externalChatId ?? string.Empty,
             sandboxEnabled ? "sandbox" : "nosandbox",
-            // T-142 补完（主仓 S-313 §6.6）：两种模式产出的提示内容不同，必须分开成键，
+            // T-142 补完（旧实现 S-313 §6.6）：两种模式产出的提示内容不同，必须分开成键，
             // 否则切换开关后拿到的是另一种模式的旧缓存。
             memoryFullInjection ? "memfull" : "memptr",
             // T-367：扩展片段进了提示词，就必须进 key —— 否则装/卸/改插件后仍命中旧提示词，
@@ -84,7 +84,7 @@ public static class SystemPromptCache
             // 而长度配哈希足够区分「同一段」与「换了内容」，不必自己做全等于比较。
             ExtensionPromptFingerprint(extensionPromptSections),
             GetPersonaFingerprint(personaId, workingFolder),
-            // T-142（主仓 S-314）：上面那段注释早就写着「MEMORY.md mtime rides along
+            // T-142（旧实现 S-314）：上面那段注释早就写着「MEMORY.md mtime rides along
             // so memory hot-writes rebuild on the next session too」，但 key 里从来没有它 ——
             // 这句话从来没成立过，跨会话一直读到的是旧快照。
             // 只在全文注入模式下进 key：指针模式提示里只有一行恒定路径，
@@ -107,7 +107,7 @@ public static class SystemPromptCache
     }
 
     /// <summary>
-    /// T-142（主仓 S-314）：热记忆文件的 mtime，进 cacheKey 用。
+    /// T-142（旧实现 S-314）：热记忆文件的 mtime，进 cacheKey 用。
     ///
     /// 只在「提示里带记忆正文」时才有意义 —— 一旦切到指针模式（提示只放一行路径），
     /// 这里应该返回空串，否则内容没变时前缀也会白白重建，拿命中率换一个不存在的收益。

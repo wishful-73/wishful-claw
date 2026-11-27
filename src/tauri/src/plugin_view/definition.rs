@@ -18,7 +18,7 @@ use serde_json::Value as JsonValue;
 
 use crate::bridge::{call_worker_public, mp_to_json, AppState};
 
-/// 缺省窗口尺寸，与主仓 `plugin-window.ts:24` 一致（1100×760）。
+/// 缺省窗口尺寸，与旧实现 `plugin-window.ts:24` 一致（1100×760）。
 pub(super) const DEFAULT_WIDTH: f64 = 1100.0;
 pub(super) const DEFAULT_HEIGHT: f64 = 760.0;
 
@@ -109,7 +109,7 @@ pub fn parse_view_definition(
         height: dim("height", DEFAULT_HEIGHT),
         min_width: optional_dim("minWidth"),
         min_height: optional_dim("minHeight"),
-        // 缺省 true：清单没写就按可缩放，与主仓 `view.window?.resizable ?? true` 一致
+        // 缺省 true：清单没写就按可缩放，与旧实现 `view.window?.resizable ?? true` 一致
         resizable: window
             .and_then(|w| w.get("resizable"))
             .and_then(|v| v.as_bool())

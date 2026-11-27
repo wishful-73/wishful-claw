@@ -155,7 +155,7 @@ export function buildSummary(
 
   // 兜底**不许**回显工具名：`BrowserToolCard.tsx` 是 `primary: summary || title`，
   // 空串才能回落到已本地化的 title。title 侧的同一个病修过（`fallbackTitle` 末行
-  // 改成 `resolveToolDisplayName`），这里是对称的另一侧 —— T-107 / 主仓 S-348。
+  // 改成 `resolveToolDisplayName`），这里是对称的另一侧 —— T-107 / 旧实现 S-348。
   return ''
 }
 

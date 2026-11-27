@@ -1,8 +1,8 @@
-// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：沿用主仓同一份豁免（主仓 `src/main/ipc/terminal-handlers.ts`，2026-10-28）：整个文件就是 node-pty 的会话存储，没有别的 —— 会话 Map、输出/退出记账、按发起方的路由，共用同一个生命周期；
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：沿用旧实现同一份豁免（旧实现 `src/main/ipc/terminal-handlers.ts`，2026-10-28）：整个文件就是 node-pty 的会话存储，没有别的 —— 会话 Map、输出/退出记账、按发起方的路由，共用同一个生命周期；
 // Map 是刻意保持模块私有的：一旦把 handler 拆出去就必须导出 Map，等于给「谁能持有会话」新开一个跨文件口子，拆出来的两侧仍要反向 import 回来。
 // 本仓版本（T-182）只改了 Electron 触点，逻辑一行没动，豁免理由原样成立。
 /*
- * 本文件从主仓 `src/main/ipc/terminal-handlers.ts` 原样拷入（T-182），
+ * 本文件从旧实现 `src/main/ipc/terminal-handlers.ts` 原样拷入（T-182），
  * **唯一改动是 Electron 触点**，逻辑一行没动。
  *
  * | 原依赖 | 本仓做法 |
@@ -222,7 +222,7 @@ function delay(ms: number): Promise<void> {
 /**
  * 把事件推给渲染层。
  *
- * 主仓这里是「按 `ownerWindowId` 找到那个 `BrowserWindow`，找不到退回主窗口，
+ * 旧实现这里是「按 `ownerWindowId` 找到那个 `BrowserWindow`，找不到退回主窗口，
  * 还没有就 return」。sidecar 里没有窗口 —— 而且**「找不到窗口就 return」在本仓
  * 会变成静默丢事件**：`getMainWindow()` 不存在，永远 return，终端一敲就没输出。
  *
@@ -538,8 +538,8 @@ export async function createTerminalSession(
     }
   }
 
-  // 主仓按发起窗口路由事件；sidecar 只有一个对端（壳），所以恒为 null。
-  // 字段留着是为了 `toSessionRecord` / `createWindowEvent` 的签名与主仓一致，
+  // 旧实现按发起窗口路由事件；sidecar 只有一个对端（壳），所以恒为 null。
+  // 字段留着是为了 `toSessionRecord` / `createWindowEvent` 的签名与旧实现一致，
   // 减少同步时的冲突面。
   const ownerWindowId = null
   const env = { ...process.env, ...sanitizeEnvironmentOverrides(args.env) } as Record<string, string>
@@ -809,11 +809,11 @@ export function killAllTerminalSessions(): void {
 /**
  * 正向前缀 `terminal:` 的处理函数表（T-182）。
  *
- * 与主仓的差别只有两处，都是为了本仓的表驱动式注册：
+ * 与旧实现的差别只有两处，都是为了本仓的表驱动式注册：
  *
- * 1. 主仓调 `registerMessagePackHandler(name, fn)` 全局登记；本仓收集成一张表，
+ * 1. 旧实现调 `registerMessagePackHandler(name, fn)` 全局登记；本仓收集成一张表，
  *    由 `terminal-runtime.ts` 统一交给 `sidecar/runtime.mjs`。
- * 2. 主仓的 handler 拿得到 `event.sender`（发起窗口），用来给终端算
+ * 2. 旧实现的 handler 拿得到 `event.sender`（发起窗口），用来给终端算
  *    `ownerWindowId`；本仓没有窗口，`createTerminalSession` 也只收一个参数。
  *
  * 六个处理函数的**函数体一行没改** —— 它们只碰 `terminalSessions` 这张 Map，

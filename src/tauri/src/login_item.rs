@@ -25,7 +25,7 @@
 //! ## 为什么不再用 `tauri-plugin-autostart`（T-177 换了）
 //!
 //! T-070 当初选插件正是为了避开一段没法单测的 unsafe，但插件的**命令行参数在
-//! `init()` 时定死**，而 `--hidden` 必须能随配置开、随配置关（主仓
+//! `init()` 时定死**，而 `--hidden` 必须能随配置开、随配置关（旧实现
 //! `main-window-config.ts:137` 会把 `--hidden` 写进注册表值）。三条路里只有
 //! 「自己写注册表」可行。
 //!
@@ -42,7 +42,7 @@
 //!
 //! ## 写入只有一个入口
 //!
-//! `apply_login_item(open_at_login, hide_window)`。主仓注释原文：
+//! `apply_login_item(open_at_login, hide_window)`。旧实现注释原文：
 //!
 //! > `args` 不是装饰：OS 只存一条命令行的字面量，所以 `HIDDEN_FLAG` 必须成为
 //! > 它的一部分，开机才能安静启动。**每一个写入方**都要走这里，因为三个调用点
@@ -63,7 +63,7 @@ use tauri::AppHandle;
 
 /// 静默启动开关。写入方与读取方共用同一个字面量，两边不会漂移。
 ///
-/// 主仓 `startup-flags.ts:18` 同值。
+/// 旧实现 `startup-flags.ts:18` 同值。
 pub const HIDDEN_FLAG: &str = "--hidden";
 
 /// `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。
@@ -101,7 +101,7 @@ pub fn build_command_line(exe_path: &str, hide_window: bool) -> String {
 
 /// 启动时该不该显示主窗口。
 ///
-/// 主仓 `startup-flags.ts` 特意说明：`argv` 里还混着 `--inspect`、
+/// 旧实现 `startup-flags.ts` 特意说明：`argv` 里还混着 `--inspect`、
 /// `--remote-debugging-port=…` 这类别人的开关，所以要的是**整参数精确匹配**，
 /// 不是 `contains` —— 否则 `--hidden-not-really` 也会被当成静默启动。
 pub fn should_show_on_startup<I, S>(argv: I) -> bool

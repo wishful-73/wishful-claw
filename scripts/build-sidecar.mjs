@@ -15,7 +15,7 @@
  * | `@/main/lib/native-worker` 等 | `src/sidecar/native-worker-shim.mjs` | 10 处调用，形态统一 |
  * | `../window-ipc` | `src/sidecar/window-ipc-shim.mjs` | 原实现要 `BrowserWindow`，sidecar 没有窗口 |
  *
- * **这样做的好处是 `channels/` 目录零改动**，将来从主仓同步那些文件不会冲突。
+ * **这样做的好处是 `channels/` 目录零改动**，将来从旧实现同步那些文件不会冲突。
  * 如果改成在每个文件里加 `if (isSidecar)` 分支，46 个文件全是冲突点。
  *
  * ## 什么打进 bundle，什么留在外面

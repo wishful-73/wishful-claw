@@ -3,7 +3,7 @@
  *
  * ## 为什么需要这一层
  *
- * `src/host` 是渠道运行时（channels + 其 IPC handler），从主仓同步过来的代码是按
+ * `src/host` 是渠道运行时（channels + 其 IPC handler），从旧实现同步过来的代码是按
  * 「Electron 主进程」写的，有 6 个模块 `import ... from 'electron'`。本仓 T-170 之后
  * 已经没有 Electron 壳，这些模块只在 sidecar（纯 Node 进程）里跑，所以宿主能力必须
  * 换成纯 Node 实现，否则源码树里永远挂着一条指向 electron 的依赖。

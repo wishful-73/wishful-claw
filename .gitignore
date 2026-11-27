@@ -106,10 +106,14 @@ scripts/*
 # T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
 # 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
 !scripts/stop-dev.mjs
-# 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
-# 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
-# 探针子工程里的编译产物照旧忽略。
+# 诊断/探针脚本目录：**只入库仍被门禁/测试调用的量具**。
+# 其余是当年针对 Electron 壳调出来的一次性探针（多数靠 CDP 9334 连 Electron，
+# 换 Tauri 壳后已经没有对端可连），留在开发机磁盘上，不进公开仓。
 !scripts/probes/
+scripts/probes/*
+!scripts/probes/ipc-gap-scan.mjs
+!scripts/probes/ipc-gap-verify.mjs
+!scripts/probes/README.md
 scripts/probes/*/bin/
 scripts/probes/*/obj/
 # 2026-11-27 覆盖补白：这 5 个一直被跟踪，却没写进上面的白名单
@@ -146,7 +150,7 @@ electron.vite.config.*.mjs
 # T-130 回归测试的下载临时文件（跑在 cwd 下，别入库）
 .part
 
-# 主仓同步审计的中间产物（scripts/probes/s-index.mjs 生成，可随时重建）
+# 旧实现同步审计的中间产物（scripts/probes/s-index.mjs 生成，可随时重建）
 scripts/probes/*.tsv
 
 # T-315 安装器自绘 UI：window-frame.dll 必须入仓（makensis 的 File 指令直接取它），
@@ -182,12 +186,5 @@ docs/plans/*
 
 # 一次性工作区审计脚本（对比另一份源码树得出结论，结论只对当时的磁盘状态成立）：
 # 不入库，磁盘保留。要复现某次审计时按需求文档里的记录重跑，不靠版本控制留底。
-scripts/probes/sync-*.mjs
-scripts/probes/shared-diff.mjs
-scripts/probes/stub-scan.mjs
-scripts/probes/residual-scan.mjs
-scripts/probes/commit-audit.mjs
-scripts/probes/console-residual.mjs
-scripts/probes/bug-audit.mjs
-scripts/probes/audit-forwarders.cjs
-scripts/probes/main-repo-refcheck.mjs
+# 2026-11-27：`scripts/probes/` 已整目录排除（白名单只留 ipc-gap-scan/verify），
+# 下面这些逐条规则因此作废，不再单列。

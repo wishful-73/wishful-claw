@@ -50,7 +50,7 @@ static EVER_READY: AtomicBool = AtomicBool::new(false);
 /// ## 为什么必须由壳来发
 ///
 /// 渲染端订阅的 `sidecar:lifecycle` 原本由 `src/host/lib/native-worker.ts::closeWorker`
-/// 发出 —— 那是 Electron 主仓的结构：worker 与 sidecar 宿主在同一进程里。
+/// 发出 —— 那是 Electron 旧实现的结构：worker 与 sidecar 宿主在同一进程里。
 /// 换到 Tauri 壳之后，sidecar 是**壳的子进程**，`src/host` 是 sidecar 自己的打包源，
 /// 那段 `safeSendMessagePackToAllWindows` 在 sidecar 里跑的时候一个窗口都没有 —— 空操作。
 ///

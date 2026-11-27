@@ -22,7 +22,7 @@ use crate::bridge::AppState;
 /// 本次注册的结果。
 ///
 /// 拆成三块而不是一个 bool：每个面板都要回自己的 `shortcutRegistered` 给渲染层
-/// （主仓 `MainWindowConfigUpdateResult` / `launcher:update-config`），
+/// （旧实现 `MainWindowConfigUpdateResult` / `launcher:update-config`），
 /// 而剪贴板那边只需要日志。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ApplyResult {

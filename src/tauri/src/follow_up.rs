@@ -12,10 +12,10 @@
 //! 先建跟进，建不上就整条派发链路返回失败，**「发消息给另一个会话并等结果」这个
 //! 能力直接不可用**，而且渲染层 `catch` 得很干净，界面上看不出是壳没实现。
 //!
-//! ## 与 Electron 主仓的三处刻意差异
+//! ## 与 Electron 旧实现的三处刻意差异
 //!
 //! 1. **不做内存里那张 `timers` 表，改成轮询数据库**。
-//!    主仓 `session-follow-up-scheduler.ts` 用 `setTimeout` 精确计时，再配一套
+//!    旧实现 `session-follow-up-scheduler.ts` 用 `setTimeout` 精确计时，再配一套
 //!    `restore()` + 5 分钟 `CLAIM_RECOVERY_MS` 兜底，本质是「内存是主、数据库是备份」，
 //!    两套状态各有一套边界 bug（`restore` 有 `restored` 标志位，`force` 与并发调用
 //!    互相干扰）。这里反过来：**`session_follow_ups` 表是唯一事实来源**，壳每
@@ -24,7 +24,7 @@
 //!    进程被强杀、断电、用户关机再开，**到期的行第一轮就被扫出来**，
 //!    不需要任何「恢复状态」代码，也不存在「内存里记着但表里已改」的分叉。
 //! 2. **`renderer-ready` 不再承担「恢复定时器」职责，只做一次立即扫描**。
-//!    主仓那次 `restore(true)` 是因为定时器在内存里、主进程启动时表还没读；
+//!    旧实现那次 `restore(true)` 是因为定时器在内存里、主进程启动时表还没读；
 //!    这里每轮天然重读，`renderer-ready` 只是让启动首屏更快对上时间。
 //! 3. **不自己维护 claim 租约**。worker 的 `db/session-follow-ups-list-schedulable`
 //!    进门第一件事就是把「`triggered` 且 `claimed_at` 超过 5 分钟」的行改回
@@ -66,7 +66,7 @@ const FIRE_EVENT: &str = "session-follow-up:fire";
 /// 「谁在什么时候订了哪个定时器」的额外状态。
 const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
-/// 渲染层不可用时的重试间隔，对齐主仓 `RENDERER_RETRY_MS`。
+/// 渲染层不可用时的重试间隔，对齐旧实现 `RENDERER_RETRY_MS`。
 const RENDERER_RETRY_MS: i64 = 30_000;
 
 // ───────────────────────── 纯函数（单测覆盖判据） ─────────────────────────
@@ -109,7 +109,7 @@ pub fn due_rows(rows: &[JsonValue], now: i64) -> Vec<&JsonValue> {
 
 /// 生成一次领取的独占令牌。
 ///
-/// 主仓用 `randomUUID()`。壳里没有 uuid 依赖，而这个值的用途只有一条：
+/// 旧实现用 `randomUUID()`。壳里没有 uuid 依赖，而这个值的用途只有一条：
 /// 「reschedule / complete / fail 时证明调用方就是当初 claim 的那一方」
 /// —— `WHERE ... AND claim_token = @claimToken`。**不需要密码学强度**，
 /// 只要能保证「同一进程内连续两次不同、跨重启不撞」。
@@ -138,7 +138,7 @@ fn now_ms() -> i64 {
 /// 把 `session-follow-up:fire` 推给渲染层，返回是否送达。
 ///
 /// 送达失败**不能让行卡在 `triggered`**：那状态只有 worker 的 5 分钟租约能救回来，
-/// 相当于用户白等 5 分钟。这里显式改成 30 秒后重试，对齐主仓
+/// 相当于用户白等 5 分钟。这里显式改成 30 秒后重试，对齐旧实现
 /// `rescheduleAfterDeliveryFailure` 的语义。
 fn emit_fire(app: &tauri::AppHandle, row: &JsonValue, claim_token: &str) -> bool {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -310,7 +310,7 @@ pub async fn handle(
 
     match channel {
         "session-follow-up:create" => {
-            // 主仓 `session-follow-up-scheduler.ts:134` 的 `notificationKey ?? id`。
+            // 旧实现 `session-follow-up-scheduler.ts:134` 的 `notificationKey ?? id`。
             // worker 的 Create 里也兜了同一个默认值，这里跟着补是为了让两层等价 ——
             // 将来 worker 那条兜底被删掉时，壳不用跟着改。
             let mut params = args.clone();
@@ -331,7 +331,7 @@ pub async fn handle(
         "session-follow-up:cancel" => Some(forward(worker, M_CANCEL, args).await),
         "session-follow-up:mark-notified" => Some(forward(worker, M_MARK_NOTIFIED, args).await),
 
-        // 渲染层初始化时调一次。主仓在这里 `restore(true)` 重建定时器；
+        // 渲染层初始化时调一次。旧实现在这里 `restore(true)` 重建定时器；
         // 本模块没有内存定时器可建，这里立即扫一轮即可（等价效果，不多一份状态）。
         "session-follow-up:renderer-ready" => {
             let outcome = scan_once(app, worker, now_ms()).await;

@@ -1,9 +1,9 @@
 //! 快捷启动窗口（T-175）。
 //!
-//! 对应主仓 `src/main/quick-launcher/window.ts`。一个 600×400 的无边框浮窗：
+//! 对应旧实现 `src/main/quick-launcher/window.ts`。一个 600×400 的无边框浮窗：
 //! 不进任务栏、置顶、**失焦即隐藏**、再按快捷键重新亮出来。
 //!
-//! ## 窗口参数逐项对齐主仓
+//! ## 窗口参数逐项对齐旧实现
 //!
 //! `window.ts:143-158`：`frame: false` / `transparent: true` /
 //! `backgroundColor: '#00000000'` / `resizable: false` / `minimizable: false` /
@@ -14,7 +14,7 @@
 //! ## 为什么失焦隐藏要带「宽限期」
 //!
 //! Windows 的前台锁（foreground lock）让「刚 show 出来的窗口」在几十毫秒内
-//! 可能先收到一次 `Focused(false)` 再收到 `Focused(true)`。主仓为此叠了两层
+//! 可能先收到一次 `Focused(false)` 再收到 `Focused(true)`。旧实现为此叠了两层
 //! （`window.ts:58-59`：`LAUNCHER_BLUR_CONFIRM_MS = 120` 延迟确认 +
 //! `LAUNCHER_ACTIVATION_GRACE_MS = 250` 宽限期）。
 //!
@@ -36,7 +36,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 /// 表现是「再按快捷键，上次的输入还在」。
 pub const WINDOW_LABEL: &str = "launcher";
 
-/// 尺寸与主仓 `window.ts:60-61` 同值。
+/// 尺寸与旧实现 `window.ts:60-61` 同值。
 const WIDTH: f64 = 600.0;
 const HEIGHT: f64 = 400.0;
 
@@ -77,7 +77,7 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
 /// 隐藏窗口（`launcher:hide` 与失焦隐藏都走这里）。
 ///
 /// 只 `hide`，**不 `close`**：关掉的话下次要重建窗口（WebView2 一整套进程组重来，
-/// 白给几十 MB 和几百毫秒）。主仓 `window.ts:82` 也是 `hide()`。
+/// 白给几十 MB 和几百毫秒）。旧实现 `window.ts:82` 也是 `hide()`。
 pub fn hide(app: &AppHandle) -> Result<(), String> {
     // 清掉宽限期：隐藏之后计时器不该继续「保护」一个看不见的窗口。
     GRACE_UNTIL_MS.store(0, Ordering::Relaxed);
@@ -89,7 +89,7 @@ pub fn hide(app: &AppHandle) -> Result<(), String> {
 
 /// 让已有窗口重新出现：居中 → show → 抢焦点 → 通知渲染层清空输入。
 fn show_existing(window: &tauri::WebviewWindow) -> Result<(), String> {
-    // 每次都居中。主仓 `window.ts:106` 是按光标所在屏算位置（`getAuxiliaryWindowBounds`），
+    // 每次都居中。旧实现 `window.ts:106` 是按光标所在屏算位置（`getAuxiliaryWindowBounds`），
     // 这里退化成居中：壳侧没有「光标在哪个屏」的现成数据，而居中至少不会飘到屏外。
     window.center().map_err(|e| e.to_string())?;
     window.show().map_err(|e| e.to_string())?;
@@ -126,7 +126,7 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     let mut builder = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("launcher.html".into()))
         .title("快速搜索")
         .inner_size(WIDTH, HEIGHT)
-        // 固定版式：结果列表按行高排，能拉大只会留白。主仓同样全 false。
+        // 固定版式：结果列表按行高排，能拉大只会留白。旧实现同样全 false。
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -163,7 +163,7 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     window.set_focus().map_err(|e| e.to_string())?;
     mark_grace();
     // 首帧还没渲染完时推事件会丢（渲染层的 useEffect 还没挂监听）。
-    // 主仓也是在 `show` 之后延迟 30 ms 才 `send('launcher:reset')`（`window.ts:180-191`）。
+    // 旧实现也是在 `show` 之后延迟 30 ms 才 `send('launcher:reset')`（`window.ts:180-191`）。
     // 这里同样不依赖推送：渲染层 mount 时会自己 `get-recent` + 聚焦输入框，
     // 所以丢一次 reset 只是「上次输入没清掉」，不影响能不能用。
     push_reset(&window);

@@ -20,7 +20,7 @@
  * | `electron` | `electron-shim.mjs` | 全树只 1 处 import，只用 `isPackaged` + `getAppPath()` |
  * | `../lib/native-worker` | `native-worker-shim.mjs` | 10 处调用，全部是 `getNativeWorker().request(...)` |
  *
- * **好处是从主仓同步 `channels/` 时零冲突** —— 那些文件里没有任何 sidecar 专属代码。
+ * **好处是从旧实现同步 `channels/` 时零冲突** —— 那些文件里没有任何 sidecar 专属代码。
  *
  * ## 一条硬约束
  *

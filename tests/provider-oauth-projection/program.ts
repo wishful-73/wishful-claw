@@ -1,6 +1,6 @@
 // T-298 回归：OAuth 服务商必须能穿过「投影 → 授权页筛子 → 可用性判定」三道关。
 //
-// 为什么要有这个套件：T-213 跟随主仓 S-318 删 OAuth 时，改动散在四个文件里
+// 为什么要有这个套件：T-213 跟随旧实现 S-318 删 OAuth 时，改动散在四个文件里
 // （preset 注册 / 黑名单 / protocolFieldsOf / isProviderUsable），单看任何一个都「合理」。
 // 四处一起看才会发现：授权页的数据源是 `providers.filter(flowType === 'server_poll')`，
 // 而 `oauthConfig` 正是被 `protocolFieldsOf` 丢掉的那个字段 —— 中间断了一节，

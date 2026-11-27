@@ -17,7 +17,7 @@
   </ItemGroup>
 
   <!--
-    T-144（主仓 S-313a）：新建项目时落到 <项目>/.wishful-claw/workflow/ 的规范正文与模板。
+    T-144（旧实现 S-313a）：新建项目时落到 <项目>/.wishful-claw/workflow/ 的规范正文与模板。
     逻辑名固定成 Workflow.<文件名>，由 WorkflowTemplateWriter 按同一个规则反查。
   -->
   <ItemGroup>

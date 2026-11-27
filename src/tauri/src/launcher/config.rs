@@ -1,22 +1,22 @@
 //! 快捷启动的配置与落盘（`launcher:get-config` / `update-config`，T-175）。
 //!
-//! 对应主仓 `src/main/quick-launcher/config.ts`。**文件名必须叫
-//! `launcher-config.json`**：主仓同名字段是 `CONFIG_FILE = join(DATA_DIR,
-//! 'launcher-config.json')`，本仓数据目录与主仓分开（`.wishful-claw[-dev]` vs
+//! 对应旧实现 `src/main/quick-launcher/config.ts`。**文件名必须叫
+//! `launcher-config.json`**：旧实现同名字段是 `CONFIG_FILE = join(DATA_DIR,
+//! 'launcher-config.json')`，本仓数据目录与旧实现分开（`.wishful-claw[-dev]` vs
 //! `.wishful-claw[-dev]`），所以即使文件名相同也不会互相污染 —— 但如果换了名字，
-//! 将来从主仓同步用户配置时会静默读不到，那种问题最难查。
+//! 将来从旧实现同步用户配置时会静默读不到，那种问题最难查。
 //!
 //! ## 默认键位（T-409 之后三处统一）
 //!
 //! 快速搜索 `Alt+Space`、剪贴板 `Alt+V`、主窗口显示/隐藏 `Alt+B` —— 三处都开箱可按，
-//! 与主仓 `ShortcutsPanel.tsx:255` 的「default Alt+Space」文案一致。
+//! 与旧实现 `ShortcutsPanel.tsx:255` 的「default Alt+Space」文案一致。
 //!
 //! T-197 曾经把这边迁到 `Alt+Shift+Space`（dev）/ `Ctrl+Alt+Space`（打包版），理由是
-//! `RegisterHotKey` 进程级独占、同机还装着主仓。T-409 按用户要求掉头：本仓已是日常主用，
+//! `RegisterHotKey` 进程级独占、同机还装着旧实现。T-409 按用户要求掉头：本仓已是日常主用，
 //! **按不出来比撞键更难受**，所以默认值统一回 `Alt+Space`，只保留一条「历史默认值 ⇒
 //! Alt+Space」的迁移（见 `migrate_default_accelerator`）。
 //!
-//! 主仓 `loadConfig` 的注释也印证这点：`accelerators.length > 0 ? accelerators :
+//! 旧实现 `loadConfig` 的注释也印证这点：`accelerators.length > 0 ? accelerators :
 //! DEFAULT_CONFIG.accelerators` —— 存盘里写成空数组时会**回落**到默认值。这里照抄，
 //! 不「优化」成「空就是空」：否则用户在旧版本里把键位清空、升级后又变成可用的默认
 //! 键位，行为会跳。
@@ -26,12 +26,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as JsonValue};
 
-/// 配置文件名。与主仓同名，理由见模块头。
+/// 配置文件名。与旧实现同名，理由见模块头。
 pub const CONFIG_FILE_NAME: &str = "launcher-config.json";
 
 /// 自定义应用（`customApps` / `launchHistory` 的元素）。
 ///
-/// 与主仓 `types.ts:29` 的 `CustomApp` 逐字段一致 —— 这两个数组都会被渲染层
+/// 与旧实现 `types.ts:29` 的 `CustomApp` 逐字段一致 —— 这两个数组都会被渲染层
 /// 直接读，少一个字段界面就少一块。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomApp {
@@ -39,7 +39,7 @@ pub struct CustomApp {
     pub path: String,
 }
 
-/// 启动器整份配置。字段名与主仓 `LauncherConfig` 一致（camelCase 给渲染层）。
+/// 启动器整份配置。字段名与旧实现 `LauncherConfig` 一致（camelCase 给渲染层）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -75,12 +75,12 @@ pub struct Config {
     pub file_search_height: f64,
 }
 
-/// 启动历史的条数上限。主仓 `ipc.ts:94` 同值。
+/// 启动历史的条数上限。旧实现 `ipc.ts:94` 同值。
 pub const HISTORY_LIMIT: usize = 30;
 
 /// 快速搜索的默认唤起键位（T-409）。
 ///
-/// 与主仓 `config.ts:21` 同值，也与设置页文案「默认 Alt+Space」一致。
+/// 与旧实现 `config.ts:21` 同值，也与设置页文案「默认 Alt+Space」一致。
 pub const DEFAULT_ACCELERATOR: &str = "Alt+Space";
 
 /// 本仓 dev 实例的历史默认值（T-197 的错开方案，T-409 已废弃）。
@@ -96,7 +96,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
-            // 主仓 `config.ts:21` 同值。理由见模块头。
+            // 旧实现 `config.ts:21` 同值。理由见模块头。
             accelerators: vec![DEFAULT_ACCELERATOR.to_string()],
             custom_apps: Vec::new(),
             launch_history: Vec::new(),
@@ -112,7 +112,7 @@ impl Default for Config {
 
 /// 读配置。文件缺失或损坏回默认值，**不整体作废**。
 ///
-/// 逐字段合并而不是 `from_str::<Config>`：主仓 `loadConfig` 就是逐字段判类型，
+/// 逐字段合并而不是 `from_str::<Config>`：旧实现 `loadConfig` 就是逐字段判类型，
 /// 用户手改配置少写一个字段时整体反序列化会把他改过的其它字段一起丢掉。
 pub fn load_config(dir: &Path) -> Config {
     let Ok(text) = std::fs::read_to_string(dir.join(CONFIG_FILE_NAME)) else {
@@ -195,9 +195,9 @@ fn parse_custom_apps(value: &JsonValue) -> Option<Vec<CustomApp>> {
 }
 
 /// 从渲染层传来的 `Partial<Config>` 合并。**只碰出现的字段**。///
-/// 主仓 `ipc.ts:150` 是 `setConfig({ ...getConfig(), ...patch })` —— 展开合并，
+/// 旧实现 `ipc.ts:150` 是 `setConfig({ ...getConfig(), ...patch })` —— 展开合并，
 /// 传了什么改什么。这里等价，只是逐字段判类型：来自渲染层的值一律当不可信数据看
-/// （主仓那份 `any` 展开会把一个字符串塞进 `accelerators`，然后在注册时炸掉）。
+/// （旧实现那份 `any` 展开会把一个字符串塞进 `accelerators`，然后在注册时炸掉）。
 ///
 /// **读盘也走这里**（见 [`crop_bom_then_parse`]），所以这个函数必须覆盖 `Config` 的
 /// 每一个字段。漏一个的后果不是「读不到」，而是「读成默认值后再写盘，把用户数据抹掉」——
@@ -210,7 +210,7 @@ pub fn apply_patch(current: &Config, patch: &JsonValue) -> Config {
         next.enabled = value;
     }
     if let Some(items) = patch.get("accelerators").and_then(|v| v.as_array()) {
-        // 去重照主仓 `indexOf(value) === index`：同一个键位注册两次，第二次必然
+        // 去重照旧实现 `indexOf(value) === index`：同一个键位注册两次，第二次必然
         // 失败并报「被占用」，用户会以为自己键位冲突。
         let mut seen: Vec<String> = Vec::new();
         for item in items.iter().filter_map(|item| item.as_str()) {
@@ -263,7 +263,7 @@ pub fn apply_patch(current: &Config, patch: &JsonValue) -> Config {
 /// 记一条启动历史：去重、置顶、截断到 [`HISTORY_LIMIT`]。
 ///
 /// 拆成纯函数是为了能单测 —— 这段逻辑（先按 path 去重再 unshift 再 slice）
-/// 在主仓 `ipc.ts:92-94` 里是内联的三行，测不到。
+/// 在旧实现 `ipc.ts:92-94` 里是内联的三行，测不到。
 pub fn record_launch(history: &mut Vec<CustomApp>, entry: CustomApp) {
     history.retain(|existing| existing.path != entry.path);
     history.insert(0, entry);
@@ -313,7 +313,7 @@ impl Store {
     /// 读盘建 Store。
     ///
     /// 读盘时顺带跑一次历史默认键位迁移（T-409）。迁移命中时立刻落盘：本仓的数据目录
-    /// 与主仓物理隔离，写了不会互相污染；不落盘的话每次启动都重算一遍，
+    /// 与旧实现物理隔离，写了不会互相污染；不落盘的话每次启动都重算一遍，
     /// 而 `launcher:get-config` 返回的又是迁移后的值 ——
     /// 「配置显示 A、文件里是 B」这种不一致最难查。
     pub fn load(dir: &Path) -> Self {
@@ -345,7 +345,7 @@ impl Store {
         *guard = keyword.trim().to_string();
     }
 
-    /// 取走待消费的初始关键词，**取完即清空**（主仓 `file-search.ts:274` 同语义）。
+    /// 取走待消费的初始关键词，**取完即清空**（旧实现 `file-search.ts:274` 同语义）。
     ///
     /// 不清空的话，用户下次刷新页面又会拿到上次的词，看着像「自己跳出来了」。
     pub fn take_initial_keyword(&self) -> String {

@@ -1,17 +1,17 @@
 //! es.exe / Everything 本体的探测状态（T-176）。
 //!
-//! 对应主仓 `quick-launcher/es-probe.ts:157` `probeEs` 与
+//! 对应旧实现 `quick-launcher/es-probe.ts:157` `probeEs` 与
 //! `everything-probe.ts` 的 `getEverythingStatus`，只保留**本仓真做得了的那几档**。
 //!
 //! ## 为什么要缓存
 //!
 //! 渲染端每次查询前都会读一次状态（`file-search:query` 的第一道闸）。
 //! 探测本身要碰文件系统（几个目录 `is_file`），虽不贵但不能每次 IPC 都跑一遍。
-//! 窗口 TTL 与主仓一致：轻探 30 s，深探（带扫盘）5 min。
+//! 窗口 TTL 与旧实现一致：轻探 30 s，深探（带扫盘）5 min。
 //!
 //! ## 本仓不做的档位
 //!
-//! 主仓的 Everything 探测有八档（`manual` / `registry` / `service` / `process` /
+//! 旧实现的 Everything 探测有八档（`manual` / `registry` / `service` / `process` /
 //! `shortcut` / `program-files` / `path` / `scan`）。本仓只做 `manual` /
 //! `program-files` / `path` 三档 —— 注册表要 `Win32_System_Registry`、服务要
 //! SCM 枚举、快捷方式要 COM 解析、扫盘要几秒。**这三档已经覆盖绝大多数装机形态**，
@@ -27,7 +27,7 @@ use serde_json::{json, Value as JsonValue};
 use super::super::config::Config;
 use super::super::es::{self, EsSource};
 
-/// 轻探缓存窗口（主仓 `es-probe.ts:63`）。
+/// 轻探缓存窗口（旧实现 `es-probe.ts:63`）。
 const PROBE_TTL: Duration = Duration::from_secs(30);
 
 /// 深探缓存窗口（`es-probe.ts:65`）。
@@ -117,7 +117,7 @@ pub fn invalidate() {
 
 /// 内置件根目录：`<root>/es/es.exe` 存在的那一级。
 ///
-/// 两个落点（与主仓 `es-probe.ts:137` 的三条并列等价）：
+/// 两个落点（与旧实现 `es-probe.ts:137` 的三条并列等价）：
 /// - **打包**：`bundle.resources` 把 `es/es.exe` 映到 **exe 同级**（与 `worker/` 同待遇）；
 /// - **dev**：仓库根的 `resources/`（`CARGO_MANIFEST_DIR` 上两级）。
 ///
@@ -145,7 +145,7 @@ fn resources_root() -> Option<PathBuf> {
 /// 运行一次探测（不走缓存）。
 fn probe(config: &Config, deep: bool) -> Cache {
     // 注意：`deep` 在本仓只是「允许作废缓存重来一次」的语义 ——
-    // 主仓的 deep 会多扫一遍盘，本仓没有扫盘档，所以深浅两次结论相同。
+    // 旧实现的 deep 会多扫一遍盘，本仓没有扫盘档，所以深浅两次结论相同。
     // 保留参数是为了和渲染层的 `file-search:redetect`（按 deep 调）对齐。
     let _ = deep;
     let root = resources_root();

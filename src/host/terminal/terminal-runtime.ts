@@ -3,7 +3,7 @@
  *
  * ## 为什么叫「运行时」而不叫「handlers」
  *
- * 和 `mcp-runtime.ts` / `ssh-runtime.ts` 同一个命名：这一层负责把主仓的处理函数
+ * 和 `mcp-runtime.ts` / `ssh-runtime.ts` 同一个命名：这一层负责把旧实现的处理函数
  * 收成一张**斜杠键**的表交给 `sidecar/runtime.mjs`，本身不含业务逻辑。
  *
  * ## 两条通道前缀，一张表
@@ -18,7 +18,7 @@
  * 壳侧只需要 `terminal:` 前缀一条转发规则。
  *
  * 注意反向那三条**同时**能被渲染层调到（`terminal:start` 走的正向路由也会命中）——
- * 那正是主仓的行为：`reverse-handlers/index.ts:69-71` 把它们登记在反向表里，
+ * 那正是旧实现的行为：`reverse-handlers/index.ts:69-71` 把它们登记在反向表里，
  * 但 `terminal-handlers.ts` 的正向表里没有这三个名字，渲染层调用会得到「未知通道」。
  * 本仓合并成一张表后，渲染层误调 `terminal:start` 会**成功**而不是报错。
  * 这属于放宽，不会误导任何人（真正的 agent 路径仍然能拿到正确结果）。
@@ -31,7 +31,7 @@ import {
   handleTerminalStop
 } from './terminal-reverse-handler'
 
-/** 冒号键的完整表 —— 与主仓的通道名逐字一致。 */
+/** 冒号键的完整表 —— 与旧实现的通道名逐字一致。 */
 const colonHandlers: Record<string, (params: unknown) => Promise<unknown>> = {
   ...registerTerminalHandlers(),
   'terminal:start': (params) => handleTerminalStart(params as Record<string, unknown>),

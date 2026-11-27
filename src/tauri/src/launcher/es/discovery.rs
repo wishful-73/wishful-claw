@@ -1,4 +1,4 @@
-//! es.exe / Everything 本体探测（主仓 `es-search/discovery.ts` + `lib/everything-search.ts`）。
+//! es.exe / Everything 本体探测（旧实现 `es-search/discovery.ts` + `lib/everything-search.ts`）。
 //!
 //! 比 Everything 本体少几档 —— es.exe 是**单文件**，没有安装程序
 //! （无卸载键 / `InstallLocation`）、不当服务跑、也不会成为快捷方式的目标。
@@ -72,7 +72,7 @@ pub fn builtin_es_path(resources_root: &Path) -> PathBuf {
 
 /// Everything 本体的常见安装位（`everything-search.ts:getKnownInstallCandidates` 的等价物）。
 ///
-/// 只列**能推出 es.exe 所在目录**的那几个。主仓那份还含 winget / scoop / chocolatey，
+/// 只列**能推出 es.exe 所在目录**的那几个。旧实现那份还含 winget / scoop / chocolatey，
 /// 这里一并收 —— 维护一份清单比每次现查注册表便宜，且这些位置是稳定的。
 pub fn known_everything_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();

@@ -1,8 +1,8 @@
 //! 文件搜索的 IPC 通道（T-176 step2）：8 条 `file-search:*` + 快捷启动器的 2 条联动。
 //!
-//! 对应主仓 `src/main/quick-launcher/file-search.ts` 的 IPC 段（`ipc.ts:230-330`）。
+//! 对应旧实现 `src/main/quick-launcher/file-search.ts` 的 IPC 段（`ipc.ts:230-330`）。
 //!
-//! ## 通道与形状（**以渲染层为准，不是以主仓为准**）
+//! ## 通道与形状（**以渲染层为准，不是以旧实现为准**）
 //!
 //! | 通道 | 入参 | 返回 |
 //! |---|---|---|
@@ -22,7 +22,7 @@
 //!
 //! 见 [`es::parse::EsFailure`]：没装 / 装了没跑 / 起了但报错 / 输出坏了，
 //! 四类用户该做的事完全不同。笼统回空列表等于告诉用户「你没搜到」，
-//! 而真相是「你根本没装」—— 这是主仓 S-253 踩穿过的坑。
+//! 而真相是「你根本没装」—— 这是旧实现 S-253 踩穿过的坑。
 
 pub mod probe;
 mod window;
@@ -132,7 +132,7 @@ fn query(app: &tauri::AppHandle, state: &AppState, args: &MpValue) -> JsonValue 
 
     let outcome = es::run_query(&es_path, &built, &temp_dir());
 
-    // `not-running` 时顺手替用户拉起 Everything 本体再重试一次（主仓 S-253）。
+    // `not-running` 时顺手替用户拉起 Everything 本体再重试一次（旧实现 S-253）。
     //
     // 三个结局必须分开标（渲染层 `fileSearchFailureView` 据此给不同的下一步）：
     // - 拉起来了、重试成功        → `autostartAttempted: true`，`ok: true`
@@ -168,7 +168,7 @@ fn query(app: &tauri::AppHandle, state: &AppState, args: &MpValue) -> JsonValue 
         Ok(true) => {
             // T-184：单次 800 ms 等不到建索引完成。
             //
-            // 800 ms 是主仓「刚 spawn 完本体」的经验值，那时索引是现成的、只要等 IPC 起来。
+            // 800 ms 是旧实现「刚 spawn 完本体」的经验值，那时索引是现成的、只要等 IPC 起来。
             // 但本机实测「进程早就在跑、正在重建索引」也要几十秒 —— 一次 800 ms 必然落空。
             // 改成递增重试，累计约 8.8 s，覆盖建索引早期；每轮都推状态，界面不干转圈。
             //
@@ -262,7 +262,7 @@ fn open_hit(app: &tauri::AppHandle, args: &MpValue) -> Result<JsonValue, String>
         super::launch::reveal_in_explorer(&path)?;
     } else {
         super::launch::launch(&path)?;
-        // 打开文件后收起窗口 —— 主仓同语义（`file-search/main.tsx:110` 是渲染层调的，
+        // 打开文件后收起窗口 —— 旧实现同语义（`file-search/main.tsx:110` 是渲染层调的，
         // 这里再兜一次：万一渲染层那次 invoke 失败，窗口不该一直吊在最上面）。
         let _ = window::close(app);
     }

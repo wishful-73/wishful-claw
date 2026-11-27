@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 /// 图片条目落盘目录名，与 `clipboard.rs` 的 `IMAGES_DIR_NAME` 同一份。
 pub const IMAGES_DIR_NAME: &str = "clipboard-images";
 
-/// 历史文件名。主仓 `clipboard-enhancer.ts:53` 是 `clipboard-history.json`。
+/// 历史文件名。旧实现 `clipboard-enhancer.ts:53` 是 `clipboard-history.json`。
 pub const HISTORY_FILE_NAME: &str = "clipboard-history.json";
 
-/// 配置文件。主仓 `:54` 是 `clipboard-config.json`。
+/// 配置文件。旧实现 `:54` 是 `clipboard-config.json`。
 pub const CONFIG_FILE_NAME: &str = "clipboard-config.json";
 
 /// 一条剪贴板历史。
@@ -56,7 +56,7 @@ impl Entry {
     }
 }
 
-/// 面板配置。默认值照主仓 `clipboard-enhancer.ts:63-69`，**唤起键位除外**（T-409）。
+/// 面板配置。默认值照旧实现 `clipboard-enhancer.ts:63-69`，**唤起键位除外**（T-409）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
@@ -73,7 +73,7 @@ impl Default for Config {
             enabled: true,
             max_days: 7,
             max_items: 100,
-            // T-409：用户点名要 `Alt+V`（原先照主仓写 `Ctrl+Shift+V`）。
+            // T-409：用户点名要 `Alt+V`（原先照旧实现写 `Ctrl+Shift+V`）。
             // 历史上的那个默认值由 `disk::load_config` 里的迁移拉过来。
             accelerators: vec![DEFAULT_ACCELERATOR.to_string()],
             hide_on_blur: true,
@@ -84,5 +84,5 @@ impl Default for Config {
 /// 剪贴板面板的默认唤起键位（T-409）。
 pub const DEFAULT_ACCELERATOR: &str = "Alt+V";
 
-/// 历史默认键位（主仓 `clipboard-enhancer.ts:63-69` 同值）。**只作迁移判据**。
+/// 历史默认键位（旧实现 `clipboard-enhancer.ts:63-69` 同值）。**只作迁移判据**。
 pub const LEGACY_DEFAULT_ACCELERATOR: &str = "Ctrl+Shift+V";

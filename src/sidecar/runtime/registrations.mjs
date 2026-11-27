@@ -20,11 +20,11 @@ import { pluginAssetOrigin, startPluginHttpServer } from './plugin-http-server.m
 /**
  * 渠道特定工具（T-160）。
  *
- * 14 条全部落在 `plugin:feishu:*` 与 `plugin:weixin:*` 两个前缀下，主仓
+ * 14 条全部落在 `plugin:feishu:*` 与 `plugin:weixin:*` 两个前缀下，旧实现
  * 由一个入口分发（`channel-handlers.ts::executeChannelSpecificPluginTool`，
  * 按前缀转给 `executeFeishuChannelTool` / `executeWeixinChannelTool`）。
  *
- * 所以这里不写 14 个函数体，只把 14 个 key 注册到同一条分发上 —— 主仓将来
+ * 所以这里不写 14 个函数体，只把 14 个 key 注册到同一条分发上 —— 旧实现将来
  * 加第 15 条（比如 `plugin:feishu:recall`）只要补一个字符串，不用改逻辑。
  *
  * ## 为什么不能让壳自己实现
@@ -76,7 +76,7 @@ const CHANNEL_SPECIFIC_METHODS = [
  * 这里保持一致，别在两边各写一套映射。
  *
  * 传给 `executeChannelSpecificPluginTool` 的仍是**冒号原样** ——
- * 主仓那个函数按 `plugin:feishu:` 前缀分流，喂斜杠它认不出来。
+ * 旧实现那个函数按 `plugin:feishu:` 前缀分流，喂斜杠它认不出来。
  */
 function registerChannelSpecificHandlers() {
   for (const channel of CHANNEL_SPECIFIC_METHODS) {

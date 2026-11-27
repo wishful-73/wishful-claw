@@ -26,7 +26,7 @@
         assert_eq!(next.accelerators, vec!["Ctrl+Alt+L"]);
     }
 
-    /// **空数组回落默认值** —— 与主窗口配置相反，这是主仓 `loadConfig:55` 的口径。
+    /// **空数组回落默认值** —— 与主窗口配置相反，这是旧实现 `loadConfig:55` 的口径。
     #[test]
     fn empty_accelerators_fall_back_to_default() {
         let next = apply_patch(&Config::default(), &json!({ "accelerators": [] }));

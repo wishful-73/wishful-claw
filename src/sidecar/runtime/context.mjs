@@ -71,7 +71,7 @@ setActiveChannelManager(manager)
 /**
  * 渠道事件出口。
  *
- * 逐条对齐主仓 `notifyRenderer`（`channel-handler-utils.ts:269-275`）：
+ * 逐条对齐旧实现 `notifyRenderer`（`channel-handler-utils.ts:269-275`）：
  *
  * ```ts
  * export function notifyRenderer(event: ChannelEvent): void {
@@ -120,7 +120,7 @@ const notifyRenderer = (event) => {
 /**
  * 找出该把这条消息交给哪个正在跑的 service。
  *
- * 逐条对齐主仓 `resolveSendService`（`channel-plugin-handlers.ts:58-82`）：
+ * 逐条对齐旧实现 `resolveSendService`（`channel-plugin-handlers.ts:58-82`）：
  *
  * 1. 先看记录的实例 `pluginId` —— 正常路径。
  * 2. 它没在跑就**回退到同类型的另一个运行中实例**（`isRunning()` 且
@@ -170,7 +170,7 @@ async function resolveSendService(pluginId, pluginTypeHint) {
  *
  * 微信的 `qrcode_img_content` 是一个网页（`liteapp.weixin.qq.com/q/...`），
  * 二维码在客户端由 JS 渲染 —— 纯 Node 里既没有 DOM 也没有 canvas，
- * 主仓只能开 Electron 窗口截图。但**同一响应里的 `qrcode` 字段就是
+ * 旧实现只能开 Electron 窗口截图。但**同一响应里的 `qrcode` 字段就是
  * 那串要编码的内容**，自己画一遍结果完全等价，还省掉一整个浏览器进程。
  *
  * `qrcode` 是纯 JS（项目已有依赖，无原生模块），扔进 sidecar 安全。

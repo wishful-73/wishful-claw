@@ -18,9 +18,9 @@
 
 /// 窗口标题（T-053，2026-11-05）。
 ///
-/// ⚠️ 本仓**有意**不与主仓 Electron 版对齐：这是实验仓，产品名带 `Work`
+/// ⚠️ 本仓**有意**不与旧实现 Electron 版对齐：这是实验仓，产品名带 `Work`
 /// 就是为了在任务栏 / Alt-Tab / 任务管理器里一眼分清「哪个是正式版、
-/// 哪个是实验壳」。同步主仓代码时**不要**把这个文件改回去。
+/// 哪个是实验壳」。同步旧实现代码时**不要**把这个文件改回去。
 pub const WINDOW_TITLE: &str = "Wishful Claw";
 
 /// 产品标识：exe 的 `FileDescription` / `ProductName`、安装包文件名、**安装目录名**、
@@ -59,13 +59,13 @@ pub fn display_name(is_dev: bool) -> &'static str {
 /// ⚠️ 改这里必须同步 `Cargo.toml` 的 `[package].name`（或加 `[[bin]] name`），
 /// 否则 WebView2 报的宿主名与实际进程名不一致，`memory.rs` 的 `classify()` 会认错。
 ///
-/// T-053：`wishful-claw-shell` → `wishful-claw`，与主仓正式版进程名物理区分 ——
+/// T-053：`wishful-claw-shell` → `wishful-claw`，与旧实现正式版进程名物理区分 ——
 /// 两个实例同时跑时在任务管理器里不再是一对同名进程。
 pub const EXE_NAME: &str = "wishful-claw";
 
 /// worker 可执行文件名，与 `WishfulClaw.Worker.csproj` 的 `AssemblyName` 必须一致。
 ///
-/// T-252：worker 原来叫 `WishfulClaw.Worker.exe`，跟**主仓正式版的 worker 完全同名** ——
+/// T-252：worker 原来叫 `WishfulClaw.Worker.exe`，跟**旧实现正式版的 worker 完全同名** ——
 /// 两个实例同时跑时，任务管理器里两对 worker 进程分不清谁是谁（实测踩过：
 /// 14424 是正式版 388 MB，19424 是 dev 61 MB，光看名字完全无法区分）。
 ///
@@ -82,7 +82,7 @@ pub const WORKER_EXE_NAME: &str = "wishful-claw-worker";
 ///
 /// 格式约定 `公司.产品[.子组件]`。
 ///
-/// T-053：`com.wishfulclaw.desktop` → `com.wishfulclaw.desktop`。主仓那条注释
+/// T-053：`com.wishfulclaw.desktop` → `com.wishfulclaw.desktop`。旧实现那条注释
 /// 说「AUMID 一旦发布就不该再变」——那是针对**已发布的同一产品**；本仓是
 /// 独立实验壳，AUMID 必须与正式版不同，否则两个实例在任务管理器「应用」组
 /// 里归到一起，正是本次要避免的混淆。

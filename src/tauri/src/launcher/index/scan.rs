@@ -6,21 +6,21 @@ use std::path::{Path, PathBuf};
 use super::entry::AppEntry;
 
 /// 递归开始菜单时跳过的文件夹名（SDK / 样例 / 文档噪声，不是可启动应用）。
-/// 与主仓 `constants.ts:10` 逐项一致。
+/// 与旧实现 `constants.ts:10` 逐项一致。
 const SKIP_FOLDERS: &[&str] = &[
     "sdk", "doc", "docs", "samples", "sample", "examples", "example", "demos", "demo",
     "documentation",
 ];
 
 /// 辅助性而非可启动的条目（卸载器、帮助 / readme / license 链接）。
-/// 与主仓 `constants.ts:13` 同一个正则的语义（主仓用 `RegExp`，这里是手写判断，
+/// 与旧实现 `constants.ts:13` 同一个正则的语义（旧实现用 `RegExp`，这里是手写判断，
 /// 见 [`is_skipped_name`] —— 为了不引 `regex` crate 就为这一条规则）。
 const SKIP_NAME_WORDS: &[&str] = &[
     "uninstall", "卸载", "website", "网站", "帮助", "help", "readme", "read me", "文档",
     "manual", "license", "documentation",
 ];
 
-/// 这个条目名该不该跳过。对应主仓 `SKIP_NAME_PATTERN`。
+/// 这个条目名该不该跳过。对应旧实现 `SKIP_NAME_PATTERN`。
 ///
 /// 手写而不是引 `regex`：规则就是「任意位置包含这些词」+「以 uninstall/卸载 开头」，
 /// 一条 `regex` 依赖（以及它编进二进制的几百 KB）换不来什么。
@@ -36,7 +36,7 @@ fn is_skipped_name(name: &str) -> bool {
 
 /// 扫一个目录里的 `.lnk`。
 ///
-/// `recursive` 为 `false` 时只看一层（桌面用，主仓 `app-scan.ts:36` 同口径：
+/// `recursive` 为 `false` 时只看一层（桌面用，旧实现 `app-scan.ts:36` 同口径：
 /// 桌面上的文件夹不进）。
 fn walk_lnk(
     dir: &Path,
@@ -74,7 +74,7 @@ fn walk_lnk(
         if is_skipped_name(&name) {
             continue;
         }
-        // 同名去重按**小写名字**，与主仓 `app-scan.ts:71` 一致：先扫到的赢，
+        // 同名去重按**小写名字**，与旧实现 `app-scan.ts:71` 一致：先扫到的赢，
         // 而开始菜单（用户）排在全局之前，等于用户自己的快捷方式优先。
         if !seen_names.insert(name.to_lowercase()) {
             continue;
@@ -83,7 +83,7 @@ fn walk_lnk(
     }
 }
 
-/// 开始菜单的两处 + 桌面的两处。与主仓 `app-scan.ts:19-25` 同口径。
+/// 开始菜单的两处 + 桌面的两处。与旧实现 `app-scan.ts:19-25` 同口径。
 ///
 /// 用户目录用 `USERPROFILE` 而不是 `%APPDATA%`：后者在某些被重定向的环境变量
 /// 组合下可能指向别处，而 `USERPROFILE` 是壳自己启动流程里已经在用的那个

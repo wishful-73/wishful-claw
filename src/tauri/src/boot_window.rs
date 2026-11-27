@@ -96,7 +96,7 @@ let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
     // 留着系统边框就是多一层窗体头。
     .decorations(false)
     .initialization_script(&shim)
-    // ── T-067：顶层导航守卫（主仓 `index.ts:189` 的 will-navigate 对应物）──
+    // ── T-067：顶层导航守卫（旧实现 `index.ts:189` 的 will-navigate 对应物）──
     //
     // ⚠️ 这个回调**初始加载也会触发**。`decide()` 里必须放行 dev origin 与
     // `tauri.localhost`，否则壳直接白屏 —— 这是最容易写错的一处。
@@ -128,11 +128,11 @@ let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
     })
     // ── T-067 第二层：`window.open` / target=_blank ──
     //
-    // 主仓 `index.ts:176` 的 `setWindowOpenHandler` 对应物。wry 在**没有**
+    // 旧实现 `index.ts:176` 的 `setWindowOpenHandler` 对应物。wry 在**没有**
     // 这个 handler 时会走 WebView2 默认逻辑，也就是真弹一个新窗口 ——
     // 那个窗口没有 shim 也没有能力面，纯粹是泄漏。
     //
-    // 一律 `Deny` 后交系统浏览器，与主仓 `return { action: 'deny' }` 同语义。
+    // 一律 `Deny` 后交系统浏览器，与旧实现 `return { action: 'deny' }` 同语义。
     .on_new_window(|new_url, _features| {
         match bridge::open_external_str(new_url.as_str()) {
             Ok(()) => log::log_line(&format!(
@@ -209,7 +209,7 @@ tray::install_close_guard(&window);
 
 /// 把主窗口亮出来并抢到前台（T-086）。
 ///
-/// 语义对齐主仓 `src/main/main-window-visibility.ts` 的 `revealMainWindow`：
+/// 语义对齐旧实现 `src/main/main-window-visibility.ts` 的 `revealMainWindow`：
 /// `show → unminimize → focus`，三步缺一不可。
 ///
 /// - 只 `show()` 不 `set_focus()`：窗口会出现在任务栏但**不在最前**，用户以为

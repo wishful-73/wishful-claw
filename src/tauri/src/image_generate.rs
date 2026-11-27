@@ -6,13 +6,13 @@
 //! 壳侧一条没接 ⇒ 回来的是「Tauri 壳尚未实现该反向请求」，用户看到的是
 //! 「生成图片失败」，没人知道是壳少了一段。
 //!
-//! ## 语义照抄主仓，三份源码合起来才是完整行为
+//! ## 语义照抄旧实现，三份源码合起来才是完整行为
 //!
 //! 1. `image-reverse-handler.ts` —— 参数默认值、请求体、错误文案。
 //! 2. `image-endpoint.ts::resolveImageEndpoint` —— 走哪家、用哪个模型。
 //! 3. `image-endpoint.ts::resolveExplicitImageEndpoint` —— 设置里显式指定了
 //!    图片服务商/模型时，**必须照它来**，配不到就报错，不能悄悄换一家。
-//!    理由在主仓注释里：静默替换等于把用户的选择抹掉且界面上看不出来。
+//!    理由在旧实现注释里：静默替换等于把用户的选择抹掉且界面上看不出来。
 //!
 //! ## 两个容易写错的地方
 //!
@@ -23,7 +23,7 @@
 //!
 //! ## 超时
 //!
-//! 主仓是 120 s。生图确实慢，但挂死的网络不能一直占着反向请求的槽位。
+//! 旧实现是 120 s。生图确实慢，但挂死的网络不能一直占着反向请求的槽位。
 
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ use serde_json::{json, Value as JsonValue};
 use crate::bridge::{mp_to_json, read_provider_store};
 use crate::http::build_client;
 
-/// 与主仓 `IMAGE_REQUEST_TIMEOUT_MS` 一致。
+/// 与旧实现 `IMAGE_REQUEST_TIMEOUT_MS` 一致。
 const IMAGE_REQUEST_TIMEOUT_SECS: u64 = 120;
 
 const OFFICIAL_OPENAI_HOST: &str = "api.openai.com";
@@ -287,7 +287,7 @@ fn endpoint_from(provider: &JsonValue, model: String) -> ImageEndpoint {
 
 /// 服务商里声明的图片模型（`category === 'image'`）。
 ///
-/// 优先取启用的；全被禁用时才退回到全部图片模型 —— 与主仓一致：用户显式
+/// 优先取启用的；全被禁用时才退回到全部图片模型 —— 与旧实现一致：用户显式
 /// 禁用是「别自动挑这个」，但整组都禁时总比彻底不能生图强。
 fn declared_image_model(provider: &JsonValue, preferred: &str) -> String {
     let models: Vec<&JsonValue> = provider

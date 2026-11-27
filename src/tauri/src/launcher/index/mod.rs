@@ -1,6 +1,6 @@
 //! 应用索引：扫描开始菜单 / 桌面快捷方式，算匹配变体，打分排序（T-175）。
 //!
-//! 对应主仓 `src/main/quick-launcher/app-scan.ts`（扫描 + 变体）与
+//! 对应旧实现 `src/main/quick-launcher/app-scan.ts`（扫描 + 变体）与
 //! `app-list.ts`（合并 + 打分 + 缓存）。
 //!
 //! ## 分片
@@ -14,14 +14,14 @@
 //! | [`merge`] | 合并顺序（历史 → 自定义 → 快捷方式 → UWP → 系统）+ 5 分钟缓存 |
 //! | [`uwp`] | `shell:AppsFolder` 枚举（T-358）+ 24 小时文件缓存 |
 //!
-//! ## 相对主仓砍掉了什么，为什么
+//! ## 相对旧实现砍掉了什么，为什么
 //!
-//! | 主仓能力 | 本仓 | 理由 |
+//! | 旧实现能力 | 本仓 | 理由 |
 //! |---|---|---|
 //! | 开始菜单 `.lnk` 扫描 | ✅ 做 | 主体 |
-//! | 桌面 `.lnk` 扫描 | ✅ 做 | 主仓 `app-scan.ts:25` 同款，成本为零 |
+//! | 桌面 `.lnk` 扫描 | ✅ 做 | 旧实现 `app-scan.ts:25` 同款，成本为零 |
 //! | 自定义应用 | ✅ 做 | 配置里存路径，直接进索引 |
-//! | 启动历史置顶 | ✅ 做 | 加 1000 分，与主仓 `app-list.ts:214` 一致 |
+//! | 启动历史置顶 | ✅ 做 | 加 1000 分，与旧实现 `app-list.ts:214` 一致 |
 //! | 拼音全拼 / 首字母 | ✅ 做 | 中文应用的主要搜法 |
 //! | **UWP（`shell:AppsFolder`）** | ✅ 做（T-358） | 枚举走 PowerShell 落文件（不读管道，避开控制台代码页），24 小时缓存；**图标暂不取**，UWP 图标要 `Package` API，`SHGetFileInfoW` 对命名空间路径无效。见 [`uwp`] |
 //! | **图标提取（PE 资源 / HICON→PNG）** | ❌ 不做 | 渲染层 `launcher/main.tsx:299` 已经处理了 `iconDataUrl` 缺失 —— 回落到**名字首字母方块**（`:302` `app.name.charAt(0)`）。先上有搜索有启动，图标是纯观感。见需求单 §8 |
@@ -31,7 +31,7 @@
 //!
 //! 扫描出来的是**文件路径**，不是目标 exe：启动一个 `.lnk` 直接 `ShellExecute`
 //! 就等价于双击它，图标也由系统负责。唯一需要目标路径的地方是**去重键**
-//! （主仓 `resolveTargetKey`）—— 那里解析失败会回落到 `.lnk` 自己的路径，
+//! （旧实现 `resolveTargetKey`）—— 那里解析失败会回落到 `.lnk` 自己的路径，
 //! 结果是「同一个应用的两个快捷方式各占一条」，属于可见但无害的降级。
 //!
 //! 为这点收益引一个 `.lnk` 二进制解析 crate（还得处理 shell item id list 变体）
@@ -98,7 +98,7 @@ mod tests {
         AppEntry::new(name, path, false, false)
     }
 
-    /// 主仓 `app-scan.ts:142` 的注释例子逐条对齐。
+    /// 旧实现 `app-scan.ts:142` 的注释例子逐条对齐。
     #[test]
     fn initials_follow_main_repo_examples() {
         assert_eq!(entry("Wishful Claw", "a.lnk").initials, "wc");

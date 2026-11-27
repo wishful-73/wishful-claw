@@ -218,7 +218,7 @@ export function resolveSourceFileName(source: string, fallback: string): string 
   return path.basename(sanitized) || fallback
 }
 
-// ── 出站媒体读源护栏（T-261，主仓 S-355 D-6 / D-7） ──────────────────────
+// ── 出站媒体读源护栏（T-261，旧实现 S-355 D-6 / D-7） ──────────────────────
 //
 // 原先的实现从「单次输入没有上界」一路继承过来：URL 分支无超时、无大小上限，
 // 本地分支用 `readFileSync` 同步读整个文件。`ChannelSendFile` 语义上就是
@@ -250,7 +250,7 @@ function tooLargeError(what: string, bytes: number): Error {
   )
 }
 
-// ── 凭据类路径黑名单（T-261，主仓 S-355 D-7） ────────────────────────────
+// ── 凭据类路径黑名单（T-261，旧实现 S-355 D-7） ────────────────────────────
 //
 // 渠道会话里这批文件工具是**免审批**的（`ToolCallProcessor.Approval.cs`，渠道
 // 弹不出审批框）。组合后果：群里有人说句话 → agent 在渠道会话 →

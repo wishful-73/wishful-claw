@@ -1,7 +1,7 @@
 import type { ExtensionToolResult, ExtensionUiKind } from '../../../../shared/extension-types'
 export type { ExtensionToolResult }
 
-// T-141（主仓 S-305）：插件卡片渲染通道的渲染端总闸。
+// T-141（旧实现 S-305）：插件卡片渲染通道的渲染端总闸。
 // 主进程把插件工具结果包装成 `__wishfulClawExtensionResult: true` 的 JSON，这里只认它；
 // 其它任何形状一律返回 null，由调用方退回普通工具输出 —— 宁可退化，不要空白卡片。
 const UI_KINDS: ReadonlySet<string> = new Set<ExtensionUiKind>([

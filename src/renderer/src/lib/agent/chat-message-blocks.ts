@@ -29,7 +29,7 @@ export function buildChatMessageContent(
   if (segments && segments.length > 0) {
     for (const seg of segments) {
       const segType = seg.type as string
-      // T-065（主仓 S-319）：只认有明文的思考。库里已有的空白 thinking（模型返回的纯空格）不建块 ——
+      // T-065（旧实现 S-319）：只认有明文的思考。库里已有的空白 thinking（模型返回的纯空格）不建块 ——
       // 它不显示，却会打断连续工具调用的折叠。加密思考同样不建块：回传走后端，与渲染无关。
       if (segType === 'thinking' && String(seg.thinking ?? '').trim()) {
         blocks.push({ type: 'thinking', thinking: seg.thinking as string, startedAt: seg.startedAt as number | undefined, completedAt: seg.completedAt as number | undefined })
@@ -59,7 +59,7 @@ export function buildChatMessageContent(
   }
 
   // Fallback: old format without temporal ordering
-  // T-065（主仓 S-319）：与上面的 segments 分支同一判据，空白思考不建块。
+  // T-065（旧实现 S-319）：与上面的 segments 分支同一判据，空白思考不建块。
   const legacyThinking = thinking ?? ''
   if (legacyThinking.trim()) {
     blocks.push({ type: 'thinking', thinking: legacyThinking })

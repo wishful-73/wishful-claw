@@ -79,7 +79,7 @@ export const runtimeHandlers = {
    *
    * ## 返回 `success` 而不是抛错
    *
-   * 主仓 `completeChannelAutoReplyTask` 返回 boolean（找到了并清理掉 = true）。
+   * 旧实现 `completeChannelAutoReplyTask` 返回 boolean（找到了并清理掉 = true）。
    * 渲染层 `use-channel-auto-reply.ts:436-443` 用 `try/catch` + `console.error`
    * 包着这次调用，抛异常用户完全看不见。所以这里**永远回正常结构**，
    * 把 `false` 如实传出去（它意味着「没有这个任务」或「已经完成过了」，都是正常情况），
@@ -110,15 +110,15 @@ export const runtimeHandlers = {
   },
 
   /**
-   * 渠道动作的统一入口（T-154）。与主仓 `executePluginAction`
+   * 渠道动作的统一入口（T-154）。与旧实现 `executePluginAction`
    * （`channel-plugin-handlers.ts:139-170`）+ `sendChannelMessage`（`:91-137`）
    * 逐条对齐。
    *
-   * **为什么不 import 主仓那两个函数**：它们在 `src/host/ipc/channel-handlers/`
+   * **为什么不 import 旧实现那两个函数**：它们在 `src/host/ipc/channel-handlers/`
    * 里，一 import 就会把整条 IPC 注册链（连带 `electron` 的窗口 API）
    * 拖进 sidecar。这里只复刻那 4 个分支 —— 每条依赖都在 `channels/` 内部。
    *
-   * | action | 主仓实现 | 谁调 |
+   * | action | 旧实现实现 | 谁调 |
    * |---|---|---|
    * | `sendMessage` | `sendChannelMessage`：解析 service → 校验 chatId/content → 发 → stopTyping | 自动回复、cron、沙箱、子 agent 审批 |
    * | `replyMessage` | `service.replyMessage(messageId, content)` | 渠道内联回复 |
@@ -127,7 +127,7 @@ export const runtimeHandlers = {
    *
    * 三条 `sendMessage` 的语义细节，少一条就是行为漂移：
    *
-   * 1. **content 必须非空**（主仓 `:100`）。空串发出去在飞书上是一条空气泡，
+   * 1. **content 必须非空**（旧实现 `:100`）。空串发出去在飞书上是一条空气泡，
    *    而且不会报错 —— 必须在源头拦。
    * 2. **`isWakeup` 走 `sendWakeupMessage`**（`:116-119`）。微信靠它决定是否
    *    主动弹窗提醒，普通 `sendMessage` 到不了。
@@ -152,7 +152,7 @@ export const runtimeHandlers = {
           const chatId = typeof actionParams.chatId === 'string' ? actionParams.chatId.trim() : ''
           const content = typeof actionParams.content === 'string' ? actionParams.content.trim() : ''
           if (!chatId) return { error: 'Missing chatId for channel message' }
-          // 与主仓一致：空内容在源头拦，不发出去。
+          // 与旧实现一致：空内容在源头拦，不发出去。
           if (!content) return { error: 'Message content is empty' }
 
           if (pluginTypeHint && service.pluginType !== pluginTypeHint) {
@@ -228,7 +228,7 @@ export const runtimeHandlers = {
   /**
    * 飞书扫码绑定：轮询授权结果（T-156）。
    *
-   * 参数是**裸字符串** `installId`（主仓
+   * 参数是**裸字符串** `installId`（旧实现
    * `registerChannelMessagePackHandler<string>('plugin:feishu:install-poll', …)`），
    * `{ value }` / `{ installId }` / `{ id }` 也一并认 —— 少认一种就是静默
    * 回「无效或已过期的安装会话」，查起来极费劲。
@@ -279,7 +279,7 @@ export const runtimeHandlers = {
    * `qrcode_img_content` 只是「把这个字符串画成图」的网页外壳。
    *
    * 所以这里用 `qrcode` 包（项目已有依赖，纯 JS，无原生模块、无浏览器）
-   * 把 `qrcode` 画成 PNG data URL —— 跟主仓截图出来的像素不同，但**扫出来
+   * 把 `qrcode` 画成 PNG data URL —— 跟旧实现截图出来的像素不同，但**扫出来
    * 的结果一样**，而且不依赖任何窗口。
    */
   async 'plugin/weixin/login-start'(params) {
@@ -310,7 +310,7 @@ export const runtimeHandlers = {
     } catch (error) {
       const message = error?.message ? String(error.message) : String(error)
       process.stderr.write(`[weixin/login-start] 失败: ${message}\n`)
-      // 密钥跟主仓对齐：失败时也回 sessionKey，渲染层靠它判断要不要继续轮询
+      // 密钥跟旧实现对齐：失败时也回 sessionKey，渲染层靠它判断要不要继续轮询
       return { message, sessionKey: params?.accountId || '' }
     }
   },

@@ -58,7 +58,7 @@ internal static partial class OpenAIResponsesProvider
 
             case "response.reasoning_summary_text.delta":
             case "response.reasoning_summary_text.done":
-                // T-065（主仓 S-319）：空白 thinking 同理不 emit —— 它不显示，却会切断连续工具调用的折叠链。
+                // T-065（旧实现 S-319）：空白 thinking 同理不 emit —— 它不显示，却会切断连续工具调用的折叠链。
                 if ((JsonHelpers.GetString(root, "delta") ?? JsonHelpers.GetString(root, "text")) is { } thinking &&
                     !string.IsNullOrWhiteSpace(thinking))
                 {

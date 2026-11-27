@@ -87,7 +87,7 @@ export const builtinProviderPresets: BuiltinProviderPreset[] = [
   sensenovaPreset,
   agnesPreset,
   // T-298：账号登录（OAuth）类 preset 恢复。
-  // 主仓 S-318 因公开分发合规把这几家整体下架；本仓是私有自用仓库，无此约束，
+  // 旧实现 S-318 因公开分发合规把这几家整体下架；本仓是私有自用仓库，无此约束，
   // 授权页（`ProviderAuthPanel`）依赖它们作为唯一数据源，不注册就是永远空列表。
   moonshotCodingPreset,
   codexOAuthPreset,

@@ -201,7 +201,7 @@ match log::init_level_from_env() {
         // 构建默认：dev 全开（debug），打包版 info。
         //
         // 不用 Electron 那档 `error` 默认值：降到 error 会让启动、worker、崩溃提示
-        // 这一整段直接消失，排查能力倒退（主仓 S-247 吃过一次）。
+        // 这一整段直接消失，排查能力倒退（旧实现 S-247 吃过一次）。
         log::set_build_default_level(log::Level::Info);
         // dev 构建始终 debug（不采纳设置页）；打包版读设置，缺省 info。
         let applied = log::apply_level_for_build(&data_dir, is_dev);

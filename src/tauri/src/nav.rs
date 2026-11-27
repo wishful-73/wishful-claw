@@ -2,7 +2,7 @@
 //!
 //! 为什么必须有
 //! ------------
-//! 主仓 `src/main/index.ts:176` 的 `setWindowOpenHandler` 和 `index.ts:189` 的
+//! 旧实现 `src/main/index.ts:176` 的 `setWindowOpenHandler` 和 `index.ts:189` 的
 //! `will-navigate` 是**两层**：前者只管 `window.open` / `target=_blank`，同一帧内点
 //! `<a href>` 走的是后者。壳这边两层都没有 —— `on_navigation` / `will-navigate` /
 //! `window.open` / `new_window` 在 `src/tauri/src/*.rs` 里零命中。

@@ -16,10 +16,10 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.9-orange" alt="Version">
+  <img src="https://img.shields.io/badge/Version-2.0.7-orange" alt="Version">
   <img src="https://img.shields.io/badge/Platform-Windows-blue" alt="Windows">
-  <img src="https://img.shields.io/badge/.NET-11-blue" alt=".NET">
-  <img src="https://img.shields.io/badge/Electron-43-blue" alt="Electron">
+  <img src="https://img.shields.io/badge/Tauri-2-24C8DB" alt="Tauri">
+  <img src="https://img.shields.io/badge/Rust-1.8+-orange" alt="Rust">
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License">
 </p>
 
@@ -116,7 +116,7 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 | 操作系统 | Windows 10 / 11（x64） |
 | 界面语言 | 简体中文、English |
 | 模型 | 自备任一兼容服务商的 API Key（Anthropic、OpenAI、Gemini、OpenRouter、智谱、Kimi、DeepSeek 等） |
-| 磁盘 | 安装包约 130 MB，安装后占用约 360 MB；数据随使用增长 |
+| 磁盘 | 安装包与安装后占用随版本变化，以[下载页](https://wishful-claw.work/download)标注为准；数据随使用增长 |
 
 ## ❓ 常见问题
 
@@ -128,7 +128,10 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 
 ## 🛠️ 二次开发
 
-架构（7 层 .NET 运行时 + Electron/React）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
+架构（Tauri 2 + Rust 壳、React/TS 前端、.NET Worker、Node Sidecar）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
+
+> 2.0 把桌面壳从 Electron 换成了 Tauri（Rust），安装器也重画了；`docs/` 里还有部分章节停留在 1.x 口径，
+> 以代码为准，发现对不上的地方欢迎提 issue。
 
 ## 📜 License
 

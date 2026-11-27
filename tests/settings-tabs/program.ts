@@ -8,9 +8,8 @@ function assert(condition: boolean, message: string): void {
 
 const validTabs = [
   'provider',
-  // T-298：授权 AI 服务商页恢复后新增的 tab。`ui-types.ts` 里类型与 SETTINGS_TABS 集合
-  // 必须成对加，只加类型会让这里静默回落到 'provider'（下面那条断言就是抓这个）。
-  'providerAuth',
+  // 新增 tab 时：`ui-types.ts` 里类型与 SETTINGS_TABS 集合必须成对加，只加类型会让
+  // 这里静默回落到 'provider'（下面那条断言就是抓这个）。
   'modelManagement',
   'runtime',
   'memory',

@@ -32,7 +32,7 @@ function clonePlain<T>(value: T): T {
  * They are what makes an account-based provider work at all: `authMode` + `oauthConfig`
  * decide whether the provider shows up in「三方授权」and whether sign-in / token
  * refresh can run, while `userAgent` and `requestOverrides` carry the headers the
- * endpoint rejects requests without (WorkBuddy answers 10085). Records written before
+ * endpoint rejects requests without. Records written before
  * R-9 kept them because they were persisted whole; projections only started dropping
  * them when R-9 replaced the whole record with this function's return value.
  *
@@ -187,14 +187,15 @@ export interface ProviderReconciliation {
  *   survive as-is — no migration, no user data rewritten.
  */
 /**
- * 已移除的内置服务商黑名单（当前为空）。
+ * 已下架的内置服务商黑名单。
  *
- * 机制留着、名单不留：以后确实要下架某一家时，把它的 `builtinId` 加进这个集合即可，
+ * 机制留着、名单按需：以后确实要下架某一家时，把它的 `builtinId` 加进这个集合即可，
  * `reconcileProviders` 会把已持久化的记录过滤掉 —— 不需要改调用侧。
  *
- * 现在为空，是因为内置这几家的授权链都完整，没有一家需要屏蔽。
+ * 2026-11-27：`workbuddy` / `workbuddy-ai` 两家下架 —— 它们靠复用第三方客户端
+ * 的套餐额度，契据来自对方的非公开接口，不适合随公开仓分发。
  */
-const REMOVED_BUILTIN_IDS = new Set<string>()
+const REMOVED_BUILTIN_IDS = new Set<string>(['workbuddy', 'workbuddy-ai'])
 
 export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliation {
   const persistedByBuiltinId = new Map<string, AIProvider>()

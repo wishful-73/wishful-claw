@@ -106,14 +106,14 @@ internal static class ProviderHttpHeaders
     }
 
     /// <summary>
-    /// 账号身份头，给 server_poll 服务商（WorkBuddy）。
+    /// 账号身份头，给 server_poll 类接入。
     ///
     /// 这类服务商不按 token 计费，请求要带上「谁在问」：`X-User-Id`、`X-Domain`，
     /// 以及企业账号的 `X-Enterprise-Id` / `X-Tenant-Id`。缺了这几个，服务端会按
     /// 个人账号答（拿到的是个人套餐的模型表），或者干脆算作匿名调用。
     ///
     /// 值来自前端 payload 的 `oauthAccount`（登录时随 token 一起拿到）。个人账号没有
-    /// enterpriseId，这两个头就不发 —— 与 WorkBuddy 自己的客户端一致。
+    /// enterpriseId，这两个头就不发 —— 与对方客户端的做法一致。
     ///
     /// 放在 `requestOverrides` 之后：预设里的静态头不含这几个，账号身份以登录结果为准。
     /// </summary>

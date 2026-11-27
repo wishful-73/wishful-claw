@@ -11,7 +11,6 @@ import { longcatPreset } from '@renderer/stores/providers/longcat'
 import { moonshotPreset, moonshotCodingPreset } from '@renderer/stores/providers/moonshot'
 import { codexOAuthPreset } from '@renderer/stores/providers/codex-oauth'
 import { copilotOAuthPreset } from '@renderer/stores/providers/copilot-oauth'
-import { workbuddyPreset, workbuddyAiPreset } from '@renderer/stores/providers/workbuddy'
 import { qwenPreset, qwenCodingPreset } from '@renderer/stores/providers/qwen'
 import { minimaxPreset, minimaxCodingPreset } from '@renderer/stores/providers/minimax'
 import { baiduPreset, baiduCodingPreset } from '@renderer/stores/providers/baidu'
@@ -86,12 +85,8 @@ export const builtinProviderPresets: BuiltinProviderPreset[] = [
   togetherPreset,
   sensenovaPreset,
   agnesPreset,
-  // T-298：账号登录（OAuth）类 preset 恢复。
-  // 旧实现 S-318 因公开分发合规把这几家整体下架；本仓是私有自用仓库，无此约束，
-  // 授权页（`ProviderAuthPanel`）依赖它们作为唯一数据源，不注册就是永远空列表。
+  // T-298：账号登录（OAuth）类 preset。
   moonshotCodingPreset,
   codexOAuthPreset,
-  copilotOAuthPreset,
-  workbuddyPreset,
-  workbuddyAiPreset
+  copilotOAuthPreset
 ]

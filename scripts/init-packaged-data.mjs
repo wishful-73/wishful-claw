@@ -127,8 +127,7 @@ const DATA_FILES = [
   'mcp-servers.json',
   'clipboard-history.json',
   'clipboard-config.json',
-  'uwp-apps.json',
-  'workbuddy-checkin.json'
+  'uwp-apps.json'
 ]
 
 // 明确不搬的，写在这里是为了下次别再纠结：

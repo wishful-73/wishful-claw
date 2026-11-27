@@ -77,7 +77,6 @@ mod tray;
 mod webview_env;
 mod webview_watch;
 mod worker;
-mod workbuddy_checkin;
 
 use std::sync::Arc;
 

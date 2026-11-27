@@ -212,8 +212,8 @@ let _scheduleStreamDeltaFlush: () => void = () => {}
 
 // S-236（2026-10-27）：这里原本有一个 `resolveSessionSupportsVision(modelId)`，它按 modelId
 // 在**全部** provider 里找第一个同名模型来推断「能不能读图」。两个毛病：
-// ①跨 provider 串号 —— 同一个 `glm-5.3` 在 bigmodel / opencode-go / workbuddy 两家之间
-//   标法不一（false/false/true/false），命中谁全看 providers 数组顺序，于是同一个模型
+// ①跨 provider 串号 —— 同一个 `glm-5.3` 在 bigmodel / opencode-go / minimax 三家之间
+//   标法不一（false/false/true），命中谁全看 providers 数组顺序，于是同一个模型
 //   有时能读图有时不能（就是「多次出现」的现场）；②它和贴图路径（`use-input-area-selectors.ts`
 //   先按 providerId 定位再找 model）是**两套解析**，两条路能得出相反结论 ——
 //   那正是「截图能识图、Read 不能」的机械原因。

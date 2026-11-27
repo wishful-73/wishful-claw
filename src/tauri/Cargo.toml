@@ -85,7 +85,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros", "process"] }
 # `api:request` 通用 HTTP 转发（T-015）：Electron 侧走 Chromium net 栈，
 # 壳侧用 reqwest。worker 的 `web/fetch` 顶不上 —— 它是 GET-only、只认 `urls` 数组、
-# 还会把 HTML 转成 markdown 并截断，而 oauth / copilot / workbuddy 要的是
+# 还会把 HTML 转成 markdown 并截断，而 oauth / copilot 要的是
 # POST + JSON body + 原始 statusCode/headers/body。
 # 默认 TLS 关掉，改用系统证书链：Windows 上 rustls 不读系统根证书，
 # 企业内网代理场景会直接失败。native-tls 对齐 Electron 的行为。

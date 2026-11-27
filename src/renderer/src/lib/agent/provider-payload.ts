@@ -114,7 +114,7 @@ export function buildProviderPayload(
     cacheTtl: modelConfig?.cacheTtl ?? provider.cacheTtl,
     responseSummary: modelConfig?.responseSummary,
 
-    // server_poll 服务商（WorkBuddy）的账号身份：请求要带 X-User-Id / X-Domain /
+    // server_poll 类接入的账号身份：请求要带 X-User-Id / X-Domain /
     // X-Enterprise-Id / X-Tenant-Id，缺了服务端会按个人账号甚至匿名答。只传这三个，
     // token 本身已经在 apiKey 里，refreshToken 后端用不到。
     oauthAccount: provider.oauth

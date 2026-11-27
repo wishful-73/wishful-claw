@@ -283,7 +283,7 @@ pub(super) fn local_channel(
         "free-chat:open" => crate::free_chat_window::open(app).map(|existed| json!({ "existed": existed })),
 
         // ── 外部链接 / 本地文件交给系统（授权、官网、产物目录都走这三个）──
-        // `workbuddy-signin.ts` 靠 `shell:openExternal` 拉起浏览器完成授权，
+        // `lib/auth/oauth.ts` 靠 `shell:openExternal` 拉起浏览器完成授权，
         // `BashArtifactsCard` 靠 `shell:openPath` 打开产物；壳侧没有等价实现时
         // 点击就是一路静默失败 —— 没有报错，也没有窗口。
         "shell:openExternal" => open_external(args),

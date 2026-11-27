@@ -3,14 +3,12 @@
 //! ## 这个通道是谁在用
 //!
 //! `src/main/ipc/api-request-handler.ts` 的头注释写得很清楚：它是渲染层
-//! **通用 HTTP 转发通道**，服务 `lib/auth/` 下的四处：
+//! **通用 HTTP 转发通道**，服务 `lib/auth/` 下的两处：
 //!
 //! | 调用方 | 用途 |
 //! |---|---|
 //! | `oauth.ts:116` | OAuth 换 token（POST 表单） |
 //! | `copilot.ts:184` | GitHub Copilot 授权 |
-//! | `workbuddy-signin.ts:60` | 登录 |
-//! | `workbuddy-checkin.ts:84` | 签到 |
 //!
 //! 这些全部是 **POST + JSON/form body + 读原始 statusCode** 的场景。
 //!

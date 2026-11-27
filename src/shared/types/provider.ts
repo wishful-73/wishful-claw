@@ -196,9 +196,9 @@ export interface OAuthToken {
   copilotSku?: string
   copilotTelemetry?: string
 
-  // ─── WorkBuddy server_poll flow ───
-  // The plugin API signs every request with the account's own uid, domain and
-  // enterprise; they arrive with the sign-in and have to survive in storage.
+  // ─── server_poll flow：账号身份头 ───
+  // 这类接入把每个请求绑在账号身上（uid / domain / enterprise），凭据会在登录时
+  // 一并回来，所以要跟着 token 一起落盘。
 
   /** Account uid, sent as `X-User-Id` */
   uid?: string
@@ -206,11 +206,6 @@ export interface OAuthToken {
   enterpriseId?: string
   /** Account-bound API domain, sent as `X-Domain` */
   domain?: string
-  /**
-   * Daily check-in runs on its own while the app is open. Default on —
-   * only an explicit `false` turns it off.
-   */
-  autoCheckin?: boolean
 }
 
 export interface AccountRateLimit {

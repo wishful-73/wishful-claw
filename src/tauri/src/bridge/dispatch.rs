@@ -217,7 +217,7 @@ pub(super) async fn dispatch(
     if channel == "web:fetch-rendered" {
         return Ok(json_to_mp(&fetch_rendered(&state.worker, &args).await));
     }
-    // 通用 HTTP 转发（T-015）：oauth / copilot / workbuddy 四处登录相关调用全靠它。
+    // 通用 HTTP 转发（T-015）：oauth / copilot 两处登录相关调用全靠它。
     // worker 的 `web/fetch` 顶不上（GET-only、只认 urls 数组），必须壳自己出网。
     if let Some(result) = crate::http::handle(channel, &args).await {
         return result.map(|value| json_to_mp(&value));

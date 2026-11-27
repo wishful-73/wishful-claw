@@ -21,11 +21,16 @@ const { providers } = reconcileProviders([])
 const oauthProviders = providers.filter((p) => p.authMode === 'oauth')
 const oauthIds = oauthProviders.map((p) => p.builtinId)
 
-// ── 第一关：黑名单（REMOVED_BUILTIN_IDS）必须为空 ──────────────────────────
-// 只要还有 id 在黑名单里，投影阶段就被剔除，后面两关根本走不到。
-const EXPECTED_OAUTH_IDS = ['codex-oauth', 'copilot-oauth', 'workbuddy', 'workbuddy-ai', 'moonshot-coding']
+// ── 第一关：黑名单（REMOVED_BUILTIN_IDS）不能误伤存活的 preset ────────────
+// 只要还有 id 在黑名单里，投影阶段就被剔除，后面几关根本走不到。
+// 2026-11-27：`workbuddy` / `workbuddy-ai` 两家已主动下架（第三方套餐接入），
+// 它们从此应当**不在**列表里 —— 下一条断言就是这件事。
+const EXPECTED_OAUTH_IDS = ['codex-oauth', 'copilot-oauth', 'moonshot-coding']
 for (const id of EXPECTED_OAUTH_IDS) {
-  assert(oauthIds.includes(id), `OAuth preset 必须进投影列表：${id} 缺失（REMOVED_BUILTIN_IDS 没清干净？）`)
+  assert(oauthIds.includes(id), `OAuth preset 必须进投影列表：${id} 缺失（REMOVED_BUILTIN_IDS 误伤？）`)
+}
+for (const id of ['workbuddy', 'workbuddy-ai']) {
+  assert(!oauthIds.includes(id), `已下架的 preset 不得回到投影列表：${id}`)
 }
 assert(oauthProviders.length === EXPECTED_OAUTH_IDS.length, `OAuth 服务商应恰好 ${EXPECTED_OAUTH_IDS.length} 家，实际 ${oauthProviders.length}`)
 
@@ -39,16 +44,17 @@ for (const p of oauthProviders) {
 }
 
 // `ui` 是同一批被删的字段，`ProviderUiConfig` 类型一直在。
-const workbuddyAi = oauthProviders.find((p) => p.builtinId === 'workbuddy-ai')
-assert(workbuddyAi !== undefined, 'workbuddy-ai 应存在')
+const codexOauth = oauthProviders.find((p) => p.builtinId === 'codex-oauth')
+assert(codexOauth !== undefined, 'codex-oauth 应存在')
 
-// ── 第三关：授权页的筛子必须筛得出东西 ────────────────────────────────────
-// 判据与 `ProviderAuthPanel.isServerPollProvider` 完全一致，改一边必须改另一边。
+// ── 第三关：server_poll 这条路径现无内置提供方 ──────────────────────────
+// server_poll 的登录/签到入口已经随第三方套餐接入一起拆掉。这里锁的是「不要再
+// 悄悄回来一个 server_poll preset」—— 真有新的合规实现时，连同登录入口一起加，
+// 再把这条断言改回去。
 const serverPoll = oauthProviders.filter((p) => p.authMode === 'oauth' && p.oauthConfig?.flowType === 'server_poll')
-assert(serverPoll.length > 0, '授权页数据源为空 —— 面板会渲染成空列表')
 assert(
-  serverPoll.every((p) => p.builtinId === 'workbuddy' || p.builtinId === 'workbuddy-ai'),
-  `server_poll 只应是 WorkBuddy 两家，实际：${serverPoll.map((p) => String(p.builtinId)).join(', ')}`
+  serverPoll.length === 0,
+  `server_poll preset 应为 0 家，实际：${serverPoll.map((p) => String(p.builtinId)).join(', ')}`
 )
 
 // `device_code` 那三家上游就没有登录 UI（详见 T-298 §六），但 flowType 声明确实在。

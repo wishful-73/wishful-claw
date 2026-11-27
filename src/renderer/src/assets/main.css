@@ -902,3 +902,25 @@ header.titlebar-surface {
 aside.sidebar-surface {
   background-color: color-mix(in srgb, var(--card) 30%, transparent) !important;
 }
+
+/* T-524：壁纸在场时顶部「吸附卡」是一整条实色白带。
+   两个来源，第二个是主因：
+   1) 吸附容器挂 `bg-background`，会被上面那条 76% 规则降到 76% —— 但它是 absolute 浮层，
+      76% 白压在壁纸上仍是可见的实色带；
+   2) 它下沿的渐隐遮罩挂 `from-background`，展开成**不透明**的 `var(--background)`，
+      压根不是 `bg-background` 类，76% 那条规则管不到它 ⇒ 等于在卡片下方再刷一道纯白。
+   宿主对自己的浮层有最终解释权（同 T-500/T-501 的 titlebar-surface / sidebar-surface 账）：
+   给两处各挂自己的面，壁纸在场时一起降成同一比例的卡片色，卡片与渐变同源才不会断层。
+   60% 是首版值（比中栏 76% 更融、比侧栏 30% 压得住两行字），等老大过目再调。
+   用 `--card` 而不是 `--background`：`dsh-chat-wallpaper` 会把 `--dsw-alias-bg-base` 改成
+   transparent，任何百分比都算成全透明（T-501 实测踩过）。没装插件时这两条不命中，外观不变。 */
+body[data-we-wallpaper] .pinned-turn-surface {
+  background-color: color-mix(in srgb, var(--card) 60%, transparent);
+}
+body[data-we-wallpaper] .pinned-turn-fade {
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--card) 60%, transparent),
+    transparent
+  );
+}

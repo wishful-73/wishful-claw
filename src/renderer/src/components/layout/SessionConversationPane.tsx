@@ -14,6 +14,7 @@ import { InputArea } from '@renderer/components/chat/InputArea'
 // S-207：沙箱临时关闭的倒计时 chip —— 挂在消息区左上角，无豁免时不渲染。
 import { SandboxElevationChip } from '@renderer/components/chat/InputArea/sandbox-elevation-chip'
 import { RenderDensityToggle } from '@renderer/components/chat/MessageList/RenderDensityToggle'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -283,6 +284,11 @@ export function SessionConversationPane({
             {/* 渲染详细度快捷入口（S-225）—— 并进本块而不是另挂浮层：
                 单独 absolute 定位会被本块的 z-30 盖住，见 RenderDensityToggle 文件头。 */}
             <RenderDensityToggle />
+
+            {/* T-497 #3：dsh 的 conversation.session.header.utilities ——
+                插件往这个竖向动作块里追加自己的按钮。空座自动不占位（SlotOutlet 返回 null），
+                没装插件时这一块与以前一字不差。 */}
+            <SlotOutlet name="conversation.session.header.utilities" props={{ sessionId: session.id }} />
 
             <div className="my-0.5 h-px w-4 bg-border/60" />
 

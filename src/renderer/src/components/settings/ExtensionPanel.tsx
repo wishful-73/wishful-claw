@@ -367,6 +367,9 @@ export function ExtensionPanel(): React.JSX.Element {
                   <ExtensionAssets assets={extension.manifest.assets ?? []} compact />
                 ) : null}
               </button>
+              {/* T-497 #6：每个插件行的附加位（dshmarket 在这里标记「市场装的」/放自己的操作）。
+                  空座渲染 null，没插件用它时这一行与以前一致。 */}
+              <SlotOutlet name="settings.plugin.item" props={{ extensionId: extension.id }} />
               <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="text-xs text-muted-foreground">{extension.manifest.tools.length} 个工具</span><Switch checked={extension.enabled} onCheckedChange={(enabled) => void toggle(extension, enabled)} /></div>
             </section>
             )

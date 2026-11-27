@@ -47,6 +47,7 @@ import { useSlashCommands } from './use-slash-commands'
 import { useFileSearch } from './use-file-search'
 import { useContextCompression } from './use-context-compression'
 import { ComposerEditorArea } from './composer-editor-area'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { useInputAreaSelectors } from './use-input-area-selectors'
 import { useInputAreaEffects } from './use-input-area-effects'
 
@@ -480,6 +481,8 @@ export function InputArea({
             composerIconControlClass={composerIconControlClass}
             toolbarRef={bottomToolbarRef}
           />
+          {/* T-497：dsh 的 composer dock 条（composer-plus 的工具排就落在这里） */}
+          <ComposerDockRow sessionId={draftSessionId} />
         </div>
         {draftSessionId && (
           <ComposerRuntimeStatusFooter
@@ -496,3 +499,23 @@ export function InputArea({
 
 // Re-export RuntimeTokenStatistics for external consumers
 export { RuntimeTokenStatistics } from './runtime-status'
+
+/**
+ * T-497 #1 / #2：`conversation.composer.dock` 与 `conversation.input.dock`。
+ *
+ * dsh 里这是**两个不同座位**（工具排 / 输入区附加条），合成一个会让「注进 A 却画在 B」
+ * 变成静默错位，所以两个名字各留一个出口，只是并排在同一条里。
+ *
+ * 空座整体不占位：两边都没条目时返回 null —— 没装插件的输入框必须和以前一字不差。
+ */
+function ComposerDockRow({ sessionId }: { sessionId: string | null | undefined }): React.JSX.Element | null {
+  const composerDock = useSlotEntries('conversation.composer.dock')
+  const inputDock = useSlotEntries('conversation.input.dock')
+  if (composerDock.length === 0 && inputDock.length === 0) return null
+  return (
+    <div className="composer-dock flex flex-wrap items-center gap-1 px-2 pb-2">
+      <SlotOutlet name="conversation.composer.dock" props={{ sessionId }} />
+      <SlotOutlet name="conversation.input.dock" props={{ sessionId }} />
+    </div>
+  )
+}

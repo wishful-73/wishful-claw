@@ -5,56 +5,16 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
-import { toolRegistry } from '../agent/tool-registry'
-import { encodeStructuredToolResult } from './tool-result-format'
-import type { ToolHandler } from './tool-types'
+/*
+ * T-306（2026-11-12）：PowerShell / Monitor 的真实现在 C# Native Worker，
+ * 渲染层只剩零读者的 `definition` 与返回 "migrated to .NET Native Worker."
+ * 的空壳 `execute`，已按 T-306 裁定删除。
+ *
+ * 原实现里那条 `window.electron.process.platform === 'win32'` 判断一并消失 ——
+ * 它只决定「注册哪个空壳」，没有别的含义。
+ */
 
-function encodeNativeOnlyCodeCompatibleResult(
-  toolName: string
-): ReturnType<typeof encodeStructuredToolResult> {
-  return encodeStructuredToolResult({
-    error: `${toolName} execution has migrated to .NET Native Worker.`
-  })
-}
-
-const powerShellHandler: ToolHandler = {
-  definition: {
-    name: 'PowerShell',
-    description: 'Execute a command through Windows PowerShell.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        command: { type: 'string', description: 'PowerShell command to execute' },
-        timeout: { type: 'number', description: 'Timeout in milliseconds' }
-      },
-      required: ['command']
-    }
-  },
-  execute: async () => encodeNativeOnlyCodeCompatibleResult('PowerShell'),
-  requiresApproval: () => true
-}
-
-const monitorHandler: ToolHandler = {
-  definition: {
-    name: 'Monitor',
-    description:
-      'Run a background command and monitor its output through WishfulClaw background tasks.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        command: { type: 'string', description: 'Command to run in the background' },
-        description: { type: 'string', description: 'Short monitor description' }
-      },
-      required: ['command']
-    }
-  },
-  execute: async () => encodeNativeOnlyCodeCompatibleResult('Monitor'),
-  requiresApproval: () => true
-}
-
+/** Code-agent 兼容别名的注册点，现在没有渲染层工具需要注册。 */
 export function registerCodeCompatibleTools(): void {
-  if (window.electron.process.platform === 'win32') {
-    toolRegistry.register(powerShellHandler)
-  }
-  toolRegistry.register(monitorHandler)
+  // intentionally empty — implementations live in the C# Native Worker
 }

@@ -16,7 +16,7 @@ import type { TokenUsage, AIModelConfig, ProviderType } from './api/types'
  *
  * `B` = Billion, not `G` = Giga: 1e9 uses the AI-industry convention (model
  * params and token usage are quoted in M / B / T), because `G` reads as GB of
- * storage in a Chinese UI. Same divisor, display letter only (S-358).
+ * storage in a Chinese UI. Same divisor, display letter only (T-259 / 主仓 S-358).
  */
 const TOKEN_UNITS: ReadonlyArray<{ divisor: number; suffix: string }> = [
   { divisor: 1_000, suffix: 'k' },

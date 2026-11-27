@@ -24,6 +24,7 @@ import {
   useImageDisplaySrc,
   type ImageDimensions
 } from './use-image-display-src'
+import { isLocalMediaUrl } from '@renderer/lib/local-media-url'
 
 export type { ImagePreviewAction }
 
@@ -63,6 +64,23 @@ function dataUrlBase64(value: string): string | null {
   if (!value.startsWith('data:')) return null
   const parts = value.split(',', 2)
   return parts.length === 2 ? parts[1] : null
+}
+
+/**
+ * T-087：把 `fetch` 拿到的字节转成 base64。
+ *
+ * 为什么不用 `btoa(String.fromCharCode(...bytes))`：展开运算符会把整个数组
+ * 摊成参数列表，几 MB 的图直接 `RangeError: Maximum call stack size exceeded`。
+ * 分块拼接是唯一稳的写法。
+ */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const CHUNK = 0x8000
+  let binary = ''
+  for (let index = 0; index < bytes.length; index += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + CHUNK))
+  }
+  return btoa(binary)
 }
 
 const IMAGE_SAVE_FILTERS = [
@@ -175,6 +193,15 @@ export function ImagePreview({
     }
     const fromSrc = dataUrlBase64(src) ?? dataUrlBase64(effectiveSrc)
     if (fromSrc) return fromSrc
+    // T-087：本地媒体地址在 Tauri 下是 `http://oc-media.localhost/...`，它长得像
+    // 远程 URL 但只有本窗口的 WebView2 能解析 —— 交给 `fetchImageBase64`（走 worker
+    // 的 http 通道）必然失败。这里直接用页面 fetch 取字节：请求会被壳的媒体协议
+    // 接住，且拿到的是同一个 Blob，不会再复制一份原始字节。
+    if (isLocalMediaUrl(src)) {
+      const response = await fetch(src)
+      if (!response.ok) throw new Error(`本地图片读取失败: ${response.status}`)
+      return arrayBufferToBase64(await response.arrayBuffer())
+    }
     if (/^https?:\/\//i.test(src)) {
       const result = await window.api.fetchImageBase64({ url: src })
       if (result.error || !result.data) {
@@ -219,6 +246,20 @@ export function ImagePreview({
       } else if (src.startsWith('data:')) {
         const blob = dataUrlToBlob(src)
         const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = defaultName
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      } else if (isLocalMediaUrl(src)) {
+        // T-087：本地媒体地址不能走 `downloadImage`（那是 worker 的远程 http 通道）。
+        // 本地图优先已由上面的 `filePath` 分支处理；能走到这里说明没有 filePath，
+        // 只剩地址本身 —— 退回 blob 下载，保证「能存下来」而不是报错。
+        const response = await fetch(src)
+        if (!response.ok) throw new Error(`本地图片读取失败: ${response.status}`)
+        const url = URL.createObjectURL(await response.blob())
         const a = document.createElement('a')
         a.href = url
         a.download = defaultName

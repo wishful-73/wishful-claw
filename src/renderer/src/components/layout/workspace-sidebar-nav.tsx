@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { cn } from '@renderer/lib/utils'
+import { PaneResizeHandle } from './PaneResizeHandle'
 
 // ─── Helpers ───
 
@@ -36,12 +37,7 @@ export function ResizeHandle(): React.JSX.Element {
     document.body.style.userSelect = 'none'
   }, [leftSidebarWidth, setLeftSidebarWidth])
 
-  return (
-    <div
-      onMouseDown={handleMouseDown}
-      className="absolute right-0 top-0 z-10 h-full w-1 cursor-col-resize bg-transparent transition-colors hover:bg-primary/20"
-    />
-  )
+  return <PaneResizeHandle orientation="vertical" anchor="right" zIndex="z-10" onMouseDown={handleMouseDown} />
 }
 
 // ─── Nav item renderer ───

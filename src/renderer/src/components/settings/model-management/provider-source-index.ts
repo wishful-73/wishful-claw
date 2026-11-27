@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Provider source index for managed models.
  *
  * Maps each managed model (by normalizedKey) to the list of providers

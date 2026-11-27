@@ -3,7 +3,7 @@ using WishfulClaw.Infrastructure.Storage;
 namespace WishfulClaw.Persona;
 
 /// <summary>
-/// S-313：开发工作流的提示片段。
+/// T-144（主仓 S-313a）：开发工作流的提示片段。
 ///
 /// 单独一个 partial 文件，理由与 <c>AgentRuntimeProjectExecutor.Creation.cs</c> 一样：主文件已经
 /// 贴着 500 行硬线（AGENTS.md），而「提醒模型有这么一份规范」与「拼装人格、记忆、沙箱」不是一件事，

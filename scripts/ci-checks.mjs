@@ -24,6 +24,25 @@ const fromHook = argv.includes('--from-hook')
 const force = process.env.CI_FORCE === '1'
 
 const STEPS = [
+  // 乱码扫描放第一位：0.9 s，且它能抓到 typecheck 永远抓不到的一类污染
+  // （GBK 误写把中文注释和 UI 文案变成乱码，TS 照样编译通过）。
+  // `always: true` = 连纯文档改动也不豁免 —— 文档正是乱码最容易藏的地方。
+  { name: 'mojibake 扫描', cmd: 'node scripts/check-mojibake.mjs', always: true },
+  // 500 行硬线（AGENTS.md §大文件拆分）。0.8 s，纯静态扫描，不需要先能编译。
+  // 放这么靠前是因为它抓的是「结构债」：等 typecheck 跑完 22 s 才发现文件该拆，
+  // 那 22 s 白花了。`always: true` 同理 —— 改一个 .cs 也要立刻知道它破了线。
+  { name: '500 行门禁', cmd: 'node scripts/check-file-size.mjs', always: true },
+  // T-243：`tests/` 下两份「照抄生产」的 provider 清单必须与 ToolModule.cs 一致。
+  // 0.1 s 静态扫描。抓的是 T-219 那种「删生产类型、测试清单没跟」的静默事故 ——
+  // 它会让整个 C# 测试 sln 编译失败，而 typecheck 和 TS 测试全都照样绿。
+  { name: 'provider 清单一致性', cmd: 'node scripts/check-provider-parity.mjs', always: true },
+  // T-244：`scripts/` 是 .gitignore 白名单制，新脚本忘了加一行就「本机跑得好、仓库里没有」。
+  // `check-mojibake.mjs` 就这样整整没进过仓库，而它是本文件的第一步。0.1 s。
+  { name: '脚本入库检查', cmd: 'node scripts/check-script-tracking.mjs', always: true },
+  // T-301：`src/tauri/nsis/installer.nsi` 是从 tauri-cli 生成物收进仓库的副本，
+  // 升级 tauri-cli 后官方模板可能增删变量，我们的副本照样编译得过但缺新逻辑。
+  // 这里比对「官方模板里有、副本里没有的 !define」以及手工修改白名单，静态扫描 0.1 s。
+  { name: 'NSIS 模板一致性', cmd: 'node scripts/check-nsis-template.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]
@@ -72,21 +91,23 @@ function changedFiles(refLines) {
   return [...files]
 }
 
+let skipRest = false
 if (fromHook && !force) {
   const refLines = readRefLines()
   const files = refLines.length ? changedFiles(refLines) : null
   if (files && files.length && files.every((f) => EXEMPT.some((re) => re.test(f)))) {
     const head = files.slice(0, 5).join(', ')
-    console.log(`== 跳过门禁：本次 push 只改了 ${files.length} 个文档/杂项文件 ==`)
+    console.log(`== 跳过重活：本次 push 只改了 ${files.length} 个文档/杂项文件 ==`)
     console.log(`   ${head}${files.length > 5 ? ' 等' : ''}`)
-    console.log('   要强制跑：CI_FORCE=1 git push')
-    process.exit(0)
+    console.log('   乱码扫描仍然跑（文档最容易藏乱码）；要全跑：CI_FORCE=1 git push')
+    skipRest = true
   }
 }
 
 // 失败即停：类型不通时后面那批测试的结论没有参考价值，还会刷一屏红。
 const failed = []
-for (const { name, cmd } of STEPS) {
+for (const { name, cmd, always } of STEPS) {
+  if (skipRest && !always) continue
   console.log(`\n== ${name} ==`)
   const t0 = Date.now()
   const r = spawnSync(cmd, { cwd: projectRoot, stdio: 'inherit', shell: true })

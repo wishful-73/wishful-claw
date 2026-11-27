@@ -14,15 +14,13 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import {
   APP_PLUGIN_DESCRIPTORS,
   BROWSER_PLUGIN_ID,
-  CODEGRAPH_PLUGIN_ID,
   IMAGE_PLUGIN_ID,
   type AppPluginId
 } from '@renderer/lib/app-plugin/types'
 import { createFallbackPlugin, getPluginIcon, getPluginState } from './app-plugin/meta'
-import type { BrowserEmulationStatus, CgAssetStatus } from './app-plugin/types'
+import type { BrowserEmulationStatus } from './app-plugin/types'
 import { PluginList } from './app-plugin/plugin-list'
 import { ModelSourceSection } from './app-plugin/model-source'
-import { CodegraphAssetSection } from './app-plugin/codegraph-asset-section'
 import { BrowserPluginSection } from './app-plugin/browser-plugin-section'
 import { ToolStatusSection } from './app-plugin/tool-status-section'
 
@@ -31,7 +29,6 @@ export function AppPluginPanel(): React.JSX.Element {
   const [selectedPluginId, setSelectedPluginId] = useState<AppPluginId>(IMAGE_PLUGIN_ID)
   const [clearingCookies, setClearingCookies] = useState(false)
   const [importingCookies, setImportingCookies] = useState(false)
-  const [codegraphAsset, setCodegraphAsset] = useState<CgAssetStatus | null>(null)
   const [browserEmulationStatus, setBrowserEmulationStatus] =
     useState<BrowserEmulationStatus | null>(null)
   const [pluginStoreHydrated, setPluginStoreHydrated] = useState(() =>
@@ -98,10 +95,7 @@ export function AppPluginPanel(): React.JSX.Element {
       visibleDescriptors.find((descriptor) => descriptor.id === IMAGE_PLUGIN_ID) ??
       visibleDescriptors[0],
     pluginEnabled: Boolean(selectedPlugin?.enabled),
-    isResolvedImageModelReady,
-    isCodeGraphReady: codegraphAsset
-      ? Boolean(codegraphAsset.runtimeReady ?? codegraphAsset.ready)
-      : null
+    isResolvedImageModelReady
   })
 
   useEffect(() => {
@@ -175,24 +169,6 @@ export function AppPluginPanel(): React.JSX.Element {
     }
   }
 
-  const refreshCodegraphAsset = async (): Promise<void> => {
-    try {
-      const status = (await ipcClient.invoke(IPC.CODEGRAPH_ASSET_STATUS)) as CgAssetStatus
-      setCodegraphAsset(status)
-    } catch {
-      setCodegraphAsset(null)
-    }
-  }
-
-  // 徽章一进面板就得是真实状态。以前只在选中「代码图谱」时才拉，列表首屏拿到的是
-  // null，被 getPluginState 当成「未安装」显示「待下载」；点进详情拉回真实状态又变
-  // 「已启用」—— 同一个东西两种说法（2026-11-03 老大真机验收发现）。
-  // 拉取很轻（一次 IPC + 读目录），挂载即拉；安装/移除后由 onChanged 再拉一次。
-  useEffect(() => {
-    void refreshCodegraphAsset()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
   const handlePluginEnabledChange = (checked: boolean): void => {
     if (!pluginStoreHydrated || !selectedPlugin || checked === selectedPlugin.enabled) return
     togglePluginEnabled(selectedPlugin.id, activeProjectId)
@@ -210,9 +186,6 @@ export function AppPluginPanel(): React.JSX.Element {
           projectPlugins={projectPlugins}
           selectedPluginId={selectedPluginId}
           onSelect={setSelectedPluginId}
-          isCodeGraphReady={
-            codegraphAsset ? Boolean(codegraphAsset.runtimeReady ?? codegraphAsset.ready) : null
-          }
           isResolvedImageModelReady={isResolvedImageModelReady}
         />
       </div>
@@ -294,13 +267,6 @@ export function AppPluginPanel(): React.JSX.Element {
               />
             ) : null}
 
-            {selectedDescriptor.id === CODEGRAPH_PLUGIN_ID ? (
-              <CodegraphAssetSection
-                codegraphAsset={codegraphAsset}
-                onChanged={() => refreshCodegraphAsset()}
-              />
-            ) : null}
-
             {selectedPlugin.id === BROWSER_PLUGIN_ID ? (
               <BrowserPluginSection
                 selectedPlugin={selectedPlugin}
@@ -318,7 +284,6 @@ export function AppPluginPanel(): React.JSX.Element {
 
             <ToolStatusSection
               selectedDescriptor={selectedDescriptor}
-              selectedPluginId={selectedPluginId}
               activeState={activeState}
             />
 

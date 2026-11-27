@@ -1,4 +1,4 @@
-﻿import { Layers, Plus, RefreshCw, Search } from 'lucide-react'
+import { Layers, Plus, RefreshCw, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'

@@ -43,13 +43,22 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  showOverlay = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  /**
+   * T-494：要不要那层压暗的遮罩。默认 `true`（所有既有弹窗行为不变）。
+   *
+   * 为 `false` 时配合 `<Dialog modal={false}>` 用：插件面板弹窗要让它背后的侧栏
+   * 照常可点（老大 2026-11-25 原话「点了插件市场，我点击其它会话切换不了」），
+   * 遮罩一画上去就把点击全吃了。
+   */
+  showOverlay?: boolean
 }) {
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      {showOverlay && <DialogOverlay />}
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(

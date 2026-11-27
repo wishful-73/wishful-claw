@@ -7,6 +7,11 @@
     "clipboardDesc": "记录剪贴板历史，并通过全局快捷键唤出窗口",
     "launcher": "快速搜索",
     "launcherDesc": "通过全局快捷键搜索并启动应用",
+    "pluginTitle": "插件快捷键",
+    "pluginHint": "由插件自己注册的键位。关掉它只是不响应按键，插件其余功能不受影响。",
+    "pluginFrom": "来自 {{name}}",
+    "pluginUnbound": "未绑定",
+    "pluginFooter": "键位由插件声明（这里显示的是它的默认值）。插件停用或卸载后，这一条会自动消失。",
     "wakeShortcut": "唤起快捷键",
     "multipleHint": "支持设置多个快捷键，任意一个均可唤起",
     "recording": "请按下快捷键...",
@@ -15,6 +20,8 @@
     "modify": "修改",
     "add": "添加快捷键",
     "hint": "功能启用后才能设置和使用快捷键。点击“修改”后按下目标快捷键组合，按 ESC 取消录制。修改即时生效。",
+    "blockedTitle": "这几个组合在你机器上不会生效",
+    "blockedBody": "Windows 自己占着这些键（Alt+Space 是系统菜单），这里抢不到 —— 换一个组合试试。",
     "clipboardIntroTitle": "关于剪贴板增强",
     "clipboardIntro": {
       "p1": "剪贴板增强是一个 ditto 风格的剪贴板历史管理器。它会自动捕获你复制的每一段文本，构建一个可搜索、跨重启不丢失的历史记录。",
@@ -52,6 +59,10 @@
     "provider": {
       "label": "AI 服务商",
       "desc": "配置 API Key、Base URL，测试连通性"
+    },
+    "providerAuth": {
+      "label": "三方授权",
+      "desc": "用你自己的账号登录，消耗已有套餐额度"
     },
     "modelManagement": {
       "label": "模型管理",
@@ -241,9 +252,9 @@
     "apiRequestTimeoutSeconds": "{{count}} 秒",
     "apiRequestTimeoutHint": "默认：{{default}} 秒，适用于所有服务商。",
     "sandbox": {
-        "label": "沙箱模式",
-        "desc": "限制工具的路径参数只能落在自己的工作目录内",
-        "hint": "项目会话限该项目的工作目录；全局会话与渠道会话限所有已注册项目的工作目录，越界直接拒绝。只校验工具参数里的路径，命令行内部引用的路径不受此限制。"
+      "label": "沙箱模式",
+      "desc": "限制工具的路径参数只能落在自己的工作目录内",
+      "hint": "项目会话限该项目的工作目录；全局会话与渠道会话限所有已注册项目的工作目录，越界直接拒绝。只校验工具参数里的路径，命令行内部引用的路径不受此限制。"
     },
     "projectsParent": {
       "label": "工作目录父目录",
@@ -286,6 +297,34 @@
     "requestMaxRetriesCount": "{{count}} 次",
     "requestMaxRetriesHint": "默认：10 次，适用于所有服务商。"
   },
+  "providerAuth": {
+    "connected": "已连接",
+    "waiting": "等待浏览器登录…",
+    "cancel": "取消",
+    "checkin": "签到",
+    "reauthorize": "重新授权",
+    "disconnect": "断开",
+    "signIn": "登录",
+    "autoCheckin": "自动签到",
+    "autoCheckinHint": "应用运行时每天自动领一次；关掉后仍可手动签到。",
+    "enable": "启用",
+    "enableHint": "启用后出现在模型选择器，并在「AI 服务商」页归入已启用；两处是同一个开关。",
+    "signInSuccess": "已连接：{{account}}",
+    "disconnectDone": "已断开",
+    "checkinClaimed": "签到成功：+{{credit}} 额度，连续 {{streak}} 天",
+    "checkinDone": "今天已经签过了（今日 {{credit}} 额度，连续 {{streak}} 天）",
+    "checkinCaptcha": "服务商要求人机验证，请到官网手动签到。",
+    "checkinFailed": "签到失败",
+    "description": "用你自己的账号登录，消耗你已有的套餐额度，不需要填写 API Key。",
+    "empty": "暂无支持账号登录的服务商。",
+    "thirdParty": "第三方",
+    "riskTitle": "接入前请确认",
+    "riskUnofficial": "这是非官方接入，用的是你自己账号的额度。",
+    "riskRestrict": "腾讯有权判定异常并限制你的账号。",
+    "riskAcknowledge": "我已了解上述风险，仍要连接。",
+    "riskAccepted": "已确认，不再重复询问。",
+    "riskRequired": "请先确认上述风险"
+  },
   "provider": {
     "list": {
       "searchPlaceholder": "搜索服务商",
@@ -297,12 +336,21 @@
         "free": "限时免费"
       },
       "disabled": "已禁用",
+      "pluginProvided": "插件提供",
       "noProviders": "暂无服务商",
       "models": "模型",
       "deleteProvider": "删除服务商",
       "selectProvider": "选择左侧的服务商进行配置",
       "providerDeleted": "服务商已删除",
       "deleteProviderConfirm": "服务商已删除"
+    },
+    "plugin": {
+      "readonly": "这家服务商由已安装的插件提供：凭据和开关都在插件自己的设置里，这里只列它报了哪些模型。",
+      "extension": "来自扩展",
+      "route": "路由名",
+      "models": "模型",
+      "modelsCount": "模型（{{count}}）",
+      "noModels": "插件没有列出模型（它自己的模型目录读不出来）"
     },
     "add": {
       "title": "添加自定义服务商",
@@ -342,7 +390,7 @@
         "editHint": "双击编辑",
         "emptyValue": "（空）",
         "nameRequired": "请填写请求头名称",
-        "hint": "值支持 {{sessionId}} / {{model}} / {{organization}} / {{project}} 占位符；变量为空时该请求头不发送",
+        "hint": "值支持 {{sessionId}} 与 {{model}} 占位符；变量为空时该请求头不发送",
         "invalidName": "请求头名称只能包含字母、数字与 ! # $ % & ' * + . ^ _ ` | ~ -",
         "reserved": "{{name}} 由客户端托管，不能覆盖",
         "duplicate": "请求头名称重复",
@@ -472,6 +520,50 @@
       "xai-video": "xAI Video",
       "gemini": "Gemini",
       "vertex-ai": "Vertex AI"
+    },
+    "accounts": {
+      "title": "OAuth 账户",
+      "addAccount": "新增账户",
+      "importJson": "粘贴 JSON",
+      "importFile": "导入文件",
+      "export": "导出",
+      "empty": "暂无账户。添加多个账户后可在限流时自动切换。",
+      "lastUsed": "{{time}} 前使用",
+      "status": {
+        "active": "活跃",
+        "idle": "空闲",
+        "expired": "令牌已过期",
+        "rateLimitedUntil": "限流中 · {{time}} 恢复"
+      },
+      "actions": {
+        "setActive": "设为活跃",
+        "refresh": "刷新令牌",
+        "clearLimit": "解除限流",
+        "delete": "删除"
+      },
+      "confirmRemove": {
+        "title": "删除账户",
+        "description": "确定要移除 {{email}} 吗？本地保存的令牌将被清除。",
+        "confirm": "删除"
+      },
+      "import": {
+        "title": "导入账户 JSON",
+        "description": "粘贴 OAuth 记录数组，每一条都必须包含 email 字段。",
+        "cancel": "取消",
+        "confirm": "导入"
+      },
+      "toasts": {
+        "addSuccess": "账户已添加",
+        "addFailed": "添加失败：{{error}}",
+        "importResult": "成功导入 {{imported}} 条，跳过 {{skipped}} 条",
+        "importFailed": "导入失败：{{error}}",
+        "fileApiMissing": "文件选择 API 不可用",
+        "exportCopied": "账户 JSON 已复制到剪贴板",
+        "exportFailed": "导出失败：{{error}}",
+        "refreshSuccess": "令牌已刷新",
+        "refreshFailed": "刷新失败：{{error}}",
+        "removeSuccess": "账户已删除"
+      }
     },
     "title": "AI 服务商",
     "subtitle": "为每个服务商配置 API Key 和模型",
@@ -722,6 +814,81 @@
     "supportsImageGeneration": "支持图片生成",
     "supportsImageGenerationDesc": "该端点实现了 OpenAI Responses image_generation 服务端工具。",
     "supportsThinking": "支持扩展思考",
+    "oauthLogin": "OAuth 登录",
+    "oauthConnected": "已连接",
+    "oauthNotConnected": "未连接",
+    "oauthAccount": "账号：{{account}}",
+    "oauthConnecting": "连接中...",
+    "oauthConnect": "连接",
+    "oauthRefreshing": "刷新中...",
+    "oauthRefresh": "刷新",
+    "oauthDisconnect": "断开",
+    "oauthConfigMissing": "OAuth 配置不完整",
+    "oauthSettings": "OAuth 设置",
+    "oauthClientId": "Client ID",
+    "oauthClientIdPlaceholder": "填写 Client ID",
+    "oauthClientIdLocked": "Client ID 已预置",
+    "oauthAuthorizeUrl": "授权地址",
+    "oauthTokenUrl": "Token 地址",
+    "oauthScope": "Scope",
+    "oauthScopePlaceholder": "例如 openid profile",
+    "oauthRedirectPath": "回调路径",
+    "oauthRedirectPort": "回调端口",
+    "oauthUsePkce": "使用 PKCE",
+    "oauthRequired": "请先完成 OAuth 登录",
+    "oauthConnectFailed": "OAuth 连接失败",
+    "oauthRefreshed": "OAuth 已刷新",
+    "oauthRefreshFailed": "OAuth 刷新失败",
+    "oauthDisconnected": "OAuth 已断开",
+    "oauthManualTitle": "手动导入 Token JSON",
+    "oauthManualDesc": "粘贴包含 access_token 与 refresh_token 的 JSON（可选 expires_at / expires_in），仅保存在本地。",
+    "oauthManualPlaceholder": "{\n  \"access_token\": \"...\",\n  \"refresh_token\": \"...\",\n  \"expires_at\": \"2026-03-14T01:56:24Z\"\n}",
+    "oauthManualApply": "应用",
+    "oauthManualApplied": "Token 已导入",
+    "oauthManualInvalidJson": "JSON 格式无效",
+    "oauthManualInvalidJsonObj": "JSON 必须是对象",
+    "oauthManualMissingAccessToken": "缺少 access_token",
+    "oauthManualApplyFailed": "导入失败",
+    "oauthTabConnect": "OAuth 授权",
+    "oauthTabManual": "手动导入",
+    "copyAccountJson": "复制账户 JSON",
+    "copyAccountJsonSuccess": "已复制到剪贴板",
+    "copyAccountJsonNoToken": "请先完成登录",
+    "copyAccountJsonFailed": "复制失败",
+    "openLink": "打开链接",
+    "oauthVerificationUrl": "验证地址",
+    "oauthDeviceCode": "设备代码",
+    "oauthHost": "GitHub Host",
+    "oauthApiHost": "GitHub API Host",
+    "oauthDeviceCodeUrl": "设备码地址",
+    "oauthTokenExchangeUrl": "Copilot Token 交换地址",
+    "fetchQuota": "刷新配额",
+    "fetchingQuota": "刷新中...",
+    "quotaFetched": "配额已更新",
+    "quotaFetchFailed": "获取配额失败",
+    "codexQuotaTitle": "账户配额",
+    "codexQuotaPlan": "套餐",
+    "codexQuotaPrimary": "主配额",
+    "codexQuotaSecondary": "次级配额",
+    "codexQuotaCredits": "余额",
+    "codexQuotaUnlimited": "不限量",
+    "codexQuotaBalance": "余额：{{balance}}",
+    "codexQuotaNone": "无余额",
+    "codexQuotaWindow": "窗口 {{time}}",
+    "codexQuotaResetIn": "刷新剩余 {{time}}",
+    "codexQuotaResetAt": "刷新于 {{time}}",
+    "codexQuotaLimitOver": "主配额超过次级限制 {{percent}}",
+    "codexQuotaUnavailable": "暂无配额数据",
+    "kimiQuota5h": "5 小时额度",
+    "kimiQuotaWeekly": "周额度",
+    "kimiQuotaWindowLimit": "{{time}} 额度",
+    "kimiQuotaParallel": "最大并发 {{count}}",
+    "copilotStatusTitle": "Copilot 状态",
+    "copilotQuotaSku": "订阅档位",
+    "copilotQuotaChat": "Chat 可用性",
+    "copilotQuotaTelemetry": "Telemetry",
+    "copilotQuotaTokenExpires": "Token 过期时间",
+    "copilotQuotaApiBase": "API 基址",
     "copilotChatEnabled": "已启用",
     "copilotChatDisabled": "未启用",
     "premiumRequestMultiplier": "Premium 倍率",
@@ -804,7 +971,6 @@
     "enableDescChecking": "正在检测插件状态…",
     "enableDescNeedsAssets": "尚未安装，先在下方完成安装，装好之后才能启动。",
     "enableDescNeedsModel": "尚未选择可用模型，配好之后才能启动。",
-    "needsDownload": "待下载",
     "checking": "检测中",
     "selectPlugin": "请选择一个插件",
     "provider": "图像服务商",
@@ -819,9 +985,6 @@
     "toolStatus": "工具状态",
     "toolStatusDesc": "ImageGenerate 依赖已配置的图像模型。",
     "toolStatusDescBrowser": "Browser 工具通过内置 Browser/WebView 链路执行。",
-    "toolStatusDescCodeGraph": "CodeGraph 工具使用内置运行时和项目索引。",
-    "toolReadyCodeGraph": "插件已就绪，Agent 可以调用其工具。",
-    "toolConstraintCodeGraph": "代码导航问题优先使用 codegraph_explore；请输入聚焦的问题，projectPath 可选，默认使用当前工作目录。项目需要先完成索引，工具才能返回结果。",
     "toolStatusDescDesktop": "桌面控制工具当前不可用。",
     "status": {
       "ready": "就绪",
@@ -842,12 +1005,6 @@
         "promptTitle": "Browser 插件说明",
         "promptDesc": "Browser 工具会遵守允许域名和阻止域名规则。"
       },
-      "codegraph": {
-        "title": "CodeGraph",
-        "description": "使用代码图谱理解项目结构、符号关系和调用链。",
-        "promptTitle": "CodeGraph 插件说明",
-        "promptDesc": "CodeGraph 运行时随应用提供；需要先为项目建立索引。"
-      },
       "desktop-control": {
         "title": "Desktop Control",
         "description": "桌面截图和输入控制工具。",
@@ -865,7 +1022,6 @@
       "BrowserType": "selector、text、clear、submit",
       "BrowserScroll": "direction、amount",
       "BrowserSetDevice": "device、width、height",
-      "codegraph_explore": "query、projectPath",
       "DesktopScreenshot": "无参数",
       "DesktopClick": "x、y、button、action",
       "DesktopType": "text、key、hotkey",
@@ -883,6 +1039,7 @@
       "cookiesClearFailed": "清理 Cookies 失败",
       "cookiesImported": "已从 {{browserName}} 导入 {{imported}} 个 Cookies，跳过 {{skipped}} 个",
       "cookiesImportFailed": "导入 Cookies 失败",
+      "cookieOpsUnsupported": "当前壳（WebView2）不支持导入或清理 Cookies，这两项操作在此版本不可用。",
       "userDataReuse": "复用浏览器用户数据",
       "userDataReuseDesc": "复用本机浏览器配置、Cookies 和登录状态。",
       "userDataSource": "用户数据来源",
@@ -903,35 +1060,6 @@
         "edge": "Edge",
         "firefox": "Firefox"
       }
-    },
-    "codegraph": {
-      "assetsTitle": "代码图谱引擎",
-      "recheck": "重新检测",
-      "rechecking": "检测中…",
-      "assetsDesc": "引擎与 18 种语言的语法库合成一个包（约 9.7 MB），按需下载到本机数据目录，不占安装包体积。",
-      "workerRunning": "运行时已启动",
-      "workerStopped": "运行时未启动",
-      "devMode": "开发环境 grammar 已就绪（{{count}} 个）",
-      "ready": "语言包已就绪（{{count}} 个）",
-      "availableLanguages": "可用语言：{{languages}}",
-      "invalidFiles": "无效 grammar 文件：{{files}}",
-      "unrecognizedGrammars": "未识别 grammar：{{grammars}}",
-      "missingLanguages": "缺少语言：{{languages}}",
-      "engineMissing": "代码图谱引擎不可用，请在这里重新下载插件。",
-      "coreLibraryMissing": "内置 tree-sitter runtime 缺失或无效。",
-      "languageGrammarsMissing": "语言包尚未安装。",
-      "invalidGrammarPackage": "语言包文件无效。",
-      "bundledUnavailable": "CodeGraph 资源当前不可用。",
-      "downloadAssets": "下载代码图谱",
-      "installing": "正在安装…",
-      "phaseDownloading": "正在下载…",
-      "phaseExtracting": "正在解压…",
-      "phaseRestarting": "正在重启运行时…",
-      "removeAssets": "移除代码图谱",
-      "removing": "正在移除…",
-      "installFailed": "语言包安装失败，请稍后重试。",
-      "removeFailed": "移除失败，请稍后重试。",
-      "assetsNotInstalled": "装好后 agent 才能做符号、引用与影响分析，其余功能不受影响。"
     }
   },
   "persona": {
@@ -1106,14 +1234,30 @@
     },
     "wsUrl": "WebSocket 中继地址（可选）",
     "provider": {
-      "weixin": { "desc": "微信渠道（扫码绑定 + 长轮询）" },
-      "feishu": { "desc": "飞书渠道（内置 WebSocket）" },
-      "qq": { "desc": "QQ 机器人渠道（官方 Gateway WebSocket）" },
-      "dingtalk": { "desc": "钉钉渠道（Stream API 内置 WebSocket）" },
-      "wecom": { "desc": "企业微信渠道" },
-      "telegram": { "desc": "Telegram 渠道（需 WebSocket 中继）" },
-      "discord": { "desc": "Discord 渠道（内置 Gateway WebSocket）" },
-      "whatsapp": { "desc": "WhatsApp 渠道（Cloud API，需 WebSocket 中继）" }
+      "weixin": {
+        "desc": "微信渠道（扫码绑定 + 长轮询）"
+      },
+      "feishu": {
+        "desc": "飞书渠道（内置 WebSocket）"
+      },
+      "qq": {
+        "desc": "QQ 机器人渠道（官方 Gateway WebSocket）"
+      },
+      "dingtalk": {
+        "desc": "钉钉渠道（Stream API 内置 WebSocket）"
+      },
+      "wecom": {
+        "desc": "企业微信渠道"
+      },
+      "telegram": {
+        "desc": "Telegram 渠道（需 WebSocket 中继）"
+      },
+      "discord": {
+        "desc": "Discord 渠道（内置 Gateway WebSocket）"
+      },
+      "whatsapp": {
+        "desc": "WhatsApp 渠道（Cloud API，需 WebSocket 中继）"
+      }
     },
     "global": {
       "title": "全局渠道设置",
@@ -1787,11 +1931,52 @@
     "outputTokens": "输出 Tokens",
     "cacheTokenShare": "缓存 Token 占比"
   },
+  "pluginCenter": {
+    "title": "插件市场(DSH)",
+    "toolCount": "{{count}} 个工具",
+    "officialMissingTitle": "官方插件市场还没装",
+    "officialMissingBody": "市场界面由官方插件自己画：搜索、安装、GitHub 源都在里面，我们跟着它升级。装上之后这个页面就归它接管。",
+    "officialMissingInstall": "安装官方市场",
+    "officialDisabledTitle": "官方插件市场已安装，未启用",
+    "officialDisabledBody": "它已经在硬盘上了，但状态是「未启用」，所以市场界面还没起来。点一下启用就好，不用重装。",
+    "officialDisabledEnable": "启用",
+    "officialDisabledReinstall": "重新安装",
+    "officialEnabling": "正在启用…",
+    "officialBrokenTitle": "官方插件市场没能启动",
+    "officialBrokenCrashed": "它启动时崩了（{{reason}}）。可以重试一次；还不行就重新装一遍。",
+    "officialBrokenSilent": "它装上了、也启用了，但没有交出市场界面。可以重试一次；还不行就重新装一遍。",
+    "officialBrokenRetry": "重试",
+    "officialBrokenReinstall": "重新安装",
+    "officialPending": "正在加载官方插件市场…",
+    "installTitle": "安装插件",
+    "installWaitingLog": "等待 npm 输出…",
+    "installCancel": "停止",
+    "installClose": "关闭",
+    "installDone": "装好了，可以用了",
+    "installFailed": "安装失败",
+    "addedPackages": "新增 {{count}} 个包",
+    "phaseInstalling": "正在下载并安装",
+    "phaseCancelling": "正在停止",
+    "phaseApplying": "正在写入插件清单",
+    "phaseDone": "安装完成",
+    "phaseCancelled": "已取消",
+    "phaseFailed": "安装失败",
+    "triggerSources": "补全源 {{count}} · / 已接，@ 未接",
+    "triggerSourcesHint": "插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）",
+    "unimplementedSlots": "{{count}} 个座位没实现",
+    "close": "关闭"
+  },
   "extension": {
     "saved": "扩展配置已保存",
+    "disabled": "已禁用",
+    "openFolder": "打开目录",
+    "remove": "移除",
+    "updateFailed": "更新扩展失败",
+    "removeFailed": "移除扩展失败",
     "removeConfirm": "移除这个扩展？",
     "removed": "扩展已移除",
     "installed": "扩展已安装",
+    "updateDone": "已更新，重启后新版本生效",
     "title": "自定义扩展",
     "subtitle": "安装和管理为 Agent 提供工具与组件的本地扩展。",
     "assets": {

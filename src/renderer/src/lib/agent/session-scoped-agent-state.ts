@@ -8,10 +8,11 @@ import type { ToolCallState } from './types'
 /**
  * 会话作用域的 agent 编排视图。
  *
- * 背景（S-342）：本文件原是 OpenCowork 时代留的桩，无论传什么会话都返回同一份
- * 空常量。调用方（`useMessageListData` / `StaticMessageTranscript` / `MessageList`）
- * 把返回值直接接到了渲染判断上，于是 `hasOrchestrationData` 恒 false —— 子 agent
- * 编排时间轴只在有 team 数据时才出现，单靠 sub-agent 的编排永远不渲染。
+ * 背景（T-105 / 主仓 S-342）：本文件原是 OpenCowork 时代留的桩，无论传什么会话都
+ * 返回同一份空常量。调用方（`useMessageListData` / `MessageList` /
+ * `SubAgentCard`）把返回值直接接到了渲染判断上，于是
+ * `hasOrchestrationData` 恒 false —— 子 agent 编排时间轴只在有 team 数据时才出现，
+ * 单靠 sub-agent 的编排永远不渲染。
  *
  * 现在的实现：agent-store 的三张表（active / completed / history）都是**全局**的，
  * 每个 `SubAgentState` 自带 `sessionId`，这里按会话过滤出一个视图。
@@ -113,6 +114,16 @@ function countEntries(map: Record<string, SubAgentState>): number {
   return Object.keys(map).length
 }
 
+/**
+ * 按会话过滤 agent 状态，并保证**同一份输入返回同一个对象引用** ——
+ * 这个选择器的返回值直接进 `useAgentStore(selector)`，zustand 用 `Object.is`
+ * 比对，每次造新对象就是无限重渲染。
+ *
+ * 曾经有个 `_options?: { mode?: string }` 形参，注释说「为兼容旧调用点而保留」。
+ * 实际是从桩时代留下来的假参数：本仓从来没实现过两档粒度，4 个调用点传的
+ * `{ mode: 'coarse' }` 全部被丢掉。留着它等于告诉后来人「这里有粒度可选」，
+ * 是假信息，S-350 删掉。
+ */
 export function selectSessionScopedAgentState(
   state: AgentStore,
   sessionId: string | null | undefined
@@ -152,9 +163,10 @@ export function selectSessionScopedAgentState(
     isSessionRunning: isSessionRunningStatus(running),
     hasOrchestrationData,
     signature: `a${countEntries(activeSubAgents)}/c${countEntries(completedSubAgents)}/h${subAgentHistory.length}/${running ?? 'idle'}`,
-    toolCalls: buckets.executed.length > 0 || buckets.pending.length > 0
-      ? [...buckets.executed, ...buckets.pending]
-      : EMPTY_TOOL_CALLS
+    toolCalls:
+      buckets.executed.length > 0 || buckets.pending.length > 0
+        ? [...buckets.executed, ...buckets.pending]
+        : EMPTY_TOOL_CALLS
   }
 
   if (selectionCache.size >= MAX_CACHED_SESSIONS && !selectionCache.has(sessionId)) {

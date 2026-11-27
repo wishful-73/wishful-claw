@@ -1,4 +1,4 @@
-﻿import { AlertTriangle, CheckCircle2, CircleSlash2, GitBranch } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleSlash2, GitBranch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SessionContextManifest } from '@renderer/stores/chat-store/db-helpers'
 import { cn } from '@renderer/lib/utils'

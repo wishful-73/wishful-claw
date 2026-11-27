@@ -1,5 +1,4 @@
 using System.Text.Json;
-using WishfulClaw.Agent.SubAgents;
 using WishfulClaw.Core.Tools;
 
 namespace WishfulClaw.Agent.Tools;
@@ -50,8 +49,8 @@ public sealed class SubAgentStatusTool : IToolExecutor
             var listAll = string.Equals(scope?.Trim(), "all", StringComparison.OrdinalIgnoreCase);
 
             var all = listAll
-                ? BackgroundSubAgentRegistry.GetAll()
-                : BackgroundSubAgentRegistry.GetForSession(context.SessionId);
+                ? Agent.BackgroundSubAgentRegistry.GetAll()
+                : Agent.BackgroundSubAgentRegistry.GetForSession(context.SessionId);
             if (all.Count == 0)
             {
                 return Task.FromResult(new ToolResult(
@@ -64,12 +63,12 @@ public sealed class SubAgentStatusTool : IToolExecutor
             var lines = new List<string> { $"Sub-Agents ({all.Count}, {scopeLabel}):" };
             foreach (var r in all)
             {
-                lines.Add($"  {BackgroundSubAgentRegistry.FormatBrief(r)}");
+                lines.Add($"  {Agent.BackgroundSubAgentRegistry.FormatBrief(r)}");
             }
             return Task.FromResult(new ToolResult(string.Join("\n", lines)));
         }
 
-        var record = BackgroundSubAgentRegistry.Get(toolUseId!);
+        var record = Agent.BackgroundSubAgentRegistry.Get(toolUseId!);
         if (record is null)
         {
             return Task.FromResult(new ToolResult(
@@ -77,7 +76,7 @@ public sealed class SubAgentStatusTool : IToolExecutor
         }
 
         return Task.FromResult(new ToolResult(
-            BackgroundSubAgentRegistry.FormatStatusInfo(record)));
+            Agent.BackgroundSubAgentRegistry.FormatStatusInfo(record)));
     }
 }
 
@@ -118,7 +117,7 @@ public sealed class SubAgentDetailTool : IToolExecutor
                 "SubAgentDetail requires a 'toolUseId' parameter.", true));
         }
 
-        var record = BackgroundSubAgentRegistry.Get(toolUseId!);
+        var record = Agent.BackgroundSubAgentRegistry.Get(toolUseId!);
         if (record is null)
         {
             return Task.FromResult(new ToolResult(
@@ -126,6 +125,6 @@ public sealed class SubAgentDetailTool : IToolExecutor
         }
 
         return Task.FromResult(new ToolResult(
-            BackgroundSubAgentRegistry.FormatDetail(record)));
+            Agent.BackgroundSubAgentRegistry.FormatDetail(record)));
     }
 }

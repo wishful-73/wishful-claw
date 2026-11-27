@@ -82,4 +82,77 @@ internal static partial class Program
             "the spill notice exposes a locator between the expected markers");
         return spillNotice[start..end];
     }
+
+    /// <summary>
+    /// T-101：spill 目录按保留期清理——过老的文件删掉、新文件保留、删空的会话目录回收，
+    /// 且只碰 <c>session-*</c> 目录。落盘只写不删是没有上限的，这条守卫防的是「清理逻辑写歪」：
+    /// 保留期读错方向就会把活跃会话刚写的取回目标删了，那比不清理更糟。
+    /// </summary>
+    private static void RunSpillPruneRegressionSuite()
+    {
+        var root = WishfulClawDataDir.Resolve("spill");
+        var dir = Path.Combine(root, "session-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+
+        // spill 根目录下不属于会话目录的内容必须原样保留。
+        var strayDir = Path.Combine(root, "not-a-session-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(strayDir);
+        var strayFile = Path.Combine(strayDir, "keep.txt");
+        File.WriteAllText(strayFile, "keep");
+        File.SetLastWriteTimeUtc(strayFile, DateTime.UtcNow.AddDays(-100));
+
+        try
+        {
+            var oldFile = Path.Combine(dir, "old.txt");
+            var freshFile = Path.Combine(dir, "fresh.txt");
+            File.WriteAllText(oldFile, new string('x', 128));
+            File.WriteAllText(freshFile, "fresh");
+            File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddDays(-100));
+            File.SetLastWriteTimeUtc(freshFile, DateTime.UtcNow);
+
+            var pruned = SpillMaintenance.Prune(TimeSpan.FromDays(30));
+            Assert(!File.Exists(oldFile),
+                "a spill file older than the retention window is removed");
+            Assert(File.Exists(freshFile),
+                "a spill file inside the retention window is kept");
+            Assert(pruned.FilesDeleted >= 1 && pruned.BytesFreed >= 128,
+                "the prune result reports the deleted file and its bytes");
+            Assert(Directory.Exists(dir),
+                "a session dir that still holds fresh files is not removed");
+            Assert(File.Exists(strayFile),
+                "prune never touches entries outside session-* dirs");
+
+            // 会话目录删空后连目录一起回收。
+            File.Delete(freshFile);
+            var second = SpillMaintenance.Prune(TimeSpan.FromDays(30));
+            Assert(!Directory.Exists(dir),
+                "a session dir emptied by prune is removed");
+            Assert(second.DirectoriesRemoved >= 1,
+                "the prune result reports the removed session dir");
+
+            // 保留期写错方向（负数）必须直接抛，而不是当成「全都该删」。
+            var threw = false;
+            try
+            {
+                SpillMaintenance.Prune(TimeSpan.FromDays(-1));
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                threw = true;
+            }
+
+            Assert(threw, "a negative retention is rejected instead of deleting everything");
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                    Directory.Delete(dir, true);
+                if (Directory.Exists(strayDir))
+                    Directory.Delete(strayDir, true);
+            }
+            catch (Exception) { }
+        }
+    }
 }

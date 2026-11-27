@@ -196,6 +196,25 @@ public static partial class ExtensionManifestStore
                 : fallback;
     }
 
+    /// <summary>读 64 位整数（资产 size 用）。数字写成字符串也认，手写清单时更宽容。</summary>
+    private static long ReadLong(JsonElement element, string name, long fallback)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))
+        {
+            return fallback;
+        }
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number))
+        {
+            return number;
+        }
+        if (value.ValueKind == JsonValueKind.String &&
+            long.TryParse(value.GetString(), out var parsed))
+        {
+            return parsed;
+        }
+        return fallback;
+    }
+
     private static Dictionary<string, string> ReadStringMap(JsonElement root, string propertyName)
     {
         if (!root.TryGetProperty(propertyName, out var element) || element.ValueKind != JsonValueKind.Object)
@@ -223,7 +242,7 @@ public static partial class ExtensionManifestStore
                 return null;
             }
 
-            var document = JsonDocument.Parse(File.ReadAllBytes(filePath));
+            var document = ReadManifestDocument(filePath);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 document.Dispose();
@@ -235,6 +254,25 @@ public static partial class ExtensionManifestStore
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// 读并解析扩展清单（T-369）。
+    ///
+    /// 记事本「另存为 UTF-8」与 PowerShell 5.1 的 `Set-Content -Encoding UTF8` 都会写 UTF-8 BOM，
+    /// 而 `System.Text.Json` 不跳 BOM（报 `0xEF` 不是合法起始），`JSON.parse` 同样不跳。
+    /// 用户手写一次清单就撞上 —— 只跳这一个已知前缀，其余非法字节仍要如实报错，
+    /// 不改成「容错解码」：静默修坏文件比报错更糟。
+    /// </summary>
+    private static JsonDocument ReadManifestDocument(string manifestPath)
+    {
+        var bytes = File.ReadAllBytes(manifestPath);
+        var offset = 0;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            offset = 3;
+        }
+        return JsonDocument.Parse(new ReadOnlyMemory<byte>(bytes, offset, bytes.Length - offset));
     }
 
     // ── JSON helpers (JsonNode) ──
@@ -319,6 +357,10 @@ public static partial class ExtensionManifestStore
     // 插件视图 id（S-240）—— 与 tool name 同一套字符规则，便于和 `view:<id>` 之类的键拼接
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex ViewIdRegex();
+
+    // 资产哈希（T-186）—— 只认小写 64 位十六进制；解析时已统一转小写
+    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex Sha256Regex();
 
     private readonly record struct ExtensionState(
         bool Enabled,

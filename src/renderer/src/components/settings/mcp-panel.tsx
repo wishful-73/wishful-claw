@@ -34,8 +34,11 @@ export function McpPanel({
   }, [loadServers, refreshAllServers])
 
   useEffect(() => {
-    if (!selectedServerId && servers.length > 0) {
-      setSelectedServer(servers[0].id)
+    // `servers[0]` 可能不存在（空列表）—— store 现在会过滤掉脏条目，但这里
+    // 仍然不能假设 `servers[0]` 一定是对象，否则一条意外数据就把整页打崩。
+    const first = servers[0]
+    if (!selectedServerId && first?.id) {
+      setSelectedServer(first.id)
     }
   }, [selectedServerId, servers, setSelectedServer])
 

@@ -1,4 +1,4 @@
-﻿import { cn } from '@renderer/lib/utils'
+import { cn } from '@renderer/lib/utils'
 
 export interface SegmentedControlOption<T extends string> {
   value: T

@@ -1,6 +1,5 @@
 using System.Net.Http;
 using System.Text.Json;
-using WishfulClaw.Agent.Llm;
 using WishfulClaw.Agent;
 
 namespace WishfulClaw.ProviderHeaderRegressionTests;
@@ -24,7 +23,6 @@ internal static class Program
             MainChainHeaderChecks.Run();
             RetryStatusChecks.Run();
             TransportRetryChecks.Run();
-            TemplateHeaderChecks.Run();
             Console.WriteLine("Provider header regression checks passed.");
             return 0;
         }

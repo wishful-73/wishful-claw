@@ -1,5 +1,4 @@
 using System.Text.Json;
-using WishfulClaw.Agent.Compression;
 using WishfulClaw.Agent;
 
 namespace WishfulClaw.CompactionSnapshotRegressionTests;

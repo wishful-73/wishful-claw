@@ -60,13 +60,6 @@ export function countCodeFenceBlocks(text: string): number {
   return text.match(/```/g)?.length ?? 0
 }
 
-export function isTeamLocatorSource(source: MessageLocatorSource): boolean {
-  if (source.source === 'team') return true
-  return (
-    typeof source.content === 'string' && /^\[Team message from .+?\]:\n?/u.test(source.content)
-  )
-}
-
 export function shouldShowAssistantRailMarker(
   source: MessageLocatorSource,
   hiddenCompactSummaryIds: Set<string>
@@ -75,7 +68,6 @@ export function shouldShowAssistantRailMarker(
   if (source.meta?.compactSummary) return true
   if (source.meta?.compactBoundary) return false
   if (source.meta?.compressionStatus) return false
-  if (isTeamLocatorSource(source)) return false
   // Only show markers for user messages
   if (source.role !== 'user') return false
   return (

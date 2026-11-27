@@ -19,6 +19,8 @@ interface AgentFileTreeToolbarProps {
   refreshTree: () => void
   workingFolder: string
   sshConnectionId: string | null
+  showHidden: boolean
+  setShowHidden: (value: boolean) => void
   t: TFunction
   handleNewFile: (parent: string) => void
   handleNewFolder: (parent: string) => void
@@ -37,6 +39,7 @@ interface AgentFileTreeToolbarProps {
 export function AgentFileTreeToolbar({
   searchQuery, setSearchQuery, loading, refreshTree,
   workingFolder, sshConnectionId, t,
+  showHidden, setShowHidden,
   handleNewFile, handleNewFolder,
   handleCopyPath,
   handleOpenTerminal, handleOpenDefault, handleOpenWithCode, handleReveal
@@ -62,6 +65,21 @@ export function AgentFileTreeToolbar({
           </button>
         )}
       </div>
+
+      {/* T-362：显示隐藏文件（默认不勾）。这个面板是 agent 面，标题栏由工具栏代表，
+          所以勾选放在这里；与 FileTreeHeader 里那个是同一个 showHidden。 */}
+      <label
+        className="flex shrink-0 cursor-pointer select-none items-center gap-1 text-[10px] text-muted-foreground"
+        title={t('fileTree.showHiddenHint')}
+      >
+        <input
+          type="checkbox"
+          className="size-3 cursor-pointer accent-sky-500"
+          checked={showHidden}
+          onChange={(event) => setShowHidden(event.target.checked)}
+        />
+        <span className="whitespace-nowrap">{t('fileTree.showHidden')}</span>
+      </label>
 
       {/* Refresh */}
       <Button

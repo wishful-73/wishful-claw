@@ -13,6 +13,8 @@ interface FileTreeHeaderProps {
   treeStats: { folders: number; files: number }
   tree: ReturnType<typeof useFileTree>['tree']
   loading: boolean
+  showHidden: boolean
+  setShowHidden: (value: boolean) => void
   searchResults: ReturnType<typeof useFileTree>['searchResults']
   t: ReturnType<typeof useFileTree>['t']
   handleNewFile: (parent: string) => void
@@ -27,9 +29,26 @@ interface FileTreeHeaderProps {
 export function FileTreeHeader({
   workingFolder, agentSurface, compactSheetSurface, isSearching,
   treeStats, tree, loading, searchResults, t,
+  showHidden, setShowHidden,
   handleNewFile, handleNewFolder, handleCollapseAll, refreshTree
 }: FileTreeHeaderProps): React.JSX.Element | null {
   if (agentSurface) return null
+
+  // T-362：「显示隐藏文件」勾选 —— 默认不勾，勾上才列出以 `.` 开头的条目。
+  const hiddenToggle = (
+    <label
+      className="flex shrink-0 cursor-pointer select-none items-center gap-1 text-[10px] text-muted-foreground"
+      title={t('fileTree.showHiddenHint')}
+    >
+      <input
+        type="checkbox"
+        className="size-3 cursor-pointer accent-sky-500"
+        checked={showHidden}
+        onChange={(event) => setShowHidden(event.target.checked)}
+      />
+      <span>{t('fileTree.showHidden')}</span>
+    </label>
+  )
 
   if (!compactSheetSurface) {
     return (
@@ -110,6 +129,7 @@ export function FileTreeHeader({
               {searchResults.length} {t('unit.matches', { ns: 'common' })}
             </span>
           )}
+          {hiddenToggle}
         </div>
       </>
     )
@@ -130,6 +150,7 @@ export function FileTreeHeader({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {hiddenToggle}
         <Button
           variant="ghost"
           size="icon"

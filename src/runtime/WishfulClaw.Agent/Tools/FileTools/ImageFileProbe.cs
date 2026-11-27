@@ -3,7 +3,6 @@ using System;
 using System.Buffers.Binary;
 
 using System.IO;
-using WishfulClaw.Agent.Llm;
 
 namespace WishfulClaw.Agent.Tools.FileTools;
 
@@ -157,23 +156,29 @@ internal static class ImageFileProbe
     {
         try
         {
-            // S-324：span 版，不复制整串 base64；只在真要交给 Convert 的头/尾窗口上落 string。
+            // T-045（2026-11-05）：原写成 `StripDataUrlPrefix(base64)`，string 版的切片
+            // **必然新建一份 string** —— 一张 1.2 MB 的会话截图，光剥前缀就整段复制一遍，
+            // 而这条闸门每张图每轮要跑两遍（`HasUsableImageBlock` 探测 + 组包写入）。
+            // 现在取 span，后续裁头 / 裁尾都是切片，全程零复制。
             var data = ProviderContentHelpers.StripDataUrlPrefixSpan(base64);
-            if (data.IsEmpty || data.Length < 24) return false;
+            if (data.Length < 24) return false;
 
             // 总字节数只需精确到「WebP 声明的长度够不够」，padding 修正一下就够。
             var totalLength = (long)data.Length / 4 * 3;
             if (data.EndsWith("==", StringComparison.Ordinal)) totalLength -= 2;
-            else if (data[^1] == '=') totalLength -= 1;
+            else if (data.EndsWith('=')) totalLength -= 1;
 
-            var head = Convert.FromBase64String(data[..16].ToString());
+            Span<byte> head = stackalloc byte[16];
+            Convert.TryFromBase64Chars(data[..16], head, out var headLength);
 
             // 尾部窗口：TailBytes 字节要 4/3 倍字符，先取整再对齐到 4 字符边界（多读几个字节无害）。
             var tailStart = Math.Max(0, data.Length - (TailBytes / 3 + 1) * 4);
             tailStart -= tailStart % 4;
-            var tail = Convert.FromBase64String(data[tailStart..].ToString());
+            var tailChars = data[tailStart..];
+            Span<byte> tail = stackalloc byte[tailChars.Length / 4 * 3];
+            Convert.TryFromBase64Chars(tailChars, tail, out var tailLength);
 
-            return JudgeContainer(head, tail, totalLength, mediaType);
+            return JudgeContainer(head[..headLength], tail[..tailLength], totalLength, mediaType);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

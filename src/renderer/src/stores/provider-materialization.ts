@@ -26,14 +26,32 @@ function clonePlain<T>(value: T): T {
  *
  * 这份清单是**唯一来源**：投影与「已物化记录补缺」都读它，免得两处手抄字段名漂移。
  */
+/**
+ * S-229: protocol fields the projection used to drop.
+ *
+ * They are what makes an account-based provider work at all: `authMode` + `oauthConfig`
+ * decide whether the provider shows up in「三方授权」and whether sign-in / token
+ * refresh can run, while `userAgent` and `requestOverrides` carry the headers the
+ * endpoint rejects requests without (WorkBuddy answers 10085). Records written before
+ * R-9 kept them because they were persisted whole; projections only started dropping
+ * them when R-9 replaced the whole record with this function's return value.
+ *
+ * 这份清单是**唯一来源**：投影与「已物化记录补缺」都读它，免得两处手抄字段名漂移。
+ */
 function protocolFieldsOf(preset: BuiltinProviderPreset): Partial<AIProvider> {
   return {
     ...(preset.authMode !== undefined ? { authMode: preset.authMode } : {}),
+    // T-298：恢复。T-213 跟随主仓 S-318 把这一行删了 —— 删掉的后果不是「少的是一份端点
+    // 配置」，而是 `ProviderAuthPanel` 的 `isServerPollProvider` 判 `oauthConfig.flowType`，
+    // 投影不带 oauthConfig ⇒ 判据恒 false ⇒ **授权页永远空列表**（恢复 preset 注册也救不回来）。
+    ...(preset.oauthConfig ? { oauthConfig: clonePlain(preset.oauthConfig) } : {}),
     ...(preset.channelConfig ? { channelConfig: clonePlain(preset.channelConfig) } : {}),
     ...(preset.userAgent !== undefined ? { userAgent: preset.userAgent } : {}),
     ...(preset.useSystemProxy !== undefined ? { useSystemProxy: preset.useSystemProxy } : {}),
     ...(preset.requestOverrides ? { requestOverrides: clonePlain(preset.requestOverrides) } : {}),
     ...(preset.instructionsPrompt !== undefined ? { instructionsPrompt: preset.instructionsPrompt } : {}),
+    // T-298：恢复（同上，T-213 删）。
+    ...(preset.ui ? { ui: clonePlain(preset.ui) } : {}),
     ...(preset.websocketUrl !== undefined ? { websocketUrl: preset.websocketUrl } : {}),
     ...(preset.websocketMode !== undefined ? { websocketMode: preset.websocketMode } : {})
   }
@@ -134,85 +152,6 @@ export function shouldPersist(provider: AIProvider): boolean {
 }
 
 /**
- * S-359: a provider is **usable** only when the user has enabled it, it can
- * authenticate, **and** at least one of its models is enabled.
- *
- * `enabled` is a hard gate at both levels, never a tie-breaker:
- * - provider level: every builtin projects with `enabled: false` (see
- *   `createProviderFromPreset`), and `ollama` / `lmstudio` carry
- *   `requiresApiKey: false`, so a fresh install auto-selected a disabled Ollama.
- * - model level: a provider whose models are all switched off cannot answer either.
- *   Picking it lands the user on "selected a provider, no usable model" — the same
- *   symptom one layer down.
- *
- * Kept identical to `isProviderAuthReady` + `enabled` + any enabled model: the
- * composer banner (`use-input-area-selectors`) already used that pair, and the two
- * must never drift apart again.
- */
-export function isProviderUsable(provider: AIProvider | null | undefined): boolean {
-  if (!provider || provider.enabled !== true) return false
-  const authMode = provider.authMode ?? 'apiKey'
-  if (authMode !== 'apiKey') return false
-  if (!(provider.requiresApiKey === false || (provider.apiKey ?? '').trim().length > 0)) return false
-  return provider.models.some((m) => m.enabled)
-}
-
-/**
- * Pick a sensible default model for a provider.
- *
- * S-359: only enabled models qualify. `defaultModel` is a preset hint, not a user
- * choice — a user who switches that model off must not keep getting it back on every
- * start. There is deliberately no `models[0]` fallback: when nothing is enabled the
- * caller gets `undefined` and the selection is left empty instead of pointing at a
- * model the user disabled.
- */
-export function pickDefaultModel(provider: AIProvider): AIModelConfig | undefined {
-  return (
-    provider.models.find((m) => m.id === provider.defaultModel && m.enabled) ??
-    provider.models.find((m) => m.enabled && (!m.category || m.category === 'chat')) ??
-    provider.models.find((m) => m.enabled)
-  )
-}
-
-/** First enabled + auth-ready provider with an enabled model, or null. */
-export function pickActiveProvider(providers: AIProvider[]): AIProvider | null {
-  return providers.find((p) => isProviderUsable(p)) ?? null
-}
-
-export interface ActiveResolution {
-  providerId: string | null
-  /** Only meaningful when `changed`: the default model of the newly picked provider. */
-  modelId?: string
-  /** True when the current selection had to be replaced (dangling, disabled or unusable). */
-  changed: boolean
-}
-
-/**
- * S-359: resolve the active provider for startup.
- *
- * The current selection is kept only while it is still usable — a provider that is
- * missing (S-318 removed a preset), disabled by the user, or has no credentials must
- * be replaced. Replacing with "the first provider in the list" is what pinned users
- * to a disabled Ollama, so the fallback is `pickActiveProvider` and may come back
- * empty: an empty selection is correct when nothing is enabled — the composer banner
- * then tells the user to configure one.
- */
-export function resolveActiveProvider(
-  providers: AIProvider[],
-  currentActiveId: string | null | undefined
-): ActiveResolution {
-  const current = currentActiveId
-    ? providers.find((p) => p.id === currentActiveId)
-    : undefined
-  if (current && isProviderUsable(current)) {
-    return { providerId: current.id, changed: false }
-  }
-  const picked = pickActiveProvider(providers)
-  if (!picked) return { providerId: null, modelId: '', changed: true }
-  return { providerId: picked.id, modelId: pickDefaultModel(picked)?.id ?? '', changed: true }
-}
-
-/**
  * R-9.6: project a builtin back to its factory defaults.
  *
  * The id is deliberately preserved — sessions, plugins, cron tasks and channel bindings
@@ -248,25 +187,14 @@ export interface ProviderReconciliation {
  *   survive as-is — no migration, no user data rewritten.
  */
 /**
- * S-318：公开面移除的 preset（订阅额度 OAuth 冒充）。
+ * 已移除的内置服务商黑名单（当前为空）。
  *
- * 光靠「preset 不存在就不会被投影」清不干净 —— 同一 preset 的第二、三条记录（官方 +
- * 中转，见 R-9.C.7）在主循环里拿不到 preset，会走 :224 那条 `preset ? ... : p` 分支
- * **原样进列表**，变成「名字还在、能选中、token 过期即死」的僵尸服务商。所以按
- * `builtinId` 显式剔除，连 extraBuiltinRecords 一起丢。
+ * 机制留着、名单不留：以后确实要下架某一家时，把它的 `builtinId` 加进这个集合即可，
+ * `reconcileProviders` 会把已持久化的记录过滤掉 —— 不需要改调用侧。
  *
- * 悬空引用的兜底在 `ensureBuiltinPresets`（拨正 activeProviderId）与
- * `getActiveProvider`（运行时回落）里，两者配合才能保证会话照常发得出去。
- *
- * 分刀：刀 1 收 A 段两家，刀 2 收 B 段三家，此后这份清单即全部已下线的内置服务商。
+ * 现在为空，是因为内置这几家的授权链都完整，没有一家需要屏蔽。
  */
-const REMOVED_BUILTIN_IDS = new Set([
-  'workbuddy',
-  'workbuddy-ai',
-  'codex-oauth',
-  'copilot-oauth',
-  'moonshot-coding'
-])
+const REMOVED_BUILTIN_IDS = new Set<string>()
 
 export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliation {
   const persistedByBuiltinId = new Map<string, AIProvider>()
@@ -326,4 +254,97 @@ export function reconcileProviders(persisted: AIProvider[]): ProviderReconciliat
   for (const p of customProviders) providers.push(p)
 
   return { providers }
+}
+
+// ── T-260（主仓 S-359）：挑选服务商 / 模型必须已启用 ──────────────────────
+//
+// 病根是**判据分裂**：输入框横幅（`use-input-area-selectors`）本来就写着
+// `enabled && (免 key || 有 key)`，而 store 侧五处全不看 `enabled`。
+//
+// 具体后果：内置投影默认 `enabled: false`（见 `createProviderFromPreset`），
+// ollama / lmstudio 又带 `requiresApiKey: false` ⇒ 空配置启动必中它们；挑选结果
+// 落盘后 `activeExists` 恒真 ⇒ 永久钉死，用户看到「选了服务商却没有模型」。
+//
+// 所以这里把判据收敛成**一份**纯函数，商店与 UI 都读它。
+
+/**
+ * T-260：服务商可用 = 用户已启用 + 能认证 + 至少有一个启用模型。
+ *
+ * `enabled` 是**硬闸不是排序权重**，两层都是。模型层同样必须判：服务商选对了
+ * 但模型全关，症状一模一样 —— 「选了服务商，没有可用模型」。
+ *
+ * 与 `provider-store.ts` 的 `isProviderAuthReady` 保持一致（那边是 store 侧，
+ * 本文件刻意不 import store 才能从纯 node 回归测试）。
+ *
+ * T-298：`authMode` 要按类型分派，不能一句话 `!== 'apiKey' → false`。
+ * 原来那行是主仓 OAuth 已下架语境下的简化；本仓恢复 OAuth 后留着它，
+ * 后果是**登录成功也选不到** —— `pickActiveProvider` / `resolveActiveProvider`
+ * 从这道闸跳过所有 OAuth 服务商，用户看到「已连接」但模型选择器里没有它。
+ */
+export function isProviderUsable(provider: AIProvider | null | undefined): boolean {
+  if (!provider || provider.enabled !== true) return false
+  const authMode = provider.authMode ?? 'apiKey'
+  if (authMode === 'apiKey') {
+    if (!(provider.requiresApiKey === false || (provider.apiKey ?? '').trim().length > 0)) return false
+  } else if (authMode === 'oauth') {
+    const authed = Boolean(provider.oauth?.accessToken) || (provider.oauthAccounts?.length ?? 0) > 0
+    if (!authed) return false
+  } else {
+    // channel 走渠道凭据，不参与模型选择判定。
+    return false
+  }
+  return provider.models.some((m) => m.enabled)
+}
+
+/**
+ * 挑一个合适的默认模型。
+ *
+ * T-260：只从**已启用**的模型里挑。`defaultModel` 只是 preset 的提示值，不是用户
+ * 选择 —— 用户把那个模型关掉之后，不能每次启动又被拨回来。
+ *
+ * 刻意**不保留** `models[0]` 兜底：一个都没启用时返回 `undefined`，让调用方把
+ * 选择留空，而不是指向一个用户明确关掉的模型。
+ */
+export function pickDefaultModel(provider: AIProvider): AIModelConfig | undefined {
+  return (
+    provider.models.find((m) => m.id === provider.defaultModel && m.enabled) ??
+    provider.models.find((m) => m.enabled && (!m.category || m.category === 'chat')) ??
+    provider.models.find((m) => m.enabled)
+  )
+}
+
+/** 第一个「已启用 + 能认证 + 有启用模型」的服务商，没有就 null。 */
+export function pickActiveProvider(providers: AIProvider[]): AIProvider | null {
+  return providers.find((p) => isProviderUsable(p)) ?? null
+}
+
+export interface ActiveResolution {
+  providerId: string | null
+  /** 只在 `changed` 时有意义：新选中那家的默认模型。 */
+  modelId?: string
+  /** 原选择被换掉了（悬空 / 停用 / 不可用）。 */
+  changed: boolean
+}
+
+/**
+ * T-260：启动时解析 active provider。
+ *
+ * 原选择只在**仍然可用**时保留 —— 不存在（S-318 移除了 preset）、被用户停用、
+ * 没有凭据，任一成立都要重挑。「拿列表第一个」正是把用户钉在停用 ollama 上的
+ * 原因，所以兜底走 `pickActiveProvider`，并且允许返回空：一家都没启用时**不选**
+ * 才是对的，输入框横幅会引导用户去配置。
+ */
+export function resolveActiveProvider(
+  providers: AIProvider[],
+  currentActiveId: string | null | undefined
+): ActiveResolution {
+  const current = currentActiveId
+    ? providers.find((p) => p.id === currentActiveId)
+    : undefined
+  if (current && isProviderUsable(current)) {
+    return { providerId: current.id, changed: false }
+  }
+  const picked = pickActiveProvider(providers)
+  if (!picked) return { providerId: null, modelId: '', changed: true }
+  return { providerId: picked.id, modelId: pickDefaultModel(picked)?.id ?? '', changed: true }
 }

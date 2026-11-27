@@ -13,7 +13,6 @@ import type { ContentBlock, MessageRunEndMeta } from '@renderer/lib/api/types'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 import type { ChatRenderDensity } from '@renderer/stores/settings-store-types'
 import type { AgentRunFileChange } from '@renderer/stores/agent-store'
-import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import type { TFunction } from 'i18next'
 import {
   buildToolExecutionOutline,
@@ -29,10 +28,9 @@ import { ImageGeneratingLoader } from '../ImageGeneratingLoader'
 import { ImagePreview } from '../ImagePreview'
 import { ImageGenerationErrorCard } from '../ImageGenerationErrorCard'
 import { AgentErrorCard } from '../AgentErrorCard'
-import { OrchestrationBlock } from '../OrchestrationBlock'
 import { imageBlockToAttachment } from '@renderer/lib/image-attachments'
 import { filePathToMediaUrl } from '@renderer/lib/local-media-url'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import { getLiveOutputCursorClass } from '@renderer/lib/live-output-animation'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useImageEditStore } from '@renderer/stores/image-edit-store'
@@ -59,7 +57,6 @@ export interface ContentRendererProps {
   thinkingModelName: string
   liveComponentClassName: string
   liveScaleInClassName: string
-  liveFadeInClassName: string
   hasStructuredThinkingBlocks: boolean
   lastStructuredTextIdx: number
   isGeneratingImage: boolean
@@ -75,8 +72,6 @@ export interface ContentRendererProps {
   toolRunSummaryById: Map<string, string>
   getToolRunCollapsed: (run: ToolExecutionRun) => boolean
   toggleToolRunCollapsed: (run: ToolExecutionRun) => void
-  orchestrationRun?: OrchestrationRun | null
-  orchestrationAnchorIndex: number
   toolResults?: Map<string, { content: import('@renderer/lib/api/types').ToolResultContent; isError?: boolean }>
   effectiveLiveToolCallMap?: Map<string, ToolCallState> | null
   isLastAssistantMessage?: boolean
@@ -104,7 +99,6 @@ export function ContentRenderer({
   thinkingModelName,
   liveComponentClassName,
   liveScaleInClassName,
-  liveFadeInClassName,
   hasStructuredThinkingBlocks,
   lastStructuredTextIdx,
   isGeneratingImage,
@@ -115,8 +109,6 @@ export function ContentRenderer({
   toolRunSummaryById,
   getToolRunCollapsed,
   toggleToolRunCollapsed,
-  orchestrationRun,
-  orchestrationAnchorIndex,
   toolResults,
   effectiveLiveToolCallMap,
   isLastAssistantMessage,
@@ -268,17 +260,14 @@ export function ContentRenderer({
   }
 
   // Tool block renderer props bundle
-  const toolBlockProps: Omit<ToolBlockRendererProps, 'block' | 'blockIndex'> = {
+  const toolBlockProps: Omit<ToolBlockRendererProps, 'block'> = {
     toolExecutionOutline,
     hiddenToolUseIds,
-    orchestrationRun,
-    orchestrationAnchorIndex,
     isStreaming,
     isLastAssistantMessage,
     toolResults,
     effectiveLiveToolCallMap,
     liveScaleInClassName,
-    liveFadeInClassName,
     sessionId,
     trackedChangeByToolUseId,
     t,
@@ -313,7 +302,6 @@ export function ContentRenderer({
             <ToolBlockRenderer
               key={`${run.id}:${toolUseId}`}
               block={block}
-              blockIndex={item.blockIndex}
               {...toolBlockProps}
             />
           )
@@ -488,7 +476,10 @@ export function ContentRenderer({
         }
         case 'image': {
           const imgBlock = block as Extract<ContentBlock, { type: 'image' }>
-          const imgSrc = resolveImageBlockSource(imgBlock)?.src ?? ''
+          // T-042：`resolveImageBlockSource` 会拼 `data:…;base64,${data}`，一张几 MB 的图
+          // 就是一条几 MB 的新字符串。这个 switch 在流式期间每个 token 都会重跑，
+          // 所以走记忆化版本：同一个 `source` 对象且内容没变就复用同一个 src 字符串。
+          const imgSrc = resolveImageBlockSourceMemoized(imgBlock)?.src ?? ''
           if (!imgSrc && !imgBlock.source.filePath) return null
           const editableImage = imageBlockToAttachment(imgBlock)
           const actions =
@@ -542,7 +533,7 @@ export function ContentRenderer({
           )
         }
         case 'tool_use':
-          return <ToolBlockRenderer key={block.id} block={block} blockIndex={item.index} {...toolBlockProps} />
+          return <ToolBlockRenderer key={block.id} block={block} {...toolBlockProps} />
         case 'web_search': {
           const webSearch = block as Extract<ContentBlock, { type: 'web_search' }>
           return (
@@ -561,9 +552,6 @@ export function ContentRenderer({
 
   return (
     <div className="space-y-2">
-      {orchestrationRun?.kind === 'team' && orchestrationAnchorIndex < 0 ? (
-        <OrchestrationBlock run={orchestrationRun} />
-      ) : null}
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
           <div className="space-y-2">

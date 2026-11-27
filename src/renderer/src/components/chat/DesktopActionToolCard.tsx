@@ -27,7 +27,7 @@ import {
   splitDesktopToolBlocks
 } from '@renderer/lib/tools/desktop-tool-blocks'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import { ImagePreview } from './ImagePreview'
 import { useDensityPolicy } from './use-density-override'
 
@@ -106,6 +106,24 @@ export function DesktopActionToolCard({
   const { images, notes } = useMemo(
     () => splitDesktopToolBlocks(output, decodeStructuredToolResult),
     [output]
+  )
+
+  /**
+   * T-042：图片的 `src`（完整 data URL）**必须在这里算一次**，不能落到 render 里的
+   * `images.map` 里。`resolveImageBlockSource` 每次调用都做 `data:…;base64,${data}`
+   * 字符串拼接 —— 一张 2520×1680 的截图就是约 670 KB 的新字符串。
+   *
+   * 原来它在 JSX 里逐次调用：流式期间每个 token 都重渲染这张卡，
+   * 一秒几十个 token ⇒ 一秒几十份 670 KB 临时串。分配完虽可回收，但
+   * 分配速率轻易压过新生代回收速度，堆就会一路堆高。这就是「反复截图 + 读图」
+   * 场景里渲染层暴涨的直接来源之一。
+   *
+   * `key` 也换成 `filePath ?? index`：原来拿 `src` 拼 key，等于把一个几 MB 的
+   * 字符串常驻在 React 的 key 上，而且它每次都变 —— key 不稳定还会导致整棵子树重挂。
+   */
+  const imageSources = useMemo(
+    () => images.map((image) => resolveImageBlockSourceMemoized(image)),
+    [images]
   )
 
   // 2026-10-29 15:46：老大在极简档展开这张卡，只看到「输入 {"require_active_window": false}」——
@@ -257,11 +275,12 @@ export function DesktopActionToolCard({
                   </p>
                   {images.map((image, index) => {
                     // S-284：落库副本里 base64 会被剥掉，重开会话只剩 filePath。
-                    const src = resolveImageBlockSource(image)?.src ?? ''
+                    const resolved = imageSources[index]
+                    const src = resolved?.src ?? ''
                     if (!src && !image.source.filePath) return null
                     return (
                       <ImagePreview
-                        key={`${image.source.filePath ?? src}-${index}`}
+                        key={image.source.filePath ?? `desktop-shot-${index}`}
                         src={src}
                         alt={`Desktop screenshot ${index + 1}`}
                         filePath={image.source.filePath}

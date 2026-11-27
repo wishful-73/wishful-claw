@@ -22,7 +22,7 @@ import type { ImageBlock, TextBlock, ToolResultContent } from '@renderer/lib/api
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import { IMAGE_GENERATE_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import { cn } from '@renderer/lib/utils'
 import { ImagePreview } from './ImagePreview'
 
@@ -55,6 +55,7 @@ function parseErrorMessage(output: ToolResultContent | undefined): string | null
   // as an error message marked every successful call as failed.
   return null
 }
+
 
 function lifecycleIcon({
   isRunning,
@@ -115,12 +116,9 @@ export function ImagePluginToolCard({
     status === 'canceled'
       ? t('toolCall.noResult', { defaultValue: 'No tool result available' })
       : null
-  const parsedError =
-    error || parseErrorMessage(output) || canceledMessage
+  const parsedError = error || parseErrorMessage(output) || canceledMessage
   const isRunning =
-    status === 'streaming' ||
-    status === 'pending_approval' ||
-    status === 'running'
+    status === 'streaming' || status === 'pending_approval' || status === 'running'
   const hasError =
     status === 'error' || status === 'canceled' || (!!parsedError && images.length === 0)
   // S-270：这个卡片原来把工具名写死成 `ImageGenerate`，不查表，中文环境下也露英文。
@@ -140,6 +138,8 @@ export function ImagePluginToolCard({
       ? t('toolCall.imagePlugin.failed')
       : t('toolCall.imagePlugin.completed')
   const promptSummary = prompt.trim() || t('toolCall.receivingArgs')
+
+
 
   return (
     <motion.div layout className="my-1 min-w-0 overflow-hidden" transition={CONTENT_TRANSITION}>
@@ -249,11 +249,12 @@ export function ImagePluginToolCard({
                       className="grid gap-3 md:grid-cols-2"
                     >
                       {images.map((image, index) => {
-                        const resolved = resolveImageBlockSource(image)
+                        // T-042：走记忆化版本，避免流式重渲染时反复拼几 MB 的 data URL。
+                        const resolved = resolveImageBlockSourceMemoized(image)
                         if (!resolved) return null
                         return (
                           <motion.div
-                            key={`${resolved.filePath ?? resolved.src}-${index}`}
+                            key={resolved.filePath ?? `image-plugin-${index}`}
                             initial={{ opacity: 0, y: 10, scale: 0.98 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             transition={{ ...ITEM_TRANSITION, delay: index * 0.06 }}

@@ -163,6 +163,10 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'image:persist-generated',
   'image:download',
   'image:create-gif-from-grid',
+  // 登录链路（oauth / copilot / workbuddy signin+checkin）的通用 HTTP 出口。
+  // 它必须有 handler（src/main/ipc/api-request-handler.ts）且必须留在本白名单：
+  // 白名单外会落到裸 ipcRenderer.invoke，而主进程只注册了 `:msgpack` 通道。
+  'api:request',
   'web:fetch',
   'web:fetch-rendered',
   'extension:read-asset',
@@ -295,10 +299,8 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'plugin:weixin:login-wait',
   'plugin:weixin:send-image',
   'plugin:weixin:send-file',
-  'plugin:weixin:send-audio',
   'plugin:feishu:send-image',
   'plugin:feishu:send-file',
-  'plugin:feishu:send-audio',
   'plugin:feishu:send-mention',
   'plugin:feishu:list-members',
   'plugin:feishu:send-urgent',
@@ -352,13 +354,6 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'commands:manage-create',
   'commands:manage-save',
   ...Object.values(HOOK_IPC_CHANNELS),
-  'team-runtime:create',
-  'team-runtime:delete',
-  'team-runtime:message:append',
-  'team-runtime:snapshot',
-  'team-runtime:member:update',
-  'team-runtime:manifest:update',
-  'team-runtime:messages:consume',
   'update:check',
   'update:download',
   'update:status',
@@ -391,6 +386,10 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   // 广播，落点是 `codegraph:download-progress:msgpack`；不登记在这里，渲染端
   // ipcClient.on 会走裸 ipcRenderer.on，阶段文案永远收不到。
   'codegraph:download-progress',
+  // T-389：安装流水线的两条事件。不带 `:msgpack` 也得登记 —— 漏了就是
+  // 「进度弹窗永远停在第一阶段」，而调用那一侧一切正常，最难查。
+  'extension:install-progress',
+  'extension:install-log',
   'shell:started',
   'shell:output',
   'process:output',
@@ -427,6 +426,7 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   'goal:event-added',
   'goal:run-state',
   'goal:continue-requested',
+  'api:quota-update',
   'api:account-rate-limited',
   'sidecar:lifecycle',
   'update:available',

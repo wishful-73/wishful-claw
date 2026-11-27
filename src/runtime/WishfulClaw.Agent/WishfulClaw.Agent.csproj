@@ -34,8 +34,13 @@
     <InternalsVisibleTo Include="WishfulClaw.CaptureTargetPathRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.SessionMessageWireRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.ToolTimeoutRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.SessionCacheAccountingRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.RequestBuildAllocationRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.RequestDebugTrimRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.AgentChangesRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.SessionEvictionRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.ProtocolLeakRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.SshConnectionMetaRegressionTests" />
   </ItemGroup>
 
 </Project>

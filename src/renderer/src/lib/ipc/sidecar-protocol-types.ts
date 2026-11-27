@@ -222,8 +222,6 @@ export interface SidecarAgentRunRequest {
   systemCommand?: SidecarSystemCommandContext
   pluginChannelContext?: SidecarPluginChannelContext
   requestContextTexts?: string[]
-  teamToolsActive?: boolean
-  activeTeamName?: string
   goalRunSource?: 'user_turn' | 'continue'
   pluginId?: string
   pluginType?: string

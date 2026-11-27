@@ -153,10 +153,9 @@ export function buildSummary(
     return buildDeviceSummary(input, jsonOutput, t)
   }
 
-  // 兜底**不许**回显工具名：`BrowserToolCard.tsx:105` 是 `primary: summary || title`，
-  // 空串才能回落到已本地化的 title。S-270 修过 title 侧的同一个病
-  // （`fallbackTitle` 末行 `return name` → `resolveToolDisplayName`，见 :86 注释），
-  // 这里是对称的另一侧 —— S-348。
+  // 兜底**不许**回显工具名：`BrowserToolCard.tsx` 是 `primary: summary || title`，
+  // 空串才能回落到已本地化的 title。title 侧的同一个病修过（`fallbackTitle` 末行
+  // 改成 `resolveToolDisplayName`），这里是对称的另一侧 —— T-107 / 主仓 S-348。
   return ''
 }
 
@@ -166,7 +165,7 @@ function buildDeviceSummary(
   t: (key: string, options?: Record<string, unknown>) => string
 ): string {
   const device = stringValue(jsonOutput?.device) || stringValue(input.device)
-  // `pc` 是「取消仿真、回桌面形态」，不是缺省值 —— 同 browser-device-presets.ts:54。
+  // `pc` 是「取消仿真、回桌面形态」，不是缺省值。
   if (device === 'pc') {
     return t('toolCall.browser.summary.devicePc', { defaultValue: 'Desktop' })
   }
@@ -263,7 +262,7 @@ export function getResultRows(
     add('toolCall.browser.fields.url', 'URL', jsonOutput.url)
     add('toolCall.browser.fields.elements', 'Elements', jsonOutput.elementCount)
   } else if (name === BROWSER_SET_DEVICE_TOOL_NAME) {
-    // S-348：原来没有这一支，卡片展开后一行字段都没有。
+    // T-107：原来没有这一支，卡片展开后一行字段都没有。
     add('toolCall.browser.fields.device', 'Device', jsonOutput.device)
     const viewport = jsonOutput.viewport as Record<string, unknown> | null | undefined
     const width = numberValue(viewport?.width)

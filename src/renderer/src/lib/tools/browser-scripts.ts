@@ -50,7 +50,15 @@ export const HTML_TO_MD_SCRIPT = `
         if (!href || href === '#') return children
         return '[' + children + '](' + href + ')'
       case 'img':
-        var src = el.getAttribute('src') || ''
+        // T-263（BUG-10）：懒加载站点的真图在 data-src / data-original /
+        // srcset 上，src 只是个 1×1 占位。原样输出 src 会得到一串空地址，
+        // 看起来像「图片全丢了」。按优先级取第一个非空来源。
+        var src = el.getAttribute('src') || el.getAttribute('data-src') ||
+                  el.getAttribute('data-original') || el.getAttribute('data-lazy-src') || ''
+        if (!src) {
+          var srcset = el.getAttribute('srcset') || el.getAttribute('data-srcset') || ''
+          if (srcset) src = (srcset.split(',')[0] || '').trim().split(/\\s+/)[0] || ''
+        }
         var alt = el.getAttribute('alt') || ''
         return '![' + alt + '](' + src + ')'
       case 'ul': case 'ol':
@@ -163,8 +171,29 @@ export const CLICK_SCRIPT = `
   }
   if (!el) return JSON.stringify({ error: 'Element not found: ' + selector })
   el.scrollIntoView({ block: 'center', behavior: 'instant' })
+  // T-265：点之前先把这个元素的「身份」记下来。
+  //
+  // 原来只回 tag + 前 80 字文本，实测完全判不出点到了什么：
+  // 一个页面上十几处「确定」、二十个同文案的链接，回执全是 tag + 同一段文案。
+  // 点到链接还是按钮、通到哪个 URL、是不是禁用的，全靠猜。
+  //
+  // 只取能判定的：href / type / name / value / id / 是否 disabled。
+  // 不取 outerHTML —— 可能几百 KB，回执会爆。
+  var info = {
+    success: true,
+    tag: el.tagName.toLowerCase(),
+    text: (el.textContent || '').trim().substring(0, 80)
+  }
+  if (el.id) info.id = String(el.id).substring(0, 80)
+  if (el.getAttribute && el.getAttribute('name')) info.name = String(el.getAttribute('name')).substring(0, 80)
+  if (el.tagName === 'A' && el.href) info.href = String(el.href).substring(0, 300)
+  if (el.tagName === 'INPUT') {
+    info.inputType = el.type || 'text'
+    if (el.value) info.value = String(el.value).substring(0, 120)
+  }
+  if (el.disabled) info.disabled = true
   el.click()
-  return JSON.stringify({ success: true, tag: el.tagName.toLowerCase(), text: (el.textContent || '').trim().substring(0, 80) })
+  return JSON.stringify(info)
 })
 `
 

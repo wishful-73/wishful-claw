@@ -1,8 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using WishfulClaw.Agent.Desktop;
-using WishfulClaw.Agent.Executors;
-using WishfulClaw.Agent.SubAgents;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 
@@ -16,7 +13,7 @@ namespace WishfulClaw.Agent;
 /// 分辨「卡死了」和「在思考」。工具各自实现里的超时无法兜住这一层：谁漏了，
 /// 或者卡在实现之外的环节（进程句柄、管道读写、IPC），外层就永远等下去。
 ///
-/// 设计上的三条硬约束（见 docs/plans/iter-v3-6/requirements/S-309.md §4.2.2）：
+/// 设计上的三条硬约束（见 docs/archive/main-repo/plans/iter-v3-6/requirements/S-309.md §4.2.2）：
 /// 1. 收口在**调用方**，不在工具实现里 —— 工具会一直加，放在这里新工具自动继承。
 /// 2. 工具自带的超时优先：取 <c>max(工具声明的 timeout 参数, 档位默认)</c>。
 ///    长任务不必为了绕开兜底去改代码，外层又兜住了「工具压根没声明」。

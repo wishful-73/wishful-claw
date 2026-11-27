@@ -1,4 +1,4 @@
-﻿import { useExtensionStore, resolveEffectiveActiveExtensionIds } from '@renderer/stores/extension-store'
+import { useExtensionStore, resolveEffectiveActiveExtensionIds } from '@renderer/stores/extension-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import type { ExtensionInstance } from '../../../../shared/extension-types'
 

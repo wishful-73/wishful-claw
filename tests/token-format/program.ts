@@ -68,10 +68,10 @@ function testCarryBoundaries(): void {
 function testSuffixCase(): void {
   eq(formatTokens(2_500).endsWith('k'), true, 'k 必须小写（与用户可见面最多的实现一致）')
   eq(formatTokens(2_500_000).endsWith('M'), true, 'M 大写')
-  eq(formatTokens(2_500_000_000).endsWith('B'), true, 'B 大写（Billion，不是 SI 前缀 G）')
+  eq(formatTokens(2_500_000_000).endsWith('B'), true, 'B 大写（Billion，不是 Giga）')
+  // 防回退：十亿级绝不能出现 G —— `G` 在中文 UI 里读作 GB 存储。
+  eq(formatTokens(2_500_000_000).endsWith('G'), false, '十亿级不得出现 G')
   eq(formatTokens(2_500_000_000_000).endsWith('T'), true, 'T 大写')
-  // S-358：十亿级按 AI 行业口径用 B，别再回退到 G（会被读成 GB 存储容量）。
-  eq(formatTokens(1_127_850_000).includes('G'), false, '十亿级不出现 G')
 }
 
 // ── 5. 全仓只剩一份实现 ──────────────────────────────────────────────────

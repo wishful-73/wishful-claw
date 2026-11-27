@@ -28,6 +28,11 @@ import {
 } from '@renderer/components/ui/select'
 import { SegmentedControl } from '@renderer/components/ui/segmented-control'
 import { useChatStore } from '@renderer/stores/chat-store'
+import {
+  buildDispatchTargetsSignature,
+  selectDispatchTargets,
+  type DispatchTarget
+} from './dispatch-targets'
 import { useTaskBoardStore } from '@renderer/stores/task-board-store'
 import type { GlobalDispatchKind } from './task-board-types'
 
@@ -51,7 +56,6 @@ export function DispatchDialog({
 }: DispatchDialogProps): React.JSX.Element {
   const { t } = useTranslation('taskboard')
   const projects = useChatStore((s) => s.projects)
-  const sessions = useChatStore((s) => s.sessions)
   const dispatchToSession = useTaskBoardStore((s) => s.dispatchToSession)
 
   const [sessionId, setSessionId] = useState('')
@@ -59,11 +63,17 @@ export function DispatchDialog({
   const [instruction, setInstruction] = useState('')
   const [sending, setSending] = useState(false)
 
+  // T-003：原来是 `useChatStore((s) => s.sessions)` + `useMemo(filter, [sessions])`。
+  // 本对话框在任务板上常驻挂载，流式每帧换 `sessions` 引用 ⇒ 每帧重渲 + 每帧
+  // 重新过滤全部会话。改成「只订阅签名字符串」，签名不变就不叫醒（同 S-247/S-297）。
+  const dispatchTargetsSignature = useChatStore((s) => buildDispatchTargetsSignature(s.sessions))
+
   // Project sessions only — the global agent coordinates project work.
-  const projectSessions = useMemo(
-    () => sessions.filter((s) => s.projectId),
-    [sessions]
-  )
+  // 真要渲染时才展开：`getState()` 取值，依赖签名而不是数组引用。
+  const projectSessions = useMemo<DispatchTarget[]>(() => {
+    const state = useChatStore.getState()
+    return selectDispatchTargets(state.sessions)
+  }, [dispatchTargetsSignature])
 
   useEffect(() => {
     if (!open) return

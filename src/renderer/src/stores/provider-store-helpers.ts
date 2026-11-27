@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import type { AIProvider, AIModelConfig, BuiltinProviderPreset, ProviderType, ReasoningEffortLevel } from '../../../shared/types/provider'
 import type { ManagedModelConfig } from './managed-models'
+import type { PluginLlmDirectoryView } from './provider-plugin-directory'
 import { builtinProviderPresets } from '@renderer/stores/providers'
 import {
   isUnownedBuiltin,
@@ -41,6 +42,13 @@ export interface ProviderState {
   deleteProvider: (id: string) => void
   setActiveProvider: (id: string) => void
   setActiveModel: (modelId: string) => void
+  /**
+   * T-498 刀 2c：把插件模型目录并进 `providers`。
+   *
+   * 插件投影整批重建（插件卸载 = 目录里没有 = 记录消失），其余记录原样保留；
+   * 记录恒为 `virtual`，所以永远不会被写进存储冒充一家用户自建的服务商。
+   */
+  syncPluginProviders: (directory: PluginLlmDirectoryView) => void
   setActiveFastProvider: (id: string) => void
   setActiveFastModel: (modelId: string) => void
   getFastProviderConfig: () => { providerId: string; model: string; apiKey?: string; requiresApiKey?: boolean; baseUrl?: string } | null
@@ -229,12 +237,13 @@ export function ensureBuiltinPresets(): void {
   // held here and in the stores that reference provider ids stays valid.
   const updates: Partial<ProviderState> = { providers: nextProviders }
 
-  // S-359：active 必须「存在 + 已启用 + 有凭据」，三者缺一都要重挑。
+  // S-318：preset 被移除后，落盘的 activeProviderId 可能指向已不在列表里的记录。
+  // 不拨正的话 `getActiveProvider()` 返回 null ⇒ 所有 inherit 会话都发不出消息。
   //
-  // S-318 的旧写法只看「存在」和「免 key」，于是把未启用的 ollama 钉成了默认：
-  // 内置 projection 的 `enabled` 默认 false，而 ollama / lmstudio 的
-  // `requiresApiKey === false` 让它们无论是否启用都能命中挑选条件。挑选结果又会
-  // 落盘，此后 `activeExists` 恒真 ⇒ 永久停在它身上，用户看到「选了服务商但没有模型」。
+  // T-260（主仓 S-359）：active 必须「存在 + 已启用 + 有凭据」，三者缺一都要重挑。
+  // 旧判据 `requiresApiKey === false || !!apiKey` 完全不看 `enabled`，而内置投影
+  // 默认 `enabled: false`、ollama 免 key ⇒ 空配置启动必中它；挑选结果落盘后
+  // `activeExists` 恒真 ⇒ 永久钉死，用户看到「选了服务商却没有模型」。
   //
   // `resolveActiveProvider` 允许返回 null：一家都没启用时宁可不选 —— 输入框的
   // 「未配置 API Key」横幅（`use-input-area-selectors`）会接住这个状态并引导配置。
@@ -243,19 +252,17 @@ export function ensureBuiltinPresets(): void {
     updates.activeProviderId = resolution.providerId
     updates.activeModelId = resolution.modelId ?? ''
   }
-  const activeId = updates.activeProviderId !== undefined
-    ? updates.activeProviderId
-    : state.activeProviderId
+  const activeId =
+    updates.activeProviderId !== undefined ? updates.activeProviderId : state.activeProviderId
 
-  // S-359：activeModelId 同样必须是「已启用」的模型。
+  // T-260：activeModelId 同样必须是「已启用」的模型。
   // `defaultModel` 只是 preset 的提示值，用户把那个模型关掉之后不能被拨回来 ——
   // 否则就是同一个病下沉一层：服务商选对了，模型还是停用的那个。
   if (activeId) {
     const provider = nextProviders.find((p) => p.id === activeId)
     if (provider) {
-      const currentModelId = updates.activeModelId !== undefined
-        ? updates.activeModelId
-        : state.activeModelId
+      const currentModelId =
+        updates.activeModelId !== undefined ? updates.activeModelId : state.activeModelId
       const currentModelUsable =
         !!currentModelId && provider.models.some((m) => m.id === currentModelId && m.enabled)
       if (!currentModelUsable) {

@@ -13,3 +13,9 @@
 # 自己的解析器噎到（systemd 会直接拒绝执行）。只限 deploy/ 下的副本，不动其他同名文件。
 deploy/**/*.conf    text eol=lf
 deploy/**/*.service text eol=lf
+
+# Rust 侧（`src/tauri/`）：cargo / rustc 本身不挑行尾，
+# 但和上游 crate 对比、看 panic 定位的行号时会错行。统一 LF。
+*.rs        text eol=lf
+*.toml      text eol=lf
+Cargo.lock  text eol=lf

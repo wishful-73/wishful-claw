@@ -40,6 +40,8 @@ cache-electron/
 artifacts/
 TestResults/
 resources/worker/
+# sidecar 运行时产物（T-157）：build-sidecar.mjs 打的 bundle + 构建机的 node.exe（约 80 MB）
+resources/sidecar/
 
 # 内置 Everything 命令行工具 es.exe —— 随安装包分发，必须入库
 !resources/es/
@@ -53,16 +55,71 @@ out/
 build_out
 release/
 dist-electron/
+# Tauri 壳的前端产物（scripts/build-frontend-tauri.mjs 生成，T-028）。
+# 注意 `dist/` 那条**不覆盖** `dist-renderer`，glob 认的是完整目录名，所以这里要单列。
+src/tauri/dist-renderer/
 !scripts/
 scripts/*
 !scripts/after-pack-remove-files.cjs
 !scripts/publish-aot-worker.mjs
+!scripts/build-frontend-tauri.mjs
 !scripts/zip-release.mjs
 !scripts/run-tests.mjs
 !scripts/site-stats.mjs
 !scripts/ci-checks.mjs
 !scripts/install-git-hooks.mjs
 !scripts/pack-codegraph-plugin.mjs
+!scripts/dev-tauri.mjs
+!scripts/build-tauri.mjs
+!scripts/init-packaged-data.mjs
+# 静态守卫（T-100）。注意：这里是**白名单**，新建的守卫脚本不加一行就进不了仓库 ——
+# 本机 `npm test` 绿、别人 clone 下来脚本不存在。check-msgpack-events.mjs 就踩过这个坑。
+!scripts/check-msgpack-events.mjs
+!scripts/check-event-direction.mjs
+# T-132：shim 的 ipcRenderer 行为守卫。once 退化成 on、removeListener 变空函数
+# 都不会让任何一个测试套件变红，只能静态拦。
+!scripts/check-shim-ipc-compat.mjs
+# T-238：500 行硬线门禁。**必须进仓库** —— 它已接进 ci-checks.mjs，
+# 但 ci-checks 自己是被跟踪的，脚本不在的话 clone 下来第一次跑就是「找不到文件」。
+!scripts/check-file-size.mjs
+# T-243：provider 清单一致性门禁。同样已接进 ci-checks.mjs，所以脚本必须进仓库，
+# 否则 clone 下来第一次跑 ci:checks 就是「找不到文件」。
+!scripts/check-provider-parity.mjs
+# T-244：**它一直没进仓库**（ci-checks.mjs 的第一步、每次提交都在跑，但 clone 下来
+# 根本没有这个文件）。顺手登进来。
+!scripts/check-mojibake.mjs
+# T-244：盘点「package.json 引用的 scripts 文件是否都被 git 跟踪」的门禁本身。
+!scripts/check-script-tracking.mjs
+# T-301：NSIS 模板一致性门禁。**同一个坑第三次** —— 接进 ci-checks.mjs 了，
+# 但 .gitignore 白名单忘了加，clone 下来第一次跑 ci:checks 就是「文件不存在」。
+!scripts/check-nsis-template.mjs
+# T-267：**防止再次杀用户正在测的 dev 实例**。
+# 2026-11-11 15:06:02 我为了写 debug exe 用 Stop-Process 杀了用户的测试壳，
+# 用户观感是「测着测着崩了」。这两个脚本把「不许杀进程」变成机器判据：
+# cargo-sandbox.mjs 强制独立 target 目录（不抢文件锁），
+# check-exe-lock.mjs 在编译前拦住「exe 正被占用」并给出 PID。
+# 必须入库 —— 只在本地存在等于没固化。
+!scripts/cargo-sandbox.mjs
+!scripts/check-exe-lock.mjs
+# T-364：target 历史分叉清理（打包末尾自动跑）
+!scripts/clean-cargo-junk.mjs
+# T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
+# 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
+!scripts/stop-dev.mjs
+# 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
+# 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
+# 探针子工程里的编译产物照旧忽略。
+!scripts/probes/
+scripts/probes/*/bin/
+scripts/probes/*/obj/
+# 2026-11-27 覆盖补白：这 5 个一直被跟踪，却没写进上面的白名单
+# （历史上是 `git add -f` 硬塞进来的）。后果与 T-244 完全一样 ——
+# 只有开发机跑得动，别人 clone 下来这些脚本根本不存在。补齐，别再靠强推。
+!scripts/build-sidecar.mjs
+!scripts/check-version.mjs
+!scripts/memory-probe.ps1
+!scripts/memory-regression.mjs
+!scripts/verify-packaged.mjs
 .kb-update/
 
 # Local scratch
@@ -74,23 +131,63 @@ electron.vite.config.*.mjs
 \"root_out.txt\"  
 \"stderr.txt\"  
 \"stdout.txt\" 
-# 本地工作区与运行时数据：一律不入库（2026-11-27 定）
-#   .wishful-claw/       应用运行数据（数据库、日志、附件）
-#   .wishful-claw-dev/   dev 实例数据
-#   .wishful-work/       本地笔记、调研、计划草稿
-#   .wishful-work-dev/   dev 侧同类目录
-#   .workbuddy-ai/       历史遗留目录，挡住回流
-# 用通配而不是逐个列：以后新增同类目录自动挡住，不靠人记得回来改这一行
+.wishful-claw/*
+.wishful-claw-dev/*
+# 运行时目录：里面是软件自己的 workflow / 日志 / 数据库，不是源码。
+# （改名前的旧目录名由文件末尾的 `.wishful-*/` 通配统一挡住，不必逐个列）
+.workbuddy-ai/*
+
+# Rust / Tauri 壳（`src/tauri/`）：
+# `target/` 是 cargo 产物（本机实测 3.6 GB / 单壳），`gen/schemas/` 是 tauri CLI 自动生成的 ACL
+# schema（`cargo build` / `tauri dev` 会重新生成）。两者都不入库。
+**/target/
+**/gen/schemas/
+
+# T-130 回归测试的下载临时文件（跑在 cwd 下，别入库）
+.part
+
+# 主仓同步审计的中间产物（scripts/probes/s-index.mjs 生成，可随时重建）
+scripts/probes/*.tsv
+
+# T-315 安装器自绘 UI：window-frame.dll 必须入仓（makensis 的 File 指令直接取它），
+# 但 cl 的编译中间物不入。`*.dll` 在文件开头是全局忽略，所以这里要开一个例外。
+!src/tauri/nsis/ui/build/window-frame.dll
+src/tauri/nsis/ui/build/*.obj
+src/tauri/nsis/ui/build/*.lib
+src/tauri/nsis/ui/build/*.exp
+
+# T-441 工程账：本仓以 npm 为唯一真源（`package-lock.json`），`npm run` 才是入口。
+# 根目录这两份是历史上误跑 pnpm 留下的，且已漂移（锁里少了运行时依赖
+# `@deepseek-ai/cordis`）—— 留着等于给下一个人一个假的依赖快照。只忽略根目录那一层，
+# 插件安装目录里自己的 pnpm 锁不受影响。
+/pnpm-lock.yaml
+/pnpm-workspace.yaml
+
+
+# ---- 本仓（Wishful Claw）专属守护 ----
+# 通配而不是逐个列，以后新增同类目录自动挡住，不靠人记得回来加一行（2026-11-27 定）。
 .wishful-*/
 .workbuddy-*/
 
-# experiments/ 下的原型：源码入库（不然老大拉不到、数字也复现不了），构建产物不入库
+# experiments/ 下的原型：源码入库（不然拉不到、数字也复现不了），构建产物不入库。
 experiments/**/bin/
 experiments/**/obj/
 experiments/**/publish-aot/
 experiments/**/.probe/
 
-# 迭代计划与需求文档：仅供内部查阅，不随公开仓发布（2026-11-27 定）
-# 文件保留在本地工作区，git 不再跟踪；用 docs/plans/* 以便单独白名单 README
+# 迭代计划与需求文档：仅供内部查阅，不随公开仓发布（2026-11-27 定）。
+# 文件保留在本地工作区，git 不再跟踪；用 docs/plans/* 以便单独白名单 README。
 docs/plans/*
 !docs/plans/README.md
+
+# 一次性工作区审计脚本（对比另一份源码树得出结论，结论只对当时的磁盘状态成立）：
+# 不入库，磁盘保留。要复现某次审计时按需求文档里的记录重跑，不靠版本控制留底。
+scripts/probes/sync-*.mjs
+scripts/probes/shared-diff.mjs
+scripts/probes/stub-scan.mjs
+scripts/probes/residual-scan.mjs
+scripts/probes/commit-audit.mjs
+scripts/probes/console-residual.mjs
+scripts/probes/bug-audit.mjs
+scripts/probes/audit-forwarders.cjs
+scripts/probes/main-repo-refcheck.mjs

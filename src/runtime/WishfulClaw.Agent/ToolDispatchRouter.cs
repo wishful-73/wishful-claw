@@ -5,12 +5,11 @@
 // three lines of delegate-and-catch. Splitting it would spread a single decision table across files
 // and make "which branch wins" a question you answer by opening several of them. See AGENTS.md.
 using System.Text.Json;
-using WishfulClaw.Agent.Desktop;
-using WishfulClaw.Agent.SubAgents;
+using WishfulClaw.Agent.Modules.Extensions;
+using WishfulClaw.Agent.Tools.ShellTools;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
-using WishfulClaw.Agent.Executors;
 
 namespace WishfulClaw.Agent;
 
@@ -39,6 +38,17 @@ public static class ToolDispatchRouter
         var toolOutput = string.Empty;
         var isToolError = false;
         JsonElement? contentBlocks = null;
+
+        // T-397 刀 A：命令进 shell 之前过一道 gate。Terminal 走 reverse 回主进程、Bash 走
+        // shell executor，两条路在分发前先挡一次 —— 远端命令不算（那不是我们的壳）。
+        if (ShellSelfGuard.RejectionForToolCall(
+                toolCall.Name,
+                toolCall.Input,
+                AgentRuntimeSshToolExecutor.ShouldRouteToSsh(toolCall.Name, toolCall.Input, state.Parameters))
+            is { } selfGuardRefusal)
+        {
+            return (selfGuardRefusal, true, null);
+        }
 
         // Cron/background runs are non-interactive: never wait for a renderer/user
         // answer. Return a tool error so the model can continue autonomously.
@@ -295,7 +305,7 @@ public static class ToolDispatchRouter
             try
             {
                 toolOutput = await AgentRuntimeExtensionExecutor.ExecuteAsync(
-                toolCall, context, state.CancellationToken);
+                toolCall, context, workingFolder, state.CancellationToken);
                 isToolError = IsJsonError(toolOutput);
             }
             catch (OperationCanceledException) { throw; }
@@ -337,22 +347,6 @@ public static class ToolDispatchRouter
                 isToolError = true;
             }
         }
-        // Team: in-memory + reverse-request
-        else if (AgentRuntimeTeamExecutor.IsTeamTool(toolCall.Name))
-        {
-            try
-            {
-                toolOutput = await AgentRuntimeTeamExecutor.ExecuteAsync(
-                toolCall, state.Parameters, context, state.CancellationToken);
-                isToolError = IsJsonError(toolOutput);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                toolOutput = $"Team tool execution failed: {ex.Message}";
-                isToolError = true;
-            }
-        }
         // Cron: reverse-request to Main process
         else if (AgentRuntimeCronExecutor.IsCronTool(toolCall.Name))
         {
@@ -383,6 +377,22 @@ public static class ToolDispatchRouter
             catch (Exception ex)
             {
                 toolOutput = $"Cron tool execution failed: {ex.Message}";
+                isToolError = true;
+            }
+        }
+        // T-481：装插件 —— reverse-request 到 sidecar 的安装流水线（等到底才回话）
+        else if (AgentRuntimeExtensionToolExecutor.IsExtensionTool(toolCall.Name))
+        {
+            try
+            {
+                toolOutput = await AgentRuntimeExtensionToolExecutor.ExecuteAsync(
+                toolCall, state.Parameters, context, state.CancellationToken);
+                isToolError = IsJsonError(toolOutput);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                toolOutput = $"Extension tool execution failed: {ex.Message}";
                 isToolError = true;
             }
         }

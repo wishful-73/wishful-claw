@@ -1,0 +1,125 @@
+import { useCallback, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { X } from 'lucide-react'
+import { toast } from 'sonner'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { useExtensionStore } from '@renderer/stores/extension-store'
+import { PluginCenterMarketHost } from './plugin-center-market-host'
+import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
+import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
+
+interface PluginCenterDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/** `crypto.randomUUID` 在渲染层可用；host 侧同一口径，两边都按这个 id 对齐进度。 */
+function newRequestId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `req-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+/**
+ * 插件市场弹窗 —— 左侧栏「插件市场(DSH)」点开的那个东西。
+ *
+ * **只有一页**：整篇交给 `dshmarket` 自己画（T-432 → T-443）。原顶部分段
+ * 「已安装 / 市场」已撤，理由是它与市场插件肚子里的「已安装 (N)」同名不同源，
+ * 用户得先分辨两个「已安装」才敢点（老大 2026-11-20 13:44 裁定）。
+ * 已装插件的管理归 **设置 → 插件 → 自定义扩展**（`ExtensionPanel`），
+ * 那里本来就有启停 / 卸载 / 打开目录 / 配置 / 资源占用。
+ *
+ * 保留一条 40px 标题栏而不是把内容顶到边框：`DialogContent` 的关闭按钮是绝对定位，
+ * 没有标题栏它会压在插件自己界面的按钮上（市场头上就是「申请收录插件 ↗ / 导出日志」）。
+ *
+ * 安装由**宿主自己跑**（T-389）：点「安装」直接进进度弹窗，不再把指令填进会话等用户按发送。
+ *
+ * 尺寸：`DialogContent` 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它，
+ * 所以这里的宽度上限必须写成同变体（`sm:max-w-[…]`），否则整个市场页被卡在 512px（T-375 §2.1）。
+ */
+export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogProps): React.JSX.Element {
+  const { t } = useTranslation('settings')
+  const [session, setSession] = useState<InstallSession | null>(null)
+  const loadExtensions = useExtensionStore((state) => state.loadExtensions)
+  const updateExtension = useExtensionStore((state) => state.updateExtension)
+
+  /** 受理一次安装：先开弹窗，再把 spec 交给 host。返回值只说「已开始」，成败看广播。 */
+  const begin = useCallback((name: string, spec: string) => {
+    const requestId = newRequestId()
+    setSession({ requestId, name, spec })
+    void ipcClient.invoke('extension-js:install-from-spec', { requestId, spec }).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : String(error))
+    })
+  }, [])
+
+  const startSpecInstall = useCallback((spec: InstallSpec) => begin(spec.label, spec.spec), [begin])
+
+  const handleFinished = useCallback(
+    (result: InstallResult) => {
+      if (result.phase === 'done') {
+        toast.success(t('pluginCenter.installDone', { defaultValue: '装好了，可以用了' }))
+        // T-459：「用户主动点了安装」就是「他要用它」。T-457 之后缺条目算未启用，
+        // 不补这一步，用户会以为「装了没反应」（市场里显示已安装、面板里却是关着的）。
+        // 与 `client-plugin-boot` 自动装官方市场那条路同一个口径。
+        const reload = (): void => {
+          // 装完立刻能看见：列表现读，工具清单也要重取，否则 `use_capability` 那边还不知道有它。
+          void loadExtensions()
+          void refreshExtensionTools()
+        }
+        const installedId = result.extensionId?.trim() ?? ''
+        if (installedId === '') {
+          reload()
+          return
+        }
+        void updateExtension(installedId, { enabled: true }).then(reload, reload)
+        return
+      }
+      if (result.phase === 'failed') {
+        toast.error(result.note ?? t('pluginCenter.installFailed', { defaultValue: '安装失败' }))
+      }
+    },
+    [loadExtensions, updateExtension, t]
+  )
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
+          showCloseButton={false}
+        >
+          <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}</DialogTitle>
+
+          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
+            <span className="text-xs font-medium">
+              {t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}
+            </span>
+            <div className="flex-1" />
+            <DialogClose
+              className="rounded-xs bg-transparent p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-hidden"
+              aria-label={t('pluginCenter.close', { defaultValue: '关闭' })}
+            >
+              <X className="size-4" />
+            </DialogClose>
+          </div>
+
+          {/* T-458：`bg-background` 显式写在这里，不靠 `DialogContent` 的默认值。
+              市场页整块是插件自己画的，它的 token 缺一个就可能透出底下的聊天 ——
+              内容区自己是兜底的那一层。 */}
+          <div className="min-h-0 flex-1 bg-background">
+            {/* T-488：市场页只有官方市场一种画法 —— 没装/没启用/画不出来各自给卡，不再有自制兜底。 */}
+            <PluginCenterMarketHost onInstallSpec={startSpecInstall} />
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <PluginInstallProgress
+        session={session}
+        onFinished={handleFinished}
+        onDismiss={() => setSession(null)}
+      />
+    </>
+  )
+}

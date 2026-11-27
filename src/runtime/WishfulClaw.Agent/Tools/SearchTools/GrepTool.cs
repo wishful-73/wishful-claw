@@ -18,7 +18,9 @@ using static WishfulClaw.Agent.Tools.ToolHelpers;
 /// </summary>
 public sealed class GrepTool : IToolExecutor
 {
-    private const int MaxResultChars = 64 * 1024;
+    // T-352：按**字节**计，且要低于 ToolCallProcessor 的总闸（32KB），否则 Grep 认为「没到上限」、
+    // 上层却从中间砍一刀 —— 模型以为看到的是一份完整结果。留 4KB 给尾部提示。
+    private const int MaxResultBytes = 28 * 1024;
     private const int MaxMatches = 500;
     private const int DefaultContextLines = 0;
 
@@ -54,7 +56,25 @@ public sealed class GrepTool : IToolExecutor
         var caseInsensitive = GetBool(input, "case_insensitive", false);
         var filePattern = GetString(input, "file_pattern") ?? "*";
         var contextLines = GetInt(input, "context_lines", DefaultContextLines);
-        var maxResults = GetInt(input, "limit", MaxMatches);
+        if (contextLines < 0)
+        {
+            // T-350：负数会让 contextStart > contextEnd，匹配行本身变成空串 ——
+            // results 里有条目、内容是空行，看起来像「搜到了但什么都没显示」。
+            return new ToolResult(
+                $"context_lines cannot be negative (got {contextLines}). Use 0 for no context, or a positive number of lines.",
+                true);
+        }
+
+        var requestedLimit = GetInt(input, "limit", MaxMatches);
+        if (requestedLimit < 1)
+        {
+            // T-350：0 会让「results.Count(0) >= 0」在第一次循环就 break，
+            // 然后回「No matches found.」—— 文件里明明有匹配。报错，不静默夹取。
+            return new ToolResult(
+                $"limit must be at least 1 (got {requestedLimit}). Omit it to use the default {MaxMatches}.",
+                true);
+        }
+        var maxResults = Math.Min(requestedLimit, MaxMatches);
         var excludeDirs = SearchFilter.ParseExcludeDirs(input);
 
         var regexOptions = RegexOptions.Compiled | RegexOptions.Multiline;
@@ -76,7 +96,8 @@ public sealed class GrepTool : IToolExecutor
         try
         {
             var results = new List<GrepMatch>();
-            var totalChars = 0;
+            var totalBytes = 0;
+            var truncatedByBytes = false;
             var stats = new FileEnumerationStats();
 
             // 单文件模式：展示基准取父目录（Path.GetRelativePath(root, root) 会得到 "."）
@@ -84,7 +105,7 @@ public sealed class GrepTool : IToolExecutor
 
             foreach (var file in isSingleFile ? [root] : EnumerateSearchableFiles(root, filePattern, excludeDirs, stats))
             {
-                if (results.Count >= maxResults)
+                if (results.Count >= maxResults || truncatedByBytes)
                 {
                     break;
                 }
@@ -129,13 +150,17 @@ public sealed class GrepTool : IToolExecutor
                     }
 
                     var contextStr = contextBuilder.ToString();
-                    if (totalChars + contextStr.Length > MaxResultChars)
+                    var contextBytes = Encoding.UTF8.GetByteCount(contextStr);
+                    if (totalBytes + contextBytes > MaxResultBytes)
                     {
+                        // T-350：只 break 内层会继续枚举剩下的文件（白白扫盘），而且一句提示都不给。
+                        // 置标志让外层也停，尾部说清楚是被字节上限截的。
+                        truncatedByBytes = true;
                         break;
                     }
 
                     results.Add(new GrepMatch(relativePath, i + 1, lines[i], contextStr));
-                    totalChars += contextStr.Length + 1;
+                    totalBytes += contextBytes + 1;
                 }
             }
 
@@ -172,6 +197,12 @@ public sealed class GrepTool : IToolExecutor
             if (results.Count >= maxResults)
             {
                 builder.Append($"\n... (showing first {results.Count} matches)");
+            }
+            else if (truncatedByBytes)
+            {
+                builder.Append(
+                    $"\n... (output truncated at {MaxResultBytes / 1024} KB; there are more matches — " +
+                    "narrow path or file_pattern, or add a more specific pattern)");
             }
 
             return new ToolResult(builder.ToString());

@@ -11,6 +11,21 @@ import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
 import type { ChatRenderDensity } from '@renderer/stores/settings-store-types'
 import { deriveToolRunCollapsed } from './render-density'
 import { inputSummary } from '@renderer/components/chat/tool-call-summary'
+import {
+  buildActiveSummary,
+  getToolCategory,
+  getToolVisibility,
+  hasStructuredOutputError,
+  outputTextForSummary,
+  resolveToolStatus
+} from './execution-outline.classify'
+
+export {
+  isHiddenExecutionToolName,
+  isOrdinaryContextToolName,
+  isCommandToolName,
+  INTERACTIVE_TOOL_NAMES
+} from './execution-outline.classify'
 
 export type ToolExecutionVisibility = 'hidden' | 'ordinary' | 'force'
 
@@ -60,11 +75,8 @@ export interface ToolExecutionRun {
   /** S-271：run 内失败项数（折叠头据此出红色徽章，替代「把失败卡拎到面板外」）。 */
   failedCount: number
   /**
-   * S-315：这一段是否已经**真的结束**（后面渲染出了下一段输出/思考，或整条消息已结束）。
-   *
-   * 与 `activeCount === 0` 不是一回事：工具之间那个「上一个跑完、下一个还没来」的
-   * 小空隙里 `activeCount` 也是 0，但这一段并没有结束。拿 `activeCount` 当折叠判据，
-   * 就是让折叠块每完成一个工具收放一次。
+   * T-065（主仓 S-315）：这一段是否已封口 —— 后面不会再有工具进来了。
+   * `defaultCollapsed` 由它推导（不用 activeCount，那个会抖）。
    */
   sealed: boolean
   defaultCollapsed: boolean
@@ -105,24 +117,6 @@ interface BuildToolExecutionOutlineOptions {
   t: TranslationFn
 }
 
-// S-315：分类判据（工具名 → 类别 → 可见性）已拆到 execution-outline.classify.ts，
-// 主文件只留「怎么切分段、怎么算折叠」的算法。这里保留同名转出，调用点不用改。
-export {
-  isHiddenExecutionToolName,
-  isOrdinaryContextToolName,
-  isCommandToolName,
-  INTERACTIVE_TOOL_NAMES
-} from './execution-outline.classify'
-
-import {
-  buildActiveSummary,
-  getToolCategory,
-  getToolVisibility,
-  hasStructuredOutputError,
-  outputTextForSummary,
-  resolveToolStatus
-} from './execution-outline.classify'
-
 export function buildToolExecutionOutline({
   blocks,
   isStreaming,
@@ -150,10 +144,10 @@ export function buildToolExecutionOutline({
   /**
    * 收掉当前这一段连续工具调用。
    *
-   * `sealed` 由调用方给出（S-315）：只有「后面真的出现了其它内容」或「整条消息已结束」
-   * 才算这一段结束。**唯一**不算结束的是「流还没跑完时的兜底收尾」—— 那时这一段随时
-   * 可能还有新工具进来。子 agent 卡片的隔离、强制分段都属于「后面已经有东西了」，
-   * 一律算结束（早先这里判反了，含失败项的长段跑完也折不起来）。
+   * `sealed` 由调用方给出（T-065 / 主仓 S-315）：只有「后面真的出现了其它内容」或
+   * 「整条消息已结束」才算这一段结束。**唯一**不算结束的是「流还没跑完时的兜底收尾」
+   * —— 那时这一段随时可能还有新工具进来。子 agent 卡片的隔离、强制分段都属于
+   * 「后面已经有东西了」，一律算结束（早先这里判反了，含失败项的长段跑完也折不起来）。
    */
   const closePendingRun = (sealed: boolean): void => {
     if (!pendingRun) return
@@ -219,10 +213,10 @@ export function buildToolExecutionOutline({
     // A Task owns a visible SubAgent card at this exact content position. Isolate it from
     // adjacent ordinary tools so a collapsed Read/Edit run can never hide or move the card.
     const isSubAgentTask = block.name === TASK_TOOL_NAME
-    // S-315 修正：这**是**封口信号，不是「只为摆位置」。
+    // T-065 修正（主仓 S-315）：这**是**封口信号，不是「只为摆位置」。
     // 子 agent 卡本身就是这一段之后渲染出来的东西，前一段到这里已经结束了；
     // 之前传 false，等于把「后面明明已经有内容」的段落标记成未结束 —— 紧凑档据此
-    // 保持展开，于是含失败项的连续工具段跑完也收不起来（S-315 现场复现见单测）。
+    // 保持展开，于是含失败项的连续工具段跑完也收不起来。
     if (isSubAgentTask) closePendingRun(true)
 
     const result = toolResults?.get(block.id)

@@ -5,12 +5,10 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RootNamespace>WishfulClaw.WorkflowTemplateRegressionTests</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\runtime\WishfulClaw.Infrastructure\WishfulClaw.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\runtime\WishfulClaw.Persona\WishfulClaw.Persona.csproj" />
   </ItemGroup>
 
 </Project>

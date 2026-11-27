@@ -9,9 +9,7 @@ import { registerTaskTools } from './todo-tool'
 import { registerFsTools } from './fs-tool'
 import { registerSearchTools } from './search-tool'
 import { registerBashTools } from './bash-tool'
-import { registerTeamTools } from '../agent/teams/register'
 import { registerWidgetTools } from './widget-tool'
-import { registerAskUserTools } from './ask-user-tool'
 import { registerPlanTools } from './plan-tool'
 import { registerCronTools } from './cron-tool'
 import { registerNotifyTool } from './notify-tool'
@@ -33,7 +31,6 @@ export async function registerAllTools(): Promise<void> {
   registerSearchTools()
   registerBashTools()
   registerWidgetTools()
-  registerAskUserTools()
   registerPlanTools()
   registerCronTools()
   registerNotifyTool()
@@ -55,11 +52,8 @@ export async function registerAllTools(): Promise<void> {
   // and intent routing are configured in Settings, not by registering/unregistering.
   registerBrowserSearchTool()
 
-  // Agent Team tools
-  registerTeamTools()
-
   // Plugin tools are registered/unregistered dynamically via channel-store toggle
-  // They are NOT registered here — see plugin-tools.ts registerPluginTools/unregisterPluginTools
+  // They are NOT registered here
 }
 
 export { ensureRequestToolCatalogFresh, refreshDynamicToolCatalog } from './dynamic-tool-catalog'

@@ -11,6 +11,7 @@
  * 不是「清缓存」，不在本动作里。
  */
 
+import type { WebviewElement } from '@renderer/types/webview'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { isWebviewConnected } from '@renderer/lib/browser/webview-helpers'
@@ -24,7 +25,7 @@ interface ClearCacheResponse {
 }
 
 export async function clearBrowserCache(
-  webview: Electron.WebviewTag | null
+  webview: WebviewElement | null
 ): Promise<BrowserClearCacheResult> {
   if (!isWebviewConnected(webview)) {
     return { ok: false, error: 'Webview not connected' }

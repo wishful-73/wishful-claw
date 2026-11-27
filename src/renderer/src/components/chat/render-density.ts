@@ -99,18 +99,10 @@ export function getDensityPolicy(density: ChatRenderDensity): ChatRenderDensityP
  * 本来就不出折叠条，恒返回 false —— 这个判断必须在这里，不然 text 档会把
  * 单独的报错卡也包进一个没有标题的空壳里。
  *
- * S-315：判据从「有没有工具在跑」换成「这一段是不是已经结束」。
- *
- * 原来的写法是 `activeCount > 0 ? runCollapseWhileActive : runCollapseWhenDone`，
- * `activeCount` 在连续调用时是 `1 → 0 → 1 → 0` 跳的 —— 每个工具开始展一次、
- * 结束收一次。紧凑档的两值恰好是 `false` / `true`，所以它一抖一个准。
- *
- * 现在的语义：只有**后面已经渲染出下一段输出或思考**（或者整条消息已经结束）
- * 才算这一段结束，才允许按 `runCollapseWhenDone` 收起来。工具之间的小空隙不算。
- *
- * 三档取值一个字没改，行为变化只发生在「跑完了但还没往下走」这个瞬间：
- * text 档两值都是 true（照旧收起），detail 档两值都是 false（照旧摊开），
- * 受影响的只有紧凑档 —— 而它正是原来抖的那一档。
+ * 第三参 `sealed`（T-065 / 主仓 S-315）：这一段是否已封口 —— 后面不会再有工具
+ * 进来了。**不能用「当前有没有执行中的工具」判断**：连续调用时工具之间必然有
+ * 一个 `activeCount === 0` 的瞬间，用它当判据会导致 `1 → 0 → 1` 跳，
+ * 三个工具就开合三次。
  */
 export function deriveToolRunCollapsed(
   density: ChatRenderDensity,

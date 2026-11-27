@@ -193,7 +193,7 @@ function ClipboardEnhancer(): React.JSX.Element {
   // ── Settings Panel ──
   if (view === 'settings') {
     return (
-      <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95 backdrop-blur-xl">
+      <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95 backdrop-blur-xl">
         {/* Header */}
         <div className="flex items-center gap-2 border-b border-border px-4 py-3" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
           <button
@@ -299,7 +299,7 @@ function ClipboardEnhancer(): React.JSX.Element {
 
   // ── History List ──
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-2xl border border-border bg-background/95 backdrop-blur-xl">
+    <div className="flex h-screen w-screen flex-col overflow-hidden rounded-[var(--overlay-radius)] border border-border bg-background/95 backdrop-blur-xl">
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-border px-4 py-3" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
         <Clipboard className="size-4 shrink-0 text-muted-foreground" />
@@ -410,7 +410,7 @@ function ClipboardEnhancer(): React.JSX.Element {
       {/* Footer */}
       <div className="flex items-center justify-between border-t border-border px-4 py-2 text-[10px] text-muted-foreground">
         <span>{filteredHistory.length} 条记录</span>
-        <span>{config?.accelerators.join(' / ') ?? 'Ctrl+Shift+V'} 唤起</span>
+        <span>{config?.accelerators.join(' / ') ?? 'Alt+V'} 唤起</span>
       </div>
     </div>
   )

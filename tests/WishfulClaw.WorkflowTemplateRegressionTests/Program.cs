@@ -1,133 +1,141 @@
-// S-313 回归：新建项目时落盘的工作流规范与模板，以及系统提示里的那一行指针。
+// T-144（主仓 S-313a）回归：新建项目必须落一套开发工作流规范与模板。
 //
-// 这条链上有两处「静默失败」，都不会抛异常、都不会进日志，看起来一切正常：
-//   1) 资源逻辑名 —— csproj 的 <LogicalName> 与 WorkflowTemplateWriter 里那张表对不上，
-//      GetManifestResourceStream 返回 null，Ensure 就安静地什么都不写；
-//   2) 落点目录名 —— 写死 .wishful-claw 而指针取 ProjectDirName（dev 实例是 .wishful-claw-dev），
-//      文件写到 A 目录、指针在 B 目录找，两边都不报错。
-// 所以本套件同时钉「文件真的落到 ProjectDirName 下」和「提示真的指向同一个位置」。
+// 病根：本仓完全没有 `WorkflowTemplateWriter`，也没有那四个模板资源，更没在
+// `DbProjectTools.CreateEntity` 里挂 `Ensure`。主仓 `ae7c9b8a` 已经把这件事做完了，
+// 这条是把四块整体搬过来之后的守门测试。
 //
-// 第二件事是幂等：模板落到项目里就成了用户的文件，他们改了就要留住。
+// 四块缺一不可，所以这里分开钉：
+//   ① 资源真的嵌进程序集了（LogicalName 与 Writer 反查规则对得上）
+//   ② 落盘路径是 `<项目>/<ProjectDirName>/workflow/…`，dev 环境不许写死 `.wishful-claw`
+//   ③ 幂等 —— 用户改过的文件第二次不能被冲回模板原文（最易漏的一条）
+//   ④ 不阻塞 —— workingFolder 为空时安静返回空列表，不抛
 
-using System;
-using System.IO;
 using System.Text;
-using System.Text.Json;
 using WishfulClaw.Infrastructure.Storage;
 using WishfulClaw.Infrastructure.Workflow;
-using WishfulClaw.Persona;
 
-var passed = 0;
-var failed = 0;
-
-void Check(bool condition, string label)
+var failures = 0;
+void Check(string name, bool ok, string? detail = null)
 {
-    if (condition)
+    if (ok)
     {
-        passed++;
-        return;
+        Console.WriteLine($"  ok   {name}");
     }
-    failed++;
-    Console.WriteLine($"FAIL {label}");
+    else
+    {
+        failures++;
+        Console.WriteLine($"  FAIL {name}{(detail is null ? "" : $"  <- {detail}")}");
+    }
 }
 
-var root = Path.Combine(Path.GetTempPath(), "wc-workflow-" + Guid.NewGuid().ToString("N"));
-var dirName = WishfulClawDataDir.ProjectDirName;
-var emptyParams = JsonDocument.Parse("{}").RootElement.Clone();
+// ── ① 资源嵌入 ──────────────────────────────────────────────────────────────
+
+Console.WriteLine("== ① 模板资源已嵌入程序集 ==");
+
+var expectedResources = new[]
+{
+    "Workflow.dev-workflow.md",
+    "Workflow.plan.md",
+    "Workflow.changelog.md",
+    "Workflow.requirement.md"
+};
+var actualResources = typeof(WorkflowTemplateWriter).Assembly.GetManifestResourceNames();
+
+foreach (var name in expectedResources)
+{
+    // 逻辑名对不上时 Writer.ReadResource 会返回 null 并只记一条 Warn —— 静默失败，
+    // 所以必须在这里显式断言，不能靠「跑一次看看有没有文件」。
+    Check($"资源存在：{name}", actualResources.Contains(name), string.Join(", ", actualResources));
+}
+
+// 正文非空：空资源能通过存在性检查，但落盘后是一份空文件。
+foreach (var name in expectedResources)
+{
+    using var stream = typeof(WorkflowTemplateWriter).Assembly.GetManifestResourceStream(name);
+    if (stream is null)
+    {
+        Check($"资源非空：{name}", false, "流为 null");
+        continue;
+    }
+    using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+    var content = reader.ReadToEnd();
+    Check($"资源非空：{name}", content.Trim().Length > 0, $"长度 {content.Length}");
+}
+
+// ── ②③④ 落盘行为 ───────────────────────────────────────────────────────────
+
+Console.WriteLine("\n== ②③④ 落盘 / 幂等 / 不阻塞 ==");
+
+var sandboxRoot = Path.Combine(Path.GetTempPath(), $"wf-template-{Guid.NewGuid():N}");
 
 try
 {
-    // ── 空输入不炸也不写 ──
-    // CreateEntity 在某些调用路径上 workingFolder 可能为空，这时附赠动作要安静退出。
-    Check(WorkflowTemplateWriter.Ensure(null).Count == 0, "null working folder writes nothing");
-    Check(WorkflowTemplateWriter.Ensure("   ").Count == 0, "whitespace working folder writes nothing");
+    Directory.CreateDirectory(sandboxRoot);
 
-    // ── 首次落盘：四份文件必须齐全 ──
-    Directory.CreateDirectory(root);
-    var created = WorkflowTemplateWriter.Ensure(root);
-    Check(created.Count == 4, $"first run writes all four files (got {created.Count})");
+    // ② 路径与目录名
+    var created = WorkflowTemplateWriter.Ensure(sandboxRoot);
+    var workflowRoot = Path.Combine(sandboxRoot, WishfulClawDataDir.ProjectDirName, "workflow");
 
-    var workflowDir = Path.Combine(root, dirName, "workflow");
-    var spec = Path.Combine(workflowDir, "dev-workflow.md");
-    string[] templates =
-    [
-        Path.Combine(workflowDir, "templates", "plan.md"),
-        Path.Combine(workflowDir, "templates", "changelog.md"),
-        Path.Combine(workflowDir, "templates", "requirement.md")
-    ];
+    Check("首次调用写下了 4 个文件", created.Count == 4, $"实际 {created.Count}：{string.Join(", ", created)}");
 
-    Check(File.Exists(spec), $"dev-workflow.md lands under {dirName}/workflow/");
-    foreach (var template in templates)
+    var expectedFiles = new[]
     {
-        Check(File.Exists(template), $"template exists: {Path.GetFileName(template)}");
+        Path.Combine(workflowRoot, "dev-workflow.md"),
+        Path.Combine(workflowRoot, "templates", "plan.md"),
+        Path.Combine(workflowRoot, "templates", "changelog.md"),
+        Path.Combine(workflowRoot, "templates", "requirement.md")
+    };
+    foreach (var path in expectedFiles)
+    {
+        Check($"落盘存在：{Path.GetRelativePath(sandboxRoot, path)}", File.Exists(path));
     }
 
-    // 落点必须是项目工作目录下的隐藏目录，不能是工作目录根（否则会污染用户的源码树）。
-    Check(!File.Exists(Path.Combine(root, "dev-workflow.md")), "nothing is written to the project root");
-    // 也不能落在写死的 .wishful-claw 里 —— 那是 dev 实例下最容易被认错的一个目录。
+    // 目录名必须来自 ProjectDirName，不能写死 —— dev 实例下是 .wishful-claw-dev，
+    // 写死会让落盘位置和提示里的指针指向两个不同目录，而两边失败都是静默的。
+    var expectedDirName = WishfulClawDataDir.ProjectDirName;
     Check(
-        !Directory.Exists(Path.Combine(root, ".wishful-claw", "workflow")) || dirName == ".wishful-claw",
-        "the hardcoded .wishful-claw path is not used on a dev instance");
+        $"目录名取自 ProjectDirName（{expectedDirName}）",
+        Directory.Exists(Path.Combine(sandboxRoot, expectedDirName, "workflow")));
 
-    // ── 内容：非空、UTF-8 无 BOM、确实是中文规范而不是空骨架 ──
-    var specBytes = File.ReadAllBytes(spec);
-    Check(specBytes.Length > 2000, $"dev-workflow.md is a real spec, not a stub ({specBytes.Length} bytes)");
+    // ③ 幂等：改过的文件不能被冲掉
+    var specPath = Path.Combine(workflowRoot, "dev-workflow.md");
+    var userEdit = "# 我改过的规范\n\n这条不能被模板冲掉。\n";
+    File.WriteAllText(specPath, userEdit, new UTF8Encoding(false));
+
+    var secondRun = WorkflowTemplateWriter.Ensure(sandboxRoot);
+    Check("第二次调用不再写任何文件", secondRun.Count == 0, $"实际写了 {secondRun.Count} 个");
     Check(
-        !(specBytes.Length >= 3 && specBytes[0] == 0xEF && specBytes[1] == 0xBB && specBytes[2] == 0xBF),
-        "written files carry no BOM");
-    var specText = Encoding.UTF8.GetString(specBytes);
-    Check(specText.Contains("开发工作流"), "spec text decodes as UTF-8 Chinese");
+        "用户改过的文件保持原样",
+        File.ReadAllText(specPath) == userEdit,
+        File.ReadAllText(specPath).Trim());
 
-    // 模板带着待填占位符 —— 它们是骨架，不是成品。留个记号，免得日后有人"优化"成静态文档。
-    var planText = File.ReadAllText(templates[0]);
-    Check(planText.Contains("{{"), "plan template keeps its fill-in placeholders");
-
-    // ── 指针：系统提示里必须真出现，且指向同一个目录 ──
-    var prompt = PromptBuilder.Build(PromptProfile.Bootstrap, null, emptyParams, null, root, null, null);
+    // 只缺一个文件时，只补这一个
+    File.Delete(Path.Combine(workflowRoot, "templates", "plan.md"));
+    var thirdRun = WorkflowTemplateWriter.Ensure(sandboxRoot);
+    Check("只补缺失的那一个", thirdRun.Count == 1, $"实际 {thirdRun.Count}：{string.Join(", ", thirdRun)}");
     Check(
-        prompt.Contains($"{dirName}/workflow/dev-workflow.md"),
-        "the system prompt points at the spec it just wrote");
+        "补回的是 plan.md",
+        thirdRun.Count == 1 && thirdRun[0].EndsWith("plan.md", StringComparison.OrdinalIgnoreCase),
+        string.Join(", ", thirdRun));
     Check(
-        prompt.Contains($"{dirName}/workflow/templates/"),
-        "the pointer also names the templates folder");
+        "已改过的规范仍未被动",
+        File.ReadAllText(specPath) == userEdit);
 
-    // ── 没有规范的项目：一个字都不许提 ──
-    // 指向不存在文件的指针比不给指针更糟：模型会去 Read，再把「读不到」当成自己没权限。
-    var bare = Path.Combine(root, "裸项目");
-    Directory.CreateDirectory(bare);
-    var barePrompt = PromptBuilder.Build(PromptProfile.Bootstrap, null, emptyParams, null, bare, null, null);
-    Check(!barePrompt.Contains("dev-workflow.md"), "no spec on disk, no pointer in the prompt");
+    // ④ 不阻塞：空 / null 路径安静返回
+    Check("空字符串入参返回空列表", WorkflowTemplateWriter.Ensure("").Count == 0);
+    Check("null 入参返回空列表", WorkflowTemplateWriter.Ensure(null).Count == 0);
+    Check("纯空白入参返回空列表", WorkflowTemplateWriter.Ensure("   ").Count == 0);
 
-    // ── 幂等：用户改过的文件不许被下一次调用冲掉 ──
-    const string marker = "<!-- 用户自己的补充，不许被覆盖 -->";
-    File.WriteAllText(spec, marker, new UTF8Encoding(false));
-    File.Delete(templates[0]);
-
-    var second = WorkflowTemplateWriter.Ensure(root);
-    Check(File.ReadAllText(spec) == marker, "an existing spec is never overwritten");
-    Check(second.Count == 1, $"only the missing file is rewritten (got {second.Count})");
-    Check(File.Exists(templates[0]), "a deleted template is restored");
-    Check(!second.Contains("dev-workflow.md"), "the returned list only names files that were actually written");
-
-    // ── 工作目录还不存在时：自己建，不抛 ──
-    var missing = Path.Combine(root, "尚未创建", "项目");
-    var fromMissing = WorkflowTemplateWriter.Ensure(missing);
-    Check(fromMissing.Count == 4, "a not-yet-created working folder is created on demand");
+    // UTF-8 无 BOM：带 BOM 的 md 在部分编辑器里首行会被吃掉
+    var freshBytes = File.ReadAllBytes(Path.Combine(workflowRoot, "templates", "plan.md"));
+    Check(
+        "落盘为 UTF-8 无 BOM",
+        !(freshBytes.Length >= 3 && freshBytes[0] == 0xEF && freshBytes[1] == 0xBB && freshBytes[2] == 0xBF));
 }
 finally
 {
-    try
-    {
-        if (Directory.Exists(root))
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-    catch
-    {
-        // 临时目录清理失败不影响判定。
-    }
+    try { Directory.Delete(sandboxRoot, recursive: true); } catch { /* 清理失败不影响结论 */ }
 }
 
-Console.WriteLine($"workflow-template: passed: {passed}, failed: {failed}");
-return failed == 0 ? 0 : 1;
+Console.WriteLine(failures == 0 ? "\nT-144 全部通过" : $"\nT-144 失败 {failures} 项");
+return failures == 0 ? 0 : 1;

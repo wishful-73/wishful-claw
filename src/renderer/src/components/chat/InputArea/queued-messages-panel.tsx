@@ -141,6 +141,25 @@ export function QueuedMessagesPanel({
                   >
                     {fallbackText}
                   </span>
+                  {/* T-223：队列项过去只渲染文本，带图的消息在面板里完全看不出，
+                      取回后图片也一起丢了。缩略图只读 `msg.images`，没有就不占位。 */}
+                  {msg.images.length > 0 && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {msg.images.slice(0, 3).map((image) => (
+                        <img
+                          key={image.id}
+                          src={image.dataUrl}
+                          alt=""
+                          className="size-6 shrink-0 rounded border border-border/40 object-cover"
+                        />
+                      ))}
+                      {msg.images.length > 3 && (
+                        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                          +{msg.images.length - 3}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="flex shrink-0 items-center gap-0.5">
                     {canInsertNow && (
                       <Button

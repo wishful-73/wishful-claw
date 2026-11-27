@@ -64,18 +64,16 @@ export function ExecutionProcessBlock({
     ? (activeDetail ?? undefined)
     : (summary ?? undefined)
 
-  // During streaming: no fold header, no border -- just show content directly
-  if (isStreaming) {
-    return (
-      <div className="space-y-2">
-        {children}
-      </div>
-    )
-  }
-
-  // After streaming: collapsible block with summary header and border
+  // T-376（2026-11-17）：流式态与完成态共用同一个 CollapsibleHeightPanel，只让 header 条件渲染。
+  //
+  // 以前流式态直接裸渲染 children、完成态才换成「header + 面板」，面板要到完成态才第一次
+  // mount、初始 height 0 —— 收缩于是是**结构替换**而不是折叠，实测一帧就掉 227 / 100 px
+  // （T-376 §6.1），观感就是聊天窗抖。现在结束时面板从当前像素高度过渡到 0，同样的收缩摊到 0.2s。
+  //
+  // 视觉等价：流式态本来就没有 header、没有左边框、没有 70vh 封顶，这三项仍按 !isStreaming 挂。
   return (
     <div className="space-y-1">
+      {!isStreaming && (
       <button
         type="button"
         onClick={handleToggle}
@@ -92,12 +90,15 @@ export function ExecutionProcessBlock({
           )}
         />
       </button>
+      )}
       <CollapsibleHeightPanel open={expanded} className="overflow-hidden">
-        {/* R-10.3: 定格过程展开封顶 70vh 出内部滚动条；执行中分支（上方 isStreaming 提前返回）不受限 */}
+        {/* R-10.3: 定格过程展开封顶 70vh 出内部滚动条；流式态不受限（下方 !isStreaming 条件） */}
         <div
           className={cn(
-            'space-y-2 border-l border-border/40 ml-2 pl-3',
-            expanded && 'max-h-[70vh] overflow-y-auto'
+            'space-y-2',
+            // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线
+            !isStreaming && 'border-l border-border/40 ml-2 pl-3',
+            !isStreaming && expanded && 'max-h-[70vh] overflow-y-auto'
           )}
         >
           {children}

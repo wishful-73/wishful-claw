@@ -16,7 +16,7 @@ import { CompactToolCallHeader } from './CompactToolCallHeader'
 import { ImagePreview } from './ImagePreview'
 import { getToolIcon } from './BrowserToolCard/icons'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
-import { resolveImageBlockSource } from '@renderer/lib/tools/image-block-source'
+import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
 import {
   PREVIEW_LIMIT,
   buildSummary,
@@ -171,11 +171,12 @@ export function BrowserToolCard({
                   </p>
                   {images.map((image, index) => {
                     // S-284：落库副本里 base64 会被剥掉，重开会话只剩 filePath。
-                    const src = resolveImageBlockSource(image)?.src ?? ''
+                    // T-042：记忆化版本，避免重渲染时反复拼几 MB 的 data URL。
+                    const src = resolveImageBlockSourceMemoized(image)?.src ?? ''
                     if (!src && !image.source.filePath) return null
                     return (
                       <ImagePreview
-                        key={`${image.source.filePath ?? src}-${index}`}
+                        key={image.source.filePath ?? `browser-shot-${index}`}
                         src={src}
                         alt={`Browser screenshot ${index + 1}`}
                         filePath={image.source.filePath}

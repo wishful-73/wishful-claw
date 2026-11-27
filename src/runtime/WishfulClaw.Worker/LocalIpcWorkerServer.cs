@@ -227,14 +227,28 @@ public sealed class LocalIpcWorkerServer
                     continue;
                 }
 
+                // T-224：控制类请求必须能插队，不能排进 dispatchSlots。
+                //
+                // 「停止进程」按钮发来的 shell/abort 要杀的那个 shell 进程，此刻正
+                // 占着一个 dispatchSlots 槽位（Bash 工具调用本身就在槽位里跑）。若
+                // abort 也去排队，就是标准自锁：它等槽位空出来，而槽位要等它要杀的
+                // 进程结束 —— 用户点「停止进程」永远没反应，只能去任务管理器杀。
+                //
+                // 这与上面 worker/cancel 是同一类（控制信令不是业务一次性任务），
+                // 所以同样在这里把方法名先取出来判断，跳过槽位。
+                var isControlMethod = string.Equals(request.Method, "shell/abort", StringComparison.Ordinal);
+
                 var task = Task.Run(
                     async () =>
                     {
                         var slotAcquired = false;
                         try
                         {
-                            await dispatchSlots.WaitAsync(requestCts.Token);
-                            slotAcquired = true;
+                            if (!isControlMethod)
+                            {
+                                await dispatchSlots.WaitAsync(requestCts.Token);
+                                slotAcquired = true;
+                            }
                             await HandleRequestAsync(
                                 stream,
                                 writeLock,

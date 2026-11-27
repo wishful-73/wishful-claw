@@ -1,7 +1,6 @@
 using System.Text.Json;
-using WishfulClaw.Agent.Executors;
 using WishfulClaw.Contracts;
-using static WishfulClaw.Agent.Executors.AgentRuntimeProjectExecutor;
+using static WishfulClaw.Agent.AgentRuntimeProjectExecutor;
 
 namespace WishfulClaw.GoalRegressionTests;
 

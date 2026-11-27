@@ -7,6 +7,11 @@
     "clipboardDesc": "Capture clipboard history and open it with a global shortcut",
     "launcher": "Quick Search",
     "launcherDesc": "Search and launch apps from a global shortcut",
+    "pluginTitle": "Plugin shortcuts",
+    "pluginHint": "Keys registered by plugins. Turning one off only stops it from responding; the rest of the plugin keeps working.",
+    "pluginFrom": "From {{name}}",
+    "pluginUnbound": "Not bound",
+    "pluginFooter": "Keys are declared by the plugin (this shows its default). The row disappears when the plugin is disabled or uninstalled.",
     "wakeShortcut": "Wake shortcut",
     "multipleHint": "Configure multiple shortcuts; any one can open the window",
     "recording": "Press keys...",
@@ -15,6 +20,8 @@
     "modify": "Modify",
     "add": "Add shortcut",
     "hint": "Enable a feature before configuring or using its shortcuts. Click \"Modify\" and press the desired key combination; press ESC to cancel. Changes take effect immediately.",
+    "blockedTitle": "These won't work on this machine",
+    "blockedBody": "Windows keeps these for itself (Alt+Space opens the window menu), and we can't take them over here — try another combination.",
     "clipboardIntroTitle": "About Clipboard Enhancer",
     "clipboardIntro": {
       "p1": "Clipboard Enhancer is a ditto-style clipboard history manager. It automatically captures every text you copy, building a searchable history that survives reboots.",
@@ -52,6 +59,10 @@
     "provider": {
       "label": "AI Providers",
       "desc": "Configure API keys, base URLs, test connectivity"
+    },
+    "providerAuth": {
+      "label": "Third-Party Auth",
+      "desc": "Sign in with your own account and use your existing plan quota"
     },
     "modelManagement": {
       "label": "Model Management",
@@ -241,9 +252,9 @@
     "apiRequestTimeoutSeconds": "{{count}} seconds",
     "apiRequestTimeoutHint": "Default: {{default}} seconds. Applies to all providers.",
     "sandbox": {
-        "label": "Sandbox mode",
-        "desc": "Restrict tool path arguments to their own working directories",
-        "hint": "Project sessions are limited to that project\u0027s working folder; global and channel sessions to every registered project\u0027s working folder, with out-of-scope calls rejected. Only path arguments are checked — paths referenced inside a command line are not."
+      "label": "Sandbox mode",
+      "desc": "Restrict tool path arguments to their own working directories",
+      "hint": "Project sessions are limited to that project's working folder; global and channel sessions to every registered project's working folder, with out-of-scope calls rejected. Only path arguments are checked — paths referenced inside a command line are not."
     },
     "projectsParent": {
       "label": "Projects parent directory",
@@ -251,7 +262,7 @@
       "browse": "Browse",
       "reset": "Use default",
       "tooBroad": "That is a drive root: the whole drive would be open to the global PM. Pick a deeper directory.",
-      "hint": "The global PM can only create one level below this directory, and is given no tool to delete or modify projects \u2014 but it can read and write anything under the whole tree, including directories that are not projects yet. Choosing a drive root or your home directory itself raises a warning below: either one hands it a whole region. Projects you create from the UI are not restricted by this directory."
+      "hint": "The global PM can only create one level below this directory, and is given no tool to delete or modify projects — but it can read and write anything under the whole tree, including directories that are not projects yet. Choosing a drive root or your home directory itself raises a warning below: either one hands it a whole region. Projects you create from the UI are not restricted by this directory."
     },
     "contextCompression": {
       "label": "Context Compression",
@@ -264,7 +275,7 @@
       "contextCap": {
         "label": "Request Context Limit",
         "desc": "How much context a request may carry. Pick one of the fixed levels below",
-        "hint": "Lower levels carry less context per request and cost less. Applies only to sessions that have not set their own \u2014 a session can override it from the context ring panel."
+        "hint": "Lower levels carry less context per request and cost less. Applies only to sessions that have not set their own — a session can override it from the context ring panel."
       }
     },
     "developerMode": {
@@ -286,6 +297,34 @@
     "requestMaxRetriesCount": "{{count}} attempts",
     "requestMaxRetriesHint": "Default: 10 attempts. Applies to all providers."
   },
+  "providerAuth": {
+    "connected": "Connected",
+    "waiting": "Waiting for browser sign-in…",
+    "cancel": "Cancel",
+    "checkin": "Check in",
+    "reauthorize": "Reauthorize",
+    "disconnect": "Disconnect",
+    "signIn": "Sign in",
+    "autoCheckin": "Daily check-in",
+    "autoCheckinHint": "Claims once a day while the app is running. You can still check in manually when it is off.",
+    "enable": "Enabled",
+    "enableHint": "When on, it appears in the model picker and under Enabled on the AI Providers page — it is the same switch in both places.",
+    "signInSuccess": "Connected: {{account}}",
+    "disconnectDone": "Disconnected",
+    "checkinClaimed": "Checked in: +{{credit}} credits, {{streak}}-day streak",
+    "checkinDone": "Already checked in today ({{credit}} credits today, {{streak}}-day streak)",
+    "checkinCaptcha": "The provider requires a human verification. Please check in on their website.",
+    "checkinFailed": "Check-in failed",
+    "description": "Sign in with your own account and use your existing plan quota — no API key needed.",
+    "empty": "No providers support account sign-in yet.",
+    "thirdParty": "Third-party",
+    "riskTitle": "Before you connect",
+    "riskUnofficial": "This is an unofficial integration that uses your own account quota.",
+    "riskRestrict": "Tencent may flag abnormal usage and restrict your account.",
+    "riskAcknowledge": "I understand the risks above and still want to connect.",
+    "riskAccepted": "Acknowledged — you won't be asked again.",
+    "riskRequired": "Confirm the notice above first"
+  },
   "provider": {
     "list": {
       "searchPlaceholder": "Search providers",
@@ -297,12 +336,21 @@
         "free": "Limited-time free"
       },
       "disabled": "Disabled",
+      "pluginProvided": "From plugins",
       "noProviders": "No providers",
       "models": "models",
       "deleteProvider": "Delete provider",
       "selectProvider": "Select a provider from the left to configure",
       "providerDeleted": "Provider deleted",
       "deleteProviderConfirm": "Provider deleted"
+    },
+    "plugin": {
+      "readonly": "This provider comes from an installed plugin. Credentials and switches live in that plugin's own settings — this page only lists the models it reported.",
+      "extension": "Extension",
+      "route": "Route",
+      "models": "Models",
+      "modelsCount": "Models ({{count}})",
+      "noModels": "The plugin listed no models (its model directory could not be read)"
     },
     "add": {
       "title": "Add Custom Provider",
@@ -342,7 +390,7 @@
         "editHint": "Double-click to edit",
         "emptyValue": "(empty)",
         "nameRequired": "Header name is required",
-        "hint": "Values support {{sessionId}} / {{model}} / {{organization}} / {{project}} placeholders; a header whose variables resolve to empty is not sent",
+        "hint": "Values support {{sessionId}} and {{model}} placeholders; a header whose variables resolve to empty is not sent",
         "invalidName": "Header names allow only letters, digits and ! # $ % & ' * + . ^ _ ` | ~ -",
         "reserved": "{{name}} is managed by the client and cannot be overridden",
         "duplicate": "Duplicate header name",
@@ -472,6 +520,50 @@
       "xai-video": "xAI Video",
       "gemini": "Gemini",
       "vertex-ai": "Vertex AI"
+    },
+    "accounts": {
+      "title": "OAuth Accounts",
+      "addAccount": "Add Account",
+      "importJson": "Paste JSON",
+      "importFile": "Import File",
+      "export": "Export",
+      "empty": "No accounts yet. Add one to enable multi-account failover.",
+      "lastUsed": "used {{time}} ago",
+      "status": {
+        "active": "Active",
+        "idle": "Idle",
+        "expired": "Token expired",
+        "rateLimitedUntil": "Rate-limited until {{time}}"
+      },
+      "actions": {
+        "setActive": "Set as active",
+        "refresh": "Refresh token",
+        "clearLimit": "Clear rate limit",
+        "delete": "Delete"
+      },
+      "confirmRemove": {
+        "title": "Remove account",
+        "description": "Remove {{email}} from this provider? Tokens will be revoked locally.",
+        "confirm": "Remove"
+      },
+      "import": {
+        "title": "Import accounts from JSON",
+        "description": "Paste an array of OAuth records. Each record must include an email field.",
+        "cancel": "Cancel",
+        "confirm": "Import"
+      },
+      "toasts": {
+        "addSuccess": "Account added",
+        "addFailed": "Failed to add account: {{error}}",
+        "importResult": "Imported {{imported}} account(s), skipped {{skipped}}",
+        "importFailed": "Import failed: {{error}}",
+        "fileApiMissing": "File picker API is not available",
+        "exportCopied": "Accounts JSON copied to clipboard",
+        "exportFailed": "Export failed: {{error}}",
+        "refreshSuccess": "Token refreshed",
+        "refreshFailed": "Refresh failed: {{error}}",
+        "removeSuccess": "Account removed"
+      }
     },
     "title": "AI Providers",
     "subtitle": "Configure API keys and models for each provider",
@@ -722,6 +814,81 @@
     "supportsImageGeneration": "Supports image generation",
     "supportsImageGenerationDesc": "The endpoint implements the OpenAI Responses image_generation server tool.",
     "supportsThinking": "Supports extended thinking",
+    "oauthLogin": "OAuth Login",
+    "oauthConnected": "Connected",
+    "oauthNotConnected": "Not connected",
+    "oauthAccount": "Account: {{account}}",
+    "oauthConnecting": "Connecting...",
+    "oauthConnect": "Connect",
+    "oauthRefreshing": "Refreshing...",
+    "oauthRefresh": "Refresh",
+    "oauthDisconnect": "Disconnect",
+    "oauthConfigMissing": "OAuth config incomplete",
+    "oauthSettings": "OAuth Settings",
+    "oauthClientId": "Client ID",
+    "oauthClientIdPlaceholder": "Enter client ID",
+    "oauthClientIdLocked": "Client ID is preconfigured",
+    "oauthAuthorizeUrl": "Authorize URL",
+    "oauthTokenUrl": "Token URL",
+    "oauthScope": "Scope",
+    "oauthScopePlaceholder": "e.g. openid profile",
+    "oauthRedirectPath": "Redirect Path",
+    "oauthRedirectPort": "Redirect Port",
+    "oauthUsePkce": "Use PKCE",
+    "oauthRequired": "Please sign in with OAuth first",
+    "oauthConnectFailed": "OAuth connection failed",
+    "oauthRefreshed": "OAuth token refreshed",
+    "oauthRefreshFailed": "OAuth refresh failed",
+    "oauthDisconnected": "OAuth disconnected",
+    "oauthManualTitle": "Manual Token JSON",
+    "oauthManualDesc": "Paste JSON containing access_token and refresh_token (optional expires_at / expires_in). Stored locally.",
+    "oauthManualPlaceholder": "{\n  \"access_token\": \"...\",\n  \"refresh_token\": \"...\",\n  \"expires_at\": \"2026-03-14T01:56:24Z\"\n}",
+    "oauthManualApply": "Apply",
+    "oauthManualApplied": "Tokens imported",
+    "oauthManualInvalidJson": "Invalid JSON",
+    "oauthManualInvalidJsonObj": "JSON must be an object",
+    "oauthManualMissingAccessToken": "Missing access_token",
+    "oauthManualApplyFailed": "Failed to import tokens",
+    "oauthTabConnect": "OAuth Connect",
+    "oauthTabManual": "Manual Import",
+    "copyAccountJson": "Copy Account JSON",
+    "copyAccountJsonSuccess": "Copied to clipboard",
+    "copyAccountJsonNoToken": "Please sign in first",
+    "copyAccountJsonFailed": "Copy failed",
+    "openLink": "Open link",
+    "oauthVerificationUrl": "Verification URL",
+    "oauthDeviceCode": "Device code",
+    "oauthHost": "GitHub Host",
+    "oauthApiHost": "GitHub API Host",
+    "oauthDeviceCodeUrl": "Device Code URL",
+    "oauthTokenExchangeUrl": "Copilot Token Exchange URL",
+    "fetchQuota": "Refresh Quota",
+    "fetchingQuota": "Refreshing...",
+    "quotaFetched": "Quota updated",
+    "quotaFetchFailed": "Failed to fetch quota",
+    "codexQuotaTitle": "Account Quota",
+    "codexQuotaPlan": "Plan",
+    "codexQuotaPrimary": "Primary",
+    "codexQuotaSecondary": "Secondary",
+    "codexQuotaCredits": "Credits",
+    "codexQuotaUnlimited": "Unlimited",
+    "codexQuotaBalance": "Balance: {{balance}}",
+    "codexQuotaNone": "No credits",
+    "codexQuotaWindow": "Window {{time}}",
+    "codexQuotaResetIn": "Resets in {{time}}",
+    "codexQuotaResetAt": "Resets at {{time}}",
+    "codexQuotaLimitOver": "Primary over secondary limit {{percent}}",
+    "codexQuotaUnavailable": "No quota data yet",
+    "kimiQuota5h": "5-Hour Limit",
+    "kimiQuotaWeekly": "Weekly Limit",
+    "kimiQuotaWindowLimit": "{{time}} Limit",
+    "kimiQuotaParallel": "Max concurrency {{count}}",
+    "copilotStatusTitle": "Copilot Status",
+    "copilotQuotaSku": "SKU",
+    "copilotQuotaChat": "Chat availability",
+    "copilotQuotaTelemetry": "Telemetry",
+    "copilotQuotaTokenExpires": "Token expires",
+    "copilotQuotaApiBase": "API base",
     "copilotChatEnabled": "Enabled",
     "copilotChatDisabled": "Disabled",
     "premiumRequestMultiplier": "Premium multiplier",
@@ -804,7 +971,6 @@
     "enableDescChecking": "Checking plugin status…",
     "enableDescNeedsAssets": "Not installed yet. Install it below before starting.",
     "enableDescNeedsModel": "No model selected yet. Pick one before starting.",
-    "needsDownload": "Not installed",
     "checking": "Checking…",
     "selectPlugin": "Select a plugin",
     "provider": "Image provider",
@@ -819,9 +985,6 @@
     "toolStatus": "Tool status",
     "toolStatusDesc": "ImageGenerate requires a configured image model.",
     "toolStatusDescBrowser": "Browser tools run through the built-in Browser/WebView path.",
-    "toolStatusDescCodeGraph": "CodeGraph tools use the built-in runtime and project indexes.",
-    "toolReadyCodeGraph": "Plugin ready. The Agent can call its tools.",
-    "toolConstraintCodeGraph": "Use codegraph_explore first for code-navigation questions. Provide a focused query; projectPath is optional and defaults to the active working folder. The project must be indexed before results are available.",
     "toolStatusDescDesktop": "Desktop control tools are currently unavailable.",
     "status": {
       "ready": "Ready",
@@ -842,12 +1005,6 @@
         "promptTitle": "Browser plugin",
         "promptDesc": "Browser tools respect the allowed-domain and blocked-domain rules."
       },
-      "codegraph": {
-        "title": "CodeGraph",
-        "description": "Understand project structure, symbols, and call paths with a code graph.",
-        "promptTitle": "CodeGraph plugin",
-        "promptDesc": "The CodeGraph runtime ships with the app; each project must be indexed before use."
-      },
       "desktop-control": {
         "title": "Desktop Control",
         "description": "Desktop screenshot and input control tools.",
@@ -865,7 +1022,6 @@
       "BrowserType": "selector, text, clear, submit",
       "BrowserScroll": "direction, amount",
       "BrowserSetDevice": "device, width, height",
-      "codegraph_explore": "query, projectPath",
       "DesktopScreenshot": "no arguments",
       "DesktopClick": "x, y, button, action",
       "DesktopType": "text, key, hotkey",
@@ -883,6 +1039,7 @@
       "cookiesClearFailed": "Failed to clear Cookies",
       "cookiesImported": "Imported {{imported}} Cookies from {{browserName}}; skipped {{skipped}}",
       "cookiesImportFailed": "Failed to import Cookies",
+      "cookieOpsUnsupported": "This shell (WebView2) cannot import or clear Cookies; both actions are unavailable in this build.",
       "userDataReuse": "Reuse browser user data",
       "userDataReuseDesc": "Reuse local browser profiles, Cookies, and sign-in state.",
       "userDataSource": "User data source",
@@ -903,35 +1060,6 @@
         "edge": "Edge",
         "firefox": "Firefox"
       }
-    },
-    "codegraph": {
-      "assetsTitle": "Code graph engine",
-      "recheck": "Recheck",
-      "rechecking": "Checking…",
-      "assetsDesc": "The engine and 18 language grammars ship as one package (about 9.7 MB). It is downloaded on first use into your local data folder, so it does not inflate the installer.",
-      "workerRunning": "Runtime running",
-      "workerStopped": "Runtime stopped",
-      "devMode": "Development grammars ready ({{count}})",
-      "ready": "Language pack ready ({{count}})",
-      "availableLanguages": "Available languages: {{languages}}",
-      "invalidFiles": "Invalid grammar files: {{files}}",
-      "unrecognizedGrammars": "Unrecognized grammars: {{grammars}}",
-      "missingLanguages": "Missing languages: {{languages}}",
-      "engineMissing": "The CodeGraph engine is unavailable. Download the plugin again here.",
-      "coreLibraryMissing": "The built-in tree-sitter runtime is missing or invalid.",
-      "languageGrammarsMissing": "The language pack is not installed.",
-      "invalidGrammarPackage": "The language pack files are invalid.",
-      "bundledUnavailable": "CodeGraph resources are currently unavailable.",
-      "downloadAssets": "Download code graph",
-      "installing": "Installing…",
-      "phaseDownloading": "Downloading…",
-      "phaseExtracting": "Extracting…",
-      "phaseRestarting": "Restarting runtime…",
-      "removeAssets": "Remove code graph",
-      "removing": "Removing…",
-      "installFailed": "Language pack installation failed. Please try again later.",
-      "removeFailed": "Removal failed. Please try again later.",
-      "assetsNotInstalled": "Symbol, reference and impact analysis need it; everything else keeps working."
     }
   },
   "persona": {
@@ -1648,11 +1776,52 @@
     "outputTokens": "Output Tokens",
     "cacheTokenShare": "Cached Token Share"
   },
+  "pluginCenter": {
+    "title": "Plugin Market (DSH)",
+    "toolCount": "{{count}} tools",
+    "officialMissingTitle": "The official plugin market isn't installed yet",
+    "officialMissingBody": "The market UI is drawn by the official plugin: search, install and GitHub sources all live in it, and we follow its releases. Once installed, this page is handed over to it.",
+    "officialMissingInstall": "Install the official market",
+    "officialDisabledTitle": "The official plugin market is installed but disabled",
+    "officialDisabledBody": "It's already on disk but switched off, so its market UI never started. One click to enable it — no need to reinstall.",
+    "officialDisabledEnable": "Enable",
+    "officialDisabledReinstall": "Reinstall",
+    "officialEnabling": "Enabling…",
+    "officialBrokenTitle": "The official plugin market didn't start",
+    "officialBrokenCrashed": "It crashed while starting ({{reason}}). Try again once; if it keeps failing, reinstall it.",
+    "officialBrokenSilent": "It's installed and enabled but never rendered a market UI. Try again once; if it keeps failing, reinstall it.",
+    "officialBrokenRetry": "Retry",
+    "officialBrokenReinstall": "Reinstall",
+    "officialPending": "Loading the official plugin market…",
+    "installTitle": "Install plugin",
+    "installWaitingLog": "Waiting for npm output…",
+    "installCancel": "Stop",
+    "installClose": "Close",
+    "installDone": "Installed — ready to use",
+    "installFailed": "Installation failed",
+    "addedPackages": "{{count}} packages added",
+    "phaseInstalling": "Downloading and installing",
+    "phaseCancelling": "Stopping",
+    "phaseApplying": "Writing the plugin manifest",
+    "phaseDone": "Installed",
+    "phaseCancelled": "Cancelled",
+    "phaseFailed": "Installation failed",
+    "triggerSources": "{{count}} completion source(s) · / wired, @ pending",
+    "triggerSourcesHint": "The plugin's / completion sources now feed the composer's candidate popup; @ plugin sources are not wired yet (@ still means file search only)",
+    "unimplementedSlots": "{{count}} slot(s) not implemented",
+    "close": "Close"
+  },
   "extension": {
     "saved": "Extension settings saved",
+    "disabled": "Disabled",
+    "openFolder": "Open folder",
+    "remove": "Remove",
+    "updateFailed": "Failed to update extension",
+    "removeFailed": "Failed to remove extension",
     "removeConfirm": "Remove this extension?",
     "removed": "Extension removed",
     "installed": "Extension installed",
+    "updateDone": "Updated — restart to use the new version",
     "title": "Custom Extensions",
     "subtitle": "Install and manage local extensions that provide tools and components for the agent.",
     "assets": {
@@ -1822,14 +1991,30 @@
     },
     "wsUrl": "WebSocket relay URL (optional)",
     "provider": {
-      "weixin": { "desc": "WeChat channel (QR binding + long polling)" },
-      "feishu": { "desc": "Lark/Feishu channel (built-in WebSocket)" },
-      "qq": { "desc": "QQ bot channel (official Gateway WebSocket)" },
-      "dingtalk": { "desc": "DingTalk channel (built-in WebSocket via Stream API)" },
-      "wecom": { "desc": "WeCom channel" },
-      "telegram": { "desc": "Telegram channel (needs a WebSocket relay)" },
-      "discord": { "desc": "Discord channel (built-in Gateway WebSocket)" },
-      "whatsapp": { "desc": "WhatsApp channel (Cloud API, needs a WebSocket relay)" }
+      "weixin": {
+        "desc": "WeChat channel (QR binding + long polling)"
+      },
+      "feishu": {
+        "desc": "Lark/Feishu channel (built-in WebSocket)"
+      },
+      "qq": {
+        "desc": "QQ bot channel (official Gateway WebSocket)"
+      },
+      "dingtalk": {
+        "desc": "DingTalk channel (built-in WebSocket via Stream API)"
+      },
+      "wecom": {
+        "desc": "WeCom channel"
+      },
+      "telegram": {
+        "desc": "Telegram channel (needs a WebSocket relay)"
+      },
+      "discord": {
+        "desc": "Discord channel (built-in Gateway WebSocket)"
+      },
+      "whatsapp": {
+        "desc": "WhatsApp channel (Cloud API, needs a WebSocket relay)"
+      }
     }
   },
   "logsPage": {

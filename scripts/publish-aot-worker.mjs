@@ -82,24 +82,8 @@ if (existsSync(workerDir)) {
   console.log('[AOT Worker] 已删除 .pdb 调试符号文件')
 }
 
-// S-303：CodeGraph 的语言包（tree-sitter 原生 grammar，18 个 dll 共 42.5 MB）不再随安装包发布。
-// 用户在「设置 → 应用与插件 → 代码图谱」点「下载语言包」时，主进程会把同一批 dll 下到
-// {dataDir}/plugins/codegraph/grammars；codegraph-assets.ts 的目录候选顺序里它排在 bundled 之前。
-// 这里改做反向动作：清掉历史上捆进 resources/worker 的残留，否则 electron-builder 会把旧 dll 又扫进包。
-function pruneBundledCodeGraphGrammars() {
-  const grammarsDir = join(projectRoot, 'resources/worker/codegraph-worker/grammars')
-  if (!existsSync(grammarsDir)) {
-    console.log('[AOT Worker] 无随包 CodeGraph grammars，跳过清理')
-    return
-  }
-  rmSync(grammarsDir, { recursive: true, force: true })
-  console.log(`[AOT Worker] 已移除随包 CodeGraph grammars：${grammarsDir}（改为按需下载）`)
-}
-
-pruneBundledCodeGraphGrammars()
-
 // 显示产物
-const result = execSync(`dir "${workerDir}\\WishfulClaw.Worker.exe"`, { shell: 'C:\\Windows\\System32\\cmd.exe' }).toString()
+const result = execSync(`dir "${workerDir}\\wishful-claw-worker.exe"`, { shell: 'C:\\Windows\\System32\\cmd.exe' }).toString()
 console.log('[AOT Worker] 产物:')
 console.log(result)
 console.log('[AOT Worker] 完成！')

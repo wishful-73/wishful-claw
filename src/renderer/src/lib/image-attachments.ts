@@ -6,7 +6,7 @@
  */
 
 import { nanoid } from 'nanoid'
-import { filePathToMediaUrl } from './local-media-url'
+import { filePathToMediaUrl, isLocalMediaUrl } from './local-media-url'
 import type { ContentBlock, ImageBlock, UnifiedMessage } from './api/types'
 import {
   parseSystemCommandTag,
@@ -135,7 +135,7 @@ export async function hydrateImageAttachmentsFromFilePaths(
   const hydrated: ImageAttachment[] = []
 
   for (const image of images) {
-    const needsHydrate = Boolean(image.filePath) && image.dataUrl.startsWith('oc-media://')
+    const needsHydrate = Boolean(image.filePath) && isLocalMediaUrl(image.dataUrl)
     if (!needsHydrate) {
       hydrated.push(image)
       continue
@@ -231,7 +231,7 @@ export function extractEditableUserMessageDraft(
 }
 
 export function isEditableUserMessage(message: UnifiedMessage): boolean {
-  if (message.role !== 'user' || message.source === 'team') {
+  if (message.role !== 'user') {
     return false
   }
 

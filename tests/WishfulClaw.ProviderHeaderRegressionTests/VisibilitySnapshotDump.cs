@@ -36,11 +36,14 @@ internal static class VisibilitySnapshotDump
         IToolProvider[] providers =
         [
             new AskUserToolProvider(),
+            new SandboxElevationToolProvider(),
             new BrowserToolProvider(),
             new ChannelPluginToolProvider(),
             new CodeCompatibleToolProvider(),
             new CronToolProvider(),
             new DesktopToolProvider(),
+            // T-481：装插件的工具（与生产 ToolModule.cs 同步）。
+            new ExtensionToolProvider(),
             new GlobalDispatchReplyToolProvider(),
             new GlobalTaskToolsProvider(),
             new GoalToolProvider(),
@@ -49,11 +52,12 @@ internal static class VisibilitySnapshotDump
             new PlanToolProvider(),
             new PluginToolProvider(),
             new ProjectToolsProvider(),
+            new SessionHistoryToolProvider(),
             new SkillManagementToolProvider(),
             new SkillToolProvider(),
             new SshToolProvider(),
             new TaskToolProvider(),
-            new TeamToolProvider(),
+            new TerminalToolProvider(),
             new UseCapabilityToolProvider(),
             new WebToolProvider(),
             new WidgetToolProvider(),

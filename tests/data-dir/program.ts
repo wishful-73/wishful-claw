@@ -2,8 +2,8 @@
  * 全局数据根的决定（v3-iter-5 S-282）。
  *
  * 存在理由：`WISHFULCLAW_DATA_DIR` 指向全新目录时首次启动**静默退出**（连日志都没建出来），
- * 根因是 userData 子目录没人建。修法在 `src/main/index.ts`（`mkdirSync` 早于单例锁），
- * 但那条路要真起 electron 才验得了 —— 能在 node 下钉死的是「用哪个目录」这半步。
+ * 根因是 userData 子目录没人建。修法原本在 `src/main/index.ts`（`mkdirSync` 早于单例锁），
+ * 那个文件随 T-170 Electron 退场已删除；能在 node 下钉死的仍是「用哪个目录」这半步。
  *
  * 只打纯函数：`resolveDataDir()` 住主进程模块、import 了 electron，node 下 `app` 是 undefined。
  * 同理 `pickDataDir` 也不碰 `node:path`（shared 层同时进 tsconfig.web，引 node 内置会挂）。
@@ -14,8 +14,6 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { assessDataDirRisk, dataDirName, pickDataDir } from '../../src/shared/data-dir'
 
 let checks = 0
@@ -66,26 +64,11 @@ const relative = pickDataDir('.\\data', false)
 check(relative.fromEnv === true, '相对路径 env 也必须标记 fromEnv=true')
 check(relative.value === '.\\data', '相对路径 env 必须原样返回')
 
-// 9. 顺序闸：建目录必须早于 setPath，setPath 必须早于单实例锁。
-//    这条之所以要钉，是因为整个修复的正确性**全押在顺序上** —— 有人把 mkdirSync 挪到
-//    setPath 之后「看着更整齐」，缺陷就悄悄回来了，而那时真机只表现为「双击没反应」。
-//    判据一律取带 `app.` 前缀的调用，避免命中注释里的同名字样。
-const indexPath = join(process.cwd(), 'src', 'main', 'index.ts')
-let indexSrc = ''
-try {
-  indexSrc = readFileSync(indexPath, 'utf8')
-} catch {
-  indexSrc = ''
-}
-check(indexSrc.length > 0, `必须读到 src/main/index.ts（cwd=${process.cwd()}）`)
-
-const mkdirAt = indexSrc.indexOf('mkdirSync(userDataPath')
-const setPathAt = indexSrc.indexOf('app.setPath(')
-const lockAt = indexSrc.indexOf('app.requestSingleInstanceLock()')
-
-check(mkdirAt > -1, 'index.ts 必须先建 userData 目录（S-282）')
-check(setPathAt > -1 && mkdirAt < setPathAt, 'mkdirSync 必须排在 app.setPath 之前')
-check(lockAt > -1 && setPathAt < lockAt, 'app.setPath 必须排在 app.requestSingleInstanceLock 之前')
+// 9. 原「启动顺序闸」已移除。
+//    那条闸读的是 `src/main/index.ts`（Electron 主进程入口）里的 mkdirSync / app.setPath /
+//    requestSingleInstanceLock 顺序。T-170 之后本仓不再有 Electron 壳，该文件已删除，
+//    顺序语义由 Rust 壳 `src/tauri/src/main.rs` 承担 —— 那是另一套实现，TS 侧无从校验。
+//    保留其余各条：它们钉的都是 `src/shared/data-dir` 里的纯函数，与壳实现无关。
 
 // 10. S-293：非打包构建会不会改到一份已有的生产库。
 //     判据是纯函数（fs 探测在主进程做），这里把四种组合钉死。
@@ -125,6 +108,13 @@ check(blocked.level === 'block', '非打包指向已有生产库必须 block')
 check(
   (blocked.reason ?? '').includes('WISHFULCLAW_ALLOW_SHARED_DATA_DIR'),
   'block 的说明里必须给出逃生舱，否则只能去改代码'
+)
+
+// 10.4b 本仓自己的生产库（T-168 改名后）同样不许被非打包实例占用
+check(
+  assessDataDirRisk({ fromEnv: true, value: 'C:\\Users\\me\\.wishful-claw' }, false, liveDb).level ===
+    'block',
+  '非打包指向本仓自己的 .wishful-claw 生产库也必须 block'
 )
 
 // 10.5 尾部分隔符不能把末段判断打掉（`...\.wishful-claw\` 也算生产目录）

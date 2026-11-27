@@ -71,6 +71,13 @@ public static partial class ExtensionManifestStore
         var changed = false;
         var instances = new JsonArray();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // T-492：市场装的那批由 dshmarket 自己管账 —— 我们不登记、不落盘，但**照常返回**。
+        // `extension:list` 是所有消费方唯一的事实源：少了 dshmarket 自己，市场页会一直判
+        // 「没装」（老大 11-25 16:02 报的那个）；少了市场装的其他插件，插件市场自己的
+        // 「已安装」列表也是空的。「设置 → 插件 → 自定义扩展 只列我们自己的」
+        // 改在渲染层按 `marketManaged` 过滤 —— 那是两份数据，不能共用一个列表。
+        var marketInstalled = ReadMarketInstalledPackages();
+        var marketDisabled = ReadMarketDisabledKeys();
         Directory.CreateDirectory(ExtensionsDirectory());
 
         foreach (var directory in Directory.EnumerateDirectories(ExtensionsDirectory()))
@@ -90,12 +97,46 @@ public static partial class ExtensionManifestStore
                     continue;
                 }
 
+                if (marketInstalled.TryGetValue(id, out var packageName))
+                {
+                    // 不 Add 到 seen：我们账里残留的那条（T-457 补登记出来的 `enabled:false`）
+                    // 会在下面被移走 —— 市场的账只有一个主人。
+                    var stamp = new DateTimeOffset(Directory.GetLastWriteTimeUtc(directory))
+                        .ToUnixTimeMilliseconds();
+                    instances.Add((JsonNode?)new JsonObject
+                    {
+                        ["id"] = id,
+                        // 照抄 dshmarket `routes.js:1674`：`enabled = !disabled.has(name)`。
+                        // 禁用集里可能是包名也可能是目录名，两个都比一遍 —— 与
+                        // `extension-market-inventory.ts` 的 `isMarketEnabled` 同一口径。
+                        ["enabled"] = !marketDisabled.Contains(packageName) &&
+                                      !marketDisabled.Contains(id),
+                        ["installedAt"] = stamp,
+                        ["updatedAt"] = stamp,
+                        ["config"] = BuildRuntimeConfigNode(
+                            id,
+                            manifest,
+                            new Dictionary<string, string>(StringComparer.Ordinal)),
+                        // 唯一用途：让「设置 → 插件 → 自定义扩展」把它过滤掉。
+                        ["marketManaged"] = true,
+                        ["manifest"] = manifest.DeepClone()
+                    });
+                    continue;
+                }
+
                 seen.Add(id);
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                // T-457：磁盘上有目录、状态里没条目 —— 那不是「用户启用过」，是「从没登记」。
+                // T-448 当初把缺条目补成「已启用」，理由是不想升级一次把用户插件全关；
+                // 代价是市场侧车直接拷进 extensions/ 的插件（不经过 install）永远自动启用、
+                // 座位永远占着，用户关都关不掉（老大 11-22：「只有安装并且启用的插件才可以」）。
+                // 现在按未启用登记并**落盘**，变成用户能看见、能一键打开的一条记录。
+                var wasRegistered = state.ContainsKey(id);
                 var extensionState = GetOrCreateState(state, id, manifest, enabled: false, now);
-                if (!state.ContainsKey(id))
+                if (!wasRegistered)
                 {
                     changed = true;
+                    WorkerLog.Info($"extension unregistered id={id} 目录存在但从未启用，按未启用登记");
                 }
 
                 instances.Add((JsonNode?)new JsonObject

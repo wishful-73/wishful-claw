@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, FolderPlus, Puzzle, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +10,9 @@ import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
+import { unimplementedSlots } from '@renderer/lib/slots/dsh-slot-names'
+import { inputTriggerLedger } from '@renderer/lib/plugins/dsh-input-trigger-ledger'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import {
   acknowledgeExtensionInstall,
   isInstallAcknowledged,
@@ -17,10 +20,30 @@ import {
   type ExtensionInstallPreview
 } from '@renderer/lib/extensions/extension-install-guard'
 import { useExtensionStore } from '@renderer/stores/extension-store'
+import { checkExtensionUpdate, updateSpecOf, type UpdateCheckResult } from '@renderer/lib/extensions/update-check'
 import { ExtensionAssets } from './extension-assets'
 import { ExtensionInstallDialog } from './extension-install-dialog'
 import { PluginAssetsStorage } from './plugin-assets-storage'
 import type { ExtensionInstance } from '../../../../shared/extension-types'
+
+/**
+ * 这个插件有没有「装了但壳还没接」的东西（T-393 的账本，T-443 从插件中心搬到这里）。
+ *
+ * 两条都是静默失败：插件以为挂上了，用户看不到任何变化。账本只记不报，没人读就是又一层的静默 ——
+ * 所以摆在插件名旁边。
+ *
+ * - **补全源**（T-395）：`/` 与 `@` 的源收下了，但 composer 还没有候选弹层。
+ * - **未实现座位**（T-396）：插件往一个我们没有的座位上画，`mark('ok')` 但界面上什么都没有。
+ */
+function pendingOf(pluginId: string): { triggers: number; slots: string[] } {
+  return {
+    triggers: inputTriggerLedger.countOf(pluginId),
+    slots: unimplementedSlots
+      .entries()
+      .filter((entry) => entry.pluginIds.includes(pluginId))
+      .map((entry) => entry.dshName)
+  }
+}
 
 function ExtensionDetail({
   extension,
@@ -33,8 +56,13 @@ function ExtensionDetail({
   const updateExtension = useExtensionStore((state) => state.updateExtension)
   const removeExtension = useExtensionStore((state) => state.removeExtension)
   const openExtensionFolder = useExtensionStore((state) => state.openExtensionFolder)
+  const loadExtensions = useExtensionStore((state) => state.loadExtensions)
   const [config, setConfig] = useState(extension.config)
   const [saving, setSaving] = useState(false)
+  // T-459：更新三态。`null` = 还没查过。
+  const [check, setCheck] = useState<UpdateCheckResult | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [updatingRequestId, setUpdatingRequestId] = useState<string | null>(null)
 
   useEffect(() => setConfig(extension.config), [extension.config])
 
@@ -73,6 +101,57 @@ function ExtensionDetail({
     toast.success(t('extension.removed', { defaultValue: '扩展已移除' }))
   }
 
+  const runCheck = async (): Promise<void> => {
+    setChecking(true)
+    try {
+      setCheck(await checkExtensionUpdate(extension.manifest.source, extension.manifest.version))
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  /**
+   * 更新 = 按原来源再装一次（T-459 定：不另写下载器，复用已经跑通的安装管线）。
+   * spec 收成裸包名，否则会把同一个旧版本再装一遍。
+   */
+  const runUpdate = (): void => {
+    const source = extension.manifest.source
+    if (!source || updatingRequestId !== null) return
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}`
+    setUpdatingRequestId(requestId)
+    void ipcClient
+      .invoke('extension-js:install-from-spec', { requestId, spec: updateSpecOf(source) })
+      .catch((error: unknown) => {
+        setUpdatingRequestId(null)
+        toast.error(error instanceof Error ? error.message : String(error))
+      })
+  }
+
+  // 装完/装坏都要收尾：安装器的终态是广播，不是返回値。
+  useEffect(() => {
+    if (updatingRequestId === null) return
+    const off = ipcClient.on('extension:install-progress', (payload: unknown) => {
+      const data = payload as { requestId?: string; phase?: string; note?: string; error?: string }
+      if (data?.requestId !== updatingRequestId) return
+      if (data.phase === 'done') {
+        setUpdatingRequestId(null)
+        setCheck(null)
+        toast.success(t('extension.updateDone', { defaultValue: '已更新，重启后新版本生效' }))
+        void loadExtensions()
+        void refreshExtensionTools()
+        return
+      }
+      if (data.phase === 'failed' || data.phase === 'cancelled') {
+        setUpdatingRequestId(null)
+        toast.error(data.note ?? data.error ?? '更新没成功')
+      }
+    })
+    return off
+  }, [updatingRequestId, loadExtensions, t])
+
   return (
     <div className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4">
       <div className="flex items-start justify-between gap-3">
@@ -87,6 +166,10 @@ function ExtensionDetail({
         <Badge variant={extension.enabled ? 'secondary' : 'outline'}>{extension.enabled ? '已启用' : '已禁用'}</Badge>
         <Badge variant="outline">{extension.manifest.tools.length} 个工具</Badge>
         <Badge variant="outline">{extension.manifest.components?.length ?? 0} 个组件</Badge>
+        {/* T-459：从哪儿装的 —— 没这个字段就如实说「来源未知」，不编一个。 */}
+        <Badge variant="outline" className="max-w-[22rem] truncate" title={extension.manifest.source?.spec ?? ''}>
+          {extension.manifest.source ? `来源：${extension.manifest.source.spec}` : '来源未知（手动拷入）'}
+        </Badge>
       </div>
       {(extension.manifest.configSchema ?? []).length > 0 ? (
         <div className="grid gap-3 md:grid-cols-2">
@@ -107,11 +190,38 @@ function ExtensionDetail({
       {(extension.manifest.assets ?? []).length > 0 ? (
         <ExtensionAssets assets={extension.manifest.assets ?? []} />
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => void save()} disabled={saving}><Save className="mr-2 size-3.5" />保存配置</Button>
         <Button size="sm" variant="outline" onClick={() => void openExtensionFolder(extension.id)}><FolderOpen className="mr-2 size-3.5" />打开目录</Button>
+        {/* T-459：只有查得了的来源才给按钮；查不了的只有一个「来源未知」徽章，不弄假开关。 */}
+        {extension.manifest.source ? (
+          <Button size="sm" variant="outline" onClick={() => void runCheck()} disabled={checking}>
+            {checking ? '检查中…' : '检查更新'}
+          </Button>
+        ) : null}
         <Button size="sm" variant="destructive" onClick={() => void remove()}><Trash2 className="mr-2 size-3.5" />移除</Button>
       </div>
+      {check ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {check.status === 'update-available' ? (
+            <>
+              <span className="text-muted-foreground">
+                v{check.current} → <span className="font-medium text-foreground">v{check.latest}</span>
+              </span>
+              <Button size="sm" onClick={runUpdate} disabled={updatingRequestId !== null}>
+                {updatingRequestId !== null ? '更新中…' : '更新'}
+              </Button>
+            </>
+          ) : check.status === 'up-to-date' ? (
+            <span className="text-muted-foreground">已是最新（v{check.latest}）</span>
+          ) : (
+            <span className="text-muted-foreground">
+              {check.status === 'error' ? '这次没查到：' : ''}
+              {check.reason ?? '不支持自动检查'}
+            </span>
+          )}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -130,7 +240,20 @@ export function ExtensionPanel(): React.JSX.Element {
 
   useEffect(() => { void loadExtensions() }, [loadExtensions])
 
-  const selected = extensions.find((extension) => extension.id === selectedId) ?? null
+  /**
+   * T-492：市场装的插件账在 dshmarket 手里 —— 这一页（设置 → 插件 → 自定义扩展）
+   * **只列我们自己的**（老大 11-25 15:17）。市场那边由「插件市场(DSH)」自己画。
+   *
+   * 为什么过滤放在这里而不是后端：`extension:list` 是所有消费方唯一的事实源，
+   * 市场页得靠它答「官方市场装没装」。后端把市场条目剔掉，那边就永远判「没装」
+   * （老大 11-25 16:02 报的那个）—— 两个问题本来就该是两份数据。
+   */
+  const ownExtensions = useMemo(
+    () => extensions.filter((extension) => extension.marketManaged !== true),
+    [extensions]
+  )
+
+  const selected = ownExtensions.find((extension) => extension.id === selectedId) ?? null
 
   const runInstall = async (sourcePath: string): Promise<void> => {
     setInstalling(true)
@@ -196,16 +319,48 @@ export function ExtensionPanel(): React.JSX.Element {
         </div>
         {selected ? <ExtensionDetail extension={selected} onClose={() => setSelectedId(null)} /> : !loaded ? (
         <div className="rounded-xl border p-6 text-sm text-muted-foreground">加载中…</div>
-      ) : extensions.length === 0 ? (
+      ) : ownExtensions.length === 0 ? (
         <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"><Puzzle className="mx-auto mb-3 size-8" />暂无已安装扩展</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {extensions.map((extension) => (
+          {ownExtensions.map((extension) => {
+            const pending = pendingOf(extension.id)
+            return (
             <section key={extension.id} className="rounded-xl border border-border/60 bg-background p-4">
               <button className="w-full text-left" onClick={() => setSelectedId(extension.id)}>
                 <div className="flex items-start gap-3">
                   <Puzzle className="mt-0.5 size-5 text-muted-foreground" />
-                  <div className="min-w-0 flex-1"><h3 className="truncate font-medium">{extension.manifest.name}</h3><p className="truncate text-xs text-muted-foreground">{extension.id} · v{extension.manifest.version}</p></div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="truncate font-medium">{extension.manifest.name}</h3>
+                      {pending.triggers > 0 && (
+                        <span
+                          className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-600 dark:text-sky-400"
+                          title={t('pluginCenter.triggerSourcesHint', {
+                            defaultValue:
+                              '插件注册的 / 补全源已经接进输入框的候选弹层；@ 的插件源还没接（@ 现在只走文件搜索）'
+                          })}
+                        >
+                          {t('pluginCenter.triggerSources', {
+                            count: pending.triggers,
+                            defaultValue: '补全源 {{count}} · / 已接，@ 未接'
+                          })}
+                        </span>
+                      )}
+                      {pending.slots.length > 0 && (
+                        <span
+                          className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+                          title={pending.slots.join('\n')}
+                        >
+                          {t('pluginCenter.unimplementedSlots', {
+                            count: pending.slots.length,
+                            defaultValue: '{{count}} 个座位没实现'
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs text-muted-foreground">{extension.id} · v{extension.manifest.version}</p>
+                  </div>
                 </div>
                 {extension.manifest.description ? <p className="mt-3 line-clamp-2 text-sm text-muted-foreground">{extension.manifest.description}</p> : null}
                 {(extension.manifest.assets ?? []).length > 0 ? (
@@ -214,10 +369,14 @@ export function ExtensionPanel(): React.JSX.Element {
               </button>
               <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="text-xs text-muted-foreground">{extension.manifest.tools.length} 个工具</span><Switch checked={extension.enabled} onCheckedChange={(enabled) => void toggle(extension, enabled)} /></div>
             </section>
-          ))}
+            )
+          })}
         </div>
       )}
         <PluginAssetsStorage />
+        {/* T-443：「插件自己的配置区」从插件中心弹窗搬到这里（原已安装页底部那个出口）。
+            它跟扩展列表是一件事，摆在列表下面最顺手 —— 550C 的开机动画 / 登录授权就在这座。 */}
+        <SlotOutlet name="plugins.bundle.config" />
       </div>
       <ExtensionInstallDialog
         preview={preview}

@@ -20,6 +20,8 @@ import { tryTakeOverQuotaFailure } from '@renderer/lib/agent/provider-auto-fallb
 import { buildChatMessageContent, getRenderedBlockPosition } from '@renderer/lib/agent/chat-message-blocks'
 import { accumulateUsageSnapshot } from '@renderer/lib/agent/usage-merge'
 import { expandPastedBlocks } from '@renderer/lib/select-file-tags'
+// T-223：入队时从发给模型的 content 里把图片块还原成附件，队列面板与「取回」都靠它。
+import { extractEditableImages } from '@renderer/lib/image-attachments'
 
 import { createSessionSlice, type SessionSlice } from './session-slice'
 
@@ -210,7 +212,7 @@ let _scheduleStreamDeltaFlush: () => void = () => {}
 
 // S-236（2026-10-27）：这里原本有一个 `resolveSessionSupportsVision(modelId)`，它按 modelId
 // 在**全部** provider 里找第一个同名模型来推断「能不能读图」。两个毛病：
-// ①跨 provider 串号 —— 同一个模型 id 在 bigmodel / opencode-go 两家之间
+// ①跨 provider 串号 —— 同一个 `glm-5.3` 在 bigmodel / opencode-go / workbuddy 两家之间
 //   标法不一（false/false/true/false），命中谁全看 providers 数组顺序，于是同一个模型
 //   有时能读图有时不能（就是「多次出现」的现场）；②它和贴图路径（`use-input-area-selectors.ts`
 //   先按 providerId 定位再找 model）是**两套解析**，两条路能得出相反结论 ——
@@ -281,7 +283,20 @@ export const useChatStore = create<ChatStore>()(
       // 派发侧一律当「未启动」，于是空闲后首条消息误报「Agent run was not started」。
       if (state.streamingMessages[sessionId]) {
         const { enqueuePendingSessionMessage } = await import('@renderer/hooks/use-chat-actions')
-        enqueuePendingSessionMessage({ text: userText, sessionId, rawParams: params }, sessionId)
+        // T-223：这条入队路径过去只把 `userText`（上面 filter 掉图片块后剩下的纯文本）
+        // 传进队列，`images` 落成 undefined → []。后果有两处，都在队列这一侧：
+        //   ① 队列面板只显示 `[仅图片]` 占位，看不出这条带了图；
+        //   ② 点「取回」把消息送回输入框时，`cloneImageAttachments(target.images)` 是空的。
+        // 真正发给模型的那份在 rawParams.messages 里（图片块还在，出队原样重放），
+        // 所以这里补的是「队列项的展示与外带」这条链，不是模型侧。
+        const queuedImages =
+          typeof lastMsgContent === 'string' || Array.isArray(lastMsgContent)
+            ? extractEditableImages(lastMsgContent as string | ContentBlock[])
+            : []
+        enqueuePendingSessionMessage(
+          { text: userText, images: queuedImages, sessionId, rawParams: params },
+          sessionId
+        )
         return true
       }
 
@@ -1720,6 +1735,10 @@ export const useChatStore = create<ChatStore>()(
                 if (targetMessage && targetMessage.role === 'assistant') {
                   targetMessage.meta = { ...(targetMessage.meta ?? {}), runEnd }
                 }
+
+                // T-394 刀 F：不管上面有没有命中那条消息，都要给会话盖一笔 —— 插件读它是
+                // “上一轮被中止了吗”，与消息 id 对不对得上无关。
+                state.lastRunEnds[targetSessionId] = runEnd
 
                 for (const msg of session.messages) {
 

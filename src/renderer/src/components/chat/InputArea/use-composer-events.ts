@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import { composerEvents } from '@renderer/lib/composer-events'
 
 export function useComposerEvents(

@@ -1,7 +1,9 @@
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：第 5 条第 2 类「高度内聚的 store」：这是 UI store 的唯一聚合入口，浏览器 / 预览 / 标签页等 slice 在此合并，共享同一份 set/get 与派生状态；
+// 拆开会让 slice 之间改走外部传参通信，排查更绕。slice 本身已在该目录下分文件。
 /*
- * 500 行豁免（2026-11-05，行数以实际为准，AGENTS.md §大文件拆分 第 5 条第 2 类「高度内聚的 store」）：
- * 这是 UI store 的唯一聚合入口 —— 浏览器 / 预览 / 标签页等 slice 在此合并，共享同一份 set/get
- * 与派生状态；拆开会让 slice 之间改走外部传参通信，排查更绕。slice 本身已在该目录下分文件。
+ * 豁免（AGENTS.md 第 5 条第 2 类「高度内聚的 store」）：行数以实际为准，超 500 行硬线。
+ * 理由：这是 UI store 的唯一聚合入口 —— 浏览器 / 预览 / 标签页等 slice 在此合并，
+ * 共享同一份 set/get 与派生状态；拆开会让 slice 之间靠外部传参通信，排查更绕。
  */
 import { create } from 'zustand'
 import {
@@ -368,18 +370,6 @@ export const useUIStore = create<UIStore>((set, get) => ({
   selectedSubAgentToolUseId: null,
   setSelectedSubAgentToolUseId: (toolUseId: any) => set({ selectedSubAgentToolUseId: toolUseId }),
 
-  // Orchestration console
-  selectedOrchestrationRunId: null,
-  setSelectedOrchestrationRunId: (runId: any) => set({ selectedOrchestrationRunId: runId }),
-  selectedOrchestrationMemberId: null,
-  setSelectedOrchestrationMemberId: (memberId: any) => set({ selectedOrchestrationMemberId: memberId }),
-  orchestrationConsoleOpen: false,
-  orchestrationConsoleView: 'overview',
-  openOrchestrationPanel: (runId: any, memberId: any) =>
-    set({ orchestrationConsoleOpen: true, selectedOrchestrationRunId: runId ?? null, selectedOrchestrationMemberId: memberId ?? null }),
-  closeOrchestrationPanel: () => set({ orchestrationConsoleOpen: false }),
-  openOrchestrationMember: (runId: any, memberId: any) => set({ orchestrationConsoleOpen: true, selectedOrchestrationRunId: runId, selectedOrchestrationMemberId: memberId }),
-
   // Plan mode
   planMode: false,
   enterPlanMode: (sessionId?: string | null) => {
@@ -521,6 +511,13 @@ export const useUIStore = create<UIStore>((set, get) => ({
     }
     set({ activeNavItem: 'chat', chatView: 'session', ...CHAT_SURFACE_NAV_RESET })
   },
+  applyRouteFromLocation: () => {
+    // Placeholder: no URL routing for now. Navigation is driven by state.
+  },
+  applyChatRouteFromLocation: () => {
+    // Placeholder - will be implemented when routing is migrated
+  },
+
   // Browser tab management
   ensureBrowserTab: (url: any, sessionId: any, projectId: any, options: any) =>
     set((state: any) => {

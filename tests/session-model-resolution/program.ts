@@ -108,6 +108,30 @@ function resolve(session: Record<string, unknown> | null, globalProviderId = 'b'
   eq(plugin.source, 'plugin', 'the channel binding is reported as the plugin source')
 }
 
+// ── manual: a binding that no longer resolves must not strand the session ────
+// T-145（主仓 S-318 刀 3）：服务商被移除后（公开面剔除了 preset 的记录不进列表），
+// 会话还绑着它。此前 manual 分支不做检查，直接返回 provider: undefined ——
+// 这条会话每次发消息都拿不到 provider，模型选择器只显示空名，且没有任何退路。
+{
+  const danglingModel = resolve({ modelSelectionMode: 'manual', providerId: 'a', modelId: 'gone' })
+  eq(danglingModel.providerId, 'b', 'manual + unresolvable model falls back to the global provider')
+  eq(danglingModel.modelId, 'b1', 'manual + unresolvable model falls back to the global model')
+  eq(danglingModel.source, 'global', 'a fallback is reported as the global source, not session')
+  eq(danglingModel.isSessionBound, false, 'a fallback is not session-bound any more')
+  eq(danglingModel.mode, 'manual', 'the fallback still reports the manual mode')
+
+  const missingProvider = resolve({ modelSelectionMode: 'manual', providerId: 'nope', modelId: 'x' })
+  eq(missingProvider.providerId, 'b', 'manual + unknown provider falls back to the global one')
+  eq(missingProvider.source, 'global', 'unknown provider fallback is the global source')
+  eq(missingProvider.isSessionBound, false, 'unknown provider fallback is not session-bound')
+
+  // 反方向：绑定仍然有效时，必须原样返回，不许被回落逻辑顺手改掉。
+  const healthy = resolve({ modelSelectionMode: 'manual', providerId: 'a', modelId: 'a1' })
+  eq(healthy.providerId, 'a', 'a resolvable manual binding is kept as-is')
+  eq(healthy.source, 'session', 'a resolvable manual binding keeps the session source')
+  eq(healthy.isSessionBound, true, 'a resolvable manual binding stays session-bound')
+}
+
 // ── The handover property: writing the binding is enough to make it stick ────
 // This is exactly what the old design got wrong — it wrote the session and then
 // resolved against a different table, so the next message used the limited provider.

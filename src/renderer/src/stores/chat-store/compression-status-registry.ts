@@ -1,4 +1,4 @@
-﻿import type { CompressionStatusMeta } from '@renderer/lib/api/types'
+import type { CompressionStatusMeta } from '@renderer/lib/api/types'
 
 const knownCompressionOperations = new Map<string, CompressionStatusMeta>()
 

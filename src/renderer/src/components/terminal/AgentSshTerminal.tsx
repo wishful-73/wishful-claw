@@ -3,7 +3,8 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
-import '@xterm/xterm/css/xterm.css'
+// xterm 样式已在 main.tsx 静态引入（T-489）：这里静态 import 会被并进
+// FreeChatPage 的动态 chunk，触发 CORS 预载失败并崩整页。
 import { useTheme } from 'next-themes'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'

@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand'
+import { create } from 'zustand'
 import type { CompressionStatusMeta } from '@renderer/lib/api/types'
 
 export interface LiveCompressionState {

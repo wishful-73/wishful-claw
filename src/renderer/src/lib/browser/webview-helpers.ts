@@ -5,6 +5,8 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
+import type { WebviewElement } from '@renderer/types/webview'
+
 export type MaybePromise<T> = T | PromiseLike<T>
 
 export function isPromiseLike<T = unknown>(value: unknown): value is PromiseLike<T> {
@@ -16,8 +18,8 @@ export function isPromiseLike<T = unknown>(value: unknown): value is PromiseLike
 }
 
 export function isWebviewConnected(
-  webview: Electron.WebviewTag | null | undefined
-): webview is Electron.WebviewTag {
+  webview: WebviewElement | null | undefined
+): webview is WebviewElement {
   return Boolean(webview?.isConnected)
 }
 

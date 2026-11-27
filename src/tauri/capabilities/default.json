@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "壳内所有跑本仓前端的窗口：事件收发是 IPC 桥的命脉，缺了它流式回复全收不到；remote.urls 让 dev 下的 vite 服务也能走自定义协议 IPC，不必退化到 postMessage",
+  "windows": ["main", "clipboard", "launcher", "file-search", "free-chat"],
+  "remote": {
+    "urls": ["http://127.0.0.1:5273"]
+  },
+  "permissions": [
+    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit",
+    "core:event:allow-emit-to"
+  ]
+}

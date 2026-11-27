@@ -8,7 +8,7 @@
  * 本地只负责取回来给人看。
  *
  * 配置与 `scripts/deploy.mjs` 同源（同主机、同密钥），但那份**不入版本库**
- * （见 `docs/release-workflow.md` 4.2），所以这里自包含一份，不 import 它。
+ * （见 `docs/archive/main-repo/release-workflow.md` 4.2），所以这里自包含一份，不 import 它。
  *
  * 用法：
  *   node scripts/site-stats.mjs               # 累计 + 最近 7 天
@@ -83,7 +83,7 @@ if (!summary || Object.keys(summary).length === 0) {
 }
 
 const sources = summary.sources ?? {}
-// 累计下载含 100 的历史补偿基线（已注入 baseline.json，见 docs/release-workflow.md §4.2.2），
+// 累计下载含 100 的历史补偿基线（已注入 baseline.json，见 docs/archive/main-repo/release-workflow.md §4.2.2），
 // 报表里标出来，免得「累计 108」与分源明细之和（8）对不上账时让人以为是 bug。
 const seeded = Number(summary.seeded_downloads) || 0
 console.log('▶ 官网统计（/data/stats/summary.json）')

@@ -63,6 +63,19 @@ function resolveProjectMcpKey(projectId?: string | null): string {
   return projectId ?? '__global__'
 }
 
+/**
+ * 宿主回的东西是不是一条服务器配置。
+ *
+ * `mcp/list` 从前会原样回传配置文件里的脏元素（历史 bug 写过 `[null]`），
+ * 而 `McpPanel` 的 `servers[0].id` 没有判空 —— 一条 null 就能让整个设置页
+ * 进错误边界。判据取「是对象 + id 是字符串」：缺 id 的条目在面板上本来也
+ * 选不中、改不了，留在列表里只会制造新的崩溃点。
+ */
+function isServerConfig(value: unknown): value is McpServerConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return typeof (value as { id?: unknown }).id === 'string'
+}
+
 function matchesProject(server: McpServerConfig, projectId?: string | null): boolean {
   return !projectId || !server.projectId || server.projectId === projectId
 }
@@ -136,7 +149,10 @@ export const useMcpStore = create<McpStore>((set, get) => ({
   loadServers: async () => {
     try {
       const servers = (await ipcClient.invoke(IPC.MCP_LIST)) as McpServerConfig[]
-      set({ servers: Array.isArray(servers) ? servers : [], serversLoaded: true })
+      // 只收「看起来像服务器配置」的项。宿主侧防护已经会丢脏数据，但 renderer
+      // 不能把这条当契约 —— 一条 `null` 就能让 `servers[0].id` 把整个设置页
+      // 打进错误边界（2026-11-09 实测过，见 mcp.rs 的 load_persisted 注释）。
+      set({ servers: Array.isArray(servers) ? servers.filter(isServerConfig) : [], serversLoaded: true })
     } catch {
       set({ servers: [], serversLoaded: true })
     }

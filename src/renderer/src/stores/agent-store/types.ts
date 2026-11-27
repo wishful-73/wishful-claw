@@ -521,14 +521,6 @@ export interface AgentStore {
 
   requestApproval: (toolCallId: string) => Promise<boolean>
 
-  registerApprovalSource: (
-
-    toolCallId: string,
-
-    meta: { requestId: string; replyTo?: string; source?: 'teammate' | 'teammate-plan' }
-
-  ) => void
-
   resolveApproval: (toolCallId: string, approved: boolean) => void
 
   clearPendingApprovals: () => void

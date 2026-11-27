@@ -1,7 +1,6 @@
 using System.Text.Json;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Infrastructure.Storage;
-using WishfulClaw.Agent.Executors;
 
 namespace WishfulClaw.Agent;
 
@@ -56,6 +55,8 @@ public static partial class ToolCallProcessor
         {
             // File writes (incl. notebook rewrites)
             "Write", "Edit", "NotebookEdit",
+            // T-481：装插件 = 往宿主里塞可执行 JS，与写文件同档
+            "ExtensionInstall",
             // Desktop input (executes real UI actions on the user's machine)
             "DesktopClick", "DesktopType", "DesktopScroll"
         };
@@ -123,7 +124,7 @@ public static partial class ToolCallProcessor
         JsonHelpers.GetBool(parameters, "channelSession", false);
 
     private static bool IsChannelFileTool(string toolName) =>
-        toolName is "ChannelSendImage" or "ChannelSendFile" or "ChannelSendAudio" or
-                   "WeixinSendImage" or "WeixinSendFile" or "WeixinSendAudio" or
-                   "FeishuSendImage" or "FeishuSendFile" or "FeishuSendAudio";
+        toolName is "ChannelSendImage" or "ChannelSendFile" or
+                   "WeixinSendImage" or "WeixinSendFile" or
+                   "FeishuSendImage" or "FeishuSendFile";
 }

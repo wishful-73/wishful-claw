@@ -45,6 +45,9 @@ internal static partial class Program
             RunLifecycleRegressionSuite(dbPath);
             RunSubAgentConcurrencySuiteAsync().GetAwaiter().GetResult();
             RunSpillRegressionSuite();
+            RunSpillPruneRegressionSuite();
+            RunLatestSummarySuite();
+            RunMessagePartsContractSuite();
             RunSubAgentReportStoreSuite();
             RunSessionTodoInjectionSuite();
             RunSubAgentReminderSuite();
@@ -53,6 +56,7 @@ internal static partial class Program
             RunContextCapSuite();
             RunSandboxSuite();
             RunSandboxPromptSuite();
+            RunReadToolPromptSuite();
             RunBomPolicySuite();
             RunMemoryHotWriteSuite();
             RunImageContentSuite();

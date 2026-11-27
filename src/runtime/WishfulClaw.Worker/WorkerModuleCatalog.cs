@@ -5,7 +5,6 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
-using WishfulClaw.Agent.Executors;
 using WishfulClaw.Contracts;
 using WishfulClaw.Agent;
 using WishfulClaw.Worker.Modules;
@@ -18,6 +17,7 @@ using WishfulClaw.Agent.Modules.Media;
 using WishfulClaw.Agent.Modules.OpenAIAudio;
 using WishfulClaw.Agent.Modules.Extensions;
 using WishfulClaw.Agent.Modules.Skills;
+using WishfulClaw.Agent.Modules.PluginAssets;
 using WishfulClaw.Agent.Modules.Video;
 using WishfulClaw.Persona;
 using WishfulClaw.Agent.Tools;
@@ -47,6 +47,7 @@ public static class WorkerModuleCatalog
         new XaiVideoModule(),
         new ExtensionModule(),
         new SkillModule(),
+        new PluginAssetModule(),
         new WebFetchModule(),
         new GoalModule()
     ];

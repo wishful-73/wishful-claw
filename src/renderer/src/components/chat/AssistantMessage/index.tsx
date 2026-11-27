@@ -50,7 +50,6 @@ export function AssistantMessage({
   sessionToolUseIds = EMPTY_ID_LIST,
   isLastAssistantMessage,
   renderMode = 'default',
-  orchestrationRun,
   hiddenToolUseIds,
   requestDebugInfo,
   meta,
@@ -71,7 +70,6 @@ export function AssistantMessage({
   const liveScaleInClassName = liveComponentClassName
     ? `w-full origin-left ${liveComponentClassName}`
     : 'w-full origin-left'
-  const liveFadeInClassName = liveComponentClassName ? `w-full ${liveComponentClassName}` : 'w-full'
   const debugInfo = devMode
     ? ((msgId ? getLastDebugInfo(msgId) : undefined) ?? requestDebugInfo)
     : undefined
@@ -228,13 +226,6 @@ export function AssistantMessage({
     }
     return map
   }, [isStreaming, liveToolCalls, liveToolCallMap])
-  const orchestrationAnchorIndex = useMemo(() => {
-    if (!normalizedContent || orchestrationRun?.kind !== 'team') return -1
-    return normalizedContent.findIndex(
-      (block) =>
-        block.type === 'tool_use' && block.name === TASK_TOOL_NAME && !block.input.run_in_background
-    )
-  }, [normalizedContent, orchestrationRun])
   const outlineHiddenToolUseIds = useMemo(() => {
     if (!hiddenToolUseIds) return undefined
 
@@ -420,7 +411,6 @@ export function AssistantMessage({
         thinkingModelName={thinkingModel.modelName}
         liveComponentClassName={liveComponentClassName}
         liveScaleInClassName={liveScaleInClassName}
-        liveFadeInClassName={liveFadeInClassName}
         hasStructuredThinkingBlocks={hasStructuredThinkingBlocks}
         lastStructuredTextIdx={lastStructuredTextIdx}
         isGeneratingImage={isGeneratingImage}
@@ -431,8 +421,6 @@ export function AssistantMessage({
         toolRunSummaryById={toolRunSummaryById}
         getToolRunCollapsed={getToolRunCollapsed}
         toggleToolRunCollapsed={toggleToolRunCollapsed}
-        orchestrationRun={orchestrationRun}
-        orchestrationAnchorIndex={orchestrationAnchorIndex}
         toolResults={toolResults}
         effectiveLiveToolCallMap={effectiveLiveToolCallMap}
         isLastAssistantMessage={isLastAssistantMessage}

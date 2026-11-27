@@ -4,6 +4,197 @@
     <meta charset="UTF-8" />
     <title>Wishful Claw</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      /* T-502 · T-513 · 启动动画首屏桥 + 首屏遮罩
+         ------------------------------------------------------------------
+         【桥】dsh-boot-suite 靠「宿主往页面里注入 window.__DSH_STARTUP__ /
+         __DSH_STARTUP_TEMPLATE__」拿到播放配置与模板。那条注入是 DSH 官方
+         webServer 的 index 注入（host-startup.js 里拼 HTML 那段），只有在
+         页面由插件 webServer 提供时才会执行。我们页面走自己的 origin（dev 是
+         127.0.0.1:5273、打包是 tauri.localhost），注入永不生效，插件只好退回
+         自己那一半自举：它拉 /dsh-startup/config，却只把 config 灌进 window，
+         **模板那两个全局漏了**。结果 splash.js 里 TEMPLATE 为 null，一读
+         TEMPLATE.gates 就抛 TypeError，运行时判定「动画异常 → 直接揭幕」，
+         观感就是动画闪一下就没了。这里在页面最早时刻把插件服务端**已经返回**的
+         config / template / template2 原样灌到 window 上：不伪造、不改数据。
+
+         【遮罩】T-513：遮罩原来只在「拿到 config 之后」才铺，可 sidecar 起得比
+         首屏慢 —— 实测主体 1075ms 就画出来了，遮罩 1234ms 才到，插件自举的动画
+         要 3s 以上才接管，中间那段露出的就是主体本身。于是观感成了「主页面先
+         出来，过一下动画才盖上来」。
+         改成：**同步**按上一轮的记忆先铺（零网络、零等待），拿到真实 config 再校正。
+           · 上一轮记着 enabled:false，或 session 已播过、daily 今日已播 → 不铺；
+           · 同步没铺但 config 说该播（第一次装插件那一轮）→ 补铺；
+           · 同步铺了但 4 秒还 404（插件已卸 / 出口没起来）→ 撤，并忘掉记忆；
+           · 动画根节点出现 +300ms、或 dsh-startup:done → 撤；9 秒兜底撤。
+
+         两条铁律：
+         1) 不碰 __DSH_STARTUP_BOOT__：那是「宿主已注入 HTML」的暗号，设了它
+            插件就会跳过自举，根节点永远不出现（比没有动画更糟）。
+         2) 遮罩 pointer-events:none，z-index 2147482990 低于插件动画层的
+            2147483000 —— 动画一出场就压在它上面，不需要等我们撤。 */
+      (function () {
+        if (window.__DSH_STARTUP_CONFIG_BRIDGE__) return
+        window.__DSH_STARTUP_CONFIG_BRIDGE__ = true
+
+        var VEIL_ID = 'wc-boot-veil'
+        var MEMO_KEY = 'wc-startup-memo'
+        var MAX_TRIES = 60
+        var RETRY_MS = 100
+        var GIVE_UP_MS = 4000
+        var FALLBACK_MS = 9000
+        var veil = null
+        var observer = null
+        var gaveUp = false
+
+        function today() {
+          return new Date().toISOString().slice(0, 10)
+        }
+        function readFlag(store, key) {
+          try {
+            return window[store].getItem(key)
+          } catch (e) {
+            return null
+          }
+        }
+        function readMemo() {
+          try {
+            var raw = window.localStorage.getItem(MEMO_KEY)
+            if (!raw) return null
+            var memo = JSON.parse(raw)
+            return memo && typeof memo === 'object' ? memo : null
+          } catch (e) {
+            return null
+          }
+        }
+        function writeMemo(cfg) {
+          try {
+            window.localStorage.setItem(
+              MEMO_KEY,
+              JSON.stringify({
+                enabled: cfg.enabled !== false,
+                mode: cfg.mode || '',
+                theme: cfg.theme === 'dark' ? 'dark' : 'light',
+                at: Date.now()
+              })
+            )
+          } catch (e) {
+            /* 存不上就算了，下一轮退化成「主体先出」 */
+          }
+        }
+        function forgetMemo() {
+          try {
+            window.localStorage.removeItem(MEMO_KEY)
+          } catch (e) {}
+        }
+
+        /* 与插件 splash.js 自己的判定同口径：enabled 为 false 不播；always 必播；
+           session / daily 看它自己写的那两个标记。 */
+        function willPlay(cfg) {
+          if (!cfg || cfg.enabled === false) return false
+          if (cfg.mode === 'always') return true
+          if (cfg.mode === 'session') return readFlag('sessionStorage', 'dsh-startup-screen:shown') !== '1'
+          if (cfg.mode === 'daily') return readFlag('localStorage', 'dsh-startup-screen:day') !== today()
+          return true
+        }
+
+        function drop() {
+          if (!veil || !veil.parentNode) return
+          if (observer) {
+            observer.disconnect()
+            observer = null
+          }
+          var node = veil
+          node.style.opacity = '0'
+          setTimeout(function () {
+            if (node.parentNode) node.parentNode.removeChild(node)
+          }, 240)
+        }
+
+        function raiseVeil(theme) {
+          if (veil && veil.parentNode) return
+          if (document.getElementById(VEIL_ID)) return
+          if (document.getElementById('dsh-startup-root')) return
+          var node = document.createElement('div')
+          node.id = VEIL_ID
+          node.setAttribute('aria-hidden', 'true')
+          node.style.cssText =
+            'position:fixed;inset:0;z-index:2147482990;pointer-events:none;' +
+            'background:' +
+            (theme === 'dark' ? '#111114' : '#f7f1f8') +
+            ';transition:opacity 220ms ease'
+          veil = node
+          window.__WC_DROP_BOOT_VEIL__ = drop
+          observer = new MutationObserver(function () {
+            if (!document.getElementById('dsh-startup-root')) return
+            /* 根节点出现说明动画已接管画面；再留 300ms 等它把首帧画出来 */
+            setTimeout(drop, 300)
+          })
+          observer.observe(document.documentElement, { childList: true, subtree: true })
+          window.addEventListener('dsh-startup:done', drop)
+          /* 兜底：动画没起来（插件半侧挂了）也不能一直盖着 */
+          setTimeout(drop, FALLBACK_MS)
+          /* head 里同步跑时 body 还没建，先挂 documentElement：fixed + 高 z-index
+             在根元素下一样盖满整屏，且不会被 body 的背景绘制顶到下面。 */
+          ;(document.body || document.documentElement).appendChild(node)
+        }
+
+        /* 同步判定：这一轮开机要不要先铺遮罩。只看上一轮的记忆 + 插件自己的标记，
+           不发任何请求 —— 首帧就必须有结论，晚一步主体就露出来了。 */
+        var memo = readMemo()
+        if (memo && memo.enabled !== false) {
+          var skip =
+            (memo.mode === 'session' && readFlag('sessionStorage', 'dsh-startup-screen:shown') === '1') ||
+            (memo.mode === 'daily' && readFlag('localStorage', 'dsh-startup-screen:day') === today())
+          if (!skip) raiseVeil(memo.theme)
+        }
+
+        var tries = 0
+        function pull() {
+          tries += 1
+          fetch('/dsh-startup/config', {
+            headers: { Accept: 'application/json' },
+            cache: 'no-store'
+          })
+            .then(function (res) {
+              if (!res || !res.ok) return null
+              return res.json()
+            })
+            .then(function (j) {
+              if (!j || j.ok !== true) return false
+              try {
+                if (j.config) window.__DSH_STARTUP__ = j.config
+                if (j.template) window.__DSH_STARTUP_TEMPLATE__ = j.template
+                if (j.template2) window.__DSH_STARTUP_TEMPLATE2__ = j.template2
+                var cfg = j.config || {}
+                writeMemo(cfg)
+                if (willPlay(cfg)) raiseVeil(cfg.theme === 'dark' ? 'dark' : 'light')
+                else drop()
+              } catch (e) {
+                /* 灌不进去也不能带崩首屏 */
+              }
+              return true
+            })
+            .catch(function () {
+              return false
+            })
+            .then(function (done) {
+              if (done || gaveUp) return
+              /* 同步铺过、却一直拉不到配置：插件多半已经卸了（或出口没起来），
+                 不能让遮罩靠 9 秒兜底硬撑。 */
+              if (Date.now() - startedAt > GIVE_UP_MS) {
+                gaveUp = true
+                forgetMemo()
+                drop()
+                return
+              }
+              if (tries < MAX_TRIES) setTimeout(pull, RETRY_MS)
+            })
+        }
+        var startedAt = Date.now()
+        pull()
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

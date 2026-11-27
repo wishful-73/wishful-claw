@@ -98,11 +98,13 @@ public sealed class BrowserToolProvider : IToolProvider
 
         registry.Register(new ToolDefinitionPlaceholder(
             "BrowserEvaluate",
-            "Execute JavaScript in the page context. Use return to return a value; await is supported.",
+            "Execute JavaScript in the page context. Pass the snippet in the \"code\" parameter. " +
+            "Use return to return a value; await is supported.",
             BrowserToolSchema.CreateObjectSchema(
                 new Dictionary<string, JsonElement>
                 {
-                    ["code"] = BrowserToolSchema.CreateStringProperty("JavaScript to execute.")
+                    ["code"] = BrowserToolSchema.CreateStringProperty(
+                        "JavaScript source to run in the page. Wrap the value you want back in `return`.")
                 },
                 new[] { "code" }),
             visibleScopes: ToolVisibilityScopes.WorkRunsOnly,

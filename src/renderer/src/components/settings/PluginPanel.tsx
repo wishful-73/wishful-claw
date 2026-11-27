@@ -37,6 +37,9 @@ function PluginPanel(): React.JSX.Element {
   }, [initialized, loadChannels, loadProviders])
 
   const loading = !initialized
+  // T-167：配置里可能混进结构无效的条目（`{}`），它没有 id/type，
+  // 渲染出来只是空行，却会拿 `undefined` 当 React key。过滤掉再渲染。
+  const visibleChannels = channels.filter((c) => c && typeof c.id === 'string' && c.id)
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -50,12 +53,12 @@ function PluginPanel(): React.JSX.Element {
             <div className="flex justify-center py-8">
               <Spinner className="size-5" />
             </div>
-          ) : channels.length === 0 ? (
+          ) : visibleChannels.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border/70 px-4 py-8 text-center text-xs text-muted-foreground">
               {t('channel.list.empty')}
             </p>
           ) : (
-            channels.map((channel) => (
+            visibleChannels.map((channel) => (
               <ChannelCollapsible
                 key={channel.id}
                 channel={channel}

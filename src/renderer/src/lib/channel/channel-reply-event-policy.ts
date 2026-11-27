@@ -1,4 +1,4 @@
-﻿import type { AgentStreamEvent } from '../../../../shared/agent-stream-protocol'
+import type { AgentStreamEvent } from '../../../../shared/agent-stream-protocol'
 
 /**
  * Channel replies expose only assistant output and terminal error feedback.

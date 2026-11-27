@@ -1,4 +1,4 @@
-﻿// Compress win-unpacked/ to a zip archive.
+// Compress win-unpacked/ to a zip archive.
 // Uses adm-zip (already a project dependency) to avoid Defender locking
 // with PowerShell's Compress-Archive.
 import { readFileSync, statSync, readdirSync } from 'node:fs'

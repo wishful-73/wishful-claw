@@ -18,7 +18,7 @@ export const V0225_ATOM_HTML = `<h2>v0.2.25 · 微信渠道全局会话闭环</h
 <li>C# solution：0 警告、0 错误</li>
 </ul>
 <h3>已知边界</h3>
-<p>渠道长期无人值守的权限边界仍记录在后续迭代中，详见 <code>docs/reviews/review-13-iter25-release-prep.md</code>。</p>`
+<p>渠道长期无人值守的权限边界仍记录在后续迭代中，详见 <code>docs/archive/main-repo/reviews/review-13-iter25-release-prep.md</code>。</p>`
 
 export const V0225_MARKDOWN = `## v0.2.25 · 微信渠道全局会话闭环
 
@@ -32,7 +32,7 @@ export const V0225_MARKDOWN = `## v0.2.25 · 微信渠道全局会话闭环
 1. TypeScript web/node/root 三套配置：通过
 2. C# solution：0 警告、0 错误
 
-详见 \`docs/reviews/review-13-iter25-release-prep.md\`。
+详见 \`docs/archive/main-repo/reviews/review-13-iter25-release-prep.md\`。
 完整说明见 [仓库 Release 页面](https://github.com/wishful-73/wishful-claw/releases/tag/v0.2.25)。`
 
 export const PLAIN_TEXT_NOTES = `v0.2.25 修复了若干渠道会话问题。

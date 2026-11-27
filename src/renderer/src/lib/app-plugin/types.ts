@@ -8,7 +8,6 @@
 export const IMAGE_PLUGIN_ID = 'image' as const
 export const BROWSER_PLUGIN_ID = 'browser' as const
 export const DESKTOP_CONTROL_PLUGIN_ID = 'desktop-control' as const
-export const CODEGRAPH_PLUGIN_ID = 'codegraph' as const
 
 export const IMAGE_GENERATE_TOOL_NAME = 'ImageGenerate' as const
 export const BROWSER_NAVIGATE_TOOL_NAME = 'BrowserNavigate' as const
@@ -40,7 +39,6 @@ export type AppPluginId =
   | typeof IMAGE_PLUGIN_ID
   | typeof BROWSER_PLUGIN_ID
   | typeof DESKTOP_CONTROL_PLUGIN_ID
-  | typeof CODEGRAPH_PLUGIN_ID
 export type AppPluginToolName =
   | typeof IMAGE_GENERATE_TOOL_NAME
   | typeof BROWSER_NAVIGATE_TOOL_NAME
@@ -67,8 +65,6 @@ export interface AppPluginDescriptor {
   builtin: true
   toolNames: AppPluginToolName[]
   requiresModelConfig: boolean
-  // Optional readiness gate for plugins whose assets are not part of the app bundle.
-  requiresDownload?: boolean
   hidden?: boolean
 }
 
@@ -117,18 +113,5 @@ export const APP_PLUGIN_DESCRIPTORS: AppPluginDescriptor[] = [
     ],
     requiresModelConfig: false,
     hidden: true
-  },
-  {
-    id: CODEGRAPH_PLUGIN_ID,
-    builtin: true,
-    // 代码图谱的工具由引擎自己的 MCP server 暴露（`mcp-tool:builtin-codegraph/<name>`），
-    // 不归 app-plugin 门面管，所以这里没有可列的固定工具名。以前写死的
-    // `codegraph_explore` 在 S-303 之后已不存在，界面会把一个死名字当工具展示出来。
-    toolNames: [],
-    requiresModelConfig: false,
-    // 方案 B（2026-11-03）：引擎与语言包合成一个包，不随安装包发布，首次使用按需下载。
-    // 必须为 true——否则 getPluginState 永远判成 ready，界面不提示「需要下载」，
-    // 用户根本找不到安装入口。
-    requiresDownload: true
   }
 ]

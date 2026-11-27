@@ -36,7 +36,7 @@ public sealed class GlobTool : IToolExecutor
 
     private const int DefaultLimit = 100;
 
-    private const int MaxResultChars = 64 * 1024;
+    private const int MaxResultBytes = 28 * 1024;
 
 
 
@@ -109,10 +109,19 @@ public sealed class GlobTool : IToolExecutor
             var results = new List<string>();
 
             var limit = GetInt(input, "limit", DefaultLimit);
+            if (limit < 1)
+            {
+                // T-350：0 会让第一次循环就 break，然后回「No files found」—— 目录里明明有文件。
+                return Task.FromResult(new ToolResult(
+                    $"limit must be at least 1 (got {limit}). Omit it to use the default {DefaultLimit}.",
+                    true));
+            }
 
             var excludeDirs = SearchFilter.ParseExcludeDirs(input);
 
-            var totalChars = 0;
+            var totalBytes = 0;
+            var truncatedByLimit = false;
+            var truncatedByChars = false;
 
 
 
@@ -123,7 +132,7 @@ public sealed class GlobTool : IToolExecutor
                 if (results.Count >= limit)
 
                 {
-
+                    truncatedByLimit = true;
                     break;
 
                 }
@@ -132,10 +141,13 @@ public sealed class GlobTool : IToolExecutor
 
                 var relativePath = Path.GetRelativePath(root, file);
 
-                if (totalChars + relativePath.Length > MaxResultChars)
+                var pathBytes = Encoding.UTF8.GetByteCount(relativePath);
+
+                if (totalBytes + pathBytes > MaxResultBytes)
 
                 {
-
+                    // T-350：与 Grep 同病 —— 默默 break，模型以为就这么多文件。
+                    truncatedByChars = true;
                     break;
 
                 }
@@ -144,7 +156,7 @@ public sealed class GlobTool : IToolExecutor
 
                 results.Add(relativePath);
 
-                totalChars += relativePath.Length + 1;
+                totalBytes += pathBytes + 1;
 
             }
 
@@ -176,6 +188,18 @@ public sealed class GlobTool : IToolExecutor
 
                 builder.Append(path);
 
+            }
+
+            // T-350：截断了就说出来。
+            if (truncatedByLimit)
+            {
+                builder.Append($"\n... (showing first {results.Count} files; there are more — " +
+                    "narrow the pattern or pass a deeper path)");
+            }
+            else if (truncatedByChars)
+            {
+                builder.Append($"\n... (output truncated at {MaxResultBytes / 1024} KB; there are more files — " +
+                    "narrow the pattern)");
             }
 
 

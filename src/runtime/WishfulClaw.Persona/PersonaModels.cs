@@ -1,4 +1,4 @@
-﻿namespace WishfulClaw.Persona;
+namespace WishfulClaw.Persona;
 
 /// <summary>
 /// Layout constants for persona files.

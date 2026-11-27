@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
@@ -7,7 +7,7 @@ namespace WishfulClaw.Infrastructure.Db;
 
 /// <summary>
 /// Worker endpoints for session compaction snapshots
-/// (docs/plans/iter-v2-23/snapshot-contract.md).
+/// (docs/archive/main-repo/plans/iter-v2-23/snapshot-contract.md).
 /// Each session points to one current immutable snapshot revision. The restore increment is
 /// every message created after the snapshot row's commit timestamp; through_created_at and
 /// through_sort_order are still persisted but act only as diagnostics for the covered boundary.

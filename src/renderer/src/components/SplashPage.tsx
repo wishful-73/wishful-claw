@@ -28,7 +28,7 @@ export function SplashPage(): React.JSX.Element {
   // Brief loading state while transitioning to main
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex h-10 shrink-0 items-center justify-between border-b bg-background/90 backdrop-blur">
+      <header className="flex h-10 shrink-0 items-center justify-between bg-background/90 backdrop-blur">
         <div className="flex items-center px-3">
           <div className="text-sm font-semibold text-foreground">Wishful Claw</div>
         </div>

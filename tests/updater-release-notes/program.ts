@@ -243,7 +243,7 @@ check('v0.2.25 Atom HTML renders as elements, not as escaped tag text', () => {
   assert.ok(!markup.includes('&lt;h2&gt;'), 'literal <h2> tag text must not be shown')
   assert.ok(!markup.includes('&lt;li&gt;'), 'literal <li> tag text must not be shown')
   assert.ok(markup.includes('微信渠道全局会话闭环'), markup)
-  assert.ok(markup.includes('docs/reviews/review-13-iter25-release-prep.md'), markup)
+  assert.ok(markup.includes('docs/archive/main-repo/reviews/review-13-iter25-release-prep.md'), markup)
 })
 
 check('v0.2.25 Markdown renders headings, both list kinds and a safe link', () => {

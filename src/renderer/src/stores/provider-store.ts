@@ -19,11 +19,10 @@ import {
   mergeManagedModelMissingFields,
   normalizeModelKey
 } from './managed-models'
-import {
-  isProviderUsable,
-  pickActiveProvider,
-  pickDefaultModel
-} from './provider-materialization'
+// T-260（主仓 S-359）：挑选判据一律走 provider-materialization.ts 的纯函数。
+// 该文件不 import 任何 store，所以这里不会形成环。
+import { pickActiveProvider, pickDefaultModel } from './provider-materialization'
+import { mergePluginProviders } from './provider-plugin-directory'
 
 export const useProviderStore = create<ProviderState>()(
   persist(
@@ -41,12 +40,16 @@ export const useProviderStore = create<ProviderState>()(
 
       getActiveProvider: () => {
         const { providers, activeProviderId } = get()
-        // S-359：只有「已启用 + 有凭据」的一家才算 active。指向停用记录时回落，
-        // 和启动迁移（`resolveActiveProvider`）保持同一判据。
-        if (activeProviderId) {
-          const found = providers.find((p) => p.id === activeProviderId)
-          if (found && isProviderUsable(found)) return found
-        }
+        if (!activeProviderId) return providers[0] ?? null
+        const found = providers.find((p) => p.id === activeProviderId)
+        if (found) return found
+        // S-318：activeProviderId 可能指向已被剔除的记录（preset 在公开面移除）。
+        // 直接返回 null 会让所有 inherit 会话连消息都发不出去，所以落一手。
+        //
+        // T-260（主仓 S-359）：兜底必须走 `pickActiveProvider`（已启用 + 能认证 +
+        // 有启用模型）。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
+        // 会把未启用的 ollama 当成兜底。返回 null 是可接受的 —— 输入框横幅会引导
+        // 用户去配置，比「静默选中一家用不了的」好。
         return pickActiveProvider(providers)
       },
 
@@ -84,17 +87,26 @@ export const useProviderStore = create<ProviderState>()(
             }
           }
           const providers = state.providers.filter((p) => p.id !== id)
-          // S-359：删掉的就是当前激活项时，只能换成另一家「已启用 + 有凭据」的。
-          // 旧写法先塞 `providers[0]`、再用「免 key 或有 key」覆盖，两处都不看 enabled，
-          // 会落到一个停用的服务商上。一家都没有就置空，由输入框横幅引导配置。
           let activeProviderId =
             state.activeProviderId === id
-              ? (pickActiveProvider(providers)?.id ?? null)
+              ? (providers[0]?.id ?? null)
               : state.activeProviderId
+          // Bug fix: when the deleted provider was active, fall back to an
+          // auth-ready provider first so the composer doesn't show a stale
+          // "no API key" banner while a fully configured provider exists.
+          //
+          // T-260（主仓 S-359）：判据收敛到 `pickActiveProvider` —— 已启用 + 能认证
+          // + 有启用模型。旧的 `requiresApiKey === false || !!apiKey` 不看 `enabled`，
+          // 删掉激活项后会落到一家用户根本没启用的服务商上。
+          if (state.activeProviderId === id && providers.length > 0) {
+            const usable = pickActiveProvider(providers)
+            if (usable) activeProviderId = usable.id
+          }
           // Keep activeModelId valid for the new active provider.
           let activeModelId = state.activeModelId
           const nextActive = providers.find((p) => p.id === activeProviderId)
-          if (nextActive && !nextActive.models.some((m) => m.id === activeModelId)) {
+          if (nextActive && !nextActive.models.some((m) => m.id === activeModelId && m.enabled)) {
+            // T-260：同样只从已启用模型里挑，不再有 `models[0]` 兜底。
             activeModelId = pickDefaultModel(nextActive)?.id ?? ''
           }
           return { providers, activeProviderId, activeModelId }
@@ -104,6 +116,11 @@ export const useProviderStore = create<ProviderState>()(
       setActiveProvider: (id) => set({ activeProviderId: id }),
 
       setActiveModel: (modelId) => set({ activeModelId: modelId }),
+
+      // T-498 刀 2c：插件投影整批重建。旧投影先摘掉再放新的，插件卸载/停用后
+      // 目录里没有它，记录就该消失 —— 不能因为「上次见过」留一条点不动的死条目。
+      syncPluginProviders: (directory) =>
+        set((state) => ({ providers: mergePluginProviders(state.providers, directory) })),
 
       setActiveFastProvider: (id) => set({ activeFastProviderId: id }),
 
@@ -389,7 +406,13 @@ export function isProviderAuthReady(provider: AIProvider | null | undefined): bo
   if (authMode === 'apiKey') {
     return provider.requiresApiKey === false || provider.apiKey.trim().length > 0
   }
-  // S-318：OAuth 授权链已整体下线，只剩 apiKey / channel 两种模式；
+  // S-229: 投影补上 `authMode` 之后，OAuth 服务商才会真的带着 `authMode: 'oauth'` 走这里。
+  // 判据与授权页一致：有任一账号的 accessToken 即可用。
+  // T-298：本仓恢复这条分支 —— T-213 曾跟随主仓把它改成恒 `false`，那是公开面
+  // 下线 OAuth 的配套；私有仓保留 OAuth，恒 `false` 会让登录过的服务商在模型选择器里消失。
+  if (authMode === 'oauth') {
+    return Boolean(provider.oauth?.accessToken) || (provider.oauthAccounts?.length ?? 0) > 0
+  }
   // channel 走渠道凭据，不参与模型选择判定。
   return false
 }
@@ -397,9 +420,8 @@ export function isProviderAuthReady(provider: AIProvider | null | undefined): bo
 export function isProviderAvailableForModelSelection(
   provider: AIProvider | null | undefined
 ): boolean {
-  // S-359：判据收敛到 `isProviderUsable`（enabled 硬门槛 + 有凭据），
-  // 与启动迁移、`getActiveProvider`、composer 横幅共用同一份实现。
-  return isProviderUsable(provider)
+  if (!provider?.enabled) return false
+  return isProviderAuthReady(provider)
 }
 
 export function modelSupportsBuiltinSearch(

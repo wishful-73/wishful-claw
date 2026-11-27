@@ -3,7 +3,7 @@
  *
  * 为什么要集中一份：判「这是不是视频 / 该用什么 MIME」的地方有三处 ——
  * 抽帧（`lib/tools/video-frames.ts`）、预览播放（`lib/preview/viewers/video-viewer.tsx`）、
- * 历史重放的图像守卫（`lib/agent/visual-context.ts`）。清单各写一份必然漂移，
+ * 历史重放的图像守卫（已随 T-122 删除，改由 C# 侧 `PromptBuilder` 与图像白名单负责）。清单各写一份必然漂移，
  * 漂移的表现是「能播但抽不了帧」这种一半可用，最难查。
  *
  * C# 侧（`WishfulClaw.Agent/Tools/FileTools/VideoFileProbe.cs`）有一份等价清单，

@@ -3,9 +3,9 @@
   "include": [
     "src/renderer/src/env.d.ts",
     "src/renderer/src/**/*",
-    "src/preload/*.d.ts",
     "src/shared/**/*",
-    "tests/**/*"
+    "tests/**/*",
+    "src/host/env.d.ts"
   ],
   "compilerOptions": {
     "composite": false

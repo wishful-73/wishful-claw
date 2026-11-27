@@ -2,7 +2,6 @@
 
 import type { ContentBlock, RequestDebugInfo } from '@renderer/lib/api/types'
 import type { ToolCallState, ToolCallStatus, RequestRetryState } from '@renderer/lib/agent/types'
-import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import type { ToolResultContent, TokenUsage, MessageMeta } from '@renderer/lib/api/types'
 import type { MemoryRecallInfo } from '@renderer/stores/chat-store/types'
 
@@ -27,7 +26,6 @@ export interface AssistantMessageProps {
   sessionToolUseIds?: readonly string[]
   isLastAssistantMessage?: boolean
   renderMode?: AssistantRenderMode
-  orchestrationRun?: OrchestrationRun | null
   hiddenToolUseIds?: Set<string>
   requestRetryState?: RequestRetryState | null
   requestDebugInfo?: RequestDebugInfo

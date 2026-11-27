@@ -18,6 +18,7 @@ import {
   SelectValue
 } from '@renderer/components/ui/select'
 import { useChatStore } from '@renderer/stores/chat-store'
+import { buildSessionTitlesSignature, selectSessionTitles } from './dispatch-targets'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useTaskBoardStore } from '@renderer/stores/task-board-store'
 import {
@@ -44,7 +45,10 @@ const CANCELLABLE = new Set(['pending', 'sent', 'acknowledged', 'in_progress', '
 export function TaskDetailPane({ task, onEdit, onDispatch, onChanged }: TaskDetailPaneProps): React.JSX.Element {
   const { t } = useTranslation('taskboard')
   const projects = useChatStore((s) => s.projects)
-  const sessions = useChatStore((s) => s.sessions)
+  // T-003：原来订阅整个 `s.sessions`，流式每帧换引用 ⇒ 本面板每帧重渲，
+  // 且 `sessionLabel` 的 useCallback 身份每帧变（连带下游 props 全变）。
+  // 改成只订阅「id + title 签名」，签名不变就不叫醒（同 S-247 / S-297 口径）。
+  const sessionTitlesSignature = useChatStore((s) => buildSessionTitlesSignature(s.sessions))
   const navigateToSession = useUIStore((s) => s.navigateToSession)
 
   const dispatches = useTaskBoardStore((s) => s.dispatches)
@@ -56,14 +60,19 @@ export function TaskDetailPane({ task, onEdit, onDispatch, onChanged }: TaskDeta
 
   const tags = useMemo(() => parseTags(task.tags), [task.tags])
 
+  // 真有渲染需求时才展开：`getState()` 取值，依赖签名而不是数组引用。
+  const sessionTitles = useMemo<Map<string, string>>(() => {
+    const state = useChatStore.getState()
+    return selectSessionTitles(state.sessions)
+  }, [sessionTitlesSignature])
+
   const sessionLabel = useCallback(
     (sessionId: string, projectId: string | null): string => {
-      const session = sessions.find((s) => s.id === sessionId)
+      const sessionTitle = sessionTitles.get(sessionId) ?? t('detail.sessionMissing')
       const project = projects.find((p) => p.id === projectId)
-      const sessionTitle = session?.title ?? t('detail.sessionMissing')
       return project ? `${project.name} / ${sessionTitle}` : sessionTitle
     },
-    [sessions, projects, t]
+    [sessionTitles, projects, t]
   )
 
   const handleStatusChange = useCallback(
@@ -228,7 +237,7 @@ export function TaskDetailPane({ task, onEdit, onDispatch, onChanged }: TaskDeta
         ) : (
           <div className="flex flex-col gap-2">
             {dispatches.map((dispatch) => {
-              const targetSessionExists = sessions.some((session) => session.id === dispatch.session_id)
+              const targetSessionExists = sessionTitles.has(dispatch.session_id)
               return (
               <div key={dispatch.id} className="rounded-lg border border-border/60 p-3">
                 <div className="flex flex-wrap items-center gap-2">

@@ -8,9 +8,9 @@
 /*
  * 「一次工具调用属于哪一类、该不该给用户看」—— 从 execution-outline.ts 拆出来的。
  *
- * 拆的理由很实在：构建 run 的算法和这些分类判据是两件事，混在一起主文件已经贴着
- * 500 行硬线（AGENTS.md §大文件拆分），S-315 加两行就顶过去了。分类判据本身很少改，
- * 算法那块才常动 —— 分开之后各改各的，不用每次都在两百行常量表里找落点。
+ * 拆的理由与主仓一致：构建 run 的算法和这些分类判据是两件事，混在一起主文件会顶着
+ * 500 行硬线（AGENTS.md §大文件拆分）。分类判据本身很少改，算法那块才常动 ——
+ * 分开之后各改各的，不用每次都在两百行常量表里找落点。
  *
  * 类型仍留在 execution-outline.ts，这里只做 type-only import，运行时不会形成循环依赖。
  */
@@ -18,8 +18,10 @@
 import type { ToolResultContent } from '@renderer/lib/api/types'
 import type { ToolCallState, ToolCallStatus } from '@renderer/lib/agent/types'
 import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
-import { TEAM_TOOL_NAMES } from '@renderer/lib/agent/teams/register'
-import { IMAGE_GENERATE_TOOL_NAME, DESKTOP_SCREENSHOT_TOOL_NAME } from '@renderer/lib/app-plugin/types'
+import {
+  IMAGE_GENERATE_TOOL_NAME,
+  DESKTOP_SCREENSHOT_TOOL_NAME
+} from '@renderer/lib/app-plugin/types'
 import { isBrowserToolName } from '@renderer/lib/app-plugin/browser-tool-names'
 import { isDesktopControlToolName } from '@renderer/lib/app-plugin/desktop-routing'
 import { isMcpTool } from '@renderer/lib/mcp/mcp-tools'
@@ -35,17 +37,26 @@ import type {
 
 const COMMAND_TOOL_NAMES = new Set(['Bash', 'Shell', 'PowerShell'])
 const HIDDEN_TOOL_NAMES = new Set([
-  'TodoTaskCreate', 'TodoTaskGet', 'TodoTaskUpdate', 'TodoTaskList',
+  'TodoTaskCreate',
+  'TodoTaskGet',
+  'TodoTaskUpdate',
+  'TodoTaskList',
   // Legacy names for old persisted transcripts.
-  'TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList',
+  'TaskCreate',
+  'TaskGet',
+  'TaskUpdate',
+  'TaskList',
   // Plan step tracking is internal -- not user-facing
   'UpdatePlanStep',
   // Memory tools are internal agent operations — not user-facing
-  'memory_hot_read', 'memory_hot_write',
-  'memory_append', 'memory_update', 'memory_search',
+  'memory_hot_read',
+  'memory_hot_write',
+  'memory_append',
+  'memory_update',
+  'memory_search',
   // Capability proxy: successfully resolved calls are re-emitted with the real
   // tool name; an unresolved use_capability card is noise, so hide it.
-  'use_capability',
+  'use_capability'
 ])
 const ORDINARY_CONTEXT_TOOL_NAMES = new Set([
   'Read',
@@ -54,7 +65,7 @@ const ORDINARY_CONTEXT_TOOL_NAMES = new Set([
   'LS',
   'WebFetch',
   'WebSearch',
-  'BrowserSearch',
+  'BrowserSearch'
 ])
 const FILE_CHANGE_TOOL_NAMES = new Set(['Write', 'Edit', 'Delete', 'NotebookEdit', 'SavePlan'])
 export const INTERACTIVE_TOOL_NAMES = new Set([
@@ -105,7 +116,7 @@ export function outputAsString(output: ToolResultContent | undefined): string | 
  *    （`{"exitCode":0,…}`），摘要要从里面取退出码和错误，短路等于丢信息。
  *
  * 判据刻意廉价、**不做 JSON.parse**：`inputSummary` 挂在渲染热路径上
- * （`ToolCallGroup` / `ToolCallCard` / 本文件三处都调），6 MB 串 parse 一次 30~60 ms。
+ * （`ToolCallCard` / 本文件两处都调），6 MB 串 parse 一次 30~60 ms。
  * 只用「长度 + 开头两字符 + 是否含 `"base64"`」三个零成本判断。
  *
  * ⚠️ 这条判据对**现有分支没有可观察效果**（读 output 的三个分支：桌面截图豁免、
@@ -196,7 +207,7 @@ export function getToolCategory(options: {
   if (isBrowserToolName(name)) return 'browser'
   if (isDesktopControlToolName(name)) return 'desktop'
   if (INTERACTIVE_TOOL_NAMES.has(name)) return 'interactive'
-  if (name === TASK_TOOL_NAME || TEAM_TOOL_NAMES.has(name)) return 'orchestration'
+  if (name === TASK_TOOL_NAME) return 'orchestration'
   if (name === IMAGE_GENERATE_TOOL_NAME || name === 'visualize_show_widget') return 'visual'
   if (name === 'Skill') return 'skill'
 

@@ -242,9 +242,8 @@ export function SubAgentExecutionDetail({
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const resolvedSessionId = sessionId ?? activeSessionId
 
-  // 按需直读 store 字段，不走 selectSessionScopedAgentState：这里靠 toolUseId 全局
-  // 唯一直接取单条，那个选择器返回的是整份按会话分组的派生结果，用它得先造一遍
-  // 再从中挑一条，白费。S-342 已把它实装，这不是桩。
+  // 按 toolUseId 直查 store：这里是「拿单条 sub-agent 的详情」，
+  // 而 selectSessionScopedAgentState 是「按会话过滤整组」。用它反而要再扫一遍。
   const agentDetail = useAgentStore(
     useShallow((s) => {
       const agent =

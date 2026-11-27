@@ -77,6 +77,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       return { tasksBySession: nextTasksBySession }
     })
     dbCreateTask(newTask, sortOrder)
+    if (newTask.sessionId) {
+          }
     if (!isAgentRuntimeSyncSuppressed()) {
       emitAgentRuntimeSync({ kind: 'task_add', task: newTask })
     }
@@ -134,6 +136,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     // Persist even when task is currently off-screen (another active session).
     if (updatedTask) {
       dbUpdateTask(id, buildDbPatch(patch, now))
+      if (updatedTask.sessionId) {
+              }
       if (!isAgentRuntimeSyncSuppressed()) {
         emitAgentRuntimeSync({ kind: 'task_update', id, patch })
       }
@@ -142,6 +146,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   },
 
   deleteTask: (id) => {
+    const existingTask = get().getTask(id)
     let deleted = false
 
     set((state) => {
@@ -176,6 +181,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
     if (!deleted) return false
     dbDeleteTask(id)
+    if (existingTask?.sessionId) {
+          }
     if (!isAgentRuntimeSyncSuppressed()) {
       emitAgentRuntimeSync({ kind: 'task_delete', id })
     }
@@ -238,7 +245,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       }
     })
     dbDeleteTasksBySession(sessionId)
-    if (!isAgentRuntimeSyncSuppressed()) {
+        if (!isAgentRuntimeSyncSuppressed()) {
       emitAgentRuntimeSync({ kind: 'task_delete_session', sessionId })
     }
   },

@@ -12,7 +12,8 @@ import type { FileAwareEditorHandle } from '../file-aware-editor-utils'
 import type { EditorDocumentNode, SelectedFileItem } from '@renderer/lib/select-file-editor'
 import { OptimizationDialog } from './optimization-dialog'
 import { ComposerFlyovers } from './composer-flyovers'
-import type { FileSearchItem, SlashSuggestionItem } from './types'
+import type { FileMenuRow } from './use-file-search'
+import type { SlashSuggestionItem } from './types'
 import type { OptimizationOption } from './use-prompt-optimizer'
 
 export interface ComposerEditorAreaProps {
@@ -73,7 +74,10 @@ export interface ComposerEditorAreaProps {
   // File search flyover
   fileMenuOpen: boolean
   fileSearchLoading: boolean
-  fileSearchResults: FileSearchItem[]
+  /** T-398 刀 D：`@` 菜单统一行表（文件 + 插件候选）。 */
+  fileMenuRows: FileMenuRow[]
+  applyFileMenuRow: (row: FileMenuRow | undefined) => void
+  atTriggerTimedOut: string[]
   selectedFileSearchIndex: number
   setSelectedFileSearchIndex: React.Dispatch<React.SetStateAction<number>>
   flyoutPointerRef: React.MutableRefObject<{ x: number; y: number } | null>
@@ -90,6 +94,8 @@ export interface ComposerEditorAreaProps {
   setSelectedSlashIndex: React.Dispatch<React.SetStateAction<number>>
   slashListRef: React.RefObject<HTMLDivElement | null>
   applySlashSuggestion: (item: import('./types').SlashSuggestionItem) => void
+  /** T-398：这次没收回来的插件源（超时），弹层拿来给一句提示。 */
+  slashTriggerTimedOut?: string[]
 }
 
 export function ComposerEditorArea(props: ComposerEditorAreaProps) {
@@ -195,7 +201,9 @@ export function ComposerEditorArea(props: ComposerEditorAreaProps) {
           <ComposerFlyovers
             fileMenuOpen={props.fileMenuOpen}
             fileSearchLoading={props.fileSearchLoading}
-            fileSearchResults={props.fileSearchResults}
+            fileMenuRows={props.fileMenuRows}
+            applyFileMenuRow={props.applyFileMenuRow}
+            atTriggerTimedOut={props.atTriggerTimedOut}
             selectedFileSearchIndex={props.selectedFileSearchIndex}
             setSelectedFileSearchIndex={props.setSelectedFileSearchIndex}
             flyoutPointerRef={props.flyoutPointerRef}
@@ -210,6 +218,7 @@ export function ComposerEditorArea(props: ComposerEditorAreaProps) {
             setSelectedSlashIndex={props.setSelectedSlashIndex}
             slashListRef={props.slashListRef}
             applySlashSuggestion={props.applySlashSuggestion}
+            slashTriggerTimedOut={props.slashTriggerTimedOut}
           />
         </div>
       </div>

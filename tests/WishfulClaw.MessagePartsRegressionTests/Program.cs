@@ -1,9 +1,5 @@
-// 超标待拆分（2026-11-06，行数以实际为准，AGENTS.md §大文件拆分 第 7 条）。
-// 拆分方向：按 suite 拆到同目录 `parts/`（零迁移建表 / 老格式原样写回 / 新格式块结构 / seq 稳定性），
-// 本文件只留顺序执行与汇总输出。
-// 未拆原因：同 DispatchRouterRegressionTests —— 共用临时库与 SQLite 连接夹具，
-// 拆开要把连接建立/清理顺序复制到每个分片，出错时反而更难判断是夹具还是断言的问题。
-
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：同 `WishfulClaw.DispatchRouterRegressionTests`：`OutputType=Exe` 的 top-level statements 只允许单文件入口，拆出去的分片无法独立启动；
+// 用例之间共享同一份 message_parts 建表夹具，拆开需先抽出共享状态，代价大于收益。
 // iter-v3-4 S-285 —— 助手消息块结构拆出 message_parts。
 //
 // 钉住四件容易做错的事：

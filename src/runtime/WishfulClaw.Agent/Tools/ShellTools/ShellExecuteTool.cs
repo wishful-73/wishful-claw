@@ -152,7 +152,12 @@ public sealed partial class ShellExecuteTool : IToolExecutor
 
 
 
-        var cwd = ResolveCwd(GetString(input, "cwd"), context);
+        var (cwd, cwdError) = ResolveCwd(GetString(input, "cwd"), context);
+
+        if (cwdError is not null)
+        {
+            return new ToolResult(cwdError, IsError: true, Error: cwdError);
+        }
 
         var preferredShell = GetString(input, "shell");
 
@@ -165,6 +170,15 @@ public sealed partial class ShellExecuteTool : IToolExecutor
             MaxTimeoutMs);
 
 
+
+        // T-397 刀 A：命令进 shell 之前过一道 gate —— 允许 agent 读进程表，不允许它把自己的壳杀掉。
+        if (ShellSelfGuard.Rejection(command) is { } selfGuardRefusal)
+        {
+            return new ToolResult(
+                selfGuardRefusal,
+                IsError: true,
+                Error: "self-guard: 命令指向当前正在运行的 Wishful Claw 进程，已拒绝执行");
+        }
 
         var launch = ResolveLaunch(preferredShell);
 

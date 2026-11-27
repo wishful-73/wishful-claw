@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using WishfulClaw.Agent.Tools.FileTools;
 using WishfulClaw.Core.Tools;
 
 namespace WishfulClaw.Agent.Tools;
@@ -224,6 +225,31 @@ internal static class ToolHelpers
     /// 本方法<b>不取路径锁</b>：调用方要么经 <see cref="WriteAndFlushAsync"/>（已持锁），
     /// 要么已经在 <see cref="WithWriteGateAsync{T}"/> 里（读改写工具），锁内再取会自锁死。
     /// </summary>
+    /// <summary>
+    /// T-347：落盘后**回读磁盘字节**算 revision。
+    ///
+    /// 为什么不直接 hash 内存里的字符串：`WriteOnceAsync` 对 `.ps1`/`.bat`/`.cmd`
+    /// 会把原文件的 BOM 写回去，于是磁盘 = BOM + UTF8(content)，而
+    /// `ComputeRevision(Encoding.UTF8.GetBytes(content))` 少了那 3 个字节。
+    /// Read 与 CAS 的基准都是磁盘字节，两边一对不上，模型拿着刚拿到的 revision
+    /// 改同一文件的下一处就必报「文件被别人改了」—— 它没有。回读一次，口径就只有一份。
+    /// </summary>
+    internal static async Task<string> ReadBackRevisionAsync(string path, CancellationToken cancellationToken)
+    {
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        return FileReadTool.ComputeRevision(bytes);
+    }
+
+    /// <summary>落盘 + 返回落盘后磁盘字节的 revision，供回执原样报给模型。</summary>
+    internal static async Task<string> WriteAndReadBackRevisionAsync(
+        string path,
+        string content,
+        CancellationToken cancellationToken)
+    {
+        await WriteWithSharingRetryAsync(path, content, cancellationToken).ConfigureAwait(false);
+        return await ReadBackRevisionAsync(path, cancellationToken).ConfigureAwait(false);
+    }
+
     internal static async Task WriteWithSharingRetryAsync(
         string path,
         string content,

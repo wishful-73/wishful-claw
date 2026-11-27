@@ -1,16 +1,14 @@
 import { useTranslation } from 'react-i18next'
-import { CODEGRAPH_PLUGIN_ID, type AppPluginDescriptor } from '@renderer/lib/app-plugin/types'
+import type { AppPluginDescriptor } from '@renderer/lib/app-plugin/types'
 import { getToolStatusDescriptionKey, TOOL_ARG_LABELS } from './meta'
 
 interface ToolStatusSectionProps {
   selectedDescriptor: AppPluginDescriptor
-  selectedPluginId: string
   activeState: 'disabled' | 'checking' | 'not_ready' | 'ready'
 }
 
 export function ToolStatusSection({
   selectedDescriptor,
-  selectedPluginId,
   activeState
 }: ToolStatusSectionProps): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -22,12 +20,6 @@ export function ToolStatusSection({
         <p className="text-xs text-muted-foreground">
           {t(getToolStatusDescriptionKey(selectedDescriptor))}
         </p>
-        {selectedPluginId === CODEGRAPH_PLUGIN_ID && activeState === 'ready' ? (
-          <p className="text-xs text-emerald-600">{t('plugin.toolReadyCodeGraph')}</p>
-        ) : null}
-        {selectedPluginId === CODEGRAPH_PLUGIN_ID ? (
-          <p className="text-xs text-muted-foreground">{t('plugin.toolConstraintCodeGraph')}</p>
-        ) : null}
       </div>
       <div className="space-y-3">
         {selectedDescriptor.toolNames.map((toolName) => (

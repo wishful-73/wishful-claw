@@ -1,10 +1,11 @@
+import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, RefreshCw, Settings, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { cn } from '@renderer/lib/utils'
-import { BUILTIN_BROWSER_PARTITION, stripElectronFromUserAgent } from '@shared/browser-plugin'
+import { BUILTIN_BROWSER_PARTITION, toPlainChromeUserAgent } from '@shared/browser-plugin'
 import { FreeChatSitesDialog } from './FreeChatSitesDialog'
 import {
   closeFreeChatTab,
@@ -25,10 +26,16 @@ import {
  * 那个开关会让分区在默认 session 与独立分区之间摇摆，而两者是两套 cookie 存储，登录态会丢。
  * 登录由用户自己在页面内完成，应用只提供一个固定的浏览器目标。
  */
-export function FreeChatPage(): React.JSX.Element {
+export function FreeChatPage({ standalone = false }: { standalone?: boolean } = {}): React.JSX.Element {
   const { t } = useTranslation('layout')
   const closeFreeChatPage = useUIStore((s) => s.closeFreeChatPage)
   const sites = useSettingsStore((s) => s.freeChatSites)
+  // T-406：选项卡栏可收起 —— 那排 tab 常驻占 36px，看着像系统栏而不像内容。
+  const tabsCollapsed = useSettingsStore((s) => s.freeChatTabsCollapsed)
+  // T-406 续：收起后指针一移上那条细线就展开；**移出不收回**（收只能靠点「收起」）。
+  // 刻意不走 store —— 「我要收起」是这个偏好，展开是随手一看，不该改写它。
+  const [tabsHoverExpanded, setTabsHoverExpanded] = useState(false)
+  const showTabs = !tabsCollapsed || tabsHoverExpanded
 
   const [tabs, setTabs] = useState<FreeChatTabs>(() => {
     const availableIds = sites.map((site) => site.id)
@@ -42,14 +49,16 @@ export function FreeChatPage(): React.JSX.Element {
     if (restored.openIds.length > 0) return restored
     return availableIds[0] ? openFreeChatTab(restored, availableIds[0]) : restored
   })
-  // UA 在外壳里必须洗成普通 Chromium，否则站点会把内置浏览器认成非标准客户端并拒绝登录。
-  const [userAgent] = useState<string>(() => stripElectronFromUserAgent(navigator.userAgent))
+  // UA 必须洗成普通桌面 Chrome，否则站点会判「使用环境异常」直接拦登录。
+  // T-311：这里刻意用 toPlainChromeUserAgent 而非 stripElectronFromUserAgent ——
+  // WebView2 的 UA 带 `Edg/`，后者不带 Electron token 时会原样放行（那是给浏览器面板留的真实身份）。
+  const [userAgent] = useState<string>(() => toPlainChromeUserAgent(navigator.userAgent))
   // 站点清单的配置入口就在这一页：工具栏右侧的齿轮。
   const [sitesDialogOpen, setSitesDialogOpen] = useState(false)
 
-  const webviewsRef = useRef(new Map<string, Electron.WebviewTag>())
+  const webviewsRef = useRef(new Map<string, WebviewElement>())
   // ref 回调按站点缓存：内联箭头函数每次 render 都是新引用，会让 React 反复 detach/attach。
-  const refCallbacksRef = useRef(new Map<string, (node: Electron.WebviewTag | null) => void>())
+  const refCallbacksRef = useRef(new Map<string, (node: WebviewElement | null) => void>())
 
   const { openIds, activeId } = tabs
   const openIdSet = useMemo(() => new Set(openIds), [openIds])
@@ -76,6 +85,11 @@ export function FreeChatPage(): React.JSX.Element {
     setTabs((current) => closeFreeChatTab(current, siteId))
   }, [])
 
+  // 收起状态直接落设置（与选项卡列表同一个写入口），重开窗时不用再收一次。
+  const setTabsCollapsed = useCallback((collapsed: boolean): void => {
+    useSettingsStore.getState().updateSettings({ freeChatTabsCollapsed: collapsed })
+  }, [])
+
   const handleReload = useCallback((): void => {
     const view = webviewsRef.current.get(activeId)
     if (!view) return
@@ -86,10 +100,10 @@ export function FreeChatPage(): React.JSX.Element {
     }
   }, [activeId])
 
-  const getRefCallback = (siteId: string): ((node: Electron.WebviewTag | null) => void) => {
+  const getRefCallback = (siteId: string): ((node: WebviewElement | null) => void) => {
     const cached = refCallbacksRef.current.get(siteId)
     if (cached) return cached
-    const callback = (node: Electron.WebviewTag | null): void => {
+    const callback = (node: WebviewElement | null): void => {
       if (node) webviewsRef.current.set(siteId, node)
       else webviewsRef.current.delete(siteId)
     }
@@ -106,17 +120,40 @@ export function FreeChatPage(): React.JSX.Element {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。 */}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
+      {/* 一行：全部站点。开着的显示成选项卡（带 ×），没开的显示成按钮。无地址栏，按设计。
+          T-406：整条可收起，收起后只剩 4px 细线 —— **指针移进去就展开，移出不收回**；
+          想收回去只能点右端那颗 ^。用户：「收起只能点击收起，移入直接展开」。 */}
+      {!showTabs && (
         <button
           type="button"
-          onClick={closeFreeChatPage}
-          title={t('freeChat.close', { defaultValue: '返回' })}
-          aria-label={t('freeChat.close', { defaultValue: '返回' })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          onClick={() => {
+            setTabsCollapsed(false)
+            setTabsHoverExpanded(false)
+          }}
+          onMouseEnter={() => setTabsHoverExpanded(true)}
+          title={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
+          aria-label={t('freeChat.tabsExpand', { defaultValue: '展开站点栏' })}
+          className="group relative flex h-1 w-full shrink-0 items-center justify-center border-b bg-background"
         >
-          <ArrowLeft className="size-4" />
+          <ChevronDown className="size-2 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground" />
         </button>
+      )}
+
+      {showTabs && (
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
+        {/* standalone（T-402 独立窗口）：这扇窗自带系统关闭按钮，
+            「返回」在这里没有去处 —— 它原本的语义是「回到聊天页」。 */}
+        {!standalone && (
+          <button
+            type="button"
+            onClick={closeFreeChatPage}
+            title={t('freeChat.close', { defaultValue: '返回' })}
+            aria-label={t('freeChat.close', { defaultValue: '返回' })}
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+        )}
 
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {sites.map((site) => {
@@ -187,7 +224,21 @@ export function FreeChatPage(): React.JSX.Element {
         >
           <Settings className="size-4" />
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTabsCollapsed(true)
+            setTabsHoverExpanded(false)
+          }}
+          title={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
+          aria-label={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ChevronUp className="size-4" />
+        </button>
       </div>
+      )}
 
       <div className="relative min-h-0 flex-1 bg-background">
         {/* 每个已打开的站点一个常驻 webview；非当前的只是不绘制，不销毁。 */}
@@ -197,7 +248,7 @@ export function FreeChatPage(): React.JSX.Element {
             <webview
               key={site.id}
               {...webviewProps}
-              ref={getRefCallback(site.id) as React.Ref<Electron.WebviewTag>}
+              ref={getRefCallback(site.id) as React.Ref<WebviewElement>}
               src={site.url}
               className={cn('absolute inset-0 size-full', site.id !== activeId && 'invisible')}
             />

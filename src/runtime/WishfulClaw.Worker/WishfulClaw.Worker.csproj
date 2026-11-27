@@ -3,6 +3,24 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
+    <!--
+      T-252（2026-11-11）：产物名与主仓正式版的 worker 物理区分。
+
+      原来叫 `WishfulClaw.Worker.exe`，跟主仓**一字不差** —— 两个实例同时跑时，
+      任务管理器里两对同名 worker 完全分不出谁是谁（实测：14424 = 正式版 388 MB，
+      19424 = 本仓 dev 61 MB）。
+
+      只改**产物名**，不动项目名和命名空间 —— `WishfulClaw.*` 这套类型名是
+      port 过来的，改成本远超收益，而进程混淆只看 exe 名。
+
+      ⚠️ 改名必须同步六处，漏一处就起不来或归因歪：
+        · `src/tauri/src/brand.rs` 的 `WORKER_EXE_NAME`
+        · `src/tauri/src/worker/locate.rs`（找 exe 的路径）
+        · `src/tauri/src/memory/tree.rs`（classify 必须 worker 在前）
+        · `scripts/dev-tauri.mjs` / `scripts/build-tauri.mjs` / `scripts/publish-aot-worker.mjs`
+        · `src/tauri/tauri.conf.json` 的 bundle resources 映射
+    -->
+    <AssemblyName>wishful-claw-worker</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -18,7 +36,28 @@
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <EventSourceSupport>false</EventSourceSupport>
     <MetricsSupport>false</MetricsSupport>
+
+    <!--
+      T-034（2026-11-05）：GC 策略兜底。
+
+      背景：截图 base64（670KB~7MB）全部直接进 LOH，而 LOH 默认不压缩。实测 Tauri 壳上
+      Worker 5 分钟从 158.9MB 涨到 2053.1MB（frag=767.4MB），且之后完全不回落，
+      整树一度到 3.0GB。
+
+      1. `GCConserveMemory=5`（0~9）：让 GC 更愿意在内存压力下做完整回收/压缩。
+         取 5 是折中 —— 9 会明显吃 CPU，1 基本等于默认。
+      2. `HeapHardLimitPercent` 不设：本仓是桌面 Agent，Worker 与 Electron/WebView2
+         抢同一台机器的内存，硬上限设死会让大任务直接 OOM 崩溃。先在「更积极回收」
+         这一档解决，不行再收紧。
+
+      这两项写进 csproj 的 RuntimeHostConfigurationOption 后，会自动落进
+      `WishfulClaw.Worker.runtimeconfig.json`，对 JIT 与 AOT 两种发布都生效。
+    -->
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\WishfulClaw.Contracts\WishfulClaw.Contracts.csproj" />

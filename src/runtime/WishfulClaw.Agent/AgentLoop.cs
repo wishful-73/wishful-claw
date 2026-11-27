@@ -11,17 +11,12 @@
 // files to preserve an ordering that reads fine in one place. See AGENTS.md.
 
 using System.Text.Json;
-using WishfulClaw.Agent.Compression;
-using WishfulClaw.Agent.Images;
-using WishfulClaw.Agent.Llm;
-using WishfulClaw.Agent.Sessions;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
 using WishfulClaw.Infrastructure.Db;
 using WishfulClaw.Infrastructure.Storage;
 using WishfulClaw.Persona;
-using WishfulClaw.Agent.Executors;
 
 namespace WishfulClaw.Agent;
 
@@ -58,10 +53,10 @@ internal static partial class AgentLoop
         var provider = GetObject(parameters, "provider");
         var providerType = JsonHelpers.GetString(provider, "type") ?? string.Empty;
 
-        if (providerType is not ("openai-chat" or "anthropic" or "openai-responses"))
+        if (providerType is not ("openai-chat" or "anthropic" or "openai-responses" or "plugin-llm"))
         {
             throw new InvalidOperationException(
-                $"Provider type not supported yet: {providerType}. Supported: openai-chat, anthropic, openai-responses.");
+                $"Provider type not supported yet: {providerType}. Supported: openai-chat, anthropic, openai-responses, plugin-llm.");
         }
 
         ValidateProvider(provider);
@@ -241,17 +236,25 @@ internal static partial class AgentLoop
             // 沙箱状态进了系统提示词，就必须进 cacheKey —— 否则用户切开关后会一直命中旧提示词，
             // 提示词和实际拦截行为对不上（一边说「在沙箱里」一边放行，或反过来）。
             var sandboxEnabled = Tools.PathBoundary.IsEnabled(parameters);
+            // T-142 补完（主仓 S-313 §6.6）：热记忆是「指针」还是「全文」直接决定提示内容，
+            // 必须和 build 用的同一份判定一起进 cacheKey —— 只在一处读参数，两处各自
+            // JsonHelpers.GetBool 迟早分叉（沙箱那条就是这么踩过的）。
+            var memoryFullInjection = JsonHelpers.GetBool(parameters, "memoryFullInjection", false);
+            // T-367：扩展的 systemPrompt 片段。取不到（无插件 / 链路未就绪）就是 null，
+            // 不编空段，也不阻断主循环 —— 见 AgentRuntimeExtensionPrompts 的注释。
+            var extensionPromptSections = await AgentRuntimeExtensionPrompts.ReadAsync(context);
             var cacheKey = SystemPromptCache.ComputeKey(
                 personaId, workingFolder, language, userRules, sshConnectionId, projectId, sessionMode,
                 JsonHelpers.GetString(parameters, "pluginId"),
                 JsonHelpers.GetString(parameters, "externalChatId"),
                 sandboxEnabled,
-                // S-313 §6.6：热记忆默认只给指针，全文注入是回退口子 —— 两种模式必须分开成键。
-                JsonHelpers.GetBool(parameters, "memoryFullInjection", false));
+                memoryFullInjection,
+                extensionPromptSections);
             var builtPrompt = SystemPromptCache.GetOrBuild(cacheKey, () =>
                 PromptBuilder.Build(
                     PromptProfile.Main, provider, parameters, personaId, workingFolder, language, userRules,
-                    sandboxEnabled: sandboxEnabled));
+                    sandboxEnabled: sandboxEnabled,
+                    extensionPromptSections: extensionPromptSections));
             provider = InjectSystemPrompt(provider, builtPrompt);
             WorkerLog.Info($"persona system prompt (cached) id={personaId} length={builtPrompt.Length}");
         }
@@ -853,6 +856,13 @@ internal static partial class AgentLoop
         // 仍然只动临时副本：切回会话后用户看到的原始结果还在。
         wireConversation = InjectProviderRejectionNotice(state, wireConversation);
 
+        if (providerType == "plugin-llm")
+        {
+            // T-498 刀 2b：插件提供的模型没有 apiKey（凭据在插件自己的设置里）。
+            return await PluginLlmProvider.ExecuteTurnAsync(
+                parameters, provider, wireConversation, toolDefs, state, context);
+        }
+
         if (providerType == "anthropic")
         {
             return await AnthropicMessagesProvider.ExecuteTurnAsync(
@@ -874,6 +884,18 @@ internal static partial class AgentLoop
 
     private static void ValidateProvider(JsonElement provider)
     {
+        if (string.Equals(JsonHelpers.GetString(provider, "type"), "plugin-llm", StringComparison.Ordinal))
+        {
+            // 插件模型的凭据在插件自己的设置里，宿主侧只有 provider/model —— 强要 apiKey 会把
+            // 一个配置完好的插件模型拦在门口。
+            if (string.IsNullOrWhiteSpace(JsonHelpers.GetString(provider, "model")))
+            {
+                throw new InvalidOperationException("Plugin provider requires model.");
+            }
+
+            return;
+        }
+
         var apiKey = JsonHelpers.GetString(provider, "apiKey") ?? string.Empty;
         var model = JsonHelpers.GetString(provider, "model") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(apiKey))

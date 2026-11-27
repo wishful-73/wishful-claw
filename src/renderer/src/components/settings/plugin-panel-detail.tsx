@@ -162,7 +162,8 @@ export function ChannelCollapsible({
 
   // Check if channel has been configured with required credentials
   const isConfigured = (() => {
-    const cfg = channel.config as Record<string, string>
+    // T-167：同一条脏记录也可能没有 config，`cfg.appId` 会抛在 `in`/读取上。
+    const cfg = (channel.config ?? {}) as Record<string, string>
     switch (channel.type) {
       case 'feishu-bot':
         return !!(cfg.appId && cfg.appSecret)
@@ -209,7 +210,13 @@ export function ChannelCollapsible({
           )}
         />
         <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/60 text-[11px] font-semibold">
-          {descriptor?.displayName?.charAt(0) ?? channel.name.charAt(0)}
+          {/*
+            T-167：原来是 `descriptor?.displayName?.charAt(0) ?? channel.name.charAt(0)`。
+            配置里混进一条 `{}`（type/name 都没有）时，右半边直接抛
+            `Cannot read properties of undefined (reading 'charAt')`，整个设置页进 ErrorBoundary。
+            首字母是装饰，不该有让页面崩掉的能力 —— 取不到就给个占位符。
+          */}
+          {descriptor?.displayName?.charAt(0) ?? channel.name?.charAt(0) ?? channel.type?.charAt(0) ?? '?'}
         </span>
         <span className="shrink-0 text-sm font-medium text-foreground">{channel.name}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">

@@ -200,13 +200,19 @@ public sealed class FileListTool : IToolExecutor
 
             {
 
-                builder.Append($"\n... and more (showing first {MaxItems} entries)");
+                builder.Append($"\n... ({MaxItems} entries shown; the directory has more — list a subdirectory to narrow)");
 
             }
 
 
 
-            return Task.FromResult(new ToolResult(builder.ToString()));
+            return Task.FromResult(new ToolResult(builder.Length == 0
+
+                // T-351：空目录回空字符串，模型分不清「目录是空的」和「输出被吞了」。
+
+                ? "(empty directory — no files or subdirectories)"
+
+                : builder.ToString()));
 
         }
 

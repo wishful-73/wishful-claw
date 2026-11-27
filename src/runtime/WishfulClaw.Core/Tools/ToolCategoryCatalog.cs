@@ -58,6 +58,9 @@ public static class ToolCategoryCatalog
         new("skill", 130, "invoke an installed skill"),
         new("skill-management", 140, "list and manage installed skills"),
         new("plugin", 150, "send and reply to messages through app plugins"),
+        // T-481：装插件这件事与「用聊天插件」无关 —— 它是宿主自己的动作，单独一类，
+        // 让它在 use_capability 清单里能被认出来。
+        new("extension", 155, "install dsh plugins from a local folder"),
         new("notebook", 160, "edit Jupyter notebook cells"),
         new("code-compatible", 170, "aliases matching other agents' tool names"),
 
@@ -68,7 +71,6 @@ public static class ToolCategoryCatalog
         new("desktop", 210, "screenshot and click on the local desktop"),
 
         // Session orchestration and automation.
-        new("team", 220, "create and inspect teams of named agents"),
         new("global-task", 230, "create, list and update workspace-wide tasks"),
         new("global-dispatch-reply", 240, "report back to a global dispatch that started this run"),
         new("goal", 250, "create, pause, resume and inspect long-running goals"),

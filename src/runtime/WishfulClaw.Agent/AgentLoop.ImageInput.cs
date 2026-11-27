@@ -1,7 +1,5 @@
 using System.Text.Json;
-using WishfulClaw.Agent.Images;
 using WishfulClaw.Core.Protocol;
-using WishfulClaw.Agent.Executors;
 
 namespace WishfulClaw.Agent;
 
@@ -15,7 +13,7 @@ namespace WishfulClaw.Agent;
 ///
 /// 档 2 把判断权交回上游：
 /// <list type="number">
-/// <item>一律带图发出（<c>FileReadTool</c> / <c>visual-context.ts</c> 已摘掉拦截）；</item>
+/// <item>一律带图发出（<c>FileReadTool</c> 已摘掉拦截）；</item>
 /// <item>上游回「不吃图像输入」→ <see cref="ImageInputErrors"/> 认出来 → 剥图重发；</item>
 /// <item>剥完还失败、或认不出是图像问题 → 正常报错，不静默吞。</item>
 /// </list>

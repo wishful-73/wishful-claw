@@ -114,14 +114,21 @@ public sealed class GlobalTaskToolsProvider : IToolProvider
         registry.Register(new ToolDefinitionPlaceholder(
             "list_global_dispatches",
             "List your dispatch records (messages / work requests sent to project sessions) with their " +
-            "status, latest explicit reply and failure reason. Filter by task, session or project.",
+            "status, latest explicit reply and failure reason. Filter by task, session or project. " +
+            "Returns one page (default 50, max 500) plus `total`, so it can never blow up the context: " +
+            "page with `offset` when `total` is larger than what you got back. Pass `limit: 0` only " +
+            "when you really need every row unfiltered (legacy shape, no `total`).",
             ToolSchemaBuilder.Object(
                 new Dictionary<string, System.Text.Json.JsonElement>
                 {
                     ["globalTaskId"] = ToolSchemaBuilder.String("Optional global task id filter."),
                     ["sessionId"] = ToolSchemaBuilder.String("Optional target session id filter."),
                     ["projectId"] = ToolSchemaBuilder.String("Optional target project id filter."),
-                    ["status"] = ToolSchemaBuilder.String("Optional dispatch status filter.")
+                    ["status"] = ToolSchemaBuilder.String("Optional dispatch status filter."),
+                    ["limit"] = ToolSchemaBuilder.Integer(
+                        "Page size. Defaults to 50, capped at 500. `0` returns every row as a plain array (legacy shape)."),
+                    ["offset"] = ToolSchemaBuilder.Integer(
+                        "Rows to skip before this page. Only used together with a positive `limit`.")
                 },
                 []),
                 availableModes: new[] { "global" },
@@ -169,10 +176,34 @@ public sealed class GlobalTaskToolsProvider : IToolProvider
                             ["latestReport"] = ToolSchemaBuilder.String(
                                 "Summary of the target session's latest explicit reply."),
                             ["error"] = ToolSchemaBuilder.String("Failure reason when the delivery or work failed."),
+                            ["artifacts"] = ToolSchemaBuilder.String(
+                                "What this dispatch produced, as a JSON array string — e.g. " +
+                                "[{\"kind\":\"commit\",\"value\":\"abc1234\"},{\"kind\":\"file\",\"value\":\".wishful-claw/notes/x.md\"}," +
+                                "{\"kind\":\"finding\",\"value\":\"…\"}]. null clears it. Do not invent entries: " +
+                                "only write what the target session actually reported."),
                             ["completedAt"] = ToolSchemaBuilder.Number("Completion timestamp (unix milliseconds).")
                         })
                 },
                 ["dispatchId", "patch"]),
+                availableModes: new[] { "global" },
+                visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
+
+        // get_project_status: T-454 刀 3 —— one read that answers "这个项目现在到哪一步了"
+        registry.Register(new ToolDefinitionPlaceholder(
+            "get_project_status",
+            "Read the current status of a project as one aggregate: `stage` (the global task it is " +
+            "working on now, or the last one finished), `progress.done` / `progress.total` counted over " +
+            "its dispatch records, `last_commit` (the newest commit reported in a dispatch's artifacts), " +
+            "and `active_dispatches` (the ones still running). Use this instead of stitching status " +
+            "together from list_global_tasks + list_global_dispatches by hand — one read, one口径. " +
+            "Read-only: it never changes anything.",
+            ToolSchemaBuilder.Object(
+                new Dictionary<string, System.Text.Json.JsonElement>
+                {
+                    ["projectId"] = ToolSchemaBuilder.String(
+                        "The project id to aggregate (from get_project_details).")
+                },
+                ["projectId"]),
                 availableModes: new[] { "global" },
                 visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
     }

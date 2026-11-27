@@ -5,61 +5,12 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
-import { toolRegistry } from '../agent/tool-registry'
-import type { ToolHandler } from './tool-types'
-
-/**
- * Notify tool — sends desktop toast notifications and/or injects messages into sessions.
- * Designed for use by any agent (especially CronAgent) to surface results to the user.
+/*
+ * T-306（2026-11-12）：Notify 的真实现在 C# Native Worker，渲染层只剩
+ * 零读者的 `definition` 与空壳 `execute`，已按 T-306 裁定删除。
  */
 
-function nativeOnlyNotifyResult(): string {
-  return JSON.stringify({
-    error: 'Notify execution has migrated to .NET Native Worker.'
-  })
-}
-
-const notifyHandler: ToolHandler = {
-  definition: {
-    name: 'Notify',
-    description:
-      'Send a desktop notification to the user. Use this to surface results, alerts, or summaries.\n\n' +
-      'This tool shows a non-intrusive toast notification in the app without adding to chat history.\n\n' +
-      'Notification types control the visual style:\n' +
-      '- "info": General information (blue)\n' +
-      '- "success": Task completed successfully (green)\n' +
-      '- "warning": Something needs attention (amber)\n' +
-      '- "error": Something failed (red)',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        title: {
-          type: 'string',
-          description: 'Notification title (shown as the header)'
-        },
-        body: {
-          type: 'string',
-          description: 'Notification body — the main content/summary to communicate'
-        },
-        type: {
-          type: 'string',
-          enum: ['info', 'success', 'warning', 'error'],
-          description: 'Notification style. Default: "info"'
-        },
-        duration: {
-          type: 'number',
-          description: 'How long the desktop toast stays visible in milliseconds. Default: 5000'
-        }
-      },
-      required: ['title', 'body']
-    }
-  },
-
-  execute: async () => nativeOnlyNotifyResult(),
-
-  requiresApproval: () => false
-}
-
+/** Notify 的注册点，现在没有渲染层工具需要注册。 */
 export function registerNotifyTool(): void {
-  toolRegistry.register(notifyHandler)
+  // intentionally empty — implementations live in the C# Native Worker
 }

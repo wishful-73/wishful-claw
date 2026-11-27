@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { cn } from '@renderer/lib/utils'
+import { PaneResizeHandle } from '@renderer/components/layout/PaneResizeHandle'
 import { useTerminalStore, type TerminalTab } from '@renderer/stores/terminal-store'
+import { isTerminalTerminated } from '@renderer/stores/terminal-tab-lifecycle'
 import { useUIStore } from '@renderer/stores/ui-store'
 
 const LocalTerminal = lazy(() =>
@@ -31,19 +33,27 @@ function getFullscreenHeight(): number {
   return Math.max(MIN_HEIGHT, Math.floor(window.innerHeight - 88))
 }
 
-function StatusDot({ status }: { status: TerminalTab['status'] }): React.JSX.Element {
+// T-359：终止 = 已知退出（status 不是 running）或「写过死管道」（dead）。
+// 这两种统一用红色表示，不再用 toast 弹提示。
+function StatusDot({ tab }: { tab: TerminalTab }): React.JSX.Element {
   return (
     <div
       className={cn(
         'size-1.5 shrink-0 rounded-full',
-        status === 'running'
-          ? 'bg-emerald-500'
-          : status === 'error'
-            ? 'bg-red-500'
-            : 'bg-muted-foreground/50'
+        isTerminalTerminated(tab)
+          ? 'bg-red-500'
+          : 'bg-emerald-500'
       )}
     />
   )
+}
+
+/** 选项卡前缀图标：终止时一律红色，否则按来源区色。 */
+function tabIconClass(tab: TerminalTab): string {
+  if (isTerminalTerminated(tab)) return 'text-red-500'
+  if (tab.kind === 'ssh-agent') return 'text-cyan-500'
+  if (tab.kind === 'local-agent') return 'text-emerald-500'
+  return 'text-muted-foreground'
 }
 
 export interface BottomTerminalDockProps {
@@ -228,9 +238,11 @@ export function BottomTerminalDock({
     >
       {/* Resize handle */}
       {!fullscreen && (
-        <div
-          className="absolute -top-1 left-0 right-0 z-10 h-2 cursor-row-resize"
-          onMouseDown={startResize}
+        <PaneResizeHandle
+          orientation="horizontal"
+          anchor="top"
+          zIndex="z-10"
+          onMouseDown={(e) => startResize(e as React.MouseEvent<HTMLDivElement>)}
         />
       )}
 
@@ -258,13 +270,10 @@ export function BottomTerminalDock({
                   title={`${tab.title} · ${tab.cwd}`}
                 >
                   <span className="relative z-10 flex items-center gap-2">
-                    {tab.kind === 'ssh-agent' && (
-                      <SquareTerminal className="size-3 shrink-0 text-cyan-500" />
+                    {tab.kind !== 'local' && (
+                      <SquareTerminal className={cn('size-3 shrink-0', tabIconClass(tab))} />
                     )}
-                    {tab.kind === 'local-agent' && (
-                      <SquareTerminal className="size-3 shrink-0 text-emerald-500" />
-                    )}
-                    <StatusDot status={tab.status} />
+                    <StatusDot tab={tab} />
                     <span className="max-w-[120px] truncate text-xs font-medium">
                       {tab.title}
                     </span>
@@ -354,9 +363,22 @@ export function BottomTerminalDock({
                   <AgentSshTerminal connectionName={tab.connectionName} />
                 </Suspense>
               ) : tab.status === 'running' ? (
-                <Suspense fallback={null}>
-                  <LocalTerminal terminalId={tab.id} />
-                </Suspense>
+                <div className="relative h-full">
+                  <Suspense fallback={null}>
+                    <LocalTerminal terminalId={tab.id} />
+                  </Suspense>
+                  {/* T-378 刀 4：pty 已经没了，但历史输出还在 xterm 里 ——
+                      T-359 有意不把内容区换成占位符，否则用户看不到死之前的输出了。
+                      所以这里只压一条细提示：既留住历史，又不让人对着一个
+                      「敲什么都没反应的黑屏」猜。幽灵 tab（从未取到快照）看到的也是它。 */}
+                  {tab.dead && (
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 dark:text-red-400">
+                      {t('terminal.sessionEnded', {
+                        defaultValue: 'This terminal session has ended — the shell process is gone.'
+                      })}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
                   {tab.status === 'error' ? (

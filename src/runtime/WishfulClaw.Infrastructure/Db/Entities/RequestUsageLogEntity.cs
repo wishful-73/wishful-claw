@@ -1,4 +1,4 @@
-﻿namespace WishfulClaw.Infrastructure.Db;
+namespace WishfulClaw.Infrastructure.Db;
 
 /// <summary>
 /// One row per HTTP request attempt against a model provider (iteration 28, #1).

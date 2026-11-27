@@ -5,10 +5,8 @@ import type { UnifiedMessage } from '@renderer/lib/api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useLiveCompressionStore } from '@renderer/stores/live-compression-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useTeamStore } from '@renderer/stores/team-store'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
-import { buildOrchestrationRuns } from '@renderer/lib/orchestration/build-runs'
-import { isCompactSummaryLikeMessage } from '@renderer/lib/agent/context-compression'
+import { isCompactSummaryLikeMessage, isRealUserTurn } from '@renderer/lib/agent/context-compression'
 import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
 import {
   buildRenderableChatItems,
@@ -20,10 +18,9 @@ import {
   buildTranscriptStaticAnalysis,
   type TailToolExecutionState
 } from '../transcript-utils'
-import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, parseLocatorRowSource, findPendingAskUserQuestion, EMPTY_MESSAGE_LOCATOR_ROWS, EMPTY_ORCHESTRATION_STATE } from './utils'
+import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, findPendingAskUserQuestion, EMPTY_MESSAGE_LOCATOR_ROWS } from './utils'
 import {
   selectMessageListSession,
-  selectSessionScopedTeamState,
 } from './utils'
 
 export interface MessageListDataInput {
@@ -47,7 +44,6 @@ export interface MessageListDataOutput {
   projectId: string | null
   transcriptAnalysis: ReturnType<typeof buildTranscriptStaticAnalysis>
   renderableMessages: RenderableChatItem[]
-  orchestrationState: ReturnType<typeof buildOrchestrationRuns>
   assistantChangeTargets: Array<{ messageId: string; toolUseIds: string[] }>
   sessionAssistantMessageIds: string[]
   sessionToolUseIds: string[]
@@ -64,24 +60,18 @@ export interface MessageListDataOutput {
   duplicatePlanReviewToolUseIds: Set<string>
   pendingAskUserQuestion: ReturnType<typeof findPendingAskUserQuestion>
   isAwaitingInitialMessages: boolean
-  orchestrationMessages: UnifiedMessage[]
   messageLookup: Map<string, UnifiedMessage>
   toolResultsLookup: Map<string, unknown>
   tailToolExecutionState: TailToolExecutionState | null
   isAgentSessionRunning: boolean
-  isTeamRunning: boolean
   hasStreamingMessage: boolean
   isPrimarySessionRunning: boolean
   isAgentExecutionActive: boolean
   isSessionRunning: boolean
   isSessionOutputting: boolean
-  hasSessionOrchestrationData: boolean
   canSessionTriggerStreamingAutoScroll: boolean
   primarySessionStatus: string | null
   sessionRequestRetryState: unknown
-  activeTeam: unknown
-  teamHistory: unknown
-  hasTeamOrchestrationData: boolean
   hasAgentOrchestrationData: boolean
   activeSubAgents: unknown
   completedSubAgents: unknown
@@ -113,8 +103,14 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
   } = sessionSelection
 
   // Loaded turns = user messages currently in memory (one turn per user message).
+  //
+  // T-234d：只数**真实用户轮**，压缩摘要卡不算。原来这里直接比 `role === 'user'`，
+  // 而摘要卡写库时 role 也是 'user'（worker `CreateSummaryWireMessage` 刻意如此），
+  // 于是窗口里每有一张卡分子就多半轮 —— 实测设置 15 轮、按钮显示「已加载 17/100」。
+  // 分母 `totalTurns` 走 SQL 的 `RealUserTurnPredicate`（已排除卡），
+  // 两边口径必须一致，否则数字永远对不上。判据统一走 `isRealUserTurn`。
   const loadedTurns = React.useMemo(
-    () => messages.reduce((count, message) => (message.role === 'user' ? count + 1 : count), 0),
+    () => messages.reduce((count, message) => (isRealUserTurn(message) ? count + 1 : count), 0),
     [messages]
   )
 
@@ -145,13 +141,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     activeSessionId ? (s.runningSessions[activeSessionId] ?? null) : null
   )
 
-  const {
-    activeTeam,
-    teamHistory,
-    isTeamRunning,
-    hasOrchestrationData: hasTeamOrchestrationData
-  } = useTeamStore((s) => selectSessionScopedTeamState(s, activeSessionId))
-
   const liveCompression = useLiveCompressionStore((state) =>
     targetSessionId ? state.bySessionId[targetSessionId] : undefined
   )
@@ -159,13 +148,9 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
   const isPrimarySessionRunning =
     primarySessionStatus === 'running' || primarySessionStatus === 'retrying'
   const isAgentExecutionActive =
-    !isCompressing && (isPrimarySessionRunning || isTeamRunning || hasStreamingMessage)
+    !isCompressing && (isPrimarySessionRunning || hasStreamingMessage)
   const isSessionRunning =
-    !isCompressing && (isAgentSessionRunning || isTeamRunning || hasStreamingMessage)
-  const hasSessionOrchestrationData = React.useMemo(
-    () => hasAgentOrchestrationData || hasTeamOrchestrationData,
-    [hasAgentOrchestrationData, hasTeamOrchestrationData]
-  )
+    !isCompressing && (isAgentSessionRunning || hasStreamingMessage)
 
   const sessionRequestRetryState = useAgentStore((s) =>
     activeSessionId ? (s.sessionRequestRetryState[activeSessionId] ?? null) : null
@@ -184,7 +169,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     messageLookup,
     toolResultsLookup,
     tailToolExecutionState,
-    orchestrationBindingSignature: orchestrationMessageBindingSignature
   } = transcriptAnalysis
 
   const duplicatePlanReviewToolUseIds = React.useMemo(
@@ -192,54 +176,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     [messages, toolResultsLookup]
   )
 
-  // ── Orchestration snapshot ───────────────────────────────────────
-  const [orchestrationMessageSnapshot, setOrchestrationMessageSnapshot] = React.useState<{
-    messages: UnifiedMessage[]
-    bindingSignature: string
-  }>(() => ({
-    messages,
-    bindingSignature: orchestrationMessageBindingSignature
-  }))
-
-  const useCurrentMessagesForOrchestration =
-    (!streamingMessageId && !hasActiveToolCallOutput) ||
-    orchestrationMessageSnapshot.bindingSignature !== orchestrationMessageBindingSignature
-
-  const orchestrationMessages = useCurrentMessagesForOrchestration
-    ? messages
-    : orchestrationMessageSnapshot.messages
-
-  React.useEffect(() => {
-    if (!useCurrentMessagesForOrchestration) return
-    setOrchestrationMessageSnapshot((previous) => {
-      if (
-        previous.messages === messages &&
-        previous.bindingSignature === orchestrationMessageBindingSignature
-      ) {
-        return previous
-      }
-      return { messages, bindingSignature: orchestrationMessageBindingSignature }
-    })
-  }, [messages, orchestrationMessageBindingSignature, useCurrentMessagesForOrchestration])
-
-  const orchestrationState = React.useMemo(
-    () =>
-      hasSessionOrchestrationData
-        ? buildOrchestrationRuns({
-            sessionId: activeSessionId,
-            messages: orchestrationMessages,
-            activeSubAgents,
-            completedSubAgents,
-            subAgentHistory,
-            activeTeam,
-            teamHistory
-          })
-        : EMPTY_ORCHESTRATION_STATE,
-    [
-      activeSessionId, activeSubAgents, activeTeam, completedSubAgents,
-      hasSessionOrchestrationData, orchestrationMessages, subAgentHistory, teamHistory
-    ]
-  )
 
   const renderableMessages = React.useMemo(
     () =>
@@ -326,30 +262,42 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     return () => { cancelled = true }
   }, [activeSessionId, activeSessionMessageCount])
 
+  // ── Assistant rail sources ──────────────────────────────────────
+  //
+  // T-235：rail 只覆盖**内存窗口内**的消息，不再把库里的全会话摊上去。
+  //
+  // 原来这里先把 `messageLocatorRows`（`db/messages-list-locator`，worker 侧
+  // `SELECT * FROM messages WHERE session_id = @sid`，**无 LIMIT**）整批塞进 map，
+  // 再拿内存 `messages` 按 id 覆盖 —— 窗口外的行因此原样留下，
+  // `buildAssistantRailLayout` 于是按**整个会话**建标记：实测 100 轮的会话 rail 上
+  // 就是 100 条，看着像「加载无上限」，其实是导航条把看不见的历史也画了。
+  //
+  // 而且窗口外的标记**点不动**：`createJumpToAssistantMessage` 找不到 DOM 节点时走
+  // `loadMessageWindowAround(..., 30)` 整窗替换，跳完原窗口就没了。一个只能触发
+  // 窗口替换的标记，不该以「导航」的样子出现在 rail 上。
+  //
+  // 所以数据源收窄成内存窗口本身。宽度信息（`sortOrder`）仍然取自 locator 行，
+  // 保证排序与库一致；locator 通道保留 —— 它还有别的用处（见 worker 侧注释），
+  // 只是不再喂 rail 的标记集。
   const messageLocatorSources = React.useMemo<MessageLocatorSource[]>(() => {
-    const sourcesById = new Map<string, MessageLocatorSource>()
+    const sortOrderById = new Map<string, number>()
     for (const row of messageLocatorRows) {
-      const source = parseLocatorRowSource(row)
-      sourcesById.set(source.id, source)
+      if (typeof row.sort_order === 'number') sortOrderById.set(row.id, row.sort_order)
     }
-    messages.forEach((message, messageIndex) => {
-      const existing = sourcesById.get(message.id)
-      sourcesById.set(message.id, {
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        meta: message.meta,
-        createdAt: message.createdAt,
-        sortOrder: existing?.sortOrder ?? loadedRangeStart + messageIndex,
-        source: message.source
-      })
-    })
-    return [...sourcesById.values()].sort((first, second) => {
+    const sources = messages.map<MessageLocatorSource>((message, messageIndex) => ({
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      meta: message.meta,
+      createdAt: message.createdAt,
+      sortOrder: sortOrderById.get(message.id) ?? loadedRangeStart + messageIndex,
+      source: message.source
+    }))
+    return sources.sort((first, second) => {
       if (first.sortOrder !== second.sortOrder) return first.sortOrder - second.sortOrder
       return first.createdAt - second.createdAt
     })
   }, [loadedRangeStart, messageLocatorRows, messages])
-
   // ── Assistant rail layout ───────────────────────────────────────
   const hiddenAssistantRailCompactSummaryIds = React.useMemo(() => {
     const hiddenIds = new Set<string>()
@@ -404,7 +352,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
       if (message.role !== 'user') continue
-      if (message.source === 'team') continue
       if (isCompactSummaryLikeMessage(message)) continue
       if (isBackgroundWakeMessage(message)) continue
       return message
@@ -435,7 +382,6 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     projectId: activeProjectId ?? null,
     transcriptAnalysis,
     renderableMessages,
-    orchestrationState,
     assistantChangeTargets,
     sessionAssistantMessageIds,
     sessionToolUseIds,
@@ -452,24 +398,18 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
     duplicatePlanReviewToolUseIds,
     pendingAskUserQuestion,
     isAwaitingInitialMessages,
-    orchestrationMessages,
     messageLookup,
     toolResultsLookup,
     tailToolExecutionState,
     isAgentSessionRunning,
-    isTeamRunning,
     hasStreamingMessage,
     isPrimarySessionRunning,
     isAgentExecutionActive,
     isSessionRunning,
     isSessionOutputting,
-    hasSessionOrchestrationData,
     canSessionTriggerStreamingAutoScroll,
     primarySessionStatus,
     sessionRequestRetryState,
-    activeTeam,
-    teamHistory,
-    hasTeamOrchestrationData,
     hasAgentOrchestrationData,
     activeSubAgents,
     completedSubAgents,

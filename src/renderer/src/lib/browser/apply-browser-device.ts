@@ -11,6 +11,7 @@
  * `enableDeviceEmulation` 本身即时生效、不要求 reload，所以两者能解耦。
  */
 
+import type { WebviewDidFailLoadEvent, WebviewElement } from '@renderer/types/webview'
 import {
   browserDeviceKey,
   resolveBrowserDeviceViewport,
@@ -26,7 +27,7 @@ export type BrowserDeviceApplyResult =
   | { ok: false; error: string }
 
 export interface BrowserDeviceTarget {
-  webview: Electron.WebviewTag
+  webview: WebviewElement
   mode: BrowserDeviceMode
   customViewport: { width: number; height: number } | null
 }
@@ -122,7 +123,7 @@ export function applyBrowserDevice(
 /**
  * webview 重建 / 销毁时清掉旧 guest 的占位，防止 id 复用误命中。
  */
-export function forgetBrowserDeviceState(webview: Electron.WebviewTag | null): void {
+export function forgetBrowserDeviceState(webview: WebviewElement | null): void {
   if (!webview) return
   try {
     inFlight.delete(webview.getWebContentsId())
@@ -175,7 +176,7 @@ export type ReloadResult = { ok: true } | { ok: false; error: string }
  * 的语义就是「我要全新的」，条件请求停在 304 会让整个动作看起来没发生。
  */
 export function reloadAndWait(
-  webview: Electron.WebviewTag,
+  webview: WebviewElement,
   options: { ignoreCache?: boolean } = {}
 ): Promise<ReloadResult> {
   return new Promise<ReloadResult>((resolve) => {
@@ -192,7 +193,7 @@ export function reloadAndWait(
 
     const onFinish = (): void => finish({ ok: true })
 
-    const onFail = (event: Electron.DidFailLoadEvent): void => {
+    const onFail = (event: WebviewDidFailLoadEvent): void => {
       // 子帧失败不算主文档加载结束
       if (!event.isMainFrame) return
       // 被新导航打断属于正常情况

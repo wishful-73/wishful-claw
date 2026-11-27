@@ -1,0 +1,158 @@
+[package]
+name = "wishful-claw"
+version = "2.0.7"
+edition = "2021"
+description = "Wishful Claw (experiment) Tauri 2 shell — 真实应用（非样张）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# 生产构建的开关，不是可选项 —— 缺了它 `tauri::is_dev()` 恒为 true，
+# release 二进制照样去连 `tauri.conf.json` 的 `devUrl`（127.0.0.1:5173），
+# 而且 `app.rs` 里 `#[cfg(dev)]` 分支不会把前端资产编进 exe。
+# 症状：不开 dev server 就白屏，开了 dev server 才能用；且测出来的内存是
+# dev server 的代码量，不是真实产物。
+# 官方脚手架由 `tauri build` 自动传 `--features custom-protocol`，本仓是直接
+# 调 `cargo build`，所以必须在这里显式声明。
+custom-protocol = ["tauri/custom-protocol"]
+# devtools：让 `pane:devtools` 编得进去。debug 构建默认带，release 默认不带。
+devtools = ["tauri/devtools"]
+
+[dependencies]
+tauri = { version = "2", features = ["unstable", "tray-icon", "image-ico"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rmpv = "1"
+base64 = "0.22"
+# 文件监听（fs:watch-dir / fs:watch-file）：对应 Electron 的 fs.watch + chokidar
+notify = "6"
+# T-192：定时任务调度器。`cron` 只负责「5 段表达式 → 下次触发时刻」，
+# 自己写解析器要覆盖 `*/n` / `a-b` / `a,b` / 周几 / 闰月，错误面太大不值得。
+# chrono-tz 供 `schedule.tz` 字段用；留空时走本地时区。
+chrono = "0.4"
+cron = "0.12"
+chrono-tz = "0.9"
+# glob / grep 的正则引擎：轻量版够用，比完整 regex 少一半二进制体积
+regex-lite = "0.1"
+# 目录选择 / 保存对话框：对应 Electron 的 dialog.showOpenDialog / showSaveDialog
+tauri-plugin-dialog = "2"
+# T-060v3：直接拿 ICoreWebView2Controller::SetIsVisible（版本对齐 tauri 依赖树）
+webview2-com = "0.39.1"
+# T-060v4：恢复后补 put_Bounds 需要 RECT（Win32_Foundation），版本对齐依赖树的 0.62
+#
+# T-037 桌面能力（截图 / 输入）用的是同一份 Windows 绑定，别为它再引一个 crate：
+#   - `Win32_Graphics_Gdi`             截屏（BitBlt / GetDIBits）、屏幕枚举（EnumDisplayMonitors）
+#   - `Win32_UI_Input_KeyboardAndMouse` 输入注入（SendInput）、键码映射（MapVirtualKeyW）
+#   - `Win32_UI_WindowsAndMessaging`    窗口矩形 / 前台窗口 / 系统度量
+#   - `Win32_UI_HiDpi`                  每屏缩放比（GetDpiForMonitor）
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    # T-266：`GetClipboardSequenceNumber` —— 只读序列号、不抢剪贴板锁，
+    # 这是「轮询把用户 Ctrl+V 吃掉」的修复关键。
+    "Win32_System_DataExchange",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    # T-175：快捷启动用 `ShellExecuteW` 打开 `.lnk` / `.exe` / `ms-settings:`。
+    # 不能用 `Command::new` —— `.lnk` 不是可执行映像，只有交给 shell 才等价于双击。
+    "Win32_UI_Shell",
+    # T-176：`SHGetFileInfoW`（文件搜索的结果图标）在 windows crate 里被
+    # `cfg(all(feature = "Win32_Storage_FileSystem", ...))` 门控 —— 缺这个 feature
+    # 整条函数不编译，`FILE_ATTRIBUTE_NORMAL` 也一起拿不到。
+    "Win32_Storage_FileSystem",
+    # T-262：崩溃取证要 `SetUnhandledExceptionFilter` + `EXCEPTION_POINTERS`
+    # （`Win32_System_Diagnostics_Debug`），以及 `EXCEPTION_CONTINUE_SEARCH`。
+    # 缺这个 feature 整条 SEH 分支不编译。
+    "Win32_System_Diagnostics_Debug",
+    # T-307：浮层窗口要 `DwmSetWindowAttribute` 关掉 DWM 的系统圆角与边框色
+    # （`DWMWA_WINDOW_CORNER_PREFERENCE` / `DWMWA_BORDER_COLOR`）。
+    # 缺这个 feature 整个 `overlay_window` 模块不编译。
+    "Win32_Graphics_Dwm",
+    # T-374：解析 `.lnk` 的目标（`IShellLinkW` + `IPersistFile`）要 COM。
+    # 快捷方式的图标由 shell 自己叠了个箭头小角标，只有拿到目标本身去取图标
+    # 才能与主仓一致。缺这个 feature `CoCreateInstance` 整条不编译。
+    "Win32_System_Com",
+] }
+# 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# 命名管道必须走异步全双工：Windows 对同步句柄的 I/O 在同一 FILE_OBJECT 上串行化，
+# 读线程阻塞等数据时写线程的 WriteFile 会被挡死 —— 请求永远发不出去（S-306 踩过）。
+# `rt` + `macros` 只为单测里的 `#[tokio::test]` 提供运行时而加，不额外拉线程池。
+# `process` 是 T-150 sidecar 需要的：fork Node 子进程并读写它的 stdin/stdout。
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros", "process"] }
+# `api:request` 通用 HTTP 转发（T-015）：Electron 侧走 Chromium net 栈，
+# 壳侧用 reqwest。worker 的 `web/fetch` 顶不上 —— 它是 GET-only、只认 `urls` 数组、
+# 还会把 HTML 转成 markdown 并截断，而 oauth / copilot / workbuddy 要的是
+# POST + JSON body + 原始 statusCode/headers/body。
+# 默认 TLS 关掉，改用系统证书链：Windows 上 rustls 不读系统根证书，
+# 企业内网代理场景会直接失败。native-tls 对齐 Electron 的行为。
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "native-tls",
+    "gzip",
+    "brotli",
+    "deflate",
+] }
+tauri-plugin-notification = "2"
+# T-190：应用更新（`update:*` 四条通道的真实现）。
+#
+# 之前这里只挂了一个「返回 not_implemented」的状态机外壳 —— 渲染层的更新按钮
+# 点了永远没反应。现在换成官方插件：签名校验（minisign）+ 后台下载 + NSIS 静默安装
+# 全由插件负责，壳只负责把它的状态翻译成渲染层认得的那份快照形状。
+#
+# `native-tls`：与 reqwest 同一个理由 —— Windows 上 rustls 不读系统根证书，
+# 企业内网代理场景下载会直接失败。插件默认 rustls，这里显式对齐。
+tauri-plugin-updater = { version = "2", features = ["native-tls"] }
+# T-070：开机自启（`app:get/set-login-item-settings`）。Windows 上落到
+# `HKCU\...\CurrentVersion\Run`，值是 productName = "WishfulClaw"（T-294 去掉了
+# 空格），与正式版 "WishfulClaw" 分开。
+#
+# T-177 起不再用 `tauri-plugin-autostart`：它的命令行参数在 `init()` 时定死，
+# 而 `--hidden` 必须能随配置开、随配置关；底层 `auto-launch 0.6.0` 还把路径
+# 不加引号拼进注册表（装到 `C:\Program Files\...` 下开机什么都不启动）。
+# 现在直接用 `windows-registry` 的安全封装写 Run 键，命令行拼接是纯函数、有单测。
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+# T-174：剪贴板面板的全局快捷键（`Ctrl+Shift+V`）。
+# 必须在 builder 阶段注册，漏了它 `app.global_shortcut()` 直接 panic —— 和
+# dialog / notification / autostart 是同一个坑。
+tauri-plugin-global-shortcut = "2"
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+# T-037：截图按**内容哈希**取名（对齐 `screenshot-dir.ts`），同一帧重复捕获落同一个文件。
+# 已在依赖树里（tauri-plugin-* 间接引入），加进来不多一个下载。
+sha2 = "0.10"
+# T-175：快捷启动的拼音匹配。
+#
+# 主仓用的是 npm 的 `pinyin-pro`（`app-scan.ts:11`、`app-list.ts:11`），它给
+# 「微信 → weixin / wx」。壳侧原来完全没有这个能力，只能命中英文名 —— 中文应用的
+# 拼音搜索是启动器的主要用法，缺了等于一半搜不到。
+#
+# 选 `pinyin`（mozillazg/rust-pinyin）而不是 `pinyin-pro` 等价物：它把拼音表编进
+# 二进制、零运行期依赖，`plain` 特性直接给「无调全拼」和「首字母」两种形态，
+# 正好对应主仓的 `pinyinFull` / `pinyinInitials` 两个字段。
+pinyin = "0.11"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true
+panic = "abort"
+
+[profile.dev]
+# T-364：dev 侧不开增量缓存。
+#
+# `target/debug/incremental/` 的目录名是 `<crate>-<编译单元 hash>`，hash 由依赖链/
+# features/profile/rustflags 决定 —— 输入一变就是**另一个单元**，旧的那组 cargo 不回收。
+# 实测 2026-11-17：同一个 `wishful_claw` 在这里存了 5 份，每份 1.09–1.26 GB，合计 ≈6 GB，
+# 整个 `debug/incremental` 19.6 GB。增量缓存省的是「同单元内改几行的部分重编」，
+# 而我们的编译时间大头是那 500+ 个 tauri 依赖（不吃增量）——换不来相称的收益。
+#
+# `line-tables-only`：pdb 从 237 MB 降到几十 MB，保留函数名与行号，panic 栈照样能定位；
+# dev 期定位主要靠日志与 CDP，不需要全量局部变量信息。
+incremental = false
+debug = "line-tables-only"

@@ -23,6 +23,7 @@ import { PreviewToolbar } from './preview-toolbar'
 import { PreviewSaveDialog } from './preview-save-dialog'
 import { PreviewContent } from './preview/content'
 import { PreviewEmptyState, PreviewTabStrip } from './preview/tab-strip'
+import { PaneResizeHandle } from './PaneResizeHandle'
 
 export function PreviewPanel({
   embedded = false,
@@ -275,10 +276,7 @@ export function PreviewPanel({
       style={embedded ? undefined : { width: panelWidth }}
     >
       {!embedded && (
-        <div
-          className="absolute bottom-0 left-0 top-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-primary/20 active:bg-primary/30"
-          onMouseDown={onResizeStart}
-        />
+        <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-20" onMouseDown={onResizeStart} />
       )}
       {isDragging && !embedded && <div className="absolute inset-0 z-10" />}
 

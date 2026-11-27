@@ -11,12 +11,12 @@ import {
   collectQQImageRefs,
   parseQQWsMessage,
   QQ_MAX_INBOUND_IMAGES
-} from '../../src/main/channels/providers/qq/parse-ws-message'
+} from '../../src/host/channels/providers/qq/parse-ws-message'
 import {
   normalizeQQMediaUrl,
   resolveImageMediaType,
   sniffImageMediaType
-} from '../../src/main/channels/providers/qq/download-media'
+} from '../../src/host/channels/providers/qq/download-media'
 
 function c2cEvent(attachments: unknown): string {
   return JSON.stringify({

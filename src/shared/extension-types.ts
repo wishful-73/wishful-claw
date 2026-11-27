@@ -149,6 +149,17 @@ export interface ExtensionManifest {
   mcpServers?: Record<string, ExtensionMcpServerDefinition>
   state?: boolean
   interface?: ExtensionInterfaceMeta
+  /**
+   * T-459：安装来源。安装器写的，用于「检查更新 / 按原来源重新拉一次」。
+   * 老插件（或直接拷目录进来的）没有这个字段 —— 那种情况面板如实显示「来源未知」。
+   */
+  source?: ExtensionSource
+}
+
+/** 一次安装的来源。`kind` 与 `install-spec.ts` 的解析结果同一口径。 */
+export interface ExtensionSource {
+  kind: 'registry' | 'git' | 'tarball' | 'path' | string
+  spec: string
 }
 
 export interface ExtensionInstance {
@@ -158,6 +169,14 @@ export interface ExtensionInstance {
   updatedAt: number
   config: Record<string, string>
   manifest: ExtensionManifest
+  /**
+   * T-492：这条是 dshmarket 装的（账在市场手里，我们只读）。
+   *
+   * 它仍然出现在 `extension:list` 里 —— 市场页要据此回答「官方市场装没装」，
+   * 插件市场自己的「已安装」也要看它。只有「设置 → 插件 → 自定义扩展」会把它过滤掉。
+   * 它的 `enabled` 已经按市场的账算过（`dshmarket/lib/routes.js:1674`），不是我们的 `extensions.json`。
+   */
+  marketManaged?: boolean
 }
 
 export interface ExtensionToolResult {

@@ -22,11 +22,9 @@ OpenCowork 的代码经迁移和重构后已成为 WishfulClaw 的一部分；�
 
 ## 项目结构（7 层架构）
 
-7 个项目已落地（Contracts / Core / Infrastructure / Workspace / Persona / Agent / Worker），`src/runtime/` 下没有第八个。
+7 个项目已落地（Contracts / Core / Infrastructure / Workspace / Persona / Agent / Worker）；另有 `src/runtime/WishfulClaw.CodeGraph` vendored 项目（不参与 7 层依赖链，仅被 Worker 引用）。
 
-> CodeGraph 引擎已于 v3-iter-6（S-303）剥离为独立仓库 `wishful-claw-codegraph`，以 **MCP 插件**形态接入（引擎与语言包按需下载到本机数据目录），不再 vendored 进本仓。`src/` 里仍在的 `codegraph-*` 代码是**插件资产下载器**，是剥离后的正常形态，不要删。
-
-- **目录地图**（哪层有哪些子目录、东西在哪）：[`docs/project-structure.md`](docs/project-structure.md)。那份文档**只写到「层 → 子目录 → 一句话职责」**，不列文件名与文件数 —— 统计写死必然过期，要看实际结构直接查代码树，别在这里再抄一份
+- **目录地图**（哪层有哪些子目录、东西在哪）：[`docs/project-structure.md`](./docs/project-structure.md)。那份文档**只写到「层 → 子目录 → 一句话职责」**，不列文件名与文件数 —— 统计写死必然过期，要看实际结构直接查代码树，别在这里再抄一份
 - **依赖规则与各层职责禁忌**（什么能依赖什么、该放什么）：见下面「分层约定」
 
 ## 分层约定
@@ -55,14 +53,10 @@ Agent 通用框架，不含任何业务逻辑。
 - **依赖** Contracts + Core
 - **不依赖** Workspace / Persona / Agent / Worker
 - 包含：
-  - **Db**：DbClient + Entities + Db\*Tools — SQLite 持久化
-  - **判据**：某张表的 `INSERT` / `UPDATE` / `DELETE` 只应出现在本层的 `Db*Tools`。上层要写表就调这里的方法，不要另写一份 SQL
-  - **为什么**：同一张表两处各写一份 SQL，改表结构得改两处；漏一处**不编译报错**，运行时静默失效。实例（S-326）：`memory_entries` 曾在 5 个文件 15 处手写 SQL、横跨 3 个程序集，`MemoryModule` 与 `MemoryAppendTool` 的 INSERT 一字不差
-  - **例外**：检索型 SQL（FTS5 `MATCH` 打分、多表 JOIN）留在业务层 —— 它承载检索语义而非表访问。`MemoryFtsService` 是当前唯一例外
+  - **Db**：DbClient + Entities + Db*Tools — SQLite 持久化
   - **Storage**：ConfigStore + ProviderStore + JsonFileNodeCache — JSON 配置文件读写
   - **Http**：WorkerHttpClientFactory — HTTP 客户端工厂
 - 目的：解耦 Worker 对基础设施的直接依赖，使 Tools / Modules 能迁出到 Agent 层
-- **端点在 Worker 不算违规**：`Modules/` 只做「参数解析 → 调下层 → 组响应」。真正违规的是**在端点上手写 SQL 或放业务逻辑**，位置本身不是问题
 
 ### 4. Workspace 层（WishfulClaw.Workspace）
 
@@ -84,22 +78,9 @@ Agent 通用框架，不含任何业务逻辑。
 
 Agent 运行时核心业务逻辑。
 
-- **依赖** Contracts + Core + Infrastructure + Persona + Workspace
-  - ⚠️ Workspace 是**经 Persona 传递**可见的，`WishfulClaw.Agent.csproj` 里没有它的 `ProjectReference`。10 个文件在用（`AgentLoop.MemoryRecall.cs` / `SystemPromptCache.cs` / `ToolModuleState.cs` / `Tools/ToolModule.cs` + `Tools/MemoryTools/` 6 个）⇒ 动 Persona 的引用清单会连坐 Agent，别只看 Agent 自己的 csproj 就下手
+- **依赖** Contracts + Core + Infrastructure + Persona
 - **不依赖** Worker
 - 包含：AgentLoop / Provider 实现 / 工具执行器 / 上下文压缩 / SubAgent / SessionConversation / Tools（FileTools / SearchTools / ShellTools / MemoryTools / Providers / AgentChanges）
-- **SQL 判据（硬规则）**：本层**不得出现 SQL 字面量**。表访问一律调 `Infrastructure/Db/` 的强类型方法（`DbTaskStore` / `DbProjectStore` / `DbSessionStore` / `DbSubAgentRunStore` / `DbMessageTools.ListForRestore` …）
-  - 禁止形态：`"SELECT ` / `"INSERT INTO ` / `"UPDATE <表> SET ` / `"DELETE FROM ` / `"CREATE TABLE ` / `"CREATE INDEX `，含 `@"` / `$@"` 前缀，以及 `DbService.MultiLine("SELECT …`
-  - 机器复核（**必须大小写敏感**；`-match` / `Select-String` 默认不区分大小写，会把工具描述里的 `multi-select questions` 当命中）：
-
-    ```powershell
-    Get-ChildItem -Recurse -File -Path src\runtime\WishfulClaw.Agent -Include *.cs |
-      Select-String -CaseSensitive -Pattern '"(SELECT |INSERT INTO |UPDATE [a-z_]+ SET |DELETE FROM |CREATE TABLE |CREATE INDEX )'
-    ```
-
-    命中数必须是 **0**。
-  - 例外：检索型 SQL（FTS5 `MATCH` 打分、多表 JOIN）承载检索语义而非表访问，可留在业务层 —— Agent 层当前**无**例外；将来出现时必须在方法注释里写清理由
-  - **为什么**：S-328 之前 Agent 层有 9 张表、30 处手写 SQL，同一张表两处各一份各自漂移；漏改**不编译报错**，只在运行时静默失效。修完这一族（S-328 / S-333 ~ S-338）才归零，谁再写一条就把这个数字还回去
 
 ### 7. Worker 层（WishfulClaw.Worker）
 
@@ -108,8 +89,7 @@ Agent 运行时核心业务逻辑。
 - **依赖** Agent + Persona + Workspace + Core + Contracts + Infrastructure
 - 负责模块注册、依赖注入、进程生命周期
 - 被 Electron Main 进程拉起
-- 只保留进程入口与模块注册（Program / WorkerHost / WorkerModuleCatalog）
-- `Modules/` 下留 6 个薄端点文件（Config / Goal / Memory + Entries / Provider / System）：只做参数解析 → 调下层 → 组响应，不写 SQL、不放业务逻辑
+- 只保留进程入口与模块注册（Program / WorkerHost / WorkerModuleCatalog），其余已迁入 Agent / Infrastructure
 
 ### 依赖方向（严格单向）
 
@@ -195,12 +175,10 @@ Worker
 2. **超过 500 行必须拆分** —— 这是硬线，代码审查按此判 ❌
 3. 拆分的目的是出问题时方便排查定位——按职责边界拆，让人一看文件名就知道该去哪找问题
 4. C# 用 partial class，TypeScript 用 export/import 模块化
-5. **只有以下四类可以超 500 行**（另有第 8 条 locale JSON、第 9 条样式文件的**整类豁免**，不必逐条论证），且必须在**文件头注释写明豁免理由与豁免日期，行数一律写「行数以实际为准」** —— 否则审查分不清「有意豁免」和「忘了拆」，一律按 ❌ 处理：
+5. **只有以下四类可以超 500 行**，且必须在**文件头注释写明豁免理由与豁免日期，行数一律写「行数以实际为准」** —— 否则审查分不清「有意豁免」和「忘了拆」，一律按 ❌ 处理：
    - **不要写死具体行数。** 行数每改一次代码就过期，写死它等于给每轮审查派一个「数一遍对不上」的任务，而豁免的依据从来不是行数，是「拆不拆得动」。格式：
      `// 500 行豁免（<日期>，行数以实际为准）：<理由>`
    - 审查时**只判「有没有豁免标记 + 理由成不成立」**，不核对行数；文件确实超 500 行就够条件，行数多少不影响判断。
-   - **中英两种写法都认**：`500 行豁免`（中文，正式格式）与 `500-line exemption`（英文，历史遗留）。**扫全仓复扫时两种都必须认**，只认中文会把英文标记的文件误判成「没标记」—— S-329 就把三个大文件（`AgentLoop.cs` / `ToolDispatchRouter.cs` / `ContextCompression.cs`）报成了欠账，白查一轮。英文写法**不强制迁移成中文**：改注释会污染 `git blame`，收益为零，理由在 S-329 §4.2。
-   - **标记必须落在文件头前 25 行内**，写在文件中间的等于没有。
    - 单一数据对象（如 provider preset 列表、模型配置表）——内容是同质数据，拆了反而难查找
    - 高度内聚的 store / hook ——逻辑紧密耦合，拆开会割裂上下文
    - 拆分后需要大量 props 透传或 state 搬运的组件——拆出去增加了间接层，排查更难
@@ -208,14 +186,18 @@ Worker
 6. **计划剥离的子系统**（vendored 之后独立演进、或准备移出本仓改成插件引用的）经项目负责人裁定可豁免，头注释须写明剥离计划，行数同样写「行数以实际为准」，否则按 ❌ 判
 7. **超 500 行又够不上豁免的，必须在文件头标注「超标待拆分」**：写清拆分方向与登记日期，行数同样写「行数以实际为准」。这不是豁免，是登记欠账 —— 让审查一眼看出「已知未拆」而不是「漏标」
 8. **语言文件（`src/renderer/src/locales/{zh,en}/*.json`）按第 5 条第 1 类豁免处理，且无需头注释** —— JSON 不支持注释，`settings.json` / `chat.json` / `layout.json` 等超 500 行属正常，一律不判 ❌。审查时直接跳过这类文件，不必逐轮复判
-9. **样式文件（`.css` / `.scss` / `.less`）整类豁免，不必逐个论证、审查不判 ❌** —— 500 行条款的目的是**减轻读代码的压力**，不是为凑行数而拆。CSS 没有 import/export 语义，拆成多份只能靠 `@import` 串起来：读样式时先看入口、再跳三四个 `@import` 才能凑齐一条规则的全部来源，**比读单个文件更费劲**；按选择器或组件边界切分也不产生任何代码结构上的排查收益。典型如 `assets/main.css`（Tailwind v4 单一入口：`@import 'tailwindcss'` + `@theme inline` 主题变量 + `@layer components`），拆开还要保 `@import` 顺序与变量作用域。**与第 8 条的 locale JSON 不同，样式文件支持注释，仍要在头部写一行标记**（写法 `/* 500 行豁免（<日期>，行数以实际为准）：<理由> */`），因为样式文件确实会被审查看到，留个标记省得下一轮再当新发现
-10. 拆分后保持逻辑等价，不改变行为，只改组织结构
+9. 拆分后保持逻辑等价，不改变行为，只改组织结构
+10. **这条规则由脚本执行，不靠自觉**（T-238）：`npm run check:file-size` = `node scripts/check-file-size.mjs`，已接入 `scripts/ci-checks.mjs`（`always: true`，0.8s）。判据：
+    - 只查 **git 跟踪** 的文件 —— `src/tauri/dist-renderer/`、`resources/sidecar/runtime.mjs` 等是构建产物，不参与判定；语言 JSON 按第 8 条跳过
+    - 超 500 行须在**头 40 行**内有 `500 行豁免` / `500-line exemption` / `超标待拆分` 之一，否则 **EXIT=1**
+    - **两种语言写法都必须认**（第 5 条），只认中文会把英文标记的文件误判成「没标记」—— 门禁初版就踩了这个坑，S-329 也踩过一次
+    - **脚本只判「有没有标记」，判不了「理由成不成立」** —— 后半句仍是人审。所以标记必须写到**具体状态 / 回调 / 中间层**的层面，只写「代价大」按 ❌ 判
 
 ### 耦合文件拆分
 
 1. **逻辑不相关的代码不放在同一个文件**：即使参考项目把它们放在一起，搬入时也要拆分到各自的文件中
 2. **判断标准**：如果两个类/方法之间没有调用关系或数据依赖，只是参考方随手放在一起，就必须拆开
-3. **拆分到正确的目录**：拆出来的文件放到 [`docs/project-structure.md`](docs/project-structure.md) 里对应的子目录
+3. **拆分到正确的目录**：拆出来的文件放到 [`docs/project-structure.md`](./docs/project-structure.md) 里对应的子目录
 
 ### AI 排查规范
 
@@ -241,11 +223,45 @@ Worker
 每次写完代码必须确保零报错：
 
 - **C#**：`dotnet build`。**被开发实例锁住时（`MSB3021` / `MSB3027`，文件被 `WishfulClaw.Worker` 占用）应关掉开发实例再编**，不要用 `-o` / `-p:BaseOutputPath` 把输出挪到仓库外绕开 —— 判断依据、处理顺序与实测数据见 `docs/dev-workflow.md` 的「编译环境」节
+- **Rust**：`npm run check:rust`（= `cargo check`）/ `npm run build:rust`（= `cargo build`）/ `npm run test:rust`。**这三个脚本强制 `CARGO_TARGET_DIR=.wishful-claw/cargo-check`，绝不手动裸跑 `cargo build`** —— 见下条硬规则
 - **TypeScript**：`npm run typecheck` 零错误即可 —— 它 = `typecheck:node` + `typecheck:web`，两条命令都带 `-p` 与 `--composite false`（参数写在 `package.json` 里，不要手敲一套）
 - **根 `tsconfig.json` 不要单独跑**：它是 references-only 壳（`"files": []` + `references`），对它执行 `tsc -p tsconfig.json` **不检查任何文件**，跑出来的"0 错误"是假的。真正检查内容的只有 `tsconfig.node.json` 与 `tsconfig.web.json`
 - **不允许用 `@ts-ignore` 偷懒**（可选依赖除外）
 
 ## 协作纪律（硬规则）
+
+### 绝不杀进程来给自己腾文件锁
+
+**2026-11-11 15:06:02 犯过一次，代价是用户正在手动测的 dev 壳凭空消失**，
+用户看到的是「测着测着崩了」，而真实原因是我为了写
+`src/tauri/target/debug/wishful-claw.exe`，`Stop-Process` 杀了它。
+`cargo` 报的 `exit code: 0xffffffff` 就是 `TerminateProcess(h, -1)`。
+
+**判据不是「进程名像不像 dev」，而是「我有没有权力动它」：**
+
+| 情形 | 正确做法 |
+|---|---|
+| 需要编译 Rust | `npm run check:rust` / `build:rust` / `test:rust`（独立 target 目录，不锁 dev 的 exe） |
+| 需要出可安装包 | `npm run build:tauri`（早已用 `.wishful-claw/build-check`） |
+| 目标 exe 被占用 | 跑 `npm run check:exe-lock` 看清是谁。**然后停下来告诉用户，由用户自己 Ctrl+C** |
+| 用户说「dev 可以自己关」 | 只可关**我自己起的**实例；用户手动起的一个都不许碰 |
+| 需要停 dev 壳（重启验证 / 腾开 exe） | **只能走 `npm run dev:stop`**（T-405）。它只认仓库里那份 `target/debug/wishful-claw.exe`，正式包路径一律跳过；目标如果是自己的祖先就直接拒执行 |
+
+**禁止**：`Stop-Process`、`taskkill`、`taskkill /F /T` 打到 `wishful-claw.exe` /
+`WishfulClaw.exe` / `wishful-claw-worker.exe` / `WishfulClaw.Worker.exe`。
+唯一例外：进程是**本回合我自己启动的**，且已确认不是用户手动起的。
+
+停 dev 不再靠「自己判断该不该动」，改成**只有一条出口**：`npm run dev:stop`
+（`scripts/stop-dev.mjs`，T-405）。判据是**可执行文件完整路径**，脚本还自己算一遍
+祖先链，发现要停的是自己就跑不起来。别再手写 `taskkill`。
+
+同源证据链（判断「是不是崩溃」的标准动作）：
+
+1. `~/.wishful-claw-dev/crash/crash-live.txt` **非空** ⇒ 真崩溃（panic / SEH 现场）
+2. 该文件 **0 字节** 且事件日志无 `Application Error` ⇒ **不是崩溃**，是被杀 / 正常退出
+3. `crash/trace.txt` 最后一条的时间戳 = 壳最后一口气，与 `logs/` 交叉对时间
+
+### 讨论态 / 实施态
 
 Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推断：
 
@@ -277,9 +293,77 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 - **老大唯一的裁定点是迭代收尾**：即他手动说"进行 xxx 迭代收尾"、把分支合并 main 的那一刻。Plan 内的需求提交与验证结论不构成停等门，照实报告即可
 - **迭代内一律不 push**：本地 commit 就是防误操作的检查点，一个迭代从开工到收尾之间可以一次都不推
 - **只在迭代收尾 push**：老大确认收尾、合并 `main` + 打 tag 时，一次性 `push main + tags`（提交和推送是两回事）
-- **Push 优先直连，一次不通立即转代理**：直连失败会硬等 20s+，不要反复重试直连；代理写法 `git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>`
+- **Push 默认直连，一次不通立即转代理**：实测直连要硬等 **21.3s** 才报 `Could not connect to server`，**别反复试直连** —— 第一次失败就直接带代理重来，写法见下方「推送与远程」
 
 > 各阶段的具体提交动作见 `docs/dev-workflow.md`「提交节奏 / 防误操作规则」，两份口径必须一致。
+
+### 推送与远程
+
+**口径来源：2026-11-12 实证。远程 `main` 从 11-04 到 11-12 累积 281 个提交没推上去，当时误判成「没权限」。**
+
+**实测数据（同一台机、同一分钟）**：
+
+| 方式 | 耗时 | 结果 |
+|---|---|---|
+| 纯直连 | **21.3s** | `Failed to connect to github.com port 443 after 21073 ms: Could not connect to server` |
+| 走 `127.0.0.1:7897` | **~2s** | 成功 |
+
+**根因**：git **不继承 Windows 系统代理**。系统代理设了 `127.0.0.1:7897`，git 只认自己的 `http.proxy` 配置或 `HTTP(S)_PROXY` 环境变量 —— 两者都空 ⇒ git 走真直连 ⇒ 21s 后失败。浏览器走系统代理所以正常，这个差异容易让人以为「网是通的」。
+
+**约定：默认直连，一次不通立即转代理。不要配 `--global` 的 proxy** —— 配了就永远走代理，「默认直连」名存实亡。要推时临时带：
+
+```bash
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>
+```
+
+**代理在哪（关键，容易误判）**：
+
+- **启停只认 GUI 软件，服务不碰**（2026-11-25 老大口径：「以后开代理是启动 GUI 软件，而不是启动服务，关也是退出软件，服务不管」）。直连不通时 **agent 自己把 GUI 拉起来，不用等老大批准**（2026-11-20 口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）：
+  ```powershell
+  # 开代理：起 GUI，内核自己监听 7897，不需要管理员权限
+  Start-Process "C:\Program Files\Clash Verge\clash-verge.exe"
+  # 等 5~10s 内核起来，确认 7897 在听再推
+  Get-NetTCPConnection -LocalPort 7897 -State Listen
+  ```
+  - 服务方式 `Start-Service clash_verge_service` **不用了** —— 服务起来会自己拉起内核并接管请求，把它的启动类型改成自动后直接影响了我们自己的请求连通性（2026-11-25 踩的坑）。当前实测：服务 `AUTO_START` + `STOPPED`、GUI `clash-verge` 在跑、内核监听 7897 —— **保持这个形态**，不主动启服务、不主动停服务、不改它的启动类型
+  - 关代理 = **退出 `clash-verge` 软件进程**，不是关窗口、不是最小化到托盘（2026-11-25 前的老做法是「先停服务再杀进程」，已作废，别照抄）
+- 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
+- 判断代理是否可用，只看端口有没有人听，不看 GUI：
+  ```powershell
+  Get-NetTCPConnection -LocalPort 7897 -State Listen | ForEach-Object {
+      Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
+  }
+  ```
+  没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）；有输出但 `clash-verge` 已退出 ⇒ 说明有服务在守护内核，**停下报告老大**，别自己去杀
+
+**五条硬规矩**：
+
+1. **直连失败一次就转代理，别重试直连** —— 每次白等 21s，试三次一分钟没了。
+2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
+3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
+4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
+5. **推完就关代理 —— 退出 GUI 软件，服务不管**（2026-11-20 老大口径："推送完毕后需要关闭代理工具"；2026-11-25 修订启停方式）：
+   ```powershell
+   Stop-Process -Name clash-verge -ErrorAction SilentlyContinue   # 退出软件本体（等价于点托盘「退出」），不需要管理员
+   Start-Sleep -Seconds 3
+   Get-NetTCPConnection -LocalPort 7897 -State Listen             # 应无输出
+   ```
+   - 退出软件后内核 `verge-mihomo` 随之退出、7897 不再监听；**不碰 `clash_verge_service`** —— 不 stop、不改启动类型、不杀 `clash-verge-service.exe`
+   - 若 GUI 已退出但 7897 仍在听 ⇒ 有服务在守护内核，**报告老大**，不自行处置（别再用旧办法「先停服务再杀进程」）
+   （"不许 Stop-Process 杀进程"那条只管 WishfulClaw 自己的 exe；第三方代理工具照上面退出，别留着过夜）
+
+**排查顺序（照这个走，别猜权限）**：
+
+```powershell
+git config --get-regexp 'proxy'                    # 1. 有没有 proxy 配置
+echo $env:HTTPS_PROXY                              # 2. 环境变量是否为空
+Get-NetTCPConnection -LocalPort 7897 -State Listen # 3. 代理端口有没有人在听（关键）
+git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-remote --heads origin   # 4. 验证
+```
+
+端口没人听 ⇒ 代理没起，**自己拉起 GUI 再推**（见上）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
+
+**推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「关窗口」和「退出软件」也是两码事，别混着看。**
 
 ### 知识库（Obsidian）
 
@@ -291,42 +375,102 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 - **滞后是常态**（老大只往里追加，不删）：核对完成度以**代码与 `docs/progress/`** 为准，不以知识库的旧标注为准
 - **归档≠改需求**：只做「移动 + 补证据 + 更新头行」，不改写老大写的需求描述本身
 
+### 迭代与需求编号
+
+| 项 | 取值 |
+|---|---|
+| 迭代 | `v3-iter-{M}`（M 从 1 递增，不补零） |
+| 需求 | `S-{NNN}`（固定三位补零，从 `S-001` 起） |
+| 分支 | `dev/v3-iter-{M}` |
+| 迭代目录 | `docs/plans/iter-v3-{M}/` |
+| 进度明细 | `docs/progress/v3-iter-{M}.md` |
+| Tag | `v{MAJOR}.{MINOR}.{PATCH}`（跟产品版本号一致） |
+
+**分支 / 目录 / 进度文件三处同名**，只差一层 `dev/`：
+
+```
+dev/v3-iter-12                 # 分支
+docs/plans/iter-v3-12/         # 迭代目录
+docs/progress/v3-iter-12.md    # 进度明细
+```
+
+`grep v3-iter-12` 一次把三处全捞出来；看到目录名就知道该 checkout 哪条分支。
+
+**全小写**：git 分支名在 Windows 上不区分大小写，混用迟早出事。
+
+**需求编号硬规则：三位补零，永远不写 `S-1`。**
+
+- 写 `S-001` `S-010` `S-100`，不写 `S-1` `S-10`。口头说「S-1」，落到文件里就是 `S-001`。
+- 文件名、正文、目录名、提交信息、注释，**全部一致**。
+- 理由：字典序排序正确（否则 `S-10` 会排到 `S-2` 前面）、表格等宽对齐。
+
+**归档不改号**：历史需求文档（`docs/plans/iter-v3-*/`、`S-{NNN}.md`）不论什么时候翻出来都保持原编号，改了会断掉「文档 ↔ 提交」的映射。源码注释里的 `S-xxx` 照写，测试断言里的一个字节都不动。
+
+> ⚠️ `docs/archive/` 里还躺着 `T-1 ~ T-15`（早期「临时追加需求」的语义，**不补零**）。那是历史，不引用、不复用、新需求一律 `S-`。
+
 ### 迭代开工
 
 - **规划新迭代前，先检查知识库最新内容**（路径与回写规则见上节「知识库」）
-- **迭代范围必须先与老大确认**：`docs/iteration-plan.md` 是规划草案不是最终需求，不得按默认规划直接开工，以老大确认的范围为准
+- **迭代范围必须先与老大确认**：`docs/archive/iteration-plan.md` 是规划草案不是最终需求，不得按默认规划直接开工，以老大确认的范围为准
 
 ### 分支管理
 
 - **新分支必须从最新的 main 拆出**：开始新迭代前，先确保上一个迭代分支已合并到 main 并打 tag，然后从更新后的 main 创建新分支
 - **禁止从旧分支拆分支**：如果上一个分支未合并 main，新分支会缺少前序迭代的代码变更，导致编译错误或功能缺失
 - **标准流程**：`git checkout main` → `git pull origin main` → `git checkout -b dev/v3-iter-{M}` → 开发（**只 commit，不 push**）→ 确认收尾 → 合并 main → 打 tag → `push main + tags` → 删除分支 → 下一个迭代从 main 重新拆出
-
-### 口令表
-
-**老大的一句话就是触发词 —— 不需要他每次都点名文档。** 命中下表就按对应文档整套执行，不问、不讨价、不回头要文件路径：
-
-| 口令（原话口径） | 读哪份 | 执行到什么程度 |
-|---|---|---|
-| 「根据开发工作流推进」/「按工作流推进」 | `docs/dev-workflow.md` | 六阶段全套：登记 → 方案 → 实施 → 门禁 → 文档 → 提交。**一个需求一刀，做完不停等**，只在真阻塞或有方向性分歧时抬头 |
-| 「进行 xxx 迭代收尾」 | `docs/release-workflow.md` | **整套**：§二升版本号 → §三 git（合并 / tag / 推送 / 删分支）→ §四发布（打包 + 官网下载目录 + GitHub Release）→ §五进度文档 → §六核验 → §七清理。**含发布，不是停在 tag** |
-| 「拆分新迭代」/「开新迭代」 | `docs/dev-workflow.md`「分支管理」+ `docs/iteration-plan.md` | 从**最新 main** 拆 `dev/v3-iter-{M+1}`、建 `docs/plans/iter-v3-{M+1}/`（plan / raw-requirements / changelog / requirements），登台账 |
-| 「登记一个需求 / bug」 | `docs/dev-workflow.md` 登记节 | 新建 `requirements/S-{n}.md` + 清单加一行。**只登记不动手**；编号由老大给，发现的缺陷先报、等裁定 |
-| 「审查一下 / 全面审查」 | `docs/dev-workflow.md` 审查阶段 | 读代码 + 跑门禁 + 出结论，**审查本身算真机验收的一环**，发现的问题按「补正实施缺陷」处理，不擅自新开编号 |
-| 「先聊聊 / 讨论一下」 | —— | 只读代码、出方案、给 diff 预览。**不改代码、不提交**，补充口径 ≠ 拍板开工 |
-
-> 拿不准是讨论还是开工 —— 按讨论处理，回一句问。这条优先于上表任何一行。
+  - **本仓**：把 `dev/v3-iter-{M}` 换成 **`dev/t3-iter-{M}`**（保留 `dev/` 前缀，只改前缀字母与大写）。
 
 ### 迭代收尾与发布
 
-**完整流程见 `docs/release-workflow.md`**（触发条件 / 版本规则 / 版本号改动清单 / git 收尾步骤 / 进度文档 / GitHub Release 发布 / 发布后核验，全在那份文档；本节不再维护副本）。
+**每个迭代收尾照走全流程**：升版本号 → 出安装包 → 产物归档 `release/` → 合并 main + 打 tag → 推送 main + tag → 发布（官网下载区 / GitHub Release / 应用内更新源）。
 
 - **迭代是否完结由用户确认，且由用户手动发起**（原话口径："进行 xxx 迭代收尾"）。Agent 不得自行判定迭代完成，也不得提前催收尾
-- **版本规则**：`v3-iter-{M}` 是迭代编号，不是产品主版本号 —— 两条序列各自独立编号。产品版本从 `1.0.0` 起走 `1.0.{N}`，Git tag `v1.0.{N}`（`1.0.0` 前的 `0.2.{N}` 系列已随 `v0.2.39` 结束）
-- **迭代代际**：`v1` = MVP 迭代 1~15、`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正）、**`v3` = 正式版**（自 `v1.0.1` 起）。换代际的判据是**产品主版本进位**：产品进 `2.x` 即开 `v4`
-- **收尾主线**：升版本号 → 合并 main（`--no-ff`）→ 打 tag → 推送 → 删除迭代分支 → 更新进度文档 → 发布 GitHub Release
+- **版本规则**：`v3-iter-{M}` 是迭代编号，不是产品版本号 —— 两条序列各自独立。
+  - 外壳换代（Electron → Tauri）那一次是 `2.0.0`；之后递增：迭代收尾 `PATCH +1`（`2.0.1`、`2.0.2` …），只有壳换代或破坏性变更才动 `MINOR`。
+  - **tag 跟产品版本号一致**：`v2.0.1`、`v2.0.2`；不再打 `v1.0.{N}`（那是 Electron 时代的历史 tag，留着不动）
+- **版本号同步 5 个文件 / 6 个位置**（漏一处就会出现「装的是新版、属性显示旧版」，或安装包文件名还是旧的）：
+
+  | 文件 | 位置 |
+  |---|---|
+  | `package.json` | 顶层 `"version"` |
+  | `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏；驻留守卫不核它，但语义上必须同步） |
+  | `src/tauri/Cargo.toml` | `[package] version` |
+  | `src/tauri/Cargo.lock` | `name = "wishful-claw"` 那一条的 `version`（`cargo` 会自动改，但**守卫跑在 `test:rust` 之前**——手改完直接跑门禁会红在这一处） |
+  | `src/tauri/tauri.conf.json` | `version` —— 安装器与文件属性版本读它，前几处改这处不改，装进来的还是旧版本号 |
+  | `src/tauri/nsis/installer.nsi` | `!define VERSION` 与 `!define VERSIONWITHBUILD`（约 53/54 行）—— **2026-11-17 t3-iter-7 收尾时才补进这张表**：漏改，安装包文件名会是旧的，门禁红在「NSIS 模板一致性」 |
+
+  `scripts/check-version.mjs` 核的是 `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` **四处一致**
+  （外加前端产物 `dist-renderer` 里的 `app-version.ts`，只在打包后才存在），
+  挂在 `npm test` 的「守卫:版本号」；`scripts/check-nsis-template.mjs` 单独核模板与 `tauri.conf.json` 是否一致。
+  两处不一致都直接红。
+
+  外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
+- **打包（唯一的发布出口）**：
+
+  ```
+  npm run build:tauri:bundle
+  ```
+
+  AOT worker → sidecar(+node-pty) → 前端 → `tauri build` → NSIS → 全部归集到**项目根 `release/`**：
+
+  ```
+  release/wishful-claw.exe                        壳本体，免装可直接跑
+  release/worker/  sidecar/  es/                  运行时要的整套资源
+  release/WishfulClaw-2.0.{N}-x64-setup.exe       NSIS 安装器
+  ```
+
+  - 中间物在 `src/tauri/target`（已 gitignore），**不是**发布目录，别从那儿拿包
+  - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
+  - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
+- **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
+- **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
+  - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
+  - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
+- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → **关闭代理（技术）** → 删除迭代分支 → 更新进度文档 → **回填两份台账**
+  - 出包排在合并之前：包里带的必须是本迭代最终代码；包名与 `tauri.conf.json` / `installer.nsi` 版本号一致才算出成功
+  - 门禁跟着出包跑：`npm run ci:checks` 的版本号守卫会核前端产物 `dist-renderer/app-version.ts`，**先出包再跑门禁**才不会假红（别用 `--nsis-only` 绕）
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支
-- **网络**：优先直连，失败再走代理 `127.0.0.1:7897`（Clash Verge 平时关着，直连完全不通时可自行启动）
+- **网络**：GitHub 推送**默认直连，一次不通立即转代理 `127.0.0.1:7897`**（实测直连 21.3s 后失败、代理 2s 通）。用临时参数 `-c http.proxy=… -c https.proxy=…`，**不写全局配置**，详见上方「推送与远程」；**推完把代理关掉**，回到默认关闭状态（见「推送与远程」第 5 条）
 
 ## 异常日志
 
@@ -334,12 +478,12 @@ Agent 的工作分两种状态，边界由老大的话决定，不由 agent 推�
 
 **日志位置**：本实例数据根下的 `logs/` 目录，按日期命名，如 `2026-08-05.log`。
 
-数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰：
+数据根按实例类型分开 —— 同一台机器上开发版与打包版各写各的，互不干扰（唯一真源是 `src/tauri/src/data_dir.rs:33-34`）：
 
-- 开发版（`npm run dev`）：`~/.wishful-claw-dev/logs/`
-- 打包版（安装后运行）：`~/.wishful-claw/logs/`
+- 开发版（`npm run dev:full`）：`~/.wishful-claw-dev/logs/`
+- 打包版 / 从 `release/` 直接跑的：`~/.wishful-claw/logs/`
 
-`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的状态去解释打包版的现象。
+`config.json`、`index.db` 等也各自躺在对应数据根下，别拿开发版的日志去解释打包版的现象。
 
 **沙箱**：沙箱模式开着时，本实例数据根始终在允许范围内 —— agent 读日志、读写记忆不必额外放行。
 

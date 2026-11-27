@@ -48,6 +48,8 @@ public sealed class DbModule : IWorkerModule
         context.Register("db/messages-list-by-turns", DbMessageTools.ListByTurns);
         // S-301: 用户侧历史发言的精简投影（给 agent 回看用，与上面分页加载是两条路）
         context.Register("db/messages-list-user", DbMessageTools.ListUserMessages);
+        // T-036: 右侧上下文面板的回退查询 —— 只取最新一张压缩摘要卡，替代无 LIMIT 的全量 SELECT *
+        context.Register("db/messages-latest-summary", DbMessageTools.LatestSummary);
         context.Register("db/messages-add", DbMessageTools.Add);
         context.Register("db/messages-add-batch", DbMessageTools.AddBatch);
         context.Register("db/messages-upsert", DbMessageTools.Upsert);
@@ -129,6 +131,9 @@ public sealed class DbModule : IWorkerModule
         context.Register("db/global-task-dispatches-create", DbGlobalTaskDispatchTools.Create);
         context.Register("db/global-task-dispatches-update", DbGlobalTaskDispatchTools.Update);
         context.Register("db/global-task-dispatches-cancel", DbGlobalTaskDispatchTools.Cancel);
+
+        // ── Project status (T-454 刀 3: read-only aggregate over the dispatch chain) ──
+        context.Register("db/project-status-get", DbProjectStatusTools.Get);
 
         // ── Global Message Dispatches (S-279: plain-message dispatch records) ──
         // 与任务派活分开一张表：普通消息没有 global_task_id 可挂，而任务表的该列是 NOT NULL。

@@ -87,4 +87,36 @@ for (const { label, platform } of platforms) {
   eq(stripElectronFromUserAgent(''), '', '空串不该炸，且原样返回空串')
 }
 
+// ── T-265 / BUG-A：非 Electron 宿主必须**原样返回**，一个字符都不许动 ──────
+//
+// 原来这段无条件按 `Chrome/(版本)` 重建，把 WebView2 原生 UA 里的 `Edg/145`
+// 一起丢了：用户「关闭设备模拟」本该回到原生 Edge 身份，结果拿到一层
+// 「UA 说 Chrome、userAgentData.brands 说 Microsoft Edge」的缝合身份，
+// 服务端 Sec-CH-UA 也是 Edge —— 三方自相矛盾，站点直接判定伪装。
+{
+  const nativeEdge =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 Edg/145.0.0.0'
+  eq(stripElectronFromUserAgent(nativeEdge), nativeEdge, 'WebView2 原生 Edge UA 必须原样保留，Edg/ 不能丢')
+
+  const plainChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36'
+  eq(stripElectronFromUserAgent(plainChrome), plainChrome, '标准 Chromium UA 必须原样保留')
+
+  const firefox =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
+  eq(stripElectronFromUserAgent(firefox), firefox, 'Firefox UA 必须原样保留')
+
+  // 反过来钉住：带 Electron 的一律要洗，不能因为上面的放宽而漏掉
+  const withElectron = electronUserAgent('Windows NT 10.0; Win64; x64', '142.0.0.0')
+  check(
+    stripElectronFromUserAgent(withElectron) !== withElectron,
+    '带 Electron token 的必须被洗过，豁免条件不能宽到连它一起放过'
+  )
+  // 应用名变了也要认（打包改名wishful-claw 之后仍须洗白）
+  const renamed = withElectron.replace('wishful-claw/', 'wishful-claw/')
+  check(!/wishful/i.test(stripElectronFromUserAgent(renamed)), 'wishful-claw/ 前缀同样必须被剥掉')
+}
+
 console.log(`browser-user-agent: ${checks} 项断言通过`)

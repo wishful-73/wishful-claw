@@ -13,6 +13,7 @@ import {
   applyProcessOutputEvent
 } from '../utils/background-process-utils'
 import { useAgentStore } from '../index'
+import { toast } from 'sonner'
 
 let processTrackingInitialized = false
 
@@ -60,7 +61,41 @@ export const createBackgroundProcessSlice: Slice = (set, _get) => ({
         // 注册点可能为空，所以回退到 toolUseId（iter-34 S-137）。
         const execId = exec?.execId ?? toolUseId
         if (!execId) return
-        await ipcClient.invoke(IPC.SHELL_ABORT, { execId })
+
+        // T-257：必须看返回值。`shell/abort` 返回 `{ aborted }`，false 表示
+        // 这个 id 此刻**不在** ShellExecuteTool.Running 表里 —— 工具可能正卡在
+        // 等模型 / 等反向请求 / worker 侧被别的请求占着，进程根本没起来。
+        // 原实现不看返回值、无条件清状态，于是「卡片收起了但进程还在跑」，
+        // 用户看到的正是「点了停止进程没反应」。
+        //
+        // 与后台路径 `stopBackgroundProcess` 的处理对齐：那边一直是有判断的，
+        // 前台这条是漏的。
+        let aborted = false
+        try {
+          const result = (await ipcClient.invoke(IPC.SHELL_ABORT, { execId })) as {
+            aborted?: boolean
+          }
+          aborted = result?.aborted === true
+        } catch (err) {
+          // 通道本身失败：状态不动，留给用户重试；不静默吞。
+          console.error('[agent-store] shell:abort 调用失败', err)
+          toast.error(`停止进程失败：${err instanceof Error ? err.message : String(err)}`)
+          return
+        }
+
+        if (!aborted) {
+          // 没找到在跑的进程 —— **不清状态**，让按钮保持可点，
+          // 否则用户会以为停了、实际没有，且再也没法重试。
+          //
+          // 但这正是最容易让人以为「点了没反应」的分支：按钮点了、状态还在、
+          // 界面一个字都不变。所以必须给一句可见反馈，否则等于没修。
+          console.warn('[agent-store] shell:abort 未命中运行中的进程', execId)
+          toast.warning('没有找到正在运行的命令进程', {
+            description: '这条命令可能还在等模型或工具确认，进程尚未启动。稍后可再点一次。'
+          })
+          return
+        }
+
         set((state) => {
           delete state.foregroundShellExecByToolUseId[toolUseId]
         })

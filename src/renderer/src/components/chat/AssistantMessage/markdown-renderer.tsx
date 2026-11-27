@@ -1,12 +1,7 @@
 // Markdown rendering: code blocks, mermaid, streaming markdown content
 
 import * as React from 'react'
-import { useState, useCallback } from 'react'
 import Markdown, { type Components } from 'react-markdown'
-import { Check, ImageDown, ZoomIn } from 'lucide-react'
-import {
-  applyMermaidTheme, copyMermaidToClipboard, useMermaidThemeVersion
-} from '@renderer/lib/utils/mermaid-theme'
 import { LazySyntaxHighlighter } from '../LazySyntaxHighlighter'
 import { MONO_FONT } from '@renderer/lib/constants'
 import {
@@ -20,134 +15,8 @@ import { useStreamingRenderPool } from '@renderer/hooks/use-typewriter'
 import { useStreamingMarkdownBlocks } from '@renderer/hooks/use-streaming-markdown-blocks'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { CopyButton } from './ui-buttons'
-import { useEffect, useId } from 'react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
-
-function MermaidImageCopyButton({ svg }: { svg: string }): React.JSX.Element {
-  const [copied, setCopied] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const handleCopy = useCallback(async () => {
-    if (!svg.trim()) return
-    setBusy(true)
-    try {
-      await copyMermaidToClipboard(svg)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch (err) {
-      console.error('[Mermaid] Copy image failed:', err)
-    } finally {
-      setBusy(false)
-    }
-  }, [svg])
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleCopy()}
-      disabled={busy || !svg.trim()}
-      title="Copy Mermaid diagram to clipboard"
-      className="flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-    >
-      {copied ? <Check className="size-3" /> : <ImageDown className="size-3" />}
-      <span>{copied ? 'Copied' : 'Download'}</span>
-    </button>
-  )
-}
-
-function MermaidCodeBlock({ code }: { code: string }): React.JSX.Element {
-  const [svg, setSvg] = useState('')
-  const [error, setError] = useState('')
-  const [zoomOpen, setZoomOpen] = useState(false)
-  const diagramKey = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const themeVersion = useMermaidThemeVersion()
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function renderDiagram(): Promise<void> {
-      const source = code.trim()
-      if (!source) {
-        setSvg('')
-        setError('')
-        return
-      }
-      try {
-        const mermaid = await applyMermaidTheme()
-        const result = await mermaid.render(`mermaid-chat-${diagramKey}-${Date.now()}`, source)
-        if (cancelled) return
-        setSvg(result.svg)
-        setError('')
-      } catch (err) {
-        if (cancelled) return
-        setSvg('')
-        setError(err instanceof Error ? err.message : 'Failed to render Mermaid diagram.')
-      }
-    }
-
-    void renderDiagram()
-    return () => {
-      cancelled = true
-    }
-  }, [code, diagramKey, themeVersion])
-
-  return (
-    <div className="group relative my-3 overflow-hidden rounded-lg border border-border/60 shadow-sm">
-      <div className="flex items-center justify-between border-b border-border/60 bg-muted/40 px-3 py-1.5">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70">
-          mermaid
-        </span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setZoomOpen(true)}
-            disabled={!svg.trim()}
-            title="Zoom in Mermaid diagram"
-            className="flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-          >
-            <ZoomIn className="size-3" />
-            <span>Zoom in</span>
-          </button>
-          <MermaidImageCopyButton svg={svg} />
-          <CopyButton text={code} />
-        </div>
-      </div>
-      <div className="bg-[hsl(var(--muted))] p-3">
-        {error ? (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
-            <p className="text-xs font-medium text-destructive/90">Mermaid render failed</p>
-            <p className="mt-1 text-xs text-destructive/70">{error}</p>
-          </div>
-        ) : !svg ? (
-          <div className="rounded-md border border-border/60 bg-background/70 p-3 text-xs text-muted-foreground">
-            Rendering Mermaid diagram...
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-md bg-background p-3">
-            <div
-              className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
-          </div>
-        )}
-      </div>
-      <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
-        <DialogContent className="flex h-[90vh] w-[95vw] max-w-[95vw] flex-col p-4">
-          <DialogHeader className="sr-only">
-            <DialogTitle>Mermaid zoom preview</DialogTitle>
-          </DialogHeader>
-          <div className="flex-1 overflow-auto rounded-md bg-background p-4">
-            {svg ? (
-              <div
-                className="flex min-h-full min-w-max items-start justify-center [&_svg]:h-auto [&_svg]:max-w-none"
-                dangerouslySetInnerHTML={{ __html: svg }}
-              />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
+import { MermaidCodeBlock } from './mermaid-code-block'
+import { softenProtocolLeak } from './protocol-leak-render'
 
 function PlainCodeBlock({
   language,
@@ -444,6 +313,11 @@ const MarkdownContent = React.memo(function MarkdownContent({
   text: string
   isStreaming?: boolean
 }): React.JSX.Element {
+  // T-312: 硬拦新数据在 worker 侧（ProtocolLeakParser）；这里兜的是**已落库**的
+  // 脏消息 —— 把 `<invoke …>` 这类协议标签从正文里换成说明 + 折叠原文。
+  // 不含 '<' 的消息走快速通道，等于一次字符串扫描。
+  const softened = softenProtocolLeak(text)
+
   return (
     <IsStreamingContext.Provider value={isStreaming}>
       <Markdown
@@ -451,7 +325,7 @@ const MarkdownContent = React.memo(function MarkdownContent({
         rehypePlugins={CHAT_REHYPE_PLUGINS}
         components={MARKDOWN_COMPONENTS}
       >
-        {text}
+        {softened.text}
       </Markdown>
     </IsStreamingContext.Provider>
   )

@@ -6,7 +6,6 @@ import {
   unregisterBrowserTool,
   isBrowserToolRegistered
 } from '@renderer/lib/tools/browser-tool'
-import { CODEGRAPH_PLUGIN_ID } from './types'
 
 let imageToolRegistered = false
 
@@ -32,5 +31,3 @@ export function updateAppPluginToolRegistration(): void {
 export function isAppPluginToolsRegistered(): boolean {
   return imageToolRegistered || isBrowserToolRegistered()
 }
-
-export { CODEGRAPH_PLUGIN_ID }

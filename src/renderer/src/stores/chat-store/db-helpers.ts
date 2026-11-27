@@ -525,6 +525,22 @@ export async function dbLoadMessages(sessionId: string): Promise<ChatMessage[]> 
 }
 
 /**
+ * T-036：只取该会话**最新一张压缩摘要卡**（0 或 1 行）。
+ *
+ * 用途是右侧上下文面板（SessionSummaryPanel）的兜底：已加载的轮次窗口里没有摘要时，
+ * 才需要去库里翻。原来那条路走的是 dbLoadMessages → db/messages-list，没有 LIMIT，
+ * 会把整个会话（含 base64 图片、内嵌 segments）搬进渲染层，只为了其中一张卡。
+ * 现在判据下沉到 SQL，命中一行才返回。
+ */
+export async function dbLoadLatestSummary(sessionId: string): Promise<ChatMessage[]> {
+  await ensureDbInitialized()
+  const rows = await window.api.workerRequest<MessageRow[]>('db/messages-latest-summary', {
+    sessionId
+  })
+  return reconcileLoadedMessages(sessionId, rows ?? [])
+}
+
+/**
  * Load a page of messages from DB (like WishfulClaw's dbListMessagesPage).
  */
 export async function dbListMessagesPage(args: {

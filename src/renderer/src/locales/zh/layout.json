@@ -77,6 +77,7 @@
     "souls": "人格",
     "sync": "同步",
     "draw": "绘图",
+    "translate": "翻译",
     "tasks": "任务",
     "codegraph": "代码图"
   },
@@ -214,6 +215,7 @@
     "skills": "技能",
     "souls": "人格",
     "sync": "同步",
+    "translate": "翻译",
     "codegraph": "代码图",
     "comingSoon": "即将推出",
     "moreActions": "更多操作",
@@ -241,7 +243,8 @@
     "deleteProjectConfirmDesc": "项目「{{name}}」及其会话将从应用中移除（磁盘上的文件不会被删除）。",
     "loadMoreSessions": "加载更多（还有 {{count}} 个）",
     "collapseSessions": "收起会话",
-    "openFailed": "打开文件夹失败"
+    "openFailed": "打开文件夹失败",
+    "pluginsLabel": "插件市场(DSH)"
   },
   "sectionExecution": {
     "title": "执行"
@@ -611,6 +614,8 @@
     "close": "返回",
     "reload": "重新加载",
     "tabClose": "关闭",
+    "tabsCollapse": "收起站点栏",
+    "tabsExpand": "展开站点栏",
     "sitesSettings": "站点设置",
     "empty": "尚未配置免费对话站点，点右上角齿轮添加。",
     "noOpenTab": "点击上方站点名称开始。"
@@ -769,6 +774,8 @@
   },
   "fileTree": {
     "selectFolder": "选择工作目录以查看文件",
+    "showHidden": "显示隐藏文件",
+    "showHiddenHint": "列出以 . 开头的文件和文件夹（默认不列）",
     "searchPlaceholder": "搜索文件名或路径",
     "searching": "搜索文件中...",
     "noSearchResults": "没有匹配的文件",
@@ -820,6 +827,7 @@
     "exitFullscreen": "退出全屏",
     "exited": "终端已退出",
     "ended": "终端已结束",
+    "sessionEnded": "这个终端会话已经结束 —— 底下的 shell 进程已经不在了。",
     "selectToStart": "选择一个终端开始",
     "copy": "复制",
     "paste": "粘贴",

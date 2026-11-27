@@ -5,7 +5,7 @@
 // 以及「结构化 JSON 不许原样甩给模型」。
 
 import assert from 'node:assert/strict'
-import { resolveDingTalkIncomingContent } from '../../src/main/channels/providers/dingtalk/parse-message'
+import { resolveDingTalkIncomingContent } from '../../src/host/channels/providers/dingtalk/parse-message'
 
 // ── 1. 纯文本：行为与改动前一致 ──
 

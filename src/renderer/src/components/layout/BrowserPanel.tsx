@@ -2,6 +2,7 @@
 // 导航序号（`navigationSeq` / `committedUrl`）、下载与权限提示全部共享同一份组件内 state；
 // 拆出去每块都要搬 state 并加一层 props 透传，排查反而更难。豁免依据：AGENTS.md §大文件拆分 第 5 条第 3 类（拆分需大量 props 透传或 state 搬运的组件）。
 
+import type { WebviewDidFailLoadEvent, WebviewDidNavigateEvent, WebviewDidNavigateInPageEvent, WebviewElement, WebviewPageTitleUpdatedEvent } from '@renderer/types/webview'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Globe, AlertCircle } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -70,7 +71,7 @@ export function BrowserPanel({
   const [runtimeBrowserUserAgent, setRuntimeBrowserUserAgent] = useState<string>(() =>
     stripElectronFromUserAgent(navigator.userAgent)
   )
-  const webviewRef = useRef<Electron.WebviewTag | null>(null)
+  const webviewRef = useRef<WebviewElement | null>(null)
   const initialBrowserUserDataReuseEnabledRef = useRef(browserUserDataReuseEnabled)
 
   // 设备仿真：切换设备时改 UA → 补视口 → 重载；dom-ready 时只补视口（不重载）。
@@ -134,7 +135,7 @@ export function BrowserPanel({
   )
 
   const runWebviewCommand = useCallback(
-    (action: string, command: (webview: Electron.WebviewTag) => MaybePromise<void>): void => {
+    (action: string, command: (webview: WebviewElement) => MaybePromise<void>): void => {
       const wv = webviewRef.current
       if (!isWebviewConnected(wv)) return
 
@@ -334,7 +335,7 @@ export function BrowserPanel({
 
   const webviewCleanupRef = useRef<(() => void) | null>(null)
 
-  const handleWebviewRef = useCallback((wv: Electron.WebviewTag | null) => {
+  const handleWebviewRef = useCallback((wv: WebviewElement | null) => {
     // Clean up listeners from the previous webview element (if any).
     if (webviewCleanupRef.current) {
       webviewCleanupRef.current()
@@ -361,23 +362,23 @@ export function BrowserPanel({
       R.updateNavState()
     }
 
-    const onNavigate = (e: Electron.DidNavigateEvent): void => {
+    const onNavigate = (e: WebviewDidNavigateEvent): void => {
       setInputUrl(e.url)
       R.setBrowserUrl(e.url, R.sessionId, R.projectId)
       R.updateNavState()
     }
 
-    const onNavigateInPage = (e: Electron.DidNavigateInPageEvent): void => {
+    const onNavigateInPage = (e: WebviewDidNavigateInPageEvent): void => {
       setInputUrl(e.url)
       R.setBrowserUrl(e.url, R.sessionId, R.projectId)
       R.updateNavState()
     }
 
-    const onTitleUpdated = (e: Electron.PageTitleUpdatedEvent): void => {
+    const onTitleUpdated = (e: WebviewPageTitleUpdatedEvent): void => {
       R.setBrowserPageTitle(e.title, R.sessionId, R.projectId)
     }
 
-    const onFailLoad = (e: Electron.DidFailLoadEvent): void => {
+    const onFailLoad = (e: WebviewDidFailLoadEvent): void => {
       if (!e.isMainFrame || e.errorCode === -3) return
       R.setBrowserErrorInfo(
         { code: e.errorCode, desc: e.errorDescription, url: e.validatedURL },
@@ -509,7 +510,7 @@ export function BrowserPanel({
              原先只在「复用浏览器数据」模式下开，导致默认分区下 PDF 一律白屏。 */
           <webview
             key={runtimeBrowserUserDataReuseEnabled ? 'user-browser-profile' : 'wishfulclaw-profile'}
-            ref={handleWebviewRef as React.Ref<Electron.WebviewTag>}
+            ref={handleWebviewRef as React.Ref<WebviewElement>}
             src={committedUrl}
             className="size-full"
             {...webviewSessionProps}

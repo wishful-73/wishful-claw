@@ -36,9 +36,21 @@ export type {
   AIModelConfig,
   AIProvider,
   BuiltinProviderPreset,
+  OAuthToken,
+  OAuthConfig,
+  ProviderOAuthAccount,
   ChannelAuth,
   ChannelConfig,
-  RequestOverrides
+  RequestOverrides,
+  ProviderUiConfig
+} from '@shared/types/provider'
+
+// Also re-export for convenience
+export type {
+  ImageGenerationStreamConfig,
+  OAuthFlowType,
+  OAuthRequestMode,
+  AccountRateLimit
 } from '@shared/types/provider'
 
 // --- Token Usage ---
@@ -489,7 +501,7 @@ export interface UnifiedMessage {
   usage?: TokenUsage
   debugInfo?: RequestDebugInfo
   providerResponseId?: string
-  source?: 'team' | 'queued' | 'quoted'
+  source?: 'queued' | 'quoted'
   meta?: MessageMeta
   /** Text generated before tool execution (planning phase, rendered dimmed). */
   preToolPhase?: boolean

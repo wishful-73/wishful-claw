@@ -1,9 +1,9 @@
-﻿
+
 namespace WishfulClaw.Infrastructure.Db;
 
 // ─── Compaction Snapshot Entity ───
 // Immutable context-compression snapshot revision.
-// Contract: docs/plans/iter-v2-23/snapshot-contract.md
+// Contract: docs/archive/main-repo/plans/iter-v2-23/snapshot-contract.md
 
 public class CompactionSnapshotEntity
 {

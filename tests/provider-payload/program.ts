@@ -149,11 +149,11 @@ const WORKER_READ_KEYS = [
 // ── F-8 sibling: the custom User-Agent ────────────────────────────────────────
 {
   const custom = buildProviderPayload(
-    makeProvider({ models: [makeModel()], userAgent: 'CustomAgent/0.26.7' }),
+    makeProvider({ models: [makeModel()], userAgent: 'GitHubCopilotChat/0.26.7' }),
     'model-1',
     makeSettings()
   )
-  eq(custom.userAgent, 'CustomAgent/0.26.7', 'a configured User-Agent is passed through')
+  eq(custom.userAgent, 'GitHubCopilotChat/0.26.7', 'a configured User-Agent is passed through')
 
   // The placeholder values presets carry mean "use the app default", not "send this".
   const placeholder = buildProviderPayload(
@@ -211,7 +211,7 @@ const WORKER_READ_KEYS = [
 
   // S-167: the project dispatch path used to force this off. It no longer does —
   // every send path now takes the default resolution right above (see
-  // docs/plans/iter-v2-37/requirements/S-167.md). The explicit override stays
+  // docs/archive/main-repo/plans/iter-v2-37/requirements/S-167.md). The explicit override stays
   // supported for genuinely per-run cases (quota downgrade and the like).
   const forced = buildProviderPayload(
     makeProvider({ models: [model] }),

@@ -197,11 +197,12 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
   }, [session.id, session.title, clearSessionMessages, t])
 
   const handleDuplicate = useCallback(() => {
-    const newId = duplicateSession(session.id)
-    if (newId) {
+    // T-103：duplicateSession 改成了异步 —— 被淘汰过窗口的会话要先从库里取全量历史。
+    void duplicateSession(session.id).then((newId) => {
+      if (!newId) return
       navigateToSession(newId)
       toast.success(t('sidebar.sessionDuplicated', { defaultValue: 'Session duplicated' }))
-    }
+    })
   }, [session.id, duplicateSession, navigateToSession, t])
 
   if (isEditing) {

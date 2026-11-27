@@ -5,9 +5,7 @@
 
 import type { ContentBlock, ToolResultContent, UnifiedMessage } from '@renderer/lib/api/types'
 import type { RenderableChatItem } from '../renderable-chat-items'
-import type { ActiveTeam } from '@renderer/stores/team-store'
 import type { useChatStore } from '@renderer/stores/chat-store'
-import type { useTeamStore } from '@renderer/stores/team-store'
 import type { RequestRetryState } from '@renderer/lib/agent/types'
 import type { EditableUserMessageDraft } from '@renderer/lib/image-attachments'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
@@ -171,7 +169,6 @@ export interface AssistantRailLayout {
 }
 
 export type ChatStoreSnapshot = ReturnType<typeof useChatStore.getState>
-export type TeamStoreSnapshot = ReturnType<typeof useTeamStore.getState>
 
 export interface MessageRowProps {
   item: RenderableChatItem
@@ -183,7 +180,6 @@ export interface MessageRowProps {
   isLastAssistantMessage: boolean
   disableAnimation: boolean
   toolResults?: ToolResultsLookup
-  orchestrationRun?: import('@renderer/lib/orchestration/types').OrchestrationRun | null
   hiddenToolUseIds?: Set<string>
   anchorMessageId?: string | null
   highlightMessageId?: string | null
@@ -196,7 +192,6 @@ export interface MessageRowProps {
 
 export const EMPTY_MESSAGES: UnifiedMessage[] = []
 export const EMPTY_MESSAGES_RAW: readonly unknown[] = []
-export const EMPTY_TEAM_HISTORY: ActiveTeam[] = []
 export const AUTO_SCROLL_BOTTOM_THRESHOLD = 24
 export const STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD = 80
 export const STREAMING_AUTO_SCROLL_STOP_THRESHOLD = 240
@@ -270,14 +265,6 @@ export interface MessageListSessionSelection {
   projectId?: string
 }
 
-export interface SessionScopedTeamSelection {
-  activeTeam: ActiveTeam | null
-  teamHistory: ActiveTeam[]
-  isTeamRunning: boolean
-  hasOrchestrationData: boolean
-  signature: string
-}
-
 export const EMPTY_MESSAGE_LIST_SESSION_SELECTION: MessageListSessionSelection = {
   messages: EMPTY_MESSAGES,
   messagesLoaded: false,
@@ -287,16 +274,6 @@ export const EMPTY_MESSAGE_LIST_SESSION_SELECTION: MessageListSessionSelection =
   projectId: undefined,
   workingFolder: undefined
 }
-
-export const EMPTY_SESSION_TEAM_SELECTION: SessionScopedTeamSelection = {
-  activeTeam: null,
-  teamHistory: EMPTY_TEAM_HISTORY,
-  isTeamRunning: false,
-  hasOrchestrationData: false,
-  signature: 'empty'
-}
-
-export const sessionScopedTeamSelectionCache = new Map<string, SessionScopedTeamSelection>()
 
 export function areToolResultsEqual(a?: ToolResultsLookup, b?: ToolResultsLookup): boolean {
   if (a === b) return true
@@ -350,71 +327,6 @@ export function areRequestRetryStatesEqual(
     a.delayMs === b.delayMs &&
     a.statusCode === b.statusCode &&
     a.reason === b.reason
-  )
-}
-
-export function buildTeamMemberRenderSignature(team: ActiveTeam): string {
-  return team.members
-    .map((member) =>
-      [
-        member.id,
-        member.name,
-        member.agentName ?? '',
-        member.role ?? '',
-        member.status,
-        String(member.iteration),
-        String(member.currentTaskId ?? ''),
-        String(member.startedAt),
-        String(member.completedAt ?? ''),
-        member.streamingText ?? '',
-        String(member.toolCalls?.length ?? 0)
-      ].join(':')
-    )
-    .join('|')
-}
-
-export function buildTeamTaskRenderSignature(team: ActiveTeam): string {
-  return team.tasks
-    .map((task) =>
-      [
-        task.id,
-        task.subject,
-        task.status,
-        task.owner ?? '',
-        task.description ?? '',
-        task.report ?? ''
-      ].join(':')
-    )
-    .join('|')
-}
-
-export function buildTeamMessageRenderSignature(team: ActiveTeam): string {
-  const lastMessage = team.messages[team.messages.length - 1]
-  return [
-    String(team.messages.length),
-    lastMessage?.id ?? '',
-    lastMessage?.summary ?? '',
-    lastMessage?.timestamp ?? ''
-  ].join(':')
-}
-
-export function buildTeamRenderSignature(team: ActiveTeam): string {
-  return [
-    team.name,
-    team.description,
-    team.sessionId ?? '',
-    String(team.createdAt),
-    String(team.lastRuntimeSyncAt ?? ''),
-    buildTeamMemberRenderSignature(team),
-    buildTeamTaskRenderSignature(team),
-    buildTeamMessageRenderSignature(team)
-  ].join('::')
-}
-
-export function isActiveTeamRunning(team: ActiveTeam): boolean {
-  return (
-    team.tasks.some((task) => task.status !== 'completed') ||
-    team.members.some((member) => member.status === 'working' || member.status === 'waiting')
   )
 }
 
@@ -551,69 +463,6 @@ export function selectMessageListSession(
   }
 }
 
-export function selectSessionScopedTeamState(
-  state: TeamStoreSnapshot,
-  sessionId: string | null | undefined
-): SessionScopedTeamSelection {
-  if (!sessionId) return EMPTY_SESSION_TEAM_SELECTION
-
-  const activeTeam = state.activeTeam?.sessionId === sessionId ? state.activeTeam : null
-  let teamHistory = EMPTY_TEAM_HISTORY
-  const signatureParts: string[] = []
-
-  if (activeTeam) {
-    signatureParts.push(`active:${buildTeamRenderSignature(activeTeam)}`)
-  }
-
-  for (const team of state.teamHistory) {
-    if (team.sessionId !== sessionId) continue
-    if (teamHistory === EMPTY_TEAM_HISTORY) teamHistory = []
-    teamHistory.push(team)
-    signatureParts.push(`history:${buildTeamRenderSignature(team)}`)
-  }
-
-  const signature = signatureParts.join('\u0001')
-  const cached = sessionScopedTeamSelectionCache.get(sessionId)
-  if (cached?.signature === signature) return cached
-
-  const nextSelection: SessionScopedTeamSelection = {
-    activeTeam,
-    teamHistory,
-    isTeamRunning: activeTeam ? isActiveTeamRunning(activeTeam) : false,
-    hasOrchestrationData: Boolean(activeTeam) || teamHistory !== EMPTY_TEAM_HISTORY,
-    signature
-  }
-
-  sessionScopedTeamSelectionCache.set(sessionId, nextSelection)
-  return nextSelection
-}
-
-export function getOrchestrationRunSignature(
-  run?: import('@renderer/lib/orchestration/types').OrchestrationRun | null
-): string {
-  if (!run) return ''
-
-  const memberSig = run.members
-    .map(
-      (member) =>
-        `${member.id}:${member.status}:${member.iteration}:${member.progress}:${member.toolCallCount}:${member.completedAt ?? ''}:${member.latestAction}:${member.summary}`
-    )
-    .join('|')
-
-  return [
-    run.id,
-    run.status,
-    run.stageIndex,
-    run.stageCount,
-    run.selectedMemberId ?? '',
-    run.completedAt ?? '',
-    run.summary,
-    run.latestAction,
-    memberSig
-  ].join('::')
-}
-void getOrchestrationRunSignature
-
 /**
  * S-247（2026-10-31）：`renderableMessages` 每帧都被 `map` 成新对象，所以
  * `prev.item === next.item` 在流式期间恒为 false —— 12 行全部重渲染。
@@ -679,7 +528,6 @@ export function areMessageRowPropsEqual(prev: MessageRowProps, next: MessageRowP
     prev.fullWidth === next.fullWidth &&
     (prev.toolResults === next.toolResults ||
       areToolResultsEqual(prev.toolResults, next.toolResults)) &&
-    prev.orchestrationRun === next.orchestrationRun &&
     prev.hiddenToolUseIds === next.hiddenToolUseIds &&
     prev.anchorMessageId === next.anchorMessageId &&
     prev.highlightMessageId === next.highlightMessageId &&
@@ -727,7 +575,6 @@ export {
   getAssistantVisibleText,
   countToolUseBlocks,
   countCodeFenceBlocks,
-  isTeamLocatorSource,
   shouldShowAssistantRailMarker,
   getAssistantRailMarkerKind,
   buildAssistantRailPreview,

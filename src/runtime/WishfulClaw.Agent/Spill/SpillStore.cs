@@ -11,6 +11,32 @@ namespace WishfulClaw.Agent;
 internal sealed record SpillRef(string Locator, int Bytes, string RetrievalHint);
 
 /// <summary>
+/// 一次清理的结果。字段是「尽力而为」的计数：删除失败（文件被占用、权限不足）
+/// 只记进 <see cref="Failures"/>，不影响其它文件，也不让调用方以为整轮失败。
+/// </summary>
+public sealed record SpillPruneResult(int FilesDeleted, long BytesFreed, int DirectoriesRemoved, int Failures)
+{
+    public bool IsEmpty => FilesDeleted == 0 && DirectoriesRemoved == 0;
+
+    public override string ToString()
+        => $"spill prune: {FilesDeleted} files, {BytesFreed / 1024.0 / 1024.0:F1} MB freed, "
+            + $"{DirectoriesRemoved} session dirs removed, {Failures} failures";
+}
+
+/// <summary>
+/// 对外的 spill 维护入口。SQL 层之外只暴露清理，不暴露 <see cref="SpillStore.SaveText"/>——
+/// 落盘路径的口径（会话目录、独占创建、权限收紧）不该被外部绕开。
+/// </summary>
+public static class SpillMaintenance
+{
+    /// <summary>
+    /// 删除超过 <paramref name="retention"/> 未改动的 spill 文件。
+    /// 只扫 <c>spill/session-*</c> 目录，spill 根下的其它内容一律不碰。
+    /// </summary>
+    public static SpillPruneResult Prune(TimeSpan retention) => SpillStore.Prune(retention);
+}
+
+/// <summary>
 /// 把过大的工具输出写入会话私有的 spill 目录，供模型按需取回，而不是在内联结果里丢掉中间部分。
 ///
 /// 设计对齐 deepseek-harness 的 spill-local：按会话隔离、独占创建、权限只给所有者。
@@ -47,6 +73,93 @@ internal static class SpillStore
     /// <summary>会话目录名用 sessionId 的哈希，避免会话标示本身泄露到磁盘路径上。</summary>
     private static string HashSessionId(string sessionId)
         => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId)));
+
+    /// <summary>
+    /// 按保留期清理落盘文件。
+    ///
+    /// 为什么需要：<see cref="SaveText"/> 只写不删，一次 32KB 以上的工具输出就留一个文件，
+    /// 且没有任何入口回收——实测数据目录 <c>spill/</c> 已积到 213 MB，占整库 1.75 GB 的 12%。
+    /// 保守做法是按 mtime 老化，而不是按体积淘汰：体积淘汰会误删活跃会话刚写的取回目标。
+    ///
+    /// 判据边界：只删 <c>session-*</c> 目录下、最后写入早于 <c>now - retention</c> 的文件；
+    /// 任何单个文件失败只计数不中断；删空的会话目录一并删掉。
+    /// </summary>
+    internal static SpillPruneResult Prune(TimeSpan retention)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(retention, TimeSpan.Zero);
+
+        var empty = new SpillPruneResult(0, 0, 0, 0);
+        var root = WishfulClawDataDir.Resolve(SpillDirName);
+        if (!Directory.Exists(root))
+            return empty;
+
+        var cutoff = DateTime.UtcNow - retention;
+        var files = 0;
+        var bytes = 0L;
+        var dirs = 0;
+        var failures = 0;
+
+        string[] sessionDirs;
+        try
+        {
+            sessionDirs = Directory.GetDirectories(root, "session-*");
+        }
+        catch (Exception)
+        {
+            // 连枚举都失败（权限/IO），当作没有可清理的内容：清理永远不该让启动失败。
+            return empty;
+        }
+
+        foreach (var dir in sessionDirs)
+        {
+            string[] paths;
+            try
+            {
+                paths = Directory.GetFiles(dir);
+            }
+            catch (Exception)
+            {
+                failures++;
+                continue;
+            }
+
+            foreach (var path in paths)
+            {
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (!info.Exists)
+                        continue;
+                    if (info.LastWriteTimeUtc >= cutoff)
+                        continue;
+
+                    var length = info.Length;
+                    info.Delete();
+                    files++;
+                    bytes += length;
+                }
+                catch (Exception)
+                {
+                    failures++;
+                }
+            }
+
+            try
+            {
+                if (Directory.GetFileSystemEntries(dir).Length == 0)
+                {
+                    Directory.Delete(dir, false);
+                    dirs++;
+                }
+            }
+            catch (Exception)
+            {
+                failures++;
+            }
+        }
+
+        return new SpillPruneResult(files, bytes, dirs, failures);
+    }
 
     /// <summary>
     /// 把建议名压成单个安全路径段：先取 basename 去掉任何目录成分，再逐字符过滤。

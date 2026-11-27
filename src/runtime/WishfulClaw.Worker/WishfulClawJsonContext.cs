@@ -1,6 +1,4 @@
 using System.Text.Json.Serialization;
-using WishfulClaw.Agent.Executors;
-using WishfulClaw.Agent.Results;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Tools;
 using WishfulClaw.Infrastructure.Db;
@@ -8,6 +6,7 @@ using WishfulClaw.Workspace.Memory;
 using WishfulClaw.Agent;
 using WishfulClaw.Agent.Modules.Git;
 using WishfulClaw.Agent.Modules.Extensions;
+using WishfulClaw.Agent.Modules.PluginAssets;
 using WishfulClaw.Worker.Modules;
 
 namespace WishfulClaw.Worker;
@@ -148,6 +147,17 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(ProviderTestModelsResult))]
 [JsonSerializable(typeof(ProviderModelInfo))]
 [JsonSerializable(typeof(SystemMemorySnapshot))]
+[JsonSerializable(typeof(SessionCacheSnapshot))]
+// T-130 插件资产（plugin-asset:*）。漏一个就是真机上 NoMetadataForType。
+[JsonSerializable(typeof(PluginAssetPublicEntry))]
+[JsonSerializable(typeof(PluginAssetPublicEntry[]))]
+[JsonSerializable(typeof(PluginAssetStatus))]
+[JsonSerializable(typeof(List<PluginAssetStatus>))]
+// status-of 返回 IReadOnlyList<PluginAssetStatus>，与 List<> **不是同一个类型**，
+// source-gen 按声明类型精确匹配 —— 只注册 List<> 会在 status-of 上漏。
+[JsonSerializable(typeof(IReadOnlyList<PluginAssetStatus>))]
+[JsonSerializable(typeof(PluginAssetCancelResult))]
+[JsonSerializable(typeof(PluginAssetRemoveResult))]
 public sealed partial class WishfulClawJsonContext : JsonSerializerContext
 {
 }

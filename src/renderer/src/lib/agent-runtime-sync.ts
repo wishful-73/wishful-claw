@@ -6,13 +6,10 @@
  */
 
 import type { SubAgentEvent } from '@renderer/lib/agent/sub-agents/types'
-import type { TeamEvent } from '@renderer/lib/agent/teams/types'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import type { TaskItem } from '@renderer/stores/task-store'
-import type { ActiveTeam } from '@renderer/stores/team-store'
-import type { TeamRuntimeSnapshot } from '../../../shared/team-runtime-types'
 
 export type AgentRuntimeSyncEvent =
   | { kind: 'set_running'; running: boolean }
@@ -36,13 +33,6 @@ export type AgentRuntimeSyncEvent =
     }
   | { kind: 'task_delete'; id: string }
   | { kind: 'task_delete_session'; sessionId: string }
-  | { kind: 'team_event'; event: TeamEvent; sessionId?: string | null }
-  | { kind: 'team_snapshot'; snapshot: TeamRuntimeSnapshot; sessionId?: string | null }
-  | {
-      kind: 'team_meta'
-      patch: Partial<Pick<ActiveTeam, 'permissionMode' | 'teamAllowedPaths'>>
-    }
-  | { kind: 'clear_session_team'; sessionId: string }
   | { kind: 'subagent_event'; event: SubAgentEvent; sessionId?: string | null }
   | { kind: 'resolve_approval'; toolCallId: string; approved: boolean }
   | { kind: 'clear_pending_approvals' }

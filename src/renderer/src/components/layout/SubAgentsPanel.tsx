@@ -234,9 +234,9 @@ export function SubAgentsPanel({
     activeSessionId ? state.getSessionMessages(activeSessionId) : EMPTY_SESSION_MESSAGES
   )
 
-  // 按需直读 store 字段，不走 selectSessionScopedAgentState：本组件要的是三张全局
-  // 表的原貌（下文再按 sessionId 过滤），而那个选择器已经把两者合成了一份按会话
-  // 分组的派生结果，用了反而要多拆一遍。S-342 已把它实装，这不是桩。
+  // 这里刻意直接读 store 的原始 map，不走 selectSessionScopedAgentState：
+  // 下面的 mergeSessionSubAgents 要拿「全量 map + 本会话消息」自己合并，
+  // 选择器已经按会话过滤过一轮，直接用会丢掉合并所需的上下文。
   const activeSubAgents = useAgentStore((state) => state.activeSubAgents)
   const completedSubAgents = useAgentStore((state) => state.completedSubAgents)
   const subAgentHistory = useAgentStore((state) => state.subAgentHistory)

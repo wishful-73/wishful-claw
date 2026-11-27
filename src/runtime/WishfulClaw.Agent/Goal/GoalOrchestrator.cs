@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using WishfulClaw.Agent.Executors;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 
@@ -56,6 +55,78 @@ public static partial class GoalOrchestrator
     public static GoalContext? GetContext(string goalId)
     {
         return ActiveGoals.TryGetValue(goalId, out var goal) ? goal : null;
+    }
+
+    /// <summary>
+    /// T-133（2026-11-07）：这个 `__goal__` 会话**此刻有没有正在跑的一轮**？
+    ///
+    /// 为什么需要这个查询 —— `SessionConversationManager.IsProtectedKey` 把 `__goal__`
+    /// 整类设成「永不淘汰」，理由是「由执行器在结束时显式 Remove」。但执行器只在
+    /// **终态**（complete / aborted）才 Remove：`GoalOrchestratorCompletion.cs:58/75`
+    /// 的注释原文是「failed-but-active Goal 留在 ActiveGoals 以便 Resume」。
+    /// 于是失败的 Goal 既不进终态、`__goal__` 会话也不被两条闸碰 —— 永久驻留，
+    /// 而一条 `__goal__` 里压着整个 Goal 的 sub-agent 历史（工具输出、读过的文件、图片）。
+    ///
+    /// 修法：把「保护」从**整类**收窄成**仅在跑时**。不在跑就交给
+    /// `SessionConversationManager` 原有的时间闸 / 容量闸，与本进程认不认识它无关 ——
+    /// 认不认识是「能不能丢」的问题，跑没在跑才是「现在能不能丢」的问题。
+    ///
+    /// ⚠️ 安全性前提（本轮核实，不是推测）：`AgentLoop.cs:96` 注释写明 `__goal__`
+    /// 会话**不落库**、`ResumeFromDb` 从 `GoalRow` 重建状态时对话本来就是空的。
+    /// 所以淘汰它 == 一次进程重启后点 Resume，**不丢任何持久数据**。
+    ///
+    /// `sessionKey` 传**完整的会话 key**（`__goal__goal-context:{goalId}`），不是 goalId。
+    /// </summary>
+    internal static bool IsGoalConversationRunning(string sessionKey)
+    {
+        if (!sessionKey.StartsWith("__goal__", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var contextId = sessionKey["__goal__".Length..];
+        foreach (var pair in ActiveGoals)
+        {
+            if (!string.Equals(pair.Value.GoalContextId, contextId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var goal = pair.Value;
+            return goal.RunState == GoalRunStateValues.Running
+                || goal.RunTask is { IsCompleted: false };
+        }
+
+        // ActiveGoals 里没有 ⇒ 没有在跑的编排（终态已移除 / 从未在本进程恢复）。
+        return false;
+    }
+
+    /// <summary>
+    /// T-133：测试钩子 —— 往 `ActiveGoals` 里塞一条最小可用的 Goal，只为了验证
+    /// 「正在跑的 Goal 不会被会话淘汰闸碰」这条判据。
+    ///
+    /// 为什么不走真实启动路径：`StartGoalAsync` 会拉 provider、写 DB、起编排循环，
+    /// 单测里跑不起来也不需要 —— 这里要验的是**淘汰闸的过滤条件**，不是 Goal 编排。
+    /// 运行态由参数直接指定（`running` / `paused` / `idle`）。
+    /// </summary>
+    internal static string RegisterGoalForTest(string goalId, string runState)
+    {
+        var goal = new GoalContext
+        {
+            GoalId = goalId,
+            GoalContextId = $"goal-context:{goalId}",
+            SessionId = $"t133-session-{goalId}",
+            Status = GoalStatusValues.Active,
+            RunState = runState,
+        };
+        ActiveGoals[goalId] = goal;
+        return goal.GoalContextId;
+    }
+
+    /// <summary>T-133：测试钩子 —— 清空 `ActiveGoals`，避免污染后续用例。</summary>
+    internal static void ClearGoalsForTest()
+    {
+        ActiveGoals.Clear();
     }
 
     /// <summary>

@@ -1,6 +1,5 @@
 using System.Linq;
 using System.Text.Json;
-using WishfulClaw.Agent.SubAgents;
 using WishfulClaw.Contracts;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Core.Tools;
@@ -43,6 +42,8 @@ public sealed class ToolModule : IWorkerModule
             new Providers.CodeCompatibleToolProvider(),
             new Providers.CronToolProvider(),
             new Providers.DesktopToolProvider(),
+            // T-481：装插件的工具。漏了这一行，provider 写完也只是个没挂上的类。
+            new Providers.ExtensionToolProvider(),
             new Providers.GlobalDispatchReplyToolProvider(),
             new Providers.GlobalTaskToolsProvider(),
             new Providers.GoalToolProvider(),
@@ -56,7 +57,6 @@ public sealed class ToolModule : IWorkerModule
             new Providers.SkillToolProvider(),
             new Providers.SshToolProvider(),
             new Providers.TaskToolProvider(),
-            new Providers.TeamToolProvider(),
             new Providers.TerminalToolProvider(),
             new Providers.UseCapabilityToolProvider(),
             new Providers.WebToolProvider(),
@@ -153,7 +153,7 @@ public sealed class ToolModule : IWorkerModule
 
         // Sub-agent Task tool — load agent definitions from disk into registry first,
         // then construct TaskTool so its description/schema reflect available agent types.
-        SubAgentRegistry.LoadFromDisk();
+        Agent.SubAgentRegistry.LoadFromDisk();
         registry.Register(new TaskTool(), "task");
 
         // Sub-agent status and detail query tools

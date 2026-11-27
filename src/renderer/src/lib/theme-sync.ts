@@ -1,16 +1,25 @@
 /**
- * Theme synchronizer for popup windows (clipboard, launcher).
+ * Theme synchronizer for popup windows (clipboard, launcher, file-search).
  *
- * Reads the same settings as the main app's ThemeRuntimeSync component,
- * resolves the theme mode, and applies the CSS variables to <html>.
+ * T-383 刀 3：应用路径改走 `theme/runtime` + `theme/presenter`，与主窗同一套解析逻辑。
+ * 差别在于**覆盖层的来源**：弹窗是独立 webview，拿不到主窗内存里的插件覆盖，
+ * 所以启动时从共享存储 hydrate 一次，并在 `storage` 事件上继续跟随
+ * （见 `theme/override-bridge.ts`；单写者在主窗）。
+ *
+ * 保留 `settings:get`：预设与明暗只能从设置里来，这是唯一来源；
+ * 本刀不引入「从主窗拿整份快照」的新通道 —— 那是另一刀的事。
  */
 
 import {
-  applyThemePresetCssVars,
   DEFAULT_APP_THEME_PRESET,
+  getThemePresetDefinition,
+  isAppThemePreset,
   type AppThemeMode,
   type AppThemePreset
 } from './theme-presets'
+import { createThemePresenter, type ThemePresenter } from './theme/presenter'
+import { resolveThemeVars } from './theme/runtime'
+import { hydrateOverrides, watchOverrides } from './theme/override-bridge'
 
 interface PersistedSettings {
   theme?: string
@@ -67,9 +76,22 @@ function resolveMode(theme: string | undefined): AppThemeMode {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function isAppThemePreset(value: unknown): value is AppThemePreset {
-  const valid: string[] = ['mulberry', 'studio', 'graphite', 'ocean', 'forest', 'dawn']
-  return typeof value === 'string' && valid.includes(value)
+// presenter 在模块作用域单例：多次 apply 必须共用同一份记账，
+// 否则每次新建都会忘掉上一轮写过哪些 key，旧变量就撤不掉。
+let presenter: ThemePresenter | null = null
+let lastPreset: AppThemePreset = DEFAULT_APP_THEME_PRESET
+let lastMode: AppThemeMode = 'dark'
+let watching = false
+
+function applyResolvedTheme(): void {
+  const root = document.documentElement
+  const base = getThemePresetDefinition(lastPreset).cssVars[lastMode]
+
+  if (!presenter) {
+    presenter = createThemePresenter(root, { ownerDocument: document })
+  }
+  presenter.apply(resolveThemeVars(base, lastMode), lastMode)
+  root.dataset.themePreset = lastPreset
 }
 
 /**
@@ -79,20 +101,24 @@ function isAppThemePreset(value: unknown): value is AppThemePreset {
 export async function syncThemeFromSettings(): Promise<void> {
   const settings = await readThemeSettings()
 
-  const mode = resolveMode(settings.theme)
-  const preset: AppThemePreset = isAppThemePreset(settings.themePreset)
+  lastMode = resolveMode(settings.theme)
+  lastPreset = isAppThemePreset(settings.themePreset)
     ? settings.themePreset
     : DEFAULT_APP_THEME_PRESET
 
-  const root = document.documentElement
-
   // Apply dark/light class (same as next-themes attribute="class")
+  const root = document.documentElement
   root.classList.remove('light', 'dark')
-  root.classList.add(mode)
+  root.classList.add(lastMode)
 
-  // Apply theme preset CSS variables
-  applyThemePresetCssVars(root, preset, mode)
-  root.dataset.themePreset = preset
+  // 先并入主窗镜像过来的覆盖层，再统一写 DOM
+  hydrateOverrides()
+  applyResolvedTheme()
+
+  if (!watching) {
+    watching = true
+    watchOverrides(() => applyResolvedTheme())
+  }
 
   // Apply appearance overrides
   if (settings.backgroundColor && settings.backgroundColor.trim()) {

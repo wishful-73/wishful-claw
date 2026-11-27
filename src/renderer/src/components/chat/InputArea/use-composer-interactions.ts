@@ -132,6 +132,14 @@ export function useComposerInteractions({
     if (!plainText) return
 
     event.preventDefault()
+
+    // T-269：先把 DOM 里还没同步进 state 的输入收进来，再走 state 替换。
+    //
+    // 「打字 → 立刻粘贴」时 `handleInput` 排的那一拍 rAF 还没跑，state 落后于
+    // DOM；此时 `replaceSelectionWithText` 基于落后一拍的 document 做区间替换，
+    // 刚打的字会被整段替换掉。会话中途组件重建后 `documentSyncFrameRef` 卡在
+    // 非空值（见 FileAwareEditor 的 cleanup），这一幕还会永久化。
+    editorRef.current?.flushPendingInput()
     editorRef.current?.focus()
 
     // Long paste: collapse into a chip. Goes through the normal controlled

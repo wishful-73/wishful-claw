@@ -21,8 +21,8 @@
  *
  * ## 豁免
  *
- * `docs/archive/` 下面是主仓历史文档，里面**就是**在描述这些乱码（举例子），
- * 扫它们必然命中，属于自指噪声。
+ * `docs/archive/` 与 `docs/plans/` 下是历史文档，里面**就是**在描述这些乱码（举例子），
+ * 扫它们必然命中，属于自指噪声。两者都不随公开仓发布。
  *
  * ## BOM 与混合换行（T-220，2026-11-10 加）
  *
@@ -85,7 +85,9 @@ const SCAN_ROOTS = ['src', 'scripts', 'tests', 'docs']
 const ROOT_FILES = ['package.json', 'tauri.conf.json', 'README.md']
 
 /** 不进的目录 */
-const SKIP_DIR = /(^|[\\/])(node_modules|dist-renderer|dist|target|release|\.git|\.wishful-claw|archive)([\\/]|$)/
+// `plans` 是公开仓唯一一类「老实引用乱码样本」的目录：`docs/plans/*` 里的
+// changelog 用具体的 GBK 残渣字符做取证例子，扫它们必然命中。这类目录本身也不入库。
+const SKIP_DIR = /(^|[\\/])(node_modules|dist-renderer|dist|target|release|\.git|\.wishful-claw|archive|plans)([\\/]|$)/
 
 /** 当文本看的扩展名 */
 const TEXT_EXT = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|css|scss|json|md|rs|cs|csproj|sln|html|toml|ya?ml)$/

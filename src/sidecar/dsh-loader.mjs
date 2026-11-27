@@ -15,11 +15,19 @@
  * 宿主有就不该拦 —— 实测 `client-resume-button` 就卡在 `Cannot find package 'zod'`。
  * 只看「vendor 顶层有没有这个目录」，不看名字，免得维护一份永远在漂移的白名单。
  *
- * ## 为什么用 `createRequire` 而不是 `import.meta.resolve`
+ * ## 为什么回落要「换 parentURL 再 nextResolve」
  *
- * hook 里要「从这里解析一个裸包名」，但 `import.meta.resolve` 在不同 Node 版本上
- * 对第二个参数的支持不一致（20 只收一个）。`createRequire().resolve()` 在所有
- * 版本上都按 node_modules 语义解析，且对这些包的 `exports.default` 条件同样生效。
+ * T-503：`createRequire().resolve()` 走的是 **CJS 条件**（`require` / `node` / `default`）。
+ * 新一代 dsh 插件的依赖普遍是纯 ESM 包，`exports` 里**只写 `import` 条件** ——
+ * `@earendil-works/pi-ai@1.5.2` 的 `exports["."]` 只有 `types` + `import`，没有 `require`，
+ * 于是 `createRequire().resolve('@earendil-works/pi-ai')` 抛
+ * `ERR_PACKAGE_PATH_NOT_EXPORTED: No "exports" main defined`，插件 host 半直接装不上
+ * （qoder 就是这么炸的）。而 `import.meta.resolve` 的第二参数在 eval / 部分版本上会被
+ * 忽略，也不能拿来当回落。
+ *
+ * 唯一与 Node 自身判定完全一致的写法：**把 `parentURL` 换成 vendor 里的锚点，再调一次
+ * `nextResolve`** —— 解析起点变成 `<dsh-host>/`，条件表、`exports` 子路径全走 Node 原生那套，
+ * 我们不做任何猜测。纯 CJS 包仍留 `createRequire` 兜一层（老插件有）。
  */
 
 import { existsSync } from 'node:fs'
@@ -44,15 +52,27 @@ function hasInVendor(specifier) {
   return existsSync(join(vendorDir, ...bare.split('/'), 'package.json'))
 }
 
+/** vendor 根（`<dsh-host>/`）里的解析锚点：ESM 用 `.mjs`，CJS 兜底用 `.cjs`。 */
+function vendorAnchor(ext) {
+  return pathToFileURL(join(vendorDir, '..', `__wishful_dsh_resolve${ext}`)).href
+}
+
 export async function resolve(specifier, context, nextResolve) {
   try {
     return await nextResolve(specifier, context)
   } catch (error) {
     if (!vendorDir || !(DSH_SPEC.test(specifier) || hasInVendor(specifier))) throw error
+
+    // 1. 标准 ESM 解析：`exports` 的 `import` 条件只有这条路能命中。
+    try {
+      return await nextResolve(specifier, { ...context, parentURL: vendorAnchor('.mjs') })
+    } catch {
+      // 落到下面那档：纯 CJS 的老包
+    }
+
     let resolved
     try {
-      const anchor = join(vendorDir, '..', '__wishful_dsh_resolve.cjs')
-      resolved = createRequire(anchor).resolve(specifier)
+      resolved = createRequire(vendorAnchor('.cjs')).resolve(specifier)
     } catch {
       // 宿主也没有这个包：抛原始错误，别把「扩展没装」说成「宿主没装」
       throw error

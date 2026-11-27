@@ -531,7 +531,7 @@ pub fn handle_reverse_request(
     // **通道名不能 `replace(':', "/")`**：worker 发的是 `extension:execute-js-tool`，
     // 方法表里叫 `extension-js/call-tool`（域-了子域 + 语义名），两者不是冒号换斜杠的关系。
     // 写死目标名，比在两边各留一张映射表不容易漂。
-    if method.starts_with("extension:") {
+    if method.starts_with("extension:") || method.starts_with("plugin-llm:") {
         // worker 发的是「动宾」名（`execute-js-tool`），方法表里是「域/动作」名（`extension-js/call-tool`），
         // 所以不能一律 `replace(':', "/")` —— 两张名字对不上。写死一张小映射，
         // 比在 worker 与 sidecar 各自猜对方的名字不容易漂。
@@ -544,12 +544,18 @@ pub fn handle_reverse_request(
             // T-481：agent 自己写插件再装给自己用 —— 同一套安装流水线的「等到底」版本。
             // 映射写在这里而不是渲染层：worker 看不见渲染层，它只能反向请求。
             "extension:install" => "extension-js/install-sync",
+            // T-498 刀 2b：插件提供的模型。worker 只能反向请求，而 adapter 活在 sidecar 的
+            // 扩展容器里（每扩展一份 LlmRuntime），所以直连方法表。三条同名同构，
+            // 不写 `replace(':', "/")` 是为了与 `extension:` 那组保持同一种「写死映射」写法。
+            "plugin-llm:start" => "plugin-llm/start",
+            "plugin-llm:pull" => "plugin-llm/pull",
+            "plugin-llm:cancel" => "plugin-llm/cancel",
             _ => {
-                log_line(&format!("未知的扩展反向请求：{method}"));
+                log_line(&format!("未知的扩展/插件反向请求：{method}"));
                 respond_error(
                     worker_slot,
                     worker_id,
-                    &format!("未知的扩展反向请求：{method}"),
+                    &format!("未知的扩展/插件反向请求：{method}"),
                 );
                 return;
             }

@@ -336,12 +336,21 @@
         "free": "Limited-time free"
       },
       "disabled": "Disabled",
+      "pluginProvided": "From plugins",
       "noProviders": "No providers",
       "models": "models",
       "deleteProvider": "Delete provider",
       "selectProvider": "Select a provider from the left to configure",
       "providerDeleted": "Provider deleted",
       "deleteProviderConfirm": "Provider deleted"
+    },
+    "plugin": {
+      "readonly": "This provider comes from an installed plugin. Credentials and switches live in that plugin's own settings — this page only lists the models it reported.",
+      "extension": "Extension",
+      "route": "Route",
+      "models": "Models",
+      "modelsCount": "Models ({{count}})",
+      "noModels": "The plugin listed no models (its model directory could not be read)"
     },
     "add": {
       "title": "Add Custom Provider",

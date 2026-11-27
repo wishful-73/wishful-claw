@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, FolderPlus, Puzzle, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
@@ -240,7 +240,20 @@ export function ExtensionPanel(): React.JSX.Element {
 
   useEffect(() => { void loadExtensions() }, [loadExtensions])
 
-  const selected = extensions.find((extension) => extension.id === selectedId) ?? null
+  /**
+   * T-492：市场装的插件账在 dshmarket 手里 —— 这一页（设置 → 插件 → 自定义扩展）
+   * **只列我们自己的**（老大 11-25 15:17）。市场那边由「插件市场(DSH)」自己画。
+   *
+   * 为什么过滤放在这里而不是后端：`extension:list` 是所有消费方唯一的事实源，
+   * 市场页得靠它答「官方市场装没装」。后端把市场条目剔掉，那边就永远判「没装」
+   * （老大 11-25 16:02 报的那个）—— 两个问题本来就该是两份数据。
+   */
+  const ownExtensions = useMemo(
+    () => extensions.filter((extension) => extension.marketManaged !== true),
+    [extensions]
+  )
+
+  const selected = ownExtensions.find((extension) => extension.id === selectedId) ?? null
 
   const runInstall = async (sourcePath: string): Promise<void> => {
     setInstalling(true)
@@ -306,11 +319,11 @@ export function ExtensionPanel(): React.JSX.Element {
         </div>
         {selected ? <ExtensionDetail extension={selected} onClose={() => setSelectedId(null)} /> : !loaded ? (
         <div className="rounded-xl border p-6 text-sm text-muted-foreground">加载中…</div>
-      ) : extensions.length === 0 ? (
+      ) : ownExtensions.length === 0 ? (
         <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground"><Puzzle className="mx-auto mb-3 size-8" />暂无已安装扩展</div>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {extensions.map((extension) => {
+          {ownExtensions.map((extension) => {
             const pending = pendingOf(extension.id)
             return (
             <section key={extension.id} className="rounded-xl border border-border/60 bg-background p-4">

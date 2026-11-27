@@ -119,27 +119,62 @@ export function createDesktopProfiles(rootDir?: () => string): DesktopProfilesSe
 const ADD_VERBS = new Set(['add', 'i', 'install', 'isntall', 'a'])
 const REMOVE_VERBS = new Set(['remove', 'rm', 'uninstall', 'r', 'un'])
 
-/** 扩展目录名 → 它 `extension.json` 里的包名（读不到给空串，不猜）。 */
-function packageNameOfExtensionDir(root: string, dirName: string): string {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, dirName, 'extension.json'), 'utf8'))
-    if (parsed && typeof parsed === 'object' && 'name' in parsed) {
-      const name = (parsed as { name?: unknown }).name
-      return typeof name === 'string' ? name.trim() : ''
-    }
-  } catch {
-    /* 读不到就当认不出 */
-  }
-  return ''
+/**
+ * `@scope/pkg@1.2.3` → `@scope/pkg`；`pkg@1.2.3` → `pkg`；`pkg` → `pkg`。
+ *
+ * 只剥版本号，不动 scope 的 `@`（`lastIndexOf('@') > 0` 才当分隔符）。
+ */
+function barePackageSpec(spec: string): string {
+  const trimmed = spec.trim()
+  const at = trimmed.lastIndexOf('@')
+  return at > 0 ? trimmed.slice(0, at) : trimmed
+}
+
+/** `@scope/pkg` → `pkg`（市场装带 scope 的包时，目录名就是这个末段）。 */
+function packageTail(spec: string): string {
+  const bare = barePackageSpec(spec)
+  const slash = bare.lastIndexOf('/')
+  return slash >= 0 ? bare.slice(slash + 1) : bare
 }
 
 /**
- * 市场给的包名 → 我们的扩展 id（T-465）。
+ * 一个扩展目录「能被哪些名字认出来」（全部小写）。T-506。
+ *
+ * 以前只读 `name`，而 `name` 在市场装的包里是**显示名**
+ * （现场：`dsh-connect-qoder` 的 `name` 是 `DSH Connect Qoder`），
+ * 拿它跟包名比永远不相等 —— 卸载于是报「磁盘上没有这个插件」。
+ *
+ * 现在把清单里**确实表达包身份**的三个字段都收进来：
+ * - `id`：我们自己的扩展 id，通常等于目录名；
+ * - `source.spec`：安装来源，包名只在它里面（去掉 `@version`）；
+ * - `name`：留给手拷/老数据（那批 `name` 确实等于包名）。
+ */
+function aliasesOfExtensionDir(root: string, dirName: string): string[] {
+  const aliases = [dirName.toLowerCase()]
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(join(root, dirName, 'extension.json'), 'utf8').replace(/^\uFEFF/, '')
+    )
+    if (!parsed || typeof parsed !== 'object') return aliases
+    const record = parsed as { id?: unknown; name?: unknown; source?: { spec?: unknown } }
+    if (typeof record.id === 'string' && record.id.trim()) aliases.push(record.id.trim().toLowerCase())
+    if (typeof record.name === 'string' && record.name.trim()) aliases.push(record.name.trim().toLowerCase())
+    const spec = record.source?.spec
+    if (typeof spec === 'string' && spec.trim()) aliases.push(barePackageSpec(spec).toLowerCase())
+  } catch {
+    /* 读不到清单就只按目录名认 */
+  }
+  return aliases
+}
+
+/**
+ * 市场给的包名 → 我们的扩展 id（T-465 / T-506）。
  *
  * 第一判据与**安装时同一份算法**（`extensionIdForSpec`）：`dsh-todo` → `dsh-todo`，
- * `@scope/pkg` → `scope-pkg`。第二判据是兜底扫描：目录名未必等于包名（手拷进来的、
- * 老版本装的），这时候读 `extension.json` 的 `name` 比，比用名字猜靠谱。
- * 两条都不中就原样返回第一判据的结果，让调用方如实报「磁盘上没有」。
+ * `@scope/pkg` → `scope-pkg`。第二判据是兜底扫描：目录名未必等于包名
+ * （带 scope 的包、手拷进来的、老版本装的），这时候按目录清单里的
+ * `id` / `source.spec` 包名 / `name` 三路去比 —— 只比 `name` 是 T-506 的坑。
+ * 三条都不中就原样返回第一判据的结果，让调用方如实报「磁盘上没有」。
  */
 export function extensionIdForRemove(spec: string, root: string): string {
   let candidate = spec.trim()
@@ -151,12 +186,16 @@ export function extensionIdForRemove(spec: string, root: string): string {
   }
   if (existsSync(join(root, candidate))) return candidate
 
-  const wanted = spec.trim().toLowerCase()
+  const wanted = barePackageSpec(spec).toLowerCase()
   try {
     for (const dir of readdirSync(root, { withFileTypes: true })) {
       if (!dir.isDirectory() || dir.name.startsWith('.') || dir.name === 'node_modules') continue
-      if (packageNameOfExtensionDir(root, dir.name).toLowerCase() === wanted) return dir.name
+      if (aliasesOfExtensionDir(root, dir.name).includes(wanted)) return dir.name
     }
+    // T-506：带 scope 的包（`@dmh2002/dsh-connect-qoder`）市场装下来时目录名就是末段，
+    // 而 `extensionIdForSpec` 拼的是 `dmh2002-dsh-connect-qoder` —— 那一对照从来没对上过。
+    const tail = packageTail(wanted)
+    if (tail && tail !== wanted && existsSync(join(root, tail))) return tail
   } catch {
     /* 读不了目录 = 没有可退的，回候选值 */
   }

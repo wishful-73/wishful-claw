@@ -53,10 +53,10 @@ internal static partial class AgentLoop
         var provider = GetObject(parameters, "provider");
         var providerType = JsonHelpers.GetString(provider, "type") ?? string.Empty;
 
-        if (providerType is not ("openai-chat" or "anthropic" or "openai-responses"))
+        if (providerType is not ("openai-chat" or "anthropic" or "openai-responses" or "plugin-llm"))
         {
             throw new InvalidOperationException(
-                $"Provider type not supported yet: {providerType}. Supported: openai-chat, anthropic, openai-responses.");
+                $"Provider type not supported yet: {providerType}. Supported: openai-chat, anthropic, openai-responses, plugin-llm.");
         }
 
         ValidateProvider(provider);
@@ -856,6 +856,13 @@ internal static partial class AgentLoop
         // 仍然只动临时副本：切回会话后用户看到的原始结果还在。
         wireConversation = InjectProviderRejectionNotice(state, wireConversation);
 
+        if (providerType == "plugin-llm")
+        {
+            // T-498 刀 2b：插件提供的模型没有 apiKey（凭据在插件自己的设置里）。
+            return await PluginLlmProvider.ExecuteTurnAsync(
+                parameters, provider, wireConversation, toolDefs, state, context);
+        }
+
         if (providerType == "anthropic")
         {
             return await AnthropicMessagesProvider.ExecuteTurnAsync(
@@ -877,6 +884,18 @@ internal static partial class AgentLoop
 
     private static void ValidateProvider(JsonElement provider)
     {
+        if (string.Equals(JsonHelpers.GetString(provider, "type"), "plugin-llm", StringComparison.Ordinal))
+        {
+            // 插件模型的凭据在插件自己的设置里，宿主侧只有 provider/model —— 强要 apiKey 会把
+            // 一个配置完好的插件模型拦在门口。
+            if (string.IsNullOrWhiteSpace(JsonHelpers.GetString(provider, "model")))
+            {
+                throw new InvalidOperationException("Plugin provider requires model.");
+            }
+
+            return;
+        }
+
         var apiKey = JsonHelpers.GetString(provider, "apiKey") ?? string.Empty;
         var model = JsonHelpers.GetString(provider, "model") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(apiKey))

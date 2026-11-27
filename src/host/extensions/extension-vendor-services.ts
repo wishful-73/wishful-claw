@@ -22,6 +22,13 @@
  *
  * ## T-442：从「每扩展一份」改成「进程一份」
  *
+ * 超标待拆分（2026-11-26，行数以实际为准）：本文件只剩「写共享容器」这一件事；「只读它」的那一面
+ * （`sharedConnectionFetch` / `sharedVendorState` / `sharedWebServerOrigin` / `sharedSettingsService` /
+ * `resetSharedVendorServices` 与 `SettingsServiceFace` / `SettingsPathOpFace` 类型）连同 `shared` 单例
+ * 拆成 `extension-vendor-queries.ts`，由本文件在 `ensureShared` 结算处注入。边界就是「写 vs 读」，
+ * 不按调用方拆 —— 调用方十几处，按调用方拆会把共享状态撕成几份。本轮未拆：T-507 正在验
+ * `settings` 面，先保住一个能回归的基线。
+ *
  * 原来的做法是每个扩展容器里各 `plugin()` 一次，于是：
  *
  * 1. `connection` 的 Fetch 路由表按扩展分裂 —— 插件 A 注册的 `/api/xxx` 在 B 的表里看不见，
@@ -49,13 +56,23 @@
  */
 
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { ContextLike } from './extension-cordis-loader'
-import { dshHostDir, loadVendorModule } from './dsh-platform'
+import { dshHostDir, ensureProfileManifest, loadVendorModule, resolveVendorModule } from './dsh-platform'
+import { resolveDataPath } from '../lib/data-dir'
+import { syncProfileBundles } from './install-projection'
+import type { CoreServiceState } from './extension-core-services'
+import { ensureWishfulHostBundle } from './wishful-host-bundle'
+import { createProfileContext } from './extension-profile-context'
+import { mountLoaderIncludes, mountVendorLoader } from './extension-loader-tree'
+import { provideGlobalHostServices, provideSkillsService } from './extension-service-stubs'
+import { provideHostLlm } from './host-llm-mount'
 import { trustHostRequests } from './host-request-trust'
 
 const CREDENTIALS_PACKAGE = '@deepseek-ai/dsh-credentials-local'
 const CONNECTION_PACKAGE = '@deepseek-ai/dsh-client-connection'
 const SUBPROCESS_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
+/** T-509 刀一：webServer 从「树上的 insert 条目」改回直接挂在共享容器上。 */
 const WEBSERVER_PACKAGE = '@deepseek-ai/dsh-host-webserver'
 
 /**
@@ -94,11 +111,48 @@ interface SharedServices {
   subprocess?: unknown
   /** T-491：官方 `@deepseek-ai/dsh-host-webserver` 实例（真 HTTP 服务器，端口由 OS 分配）。 */
   webServer?: unknown
+  /** T-499 刀 3a：官方核心服务组（systemPrompt / fs / tools / configEditor / settings）。 */
+  core?: CoreServiceState
+  /** T-507：官方 `settings` 服务实例（`SettingsForms`）—— 渲染层 `configForms.describe()` 的真数据源。 */
+  settings?: unknown
+  /** T-499 刀 3b：官方 Loader 实例 —— 扩展条目从它身上建/删（`include` 子树）。 */
+  loader?: unknown
   fetchHandler: SharedFetchHandler | null
 }
 
+/**
+ * T-507：官方 `SettingsForms` 我们真会用到的那一面。
+ *
+ * 只写这几个成员，多一个都不猜：渲染层 `configForms.describe()` 要的就是
+ * `describe()` 的条目 + `writable` + `documentPath`；单体字段写入走 `mutate()`。
+ *
+ * 为什么写 `mutate` 而不是 `update`：`update` 是「merge 一整段可编辑字段」，
+ * 而渲染层手里只有**脱敏后**的值（`role('secret')` 的字段根本不在车上），
+ * 拿它合并等于把插件写下的密钥抹掉。`mutate` 是官方的路径打补丁入口，
+ * 开宗明义就为「调用方持有不完整视图」这一种情况准备的。
+ */
+export interface SettingsServiceFace {
+  describe: (options?: { redactSecrets?: boolean }) => unknown[]
+  mutate: (ns: string, ops: readonly SettingsPathOpFace[], expectedRevision?: number) => Promise<void>
+  readonly writable: boolean
+  readonly documentPath: string
+}
+
+/** 官方 `SettingsPathOp` 的同形（`set` 写路径、`unset` 删路径）。 */
+export type SettingsPathOpFace =
+  | { op: 'set'; path: readonly string[]; value: unknown }
+  | { op: 'unset'; path: readonly string[] }
+
 let shared: SharedServices | null = null
 let mounting: Promise<SharedServices> | null = null
+
+/**
+ * T-499 刀 3b：共享容器的**唯一**创建入口。
+ *
+ * 以前它是在「第一个扩展加载时」由 `provideVendorHostServices` 顺手造的。扩展搬进
+ * Loader 树之后，这件事必须发生在建条目前 —— 否则条目无处可挂（`官方 Loader 未就绪`）。
+ */
+let sharedContext: PluginHost | null = null
 
 /** 每个扩展在 connection 上注册的 Fetch 路由（`ctx.connection.fetch.register({path})`）。 */
 const connectionRoutes = new Map<string, string[]>()
@@ -178,7 +232,24 @@ function instrumentWebServer(instance: unknown): unknown {
 
 /** 诊断 / 判定：官方 webServer 上现在一共几条活路由。 */
 export function webServerRouteCount(): number {
-  return webServerRoutes.length
+  // T-511 刀三：插件本体现在是 Loader 树上的条目，它拿到的 `webServer` 是官方实例本身
+  // （不是我们 provide 的那个信封），所以 `webServerRoutes` 账本一条也记不到 ——
+  // 只读账本会把「注册了 63 条」误判成「装了什么也没干」。以官方实例的三张表为准。
+  const live = countLiveRoutes((shared as { webServer?: unknown } | null)?.webServer)
+  return Math.max(live, webServerRoutes.length)
+}
+
+/**
+ * 官方 `webServer` 实例里真正在用的路由数：`exact` / `prefixes` / `upgrades` 三张表。
+ *
+ * 这是读真账，不是伪造：官方包自己把路由存成这三个 Map（`register()` 直接往表里 set），
+ * 字段名对不上（官方改名了）就退回 0，不会抛错把装载链搞断。
+ */
+function countLiveRoutes(instance: unknown): number {
+  if (!instance || typeof instance !== 'object') return 0
+  const target = instance as Record<string, unknown>
+  const size = (table: unknown): number => (table instanceof Map ? table.size : 0)
+  return size(target.exact) + size(target.prefixes) + size(target.upgrades)
 }
 
 /** 诊断：具体路径列表（探针核对到底注册了什么）。 */
@@ -297,7 +368,13 @@ export async function provideVendorHostServices(
     ['subprocess', services.subprocess],
     // T-491：直接给共享实例 —— 记账已装在实例的 `register` 上（`instrumentWebServer`），
     // 不用再包代理（实测 `ctx.get('webServer')` 根本不走我们 provide 的那个代理）。
-    ['webServer', services.webServer]
+    ['webServer', services.webServer],
+    // T-499 刀 3a：官方核心服务组里、我们**从来没有过**的两个名字（走甲）。
+    // qoder 的 host 半就是死在这上面：`settings` 一问三没有，路由一条不注册，面板全是 404。
+    // `tools` / `systemPrompt` 暂不在这里换 —— 它们的桩还担着工具收割（C# 侧读的是那份账），
+    // 换成官方实例要连着改收割侧，属于刀 4 的活，混进这一刀只会让两边都不好验。
+    ['settings', owner.get?.('settings')],
+    ['configEditor', owner.get?.('configEditor')]
   ]
 
   const provided: string[] = []
@@ -326,7 +403,21 @@ export function sharedVendorState(): { mounted: boolean; services: string[] } {
   if (shared.connection !== undefined) services.push('connection')
   if (shared.subprocess !== undefined) services.push('subprocess')
   if (shared.webServer !== undefined) services.push('webServer')
+  if (shared.settings !== undefined) services.push('settings')
   return { mounted: true, services }
+}
+
+/**
+ * T-507：官方 `settings` 服务实例（`SettingsForms`）。
+ *
+ * 渲染层 `configForms.describe()` 要的就是它：`describe()` 给出每个条目的 schema / value /
+ * revision，`update()` 是真写。拿不到返回 `null` —— 调用方据此如实报「宿主没有 settings」，
+ * 不拿空列表冒充「这台机器没有可配置的插件」（trae 会因此永远停在只读）。
+ */
+export function sharedSettingsService(): SettingsServiceFace | null {
+  const candidate = shared?.settings as Partial<SettingsServiceFace> | undefined
+  if (!candidate || typeof candidate.describe !== 'function' || typeof candidate.mutate !== 'function') return null
+  return candidate as SettingsServiceFace
 }
 
 /**
@@ -343,19 +434,64 @@ export function sharedWebServerOrigin(): string | null {
   return `http://${host}:${port}`
 }
 
+/**
+ * T-499 刀 3b：官方 Loader 实例（`null` = 树没立起来）。
+ *
+ * 扩展条目从它身上建/删 —— 不另建一棵树，否则 `configEditor` 与插件看到的不是同一份账。
+ */
+export function sharedVendorLoader(): unknown {
+  return shared?.loader ?? null
+}
+
 /** 测试与「重置数据目录」用：把共享实例丢掉，下次重新挂。 */
 export function resetSharedVendorServices(): void {
   shared = null
   mounting = null
+  sharedContext = null
   webServerRoutes.length = 0
+}
+
+async function ensureSharedContext(): Promise<PluginHost> {
+  if (sharedContext) return sharedContext
+  // 共享容器固定用 vendor 那份 cordis（与插件 `import '@deepseek-ai/cordis'` 同一模块实例，
+  // 否则服务注册的 `Service` 符号对不上 —— T-413 §二的坑）。
+  const entry = resolveVendorModule('@deepseek-ai/cordis')
+  if (!entry) throw new Error('vendor 缺 @deepseek-ai/cordis，共享容器立不起来')
+  const mod: unknown = await import(pathToFileURL(entry).href)
+  const Context = (mod as { Context?: unknown }).Context
+  if (typeof Context !== 'function') throw new Error('@deepseek-ai/cordis 没有导出 Context')
+  sharedContext = new (Context as new () => unknown)() as unknown as PluginHost
+  return sharedContext
+}
+
+/**
+ * T-499 刀 3b：确保共享容器（Loader 树 + 官方服务组）已立起。
+ *
+ * 建扩展条目前必须调一次。已经立好时是幂等的（直接返回缓存的那份）。
+ */
+export async function mountSharedVendorServices(): Promise<void> {
+  await ensureShared(await ensureSharedContext())
 }
 
 async function ensureShared(owner: PluginHost): Promise<SharedServices> {
   if (shared) return shared
   if (mounting) return mounting
   mounting = (async (): Promise<SharedServices> => {
-    // T-491：webServer 第一个挂 —— `connection` 自己也 inject 它，排在后面就赶不上 apply，
-    // 它那条 `/api` prefix 路由也就不会注册到真 server 上。
+    // T-499 刀 1：先把 profile 清单补齐（`dsh.profile.bundles`）。老数据目录不会重装运行时，
+    // 不在这里补就永远补不上；官方 `loadProfileDirectory` 只认那一段，缺了 `layers` 恒为 0。
+    ensureProfileManifest()
+    // T-509 实测补：profile（`extensions/`）的 `dsh.profile.bundles` 要是空的，市场把每个
+    // 声明了 bundle 的插件都判「已停用(市场开关或补丁层)」。老数据目录不会重装，必须每次冷启动同步。
+    await syncProfileBundles(resolveDataPath('extensions'))
+
+    // T-509 刀一：先立 Loader 本体（它只是服务，此时条目一条都还没 apply）。
+    const loaderReady = await mountVendorLoader(owner)
+    if (!loaderReady.mounted) {
+      process.stderr.write(`[extension] Loader 未立起：${loaderReady.error ?? '未知原因'}\n`)
+    }
+
+    // T-509 刀一：webServer 直接挂共享容器，不再当树上的 insert 条目 ——
+    // 它必须排在 connection 之前，因为 connection 自己也 inject 它。
     const webServer = await mountInstance(owner, WEBSERVER_PACKAGE, 'webServer', WEBSERVER_CONFIG)
     if (webServer) {
       // T-491：先装账本再施人 —— 之后无论谁拿这个实例，`register` 都过账。
@@ -376,6 +512,83 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
     const trusted = trustHostRequests(connection)
     const subprocess = await mountInstance(owner, SUBPROCESS_PACKAGE, 'subprocess', {})
 
+    // T-510 刀一：官方核心服务组改成 `wishful-host` bundle 层的行（`extension-loader-tree.ts`
+    // 的 `mountRootInclude` 第三参），不再在树外手工 `ctx.plugin()`。
+    //
+    // 这里只补 `profileContext` —— `configEditor` / `settings` 的 `inject` 里都有它，
+    // 而它守不了「条目」，只能由宿主 provide（T-510 §四 那张表）。
+    if (typeof owner.provide === 'function' && owner.get?.('profileContext') === undefined) {
+      owner.provide('profileContext', createProfileContext(dshHostDir()))
+    }
+    // bundle 包必须在树立起之前落盘：官方 `loadProfileDirectory` 读 `dsh.profile.bundles`，
+    // 我们喂给 Loader 的那份行与盘上这份同源（`wishful-host-bundle.ts`）。
+    const wishfulHostDir = ensureWishfulHostBundle()
+    process.stderr.write(`[extension] wishful-host 层：${wishfulHostDir}\n`)
+
+    // T-514：宿主自有服务必须在**立树之前** provide。市场在 apply 里 `ctx.get('desktopProfiles')`
+    // 判「是不是跑在第三方壳里」：拿不到就走普通分支（`profile: 'web'`、账本目录
+    // `~/.dsh/profiles/web`），它的「已安装」永远读空 —— 而我们装在 `extensions/` 里的
+    // `package.json`（市场的真账本）连看都看不到。T-510 刀二把它排在树后，正是这个顺序
+    // 让市场认不出自己装过什么。
+    const globalHost = provideGlobalHostServices(
+      owner as unknown as Parameters<typeof provideGlobalHostServices>[0]
+    )
+    process.stderr.write(`[extension] 宿主服务全局一份：${globalHost.join(', ')}\n`)
+
+    // T-509 刀一（最终约束）：服务全齐之后才立 include —— 条目在这一刻 apply，
+    // `inject` 里的 webServer / connection / skills / llm 全都已经在了。
+    //
+    // T-510 刀一：`wishful-host` 的 5 行服务（systemPrompt / fs / tools / config-editor /
+    // settings）就是这棵树建起来的 —— 树外只剩 webServer / credentials / connection /
+    // subprocess 这四个「不参与设置卡对账」的。
+    const tree = await mountLoaderIncludes(owner)
+    if (tree.mounted) {
+      process.stderr.write(`[extension] Loader 树已立起：条目 ${tree.entryIds.join(', ')}（官方 cordis Loader）\n`)
+    } else {
+      process.stderr.write(`[extension] Loader 树未立起：${tree.error ?? '未知原因'}\n`)
+    }
+
+    // T-510 刀二：宿主自有服务（`loader` / `commands` / `desktopProfiles` / `desktopPnpm` /
+    // `sessionProjections`）全局一份 —— 之前它们是桥条目 ctx 上的 per-extension 复本，
+    // 插件条目一旦不再跑在桥里（T-511 刀三），就一絲都继承不到。
+    // T-514：调用已上移到立树之前（顺序敏感，见上）。
+
+    // T-509 刀二：`skills` / `llm` 只在共享容器挂一次。条目靠 cordis 原生继承（`ctx.get()`）
+    // 拿到同一份，不再由条目自己 `plugin` / `provide` —— 那正是
+    // `service "skills" has been registered` 的来源（探针结论二：条目 provide 会冒到根注册表）。
+    //
+    // T-510 刀一：必须排在树之后 —— `skills` 的 SkillRegistry 从官方 `fs` 上读文件，
+    // 而 `fs` 现在是树上的行。
+    const skillsMode = await provideSkillsService(owner as unknown as Parameters<typeof provideSkillsService>[0])
+    process.stderr.write(
+      `[extension] skills 服务：${skillsMode === 'vendor' ? 'vendor SkillRegistry' : '最小桩（vendor 不可用）'}\n`
+    )
+    const llmMode = await provideHostLlm(owner as unknown as Parameters<typeof provideHostLlm>[0])
+    process.stderr.write(
+      `[extension] llm 服务：${llmMode === 'vendor' ? 'vendor LlmRuntime + 宿主 adapter' : '不可用'}\n`
+    )
+
+    // T-510 刀一：核心服务组现在由树上的行提供，取现成的那几份 ——
+    // 不要再手工建一份，否则 `describe()` 读的条目与 `update()` 写的目标不是同一本账。
+    const core: CoreServiceState = {
+      provided: ['systemPrompt', 'fs', 'tools', 'configEditor', 'settings'].filter(
+        (name) => owner.get?.(name) !== undefined
+      ),
+      failures: []
+    }
+    const missingCore = ['systemPrompt', 'fs', 'tools', 'configEditor', 'settings'].filter(
+      (name) => owner.get?.(name) === undefined
+    )
+    if (missingCore.length === 0) {
+      process.stderr.write(`[extension] 官方核心服务组已接入：${core.provided.join(', ')}\n`)
+    } else {
+      process.stderr.write(`[extension] 官方核心服务组未齐：缺 ${missingCore.join(', ')}\n`)
+    }
+    const settings = owner.get?.('settings')
+    if (!settings) {
+      process.stderr.write('[extension] settings 官方实现未挂上：渲染层 configForms.describe 只能如实报缺席\n')
+    }
+
     // `createSharedFetchHandler` 是 connection 唯一公开的分发入口（路由表是 private）。
     // 它要求通道名是 `/api`（dsh 的 `API_PATH`），与我们渲染层的转发前缀一致。
     //
@@ -393,6 +606,9 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
       connection: trusted,
       subprocess,
       webServer,
+      core,
+      settings,
+      loader: owner.get?.('loader'),
       fetchHandler:
         handler && typeof handler.fetch === 'function'
           ? (request: Request) => handler.fetch(request, OWNER_PEER)

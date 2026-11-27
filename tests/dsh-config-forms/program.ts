@@ -13,7 +13,10 @@
 import assert from 'node:assert/strict'
 
 import { createDshLocale } from '../../src/renderer/src/lib/plugins/dsh-client-services'
-import { createDshConfigForms } from '../../src/renderer/src/lib/plugins/dsh-config-forms'
+import {
+  createDshConfigForms,
+  type DshConfigFormsBridge
+} from '../../src/renderer/src/lib/plugins/dsh-config-forms'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -43,9 +46,10 @@ test('get：locale 那条永远返回对象，快照里带 preference（官方 c
   const form = forms.get('locale')
   assert.notEqual(form, undefined, 'get 返回 undefined 时插件读 .subscribe 当场 TypeError')
   assert.equal(form.namespace, 'locale')
-  const snapshot = form.getSnapshot() as { value?: Record<string, unknown> }
+  const snapshot = form.getSnapshot()
+  assert.equal(snapshot.status, 'ready')
   // 我们没存过偏好 → 如实「跟随系统」，不编成当前语言。
-  assert.deepEqual(snapshot, { value: { preference: 'system' } })
+  assert.deepEqual(snapshot.value, { preference: 'system' })
 })
 
 test('get：同一个命名空间两次拿到同一个对象（插件会拿它当 memo 依赖）', () => {
@@ -68,7 +72,7 @@ test('set：选英文真的切过去，返回 true，订阅者被喊醒', async 
   assert.equal(await form.set('preference', 'en'), true)
   assert.deepEqual(setCalls, ['en'], 'set 必须真的调 locale.setLocale，否则插件自己的字典不跟着变')
   assert.equal(locale.getSnapshot().active, 'en')
-  assert.deepEqual(form.getSnapshot(), { value: { preference: 'en' } })
+  assert.deepEqual(form.getSnapshot().value, { preference: 'en' })
   assert.equal(notified, 1)
 
   // 没注册的键、非字符串、不认识的语言：一律 false，不写脏值。
@@ -91,7 +95,7 @@ test('set：选「跟随系统」不下发语言（语言本来就跟 navigator 
   await form.set('preference', 'en')
   assert.equal(await form.set('preference', 'system'), true)
   assert.deepEqual(setCalls, ['en'], 'system 只是把偏好记回去，不该反过来改语言')
-  assert.deepEqual(form.getSnapshot(), { value: { preference: 'system' } })
+  assert.deepEqual(form.getSnapshot().value, { preference: 'system' })
 })
 
 test('unset：偏好回到 system，返回 true；别的键返回 false', async () => {
@@ -101,7 +105,7 @@ test('unset：偏好回到 system，返回 true；别的键返回 false', async 
 
   await form.set('preference', 'en')
   assert.equal(await form.unset('preference'), true)
-  assert.deepEqual(form.getSnapshot(), { value: { preference: 'system' } })
+  assert.deepEqual(form.getSnapshot().value, { preference: 'system' })
   assert.equal(await form.unset('nope'), false)
 })
 
@@ -124,13 +128,175 @@ test('没实现的命名空间：给惰性空表单 —— 不抛、不编配置
   const forms = createDshConfigForms(locale)
   const form = forms.get('modelSettings')
 
-  assert.deepEqual(form.getSnapshot(), {}, '没有 value 就是没有，别编一个 { preference } 出来')
+  // 宿主没服务这个命名空间 → 如实 `unavailable`，别编一个 { preference } 出来。
+  assert.equal(form.getSnapshot().status, 'unavailable')
+  assert.deepEqual(form.getSnapshot().value, undefined, '没有 value 就是没有')
   assert.equal(await form.set('anything', 'x'), false)
   assert.equal(await form.unset('anything'), false)
   // 空订阅要返回可调用的退订函数（插件会无条件调它）。
   const off = form.subscribe(() => undefined)
   assert.equal(typeof off, 'function')
   off()
+})
+
+/*
+ * T-507：`describe()` 那一面 —— `dsh-connect-trae` 的卡片就靠它认领自己。
+ *
+ * 它的原话（`client.js`）：
+ *   served = (forms?.describe().getSnapshot().view?.namespaces ?? []).find(e => e.ns === 'trae' …)
+ *   forms?.describe().load?.()
+ *   forms?.describe().subscribe?.(rebind)
+ * 我们给的对象只要缺 `getSnapshot`，那条 `?.` 拦不住，`apply()` 当场中断，
+ * 连 `slots.inject('settings.section', …)` 都跑不到 —— 设置页里根本没有它。
+ */
+
+/** 一份照着宿主 `settings.describe` 答案造的桥，记账两件事：describe 几次、mutate 收了什么。 */
+interface SpyBridge {
+  bridge: DshConfigFormsBridge
+  describeCalls: () => number
+  mutateCalls: Array<{ ns: string; ops: readonly unknown[]; revision?: number }>
+  /** 下一次（以及之后）写入的答案，用来造冲突 / 拒绝。 */
+  rejectWith: (answer: { success: boolean; code?: string | null; error?: string }) => void
+}
+
+function spyBridge(
+  answer: () => { success: boolean; writable?: boolean; hasDocument?: boolean; namespaces?: unknown[]; error?: string } = () => ({
+    success: true,
+    writable: true,
+    hasDocument: true,
+    namespaces: [
+      { ns: 'trae', value: { pat: '', account: 'x' }, revision: 7, applies: 'live', autoGenerate: true },
+      { ns: 'webServer', value: { port: 0 }, revision: 2, applies: 'live', autoGenerate: true }
+    ]
+  })
+): SpyBridge {
+  let describeCalls = 0
+  const mutateCalls: SpyBridge['mutateCalls'] = []
+  let mutateAnswer: { success: boolean; code?: string | null; error?: string } = { success: true }
+  return {
+    bridge: {
+      describe: async () => {
+        describeCalls += 1
+        return (await answer()) as Awaited<ReturnType<DshConfigFormsBridge['describe']>>
+      },
+      mutate: async (input) => {
+        mutateCalls.push({ ns: input.ns, ops: input.ops, revision: input.revision })
+        return mutateAnswer
+      }
+    },
+    describeCalls: () => describeCalls,
+    mutateCalls,
+    rejectWith: (next) => {
+      mutateAnswer = next
+    }
+  }
+}
+
+test('describe：没有宿主通道时停在 idle，不装作「这台机器没有可配置插件」', async () => {
+  const { locale } = spyLocale()
+  const forms = createDshConfigForms(locale)
+  const describe = forms.describe()
+
+  assert.equal(typeof describe.getSnapshot, 'function', 'describe() 必须给面，否则 trae 那句 ?. 拦不住')
+  const snapshot = describe.getSnapshot()
+  assert.equal(snapshot.status, 'idle')
+  assert.equal(snapshot.view, undefined)
+  assert.equal(snapshot.error, null)
+  // ensure 必须立即结算：没得读就是没得读，不能把插件吊死在一个永不 resolve 的 await 上。
+  await describe.ensure()
+  await describe.load()
+  assert.equal(describe.getSnapshot().status, 'idle')
+  assert.equal(describe.namespace('trae'), undefined)
+})
+
+test('describe：读宿主答案后原样供出，同名条目与 revision 都不改写', async () => {
+  const { locale } = spyLocale()
+  const spy = spyBridge()
+  const forms = createDshConfigForms(locale, spy.bridge)
+  const describe = forms.describe()
+
+  let notified = 0
+  describe.subscribe(() => {
+    notified += 1
+  })
+  await describe.load()
+
+  const snapshot = describe.getSnapshot()
+  assert.equal(snapshot.status, 'ready')
+  assert.equal(snapshot.view?.writable, true)
+  assert.equal(snapshot.view?.hasDocument, true)
+  assert.deepEqual(
+    snapshot.view?.namespaces.map((entry) => entry.ns),
+    ['trae', 'webServer']
+  )
+  // 宿主没说 revision → 我们不编一个 0 出来（编了等于替插件跳过冲突检查）。
+  assert.equal(describe.namespace('trae')?.revision, 7)
+  // 首次读会走 idle → loading → ready 两次快照替换，所以这里只钉「至少喊了」。
+  assert.ok(notified >= 1, '读回答案必须喊一声，否则卡片永远显示旧的')
+})
+
+test('get：宿主服务的命名空间返回真值、可写，并带上 revision 围栏', async () => {
+  const { locale } = spyLocale()
+  const spy = spyBridge()
+  const forms = createDshConfigForms(locale, spy.bridge)
+  const form = forms.get('trae')
+
+  await forms.describe().load()
+  const snapshot = form.getSnapshot()
+  assert.equal(snapshot.status, 'ready')
+  assert.deepEqual(snapshot.value, { pat: '', account: 'x' })
+  assert.equal(snapshot.revision, 7)
+  assert.equal(snapshot.writable, true)
+
+  assert.equal(await form.set('pat', 'abc'), true)
+  assert.deepEqual(spy.mutateCalls, [{ ns: 'trae', ops: [{ op: 'set', path: ['pat'], value: 'abc' }], revision: 7 }])
+  assert.equal(await form.unset('pat'), true)
+  assert.deepEqual(spy.mutateCalls[1].ops, [{ op: 'unset', path: ['pat'] }])
+})
+
+test('get：宿主拒绝写入时返回 false（不报成功），并重读一次把 revision 追上', async () => {
+  const { locale } = spyLocale()
+  const spy = spyBridge()
+  const forms = createDshConfigForms(locale, spy.bridge)
+  const form = forms.get('trae')
+  await forms.describe().load()
+
+  spy.rejectWith({ success: false, code: 'SETTINGS_CONFLICT', error: '冲突' })
+  const before = spy.describeCalls()
+  assert.equal(await form.set('pat', 'abc'), false)
+  assert.equal(spy.describeCalls(), before + 1, '冲突后不重读，下一次写还会撞同一个 revision')
+})
+
+test('get：宿主没服务这个命名空间 → 写不出去，也不编「写成功」', async () => {
+  const { locale } = spyLocale()
+  const spy = spyBridge()
+  const forms = createDshConfigForms(locale, spy.bridge)
+  const form = forms.get('nobody-serves-this')
+  await forms.describe().load()
+
+  assert.equal(form.getSnapshot().status, 'unavailable')
+  assert.equal(await form.set('x', 1), false)
+  assert.deepEqual(spy.mutateCalls, [], '宿主没有这条就不该往线上发写')
+})
+
+test('describe：宿主报错时如实留 error，有旧视图就继续供着', async () => {
+  const { locale } = spyLocale()
+  let fail = false
+  const spy = spyBridge(() =>
+    fail ? { success: false, error: '宿主还没有 settings 服务' } : { success: true, writable: true, hasDocument: false, namespaces: [{ ns: 'trae', value: {}, revision: 1 }] }
+  )
+  const forms = createDshConfigForms(locale, spy.bridge)
+  const describe = forms.describe()
+
+  await describe.load()
+  assert.equal(describe.getSnapshot().status, 'ready')
+
+  fail = true
+  await describe.load()
+  const snapshot = describe.getSnapshot()
+  assert.equal(snapshot.status, 'ready', '旧视图不能因为一次失败重读就消失')
+  assert.equal(snapshot.error, '宿主还没有 settings 服务')
+  assert.equal(snapshot.view?.namespaces.length, 1)
 })
 
 async function main(): Promise<void> {

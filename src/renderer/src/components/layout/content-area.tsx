@@ -5,17 +5,19 @@
  * `<SlotOutlet name="chat.frame" />` 渲染，内置项由 `builtin-slots` 注册（priority 0），
  * 插件项优先级更高时自然顶替。
  *
- * T-441：最前面插了一层「插件主区面板」判定 —— 侧栏 `sidebar.panellist` 的图标被点中时，
- * 主区换成插件在 `layout.main` 里注册的那一块（dsh 的 `main` 座）。没有选中时下面的
- * 逻辑一行不变，也就是「没插件时界面与以前一字不差」。
+ * T-441：插件主区面板**不再由这里渲染**。
+ *
+ * T-494（老大 2026-11-25）：「市场和其它插件用了左侧插槽触发的 都想走一个大弹窗，
+ * 因为现在有个问题就是点了插件市场，我点击其它会话切换不了」。这里原来有一段
+ * 「`mainPanelStore.activeKey` 命中就提前 return`layout.main`」的分支 —— 它一 return，
+ * 会话/设置/免费对话全被跳过，于是切会话等于什么都没发生。
+ * 现在出口在 `plugin-panel-dialog.tsx`（浮层），主区永远画内置内容。
  */
 
 import { Suspense } from 'react'
 import { PenTool, GitBranch } from 'lucide-react'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
-import { useMainPanelStore } from '@renderer/stores/main-panel-store'
-import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { SessionConversationPane } from './SessionConversationPane'
 import { PlaceholderPage } from './PlaceholderPage'
 import { AutomationPage } from '@renderer/components/automation/AutomationPage'
@@ -34,28 +36,8 @@ export function ContentArea(): React.JSX.Element {
   const tasksPageOpen = useUIStore((s) => s.tasksPageOpen)
   const taskBoardPageOpen = useUIStore((s) => s.taskBoardPageOpen)
   const freeChatPageOpen = useUIStore((s) => s.freeChatPageOpen)
-  const activeMainKey = useMainPanelStore((s) => s.activeKey)
-  const mainEntries = useSlotEntries('layout.main')
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const activeProject = useChatStore((s) => s.projects.find((p) => p.id === s.activeProjectId))
-
-  /**
-   * T-441：插件面板优先于一切内置页面。
-   *
-   * `key` 只在这里读一次：找不到（插件刚被卸 / 还没加载完）就当作没选，往下走内置分支。
-   * 不在这里清 `activeKey` —— 插件重新启用后用户希望回到同一个面板。
-   */
-  const activeMainEntry =
-    activeMainKey === null
-      ? undefined
-      : mainEntries.find((e) => e.key === activeMainKey || e.panelId === activeMainKey)
-  if (activeMainEntry !== undefined) {
-    return (
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-        <SlotOutlet name="layout.main" only={activeMainEntry.id} />
-      </div>
-    )
-  }
 
   // Settings page (inline overlay) —— 按需加载，首屏不下载（T-026）
   if (settingsPageOpen) {

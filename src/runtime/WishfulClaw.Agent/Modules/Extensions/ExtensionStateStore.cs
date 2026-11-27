@@ -71,6 +71,13 @@ public static partial class ExtensionManifestStore
         var changed = false;
         var instances = new JsonArray();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // T-492：市场装的那批由 dshmarket 自己管账 —— 我们不登记、不落盘，但**照常返回**。
+        // `extension:list` 是所有消费方唯一的事实源：少了 dshmarket 自己，市场页会一直判
+        // 「没装」（老大 11-25 16:02 报的那个）；少了市场装的其他插件，插件市场自己的
+        // 「已安装」列表也是空的。「设置 → 插件 → 自定义扩展 只列我们自己的」
+        // 改在渲染层按 `marketManaged` 过滤 —— 那是两份数据，不能共用一个列表。
+        var marketInstalled = ReadMarketInstalledPackages();
+        var marketDisabled = ReadMarketDisabledKeys();
         Directory.CreateDirectory(ExtensionsDirectory());
 
         foreach (var directory in Directory.EnumerateDirectories(ExtensionsDirectory()))
@@ -87,6 +94,33 @@ public static partial class ExtensionManifestStore
                 if (!string.Equals(ReadNodeString(manifest, "id"), id, StringComparison.Ordinal))
                 {
                     WorkerLog.Warn($"extension skipped id mismatch directory={id}");
+                    continue;
+                }
+
+                if (marketInstalled.TryGetValue(id, out var packageName))
+                {
+                    // 不 Add 到 seen：我们账里残留的那条（T-457 补登记出来的 `enabled:false`）
+                    // 会在下面被移走 —— 市场的账只有一个主人。
+                    var stamp = new DateTimeOffset(Directory.GetLastWriteTimeUtc(directory))
+                        .ToUnixTimeMilliseconds();
+                    instances.Add((JsonNode?)new JsonObject
+                    {
+                        ["id"] = id,
+                        // 照抄 dshmarket `routes.js:1674`：`enabled = !disabled.has(name)`。
+                        // 禁用集里可能是包名也可能是目录名，两个都比一遍 —— 与
+                        // `extension-market-inventory.ts` 的 `isMarketEnabled` 同一口径。
+                        ["enabled"] = !marketDisabled.Contains(packageName) &&
+                                      !marketDisabled.Contains(id),
+                        ["installedAt"] = stamp,
+                        ["updatedAt"] = stamp,
+                        ["config"] = BuildRuntimeConfigNode(
+                            id,
+                            manifest,
+                            new Dictionary<string, string>(StringComparer.Ordinal)),
+                        // 唯一用途：让「设置 → 插件 → 自定义扩展」把它过滤掉。
+                        ["marketManaged"] = true,
+                        ["manifest"] = manifest.DeepClone()
+                    });
                     continue;
                 }
 

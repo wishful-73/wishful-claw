@@ -9,6 +9,7 @@ import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handler
 import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
 import { extensionInstallHandlers } from '../../host/extensions/extension-install-handlers'
 import { extensionClientBundleHandlers } from '../../host/extensions/extension-client-bundle'
+import { pluginLlmHandlers } from '../../host/extensions/plugin-llm-handlers'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
 import { terminalHandlers } from '../../host/terminal/terminal-runtime'
@@ -163,6 +164,16 @@ Object.assign(runtimeHandlers, extensionInstallHandlers)
  * 按需取而不是塞进扩展列表：源码几十 KB，列表每次刷新都带着它就是纯粹的浪费。
  */
 Object.assign(runtimeHandlers, extensionClientBundleHandlers)
+
+// ── 插件提供的模型（T-498 刀 2）──────────────────────
+
+/**
+ * 3 条 `plugin-llm/*`：start（起流）/ pull（带 cursor 拉）/ cancel。
+ *
+ * 与 `extension-js/*` 分开一段，是因为它服务的是「插件供给模型」，
+ * 生命周期跟插件本身走（插件卸载 → provider 消失 → 旧流拉不到）。
+ */
+Object.assign(runtimeHandlers, pluginLlmHandlers)
 
 // ── 空闲回收的活跌度自述（T-380）────────────────
 

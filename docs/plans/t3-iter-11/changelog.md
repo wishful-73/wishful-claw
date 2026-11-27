@@ -59,3 +59,29 @@
 - T-488 刀 5：人眼验收 4 条（见 T-488 §五），需老大真机。
 - 自制数据层 `dsh-market.ts` 的最终去向未定：官方市场自带目录，我们的 `/api/agent-plugins/*` 是否还要供一份 catalog（plan §四.1）。
 - iter-10 遗留（T-481 判据 1 / T-480 刀 1 / T-479）是否并入本迭代，未定。
+
+---
+
+## 收尾（2026-11-27，出包 2.0.7）
+
+**本轮真实主线**：上半段是「市场入口三态化」（T-488 族），下半段全部压在**「用户自己装的插件要真能用」**上（T-498~T-519）。目标已于 11-27 打通到「插件提供的模型能真实回话」这一层。
+
+**门禁与出包**：
+
+| 项 | 结果 |
+|---|---|
+| `npm run ci:checks` | **129/129 通过**（基线 125 → +`test:host-service-contract`、`plugin-llm-stream` 新增用例等） |
+| `npm run build:tauri:bundle` | 成功，`release/WishfulWork-2.0.7-x64-setup.exe` **37.65 MB** |
+| 产物 | `wishful-work.exe` 14.88 MB / `sidecar/` 98.03 MB / `worker/` 21.10 MB / `es/` 0.25 MB |
+| 版本号 | 2.0.6 → **2.0.7**，六处已同步（`package.json` / `package-lock.json` ×2 / `Cargo.toml` / `Cargo.lock` / `tauri.conf.json` / `installer.nsi` ×2） |
+
+**值得记的裁定**：
+
+- **「插件能用」的判据从「注册成功」改成「真实回话成功」**。T-498 刀 2c 让插件模型进了选择器，但真正的门在 T-516（`prepared LLM call config changed`）；只到「能选」不算完。
+- **拉取式流改成 sidecar 侧长轮询**（T-519）。原先 C# 侧 `while(true)` 遇空批次立刻再拉，同一 cursor 刷上千条；改成 1 秒等待窗口，新 chunk 一到立刻醒 —— 流式观感零损失，C# 侧零改动。
+- **插件 HTTP 出口按方法服务**（T-515）。T-472 时代假设「写操作都走 shim」，只放行 GET/HEAD；插件用原生 `fetch` 时 `OPTIONS` 被 405 拦下，浏览器连 POST 都不发，界面停在「正在测速」且不写日志 —— 这类「静默失败」以后优先看预检。
+- **宿主服务必须早于立树**（T-514）。`provideGlobalHostServices()` 晚于挂树 ⇒ 市场 apply 时读不到 `desktopProfiles` ⇒ 退回 `profile: web`，认不出自己装过什么。
+- **Trae 签到 / 测试无反应：判定非我方缺陷**（T-518）。我方链路全通（`204 OPTIONS` + `200 POST`），签到是上游限流 `9074 当前参与用户较多`，409 是账号池 `no-members`（未勾成员），与「客户端版本号」无关。
+- **市场排序不接管**：`已安装` 列表的排序是市场自带控件（默认 / 名称 / 新→旧 / 旧→新），顺序不稳是因为「默认」按 live 数组到达顺序，壳不参与。
+
+**移交**：见 `plan.md` §八（T-495/496/497、T-511 刀四/刀五、四个座位、T-520/T-521）。

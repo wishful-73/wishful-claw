@@ -22,7 +22,7 @@ import {
   type DesktopPnpmHandle,
   type DesktopPnpmOptions
 } from '../../src/host/extensions/desktop-pnpm'
-import { HOST_PROVIDED_SERVICES, provideHostServices } from '../../src/host/extensions/extension-service-stubs'
+import { HOST_PROVIDED_SERVICES, provideGlobalHostServices } from '../../src/host/extensions/extension-service-stubs'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
@@ -122,7 +122,7 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   }
 }
 
-test('服务名：清单里带 desktopProfiles + desktopPnpm，且 provideHostServices 真的 provide 了', () => {
+test('服务名：清单里带 desktopProfiles + desktopPnpm，且全局宿服务入口真的 provide 了（T-510 刀二）', () => {
   assert.ok(HOST_PROVIDED_SERVICES.includes('desktopProfiles'))
   assert.ok(HOST_PROVIDED_SERVICES.includes('desktopPnpm'))
 
@@ -133,10 +133,10 @@ test('服务名：清单里带 desktopProfiles + desktopPnpm，且 provideHostSe
       assert.ok(value !== undefined && value !== null, `${name} 不能 provide 一个空值`)
     }
   }
-  const names = provideHostServices(ctx as never, {
-    extensionId: 'test',
-    onTool: () => undefined,
-    onSection: () => undefined
+  // T-510 刀二：两个服务从桥条目搬到共享容器上的全局一份。
+  const names = provideGlobalHostServices(ctx as never, {
+    isActive: () => true,
+    setEnabled: async () => undefined
   })
   assert.ok(provided.includes('desktopProfiles'), JSON.stringify(provided))
   assert.ok(provided.includes('desktopPnpm'), JSON.stringify(provided))
@@ -254,8 +254,7 @@ test('卸载：remove <包名> 真的调卸载器，目录消失就 exitCode 0�
   }
 })
 
-test('卸载：目录名与包名不一致时按 extension.json 的 name 找 id（scoped 包 slug 过）', async () => {
-  const calls: string[] = []
+test('卸载：目录名与包名不一致时按 extension.json 的 name 找 id（scoped 包 slug 过）', async () => {  const calls: string[] = []
   const h = harness({ lines: [], code: 0 })
   h.options.removeExtension = async (id) => {
     calls.push(id)
@@ -271,6 +270,59 @@ test('卸载：目录名与包名不一致时按 extension.json 的 name 找 id�
     )
     assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
     assert.deepEqual(calls, ['linxin666-dsh-client-ui-session-id'])
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('卸载：name 是显示名时靠 id / source.spec 认出目录（T-506，qoder 现场）', async () => {
+  const calls: string[] = []
+  const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async (id) => {
+    calls.push(id)
+    rmSync(join(h.root, id), { recursive: true, force: true })
+    return { ok: true }
+  }
+  try {
+    // 现场就是这样：目录名是包名末段，name 是展示名，包名只写在 source.spec 里。
+    const dir = join(h.root, 'dsh-connect-qoder')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'extension.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'dsh-connect-qoder',
+        name: 'DSH Connect Qoder',
+        version: '1.27.1',
+        source: { kind: 'registry', spec: '@dmh2002/dsh-connect-qoder@1.27.1' }
+      }),
+      'utf8'
+    )
+    const { done, stderr } = await drain(
+      createDesktopPnpm(h.options).runPlugin(['remove', '@dmh2002/dsh-connect-qoder'])
+    )
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
+    assert.deepEqual(calls, ['dsh-connect-qoder'], '要按 source.spec 的包名认回目录，不是按显示名')
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('卸载：scoped 包连 source.spec 都没有时，按包名末段对目录名（T-506 第二道兜底）', async () => {
+  const calls: string[] = []
+  const h = harness({ lines: [], code: 0 })
+  h.options.removeExtension = async (id) => {
+    calls.push(id)
+    rmSync(join(h.root, id), { recursive: true, force: true })
+    return { ok: true }
+  }
+  try {
+    mkdirSync(join(h.root, 'dsh-connect-trae'), { recursive: true })
+    const { done, stderr } = await drain(
+      createDesktopPnpm(h.options).runPlugin(['remove', '@dmh2002/dsh-connect-trae'])
+    )
+    assert.equal(done.exitCode, 0, `${JSON.stringify(done)} stderr=${stderr}`)
+    assert.deepEqual(calls, ['dsh-connect-trae'])
   } finally {
     rmSync(h.root, { recursive: true, force: true })
   }

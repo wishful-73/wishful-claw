@@ -23,14 +23,21 @@
  * 而宿主路由判据只认 `/dsh-market/…`，于是安装 / 卸载 / 状态全数落空。
  * 所以 base 的 pathname 必须是 `/`。
  *
- * 口令改由**方法**承担：这个出口只放行 `GET`/`HEAD`。
- * 市场那些写操作（`/dsh-market/install` 等）是 JS `fetch` 发的，走的是我们注入的
- * shim → IPC，根本不经过本端口。就算本机有进程枚举到这个端口，也只能读到静态资源。
+ * ## 口令改由方法承担（T-515 修正）
+ *
+ * 曾经只放行 `GET`/`HEAD`，理由是一一写操作都走 shim → IPC。这个假设在插件用**原生 `fetch`**
+ * 时就不成立：trae 的签到就是 `POST + JSON` 直接打到这里，结果 `OPTIONS` 预检 405 ⇒
+ * 浏览器连 `POST` 都不发 ⇒ 插件只看到 `ERR_FAILED`，现场表现就是「点了没反应」。
+ *
+ * 现在按官方 webServer 的语义服务：`OPTIONS` 回 204 预检头，其它方法照常交给
+ * `dispatchPluginHttp` / `forwardWebServerRoute`（两者本来就吃 `method + body`）。
+ * 安全边界与官方一致：只绑 `127.0.0.1`，写操作只认插件自己声明过的路由，没路由就是 404。
  */
 
 import { createServer } from 'node:http'
 
 import { dispatchPluginHttp } from '../../host/extensions/extension-http'
+import { forwardWebServerRoute } from '../../host/extensions/extension-js-handlers'
 
 /** 就绪后的相对资源基准，形如 `http://127.0.0.1:53124/`。 */
 let origin = null
@@ -47,6 +54,43 @@ function flattenHeaders(raw) {
     else if (Array.isArray(value)) out[key] = value.join(', ')
   }
   return out
+}
+
+/** T-515：读完整请求体。插件的写操作要的就是 `POST + JSON` 这个形状。 */
+function readBody(req) {
+  return new Promise((resolve) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    // 读流坏了也往下走：让路由层自己判空 body，别在这里吞掉整个请求。
+    req.on('error', () => resolve(''))
+  })
+}
+
+/**
+ * T-515：CORS 预检的答复头。
+ *
+ * 页面 origin（dev `127.0.0.1:5273` / 正式包 `tauri.localhost`）与本端口跨源，
+ * 而插件的写操作是 `POST + application/json` —— 浏览器**一定**先发 `OPTIONS`。
+ * 预检不过，`POST` 根本不会发出来，插件只看到 `ERR_FAILED`。
+ */
+function preflightHeaders(req) {
+  const requested = req.headers['access-control-request-headers']
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+    'access-control-allow-headers':
+      typeof requested === 'string' && requested ? requested : 'content-type, authorization',
+    'access-control-max-age': '600',
+    'cache-control': 'no-store'
+  }
+}
+
+/** T-515：写操作与所有失败都留一行 —— 「点了没反应」这种事要查得到。 */
+function logEgress(method, path, status) {
+  const quiet = (method === 'GET' || method === 'HEAD') && status < 400
+  if (quiet) return
+  process.stderr.write(`[extension] 插件出口 ${method} ${path} → ${status}\n`)
 }
 
 /**
@@ -70,21 +114,63 @@ function plain(res, status, text, extra = {}) {
 async function handle(req, res) {
   const url = req.url || '/'
   const method = (req.method || 'GET').toUpperCase()
+  const pathname = (() => {
+    try {
+      return new URL(url, 'http://127.0.0.1').pathname
+    } catch {
+      return url
+    }
+  })()
 
-  // 只读。写操作属于 IPC 的地盘，见文件头。
-  if (method !== 'GET' && method !== 'HEAD') {
-    return plain(res, 405, '只读出口', { allow: 'GET, HEAD' })
+  // T-515：预检直接放行。不放这一关，插件的 `POST` 连发都发不出来。
+  if (method === 'OPTIONS') {
+    res.writeHead(204, preflightHeaders(req))
+    res.end()
+    return
   }
 
+  // T-515：写操作不再一律 405（理由见文件头）。body 交给路由层，按官方语义服务。
   const rest = url === '' ? '/' : url
+  const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req)
+  const requestHeaders = flattenHeaders(req.headers)
   const result = await dispatchPluginHttp({
     method,
     url: rest,
-    headers: flattenHeaders(req.headers)
+    headers: requestHeaders,
+    body
   })
 
   if (result.status === 404 && result.error === 'no-route') {
-    return plain(res, 404, `没有插件认领 ${rest}`)
+    // T-493：合成表里没有 ≠ 插件没这条路由 —— 插件现在挂在官方 webServer 上
+    // （T-491 刀 1 把手写桩换成官方实现后，路由只注册在那张真表里，本端口看不见）。
+    //
+    // IPC 那条（`extension-js/http`）刀 2 已经补了转投，**这个 WebView 直连的出口漏了**。
+    // 后果正好是「JS fetch 能拿到图、<img> 拿不到」：`<base href>` 指向本端口，
+    // 本端口只查合成表 → 404 → 背景图 / 封面全破（老大 2026-11-25 报的现场）。
+    //
+    // 判据与转投动作都在 `forwardWebServerRoute` 里（两个入口共用，见那里的注释）。
+    const forwarded = await forwardWebServerRoute({
+      url: rest,
+      method,
+      headers: requestHeaders,
+      body
+    })
+    if (forwarded === null) {
+      logEgress(method, pathname, 404)
+      return plain(res, 404, `没有插件认领 ${rest}`)
+    }
+    const headers = {
+      ...forwarded.headers,
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store'
+    }
+    const bytes = forwarded.bodyBase64 === undefined
+      ? forwarded.body
+      : Buffer.from(forwarded.bodyBase64, 'base64')
+    res.writeHead(forwarded.status, headers)
+    res.end(method === 'HEAD' ? undefined : bytes)
+    logEgress(method, pathname, forwarded.status)
+    return
   }
 
   const headers = {
@@ -99,6 +185,7 @@ async function handle(req, res) {
     result.bodyBase64 === undefined ? result.body : Buffer.from(result.bodyBase64, 'base64')
   res.writeHead(result.status, headers)
   res.end(method === 'HEAD' ? undefined : payload)
+  logEgress(method, pathname, result.status)
 }
 
 /**

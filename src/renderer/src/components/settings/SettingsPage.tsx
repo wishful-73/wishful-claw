@@ -4,27 +4,9 @@ import { Button } from '@renderer/components/ui/button'
 import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { WindowControls } from '@renderer/components/layout/WindowControls'
 import { useUIStore, type SettingsTab } from '@renderer/stores/ui-store'
-import { ProviderPanel } from '@renderer/components/settings/ProviderPanel'
-import { ProviderAuthPanel } from '@renderer/components/settings/ProviderAuthPanel'
-import { ProviderCompletionSettingsPanel } from '@renderer/components/settings/ProviderCompletionSettingsPanel'
-import { PluginPanel } from '@renderer/components/settings/PluginPanel'
-import { ExtensionPanel } from '@renderer/components/settings/ExtensionPanel'
-import { DiagnosticsPanel } from '@renderer/components/settings/DiagnosticsPanel'
-import { AppPluginPanel } from '@renderer/components/settings/AppPluginPanel'
-import { WebSearchPanel } from '@renderer/components/settings/WebSearchPanel'
-import { GeneralPanel } from '@renderer/components/settings/GeneralPanel'
-import { RuntimePanel } from '@renderer/components/settings/RuntimePanel'
-import { MemorySettingsPanel } from '@renderer/components/settings/MemorySettingsPanel'
-import { PersonaPanel } from '@renderer/components/settings/PersonaPanel'
 import { cn } from '@renderer/lib/utils'
 import { APP_VERSION_LABEL } from '@renderer/lib/app-version'
 import { openWebsite, WEBSITE_HOST } from '@renderer/lib/user-guide'
-import { SshPanel } from '@renderer/components/settings/SshPanel'
-import { SkillPanel } from '@renderer/components/settings/skill-panel'
-import { McpPanel } from '@renderer/components/settings/mcp-panel'
-import { LogsPanel } from '@renderer/components/settings/LogsPanel'
-import { UsagePanel } from '@renderer/components/settings/UsagePanel'
-import { ShortcutsPanel } from '@renderer/components/settings/ShortcutsPanel'
 import { SectionAnchorNav, type SectionAnchor } from '@renderer/components/settings/section-anchor-nav'
 import { SettingsSection } from '@renderer/components/settings/settings-primitives'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
@@ -34,7 +16,80 @@ import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import type { UpdateCheckResult } from '@shared/updater/types'
 import { Server as ServerIcon } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Suspense, lazy, useRef, useState } from 'react'
+
+/**
+ * T-505：18 个设置面板改成「按 tab 二次懒加载」。
+ *
+ * 以前它们全在本文件顶层静态 import —— 点一下设置，浏览器就得把整个设置全家桶
+ * 下载、编译、求值完才肯出第一帧（dev 冷态实测 2.6 秒，看着像卡死）。
+ * 现在外壳（标题栏 + 左侧导航）立刻出，面板各自成 chunk，点哪个 tab 才拉哪个。
+ */
+const ProviderPanel = lazy(() =>
+  import('@renderer/components/settings/ProviderPanel').then((m) => ({ default: m.ProviderPanel }))
+)
+const ProviderAuthPanel = lazy(() =>
+  import('@renderer/components/settings/ProviderAuthPanel').then((m) => ({ default: m.ProviderAuthPanel }))
+)
+const ProviderCompletionSettingsPanel = lazy(() =>
+  import('@renderer/components/settings/ProviderCompletionSettingsPanel').then((m) => ({
+    default: m.ProviderCompletionSettingsPanel
+  }))
+)
+const PluginPanel = lazy(() =>
+  import('@renderer/components/settings/PluginPanel').then((m) => ({ default: m.PluginPanel }))
+)
+const ExtensionPanel = lazy(() =>
+  import('@renderer/components/settings/ExtensionPanel').then((m) => ({ default: m.ExtensionPanel }))
+)
+const DiagnosticsPanel = lazy(() =>
+  import('@renderer/components/settings/DiagnosticsPanel').then((m) => ({ default: m.DiagnosticsPanel }))
+)
+const AppPluginPanel = lazy(() =>
+  import('@renderer/components/settings/AppPluginPanel').then((m) => ({ default: m.AppPluginPanel }))
+)
+const WebSearchPanel = lazy(() =>
+  import('@renderer/components/settings/WebSearchPanel').then((m) => ({ default: m.WebSearchPanel }))
+)
+const GeneralPanel = lazy(() =>
+  import('@renderer/components/settings/GeneralPanel').then((m) => ({ default: m.GeneralPanel }))
+)
+const RuntimePanel = lazy(() =>
+  import('@renderer/components/settings/RuntimePanel').then((m) => ({ default: m.RuntimePanel }))
+)
+const MemorySettingsPanel = lazy(() =>
+  import('@renderer/components/settings/MemorySettingsPanel').then((m) => ({ default: m.MemorySettingsPanel }))
+)
+const PersonaPanel = lazy(() =>
+  import('@renderer/components/settings/PersonaPanel').then((m) => ({ default: m.PersonaPanel }))
+)
+const SshPanel = lazy(() =>
+  import('@renderer/components/settings/SshPanel').then((m) => ({ default: m.SshPanel }))
+)
+const SkillPanel = lazy(() =>
+  import('@renderer/components/settings/skill-panel').then((m) => ({ default: m.SkillPanel }))
+)
+const McpPanel = lazy(() =>
+  import('@renderer/components/settings/mcp-panel').then((m) => ({ default: m.McpPanel }))
+)
+const LogsPanel = lazy(() =>
+  import('@renderer/components/settings/LogsPanel').then((m) => ({ default: m.LogsPanel }))
+)
+const UsagePanel = lazy(() =>
+  import('@renderer/components/settings/UsagePanel').then((m) => ({ default: m.UsagePanel }))
+)
+const ShortcutsPanel = lazy(() =>
+  import('@renderer/components/settings/ShortcutsPanel').then((m) => ({ default: m.ShortcutsPanel }))
+)
+
+/** 面板 chunk 还在路上时占位，避免内容区塌成 0 高。 */
+function PanelFallback(): React.JSX.Element {
+  return (
+    <div className="flex flex-1 items-center justify-center py-16">
+      <Loader2 className="size-4 animate-spin text-muted-foreground" />
+    </div>
+  )
+}
 
 const GENERAL_ANCHORS: SectionAnchor[] = [
   { id: 'sec-general-language', label: 'anchorNav.language' },
@@ -148,11 +203,11 @@ function SettingsPage(): React.JSX.Element {
     <TooltipProvider delayDuration={0}>
       <div className="flex h-full min-h-0 w-full flex-col bg-muted/10">
         {/* Header with back button + window controls */}
-        <header className="relative flex h-10 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur">
+        <header className="titlebar-drag relative flex h-10 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur">
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+            className="titlebar-no-drag size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
             onClick={closeSettings}
             title={t('title')}
           >
@@ -212,118 +267,121 @@ function SettingsPage(): React.JSX.Element {
 
           {/* Content area */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {settingsTab === 'provider' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <ProviderPanel />
-              </div>
-            ) : settingsTab === 'providerAuth' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <ProviderAuthPanel />
-              </div>
-            ) : settingsTab === 'modelManagement' ? (
-              <div className="flex-1 overflow-y-auto">
-                <div className="mx-auto max-w-4xl px-8 pb-16 pt-10">
-                  <ProviderCompletionSettingsPanel />
+            {/* T-505：外壳先出，面板按 tab 到货 */}
+            <Suspense fallback={<PanelFallback />}>
+              {settingsTab === 'provider' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <ProviderPanel />
                 </div>
-              </div>
-            ) : settingsTab === 'runtime' ? (
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
-                <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
-                  <div className="min-w-0 flex-1">
-                    <RuntimePanel />
+              ) : settingsTab === 'providerAuth' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <ProviderAuthPanel />
+                </div>
+              ) : settingsTab === 'modelManagement' ? (
+                <div className="flex-1 overflow-y-auto">
+                  <div className="mx-auto max-w-4xl px-8 pb-16 pt-10">
+                    <ProviderCompletionSettingsPanel />
                   </div>
-                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={RUNTIME_ANCHORS} />
                 </div>
-              </div>
-            ) : settingsTab === 'memory' ? (
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
-                <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
-                  <div className="min-w-0 flex-1">
-                    <MemorySettingsPanel />
-                  </div>
-                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={MEMORY_ANCHORS} />
-                </div>
-              </div>
-            ) : settingsTab === 'shortcuts' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <ShortcutsPanel />
-              </div>
-            ) : settingsTab === 'general' ? (
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-12">
-                {/* T-400：内容列 1024−64−112−8 = 840 落在「插件控件刚挤得下」的窄带里，
-                    550C 的 `.dsh550c-row-text`（被插件自己把 min-width 归零）被压成 44px 竖排。
-                    CDP 扫描：内容列 ≤776 时控件整行折下去、文字拿满宽；≥856 时怎么加宽都不足 220。
-                    max-w-4xl(896) ⇒ 内容列 712，落在正常区间。 */}
-                <div className="mx-auto flex max-w-4xl items-start gap-2 px-8">
-                  <div className="min-w-0 flex-1">
-                    {/* T-403：GeneralPanel 自己带 `space-y-4`，只能管它内部的卡片；
-                        插件卡片在它外面，所以这里再包一层同间距的容器，
-                        并把插件卡片对到内置卡片的同一条边（GeneralPanel 内还有一层 `px-8`）。 */}
-                    <div className="space-y-4">
-                      <GeneralPanel />
+              ) : settingsTab === 'runtime' ? (
+                <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+                  <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
+                    <div className="min-w-0 flex-1">
+                      <RuntimePanel />
                     </div>
+                    <SectionAnchorNav containerRef={scrollContainerRef} anchors={RUNTIME_ANCHORS} />
                   </div>
-                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={GENERAL_ANCHORS} />
                 </div>
-              </div>
-            ) : settingsTab === 'persona' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <PersonaPanel />
-              </div>
-            ) : settingsTab === 'plugin' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <AppPluginPanel />
-              </div>
-            ) : settingsTab === 'webSearch' ? (
-              <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
-                <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
-                  <div className="min-w-0 flex-1">
-                    <WebSearchPanel />
+              ) : settingsTab === 'memory' ? (
+                <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+                  <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
+                    <div className="min-w-0 flex-1">
+                      <MemorySettingsPanel />
+                    </div>
+                    <SectionAnchorNav containerRef={scrollContainerRef} anchors={MEMORY_ANCHORS} />
                   </div>
-                  <SectionAnchorNav containerRef={scrollContainerRef} anchors={WEB_SEARCH_ANCHORS} />
                 </div>
-              </div>
-            ) : settingsTab === 'extension' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <ExtensionPanel />
-              </div>
-            ) : settingsTab === 'channel' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <PluginPanel />
-              </div>
-            ) : settingsTab === 'ssh' ? (
-              <div className="flex-1 overflow-y-auto">
-                <SshPanel />
-              </div>
-            ) : settingsTab === 'skills' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <SkillPanel />
-              </div>
-            ) : settingsTab === 'mcp' ? (
-              <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
-                <McpPanel />
-              </div>
-            ) : settingsTab.startsWith('slot:') ? (
-              /* T-429：插件自己画整页（550C 就是一页），宿主管容器与留白，内容全是它的。 */
-              <div className="flex-1 overflow-y-auto">
-                <div className="mx-auto max-w-4xl px-8 py-8">
-                  <SlotOutlet
-                    name="settings.section"
-                    only={settingsTab.slice('slot:'.length)}
-                  />
+              ) : settingsTab === 'shortcuts' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <ShortcutsPanel />
                 </div>
-              </div>
-            ) : settingsTab === 'logs' ? (
-              <LogsPanel />
-            ) : settingsTab === 'diagnostics' ? (
-              <DiagnosticsPanel />
-            ) : settingsTab === 'usage' ? (
-              <UsagePanel />
-            ) : (
-              <div className="flex-1 overflow-y-auto">
-                <AboutPanel />
-              </div>
-            )}
+              ) : settingsTab === 'general' ? (
+                <div ref={scrollContainerRef} className="flex-1 overflow-y-auto pb-12">
+                  {/* T-400：内容列 1024−64−112−8 = 840 落在「插件控件刚挤得下」的窄带里，
+                      550C 的 `.dsh550c-row-text`（被插件自己把 min-width 归零）被压成 44px 竖排。
+                      CDP 扫描：内容列 ≤776 时控件整行折下去、文字拿满宽；≥856 时怎么加宽都不足 220。
+                      max-w-4xl(896) ⇒ 内容列 712，落在正常区间。 */}
+                  <div className="mx-auto flex max-w-4xl items-start gap-2 px-8">
+                    <div className="min-w-0 flex-1">
+                      {/* T-403：GeneralPanel 自己带 `space-y-4`，只能管它内部的卡片；
+                          插件卡片在它外面，所以这里再包一层同间距的容器，
+                          并把插件卡片对到内置卡片的同一条边（GeneralPanel 内还有一层 `px-8`）。 */}
+                      <div className="space-y-4">
+                        <GeneralPanel />
+                      </div>
+                    </div>
+                    <SectionAnchorNav containerRef={scrollContainerRef} anchors={GENERAL_ANCHORS} />
+                  </div>
+                </div>
+              ) : settingsTab === 'persona' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <PersonaPanel />
+                </div>
+              ) : settingsTab === 'plugin' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <AppPluginPanel />
+                </div>
+              ) : settingsTab === 'webSearch' ? (
+                <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
+                  <div className="mx-auto flex max-w-5xl items-start gap-2 px-8">
+                    <div className="min-w-0 flex-1">
+                      <WebSearchPanel />
+                    </div>
+                    <SectionAnchorNav containerRef={scrollContainerRef} anchors={WEB_SEARCH_ANCHORS} />
+                  </div>
+                </div>
+              ) : settingsTab === 'extension' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <ExtensionPanel />
+                </div>
+              ) : settingsTab === 'channel' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <PluginPanel />
+                </div>
+              ) : settingsTab === 'ssh' ? (
+                <div className="flex-1 overflow-y-auto">
+                  <SshPanel />
+                </div>
+              ) : settingsTab === 'skills' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <SkillPanel />
+                </div>
+              ) : settingsTab === 'mcp' ? (
+                <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+                  <McpPanel />
+                </div>
+              ) : settingsTab.startsWith('slot:') ? (
+                /* T-429：插件自己画整页（550C 就是一页），宿主管容器与留白，内容全是它的。 */
+                <div className="flex-1 overflow-y-auto">
+                  <div className="mx-auto max-w-4xl px-8 py-8">
+                    <SlotOutlet
+                      name="settings.section"
+                      only={settingsTab.slice('slot:'.length)}
+                    />
+                  </div>
+                </div>
+              ) : settingsTab === 'logs' ? (
+                <LogsPanel />
+              ) : settingsTab === 'diagnostics' ? (
+                <DiagnosticsPanel />
+              ) : settingsTab === 'usage' ? (
+                <UsagePanel />
+              ) : (
+                <div className="flex-1 overflow-y-auto">
+                  <AboutPanel />
+                </div>
+              )}
+            </Suspense>
           </div>
         </div>
       </div>

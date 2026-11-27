@@ -22,6 +22,7 @@ import {
 // T-260（主仓 S-359）：挑选判据一律走 provider-materialization.ts 的纯函数。
 // 该文件不 import 任何 store，所以这里不会形成环。
 import { pickActiveProvider, pickDefaultModel } from './provider-materialization'
+import { mergePluginProviders } from './provider-plugin-directory'
 
 export const useProviderStore = create<ProviderState>()(
   persist(
@@ -115,6 +116,11 @@ export const useProviderStore = create<ProviderState>()(
       setActiveProvider: (id) => set({ activeProviderId: id }),
 
       setActiveModel: (modelId) => set({ activeModelId: modelId }),
+
+      // T-498 刀 2c：插件投影整批重建。旧投影先摘掉再放新的，插件卸载/停用后
+      // 目录里没有它，记录就该消失 —— 不能因为「上次见过」留一条点不动的死条目。
+      syncPluginProviders: (directory) =>
+        set((state) => ({ providers: mergePluginProviders(state.providers, directory) })),
 
       setActiveFastProvider: (id) => set({ activeFastProviderId: id }),
 

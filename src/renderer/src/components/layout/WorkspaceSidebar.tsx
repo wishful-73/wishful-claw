@@ -348,7 +348,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
   return (
     <aside
-      className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
+      className="sidebar-surface relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
       style={{ width: currentWidth }}
     >
       {/* Title bar area */}

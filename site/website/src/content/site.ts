@@ -30,9 +30,9 @@ export const downloadSources = [
   { id: 'github', label: 'GitHub 直链', prefix: '', note: '源链，国内波动大' }
 ] as const
 
-// 下载平台。产物目前只有 Windows（electron-builder.yml 只配了 nsis）⇒ 只有它绑清单里的安装包；
+// 下载平台。产物目前只有 Windows（`tauri build` 只出 nsis）⇒ 只有它绑清单里的安装包；
 // Mac / Linux 能出包（老大 2026-09-21：目前用不到所以没做）⇒ 是「待发布」占位，不是「不支持」，不给时间承诺。
-// 原每个平台带一个 urlKey 去 latest.json 的 downloads 取 URL；S-129 把数据源换成 builder 生成的
+// 原每个平台带一个 urlKey 去 latest.json 的 downloads 取 URL；S-129 把数据源换成发版脚本生成的
 // latest.yml 后，清单里只有「当前唯一产物」的安装包文件名、没有按平台分的字段，urlKey 随之删掉 ——
 // 哪个平台能下由这张表决定，不再由站点上的数据文件决定。
 // 不写系统要求备注：产物是 AOT self-contained，不挑运行环境（老大 2026-09-21）。

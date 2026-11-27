@@ -3,7 +3,7 @@ import type { ReleaseManifest } from './latest-yml'
 import { parseReleaseManifest } from './latest-yml'
 
 // 发布清单走官网的下载目录（与安装包、blockmap 同处，nginx 映射为 `/downloads`）——
-// 与 app 内自动更新共用同一份（electron-builder 生成的 latest.yml），发版只覆盖它，前端零改动。
+// 与 app 内自动更新共用同一份（发版脚本产出的 latest.yml），发版只覆盖它，前端零改动。
 // 相对路径：dev 与产物（根部署或子目录部署）都解析得到；no-store：覆盖清单即时生效。
 //
 // 2026-10-11：抽成纯函数供两处共用 —— `/download` 页（取不到就置灰平台按钮）与 `/go`

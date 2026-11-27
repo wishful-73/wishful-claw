@@ -1,8 +1,9 @@
 /**
  * 发布清单（`latest.yml`）的解析 —— 官网下载按钮的数据源（S-129）。
  *
- * 这份清单由 electron-builder 打包时自动生成（本地产物 `release/latest.yml`），与 app 内
- * 自动更新读的**是同一份**：官网侧只用 `version` 与安装包文件名，其余字段（sha512 / size /
+ * 这份清单由发版脚本 `scripts/build-tauri.mjs` 在 `--bundle` 时产出（本地产物
+ * `release/latest.yml`，生成器 `scripts/lib/latest-manifest.mjs`），与 app 内自动更新读的
+ * **是同一份**：官网侧只用 `version` 与安装包文件名，其余字段（sha512 / size /
  * releaseDate）留给 updater。发版因此只覆盖一个文件，站点不再有需要手改的版本数据。
  *
  * 清单与安装包落在**站点目录之外**的下载目录（`/data/downloads/wishfulclaw`，nginx 用
@@ -12,7 +13,7 @@
  * 换掉的是原来由 `deploy.mjs` 生成的 `public/latest.json`：它是生成物却要进版本库、改了还得
  * 重新构建站点才生效，且里面没有 blockmap / latest.yml 的落点（官网侧差分因此不成立）。
  *
- * YAML 只取两个顶层字段，格式由 electron-builder 固定生成，故用正则而不引入 YAML 库。
+ * YAML 只取两个顶层字段，格式由生成器固定（electron-builder 的历史形状），故用正则而不引入 YAML 库。
  * 取不到就返回 undefined，调用方据此退化为置灰按钮（页面照常渲染）。
  */
 

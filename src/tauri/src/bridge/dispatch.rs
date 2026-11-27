@@ -295,8 +295,8 @@ pub(super) async fn dispatch(
     if let Some(result) = crate::plugin_view::handle(app, state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
-    // 应用更新（T-190）：查版本 / 下载 / 安装全交给 `tauri-plugin-updater`，
-    // 壳侧只做快照翻译与进度节流（详见 `updater.rs` 头注释）。
+    // 应用更新（T-190 / 刀 4）：查 `latest.yml`、下载校验、起安装器全在 `updater` 里，
+    // 不挂 `tauri-plugin-updater`（详见 `updater/mod.rs` 头注释）。
     // 必须早于兜底 —— 否则 `update:status` 会被猜成 `update/status` 发给 worker，
     // 而 `use-app-updater.ts:68` 的 catch 会把这个错误静默吞掉。
     if let Some(result) = crate::updater::handle(app, channel, &args).await {

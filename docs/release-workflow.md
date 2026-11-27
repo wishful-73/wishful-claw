@@ -1,5 +1,20 @@
 # 迭代收尾与发布（SOP）
 
+> ⚠️ **2.0 起本文的打包/更新章节已过期，正待重写（刀 4 / 刀 5 遗留）。**
+>
+> 当前事实（2026-11-27，以代码为准）：
+>
+> | 项 | 2.0.x 实际做法 |
+> |---|---|
+> | 壳 | Tauri 2 + Rust（`src/tauri/`），不再有 `electron-builder.yml` / `app.asar` |
+> | 打包 | `npm run build:tauri:bundle` → 产物归集到仓库根 `release/` |
+> | 更新清单 | `release/latest.yml`，由 `scripts/lib/latest-manifest.mjs` 组装（`version` + `files[0].{url,sha512,size}`） |
+> | 更新源 | `https://wishful-claw.work/downloads/latest.yml`（`tauri.conf.json` 的 `plugins.updater.endpoints[0]`）；官网 `site/` 读同一个文件 |
+> | 壳侧更新实现 | `src/tauri/src/updater/`：自己解析清单、`sha512` 校验、起 NSIS 安装器（`/S /UPDATE /R`）。**不挂 `tauri-plugin-updater`**，也没有 minisign `.sig` |
+> | 安装器签名 | Authenticode（安装包本身），与更新清单无关 |
+>
+> 下文「Electron / electron-builder / GitHub Release 四件套」的部分读的时候按上表替换。
+
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
 > 迭代内的开发流程（六阶段、提交节奏、分支策略）见 `docs/dev-workflow.md`。

@@ -1,22 +1,17 @@
-//! 应用更新（`update:*`，T-016 状态机 → T-190 真实现）。
+//! 应用更新（`update:*`，T-016 状态机 → T-190 真实现 → 刀 4 自写发布链）。
 //!
-//! ## 为什么从「只做状态机」变成真实现
-//!
-//! 这版之前，四条 `update:*` 通道全部返回 `{ success: false, error: "…尚未实现" }`。
-//! 渲染层 `use-app-updater.ts` 会把这份错误原样显示在更新面板里 —— 也就是「点更新永远报错」。
-//! 那是有意为之的诚实占位，但它不是可用状态。
-//!
-//! 现在换成官方插件 `tauri-plugin-updater`：
+//! ## 谁负责什么
 //!
 //! | 环节 | 谁负责 |
 //! |---|---|
-//! | 查 `latest.json`、比对版本 | 插件 `Updater::check` |
-//! | 下载、minisign 签名校验 | 插件 `Update::download` |
-//! | 启动 NSIS 安装器并静默重装 | 插件 `Update::install`（Windows 上装完自己退出） |
-//! | 状态机、进度节流、事件广播 | **本模块** |
+//! | 查 `latest.yml`、比对版本 | [`manifest`] 解析 + [`check`] |
+//! | 下载、`sha512` 校验 | [`transfer::transfer`]（边下边摘要） |
+//! | 启动 NSIS 安装器、退出自身 | [`transfer`]（`/S /UPDATE /R`） |
+//! | 状态机、进度节流、事件广播 | [`state`] |
 //!
-//! 壳侧不重复实现发布系统，只做两件事：把插件的能力翻译成渲染层认得的那份快照，
-//! 以及把下载进度按人眼能承受的频率推过去。
+//! 壳侧不依赖 `tauri-plugin-updater`：那个插件把清单格式（`latest.json`）、
+//! 签名体系（minisign）和下载安装绑在一起，而本仓要和官网下载目录共用一份
+//! `latest.yml`，也不需要在自动更新里做第二套签名，安装器本身已签。
 //!
 //! ## 快照形状是渲染层的硬约束
 //!
@@ -26,20 +21,21 @@
 //!
 //! ## 进度节流
 //!
-//! `Update::download` 的 `on_chunk` 是按 chunk 调的：70 MB 的包会有上千次回调。
-//! 每次都 `emit` ⇒ 渲染层上千次 `setState` ⇒ 下载期间界面直接卡死。
-//! 这里按 120 ms 节流，并且让 `percent` 单调不倒退 —— 渲染层那边注释写明了
-//! 「Main 已经 clamp 并做过 monotonic 检查」，它信任我们。
+//! 下载按 chunk 循环，70 MB 的包会有上千轮。每轮都 `emit` ⇒ 渲染层上千次 `setState`
+//! ⇒ 下载期间界面直接卡死。这里按 120 ms 节流，并且让 `percent` 单调不倒退 ——
+//! 渲染层那边注释写明了「Main 已经 clamp 并做过 monotonic 检查」，它信任我们。
 //!
 //! ## 分片
 //!
 //! | 文件 | 职责 |
 //! |---|---|
 //! | [`state`] | `UpdaterState` / `Inner` 状态机、进度记账、快照、锁工具 |
-//! | [`check`] | `update:check`、事件出口、endpoint 反推、错误翻译 |
+//! | [`manifest`] | `latest.yml` 解析、版本比较、地址组装（纯函数，带单测） |
+//! | [`check`] | `update:check`、事件出口、endpoint 反推、清单错误翻译 |
 //! | [`transfer`] | `update:download` / `update:install` 两段生命周期 |
 
 mod check;
+mod manifest;
 mod state;
 mod transfer;
 
@@ -48,9 +44,9 @@ pub use state::UpdaterState;
 use serde_json::Value as JsonValue;
 use tauri::AppHandle;
 
-use check::{configured_endpoint, failure_result, release_page_url};
+use check::{configured_endpoint, failure_result};
+use manifest::release_page_url;
 use state::{lock_arc, shared};
-
 /// 返回 `None` 表示不归本模块管。
 pub async fn handle(
     app: &AppHandle,

@@ -125,10 +125,9 @@ fn main() {
         // 漏了 `app.global_shortcut()` 会 panic。两个模块共用一个注册入口
         // （`shortcuts.rs`），因为插件内部 `unregister_all()` 是全局清空。
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        // 应用更新（T-190）。同样必须在 builder 阶段注册 —— `app.updater()` 读插件
-        // 注册时塞进来的 state，漏了它四条 `update:*` 会全部报 `plugin updater not found`。
-        // 更新源与公钥在 `tauri.conf.json` 的 `plugins.updater` 里。
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // 更新链路不挂插件：`src/updater/` 自己读 `latest.yml`、自己下载并校验、
+        // 自己起安装器（刀 4）。更新源仍写在 `tauri.conf.json` 的
+        // `plugins.updater.endpoints`，那里现在只是「清单地址的存放位置」。
         // ── T-087：本地媒体协议（`oc-media://`）──
         //
         // 渲染端 `local-media-url.ts` 生成的地址，S-224 之后落库只存 `filePath`，

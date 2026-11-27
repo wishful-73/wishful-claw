@@ -50,7 +50,8 @@
  *   release/wishful-claw.exe                       壳本体
  *   release/worker/ + sidecar/ + es/               运行时要的整套资源
  *   release/<产品名>-<版本>-x64-setup.exe           NSIS 安装器（--bundle 时）
- *   release/<同上>.sig / latest.json                仅在签了名时
+ *   release/latest.yml                              发版清单（--bundle 时必有）
+ *   release/release-notes-<版本>.md                 更新说明（`release-notes/<版本>.md` 存在时才拷）
  *
  * 安装器在 target 里是下划线（Tauri 写死 `{产品名}_{版本}_{arch}-setup.exe`），
  * 归集时改成连字符（T-296）；`release/` 里不属于本次构建的旧安装包会被删掉（T-295）。
@@ -59,6 +60,7 @@
  * 那是几万个增量文件的产物堆，**不是**发布目录，别混。
  */
 
+import { installerDigest, renderLatestManifest } from './lib/latest-manifest.mjs'
 import { spawnSync } from 'node:child_process'
 import {
   copyFileSync,
@@ -401,52 +403,18 @@ if (illegal.length) {
 }
 log(`sidecar 裸模块自检通过（外部依赖只有：${bareImports.join(', ') || '无'}）`)
 
-// ── 更新签名私钥（T-190）──────────────────────────────────────────────
+// ── 发布清单（S-362 / S-364）──────────────────────────────────────────
 //
-// 本仓是私有仓，**不发布**，打包只为本地装机用。所以这里不强制签名：
+// 清单在归集阶段生成（见下面 `--bundle` 段）—— 那时安装包的最终文件名已定，
+// `sha512` 也算得准。这里**没有「是否签名」的分支**：清单只负责描述产物，
+// 签名是安装器自己的事（Authenticode，走证书环节），两者不该缠在一起。
 //
-//   - 找到私钥 ⇒ 自动喂给 tauri CLI，顺带产出 `.sig` + `latest.json`。
-//     将来真要发布时，产物已经齐了，不用改构建脚本。
-//   - 没找到私钥 ⇒ **只用 `--config` 覆盖关掉 `createUpdaterArtifacts`**，
-//     打出不带签名的包。绝不能因此让本地打包变红 —— 那等于用发布流程绑住了
-//     一个只做本地验证的仓。
-//
-// 私钥放 `.wishful-claw/updater/`（整个 `.wishful-claw/*` 都在 .gitignore 里），
-// 别人 clone 下来没有私钥也能正常打包。
-const SIGNING_KEY_FILE = join(REPO, '.wishful-claw', 'updater', 'wishful-claw.key')
-let signedBuild = false
-if (wantBundle) {
-  if (process.env.TAURI_SIGNING_PRIVATE_KEY) {
-    signedBuild = true
-    log('更新签名私钥：来自环境变量 TAURI_SIGNING_PRIVATE_KEY')
-  } else if (existsSync(SIGNING_KEY_FILE) && process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
-    // tauri CLI 的 `TAURI_SIGNING_PRIVATE_KEY` 接受「key 字符串」或「文件路径」。
-    process.env.TAURI_SIGNING_PRIVATE_KEY = SIGNING_KEY_FILE
-    signedBuild = true
-    log(`更新签名私钥：${SIGNING_KEY_FILE}`)
-  } else if (existsSync(SIGNING_KEY_FILE)) {
-    // 私钥在，但没人给口令 ⇒ 绝不能喂给 CLI（T-240）。
-    //
-    // 带口令的私钥一旦设进 `TAURI_SIGNING_PRIVATE_KEY`，tauri CLI 会**交互式**
-    // 打印 `Password:` 然后原地死等。CI / 常驻终端 / 任何非交互环境里都是挂死，
-    // 而且卡在 NSIS 之后 —— 安装包已经产出了，脚本却永远跑不到收尾日志，
-    // 看上去像「打包没成功」，实际只是签名环节在等人。
-    //
-    // 判据必须同时看两件东西：私钥 + 口令。只有私钥时正确行为是「不签名」。
-    log(
-      `私钥在（${SIGNING_KEY_FILE}）但没给 TAURI_SIGNING_PRIVATE_KEY_PASSWORD，\n` +
-        '  本次出**不带签名**的安装包（不会停下来问口令）。要签名就：\n' +
-        '    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<口令>"; npm run build:tauri:bundle'
-    )
-  } else {
-    log(
-      `没有更新签名私钥（${SIGNING_KEY_FILE}），本次出**不带签名**的安装包。\n` +
-        '  本地自用足够；要出可自动更新的包，先：\n' +
-        '    npx tauri signer generate --write-keys .wishful-claw/updater/wishful-claw.key --password=\n' +
-        '  再把同名 .pub 的内容填进 tauri.conf.json 的 plugins.updater.pubkey。'
-    )
-  }
-}
+// 换壳前这段是 `tauri-plugin-updater` 的 minisign 私钥逻辑：找私钥 → tauri CLI
+// 产 `.sig` + `latest.json`。刀 4 之后整条链改读 `latest.yml`
+// （`scripts/lib/latest-manifest.mjs` 产、`src/tauri/src/updater/manifest.rs` 读），
+// `bundle.createUpdaterArtifacts` 也从 `tauri.conf.json` 删掉了 ——
+// 于是「私钥在但没给口令 ⇒ CLI 交互式打印 Password: 原地死等」（T-240）这个
+// 坑连触发条件都不存在了。
 
 // ── --nsis-only：跳过 cargo，直接重打安装器（T-324）────────────────────
 //
@@ -541,25 +509,6 @@ if (wantBundle) {
 // `failed to parse value from --config argument as a dotted key expression`，
 // 整个构建直接失败。2026-11-10 实测撞到：这一条让「不带签名」路径从来没跑通过。
 const tauriArgs = ['tauri', 'build']
-if (wantBundle && !signedBuild) {
-  // `--config` 是**覆盖**而不是替换：只给这一个键，其余照读 tauri.conf.json。
-  //
-  // 必须**传文件路径**，不能传 JSON 字符串（T-240 实测）：
-  // `run()` 在 Windows 上走 `shell: true`，参数是拼字符串而不是转义数组
-  // （所以 spawnSync 一直报 DEP0190）。内联 JSON 的双引号会被 shell 吃掉，
-  // CLI 收到 `{bundle:{createUpdaterArtifacts:false}}` 直接报
-  // `key must be a string`。写文件传路径，就没有任何需要转义的字符。
-  // 放在 `.wishful-claw/`（gitignore）而不是 target 里：target 可能还不存在，
-  // 而且构建前就要写这个文件。
-  const overridePath = join(REPO, '.wishful-claw', 'tauri-build-override.json')
-  mkdirSync(dirname(overridePath), { recursive: true })
-  writeFileSync(
-    overridePath,
-    JSON.stringify({ bundle: { createUpdaterArtifacts: false } }, null, 2),
-    'utf8'
-  )
-  tauriArgs.push('--config', overridePath)
-}
 if (!wantBundle) tauriArgs.push('--no-bundle')
 // `--features custom-protocol` 必须在 `--` 之后，它本来就是要交给 cargo 的。
 tauriArgs.push('--', '--features', 'custom-protocol')
@@ -622,10 +571,6 @@ if (wantBundle) {
     fail(`--bundle 指定了但没找到安装器目录：${nsisDir}`)
   }
 
-  // ── 装机版签名与更新清单（T-190）──────────────────────────────────
-  //
-  // 只在**签了名**时才校验并产出 `latest.json`。没私钥的本地包照样能装能用，
-  // 只是不能自动更新 —— 那是私有仓刻意接受的取舍，不是缺陷。
   // ── 只认「本次 productName + version」那一个（T-295）──────────────────
   //
   // `bundle/nsis/` 里的旧产物 **Tauri 从不清理**：改过 productName 或版本号之后，
@@ -650,62 +595,62 @@ if (wantBundle) {
     )
   }
 
-  if (signedBuild) {
-    for (const installer of installers) {
-      if (!existsSync(join(nsisDir, `${installer}.sig`))) {
-        fail(
-          `签了名却没产出 ${installer}.sig\n` +
-            '  检查 TAURI_SIGNING_PRIVATE_KEY 是否生效、bundle.createUpdaterArtifacts 是否为 true。'
-        )
-      }
-    }
+  // latest.yml 只有一个 `files` 位。多架构是另一个需求（要按 arch 分支出多份清单），
+  // 不是「多写几条」能解决的 —— 现在只出 x64，多了就明确失败。
+  if (installers.length > 1) {
+    fail(
+      `bundle 产出了多个安装器：${installers.join('、')}\n` +
+        '  latest.yml 只支持单平台条目，壳侧的解析器也只取第一条。'
+    )
+  }
 
-    // latest.json：更新器读的那份清单。Tauri 只产出 `.sig`，清单要自己组装。
-    // 下载 URL 按 GitHub Releases 的地址形状拼 —— 与 tauri.conf.json 的
-    // endpoints 同源，改了仓库不用改两处。
-    const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
-    const endpoint = conf.plugins?.updater?.endpoints?.[0] ?? ''
-    const version = conf.version
-    const cut = endpoint.indexOf('/releases/')
-    if (cut < 0) {
-      fail(`plugins.updater.endpoints[0] 不是 GitHub Releases 形状，无法推导下载地址：${endpoint}`)
-    }
-    const base = endpoint.slice(0, cut)
-    const platforms = {}
-    for (const installer of installers) {
-      platforms['windows-x86_64'] = {
-        signature: readFileSync(join(nsisDir, `${installer}.sig`), 'utf8').trim(),
-        url: `${base}/releases/download/v${version}/${encodeURIComponent(deliveryInstallerName(installer))}`
-      }
-    }
-    const manifest = {
-      version,
-      notes: process.env.WISHFUL_RELEASE_NOTES ?? '',
-      pub_date: new Date().toISOString(),
-      platforms
-    }
-    const manifestPath = join(nsisDir, 'latest.json')
-    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-    log(`更新清单：${manifestPath}`)
+  // ── 发版清单（S-362 / S-364）────────────────────────────────────────
+  //
+  // 每次 `--bundle` 都产，没有任何签名前置条件 —— 这是刀 4 换掉 minisign 之后
+  // 最直接的好处：本地打包不再可能因为「私钥在但没给口令」卡在交互式提示上（T-240）。
+  //
+  // `url` 写**发行后的文件名**（与 `release/` 里那一份同形），客户端按
+  // 「清单所在目录 + 文件名」拼下载地址，所以官网只要把 `latest.yml` 与安装包
+  // 放进同一个目录就成立。
+  const version = bundleConf.version
+  const installer = installers[0]
+  const installerName = deliveryInstallerName(installer)
+  const digest = await installerDigest(join(nsisDir, installer))
+
+  const notesSource = join(REPO, 'release-notes', `${version}.md`)
+  let notesName
+  if (existsSync(notesSource)) {
+    notesName = `release-notes-${version}.md`
+    copyFileSync(notesSource, join(nsisDir, notesName))
+    log(`更新说明：${notesSource}`)
   } else {
-    log('本次安装包未签名，不产出 latest.json（私有仓本地打包不需要自动更新）')
+    log(`没有 release-notes/${version}.md，本次清单不带更新说明`)
   }
 
-  // 安装器本体 + 签名 + 更新清单都归集过去：只拷 .exe 会留下一堆
-  // 指向错误位置的文件（.sig / latest.json 里写着 URL，但用户手里没有配对的包）。
+  const manifestPath = join(nsisDir, 'latest.yml')
+  writeFileSync(
+    manifestPath,
+    renderLatestManifest({
+      version,
+      url: installerName,
+      sha512: digest.sha512,
+      size: digest.size,
+      releaseNotesFile: notesName
+    }),
+    'utf8'
+  )
+  log(`发版清单：${manifestPath}（${version}，${digest.size} 字节）`)
+
+  // 安装器本体 + 更新说明 + 清单一起归集：只拷 .exe 会留下一个
+  // 「清单指向的包不在本地」的目录，官网同步时会静默漏文件。
   const deliveredInstallers = []
-  for (const installer of installers) {
-    const name = deliveryInstallerName(installer)
-    collect(join(nsisDir, installer), name)
-    deliveredInstallers.push(name)
-    const sigSrc = join(nsisDir, `${installer}.sig`)
-    if (existsSync(sigSrc)) {
-      collect(sigSrc, `${name}.sig`)
-      deliveredInstallers.push(`${name}.sig`)
-    }
+  for (const name of installers) {
+    const delivered = deliveryInstallerName(name)
+    collect(join(nsisDir, name), delivered)
+    deliveredInstallers.push(delivered)
   }
-  const manifestSrc = join(nsisDir, 'latest.json')
-  if (existsSync(manifestSrc)) collect(manifestSrc, 'latest.json')
+  if (notesName) collect(join(nsisDir, notesName), notesName)
+  collect(manifestPath, 'latest.yml')
 
   // 清掉 release/ 里不属于本次构建的安装包（T-295）。
   //

@@ -1,11 +1,13 @@
 //! 更新链路的壳侧状态：`UpdaterState` / `Inner` 状态机、进度记账、快照。
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as JsonValue};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::Update;
+
+use super::manifest::ReleaseManifest;
 
 /// 进度事件的最小间隔。低于这个频率对肉眼没有增益，只是把 IPC 和重渲染堆起来。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
@@ -51,10 +53,13 @@ pub(super) struct Inner {
     pub(super) bytes_per_second: Option<f64>,
     pub(super) elapsed_ms: Option<u64>,
     pub(super) declared_installer_size: Option<u64>,
-    /// 插件返回的更新对象。`install` 需要它来做签名校验和安装器参数。
-    pub(super) pending_update: Option<Update>,
-    /// 下载完成但还没安装的安装包字节。装完进程就退了，不用清。
-    pub(super) downloaded_bytes: Option<Arc<Vec<u8>>>,
+    /// 查到的远端清单。`download` 需要它来拼地址、取 sha512。
+    pub(super) pending_release: Option<ReleaseManifest>,
+    /// 下载完成但还没安装的安装包**路径**。
+    ///
+    /// 存路径而不是字节：安装包 70~130 MB，整份留在内存里只为交给 `Command` 启动
+    /// 一个进程，白占一趟；而 `install` 要的是一个能执行的 .exe 路径。
+    pub(super) installer_path: Option<PathBuf>,
     pub(super) downloading: bool,
     pub(super) started_at: Option<Instant>,
     pub(super) last_emit: Option<Instant>,
@@ -77,8 +82,8 @@ impl Default for Inner {
             bytes_per_second: None,
             elapsed_ms: None,
             declared_installer_size: None,
-            pending_update: None,
-            downloaded_bytes: None,
+            pending_release: None,
+            installer_path: None,
             downloading: false,
             started_at: None,
             last_emit: None,
@@ -98,7 +103,7 @@ impl Inner {
         self.bytes_per_second = None;
         self.elapsed_ms = Some(0);
         self.declared_installer_size = None;
-        self.downloaded_bytes = None;
+        self.installer_path = None;
         self.downloaded_version = None;
         self.downloading = true;
         self.started_at = Some(Instant::now());

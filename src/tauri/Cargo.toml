@@ -97,15 +97,13 @@ reqwest = { version = "0.12", default-features = false, features = [
     "deflate",
 ] }
 tauri-plugin-notification = "2"
-# T-190：应用更新（`update:*` 四条通道的真实现）。
+# 刀 4：更新链自己实现（`src/updater/`）—— 不挂 `tauri-plugin-updater`。
 #
-# 之前这里只挂了一个「返回 not_implemented」的状态机外壳 —— 渲染层的更新按钮
-# 点了永远没反应。现在换成官方插件：签名校验（minisign）+ 后台下载 + NSIS 静默安装
-# 全由插件负责，壳只负责把它的状态翻译成渲染层认得的那份快照形状。
-#
-# `native-tls`：与 reqwest 同一个理由 —— Windows 上 rustls 不读系统根证书，
-# 企业内网代理场景下载会直接失败。插件默认 rustls，这里显式对齐。
-tauri-plugin-updater = { version = "2", features = ["native-tls"] }
+# 那个插件把三件事绑在一起：清单格式（`latest.json`）、签名体系（minisign）、
+# 下载与静默安装。本仓的清单要和官网下载目录共用一份 `latest.yml`，
+# 而安装器本身已经签过名 —— 为这两处不兼容换掉整条链路不划算。
+# 自己实现后新增的依赖需求也被现有箱子覆盖：`reqwest`（下载）、`sha2`（校验）、
+# `base64`（比对摘要）、`tokio`（异步）。
 # T-070：开机自启（`app:get/set-login-item-settings`）。Windows 上落到
 # `HKCU\...\CurrentVersion\Run`，值是 productName = "WishfulClaw"（T-294 去掉了
 # 空格），与正式版 "WishfulClaw" 分开。

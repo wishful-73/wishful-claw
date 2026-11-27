@@ -1,10 +1,24 @@
 //! 事件出口 + 查询：`update:check` 与它在渲染层的契约。
+//!
+//! ## 检查更新读什么
+//!
+//! 读一份 `latest.yml`（本地发布清单，见 [`super::manifest`]），自己比对版本。
+//! 不再依赖 `tauri-plugin-updater`：那份插件把清单格式（`latest.json`）、
+//! 签名体系（minisign）和下载安装三件事绑死在一起，而本仓的发布产物要和
+//! 官网下载目录共用一份 `latest.yml` —— 换个清单格式要连签名密钥一起换，
+//! 代价远大于自己写这 200 行。
+
+use std::time::Duration;
 
 use serde_json::{json, Value as JsonValue};
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_updater::UpdaterExt;
 
+use super::manifest::{self, ReleaseManifest};
 use super::state::{lock_arc, shared, DISTRIBUTION_INSTALLER};
+
+/// 拉清单的超时。清单只有几百字节，5 秒已经够宽松；再长就是在替断网用户
+/// 干等，界面上的「检查更新」按钮会一直转。
+const MANIFEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(super) fn emit(app: &AppHandle, event: &str, payload: JsonValue) {
     if let Err(error) = app.emit(event, payload) {
@@ -16,26 +30,19 @@ pub(super) fn emit_error(app: &AppHandle, message: &str) {
     emit(app, "update:error", json!({ "error": message }));
 }
 
-/// 从配置的 endpoint 反推 release 页面地址。
-///
-/// `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`
-/// ⇒ `https://github.com/<owner>/<repo>/releases/latest`
-///
-/// 不从远端 `latest.json` 里读，是因为那份清单只保证有 `version` / `platforms`，
-/// 不保证有页面地址。配置改仓库时这里自动跟着变，不用维护第二份常量。
-pub(super) fn release_page_url(endpoint: &str) -> String {
-    match endpoint.find("/releases/") {
-        Some(index) => format!("{}/releases/latest", &endpoint[..index]),
-        None => endpoint.to_string(),
-    }
-}
-
 /// 读 `tauri.conf.json` 的 `plugins.updater.endpoints[0]`。
+///
+/// 键名仍是 `plugins.updater`：那是 Tauri 的配置位置，本仓只借这个位置存清单地址，
+/// 不再挂 `tauri-plugin-updater`（配置里的 `pubkey` 已删，见刀 4 记录）。
 pub(super) fn configured_endpoint(app: &AppHandle) -> Option<String> {
     let plugins = &app.config().plugins.0;
     let updater = plugins.get("updater")?;
     let endpoints = updater.get("endpoints")?.as_array()?;
-    endpoints.first()?.as_str().map(str::to_string)
+    endpoints
+        .first()?
+        .as_str()
+        .map(str::to_string)
+        .filter(|url| !url.trim().is_empty())
 }
 
 /// 226 行 remarks：`update:check` 在开发构建里直接跳过。
@@ -66,85 +73,67 @@ pub(super) fn failure_result(error: impl Into<String>) -> JsonValue {
     })
 }
 
-/// 把 `tauri_plugin_updater::Error` 翻成人话。
+/// 拉一份清单文本。
 ///
-/// 默认的 `Display` 是 `Error::Network("...")` 这种调试形态，直接甩给用户等于没说。
-fn explain_check_error(error: &tauri_plugin_updater::Error) -> String {
-    use tauri_plugin_updater::Error;
-    match error {
-        Error::EmptyEndpoints => {
-            "更新地址没配置：tauri.conf.json 的 plugins.updater.endpoints 是空的".to_string()
+/// 单独拎出来是为了让 `check()` 里的错误处理只有一层：这里返回「人话」，
+/// 上层负责广播和落状态，不重复翻译。
+async fn fetch_text(endpoint: &str, what: &str) -> Result<String, String> {
+    let client = crate::http::build_client().map_err(|err| format!("检查更新失败：{err}"))?;
+    let response = client
+        .get(endpoint)
+        .timeout(MANIFEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|err| format!("连不上更新服务器：{err}"))?;
+
+    let status = response.status();
+    if status.as_u16() == 404 {
+        return Err(format!("更新服务器上还没有{what}"));
+    }
+    if !status.is_success() {
+        return Err(format!("更新服务器返回 HTTP {status}"));
+    }
+
+    response
+        .text()
+        .await
+        .map_err(|err| format!("读{what}失败：{err}"))
+}
+
+/// 拉更新说明。
+///
+/// 拿不到就当没有 —— 说明是装饰（用户已经知道「有新版本」并且能下能装），
+/// 为一个 404 让整次检查变红不划算。但要走 `log_line()` 留痕，否则发版时
+/// 忘了传说明文件永远发现不了。
+async fn fetch_release_notes(endpoint: &str, release: &ReleaseManifest) -> String {
+    let Some(name) = release.release_notes_file.as_deref() else {
+        return String::new();
+    };
+    let url = manifest::resolve_url(endpoint, name);
+    match fetch_text(&url, "更新说明").await {
+        Ok(text) => text.trim().to_string(),
+        Err(message) => {
+            crate::worker::log_line(&format!("更新说明拉取失败（{url}）：{message}"));
+            String::new()
         }
-        Error::ReleaseNotFound => {
-            "更新服务器没有返回发布清单（latest.json），可能是还没发布过版本".to_string()
-        }
-        Error::TargetNotFound(target) => format!("发布清单里没有当前平台的条目：{target}"),
-        Error::TargetsNotFound(targets) => {
-            let list = targets.join("、");
-            format!("发布清单是空的，没有任何平台条目（{list}）")
-        }
-        other => format!("检查更新失败：{other}"),
     }
 }
 
-pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
-    if is_dev_build() {
-        return skipped_result(current_version, release_url);
-    }
-
-    let updater = match app.updater() {
-        Ok(updater) => updater,
-        // 配置缺 endpoints 不是「出错」，是「这个构建没有更新源」—— 当成跳过，
-        // 否则用户会在 dev / 定制构建里看到一个红叉。
-        Err(tauri_plugin_updater::Error::EmptyEndpoints) => {
-            return skipped_result(current_version, release_url);
-        }
-        Err(error) => return failure_result(explain_check_error(&error)),
-    };
-
-    let found = match updater.check().await {
-        Ok(found) => found,
-        Err(error) => {
-            let message = explain_check_error(&error);
-            emit_error(app, &message);
-            {
-                let state = shared(app);
-                let mut inner = lock_arc(&state);
-                inner.phase = "error";
-                inner.error = Some(message.clone());
-            }
-            return failure_result(message);
-        }
-    };
-
-    let Some(update) = found else {
-        {
-            let state = shared(app);
-            let mut inner = lock_arc(&state);
-            inner.phase = "idle";
-            inner.available_version = None;
-            inner.error = None;
-        }
-        return json!({
-            "success": true,
-            "available": false,
-            "currentVersion": current_version,
-            "latestVersion": JsonValue::Null,
-            "skipped": false,
-            "distribution": DISTRIBUTION_INSTALLER,
-            "supportsAutoInstall": true,
-            "releaseUrl": release_url,
-        });
-    };
-
-    let new_version = update.version.clone();
-    let notes = update.body.clone().unwrap_or_default();
-    let page = if release_url.is_empty() {
-        // 配置里没有 endpoint 时 `updater()` 会报 EmptyEndpoints，走不到这里；
-        // 留个兜底，免得 `releaseUrl` 是空串让「打开发布页」按钮点了没反应。
-        update.download_url.to_string()
+/// 把当前状态打成「发现新版本」并广播。
+fn announce(
+    app: &AppHandle,
+    current_version: &str,
+    release: ReleaseManifest,
+    notes: String,
+    page: String,
+) -> JsonValue {
+    let new_version = release.version.clone();
+    let page = if page.is_empty() {
+        // 配置里没 endpoint 时走的是 `skipped_result`，到不了这儿；留兜底
+        // 免得 `releaseUrl` 是空串让「打开发布页」按钮点了没反应。
+        manifest::resolve_url("", &release.file.url)
     } else {
-        release_url.to_string()
+        page
     };
 
     {
@@ -157,10 +146,10 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
         inner.error = None;
         // 上一轮下好的包如果版本不同，留着会让「已下载」指向一个过期的包。
         if inner.downloaded_version.as_deref() != Some(new_version.as_str()) {
-            inner.downloaded_bytes = None;
+            inner.installer_path = None;
             inner.downloaded_version = None;
         }
-        inner.pending_update = Some(update);
+        inner.pending_release = Some(release);
     }
 
     // 主动检查（非后台巡检）要立刻点亮界面，所以不带 `silent`。
@@ -188,4 +177,76 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
         "supportsAutoInstall": true,
         "releaseUrl": page,
     })
+}
+
+fn no_update_result(current_version: &str, release_url: &str) -> JsonValue {
+    json!({
+        "success": true,
+        "available": false,
+        "currentVersion": current_version,
+        "latestVersion": JsonValue::Null,
+        "skipped": false,
+        "distribution": DISTRIBUTION_INSTALLER,
+        "supportsAutoInstall": true,
+        "releaseUrl": release_url,
+    })
+}
+
+pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
+    if is_dev_build() {
+        return skipped_result(current_version, release_url);
+    }
+
+    // 没配 endpoint 不是「出错」，是「这个构建没有更新源」—— 当成跳过，
+    // 否则用户会在 dev / 定制构建里看到一个红叉。
+    let Some(endpoint) = configured_endpoint(app) else {
+        return skipped_result(current_version, release_url);
+    };
+
+    let text = match fetch_text(&endpoint, "发布清单（latest.yml）").await {
+        Ok(text) => text,
+        Err(message) => {
+            emit_error(app, &message);
+            {
+                let state = shared(app);
+                let mut inner = lock_arc(&state);
+                inner.phase = "error";
+                inner.error = Some(message.clone());
+            }
+            return failure_result(message);
+        }
+    };
+
+    let release = match manifest::parse(&text) {
+        Ok(release) => release,
+        Err(message) => {
+            // 清单是发布侧产的，解析失败是**发版流程**的 bug，不是用户操作失误。
+            // 所以文案要说清「清单有问题」，别让用户以为是自己网络坏了。
+            let message = format!("更新清单有问题：{message}");
+            emit_error(app, &message);
+            {
+                let state = shared(app);
+                let mut inner = lock_arc(&state);
+                inner.phase = "error";
+                inner.error = Some(message.clone());
+            }
+            return failure_result(message);
+        }
+    };
+
+    if !manifest::is_newer(&release.version, current_version) {
+        {
+            let state = shared(app);
+            let mut inner = lock_arc(&state);
+            inner.phase = "idle";
+            inner.available_version = None;
+            inner.error = None;
+        }
+        return no_update_result(current_version, release_url);
+    }
+
+    // 清单到手才拉说明：版本号已经确定，不必为一个可能用不上的请求先跑一趟。
+    let notes = fetch_release_notes(&endpoint, &release).await;
+
+    announce(app, current_version, release, notes, release_url.to_string())
 }

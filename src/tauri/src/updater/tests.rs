@@ -1,4 +1,4 @@
-    use super::check::release_page_url;
+    use super::manifest::{self, release_page_url};
     use super::state::Inner;
     use serde_json::json;
 
@@ -13,17 +13,108 @@
 
     #[test]
     fn release_page_url_is_derived_from_endpoint() {
+        // 官网下载目录形状：清单在目录里，发布页就是那个目录。
+        assert_eq!(
+            release_page_url("https://wishful-claw.work/downloads/latest.yml"),
+            "https://wishful-claw.work/downloads"
+        );
+        // GitHub Releases 形状保留兼容 —— 将来若要回 GitHub 分发不用改代码。
         assert_eq!(
             release_page_url(
-                "https://github.com/wishful-73/wishful-claw/releases/latest/download/latest.json"
+                "https://github.com/wishful-73/wishful-claw/releases/latest/download/latest.yml"
             ),
             "https://github.com/wishful-73/wishful-claw/releases/latest"
         );
-        // 不是 GitHub Releases 形状的 endpoint 原样返回 —— 别猜。
+        // 只有域名时原样返回：砍成 `https:/` 就是坏地址。
         assert_eq!(
-            release_page_url("https://updates.example.com/feed.json"),
-            "https://updates.example.com/feed.json"
+            release_page_url("https://wishful-claw.work"),
+            "https://wishful-claw.work"
         );
+    }
+
+    #[test]
+    fn resolve_url_joins_relative_name_to_manifest_directory() {
+        assert_eq!(
+            manifest::resolve_url(
+                "https://wishful-claw.work/downloads/latest.yml",
+                "WishfulClaw-2.0.7-x64-setup.exe"
+            ),
+            "https://wishful-claw.work/downloads/WishfulClaw-2.0.7-x64-setup.exe"
+        );
+        // 绝对地址原样返回 —— 清单搬去别的 CDN 时不必改这一层。
+        assert_eq!(
+            manifest::resolve_url("https://a.example/latest.yml", "https://cdn.example/x.exe"),
+            "https://cdn.example/x.exe"
+        );
+    }
+
+    /// 一份与 `scripts/lib/latest-manifest.mjs` 完全同形的清单。
+    const MANIFEST: &str = "version: 2.0.7\n\
+files:\n\
+\x20 - url: WishfulClaw-2.0.7-x64-setup.exe\n\
+\x20   sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n\
+\x20   size: 132456789\n\
+path: WishfulClaw-2.0.7-x64-setup.exe\n\
+sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n\
+releaseDate: '2026-11-27T11:00:00.000Z'\n";
+
+    #[test]
+    fn parses_electron_builder_shaped_manifest() {
+        let parsed = manifest::parse(MANIFEST).expect("清单应当解析成功");
+        assert_eq!(parsed.version, "2.0.7");
+        assert_eq!(parsed.file.url, "WishfulClaw-2.0.7-x64-setup.exe");
+        assert_eq!(parsed.file.size, 132_456_789);
+        assert_eq!(parsed.release_notes_file, None);
+    }
+
+    #[test]
+    fn parses_optional_release_notes_file() {
+        let text = format!("{MANIFEST}releaseNotesFile: release-notes-2.0.7.md\n");
+        let parsed = manifest::parse(&text).expect("带说明的清单也要能解");
+        assert_eq!(
+            parsed.release_notes_file.as_deref(),
+            Some("release-notes-2.0.7.md")
+        );
+    }
+
+    #[test]
+    fn rejects_manifest_without_checksum() {
+        // 没有 sha512 就不该放行：下完 130 MB 才说「没法校验」等于让用户白等。
+        // 只删 `files` 项里那一行（4 空格缩进）；顶层 `sha512` 留着也不算数 ——
+        // 有 `files` 时壳侧只认 `files[0]`。
+        let text = MANIFEST.replace(
+            "    sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
+            "",
+        );
+        let error = manifest::parse(&text).expect_err("缺 sha512 必须报错");
+        assert!(error.contains("sha512"), "错误要说清缺的是 sha512：{error}");
+    }
+
+    #[test]
+    fn rejects_truncated_checksum_before_download() {
+        let text = MANIFEST.replacen(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "3q2+7w",
+            1,
+        );
+        let error = manifest::parse(&text).expect_err("截断的摘要必须在下载前就被拒");
+        assert!(error.contains("base64"), "错误要指明是摘要形状不对：{error}");
+    }
+
+    #[test]
+    fn version_comparison_handles_width_and_prerelease() {
+        // 位数不同的段按数值比 —— 字符串比较会得出 `2.0.10 < 2.0.7`。
+        assert!(manifest::is_newer("2.0.10", "2.0.7"));
+        assert!(!manifest::is_newer("2.0.7", "2.0.7"));
+        assert!(!manifest::is_newer("2.0.6", "2.0.7"));
+        // 预发布低于同号正式版。
+        assert!(manifest::is_newer("2.0.7", "2.0.7-beta.1"));
+        assert!(!manifest::is_newer("2.0.7-beta.1", "2.0.7"));
+        // 缺段按 0 补。
+        assert!(!manifest::is_newer("2.1", "2.1.0"));
+        assert!(manifest::is_newer("2.1.1", "2.1"));
+        // 带 `v` 前缀的标签同样认。
+        assert!(manifest::is_newer("v2.1.0", "2.0.9"));
     }
 
     #[test]
@@ -89,4 +180,15 @@
         inner.on_chunk(512, Some(4096));
         assert_eq!(inner.total, Some(4096));
         assert_eq!(inner.declared_installer_size, Some(4096));
+    }
+
+    #[test]
+    fn begin_download_clears_previous_installer() {
+        // 重新下载必须把上一轮的包作废，否则「下载完」指向的是旧文件。
+        let mut inner = Inner::default();
+        inner.installer_path = Some(std::path::PathBuf::from(r"C:\Temp\old.exe"));
+        inner.downloaded_version = Some("2.0.6".to_string());
+        inner.begin_download();
+        assert!(inner.installer_path.is_none());
+        assert!(inner.downloaded_version.is_none());
     }

@@ -29,7 +29,7 @@
 - **S-301 让 agent 回看**当前会话**的用户历史发言（刀 7）** —— `list_user_messages(date?, limit?)`。目标场景是全局 PM 忘事：上下文压缩后，用户昨天说过的话 agent 追不回来。只查当前会话、不跨会话、不带 query 检索，参数面收到最小。
 - **S-295 换壳降内存原型实验（刀 8）** —— `experiments/avalonia-shell/` 独立工程，结论是**不建议迁**。11-03 15:59 老大否决换壳方向（「Avalonia 相对于 tauri 成本太高」），本条按「原型已交付、方向否决」收口。
 - **S-302 Monaco 语言服务瘦身（刀 9）** —— `out/renderer` **45.92 → 28.59 MB（−17.3 MB）**。原方案是空转，真根因是**全量导入**而非体积配置。
-- **S-303 CodeGraph 剥离为可选插件（刀 10，commit `45e6665b`）** —— 独立仓 `wishful-73/wishful-claw-codegraph`，主仓只留插件配置数据。**真机 4 步验收未做完**，并入 v3-7 继续。
+- **S-303 CodeGraph 剥离为可选插件（刀 10，commit `45e6665b`）** —— 独立仓 `wishful-73/wishful-claw-codegraph`，旧实现只留插件配置数据。**真机 4 步验收未做完**，并入 v3-7 继续。
 - **S-304 流式响应中途断连零重试（刀 11）** —— 生产日志实证 `error=HttpIOException: net_http_invalid_response_premature_eof`。断流不再整轮作废：报错那一段按中断收口，新输出走新的。
 
 ### 子 agent 与窗口状态（S-307 ~ S-312，11-03 ~ 11-04 追加）
@@ -43,7 +43,7 @@
 
 ### 移交与撤销
 
-- **S-306 Tauri 换壳 —— 整体移交**私有仓 `wishful-73/wishful-work`（独立完整仓，含前后端与壳），主仓 tauri 尝试已删。旧仓 `wishful-claw-codegraph` 与主仓的关系不再回灌。
+- **S-306 Tauri 换壳 —— 整体移交**到独立维护的开发线（独立完整仓，含前后端与壳），旧实现里的 tauri 尝试已删。旧仓 `wishful-claw-codegraph` 与本仓的关系不再回灌。
 - **S-305 插件卡片渲染通道是死的 —— 下个迭代（v3-7）** —— 6 种渲染器里只有默认那条真的能出图，登记于 11-03。
 - **S-313 把开发工作流做成产品能力 —— 下个迭代（v3-7）** —— 产出落项目隐藏目录 `.wishful-claw/workflow/`，注入走**指针式**、由 `AGENTS.md` 决定读不读，软件侧零开关零 UI。
 - **S-314 热记忆变更后系统提示不重建 —— 下个迭代（v3-7）** —— 不是「跨会话刷新」缺失，是「worker 重启才重建」；`SystemPromptCache` 的 `Invalidate` / `Clear` 全仓 0 调用点。
@@ -75,7 +75,7 @@
 - **S-303 真机 4 步验收未做完** —— 仓库已独立、语言包按需下载已接通，剩下的是「装 / 停 / 卸 / 重装」四步走完。
 - **S-308 跨 run 停止 + CTS 不泄漏（派停 20 次）** —— 需要一轮专门的真机压测。
 - **S-309 §4.3 UI 弱提示未做** —— `ToolCallTimeout.ShortReason()` 全仓无调用点（死代码），§4.2.4「ask-user 超时后用户再答，答案被丢弃」待定。
-- **干净环境 `dotnet build` 报 `warning NU1903`** —— `Microsoft.DotNet.ILCompiler 11.0.0-preview.7`（GHSA-p3jp-9v83-76w9），主仓 0 警告是 `obj/` 缓存口径；是否处理待定。
+- **干净环境 `dotnet build` 报 `warning NU1903`** —— `Microsoft.DotNet.ILCompiler 11.0.0-preview.7`（GHSA-p3jp-9v83-76w9），旧实现 0 警告是 `obj/` 缓存口径；是否处理待定。
 - **`scripts/deploy/` 无版本管理** —— `.gitignore` 白名单只放行 8 个脚本文件，整个 `deploy/` 目录不入库，是否登记未定。
 - **`experiments/webview-airspace/`（199 MB，未跟踪）** —— S-295 方向已否决，删留待定。
 - **挂账不占刀序**：S-233（聊天窗抖动，只在新版本第一个会话偶发）、S-230（Qoder 缺契约）、S-273 段 B（第三方窗口元素树）。

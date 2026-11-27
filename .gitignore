@@ -83,3 +83,8 @@ experiments/**/bin/
 experiments/**/obj/
 experiments/**/publish-aot/
 experiments/**/.probe/
+
+# 迭代计划与需求文档：仅供内部查阅，不随公开仓发布（2026-11-27 定）
+# 文件保留在本地工作区，git 不再跟踪；用 docs/plans/* 以便单独白名单 README
+docs/plans/*
+!docs/plans/README.md

@@ -45,16 +45,26 @@ test('座位都在表里，且 kind 与单据一致', () => {
     'chat.frame',
     'composer.input.left',
     'composer.input.right',
+    // T-497 刀 1：补进来的 8 个（先前只有 12 个），前 7 个出处 T-497 §三，
+    // `conversation.input.model.label` 是 composer-plus 实测在要的第八个。
+    'conversation.composer.dock',
+    'conversation.input.dock',
+    'conversation.input.model.label',
+    'conversation.session.header.utilities',
     'layout.main',
     'message.bubble.tail',
     'plugins.bundle.config',
+    'settings.plugin.item',
     'settings.section',
+    'settings.section.icon',
     'shell.overlay',
     'sidebar',
     'sidebar.footer',
     'sidebar.item',
     // T-478：壁纸引擎的右侧栏 tab 身体 —— 服务给 tab 类型，座位给身体，靠 `key` 配对。
-    'sidebar.right.pane.tab'
+    'sidebar.right.pane.tab',
+    'sidebar.workspaces.session.menu.item',
+    'sidebar.workspaces.session.row.action'
   ])
   assert.equal(SLOTS.sidebar.kind, 'single')
   // T-441：dsh 的 `sidebar.panellist` 是「侧栏里的面板项列表」，不是整块侧栏。

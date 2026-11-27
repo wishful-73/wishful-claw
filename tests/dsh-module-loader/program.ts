@@ -230,17 +230,26 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   assert.equal(implementedDshSlots().includes('conversation'), false)
   assert.deepEqual(implementedDshSlots(), [
     'conversation.chat.turnTail',
+    // T-497 刀 1：新补的 8 个座位（dsh 名与座位 key 同名，故直接出现在这里）。
+    'conversation.composer.dock',
+    'conversation.input.dock',
     'conversation.input.left',
+    'conversation.input.model.label',
     'conversation.input.right',
+    'conversation.session.header.utilities',
     'main',
     'plugins.bundle.config',
+    'settings.plugin.item',
     'settings.section',
+    'settings.section.icon',
     'shell.overlay',
     'sidebar',
     'sidebar.footer.action',
     'sidebar.panellist',
     // T-478：壁纸引擎的右侧栏 tab 座位（座位给身体，服务给 tab 类型）。
-    'sidebar.right.pane.tab'
+    'sidebar.right.pane.tab',
+    'sidebar.workspaces.session.menu.item',
+    'sidebar.workspaces.session.row.action'
   ])
   // T-391 刀 2：市场插件真写的三个座位名都能落到我们的座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.left'), 'composer.input.left')

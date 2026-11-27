@@ -1,3 +1,4 @@
+// 超标待拆分（2026-11-27，行数以实际为准）：输入区容器把「编辑区（mention / 拖拽 / 粘贴）/ 尾巴工具条 / 附件与草稿状态」三块写在同一文件，三块订阅的是不同 store。工具条已独立成 `composer-toolbar.tsx`，下一步按同一边界把编辑区与附件区各自成文件，容器只留布局与状态接线。
 // InputArea: main composer component with editor, toolbar, and controls
 
 import * as React from 'react'

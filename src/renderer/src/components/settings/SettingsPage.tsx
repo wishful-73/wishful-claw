@@ -1,3 +1,4 @@
+// 超标待拆分（2026-11-27，行数以实际为准）：17 个面板的「页签定义 + 懒加载映射 + 外壳」同在一文件，每加一个面板都要动这里。按边界拆成 `settings-panels.tsx`（页签表 + lazy 映射）与 `SettingsPage.tsx`（外壳 + 导航 + 窗口拖拽），两边通过类型接口对接。
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Server, Info, Settings, User, MessageCircle, Puzzle, Cable, Keyboard, Gauge, Brain, ScrollText, BarChart3, Bot, Globe, UserCheck, Activity } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'

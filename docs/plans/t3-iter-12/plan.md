@@ -27,6 +27,7 @@
 | T-497 | 座位补装 7 个 + renderer 四个座位（`settings.section.icon` / `conversation.composer.dock` / `conversation.input.model.label` / `settings.plugins.tab`） | iter-11 登记 | 已登记未动工 |
 | T-511 | 刀四（桥元数据搬出条目 `config`）、刀五（真机验收 + 门禁） | iter-11 未完 | 刀一~三已落地 |
 | T-520 | Node.js 按需下载 + 更新入口 | iter-11 登记 | **实施前须先答硬约束**：node 缺失时 sidecar 启不启 |
+| T-522 | 内存：可复现测量口径 + 首轮归因（承接 T-521 §2.1） | 本迭代登记（老大 19:30 指定） | 工具已落地；GPU 项待实验 |
 | T-521 | 内存体检：先量后省 | iter-11 登记 | 已登记未动工 |
 
 本轮新需求从 **T-522** 起编号（扫 `requirements/` 取最大号 +1，已确认 iter-11 最大为 T-521）。
@@ -48,7 +49,8 @@
 | 3 | T-495：先 CDP 取证（`[data-composer-plus-settings]` 是否渲染、`getSnapshot()` 实际值、有无 guard 拒绝），按取证结果修数据面（`locale` 的 `preference` 落盘）或渲染面 | 单据明写「先取证不猜」；取证结果决定改哪一层，不能先动手 |
 | 4 | T-496：先读 `dsh-composer-plus` 的 handler 取证 payload 形状，再补名单 + 发射点 | payload 形状不许自己发明（单据 §四），必须先读插件源码 |
 | 5 | T-511 刀四：桥元数据（`extensionId` / `dir` / `manifest`）搬出条目 `config` | 纯数据搬家，动它不影响刀 1~4；排最后以免和座位改动互相干扰 |
-| 6 | 门禁 + dev 实测 + 单据回填 | 收尾前一次性验，结果记 changelog |
+| 6 | T-522：内存测量口径落地（按根进程归类 / 应用与构建噪音分开 / WebView2 按 `--type=` 拆）+ 首轮归因 | 老大 19:30 指定；纯只读工具、零观感风险，且它是后面每一项内存优化的前提（没有它就证明不了收益） |
+| 7 | 门禁 + dev 实测 + 单据回填 | 收尾前一次性验，结果记 changelog |
 
 **不并刀的理由**：刀 1 与刀 2 都碰 `slot-seat.ts`，但前者改「有哪些座位」、后者改「没有的怎么记账」，分开才能单独回滚；刀 3/刀 4 各有一次「先取证」的前置，取证失败就得停下报告（工作流 §3.4），不能和别的刀捆在一起。
 

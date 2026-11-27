@@ -15,7 +15,7 @@ import { SplashPage } from '@renderer/components/SplashPage'
 import { BootCurtain } from '@renderer/components/layout/BootCurtain'
 import { MainLayout } from '@renderer/components/layout/MainLayout'
 // T-026：设置页按需加载（两个入口共用同一个 lazy 实例，见 settings-page-lazy.tsx）
-import { LazySettingsPage as SettingsPage } from '@renderer/components/settings/settings-page-lazy'
+import { LazySettingsPage as SettingsPage, preloadSettingsPage } from '@renderer/components/settings/settings-page-lazy'
 import { attachRendererToolBridge } from '@renderer/lib/ipc/renderer-tool-bridge'
 import { registerAllTools, refreshDynamicToolCatalog } from '@renderer/lib/tools'
 import { initAppPluginStore, useAppPluginStore } from '@renderer/stores/app-plugin-store'
@@ -47,9 +47,12 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore, type ChatMessage } from '@renderer/stores/chat-store'
 import { installDshRemoteHandlers, provideDshSessions } from '@renderer/lib/plugins/dsh-client-runtime'
 import { provideDshProjections } from '@renderer/lib/plugins/dsh-projections'
+import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
 
 // Initialize provider store — ensures builtin presets exist
 initProviderStore()
+// T-498 刀 2c：插件模型目录是异步的（要叫醒扩展容器），不阻塞首屏 —— 读到就并进去。
+void refreshPluginProviders()
 
 /**
  * T-393 刀 3：把「会话列表从哪读」交给 dsh 插件服务层。
@@ -408,6 +411,12 @@ function App(): React.JSX.Element | null {
   // Wake an idle main session when a background sub-agent completes, so its
   // report is processed instead of being dropped after the run finalized.
   useBackgroundSubAgentWakeup()
+
+  // T-505：主界面就绪后趁空闲把设置页外壳 + 默认面板先拉下来。
+  // 只是预热（requestIdleCallback，不抢首屏）；真出错时点开设置依旧走正常加载。
+  useEffect(() => {
+    preloadSettingsPage()
+  }, [])
 
   // Sync language changes
   useEffect(() => {

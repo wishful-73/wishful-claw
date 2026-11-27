@@ -1,6 +1,6 @@
 {
   "name": "wishful-work",
-  "version": "2.0.5",
+  "version": "2.0.7",
   "description": "Wishful Work - Agent 编程软件（Tauri 壳实验仓）",
   "author": "Wishful Claw",
   "scripts": {
@@ -41,6 +41,7 @@
     "test:provider-oauth-projection": "esbuild tests/provider-oauth-projection/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-oauth-projection/out/program.cjs && node tests/provider-oauth-projection/out/program.cjs",
     "test:provider-fallback": "esbuild tests/provider-fallback/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-fallback/out/program.cjs && node tests/provider-fallback/out/program.cjs",
     "test:provider-payload": "esbuild tests/provider-payload/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-payload/out/program.cjs && node tests/provider-payload/out/program.cjs",
+    "test:provider-plugin-directory": "esbuild tests/provider-plugin-directory/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/provider-plugin-directory/out/program.cjs && node tests/provider-plugin-directory/out/program.cjs",
     "test:session-model-resolution": "esbuild tests/session-model-resolution/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/session-model-resolution/out/program.cjs && node tests/session-model-resolution/out/program.cjs",
     "test:fallback-chain": "esbuild tests/fallback-chain/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/fallback-chain/out/program.cjs && node tests/fallback-chain/out/program.cjs",
     "test:file-tree-hidden": "esbuild tests/file-tree-hidden/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/file-tree-hidden/out/program.cjs && node tests/file-tree-hidden/out/program.cjs",
@@ -106,7 +107,10 @@
     "test:dsh-right-sidebar": "esbuild tests/dsh-right-sidebar/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-right-sidebar/out/program.cjs && node tests/dsh-right-sidebar/out/program.cjs",
     "test:extension-patch-rows": "esbuild tests/extension-patch-rows/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-patch-rows/out/program.cjs && node tests/extension-patch-rows/out/program.cjs",
     "test:host-request-trust": "esbuild tests/host-request-trust/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-request-trust/out/program.cjs && node tests/host-request-trust/out/program.cjs",
+    "test:host-service-contract": "esbuild tests/host-service-contract/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-service-contract/out/program.cjs && node tests/host-service-contract/out/program.cjs",
     "test:host-llm-adapter": "esbuild tests/host-llm-adapter/program.ts --bundle --platform=node --format=cjs --outfile=tests/host-llm-adapter/out/program.cjs && node tests/host-llm-adapter/out/program.cjs",
+    "test:extension-llm-directory": "esbuild tests/extension-llm-directory/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-llm-directory/out/program.cjs && node tests/extension-llm-directory/out/program.cjs",
+    "test:plugin-llm-stream": "esbuild tests/plugin-llm-stream/program.ts --bundle --platform=node --format=cjs --outfile=tests/plugin-llm-stream/out/program.cjs && node tests/plugin-llm-stream/out/program.cjs",
     "test:profile-links": "esbuild tests/profile-links/program.ts --bundle --platform=node --format=cjs --outfile=tests/profile-links/out/program.cjs && node tests/profile-links/out/program.cjs",
     "test:client-graph": "esbuild tests/client-graph/program.ts --bundle --platform=node --format=cjs --outfile=tests/client-graph/out/program.cjs && node tests/client-graph/out/program.cjs",
     "test:install-spec": "esbuild tests/install-spec/program.ts --bundle --platform=node --format=cjs --outfile=tests/install-spec/out/program.cjs && node tests/install-spec/out/program.cjs",

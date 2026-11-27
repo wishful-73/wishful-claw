@@ -47,6 +47,7 @@ import {
 } from './dsh-input-triggers'
 import { createDshUiConversation } from './dsh-ui-conversation'
 import { createDshConfigForms, type DshConfigFormsService } from './dsh-config-forms'
+import { createHostSettingsBridge } from './dsh-config-forms-bridge'
 import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
 import { sharedDshSidebarRight, type DshSidebarRightTabSpec } from './dsh-sidebar-right'
 import { sharedDshShortcuts } from './dsh-shortcuts'
@@ -225,11 +226,14 @@ export function sharedDshInputTriggers(): DshInputTriggersService {
 }
 
 /**
- * `configForms` 服务（T-463）—— 只做 `get(ns)` 与那条真实的 `locale` 表单。
- * 其它命名空间惰性返回空表单（不抛、不编）。背后是 `sharedDshLocale()`，两者永远同一份语言状态。
+ * `configForms` 服务（T-463 / T-507）—— `get(ns)`、那条真实的 `locale` 表单，
+ * 以及跨命名空间的 `describe()` 镜像（数据来自宿主官方 `settings`，见 `dsh-config-forms-bridge`）。
+ * 背后是 `sharedDshLocale()`，两者永远同一份语言状态。
  */
 export function sharedDshConfigForms(): DshConfigFormsService {
-  if (sharedConfigForms === null) sharedConfigForms = createDshConfigForms(sharedDshLocale())
+  if (sharedConfigForms === null) {
+    sharedConfigForms = createDshConfigForms(sharedDshLocale(), createHostSettingsBridge())
+  }
   return sharedConfigForms
 }
 

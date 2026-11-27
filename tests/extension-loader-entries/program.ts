@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import {
   HOST_PROVIDED_SERVICES,
   loaderEntries,
-  provideHostServices,
+  provideGlobalHostServices,
   type LoaderEntryView
 } from '../../src/host/extensions/extension-service-stubs'
 
@@ -54,16 +54,18 @@ function resetExtensions(): void {
 
 resetExtensions()
 
-test('服务名单含 loader，且 provideHostServices 真的 provide 了它', () => {
+test('服务名单含 loader，且全局宿服务入口真的 provide 了它（T-510 刀二）', () => {
   assert.ok(HOST_PROVIDED_SERVICES.includes('loader'), 'HOST_PROVIDED_SERVICES 缺 loader')
 
+  // T-510 刀二：`loader` 从「桥条目 per-extension」改成「共享容器全局一份」——
+  // 条目直指插件本体后（T-511 刀三），插件条目继承不到桥 ctx 的东西。
   const services = new Map<string, unknown>()
-  const provided = provideHostServices(
+  const provided = provideGlobalHostServices(
     { provide: (name, value) => services.set(name, value) },
-    { extensionId: 'dsh-agent-plugins-market', onTool: () => undefined, onSection: () => undefined }
+    { isActive: () => true, setEnabled: async () => undefined }
   )
 
-  assert.ok(provided.includes('loader'), 'provideHostServices 返回值缺 loader')
+  assert.ok(provided.includes('loader'), 'provideGlobalHostServices 返回值缺 loader')
   const loader = services.get('loader') as { entries?: unknown } | undefined
   assert.equal(typeof loader?.entries, 'function', 'loader.entries 不是函数')
 })

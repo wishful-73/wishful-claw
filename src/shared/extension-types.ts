@@ -169,6 +169,14 @@ export interface ExtensionInstance {
   updatedAt: number
   config: Record<string, string>
   manifest: ExtensionManifest
+  /**
+   * T-492：这条是 dshmarket 装的（账在市场手里，我们只读）。
+   *
+   * 它仍然出现在 `extension:list` 里 —— 市场页要据此回答「官方市场装没装」，
+   * 插件市场自己的「已安装」也要看它。只有「设置 → 插件 → 自定义扩展」会把它过滤掉。
+   * 它的 `enabled` 已经按市场的账算过（`dshmarket/lib/routes.js:1674`），不是我们的 `extensions.json`。
+   */
+  marketManaged?: boolean
 }
 
 export interface ExtensionToolResult {

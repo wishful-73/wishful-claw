@@ -12,7 +12,10 @@ import {
   ContextMenuTrigger
 } from '@renderer/components/ui/context-menu'
 import { useProviderStore } from '@renderer/stores/provider-store'
+import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
 import { pruneUnownedBuiltinProviders, isUnownedBuiltin } from '@renderer/stores/provider-store-helpers'
+import { isPluginProviderRecord } from '@renderer/stores/provider-plugin-directory'
+import { ProviderPluginNotice } from './provider/ProviderPluginNotice'
 import {
   RECOMMENDED_PROVIDERS,
   type ProviderRecommendationBadge
@@ -118,6 +121,8 @@ function ProviderPanel(): React.JSX.Element {
   // and not during hydration — startup already has enough to do.
   useEffect(() => {
     pruneUnownedBuiltinProviders()
+    // T-498 刀 2c：插件刚装/刚停用时目录会变，进这一页就重读一次。
+    void refreshPluginProviders()
   }, [])
 
   const { t } = useTranslation(['settings', 'common'])
@@ -182,7 +187,22 @@ function ProviderPanel(): React.JSX.Element {
   const enabledProviders = useMemo(
     () =>
       providers.filter(
-        (p: any) => p.enabled && (!searchQuery || p.name.toLowerCase().includes(searchQuery.toLowerCase()))
+        (p: any) =>
+          p.enabled &&
+          // T-498：插件提供的模型单独一组，不混在「我们自己的服务商」里。
+          !isPluginProviderRecord(p) &&
+          (!searchQuery || p.name.toLowerCase().includes(searchQuery.toLowerCase()))
+      ),
+    [providers, searchQuery]
+  )
+
+  // T-498 刀 2c：插件 provider 不是用户资产，删不掉也没东西可配 —— 单独列，只读。
+  const pluginProviders = useMemo(
+    () =>
+      providers.filter(
+        (p: any) =>
+          isPluginProviderRecord(p) &&
+          (!searchQuery || p.name.toLowerCase().includes(searchQuery.toLowerCase()))
       ),
     [providers, searchQuery]
   )
@@ -265,7 +285,7 @@ function ProviderPanel(): React.JSX.Element {
         <ContextMenuContent className="w-44">
           <ContextMenuItem
             className="gap-2 text-xs text-destructive focus:text-destructive"
-            disabled={Boolean(provider.builtinId)}
+            disabled={Boolean(provider.builtinId) || isPluginProviderRecord(provider)}
             onSelect={() => {
               setDeleteTarget(provider)
             }}
@@ -329,6 +349,14 @@ function ProviderPanel(): React.JSX.Element {
                   {enabledProviders.map((p: any) => renderProviderListItem(p, false))}
                 </div>
               )}
+              {pluginProviders.length > 0 && (
+                <div className="px-2 pb-1 pt-3">
+                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/55">
+                    {t('provider.list.pluginProvided')}
+                  </p>
+                  {pluginProviders.map((p: any) => renderProviderListItem(p, false))}
+                </div>
+              )}
               {recommendedProviders.length > 0 && (
                 <div className="px-2 pb-1 pt-3">
                   <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/55">
@@ -361,7 +389,11 @@ function ProviderPanel(): React.JSX.Element {
         {/* Right: Config panel */}
         <div className="flex-1 min-w-0">
           {selectedProvider ? (
-            <ProviderConfigPanel provider={selectedProvider} />
+            isPluginProviderRecord(selectedProvider) ? (
+              <ProviderPluginNotice provider={selectedProvider} />
+            ) : (
+              <ProviderConfigPanel provider={selectedProvider} />
+            )
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
               {t('provider.list.selectProvider')}

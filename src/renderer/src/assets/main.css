@@ -380,10 +380,14 @@
   position: relative;
   isolation: isolate;
   border: 1px solid var(--composer-shell-border);
+  /* T-500（D-012）：底色不再写死纯白，而是「原色 84% + dsh 的 base token」。
+     没装背景插件时 `--dsw-alias-bg-base` = `var(--background)`，混出来仍是近白，肉眼无差；
+     插件把该 token 改成 transparent 时，输入框变成半透，背景图从卡片底下过 —— 这就是
+     老大说的「底部被边框圈起来」的正解（边框与阴影保留，文字对比度不塌）。 */
   background: linear-gradient(
     180deg,
-    var(--composer-shell-top) 0%,
-    var(--composer-shell-bottom) 100%
+    color-mix(in srgb, var(--composer-shell-top) 55%, var(--dsw-alias-bg-base)) 0%,
+    color-mix(in srgb, var(--composer-shell-bottom) 55%, var(--dsw-alias-bg-base)) 100%
   );
   box-shadow: var(--composer-shell-shadow);
 }
@@ -865,8 +869,36 @@ body[data-we-wallpaper] [class*="bg-card/"] {
   background-color: color-mix(in srgb, var(--card) 68%, transparent);
 }
 
-/* 顶栏单独再透一档：它只有 40px 高、字少，跟中栏同一个 76% 时肉眼几乎看不出差别
-   （老大原话「还是老样子」）。60% 才像一条玻璃，壁纸从底下过。 */
-body[data-we-wallpaper] header[class*="bg-background"] {
-  background-color: color-mix(in srgb, var(--background) 60%, transparent);
+/* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
+   原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
+   （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。
+   现在不管哪个插件、用哪套标记，只要它按 dsh 契约把 `--dsw-alias-bg-base` 改成 transparent，
+   顶栏就跟着让开；没装插件时该 token = var(--background)，外观与改动前一致（90% 同比例）。
+
+   为什么带 `!important` 与高特异性：`dsh-chat-wallpaper` 会扫描宿主 DOM，给 `header` 和 `aside`
+   打上 `.dsh-cw-panel-dark` 并写 `background-color: rgba(248,250,253,.93) !important`（实测：它只给
+   这 2 个元素打类，意图是「侧栏/顶栏保持实色面板」）。不加就会被它压住，实测值仍是 93% 白。
+   **宿主对自己的外壳有最终解释权**：插件自带的面板适配不得决定我们标题栏的底色（D-012）。
+   侧栏同一条账：T-494 §六原定「侧栏维持不透明」，老大 2026-11-26 改为「左侧也要透」，见下方
+   `aside.sidebar-surface`。 */
+header.titlebar-surface {
+  background-color: color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent) !important;
+  /* T-500 刀 3：底色透明还不够 —— 顶上还挂着 Tailwind 的 `backdrop-blur`（实测 `blur(8px)`），
+     它不画颜色，却把身后整条壁纸糊成一片均匀浅色，肉眼就是一条白带。
+     顶栏是外壳自己的面，跟壁纸融合时不能自带雾化；无插件时底色本身就近似不透明，去掉不影响观感。 */
+  backdrop-filter: none !important;
+}
+
+/* T-501：左侧栏也要透出壁纸。
+   实测侧栏被插件写成 `rgba(248,250,253,.93)`（`.dsh-cw-panel-*`，带 !important），壁纸到左侧就断。
+   侧栏是固定的那一列（只收起/展开，不换位置），所以跟顶栏用同一套账：挂自己的
+   `sidebar-surface`，把面板底色压回去。
+
+   为什么不用 `--dsw-alias-bg-base` 算比例：插件在 `html.dsh-cw-light` 下把这个 token 本身
+   改成了 transparent，`color-mix(… transparent)` 任何百分比都是全透明（实测 58% 算出来是
+   `color(srgb 0 0 0 / 0)`，特写图里列表文字发浮）。改用 `--card`：浅色下是白、深色下是深灰，
+   两个主题都自适应，30% 既让壁纸透得出来，又给项目/会话这种成排小字留一层底。
+   收起/展开只改 width，不碰这一条。 */
+aside.sidebar-surface {
+  background-color: color-mix(in srgb, var(--card) 30%, transparent) !important;
 }

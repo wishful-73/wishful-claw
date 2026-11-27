@@ -9,6 +9,7 @@ import '@renderer/lib/slots/builtin-slots'
 import { TitleBar } from './TitleBar'
 import { RightPanel } from './RightPanel'
 import { CommandPalette } from './CommandPalette'
+import { PluginPanelDialog } from './plugin-panel-dialog'
 import { LocalImagePreviewDialog } from '@renderer/components/chat/LocalImagePreviewDialog'
 
 // ─── Title resolver ───
@@ -126,7 +127,16 @@ export function MainLayout(): React.JSX.Element {
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="flex h-screen overflow-hidden bg-background">
+      {/*
+        T-494：底色读 dsh 的皮肤 token，不写死 `bg-background`。
+        `tokens.css:16` 把这套 token 单向映射过来（`:root { --dsw-alias-bg-base: var(--background) }`），
+        所以没有插件动它时，这里就是原来那个颜色、外观一字不差；
+        而壁纸类插件会在 `body` 上把它改成 `transparent`（`dsh-boot-suite` 的 `html.dsh-cw-* body` 规则），
+        这层跟着让开，`z-index:-2` 的壁纸层才透得出来。
+        实测（T-494 §二.2）：`:root` = `#f4f7fb`、`body` = `transparent` —— 变量链本来是通的，
+        只是这里没读它。
+      */}
+      <div className="flex h-screen overflow-hidden bg-[var(--dsw-alias-bg-base)]">
         {/* Left: NavRail + Sidebar（内置项 priority=0，插件可顶替） */}
         <SlotOutlet name="sidebar" />
 
@@ -147,6 +157,9 @@ export function MainLayout(): React.JSX.Element {
 
         {/* Command palette overlay */}
         <CommandPalette />
+
+        {/* T-494：侧栏 `sidebar.item` 点开的插件面板 —— 大弹窗（非模态，不挡侧栏） */}
+        <PluginPanelDialog />
 
         {/* Fullscreen preview for image paths clicked in agent replies */}
         <LocalImagePreviewDialog />

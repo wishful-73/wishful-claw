@@ -21,6 +21,12 @@ export type ProviderType =
   | 'xai-video'
   | 'gemini'
   | 'vertex-ai'
+  /**
+   * T-498 刀 2c：模型由用户装的 dsh 插件提供（`ctx.llm.registerAdapter`）。
+   * 这类请求不出网，走 `plugin-llm:*` 反向通道交给插件自己的 adapter ——
+   * `apiKey` / `baseUrl` 在这里没有意义（凭据在插件自己的设置里）。
+   */
+  | 'plugin-llm'
 
 export type ModelCategory = 'chat' | 'speech' | 'embedding' | 'image' | 'video'
 
@@ -409,6 +415,16 @@ export interface AIProvider {
   websocketMode?: 'auto' | 'disabled'
   /** Anthropic: cache TTL duration — '5m' (default) or '1h'. Model-level overrides provider-level. */
   cacheTtl?: '5m' | '1h'
+  /**
+   * T-498：插件提供模型时，adapter 的**路由名**（dsh `LlmRuntime` 里的 provider id）。
+   * 有值 ⇒ 这条记录是插件投影，请求走 `plugin-llm` 反向通道；C# 侧按它寻址 adapter。
+   */
+  pluginProvider?: string
+  /**
+   * T-498：提供模型的那个扩展。卸载后旧会话要能说清「是谁没了」，所以记下来。
+   * 与 `pluginProvider` 同时存在，两者都是插件投影的标志。
+   */
+  pluginOwner?: { extensionId: string; extensionName: string }
 }
 
 // ─── Provider Fallback (iter-29 / S-21) ───

@@ -32,11 +32,17 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { resolveDataPath } from '../lib/data-dir'
 
 /** dsh 聚合包在树里的相对位置（`dshHostNodeModules()` 之下的固定结构）。 */
 const DSH_PACKAGE_SEGMENTS = ['node_modules', '@deepseek-ai', 'dsh', 'package.json']
+
+/**
+ * 用户层补丁文件名。与 `@deepseek-ai/dsh-app-boot` 的 `PROFILE_PATCH_FILENAME` 同值，
+ * 不另起名字 —— 官方读盘只认这一个。
+ */
+const PROFILE_PATCH_FILENAME = 'cordis.patch.yml'
 
 /**
  * 从 `<dataDir>/dsh-host` 这个目录算出锚点。纯函数，便于单测。
@@ -70,17 +76,54 @@ export function dshHostDir(): string {
 }
 
 /**
- * `profileContext` 服务的最小面。
+ * `profileContext` 服务面。
  *
- * dsh 的 `ProfileContextLike` 还有别的字段，市场只读 `installAnchor` 这一项
- * （`index.js` 的 `useLauncherInstallAnchor`），所以只给这一项，别装得像全都有。
+ * T-447 时只给 `installAnchor`（市场只读这一项）。T-498 刀 3a 补两项，
+ * 因为官方 `configEditor` / `settings` 要它们：
+ *
+ * - `dir`：profile 目录。`<dataDir>/dsh-host` 正好是 dsh profile 的形状
+ *   （`package.json` 的 `dependencies` 只挂 `@deepseek-ai/dsh`），
+ *   `loadProfileDirectory('dsh', dir, installAnchor)` 就按这个读层。
+ * - `patchPath`：用户层补丁文件。官方常量 `PROFILE_PATCH_FILENAME = 'cordis.patch.yml'`
+ *   （`@deepseek-ai/dsh-app-boot`），**不是**我们另起的名字。
+ *
+ * `patchPath` **不主动创建**：官方读取路径能容忍不存在（`loadOptionalPatches` 返回
+ * `undefined`、`configEditor.edit` 读不到就按空序列 `[]` 起步）。这里只报位置。
  */
 export function createProfileContext(hostDir: string = dshHostDir()): {
   readonly installAnchor: string | null
+  readonly dir: string
+  readonly patchPath: string
+  readonly home: string
+  readonly overlays: readonly unknown[]
+  readonly telemetryDisabledEnv: string | undefined
 } {
   return {
     get installAnchor(): string | null {
       return resolveInstallAnchorFrom(hostDir)
+    },
+    get dir(): string {
+      return hostDir
+    },
+    get patchPath(): string {
+      return join(hostDir, PROFILE_PATCH_FILENAME)
+    },
+    /**
+     * Harness home。官方语义是 `$DSH_HOME`（默认 `~/.dsh`），而我们**不去碰用户的**：
+     * `readProfilePatches` 只会 `join(home, 'cordis.patch.yml')` 读一个全局层，
+     * 用我们自己的数据根（`dsh-host` 的上一级）就能满足，且不越界读别人的配置。
+     */
+    get home(): string {
+      return dirname(hostDir)
+    },
+    /** 启动期叠加的补丁：我们没有命令行 overlay，给空数组（必须是可迭代的，`undefined` 会抛）。 */
+    get overlays(): readonly unknown[] {
+      return []
+    },
+    /** 遥测关闭开关走环境变量，与官方同名；没设就是 `undefined`（官方按未关闭处理）。 */
+    get telemetryDisabledEnv(): string | undefined {
+      const value = process.env.DSH_TELEMETRY_DISABLED
+      return typeof value === 'string' ? value : undefined
     }
   }
 }

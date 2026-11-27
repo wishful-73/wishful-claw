@@ -224,6 +224,34 @@ test('T-484：主包导出进平台表，兄弟半装得起来；卸载逆序撤
   assert.deepEqual(log.slice(4), ['main', 'sib:registerPanelSection+weT'])
 })
 
+test('T-490：一条插件取源码失败，不连累其余插件，也不重复重试', async () => {
+  const log: string[] = []
+  ;(globalThis as Record<string, unknown>).__applyLog = log
+  const loadCalls: string[] = []
+  const failures: string[] = []
+  const loader = createClientPluginLoader({
+    styles: fakeStyles(),
+    fetchBundle: async (extensionId) => {
+      loadCalls.push(extensionId)
+      if (extensionId === 'bad') throw new Error('IPC 掉了')
+      return bundleFor(extensionId)
+    },
+    onFailure: (failure) => failures.push(failure.extensionId)
+  })
+
+  const out = await loader.sync([enabled('bad'), enabled('good')])
+  assert.deepEqual(out.loaded, ['good'], '坏插件后面那个仍要装上')
+  assert.equal(out.failed.length, 1, '坏插件要进失败账，不能静默消失')
+  assert.equal(out.failed[0].extensionId, 'bad')
+  assert.match(out.failed[0].reason, /IPC 掉了/)
+  assert.deepEqual(failures, ['bad'], 'onFailure 要收到这条失败')
+
+  loadCalls.length = 0
+  const again = await loader.sync([enabled('bad'), enabled('good')])
+  assert.deepEqual(loadCalls, [], '失败只报一次：已在册 / 已判死的都不重试')
+  assert.deepEqual(again.failed, [])
+})
+
 async function main(): Promise<void> {
   let failed = 0
   for (const [name, run] of tests) {

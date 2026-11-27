@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import type { AIProvider, AIModelConfig, BuiltinProviderPreset, ProviderType, ReasoningEffortLevel } from '../../../shared/types/provider'
 import type { ManagedModelConfig } from './managed-models'
+import type { PluginLlmDirectoryView } from './provider-plugin-directory'
 import { builtinProviderPresets } from '@renderer/stores/providers'
 import {
   isUnownedBuiltin,
@@ -41,6 +42,13 @@ export interface ProviderState {
   deleteProvider: (id: string) => void
   setActiveProvider: (id: string) => void
   setActiveModel: (modelId: string) => void
+  /**
+   * T-498 刀 2c：把插件模型目录并进 `providers`。
+   *
+   * 插件投影整批重建（插件卸载 = 目录里没有 = 记录消失），其余记录原样保留；
+   * 记录恒为 `virtual`，所以永远不会被写进存储冒充一家用户自建的服务商。
+   */
+  syncPluginProviders: (directory: PluginLlmDirectoryView) => void
   setActiveFastProvider: (id: string) => void
   setActiveFastModel: (modelId: string) => void
   getFastProviderConfig: () => { providerId: string; model: string; apiKey?: string; requiresApiKey?: boolean; baseUrl?: string } | null

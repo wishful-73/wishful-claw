@@ -248,7 +248,9 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       : [
           {
             key: 'plugins',
-            label: t('sidebar.pluginsLabel', { defaultValue: 'DSH市场' }),
+            // T-488：内置入口固定叫「插件市场(DSH)」—— 官方市场没就绪时就是我们这个名；
+            // 它一装载，这一条就让位给插件自己那条（显示插件自己的名字）。
+            label: t('sidebar.pluginsLabel', { defaultValue: '插件市场(DSH)' }),
             icon: <Puzzle className="size-4 shrink-0" />,
             active: false,
             onClick: () => setPluginCenterOpen(true)
@@ -346,7 +348,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
   return (
     <aside
-      className="relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
+      className="sidebar-surface relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
       style={{ width: currentWidth }}
     >
       {/* Title bar area */}

@@ -16,6 +16,7 @@ import {
   OFFICIAL_MARKET_SPEC,
   findOfficialMarket,
   isOfficialMarketId,
+  officialMarketState,
   type InstalledExtensionLike
 } from '../../src/renderer/src/lib/extensions/official-market'
 import { orderPluginSidebarEntries } from '../../src/renderer/src/lib/extensions/sidebar-order'
@@ -144,6 +145,42 @@ test('侧栏排序不改原数组（调用方可能还拿着它）', () => {
     entries.map((e) => e.pluginId),
     ['dsh-media-desk', 'dshmarket']
   )
+})
+
+// ── T-488：入口三态 —— 「没装」与「装了没启用」是两件事 ──────────────────
+// 现场事故：清单里有 dshmarket 但 enabled:false，组件只判 `!== null`，
+// 一路落到静默兜底的自制目录页 —— 用户看到的是我们的社区市场，且没有任何启用入口。
+test('三态：清单里没有 → missing', () => {
+  assert.deepEqual(officialMarketState([]), { phase: 'missing' })
+})
+
+test('三态：装了且 enabled === true → enabled', () => {
+  const state = officialMarketState([{ id: 'dshmarket', name: 'dshmarket', enabled: true }])
+  assert.equal(state.phase, 'enabled')
+  assert.equal(state.phase === 'enabled' ? state.hit.extensionId : '', 'dshmarket')
+})
+
+test('三态：装了但 enabled === false → disabled（这是本次事故的形状）', () => {
+  const state = officialMarketState([{ id: 'dshmarket', name: 'dshmarket', enabled: false }])
+  assert.equal(state.phase, 'disabled')
+  assert.equal(state.phase === 'disabled' ? state.hit.key : '', 'dshmarket')
+})
+
+test('三态：缺 enabled 字段按未启用算（T-457 同一口径）', () => {
+  assert.equal(officialMarketState([{ id: 'dshmarket' }]).phase, 'disabled')
+})
+
+test('三态：认的是命中那一条的启用状态，不是别的条目的', () => {
+  const state = officialMarketState([
+    { id: 'other', name: 'dsh-tool-fs', enabled: true },
+    { id: 'ext-1', packageName: '@deepseek-ai/dshmarket@1.73.25', enabled: false }
+  ])
+  assert.equal(state.phase, 'disabled')
+})
+
+test('三态：命中项没有 id 可回查 → 不许猜成启用', () => {
+  const state = officialMarketState([{ name: 'dshmarket', enabled: true }])
+  assert.equal(state.phase, 'disabled')
 })
 
 let failed = 0

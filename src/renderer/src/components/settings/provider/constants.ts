@@ -19,7 +19,9 @@ export const PROVIDER_TYPE_LABELS: Record<ProviderType, string> = {
   'seedance-video': 'Seedance Video (Volcengine)',
   'xai-video': 'xAI Video',
   'gemini': 'Gemini',
-  'vertex-ai': 'Vertex AI'
+  'vertex-ai': 'Vertex AI',
+  // T-498：插件提供的模型（不是用户能选的协议，只在只读投影上展示）
+  'plugin-llm': '插件提供（dsh）'
 }
 
 // Options for the "Add Provider" dialog — only mainstream chat protocols

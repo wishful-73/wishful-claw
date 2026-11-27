@@ -268,12 +268,22 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
   const fetchBundle =
     options.fetchBundle ??
     (async (extensionId: string): Promise<ClientBundleFetch> => {
-      const result = (await ipcClient.invoke('extension-js/client-bundle', { extensionId })) as
-        | ClientBundleFetch
-        | null
-        | undefined
-      if (!result) return { ok: false, code: 'no-manifest', reason: '宿主没有返回浏览器半' }
-      return result
+      try {
+        const result = (await ipcClient.invoke('extension-js/client-bundle', { extensionId })) as
+          | ClientBundleFetch
+          | null
+          | undefined
+        if (!result) return { ok: false, code: 'no-manifest', reason: '宿主没有返回浏览器半' }
+        return result
+      } catch (error) {
+        // T-490：取源码失败必须收成「这一个插件失败」。裸 `await` 冒出去的话，
+        // 会穿过 loader 的 for 循环把**整批**插件都带停 —— 一个插件连累全部。
+        return {
+          ok: false,
+          code: 'fetch-failed',
+          reason: error instanceof Error ? error.message : String(error)
+        }
+      }
     })
 
   const created = createClientPluginLoader({
@@ -317,7 +327,18 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
   const sync = async (): Promise<void> => {
     const state = useExtensionStore.getState()
     if (!state.loaded) return
-    await created.sync(state.extensions.map((extension) => ({ id: extension.id, enabled: extension.enabled })))
+    try {
+      await created.sync(
+        state.extensions.map((extension) => ({ id: extension.id, enabled: extension.enabled }))
+      )
+    } catch (error) {
+      // T-490：订阅里是 `void sync()`，这里若不接，失败会变成一条没有上下文的
+      // unhandled rejection。刀 2 之后 loader 已逐条兜住，这条是最后一道网。
+      console.warn(
+        '[dsh-client] 同步插件清单失败：',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
   }
 
   useExtensionStore.subscribe((state, previous) => {

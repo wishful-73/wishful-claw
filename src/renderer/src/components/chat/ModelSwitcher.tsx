@@ -10,6 +10,7 @@ import {
   ChevronDown
 } from 'lucide-react'
 import { isProviderAvailableForModelSelection, useProviderStore } from '@renderer/stores/provider-store'
+import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
 import {
   useSettingsStore,
 } from '@renderer/stores/settings-store'
@@ -215,6 +216,8 @@ export function ModelSwitcher({
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen)
     setSelectedProviderId(null)
+    // T-498 刀 2c：插件可能刚装完/刚停用，打开选择器时重读一次目录。
+    if (nextOpen) void refreshPluginProviders()
   }, [])
 
   useEffect(() => {

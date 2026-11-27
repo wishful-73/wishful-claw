@@ -12,7 +12,10 @@
 
 export type InstallSpecKind = 'npm' | 'github' | 'git' | 'tarball' | 'invalid'
 
-/** 解析不出来的原因。**只给码**，文案在渲染端翻译（`pluginCenter.specProblem.*`）。 */
+/**
+ * 解析不出来的原因。**只给码**，文案由调用方决定 —— T-488 之后唯一的使用方是
+ * 市场页对 `OFFICIAL_MARKET_SPEC` 的自检（只关心 `invalid`），所以不再有统一文案表。
+ */
 export type InstallSpecProblem = 'empty' | 'local-path' | 'space' | 'bad'
 
 export interface InstallSpec {

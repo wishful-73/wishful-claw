@@ -188,17 +188,18 @@ test('本机 HTTP 出口真的把字节发给 WebView（T-472 的 `<base>` 落�
   }
 })
 
-test('本机出口只读：写方法一律 405（市场的安装入口从这条路走不到）', async () => {
+test('本机出口按官方语义服务：写操作只到插件自己声明过的路由（T-515）', async () => {
   const id = 'probe-http-guard'
-  let leaked = false
+  let reached = 0
   const off = registerPluginHttpRoute(id, {
-    // 故意挂成 POST 处理器：如果出口放行了写方法，这里就会被叫到。
-    // 路径挑 `/dsh-market/install` 一样的形状，就是真实威胁面。
+    // 真实威胁面就是插件的写入口（trae 的签到、市场的 install 都是这个形状）：
+    // 出口必须让它们到得了自己的 handler —— T-472 的「写方法一律 405」正是
+    // 「签到点了没反应」的根因（T-515）。
     path: '/probe/secret',
     handler: (_req, res) => {
-      leaked = true
+      reached += 1
       res.writeHead(200, { 'content-type': 'text/plain' })
-      res.end('should-not-leak')
+      res.end('reached')
     }
   })
   // @ts-ignore
@@ -211,12 +212,30 @@ test('本机出口只读：写方法一律 405（市场的安装入口从这条�
     const url = new URL(origin)
     assert.equal(url.pathname, '/', `出口的 pathname 必须是 /，实际 ${url.pathname}`)
 
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      const response = await fetch(`${origin}probe/secret`, { method })
-      assert.equal(response.status, 405, `${method} 必须被挡在 405`)
-      assert.equal(response.headers.get('allow'), 'GET, HEAD')
-    }
-    assert.equal(leaked, false, '写方法不许真的叫到插件 handler')
+    // 预检：不过这一关，插件的 POST 连发都发不出来（浏览器直接 ERR_FAILED）。
+    const preflight = await fetch(`${origin}probe/secret`, {
+      method: 'OPTIONS',
+      headers: {
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type'
+      }
+    })
+    assert.equal(preflight.status, 204, 'OPTIONS 必须回 204')
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*')
+    assert.ok(
+      /POST/.test(preflight.headers.get('access-control-allow-methods') ?? ''),
+      'allow-methods 必须含 POST'
+    )
+    assert.equal(preflight.headers.get('access-control-allow-headers'), 'content-type')
+
+    // 写操作真的能到插件自己的 handler。
+    const posted = await fetch(`${origin}probe/secret`, { method: 'POST', body: '{}' })
+    assert.equal(posted.status, 200, 'POST 必须到得了插件自己声明的路由')
+    assert.equal(reached, 1)
+
+    // 但没路由的写操作仍然是 404：出口不放行「什么路径都执行」。
+    const stray = await fetch(`${origin}probe/nothing`, { method: 'POST', body: '{}' })
+    assert.equal(stray.status, 404, '未命中的写操作必须 404')
 
     // 绑定在环回上，不对外网开放。
     assert.ok(origin.startsWith('http://127.0.0.1:'), `必须只绑 127.0.0.1，实际 ${origin}`)

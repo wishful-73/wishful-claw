@@ -44,11 +44,20 @@ interface HostAdapterHandle {
  *
  * `deps` 默认走宿主真实现（读 `ai-provider` 目录 + Worker 的 `provider/complete`），
  * 测试可以整条换掉。
+ * T-509 刀二：`llm` 只在共享容器挂一次 —— 条目 ctx 是它的子 ctx，`ctx.get('llm')` 天然继承。
+ * 原来的进程级门闩（`llmBackendMounted`）是为「条目先行」打的补丁，顺序摆正后已删。
  */
 export async function provideHostLlm(
   ctx: HostLlmContext,
   deps: HostLlmDeps = createHostLlmDeps()
 ): Promise<'vendor' | 'none'> {
+  // 幂等复用：容器上已有 `llm`，只补 `agentDefaultModel` 绑定（adapter 已在同一实例上注册过）。
+  if (ctx.get?.('llm') !== undefined) {
+    const reused = ctx.get?.('llm') as HostLlmRuntimeLike | undefined
+    if (!reused || typeof reused.registerAdapter !== 'function') return 'none'
+    ctx.provide('agentDefaultModel', createAgentDefaultModel(deps, null, createHostLlmAdapter(deps)))
+    return 'vendor'
+  }
   try {
     const mod = await loadVendorModule('@deepseek-ai/dsh-llm')
     const Runtime = (mod as { LlmRuntime?: unknown } | null)?.LlmRuntime

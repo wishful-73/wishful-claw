@@ -11,11 +11,11 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
-import { collectDshPeers, pickDshRange } from '../../src/host/extensions/dsh-platform'
+import { collectDshPeers, ensureProfileRootConfig, pickDshRange } from '../../src/host/extensions/dsh-platform'
 
 const tests: Array<[string, () => void]> = []
 
@@ -93,6 +93,24 @@ test('没有 dsh peer ⇒ 空对象（不该硬塞一个范围）', () => {
     const dir = makeExtension(root, 'plain', { lodash: '^4.0.0' })
     assert.deepEqual(collectDshPeers([dir]), {})
     assert.equal(pickDshRange({}), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// T-499 刀 2：根配置 `cordis.yml` 必须存在，否则官方 `Include` 读盘即抛
+// （`config file not found`），Loader 树立不起来。
+test('profile 根配置：目录空时补一份空数组，重复调用不改内容', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-profile-'))
+  try {
+    const file = ensureProfileRootConfig(root)
+    assert.equal(basename(file), 'cordis.yml', '文件名必须与官方 PROFILE_ROOT_FILENAME 一致')
+    assert.equal(readFileSync(file, 'utf8'), '[]\n', '内容必须是顶层空数组')
+
+    // 用户/插件往里写过东西时一律不动：这是「确保存在」，不是「重置」。
+    writeFileSync(file, '- id: user\n  name: some-plugin\n', 'utf8')
+    ensureProfileRootConfig(root)
+    assert.match(readFileSync(file, 'utf8'), /some-plugin/, '已存在的根配置不该被覆盖')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

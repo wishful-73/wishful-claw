@@ -219,6 +219,154 @@ export function pickDshRange(ranges: Record<string, string>): string | null {
 const installing = new Map<string, Promise<{ ok: boolean; error?: string }>>()
 
 /**
+ * T-499 刀 1：profile 里声明的官方 bundle。
+ *
+ * 实测（`.wishful-work/notes/probe-t499-layers.mjs`）：只挂这两个，
+ * `loadProfileDirectory` 给 2 层、`composeEntries` 展开 **101 条条目**，
+ * 其中就有 `config-editor` / `settings` / `hmr` / `llm` / `credentials` ——
+ * 也就是说配置能力是官方 bundle 自带的，不用我们实现（D-010）。
+ *
+ * 不挂 `@deepseek-ai/dsh-web-app`：它带 5 个 preset，会声明官方 Web UI 那套条目，
+ * 而我们是 Tauri 自带外壳，不需要第二套界面。
+ */
+const PROFILE_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'] as const
+
+/**
+ * T-512：这两层的服务行与本进程 provide 的同名服务撞名，**不许**回到 `dsh.profile.bundles` 里。
+ *
+ * 留在常量里是为了两件事：①清单需要时（老用户已有声明）能按名单摘掉；
+ * ②注释里写明它们为什么被摘 —— 别再有人“补回来让它更官方”。
+ */
+const CONFLICTING_BUNDLES: ReadonlySet<string> = new Set<string>(PROFILE_BUNDLES)
+
+/**
+ * profile 的**根配置**文件名。与 `@deepseek-ai/dsh` 的 `PROFILE_ROOT_FILENAME` 同值
+ * （它在 `lib/profile-boot-*.js` 里拼 `join(profile.dir, PROFILE_ROOT_FILENAME)`），不另起名字。
+ *
+ * 注意它**不是** `cordis.patch.yml`：后者是「用户层补丁」，由 `readProfilePatches` 叠在根配置上。
+ * 两者的分工在 `extension-loader-tree.ts` 的头注释里写了实测结论。
+ */
+export const PROFILE_ROOT_FILENAME = 'cordis.yml'
+
+/**
+ * T-499 刀 2：根配置文件必须在盘上。
+ *
+ * 官方 `Include` 读不到根配置时（`_read` 抛 ENOENT，且 `config.initial` 未给）直接
+ * `new Error('config file not found: …')` —— 树就立不起来。官方 `initProfile` 会写
+ * `cordis.patch.yml` 模板但**不写**根配置，所以这一份得我们来落。
+ *
+ * 内容就是空数组（官方 profile 的根配置本来就空，条目全由补丁叠上去）。
+ * 已存在一律不动：用户/插件可能自己往里加过东西。
+ */
+export function ensureProfileRootConfig(dir: string = dshHostDir()): string {
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, PROFILE_ROOT_FILENAME)
+  if (!existsSync(file)) writeFileSync(file, '[]\n', 'utf8')
+  return file
+}
+
+/**
+ * T-509 刀三：把**我们的桥条目**从根配置里剔掉（返回剔掉的条数）。
+ *
+ * 扩展条目本来就「不落盘」：启停由 `runtimeStates` 说话（D-003），条目由 `ensureRuntime`
+ * 每次启动动态 `tree.create`。但盘上曾经留下过 `wishful-ext-*` 四行（历史写入口的产物），
+ * 于是启动顺序变成「`mountRootInclude` 先按旧 id 起一遍 → `ensureRuntime` 再按行 id 建一遍」，
+ * 同一个插件 apply 两次，`dsh-boot-suite` 当场 `webserver: duplicate exact route
+ * "/dsh-startup/splash.css"` 起不来，另几个悄悄起了两份。
+ *
+ * 判据是块里有没有 `config.extensionId` —— 只有我们造的桥条目有它，插件自己的行
+ * （市场写进 `cordis.patch.yml` 的那些）不会出现在根配置里，碰到了也原样保留。
+ *
+ * 写回只在真有剔除时发生，其余情况一个字节都不动。
+ */
+export function pruneExtensionRows(dir: string = dshHostDir()): number {
+  const file = join(dir, PROFILE_ROOT_FILENAME)
+  if (!existsSync(file)) return 0
+  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  if (!text.includes('extensionId')) return 0
+
+  const kept: string[] = []
+  let block: string[] = []
+  let removed = 0
+  const flush = (): void => {
+    if (block.length === 0) return
+    if (block.some((line) => /^\s+extensionId:\s*\S/.test(line))) removed += 1
+    else kept.push(...block)
+    block = []
+  }
+  for (const line of text.split(/\r?\n/)) {
+    // 顶层条目（`- id: …`）是分块边界，缩进行一律跟着上一块走。
+    if (/^-\s/.test(line)) flush()
+    block.push(line)
+  }
+  flush()
+  if (removed === 0) return 0
+
+  const rest = kept.join('\n').trim()
+  writeFileSync(file, rest.length === 0 ? '[]\n' : `${rest}\n`, 'utf8')
+  return removed
+}
+
+/**
+ * 确保 vendor 目录是个**能被官方认出来的 dsh profile**。
+ *
+ * 官方 `loadProfileDirectory(binName, dir, installAnchor)` 只读
+ * `package.json` 的 `dsh.profile.bundles`；没有这一段时它不抛错，但 `layers` 是 0 ——
+ * profile 立不起来，`configEditor` / `settings` 也就无从产生。
+ *
+ * 已有声明一律尊重：`bundles` 非空就不动它（用户或插件安装流程可能自己改过）。
+ * 幂等，可以每次加载都调。
+ */
+export function ensureProfileManifest(dir: string = dshHostDir()): void {
+  mkdirSync(dir, { recursive: true })
+  // 根配置与清单是一件事的两面（profile 的形状）：`bundles` 早已声明时也要补上它，
+  // 所以放在下面那道 early return **之前**。
+  ensureProfileRootConfig(dir)
+  const manifest = join(dir, 'package.json')
+  let parsed: Record<string, unknown> = {}
+  if (existsSync(manifest)) {
+    try {
+      parsed = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>
+    } catch {
+      // 清单坏了就重写一份合法的：一个坏文件不该让整条插件体系起不来。
+      parsed = {}
+    }
+  }
+
+  const base: Record<string, unknown> = { name: 'wishful-dsh-host', version: '0.0.0', private: true, ...parsed }
+  const dsh = isRecord(base.dsh) ? base.dsh : {}
+  const profile = isRecord(dsh.profile) ? dsh.profile : {}
+  const existing = Array.isArray(profile.bundles) ? profile.bundles.filter((item): item is string => typeof item === 'string') : []
+  // T-512：`dsh-base` / `dsh-headless` 的服务行与本进程已 provide 的同名服务撞名
+  // （`llm` / `skills` / `commands` / `systemPrompt` / `subprocess` / `sessionProjections` /
+  // `agentDefaultModel` …）。官方 `config-editor.edit()` 写完配置会 `reconcileProfilePatches`
+  // **重装这两层**，撞名时 11 条 activate 失败、树不完整，之后每次写配置都被判
+  // `overridden by a home patch or command-line overlay` —— 设置页「保存」不落地就是这么来的。
+  //
+  // 所以清单只留我们那一层（T-510 刀一的 `wishful-host`）；用户 / 插件自己加的 bundle 一律保留。
+  const kept = existing.filter((bundle) => !CONFLICTING_BUNDLES.has(bundle))
+  const desired = kept.includes(WISHFUL_HOST_BUNDLE_NAME) ? kept : [...kept, WISHFUL_HOST_BUNDLE_NAME]
+  const unchanged =
+    existing.length === desired.length && existing.every((bundle, index) => bundle === desired[index])
+  if (unchanged) return
+
+  const next = { ...base, dsh: { ...dsh, profile: { ...profile, bundles: desired } } }
+  writeFileSync(manifest, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+}
+
+/**
+ * 我们自己的 profile 层包名（T-510）。
+ *
+ * 写在这里而不是 import `wishful-host-bundle.ts`：那边 import 本文件取 `dshHostDir`，
+ * 反向再 import 会成环。两处同值由 `wishful-host-bundle.ts` 的断言守（见其 `WISHFUL_HOST_BUNDLE`）。
+ */
+const WISHFUL_HOST_BUNDLE_NAME = 'wishful-host'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
  * 按需把 dsh 平台包那一代装进 vendor 目录。
  *
  * 同一时刻只允许一趟（按待装范围去重）：多个扩展同时 `ensureRuntime` 时，
@@ -255,15 +403,8 @@ function runNpmInstall(specs: readonly string[]): Promise<{ ok: boolean; error?:
   }
 
   const dir = dshHostDir()
-  mkdirSync(dir, { recursive: true })
-  const manifest = join(dir, 'package.json')
-  if (!existsSync(manifest)) {
-    writeFileSync(
-      manifest,
-      `${JSON.stringify({ name: 'wishful-dsh-host', version: '0.0.0', private: true }, null, 2)}\n`,
-      'utf8'
-    )
-  }
+  // T-499 刀 1：vendor 目录同时是 dsh profile —— 清单里必须有 `dsh.profile.bundles`。
+  ensureProfileManifest(dir)
 
   const args = [
     ...npm.prefixArgs,

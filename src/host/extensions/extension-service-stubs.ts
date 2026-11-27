@@ -9,14 +9,16 @@
  *
  * `tools` / `sessionProjections` / `systemPrompt` 是**空实现**：工具能跑、能返回、
  * 片段能进 prompt，但 dsh 的会话事件模型本仓不认。
- * `webServer` 是**真实现**：路由表在 `extension-http.ts`，插件注册的 handler 会被真正调用。
  * `loader`（T-423）是**只读视图**：`entries()` 每次重算已装扩展清单，不持有插件树。
+ *
+ * T-491：`webServer` **不在这张名单里，也不在这里实现** —— 它挂的是官方
+ * `@deepseek-ai/dsh-host-webserver`（见 `extension-vendor-services.ts`）。
+ * 手写那个桩只兑了 11 个成员里的 `register`，`tapIndex` 一缺就把 `dsh-boot-suite`
+ * 的服务端半整个判死（`lib/host-startup.js:2130`）。服务面要么真、要么没有，不给半真的。
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { registerPluginHttpRoute, type PluginHttpRoute } from './extension-http'
-import { createProfileContext } from './extension-profile-context'
 import { loadVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
 import { createDesktopPnpm, createDesktopProfiles } from './desktop-pnpm'
@@ -26,7 +28,6 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   'tools',
   'sessionProjections',
   'systemPrompt',
-  'webServer',
   'loader',
   'commands',
   // T-426：dshmarket 的第三方壳分支。两个必须同时在场 —— 它先探 `desktopProfiles`
@@ -44,10 +45,19 @@ export const HOST_PROVIDED_SERVICES: string[] = [
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，
 // 由 runtime 在 `provideHostServices` 之后单独 `push`，名单与实况仍是一处算的。
+// `webServer`（T-491）同理 —— 官方包挂上才有，挂不上就如实报缺，不是「先声明后兑现」。
 
-/** 我们只用到 Context 的 `provide`，其余一概不碰（与 runtime 的 ContextLike 同口径）。 */
+/**
+ * 我们只用到 Context 的 `provide` / `get`，其余一概不碰（与 runtime 的 ContextLike 同口径）。
+ *
+ * `get` 是 T-499 刀 3b 新增的：扩展搬进 Loader 树之后，条目 ctx 会**继承**共享容器上的
+ * 官方服务（`fs` / `credentials` / `connection` / `subprocess` / `webServer` / `settings` /
+ * `configEditor`）。那些名字再 `provide` 一次就是撞名（`service "fs" has been registered`），
+ * 所以提供之前先问一句「已经有了吗」。
+ */
 interface ContextProvideLike {
   provide: (name: string, value: unknown) => void
+  get?: (name: string) => unknown
 }
 
 export interface HostServiceHooks {
@@ -67,6 +77,92 @@ export interface HostServiceHooks {
    * 宁可让市场看到一条错误，也不能像以前那样「静默成功、实际没停」。
    */
   setEnabled?: (extensionId: string, enabled: boolean) => Promise<void>
+}
+
+/** 全局一份服务需要的依赖：`loader` 桩要知道「谁在跑、怎么启停」。 */
+export interface GlobalHostServiceHooks {
+  isActive: (extensionId: string) => boolean
+  setEnabled: (extensionId: string, enabled: boolean) => Promise<void>
+}
+
+/**
+ * 已注册的全局 hooks。
+ *
+ * 为什么用模块级：`mountSharedVendorServices()`（提供服务的）在 `installHostBridge()`
+ * 之前跑，而 `isActive` / `setEnabled` 的真身长在 runtime 里。所以由桥在安装时
+ * 把这两个动作登记过来，服务里只持着引用、调用时现查 —— 不拷贝快照，启停才是真的。
+ */
+let globalHostServiceHooks: GlobalHostServiceHooks | null = null
+
+/** 由 `installHostBridge` 在安装时登记（每进程一次）。 */
+export function setGlobalHostServiceHooks(hooks: GlobalHostServiceHooks): void {
+  globalHostServiceHooks = hooks
+}
+
+/**
+ * T-510 刀二：宿主自有服务的**全局一份**。
+ *
+ * ## 为什么必须全局
+ *
+ * 这批服务（`loader` / `commands` / `desktopProfiles` / `desktopPnpm` / `sessionProjections`）
+ * 之前是 `provideHostServices()` 在**桥条目的 ctx** 上 provide 的 —— 只有跑在桥里的插件看得见。
+ * 而 `config-editor.entries()` 只收 `include` 的直接子条目（T-511 §五），插件条目一旦
+ * 直指本体（不再是桥的子条目），就**继承不到**这批服务：市场（`inject: loader / desktopProfiles`）
+ * 会直接停在 pending。
+ *
+ * 所以它们必须先变成「共享容器上一份，所有条目继承」。这与 D-011 同口径：
+ * 服务全局一份，不追求每条目一份。
+ *
+ * ## 为什么不放 YAML 行
+ *
+ * T-510 §四 那张表里只有 `webServer` / `llm` / `profileContext` 是我们包一层的条目；
+ * 这五个是纯内存注册表（无配置、无生命周期），做成包反而多一层文件。它们由宿主在
+ * 树后 provide 一次，语义上等同于「宿主层的服务」。
+ */
+export function provideGlobalHostServices(
+  ctx: ContextProvideLike,
+  hooks?: GlobalHostServiceHooks
+): string[] {
+  const provided: string[] = []
+  const put = (name: string, value: unknown): void => {
+    // 已有就不覆盖：重复 `provide` 是 `service "x" has been registered`。
+    if (ctx.get?.(name) !== undefined) {
+      provided.push(name)
+      return
+    }
+    try {
+      ctx.provide(name, value)
+    } catch {
+      // 输给别人先注册也认：对消费方来说这个名字仍是可用的。
+    }
+    provided.push(name)
+  }
+
+  put('sessionProjections', {
+    register: (): (() => void) => () => undefined
+  })
+  // T-413：`commands` 必须提供（哪怕是空的）—— 缺服务时插件永远 pending，
+  // 连「不支持就不注册命令」那道兑底分支都跑不到。
+  put('commands', {
+    register: (): (() => void) => () => undefined
+  })
+  // T-423：市场 `inject: ['webServer','loader']`，全齐才 apply。
+  // hooks 没登记时按「装着就算跑着」处理，启停明确报错 —— 宁可让市场看到一条错误，
+  // 也不能静默成功（T-461 的裁定）。
+  const active = hooks?.isActive ?? globalHostServiceHooks?.isActive ?? ((): boolean => true)
+  const setEnabled =
+    hooks?.setEnabled ??
+    globalHostServiceHooks?.setEnabled ??
+    (async (): Promise<void> => {
+      throw new Error('宿主没有提供启停能力（loader.update 不可用）')
+    })
+  put('loader', {
+    entries: (): LoaderEntryView[] => loaderEntries(active, setEnabled)
+  })
+  // T-426：第三方壳契约。
+  put('desktopProfiles', createDesktopProfiles())
+  put('desktopPnpm', createDesktopPnpm())
+  return provided
 }
 
 /** `loader.entries()` 的元素。字段只列 dshmarket 真会读的那几个（T-423 §二，T-461 补写侧）。 */
@@ -174,18 +270,40 @@ export function loaderEntries(
  * 而 `provided` 与报错文案自动跟上（T-368 的差集算法读的正是它）。
  */
 export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceHooks): string[] {
-  ctx.provide('tools', {
+  /**
+   * T-499 刀 3b：条目 ctx 会继承共享容器上的官方服务，已有的一律不覆盖 ——
+   * 再 `provide` 一次就是 `service "xxx" has been registered`。
+   * 跳过也记进名单：对消费方来说这个名字是可用的，只是实现来自共享容器。
+   */
+  const provided: string[] = []
+  const put = (name: string, value: unknown): void => {
+    if (ctx.get?.(name) !== undefined) {
+      provided.push(name)
+      return
+    }
+    try {
+      ctx.provide(name, value)
+    } catch {
+      // 已被先到的条目注册（`service "x" has been registered`）。
+      // 这里**不抛**：拿得到一份可用的实现，对这个插件就是「依赖齐全」；
+      // 抛出去等于后加载的插件（2026-11-26 是市场自己）整条起不来。
+      // 代价写清：记账类服务（`tools`）从此只能绑到先注册的那个扩展 —— 见 T-499 §8.3。
+    }
+    provided.push(name)
+  }
+
+  put('tools', {
     register: (definition: unknown): (() => void) => {
       hooks.onTool(definition)
       return (): void => undefined
     }
   })
 
-  ctx.provide('sessionProjections', {
-    register: (): (() => void) => () => undefined
-  })
-
-  ctx.provide('systemPrompt', {
+  put('sessionProjections', {
+    // T-510 刀二：已改成全局一份（`provideGlobalHostServices`）。这里不再重复 —— 桥 ctx 继承
+    // 共享容器上那份。留着空实现只会在 isolation 失效时变成第二本账。
+  } as unknown)
+  put('systemPrompt', {
     append: (section: unknown): void => {
       if (typeof section === 'string' && section.trim()) hooks.onSection(section)
     },
@@ -200,47 +318,16 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
     }
   })
 
-  // dsh 的 webServer 语义：`register({ kind, path, handler })` 返回一个 disposer。
-  // 插件普遍把它 push 进自己的 disposers 数组（composer-ease 的 `apply` 就是这样）。
-  ctx.provide('webServer', {
-    register: (route: unknown): (() => void) => {
-      const candidate = route as PluginHttpRoute | null
-      if (!candidate || typeof candidate.path !== 'string' || typeof candidate.handler !== 'function') {
-        throw new Error('webServer.register 需要 { path, handler }')
-      }
-      return registerPluginHttpRoute(hooks.extensionId, candidate)
-    }
-  })
+  // T-491：`webServer` 的桩已删。它现在由官方 `@deepseek-ai/dsh-host-webserver`
+  // 在进程级共享容器上挂载（`extension-vendor-services.ts`），各扩展拿到的是同一个实例的
+  // 记账代理 —— 这里再 provide 一次会和它撞服务名。
 
-  // T-413：`commands` **必须提供，哪怕是空的**。
-  // cordis 的 `inject` 缺服务时插件永远停在 pending、`apply` 一句都不跑 ——
-  // 市场的「不支持就不注册命令」兑底分支也长在 `apply` 里，所以不给服务就连兑底都没有，
-  // 它会永远 `waiting commands`（实测 T-412 之后就是这样）。
-  // 空 `register` 等于「接受注册但不执行」，与它自己的兑底语义一致；
-  // 本仓没有命令面板，真做一套注册表是 T-413 §五 明写不做的事。
-  ctx.provide('commands', {
-    register: (): (() => void) => () => undefined
-  })
+  // T-510 刀二：`commands` / `loader` / `desktopProfiles` / `desktopPnpm` /
+  // `sessionProjections` / `profileContext` 全部改成共享容器上的**全局一份**
+  // （`provideGlobalHostServices` + `ensureShared`）。桥里再 put 一次就是第二本账：
+  // 插件条目的 `entry.update` 会打到两个不同的 `setEnabled` 上。
 
-  // T-423：dshmarket 的 host 半第一句就是 `ctx.inject(['webServer','loader'], …)`，
-  // 两个服务全齐才回调 —— 少了 `loader`，市场插件装进来也不 apply、不画界面。
-  // 它全 `lib/` 只消费 `loader.entries()` 一种形态（只读遍历，零写操作），
-  // 所以这里给一个只读视图，不给 commit / create / update / remove。
-  const isActive = hooks.isActive ?? ((): boolean => true)
-  ctx.provide('loader', {
-    entries: (): LoaderEntryView[] => loaderEntries(isActive, hooks.setEnabled)
-  })
-
-  // T-426：第三方壳契约。`current.dir` 是本实例自己的扩展目录（绝不碰 `~/.dsh/profiles/*`）；
-  // `pluginActivation` 故意不给 —— 上游会用 `hostReplayWaitMs: 8000` 等我们自己重放。
-  ctx.provide('desktopProfiles', createDesktopProfiles())
-  // `runPlugin` 的返回值形状与 `install-runner` 一致：市场点安装 → 落在我们自己的流水线上。
-  ctx.provide('desktopPnpm', createDesktopPnpm())
-
-  // T-447：官方给嵌入式宿主留的那条通道。只报位置不编版本（见 `extension-profile-context.ts`）。
-  ctx.provide('profileContext', createProfileContext())
-
-  return [...HOST_PROVIDED_SERVICES]
+  return provided
 }
 
 /**
@@ -253,7 +340,16 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
  * 没有桩：造一个假的 `ctx.fs` 只会让 `dsh-fs` 转 green 然后一读就炸，
  * 比一直显示「等 fs」更坏（同 T-368 的裁定）。
  */
+/**
+ * T-509 刀二：不再有进程级门闩。
+ *
+ * `fs` 只在**共享容器**挂一次（`ensureShared` → `mountVendorCoreServices` 的 CORE_PLAN），
+ * 条目 ctx 是它的子 ctx，`ctx.get('fs')` 天然继承。门闩与「条目自己 provide 复本」都是为了
+ * 迁就「条目先行」的顺序；顺序摆正之后它们只剩副作用 —— 把真正的撞名盖成「复用」。
+ */
 export async function provideFsService(ctx: ContextPluginLike): Promise<'vendor' | 'none'> {
+  // 幂等：容器上已有就沿用（同一容器只会走到一次，这不是门闩）。
+  if (ctx.get?.('fs') !== undefined) return 'vendor'
   try {
     const mod = await loadVendorModule('@deepseek-ai/dsh-fs-local')
     const backend = mod?.LocalFileSystem ?? mod?.default
@@ -262,7 +358,11 @@ export async function provideFsService(ctx: ContextPluginLike): Promise<'vendor'
       return 'vendor'
     }
   } catch (error) {
-    // 服务已由别人 provide 时 cordis 自己会报；这里不吞错，留痕便于定位。
+    // 服务已由别人 provide 时 cordis 自己会报：**先到的赢，后来的复用**。
+    // 2026-11-26 实机：第一个桥挂上 `LocalFileSystem` 后，后面三个桥全撞在这里，
+    // 被记成 `fs 服务：不可用`，于是市场/插件「起来了但一条路由也没注册」。
+    if (ctx.get?.('fs') !== undefined) return 'vendor'
+    // 真挂不上（不是撞名）才留痕 —— 别让「复用」把真故障也盖成一行红字。
     process.stderr.write(`[extension] fs 服务挂载失败：${String(error)}\n`)
   }
   return 'none'
@@ -289,6 +389,9 @@ interface ContextPluginLike extends ContextProvideLike {
  * 桩只保证「不报错、能起来」，真实现才能让市场真的列出技能。
  */
 export async function provideSkillsService(ctx: ContextPluginLike): Promise<'vendor' | 'stub'> {
+  // T-509 刀二：只在共享容器挂一次；条目靠 cordis 原生继承拿同一份，不再由条目 provide 复本
+  // （探针结论二：条目 provide 会冒到根注册表，第二个条目再挂同名服务必然撞名）。
+  if (ctx.get?.('skills') !== undefined) return 'vendor'
   try {
     const mod = await loadVendorModule('@deepseek-ai/dsh-skill')
     const registry = mod?.SkillRegistry ?? mod?.default

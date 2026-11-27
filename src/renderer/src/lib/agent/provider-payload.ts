@@ -72,7 +72,7 @@ export function buildProviderPayload(
   // 压缩」时才露馅（S-108）。两种情况分开报，一眼能看出是模型不在 provider 的列表里，
   // 还是模型档案压根没填 contextLength。走 console.warn 是因为 error-logger 会把它落盘。
   const contextLength = modelConfig?.contextLength
-  if (contextLength === undefined) {
+  if (contextLength === undefined && provider.type !== 'plugin-llm') {
     const knownIds = provider.models.map((model) => model.id).join(', ')
     console.warn(
       '[provider-payload] contextLength 缺失，Worker 将兜底 200K 压缩窗口' +
@@ -92,6 +92,9 @@ export function buildProviderPayload(
     apiKey: provider.apiKey,
     baseUrl: provider.baseUrl,
     providerId: provider.id,
+    // T-498 刀 2c：插件模型的寻路。`type: 'plugin-llm'` 时 C# 靠它找到 adapter
+    // （`PluginLlmProvider` 读 `pluginProvider`），没它就只能报「缺 pluginProvider」。
+    pluginProvider: provider.pluginProvider,
     providerBuiltinId: provider.builtinId ?? undefined,
     model: modelId,
     contextLength,

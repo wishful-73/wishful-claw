@@ -32,7 +32,10 @@ export const FIBER_PENDING = 0
  * 判据故意收窄成「pending **且** 找得出缺失项」：将来 cordis 添了别的状态值，
  * 这里不会跟着误报；而 inject 写成对象形态（`{fs: null}`，dsh-tool-fs 就是）也认得。
  */
-export function pendingServices(fiber: unknown, provided: readonly string[]): string[] {
+export function pendingServices(
+  fiber: unknown,
+  provided: readonly string[] | ((name: string) => boolean)
+): string[] {
   const target = fiber as { state?: unknown; inject?: unknown } | null | undefined
   if (target?.state !== FIBER_PENDING) return []
   const inject = target.inject
@@ -41,7 +44,10 @@ export function pendingServices(fiber: unknown, provided: readonly string[]): st
     : inject && typeof inject === 'object'
       ? Object.keys(inject)
       : []
-  return names.filter((name) => !provided.includes(name))
+  // 传函数 = 问容器「此刻真有这个服务吗」。启动顺序里 `webServer` / `connection`
+  // 是**稍后**才挂上来的，拿一份静态名单去判只会把到得晚的依赖误报成「宿主不提供」。
+  const has = typeof provided === 'function' ? provided : (name: string) => provided.includes(name)
+  return names.filter((name) => !has(name))
 }
 
 /**
@@ -61,8 +67,18 @@ export function resolveRuntimeStatus(input: {
   routeCount?: number
   /** T-445：只有浏览器半的 UI 插件（dsh 里合法形态，T-425 已能真跑），同样不算「装了没东西」。 */
   clientCount?: number
+  /**
+   * T-511 刀三：插件本体条目在官方 Loader 上已经是 active。
+   *
+   * 条目就是插件本身 —— Loader 把它跑到 active，说明依赖齐、`apply` 跑完了。
+   * 这也是 dsh 自己的口径（它从不判「插件有没有产出」）。而路由总数的账是**进程级**的：
+   * 树在 `ensureRuntime` 之前就把插件 apply 完了，按插件取前后差值恒为 0，
+   * 继续拿它判只会把「注册了 63 条」的插件报成「什么都没干」。
+   */
+  entryActive?: boolean
 }): { status: ExtensionRuntimeStatus; error: string | null } {
   if (input.failure) return { status: 'failed', error: input.failure }
+  if (input.entryActive === true) return { status: 'ready', error: null }
   if (input.waitingFor.length > 0) {
     const waiting = [...new Set(input.waitingFor)]
     return {

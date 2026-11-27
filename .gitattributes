@@ -19,3 +19,6 @@ deploy/**/*.service text eol=lf
 *.rs        text eol=lf
 *.toml      text eol=lf
 Cargo.lock  text eol=lf
+# patches/*.patch 是 git apply 的输入，行尾必须原样 LF。core.autocrlf=true 会把它
+# 检出成 CRLF，apply 时上下文行匹配不上 → 补丁静默失效（不报错，改动就是不落）。
+patches/*.patch -text

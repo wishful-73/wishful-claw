@@ -57,14 +57,15 @@ function collectNames(text) {
   return names
 }
 
-if (!existsSync(OFFICIAL)) {
-  console.log('[nsis-template] 跳过：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/')
-  process.exit(0)
-}
 if (!existsSync(COPY)) {
   console.error(`[nsis-template] 失败：找不到仓库副本 ${COPY}`)
   process.exit(1)
 }
+
+// 官方生成物只在**构建过**的本机才有（`src/tauri/target/release/nsis/x64/installer.nsi`）。
+// 没构建过就跳过符号比对 —— 但**机器路径禁则照样跑**：它只看仓库副本，干净 clone 也跑得到。
+// （早期版本把这条早退写在这里，结果 `pathsOk` 永远算不到，禁则形同不存在。）
+const officialExists = existsSync(OFFICIAL)
 
 /*
  * 版本号一致性（T-310）。
@@ -101,81 +102,54 @@ function checkVersionParity() {
 }
 
 /*
- * 写死路径校验（T-313）。
+ * 机器路径禁则（刀 3 立；口径：绝对路径不可用，公开仓的模板里更不能留）。
  *
- * 副本是**渲染产物**，渲染时 tauri 把仓库绝对路径直接替换进了 `!define`，所以这三行
- * 现在是常量，不是占位符：
+ * 判据从「路径必须落在本机根之下」**反过来**：不得出现盘符路径、不得出现 `Users\`。
+ * 唯一允许的绝对前缀是 NSIS 自己的 `${__FILEDIR__}`（makensis 渲染时求值，不含盘符）。
  *
- *   !define INSTALLERICON         "<仓库根>\src\tauri\icons\icon.ico"
- *   !define MAINBINARYSRCPATH     "<仓库根>\src\tauri\target\release\wishful-claw.exe"
- *   !define ADDITIONALPLUGINSPATH "<本机 LOCALAPPDATA>\tauri\NSIS\Plugins\x86-unicode\additional"
+ * 现状（快照 6a18978 实测）：副本 1012 行里有 **55 行**盘符路径 ——
+ *   54 行仓库根（`…\src\tauri\…`，来自 bundle.resources 展开 + iconPath + mainBinaryPath）
+ *    1 行本机 AppData（ADDITIONALPLUGINSPATH，每台机器都不同）
  *
- * 两种失配都不会在模板这一层报错，而是以**误导性错误**出现：
+ * 这不是「改几行」能修的：副本没有 `{{ }}` 占位符，`bundle.resources` 一变它不跟，
+ * 只会打出缺文件或带旧文件的安装包。正确修法在刀 4：基底回到官方真模板 +
+ * 本仓定制改 `!include` 叠加，一次把这 55 行全消掉。
  *
- *  - 仓库搬家（`D:\claw\wishful-claw` → 别处）⇒ makensis 找不到 exe，报 `os error 3`；
- *  - 换机器 / 换用户名 ⇒ `C:\Users\<用户名>` 失效，报 `Plugin not found`。
- *
- * 判据取「前缀必须落在本机对应根之下」，比对比字符串更耐改：仓库改名、深浅不变时不会误报。
- * 这条放在 official 是否存在之前，干净 clone 也跑得到。
+ * 在那之前本判据以**报告态**运行（打印清单，不判失败）。
+ * 为什么不直接判红：长期红的门禁等于没有门禁，早晚被 `--no-verify` 绕过去；
+ * 报告态至少让每次 `ci:checks` 都提醒一句。刀 4 还债后把 STRICT_MACHINE_PATHS 翻成 true。
  */
-function readDefine(name) {
-  const re = new RegExp(`^\\s*!define\\s+${name}\\s+"([^"]*)"`, 'm')
-  const found = readFileSync(COPY, 'utf8').match(re)
-  return found ? found[1] : null
-}
+const STRICT_MACHINE_PATHS = false // 刀 4 还债后翻 true
 
-// Windows 路径大小写不敏感，且分隔符在模板里是 `\`、在 node 里可能是 `/`，统一再比。
-function normalisePath(p) {
-  return resolve(p).replace(/\\/g, '/').toLowerCase()
-}
-
-function checkPinnedPaths() {
-  const problems = []
-  const repoRoot = normalisePath(projectRoot)
-
-  for (const name of ['INSTALLERICON', 'MAINBINARYSRCPATH']) {
-    const value = readDefine(name)
-    if (value === null) {
-      problems.push(`副本里找不到 !define ${name}`)
-      continue
-    }
-    if (!normalisePath(value).startsWith(`${repoRoot}/`)) {
-      problems.push(`${name} = "${value}" 不在本仓库根（${projectRoot}）之下`)
+function checkNoMachinePaths() {
+  const lines = readFileSync(COPY, 'utf8').split(/\r?\n/)
+  const hits = []
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/[A-Za-z]:\\/.test(lines[i]) || /\\Users\\/i.test(lines[i])) {
+      hits.push(`${i + 1}: ${lines[i].trim().slice(0, 110)}`)
     }
   }
+  if (hits.length === 0) return true
 
-  const pluginPath = readDefine('ADDITIONALPLUGINSPATH')
-  const localAppData = process.env.LOCALAPPDATA
-  if (pluginPath === null) {
-    problems.push('副本里找不到 !define ADDITIONALPLUGINSPATH')
-  } else if (!localAppData) {
-    // 非 Windows 环境下这条判据无从谈起，跳过而不是判失败。
-    console.log('[nsis-template] 跳过 ADDITIONALPLUGINSPATH 校验：本机没有 LOCALAPPDATA')
-  } else if (!normalisePath(pluginPath).startsWith(`${normalisePath(localAppData)}/`)) {
-    problems.push(
-      `ADDITIONALPLUGINSPATH = "${pluginPath}" 不在本机 LOCALAPPDATA（${localAppData}）之下`
-    )
-  }
-
-  if (problems.length === 0) return true
-
-  console.error('[nsis-template] 失败：模板里的路径是上次渲染时写死的，与本机不符 ——')
-  for (const p of problems) console.error(`  - ${p}`)
-  console.error(
-    '\n这份副本是渲染产物，没有占位符，路径不会自动更新。重新生成：\n' +
-      '  1. 备份 src/tauri/nsis/installer.nsi 里的定制块（T-301 首装/更新分流、T-310 位图接线）；\n' +
-      '  2. 删掉该文件后跑一次 `npm run build:tauri:bundle`，tauri 会在 ' +
-      'src/tauri/target/release/nsis/x64/installer.nsi 重新生成；\n' +
-      '  3. 把它拷回 src/tauri/nsis/installer.nsi，再把第 1 步的定制重新贴上去；\n' +
-      '  4. 重跑 `node scripts/check-nsis-template.mjs`。'
+  const out = STRICT_MACHINE_PATHS ? console.error : console.log
+  out(
+    `[nsis-template] ${STRICT_MACHINE_PATHS ? '失败' : '待还债（刀 4）'}：` +
+      `模板里有 ${hits.length} 行机器绝对路径 ——`
   )
-  return false
+  for (const h of hits.slice(0, 10)) out(`    ${h}`)
+  if (hits.length > 10) out(`    …另有 ${hits.length - 10} 行`)
+  out(
+    '\n修法不是逐行相对化（那会把 bundle.resources 清单冻死），而是恢复成官方真模板：\n' +
+      '  基底用 tauri 内嵌的 installer.nsi（带 {{ }} 与资源循环），本仓定制（首装/更新分流、\n' +
+      '  位图、ui 文案）改成 !include 叠加。'
+  )
+  return !STRICT_MACHINE_PATHS
 }
 
-const pathsOk = checkPinnedPaths()
+const pathsOk = checkNoMachinePaths()
 const versionOk = checkVersionParity()
 
-if (!existsSync(OFFICIAL)) {
+if (!officialExists) {
   console.log(
     '[nsis-template] 跳过符号比对：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/'
   )

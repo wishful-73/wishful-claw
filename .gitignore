@@ -93,6 +93,11 @@ scripts/*
 # T-301：NSIS 模板一致性门禁。**同一个坑第三次** —— 接进 ci-checks.mjs 了，
 # 但 .gitignore 白名单忘了加，clone 下来第一次跑 ci:checks 就是「文件不存在」。
 !scripts/check-nsis-template.mjs
+# 合规闸门。接进 ci-checks.mjs 的**第一步**，脚本不在仓库里等于门禁不存在。
+!scripts/check-compliance.mjs
+# 上游同步规程（2026-11-27 刀 7）：以后每次同步就靠这两个，不在仓库里等于规程作废。
+!scripts/sync-upstream.mjs
+!scripts/sync-identity.mjs
 # T-267：**防止再次杀用户正在测的 dev 实例**。
 # 2026-11-11 15:06:02 我为了写 debug exe 用 Stop-Process 杀了用户的测试壳，
 # 用户观感是「测着测着崩了」。这两个脚本把「不许杀进程」变成机器判据：

@@ -24,7 +24,11 @@ const fromHook = argv.includes('--from-hook')
 const force = process.env.CI_FORCE === '1'
 
 const STEPS = [
-  // 乱码扫描放第一位：0.9 s，且它能抓到 typecheck 永远抓不到的一类污染
+  // 合规闸门（S-363）：本仓从此跟着上游同步走，上游每同步一次就可能带回一批内部功能。
+  // 靠人 review 一个上千文件的 diff 是不现实的，所以让机器拦。0.2 s，比下面任何一步都便宜。
+  // `always: true`：纯文档改动也可能把入口写回来（文案、README 里的截图说明）。
+  { name: '合规闸门', cmd: 'node scripts/check-compliance.mjs', always: true },
+  // 乱码扫描放第二位：0.9 s，且它能抓到 typecheck 永远抓不到的一类污染
   // （GBK 误写把中文注释和 UI 文案变成乱码，TS 照样编译通过）。
   // `always: true` = 连纯文档改动也不豁免 —— 文档正是乱码最容易藏的地方。
   { name: 'mojibake 扫描', cmd: 'node scripts/check-mojibake.mjs', always: true },

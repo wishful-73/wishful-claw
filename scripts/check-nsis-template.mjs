@@ -26,8 +26,8 @@
  * 干净 clone 且没构建过就没有这个文件。那种情况**跳过并提示**，不判失败 ——
  * 判据只有在「本机有生成物」时才有意义，而 CI 里 `ci:checks` 不跑打包。
  */
-import { readFileSync, existsSync } from 'node:fs'
-import { resolve, dirname } from 'node:path'
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { resolve, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -102,31 +102,52 @@ function checkVersionParity() {
 }
 
 /*
- * 机器路径禁则（刀 3 立；口径：绝对路径不可用，公开仓的模板里更不能留）。
+ * 机器路径禁则（刀 3 立判据，刀 4 已还债）。
  *
- * 判据从「路径必须落在本机根之下」**反过来**：不得出现盘符路径、不得出现 `Users\`。
- * 唯一允许的绝对前缀是 NSIS 自己的 `${__FILEDIR__}`（makensis 渲染时求值，不含盘符）。
+ * 判据：`src/tauri/nsis/` 下的模板文件（.nsi / .nsh / .cmd）里不得出现盘符路径、
+ * 不得出现 `\Users\`。允许的定位手段只有三种，都不含盘符：
+ *   - `${__FILEDIR__}`：makensis 编译时求值，等于模板所在目录
+ *   - `%~dp0`：.cmd 自己所在目录
+ *   - `vswhere` / `%ProgramFiles(x86)%`：工具链现查，不写死某台机器
  *
- * 现状（快照 6a18978 实测）：副本 1012 行里有 **55 行**盘符路径 ——
- *   54 行仓库根（`…\src\tauri\…`，来自 bundle.resources 展开 + iconPath + mainBinaryPath）
- *    1 行本机 AppData（ADDITIONALPLUGINSPATH，每台机器都不同）
+ * ## 这笔债是什么（2026-11-27 还完）
  *
- * 这不是「改几行」能修的：副本没有 `{{ }}` 占位符，`bundle.resources` 一变它不跟，
- * 只会打出缺文件或带旧文件的安装包。正确修法在刀 4：基底回到官方真模板 +
- * 本仓定制改 `!include` 叠加，一次把这 55 行全消掉。
+ * 副本 1012 行里曾有 **55 行**盘符路径：
+ *   - 54 行仓库根（`…\src\tauri\…`，来自 bundle.resources 展开 + iconPath + mainBinaryPath）
+ *   - 1 行本机 AppData（ADDITIONALPLUGINSPATH，带用户名）
+ *   - 另有 1 个 `.cmd` 把本机 VS 路径写死（还多写了一份源码绝对路径）
  *
- * 在那之前本判据以**报告态**运行（打印清单，不判失败）。
- * 为什么不直接判红：长期红的门禁等于没有门禁，早晚被 `--no-verify` 绕过去；
- * 报告态至少让每次 `ci:checks` 都提醒一句。刀 4 还债后把 STRICT_MACHINE_PATHS 翻成 true。
+ * 还债方式是按「相对于编译位置」重算：tauri 在 `target/release/nsis/<arch>/` 编译这份模板，
+ * 所以 `..\..\..\..` = `src/tauri`、六个 `..` = 仓库根。这条约定必须和
+ * `build-tauri.mjs` 保持一致，改 target 布局时要同步改这里。
+ *
+ * 曾以**报告态**跑过（只打印不判失败），理由是不想让长期红的门禁被 `--no-verify` 绕过。
+ * 现在赃已还清，改成硬门禁：再有人写死盘符，`ci:checks` 立刻红。
  */
-const STRICT_MACHINE_PATHS = false // 刀 4 还债后翻 true
+const STRICT_MACHINE_PATHS = true
+
+const NSIS_DIR = resolve(projectRoot, 'src/tauri/nsis')
+const MACHINE_PATH_EXTS = ['.nsi', '.nsh', '.cmd']
+
+function collectTemplateFiles(dir, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) collectTemplateFiles(full, out)
+    else if (MACHINE_PATH_EXTS.some((ext) => entry.name.toLowerCase().endsWith(ext))) out.push(full)
+  }
+  return out
+}
 
 function checkNoMachinePaths() {
-  const lines = readFileSync(COPY, 'utf8').split(/\r?\n/)
+  const files = collectTemplateFiles(NSIS_DIR, [])
   const hits = []
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/[A-Za-z]:\\/.test(lines[i]) || /\\Users\\/i.test(lines[i])) {
-      hits.push(`${i + 1}: ${lines[i].trim().slice(0, 110)}`)
+  for (const file of files) {
+    const rel = relative(projectRoot, file).split('\\').join('/')
+    const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/[A-Za-z]:\\/.test(lines[i]) || /\\Users\\/i.test(lines[i])) {
+        hits.push(`${rel}:${i + 1}  ${lines[i].trim().slice(0, 100)}`)
+      }
     }
   }
   if (hits.length === 0) return true
@@ -139,21 +160,105 @@ function checkNoMachinePaths() {
   for (const h of hits.slice(0, 10)) out(`    ${h}`)
   if (hits.length > 10) out(`    …另有 ${hits.length - 10} 行`)
   out(
-    '\n修法不是逐行相对化（那会把 bundle.resources 清单冻死），而是恢复成官方真模板：\n' +
-      '  基底用 tauri 内嵌的 installer.nsi（带 {{ }} 与资源循环），本仓定制（首装/更新分流、\n' +
-      '  位图、ui 文案）改成 !include 叠加。'
+    '\n模板里不许出现盘符路径。可用的定位手段：`${__FILEDIR__}`（.nsi/.nsh，编译目录）、\n' +
+      '  `%~dp0`（.cmd 自身目录）、`vswhere` / `%ProgramFiles(x86)%`（工具链现查）。\n' +
+      '  模板在 target/release/nsis/<arch>/ 下编译，故 `..\\..\\..\\..` = src/tauri、六个 `..` = 仓库根。'
   )
   return !STRICT_MACHINE_PATHS
 }
 
+const TAURI_CONF = resolve(projectRoot, 'src/tauri/tauri.conf.json')
+
+/**
+ * 资源清单判据（刀 4 还债之后才变得有必要）。
+ *
+ * 把模板里那 55 行相对化之后，`File` 源路径不再随 `bundle.resources` 自动展开 ——
+ * 也就是说「改 tauri.conf.json 的 resources 却忘了改模板」这种错误，**两边都能编译通过**，
+ * 只是打出的安装包缺文件或带着旧文件。本判据把这件事变成机器判据：
+ *
+ *  - 配置里有、模板里没有 ⇒ 安装包缺文件（致命）
+ *  - 模板里有、配置里没有 ⇒ 安装了旧文件（只允许白名单：位图、window-frame.dll、
+ *    WebView2 引导器 —— 这些不是 resources，是模板自带的手工产物）
+ *
+ * 目录型 resources（如 `sidecar/node_modules/node-pty`）递归展开到文件级再比。
+ */
+const TEMPLATE_ONAME_ALLOWLIST = [/^\$pluginsdir\//, /^\$temp\/microsoftedgewebview2/]
+
+function collectExpectedOnames(conf, sinks) {
+  const walk = (dir, rel) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name)
+      const next = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(full, next)
+      else sinks.expected.add(next.toLowerCase())
+    }
+  }
+  for (const [src, dest] of Object.entries(conf.bundle?.resources ?? {})) {
+    const abs = resolve(projectRoot, 'src/tauri', src)
+    if (!existsSync(abs)) {
+      sinks.missingSources.push(src)
+      continue
+    }
+    if (statSync(abs).isDirectory()) walk(abs, dest.split('\\').join('/'))
+    else sinks.expected.add(dest.split('\\').join('/').toLowerCase())
+  }
+}
+
+function checkResourceCoverage() {
+  let conf
+  try {
+    conf = JSON.parse(readFileSync(TAURI_CONF, 'utf8'))
+  } catch (err) {
+    console.error(`[nsis-template] 读不了 ${TAURI_CONF}：${err.message}`)
+    return false
+  }
+  const sinks = { expected: new Set(), missingSources: [] }
+  collectExpectedOnames(conf, sinks)
+
+  const nsi = readFileSync(COPY, 'utf8')
+  const onames = new Set()
+  for (const m of nsi.matchAll(/\/oname="?([^"\s]+)"?/g)) {
+    onames.add(m[1].split('\\').join('/').toLowerCase())
+  }
+
+  const absent = [...sinks.expected].filter((n) => !onames.has(n))
+  const surplus = [...onames].filter(
+    (n) => !sinks.expected.has(n) && !TEMPLATE_ONAME_ALLOWLIST.some((re) => re.test(n))
+  )
+
+  let ok = true
+  if (sinks.missingSources.length > 0) {
+    ok = false
+    console.error('[nsis-template] bundle.resources 指向的源不存在（先构建资源，或配置写错了）：')
+    for (const s of sinks.missingSources) console.error(`  - ${s}`)
+  }
+  if (absent.length > 0) {
+    ok = false
+    console.error('[nsis-template] bundle.resources 里有、installer.nsi 里没打（安装包会缺文件）：')
+    for (const n of absent.slice(0, 15)) console.error(`  - ${n}`)
+    if (absent.length > 15) console.error(`  …另有 ${absent.length - 15} 个`)
+    console.error(
+      '\n  修法：在 installer.nsi 里补一行 `File /a "/oname=<目标>" "${__FILEDIR__}\\..\\..\\..\\..\\..\\..\\<源>"`。'
+    )
+  }
+  if (surplus.length > 0) {
+    ok = false
+    console.error('[nsis-template] installer.nsi 里打了配置里没有的东西（会打进旧文件）：')
+    for (const n of surplus.slice(0, 15)) console.error(`  + ${n}`)
+    console.error('\n  确认真的是手工产物后，加到 TEMPLATE_ONAME_ALLOWLIST。')
+  }
+  return ok
+}
+
 const pathsOk = checkNoMachinePaths()
+const resourcesOk = checkResourceCoverage()
 const versionOk = checkVersionParity()
 
 if (!officialExists) {
   console.log(
     '[nsis-template] 跳过符号比对：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/'
   )
-  process.exit(pathsOk && versionOk ? 0 : 1)
+  process.exit(pathsOk && resourcesOk && versionOk ? 0 : 1)
 }
 
 const official = collectNames(readFileSync(OFFICIAL, 'utf8'))
@@ -188,7 +293,7 @@ if (failed) {
   console.error('\n改完请同步更新 scripts/check-nsis-template.mjs 的两张名单，再跑一次。')
   process.exit(1)
 }
-if (!pathsOk || !versionOk) process.exit(1)
+if (!pathsOk || !resourcesOk || !versionOk) process.exit(1)
 
 console.log(
   `[nsis-template] 通过：官方 ${official.size} 个符号，副本 ${copy.size} 个，差异均在白名单内`

@@ -855,18 +855,42 @@ textarea.composer-aux-textarea {
  * 每条都写两个选择器：精确类名 + 带斜杠的透明度变体。顶栏是 `bg-background/90`，
  * Tailwind 给它生成的是 `.bg-background\/90`，`.bg-background` 这条**匹配不到** ——
  * 老大 2026-11-24 报的「聊天窗顶部的顶栏还是老样子」就是它（实测 90% 白、高 40px）。
+ *
+ * 2026-11-28（T-525 刀 1）：门从插件私有标记换成宿主自有的 `body[data-wc-wallpaper]`。
+ * 原门 `body[data-we-wallpaper]` 是 dsh-wallpaper-engine 的标记，而老大现用的 chat-wallpaper
+ * （dsh-boot-suite）压根不写它 —— 实测 `body` 上只有 `style="overflow:hidden"`，于是这一整段
+ * 规则命中率为 0：外壳因为读 dsh token 自己让开了，消息流里读 `--background` / `--muted` 的块
+ * 却永远是实底。新门由 `lib/theme/wallpaper-presence.ts` 判定（`--dsw-alias-bg-base` 的 alpha=0），
+ * 与插件无关；旧选择器保留，壁纸引擎那条链路零风险。
  */
+body[data-wc-wallpaper] .bg-background,
+body[data-wc-wallpaper] [class*="bg-background/"],
 body[data-we-wallpaper] .bg-background,
 body[data-we-wallpaper] [class*="bg-background/"] {
   background-color: color-mix(in srgb, var(--background) 76%, transparent);
 }
+body[data-wc-wallpaper] .bg-sidebar,
+body[data-wc-wallpaper] [class*="bg-sidebar/"],
 body[data-we-wallpaper] .bg-sidebar,
 body[data-we-wallpaper] [class*="bg-sidebar/"] {
   background-color: color-mix(in srgb, var(--sidebar) 52%, transparent);
 }
+body[data-wc-wallpaper] .bg-card,
+body[data-wc-wallpaper] [class*="bg-card/"],
 body[data-we-wallpaper] .bg-card,
 body[data-we-wallpaper] [class*="bg-card/"] {
   background-color: color-mix(in srgb, var(--card) 68%, transparent);
+}
+
+/* T-525 刀 2：消息流里还有一类面插件不改、我们也没打补丁 —— 行内代码 / 小徽章的
+   `bg-muted`（实测 `#eef2f8`，100% 不透明）。壁纸在场时降到 55%，字仍压在浅灰上。
+   只挂**精确类名** `.bg-muted`：`bg-muted/35` 这种自带透明度的（用户气泡）已经能融，
+   全局套 55% 反而会把它们刷得更实。
+   为什么不用 `--background`：那是中栏 76% 那一档，代码块需要比正文底更实一点才看得出
+   「这是一段代码」；`--muted` 本身就是浅灰，55% 与周围正好同源。 */
+body[data-wc-wallpaper] .bg-muted,
+body[data-we-wallpaper] .bg-muted {
+  background-color: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
@@ -913,10 +937,14 @@ aside.sidebar-surface {
    给两处各挂自己的面，壁纸在场时一起降成同一比例的卡片色，卡片与渐变同源才不会断层。
    60% 是首版值（比中栏 76% 更融、比侧栏 30% 压得住两行字），等老大过目再调。
    用 `--card` 而不是 `--background`：`dsh-chat-wallpaper` 会把 `--dsw-alias-bg-base` 改成
-   transparent，任何百分比都算成全透明（T-501 实测踩过）。没装插件时这两条不命中，外观不变。 */
+   transparent，任何百分比都算成全透明（T-501 实测踩过）。没装插件时这两条不命中，外观不变。
+   T-525：门同样换成宿主自有的 `body[data-wc-wallpaper]` —— 原来挂 `data-we-wallpaper` 时，
+   老大现在这套壁纸下这两条一次都没生效过。 */
+body[data-wc-wallpaper] .pinned-turn-surface,
 body[data-we-wallpaper] .pinned-turn-surface {
   background-color: color-mix(in srgb, var(--card) 60%, transparent);
 }
+body[data-wc-wallpaper] .pinned-turn-fade,
 body[data-we-wallpaper] .pinned-turn-fade {
   background-image: linear-gradient(
     to bottom,

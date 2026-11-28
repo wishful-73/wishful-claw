@@ -336,6 +336,13 @@ pub(super) async fn dispatch(
     if let Some(result) = crate::launcher::handle(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
+    // Node 运行时按需下载（T-526）：`runtime-node:status|ensure|cancel` 三条全在壳里。
+    // **必须早于兜底** —— worker 侧没有这几个方法，落到兜底会被猜成
+    // `runtime-node/status`（斜杠版），一次注定失败的 RPC，还会污染「未接通道」诊断。
+    // 也早于 `local_channel`：运行时目录就在 `state.data_dir` 下面。
+    if let Some(result) = crate::runtime_node::handle(app, &state.data_dir, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
     if let Some(result) = local_channel(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }

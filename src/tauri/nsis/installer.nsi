@@ -27,7 +27,10 @@ ManifestDPIAwareness PerMonitorV2
 !include FileFunc.nsh
 !include x64.nsh
 !include WordFunc.nsh
-!include "utils.nsh"
+; S-371: 显式指向仓库里那份。裸 `!include "utils.nsh"` 会被 makensis 按「工作目录优先」
+; 解析到 target/release/nsis/<arch>/ 下 tauri 复制过来的原件 —— 那份不在版本库里，
+; 改了不生效、换机器就变，而它恰好掌握着「静默安装失败要不要 Abort」这条判据。
+!include "${__FILEDIR__}\..\..\..\..\nsis\utils.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
 !include "Win\RestartManager.nsh"

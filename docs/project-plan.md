@@ -1,4 +1,4 @@
-﻿# Wishful Claw 项目规划文档
+# Wishful Claw 项目规划文档
 
 ## 一、项目概述
 
@@ -6,7 +6,7 @@ Wishful Claw 是一个 Agent 编程软件项目，目标是打造一个适合自
 
 - **项目路径**：`D:\claw\wishful-claw`
 - **GitHub**：https://github.com/wishful-73/wishful-claw
-- **技术栈**：React 19 + Electron 35 + .NET 11 preview Native AOT + MessagePack
+- **技术栈**：React 19 + Tauri 2 (Rust) + .NET 11 preview Native AOT + MessagePack
 
 ## 二、项目背景
 
@@ -92,6 +92,12 @@ Wishful Claw 是一个 Agent 编程软件项目，目标是打造一个适合自
 │  └──────────────────────────────────────────┘ │
 └─────────────────────────────────────────────┘
 ```
+
+> **图是 1.x 时代画的，壳已换。** 2.0 起壳是 **Tauri 2 + Rust**（`src/tauri/`）：
+> 原来的「Main 进程」变成 Rust 壳（窗口 / 菜单 / 托盘 / 安装与更新 / 生命周期），
+> 「Renderer」变成 WebView 里的 React（`src/renderer/`）。**结构没变** —— 壳只做操作系统接口，
+> Agent 本体与宿主能力仍在下面那两个后端进程里，这也是换壳时 Worker 一行没改的原因。
+> 现行的分层与目录见 [project-structure.md](project-structure.md)，壳侧细节见 [docs/development.md](development.md)。
 
 ### 核心原则
 

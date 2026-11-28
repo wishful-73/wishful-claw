@@ -204,7 +204,7 @@ git stash pop stash@{N}
 
 ## 编译环境（阶段四 ~ 阶段六前必读）
 
-**跑编译前先确认开发实例没在跑。** 开发实例（`npm run dev:full` 起的 Electron + `WishfulClaw.Worker.exe`）会占住 `bin/Debug/net11.0/` 下的 dll，MSBuild 复制新产物时必失败：
+**跑编译前先确认开发实例没在跑。** 开发实例（`npm run dev:full` 起的 Tauri 壳 `src/tauri/target/debug/wishful-claw.exe` + `WishfulClaw.Worker.exe`）会占住 `bin/Debug/net11.0/` 下的 dll，也会占住壳自己的 exe，MSBuild 复制新产物时必失败：
 
 ```
 error MSB3021: 无法将文件 "…\WishfulClaw.Core.dll" 复制到 "bin\Debug\net11.0\WishfulClaw.Core.dll"
@@ -219,6 +219,12 @@ error MSB3027: 无法将 "…\WishfulClaw.Core.dll" 复制到 "…"。超出了�
 **1. 先看有没有开发实例在跑**
 
 ```powershell
+npm run dev:stop -- --dry-run   # 只看谁在跑，不动手
+```
+
+Worker 那一半要单独看（`dev:stop` 只管壳）：
+
+```powershell
 Get-CimInstance Win32_Process -Filter "Name='WishfulClaw.Worker.exe'" |
   Where-Object { $_.ExecutablePath -like '*\bin\Debug\*' } |
   Select-Object ProcessId, ExecutablePath
@@ -227,16 +233,16 @@ Get-CimInstance Win32_Process -Filter "Name='WishfulClaw.Worker.exe'" |
 **2. 有就关掉**（老大已授权：跑门禁 / 验证编译时开发实例在，允许关）
 
 ```powershell
+npm run dev:stop          # 固定脚本，只认仓库里那份 debug 壳，并会拒绝杀到自己
+
 Get-CimInstance Win32_Process -Filter "Name='WishfulClaw.Worker.exe'" |
   Where-Object { $_.ExecutablePath -like '*\bin\Debug\*' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-
-Get-CimInstance Win32_Process -Filter "Name='electron.exe'" |
-  Where-Object { $_.ExecutablePath -like '*\wishful-claw\node_modules\electron\*' } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
-⚠️ **必须按 `ExecutablePath` 过滤，不能按进程名一刀切** —— 打包版（`C:\Program Files\WishfulClaw\...`）也跑着同名 `WishfulClaw.Worker.exe`，按名字关会把它一起杀掉；`Stop-Process -Name electron` 还会误伤其它 Electron 应用（VSCode 等）。
+⚠️ **壳必须走 `dev:stop`，不要手写 `Stop-Process`** —— 三个 exe 同名（dev 壳 / 安装版 / 用户自己拷的），
+按名字一刀切会误杀正在跑 agent 的那个壳（`scripts/stop-dev.mjs` 头注释里记着这个事故）。
+Worker 也要按 `ExecutablePath` 过滤：打包版（`C:\Program Files\WishfulClaw\...`）也跑着同名 `WishfulClaw.Worker.exe`。
 
 关完**告知老大一声**：「开发实例我关了，要测请重开 `npm run dev:full`」。
 

@@ -67,6 +67,13 @@ pub(super) async fn dispatch(
         //
         // 分开的原因：合并成一条「status 顺手启动」会让懒启动名存实亡 ——
         // 界面上一刷新状态就常驻一个 Node 进程，白给 40–60 MB。
+        // T-526 刀 5：更新运行时前必须先把 sidecar 停掉（T-377 口径）。
+        // 不提供这条，替换 `<版本>/` 目录时 node.exe 正被占用，Windows 上删不掉，
+        // 用户看到的会是「更新失败：目录删不掉」—— 那是我们没先停，不是磁盘问题。
+        "sidecar:stop" => {
+            state.sidecar.shutdown().await;
+            return Ok(json_to_mp(&state.sidecar.status_json().await));
+        }
         "sidecar:status" => return Ok(json_to_mp(&state.sidecar.status_json().await)),
         "sidecar:start" => {
             return match state.sidecar.ensure(Arc::clone(&state.worker)).await {

@@ -114,6 +114,7 @@ pub async fn handle(
 ) -> Option<Result<JsonValue, String>> {
     match channel {
         "runtime-node:status" => Some(Ok(status(data_dir))),
+        "runtime-node:check" => Some(check(data_dir).await),
         "runtime-node:ensure" => Some(start(app, data_dir, args)),
         "runtime-node:cancel" => Some(Ok(cancel())),
         _ => None,
@@ -164,6 +165,47 @@ fn status(data_dir: &Path) -> JsonValue {
         "root": root.to_string_lossy(),
         "job": job_json(),
     })
+}
+
+/// 查「有没有新版 LTS」（T-526 刀 5）。
+///
+/// 读不到版本表时**不报错**，把原因放在 `error` 里返回：设置页要能区分
+/// 「当前已是最新」和「没联网所以不知道」，不能把后者说成前者。
+async fn check(data_dir: &Path) -> Result<JsonValue, String> {
+    let root = runtime_node_root(data_dir);
+    let installed = read_record(&root)
+        .map(|r| root.join(&r.version).join(NODE_EXE_NAME).is_file().then_some(r.version))
+        .flatten();
+
+    let client = match build_client() {
+        Ok(client) => client,
+        Err(err) => {
+            return Ok(json!({
+                "installedVersion": installed,
+                "latestVersion": JsonValue::Null,
+                "hasUpdate": false,
+                "error": err,
+            }))
+        }
+    };
+
+    match resolve_lts(&client).await {
+        Ok(latest) => {
+            let has_update = installed.as_deref().map(|v| v != latest).unwrap_or(false);
+            Ok(json!({
+                "installedVersion": installed,
+                "latestVersion": latest,
+                "hasUpdate": has_update,
+                "error": JsonValue::Null,
+            }))
+        }
+        Err(err) => Ok(json!({
+            "installedVersion": installed,
+            "latestVersion": JsonValue::Null,
+            "hasUpdate": false,
+            "error": err,
+        })),
+    }
 }
 
 fn job_json() -> JsonValue {

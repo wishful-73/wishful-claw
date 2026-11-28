@@ -20,10 +20,67 @@ import { Switch } from '@renderer/components/ui/switch'
 import { Slider } from '@renderer/components/ui/slider'
 import { SettingsSection, SettingRow, SettingHint } from './settings-primitives'
 import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection'
+import { Button } from '@renderer/components/ui/button'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { ensureRuntimeNode, refreshRuntimeNode, useRuntimeNode } from '@renderer/lib/runtime/node-runtime'
+
+/** `runtime-node:check` 的返回形状（Rust 侧 `check()` 一一对应）。 */
+interface RuntimeCheck {
+  installedVersion: string | null
+  latestVersion: string | null
+  hasUpdate: boolean
+  error: string | null
+}
 
 function RuntimePanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
+
+  // -- Node 运行时（T-526 刀 5）--
+  const runtime = useRuntimeNode()
+  const [runtimeCheck, setRuntimeCheck] = useState<RuntimeCheck | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [updating, setUpdating] = useState(false)
+
+  const checkRuntimeUpdate = async (): Promise<void> => {
+    setChecking(true)
+    try {
+      const raw = await ipcClient.invoke('runtime-node:check', {})
+      if (typeof raw === 'object' && raw !== null) {
+        const value = raw as Record<string, unknown>
+        setRuntimeCheck({
+          installedVersion: typeof value.installedVersion === 'string' ? value.installedVersion : null,
+          latestVersion: typeof value.latestVersion === 'string' ? value.latestVersion : null,
+          hasUpdate: value.hasUpdate === true,
+          error: typeof value.error === 'string' ? value.error : null
+        })
+      }
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  /**
+   * 更新运行时。**先停 sidecar**再换目录（T-377 口径）：node.exe 被占着的时候
+   * Windows 上删不掉旧目录，换版本会直接失败 —— 那看起来像磁盘问题，其实是顺序问题。
+   */
+  const updateRuntime = async (): Promise<void> => {
+    const target = runtimeCheck?.latestVersion
+    if (target === null || target === undefined) return
+    setUpdating(true)
+    try {
+      await ipcClient.invoke('sidecar:stop', {})
+      const result = await ensureRuntimeNode(target)
+      if (!result.started) {
+        // 已有任务在跑（或壳侧拒绝）：不自己再起一个，把当前状态交给用户看。
+        await refreshRuntimeNode()
+      }
+    } finally {
+      setUpdating(false)
+      await refreshRuntimeNode()
+      void checkRuntimeUpdate()
+    }
+  }
 
   // -- Launch at Login --
   const [launchAtLoginChecked, setLaunchAtLoginChecked] = useState(false)
@@ -68,6 +125,46 @@ function RuntimePanel(): React.JSX.Element {
           {t('runtimePage.subtitle')}
         </p>
       </div>
+
+      {/* Node 运行时（T-526）：版本显示 / 检查更新 / 一键更新 */}
+      <SettingsSection
+        id="sec-runtime-node"
+        title={t('runtimePage.node.title', { defaultValue: 'Node 运行时' })}
+        description={t('runtimePage.node.desc', {
+          defaultValue:
+            '插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。'
+        })}
+      >
+        <SettingRow
+          label={t('runtimePage.node.version', { defaultValue: '当前版本' })}
+          description={t('runtimePage.node.versionHint', {
+            defaultValue: '插件与渠道都跑在它上面；更新后它们会自动重启。'
+          })}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-sm">{runtime?.installed ? runtime.version : t('runtimePage.node.missing', { defaultValue: '未准备' })}</span>
+            <Button size="sm" variant="outline" disabled={checking} onClick={() => void checkRuntimeUpdate()}>
+              {checking
+                ? t('runtimePage.node.checking', { defaultValue: '检查中…' })
+                : t('runtimePage.node.check', { defaultValue: '检查更新' })}
+            </Button>
+            {runtimeCheck?.hasUpdate === true ? (
+              <Button size="sm" disabled={updating} onClick={() => void updateRuntime()}>
+                {updating
+                  ? t('runtimePage.node.updating', { defaultValue: '更新中…' })
+                  : t('runtimePage.node.update', { defaultValue: `更新到 ${runtimeCheck.latestVersion}` })}
+              </Button>
+            ) : null}
+          </div>
+        </SettingRow>
+        {runtimeCheck?.error ? (
+          <SettingHint>{runtimeCheck.error}</SettingHint>
+        ) : runtimeCheck !== null && runtimeCheck.hasUpdate === false ? (
+          <SettingHint>
+            {t('runtimePage.node.latest', { defaultValue: '已是最新版本。' })}
+          </SettingHint>
+        ) : null}
+      </SettingsSection>
 
       {/* Launch at Login */}
       <SettingsSection

@@ -658,10 +658,16 @@ if (wantBundle) {
   // `WishfulClaw_1.0.6...`），**用户装了错的那个**。根子是 `bundle/nsis/` 里上一次的产物
   // Tauri 不清理，上面的 readdirSync 照单全拷，只增不减。
   //
-  // 只删 `*-setup.exe` 和它的 `.sig`：那是纯产物，删了零风险。不碰 `wishful-claw.exe`
-  // / `worker/` / `sidecar/` / `es/` —— 那些是覆盖写，天然幂等，而且用户可能正开着。
+  // 只删 `*-setup.exe` 和它的 `.sig` / `.blockmap`：那是纯产物，删了零风险。不碰
+  // `wishful-claw.exe` / `worker/` / `sidecar/` / `es/` —— 那些是覆盖写，天然幂等，
+  // 而且用户可能正开着。
+  //
+  // `.blockmap` 是 1.x（electron-builder 时代）的差分块表。2.0 改全量更新后没有消费方
+  // （见 S-365），但**旧包本体删掉、块表却留着**正是这套清理最容易漏的形状：文件名
+  // 里带 `-setup.exe.`，`endsWith('.exe')` 匹配不上，于是 `release/` 里长期躺着两份
+  // 和任何安装包都对不上号的二进制，上传时又没人敢删。一并收进判据。
   for (const f of readdirSync(RELEASE_DIR)) {
-    if (!/[-_]setup\.exe(\.sig)?$/i.test(f)) continue
+    if (!/[-_]setup\.exe(\.(sig|blockmap))?$/i.test(f)) continue
     if (deliveredInstallers.includes(f)) continue
     rmSync(join(RELEASE_DIR, f), { force: true })
     log(`清理旧产物：${f}`)

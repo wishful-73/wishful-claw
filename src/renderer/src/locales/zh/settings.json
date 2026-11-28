@@ -1559,6 +1559,18 @@
   "runtimePage": {
     "title": "运行与性能",
     "subtitle": "Agent 运行时设置：请求超时、重试、工具执行与上下文压缩",
+    "node": {
+      "title": "Node 运行时",
+      "desc": "插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。",
+      "version": "当前版本",
+      "versionHint": "插件与渠道都跑在它上面；更新后它们会自动重启。",
+      "missing": "未准备",
+      "checking": "检查中…",
+      "check": "检查更新",
+      "updating": "更新中…",
+      "update": "更新到 {{version}}",
+      "latest": "已是最新版本。"
+    },
     "auxiliaryModels": {
       "title": "辅助请求模型",
       "desc": "为提示词优化和新建角色指定模型；未指定时使用补位模型，补位失效则回退到已校验的全局激活模型。",
@@ -2079,5 +2091,17 @@
       "other": "其它",
       "worker": "Worker"
     }
+  },
+  "runtimeNode": {
+    "title": "需要先准备 Node 运行时",
+    "reason": "安装包不再自带 Node（省 87 MB），插件市场与沟通渠道要用它时才取。只装在数据目录里，不动系统环境。",
+    "marketReason": "插件市场本身就是一个插件，跑在 Node 运行时里。装好运行时才能打开市场、装插件。",
+    "channelReason": "沟通渠道本身是插件，跑在 Node 运行时里。装好运行时就能接着把渠道启动起来。",
+    "checking": "正在检查 Node 运行时…",
+    "working": "准备中…",
+    "cancel": "取消",
+    "failed": "准备失败",
+    "retry": "重试",
+    "prepare": "一键准备（约 30 MB）"
   }
 }

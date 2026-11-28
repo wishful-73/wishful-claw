@@ -1404,6 +1404,18 @@
   "runtimePage": {
     "title": "Runtime & Performance",
     "subtitle": "Agent runtime settings: request timeout, retries, tool execution and context compression",
+    "node": {
+      "title": "Node runtime",
+      "desc": "Node used by the plugin market and channels. It lives in the data folder, never in the system environment; the installer no longer bundles it (saves 87 MB).",
+      "version": "Current version",
+      "versionHint": "Plugins and channels run on it, and restart automatically after an update.",
+      "missing": "Not prepared",
+      "checking": "Checking…",
+      "check": "Check for updates",
+      "updating": "Updating…",
+      "update": "Update to {{version}}",
+      "latest": "Already up to date."
+    },
     "auxiliaryModels": {
       "title": "Auxiliary Request Models",
       "desc": "Pick models for prompt optimization and persona creation. Requests without a route use the fallback model; if the fallback is invalid, the validated global active model is used.",
@@ -2079,5 +2091,17 @@
       "other": "Other",
       "worker": "Worker"
     }
+  },
+  "runtimeNode": {
+    "title": "Node runtime required",
+    "reason": "The installer no longer bundles Node (saves 87 MB); the plugin market and channels fetch it only when needed. It lives in the data folder and leaves the system environment untouched.",
+    "marketReason": "The plugin market is itself a plugin that runs on the Node runtime. Prepare the runtime first to open the market and install plugins.",
+    "channelReason": "Channels are plugins too and run on the Node runtime. Prepare it once and the channel start carries on by itself.",
+    "checking": "Checking the Node runtime…",
+    "working": "Preparing…",
+    "cancel": "Cancel",
+    "failed": "Preparation failed",
+    "retry": "Retry",
+    "prepare": "Prepare now (about 30 MB)"
   }
 }

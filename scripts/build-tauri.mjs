@@ -295,15 +295,17 @@ if (!existsSync(SIDECAR_DIST)) {
 mkdirSync(SIDECAR_RES, { recursive: true })
 copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 
-// node.exe 是解释器，runtime.mjs 没它跑不起来。用构建机这一份 ——
-// 版本不必和目标机器一致，bundle 里只用 `node:` 内置模块。
-const nodeExe = process.execPath
-const nodeTarget = join(SIDECAR_RES, 'node.exe')
-copyFileSync(nodeExe, nodeTarget)
+// node.exe **不再随包**（T-526 刀 1）：解释器改由数据目录里的按需运行时提供
+// （`<数据目录>/runtime/node/<版本>/node.exe`，见 `runtime_node.rs` / `node_fetch.rs`）。
+// 安装包因此少 87 MB，代价是首次启用渠道 / 插件市场要先「一键准备运行时」——
+// 那道门在 `channel-store.startChannel` 与市场弹窗前已经接上了。
+//
+// 这里顺手清掉旧构建留下的孤儿：它不进 `bundle.resources`（tauri.conf 已不映射），
+// 留着只会让「覆盖校验」每次都报「漏了 sidecar/node.exe」。
+rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
-const nodeMB = statSync(nodeTarget).size / 1024 / 1024
-log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB，node.exe ${nodeMB.toFixed(1)} MB`)
+log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //

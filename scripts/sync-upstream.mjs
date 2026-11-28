@@ -47,14 +47,35 @@ const EXCLUDE_FILES = [
   'AGENTS.md' // 上游那份写的是内部协作规则（带内部仓名）；本仓自己维护一份
 ]
 
+// 本仓独有、上游从来没有的文件。它们不属于「上游删了」那一类，`--prune` 绝不能动：
+// 删掉 `scripts/lib/blockmap.mjs` 就产不出块表，删掉 `updater/manifest.rs` 直接编不过 ——
+// 自写的更新链有一半在这几个文件里，而同步只认上游的文件清单（缺了就当成多余）。
+const OWN_FILES = [
+  'scripts/lib/blockmap.mjs',
+  'scripts/lib/blockmap.d.mts',
+  'scripts/lib/latest-manifest.mjs',
+  'scripts/lib/latest-manifest.d.mts',
+  'scripts/sync-identity.mjs',
+  'src/tauri/nsis/utils.nsh',
+  'src/tauri/src/updater/manifest.rs',
+  'src/tauri/src/updater/diff.rs',
+  'src/tauri/src/updater/blockmap.rs',
+  'src/tauri/src/updater/blockmap_tests.rs',
+  'tests/blockmap/program.ts',
+  'tests/latest-manifest/program.ts'
+]
+// 同上，按目录：块表对拍的 fixture 是生成端与本仓共用的字节，不走上游。
+const OWN_PREFIXES = ['src/tauri/src/updater/testdata/']
+
 // 本仓独有：源树里有没有都不动，同步也不删。
-const KEEP_PREFIXES = ['site/', 'docs/', 'experiments/', 'scripts/probes/', 'patches/']
+const KEEP_PREFIXES = ['site/', 'docs/', 'experiments/', 'scripts/probes/', 'patches/', ...OWN_PREFIXES]
 const KEEP_FILES = [
   '.gitignore', // 本仓这份多两层守护（运行数据目录），合并而非覆盖
   '.github/workflows/ci.yml', // 两边同名，取并集，不整体覆盖
   // 本仓自有的门禁与同步工具：上游根本没有这两个文件，同步时不能被当成「上游已删」。
   'scripts/check-compliance.mjs',
-  'scripts/sync-upstream.mjs'
+  'scripts/sync-upstream.mjs',
+  ...OWN_FILES
 ]
 
 
@@ -125,6 +146,17 @@ const orphans = localFiles
   .filter((rel) => !matchesAny(rel, EXCLUDE_PREFIXES, EXCLUDE_FILES))
   .filter((rel) => !matchesAny(rel, KEEP_PREFIXES, KEEP_FILES))
   .filter((rel) => !sourceFiles.map(toPosix).includes(rel))
+
+// 自检：本仓保留的路径若**上游也有同名文件**，说明本仓在盖住上游的一份实现。
+// 不是错误（发布链本来就本仓独有），但每次同步都得看见它 —— 否则上游改了同一路径，
+// 本仓只会静默落后，而「静默」正是这套脚本要消灭的东西。
+const shadowed = [...KEEP_FILES].filter(
+  (rel) => !EXCLUDE_FILES.includes(rel) && sourceFiles.map(toPosix).includes(rel)
+)
+if (shadowed.length > 0) {
+  console.log('[sync] 本仓保留、上游同名被跳过（确认这些不该跟上游走）：')
+  for (const rel of shadowed) console.log(`  = ${rel}`)
+}
 
 console.log(`[sync] 源树 ${source}`)
 console.log(`[sync] 源跟踪 ${sourceFiles.length} ｜ 排除后铺入 ${incoming.length}`)

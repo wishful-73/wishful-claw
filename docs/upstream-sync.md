@@ -41,16 +41,23 @@ node scripts/sync-upstream.mjs --source <上游 checkout> --apply
   **补丁与清单不入库**，只在本机持有 —— 补丁是 diff，删掉一段代码就得把那段原文写进 diff，
   那等于把刚下架的实现又公开发布一次。规程和脚本入库，内容不入库。详见 [patches/README.md](../patches/README.md)。
 - 缺补丁时 `--apply` 会直接失败，不会静默退回上游原样 —— 这比报错严重得多。
+- **本仓自有文件已写进脚本的 `OWN_FILES` / `OWN_PREFIXES`**（自写更新链、块表与清单生成器、
+  同步与身份工具、块表对拍 fixture）。它们上游从来没有，缺了这一层，`--prune` 会把它们当
+  「上游已删」一并删掉 —— 删掉 `manifest.rs` 直接编不过，删掉 `blockmap.mjs` 就再也产不出
+  块表。**新增本仓自有文件时，记得同时补进这两张表**，否则下一次同步就是一个隱形地雷。
+- 同步开头会把「本仓保留、但上游也有同名」的路径列出来（`= 路径`）—— 那是提醒你：这一条
+  本仓在盖住上游的版本，如果上游真在改同一个文件，本仓会静默落后。见到不该出现的项就去核
+  一下两边 diff，别当它是噪声。
 
 ## 覆盖后必须恢复的清单
 
 | 项 | 位置 | 判据 |
 |---|---|---|
 | 产品名 / 可执行名 | `package.json`、`src/tauri/tauri.conf.json`、`src/tauri/Cargo.toml` | 构建产物的 exe 名与应用显示名 |
-| 版本号 | 同上 + `Cargo.lock` + 前端产物 | `node scripts/check-version.mjs` 全绿（五处一致） |
+| 版本号 | 同上 + `Cargo.lock` + 前端产物 + `src/tauri/nsis/installer.nsi` | `node scripts/check-version.mjs` 全绿（六处一致；安装器那处是差分留包的文件名，忘了改会让差分静默失效） |
 | 应用标识 / AUMID | `tauri.conf.json`、`ui-strings.nsh` | 任务栏分组、卸载项名称 |
 | 安装器品牌 | `src/tauri/nsis/**`、`branding/` | 安装器窗口标题、位图、注册表 Publisher |
-| 更新链 | `src/tauri/src/updater/**`、`scripts/lib/latest-manifest.mjs` | 清单是自产的 `latest.yml`，不依赖上游的更新组件 |
+| 更新链 | `src/tauri/src/updater/**`（`manifest.rs` / `diff.rs` / `blockmap.rs` 三份是本仓自有）、`scripts/lib/latest-manifest.mjs`、`scripts/lib/blockmap.mjs` | 清单是自产的 `latest.yml`，不依赖上游的更新组件；块表与清单同批产 |
 | 忽略规则 | `.gitignore` | `docs/plans/**`、`.wishful-*/`（本地临时工作区）不入库 |
 | 文档口径 | `docs/**` | 命令、体积、架构与实际一致 |
 
@@ -73,6 +80,9 @@ npm run ci:checks        # 含合规闸门、mojibake、模板一致性、脚本
 node scripts/check-version.mjs
 npm run build:tauri:bundle
 ```
+
+出包后确认 `release/` 里同时有三件：`WishfulClaw-<版本>-x64-setup.exe`、它自己的 `.blockmap`、
+`latest.yml`。块表缺了不报错，只是所有人退全量 —— 属于「错了也没人发现」那一类。
 
 然后真机走一遍安装器冒烟（**不是可选项**，覆盖最容易炸的就是这里）：
 

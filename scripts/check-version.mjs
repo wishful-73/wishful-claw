@@ -6,11 +6,13 @@
 //
 // 判据靠自觉就会漏，所以钉进 `npm test`：不一致直接红，不给人放过的机会。
 //
-// 四个来源：
+// 版本来源：
 //   1. package.json          —— renderer / 构建脚本读它
 //   2. src/tauri/tauri.conf.json —— 壳的 bundle 版本，装包名带它
 //   3. src/tauri/Cargo.toml   —— Rust crate 版本
 //   4. src/tauri/Cargo.lock   —— 锁文件里本包那一条（cargo 自动写，但要核）
+//   5. 前端产物             —— 编译后 bake 进去的版本（T-337）
+//   6. src/tauri/nsis/installer.nsi —— 安装器模板的 !define VERSION，差分留包名靠它
 //
 // 用法：node scripts/check-version.mjs
 import { readFileSync, readdirSync } from 'node:fs'
@@ -121,6 +123,30 @@ const sources = []
   }
 }
 
+// 6. NSIS 模板里的 !define VERSION
+//
+// 为什么要单列一条：安装器装成功后会把「自己」留一份给下一版做块级差分，
+// 文件名是 %USERPROFILE%\.wishful-claw\pending\setup-<VERSION>.exe，
+// 而客户端按 CARGO_PKG_VERSION 去找同一个名字。
+//
+// 模板里的 VERSION 是写死的，不随 tauri.conf.json 走（整份模板都是静态 !define，
+// 没有 handlebars 占位）。一旦忘了改，后果是差分永远拿不到旧包、安静地退回全量：
+// 不报错、不崩溃，只是流量单上看不出来。所以钉在这里。
+{
+  const raw = read('src/tauri/nsis/installer.nsi')
+  if (raw === null) {
+    sources.push({ file: 'src/tauri/nsis/installer.nsi', version: null, missing: true })
+  } else {
+    const ver = raw.match(/^!define\s+VERSION\s+"([^"]+)"/m)
+    const withBuild = raw.match(/^!define\s+VERSIONWITHBUILD\s+"([^"]+)"/m)
+    sources.push({ file: 'src/tauri/nsis/installer.nsi', version: ver ? ver[1] : null })
+    if (ver && withBuild && withBuild[1] !== `${ver[1]}.0`) {
+      console.error(`\nFAIL installer.nsi 的 VERSIONWITHBUILD "${withBuild[1]}" 应为 "${ver[1]}.0"`)
+      process.exit(1)
+    }
+  }
+}
+
 // 报告
 const present = sources.filter((s) => !s.missing)
 const missing = sources.filter((s) => s.missing)
@@ -145,7 +171,7 @@ if (withVersion.length !== present.length) {
 
 if (versions.length > 1) {
   console.error(`\nFAIL 版本号不一致：${versions.join(' / ')}`)
-  console.error('  五份必须一样。改了哪一处就五份一起改。')
+  console.error('  上面各处必须一样。改了哪一处就全部一起改。')
   console.error('  若只有「前端产物」对不上：版本号或源码改了但前端没重建，')
   console.error('  重跑 npm run build:tauri:bundle —— 不要用 --nsis-only，它跳过前端与 cargo。')
   process.exit(1)

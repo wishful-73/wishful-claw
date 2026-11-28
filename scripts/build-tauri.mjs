@@ -60,6 +60,7 @@
  * 那是几万个增量文件的产物堆，**不是**发布目录，别混。
  */
 
+import { renderBlockMap } from './lib/blockmap.mjs'
 import { installerDigest, renderLatestManifest } from './lib/latest-manifest.mjs'
 import { spawnSync } from 'node:child_process'
 import {
@@ -652,6 +653,20 @@ if (wantBundle) {
   if (notesName) collect(join(nsisDir, notesName), notesName)
   collect(manifestPath, 'latest.yml')
 
+  // ── 差分块表（S-364，刀 8）────────────────────────────────────────
+  //
+  // 产在安装器旁边：`<setup>.exe.blockmap`。客户端拿**已安装版本的原包**重算块，
+  // 只请求缺的那些，升级包从 37 MB 降到几 MB（实测：改 16 KiB 能复用 70% 以上）。
+  //
+  // 为什么每次都产：块表是对「下一个版本」的投资。不产的那一版，用户从它升级时
+  // 只能走全量——而且**当时不会有人发现**，因为降级是静默的。
+  const blockMapName = `${installerName}.blockmap`
+  const blockMapPath = join(nsisDir, blockMapName)
+  const blockMapBytes = renderBlockMap(readFileSync(join(nsisDir, installer)), installerName)
+  writeFileSync(blockMapPath, blockMapBytes)
+  log(`差分块表：${blockMapName}（${blockMapBytes.length} 字节）`)
+  collect(blockMapPath, blockMapName)
+
   // 清掉 release/ 里不属于本次构建的安装包（T-295）。
   //
   // 起因：改 `productName` 后 `release/` 里新旧两个包并存（`Wishful Claw_1.0.6...` 和
@@ -662,13 +677,13 @@ if (wantBundle) {
   // `wishful-claw.exe` / `worker/` / `sidecar/` / `es/` —— 那些是覆盖写，天然幂等，
   // 而且用户可能正开着。
   //
-  // `.blockmap` 是 1.x（electron-builder 时代）的差分块表。2.0 改全量更新后没有消费方
-  // （见 S-365），但**旧包本体删掉、块表却留着**正是这套清理最容易漏的形状：文件名
-  // 里带 `-setup.exe.`，`endsWith('.exe')` 匹配不上，于是 `release/` 里长期躺着两份
-  // 和任何安装包都对不上号的二进制，上传时又没人敢删。一并收进判据。
+  // `.blockmap` 从刀 8 起是**正式产物**（差分更新的输入）。所以它必须进白名单 ——
+  // 清理判据只认 `deliveredInstallers`（.exe 名单），块表不在此列就会被刚写出来的
+  // 那一份自己删掉。2026-11-28 实测撞到：日志是「清理旧产物：…-setup.exe.blockmap」，
+  // 而 `release/` 里最终没有块表，客户端于是永远静默退成全量。
   for (const f of readdirSync(RELEASE_DIR)) {
     if (!/[-_]setup\.exe(\.(sig|blockmap))?$/i.test(f)) continue
-    if (deliveredInstallers.includes(f)) continue
+    if (deliveredInstallers.includes(f) || f === blockMapName) continue
     rmSync(join(RELEASE_DIR, f), { force: true })
     log(`清理旧产物：${f}`)
   }

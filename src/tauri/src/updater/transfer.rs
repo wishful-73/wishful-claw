@@ -141,8 +141,46 @@ pub(super) fn start_download(app: &AppHandle) -> JsonValue {
     json!({ "success": true, "operationId": operation_id })
 }
 
-/// 真正的传输：边下边写盘边摘要，结束后核对 `sha512`。
+/// 下载入口：优先差分，任何一步不成立就退回全量。
+///
+/// **「差分失败」和「下载失败」是两件事**：前者静默退全量（用户只是多等一会儿），
+/// 后者才该报错。两者的边界就划在 [`diff_transfer`] 的返回值上。
 async fn transfer(
+    app: &AppHandle,
+    state: &std::sync::Arc<std::sync::Mutex<super::state::Inner>>,
+    release: &manifest::ReleaseManifest,
+    target: &Path,
+) -> Result<(), String> {
+    if let Some(old_package) = super::diff::installed_package(app) {
+        match super::diff::diff_transfer(app, state, release, target, &old_package).await {
+            Ok(()) => return Ok(()),
+            Err(reason) => {
+                // 差分会留下半截文件，退回全量前必须清掉：全量那条路是新开文件，
+                // 留着只会让后面的「大小不符」看起来像传输问题。
+                let _ = std::fs::remove_file(target);
+                {
+                    let mut guard = lock_arc(state);
+                    guard.transferred = None;
+                    guard.percent = None;
+                    guard.total = None;
+                    guard.bytes_per_second = None;
+                    guard.elapsed_ms = None;
+                }
+                // 降级对用户是静默的，但必须留一行痕迹 —— 否则「更新能用但不省流量」
+                // 这种状态永远不会有人发现，直到某一版升级把所有人都拖成全量。
+                crate::log::log_from(
+                    "updater",
+                    &format!("差分更新不可用，退回全量下载：{reason}"),
+                );
+            }
+        }
+    }
+
+    full_transfer(app, state, release, target).await
+}
+
+/// 全量下载：边下边写盘边摘要。
+async fn full_transfer(
     app: &AppHandle,
     state: &std::sync::Arc<std::sync::Mutex<super::state::Inner>>,
     release: &manifest::ReleaseManifest,
@@ -197,20 +235,39 @@ async fn transfer(
         hasher.update(&chunk);
 
         // 进度事件仍按 120ms 节流、percent 单调 —— 渲染层信任这份节流（见 `state`）。
-        let payload = {
-            let mut guard = lock_arc(state);
-            guard.on_chunk(chunk.len(), content_length)
-        };
-        if let Some(payload) = payload {
-            emit(app, "update:download-progress", payload);
-        }
+        emit_progress(app, state, chunk.len(), content_length);
     }
 
     file.flush()
         .map_err(|err| format!("写临时文件失败：{err}"))?;
     drop(file);
 
-    // 大小对不上先报大小：比「sha512 不一致」更能说明是传输被截断而不是内容有鬼。
+    verify_installer(target, release, hasher)
+}
+
+/// 进度事件。120ms 节流与 percent 单调在 `state::on_chunk` 里。
+pub(super) fn emit_progress(
+    app: &AppHandle,
+    state: &std::sync::Arc<std::sync::Mutex<super::state::Inner>>,
+    len: usize,
+    content_length: Option<u64>,
+) {
+    let payload = {
+        let mut guard = lock_arc(state);
+        guard.on_chunk(len, content_length)
+    };
+    if let Some(payload) = payload {
+        emit(app, "update:download-progress", payload);
+    }
+}
+
+/// 落盘后统一校验：大小先报（比「sha512 不符」更能说明是截断而不是内容有鬼），
+/// 再比摘要。全量与差分共用这一段，避免两条路各写一份、只修其中一条。
+pub(super) fn verify_installer(
+    target: &Path,
+    release: &manifest::ReleaseManifest,
+    hasher: Sha512,
+) -> Result<(), String> {
     if release.file.size > 0 {
         let actual = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
         if actual != release.file.size {

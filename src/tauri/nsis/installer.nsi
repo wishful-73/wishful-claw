@@ -725,6 +725,23 @@ Section Install
 SectionEnd
 
 Function .onInstSuccess
+  ; —— 差分更新留包 ——
+  ;
+  ; 把自己（这一版安装包）留一份，下一版更新时客户端拿它做块级复用。
+  ; 路径与文件名是客户端 `updater::transfer` 里写死的约定：
+  ;   %USERPROFILE%\.wishful-claw\pending\setup-<VERSION>.exe
+  ; 改一边必须改另一边，否则只是安静地退回全量 —— 编译不会报错。
+  ;
+  ; 用 ${VERSION} 而不是从 $EXEFILE 解析：文件名里带产品名和架构，
+  ; 解析出来的是 "WishfulClaw-2.0.7-x64-setup"，与二进制的 CARGO_PKG_VERSION 对不上。
+  ;
+  ; 只留当前这一版：上一版的包对「下一版」没有复用价值，留着只是占几十 MB。
+  CreateDirectory "$PROFILE\.wishful-claw\pending"
+  Delete "$PROFILE\.wishful-claw\pending\setup-*.exe"
+  ${If} ${FileExists} "$EXEPATH"
+    CopyFiles /SILENT "$EXEPATH" "$PROFILE\.wishful-claw\pending\setup-${VERSION}.exe"
+  ${EndIf}
+
   ; Check for `/R` flag only in silent and passive installers because
   ; GUI installer has a toggle for the user to (re)start the app
   ${If} $PassiveMode = 1
@@ -911,6 +928,10 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ; 差分留包（37 MB 安装包缓存）：纯缓存，删了只会让下一次升级走全量。
+    ; 只删 pending —— `$PROFILE\.wishful-claw` 下还有会话、配置与日志，
+    ; 不能整目录删（“删应用数据”这个勾选框本身该不该删它，另案讨论）。
+    RmDir /r "$PROFILE\.wishful-claw\pending"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

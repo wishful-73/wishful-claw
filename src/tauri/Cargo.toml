@@ -102,8 +102,8 @@ tauri-plugin-notification = "2"
 # 那个插件把三件事绑在一起：清单格式（`latest.json`）、签名体系（minisign）、
 # 下载与静默安装。本仓的清单要和官网下载目录共用一份 `latest.yml`，
 # 而安装器本身已经签过名 —— 为这两处不兼容换掉整条链路不划算。
-# 自己实现后新增的依赖需求也被现有箱子覆盖：`reqwest`（下载）、`sha2`（校验）、
-# `base64`（比对摘要）、`tokio`（异步）。
+# 自己实现后新增的依赖需求几乎都被现有箱子覆盖：`reqwest`（下载）、`sha2`（校验）、
+# `base64`（比对摘要）、`tokio`（异步）。唯一的例外是刀 8 的块表解压（见下）。
 # T-070：开机自启（`app:get/set-login-item-settings`）。Windows 上落到
 # `HKCU\...\CurrentVersion\Run`，值是 productName = "WishfulClaw"（T-294 去掉了
 # 空格），与正式版 "WishfulClaw" 分开。
@@ -123,6 +123,11 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # T-037：截图按**内容哈希**取名（对齐 `screenshot-dir.ts`），同一帧重复捕获落同一个文件。
 # 已在依赖树里（tauri-plugin-* 间接引入），加进来不多一个下载。
 sha2 = "0.10"
+# 刀 8：差分更新要读 `.blockmap` —— gzip 里的 JSON 块表。
+#
+# 只用到解压，用不着压缩；默认后端是 `miniz_oxide`（纯 Rust），
+# 不为一次 `gunzip` 把 C 工具链拖进交叉编译。
+flate2 = "1"
 # T-175：快捷启动的拼音匹配。
 #
 # 旧实现用的是 npm 的 `pinyin-pro`（`app-scan.ts:11`、`app-list.ts:11`），它给

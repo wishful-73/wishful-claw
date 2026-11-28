@@ -5532,6 +5532,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cron",
+ "flate2",
  "image",
  "notify",
  "pinyin",

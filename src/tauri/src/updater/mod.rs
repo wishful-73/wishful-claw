@@ -5,7 +5,7 @@
 //! | 环节 | 谁负责 |
 //! |---|---|
 //! | 查 `latest.yml`、比对版本 | [`manifest`] 解析 + [`check`] |
-//! | 下载、`sha512` 校验 | [`transfer::transfer`]（边下边摘要） |
+//! | 下载、`sha512` 校验 | [`transfer::transfer`]（边下边摘要；差分在 [`diff`]） |
 //! | 启动 NSIS 安装器、退出自身 | [`transfer`]（`/S /UPDATE /R`） |
 //! | 状态机、进度节流、事件广播 | [`state`] |
 //!
@@ -34,7 +34,9 @@
 //! | [`check`] | `update:check`、事件出口、endpoint 反推、清单错误翻译 |
 //! | [`transfer`] | `update:download` / `update:install` 两段生命周期 |
 
+mod blockmap;
 mod check;
+mod diff;
 mod manifest;
 mod state;
 mod transfer;

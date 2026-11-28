@@ -1,0 +1,23 @@
+{
+  "bytes": 262144,
+  "blocks": 12,
+  "sizesDigest": "9af60a222a1e932767e06ff7f936261a63d988d214895548eac37050462f7f78",
+  "checksumsDigest": "4c52be10c170fe1853bbd00d97920fadae57d0114dffbdea5e36e7235e218c1b",
+  "sizesSha256OfJson": "9af60a222a1e932767e06ff7f936261a63d988d214895548eac37050462f7f78",
+  "firstSizes": [
+    14919,
+    16694,
+    29515,
+    32768,
+    29589,
+    32768,
+    22793,
+    28236,
+    24520,
+    11063,
+    17511,
+    1768
+  ],
+  "lastSize": 1768,
+  "fixtureSha256": "536dbafcffddab8652f7da6884d2c957bc560df291e3038ea368709235f77e1d"
+}

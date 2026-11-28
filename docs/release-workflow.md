@@ -37,15 +37,26 @@
 
 **产品版本从 2.0.0 起走 `2.0.{N}`，Git tag 为 `v2.0.{N}`**。**2.0.0 是断代全量升级**（壳从 Electron 换成 Tauri 2，安装布局、AUMID、数据目录全面变），从 1.x 升上来的用户一律走「卸了重装」—— 不为 1.x 做增量升级路径。
 
-**收尾第一步就是把版本号升到 `2.0.{N}`，共 5 处**：
+**收尾第一步就是把版本号升到 `2.0.{N}`。一条命令改齐**：
+
+```bash
+npm run version:set -- 2.0.{N}
+```
+
+它按锚点改这六份文件：
 
 | 文件 | 位置 |
-|------|------|
+|---|---|
 | `package.json` | 顶层 `"version"` |
-| `package-lock.json` | 顶层 `"version"` **和** `packages[""].version`（两处，容易漏） |
-| `src/tauri/Cargo.toml` | `[package].version`（壳侧更新 UA 的版本号也取它） |
-| `src/tauri/tauri.conf.json` | 顶层 `"version"`（安装包文件名与安装目录都用它）；`npm run ci:checks` 里的 `check-nsis-template` 会把这三处对齐一遍 |
-| `README.md` | 版本徽章 |
+| `package-lock.json` | 顶层**和** `packages[""]`（两处，漏了 `npm ci` 会报版本不匹配） |
+| `src/tauri/tauri.conf.json` | 顶层 `"version"`（安装包文件名与安装目录都用它） |
+| `src/tauri/Cargo.toml` | `[package].version`（壳侧更新 UA 里的版本也取它） |
+| `src/tauri/Cargo.lock` | 本包那一条（cargo 顺手写，但要核） |
+| `src/tauri/nsis/installer.nsi` | `!define VERSION` + `VERSIONWITHBUILD`（差分留包的文件名就是这个版本） |
+
+**前端产物里 bake 的那一份不在表里** —— 它由构建生成：改完版本直接 `npm run build:tauri:bundle`，
+`node scripts/check-version.mjs` 会拿它和上面六份对齐，不一致就红。
+任一处找不到锚点，脚本**整批失败并指明是哪一处**，不留半改状态。
 
 另加 `docs/PROGRESS.md` 总览表格新增一行（见第五节）。
 

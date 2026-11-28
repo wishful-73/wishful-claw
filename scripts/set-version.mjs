@@ -49,6 +49,16 @@ const edits = [
     }
   },
   {
+    file: 'package-lock.json',
+    why: '锁文件两处（顶层 + packages[""]）；不改 npm ci 会报版本不匹配',
+    apply: (text) => {
+      const top = /(\{\s*"name": "wishful-claw",\s*"version": ")[^"]+(")/
+      const inner = /("packages": \{\s*"": \{\s*"name": "wishful-claw",\s*"version": ")[^"]+(")/
+      if (!top.test(text) || !inner.test(text)) return null
+      return text.replace(top, `$1${target}$2`).replace(inner, `$1${target}$2`)
+    }
+  },
+  {
     file: 'src/tauri/Cargo.toml',
     why: 'crate 版本；只动 [package] 段，别碰依赖',
     apply: (text) => {
@@ -109,5 +119,5 @@ if (failed.length > 0) {
   process.exit(1)
 }
 
-console.log(`\n[version] 五处真源已是 ${target}。还有第六处：前端产物里 bake 的版本是构建生成的。`)
+console.log(`\n[version] 真源已写成 ${target}。还有前端产物那一处：里面 bake 的版本是构建生成的。`)
 console.log('  下一步：npm run build:tauri:bundle && node scripts/check-version.mjs')

@@ -6,11 +6,14 @@
  * 装机版渠道能不能用，取决于两件事同时成立，而这两件事在 `cargo test` 里都测不到：
  *
  *   1. `sidecar/runtime.mjs` 被 `bundle.resources` 带进了 exe 旁边
- *   2. `sidecar/node.exe` 也在 —— **bundle 只能用 `node:` 内置模块，
+ *   2. 有可用的 node 解释器 —— **bundle 只能用 `node:` 内置模块，
  *      没有 node 解释器就是一堆死文本**
  *
- * 只用系统 PATH 里的 node 去测是测不出第 2 条的：那证明的是「开发机有 node」，
- * 不是「装到别人电脑上能跑」。所以这里**必须用包里那个 node.exe**。
+ * 只用系统 PATH 里的 node 去测是测不出运行时那一层的：那证明的是「开发机有 node」，
+ * 不是「装到别人电脑上能跑」。所以解释器按壳的同一条顺序找：
+ * `WISHFUL_CLAW_NODE` → 安装目录 `sidecar/node.exe`（T-526 之前的老布局）→ 系统 `node`。
+ * T-526 之后安装包里**不再背** node.exe（改为用到才下载到数据目录），
+ * 所以「包里没有 node.exe」不再算失败，只提示。
  *
  * 它做的事
  * --------
@@ -59,11 +62,15 @@ function check(name, ok, detail) {
 
 // ── 先确认包里的东西齐 ────────────────────────────────────────────────
 
-const nodeExe = join(exeDir, 'sidecar', 'node.exe')
 const entry = join(exeDir, 'sidecar', 'runtime.mjs')
+const packagedNode = join(exeDir, 'sidecar', 'node.exe')
+
+// T-526：解释器按壳的顺序找，包里没有就往下落，不再当硬前置。
+// 数据目录那份 runtime 由按需下载落地，探针不替它猜路径（需要时用 WISHFUL_CLAW_NODE 指定）。
+const nodeExe =
+  process.env.WISHFUL_CLAW_NODE?.trim() || (existsSync(packagedNode) ? packagedNode : 'node')
 
 for (const [label, path] of [
-  ['sidecar/node.exe', nodeExe],
   ['sidecar/runtime.mjs', entry],
   ['worker/wishful-work-worker.exe', join(exeDir, 'worker', 'wishful-work-worker.exe')]
 ]) {
@@ -73,6 +80,17 @@ if (failures > 0) {
   console.error('\n包里缺文件 —— 打包链路有问题，后面不用测了。')
   process.exit(1)
 }
+
+// 解释器是「有就行」，不是「包里必须有」：T-526 改成按需下载后安装包刻意不带它。
+check(
+  'node 解释器可用',
+  nodeExe === 'node' ? true : existsSync(nodeExe),
+  nodeExe === packagedNode
+    ? `包内 ${packagedNode}`
+    : nodeExe === 'node'
+      ? '包内无 node.exe（T-526 预期），落系统 PATH'
+      : `环境指定 ${nodeExe}`
+)
 
 // ── 起 sidecar（用包里那个 node.exe，不是系统 node）───────────────────
 

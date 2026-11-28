@@ -583,6 +583,13 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; T-526 刀 1：安装包不再内置 node.exe（87 MiB）。老安装目录里那一份要清掉，
+  ; 否则升级后它白白占着体积（新包不再覆盖它，也不会有人删它）。
+  ; 此处 App 已被 CheckIfAppIsRunning 收掉，sidecar 随主进程退出，文件不再被占用；
+  ; 万一还被占着，Delete 静默失败不阻断安装，下次升级再试。
+  ; 只认安装目录下这一处固定路径：不碰数据目录，也不碰 WISHFUL_CLAW_NODE 指向的文件。
+  Delete "$INSTDIR\sidecar\node.exe"
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -597,7 +604,7 @@ Section Install
     CreateDirectory "$INSTDIR\sidecar\node_modules\node-pty\lib"
     CreateDirectory "$INSTDIR\sidecar"
     File /a "/oname=es\es.exe" "D:\claw\wishful-work\src\tauri\..\..\resources\es\es.exe"
-    File /a "/oname=sidecar\node.exe" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node.exe"
+    ; T-526：原此处 File node.exe（87 MiB）已移除 —— 运行时改为「用到才取」，落数据目录。
     File /a "/oname=sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js"
     File /a "/oname=sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js.map" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js.map"
     File /a "/oname=sidecar\node_modules\node-pty\lib\eventEmitter2.js" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node_modules\node-pty\lib\eventEmitter2.js"

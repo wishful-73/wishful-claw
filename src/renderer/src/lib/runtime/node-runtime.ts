@@ -103,10 +103,17 @@ export async function refreshRuntimeNode(): Promise<RuntimeNodeStatus | null> {
   }
 }
 
-/** 一键准备。返回 `started=false` 表示已有任务在跑（不是错误）。 */
-export async function ensureRuntimeNode(version?: string): Promise<{ started: boolean; reason?: string }> {
+/** 一键准备 / 重装。返回 `started=false` 表示已有任务在跑（不是错误）。 */
+export async function ensureRuntimeNode(
+  version?: string,
+  options?: { force?: boolean }
+): Promise<{ started: boolean; reason?: string }> {
   try {
-    const raw = await ipcClient.invoke('runtime-node:ensure', version ? { version } : {})
+    const payload: Record<string, unknown> = {}
+    if (version) payload.version = version
+    // `force` 只在真要重装时带：壳侧拿它跳过「同版本直接交差」的早退。
+    if (options?.force === true) payload.force = true
+    const raw = await ipcClient.invoke('runtime-node:ensure', payload)
     await refreshRuntimeNode()
     if (typeof raw === 'object' && raw !== null) {
       const value = raw as Record<string, unknown>

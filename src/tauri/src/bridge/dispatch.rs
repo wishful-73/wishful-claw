@@ -75,6 +75,12 @@ pub(super) async fn dispatch(
             return Ok(json_to_mp(&state.sidecar.status_json().await));
         }
         "sidecar:status" => return Ok(json_to_mp(&state.sidecar.status_json().await)),
+        // T-526 刀 7：卸载运行时。先停 sidecar 再删 —— 与「更新」同一个理由，
+        // node.exe 被占着时 Windows 删不掉目录，用户会看到一句话不像的失败。
+        "runtime-node:remove" => {
+            state.sidecar.shutdown().await;
+            return crate::runtime_node::remove(&state.data_dir).map(|value| json_to_mp(&value));
+        }
         "sidecar:start" => {
             return match state.sidecar.ensure(Arc::clone(&state.worker)).await {
                 Ok(live) => Ok(json_to_mp(&json!({

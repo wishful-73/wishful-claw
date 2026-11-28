@@ -1414,7 +1414,19 @@
       "check": "Check for updates",
       "updating": "Updating…",
       "update": "Update to {{version}}",
-      "latest": "Already up to date."
+      "latest": "Already up to date.",
+      "location": "Install location",
+      "locationHint": "Fully contained in this folder — deleting it is the same as never installing. Your system node and installed plugins are untouched.",
+      "openFolder": "Open folder",
+      "maintenance": "Maintenance",
+      "maintenanceHint": "\"Reinstall\" repairs a runtime that was removed or truncated by cleanup tools; \"Uninstall\" only deletes the runtime — plugin and channel settings stay, and it will be prepared again when needed.",
+      "install": "Install",
+      "reinstall": "Reinstall",
+      "remove": "Uninstall",
+      "removing": "Uninstalling…",
+      "removeTitle": "Uninstall the Node runtime?",
+      "removeDesc": "Only the Node runtime in the data folder is deleted. Installed plugins and channel settings are kept; opening the plugin market or starting a channel will offer to prepare it again.",
+      "cancel": "Cancel"
     },
     "auxiliaryModels": {
       "title": "Auxiliary Request Models",

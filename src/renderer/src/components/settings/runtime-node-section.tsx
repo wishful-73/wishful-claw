@@ -1,17 +1,32 @@
 /*
- * 设置 → 运行与性能 → 「Node 运行时」段 —— T-526 刀 5。
+ * 设置 → 运行与性能 → 「Node 运行时」段 —— T-526 刀 5 / 刀 7。
  *
  * 为什么单独一个文件：`RuntimePanel.tsx` 本来已经贴着 500 行门禁（AGENTS.md §大文件拆分），
- * 这一段又是自带状态与三条通道的完整小功能，塞回去只会让它更接近必须拆的程度。
+ * 这一段又是自带状态与四条通道的完整小功能，塞回去只会让它更接近必须拆的程度。
  *
- * 三个动作分得很清：
+ * 动作分得很清：
  *   1. 显示当前版本（读壳侧 `runtime-node:status`，判据是解释器在位）；
  *   2. 检查更新（`runtime-node:check`，拿不到版本表时说「不知道」，不谎称「已是最新」）；
- *   3. 一键更新（**先停 sidecar** 再换目录，T-377 口径）。
+ *   3. 一键更新 / 重新安装（**先停 sidecar** 再换目录，T-377 口径）；
+ *   4. 卸载（`runtime-node:remove`，壳侧自己先停 sidecar 再删）。
+ *
+ * 为什么「重新安装」要单独一个按钮：运行时目录是用户可以手工删的，清理软件也会吞文件。
+ * 那时候 `status` 说「没装」、但残留目录还在，光点「更新」是够不着它的 ——
+ * 必须有一个「以当前版本为准，推倒重来」的动作。
  */
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@renderer/components/ui/alert-dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { ensureRuntimeNode, refreshRuntimeNode, useRuntimeNode } from '@renderer/lib/runtime/node-runtime'
 import { SettingRow, SettingsSection, SettingHint } from './settings-primitives'
@@ -29,7 +44,12 @@ export function RuntimeNodeSection(): React.JSX.Element {
   const runtime = useRuntimeNode()
   const [check, setCheck] = useState<RuntimeCheck | null>(null)
   const [checking, setChecking] = useState(false)
-  const [updating, setUpdating] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [removeOpen, setRemoveOpen] = useState(false)
+  /** 维护动作失败的原因。跟 `check.error` 分开：一个说「查不到新版本」，一个说「这次动作没成」。 */
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const installed = runtime?.installed === true
 
   const checkUpdate = async (): Promise<void> => {
     setChecking(true)
@@ -56,28 +76,55 @@ export function RuntimeNodeSection(): React.JSX.Element {
   }
 
   /**
-   * 更新：**先停 sidecar** 再换目录。
+   * 装 / 重装共用一条路：**先停 sidecar** 再换目录。
    *
    * node.exe 被占着的时候 Windows 上删不掉旧目录，换版本会直接失败 ——
    * 那看起来像磁盘问题，其实是顺序问题。停完不主动重启：下次要用时懒启动会自己拉起，
    * 现在拉起来只是白占 40–60 MB。
    */
-  const update = async (): Promise<void> => {
-    const target = check?.latestVersion
-    if (target === null || target === undefined) return
-    setUpdating(true)
+  const install = async (version: string | null, force: boolean): Promise<void> => {
+    setBusy(true)
+    setActionError(null)
     try {
       await ipcClient.invoke('sidecar:stop', {})
-      await ensureRuntimeNode(target)
+      await ensureRuntimeNode(version ?? undefined, force ? { force: true } : undefined)
       await refreshRuntimeNode()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
     } finally {
-      setUpdating(false)
+      setBusy(false)
       await checkUpdate()
     }
   }
 
-  const versionText = runtime?.installed
-    ? runtime.version
+  const removeRuntime = async (): Promise<void> => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      // 壳侧已经先停 sidecar 再删；这里不重复停 —— 一条通道一个责任人。
+      const raw = await ipcClient.invoke('runtime-node:remove', {})
+      if (typeof raw === 'object' && raw !== null) {
+        // 壳侧直接把新的 status 回来了，省一次往返。
+        await refreshRuntimeNode()
+      }
+      setCheck(null)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+      setRemoveOpen(false)
+    }
+  }
+
+  const openFolder = (): void => {
+    if (!runtime?.root) return
+    void ipcClient.invoke('shell:openPath', { path: runtime.root }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  const versionText = installed
+    ? runtime?.version || t('runtimePage.node.missing', { defaultValue: '未准备' })
     : t('runtimePage.node.missing', { defaultValue: '未准备' })
 
   return (
@@ -97,25 +144,106 @@ export function RuntimeNodeSection(): React.JSX.Element {
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm">{versionText}</span>
-          <Button size="sm" variant="outline" disabled={checking} onClick={() => void checkUpdate()}>
+          <Button size="sm" variant="outline" disabled={checking || busy} onClick={() => void checkUpdate()}>
             {checking
               ? t('runtimePage.node.checking', { defaultValue: '检查中…' })
               : t('runtimePage.node.check', { defaultValue: '检查更新' })}
           </Button>
-          {check?.hasUpdate === true ? (
-            <Button size="sm" disabled={updating} onClick={() => void update()}>
-              {updating
+          {check?.hasUpdate === true && check.latestVersion ? (
+            <Button size="sm" disabled={busy} onClick={() => void install(check.latestVersion, true)}>
+              {busy
                 ? t('runtimePage.node.updating', { defaultValue: '更新中…' })
-                : t('runtimePage.node.update', { defaultValue: `更新到 ${check.latestVersion}` })}
+                : t('runtimePage.node.update', {
+                    defaultValue: `更新到 ${check.latestVersion}`,
+                    version: check.latestVersion
+                  })}
             </Button>
           ) : null}
         </div>
       </SettingRow>
-      {check?.error ? (
+
+      {runtime?.root ? (
+        <SettingRow
+          label={t('runtimePage.node.location', { defaultValue: '安装位置' })}
+          description={t('runtimePage.node.locationHint', {
+            defaultValue: '只在这个目录里，删掉它就等于「没装过」；系统里的 node 和已装插件都不受影响。'
+          })}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="max-w-[22rem] truncate text-xs text-muted-foreground" title={runtime.root}>
+              {runtime.root}
+            </code>
+            <Button size="sm" variant="outline" onClick={openFolder}>
+              {t('runtimePage.node.openFolder', { defaultValue: '打开目录' })}
+            </Button>
+          </div>
+        </SettingRow>
+      ) : null}
+
+      <SettingRow
+        label={t('runtimePage.node.maintenance', { defaultValue: '维护' })}
+        description={t('runtimePage.node.maintenanceHint', {
+          defaultValue:
+            '「重新安装」用于修掉被清理软件吞掉或残缺的运行时；「卸载」只删这个运行时，插件与渠道的配置都留着，下次用到会重新准备。'
+        })}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void install(runtime?.version || null, true)}
+          >
+            {installed
+              ? t('runtimePage.node.reinstall', { defaultValue: '重新安装' })
+              : t('runtimePage.node.install', { defaultValue: '安装' })}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !installed}
+            onClick={() => setRemoveOpen(true)}
+          >
+            {t('runtimePage.node.remove', { defaultValue: '卸载' })}
+          </Button>
+        </div>
+      </SettingRow>
+
+      {actionError ? (
+        <SettingHint>
+          <span className="text-destructive">{actionError}</span>
+        </SettingHint>
+      ) : check?.error ? (
         <SettingHint>{check.error}</SettingHint>
       ) : check !== null && !check.hasUpdate ? (
         <SettingHint>{t('runtimePage.node.latest', { defaultValue: '已是最新版本。' })}</SettingHint>
       ) : null}
+
+      <AlertDialog open={removeOpen} onOpenChange={(value) => { if (!value) setRemoveOpen(false) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('runtimePage.node.removeTitle', { defaultValue: '卸载 Node 运行时？' })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('runtimePage.node.removeDesc', {
+                defaultValue:
+                  '只删数据目录里的 Node 运行时。已装的插件、渠道配置都不动；下次打开插件市场或启动渠道时会重新提示准备。'
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t('runtimePage.node.cancel', { defaultValue: '取消' })}
+            </AlertDialogCancel>
+            <AlertDialogAction onClick={() => void removeRuntime()}>
+              {busy
+                ? t('runtimePage.node.removing', { defaultValue: '卸载中…' })
+                : t('runtimePage.node.remove', { defaultValue: '卸载' })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </SettingsSection>
   )
 }

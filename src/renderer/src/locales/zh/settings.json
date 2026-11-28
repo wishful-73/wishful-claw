@@ -1569,7 +1569,19 @@
       "check": "检查更新",
       "updating": "更新中…",
       "update": "更新到 {{version}}",
-      "latest": "已是最新版本。"
+      "latest": "已是最新版本。",
+      "location": "安装位置",
+      "locationHint": "只在这个目录里，删掉它就等于「没装过」；系统里的 node 和已装插件都不受影响。",
+      "openFolder": "打开目录",
+      "maintenance": "维护",
+      "maintenanceHint": "「重新安装」用于修掉被清理软件吞掉或残缺的运行时；「卸载」只删这个运行时，插件与渠道的配置都留着，下次用到会重新准备。",
+      "install": "安装",
+      "reinstall": "重新安装",
+      "remove": "卸载",
+      "removing": "卸载中…",
+      "removeTitle": "卸载 Node 运行时？",
+      "removeDesc": "只删数据目录里的 Node 运行时。已装的插件、渠道配置都不动；下次打开插件市场或启动渠道时会重新提示准备。",
+      "cancel": "取消"
     },
     "auxiliaryModels": {
       "title": "辅助请求模型",

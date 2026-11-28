@@ -32,59 +32,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
 
 use crate::bridge::map_str;
-use crate::events::emit_to_renderer;
 use crate::http::build_client;
 use crate::node_fetch;
-
-/// 进度事件名。渲染层订阅 `runtime-node:progress`（见 `events.rs` 的命名规则，
-/// 这条不在 `MESSAGEPACK_EVENTS` 里，走裸 JSON）。
-const PROGRESS_EVENT: &str = "runtime-node:progress";
-
-/// 进度事件最小间隔。按块发会一秒上百条，渲染层光重渲染就把主线程压住。
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
+use crate::node_job::{self, Snapshot, PROGRESS_INTERVAL};
 
 /// 与 `node-runtime.ts` 的 `NODE_EXE_NAME` 同一口径。
 #[cfg(windows)]
 pub(crate) const NODE_EXE_NAME: &str = "node.exe";
 #[cfg(not(windows))]
 pub(crate) const NODE_EXE_NAME: &str = "node";
-
-/// 一次安装任务的快照。`running` 单独一位是因为「最近一次结果」要留着给
-/// 设置页/市场显示，而「能不能再点一次」只看它。
-#[derive(Clone)]
-struct Snapshot {
-    running: bool,
-    stage: &'static str,
-    version: String,
-    received: u64,
-    total: u64,
-    message: String,
-}
-
-impl Snapshot {
-    fn to_json(&self) -> JsonValue {
-        json!({
-            "running": self.running,
-            "stage": self.stage,
-            "version": self.version,
-            "received": self.received,
-            "total": self.total,
-            "message": self.message,
-        })
-    }
-}
-
-/// 进程级任务槽。**同时只允许一个**：两个任务写同一个 `<version>/` 目录会互相拆台。
-static JOB: Mutex<Option<Snapshot>> = Mutex::new(None);
-static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// 返回 `None` 表示不归本模块管。
 ///
@@ -101,6 +64,7 @@ pub async fn handle(
         "runtime-node:check" => Some(check(data_dir).await),
         "runtime-node:ensure" => Some(start(app, data_dir, args)),
         "runtime-node:cancel" => Some(Ok(cancel())),
+        "runtime-node:remove" => Some(remove(data_dir)),
         _ => None,
     }
 }
@@ -127,7 +91,7 @@ fn status(data_dir: &Path) -> JsonValue {
         "version": if installed { version } else { String::new() },
         "exe": exe.filter(|_| installed).map(|p| p.to_string_lossy().into_owned()),
         "root": root.to_string_lossy(),
-        "job": job_json(),
+        "job": node_job::job_json(),
     })
 }
 
@@ -172,15 +136,6 @@ async fn check(data_dir: &Path) -> Result<JsonValue, String> {
     }
 }
 
-fn job_json() -> JsonValue {
-    match JOB.lock() {
-        Ok(guard) => guard
-            .as_ref()
-            .map(|snapshot| snapshot.to_json())
-            .unwrap_or(JsonValue::Null),
-        Err(_) => JsonValue::Null,
-    }
-}
 
 // ─────────────────────────── 通道 ───────────────────────────
 
@@ -188,16 +143,18 @@ fn start(app: &tauri::AppHandle, data_dir: &Path, args: &MpValue) -> Result<Json
     let wanted = map_str(args, "version")
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
+    // T-526 刀 7：「重新安装」用。不设它的话同版本直接早退，修不了「exe 被吞掉」的盘。
+    let force = arg_bool(args, "force");
 
     {
-        let mut guard = JOB
+        let mut guard = node_job::JOB
             .lock()
             .map_err(|_| "运行时任务状态被占用，换一次再试".to_string())?;
         if guard.as_ref().map(|s| s.running).unwrap_or(false) {
             let current = guard.as_ref().map(|s| s.to_json()).unwrap_or(JsonValue::Null);
             return Ok(json!({ "started": false, "reason": "busy", "job": current }));
         }
-        CANCEL.store(false, Ordering::SeqCst);
+        node_job::CANCEL.store(false, Ordering::SeqCst);
         *guard = Some(Snapshot {
             running: true,
             stage: "resolving",
@@ -210,29 +167,29 @@ fn start(app: &tauri::AppHandle, data_dir: &Path, args: &MpValue) -> Result<Json
 
     let app = app.clone();
     let data_dir = data_dir.to_path_buf();
-    emit(&app, "resolving", "", 0, 0, "");
+    node_job::set_stage(&app, "resolving", "", 0, 0, "");
     tauri::async_runtime::spawn(async move {
-        run_job(app, data_dir, wanted).await;
+        run_job(app, data_dir, wanted, force).await;
     });
 
-    Ok(json!({ "started": true, "job": job_json() }))
+    Ok(json!({ "started": true, "job": node_job::job_json() }))
 }
 
 fn cancel() -> JsonValue {
-    let running = JOB
+    let running = node_job::JOB
         .lock()
         .map(|g| g.as_ref().map(|s| s.running).unwrap_or(false))
         .unwrap_or(false);
     if running {
-        CANCEL.store(true, Ordering::SeqCst);
+        node_job::CANCEL.store(true, Ordering::SeqCst);
     }
-    json!({ "cancelling": running, "job": job_json() })
+    json!({ "cancelling": running, "job": node_job::job_json() })
 }
 
-async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String>) {
-    match install(&app, &data_dir, wanted).await {
+async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String>, force: bool) {
+    match install(&app, &data_dir, wanted, force).await {
         Ok((version, sha)) => {
-            finish(
+            node_job::finish(
                 &app,
                 Snapshot {
                     running: false,
@@ -250,7 +207,7 @@ async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String
             ));
         }
         Err(err) if err == node_fetch::CANCELLED => {
-            finish(
+            node_job::finish(
                 &app,
                 Snapshot {
                     running: false,
@@ -265,7 +222,7 @@ async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String
             crate::worker::log_line("node 运行时下载已取消");
         }
         Err(err) => {
-            finish(
+            node_job::finish(
                 &app,
                 Snapshot {
                     running: false,
@@ -282,19 +239,6 @@ async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String
     }
 }
 
-async fn finish(app: &tauri::AppHandle, snapshot: Snapshot) {
-    let stage = snapshot.stage;
-    let version = snapshot.version.clone();
-    let message = snapshot.message.clone();
-    let payload = snapshot.to_json();
-    if let Ok(mut guard) = JOB.lock() {
-        *guard = Some(snapshot);
-    }
-    emit(app, stage, &version, 0, 0, &message);
-    // 终止态再单独发一条事件：渲染层等的是「结束了」，进度事件可能被节流吞掉最后一条。
-    emit_to_renderer(app, "runtime-node:state", payload);
-}
-
 // ─────────────────────────── 主流程 ───────────────────────────
 
 /// 成功时返回 `(版本, zip 的 sha256)`。
@@ -302,17 +246,20 @@ async fn install(
     app: &tauri::AppHandle,
     data_dir: &Path,
     wanted: Option<String>,
+    force: bool,
 ) -> Result<(String, String), String> {
     let root = runtime_node_root(data_dir);
     fs::create_dir_all(&root)
         .map_err(|err| format!("创建运行时目录失败（{}）：{err}", root.display()))?;
 
-    // 0. 已经有可用运行时、且没点名要别的版本 → 直接交差。
-    if let Some(record) = read_record(&root) {
-        let exe = root.join(&record.version).join(NODE_EXE_NAME);
-        let same = wanted.as_deref().map(|w| w == record.version).unwrap_or(true);
-        if same && exe.is_file() {
-            return Ok((record.version, String::new()));
+    // 0. 已经有可用运行时、且没点名要别的版本、也不是「重新安装」→ 直接交差。
+    if !force {
+        if let Some(record) = read_record(&root) {
+            let exe = root.join(&record.version).join(NODE_EXE_NAME);
+            let same = wanted.as_deref().map(|w| w == record.version).unwrap_or(true);
+            if same && exe.is_file() {
+                return Ok((record.version, String::new()));
+            }
         }
     }
 
@@ -323,15 +270,15 @@ async fn install(
         Some(v) => v,
         None => node_fetch::resolve_lts(&client).await?,
     };
-    set_stage(app, "resolving", &version, 0, 0, "");
+    node_job::set_stage(app, "resolving", &version, 0, 0, "");
 
     let arch = node_fetch::platform_arch()?;
     let zip_name = format!("node-{version}-{arch}.zip");
-    check_cancel()?;
+    node_job::check_cancel()?;
 
     // 2. 哈希：先拿到官方清单，再下包 —— 顺序反了就只能「下完再决定信不信」。
     let expected = node_fetch::fetch_sha256(&client, &version, &zip_name).await?;
-    check_cancel()?;
+    node_job::check_cancel()?;
 
     // 3. 下载（边下边算，落 pun .part）。
     let download_dir = root.join(".download");
@@ -349,10 +296,10 @@ async fn install(
         |received, total| {
             if received == 0 || last_emit.elapsed() >= PROGRESS_INTERVAL {
                 last_emit = Instant::now();
-                set_stage(app, "downloading", &version, received, total, "");
+                node_job::set_stage(app, "downloading", &version, received, total, "");
             }
         },
-        || CANCEL.load(Ordering::SeqCst),
+        || node_job::CANCEL.load(Ordering::SeqCst),
     )
     .await?;
     if actual != expected {
@@ -364,8 +311,8 @@ async fn install(
 
     // 4. 解压：先落到临时目录，成功后再整体换名。
     //    直接解到 `<version>/` 的话，中途失败会留下一个「看起来装好了」的目录。
-    check_cancel()?;
-    set_stage(app, "extracting", &version, 0, 0, "");
+    node_job::check_cancel()?;
+    node_job::set_stage(app, "extracting", &version, 0, 0, "");
     let staging = root.join(format!(".staging-{version}"));
     if staging.exists() {
         let _ = fs::remove_dir_all(&staging);
@@ -375,7 +322,7 @@ async fn install(
     tauri::async_runtime::spawn_blocking(move || node_fetch::extract(&zip_path, &staging_for_task))
         .await
         .map_err(|err| format!("解压任务异常：{err}"))??;
-    check_cancel()?;
+    node_job::check_cancel()?;
 
     let target = root.join(&version);
     if target.exists() {
@@ -420,56 +367,47 @@ async fn install(
 }
 
 
+/// 卸载运行时（T-526 刀 7）。
+///
+/// 只动数据目录下的 `runtime/node`：不碰系统 node，不碰已装插件。
+/// **删之前必须先停 sidecar** —— 那是调用方（`dispatch::runtime-node:remove`）的责任，
+/// 这里只管「确实没任务在跑」这一条，免得把别人正在写的目录拆掉。
+pub(crate) fn remove(data_dir: &Path) -> Result<JsonValue, String> {
+    let running = node_job::JOB
+        .lock()
+        .map(|guard| guard.as_ref().map(|s| s.running).unwrap_or(false))
+        .unwrap_or(false);
+    if running {
+        return Err("运行时正在安装，等它结束或取消后再卸载".to_string());
+    }
+    let root = runtime_node_root(data_dir);
+    if root.exists() {
+        fs::remove_dir_all(&root).map_err(|err| {
+            format!(
+                "删不掉运行时目录（{}）：{err}。多半是它正被使用，重启应用后再试。",
+                root.display()
+            )
+        })?;
+    }
+    // 任务槽里上一次的结果（done / error）跟着清掉，否则界面会“卸了还报旧版本”。
+    if let Ok(mut guard) = node_job::JOB.lock() {
+        *guard = None;
+    }
+    Ok(status(data_dir))
+}
+
+/// 从 messagepack 参数里读一个布尔。非布尔（含字符串 `"true"`）一律当假 ——
+/// 渲染层来的值当不可信，跟 `file_search` 里 `reveal` 同一口径。
+fn arg_bool(args: &MpValue, key: &str) -> bool {
+    let MpValue::Map(entries) = args else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|(k, v)| k.as_str() == Some(key) && v.as_bool().unwrap_or(false))
+}
+
 // ─────────────────────────── 小工具 ───────────────────────────
-
-fn check_cancel() -> Result<(), String> {
-    if CANCEL.load(Ordering::SeqCst) {
-        Err(node_fetch::CANCELLED.to_string())
-    } else {
-        Ok(())
-    }
-}
-
-fn set_stage(
-    app: &tauri::AppHandle,
-    stage: &'static str,
-    version: &str,
-    received: u64,
-    total: u64,
-    message: &str,
-) {
-    if let Ok(mut guard) = JOB.lock() {
-        if let Some(snapshot) = guard.as_mut() {
-            snapshot.stage = stage;
-            snapshot.version = version.to_string();
-            snapshot.received = received;
-            snapshot.total = total;
-            snapshot.message = message.to_string();
-        }
-    }
-    emit(app, stage, version, received, total, message);
-}
-
-fn emit(
-    app: &tauri::AppHandle,
-    stage: &str,
-    version: &str,
-    received: u64,
-    total: u64,
-    message: &str,
-) {
-    emit_to_renderer(
-        app,
-        PROGRESS_EVENT,
-        json!({
-            "stage": stage,
-            "version": version,
-            "received": received,
-            "total": total,
-            "message": message,
-        }),
-    );
-}
 
 #[cfg(test)]
 mod tests {

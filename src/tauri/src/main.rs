@@ -63,6 +63,7 @@ mod reverse;
 // T-526：Node 运行时按需下载（下载 / 校验 / 解压）。必须在 `mod sidecar` 之前被
 // 声明？不 —— Rust 的模块声明顺序不影响解析，这里按字母序放。
 mod node_fetch;
+mod node_job;
 mod runtime_node;
 mod shim;
 mod shortcut_hook;

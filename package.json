@@ -11,6 +11,7 @@
     "check:file-size:list": "node scripts/check-file-size.mjs --list",
     "check:provider-parity": "node scripts/check-provider-parity.mjs",
     "check:script-tracking": "node scripts/check-script-tracking.mjs",
+    "version:set": "node scripts/set-version.mjs",
     "dev:full": "node scripts/dev-tauri.mjs",
     "dev:stop": "node scripts/stop-dev.mjs",
     "build:tauri": "node scripts/build-tauri.mjs",

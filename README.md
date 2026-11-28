@@ -128,10 +128,10 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 
 ## 🛠️ 二次开发
 
-架构（Tauri 2 + Rust 壳、React/TS 前端、.NET Worker、Node Sidecar）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
+架构（Tauri 2 + Rust 壳、React/TS 前端、.NET Worker、Node Sidecar）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；打包细节见 **[构建与打包](docs/build-guide.md)**，发版见 **[发布流程](docs/release-workflow.md)**，协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
 
-> 2.0 把桌面壳从 Electron 换成了 Tauri（Rust），安装器也重画了；`docs/` 里还有部分章节停留在 1.x 口径，
-> 以代码为准，发现对不上的地方欢迎提 issue。
+> 2.0 把桌面壳从 Electron 换成了 Tauri（Rust），安装器也重画了，包体积从 480 MB 降到 37 MB。
+> 功能与架构的演进发生在内部主线上，本仓按版本同步并做公开面改造 —— 规则见 **[基线同步](docs/upstream-sync.md)**。
 
 ## 📜 License
 

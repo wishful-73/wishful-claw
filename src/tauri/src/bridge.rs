@@ -164,7 +164,8 @@ pub(crate) use external::open_path_value;
 pub(crate) use provider_store::read_provider_store;
 // T-356：签到调度器要按 provider id 定位单个文件并只 patch `oauth`，
 // 不能走 `write_provider_store`（那是整库重写，会跟渲染层抢写）。
-pub(crate) use provider_store::{provider_file, read_provider_file};
+// 这两个函数只在 `provider_store` 内部按需使用，不经 `bridge` 再导出 —— 早先那条
+// `pub(crate) use` 已无消费方，留着只会带一条 unused import 告警。
 pub(crate) use settings_store::read_settings_map;
 pub(crate) use value::{map_get, map_str};
 pub(crate) use worker_call::call_worker_public;

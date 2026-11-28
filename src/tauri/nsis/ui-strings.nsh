@@ -37,3 +37,6 @@ LangString INSTALLER_EXTRACT_COLLAPSE ${LANG_SIMPCHINESE} "隐藏详情"
 LangString INSTALLER_EXTRACT_SAVED ${LANG_SIMPCHINESE} "完整错误报告已保存到 %s"
 LangString INSTALLER_EXTRACT_UNSAVED ${LANG_SIMPCHINESE} "无法保存完整错误报告，请使用“复制错误信息”保留。"
 LangString INSTALLER_EXTRACT_COPIED ${LANG_SIMPCHINESE} "错误信息已复制到剪贴板。"
+; S-372：卸载页的勾选框不能只写「应用数据」—— Windows 语境里这四个字就是「删干净」，
+; 而这里删的会话、配置与 API 凭据不可恢复，必须写在框上。文案长度受 400（×DPI）宽度约束。
+LangString INSTALLER_DELETE_APP_DATA ${LANG_SIMPCHINESE} "同时删除应用数据（会话、配置与凭据，不可恢复）"

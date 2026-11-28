@@ -31,7 +31,6 @@
 //! 取消时删掉 `.part`，不留半截文件骗下一次「已下载」。
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -39,22 +38,11 @@ use std::time::{Duration, Instant};
 
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
-use sha2::{Digest, Sha256};
 
 use crate::bridge::map_str;
 use crate::events::emit_to_renderer;
 use crate::http::build_client;
-
-/// LTS 版本表。取其中第一个 `lts != false` 的条目 —— nodejs.org 按版本倒序排，
-/// 所以「第一个 LTS」就是当前最新 LTS。
-const NODE_INDEX_URL: &str = "https://nodejs.org/dist/index.json";
-/// 发行包根：`<DIST>/<version>/<file>`。
-const NODE_DIST_BASE: &str = "https://nodejs.org/dist";
-
-/// 元数据请求超时。index.json ≈ 100 KB、SHASUMS256.txt ≈ 10 KB。
-const META_TIMEOUT: Duration = Duration::from_secs(30);
-/// 整包下载的超时。87 MiB 的包在慢网上要几分钟，给足；这是个「卡死兜底」，不是预期耗时。
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+use crate::node_fetch;
 
 /// 进度事件名。渲染层订阅 `runtime-node:progress`（见 `events.rs` 的命名规则，
 /// 这条不在 `MESSAGEPACK_EVENTS` 里，走裸 JSON）。
@@ -62,10 +50,6 @@ const PROGRESS_EVENT: &str = "runtime-node:progress";
 
 /// 进度事件最小间隔。按块发会一秒上百条，渲染层光重渲染就把主线程压住。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
-
-/// 取消的哨兵值。用字符串而不是 `enum`：`Err(String)` 是这套 dispatch 的统一错误形状，
-/// 为了一个分支把整条错误链换型不值当。
-const CANCELLED: &str = "__runtime_node_cancelled__";
 
 /// 与 `node-runtime.ts` 的 `NODE_EXE_NAME` 同一口径。
 #[cfg(windows)]
@@ -123,29 +107,9 @@ pub async fn handle(
 
 // ─────────────────────────── 磁盘布局 ───────────────────────────
 
-/// `<数据目录>/runtime/node`。
-pub(crate) fn runtime_node_root(data_dir: &Path) -> PathBuf {
-    data_dir.join("runtime").join("node")
-}
+pub(crate) use crate::node_fetch::runtime_node_root;
 
-fn record_path(root: &Path) -> PathBuf {
-    root.join("current.json")
-}
-
-/// `current.json` 里我们认的字段。多写的忽略，缺 `version` 视为没有记录。
-struct Record {
-    version: String,
-}
-
-fn read_record(root: &Path) -> Option<Record> {
-    let raw = fs::read_to_string(record_path(root)).ok()?;
-    let parsed: JsonValue = serde_json::from_str(&raw).ok()?;
-    let version = parsed.get("version")?.as_str()?.trim().to_string();
-    if version.is_empty() {
-        return None;
-    }
-    Some(Record { version })
-}
+use crate::node_fetch::read_record;
 
 fn status(data_dir: &Path) -> JsonValue {
     let root = runtime_node_root(data_dir);
@@ -189,7 +153,7 @@ async fn check(data_dir: &Path) -> Result<JsonValue, String> {
         }
     };
 
-    match resolve_lts(&client).await {
+    match node_fetch::resolve_lts(&client).await {
         Ok(latest) => {
             let has_update = installed.as_deref().map(|v| v != latest).unwrap_or(false);
             Ok(json!({
@@ -285,7 +249,7 @@ async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String
                 &sha[..sha.len().min(12)]
             ));
         }
-        Err(err) if err == CANCELLED => {
+        Err(err) if err == node_fetch::CANCELLED => {
             finish(
                 &app,
                 Snapshot {
@@ -357,16 +321,16 @@ async fn install(
     // 1. 版本：没点名就取最新 LTS。
     let version = match wanted {
         Some(v) => v,
-        None => resolve_lts(&client).await?,
+        None => node_fetch::resolve_lts(&client).await?,
     };
     set_stage(app, "resolving", &version, 0, 0, "");
 
-    let arch = platform_arch()?;
+    let arch = node_fetch::platform_arch()?;
     let zip_name = format!("node-{version}-{arch}.zip");
     check_cancel()?;
 
     // 2. 哈希：先拿到官方清单，再下包 —— 顺序反了就只能「下完再决定信不信」。
-    let expected = fetch_sha256(&client, &version, &zip_name).await?;
+    let expected = node_fetch::fetch_sha256(&client, &version, &zip_name).await?;
     check_cancel()?;
 
     // 3. 下载（边下边算，落 pun .part）。
@@ -374,7 +338,23 @@ async fn install(
     fs::create_dir_all(&download_dir)
         .map_err(|err| format!("创建下载目录失败（{}）：{err}", download_dir.display()))?;
     let part = download_dir.join(format!("{zip_name}.part"));
-    let actual = download(app, &client, &version, &zip_name, &part).await?;
+    // 进度节流放在这里而不是下载器内部：下载器只管「搬字节」，
+    // 多久刷一次界面是编排层的事（PROGRESS_INTERVAL）。
+    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+    let actual = node_fetch::download(
+        &client,
+        &version,
+        &zip_name,
+        &part,
+        |received, total| {
+            if received == 0 || last_emit.elapsed() >= PROGRESS_INTERVAL {
+                last_emit = Instant::now();
+                set_stage(app, "downloading", &version, received, total, "");
+            }
+        },
+        || CANCEL.load(Ordering::SeqCst),
+    )
+    .await?;
     if actual != expected {
         let _ = fs::remove_file(&part);
         return Err(format!(
@@ -392,7 +372,7 @@ async fn install(
     }
     let zip_path = part.clone();
     let staging_for_task = staging.clone();
-    tauri::async_runtime::spawn_blocking(move || extract(&zip_path, &staging_for_task))
+    tauri::async_runtime::spawn_blocking(move || node_fetch::extract(&zip_path, &staging_for_task))
         .await
         .map_err(|err| format!("解压任务异常：{err}"))??;
     check_cancel()?;
@@ -428,7 +408,7 @@ async fn install(
         "sha256": actual,
     });
     fs::write(
-        record_path(&root),
+        node_fetch::record_path(&root),
         serde_json::to_string_pretty(&record).unwrap_or_else(|_| record.to_string()),
     )
     .map_err(|err| format!("写版本记录失败：{err}"))?;
@@ -439,193 +419,12 @@ async fn install(
     Ok((version, actual))
 }
 
-/// 取最新 LTS 的版本号。
-async fn resolve_lts(client: &reqwest::Client) -> Result<String, String> {
-    let text = get_text(client, NODE_INDEX_URL).await?;
-    let list: Vec<JsonValue> =
-        serde_json::from_str(&text).map_err(|err| format!("版本列表解析失败：{err}"))?;
-    pick_lts(&list).ok_or_else(|| "官方版本列表里没有找到 LTS 条目".to_string())
-}
-
-/// 从 `index.json` 里挑最新 LTS。抽成纯函数是为了单测能喂假数据。
-fn pick_lts(list: &[JsonValue]) -> Option<String> {
-    list.iter().find_map(|entry| {
-        // `lts` 是代号字符串（`"Krypton"`）或 `false`。非字符串一律不算 LTS。
-        entry.get("lts")?.as_str()?;
-        let version = entry.get("version")?.as_str()?.trim();
-        if version.is_empty() {
-            None
-        } else {
-            Some(version.to_string())
-        }
-    })
-}
-
-/// 从 `SHASUMS256.txt` 里取目标文件的 sha256（小写十六进制）。
-fn parse_shasums(text: &str, file: &str) -> Option<String> {
-    for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        let hash = parts.next()?;
-        let name = parts.next().unwrap_or("");
-        // 官方清单里部分文件带 `*` 前缀（二进制模式标记），这里一并容忍。
-        let name = name.trim_start_matches('*');
-        if name == file && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Some(hash.to_ascii_lowercase());
-        }
-    }
-    None
-}
-
-async fn fetch_sha256(
-    client: &reqwest::Client,
-    version: &str,
-    file: &str,
-) -> Result<String, String> {
-    let url = format!("{NODE_DIST_BASE}/{version}/SHASUMS256.txt");
-    let text = get_text(client, &url).await?;
-    parse_shasums(&text, file)
-        .ok_or_else(|| format!("官方清单里没有 {file}（{url}），这个版本可能没有 Windows 包"))
-}
-
-async fn get_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
-    let response = client
-        .get(url)
-        .timeout(META_TIMEOUT)
-        .send()
-        .await
-        .map_err(|err| format!("请求 {url} 失败：{err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("请求 {url} 返回 HTTP {}", response.status()));
-    }
-    response
-        .text()
-        .await
-        .map_err(|err| format!("读取 {url} 响应失败：{err}"))
-}
-
-/// 下载到 `.part`，返回实际算出来的 sha256。取消时删文件并返回 `CANCELLED`。
-async fn download(
-    app: &tauri::AppHandle,
-    client: &reqwest::Client,
-    version: &str,
-    file: &str,
-    part: &Path,
-) -> Result<String, String> {
-    let url = format!("{NODE_DIST_BASE}/{version}/{file}");
-    let mut response = client
-        .get(&url)
-        .timeout(DOWNLOAD_TIMEOUT)
-        .send()
-        .await
-        .map_err(|err| format!("下载 {url} 失败：{err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载 {url} 返回 HTTP {}", response.status()));
-    }
-
-    let total = response.content_length().unwrap_or(0);
-    let mut file_handle =
-        fs::File::create(part).map_err(|err| format!("创建 {} 失败：{err}", part.display()))?;
-    let mut hasher = Sha256::new();
-    let mut received: u64 = 0;
-    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
-    set_stage(app, "downloading", version, 0, total, "");
-
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| format!("下载中断：{err}"))?
-    {
-        if CANCEL.load(Ordering::SeqCst) {
-            drop(file_handle);
-            let _ = fs::remove_file(part);
-            return Err(CANCELLED.to_string());
-        }
-        hasher.update(&chunk);
-        file_handle
-            .write_all(&chunk)
-            .map_err(|err| format!("写 {} 失败：{err}", part.display()))?;
-        received += chunk.len() as u64;
-        if last_emit.elapsed() >= PROGRESS_INTERVAL {
-            last_emit = Instant::now();
-            set_stage(app, "downloading", version, received, total, "");
-        }
-    }
-
-    file_handle
-        .flush()
-        .map_err(|err| format!("写 {} 失败：{err}", part.display()))?;
-    drop(file_handle);
-
-    set_stage(app, "verifying", version, received, total, "");
-    Ok(hex_lower(&hasher.finalize()))
-}
-
-/// 纯函数解压：把 zip 里的内容剥掉第一层目录后落到 `dest`。
-///
-/// node 官方 zip 的结构固定是 `node-vX.Y.Z-win-x64/...`，所以「剥第一层」等价于
-/// 「把那个根目录当成安装目录」。`enclosed_name()` 负责挡 `..\` 穿越。
-fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
-    let file =
-        fs::File::open(zip_path).map_err(|err| format!("打开 {} 失败：{err}", zip_path.display()))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|err| format!("zip 解析失败：{err}"))?;
-    fs::create_dir_all(dest).map_err(|err| format!("创建 {} 失败：{err}", dest.display()))?;
-
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|err| format!("读 zip 第 {index} 项失败：{err}"))?;
-        let Some(path) = entry.enclosed_name() else {
-            // 绝对路径或带 `..` 的条目：静默跳过，不报错 —— 报错会让一次
-            // 「有个奇怪条目」的包整个装不上，而跳过它是安全的。
-            continue;
-        };
-        let relative: PathBuf = path.components().skip(1).collect();
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-        let out_path = dest.join(&relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path)
-                .map_err(|err| format!("创建 {} 失败：{err}", out_path.display()))?;
-            continue;
-        }
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("创建 {} 失败：{err}", parent.display()))?;
-        }
-        let mut out = fs::File::create(&out_path)
-            .map_err(|err| format!("创建 {} 失败：{err}", out_path.display()))?;
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|err| format!("写 {} 失败：{err}", out_path.display()))?;
-    }
-    Ok(())
-}
 
 // ─────────────────────────── 小工具 ───────────────────────────
 
-fn platform_arch() -> Result<&'static str, String> {
-    // 只覆盖官方有 Windows 预编译包的两个架构。别的平台壳本来就不发布。
-    if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-        return Ok("win-arm64");
-    }
-    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        return Ok("win-x64");
-    }
-    Err("当前平台没有官方 Node 预编译包".to_string())
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
 fn check_cancel() -> Result<(), String> {
     if CANCEL.load(Ordering::SeqCst) {
-        Err(CANCELLED.to_string())
+        Err(node_fetch::CANCELLED.to_string())
     } else {
         Ok(())
     }
@@ -674,53 +473,10 @@ fn emit(
 
 #[cfg(test)]
 mod tests {
+    // 排一下：本文件现在只剩下「状态快照 / 通道」两件事，单测也就这一条 ——
+    // 路径契约的测已经跟着 `runtime_node_root` 搬到 `node_fetch.rs` 了。
+    #[allow(unused_imports)]
     use super::*;
-
-    #[test]
-    fn pick_lts_skips_current_and_takes_first_lts() {
-        let list = vec![
-            json!({ "version": "v26.0.0", "lts": false }),
-            json!({ "version": "v25.9.0", "lts": false }),
-            json!({ "version": "v24.15.0", "lts": "Krypton" }),
-            json!({ "version": "v22.21.0", "lts": "Jod" }),
-        ];
-        assert_eq!(pick_lts(&list).as_deref(), Some("v24.15.0"));
-    }
-
-    #[test]
-    fn pick_lts_returns_none_when_no_lts() {
-        let list = vec![json!({ "version": "v26.0.0", "lts": false })];
-        assert_eq!(pick_lts(&list), None);
-    }
-
-    #[test]
-    fn parse_shasums_finds_exact_file_only() {
-        // 官方清单是真 64 位哈希，测试数据也得是 —— 用短哈希写测试等于在
-        // 验证「长度校验被绕过」，而长度校验本身就是防误匹配的那道门。
-        let a = "a".repeat(64);
-        let b = "b".repeat(64);
-        let text = format!(
-            "{a}  node-v24.15.0-win-arm64.zip\n\
-             {b}  node-v24.15.0-win-x64.zip\n\
-             {a}  *node-v24.15.0-win-x64.zip.asc\n"
-        );
-        assert_eq!(
-            parse_shasums(&text, "node-v24.15.0-win-x64.zip").as_deref(),
-            Some(b.as_str())
-        );
-        // 精确匹配：同名但带后缀的条目（`.zip.asc`）拿的是它**自己**的哈希，
-        // 不会被认成 `.zip` 的，反之亦然。
-        assert_eq!(
-            parse_shasums(&text, "node-v24.15.0-win-x64.zip.asc").as_deref(),
-            Some(a.as_str())
-        );
-    }
-
-    #[test]
-    fn parse_shasums_rejects_non_hex() {
-        let text = "zzzz  node-v24.15.0-win-x64.zip\n";
-        assert_eq!(parse_shasums(text, "node-v24.15.0-win-x64.zip"), None);
-    }
 
     #[test]
     fn runtime_root_matches_host_contract() {

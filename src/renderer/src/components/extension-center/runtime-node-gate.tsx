@@ -10,7 +10,7 @@
  *   2. 装了 → 直接放行，一行提示都不留；
  *   3. 没装 → 准备卡：干什么、多大、能取消、失败能重试。**不代装、不静默下载**。
  */
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Download, Loader2, TriangleAlert } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -29,16 +29,27 @@ const STAGE_LABEL: Record<string, string> = {
 }
 
 interface RuntimeNodeGateProps {
-  children: ReactNode
+  /** 运行时已就绪时渲染的内容。弹窗用法（只要准备 UI）可以不传。 */
+  children?: ReactNode
   /** 说清「为什么这里需要它」，一句人话。 */
   reason?: string
+  /** 就绪那一刻回调一次（用于「准备完自动续做原动作」）。 */
+  onReady?: () => void
 }
 
-export function RuntimeNodeGate({ children, reason }: RuntimeNodeGateProps): React.JSX.Element {
+export function RuntimeNodeGate({ children, reason, onReady }: RuntimeNodeGateProps): React.JSX.Element {
   const { t } = useTranslation('settings')
   const status = useRuntimeNode()
   const [busy, setBusy] = useState(false)
   const job = status?.job ?? null
+  /** 只回调一次：状态每变一下都回调的话，调用方会把「启动渠道」重复触发。 */
+  const readyFired = useRef(false)
+
+  useEffect(() => {
+    if (status?.installed !== true || onReady === undefined || readyFired.current) return
+    readyFired.current = true
+    onReady()
+  }, [status?.installed, onReady])
 
   const prepare = useCallback((): void => {
     setBusy(true)

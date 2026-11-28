@@ -25,6 +25,8 @@ import {
 import { cn } from '@renderer/lib/utils'
 import { channelAccountLabel } from './channel-account'
 import { QrLoginPanel } from './plugin-panel-qr'
+import { RuntimeNodeRequiredDialog } from './runtime-node-required-dialog'
+import { refreshRuntimeNode } from '@renderer/lib/runtime/node-runtime'
 export function CredentialsPanel({
   channel,
   descriptor
@@ -130,6 +132,8 @@ export function ChannelCollapsible({
   const { t } = useTranslation('settings')
   const { providers, startChannel, stopChannel } = useChannelStore()
   const [activeTab, setActiveTab] = useState<ConfigTab>('qr')
+  /** T-526 刀 4b：运行时没就绪时先把启动拦下来，换成「一键准备」，备完自动续做。 */
+  const [runtimeGateOpen, setRuntimeGateOpen] = useState(false)
 
   const descriptor = providers.find((p) => p.type === channel.type)
   const supportsQr = channel.type === 'weixin-official' || channel.type === 'feishu-bot'
@@ -244,7 +248,21 @@ export function ChannelCollapsible({
               variant={isRunning ? 'outline' : 'default'}
               size="sm"
               disabled={isUnconfigured}
-              onClick={() => void (isRunning ? stopChannel(channel.id) : startChannel(channel.id))}
+              onClick={() => {
+                if (isRunning) {
+                  void stopChannel(channel.id)
+                  return
+                }
+                // 先问一句「运行时在不在」：不在就不要把 `plugin:start` 发下去换一句
+                // 「找不到 sidecar 入口」—— 那是用户读不懂、也不知道去哪儿补的错。
+                void refreshRuntimeNode().then((status) => {
+                  if (status !== null && !status.installed) {
+                    setRuntimeGateOpen(true)
+                    return
+                  }
+                  void startChannel(channel.id)
+                })
+              }}
             >
               {isRunning ? (
                 <>
@@ -286,6 +304,12 @@ export function ChannelCollapsible({
           )}
         </div>
       ) : null}
+
+      <RuntimeNodeRequiredDialog
+        open={runtimeGateOpen}
+        onOpenChange={setRuntimeGateOpen}
+        onReady={() => void startChannel(channel.id)}
+      />
     </div>
   )
 }

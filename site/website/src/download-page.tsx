@@ -37,7 +37,7 @@ export default function DownloadPage() {
           </div>
         </div>
 
-        {/* 注脚留在 hero 窄列外面、自己通栏居中：版本号是动态的，`v0.2.35` 比占位符 `v—` 长一截，
+        {/* 注脚留在 hero 窄列外面、自己通栏居中：版本号是动态的，`v2.0.7` 比占位符 `v—` 长一截，
             放进 768 的窄列里会由一行折成两行，版本一发布版面就抖一下。 */}
         <p className="mt-5 text-center text-sm text-ink-900/45">
           当前版本 <span className="font-semibold text-ink-950">v{manifest?.version ?? '—'}</span>

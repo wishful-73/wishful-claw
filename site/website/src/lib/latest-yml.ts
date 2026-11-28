@@ -13,16 +13,18 @@
  * 换掉的是原来由 `deploy.mjs` 生成的 `public/latest.json`：它是生成物却要进版本库、改了还得
  * 重新构建站点才生效，且里面没有 blockmap / latest.yml 的落点（官网侧差分因此不成立）。
  *
- * YAML 只取两个顶层字段，格式由生成器固定（electron-builder 的历史形状），故用正则而不引入 YAML 库。
+ * YAML 只取两个顶层字段，格式由生成器固定（`scripts/lib/latest-manifest.mjs` 的形状，
+ * 与 electron-builder 时代的清单兼容 —— 2.0 换了壳但清单形状没换，因为 app 内更新和官网
+ * 读的是同一份），故用正则而不引入 YAML 库。
  * 取不到就返回 undefined，调用方据此退化为置灰按钮（页面照常渲染）。
  */
 
 import { GITHUB_RELEASES_BASE } from '../content/site'
 
 export interface ReleaseManifest {
-  /** 版本号，如 `0.2.35` */
+  /** 版本号，如 `2.0.7` */
   version: string
-  /** 安装包文件名（相对下载目录），如 `wishful-claw-0.2.35-setup.exe` */
+  /** 安装包文件名（相对下载目录），如 `WishfulClaw-2.0.7-x64-setup.exe` */
   setupFile: string
 }
 

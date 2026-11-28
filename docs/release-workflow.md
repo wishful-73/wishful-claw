@@ -9,11 +9,11 @@
 > | 更新清单 | `release/latest.yml`，由 `scripts/lib/latest-manifest.mjs` 组装（`version` + `files[0].{url,sha512,size}` + 顶层 `path`+`sha512`） |
 > | 更新源 | `https://wishful-claw.work/downloads/latest.yml`（`tauri.conf.json` 的 `plugins.updater.endpoints[0]`）；官网 `site/` 读同一个文件 |
 > | 壳侧更新实现 | `src/tauri/src/updater/`：自己解析清单、`sha512` 校验、起 NSIS 安装器（`/S /UPDATE /R`）。**不挂 `tauri-plugin-updater`**，也没有 minisign `.sig` |
-> | 差分 | **不做**（无 `.blockmap`），客户端全量下（S-365 列二期） |
+> | 差分 | **做**：`<setup>.exe.blockmap` 与安装包同目录（刀 8 / S-364 + S-365）；客户端块级复用，失败**静默退回全量** |
 > | 安装器签名 | Authenticode（安装包本身），与更新清单无关 |
 > | 版本序列 | `2.0.{N}` / tag `v2.0.{N}` / 迭代代际 `v4` |
 >
-> 仍待办两件（需真机或服务器）：本机首次 `--bundle` 出包验证；`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。
+> 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
 
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
@@ -118,7 +118,7 @@ git remote -v               # 确认 remote 是 wishful-73/wishful-claw
 > 2. **GitHub Release**（<https://github.com/wishful-73/wishful-claw>）= **存档** + 「找旧版 / 回滚」
 >    入口（官网只放最新版）。**建议做**；不做只影响回滚，不影响更新。
 >
-> **执行顺序：`4.1 打包` → `4.2 更新下载目录（三件）` → `4.3 建 Release` → `4.4 传资产`。**
+> **执行顺序：`4.1 打包` → `4.2 更新下载目录（四件）` → `4.3 建 Release` → `4.4 传资产`。**
 > 原流程把「创建 Release」排在打包之前 —— 资产还不存在就先建了 Release，顺序是反的。
 
 ### 4.1 打包安装包
@@ -131,6 +131,7 @@ npm run build:tauri:bundle   # AOT Worker → 前端打包 → tauri build（NSI
 
 ```
 release/WishfulClaw-2.0.{N}-x64-setup.exe
+release/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap
 release/latest.yml
 release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时才有
 ```
@@ -138,7 +139,7 @@ release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时�
 - Tauri 在 target 里写的名字是下划线（`WishfulClaw_2.0.{N}_x64-setup.exe`），归集时统一改成连字符（T-296）；`release/` 里不属于本次构建的旧安装包会被删掉（T-295）
 - `latest.yml` 由 `scripts/lib/latest-manifest.mjs` 现场算 `sha512` + `size` 产出，形状仍是 electron-builder 的那一套（`version` / `files[0]` / 顶层 `path`+`sha512` / `releaseDate`）—— 官网下载按钮按这个形状读
 - 壳侧的更新源写在 `src/tauri/tauri.conf.json` 的 `plugins.updater.endpoints`（`https://wishful-claw.work/downloads/latest.yml`），**没有 `app-update.yml` 这种东西**了
-- 不做 `.blockmap`：客户端全量下载，没消费方（S-365 差分开工时再说）
+- 产 `.blockmap`（差分块表，刀 8 / S-364）：`scripts/lib/blockmap.mjs` 现场算，2.0.7 实测 1880 块 / 69 KB。**它必须和安装包一起上传** —— 缺了不会报错，客户端会静默退回全量
 - ⚠️ 打包前确认无残留 `WishfulClaw.exe` / `wishful-claw-worker.exe` 进程，否则 `target/release` 下的 exe 被锁，`cargo build` 直接失败
 - ⚠️ 本机首次 `--bundle` 前先确认 NSIS 构建链路可用（`npm run build:tauri:nsis` 可单独重打安装包，不重编壳）
 
@@ -154,11 +155,13 @@ release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时�
 /data/downloads/wishfulclaw/                              ← nginx: https://wishful-claw.work/downloads
 ├── latest.yml                                           ← 壳查更新读它（也是官网下载按钮的数据源）
 ├── release-notes-2.0.{N}.md                              ← 应用内更新弹窗的说明
-└── WishfulClaw-2.0.{N}-x64-setup.exe                     ← 只留当前版
+├── WishfulClaw-2.0.{N}-x64-setup.exe                     ← 只留当前版
+└── WishfulClaw-2.0.{N}-x64-setup.exe.blockmap            ← 只留当前版（缺了差分静默退全量）
 ```
 
-**三件必须同目录、成套覆盖。** `latest.yml` 里的 `url` / `path` / `releaseNotesFile` 都是相对文件名，updater 与站点
-下载按钮一律按「同目录」解析 —— 少任何一个，更新或下载都会 404。
+**四件必须同目录、成套覆盖。** `latest.yml` 里的 `url` / `path` / `releaseNotesFile` 都是相对文件名，updater 与站点
+下载按钮一律按「同目录」解析 —— 少任何一个，更新或下载都会 404。块表同理，客户端按
+`<清单里的 url>.blockmap` 去拼地址，缺了不报错，只是永远走全量。
 
 `release-notes-2.0.{N}.md` 是**应用内更新弹窗**的正文（S-175 ②）：壳拿到清单后按 `releaseNotesFile` 去清单同目录拉。
 文件名不必带版本号，但**必须与清单里写的那个名字完全一致**（当前由 `build-tauri.mjs` 按
@@ -170,15 +173,17 @@ release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时�
 | 文件 | 保留 | 理由 |
 |---|---|---|
 | `*-setup.exe` | **只留当前版**（老大 2026-09-23 定） | 不攒历史安装包，回滚靠 GitHub Release |
+| `*-setup.exe.blockmap` | **只留当前版** | 客户端请求的是「**目标版本**的块表」（`<url>.blockmap`），旧包在用户本地 —— 历史块表没有任何人会读 |
 | `latest.yml` | 只留当前版 | 只有一份，覆盖写 |
 
-> 2.0 **不产 `.blockmap`、也不做差分下载**：客户端全量下（S-364 只做了全量那半，S-365 差分已列二期）。
-> 所以公示目录里不需要攒历史 blockmap，nginx 侧也不用再为它留日志 —— 1.x 时代的「最近 5 版 blockmap」口径作废。
+> 2.0 自刀 8 起**既产 `.blockmap` 也做差分下载**。但服务端的保留策略与 1.x 不一样：
+> 1.x 时代攒「最近 5 版 blockmap」是因为 `electron-updater` 会按旧版本去找，**2.0 不需要** ——
+> 客户端直接用本地已装的那份安装包重算块，服务端只要给最新一份。
 
-一条命令搞定（上传三件 + 远端归位 + sha512 逐件校验 + 清旧包 + 报证书）：
+一条命令搞定（上传四件 + 远端归位 + sha512 逐件校验 + 清旧包 + 报证书）：
 
 ```bash
-node scripts/deploy.mjs installer   # 更新下载目录（三件：exe + latest.yml + 更新说明）
+node scripts/deploy.mjs installer   # 更新下载目录（四件：exe + blockmap + latest.yml + 更新说明）
 node scripts/deploy.mjs site        # 官网自身内容有改动时才发 —— 发版不需要；**默认连带反馈服务**
 node scripts/deploy.mjs cert        # 查证书状态
 ```
@@ -190,7 +195,7 @@ node scripts/deploy.mjs cert        # 查证书状态
 > nginx 的 `/api/` 片段**不自动改**（改错一个字符整站挂），缺了会明确提示贴哪一段。
 
 > **发版不重建官网**（2026-09-23 定）：站点前端是**运行时**读 `./downloads/latest.yml`，下载按钮
-> 与版本号都由此而来，所以只换下载目录里的三件就生效。`installer` 动作**不碰官网**；仅当官网
+> 与版本号都由此而来，所以只换下载目录里的四件就生效。`installer` 动作**不碰官网**；仅当官网
 > 自身内容有改动（文案、备案信息、配图）才另跑 `site`。
 
 发布后立即抽查（这几条也是第六节的核验项）：
@@ -198,21 +203,26 @@ node scripts/deploy.mjs cert        # 查证书状态
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" https://wishful-claw.work/downloads/latest.yml
 curl -s https://wishful-claw.work/downloads/latest.yml | Select-String 'version:'
+# 块表必须可达，否则差分静默降级（不会报错，只是每次都全量）
+curl -s -o /dev/null -w "%{http_code}\n" https://wishful-claw.work/downloads/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap
+# Range 必须可用，否则 diff 直接退全量
+curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downloads/WishfulClaw-2.0.{N}-x64-setup.exe
 ```
 
-> ⚠️ **`deploy.mjs` 需要跟着 2.0 改，改之前 `installer` 动作会直接报缺件**：它现在按 1.x 口径把
-> `.blockmap` 当必填、并按 `wishful-claw-1.0.{N}-setup.exe` 这个名字找包。2.0 的产物是
-> `WishfulClaw-2.0.{N}-x64-setup.exe`（连字符 + 产品名大写），**没有 `.blockmap`**。
+> ⚠️ **`deploy.mjs` 需要跟着 2.0 改，改之前 `installer` 动作会直接报缺件**：它现在按 1.x 口径拼包名
+> （`wishful-claw-1.0.{N}-setup.exe`），而 2.0 的产物是 `WishfulClaw-2.0.{N}-x64-setup.exe`（连字符 + 产品名大写）。
 > 三处要改：① 安装包名取 `release/` 里唯一那个 `*-setup.exe`，不拼死名字；
-> ② `.blockmap` 从必填降为「有就传」；③ 清旧件只按 `.exe` 做，不再算 `CFG.blockmapKeepCount`。
+> ② `.blockmap` 保持必填（2.0 产它，而且**缺了差分就永远不生效**）；
+> ③ 清旧件按 `.exe` 与 `.blockmap` 各删旧版（各留一份当前版，不再算 `CFG.blockmapKeepCount` 的 5 版）。
 
 > ⚠️ **`deploy.mjs` 不在版本库** —— `.gitignore:57` 的 `scripts/*`（白名单制）刻意排除它（内含服务器
 > 地址与部署密钥路径）。换机器时手动拷过去，密钥生成见知识库《官网部署》。
 
-#### 4.2.1 历史 blockmap（只存档，2.0 不适用）
+#### 4.2.1 1.x 时代的历史块表（仅存档）
 
-1.x 时代服务端要攒「最近 5 版 `.blockmap`」，漏删时得手工补传 —— 那套流程随差分下载一起停了：
-2.0 客户端全量下，块表没有消费方。本节保留作为历史记录（包括下面那条「Windows 的 `ssh.exe`
+1.x 时代服务端要攒「最近 5 版 `.blockmap`」，漏删时得手工补传 —— 那套流程自刀 8 起不再需要：
+2.0 客户端用**本地已装的那份**重算块，服务端只留最新一份块表即可（见上面保留策略表）。
+本节保留作为历史记录（包括下面那条「Windows 的 `ssh.exe`
 吃引号、多行脚本走 base64」的教训，以后手工传文件还用得上）：
 
 ```bash
@@ -348,7 +358,7 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 **拉不到就显示空态**：404 / 超时 / 空文档，一律当「没有说明」，只 `log_line()` 留痕 —— **绝不回落显示上一版的说明**。
 
-**上传顺序**：`deploy.mjs installer` 把说明与三件一次打包上传，不存在「清单先到、说明还没到」的空窗。
+**上传顺序**：`deploy.mjs installer` 把说明与四件一次打包上传，不存在「清单先到、说明还没到」的空窗。
 **若手工分传，说明 md 必须先传、`latest.yml` 后传。**
 
 tag message 与 Release notes 分工：**前者一行亮点摘要，后者完整清单**。
@@ -362,10 +372,11 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 ### 4.4 上传资产到 Release（存档）
 
 ```bash
-# setup.exe + latest.yml 必须一起传（更新说明有的话也一起）
+# setup.exe + blockmap + latest.yml 必须一起传（更新说明有的话也一起）
 /d/claw/tools/gh/bin/gh.exe release upload v2.0.{N} \
   --repo wishful-73/wishful-claw \
   "release/WishfulClaw-2.0.{N}-x64-setup.exe" \
+  "release/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap" \
   "release/latest.yml" \
   --clobber
 ```
@@ -373,7 +384,8 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 **`latest.yml` 是壳检查更新的必需元数据，不能只传 setup.exe。**
 
 > ⚠️ **GitHub 是存档面**：app 内更新走官网（4.2），这里的资产用于「找旧版 / 回滚 / 手动下载」。
-> 但**仍要传全两件** —— 回滚时那份 `latest.yml` 就是历史版本的清单，缺了说不清那个版本对应哪个包。
+> 但**三件都要传全** —— 回滚时那份 `latest.yml` 就是历史版本的清单，缺了说不清那个版本对应哪个包；
+> 块表也一并存着，哪天要把某个旧包重新上线当更新源，它是现成的。
 
 ## 五、进度文档
 
@@ -390,6 +402,8 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 
 - `downloads/latest.yml` 可达（HTTP 200），且 `version` 与本次发布一致
 - `downloads/<安装包名>` 非 404，且名字与清单里 `files[0].url` 逐字一致
+- **`downloads/<安装包名>.blockmap` 非 404**（缺了不报错，只是所有人都退全量）
+- **Range 可用**：`curl -r 0-99 <安装包 URL>` 返回 **206** 而不是 200（不支持 Range 就只能全量）
 - 本地安装包的 sha512 与线上一致（`deploy.mjs` 上传后已自动校验，这里只需确认它没报错）
 - 站点下载按钮指向的地址能下到包（与 `latest.yml` 的 `files[0].url` 同源）
 - 发了更新说明的话：`downloads/<releaseNotesFile>` 非 404
@@ -397,7 +411,7 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 **GitHub 侧（存档）**：
 
 - main 分支 / tag / Release 三者均到位
-- Release 资产齐全且 `state=uploaded`：`setup.exe` + `latest.yml`
+- Release 资产齐全且 `state=uploaded`：`setup.exe` + `setup.exe.blockmap` + `latest.yml`
 - `latest.yml` 与实际 setup.exe **逐项对上**：`version`、`path`、`files[].url`、`sha512`、`size`
 - `latest.yml` 的 `sha512` 与 setup.exe 的**实际 sha512 一致**
 - Release 状态：`draft=false`、`prerelease=false`、**是 Latest**（`isLatest=true`）
@@ -415,10 +429,11 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 
 历史安装包（每个 100+ MB）已在 GitHub Release 上，本地留着的唯一价值是回滚，而回滚只需**上一个**版本——攒着就是纯占盘。
 
-核验通过后，只保留当前版本的三个文件：
+核验通过后，只保留当前版本的四个文件：
 
 ```
 release/WishfulClaw-2.0.{N}-x64-setup.exe
+release/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap
 release/latest.yml
 release/release-notes-2.0.{N}.md        # 有的话
 ```

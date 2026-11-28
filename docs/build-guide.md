@@ -41,13 +41,16 @@ npm run build:tauri:bundle
 | 文件 | 大小 |
 |---|---|
 | `WishfulClaw-2.0.7-x64-setup.exe` | 37.07 MB |
+| `WishfulClaw-2.0.7-x64-setup.exe.blockmap` | 68 KB（差分块表，1880 块；**必须随包上传**，缺了客户端静默退全量） |
 | `latest.yml` | 388 B（`files[0].url` 是**相对文件名**，`size` + `sha512` 与产物逐字节一致） |
 | `wishful-claw.exe` | 13.52 MB |
 | `sidecar/` | 98.03 MB（含 `node.exe` 与 node-pty 原生载荷） |
 | `worker/` | 21.10 MB |
 | `es/` | 0.25 MB |
 
-`release/` 里不属于本次构建的旧安装包（连同 `.sig` / 1.x 时代的 `.blockmap`）会被清掉 —— 判据收在归集入口，避免「名字很像、内容却是上一版」的包被一起拷走。
+`release/` 里不属于本次构建的旧安装包（连同 `.sig` / `.blockmap`）会被清掉 —— 判据收在归集入口，避免「名字很像、内容却是上一版」的包被一起拷走。
+
+> ⚠️ 块表自己是**本次产物**，却曾经被这条规则自己删掉（2026-11-28 实测）：白名单只认 `.exe` 名单，块表不在其中。现象是 `release/` 里没有块表，而客户端只是安静地退全量。修法是把 `blockMapName` 加进白名单 —— 改这段时别只看 `.exe`。
 
 ### `--nsis-only` 的前置条件
 

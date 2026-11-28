@@ -145,7 +145,7 @@ npm run dev:full          # 编译 Worker + 起 Tauri 壳 + Vite 热重载
 | `npm run build:worker` | 编译 .NET Worker |
 | `npm run build:worker:prod` | AOT 发布 Worker（产物进 `resources/worker/`） |
 | `npm run build:tauri` | 构建（`--no-bundle`，只出 exe） |
-| `npm run build:tauri:bundle` | 出安装包 + `latest.yml`（发版用） |
+| `npm run build:tauri:bundle` | 出安装包 + `.blockmap` + `latest.yml`（发版用） |
 | `npm run build:tauri:nsis` | 只重打 NSIS 安装包（壳已编译时用） |
 
 > **数据目录：** 全局生产 `~/.wishful-claw/`，开发态 `~/.wishful-claw-dev/` — SQLite 数据库、全局记忆/人格文件、日志；项目级同源区分，生产 `{工作区}/.wishful-claw/`，开发态 `{工作区}/.wishful-claw-dev/`（`WISHFULCLAW_PROJECT_DIR` 可覆盖，见 `data-storage.md`）

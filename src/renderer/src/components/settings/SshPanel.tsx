@@ -4,7 +4,10 @@ import { Loader2, Plus, Pencil, Server, Trash2, Zap, CheckCircle2, XCircle } fro
 import { Button } from '@renderer/components/ui/button'
 import { useSshStore, type SshConnection } from '@renderer/stores/ssh-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import type { ShellExecutionEndpoint } from '@renderer/stores/settings-store-types'
+import {
+  resolveShellExecutable,
+  type ShellExecutionEndpoint
+} from '@renderer/stores/settings-store-types'
 import { Input } from '@renderer/components/ui/input'
 import {
   Select,
@@ -13,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@renderer/components/ui/select'
-import { SettingsSection } from './settings-primitives'
+import { SettingHint, SettingsSection } from './settings-primitives'
 import {
   SshConnectionDialog,
   DEFAULT_FORM,
@@ -49,6 +52,23 @@ export function SshPanel(): React.JSX.Element {
   const customShellExecutable = useSettingsStore((s) => s.customShellExecutable)
   const updateSettings = useSettingsStore((s) => s.updateSettings)
   const shellEndpointOptions = getShellEndpointOptions()
+
+  // T-527 刀 2：终端与 agent 两套 shell 收拢成一段。选一次，两边一起写：
+  //   - shellExecutionEndpoint 给内置终端（terminal-store 新建标签时解析）；
+  //   - defaultShell 给 agent 的 Bash 工具（worker 启动时注入 WISHFUL_SHELL）。
+  // 两者共用同一份「用户想用哪个 shell」的意图，不再各管各的。
+  const applyShellEndpoint = (value: ShellExecutionEndpoint): void => {
+    const resolved = resolveShellExecutable({
+      endpoint: value,
+      customShellExecutable,
+      platform: window.electron?.process?.platform
+    })
+    updateSettings({ shellExecutionEndpoint: value, defaultShell: resolved ?? '' })
+  }
+
+  const applyCustomShell = (value: string): void => {
+    updateSettings({ customShellExecutable: value, defaultShell: value.trim() })
+  }
 
   React.useEffect(() => {
     void loadAll()
@@ -167,20 +187,16 @@ export function SshPanel(): React.JSX.Element {
         </p>
       </div>
 
-      {/* 终端：内置终端面板新建标签页时使用的 shell */}
+      {/* 终端与 Agent 命令：同一段 shell 选择，选一次两边一起写（T-527 刀 2） */}
       <SettingsSection
         id="sec-terminal-shell"
-        title={t('ssh.terminal.title', { defaultValue: '终端' })}
+        title={t('ssh.terminal.title', { defaultValue: '终端与 Agent 命令' })}
         description={t('ssh.terminal.description', {
-          defaultValue: '新建终端标签页时使用的 shell；已打开的标签页不受影响。'
+          defaultValue:
+            '内置终端与 Agent 的 Bash 工具共用的 shell。终端在新建标签页时生效；Agent 在应用重启后生效。'
         })}
       >
-        <Select
-          value={shellExecutionEndpoint}
-          onValueChange={(value) =>
-            updateSettings({ shellExecutionEndpoint: value as ShellExecutionEndpoint })
-          }
-        >
+        <Select value={shellExecutionEndpoint} onValueChange={(value) => applyShellEndpoint(value as ShellExecutionEndpoint)}>
           <SelectTrigger className="w-64 text-xs">
             <SelectValue />
           </SelectTrigger>
@@ -195,11 +211,17 @@ export function SshPanel(): React.JSX.Element {
         {shellExecutionEndpoint === 'custom' && (
           <Input
             value={customShellExecutable}
-            onChange={(event) => updateSettings({ customShellExecutable: event.target.value })}
+            onChange={(event) => applyCustomShell(event.target.value)}
             placeholder={t('ssh.terminal.customPlaceholder', { defaultValue: '/path/to/shell' })}
             className="h-8 text-xs"
           />
         )}
+        <SettingHint>
+          {t('ssh.terminal.agentHint', {
+            defaultValue:
+              '提示：Agent 侧读取的是应用启动时的设置，改完需重启应用才会切换；内置终端新建标签页即生效。'
+          })}
+        </SettingHint>
       </SettingsSection>
 
       {/* SSH 连接 */}

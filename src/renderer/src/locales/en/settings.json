@@ -1346,8 +1346,8 @@
     "title": "Terminal & SSH",
     "description": "Default shell for the built-in terminal, plus SSH connections for remote command execution.",
     "terminal": {
-      "title": "Terminal",
-      "description": "Shell used when opening a new terminal tab. Already-open tabs are unaffected.",
+      "title": "Terminal & agent commands",
+      "description": "Shell shared by the built-in terminal and the agent Bash tool. Terminal applies on a new tab; the agent applies after the app restarts.",
       "customPlaceholder": "/path/to/shell",
       "shellOptions": {
         "auto": "Auto (PowerShell first)",
@@ -1358,7 +1358,8 @@
         "bash": "bash",
         "sh": "sh",
         "custom": "Custom path"
-      }
+      },
+      "agentHint": "Tip: the agent reads the setting at app start; restart the app to switch. The built-in terminal applies on a new tab."
     },
     "connections": {
       "title": "SSH Connections",

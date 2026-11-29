@@ -1501,8 +1501,8 @@
     "title": "终端与SSH",
     "description": "内置终端的默认 shell，以及用于远程命令执行的 SSH 连接",
     "terminal": {
-      "title": "终端",
-      "description": "新建终端标签页时使用的 shell；已打开的标签页不受影响",
+      "title": "终端与 Agent 命令",
+      "description": "内置终端与 Agent 的 Bash 工具共用的 shell。终端在新建标签页时生效；Agent 在应用重启后生效。",
       "customPlaceholder": "/path/to/shell",
       "shellOptions": {
         "auto": "自动（优先 PowerShell）",
@@ -1513,7 +1513,8 @@
         "bash": "bash",
         "sh": "sh",
         "custom": "自定义路径"
-      }
+      },
+      "agentHint": "提示：Agent 侧读取的是应用启动时的设置，改完需重启应用才会切换；内置终端新建标签页即生效。"
     },
     "connections": {
       "title": "SSH 连接",

@@ -237,16 +237,42 @@ async fn install(
     let part = download_dir.join(format!("{zip_name}.part"));
     // 进度节流放在这里而不是下载器内部：下载器只管「搬字节」，
     // 多久刷一次界面是编排层的事（PROGRESS_INTERVAL）。
-    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+    // 用 Mutex 而不是 Cell：两个回调都要跨 await 传给下载层，得是 Send。
+    let progress_state = std::sync::Mutex::new((Instant::now() - PROGRESS_INTERVAL, 0u64));
     let actual = dist_fetch::download(
         &client,
         &pwsh_fetch::download_url(&release.tag, &zip_name),
         &part,
         |received, total| {
-            if received == 0 || last_emit.elapsed() >= PROGRESS_INTERVAL {
-                last_emit = Instant::now();
+            let mut state = progress_state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.1 = total;
+            if received == 0 || state.0.elapsed() >= PROGRESS_INTERVAL {
+                state.0 = Instant::now();
+                drop(state);
                 PWSH.set_stage(app, "downloading", &version, received, total, "");
             }
+        },
+        // 断线不是失败：`.part` 留着，下一次从断点接着下（T-528）。
+        // 阶段仍是 downloading —— 用户看到的是「还在下」，只是多一句「在续传」，
+        // 免得一次重试的十几秒静默被当成卡死。
+        |attempts, resumed| {
+            let total = {
+                let mut state = progress_state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.0 = Instant::now();
+                state.1
+            };
+            PWSH.set_stage(
+                app,
+                "downloading",
+                &version,
+                resumed,
+                total,
+                &format!("连接中断（第 {attempts} 次），正在续传…"),
+            );
         },
         || PWSH.cancel.load(Ordering::SeqCst),
     )

@@ -123,60 +123,8 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// 下载到 `.part`，返回实际算出来的 sha256。取消时删文件并返回 `CANCELLED`。
-///
-/// 边下边算是刻意的：先落盘再读一遍算哈希，等于把 110 MiB 多读一次，
-/// 而且中间那一小段窗口里文件是「未校验」的。
-pub(crate) async fn download(
-    client: &reqwest::Client,
-    url: &str,
-    part: &Path,
-    mut progress: impl FnMut(u64, u64),
-    cancelled: impl Fn() -> bool,
-) -> Result<String, String> {
-    let mut response = client
-        .get(url)
-        .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .timeout(DOWNLOAD_TIMEOUT)
-        .send()
-        .await
-        .map_err(|err| format!("下载 {url} 失败：{err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载 {url} 返回 HTTP {}", response.status()));
-    }
-
-    let total = response.content_length().unwrap_or(0);
-    let mut file_handle =
-        fs::File::create(part).map_err(|err| format!("创建 {} 失败：{err}", part.display()))?;
-    let mut hasher = Sha256::new();
-    let mut received: u64 = 0;
-    progress(0, total);
-
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| format!("下载中断：{err}"))?
-    {
-        if cancelled() {
-            drop(file_handle);
-            let _ = fs::remove_file(part);
-            return Err(CANCELLED.to_string());
-        }
-        hasher.update(&chunk);
-        file_handle
-            .write_all(&chunk)
-            .map_err(|err| format!("写 {} 失败：{err}", part.display()))?;
-        received += chunk.len() as u64;
-        progress(received, total);
-    }
-
-    file_handle
-        .flush()
-        .map_err(|err| format!("写 {} 失败：{err}", part.display()))?;
-    drop(file_handle);
-
-    Ok(hex_lower(&hasher.finalize()))
-}
+mod download;
+pub(crate) use download::download;
 
 // ──────────────────────── 校验单 ────────────────────────
 
@@ -430,4 +378,5 @@ mod tests {
     fn record_root_is_per_version_contract() {
         assert!(record_path(Path::new("C:\\data")).ends_with("current.json"));
     }
+
 }

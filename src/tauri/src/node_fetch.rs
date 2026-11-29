@@ -69,7 +69,9 @@ pub(crate) async fn download(
     cancelled: impl Fn() -> bool,
 ) -> Result<String, String> {
     let url = format!("{NODE_DIST_BASE}/{version}/{file}");
-    dist_fetch::download(client, &url, part, progress, cancelled).await
+    // Node 这条路的调用方暂时不需要「正在续传」的通话，传空实现即可；
+    // 续传本身是下载层的能力，与谁调无关（T-528）。
+    dist_fetch::download(client, &url, part, progress, |_, _| {}, cancelled).await
 }
 
 /// 官方有预编译包的平台标识。别的平台壳本来就不发布。

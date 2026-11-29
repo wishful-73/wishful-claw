@@ -17,6 +17,7 @@ import {
   SelectValue
 } from '@renderer/components/ui/select'
 import { SettingHint, SettingsSection } from './settings-primitives'
+import { useRuntimePwsh } from '@renderer/lib/runtime/pwsh-runtime'
 import {
   SshConnectionDialog,
   DEFAULT_FORM,
@@ -52,6 +53,9 @@ export function SshPanel(): React.JSX.Element {
   const customShellExecutable = useSettingsStore((s) => s.customShellExecutable)
   const updateSettings = useSettingsStore((s) => s.updateSettings)
   const shellEndpointOptions = getShellEndpointOptions()
+  // T-527 刀 4：选了 pwsh 但机器上没有任何 pwsh 时，要给一句可读的话 + 去哪里装，
+  // 而不是交个死路径到执行期才炸。
+  const pwshRuntime = useRuntimePwsh()
 
   // T-527 刀 2：终端与 agent 两套 shell 收拢成一段。选一次，两边一起写：
   //   - shellExecutionEndpoint 给内置终端（terminal-store 新建标签时解析）；
@@ -222,6 +226,16 @@ export function SshPanel(): React.JSX.Element {
               '提示：Agent 侧读取的是应用启动时的设置，改完需重启应用才会切换；内置终端新建标签页即生效。'
           })}
         </SettingHint>
+        {shellExecutionEndpoint === 'pwsh' && pwshRuntime !== null && !pwshRuntime.installed ? (
+          <SettingHint>
+            <span className="text-amber-600 dark:text-amber-500">
+              {t('ssh.terminal.pwshMissing', {
+                defaultValue:
+                  '这台机器上还没有可用的 PowerShell 7。先到「运行与性能 → PowerShell 7 运行时」装一下；没装时这边会回落到 Windows PowerShell 5.1。'
+              })}
+            </span>
+          </SettingHint>
+        ) : null}
       </SettingsSection>
 
       {/* SSH 连接 */}

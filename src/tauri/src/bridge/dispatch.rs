@@ -81,6 +81,11 @@ pub(super) async fn dispatch(
             state.sidecar.shutdown().await;
             return crate::runtime_node::remove(&state.data_dir).map(|value| json_to_mp(&value));
         }
+        // T-527 刀 3：卸载 PowerShell 7 运行时。**不用**停 sidecar —— 那是 node 进程，
+        // 跟 pwsh 无关；占着目录的是用户的终端，由删除失败的那条可读错误兜住。
+        "runtime-pwsh:remove" => {
+            return crate::runtime_pwsh::remove(&state.data_dir).map(|value| json_to_mp(&value));
+        }
         "sidecar:start" => {
             return match state.sidecar.ensure(Arc::clone(&state.worker)).await {
                 Ok(live) => Ok(json_to_mp(&json!({
@@ -354,6 +359,10 @@ pub(super) async fn dispatch(
     // `runtime-node/status`（斜杠版），一次注定失败的 RPC，还会污染「未接通道」诊断。
     // 也早于 `local_channel`：运行时目录就在 `state.data_dir` 下面。
     if let Some(result) = crate::runtime_node::handle(app, &state.data_dir, channel, &args).await {
+        return result.map(|value| json_to_mp(&value));
+    }
+    // PowerShell 7 运行时（T-527 刀 3）：`runtime-pwsh:*` 同理必须早于兜底。
+    if let Some(result) = crate::runtime_pwsh::handle(app, &state.data_dir, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
     if let Some(result) = local_channel(app, state, channel, &args) {

@@ -62,9 +62,15 @@ mod proc;
 mod reverse;
 // T-526：Node 运行时按需下载（下载 / 校验 / 解压）。必须在 `mod sidecar` 之前被
 // 声明？不 —— Rust 的模块声明顺序不影响解析，这里按字母序放。
+// 运行时（T-526 / T-527）：下载 / 校验 / 解压的共用层 + 两路编排。
+// `dist_fetch` 只管「跟官方源打交道」，`runtime_job` 管任务槽，
+// `node_fetch` / `pwsh_fetch` 各自认自家的版本表与包名。
+mod dist_fetch;
 mod node_fetch;
-mod node_job;
+mod pwsh_fetch;
+mod runtime_job;
 mod runtime_node;
+mod runtime_pwsh;
 mod shim;
 mod shortcut_hook;
 mod shortcut_keys;

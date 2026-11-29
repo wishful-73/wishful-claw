@@ -1,0 +1,351 @@
+//! 数据目录里的 PowerShell 7 运行时：按需下载 / 校验 / 解压（T-527 刀 3）。
+//!
+//! ## 为什么在壳里做
+//!
+//! 与 T-526 的 Node 运行时同理：这一步发生在「运行时还不存在」的时候，下载器只能是
+//! 天生就在的原生层。顺带复用了那边的全部血泪（边下边算、剥包装目录、先暂存再换名）。
+//!
+//! ## 落盘口径
+//!
+//! ```text
+//! <数据目录>/runtime/pwsh/
+//!   current.json                 { version, source, installedAt, sha256 }
+//!   <version>/pwsh.exe
+//! ```
+//!
+//! 版本号形如 `7.7.0`（**不带 `v`**，目录名即版本）；`current.json` 里没有记录时
+//! 一律当作「没装」，所以写记录必须是「解压成功且 pwsh.exe 在位」之后的最后一步。
+//!
+//! ## 与 Node 那份的唯一差别
+//!
+//! 官方 PowerShell zip 是**平铺**的（`pwsh.exe` 就在根），Node 的 zip 外面套了一层
+//! `node-vX/` 目录。这个差异已经收进 `dist_fetch::extract` 的包装目录检测里，
+//! 本文件不需要为此分叉。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use rmpv::Value as MpValue;
+use serde_json::{json, Value as JsonValue};
+
+use crate::bridge::map_str;
+use crate::dist_fetch;
+use crate::http::build_client;
+use crate::pwsh_fetch::{self, Release, PWSH_EXE_NAME};
+use crate::runtime_job::{Snapshot, PROGRESS_INTERVAL, PWSH};
+
+/// 返回 `None` 表示不归本模块管。
+///
+/// 必须是显式匹配：worker 侧没有这些方法，落到兜底会被猜成
+/// `runtime-pwsh/status` 这种带斜杠的方法名，必然失败且污染「未接通道」诊断。
+pub async fn handle(
+    app: &tauri::AppHandle,
+    data_dir: &Path,
+    channel: &str,
+    args: &MpValue,
+) -> Option<Result<JsonValue, String>> {
+    match channel {
+        "runtime-pwsh:status" => Some(Ok(status(data_dir))),
+        "runtime-pwsh:check" => Some(check(data_dir).await),
+        "runtime-pwsh:ensure" => Some(start(app, data_dir, args)),
+        "runtime-pwsh:cancel" => Some(Ok(cancel())),
+        "runtime-pwsh:remove" => Some(remove(data_dir)),
+        _ => None,
+    }
+}
+
+// ─────────────────────────── 查询 ───────────────────────────
+
+fn status(data_dir: &Path) -> JsonValue {
+    let root = pwsh_fetch::runtime_pwsh_root(data_dir);
+    let record = dist_fetch::read_record(&root);
+    let version = record
+        .as_ref()
+        .map(|r| r.version.clone())
+        .unwrap_or_default();
+    let exe = record
+        .as_ref()
+        .map(|r| root.join(&r.version).join(PWSH_EXE_NAME));
+    // 「装了」的判据是**解释器在位**，不是记录在。记录在而 exe 被删掉
+    // （用户手工清了目录、杀毒软件吞了文件）时要能重新装，不能被记录骗住。
+    let installed = exe.as_ref().map(|p| p.is_file()).unwrap_or(false);
+
+    json!({
+        "installed": installed,
+        "version": if installed { version } else { String::new() },
+        "exe": exe.filter(|_| installed).map(|p| p.to_string_lossy().into_owned()),
+        "root": root.to_string_lossy(),
+        "job": PWSH.job_json(),
+    })
+}
+
+/// 查「有没有新版」。
+///
+/// 读不到版本表时**不报错**，把原因放在 `error` 里返回：设置页要能区分
+/// 「当前已是最新」和「没联网所以不知道」，不能把后者说成前者。
+async fn check(data_dir: &Path) -> Result<JsonValue, String> {
+    let root = pwsh_fetch::runtime_pwsh_root(data_dir);
+    let installed = dist_fetch::read_record(&root).and_then(|r| {
+        root.join(&r.version)
+            .join(PWSH_EXE_NAME)
+            .is_file()
+            .then_some(r.version)
+    });
+
+    let client = match build_client() {
+        Ok(client) => client,
+        Err(err) => {
+            return Ok(json!({
+                "installedVersion": installed,
+                "latestVersion": JsonValue::Null,
+                "hasUpdate": false,
+                "error": err,
+            }))
+        }
+    };
+
+    match pwsh_fetch::resolve_latest(&client).await {
+        Ok(release) => {
+            let has_update = installed
+                .as_deref()
+                .map(|v| v != release.version)
+                .unwrap_or(false);
+            Ok(json!({
+                "installedVersion": installed,
+                "latestVersion": release.version,
+                "hasUpdate": has_update,
+                "error": JsonValue::Null,
+            }))
+        }
+        Err(err) => Ok(json!({
+            "installedVersion": installed,
+            "latestVersion": JsonValue::Null,
+            "hasUpdate": false,
+            "error": err,
+        })),
+    }
+}
+
+// ─────────────────────────── 通道 ───────────────────────────
+
+fn start(app: &tauri::AppHandle, data_dir: &Path, args: &MpValue) -> Result<JsonValue, String> {
+    let wanted = map_str(args, "version")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    // 「重新安装」用。不设它的话同版本直接早退，修不了「exe 被吞掉」的盘。
+    let force = arg_bool(args, "force");
+
+    if let Err(current) = PWSH.begin(wanted.clone().unwrap_or_default()) {
+        return Ok(json!({ "started": false, "reason": "busy", "job": current }));
+    }
+
+    let app = app.clone();
+    let data_dir = data_dir.to_path_buf();
+    PWSH.set_stage(&app, "resolving", "", 0, 0, "");
+    tauri::async_runtime::spawn(async move {
+        run_job(app, data_dir, wanted, force).await;
+    });
+
+    Ok(json!({ "started": true, "job": PWSH.job_json() }))
+}
+
+fn cancel() -> JsonValue {
+    let running = PWSH.request_cancel();
+    json!({ "cancelling": running, "job": PWSH.job_json() })
+}
+
+async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String>, force: bool) {
+    match install(&app, &data_dir, wanted, force).await {
+        Ok((version, sha)) => {
+            PWSH.finish(
+                &app,
+                Snapshot {
+                    version: version.clone(),
+                    ..Snapshot::idle("done")
+                },
+            )
+            .await;
+            crate::worker::log_line(&format!(
+                "pwsh 运行时就绪：{version}（sha256 {}…）",
+                &sha[..sha.len().min(12)]
+            ));
+        }
+        Err(err) if err == dist_fetch::CANCELLED => {
+            PWSH.finish(&app, Snapshot::stopped("cancelled", "已取消"))
+                .await;
+            crate::worker::log_line("pwsh 运行时下载已取消");
+        }
+        Err(err) => {
+            PWSH.finish(&app, Snapshot::stopped("error", err.clone()))
+                .await;
+            crate::worker::log_line(&format!("pwsh 运行时安装失败：{err}"));
+        }
+    }
+}
+
+// ─────────────────────────── 主流程 ───────────────────────────
+
+/// 成功时返回 `(版本, zip 的 sha256)`。
+async fn install(
+    app: &tauri::AppHandle,
+    data_dir: &Path,
+    wanted: Option<String>,
+    force: bool,
+) -> Result<(String, String), String> {
+    let root = pwsh_fetch::runtime_pwsh_root(data_dir);
+    fs::create_dir_all(&root)
+        .map_err(|err| format!("创建运行时目录失败（{}）：{err}", root.display()))?;
+
+    // 0. 已经有可用运行时、且没点名要别的版本、也不是「重新安装」→ 直接交差。
+    if !force {
+        if let Some(record) = dist_fetch::read_record(&root) {
+            let exe = root.join(&record.version).join(PWSH_EXE_NAME);
+            let same = wanted
+                .as_deref()
+                .map(|w| w.trim_start_matches('v') == record.version)
+                .unwrap_or(true);
+            if same && exe.is_file() {
+                return Ok((record.version, String::new()));
+            }
+        }
+    }
+
+    let client = build_client()?;
+
+    // 1. 版本：没点名就取最新正式版。
+    let release = match wanted {
+        Some(version) => Release::from_version(&version),
+        None => pwsh_fetch::resolve_latest(&client).await?,
+    };
+    let version = release.version.clone();
+    PWSH.set_stage(app, "resolving", &version, 0, 0, "");
+
+    let zip_name = pwsh_fetch::zip_name(&version)?;
+    PWSH.check_cancel()?;
+
+    // 2. 哈希：先拿到官方校验单，再下包 —— 顺序反了就只能「下完再决定信不信」。
+    //    拿不到校验单时这里直接 Err，绝不裸解压（T-527 §4.3）。
+    let expected = pwsh_fetch::fetch_sha256(&client, &release.tag, &zip_name).await?;
+    PWSH.check_cancel()?;
+
+    // 3. 下载（边下边算，落 .part）。
+    let download_dir = root.join(".download");
+    fs::create_dir_all(&download_dir)
+        .map_err(|err| format!("创建下载目录失败（{}）：{err}", download_dir.display()))?;
+    let part = download_dir.join(format!("{zip_name}.part"));
+    // 进度节流放在这里而不是下载器内部：下载器只管「搬字节」，
+    // 多久刷一次界面是编排层的事（PROGRESS_INTERVAL）。
+    let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+    let actual = dist_fetch::download(
+        &client,
+        &pwsh_fetch::download_url(&release.tag, &zip_name),
+        &part,
+        |received, total| {
+            if received == 0 || last_emit.elapsed() >= PROGRESS_INTERVAL {
+                last_emit = Instant::now();
+                PWSH.set_stage(app, "downloading", &version, received, total, "");
+            }
+        },
+        || PWSH.cancel.load(Ordering::SeqCst),
+    )
+    .await?;
+    if actual != expected {
+        let _ = fs::remove_file(&part);
+        return Err(format!(
+            "校验失败：官方校验单写 {expected}，实际下载到 {actual}。文件已删除，可重试。"
+        ));
+    }
+
+    // 4. 解压：先落到临时目录，成功后再整体换名。
+    //    直接解到 `<version>/` 的话，中途失败会留下一个「看起来装好了」的目录。
+    PWSH.check_cancel()?;
+    PWSH.set_stage(app, "extracting", &version, 0, 0, "");
+    let staging = root.join(format!(".staging-{version}"));
+    if staging.exists() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    let zip_path = part.clone();
+    let staging_for_task = staging.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // 官方包在「平铺 / 单层包装」之间换过形态，`extract` 已按条目形状判断；
+        // `hoist_marker` 是给「以后又换了」留的活路（见 dist_fetch）。
+        dist_fetch::extract(&zip_path, &staging_for_task)?;
+        dist_fetch::hoist_marker(&staging_for_task, PWSH_EXE_NAME)
+    })
+    .await
+    .map_err(|err| format!("解压任务异常：{err}"))??;
+    PWSH.check_cancel()?;
+
+    let target = root.join(&version);
+    if target.exists() {
+        // 覆盖安装（换版本）时旧目录要先清掉。目录正被跑着的 pwsh 占着时这里会失败，
+        // 错误要能读懂 —— 那是「先关终端再来」的意思，不是「装坏了」。
+        fs::remove_dir_all(&target).map_err(|err| {
+            format!(
+                "旧运行时目录删不掉（{}）：{err}。多半是它正在被使用，关掉用着 pwsh 的终端后再试。",
+                target.display()
+            )
+        })?;
+    }
+    fs::rename(&staging, &target).map_err(|err| {
+        let _ = fs::remove_dir_all(&staging);
+        format!("运行时目录落位失败（{}）：{err}", target.display())
+    })?;
+
+    // 5. 落位校验 + 写记录。**顺序不能反**：记录先写等于把半截目录当成可用运行时。
+    let exe = target.join(PWSH_EXE_NAME);
+    if !exe.is_file() {
+        return Err(format!(
+            "解压后没找到 {} —— 包结构与预期不符，已中止。",
+            exe.display()
+        ));
+    }
+    let record = json!({
+        "version": version,
+        "source": "github.com/PowerShell/PowerShell",
+        "installedAt": chrono::Utc::now().to_rfc3339(),
+        "sha256": actual,
+    });
+    dist_fetch::write_record(&root, &record)?;
+
+    let _ = fs::remove_file(&part);
+    let _ = fs::remove_dir(&download_dir);
+
+    Ok((version, actual))
+}
+
+/// 卸载运行时。
+///
+/// 只动数据目录下的 `runtime/pwsh`：不碰系统装的 PowerShell 7，不碰 Windows
+/// 自带的 5.1。删之前只保证「没有安装任务在跑」—— 有没有终端正用着它，
+/// 由删除失败的那条可读错误兜住（Windows 上占用就删不掉）。
+pub(crate) fn remove(data_dir: &Path) -> Result<JsonValue, String> {
+    if PWSH.is_running() {
+        return Err("运行时正在安装，等它结束或取消后再卸载".to_string());
+    }
+    let root = pwsh_fetch::runtime_pwsh_root(data_dir);
+    if root.exists() {
+        fs::remove_dir_all(&root).map_err(|err| {
+            format!(
+                "删不掉运行时目录（{}）：{err}。多半是它正被使用，关掉用着 pwsh 的终端后再试。",
+                root.display()
+            )
+        })?;
+    }
+    // 任务槽里上一次的结果（done / error）跟着清掉，否则界面会“卸了还报旧版本”。
+    PWSH.clear();
+    Ok(status(data_dir))
+}
+
+/// 从 messagepack 参数里读一个布尔。非布尔（含字符串 `"true"`）一律当假 ——
+/// 渲染层来的值当不可信，跟 `runtime_node.rs` 同一口径。
+fn arg_bool(args: &MpValue, key: &str) -> bool {
+    let MpValue::Map(entries) = args else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|(k, v)| k.as_str() == Some(key) && v.as_bool().unwrap_or(false))
+}

@@ -23,6 +23,12 @@ pub(crate) const CANCELLED: &str = "__runtime_cancelled__";
 
 /// 元数据请求超时。版本表 / 哈希清单都是几十 KB。
 const META_TIMEOUT: Duration = Duration::from_secs(30);
+/// 打官方源时必带的 User-Agent（T-527 刀 5 实测补）。
+///
+/// GitHub REST API 对**不带 UA** 的请求一律回 403 Forbidden，报错看着像限速或
+/// 网络不通，实际是我们自己没报名号 —— `reqwest` 不像 `curl` 会替你带一个。
+/// 这里显式带上：一是过 API 的 UA 门槛，二是让官方那边认得出流量来自谁。
+const USER_AGENT: &str = concat!("WishfulWork/", env!("CARGO_PKG_VERSION"));
 /// 整包下载的超时。Node 87 MiB、pwsh 110 MiB 在慢网上要几分钟，给足；
 /// 这是「卡死兜底」，不是预期耗时。
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -69,6 +75,7 @@ pub(crate) fn write_record(root: &Path, record: &JsonValue) -> Result<(), String
 pub(crate) async fn get_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
     let response = client
         .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
         .timeout(META_TIMEOUT)
         .send()
         .await
@@ -76,10 +83,44 @@ pub(crate) async fn get_text(client: &reqwest::Client, url: &str) -> Result<Stri
     if !response.status().is_success() {
         return Err(format!("请求 {url} 返回 HTTP {}", response.status()));
     }
-    response
-        .text()
+    let bytes = response
+        .bytes()
         .await
-        .map_err(|err| format!("读取 {url} 响应失败：{err}"))
+        .map_err(|err| format!("读取 {url} 响应失败：{err}"))?;
+    Ok(decode_text(&bytes))
+}
+
+/// 按 BOM 解码官方清单。**不能直接用 `response.text()`。**
+///
+/// `reqwest` 的 `text()` 一律按 UTF-8 解，而 PowerShell 的 `hashes.sha256` 是
+/// 带 BOM 的 **UTF-16LE**（4708 字节里几乎每隔一个就是 NUL）。按 UTF-8 硬解出来的
+/// 是「行还在、但一整行都是乱码」，于是报「官方校验单里没有这个文件」—— 错得很有
+/// 迷惑性，看着像官方包不全（T-527 刀 5 实测踩到）。Node 的 `SHASUMS256.txt`
+/// 是纯 ASCII，同一条路能过。
+fn decode_text(bytes: &[u8]) -> String {
+    if let Some(body) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(body, true);
+    }
+    if let Some(body) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(body, false);
+    }
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    String::from_utf8_lossy(body).into_owned()
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            let raw = [pair[0], pair[1]];
+            if little_endian {
+                u16::from_le_bytes(raw)
+            } else {
+                u16::from_be_bytes(raw)
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// 下载到 `.part`，返回实际算出来的 sha256。取消时删文件并返回 `CANCELLED`。
@@ -95,6 +136,7 @@ pub(crate) async fn download(
 ) -> Result<String, String> {
     let mut response = client
         .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
         .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await
@@ -355,6 +397,33 @@ mod tests {
     fn parse_hash_list_rejects_non_hex() {
         let text = "zzzz  node-v24.15.0-win-x64.zip\n";
         assert_eq!(parse_hash_list(text, "node-v24.15.0-win-x64.zip"), None);
+    }
+
+    #[test]
+    fn decode_text_reads_utf16le_bom_list() {
+        // PowerShell 的 `hashes.sha256` 是带 BOM 的 UTF-16LE。按 UTF-8 硬解出来
+        // 会变成一串夹 NUL 的乱码，`parse_hash_list` 一行都匹配不上，报出来的错却是
+        // 「官方校验单里没有这个文件」—— 这就是 T-527 刀 5 实测踩到的假象。
+        let raw = "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f *PowerShell-7.7.0-win-x64.zip\r\n";
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in raw.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let text = decode_text(&bytes);
+        assert_eq!(
+            parse_hash_list(&text, "PowerShell-7.7.0-win-x64.zip").as_deref(),
+            Some("7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f")
+        );
+    }
+
+    #[test]
+    fn decode_text_keeps_plain_utf8_lists() {
+        let text = decode_text(b"a  node-v24.15.0-win-x64.zip\n");
+        assert_eq!(text, "a  node-v24.15.0-win-x64.zip\n");
+        // 带 UTF-8 BOM 的清单也不该把 BOM 带进第一列。
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(b"a  node-v24.15.0-win-x64.zip\n");
+        assert_eq!(decode_text(&with_bom), "a  node-v24.15.0-win-x64.zip\n");
     }
 
     #[test]

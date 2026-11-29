@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value as JsonValue;
-use sha2::{Digest, Sha256};
 
 /// 取消的哨兵值。编排层拿它跟「真错误」分开：取消不该被当成失败上报。
 pub(crate) const CANCELLED: &str = "__runtime_cancelled__";

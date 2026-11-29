@@ -35,13 +35,9 @@ public sealed partial class ShellExecuteTool
 
             {
 
-                // On Windows, trust well-known shells; for custom paths, verify existence
-
-                if (IsPowerShell(launch.Shell) || launch.Shell.EndsWith("cmd.exe", StringComparison.OrdinalIgnoreCase))
-
-                    return launch;
-
-                if (File.Exists(launch.Shell))
+                // T-527 刀 1：只认「真的存在」的 shell。旧实现见 PowerShell 名字就放行、不查在不在，
+                // 机器上没有 pwsh 时会拿一个不存在的解释器硬跑，报错还不可读。
+                if (ShellExists(launch.Shell))
 
                     return launch;
 
@@ -264,6 +260,69 @@ public sealed partial class ShellExecuteTool
         try { return (int)GetACP(); }
 
         catch { return 0; }
+
+    }
+
+
+
+    /// <summary>
+    /// T-527 刀 1：判断一个候选 shell 是否真的能用。
+    /// 裸名（powershell.exe / pwsh.exe / cmd.exe）去 PATH 里逐个找；带目录的（数据目录里的 pwsh、
+    /// 用户自填的 custom）按文件系统判。旧实现对 PowerShell 名字一律放行、不查存在，
+    /// 于是「选 pwsh 只在终端生效」的另一半根就在这里 —— 机器上没有 pwsh 也不会回落，直接拿死路径去跑。
+    /// </summary>
+    private static bool ShellExists(string shell)
+
+    {
+
+        if (string.IsNullOrWhiteSpace(shell)) return false;
+
+        var isPath = shell.Contains(Path.DirectorySeparatorChar)
+
+                     || shell.Contains(Path.AltDirectorySeparatorChar)
+
+                     || (OperatingSystem.IsWindows() && shell.Contains(':'));
+
+        if (isPath) return File.Exists(shell);
+
+
+
+        // 裸名：Windows 上无扩展就补 .exe，逐个 PATH 目录找
+        var names = OperatingSystem.IsWindows()
+
+            ? (Path.HasExtension(shell) ? new[] { shell } : new[] { shell, shell + ".exe" })
+
+            : new[] { shell };
+
+
+
+        var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+
+        foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+
+        {
+
+            foreach (var name in names)
+
+            {
+
+                try
+
+                {
+
+                    if (File.Exists(Path.Combine(dir.Trim(), name))) return true;
+
+                }
+
+                catch { /* 非法路径片段跳过 */ }
+
+            }
+
+        }
+
+
+
+        return false;
 
     }
 

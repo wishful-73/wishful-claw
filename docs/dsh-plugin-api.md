@@ -50,7 +50,7 @@
 | `main`（或 `exports["."]`） | host 半有代码时 | host 半入口，`require` 到的东西必须是 cordis 插件 |
 | `dsh.client.entry` | client 半有代码时 | 浏览器半入口；不写就退到 `exports["./client"]` |
 | `dsh.client.inject` / `platform` | 否 | 原样抄进清单，给渲染层判断要不要等依赖 |
-| `dsh.bundle.patch` | 否 | cordis 补丁行（多包插件用它把子包一行行装进来） |
+| `dsh.bundle.patch` | 否 | cordis 补丁行（多包插件用它把子包一行行装进来）。**不写也能跑**，但 loader 条目 id 会退成 `wishful-ext-<id>-0`（日志：`行 id 没找到`）；想与市场插件完全同形，就带上一个 `cordis.patch.yml` |
 | `dependencies` | 否 | 装了 cordis 就用自己的那份，不装回落宿主 vendor |
 
 ## 三、`extension.json`（宿主生成，字段含义）

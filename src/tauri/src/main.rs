@@ -68,6 +68,7 @@ mod reverse;
 mod dist_fetch;
 mod node_fetch;
 mod pwsh_fetch;
+mod pwsh_shell;
 mod runtime_job;
 mod runtime_node;
 mod runtime_pwsh;

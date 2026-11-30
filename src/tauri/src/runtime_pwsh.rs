@@ -375,3 +375,4 @@ fn arg_bool(args: &MpValue, key: &str) -> bool {
         .iter()
         .any(|(k, v)| k.as_str() == Some(key) && v.as_bool().unwrap_or(false))
 }
+

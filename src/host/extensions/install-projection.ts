@@ -157,13 +157,22 @@ export async function syncProfileBundles(root: string): Promise<void> {
         // scoped 目录读不动就跳过
       }
     }
+    // T-530：名单里有、盘上已经没有的条目必须摘掉。
+    //
+    // 卸载清账的第一责任在市场（它自己有 `removeBundleFromProfile`），但只要它漏一次，
+    // 这条悬空账就会被这份「只补不剪」的同步器当成合法账一直留着 —— 实测代价：
+    // 市场更新自己时，试启动校验逐个核对 bundles，撞上 `dsh-composer-plus: bundle
+    // package is not installed`，整次更新回滚（`T-530` §二）。判据只看目录在不在，
+    // 不看它是否还声明 bundle：指向空目录的账同样是假账。
+    const present = new Set(packages)
+    const kept = existing.filter((name) => present.has(name))
     const missing: string[] = []
     for (const name of packages) {
-      if (existing.includes(name)) continue
+      if (kept.includes(name)) continue
       if (declaresBundle(join(root, 'node_modules', name))) missing.push(name)
     }
-    if (missing.length === 0) return
-    await writeBundles(root, [...existing, ...missing])
+    if (missing.length === 0 && kept.length === existing.length) return
+    await writeBundles(root, [...kept, ...missing])
   } catch {
     // 账本同步失败不该拦住加载：市场那一侧保持原样即可。
   }

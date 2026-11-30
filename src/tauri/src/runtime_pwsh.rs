@@ -187,6 +187,24 @@ async fn run_job(app: tauri::AppHandle, data_dir: PathBuf, wanted: Option<String
 
 // ─────────────────────────── 主流程 ───────────────────────────
 
+/// 下载临时物件的收尾：成功 / 取消 / 失败三条路都要收。
+///
+/// T-532 实测：取消之后盘上会留下 `.download/` 空目录（半截 `.part` 也被下载层删了，
+/// 但目录还在）。原来只在「真的装完」的最后两行清，提前 return 就没人管了。
+/// 这里把收尾挂到「离开 `install()`」上。只删**空**目录（`remove_dir` 而非
+/// `remove_dir_all`）：里面要是还有别的东西，就不是这一次留下的，宁可不删。
+struct DownloadCleanup<'a> {
+    part: &'a Path,
+    dir: &'a Path,
+}
+
+impl Drop for DownloadCleanup<'_> {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.part);
+        let _ = fs::remove_dir(self.dir);
+    }
+}
+
 /// 成功时返回 `(版本, zip 的 sha256)`。
 async fn install(
     app: &tauri::AppHandle,
@@ -235,6 +253,10 @@ async fn install(
     fs::create_dir_all(&download_dir)
         .map_err(|err| format!("创建下载目录失败（{}）：{err}", download_dir.display()))?;
     let part = download_dir.join(format!("{zip_name}.part"));
+    let _cleanup = DownloadCleanup {
+        part: &part,
+        dir: &download_dir,
+    };
     // 进度节流放在这里而不是下载器内部：下载器只管「搬字节」，
     // 多久刷一次界面是编排层的事（PROGRESS_INTERVAL）。
     // 用 Mutex 而不是 Cell：两个回调都要跨 await 传给下载层，得是 Send。
@@ -336,8 +358,7 @@ async fn install(
     });
     dist_fetch::write_record(&root, &record)?;
 
-    let _ = fs::remove_file(&part);
-    let _ = fs::remove_dir(&download_dir);
+    // 临时物件的删除交给 `_cleanup`（成功 / 取消 / 失败同一处收尾）。
 
     Ok((version, actual))
 }

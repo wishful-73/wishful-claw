@@ -38,7 +38,15 @@ export interface RuntimeNodeStatus {
 }
 
 let snapshot: RuntimeNodeStatus | null = null
-let loading = false
+/**
+ * 正在跑的那一问。
+ *
+ * T-532 之前是个 `loading` 布尔 + `if (loading) return snapshot`：并发时**直接丢弃**
+ * 后到者、返回旧值，调用方以为「问过了」。装完那一刻恰好容易撞上（安装流程自己问一次、
+ * `state` 事件又触发一次），丢掉的那一次很可能就是能看见新事实的那一次。
+ * 现在改成复用同一个 promise：并发调用拿到的是同一问的结果，不排队也不丢弃。
+ */
+let inFlight: Promise<RuntimeNodeStatus | null> | null = null
 const listeners = new Set<() => void>()
 let eventsBound = false
 
@@ -76,7 +84,11 @@ function bindEvents(): void {
   if (eventsBound) return
   eventsBound = true
   ipcClient.on('runtime-node:progress', (payload: unknown) => {
-    if (snapshot === null) return
+    // 快照还没落地时不能一直丢事件：先问一次 status，再让后续事件按新快照跟进。
+    if (snapshot === null) {
+      void refreshRuntimeNode()
+      return
+    }
     const next = asStatus({ ...snapshot, job: payload })
     if (next !== null) emit(next)
   })
@@ -86,21 +98,23 @@ function bindEvents(): void {
   })
 }
 
-/** 读一次壳侧的真相。并发调用合并成一次往返。 */
-export async function refreshRuntimeNode(): Promise<RuntimeNodeStatus | null> {
-  if (loading) return snapshot
-  loading = true
-  try {
-    const raw = await ipcClient.invoke('runtime-node:status', {})
-    const next = asStatus(raw)
-    if (next !== null) emit(next)
-    return next
-  } catch {
-    // 读不到就当「还没有」：门会显示准备卡，而不是把孩子挂出来硬跑。
-    return snapshot
-  } finally {
-    loading = false
-  }
+/** 读一次壳侧的真相。并发调用合并成同一次往返。 */
+export function refreshRuntimeNode(): Promise<RuntimeNodeStatus | null> {
+  if (inFlight !== null) return inFlight
+  inFlight = (async () => {
+    try {
+      const raw = await ipcClient.invoke('runtime-node:status', {})
+      const next = asStatus(raw)
+      if (next !== null) emit(next)
+      return next
+    } catch {
+      // 读不到就当「还没有」：门会显示准备卡，而不是把孩子挂出来硬跑。
+      return snapshot
+    } finally {
+      inFlight = null
+    }
+  })()
+  return inFlight
 }
 
 /** 一键准备 / 重装。返回 `started=false` 表示已有任务在跑（不是错误）。 */
@@ -136,7 +150,10 @@ export async function cancelRuntimeNode(): Promise<void> {
 function subscribe(listener: () => void): () => void {
   bindEvents()
   listeners.add(listener)
-  if (snapshot === null) void refreshRuntimeNode()
+  // T-532：**每次挂载都问一次**，不再「只在 snapshot 为 null 时问」。
+  // status 是一次本地读文件（壳侧 `status()`），便宜到无所谓；而「只在第一次问」
+  // 的代价是：在这个窗口里装完之后，没事件重拉就永远停在旧值。
+  void refreshRuntimeNode()
   return () => {
     listeners.delete(listener)
   }
@@ -146,7 +163,7 @@ function getSnapshot(): RuntimeNodeStatus | null {
   return snapshot
 }
 
-/** 订阅运行时状态。首次订阅会自动拉一次 status。 */
+/** 订阅运行时状态。挂载时拉一次 status，之后靠 progress / state 事件跟进。 */
 export function useRuntimeNode(): RuntimeNodeStatus | null {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

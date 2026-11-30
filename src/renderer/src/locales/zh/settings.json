@@ -2043,6 +2043,7 @@
     "removeConfirm": "移除这个扩展？",
     "removed": "扩展已移除",
     "installed": "扩展已安装",
+    "installedToMarket": "已安装 · 去「插件市场 → 已安装」里就能看到它",
     "updateDone": "已更新，重启后新版本生效",
     "title": "自定义扩展",
     "subtitle": "安装和管理为 Agent 提供工具与组件的本地扩展。",

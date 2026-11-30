@@ -607,6 +607,14 @@ log('sidecar 已随 exe 落位（含 node-pty 原生载荷）')
 // worker / sidecar / es 就一开就废。整棵运行时目录一起过去，`release/` 才真是
 // 「能直接双击运行的那份」，`verify-packaged.mjs` 也能直接以它为源做真机验证。
 mkdirSync(RELEASE_DIR, { recursive: true })
+
+// T-531：`target/release/sidecar` 是 tauri 把 `bundle.resources` **逐次覆盖写**进去的目录，
+// **从不清理** —— 上一版留在里面的 `node.exe` 会跟着整棵拷进免装树，而安装包里并没有它
+// （那样 setup 不可能是 15.8 MB）。T-526 刀 1 承诺的「不再随包」必须在归集前落实一次，
+// 否则 `release/sidecar/node.exe` 永远躺着一份 87 MB 解释器。
+// 删在归集前而不是 :305 附近：:305 跑在 tauri build 之前，那时这个目录还是上一版的。
+rmSync(join(exeDir, 'sidecar', 'node.exe'), { force: true })
+
 const RUNTIME_ARTIFACTS = ['wishful-work.exe', 'worker', 'sidecar', 'es']
 for (const name of RUNTIME_ARTIFACTS) {
   const src = join(exeDir, name)

@@ -27,3 +27,14 @@
 - **11-28 09:10 刀 2 落地（补 muted 面）**：行内代码 / 小徽章的 `bg-muted`（实测 `#eef2f8`，100% 不透明）在壁纸在场时降到 55%；只挂**精确类名**，`bg-muted/35` 的用户气泡不动（本来就 35%，套 55% 反而更实）。实测四档：中栏 0.76 / 卡片 0.68 / 侧栏 0.52 / 行内代码 0.55；关掉壁纸后逐项回到 `rgb(244,247,251)`、`rgb(255,255,255)` 原值，门属性消失。typecheck 三段全过，`ci:checks` **129/129**。**55% 是首版值，待老大过目**。
 - **11-30 10:54 老大过目 T-524**：「吸顶那个消息现在是可以的，但是消息后面的条还是有背景 只是透明了一点，我希望这个能更透明一点」⇒ 首版 60% 的问题不是字看不清，而是整条仍是一条可辨认的底。吸附卡只在 `isAgentExecutionActive` 时出现，静态会话滚不出来，改用 CDP 注入同结构模拟节点摆 40 / 25 / 10 三档（截图 `.wishful-work/notes/t524-mock-levels.png`）：40 仍是白带、10 字发浮、25 是那个点。`.pinned-turn-surface` 与 `.pinned-turn-fade` 一并 60% → **25%**（同源不断层）。实测 `surfaceBg = color(srgb 1 1 1 / 0.25)`，`ci:checks` **130/130**。真卡（带缩略图/芯片）待 agent 跑起来时再看。
 
+## 2026-11-30（收尾）
+
+- **14:08 收尾启动**：老大「node 按需下载 我测试不了，现在根据 agents.md 进行收尾迭代吧，我拿去其它电脑安装测试」。T-526 的判据 1/5/6/7 已自动化、判据 2 已端到端实测（§八），不需要人眼；收尾按 AGENTS.md「迭代收尾与发布」走。
+- **14:1x 升版本号 2.0.7 → 2.0.8**：五文件六位置全同步（`package.json` / `package-lock.json` 两处 / `Cargo.toml` / `Cargo.lock` / `tauri.conf.json` / `installer.nsi` 的 `VERSION` 与 `VERSIONWITHBUILD`）。`package-lock` 里另有两处 `2.0.7` 是 `@types/trusted-types` 与 `proxy-addr` 的版本，**不动**。升完先跑守卫会红在「前端产物 2.0.7」—— 这是对的，出包才重建。
+- **14:12 → 14:20 出包**：worker 19.21 MB → sidecar `runtime.mjs` 8168.3 KB（**node.exe 不随包**）→ 前端 152 文件 16.62 MB → cargo `release` 4m28s → NSIS。
+  `release/WishfulWork-2.0.8-x64-setup.exe` **15.82 MB**（2.0.7 是 37.65 MB，差的就是那 87.4 MB 随包 node）。
+- **14:2x 撞出 T-531**：核对体积时发现免装树 `release/sidecar/` 有 **98.03 MB**，里面躺着 `node.exe`（91,694,408 B，mtime 2026/4/15）。安装包是干净的（否则不可能 15.82 MB），脏的是**归集树**。根因：归集的源是 `target/release/sidecar` —— tauri 逐次**覆盖写**进去、**从不清理**的目录，上一版的 `node.exe` 跟着整棵拷了过来；T-526 刀 1 的清理只做了 `resources/sidecar`（:305）与 `installer.nsi` 的安装段，没管中间目录，`clean-target` 也不管 `release/sidecar/`。修法：归集前 `rmSync(exeDir/sidecar/node.exe)`。为什么删在归集前而不是 :305 附近 —— :305 跑在 tauri build 之前，那时这个目录还是上一版的。
+- **14:3x 重封**：本次只改打包脚本、源码与版本号未动，走 `build:tauri:nsis`（复用上一次的 exe 与 dist-renderer，**归集照跑**）。重封后 `sidecar/` **98.03 → 10.59 MB**，`release/` 内 node.exe 反查为空，setup 15.82 MB 未回涨。
+- **14:4x 门禁**：`ci:checks` **130/130**（含 `test:rust` 23.3s、`test:clean-target` 0.7s）；版本守卫五处一致 2.0.8（含前端产物）。
+- **Tag / 合并**：`work-contract-runtime-20261130`，合并 `--no-ff`。
+

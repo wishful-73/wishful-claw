@@ -935,20 +935,22 @@ aside.sidebar-surface {
       压根不是 `bg-background` 类，76% 那条规则管不到它 ⇒ 等于在卡片下方再刷一道纯白。
    宿主对自己的浮层有最终解释权（同 T-500/T-501 的 titlebar-surface / sidebar-surface 账）：
    给两处各挂自己的面，壁纸在场时一起降成同一比例的卡片色，卡片与渐变同源才不会断层。
-   60% 是首版值（比中栏 76% 更融、比侧栏 30% 压得住两行字），等老大过目再调。
+   60% 是首版值（比中栏 76% 更融、比侧栏 30% 压得住两行字）。老大 11-30 过目：卡片上的字可以，
+   「消息后面那条」还是一条底 —— 整条降到 25%。对照图 `.wishful-work/notes/t524-mock-levels.png`
+   摆了 40 / 25 / 10 三档：40 仍是一条白带，10 文字开始发浮，25 是既融合又压得住字的那个点。
    用 `--card` 而不是 `--background`：`dsh-chat-wallpaper` 会把 `--dsw-alias-bg-base` 改成
    transparent，任何百分比都算成全透明（T-501 实测踩过）。没装插件时这两条不命中，外观不变。
    T-525：门同样换成宿主自有的 `body[data-wc-wallpaper]` —— 原来挂 `data-we-wallpaper` 时，
    老大现在这套壁纸下这两条一次都没生效过。 */
 body[data-wc-wallpaper] .pinned-turn-surface,
 body[data-we-wallpaper] .pinned-turn-surface {
-  background-color: color-mix(in srgb, var(--card) 60%, transparent);
+  background-color: color-mix(in srgb, var(--card) 25%, transparent);
 }
 body[data-wc-wallpaper] .pinned-turn-fade,
 body[data-we-wallpaper] .pinned-turn-fade {
   background-image: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--card) 60%, transparent),
+    color-mix(in srgb, var(--card) 25%, transparent),
     transparent
   );
 }

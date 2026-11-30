@@ -378,4 +378,23 @@ mod tests {
         assert!(record_path(Path::new("C:\\data")).ends_with("current.json"));
     }
 
+    #[tokio::test]
+    async fn get_text_reports_unreachable_host_readably() {
+        // 判据 5（T-526）：断网 / 不可达时给出的必须是「带得出是哪一步、哪个地址」的话，
+        // 不能是空串，也不能只甩一句 `error sending request` 让用户猜。
+        // 127.0.0.1:9 是 discard 口，本机不监听 —— 连接被拒是立刻返回的。
+        let client = reqwest::Client::new();
+        let url = "http://127.0.0.1:9/SHASUMS256.txt";
+        let err = get_text(&client, url)
+            .await
+            .expect_err("连不上时必须报错，不许当成空清单往下走");
+        assert!(
+            err.contains(url),
+            "错误里要能看出是哪个地址失败了：{err}"
+        );
+        assert!(
+            !err.trim().is_empty() && err.len() > url.len(),
+            "除了地址还得带原因，否则用户只看到网址：{err}"
+        );
+    }
 }

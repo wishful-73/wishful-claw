@@ -255,12 +255,7 @@ async fn install(
         || NODE.cancel.load(Ordering::SeqCst),
     )
     .await?;
-    if actual != expected {
-        let _ = fs::remove_file(&part);
-        return Err(format!(
-            "校验失败：官方清单写 {expected}，实际下载到 {actual}。文件已删除，可重试。"
-        ));
-    }
+    verify_download(&expected, &actual, &part)?;
 
     // 4. 解压：先落到临时目录，成功后再整体换名。
     //    直接解到 `<version>/` 的话，中途失败会留下一个「看起来装好了」的目录。
@@ -344,6 +339,23 @@ pub(crate) fn remove(data_dir: &Path) -> Result<JsonValue, String> {
     Ok(status(data_dir))
 }
 
+/// 下载完成后的完整性判据（T-526 验收判据 6）。
+///
+/// 抽成独立函数只为**可测**：它守着「校验不过就把 `.part` 删掉、把两个摘要都写在话里」
+/// 这条线，而 `install()` 里其余步骤要 `AppHandle` 与真网络，量不了。
+///
+/// 顺序是刻意的：**先删档再返回错**。留着半截包下次会被当成「已下载」续传，
+/// 于是同一个坏包永远校验不过又永远不重下。
+fn verify_download(expected: &str, actual: &str, part: &Path) -> Result<(), String> {
+    if actual == expected {
+        return Ok(());
+    }
+    let _ = fs::remove_file(part);
+    Err(format!(
+        "校验失败：官方清单写 {expected}，实际下载到 {actual}。文件已删除，可重试。"
+    ))
+}
+
 /// 从 messagepack 参数里读一个布尔。非布尔（含字符串 `"true"`）一律当假 ——
 /// 渲染层来的值当不可信，跟 `file_search` 里 `reveal` 同一口径。
 fn arg_bool(args: &MpValue, key: &str) -> bool {
@@ -368,5 +380,42 @@ mod tests {
     fn runtime_root_matches_host_contract() {
         let root = runtime_node_root(Path::new("C:\\data"));
         assert!(root.ends_with("runtime\\node") || root.ends_with("runtime/node"));
+    }
+
+    fn scratch_part(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "wc-runtime-node-{name}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("node-v24.15.0-win-x64.zip.part");
+        fs::write(&part, b"tampered").unwrap();
+        part
+    }
+
+    #[test]
+    fn verify_download_accepts_matching_sha_and_keeps_part() {
+        let part = scratch_part("ok");
+        let sha = "a".repeat(64);
+        assert!(verify_download(&sha, &sha, &part).is_ok());
+        assert!(part.is_file(), "校验通过时包要留着给解压用");
+        let _ = fs::remove_dir_all(part.parent().unwrap());
+    }
+
+    #[test]
+    fn verify_download_rejects_tampered_and_deletes_part() {
+        // 判据 6：篡改包拒绝落地。话里必须两个摘要都在 —— 否则用户只能看到
+        // 「校验失败」这四个字，排查时连该不该重下都判断不了。
+        let part = scratch_part("bad");
+        let expected = "a".repeat(64);
+        let actual = "b".repeat(64);
+        let err = verify_download(&expected, &actual, &part).unwrap_err();
+        assert!(err.contains(&expected) && err.contains(&actual), "两个摘要都要在：{err}");
+        assert!(err.contains("文件已删除，可重试"), "要告诉用户下一步：{err}");
+        assert!(!part.exists(), "校验不过的 .part 必须删掉，否则下次会被当已下载续传");
+        let _ = fs::remove_dir_all(part.parent().unwrap());
     }
 }

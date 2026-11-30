@@ -117,6 +117,8 @@ interface SharedServices {
   settings?: unknown
   /** T-499 刀 3b：官方 Loader 实例 —— 扩展条目从它身上建/删（`include` 子树）。 */
   loader?: unknown
+  /** T-499 刀 3a：官方 `tools` 服务实例 —— 工具归属的真数据源（`definitions()`）。 */
+  tools?: unknown
   fetchHandler: SharedFetchHandler | null
 }
 
@@ -421,6 +423,30 @@ export function sharedSettingsService(): SettingsServiceFace | null {
 }
 
 /**
+ * T-499 刀 3a：官方 `tools` 服务我们真会用到的那一面。
+ *
+ * 服务全局一份（D-011），运行期反推不出「谁注册的这条工具」；所以归属不靠反推，靠**读这份
+ * 全局注册表**——按扩展清单声明的工具名认领对应的 definition。`definitions()` 返回的每一项
+ * 带 `name` / `description` / `parameters` / `execute`（`@deepseek-ai/dsh-tools` 实测形状）。
+ */
+export interface ToolsServiceFace {
+  definitions: (scope?: unknown, toolSet?: unknown) => unknown[]
+}
+
+/**
+ * T-499 刀 3a：取官方 `tools` 实例（拿不到返回 `null` —— 树没立 / 核心服务缺失）。
+ *
+ * 插件本体条目在**立树那一刻**就 apply 了（`cordis.yml` 里的行随 `mountRootInclude` 一起进树），
+ * `tools.register` 也是那时跑的，所以「装载前后按扩展差分」恒为 0（T-511 刀三已证）。
+ * 认领只能回到声明侧（D-003：我们维护自己的账，不反推市场的账）。
+ */
+export function sharedToolsService(): ToolsServiceFace | null {
+  const candidate = shared?.tools as Partial<ToolsServiceFace> | undefined
+  if (!candidate || typeof candidate.definitions !== 'function') return null
+  return candidate as ToolsServiceFace
+}
+
+/**
  * T-491：官方 webServer 实际监听的地址（`null` = 没挂上）。
  *
  * 刀 2 要把渲染层的插件路由从 IPC 切到真 HTTP，端口是必需品；
@@ -608,6 +634,7 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
       webServer,
       core,
       settings,
+      tools: owner.get?.('tools'),
       loader: owner.get?.('loader'),
       fetchHandler:
         handler && typeof handler.fetch === 'function'

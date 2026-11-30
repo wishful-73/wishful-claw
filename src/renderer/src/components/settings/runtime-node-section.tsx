@@ -59,6 +59,8 @@ export function RuntimeNodeSection(): React.JSX.Element {
   // T-532：与 pwsh 段同一口径 —— 「忙」看壳侧的 job，不看本次往返的 busy。
   const jobActive = isRuntimeJobActive(runtime?.job)
   const job = runtime?.job ?? null
+  // T-532：与 pwsh 段同一口径 —— 取消 / 失败是「刚刚那一次」的结论，不是当前事实。
+  const jobSettled = job !== null && (job.stage === 'cancelled' || job.stage === 'error')
 
   const checkUpdate = async (): Promise<void> => {
     setChecking(true)
@@ -239,7 +241,7 @@ export function RuntimeNodeSection(): React.JSX.Element {
         </SettingHint>
       ) : check?.error ? (
         <SettingHint>{check.error}</SettingHint>
-      ) : check !== null && !check.hasUpdate && !jobActive ? (
+      ) : check !== null && !check.hasUpdate && !jobActive && !jobSettled ? (
         <SettingHint>
           {installed
             ? t('runtimePage.node.latest', { defaultValue: '已是最新版本。' })

@@ -56,6 +56,9 @@ export function RuntimePwshSection(): React.JSX.Element {
   // 「安装」、用户再点一下，看起来就是「点了没反应」。
   const jobActive = isRuntimeJobActive(runtime?.job)
   const job = runtime?.job ?? null
+  // T-532：取消 / 失败是「刚刚那一次」的结论，不是当前事实。两者同时出现时
+  // 段里会读到「已取消 已是最新版本。」—— 读起来像自相矛盾，所以有终止态就先不说话。
+  const jobSettled = job !== null && (job.stage === 'cancelled' || job.stage === 'error')
 
   const checkUpdate = async (): Promise<void> => {
     setChecking(true)
@@ -233,7 +236,7 @@ export function RuntimePwshSection(): React.JSX.Element {
         </SettingHint>
       ) : check?.error ? (
         <SettingHint>{check.error}</SettingHint>
-      ) : check !== null && !check.hasUpdate && !jobActive ? (
+      ) : check !== null && !check.hasUpdate && !jobActive && !jobSettled ? (
         <SettingHint>
           {installed
             ? t('runtimePage.pwsh.latest', { defaultValue: '已是最新版本。' })

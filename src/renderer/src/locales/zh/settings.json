@@ -1561,6 +1561,15 @@
   "runtimePage": {
     "title": "运行与性能",
     "subtitle": "Agent 运行时设置：请求超时、重试、工具执行与上下文压缩",
+    "job": {
+      "resolving": "正在获取官方版本信息…",
+      "downloading": "正在下载",
+      "verifying": "正在校验下载文件…",
+      "extracting": "正在解压安装…",
+      "done": "已完成",
+      "cancelled": "已取消",
+      "error": "安装失败"
+    },
     "node": {
       "title": "Node 运行时",
       "desc": "插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。",
@@ -1583,6 +1592,9 @@
       "removing": "卸载中…",
       "removeTitle": "卸载 Node 运行时？",
       "removeDesc": "只删数据目录里的 Node 运行时。已装的插件、渠道配置都不动；下次打开插件市场或启动渠道时会重新提示准备。",
+      "installing": "安装中…",
+      "cancelInstall": "取消安装",
+      "notInstalled": "还没有可用的 Node 运行时。装好后这里会显示版本号。",
       "cancel": "取消"
     },
     "pwsh": {
@@ -1607,6 +1619,9 @@
       "removing": "卸载中…",
       "removeTitle": "卸载 PowerShell 7 运行时？",
       "removeDesc": "只删数据目录里的 PowerShell 7 运行时。选了 pwsh 的终端与 Agent 会自动回落到 Windows PowerShell 5.1，其他设置都不动。",
+      "installing": "安装中…",
+      "cancelInstall": "取消安装",
+      "notInstalled": "还没有可用的 PowerShell 7 运行时。装好后这里会显示版本号。",
       "cancel": "取消"
     },
     "auxiliaryModels": {

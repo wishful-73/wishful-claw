@@ -28,8 +28,14 @@ import {
   AlertDialogTitle
 } from '@renderer/components/ui/alert-dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import { ensureRuntimeNode, refreshRuntimeNode, useRuntimeNode } from '@renderer/lib/runtime/node-runtime'
+import {
+  cancelRuntimeNode,
+  ensureRuntimeNode,
+  refreshRuntimeNode,
+  useRuntimeNode
+} from '@renderer/lib/runtime/node-runtime'
 import { SettingRow, SettingsSection, SettingHint } from './settings-primitives'
+import { RuntimeJobProgress, isRuntimeJobActive } from './runtime-job-progress'
 
 /** `runtime-node:check` 的返回形状（Rust 侧 `check()` 一一对应）。 */
 interface RuntimeCheck {
@@ -50,6 +56,9 @@ export function RuntimeNodeSection(): React.JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const installed = runtime?.installed === true
+  // T-532：与 pwsh 段同一口径 —— 「忙」看壳侧的 job，不看本次往返的 busy。
+  const jobActive = isRuntimeJobActive(runtime?.job)
+  const job = runtime?.job ?? null
 
   const checkUpdate = async (): Promise<void> => {
     setChecking(true)
@@ -87,7 +96,12 @@ export function RuntimeNodeSection(): React.JSX.Element {
     setActionError(null)
     try {
       await ipcClient.invoke('sidecar:stop', {})
-      await ensureRuntimeNode(version ?? undefined, force ? { force: true } : undefined)
+      const result = await ensureRuntimeNode(version ?? undefined, force ? { force: true } : undefined)
+      // T-532：`ensureRuntimeNode` 把异常吞成 `{ started: false, reason }`，不看返回值
+      // 就会把「立刻失败」显示成「什么都没发生」。
+      if (result.started === false && result.reason) {
+        setActionError(result.reason)
+      }
       await refreshRuntimeNode()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
@@ -144,14 +158,14 @@ export function RuntimeNodeSection(): React.JSX.Element {
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm">{versionText}</span>
-          <Button size="sm" variant="outline" disabled={checking || busy} onClick={() => void checkUpdate()}>
+          <Button size="sm" variant="outline" disabled={checking} onClick={() => void checkUpdate()}>
             {checking
               ? t('runtimePage.node.checking', { defaultValue: '检查中…' })
               : t('runtimePage.node.check', { defaultValue: '检查更新' })}
           </Button>
           {check?.hasUpdate === true && check.latestVersion ? (
-            <Button size="sm" disabled={busy} onClick={() => void install(check.latestVersion, true)}>
-              {busy
+            <Button size="sm" disabled={busy || jobActive} onClick={() => void install(check.latestVersion, true)}>
+              {jobActive
                 ? t('runtimePage.node.updating', { defaultValue: '更新中…' })
                 : t('runtimePage.node.update', {
                     defaultValue: `更新到 ${check.latestVersion}`,
@@ -191,13 +205,20 @@ export function RuntimeNodeSection(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy}
+            disabled={busy || jobActive}
             onClick={() => void install(runtime?.version || null, true)}
           >
-            {installed
-              ? t('runtimePage.node.reinstall', { defaultValue: '重新安装' })
-              : t('runtimePage.node.install', { defaultValue: '安装' })}
+            {jobActive
+              ? t('runtimePage.node.installing', { defaultValue: '安装中…' })
+              : installed
+                ? t('runtimePage.node.reinstall', { defaultValue: '重新安装' })
+                : t('runtimePage.node.install', { defaultValue: '安装' })}
           </Button>
+          {jobActive ? (
+            <Button size="sm" variant="ghost" onClick={() => void cancelRuntimeNode()}>
+              {t('runtimePage.node.cancelInstall', { defaultValue: '取消安装' })}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -209,14 +230,23 @@ export function RuntimeNodeSection(): React.JSX.Element {
         </div>
       </SettingRow>
 
+      {/* T-532：壳侧一直在发 `{ stage, received, total }`，以前这里一个字节都不显示。 */}
+      {job !== null && job.stage ? <RuntimeJobProgress job={job} /> : null}
+
       {actionError ? (
         <SettingHint>
           <span className="text-destructive">{actionError}</span>
         </SettingHint>
       ) : check?.error ? (
         <SettingHint>{check.error}</SettingHint>
-      ) : check !== null && !check.hasUpdate ? (
-        <SettingHint>{t('runtimePage.node.latest', { defaultValue: '已是最新版本。' })}</SettingHint>
+      ) : check !== null && !check.hasUpdate && !jobActive ? (
+        <SettingHint>
+          {installed
+            ? t('runtimePage.node.latest', { defaultValue: '已是最新版本。' })
+            : t('runtimePage.node.notInstalled', {
+                defaultValue: '还没有可用的 Node 运行时。装好后这里会显示版本号。'
+              })}
+        </SettingHint>
       ) : null}
 
       <AlertDialog open={removeOpen} onOpenChange={(value) => { if (!value) setRemoveOpen(false) }}>

@@ -1723,7 +1723,9 @@
     "webSearchRouting": "检索策略",
     "webSearchEngines": "内置引擎",
     "webSearchIntents": "意图路由",
-    "webSearchCustom": "自定义引擎"
+    "webSearchCustom": "自定义引擎",
+    "node": "Node 运行时",
+    "pwsh": "PowerShell 7"
   },
   "memoryPage": {
     "title": "记忆",

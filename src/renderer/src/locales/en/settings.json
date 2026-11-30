@@ -1568,7 +1568,9 @@
     "webSearchRouting": "Retrieval strategy",
     "webSearchEngines": "Built-in engines",
     "webSearchIntents": "Intent routing",
-    "webSearchCustom": "Custom engines"
+    "webSearchCustom": "Custom engines",
+    "node": "Node runtime",
+    "pwsh": "PowerShell 7"
   },
   "memoryPage": {
     "title": "Memory",

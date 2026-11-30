@@ -108,7 +108,11 @@ const RUNTIME_ANCHORS: SectionAnchor[] = [
   { id: 'sec-runtime-retries', label: 'anchorNav.retries' },
   { id: 'sec-runtime-compression', label: 'anchorNav.compression' },
   { id: 'sec-runtime-resident-turns', label: 'anchorNav.residentTurns' },
-  { id: 'sec-runtime-tools', label: 'anchorNav.toolExecution' }
+  { id: 'sec-runtime-tools', label: 'anchorNav.toolExecution' },
+  // T-532：运行时维护两段。顺序必须与页面实际渲染顺序一致（`RuntimePanel` 末尾）——
+  // 锚点顺序靠前、页面却在最下面的话，高亮会上下来回跳。
+  { id: 'sec-runtime-node', label: 'anchorNav.node' },
+  { id: 'sec-runtime-pwsh', label: 'anchorNav.pwsh' }
 ]
 
 const MEMORY_ANCHORS: SectionAnchor[] = [

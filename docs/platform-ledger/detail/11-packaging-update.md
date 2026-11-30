@@ -29,6 +29,13 @@
   只改源码不改包时它会红在「五处 2.0.4 / 前端产物 2.0.3」—— **这是对的，别用 `--nsis-only` 绕过**，它跳过前端与 cargo。
 - 出包前先确认 `release/` 里的旧实例没在跑（否则归集拷贝 `EBUSY`）；`D:\tools\WishfulWork` 那份正式包不占 `release/`，可以同时开着出包。
 
+## 2026-11-30（t3-iter-12 收尾）：2.0.8 出包
+
+- 版本号同歩到 `2.0.8`（同 2.0.4 那六处）。`package-lock.json` 里另有两处 `2.0.7`（`@types/trusted-types` / `proxy-addr`），**不是根条目**，改不得。
+- `release/WishfulWork-2.0.8-x64-setup.exe` **15.82 MB**（2.0.7 为 37.65 MB）。差的就是 T-526 摧掉的随包 `node.exe`（87.4 MiB）：解释器改由数据目录的按需运行时提供，安装器的 `Delete "$INSTDIR\sidecar\node.exe"` 负责清理老安装残留。
+- **T-531（本轮新撞出的构建卫生缺陷）**：归集源是 `src/tauri/target/release/sidecar` —— tauri 把 `bundle.resources` **逐次覆盖写**进去、**从不清理**的目录。上一版留下的 `node.exe` 被整棵拷进兔装树，导致「安装包 15.82 MB、兔装树 `sidecar/` 98.03 MB」这种自相矛盾的产物。修法：归集前 `rmSync(exeDir/sidecar/node.exe)`（删在 tauri build **之后**，因为 build 之前那个目录里还是上一版的）。重封后 `sidecar/` **10.59 MB**，`release/` 内 node.exe 反查为空。
+- 本单的经验值：**「体积缩了」要分两处核 —— 安装包与兔装树**。安装包从 NSIS 的 `File` 段取文件，兔装树从 `target/release/` 整棵拷，两条路径不共享清理逻辑，一处干净不代表另一处干净。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。

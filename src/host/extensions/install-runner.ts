@@ -22,6 +22,7 @@ import { join } from 'node:path'
 
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
+import { resolveRuntimeNpmCli } from '../lib/node-runtime'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 // 收尾（写清单 + profile 投影）在 T-482 拆到单独文件，边界是「装完之后」这件事本身。
 import { writeExtensionManifest } from './extension-manifest-writer'
@@ -105,16 +106,24 @@ export function installTargetDir(id: string, deps: InstallDeps = defaultDeps): s
 /**
  * npm 可执行文件。
  *
- * 顺序：随包的 npm（`resources/npm/bin/npm-cli.js`，用 sidecar 的 node.exe 跑）
+ * 顺序（T-526 改）：**数据目录运行时里的 npm**（下载下来的 node zip 自带 npm）
+ * → 随包 npm（`resources/npm/bin/npm-cli.js`，历史布局，已不存在但保留兼容）
  * → 系统 `npm.cmd`（Windows）/ `npm`。
- * 两条都没有时**不静默失败**：返回 null，由调用方给出「需要 Node.js」的明确错误。
+ * 都没有时**不静默失败**：返回 null，由调用方给出「需要准备运行时」的明确错误。
  */
 export function resolveNpmCommand(
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
   resourcesDir?: string,
-  pathEnv: string = process.env.PATH ?? process.env.Path ?? ''
+  pathEnv: string = process.env.PATH ?? process.env.Path ?? '',
+  runtimeNpmCli: () => string | null = () => resolveRuntimeNpmCli()
 ): { command: string; prefixArgs: string[] } | null {
+  // 按需下载的运行时优先：它与 sidecar 用的 node 是同一份，版本不会错位。
+  // `process.execPath` 就是当前宿主进程的 node —— 与下面两条用同一个解释器跑 js 入口。
+  const runtimeCli = runtimeNpmCli()
+  if (runtimeCli !== null && exists(runtimeCli)) {
+    return { command: process.execPath, prefixArgs: [runtimeCli] }
+  }
   const bundled = resourcesDir === undefined ? undefined : join(resourcesDir, 'npm', 'bin', 'npm-cli.js')
   if (bundled !== undefined && exists(bundled)) {
     return { command: process.execPath, prefixArgs: [bundled] }

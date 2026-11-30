@@ -14,6 +14,7 @@ import { logError, logWarn } from './logger'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { readPersistedSettings, SETTINGS_STORAGE_KEY } from './settings-store'
 import { resolveDataDir, resolveProjectDirName } from './data-dir'
+import { resolvePwshShell } from './pwsh-runtime'
 import { WISHFULCLAW_PROJECT_DIR_ENV } from '../../shared/project-dir'
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -204,7 +205,10 @@ class NativeWorkerManager {
         { state?: { defaultShell?: string } } | null
       const defaultShell = persisted?.state?.defaultShell
       if (defaultShell) {
-        workerEnv.WISHFUL_SHELL = defaultShell
+        // T-527 刀 4：用户选的是「pwsh」这个意图，数据目录里那个 pwsh 才是有路径的东西。
+        // 在这里翻译成绝对路径（没有运行时则原样传，由 C# 候选链回落到 5.1），
+        // 不在 C# 里再加一条数据目录候选 —— 两处各认一套换版本后必有一边失效。
+        workerEnv.WISHFUL_SHELL = resolvePwshShell(defaultShell)
       }
     } catch { /* ignore — settings file may not exist yet */ }
 

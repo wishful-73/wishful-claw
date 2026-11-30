@@ -1501,8 +1501,8 @@
     "title": "终端与SSH",
     "description": "内置终端的默认 shell，以及用于远程命令执行的 SSH 连接",
     "terminal": {
-      "title": "终端",
-      "description": "新建终端标签页时使用的 shell；已打开的标签页不受影响",
+      "title": "终端与 Agent 命令",
+      "description": "内置终端与 Agent 的 Bash 工具共用的 shell。终端在新建标签页时生效；Agent 在应用重启后生效。",
       "customPlaceholder": "/path/to/shell",
       "shellOptions": {
         "auto": "自动（优先 PowerShell）",
@@ -1513,7 +1513,9 @@
         "bash": "bash",
         "sh": "sh",
         "custom": "自定义路径"
-      }
+      },
+      "agentHint": "提示：Agent 侧读取的是应用启动时的设置，改完需重启应用才会切换；内置终端新建标签页即生效。",
+      "pwshMissing": "这台机器上还没有可用的 PowerShell 7。先到「运行与性能 → PowerShell 7 运行时」装一下；没装时这边会回落到 Windows PowerShell 5.1。"
     },
     "connections": {
       "title": "SSH 连接",
@@ -1559,6 +1561,54 @@
   "runtimePage": {
     "title": "运行与性能",
     "subtitle": "Agent 运行时设置：请求超时、重试、工具执行与上下文压缩",
+    "node": {
+      "title": "Node 运行时",
+      "desc": "插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。",
+      "version": "当前版本",
+      "versionHint": "插件与渠道都跑在它上面；更新后它们会自动重启。",
+      "missing": "未准备",
+      "checking": "检查中…",
+      "check": "检查更新",
+      "updating": "更新中…",
+      "update": "更新到 {{version}}",
+      "latest": "已是最新版本。",
+      "location": "安装位置",
+      "locationHint": "只在这个目录里，删掉它就等于「没装过」；系统里的 node 和已装插件都不受影响。",
+      "openFolder": "打开目录",
+      "maintenance": "维护",
+      "maintenanceHint": "「重新安装」用于修掉被清理软件吞掉或残缺的运行时；「卸载」只删这个运行时，插件与渠道的配置都留着，下次用到会重新准备。",
+      "install": "安装",
+      "reinstall": "重新安装",
+      "remove": "卸载",
+      "removing": "卸载中…",
+      "removeTitle": "卸载 Node 运行时？",
+      "removeDesc": "只删数据目录里的 Node 运行时。已装的插件、渠道配置都不动；下次打开插件市场或启动渠道时会重新提示准备。",
+      "cancel": "取消"
+    },
+    "pwsh": {
+      "title": "PowerShell 7 运行时",
+      "desc": "官方从 7.7 起不再发安装包。这里直接取官方 zip，装在数据目录里，不需要管理员，也不动系统 PATH。",
+      "version": "当前版本",
+      "versionHint": "装好后到「终端与 SSH」把 shell 选成 pwsh 即可；没装时那边仍用 Windows PowerShell 5.1。",
+      "missing": "未准备",
+      "checking": "检查中…",
+      "check": "检查更新",
+      "updating": "更新中…",
+      "update": "更新到 {{version}}",
+      "latest": "已是最新版本。",
+      "location": "安装位置",
+      "locationHint": "只在这个目录里，删掉它就等于「没装过」；系统里的 PowerShell 5.1 与已装的第三方 pwsh 都不受影响。",
+      "openFolder": "打开目录",
+      "maintenance": "维护",
+      "maintenanceHint": "「重新安装」用于修掉被清理软件吞掉或残缺的运行时；「卸载」只删这个运行时，正常的终端会回落到 Windows PowerShell 5.1。",
+      "install": "安装",
+      "reinstall": "重新安装",
+      "remove": "卸载",
+      "removing": "卸载中…",
+      "removeTitle": "卸载 PowerShell 7 运行时？",
+      "removeDesc": "只删数据目录里的 PowerShell 7 运行时。选了 pwsh 的终端与 Agent 会自动回落到 Windows PowerShell 5.1，其他设置都不动。",
+      "cancel": "取消"
+    },
     "auxiliaryModels": {
       "title": "辅助请求模型",
       "desc": "为提示词优化和新建角色指定模型；未指定时使用补位模型，补位失效则回退到已校验的全局激活模型。",
@@ -2079,5 +2129,17 @@
       "other": "其它",
       "worker": "Worker"
     }
+  },
+  "runtimeNode": {
+    "title": "需要先准备 Node 运行时",
+    "reason": "安装包不再自带 Node（省 87 MB），插件市场与沟通渠道要用它时才取。只装在数据目录里，不动系统环境。",
+    "marketReason": "插件市场本身就是一个插件，跑在 Node 运行时里。装好运行时才能打开市场、装插件。",
+    "channelReason": "沟通渠道本身是插件，跑在 Node 运行时里。装好运行时就能接着把渠道启动起来。",
+    "checking": "正在检查 Node 运行时…",
+    "working": "准备中…",
+    "cancel": "取消",
+    "failed": "准备失败",
+    "retry": "重试",
+    "prepare": "一键准备（约 30 MB）"
   }
 }

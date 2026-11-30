@@ -49,7 +49,12 @@ import { manifestTools, readManifest, resolveModule, toInputSchema } from './ext
 import { createExtensionEntry, removeExtensionEntry } from './extension-loader-entries'
 import { installHostBridge } from './extension-entry-host'
 import type { PatchRowLoadState } from './extension-patch-rows'
-import { connectionRouteCount, mountSharedVendorServices, webServerRouteCount } from './extension-vendor-services'
+import {
+  connectionRouteCount,
+  mountSharedVendorServices,
+  sharedToolsService,
+  webServerRouteCount
+} from './extension-vendor-services'
 import type { LlmDirectoryRuntime } from './extension-llm-directory'
 import {
   pendingServices,
@@ -99,6 +104,11 @@ export interface RuntimeState {
   waitingFor: string[]
   /** 装载时收到的工具声明（闭包存活）。服务后到时重扫它才能把工具补进 `tools`。 */
   harvested: HarvestedTool[]
+  /**
+   * T-499 刀 3a：清单里声明为 `cordis` 的工具行（每条带 `name`）。
+   * 官方 `tools` 全局一份、反推不出归属，只能按这份声明去注册表认领 —— 见 `harvestDeclaredTools`。
+   */
+  declaredTools: Record<string, unknown>[]
   /**
    * T-499 刀 3b：这个扩展在官方 Loader 树里的条目（`include:<id>`）。
    *
@@ -162,14 +172,71 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * T-499 刀 3a：从官方 `tools` 全局注册表、按清单声明的工具名认领 definition。
+ *
+ * 只认清单声明（D-003：我们维护自己的账）—— 插件 `tools.register` 的真名要与清单 `name` 一致；
+ * 不一致的不在这里猜，是清单写错（日志里能看到声明了却没认领到）。已在 `state.tools` 的不重复写：
+ * 桥的 `onTool` 若已收到同一条，以先到的为准。
+ *
+ * 为什么不是在装载前后做差：插件本体条目在**立树那一刻**就 apply 了（`cordis.yml` 里的行随
+ * `mountRootInclude` 进树），`tools.register` 也是那时跑的，按扩展差分恒为 0（T-511 刀三实测）。
+ */
+function harvestDeclaredTools(state: RuntimeState, declared: readonly Record<string, unknown>[]): void {
+  if (declared.length === 0) return
+  const service = sharedToolsService()
+  if (!service) return
+  let definitions: unknown[]
+  try {
+    definitions = service.definitions()
+  } catch {
+    return
+  }
+  const byName = new Map<string, Record<string, unknown>>()
+  for (const definition of definitions) {
+    const record = definition as Record<string, unknown> | null
+    if (record && typeof record.name === 'string') byName.set(record.name, record)
+  }
+  const harvested: HarvestedTool[] = []
+  for (const tool of declared) {
+    const name = typeof tool.name === 'string' ? tool.name.trim() : ''
+    if (!name || state.tools.has(name)) continue
+    const definition = byName.get(name)
+    if (!definition) continue
+    harvested.push({
+      name,
+      description:
+        typeof definition.description === 'string'
+          ? definition.description
+          : typeof tool.description === 'string'
+            ? tool.description
+            : name,
+      inputSchema: toInputSchema(definition),
+      execute:
+        typeof definition.execute === 'function'
+          ? (definition.execute as HarvestedTool['execute'])
+          : undefined
+    })
+  }
+  if (harvested.length > 0) syncTools(state, harvested)
+}
+
 /** 把声明里的工具收进 `state.tools`。服务后到时重扮也走这里，只有一份映射逻辑。 */
 function syncTools(state: RuntimeState, harvested: readonly HarvestedTool[]): void {
   for (const tool of harvested) {
     if (!tool?.name) continue
+    // 两条来源形状不同：桥的 `onTool` 推的是插件**裸定义**（带 `parameters`、无 `inputSchema`），
+    // 刀 3a 的 `harvestDeclaredTools` 推的是已归一好的 `HarvestedTool`（带 `inputSchema`）。
+    // 有 `inputSchema` 就用它（别用 `toInputSchema(tool)` 把已经转好的 schema 又按 `.parameters` 拍空），
+    // 没有才回退到「从裸定义的 `.parameters` 转」—— 两种都不丢。
+    const schema = (tool as { inputSchema?: unknown }).inputSchema
     state.tools.set(tool.name, {
       name: tool.name,
       description: tool.description ?? tool.name,
-      inputSchema: toInputSchema(tool as unknown as Record<string, unknown>),
+      inputSchema:
+        schema && typeof schema === 'object' && !Array.isArray(schema)
+          ? (schema as Record<string, unknown>)
+          : toInputSchema(tool as unknown as Record<string, unknown>),
       execute: tool.execute
     })
   }
@@ -192,6 +259,7 @@ function reevaluate(state: RuntimeState): void {
     return
   }
   syncTools(state, state.harvested)
+  harvestDeclaredTools(state, state.declaredTools)
   const classified = resolveRuntimeStatus({
     failure: null,
     waitingFor: [],
@@ -255,6 +323,7 @@ async function disabledRuntime(id: string): Promise<RuntimeState> {
     status: 'disabled',
     waitingFor: [],
     harvested: [],
+    declaredTools: [],
     provided: [],
     packages: [],
     clientHalf: false,
@@ -308,6 +377,7 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     status: 'ready',
     waitingFor: [],
     harvested: [],
+    declaredTools: [],
     provided: [],
     packages: [],
     clientHalf: false,
@@ -336,6 +406,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
   }
 
   const cordisTools = manifestTools(manifest).filter((tool) => tool.kind === 'cordis')
+  // T-499 刀 3a：把声明存进 state，装载后（或服务后到重判时）拿它去官方 `tools` 注册表认领。
+  state.declaredTools = cordisTools
   // T-407：市场装的 dsh 插件清单里**没有 `tools`** —— 包只在 package.json 里声明 `main`
   // （install-runner 把它转写成清单的 `entry`）。它的 host 半同样要起容器：
   // 路由、服务、后台定时器全在那里，不起就是 `ctx.webServer` 永远空空，
@@ -387,6 +459,8 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     process.stderr.write(
       `[extension] ${id} 条目${created.state === FIBER_ACTIVE ? ' active' : '未 active'}｜插件自建路由 ${routeCount} 条｜官方 webServer 现有 ${webServerRouteCount()} 条（装载前 ${routesBefore}）\n`
     )
+    // T-499 刀 3a：工具归属回到声明侧 —— 官方 `tools` 全局一份，按清单声明的工具名认领。
+    harvestDeclaredTools(state, state.declaredTools)
     const classified = resolveRuntimeStatus({
       failure: null,
       waitingFor: state.waitingFor,
@@ -445,6 +519,7 @@ function installRuntimeHostBridge(): void {
         status: 'waiting',
         waitingFor: [],
         harvested: [],
+        declaredTools: [],
         provided: [],
         packages: [],
         clientHalf: false,

@@ -23,7 +23,7 @@ import {
   type SlotRegistry,
   type SlotSpec
 } from './registry'
-import { crashedSeats, dshSlotToOurSlot, unimplementedSlots } from './dsh-slot-names'
+import { crashedSeats, dshSlotToOurSlot, isDeliberatelyUnprovided, unimplementedSlots } from './dsh-slot-names'
 
 /**
  * 读某座当前的条目。订阅的是版本号而不是数组 —— 数组每次都是新引用，
@@ -146,7 +146,10 @@ function seatStandardProps(
     renderSlot: (rawName: string, slotProps?: Record<string, unknown>): React.JSX.Element | null => {
       const name = typeof rawName === 'string' ? resolveAnySlotName(rawName, registry) : null
       if (name === null) {
-        unimplementedSlots.note(String(rawName), entry.pluginId)
+        // T-497 §六（甲案）：有意不提供的座位（名单在 dsh-slot-names）不进账本。
+        if (!isDeliberatelyUnprovided(String(rawName))) {
+          unimplementedSlots.note(String(rawName), entry.pluginId)
+        }
         return null
       }
       if (name === currentName) return null

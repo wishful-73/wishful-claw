@@ -1,3 +1,4 @@
+// 超标待拆分（2026-11-27，行数以实际为准）：17 个面板的「页签定义 + 懒加载映射 + 外壳」同在一文件，每加一个面板都要动这里。按边界拆成 `settings-panels.tsx`（页签表 + lazy 映射）与 `SettingsPage.tsx`（外壳 + 导航 + 窗口拖拽），两边通过类型接口对接。
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Server, Info, Settings, User, MessageCircle, Puzzle, Cable, Keyboard, Gauge, Brain, ScrollText, BarChart3, Bot, Globe, UserCheck, Activity } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -142,6 +143,8 @@ function SettingsPage(): React.JSX.Element {
    * 设置页这边一个都看不到（550c 的「550C」页就是这么消失的）。
    */
   const pluginSectionEntries = useSlotEntries('settings.section')
+  /** T-497 #7：插件页签图标位。有插件提供图标时用它的，没有时继续用 Puzzle 占位（不出空洞）。 */
+  const sectionIconEntries = useSlotEntries('settings.section.icon')
 
   const menuGroups: Array<{
     label: string
@@ -184,7 +187,14 @@ function SettingsPage(): React.JSX.Element {
         // T-429：插件声明的设置页接在后面。没有条目时这一段是空的（不出空页签）。
         ...pluginSectionEntries.map((entry) => ({
           id: `slot:${entry.id}` as SettingsTab,
-          icon: <Puzzle className="size-4" />,
+          // T-497 #7：dsh 的 settings.section.icon —— 插件换掉自己的页签图标。
+          // 传入 sectionId 由插件自己认领；没人给图标就回到原来的 Puzzle，不会出现空白位。
+          icon:
+            sectionIconEntries.length > 0 ? (
+              <SlotOutlet name="settings.section.icon" props={{ sectionId: entry.id }} />
+            ) : (
+              <Puzzle className="size-4" />
+            ),
           label: entry.title ?? entry.pluginName ?? entry.pluginId
         }))
       ]

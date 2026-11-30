@@ -249,7 +249,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
           <motion.div
             key="pinned-turn"
             ref={pinnedCardRef}
-            className="absolute left-0 right-0 top-0 z-20 bg-background pb-2 pl-7 pr-14 md:pl-9"
+            className="pinned-turn-surface absolute left-0 right-0 top-0 z-20 bg-background pb-2 pl-7 pr-14 md:pl-9"
             initial={animationsEnabled ? { opacity: 0, y: -6 } : false}
             animate={{ opacity: 1, y: 0 }}
             exit={animationsEnabled ? { opacity: 0, y: -6 } : undefined}
@@ -261,7 +261,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
             {/* R-10.1: 底部渐隐遮罩——吸附卡是不透明底色，向下渐隐融入消息流 */}
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-full h-4 bg-gradient-to-b from-background to-transparent"
+              className="pinned-turn-fade pointer-events-none absolute inset-x-0 top-full h-4 bg-gradient-to-b from-background to-transparent"
             />
           </motion.div>
         )}

@@ -20,6 +20,8 @@ import { Switch } from '@renderer/components/ui/switch'
 import { Slider } from '@renderer/components/ui/slider'
 import { SettingsSection, SettingRow, SettingHint } from './settings-primitives'
 import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection'
+import { RuntimeNodeSection } from './runtime-node-section'
+import { RuntimePwshSection } from './runtime-pwsh-section'
 
 function RuntimePanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -68,6 +70,12 @@ function RuntimePanel(): React.JSX.Element {
           {t('runtimePage.subtitle')}
         </p>
       </div>
+
+      {/* Node 运行时（T-526）：逻辑在 `runtime-node-section.tsx`，这里只放位。 */}
+      <RuntimeNodeSection />
+
+      {/* PowerShell 7 运行时（T-527）：官方 7.7 起不发 MSI，壳托管官方 zip。 */}
+      <RuntimePwshSection />
 
       {/* Launch at Login */}
       <SettingsSection

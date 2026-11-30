@@ -1,6 +1,6 @@
 [package]
 name = "wishful-work"
-version = "2.0.7"
+version = "2.0.8"
 edition = "2021"
 description = "Wishful Work (experiment) Tauri 2 shell — 真实应用（非样张）"
 
@@ -96,6 +96,11 @@ reqwest = { version = "0.12", default-features = false, features = [
     "brotli",
     "deflate",
 ] }
+# T-526：Node 运行时改成按需下载，官方只发 zip（没有 msi/单文件），
+# 壳要自己解压。`zip` 本来就在依赖树里（tauri-plugin-updater 间接引入），
+# 显式写进来只为拿到它作为**直接依赖**的 API；`deflate` 是 node 官方包的压缩方式，
+# 其余（bzip2 / lzma / aes）对它没用，关掉默认特性少编一堆东西。
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri-plugin-notification = "2"
 # T-190：应用更新（`update:*` 四条通道的真实现）。
 #

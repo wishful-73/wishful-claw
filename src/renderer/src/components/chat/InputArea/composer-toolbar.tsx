@@ -247,6 +247,9 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
               <ModelSwitcher modelRoute={modelRoute} sessionId={draftSessionId} />
             )}
           </div>
+          {/* T-511 §八：dsh 的 conversation.input.model.label —— 插件在模型按钮旁显示自己的标识
+              （如倍率/来源）。空座返回 null，没插件时这一排与以前一字不差。 */}
+          <SlotOutlet name="conversation.input.model.label" props={{ sessionId: draftSessionId }} />
           <div className="shrink-0">
             <PersonaSwitcher sessionId={draftSessionId} />
           </div>

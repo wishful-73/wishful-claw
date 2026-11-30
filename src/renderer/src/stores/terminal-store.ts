@@ -4,6 +4,7 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { resolveShellExecutable } from '@renderer/stores/settings-store-types'
+import { getRuntimePwshExe, refreshRuntimePwsh } from '@renderer/lib/runtime/pwsh-runtime'
 import { useUIStore } from '@renderer/stores/ui-store'
 import {
   countTabsForSession,
@@ -151,11 +152,19 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         platform: window.electron?.process?.platform
       })
 
+      // T-527 刀 4：选的是「pwsh」这个意图，真正可执行的是数据目录里那个（如果装了）。
+      // 与 worker 侧注入同一口径（都读 current.json），不在这里另猜路径；
+      // 没装就原样把 `pwsh.exe` 交出去，由终端自己报错/回落，而不是静默换成 5.1。
+      const resolvedShell =
+        shell && /(^|[\\/])pwsh(\.exe)?$/i.test(shell)
+          ? (getRuntimePwshExe() ?? (await refreshRuntimePwsh(), getRuntimePwshExe()) ?? shell)
+          : shell
+
       const result = (await ipcClient.invoke(IPC.TERMINAL_CREATE, {
         cwd,
         cols: 80,
         rows: 24,
-        ...(shell ? { shell } : {})
+        ...(resolvedShell ? { shell: resolvedShell } : {})
       })) as {
         id?: string
         shell?: string

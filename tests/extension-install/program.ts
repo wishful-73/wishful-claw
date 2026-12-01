@@ -147,10 +147,29 @@ test('npm 探测：win32 命中 npm.cmd 时改跑 node + npm-cli.js（.cmd 直�
   assert.deepEqual(found?.prefixArgs, [cli])
 })
 
-test('npm 探测：win32 只有 npm.cmd、没有 js 入口 —— 如实返回 .cmd，不假装能跑', () => {
+// T-545：这条以前叫「如实返回 .cmd，不假装能跑」——可 `.cmd` 拿去 spawn 必 EINVAL，
+// 给出去就是假装能跑。实测现场（2026-12-01）：那台机器上所有插件出口全 404、
+// 市场报「已停止运行」，日志里只有一句 INFO 级的 `invoke extension-js/list-tools 失败:
+// spawn EINVAL`，默认「仅错误」的用户根本看不到。宁可不给。
+test('npm 探测：win32 只有 npm.cmd、没有 js 入口 —— 返回 null，不给必定 EINVAL 的候选', () => {
   const dir = join('C:', 'nodejs')
   const found = resolveNpmCommand('win32', (p) => p === join(dir, 'npm.cmd'), undefined, dir)
-  assert.equal(found?.command, join(dir, 'npm.cmd'))
+  assert.equal(found, null)
+})
+
+test('npm 探测：前一条目录没有 js 入口时继续往后找，别停在死候选上', () => {
+  const bare = join('C:', 'nvm', 'v20')
+  const good = join('C:', 'nodejs')
+  const goodCli = join(good, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  const found = resolveNpmCommand(
+    'win32',
+    (p) => p === join(bare, 'npm.cmd') || p === join(good, 'npm.cmd') || p === goodCli,
+    undefined,
+    `${bare};${good}`
+  )
+  assert.ok(found !== null, '后面有一条能用就不该放弃')
+  assert.equal(found?.command, process.execPath)
+  assert.deepEqual(found?.prefixArgs, [goodCli])
 })
 
 test('npm 探测：posix 上 npm 本身就是可执行文件，不改道', () => {

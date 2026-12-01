@@ -140,6 +140,14 @@ export function resolveNpmCommand(
     if (platform === 'win32') {
       const cli = join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js')
       if (exists(cli)) return { command: process.execPath, prefixArgs: [cli] }
+      // T-545：这条目录里的 npm 没有 js 入口（nvm / scoop / 精简安装都长这样）。
+      // 以前这里 `return { command: candidate }` —— 拿 `.cmd` 去 spawn 必 EINVAL，
+      // 而且错误伪装成 `invoke extension-js/list-tools 失败`、INFO 级落盘，
+      // 默认「仅错误」的用户一条都看不见，只剩满屏 404。实测：2026-12-01 在 dev 上
+      // 复现了那台机器的全部现象（所有插件出口 404、市场报已停止运行）。
+      // 宁可不给，也别给一个必定 EINVAL 的候选：continue 找下一条，全无则 null，
+      // 由调用方报「找不到 npm」这种能被读懂的错。
+      continue
     }
     return { command: candidate, prefixArgs: [] }
   }

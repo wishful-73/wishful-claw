@@ -592,7 +592,9 @@ for (const name of ['runtime.mjs']) {
   if (!existsSync(shipped)) {
     fail(
       `exe 旁边没有 sidecar/${name}（期望 ${shipped}）。\n` +
-        '  检查 src/tauri/tauri.conf.json 的 bundle.resources 是否含 sidecar 两条。'
+        '  sidecar 由 scripts/build-sidecar.mjs 产出；检查它这次是否真的跑过，' +
+        '以及 tauri.conf.json 的 bundle.resources 里 sidecar 那两条映射还在不在。\n' +
+        '  注意：node.exe 不在这张清单里（按需下载，T-526）—— 别再把它加回 tauri.conf。'
     )
   }
 }

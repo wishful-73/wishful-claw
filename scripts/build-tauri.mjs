@@ -81,6 +81,12 @@ const REPO = resolve(HERE, '..')
 const TAURI_DIR = join(REPO, 'src', 'tauri')
 const WORKER_EXE = join(REPO, 'resources', 'worker', 'wishful-work-worker.exe')
 const SIDECAR_DIST = join(REPO, 'src', 'sidecar', 'dist', 'runtime.mjs')
+// T-545：`runtime.mjs` 在运行时用 `new URL('./dsh-loader.mjs', import.meta.url)`
+// 起 ESM resolve hook（`dsh-platform.ts:98`）。它是个**独立的文件**，不是 bundle 的一部分
+// —— 漏拷的话，装到真机上就是一条 `Cannot find module ...\sidecar\dsh-loader.mjs`，
+// 然后所有 dsh 插件的服务端半全灭、出口全 404、市场报「已停止运行」。
+// dev 永远复现不了：dev 的 sidecar 路径就指向 `src/sidecar/dist/`，那里本来就有。
+const SIDECAR_LOADER_DIST = join(REPO, 'src', 'sidecar', 'dist', 'dsh-loader.mjs')
 const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 
 // 编译中间物放 cargo 的**默认位置** `<src/tauri>/target`。
@@ -295,6 +301,12 @@ if (!existsSync(SIDECAR_DIST)) {
 mkdirSync(SIDECAR_RES, { recursive: true })
 copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 
+// T-545：loader 是 resolve hook 的实体文件，必须和 runtime.mjs 同目录同行。
+if (!existsSync(SIDECAR_LOADER_DIST)) {
+  fail(`sidecar 的 resolve hook 不存在：${SIDECAR_LOADER_DIST} —— 检查 build-sidecar.mjs`)
+}
+copyFileSync(SIDECAR_LOADER_DIST, join(SIDECAR_RES, 'dsh-loader.mjs'))
+
 // node.exe **不再随包**（T-526 刀 1）：解释器改由数据目录里的按需运行时提供
 // （`<数据目录>/runtime/node/<版本>/node.exe`，见 `runtime_node.rs` / `node_fetch.rs`）。
 // 安装包因此少 87 MB，代价是首次启用渠道 / 插件市场要先「一键准备运行时」——
@@ -305,7 +317,8 @@ copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
-log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+const loaderKB = statSync(join(SIDECAR_RES, 'dsh-loader.mjs')).size / 1024
+log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB + dsh-loader.mjs ${loaderKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //

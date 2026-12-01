@@ -1,16 +1,21 @@
-// T-544：pwsh 解析 —— 「用户选了 pwsh」到底能不能翻译成一个真能起起来的路径。
+// T-544：shell 解析 —— 「用户选了 pwsh」到底能不能翻译成一个真能起起来的路径。
 //
 // 为什么单独立一份：这条缺陷是在**另一台机器**上露的（2026-12-01 老大真机）——
 // 本机装了运行时、PATH 里也有，一切正常；干净机器上 `resolvePwshShell` 只认数据目录，
 // 系统装的 7.x 被当成「没有 pwsh」，终端静默落到 5.1。这类「换台机器才露」的判定
 // 必须能用假盘锁住，否则下次还是在用户机器上发现。
 //
-// 重点锁五条：
+// 两组，对应两刀：
+//   A. pwsh 解析（刀 1）：数据目录 → 系统安装 → 原样返回
+//   B. Windows 可执行名解析（刀 2）：裸名拼 PATH + PATHEXT，带目录的直接验
+//
+// 重点锁的几条：
 //   1. 数据目录里有 → 用它（第一级，不让系统安装抢前面）
 //   2. 数据目录没有、系统 Program Files 有 → 用系统那份（本次补的第二级）
 //   3. 7-preview 排在 7 之后（同版本优先稳定版）
 //   4. 哪儿都没有 → 原样返回，交给 spawn 走 PATH，不替用户猜
 //   5. 不是 pwsh 的名字一律不动（powershell / cmd / 自定义路径）
+//   6. 裸名只按 PATH 目录顺序 + PATHEXT 顺序命中第一个，已带扩展名不再拼 PATHEXT
 
 import assert from 'node:assert/strict'
 import {
@@ -20,6 +25,7 @@ import {
   systemPwshCandidates,
   PWSH_EXE_NAME
 } from '../../src/host/lib/pwsh-runtime'
+import { resolveWindowsExecutable } from '../../src/host/lib/windows-executable'
 
 let checks = 0
 
@@ -144,4 +150,69 @@ eq(
   '用户自填的非 pwsh 路径原样保留'
 )
 
-console.log(`pwsh runtime checks passed (${checks} assertions).`)
+// ── Windows 可执行名解析（刀 2）──────────────────────────────
+
+const B = 'C:\\Windows\\System32'
+const PROBE_ENV = { PATH: `C:\\Tools;"${B}";`, PATHEXT: '.COM;.EXE;.BAT' }
+const probeOf = (paths: string[]) => fakeDisk(paths)
+
+const powershellPath = `${B}\\powershell.exe`
+const pwshOnPath = `${B}\\pwsh.exe`
+
+eq(
+  resolveWindowsExecutable('powershell.exe', PROBE_ENV, probeOf([powershellPath])),
+  powershellPath,
+  '裸名拼 PATH 目录后命中，返回绝对路径'
+)
+
+eq(
+  resolveWindowsExecutable('pwsh.exe', PROBE_ENV, probeOf([`C:\\Tools\\pwsh.exe`, pwshOnPath])),
+  'C:\\Tools\\pwsh.exe',
+  'PATH 里多处都有时，前面的目录先命中'
+)
+eq(
+  resolveWindowsExecutable('pwsh.exe', PROBE_ENV, probeOf([pwshOnPath])),
+  pwshOnPath,
+  '前面的目录没有时继续往后找'
+)
+
+eq(
+  resolveWindowsExecutable('pwsh.exe', PROBE_ENV, probeOf([])),
+  null,
+  'PATH 里都没有返回 null（调用方据此记日志，而不是静默）'
+)
+eq(
+  resolveWindowsExecutable('pwsh', PROBE_ENV, probeOf([`${B}\\pwsh.exe`])),
+  // 拼出来的是 PATHEXT 里的写法（`.EXE`），不是原样保留 `.exe` ——
+  // Windows 文件系统不区分大小写，命中的就是同一个文件；别把这条当成 bug 去「修」。
+  `${B}\\pwsh.EXE`,
+  '没带扩展名时按 PATHEXT 拼（拼的是 .EXE）'
+)
+eq(
+  resolveWindowsExecutable('pwsh.exe', PROBE_ENV, probeOf([`${B}\\pwsh.exe.EXE`])),
+  null,
+  '已带扩展名不再拼 PATHEXT（不会去找 pwsh.exe.EXE）'
+)
+eq(
+  resolveWindowsExecutable(powershellPath, PROBE_ENV, probeOf([powershellPath])),
+  powershellPath,
+  '带目录的写法只看文件在不在，不拼 PATH'
+)
+eq(
+  resolveWindowsExecutable('C:\\gone\\pwsh.exe', PROBE_ENV, probeOf([powershellPath])),
+  null,
+  '带目录但文件不在 → null'
+)
+eq(
+  resolveWindowsExecutable('  powershell.exe  ', PROBE_ENV, probeOf([powershellPath])),
+  powershellPath,
+  '前后空白被去掉'
+)
+eq(resolveWindowsExecutable('', PROBE_ENV, probeOf([])), null, '空串返回 null')
+eq(
+  resolveWindowsExecutable('pwsh.exe', { MATT: '' }, probeOf([])),
+  null,
+  '没有 PATH 时返回 null，不报错'
+)
+
+console.log(`shell resolution checks passed (${checks} assertions).`)

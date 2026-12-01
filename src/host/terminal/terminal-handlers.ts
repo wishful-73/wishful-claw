@@ -28,6 +28,8 @@ import { extractSentinelCode, stripSentinel, SENTINEL_PREFIX } from '../../share
 // T-544：pwsh 意图 → 绝对路径。以前只有 Agent 侧（`WISHFUL_SHELL`）走这条，
 // 终端拿到裸名直接 spawn，pwsh 不在 PATH 上就静默落到 5.1。
 import { isPwshCommand, resolvePwshShell } from '../lib/pwsh-runtime'
+// T-544 刀 2：Windows 候选落成绝对路径（裸名拼 PATH + PATHEXT）。放在 lib 里是为了能单测。
+import { resolveWindowsExecutable } from '../lib/windows-executable'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -385,12 +387,24 @@ function getShellLaunchCandidates(
       'pwsh.exe',
       env.ComSpec || env.COMSPEC || 'cmd.exe'
     ]
-    return shells
       .filter(
         (candidate, index, list): candidate is string =>
           Boolean(candidate) && list.indexOf(candidate) === index
       )
-      .map((shell) => ({ shell, args: [] }))
+      // T-544 刀 2：每个候选先落到绝对路径。解析不了的**不剔除**，原因有三：
+      //   · 剔除后可能一个都不剩，那就只能造一个兜底 —— 比让 spawn 报真错更糟；
+      //   · WindowsApps 下的 `pwsh.exe` 是重解析点，`accessSync` 也可能失败，而 spawn 能成；
+      //   · 那是用户明确选的，轮不到我们替他否定。
+      // 但解析失败必须留痕 —— 以前完全静默，才让「终端还是 5.1」无从下手。
+      .map((shell) => {
+        const resolved = resolveWindowsExecutable(shell, env)
+        if (resolved === null) {
+          console.warn(`[terminal] shell 候选解析失败，交给 spawn 试：${shell}`)
+          return { shell, args: [] }
+        }
+        return { shell: resolved, args: [] }
+      })
+    return shells
   }
 
   const shells = [resolvedPreferred, env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh'].filter(

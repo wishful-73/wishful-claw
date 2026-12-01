@@ -1406,6 +1406,15 @@
   "runtimePage": {
     "title": "Runtime & Performance",
     "subtitle": "Agent runtime settings: request timeout, retries, tool execution and context compression",
+    "job": {
+      "resolving": "Fetching the official release info…",
+      "downloading": "Downloading",
+      "verifying": "Verifying the download…",
+      "extracting": "Extracting…",
+      "done": "Done",
+      "cancelled": "Cancelled",
+      "error": "Install failed"
+    },
     "node": {
       "title": "Node runtime",
       "desc": "Node used by the plugin market and channels. It lives in the data folder, never in the system environment; the installer no longer bundles it (saves 87 MB).",
@@ -1428,6 +1437,9 @@
       "removing": "Uninstalling…",
       "removeTitle": "Uninstall the Node runtime?",
       "removeDesc": "Only the Node runtime in the data folder is deleted. Installed plugins and channel settings are kept; opening the plugin market or starting a channel will offer to prepare it again.",
+      "installing": "Installing…",
+      "cancelInstall": "Cancel install",
+      "notInstalled": "No Node runtime yet. The version appears here once it is installed.",
       "cancel": "Cancel"
     },
     "pwsh": {
@@ -1452,6 +1464,9 @@
       "removing": "Uninstalling…",
       "removeTitle": "Uninstall the PowerShell 7 runtime?",
       "removeDesc": "Only the PowerShell 7 runtime in the data folder is deleted. Terminals and agents set to pwsh fall back to Windows PowerShell 5.1; nothing else changes.",
+      "installing": "Installing…",
+      "cancelInstall": "Cancel install",
+      "notInstalled": "No PowerShell 7 runtime yet. The version appears here once it is installed.",
       "cancel": "Cancel"
     },
     "auxiliaryModels": {
@@ -1568,7 +1583,9 @@
     "webSearchRouting": "Retrieval strategy",
     "webSearchEngines": "Built-in engines",
     "webSearchIntents": "Intent routing",
-    "webSearchCustom": "Custom engines"
+    "webSearchCustom": "Custom engines",
+    "node": "Node runtime",
+    "pwsh": "PowerShell 7"
   },
   "memoryPage": {
     "title": "Memory",
@@ -1871,6 +1888,7 @@
     "removeConfirm": "Remove this extension?",
     "removed": "Extension removed",
     "installed": "Extension installed",
+    "installedToMarket": "Installed · find it under Plugins Marketplace → Installed",
     "updateDone": "Updated — restart to use the new version",
     "title": "Custom Extensions",
     "subtitle": "Install and manage local extensions that provide tools and components for the agent.",

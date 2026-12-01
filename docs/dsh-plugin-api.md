@@ -50,7 +50,7 @@
 | `main`（或 `exports["."]`） | host 半有代码时 | host 半入口，`require` 到的东西必须是 cordis 插件 |
 | `dsh.client.entry` | client 半有代码时 | 浏览器半入口；不写就退到 `exports["./client"]` |
 | `dsh.client.inject` / `platform` | 否 | 原样抄进清单，给渲染层判断要不要等依赖 |
-| `dsh.bundle.patch` | 否 | cordis 补丁行（多包插件用它把子包一行行装进来） |
+| `dsh.bundle.patch` | 否 | cordis 补丁行（多包插件用它把子包一行行装进来）。**不写也能跑**，但 loader 条目 id 会退成 `wishful-ext-<id>-0`（日志：`行 id 没找到`）；想与市场插件完全同形，就带上一个 `cordis.patch.yml` |
 | `dependencies` | 否 | 装了 cordis 就用自己的那份，不装回落宿主 vendor |
 
 ## 三、`extension.json`（宿主生成，字段含义）
@@ -175,13 +175,17 @@ window.__ModuleLoader__.load({
 `plugins.add.actions`、`plugins.detail.section`、`settings.section.icon`、`conversation.chat.commandview`
 —— 见 [T-480](plans/t3-iter-10/requirements/T-480.md)。
 
-## 七、怎么装
+## 七、怎么装、装完在哪
 
 | 谁 | 怎么做 |
 |---|---|
-| 人 | 设置 → 插件 → 安装 → 选目录（会先弹预检：id / 版本 / 要什么权限，勾过一次就不再问） |
-| agent | 工具 `ExtensionInstall({ path })` —— 预检 → 装 → 启用 → 重载 → 回读自检，一条龙 |
+| 人 | 设置 → **自定义扩展 → 安装目录**，选插件根目录（T-533 之后，有 `package.json` 的目录走下面那条流水线；老的手写 `extension.json` 照样能装，但拿不到行 id 与座位） |
+| agent | 工具 `ExtensionInstall({ path })` —— 同一条流水线，装 → 启用 → 重载 → 回工具名，一条龙 |
 | 市场 | npm 包名 / GitHub 仓库（**装不了本地目录**，这是市场自身的能力边界） |
+
+**三条路落地是同一本账**：都走 `extension-js/install-from-spec` → 装进 `extensions/<id>` → 写 profile 的 `dependency` + 建链接。
+所以**装完一律去「插件市场 → 已安装」里看、在那儿启停**（`isMarketManaged` 的判据就是「在不在 profile `dependencies` 里」）。
+「自定义扩展」页只列不在那本账里的东西（老格式 / 手工拷入的），看不到刚装好的 dsh 插件是正常的，不是装丢了。
 
 预检拦的东西：清单缺失或不是对象、`id` 与目录撞车、`entry` 指向不存在的文件、包里没有 `package.json`。
 
@@ -199,3 +203,69 @@ window.__ModuleLoader__.load({
    - 错：`/media-desk/assets/hills.jpg`、`url(/pkg-x/cover.png)` —— 会被解析成页面 origin：dev 下 Vite SPA fallback 回 200 `text/html`（假成功、图照样破），正式包下 `tauri.localhost` 直接 404。
    - 市场能通是因为它先剥了前缀：`api()` 里 `new URL(path.replace(/^\/+/, ''), document.baseURI)` —— 剥完就是相对路径，才吃到 `<base>`。
    - 判据口径（别靠肉眼）：拿 CDP 看 `document.querySelector('img[src]')?.naturalWidth`，破图是 `0`。
+
+## 九、最小骨架（可抄，已验证能装上）
+
+四个文件，一个占座位的插件就活了。目录名随意，`package.json` 的 `name` 决定插件 id。
+
+```
+my-hello/
+  package.json
+  index.js          # host 半；只做 UI 可以不要，但要留着（预检会看 main 指向的文件在不在）
+  lib/client.js     # client 半：真正上屏的那一份
+```
+
+`package.json`：
+
+```json
+{
+  "name": "my-hello",
+  "version": "0.1.0",
+  "description": "最小示例：在设置页加一页",
+  "main": "index.js",
+  "dsh": { "client": { "entry": "./lib/client.js", "platform": "web" } }
+}
+```
+
+`index.js`（host 半；没工具就让它空着，别删 —— `main` 指的文件必须存在）：
+
+```js
+module.exports = {
+  name: 'my-hello',
+  apply() {}
+}
+```
+
+`lib/client.js`（client 半；一个 `settings.section` 页签）：
+
+```js
+window.__ModuleLoader__.load({
+  id: 'my-hello',
+  factory: (require) => {
+    var module = { exports: {} }
+    var exports = module.exports
+    const React = require('react')
+    const jsx = require('react/jsx-runtime')
+
+    exports.inject = ['slots']   // 座位是服务之外的东西，必须在这里声明；不写则 apply 里的 ctx.slots 不存在
+    exports.apply = (ctx) => {
+      ctx.slots.register(
+        { name: 'settings.section', label: '我的示例' },
+        () => jsx.jsx('div', { className: 'p-8 text-sm' }, '装上了，座位生效了。')
+      )
+    }
+    return module.exports
+  }
+})
+```
+
+装：设置 → 自定义扩展 → 安装目录 → 选 `my-hello` 目录（或让 agent 调 `ExtensionInstall({ path })`）。
+装完去「插件市场 → 已安装」能看到它；设置页右侧菜单会多一项「我的示例」。
+
+三条最容易踩的：
+
+1. **`inject` 里必须写 `slots`** —— 否则 apply 跑起来也注册不了座位，日志只有一句
+   `装上但没激活：[plugin:x] ctx 不暴露 "slots"`（自验时真踩到过）；
+2. `id` 必须与 `package.json` 的 `name` 对得上（`@a/b` ≡ `a-b`），否则重载会判「没注册任何模块」；
+3. 座位名必须真在我们表里（§六），写错当场抛 —— 这是故意的；
+4. 资源路径只能写相对的（见 §八 第 8 条）。

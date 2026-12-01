@@ -25,11 +25,13 @@ import {
 } from '@renderer/components/ui/alert-dialog'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import {
+  cancelRuntimePwsh,
   ensureRuntimePwsh,
   refreshRuntimePwsh,
   useRuntimePwsh
 } from '@renderer/lib/runtime/pwsh-runtime'
 import { SettingRow, SettingsSection, SettingHint } from './settings-primitives'
+import { RuntimeJobProgress, isRuntimeJobActive } from './runtime-job-progress'
 
 /** `runtime-pwsh:check` 的返回形状（Rust 侧 `check()` 一一对应）。 */
 interface RuntimeCheck {
@@ -49,6 +51,14 @@ export function RuntimePwshSection(): React.JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const installed = runtime?.installed === true
+  // T-532：进度与「忙」看的是**壳侧的 job**，不是这次点击的往返。`ensureRuntimePwsh`
+  // 一返回就结束了，而下载在后面继续跑 —— 只信 `busy` 的话，按钮会立刻恢复成
+  // 「安装」、用户再点一下，看起来就是「点了没反应」。
+  const jobActive = isRuntimeJobActive(runtime?.job)
+  const job = runtime?.job ?? null
+  // T-532：取消 / 失败是「刚刚那一次」的结论，不是当前事实。两者同时出现时
+  // 段里会读到「已取消 已是最新版本。」—— 读起来像自相矛盾，所以有终止态就先不说话。
+  const jobSettled = job !== null && (job.stage === 'cancelled' || job.stage === 'error')
 
   const checkUpdate = async (): Promise<void> => {
     setChecking(true)
@@ -84,7 +94,12 @@ export function RuntimePwshSection(): React.JSX.Element {
     setBusy(true)
     setActionError(null)
     try {
-      await ensureRuntimePwsh(version ?? undefined, force ? { force: true } : undefined)
+      const result = await ensureRuntimePwsh(version ?? undefined, force ? { force: true } : undefined)
+      // T-532：`ensureRuntimePwsh` 把异常吞成 `{ started: false, reason }` ——
+      // 不看返回值的话，「立刻失败」和「正在下载」在界面上长得一模一样。
+      if (result.started === false && result.reason) {
+        setActionError(result.reason)
+      }
       await refreshRuntimePwsh()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
@@ -138,7 +153,8 @@ export function RuntimePwshSection(): React.JSX.Element {
       >
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm">{versionText}</span>
-          <Button size="sm" variant="outline" disabled={checking || busy} onClick={() => void checkUpdate()}>
+          {/* T-532：不再因为 `busy` 禁掉检查 —— 下载期间它是唯一的「问问现在到底什么状态」入口。 */}
+          <Button size="sm" variant="outline" disabled={checking} onClick={() => void checkUpdate()}>
             {checking
               ? t('runtimePage.pwsh.checking', { defaultValue: '检查中…' })
               : t('runtimePage.pwsh.check', { defaultValue: '检查更新' })}
@@ -186,13 +202,20 @@ export function RuntimePwshSection(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy}
+            disabled={busy || jobActive}
             onClick={() => void install(runtime?.version || null, true)}
           >
-            {installed
-              ? t('runtimePage.pwsh.reinstall', { defaultValue: '重新安装' })
-              : t('runtimePage.pwsh.install', { defaultValue: '安装' })}
+            {jobActive
+              ? t('runtimePage.pwsh.installing', { defaultValue: '安装中…' })
+              : installed
+                ? t('runtimePage.pwsh.reinstall', { defaultValue: '重新安装' })
+                : t('runtimePage.pwsh.install', { defaultValue: '安装' })}
           </Button>
+          {jobActive ? (
+            <Button size="sm" variant="ghost" onClick={() => void cancelRuntimePwsh()}>
+              {t('runtimePage.pwsh.cancelInstall', { defaultValue: '取消安装' })}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -204,14 +227,25 @@ export function RuntimePwshSection(): React.JSX.Element {
         </div>
       </SettingRow>
 
+      {/* T-532：壳侧一直在发 `{ stage, received, total }`，以前这里一个字节都不显示。 */}
+      {job !== null && job.stage ? <RuntimeJobProgress job={job} /> : null}
+
       {actionError ? (
         <SettingHint>
           <span className="text-destructive">{actionError}</span>
         </SettingHint>
       ) : check?.error ? (
         <SettingHint>{check.error}</SettingHint>
-      ) : check !== null && !check.hasUpdate ? (
-        <SettingHint>{t('runtimePage.pwsh.latest', { defaultValue: '已是最新版本。' })}</SettingHint>
+      ) : check !== null && !check.hasUpdate && !jobActive && !jobSettled ? (
+        <SettingHint>
+          {installed
+            ? t('runtimePage.pwsh.latest', { defaultValue: '已是最新版本。' })
+            : /* T-532：没装的时候壳侧也返回 `hasUpdate: false`，把「没装」写成
+                 「已是最新版本」正是那句最容易被当成「装好了」的谎。 */
+              t('runtimePage.pwsh.notInstalled', {
+                defaultValue: '还没有可用的 PowerShell 7 运行时。装好后这里会显示版本号。'
+              })}
+        </SettingHint>
       ) : null}
 
       <AlertDialog open={removeOpen} onOpenChange={(value) => { if (!value) setRemoveOpen(false) }}>

@@ -33,7 +33,14 @@ export interface RuntimePwshStatus {
 }
 
 let snapshot: RuntimePwshStatus | null = null
-let loading = false
+/**
+ * 正在跑的那一问（与 `node-runtime.ts` 同一口径，T-532）。
+ *
+ * 以前是 `loading` 布尔 + `if (loading) return snapshot`：并发时后到者被直接丢弃、
+ * 拿到的是旧值。装完那一刻恰好容易撞上（安装流程自己问一次、`state` 事件又触发一次），
+ * 丢掉的那次很可能就是能看到新事实的那次。
+ */
+let inFlight: Promise<RuntimePwshStatus | null> | null = null
 const listeners = new Set<() => void>()
 let eventsBound = false
 
@@ -71,7 +78,11 @@ function bindEvents(): void {
   if (eventsBound) return
   eventsBound = true
   ipcClient.on('runtime-pwsh:progress', (payload: unknown) => {
-    if (snapshot === null) return
+    // 快照还没落地（刚挂载就去装）时不能一直丢事件：这正是一次能拿到真值的时机。
+    if (snapshot === null) {
+      void refreshRuntimePwsh()
+      return
+    }
     const next = asStatus({ ...snapshot, job: payload })
     if (next !== null) emit(next)
   })
@@ -81,20 +92,22 @@ function bindEvents(): void {
   })
 }
 
-/** 读一次壳侧的真相。并发调用合并成一次往返。 */
-export async function refreshRuntimePwsh(): Promise<RuntimePwshStatus | null> {
-  if (loading) return snapshot
-  loading = true
-  try {
-    const raw = await ipcClient.invoke('runtime-pwsh:status', {})
-    const next = asStatus(raw)
-    if (next !== null) emit(next)
-    return next
-  } catch {
-    return snapshot
-  } finally {
-    loading = false
-  }
+/** 读一次壳侧的真相。并发调用合并成同一次往返。 */
+export function refreshRuntimePwsh(): Promise<RuntimePwshStatus | null> {
+  if (inFlight !== null) return inFlight
+  inFlight = (async () => {
+    try {
+      const raw = await ipcClient.invoke('runtime-pwsh:status', {})
+      const next = asStatus(raw)
+      if (next !== null) emit(next)
+      return next
+    } catch {
+      return snapshot
+    } finally {
+      inFlight = null
+    }
+  })()
+  return inFlight
 }
 
 /**
@@ -142,7 +155,8 @@ export async function cancelRuntimePwsh(): Promise<void> {
 function subscribe(listener: () => void): () => void {
   bindEvents()
   listeners.add(listener)
-  if (snapshot === null) void refreshRuntimePwsh()
+  // T-532：每次挂载都问一次壳侧（本地读文件，便宜），不再「只在 null 时问」。
+  void refreshRuntimePwsh()
   return () => {
     listeners.delete(listener)
   }
@@ -152,7 +166,7 @@ function getSnapshot(): RuntimePwshStatus | null {
   return snapshot
 }
 
-/** 订阅运行时状态。首次订阅会自动拉一次 status。 */
+/** 订阅运行时状态。挂载时拉一次 status，之后靠 progress / state 事件跟进。 */
 export function useRuntimePwsh(): RuntimePwshStatus | null {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

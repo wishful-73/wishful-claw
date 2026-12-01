@@ -80,10 +80,19 @@ public static partial class ExtensionManifestStore
         var marketDisabled = ReadMarketDisabledKeys();
         Directory.CreateDirectory(ExtensionsDirectory());
 
-        foreach (var directory in Directory.EnumerateDirectories(ExtensionsDirectory()))
+        // T-534：先 ToArray() —— 循环里要移走目录，边遍历边改会让枚举器抛。
+        foreach (var directory in Directory.EnumerateDirectories(ExtensionsDirectory()).ToArray())
         {
             var id = Path.GetFileName(directory);
             if (!File.Exists(Path.Combine(directory, ExtensionManifestFileName)))
+            {
+                continue;
+            }
+
+            // T-534：市场账认领优先 —— 万一哪天用户真从市场装了同名插件，这里不动它。
+            // 位置在清单解析**之前**：旧靶子的清单可能本身就坏了（实测过「must define at least
+            // one tool or view」），放在后面就永远走不到隔离，反而把坏清单一直留在盘上。
+            if (!marketInstalled.ContainsKey(id) && TryQuarantineLegacyFixture(id, directory))
             {
                 continue;
             }

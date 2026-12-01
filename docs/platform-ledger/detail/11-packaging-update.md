@@ -36,6 +36,14 @@
 - **T-531（本轮新撞出的构建卫生缺陷）**：归集源是 `src/tauri/target/release/sidecar` —— tauri 把 `bundle.resources` **逐次覆盖写**进去、**从不清理**的目录。上一版留下的 `node.exe` 被整棵拷进兔装树，导致「安装包 15.82 MB、兔装树 `sidecar/` 98.03 MB」这种自相矛盾的产物。修法：归集前 `rmSync(exeDir/sidecar/node.exe)`（删在 tauri build **之后**，因为 build 之前那个目录里还是上一版的）。重封后 `sidecar/` **10.59 MB**，`release/` 内 node.exe 反查为空。
 - 本单的经验值：**「体积缩了」要分两处核 —— 安装包与兔装树**。安装包从 NSIS 的 `File` 段取文件，兔装树从 `target/release/` 整棵拷，两条路径不共享清理逻辑，一处干净不代表另一处干净。
 
+## 2026-12-01（t3-iter-13 收尾）：2.0.11 出包 + 桌面快捷方式补洞
+
+- 版本号六处同步到 `2.0.11`。**本轮补上了 `package-lock.json` 根条目**（顶层 `version` 与 `packages[""].version`）—— 它从 2.0.8 起就没跟上（2.0.9 / 2.0.10 两次漏改），而 `scripts/check-version.mjs` 只核那五处源头，**根条目不在门禁范围内**，所以一直绿着。下次改版本号记得顺手看它。
+- `release/WishfulWork-2.0.11-x64-setup.exe` **15.83 MB**（构建 521.6 s）；worker 用 .NET 11.0.100 AOT，**19.18 MiB**。未签名，不产 `latest.json`。
+- **T-543（真机撞出的安装器缺陷，影响所有 GUI 双击安装）**：`installer.nsi` 的 Install 段只在 `${If} $PassiveMode = 1 ${OrIf} ${Silent}` 时 `Call CreateOrUpdateDesktopShortcut`。而 T-301 把 `MUI_PAGE_FINISH`（唯一带「创建桌面快捷方式」复选框的页面）换成了自绘完成页 ⇒ **GUI 双击安装永远不建桌面图标**，从 T-301 起就这样，只是没人按「装完看桌面」验收过。第 285 行注释还写着「unconditionally」，注释与代码矛盾。修法：改为无条件调用；函数内部仍尊 `/NS`（`NoShortcutMode`）与 `/UPDATE`（升级不复活用户删掉的图标）。
+- **开始菜单未到最后一层**：创建逻辑本身无条件，落点 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\WishfulWork\WishfulWork.lnk`（`tauri.conf.json` `installMode: currentUser` ⇒ 用户级），代码里没找到跳过分支。真机「找不到」要先 `Test-Path` 那条路径，区分「没建」还是「Win11 要展开所有应用」。
+- 本机无法复现 2.0.10 / 2.0.11：本机只装了 2.0.7（`D:\tools\WishfulWork`），旧 `.lnk` 也是那时建的。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。

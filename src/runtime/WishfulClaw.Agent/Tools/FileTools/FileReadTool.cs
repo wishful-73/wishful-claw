@@ -42,6 +42,16 @@ public sealed partial class FileReadTool : IToolExecutor
     private const int DefaultLimit = 2_000;
 
     /// <summary>
+    /// T-538：单次 Read 的**字节预算**（96 KB）。行数不是成本单位 —— 一行 minified JSON
+    /// 就能顶掉整个预算，所以窗口按字节切、按整行对齐。
+    ///
+    /// 为什么可以比全局的 32 KB 宽：Read 自己会切窗并给出准确的继续位置，
+    /// 而全局限流是「头 16 KB + 尾 16 KB」——中段连读都读不到。详见
+    /// <c>ToolCallProcessor.OutputLimit</c> 里 Read 的豁免。
+    /// </summary>
+    private const int MaxWindowBytes = 96 * 1024;
+
+    /// <summary>
     /// T-305：文件 revision = 全文字节的 SHA-256（含 BOM、含行尾），小写十六进制。
     ///
     /// 为什么是全文 hash 而不是 size+mtime（裁定见 T-305 §4.5-1）：mtime 在 Windows 上精度
@@ -72,7 +82,7 @@ public sealed partial class FileReadTool : IToolExecutor
 
     public JsonElement InputSchema { get; } = ParseSchema(
 
-        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to read"},"offset":{"type":"integer","description":"Line number to start reading from (1-based)","default":1},"limit":{"type":"integer","description":"Maximum number of lines to read","default":2000}},"required":["file_path"]}""");
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"The path to the file to read"},"offset":{"type":"integer","description":"Line number to start reading from (1-based)","default":1},"limit":{"type":"integer","description":"Maximum number of lines to read (default 2000). The real bound is a 96 KB byte budget: the window is filled line by line until the budget runs out, and the trailing note says which limit stopped it and where to continue.","default":2000}},"required":["file_path"]}""");
 
 
 
@@ -132,14 +142,11 @@ public sealed partial class FileReadTool : IToolExecutor
 
             var offset = Math.Max(1, GetInt(input, "offset", 1));
 
-            var limit = Math.Max(1, Math.Min(GetInt(input, "limit", DefaultLimit), DefaultLimit));
-
-            // TL-4: stream the file line-by-line instead of ReadAllText so a
-            // huge file doesn't get fully loaded into memory — only the
-            // requested [offset, offset+limit) window is retained.
-            var builder = new StringBuilder();
-
-            var width = Math.Max(6, (offset + limit - 1).ToString(CultureInfo.InvariantCulture).Length);
+            // T-538：`limit` 不再静默夹到 2000 —— 真正的上限是**字节预算**
+            // （`MaxWindowBytes`），行数只是附加约束。夹紧是有害的：模型传 limit: 5000
+            // 想一次读完，被悄悄压成 2000，得到的尾部提示还说「continue with offset=2001」，
+            // 它没有理由怀疑有人替它改了参数。
+            var limit = Math.Max(1, GetInt(input, "limit", DefaultLimit));
 
             // T-305：revision 必须是**整个文件**的 hash，而不是读到的这段窗口 ——
             // 模型拿着它去 Edit 时，比对的也是整份文件。同一趟顺序读里顺路算，不二次 IO。
@@ -158,9 +165,23 @@ public sealed partial class FileReadTool : IToolExecutor
 
             var revision = Convert.ToHexString(fileBytes).ToLowerInvariant();
 
-            var shownEnd = offset + limit - 1;
+            // T-538 刀 1：按**字节预算**切窗口，整行对齐。
+            //
+            // 以前是「最多 2000 行」，但行不是成本单位 —— 一行 minified JSON 就能顶掉
+            // 整个预算。现在从 `offset` 起逐行累加，装到 `MaxWindowBytes` 为止，
+            // 绝不写半行；单行本身超预算时允许它独占一窗（否则 minified 文件永远读不到）。
+            //
+            // 同一趟里顺手把总行数数到底（T-348）：尾部那句「of N」必须是真的 N，
+            // 否则模型会把「读到 2000 行」当成「文件就 2000 行」。
+            var window = new List<(int Number, string Text)>();
             var totalLines = 0;
-            var truncated = false;
+            var windowBytes = 0;
+            var stoppedByBudget = false;
+
+            // T-538 刀 2：结构索引在同一趟扫描里顺手收集（数总行数本来就要读到底，零额外 IO）。
+            var structureKind = StructureKindFor(path);
+            var structure = new List<StructureEntry>();
+            var structureHits = 0;
 
             using (var reader = new StreamReader(path, Encoding.UTF8))
             {
@@ -170,40 +191,33 @@ public sealed partial class FileReadTool : IToolExecutor
                 while ((line = reader.ReadLine()) is not null)
                 {
                     lineNumber++;
+                    totalLines = lineNumber;
 
-                    if (lineNumber < offset)
+                    // 先收索引再看窗口 —— 索引要盖的是整个文件，不是这一窗
+                    if (structureKind != StructureKind.None &&
+                        TryReadStructureLine(structureKind, line, out var structureLabel))
                     {
+                        structureHits++;
+                        if (structure.Count < MaxIndexEntries)
+                        {
+                            structure.Add(new StructureEntry(lineNumber, structureLabel));
+                        }
+                    }
+
+                    if (lineNumber < offset) continue;
+                    if (lineNumber >= offset + limit) continue;
+                    if (stoppedByBudget) continue;
+
+                    // 行号（≤7 位）+ Tab + 换行 ≈ 10 字节，按行算比按字符算准
+                    var lineBytes = Encoding.UTF8.GetByteCount(line) + 10;
+                    if (window.Count > 0 && windowBytes + lineBytes > MaxWindowBytes)
+                    {
+                        stoppedByBudget = true;
                         continue;
                     }
 
-                    if (lineNumber >= offset + limit)
-                    {
-                        // T-348：截断了就把剩下的行数数完 —— 不然模型只看到「2000 行 + revision」，
-                        // 会合理地以为文件就 2000 行。数到底是为了一次说准总数，
-                        // 不截断的常见情形一次额外读都没有。
-                        truncated = true;
-                        totalLines = lineNumber;
-                        while (reader.ReadLine() is not null)
-                        {
-                            totalLines++;
-                        }
-
-                        break;
-                    }
-
-                    if (builder.Length > 0)
-                    {
-                        builder.Append('\n');
-                    }
-
-                    builder.Append(lineNumber.ToString(CultureInfo.InvariantCulture).PadLeft(width));
-                    builder.Append('\t');
-                    builder.Append(line);
-                }
-
-                if (!truncated)
-                {
-                    totalLines = lineNumber;
+                    window.Add((lineNumber, line));
+                    windowBytes += lineBytes;
                 }
             }
 
@@ -215,13 +229,30 @@ public sealed partial class FileReadTool : IToolExecutor
                     true);
             }
 
+            var shownEnd = window.Count == 0 ? offset - 1 : window[^1].Number;
+            var truncated = window.Count > 0 && shownEnd < totalLines;
+
+            var width = Math.Max(6, shownEnd.ToString(CultureInfo.InvariantCulture).Length);
+            var builder = new StringBuilder(windowBytes + 256);
+            foreach (var (number, text) in window)
+            {
+                if (builder.Length > 0)
+                {
+                    builder.Append('\n');
+                }
+
+                builder.Append(number.ToString(CultureInfo.InvariantCulture).PadLeft(width));
+                builder.Append('\t');
+                builder.Append(text);
+            }
+
             // T-305：revision 走正文尾部的一行 meta，而不是混进每一行。
             // 原因：Read 的输出格式（行号 + Tab + 原文）是 Edit 的匹配依据，
             // 动它等于让所有存量提示词失效。meta 放前面会让「第一行就是内容」的
             // 假设（很多模型这么读）失效，所以放**最后**。
             builder.Append(System.Environment.NewLine);
 
-            // T-348：空文件与截断都必须在尾部说清楚，revision 始终是最后一行的位置不变。
+            // T-348 / T-538：空文件与截断都必须在尾部说清楚，revision 始终是最后一行的位置不变。
             if (totalLines == 0)
             {
                 builder.Append("[empty file]");
@@ -229,9 +260,17 @@ public sealed partial class FileReadTool : IToolExecutor
             }
             else if (truncated)
             {
+                // 「被谁截的」必须说明：字节预算撞上 vs 模型自己给的 limit 撞上，
+                // 这两种情况模型该做的下一步完全不同。
+                var reason = stoppedByBudget
+                    ? $"; stopped at the {MaxWindowBytes / 1024} KB byte budget"
+                    : string.Empty;
                 builder.Append(
-                    $"[showing lines {offset}-{shownEnd} of {totalLines}; continue with offset={shownEnd + 1}]");
+                    $"[showing lines {offset}-{shownEnd} of {totalLines}; continue with offset={shownEnd + 1}{reason}]");
                 builder.Append(System.Environment.NewLine);
+
+                // T-538 刀 2：真被截断时才给地图 —— 一次读完的文件不该为索引付费。
+                AppendStructureIndex(builder, structureKind, structure, structureHits);
             }
 
             builder.Append($"[revision: {revision}]");

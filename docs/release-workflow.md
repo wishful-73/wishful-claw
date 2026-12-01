@@ -14,6 +14,10 @@
 > | 版本序列 | `2.0.{N}` / tag `v2.0.{N}` / 迭代代际 `v4` |
 >
 > 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
+>
+> **2026-12-01 补记**：`scripts/deploy.mjs` 当前**不在仓库里**（`.gitignore` 也没排除它，是全盘搜不到）。
+> 2.0.11 首次上线是手工 `scp` 到 `/tmp` 再 `sudo mv` 进 `/data/downloads/wishfulclaw/` 完成的，
+> 四件逐件核过 sha512。**下次发版前先把 `deploy.mjs` 补回来**，否则又是手工四步。
 
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
@@ -173,6 +177,14 @@ release/release-notes-2.0.{N}.md          # release-notes/<版本>.md 存在时�
 **四件必须同目录、成套覆盖。** `latest.yml` 里的 `url` / `path` / `releaseNotesFile` 都是相对文件名，updater 与站点
 下载按钮一律按「同目录」解析 —— 少任何一个，更新或下载都会 404。块表同理，客户端按
 `<清单里的 url>.blockmap` 去拼地址，缺了不报错，只是永远走全量。
+
+> ⚠️ **`latest.yml` 必须实时，不能跟着 `/downloads/` 缓存 7 天**（2026-12-01 补）。
+> nginx snippet 里 `/downloads/` 整段是 `expires 7d`，清单被一起带上会让**发版滞后一周**，
+> 而症状是「明明发了，客户端说已是最新」。已在 `/etc/nginx/snippets/wishfulclaw-site.conf`
+> 单独加了一条精确匹配 `location = /downloads/latest.yml { expires -1; }` —— nginx 的 `=`
+> 优先于 `^~`，所以位置放在前缀块之前之后都不影响。改完 `sudo nginx -t && sudo systemctl reload nginx`，
+> 再用 `curl -sI` 确认清单是 `cache-control: no-cache`、安装包仍是 `max-age=604800`。
+> 原配置备份在同目录 `wishfulclaw-site.conf.bak-20261201`。
 
 `release-notes-2.0.{N}.md` 是**应用内更新弹窗**的正文（S-175 ②）：壳拿到清单后按 `releaseNotesFile` 去清单同目录拉。
 文件名不必带版本号，但**必须与清单里写的那个名字完全一致**（当前由 `build-tauri.mjs` 按

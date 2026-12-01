@@ -106,7 +106,7 @@ async fn check(data_dir: &Path) -> Result<JsonValue, String> {
         }
     };
 
-    match pwsh_fetch::resolve_latest(&client).await {
+    match pwsh_fetch::resolve_latest(&client, &mut pwsh_fetch::SourceGate::new()).await {
         Ok(release) => {
             let has_update = installed
                 .as_deref()
@@ -205,6 +205,87 @@ impl Drop for DownloadCleanup<'_> {
     }
 }
 
+/// 把 zip 下下来：直连不行就换备用转发（T-542）。
+///
+/// 换源时**丢掉 `.part` 从头下**。两个源理论上同一份字节，但转发站可能缓存着
+/// 旧版本，拼出来必然是「摘要对不上而解压先炸」——那类账最难查（T-528 的血泪）。
+/// 宁可重下 110 MiB，也不留一个半旧半新的文件。
+///
+/// 成功返回 `(sha256, 实际用的地址)`；`used_url` 要写进 `current.json`。
+async fn fetch_zip(
+    app: &tauri::AppHandle,
+    client: &reqwest::Client,
+    gate: &mut pwsh_fetch::SourceGate,
+    url: &str,
+    version: &str,
+    part: &Path,
+    progress_state: &std::sync::Mutex<(Instant, u64)>,
+) -> Result<(String, String), String> {
+    let mut last = String::new();
+    for candidate in gate.order(url) {
+        let mirrored = pwsh_fetch::is_mirrored(&candidate);
+        let outcome = dist_fetch::download(
+            client,
+            &candidate,
+            part,
+            |received, total| {
+                let mut state = progress_state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.1 = total;
+                if received == 0 || state.0.elapsed() >= PROGRESS_INTERVAL {
+                    state.0 = Instant::now();
+                    drop(state);
+                    PWSH.set_stage(app, "downloading", version, received, total, "");
+                }
+            },
+            // 断线不是失败：`.part` 留着，下一次从断点接着下（T-528）。
+            // 阶段仍是 downloading —— 用户看到的是「还在下」，只是多一句「在续传」，
+            // 免得一次重试的十几秒静默被当成卡死。
+            |attempts, resumed| {
+                let total = {
+                    let mut state = progress_state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state.0 = Instant::now();
+                    state.1
+                };
+                let note = if mirrored {
+                    format!("备用转发：连接中断（第 {attempts} 次），正在续传…")
+                } else {
+                    format!("连接中断（第 {attempts} 次），正在续传…")
+                };
+                PWSH.set_stage(app, "downloading", version, resumed, total, &note);
+            },
+            || PWSH.cancel.load(Ordering::SeqCst),
+        )
+        .await;
+        match outcome {
+            Ok(hash) => {
+                gate.note(&candidate);
+                return Ok((hash, candidate.to_string()));
+            }
+            Err(err) if err == dist_fetch::CANCELLED => return Err(err),
+            Err(err) => {
+                let _ = fs::remove_file(part);
+                if !mirrored {
+                    // 换路得说出来：沉默地再试一次大包，用户只会看到进度条归零。
+                    PWSH.set_stage(
+                        app,
+                        "downloading",
+                        version,
+                        0,
+                        0,
+                        "官方源连不上，改用备用转发…",
+                    );
+                }
+                last = err;
+            }
+        }
+    }
+    Err(format!("下载失败（官方源与备用转发都试过）：{last}"))
+}
+
 /// 成功时返回 `(版本, zip 的 sha256)`。
 async fn install(
     app: &tauri::AppHandle,
@@ -231,11 +312,14 @@ async fn install(
     }
 
     let client = build_client()?;
+    // 一轮安装共用一份取用口径：API 那步确认直连不通，后面的校验单和 110 MiB 大包
+    // 就不该再各自等满超时（T-542）。
+    let mut gate = pwsh_fetch::SourceGate::new();
 
     // 1. 版本：没点名就取最新正式版。
     let release = match wanted {
         Some(version) => Release::from_version(&version),
-        None => pwsh_fetch::resolve_latest(&client).await?,
+        None => pwsh_fetch::resolve_latest(&client, &mut gate).await?,
     };
     let version = release.version.clone();
     PWSH.set_stage(app, "resolving", &version, 0, 0, "");
@@ -245,7 +329,7 @@ async fn install(
 
     // 2. 哈希：先拿到官方校验单，再下包 —— 顺序反了就只能「下完再决定信不信」。
     //    拿不到校验单时这里直接 Err，绝不裸解压（T-527 §4.3）。
-    let expected = pwsh_fetch::fetch_sha256(&client, &release.tag, &zip_name).await?;
+    let expected = pwsh_fetch::fetch_sha256(&client, &mut gate, &release.tag, &zip_name).await?;
     PWSH.check_cancel()?;
 
     // 3. 下载（边下边算，落 .part）。
@@ -261,42 +345,14 @@ async fn install(
     // 多久刷一次界面是编排层的事（PROGRESS_INTERVAL）。
     // 用 Mutex 而不是 Cell：两个回调都要跨 await 传给下载层，得是 Send。
     let progress_state = std::sync::Mutex::new((Instant::now() - PROGRESS_INTERVAL, 0u64));
-    let actual = dist_fetch::download(
+    let (actual, used_url) = fetch_zip(
+        app,
         &client,
+        &mut gate,
         &pwsh_fetch::download_url(&release.tag, &zip_name),
+        &version,
         &part,
-        |received, total| {
-            let mut state = progress_state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.1 = total;
-            if received == 0 || state.0.elapsed() >= PROGRESS_INTERVAL {
-                state.0 = Instant::now();
-                drop(state);
-                PWSH.set_stage(app, "downloading", &version, received, total, "");
-            }
-        },
-        // 断线不是失败：`.part` 留着，下一次从断点接着下（T-528）。
-        // 阶段仍是 downloading —— 用户看到的是「还在下」，只是多一句「在续传」，
-        // 免得一次重试的十几秒静默被当成卡死。
-        |attempts, resumed| {
-            let total = {
-                let mut state = progress_state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                state.0 = Instant::now();
-                state.1
-            };
-            PWSH.set_stage(
-                app,
-                "downloading",
-                &version,
-                resumed,
-                total,
-                &format!("连接中断（第 {attempts} 次），正在续传…"),
-            );
-        },
-        || PWSH.cancel.load(Ordering::SeqCst),
+        &progress_state,
     )
     .await?;
     if actual != expected {
@@ -350,9 +406,17 @@ async fn install(
             exe.display()
         ));
     }
+    // 记下这包是官方源下的还是转发下的：以后用户报「装完跑不起来」时，
+    // `current.json` 第一眼就能把问题范围砍一半。
+    let via = if pwsh_fetch::is_mirrored(&used_url) {
+        "v6.gh-proxy.org"
+    } else {
+        "direct"
+    };
     let record = json!({
         "version": version,
         "source": "github.com/PowerShell/PowerShell",
+        "via": via,
         "installedAt": chrono::Utc::now().to_rfc3339(),
         "sha256": actual,
     });

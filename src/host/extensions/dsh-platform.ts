@@ -37,10 +37,11 @@ import { register, createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pruneProfileRootRows } from './profile-root-rows'
-import { logInfo } from '../lib/logger'
+import { logError, logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
 import { resolveNpmCommand } from './install-runner'
 import { scanExtensionIds } from './extension-directory-scan'
+import { missingVendorDeps } from './dsh-vendor-tree'
 import { compareVersions, floorOf, parseVersion, satisfies } from './dsh-semver'
 
 /**
@@ -346,22 +347,34 @@ export async function ensureDshPackages(
   const range = pickDshRange(ranges)
   if (!range) return { ok: true }
   const have = installedVersion(DSH_META)
-  if (have && satisfies(have, range)) return { ok: true }
+  // T-545：版本满足以外还要验树 —— 「已装好」和「真的完整」是两件事。
+  const missing = have === null ? [] : missingVendorDeps(dshHostNodeModules())
+  const complete = have !== null && missing.length === 0
+  if (have && satisfies(have, range) && complete) return { ok: true }
+  if (have !== null && !complete) {
+    logError(
+      'main',
+      `[dsh-host] vendor 树不完整（缺 ${missing.length} 个直接依赖，如 ${missing.slice(0, 3).join(', ')}），重新安装 ${have}`
+    )
+  }
   // 已装的代际更新就不降级：老的 0.0.1 代插件（dsh-fs 那种）会要求 `^0.0.1-rc.x`，
   // 跟着它退回去会把市场的包一起拖下水，而且下次市场再触发又要升回来 —— 来回拉锯。
   // 老插件到时候缺导出，那是它该升级；如实报错比闷声降级好。
   const haveFloor = have ? parseVersion(have) : null
   const wantFloor = floorOf(range)
-  if (haveFloor && wantFloor && compareVersions(haveFloor, wantFloor) > 0) {
+  const downgradeGuard = haveFloor !== null && wantFloor !== null && compareVersions(haveFloor, wantFloor) > 0
+  // 半棵树是例外：不补齐的话这台机器上所有 dsh 插件都起不来，宁可原地重装同一代。
+  if (downgradeGuard && complete) {
     logInfo('main', `[dsh-host] 保留已装的 ${have}，不降级到 ${range}`)
     return { ok: true }
   }
+  const spec = `${DSH_META}@${downgradeGuard && have ? have : range}`
 
-  const running = installing.get(range)
+  const running = installing.get(spec)
   if (running) return running
 
-  const job = runNpmInstall([`${DSH_META}@${range}`]).finally(() => installing.delete(range))
-  installing.set(range, job)
+  const job = runNpmInstall([spec]).finally(() => installing.delete(spec))
+  installing.set(spec, job)
   return job
 }
 function runNpmInstall(specs: readonly string[]): Promise<{ ok: boolean; error?: string }> {
@@ -446,7 +459,12 @@ export async function prepareDshHostFor(dir: string): Promise<void> {
   const outcome = await ensureDshPackages(ranges)
   if (!outcome.ok) {
     // T-487：装失败不落「已准备」标记 —— 否则这个进程内再也不重试，只能重启壳。
-    logInfo('main', `[dsh-host] ${outcome.error ?? '未知错'}`)
+    //
+    // T-545：这里以前是 `logInfo`，而日志级别默认是 `error`（`logger.ts` 的
+    // `writeLog` 按 `minLevel` 过滤）—— 于是「干净机器上 dsh 运行时没装成」这个
+    // **唯一能定性的原因**从来没落过盘：插件的服务端半全灭、出口全 404、市场报
+    // 「已停止运行」，而日志里一条线索都没有。失败是 error，就该按 error 落盘。
+    logError('main', `[dsh-host] ${outcome.error ?? '未知错'}`)
     return
   }
   prepared.add(dir)

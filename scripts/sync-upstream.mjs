@@ -69,7 +69,8 @@ const OWN_FILES = [
 const OWN_PREFIXES = ['src/tauri/src/updater/testdata/']
 
 // 本仓独有：源树里有没有都不动，同步也不删。
-const KEEP_PREFIXES = ['site/', 'docs/', 'experiments/', 'scripts/probes/', 'patches/', ...OWN_PREFIXES]
+// `release-notes/` 是发布说明，每版一份，上游没有 —— 漏了它 `--prune` 会把发出去的说明一起删掉。
+const KEEP_PREFIXES = ['site/', 'docs/', 'experiments/', 'scripts/probes/', 'patches/', 'release-notes/', ...OWN_PREFIXES]
 const KEEP_FILES = [
   '.gitignore', // 本仓这份多两层守护（运行数据目录），合并而非覆盖
   '.github/workflows/ci.yml', // 两边同名，取并集，不整体覆盖
@@ -184,6 +185,64 @@ for (const rel of [...add, ...update]) {
 
 if (prune) {
   for (const rel of orphans) rmSync(join(projectRoot, rel), { force: true })
+}
+
+// ── 品牌归一 ────────────────────────────────────────────────────────────────
+// 上游代码里到处是它自己的仓名、数据目录名、crate 名 —— 注释、字符串、测试断言里都有。
+// 身份表（sync-identity.mjs）只改「常量赋值那一行」，改不到这些；而它们有两百多个文件，
+// 靠逐文件的补丁跟不上上游的改动量（上游一动那行上下文，补丁就贴不上）。
+// 所以这一层必须走全仓机械替换，规则表在 `patches/*.json`（不入库，理由同补丁：里面写着上游的仓名）。
+//
+// 顺序不能变：铺文件 → 归一 → 身份表 → 下架 → 补丁。
+// 归一放在身份表之前，是因为身份表要求「行首锚定的那一行」原样存在，归一不会碰那些常量行
+// （它们的值本来就是本仓写法，规则表里没有对应项）；反过来先改身份表也无害，但补丁的 preimage
+// 是「上游原样 + 身份已改回」，归一必须在补丁之前完成，否则补丁上下文对不上。
+function normalizeBrand(files) {
+  const dir = join(projectRoot, 'patches')
+  if (!existsSync(dir)) return { rules: 0, touched: 0, skipped: 0 }
+  const ruleFiles = readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
+  if (ruleFiles.length === 0) return { rules: 0, touched: 0, skipped: 0 }
+
+  const rules = []
+  for (const f of ruleFiles) {
+    const parsed = JSON.parse(readFileSync(join(dir, f), 'utf8'))
+    for (const r of parsed) {
+      if (r && typeof r.from === 'string' && r.from && typeof r.to === 'string') rules.push(r)
+    }
+  }
+  // 长规则优先：`.wishful-work` 必须先于 `wishful-work` 命中，否则点前缀会被拆坏。
+  rules.sort((a, b) => b.from.length - a.from.length)
+
+  let touched = 0
+  let skipped = 0
+  for (const rel of files) {
+    const abs = join(projectRoot, rel)
+    let buf
+    try {
+      buf = readFileSync(abs)
+    } catch {
+      continue
+    }
+    if (buf.includes(0)) {
+      skipped += 1 // 二进制（图标、fixture）不参与
+      continue
+    }
+    const text = buf.toString('utf8')
+    let next = text
+    for (const r of rules) next = next.split(r.from).join(r.to)
+    if (next !== text) {
+      writeFileSync(abs, next, 'utf8')
+      touched += 1
+    }
+  }
+  return { rules: rules.length, touched, skipped }
+}
+
+const brand = normalizeBrand([...add, ...update])
+if (brand.rules === 0) {
+  console.log('[sync] ⚠ 没有品牌归一规则（patches/*.json 缺失）—— 上游仓名会原样留在代码里')
+} else {
+  console.log(`[sync] 品牌归一：${brand.rules} 条规则，改到 ${brand.touched} 个文件（跳过二进制 ${brand.skipped}）`)
 }
 
 // ── 本仓改造重放 ────────────────────────────────────────────────────────────

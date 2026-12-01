@@ -75,5 +75,19 @@ export const IDENTITY = [
     pattern: /^ {2}"name": "[^"]*"/m,
     value: '  "name": "wishful-claw"',
     why: 'npm 包名'
+  },
+  {
+    // 这两行以前不在表里，靠补丁保 —— 而补丁没盖它们，同步一次就退回上游名。
+    // 它们都是「一个常量、一个值」，正则完全够用，没理由不放进单一真源。
+    file: 'src/tauri/tauri.conf.json',
+    pattern: /^ {2}"productName": "[^"]*"/m,
+    value: '  "productName": "WishfulClaw"',
+    why: '窗口标题、安装包与安装目录的显示名'
+  },
+  {
+    file: 'src/tauri/tauri.conf.json',
+    pattern: /^ {2}"identifier": "[^"]*"/m,
+    value: '  "identifier": "com.wishfulclaw.desktop"',
+    why: '应用标识：任务栏分组、卸载项、安装器 BUNDLEID 必须一致'
   }
 ]

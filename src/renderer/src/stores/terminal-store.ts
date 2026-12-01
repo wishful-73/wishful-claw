@@ -145,12 +145,19 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     try {
       // 默认 shell 来自「设置 → 终端与 SSH」。选 'auto' 时解析为 undefined，
       // 由主进程走自己的候选链（PowerShell 优先，cmd 兜底）。
-      const { shellExecutionEndpoint, customShellExecutable } = useSettingsStore.getState()
-      const shell = resolveShellExecutable({
-        endpoint: shellExecutionEndpoint,
-        customShellExecutable,
-        platform: window.electron?.process?.platform
-      })
+      //
+      // T-544：优先用 `defaultShell` —— 设置页在选 pwsh 时已经把「验证到的那份解释器」
+      // 写成绝对路径存放在这里。以前这里从 endpoint **再自己推一遍**，于是「设置页说装好了」
+      // 与「终端起的是哪个」是两条链（老大 12-01 真机：验证通过，终端仍 5.1）。
+      // 为空（auto）才回落到下面那条推导。
+      const { shellExecutionEndpoint, customShellExecutable, defaultShell } = useSettingsStore.getState()
+      const shell =
+        defaultShell?.trim() ||
+        resolveShellExecutable({
+          endpoint: shellExecutionEndpoint,
+          customShellExecutable,
+          platform: window.electron?.process?.platform
+        })
 
       // T-527 刀 4：选的是「pwsh」这个意图，真正可执行的是数据目录里那个（如果装了）。
       // 与 worker 侧注入同一口径（都读 current.json），不在这里另猜路径；

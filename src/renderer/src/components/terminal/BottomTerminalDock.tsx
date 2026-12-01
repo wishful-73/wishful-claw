@@ -23,6 +23,18 @@ function clampHeight(h: number): number {
   return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, h))
 }
 
+/**
+ * 状态栏里的 shell 显示名（T-544 刀 3）。
+ *
+ * 从 T-544 起，终端记的是**实际起起来的那个**绝对路径（宿主候选链落完的结果），
+ * 不是用户选的意图。直接甩全路径会把这一行挤满，所以只给文件名；
+ * 全路径进 tooltip —— 用户想确认「到底起的哪个 pwsh」时鼠标一放就知道。
+ */
+function shellDisplayName(shell: string | undefined): string {
+  if (!shell) return ''
+  return shell.split(/[\\/]/).pop() ?? ''
+}
+
 function getViewportMaxHeight(): number {
   if (typeof window === 'undefined') return MAX_HEIGHT
   return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.floor(window.innerHeight * 0.72)))
@@ -415,7 +427,9 @@ export function BottomTerminalDock({
       {activeTab && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-1.5 text-[11px] text-muted-foreground">
           <span className="min-w-0 truncate">{activeTab.title}</span>
-          <span className="shrink-0 truncate">{activeTab.shell || activeTab.cwd || '-'}</span>
+          <span className="shrink-0 truncate" title={activeTab.shell || activeTab.cwd || '-'}>
+            {shellDisplayName(activeTab.shell) || activeTab.cwd || '-'}
+          </span>
         </div>
       )}
 

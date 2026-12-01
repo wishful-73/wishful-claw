@@ -34,6 +34,14 @@ public static partial class AgentRuntimeDesktopExecutor
         return document.RootElement.Clone();
     }
 
+    /// <summary>
+    /// T-537：截图超预算时补在文字行末尾的那句。必须说清「图没附上」—— 否则模型会
+    /// 以为自己能看到画面，接着按「我刚看到的按钮」去点坐标。
+    /// </summary>
+    private const string ImageOmittedNote =
+        " The image was too large to attach to this request, so it was NOT sent — " +
+        "Read the saved file if you need to look at it.";
+
     private static JsonElement CreateScreenshotContent(JsonElement response, string data)
     {
         // S-284：落盘路径必须进 image block 的 source，不能只写在文字行里。
@@ -186,7 +194,7 @@ public static partial class AgentRuntimeDesktopExecutor
             writer.WritePropertyName("source");
             writer.WriteStartObject();
             writer.WriteString("type", "base64");
-            writer.WriteString("mediaType", "image/png");
+            writer.WriteString("mediaType", JsonHelpers.GetString(response, "mediaType") ?? "image/png");
             writer.WriteString("data", data);
             // S-284：同 CreateScreenshotContent —— 路径必须进 source，剥离器才认得出来。
             if (!string.IsNullOrEmpty(filePath))

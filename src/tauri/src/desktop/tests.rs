@@ -213,9 +213,65 @@ fn screenshot_file_name_is_content_addressed() {
     assert_eq!(first.len(), 16 + 4, "8 字节十六进制 + 扩展名");
 }
 
+// ── T-537：上传份的编码阶梯 ──
+
+/// 带细微抖动的渐变图：PNG 压不下去（抖动破了预测滤波），JPEG 又压得动，
+/// 恰好是「截图里那种渐变背景 + 细纹理」的样子。
+fn dithered(width: u32, height: u32) -> image::RgbaImage {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let jitter = ((seed >> 33) & 0x07) as i32 - 4;
+        let base = ((x + y) * 255 / (width + height)) as i32 + jitter;
+        let value = base.clamp(0, 255) as u8;
+        image::Rgba([value, value.wrapping_add(31), value.wrapping_add(63), 255])
+    })
+}
+
 #[test]
-fn blank_detection_rejects_a_black_frame() {
-    let black = image::RgbaImage::from_raw(2, 2, vec![0, 0, 0, 255].repeat(4)).unwrap();
+fn base64_length_matches_encoding() {
+    use base64::Engine as _;
+    for length in [0usize, 1, 2, 3, 100, 1023, 4096] {
+        let raw = vec![0x5Au8; length];
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&raw);
+        assert_eq!(capture::base64_len(length), encoded.len(), "字节数 {length}");
+    }
+}
+
+#[test]
+fn small_screenshot_uploads_its_png_untouched() {
+    let image = dithered(24, 16);
+    let png = capture::encode_png(&image).expect("PNG 编码");
+    let upload = capture::encode_for_upload(&image, &png).expect("小图必须能发");
+    assert_eq!(upload.media_type, "image/png", "够小的图不该白白过 JPEG");
+    assert_eq!(upload.bytes, png, "PNG 档必须原样发送");
+    assert!((upload.image_scale - 1.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn oversized_screenshot_drops_to_jpeg_within_budget() {
+    let image = dithered(1200, 800);
+    let png = capture::encode_png(&image).expect("PNG 编码");
+    assert!(
+        capture::base64_len(png.len()) > capture::MAX_UPLOAD_BASE64_BYTES,
+        "测试图得先超预算，否则走不到阶梯（实际 {} 字节）",
+        capture::base64_len(png.len())
+    );
+
+    let upload = capture::encode_for_upload(&image, &png).expect("必须至少降到 JPEG 档");
+    assert_eq!(upload.media_type, "image/jpeg");
+    assert!(
+        capture::base64_len(upload.bytes.len()) <= capture::MAX_UPLOAD_BASE64_BYTES,
+        "选出来的档位必须进预算（实际 {} 字节）",
+        capture::base64_len(upload.bytes.len())
+    );
+    assert!(upload.bytes.starts_with(&[0xFF, 0xD8]), "JPEG 必须以 SOI 开头");
+    // 先只换编码、不动像素：缩了才能动 imageScale，同尺寸档恒为 1。
+    assert!((upload.image_scale - 1.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn blank_detection_rejects_a_black_frame() {    let black = image::RgbaImage::from_raw(2, 2, vec![0, 0, 0, 255].repeat(4)).unwrap();
     assert!(capture::is_blank(&black));
 
     let mut pixels = vec![0u8, 0, 0, 255].repeat(4);

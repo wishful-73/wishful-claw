@@ -25,6 +25,10 @@ internal static partial class OpenAIChatProvider
     {
         writer.WriteStartArray();
 
+        // T-537 刀 2：本轮所有图的预算账本。挂在 `WriteMessages` 上是因为它一轮只跑一次，
+        // 天然就是「单次请求」的边界。
+        var imageBudget = new ImageUploadBudget();
+
         if (JsonHelpers.GetString(provider, "systemPrompt") is { Length: > 0 } systemPrompt)
         {
             writer.WriteStartObject();
@@ -82,7 +86,7 @@ internal static partial class OpenAIChatProvider
 
             if (toolImages is { Count: > 0 })
             {
-                WriteToolImageCarrierMessage(writer, toolImages);
+                WriteToolImageCarrierMessage(writer, toolImages, imageBudget);
             }
 
             if (message.Role == "user")
@@ -110,7 +114,7 @@ internal static partial class OpenAIChatProvider
                 if (messageImages.Count > 0)
                 {
                     writer.WritePropertyName("content");
-                    WriteOpenAIContentBlocks(writer, message.ContentBlocks!, messageImages);
+                    WriteOpenAIContentBlocks(writer, message.ContentBlocks!, messageImages, imageBudget);
                 }
                 else
                 {
@@ -209,7 +213,8 @@ internal static partial class OpenAIChatProvider
     private static void WriteOpenAIContentBlocks(
         Utf8JsonWriter writer,
         IReadOnlyList<JsonElement> contentBlocks,
-        IReadOnlyList<ProviderContentHelpers.SendableImage> images)
+        IReadOnlyList<ProviderContentHelpers.SendableImage> images,
+        ImageUploadBudget budget)
     {
         writer.WriteStartArray();
 
@@ -232,14 +237,30 @@ internal static partial class OpenAIChatProvider
 
             if (imageIndex < images.Count)
             {
-                writer.WriteStartObject();
-                writer.WriteString("type", "image_url");
-                writer.WritePropertyName("image_url");
-                writer.WriteStartObject();
-                writer.WritePropertyName("url");
-                ProviderContentHelpers.WriteDataUrlUtf8(writer, images[imageIndex]);
-                writer.WriteEndObject();
-                writer.WriteEndObject();
+                // T-537 刀 2：超预算的图不发，但也不能默默消失 ——
+                // 换成一行文字，模型才知道「这张图你没看见」。
+                var image = images[imageIndex];
+                if (budget.TryAdmit(image.Data.Length, out var reason))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "image_url");
+                    writer.WritePropertyName("image_url");
+                    writer.WriteStartObject();
+                    writer.WritePropertyName("url");
+                    ProviderContentHelpers.WriteDataUrlUtf8(writer, image);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+                else
+                {
+                    WorkerLog.Warn($"message image skipped before provider turn: {reason}");
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "text");
+                    writer.WriteString(
+                        "text",
+                        $"[image omitted] 这张图片超出本轮图片发送预算，未随请求发出（{reason}）；需要时请 Read 对应落盘文件。");
+                    writer.WriteEndObject();
+                }
             }
             imageIndex++;
         }
@@ -305,8 +326,28 @@ internal static partial class OpenAIChatProvider
     /// 而且图与它的工具结果在上下文里仍然相邻，模型不会对不上。
     /// </summary>
     private static void WriteToolImageCarrierMessage(
-        Utf8JsonWriter writer, IReadOnlyList<ProviderContentHelpers.SendableImage> images)
+        Utf8JsonWriter writer,
+        IReadOnlyList<ProviderContentHelpers.SendableImage> images,
+        ImageUploadBudget budget)
     {
+        // T-537 刀 2：先过预算账本，再决定要不要插这条消息 ——
+        // 一张都发不了就不插（空 parts 数组上游报 400）。
+        var admitted = new List<ProviderContentHelpers.SendableImage>(images.Count);
+        var skipped = 0;
+        foreach (var image in images)
+        {
+            if (budget.TryAdmit(image.Data.Length, out var reason))
+            {
+                admitted.Add(image);
+                continue;
+            }
+
+            skipped++;
+            WorkerLog.Warn($"tool result image skipped before provider turn: {reason}");
+        }
+
+        if (admitted.Count == 0) return;
+
         writer.WriteStartObject();
         writer.WriteString("role", "user");
         writer.WritePropertyName("content");
@@ -316,10 +357,13 @@ internal static partial class OpenAIChatProvider
         writer.WriteString("type", "text");
         writer.WriteString(
             "text",
-            $"[tool result images] 上一步工具结果里的 {images.Count} 张图片随本条消息送达。");
+            skipped == 0
+                ? $"[tool result images] 上一步工具结果里的 {admitted.Count} 张图片随本条消息送达。"
+                : $"[tool result images] 上一步工具结果里的 {admitted.Count} 张图片随本条消息送达；" +
+                  $"另有 {skipped} 张超出本轮图片发送预算未发送（已落盘，可 Read 回看）。");
         writer.WriteEndObject();
 
-        foreach (var image in images)
+        foreach (var image in admitted)
         {
             writer.WriteStartObject();
             writer.WriteString("type", "image_url");

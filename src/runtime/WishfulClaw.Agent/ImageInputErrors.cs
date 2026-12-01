@@ -39,6 +39,23 @@ internal static class ImageInputErrors
         "image is not valid",
         "image format is not supported",
         "unsupported image format",
+        // T-537：图**太大**也是「这张图不行」，而不是格式不收。
+        //
+        // 现场（2026-12-01）：2520x1680 的 PNG base64 有 6 MB，上游直接 400/422。
+        // 这类文案以前一条都没认，于是「剥图重发」的兜底路径根本不触发，run 当场断在截图那一步。
+        // 归 DataRejection 而不是 Capability：换一张小图就能看见，不是模型的能力边界。
+        "image too large",
+        "image is too large",
+        "image size exceeds",
+        "image exceeds the maximum",
+        "maximum image size",
+        "image is too big",
+        // 中文侧同义
+        "图片过大",
+        "图片太大",
+        "图像过大",
+        "图像太大",
+        "图片超出",
         // 中文侧「格式不收」，语序与能力类的「不支持图片」相反
         "图片格式不支持",
         "图像格式不支持"

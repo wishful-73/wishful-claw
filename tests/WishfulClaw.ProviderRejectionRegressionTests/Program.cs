@@ -286,5 +286,30 @@ Check(!ContextCompression.IsContextWindowExceededError(unknownRejection),
 Check(ProviderRejectionErrors.IsRequestRejected(unknownRejection),
     "unrecognised 400 falls through to the generic branch");
 
+// ── 九、T-537（2026-12-01）：图像发送预算的两条线 ──
+//
+// 壳侧阶梯管得住「新截的图」，管不住历史图 / ReadImage 的大图 / 一轮里连截好几张。
+// 出口再拦一道：单图超预算 → 这张不发；合计超预算 → 后面的不发。
+// 被拒的那张**不许**占用额度，否则一张超限图会把后面的图全挤掉。
+
+var requestBudget = new ImageUploadBudget();
+Check(requestBudget.TryAdmit(1_000_000, out _), "image 1 fits the per-request budget");
+Check(requestBudget.TryAdmit(1_000_000, out _), "image 2 fits the per-request budget");
+Check(requestBudget.TryAdmit(1_000_000, out _), "image 3 lands exactly on the per-request ceiling");
+Check(!requestBudget.TryAdmit(1, out var overRequest),
+    "one more byte after the ceiling is refused");
+Check(overRequest.Contains("per-request", StringComparison.Ordinal),
+    "the refusal says which line was hit (per-request)");
+Check(requestBudget.Used == 3_000_000, "a refused image must not consume budget");
+
+var singleImageBudget = new ImageUploadBudget();
+Check(!singleImageBudget.TryAdmit(ImageUploadBudget.MaxImageBase64Chars + 1, out var overSingle),
+    "an image over the per-image budget is refused even with an empty request");
+Check(overSingle.Contains("per-image", StringComparison.Ordinal),
+    "the refusal says which line was hit (per-image)");
+Check(singleImageBudget.Used == 0, "the per-image refusal consumes nothing either");
+Check(singleImageBudget.TryAdmit(ImageUploadBudget.MaxImageBase64Chars, out _),
+    "an image exactly at the per-image budget still goes out");
+
 Console.WriteLine($"passed: {passed}, failed: {failed}");
 return failed == 0 ? 0 : 1;

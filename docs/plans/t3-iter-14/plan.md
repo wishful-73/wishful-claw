@@ -23,8 +23,8 @@
 
 | 编号 | 摘要 | 状态 |
 |---|---|---|
-| [T-544](requirements/T-544.md) | 设置了 pwsh 只对 Agent 生效：常驻终端仍起 Windows PowerShell 5.1（根因三条候选已定位到行，修法三刀） | 📋 待拍板 + 待一次取证 |
-| [T-545](requirements/T-545.md) | 另一台机器上插件市场装上、页面也起来了，但内容报「已停止运行」、侧栏不让位（文案已核对我们四屏，非我们原文） | 📋 待拍板 + 待截图/日志取证 |
+| [T-544](requirements/T-544.md) | 设置了 pwsh 只对 Agent 生效：常驻终端仍起 Windows PowerShell 5.1 | 🔧 三刀已实现，待真机复验 |
+| [T-545](requirements/T-545.md) | 另一台机器上插件市场装上、页面也起来了，但内容报「已停止运行」、侧栏不让位（文案已核对我们四屏，非我们原文） | ⏸ 阻塞：等那台机器的截图/日志取证 |
 
 > 两条都属「换一台干净机器才露」的族群（连同 T-543），见 §四 待决策 4。
 
@@ -53,7 +53,7 @@
 
 | 项 | 现状 | 为什么难清 |
 |---|---|---|
-| `npm test -- --csharp-only` 3 条红 | `Goal`（T-538 刀 3 后 Read 不再 spill，旧断言没跟）、`RequestBuildAllocation`（`ImageUploadBudget` 的 1MB/3MB 预算裁图）、`ShellSelfGuard`（硬编码 `C:\tools\WishfulWork\...`） | 都不进 `ci:checks`，所以 130/130 一直绿；要清得先决定「断言改成什么才算对」 |
+| `npm test -- --csharp-only` 3 条红 | `Goal`（T-538 刀 3 后 Read 不再 spill，旧断言没跟）、`RequestBuildAllocation`（`ImageUploadBudget` 的 1MB/3MB 预算裁图）、`ShellSelfGuard`（硬编码 `C:\tools\WishfulWork\...`） | 都不进 `ci:checks`，所以门禁一直绿；要清得先决定「断言改成什么才算对」 |
 | `ImageVisionMemory.cs:101/129` 的反射式 `JsonSerializer` | AOT 下有 IL2026 / IL3050 隐患 | 要改源生成上下文，属独立的小改造 |
 
 ## 三、刀序
@@ -62,20 +62,20 @@
 
 | 刀 | 需求 | 内容 | 风险源 |
 |---|---|---|---|
-| 1 | T-544 | 宿主侧接上 pwsh 解析：`getShellLaunchCandidates` 先调 `resolvePwshShell()`；`resolvePwshShell` 在数据目录之外再认系统安装（`%ProgramFiles%\PowerShell\7`、WindowsApps） | 改「用哪个 shell」，行为变 |
-| 2 | T-544 | Windows 候选链补存在性判定（裸名走 PATH + `PATHEXT` 查找），不可用的跳过并记日志 —— 现在是完全静默 | 只加过滤与日志，行为微变 |
-| 3 | T-544 | 终端 UI 显示**实际起来的那个 shell**，不再靠 `$PSVersionTable` 猜 | 纯展示 |
+| 1 | T-544 | 宿主侧接上 pwsh 解析：`getShellLaunchCandidates` 先调 `resolvePwshShell()`；`resolvePwshShell` 在数据目录之外再认系统安装（`%ProgramFiles%\PowerShell\7`、WindowsApps） | 改「用哪个 shell」，行为变 | ✅ `22ef5a7` |
+| 2 | T-544 | Windows 候选链补存在性判定（裸名走 PATH + `PATHEXT` 查找），不可用的落日志 —— 现在是完全静默。**实际做法是「解析 + 留痕」而非「剔除」**，理由见单据 §五 | 只加解析与日志，行为微变 | ✅ `f269c77` |
+| 3 | T-544 | 终端状态栏显示**实际起来的那个 shell**（文件名 + tooltip 全路径），不再靠 `$PSVersionTable` 猜 | 纯展示 | ✅ `1e3aeeb` |
 | 4 | T-545 | **阻塞**：等那台机器的截图 + 日志 + `extensions.json` 定性（H1 dsh 依赖 / H2 启用状态 / H3 渲染崩） | 未定性不动 |
 
-刀 1 / 2 同在「候选链」上，但风险不同源（一个改选择、一个改过滤）—— **不许合成一刀**，否则「换了 shell」和「跳过了候选」分不清是谁带来的。
+刀 1 / 2 同在「候选链」上，但风险不同源（一个改**选哪个**、一个改**怎么落地**）—— **不许合成一刀**，否则「换了 shell」和「名字解析变了」分不清是谁带来的。
 
-**新功能阶段**：抢修清完再排，M 为 t3-iter-13 之后的技术债与新目标（T-539 / T-540 待老大拍板）。
+**门禁基线**（2026-12-01 T-544 三刀后实测）：`npm run ci:checks` **131/131**。
 
 ## 四、待决策
 
 | # | 问题 | 影响 |
 |---|---|---|
-| 1 | **本轮目标走哪条**：A = T-539 终端 PTY 迁 C# / B = T-540 Octopus 模块盘点 / C = 先清技术欠账（3 条回归红 + AOT 反射）/ D = 不开新功能，只做验收结账 | 不定的后果：整轮没方向，代码不能动（工作流 §3.1 一轮只装一个目标） |
+| 1 | **新功能阶段走哪条**（bug 清完后）：A = T-539 终端 PTY 迁 C# / B = T-540 Octopus 模块盘点 / C = 先清技术欠账（3 条回归红 + AOT 反射） | 14:33 已定「先 bug 后新功能」，所以这一条不影响现在动手；但 T-544 收口后就要用 |
 | 2 | T-539 的方向问题：终端要不要离开 sidecar | 这是**方向类**决定，不由 agent 拍板；定了才排刀序 |
 | 3 | 3 条回归红清不清、怎么清 | 不清就一直是「绿着但有债」；清要动测试断言，得先说清什么算对 |
 | 4 | **要不要立「干净机冒烟」规矩**（每轮出包后在一台没装过 dsh 依赖、没配过 PATH 的机器上过一遍装→开→用） | T-543 / T-544 / T-545 三条都是「我们自己的机器全绿、干净机器就露」；不立规矩，同类还会再来 |
@@ -94,7 +94,7 @@
 
 | 项 | 命令 | 基线 |
 |---|---|---|
-| 门禁 | `npm run ci:checks` | **130/130**（2.0.11 实测基线） |
+| 门禁 | `npm run ci:checks` | **131/131**（2026-12-01 T-544 三刀后实测；上一轮基线 130，新增 1 条 `test:shell-resolution`） |
 | 类型检查 | `npm run typecheck` | 0 错 |
 | 文件行数 | `npm run check:file-size` | 无无标记超行文件 |
 | 真机 | 手工 | 由老大验 |

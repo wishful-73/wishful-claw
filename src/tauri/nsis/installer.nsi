@@ -652,6 +652,7 @@ Section Install
     File /a "/oname=sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty-agent.exe" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty-agent.exe"
     File /a "/oname=sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty.dll" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty.dll"
     File /a "/oname=sidecar\runtime.mjs" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\runtime.mjs"
+File /a "/oname=sidecar\dsh-loader.mjs" "D:\claw\wishful-work\src\tauri\..\..\resources\sidecar\dsh-loader.mjs"
     File /a "/oname=worker\e_sqlite3.dll" "D:\claw\wishful-work\src\tauri\..\..\resources\worker\e_sqlite3.dll"
     File /a "/oname=worker\wishful-work-worker.exe" "D:\claw\wishful-work\src\tauri\..\..\resources\worker\wishful-work-worker.exe"
 
@@ -827,6 +828,7 @@ Section Uninstall
     Delete "$INSTDIR\sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty-agent.exe"
     Delete "$INSTDIR\sidecar\node_modules\node-pty\prebuilds\win32-x64\winpty.dll"
     Delete "$INSTDIR\sidecar\runtime.mjs"
+Delete "$INSTDIR\sidecar\dsh-loader.mjs"
     Delete "$INSTDIR\worker\e_sqlite3.dll"
     Delete "$INSTDIR\worker\wishful-work-worker.exe"
 

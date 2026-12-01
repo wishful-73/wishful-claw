@@ -224,6 +224,26 @@ async function main() {
     process.exit(1)
   }
 
+  // T-545 刀 4：`resources/sidecar/` 是 tauri 打包取材的唯一快照，必须和 dist 同一时刻。
+  //
+  // 此前靠 `build-tauri.mjs` 里一句手工拷贝维持，顺序错位就会静默漏文件：
+  // `installer.nsi` 按 conf 里的映射逐条生成 `File` 指令，**文件不存在时默默跳过**，
+  // 构建链路全绿、装机后满屏 404。2.0.11 就这么发出去过一版。
+  //
+  // 单一来源收在这里：build-sidecar 产出什么，resources 就是什么，
+  // 不依赖调用者是谁、也不依赖谁先谁后。
+  const resDir = path.join(ROOT, 'resources', 'sidecar')
+  fs.mkdirSync(resDir, { recursive: true })
+  for (const f of ['runtime.mjs', 'dsh-loader.mjs']) {
+    const from = path.join(OUT_DIR, f)
+    if (!fs.existsSync(from)) {
+      console.error(`ERROR ${path.relative(ROOT, from)} 不存在 —— 拒绝产出半套 sidecar`)
+      process.exit(1)
+    }
+    fs.copyFileSync(from, path.join(resDir, f))
+  }
+  console.log(`  已同步 → ${path.relative(ROOT, resDir)}（runtime.mjs + dsh-loader.mjs）`)
+
   // 两条显式检查。
   //
   // `native-worker-shim` **必须**命中：它是 10 个调用点的替身，没有它说明

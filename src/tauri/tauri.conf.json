@@ -33,9 +33,7 @@
     "resources": {
       "../../resources/worker/wishful-work-worker.exe": "worker/wishful-work-worker.exe",
       "../../resources/worker/e_sqlite3.dll": "worker/e_sqlite3.dll",
-      "../../resources/sidecar/runtime.mjs": "sidecar/runtime.mjs",
-      "../../resources/sidecar/dsh-loader.mjs": "sidecar/dsh-loader.mjs",
-      "../../resources/sidecar/node_modules/node-pty": "sidecar/node_modules/node-pty",
+      "../../resources/sidecar": "sidecar",
       "../../resources/es/es.exe": "es/es.exe"
     }
   },

@@ -276,8 +276,11 @@ for (const dir of ['worker', 'sidecar']) {
     const rel = `${dir}/${f}`
     // 目录（如 sidecar/node_modules）算已覆盖，只要映射里有它下面的东西 ——
     // Tauri 的目录映射会递归拷，不必逐个文件列出。
+    // T-545 刀 4：目录映射（`../../resources/sidecar` → `sidecar`）也算覆盖其下全部。
     const covered =
-      mapped.some((k) => k.endsWith(rel)) || mapped.some((k) => k.includes(`${rel}/`))
+      mapped.some((k) => k.endsWith(rel)) ||
+      mapped.some((k) => k.includes(`${rel}/`)) ||
+      mapped.some((k) => k.endsWith(`/${dir}`))
     if (!covered) uncovered.push(rel)
   }
 }
@@ -319,6 +322,23 @@ rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
 const loaderKB = statSync(join(SIDECAR_RES, 'dsh-loader.mjs')).size / 1024
 log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB + dsh-loader.mjs ${loaderKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+
+// T-545 刀 4：`installer.nsi` 对**不存在的映射目标不会报错，而是默默跳过那条 File 指令**。
+// 上游的「resources 里有文件没被映射」校验只盖了一个方向；反方向缺失时构建链路全绿，
+// 装到机器上才以「插件全 404」暴露（2.0.11 就是这么发出去的）。
+// 修在打包前，不靠装机后发现。
+const resourceMap = Object.entries(tauriConf.bundle?.resources ?? {})
+const missingRes = resourceMap
+  .map(([src, dst]) => [join(TAURI_DIR, src.replace(/\\/g, '/')), dst])
+  .filter(([abs]) => !existsSync(abs))
+if (missingRes.length) {
+  fail(
+    `bundle.resources 有 ${missingRes.length} 条映射指向不存在的文件：\n` +
+      missingRes.map(([abs, dst]) => `  ${dst}  ←  ${abs}`).join('\n') +
+      '\n  nsi 会默默跳过它们；装到机器上就是插件全 404。先让上游步骤把它们生成出来。'
+  )
+}
+log(`bundle.resources 映射目标全部就位（${resourceMap.length} 条）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //

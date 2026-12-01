@@ -35,6 +35,7 @@ const source = sourceArg >= 0 ? resolve(argv[sourceArg + 1] ?? '') : null
 const apply = argv.includes('--apply')
 const prune = argv.includes('--prune')
 const force = argv.includes('--force')
+const skipCompliance = argv.includes('--skip-compliance')
 const allowMissingPatches = argv.includes('--allow-missing-patches')
 
 // ── 规则表 ──────────────────────────────────────────────────────────────────
@@ -193,10 +194,9 @@ if (prune) {
 // 靠逐文件的补丁跟不上上游的改动量（上游一动那行上下文，补丁就贴不上）。
 // 所以这一层必须走全仓机械替换，规则表在 `patches/*.json`（不入库，理由同补丁：里面写着上游的仓名）。
 //
-// 顺序不能变：铺文件 → 归一 → 身份表 → 下架 → 补丁。
-// 归一放在身份表之前，是因为身份表要求「行首锚定的那一行」原样存在，归一不会碰那些常量行
-// （它们的值本来就是本仓写法，规则表里没有对应项）；反过来先改身份表也无害，但补丁的 preimage
-// 是「上游原样 + 身份已改回」，归一必须在补丁之前完成，否则补丁上下文对不上。
+// 顺序不能变：铺文件 → 身份表 → 归一 → 下架 → 补丁。
+// 归一排第二，是因为它必须跑在身份表之后：身份表的 pattern 认上游原文，先归一会让它们匹配不上。
+// 它又必须跑在补丁之前 —— 补丁的 preimage 就是「上游 + 身份 + 归一」。
 function normalizeBrand(files) {
   const dir = join(projectRoot, 'patches')
   if (!existsSync(dir)) return { rules: 0, touched: 0, skipped: 0 }
@@ -236,13 +236,6 @@ function normalizeBrand(files) {
     }
   }
   return { rules: rules.length, touched, skipped }
-}
-
-const brand = normalizeBrand([...add, ...update])
-if (brand.rules === 0) {
-  console.log('[sync] ⚠ 没有品牌归一规则（patches/*.json 缺失）—— 上游仓名会原样留在代码里')
-} else {
-  console.log(`[sync] 品牌归一：${brand.rules} 条规则，改到 ${brand.touched} 个文件（跳过二进制 ${brand.skipped}）`)
 }
 
 // ── 本仓改造重放 ────────────────────────────────────────────────────────────
@@ -330,9 +323,13 @@ function replayPatches() {
   return failed
 }
 
-// ── 身份真源先改回来，再重放改造补丁 ────────────────────────────────────
-// 顺序很要紧：`patches/` 里的补丁是以「上游原样 + 身份已改回」为 preimage 生成的。
-// 先改身份、再打补丁，补丁上下文才对得上（否则 brand.rs / Cargo.toml 两处永远冲突）。
+// ── 身份真源先改回来，再归一，最后重放改造补丁 ────────────────────
+// 顺序很要紧，三段都有依赖：
+//   1. 身份表：pattern 认的是**上游原文**（如 `description = "Wishful Work ...`）。
+//      它必须最先跑 —— 归一先把上游原文改掉，这条就永远匹配不上（踩过一次）。
+//   2. 归一：把身份表管不到的几百处品牌词改掉（注释、字符串、测试断言）。
+//      它必须在补丁之前 —— 补丁的 preimage 就是「上游 + 身份 + 归一」。
+//   3. 补丁：以第 1、2 步结果为上下文，贴不上就是硬失败。
 // 任何一条没打上都是硬失败 —— 少打一条，公开版就冒出上游的名字。
 const identityFailures = []
 for (const item of IDENTITY) {
@@ -347,6 +344,13 @@ for (const item of IDENTITY) {
     continue
   }
   writeFileSync(path, text.replace(item.pattern, item.value), 'utf8')
+}
+
+const brand = normalizeBrand([...add, ...update])
+if (brand.rules === 0) {
+  console.log('[sync] ⚠ 没有品牌归一规则（patches/*.json 缺失）—— 上游仓名会原样留在代码里')
+} else {
+  console.log(`[sync] 品牌归一：${brand.rules} 条规则，改到 ${brand.touched} 个文件（跳过二进制 ${brand.skipped}）`)
 }
 
 const patchFailures = replayPatches()
@@ -370,15 +374,23 @@ if (identityFailures.length > 0) {
 
 // 合规闸门必须在这里跑一次：同步最容易把已下架的接入整片带回来，
 // 而这一步发现得越早越好 —— 等到提交时才发现，就得从一屏 diff 里排查。
-const compliance = spawnSync('node', [join(projectRoot, 'scripts/check-compliance.mjs')], {
-  cwd: projectRoot,
-  encoding: 'utf8'
-})
-if (compliance.status !== 0) {
-  process.stdout.write(compliance.stdout ?? '')
-  process.stderr.write(compliance.stderr ?? '')
-  console.error('[sync] 合规闸门未过：上面列出的就是这次同步带回来的受限接入，删掉再提交。')
-  process.exit(1)
+//
+// 唯一例外是「生成补丁」：那一轮的产物是 preimage（上游 + 身份 + 归一 + 下架，**还没打补丁**），
+// 被下架入口的注释引用自然还在，闸门必然不过。所以给了 `--skip-compliance`，
+// 它只给生成补丁用 —— 真实同步绝不要加。
+if (skipCompliance) {
+  console.log('[sync] 已跳过合规闸门（--skip-compliance：仅用于生成 preimage/补丁，真实同步不要加）')
+} else {
+  const compliance = spawnSync('node', [join(projectRoot, 'scripts/check-compliance.mjs')], {
+    cwd: projectRoot,
+    encoding: 'utf8'
+  })
+  if (compliance.status !== 0) {
+    process.stdout.write(compliance.stdout ?? '')
+    process.stderr.write(compliance.stderr ?? '')
+    console.error('[sync] 合规闸门未过：上面列出的就是这次同步带回来的受限接入，删掉再提交。')
+    process.exit(1)
+  }
 }
 
 console.log('[sync] 身份真源已改回本仓值，合规闸门已过。接下来必做：')

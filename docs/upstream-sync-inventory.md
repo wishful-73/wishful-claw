@@ -133,14 +133,47 @@
 
 `src/shared/data-dir.ts`、`src/tauri/src/brand.rs` —— 由 `scripts/sync-identity.mjs` 的 10 条正则自动施加。
 
-## 缺口（本次验证发现，按严重度排）
+## 缺口（本次验证发现，已全部修掉）
 
-| # | 缺口 | 后果 | 修复 |
+| # | 缺口 | 后果 | 状态 |
 |---|---|---|---|
-| **1** | **同步脚本不应用 `identity-normalize.json`** | 203 个纯品牌差异全靠补丁，而补丁没有它们 → 同步后满仓冒上游名字 | 在「铺文件」之后、「身份表」之前，加一步全仓 7 条规则替换 |
-| **2** | **补丁不含 27 个真改动** | 安装器、更新链、打包脚本、README 全部退回上游原样 | 重新生成补丁，把这 27 个纳入 |
-| **3** | **`release-notes/` 不在 `KEEP_PREFIXES`** | 加 `--prune` 会删掉发布说明 | 加入 `KEEP_PREFIXES` |
-| **4** | **`tauri.conf.json` 不在身份表** | 产品名 / 标识 / 版本退回上游值 | 加进 `IDENTITY`（产品名与标识两行） |
+| **1** | 同步脚本不应用 `identity-normalize.json` | 203 个纯品牌差异全靠补丁，而补丁没有它们 → 同步后满仓冒上游名字 | ✅ 已修：加一步全仓 7 条规则替换 |
+| **2** | 补丁不含 27 个真改动 | 安装器、更新链、打包脚本全部退回上游原样 | ✅ 已重生成：54 KB / 26 文件 → **173 KB / 52 文件** |
+| **3** | `release-notes/` 不在 `KEEP_PREFIXES` | 加 `--prune` 会删掉发布说明 | ✅ 已修 |
+| **4** | `tauri.conf.json` 不在身份表 | 产品名 / 标识退回上游值 | ✅ 已修：加进 `IDENTITY` |
+
+### 修完后踩到的第二个坑（已修）
+
+归一排在身份表**之前**会让同步直接中断：上游 `Cargo.toml` 的 `description = "Wishful Work ..."`
+被归一改成 `Wishful Claw`，身份表那条正则（认的是上游原文）就再也匹配不上。
+
+**固定顺序：铺文件 → 身份表 → 归一 → 下架 → 补丁。** 三段都有依赖，不能换位：
+
+1. **身份表**认上游原文，必须最先；
+2. **归一**把身份表管不到的几百处品牌词改掉，必须在补丁之前；
+3. **补丁**的 preimage 就是「上游 + 身份 + 归一」。
+
+## 往返验证（补丁对不对的硬判据）
+
+只跑一遍同步看不出补丁全不全 —— 它会「成功」，只是丢了几处改造。真正的判据是**能否逐字重建**：
+
+```bash
+# 1. 建一个干净的对照 worktree
+git worktree add --detach <临时目录> HEAD
+cp patches/*.json patches/*.delete.txt patches/*.patch <临时目录>/patches/
+
+# 2. 用上游版本完整跑一遍（带补丁、不跳闸门）
+cd <临时目录>
+node scripts/sync-upstream.mjs --source <上游 checkout> --apply --force
+
+# 3. 与 HEAD 对比：应该一个字都不差
+git diff --cached --stat HEAD -- . ':(exclude)scripts/sync-upstream.mjs' ':(exclude)scripts/sync-identity.mjs'
+```
+
+2026-12-01 实测：差异为空。也就是说「上游 2.0.11 + 身份表 + 归一 + 下架 + 补丁」能完整重建本仓。
+
+> 生成补丁那一轮要加 `--skip-compliance`：那轮的产物是 preimage（还没打补丁），
+> 被下架入口的注释引用还在，闸门必然不过。**真实同步绝不要加这个参数。**
 
 ## 同步前自检（三条，全绿才动手）
 
@@ -157,6 +190,7 @@ node tmp/verify-normalize.mjs
 
 三条的输出应该是：**「无人覆盖」为 0，「必须进补丁」为 0**。
 不为 0 就说明补丁过期了，先补补丁再同步 —— 否则同步一次丢一次。
+补完后跑一遍上面的「往返验证」，差异为空才算完。
 
 ## 复现脚本
 

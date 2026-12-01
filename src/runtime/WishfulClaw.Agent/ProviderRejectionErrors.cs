@@ -25,8 +25,25 @@ namespace WishfulClaw.Agent;
 /// </summary>
 internal static class ProviderRejectionErrors
 {
-    /// <summary>HTTP 400 —— 请求体被拒。</summary>
+    /// <summary>
+    /// 「请求被拒」的主状态码 —— 事件与日志里报的是它，但不代表实际一定是 400：
+    /// 报文原文（<see cref="Describe"/>）里带着真实码。判据见 <see cref="IsRejectedStatusCode"/>。
+    /// </summary>
     internal const int RejectedStatusCode = 400;
+
+    /// <summary>
+    /// T-536（2026-12-01）：**422 与 400 同权**。
+    ///
+    /// 422 的报文是「形状不对」—— 例如 `messages.241.tool.content.str` /
+    /// `Input should be a valid string`，语义跟 400 完全同类：**这条请求本身就发不出去，
+    /// 要改请求**。过去只认 400，422 两头不靠（既不算可重试、也不算被拒），异常直接抛到顶、
+    /// run 当场终止，模型全程不知道自己上一步做错了什么 —— 2026-12-01 全局 pm 跨会话
+    /// 派单 / 回执就是这么断的。
+    ///
+    /// **不并进来的仍是 429 / 408 / 5xx**：那些归 <see cref="ProviderRetryPolicy"/>，
+    /// 语义是「稍后再试」；混进来会让重试策略失去意义（见类注释）。
+    /// </summary>
+    internal static bool IsRejectedStatusCode(int statusCode) => statusCode is 400 or 422;
 
     /// <summary>
     /// 报文带进对话 / 日志 / 事件的最大长度。与 <c>ProviderRetryPolicy.UsageLog</c> 的
@@ -48,7 +65,7 @@ internal static class ProviderRejectionErrors
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
-            if (current is ProviderHttpException { StatusCode: RejectedStatusCode })
+            if (current is ProviderHttpException http && IsRejectedStatusCode(http.StatusCode))
             {
                 return true;
             }
@@ -70,7 +87,7 @@ internal static class ProviderRejectionErrors
         string? message = null;
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
-            if (current is ProviderHttpException { StatusCode: RejectedStatusCode })
+            if (current is ProviderHttpException http && IsRejectedStatusCode(http.StatusCode))
             {
                 message = current.Message;
                 break;

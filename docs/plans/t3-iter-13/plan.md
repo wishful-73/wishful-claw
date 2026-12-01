@@ -17,7 +17,7 @@
 | T-533 | 自定义插件：我们自己写的插件也要按 dsh 形状装进来、拿到全部插槽与座位 | 🔧 已实施（三刀），dev 已自验；等人眼点一次 |
 | T-534 | 「自定义扩展」页去留：清掉 T-297 遗留的三条验证残留，页面定位说清 | 🔧 已实施清理半（本机 dev 已验 4 条）；页面改名等拍板 |
 | T-535 | 出包脚本自相矛盾：`build-tauri.mjs:585` 要求 `sidecar/node.exe` 必须在，`:616` 又主动删它 → `build:tauri:bundle` 永远 exit 1、`release/` 归集整段跳过 | ✅ 已修并出包（2.0.8 安装包 15.82 MB，两处 sidecar 均无 node.exe） |
-| T-536 | pm 跨会话派单/回执断在 422 `messages.241.tool.content.str`：tool 消息 content 被写成 parts 数组（偏离规范），且 422 既不重试也不算「请求被拒」→ run 直接终止 | **📋 已登记**（刀 1：422 与 400 同权；刀 2：tool.content 恒为 string；刀 3：剥图 marker 兜底） |
+| T-536 | pm 跨会话派单/回执断在 422 `messages.241.tool.content.str`：tool 消息 content 被写成 parts 数组（偏离规范），且 422 既不重试也不算「请求被拒」→ run 直接终止 | ✅ 已实施（刀 1：422 与 400 同权；刀 2：tool.content 恒为 string、图改走紧随的 user 消息），待真机复验 |
 
 ## 三、候选目标（存档；本轮选了 D = T-532，下面 A / B / C 留给下一轮）
 

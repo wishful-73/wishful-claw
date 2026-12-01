@@ -29,7 +29,7 @@ void Check(bool condition, string label)
     Console.WriteLine($"FAIL {label}");
 }
 
-// ── 一、判据 1：只认 400 ──
+// ── 一、判据 1：只认 400 / 422（T-536 起 422 同权）──
 
 ProviderHttpException Http(HttpStatusCode code, string body) =>
     new("OpenAI-compatible chat", code, body, null);
@@ -47,6 +47,24 @@ Check(!ProviderRejectionErrors.IsRequestRejected(new Exception("plain failure"))
 Check(ProviderRejectionErrors.IsRequestRejected(
     new InvalidOperationException("outer", Http(HttpStatusCode.BadRequest, "nested"))),
     "400 nested in an outer exception is recognised");
+
+// ── 一·补 · T-536（2026-12-01）：422 与 400 同权 ──
+//
+// 2026-12-01 全局 pm 跨会话派单 / 回执断在这里：
+//   422 {"error":{"param":"messages.241.tool.content.str",
+//                "message":"Input should be a valid string"}}
+// 过去只认 400 —— 422 既不算可重试（ProviderRetryPolicy 只认 429/408/5xx），
+// 也不算「请求被拒」，于是异常一路抛到顶，run 当场终止，模型不知道自己上一步做错了什么。
+// 422 的语义就是「形状不对、要改请求」，跟 400 完全同类。
+Check(ProviderRejectionErrors.IsRequestRejected(Http(
+        HttpStatusCode.UnprocessableEntity,
+        "{\"error\":{\"param\":\"messages.241.tool.content.str\",\"message\":\"Input should be a valid string\"}}")),
+    "422 is a request rejection (T-536: tool.content.str shape error)");
+Check(ProviderRejectionErrors.IsRequestRejected(
+        new InvalidOperationException("outer", Http(HttpStatusCode.UnprocessableEntity, "shape"))),
+    "422 nested in an outer exception is recognised (T-536)");
+Check(!ProviderRejectionErrors.IsRequestRejected(Http(HttpStatusCode.Forbidden, "forbidden")),
+    "403 is still NOT a request rejection");
 
 // ── 二、报文取料 ──
 

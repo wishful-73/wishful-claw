@@ -7,7 +7,7 @@
 // 而症状是 HTTP 400 + 无人看得懂的 provider 报错。
 //
 // 已按职责拆出的部分：消息段与内容段（WriteMessages / WriteOpenAIContentBlocks /
-// WriteToolImageParts / WriteTools）→ OpenAIChatRequestBuilder.Messages.cs。
+// WriteToolImageCarrierMessage / WriteTools）→ OpenAIChatRequestBuilder.Messages.cs。
 using System.Buffers;
 using System.Net.Http;
 using System.Text.Json;

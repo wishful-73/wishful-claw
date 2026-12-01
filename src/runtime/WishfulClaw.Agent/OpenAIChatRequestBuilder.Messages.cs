@@ -1,7 +1,7 @@
 // 消息段与内容段的写出（OpenAI chat 协议）。从 OpenAIChatRequestBuilder.cs 拆出来的。
 //
 // 拆的理由：这块是「把一条消息写成 JSON」的全套 —— WriteMessages（含 reasoning、tool_calls、
-// 图片分歧）、WriteOpenAIContentBlocks、BuildBase64ImageUrl、WriteToolImageParts、WriteTools。
+// 图片分歧）、WriteOpenAIContentBlocks、BuildBase64ImageUrl、WriteToolImageCarrierMessage、WriteTools。
 // 它们互相调用成环，而与外面的 BuildRequestBodyCore 只靠一次 `WriteMessages(...)` 相连，
 // 边界天然。主文件留的是「拼装顺序」：body 的字段先后、thinking 配置、provider 判别。
 //
@@ -39,6 +39,9 @@ internal static partial class OpenAIChatProvider
             if (message.Role == "system") continue;
 
             // Tool results → role: tool messages
+            // T-536：tool 结果里的图不再写进 content（见下面分支的注释），先攒起来，
+            // 等这一批 tool 消息全写完，再补一条 user 消息把图递过去。
+            List<ProviderContentHelpers.SendableImage>? toolImages = null;
             foreach (var toolResult in message.ToolResults)
             {
                 writer.WriteStartObject();
@@ -53,28 +56,33 @@ internal static partial class OpenAIChatProvider
                 {
                     // T-045（2026-11-05）：**先判据，再分支；判据只判一次**。
                     //
-                    // 原写法是 `if (HasImageBlock(content)) WriteToolImageParts(...) else 纯文本`，
-                    // 同一张图每轮验两遍、取两遍 data。
+                    // T-536（2026-12-01）改掉了下游的分支形状：`tool` 消息的 content
+                    // **恒为字符串**，图不再写进这里。
                     //
-                    // 现在 `BuildSendableImages` 一遍给出「全部能出门的块」（判据失败的不在
-                    // 列表里），非空 ⇔ 走 parts 分支。列表元素是 `SendableImage`（载荷+媒体类型），
-                    // 不再预拼 1.2 MB 的 UTF-16 URL —— 写入时由 `WriteDataUrlUtf8` 在 UTF-8
-                    // 字节层直接拼进请求缓冲，中间的 URL 字符串与转码副本全部消失。
+                    // S-145 当年把图写成 tool.content 的 parts 数组，理由是「否则 GetRawText
+                    // 会把 base64 当纯文本塞进上下文（既看不见图，又撑爆 token）」—— 那个理由
+                    // 仍然成立，但写法踩了规范：OpenAI 的 tool.content 是 string，parts 分支
+                    // 最多容 text，图片从来就不属于这个位置。我们靠上游的宽容度活着，
+                    // OpenCode Go 一收紧，长会话（第 241 条）立刻 422 `tool.content.str`，
+                    // run 当场断 —— 这是 2026-12-01 全局 pm 派单/回执断线的根因。
                     //
-                    // 为什么不会退化成空 parts：空列表就整体走纯文本分支，不可能写出空数组。
+                    // 现在：文字照旧走 content（`ToolResultToString` 只取 text 块，不带 base64），
+                    // 图片攒进 `toolImages`，本批 tool 消息之后补一条 user 消息以 image_url 递过去。
+                    // 判据仍只判一次 —— 列表非空才攒，写入侧不再二次校验。
+                    writer.WriteStringValue(ProviderContentHelpers.ToolResultToString(toolResult.Content));
+
                     var images = ProviderContentHelpers.BuildSendableImages(toolResult.Content);
                     if (images.Count > 0)
                     {
-                        // S-145: tool 消息的 content 也接受 parts 数组。图像必须走 image_url ——
-                        // 否则 GetRawText 会把 base64 当纯文本塞进上下文（既看不见图，又撑爆 token）。
-                        WriteToolImageParts(writer, toolResult.Content, images);
-                    }
-                    else
-                    {
-                        writer.WriteStringValue(ProviderContentHelpers.ToolResultToString(toolResult.Content));
+                        (toolImages ??= []).AddRange(images);
                     }
                 }
                 writer.WriteEndObject();
+            }
+
+            if (toolImages is { Count: > 0 })
+            {
+                WriteToolImageCarrierMessage(writer, toolImages);
             }
 
             if (message.Role == "user")
@@ -265,7 +273,7 @@ internal static partial class OpenAIChatProvider
 
         // T-045：容器完整性（S-264）在这里补一档，而不是只靠调用方的探测。
         //
-        // 为什么必须有：`HasImageBlock` 的探测与这里写入是**两个调用点**，
+        // 为什么必须有：调用方的探测（`BuildSendableImages`）与这里写入是**两个调用点**，
         // 理论上结果一致，但一旦探测放行、这里又换了判据，坏图就会漏出去换成 400。
         // 把判据钉在唯一的出口上，两个调用点就不存在「谁更松」的问题。
         //
@@ -287,63 +295,45 @@ internal static partial class OpenAIChatProvider
     }
 
     /// <summary>
-    /// content 数组里有没有**真能出门**的图像块（S-145 / S-246）。
+    /// T-536：把一批 tool 结果里的图**单独**用一条 user 消息递过去。
     ///
-    /// 判据必须是「放得出去」而不是「有 image 形状」：只看 `data` 非空的话，一张被
-    /// 闸门丢掉的脏图会让调用方以为「有图」而走 parts 分支，写出一个只有 text 的
-    /// parts 数组 —— 上游对空 parts 同样报 400，等于把「图不合法」换成「内容不合法」。
+    /// 为什么不塞回 tool 消息：OpenAI 规范里 <c>tool.content</c> 是 string（parts 也只容 text），
+    /// 图片不在那个位置，硬塞就是靠上游宽容度活着（422 的来源）。
     ///
-    /// T-045 曾打算把它降级成「只判形态」以省掉这次全量校验，**评估后放弃**：
-    /// 那样会把上面那个 400 重新引回来。真正该省的是「同一张图每轮验两遍」，
-    /// 解法在 <see cref="WriteToolImageParts"/> 与 <see cref="BuildBase64ImageUrl"/>
-    /// —— 让写入侧复用一次即可，不能靠削判据。
+    /// 为什么不逐条紧跟各自的 tool：一批 tool 结果可能有好几条，逐条插 user 会把
+    /// tool 序列切碎；集中在整批之后只插一条，形状是稳定的 <c>tool…tool, user</c>，
+    /// 而且图与它的工具结果在上下文里仍然相邻，模型不会对不上。
     /// </summary>
-    private static bool HasImageBlock(JsonElement content) =>
-        ProviderContentHelpers.HasUsableImageBlock(content);
-
-    /// <summary>
-    /// Writes a tool result's content array as OpenAI chat parts (text + image_url), dropping
-    /// everything else — the tool_result block is not a place to hand unknown shapes to the API.
-    /// </summary>
-    private static void WriteToolImageParts(
-        Utf8JsonWriter writer, JsonElement content, IReadOnlyList<ProviderContentHelpers.SendableImage> images)
+    private static void WriteToolImageCarrierMessage(
+        Utf8JsonWriter writer, IReadOnlyList<ProviderContentHelpers.SendableImage> images)
     {
+        writer.WriteStartObject();
+        writer.WriteString("role", "user");
+        writer.WritePropertyName("content");
         writer.WriteStartArray();
 
-        // T-045：图像块由调用方判过（`images` 就是判据结果），这里只按顺序配对写入。
-        // URL 不再预拼 UTF-16 字符串 —— `WriteDataUrlUtf8` 直接在 UTF-8 字节层把
-        // `data:...;base64,` 前缀与载荷写进请求缓冲，中间零大字符串。
-        var imageIndex = 0;
-        foreach (var block in content.EnumerateArray())
+        writer.WriteStartObject();
+        writer.WriteString("type", "text");
+        writer.WriteString(
+            "text",
+            $"[tool result images] 上一步工具结果里的 {images.Count} 张图片随本条消息送达。");
+        writer.WriteEndObject();
+
+        foreach (var image in images)
         {
-            var type = JsonHelpers.GetString(block, "type");
-            if (type == "text")
-            {
-                writer.WriteStartObject();
-                writer.WriteString("type", "text");
-                writer.WriteString("text", JsonHelpers.GetString(block, "text") ?? string.Empty);
-                writer.WriteEndObject();
-                continue;
-            }
-
-            if (type != "image") continue;
-
-            // 只有「能出门」的 image 块才会在 `images` 里占一格，按顺序配对即可。
-            if (imageIndex < images.Count)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("type", "image_url");
-                writer.WritePropertyName("image_url");
-                writer.WriteStartObject();
-                writer.WritePropertyName("url");
-                ProviderContentHelpers.WriteDataUrlUtf8(writer, images[imageIndex]);
-                writer.WriteEndObject();
-                writer.WriteEndObject();
-            }
-            imageIndex++;
+            writer.WriteStartObject();
+            writer.WriteString("type", "image_url");
+            writer.WritePropertyName("image_url");
+            writer.WriteStartObject();
+            writer.WritePropertyName("url");
+            // 字节层直接拼 data URL：不预拼 UTF-16 字符串，不产生转码副本（T-045 的老账）。
+            ProviderContentHelpers.WriteDataUrlUtf8(writer, image);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
+        writer.WriteEndObject();
     }
 
     private static void WriteTools(Utf8JsonWriter writer, IReadOnlyList<ToolDefinition> toolDefs)

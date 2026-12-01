@@ -61,6 +61,16 @@ export const IDENTITY = [
     why: 'crate 名 = exe 名'
   },
   {
+    // 只匹配产品名这半截、不吞整行：上游改后面的括号描述时不用重生成补丁。
+    // 放进表里还有一层原因 —— 它原本在改造补丁的 hunk 里，而那个 hunk 的 context
+    // 必须带上面一行的 `version = "..."`，于是**每次上游升版本号补丁就贴不上**。
+    // 挪到这里之后，版本号怎么变都不影响补丁。
+    file: 'src/tauri/Cargo.toml',
+    pattern: /^description = "Wishful Work /m,
+    value: 'description = "Wishful Claw ',
+    why: 'crate 描述里的产品名（exe 属性里显示的那个）'
+  },
+  {
     file: 'package.json',
     pattern: /^ {2}"name": "[^"]*"/m,
     value: '  "name": "wishful-claw"',

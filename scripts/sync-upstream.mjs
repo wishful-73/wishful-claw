@@ -56,6 +56,7 @@ const OWN_FILES = [
   'scripts/lib/latest-manifest.mjs',
   'scripts/lib/latest-manifest.d.mts',
   'scripts/sync-identity.mjs',
+  'scripts/set-version.mjs', // 一条命令改齐各处的版本号（上游没有，本仓自有的发布工具）
   'src/tauri/nsis/utils.nsh',
   'src/tauri/src/updater/manifest.rs',
   'src/tauri/src/updater/diff.rs',

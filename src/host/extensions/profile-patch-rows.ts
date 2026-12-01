@@ -27,6 +27,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { dshHostDir, loadVendorModule } from './dsh-platform'
 
 /**
@@ -73,6 +74,49 @@ export function ensureProfileEntryRow(row: ProfileEntryRow, dir: string = dshHos
   }
   const next = [...lines.slice(0, insertAt), ...block, ...lines.slice(insertAt)]
   writeFileSync(file, `${next.join('\n').replace(/\n{3,}/g, '\n\n')}\n`, 'utf8')
+}
+
+/**
+ * T-534：清掉用户层补丁里指向**已不存在的** `file://` 模块的那些行（返回剔掉的条数）。
+ *
+ * 上面的 `removeProfileEntryRow` 只在「插件被卸下」那条路上被调用。但插件目录也会被别的路
+ * 径搬走：T-534 把旧验证靶子移进 `.trash`、用户自己删了目录、或者一次不完整的清理。
+ * 那时行还指着 ghost，官方组合会把这一行当活条目去解析 —— 一条永远 pending 的条目，
+ * 每次启动都白试一次（日志里能看到「行 id 没找到」或直接静默）。
+ *
+ * 判据只认「`file://` 且文件确实不在」：裸包名（官方或市场写的真包行）、相对路径、解析不
+ * 了的值，一律原样保留 —— 这些都有别的解析路径，不能拿「此刻文件不在」当理由删。
+ */
+export function pruneGhostEntryRows(dir: string = dshHostDir()): number {
+  const file = join(dir, PROFILE_PATCH_FILENAME)
+  if (!existsSync(file)) return 0
+  const lines = readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
+
+  // 只认 insert 组里（缩进 ≥4）的 `- id:`，它下面第一条 `name:` 就是它的模块地址。
+  const ghostIds = new Set<string>()
+  for (let index = 0; index < lines.length; index += 1) {
+    const idMatch = /^(\s*)-\s*id:\s*(\S+)\s*$/.exec(lines[index])
+    if (!idMatch || indentOf(lines[index]) < 4) continue
+    for (let probe = index + 1; probe < lines.length; probe += 1) {
+      const nameMatch = /^\s+name:\s*(.+)$/.exec(lines[probe])
+      if (!nameMatch) continue
+      const url = nameMatch[1].trim().replace(/^['"]|['"]$/g, '')
+      if (url.startsWith('file://')) {
+        try {
+          if (!existsSync(fileURLToPath(url))) ghostIds.add(idMatch[2])
+        } catch {
+          // 解析不了就不当 ghost —— 宁可留一行，不能删错一行。
+        }
+      }
+      break
+    }
+  }
+
+  let removed = 0
+  for (const id of ghostIds) {
+    if (removeProfileEntryRow(id, dir)) removed += 1
+  }
+  return removed
 }
 
 /**

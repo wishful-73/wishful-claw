@@ -106,8 +106,16 @@ public static partial class ToolCallProcessor
         }
 
         // Read 是取回工具：把它读回的内容再落盘会形成 read → spill → read 的死循环，
-        // 所以检索类工具永远内联截断。没有 sessionId（旧调用点 / 单元测试）时同理不落盘。
-        if (string.IsNullOrEmpty(sessionId) || IsRetrievalTool(toolCall.Name))
+        // 所以检索类工具永远**不落盘**。
+        //
+        // T-538 刀 3：连内联截断也不做了 —— Read 自己按字节预算切窗、整行对齐、
+        // 尾部给出准确的继续位置。再让它吃「头 16 KB + 尾 16 KB」等于把它的预算作废，
+        // 而且中段连一份拷贝都没留下（这正是 dev 报的「读一次断一次」）。
+        // 谁自己管预算，就不吃通用闸 —— 与 S-290 对带 filePath 的 image 块豁免同一个思路。
+        if (IsRetrievalTool(toolCall.Name))
+            return output;
+
+        if (string.IsNullOrEmpty(sessionId))
             return TruncateToolOutput(output);
 
         return SpillToolOutput(toolCall.Name, output, sessionId);

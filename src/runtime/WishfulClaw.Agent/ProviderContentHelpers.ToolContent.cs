@@ -107,9 +107,10 @@ public static partial class ProviderContentHelpers
     ///
     /// ## 为什么要有这一条
     ///
-    /// 组包时同一张图要问三次「它能不能出门」：`HasUsableImageBlock` 判工具结果要不要
-    /// 走 parts 分支、`WriteToolImageParts` 决定这一块写不写、`BuildBase64ImageUrl`
-    /// 拼 URL。三处各自 `GetString(source, "data")`，一张 1.2 MB 的截图就是三份
+    /// 组包时同一张图要问两次「它能不能出门」：`BuildSendableImages` 判定这一块能不能发、
+    /// `WriteToolImageCarrierMessage` 拼 URL（T-536 之后 tool 消息的 content 恒为字符串，
+    /// tool 结果里的图统一改由紧随其后的 user 消息带走）。两处各自 `GetString(source, "data")`，
+    /// 一张 1.2 MB 的截图就是两份
     /// 一模一样的 string —— 加起来 3.6 MB，**每张图每轮**。
     ///
     /// 合并成一次：取一次 data、验一次、拼一次。返回 <c>null</c> 就代表这块该丢，

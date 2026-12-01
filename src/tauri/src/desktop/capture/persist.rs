@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::Digest as _;
 
-pub(super) fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png(image: &image::RgbaImage) -> Result<Vec<u8>, String> {
     use image::ImageEncoder as _;
     let mut out = Vec::new();
     image::codecs::png::PngEncoder::new(&mut out)

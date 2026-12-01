@@ -298,15 +298,17 @@ if (!existsSync(SIDECAR_DIST)) {
 mkdirSync(SIDECAR_RES, { recursive: true })
 copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 
-// node.exe 是解释器，runtime.mjs 没它跑不起来。用构建机这一份 ——
-// 版本不必和目标机器一致，bundle 里只用 `node:` 内置模块。
-const nodeExe = process.execPath
-const nodeTarget = join(SIDECAR_RES, 'node.exe')
-copyFileSync(nodeExe, nodeTarget)
+// node.exe **不再随包**（T-526 刀 1）：解释器改由数据目录里的按需运行时提供
+// （`<数据目录>/runtime/node/<版本>/node.exe`，见 `runtime_node.rs` / `node_fetch.rs`）。
+// 安装包因此少 87 MB，代价是首次启用渠道 / 插件市场要先「一键准备运行时」——
+// 那道门在 `channel-store.startChannel` 与市场弹窗前已经接上了。
+//
+// 这里顺手清掉旧构建留下的孤儿：它不进 `bundle.resources`（tauri.conf 已不映射），
+// 留着只会让「覆盖校验」每次都报「漏了 sidecar/node.exe」。
+rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
-const nodeMB = statSync(nodeTarget).size / 1024 / 1024
-log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB，node.exe ${nodeMB.toFixed(1)} MB`)
+log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //
@@ -529,13 +531,20 @@ const exeMB = statSync(exePath).size / 1024 / 1024
 log(`exe：${exePath}  ${exeMB.toFixed(2)} MB`)
 
 // 装机版必须带着 sidecar：缺了它渠道只能配置不能启动，而界面上看不出区别。
+//
+// T-535：清单里**只有 runtime.mjs**。`node.exe` 自 T-526 起就按需下载（落在
+// `<数据目录>/runtime/node/<版本>/`），装机包里**没有**它 —— 这张门禁原先还写着
+// node.exe，等于「要求一个被同一脚本主动删掉的文件存在」，出包必然 exit 1，
+// 而报错文案还把人往 `bundle.resources` 上引，照它去加映射会把 87 MB 解释器背回来。
 const exeDir = dirname(exePath)
-for (const name of ['runtime.mjs', 'node.exe']) {
+for (const name of ['runtime.mjs']) {
   const shipped = join(exeDir, 'sidecar', name)
   if (!existsSync(shipped)) {
     fail(
       `exe 旁边没有 sidecar/${name}（期望 ${shipped}）。\n` +
-        '  检查 src/tauri/tauri.conf.json 的 bundle.resources 是否含 sidecar 两条。'
+        '  sidecar 由 scripts/build-sidecar.mjs 产出；检查它这次是否真的跑过，' +
+        '以及 tauri.conf.json 的 bundle.resources 里 sidecar 那两条映射还在不在。\n' +
+        '  注意：node.exe 不在这张清单里（按需下载，T-526）—— 别再把它加回 tauri.conf。'
     )
   }
 }
@@ -555,6 +564,19 @@ log('sidecar 已随 exe 落位（含 node-pty 原生载荷）')
 // worker / sidecar / es 就一开就废。整棵运行时目录一起过去，`release/` 才真是
 // 「能直接双击运行的那份」，`verify-packaged.mjs` 也能直接以它为源做真机验证。
 mkdirSync(RELEASE_DIR, { recursive: true })
+
+// T-531：`target/release/sidecar` 是 tauri 把 `bundle.resources` **逐次覆盖写**进去的目录，
+// **从不清理** —— 上一版留在里面的 `node.exe` 会跟着整棵拷进免装树，而安装包里并没有它
+// （那样 setup 不可能是 15.8 MB）。T-526 刀 1 承诺的「不再随包」必须在归集前落实一次，
+// 否则 `release/sidecar/node.exe` 永远躺着一份 87 MB 解释器。
+// 删在归集前而不是 :305 附近：:305 跑在 tauri build 之前，那时这个目录还是上一版的。
+// T-535：这里同时是「node.exe 不该随包」唯一的落点。真被拷进来了就说一声再清掉，
+// 不 fail —— 那是上一版留下的孤儿，不是本次构建的缺陷（T-531 已定「删掉继续」）。
+if (existsSync(join(exeDir, 'sidecar', 'node.exe'))) {
+  log('清掉 sidecar/node.exe 孤儿：解释器按需下载，不随包（T-526 / T-535）')
+}
+rmSync(join(exeDir, 'sidecar', 'node.exe'), { force: true })
+
 const RUNTIME_ARTIFACTS = ['wishful-claw.exe', 'worker', 'sidecar', 'es']
 for (const name of RUNTIME_ARTIFACTS) {
   const src = join(exeDir, name)

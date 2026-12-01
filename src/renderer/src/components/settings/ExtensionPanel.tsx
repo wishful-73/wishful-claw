@@ -45,6 +45,23 @@ function pendingOf(pluginId: string): { triggers: number; slots: string[] } {
   }
 }
 
+/**
+ * T-533：这个目录是不是 dsh 包（有 `package.json`）。
+ *
+ * 判据只取「能不能读到一份包清单」—— 其余（是不是 dsh 插件、行 id 合不合规、入口在不在）
+ * 全交给安装流水线自己的预检，这里不重复判一遍，否则两处规则会走散（T-389 的老教训）。
+ * 读不到就回退老的手写 `extension.json` 路，不把老扩展弄成孤儿。
+ */
+async function isDshPackageFolder(folder: string): Promise<boolean> {
+  const manifestPath = `${folder.replace(/[\\/]+$/, '')}/package.json`
+  try {
+    const raw = (await ipcClient.invoke(IPC.FS_READ_FILE, { path: manifestPath })) as string
+    return typeof raw === 'string' && raw.trim().startsWith('{')
+  } catch {
+    return false
+  }
+}
+
 function ExtensionDetail({
   extension,
   onClose
@@ -237,6 +254,8 @@ export function ExtensionPanel(): React.JSX.Element {
   const [preview, setPreview] = useState<ExtensionInstallPreview | null>(null)
   const [pendingPath, setPendingPath] = useState<string | null>(null)
   const [installing, setInstalling] = useState(false)
+  /** T-533：正在跑的那次 spec 安装；广播按它过滤（与 ExtensionDetail 的更新同一个形状）。 */
+  const [installingRequestId, setInstallingRequestId] = useState<string | null>(null)
 
   useEffect(() => { void loadExtensions() }, [loadExtensions])
 
@@ -272,9 +291,67 @@ export function ExtensionPanel(): React.JSX.Element {
     }
   }
 
+  /**
+   * T-533 刀 1：dsh 形态的包装法与市场/agent 完全同一条流水线。
+   *
+   * 走 `extension-js/install-from-spec`（`path` 形状）而不是老的 C# 目录拷贝：
+   * 只有这条路会写 profile 的 `dependency` + 建链接 + 从包的 `package.json` 投影出 `extension.json`
+   * —— 也就是「装完能被市场认成已安装、能拿到行 id 与座位」的那条。
+   *
+   * 与 `ExtensionDetail` 的更新一样，只受理不等到底：终态看 `extension:install-progress`。
+   */
+  const runInstallFromSpec = async (sourcePath: string): Promise<void> => {
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `req-${Date.now()}`
+    setInstalling(true)
+    setInstallingRequestId(requestId)
+    try {
+      await ipcClient.invoke('extension-js/install-from-spec', { requestId, spec: sourcePath })
+    } catch (error) {
+      setInstalling(false)
+      setInstallingRequestId(null)
+      toast.error(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  // 装完/装坏都要收尾：终态是广播，不是返回値（T-389）。
+  useEffect(() => {
+    if (installingRequestId === null) return
+    const off = ipcClient.on('extension:install-progress', (payload: unknown) => {
+      const data = payload as { requestId?: string; phase?: string; note?: string; error?: string }
+      if (data?.requestId !== installingRequestId) return
+      if (data.phase === 'done') {
+        setInstalling(false)
+        setInstallingRequestId(null)
+        toast.success(
+          t('extension.installedToMarket', {
+            defaultValue: '已安装 · 去「插件市场 → 已安装」里就能看到它'
+          })
+        )
+        void loadExtensions()
+        void refreshExtensionTools()
+        return
+      }
+      if (data.phase === 'failed' || data.phase === 'cancelled') {
+        setInstalling(false)
+        setInstallingRequestId(null)
+        toast.error(data.note ?? data.error ?? '安装没成功')
+      }
+    })
+    return off
+  }, [installingRequestId, loadExtensions, t])
+
   const install = async (): Promise<void> => {
     const result = (await ipcClient.invoke(IPC.FS_SELECT_FOLDER)) as { canceled?: boolean; path?: string }
     if (result.canceled || !result.path) return
+
+    // T-533：dsh 包走同一条流水线（装完落进插件市场）；老的 extension.json 扩展照旧。
+    if (await isDshPackageFolder(result.path)) {
+      await runInstallFromSpec(result.path)
+      return
+    }
 
     let next: ExtensionInstallPreview
     try {
@@ -315,7 +392,9 @@ export function ExtensionPanel(): React.JSX.Element {
       <div className="mx-auto max-w-4xl space-y-5 px-8 pb-16 pt-8">
         <div className="flex items-start justify-between gap-3">
           <div><h1 className="text-xl font-semibold">{t('extension.title', { defaultValue: '自定义扩展' })}</h1><p className="mt-1 text-sm text-muted-foreground">{t('extension.subtitle', { defaultValue: '安装和管理为 Agent 提供工具与组件的本地扩展。' })}</p></div>
-          <Button className="gap-2" onClick={() => void install()}><FolderPlus className="size-4" />安装目录</Button>
+          <Button className="gap-2" onClick={() => void install()} disabled={installing}>
+            <FolderPlus className="size-4" />{installing ? '安装中…' : '安装目录'}
+          </Button>
         </div>
         {selected ? <ExtensionDetail extension={selected} onClose={() => setSelectedId(null)} /> : !loaded ? (
         <div className="rounded-xl border p-6 text-sm text-muted-foreground">加载中…</div>
@@ -367,6 +446,9 @@ export function ExtensionPanel(): React.JSX.Element {
                   <ExtensionAssets assets={extension.manifest.assets ?? []} compact />
                 ) : null}
               </button>
+              {/* T-497 #6：每个插件行的附加位（dshmarket 在这里标记「市场装的」/放自己的操作）。
+                  空座渲染 null，没插件用它时这一行与以前一致。 */}
+              <SlotOutlet name="settings.plugin.item" props={{ extensionId: extension.id }} />
               <div className="mt-3 flex items-center justify-between border-t pt-3"><span className="text-xs text-muted-foreground">{extension.manifest.tools.length} 个工具</span><Switch checked={extension.enabled} onCheckedChange={(enabled) => void toggle(extension, enabled)} /></div>
             </section>
             )

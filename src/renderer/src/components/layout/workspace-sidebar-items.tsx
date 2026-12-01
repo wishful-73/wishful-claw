@@ -26,6 +26,7 @@ import { MoreHorizontal } from 'lucide-react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import * as React from 'react'
 
 // ─── Helpers ───
@@ -226,24 +227,32 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <button
-          onClick={onClick}
-          className={cn(
-            'group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
-            isActive
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-          )}
-        >
-          {session.pinned && <Pin className="size-3 shrink-0 text-primary/60" />}
-          {isStreaming && (
-            <Loader2 className="size-3 shrink-0 animate-spin text-primary" />
-          )}
-          <span className="flex-1 truncate">{session.title}</span>
-          <span className="shrink-0 text-[10px] text-muted-foreground/40">
-            {formatRelativeTime(session.updatedAt)}
-          </span>
-        </button>
+        {/* T-497 #5：行内动作按钮单独包一层 relative —— 插件组件可能是 <button>，
+            不能嵌进上面那个 <button> 里（button 套 button 是非法 DOM，浏览器会拆树）。 */}
+        <div className="group relative">
+          <button
+            onClick={onClick}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+              isActive
+                ? 'bg-accent text-foreground'
+                : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+            )}
+          >
+            {session.pinned && <Pin className="size-3 shrink-0 text-primary/60" />}
+            {isStreaming && (
+              <Loader2 className="size-3 shrink-0 animate-spin text-primary" />
+            )}
+            <span className="flex-1 truncate">{session.title}</span>
+            <span className="shrink-0 text-[10px] text-muted-foreground/40 transition-opacity group-hover:opacity-0">
+              {formatRelativeTime(session.updatedAt)}
+            </span>
+          </button>
+          {/* 空座不占位：外层只是零尺寸锚点，没插件时 hover 也不会多出东西。 */}
+          <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+            <SlotOutlet name="sidebar.workspaces.session.row.action" props={{ sessionId: session.id }} />
+          </div>
+        </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onClick={handleRename}>
@@ -254,6 +263,8 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
           <Copy className="mr-2 size-3.5" />
           {t('sidebar.duplicate', { defaultValue: 'Duplicate' })}
         </ContextMenuItem>
+        {/* T-497 #4：插件往会话右键菜单里加的项。空座渲染 null，菜单与以前一致。 */}
+        <SlotOutlet name="sidebar.workspaces.session.menu.item" props={{ sessionId: session.id }} />
         <ContextMenuItem onClick={() => togglePinSession(session.id)}>
           <Pin className="mr-2 size-3.5" />
           {session.pinned

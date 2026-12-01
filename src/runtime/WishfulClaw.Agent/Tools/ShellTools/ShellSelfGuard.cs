@@ -340,7 +340,7 @@ public static partial class ShellSelfGuard
     {
         "WISHFUL_CLAW_SHELL_PID",
         "WISHFUL_SHELL_PID",
-        "WISHFUL_CLAW_WORKER_PID",
+        "WISHFUL_WORKER_PID",
     };
 
     private static void HarvestExecutables(string directory, HashSet<string> names)

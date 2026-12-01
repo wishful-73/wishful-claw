@@ -50,6 +50,7 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PROFILE_ROOT_FILENAME, dshHostDir, ensureProfileRootConfig, loadVendorModule, pruneExtensionRows } from './dsh-platform'
+import { pruneGhostEntryRows } from './profile-patch-rows'
 import { wishfulHostPatchRows } from './wishful-host-bundle'
 
 /** vendor 里的 Loader 本体与官方 boot 胶水（`mountRootInclude` 在后者里）。 */
@@ -145,6 +146,9 @@ export async function mountLoaderIncludes(host: LoaderTreeHost): Promise<LoaderT
   // T-509 刀三：先剔掉盘上残留的桥条目，再读根配置 —— 否则同一个插件会被 apply 两次
   // （旧 `wishful-ext-*` 一遍 + 行 id 一遍），`dsh-boot-suite` 直接因路由重复起不来。
   pruneExtensionRows(dir)
+  // T-534：插件目录被移走（旧靶子进了 `.trash`、用户手删）之后，用户层补丁里指向它的行
+  // 就成了 ghost —— 官方组合会每次启动都去解析一个不存在的 `file://`。
+  pruneGhostEntryRows(dir)
 
   try {
     await (

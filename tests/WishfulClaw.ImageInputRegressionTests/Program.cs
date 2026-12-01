@@ -141,6 +141,34 @@ Check(ImageInputErrors.IsImageUnsupportedError(new Exception("image format is no
 Check(ImageInputErrors.IsImageUnsupportedError(new Exception("图片格式不支持，请上传 png 或 jpeg")),
     "S-261: chinese format-rejection wording is recognised");
 
+// ── T-537（2026-12-01）：图太大也是「这张图不行」，得剥图重发 ──
+//
+// 现场：2520x1680 的 PNG 原图 base64 有 6 MB，上游直接 400/422。以前 marker 表里
+// 一条「太大」类文案都没有 ⇒ 剥图重发这条兜底路径根本不触发，run 当场断在截图那一步。
+var tooLargeErrors = new[]
+{
+    "Invalid image: image too large (max 5MB)",
+    "The image is too large to process.",
+    "image size exceeds the maximum allowed size of 20 MB",
+    "maximum image size is 4096x4096",
+    "上传失败：图片过大",
+    "当前请求中的图像太大"
+};
+foreach (var text in tooLargeErrors)
+{
+    Check(ImageInputErrors.IsImageUnsupportedError(new Exception(text)),
+        $"T-537: oversized-image wording is recognised ({text})");
+    Check(ImageInputErrors.IsImageDataRejection(new Exception(text)),
+        $"T-537: oversized image is a DATA rejection, not a capability one ({text})");
+}
+
+// 反向：不是图像的事就一律不认 —— 放宽 marker 的代价必须由这一组守住
+foreach (var unrelated in new[] { "response too large", "file too large to read", "prompt is too long" })
+{
+    Check(!ImageInputErrors.IsImageUnsupportedError(new Exception(unrelated)),
+        $"T-537: non-image 'too large' errors stay out ({unrelated})");
+}
+
 // 放宽 marker 的代价必须由「无关 400 不被吞」这条守住（S-236 判据 10 红线）
 foreach (var unrelated in new[]
          {

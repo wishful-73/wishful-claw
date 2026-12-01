@@ -7,6 +7,7 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { PluginCenterMarketHost } from './plugin-center-market-host'
+import { RuntimeNodeGate } from './runtime-node-gate'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
 import type { InstallSpec } from '@renderer/lib/extensions/install-spec'
 
@@ -109,8 +110,17 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
               市场页整块是插件自己画的，它的 token 缺一个就可能透出底下的聊天 ——
               内容区自己是兜底的那一层。 */}
           <div className="min-h-0 flex-1 bg-background">
-            {/* T-488：市场页只有官方市场一种画法 —— 没装/没启用/画不出来各自给卡，不再有自制兜底。 */}
-            <PluginCenterMarketHost onInstallSpec={startSpecInstall} />
+            {/* T-526 刀 4：市场本体是插件画的，插件跑在 sidecar（node）里 —— 没运行时
+                它连画都画不出来。所以门必须在它**之前**：没装就先让用户点一下准备，
+                而不是把一个永远抱错的“没能启动”扔给他。 */}
+            <RuntimeNodeGate
+              reason={t('runtimeNode.marketReason', {
+                defaultValue: '插件市场本身就是一个插件，跑在 Node 运行时里。装好运行时才能打开市场、装插件。'
+              })}
+            >
+              {/* T-488：市场页只有官方市场一种画法 —— 没装/没启用/画不出来各自给卡，不再有自制兜底。 */}
+              <PluginCenterMarketHost onInstallSpec={startSpecInstall} />
+            </RuntimeNodeGate>
           </div>
         </DialogContent>
       </Dialog>

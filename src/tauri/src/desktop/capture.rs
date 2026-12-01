@@ -18,15 +18,20 @@
 mod enumerate;
 mod grab;
 mod persist;
+mod upload;
 
 pub use enumerate::{desktop_bounds, displays};
 use enumerate::primary_rect;
 use grab::{grab, grab_window};
-use persist::{encode_png, persist_png};
+pub(crate) use persist::encode_png;
+use persist::persist_png;
+pub(crate) use upload::encode_for_upload;
 #[cfg(test)]
 pub use grab::is_blank;
 #[cfg(test)]
 pub use persist::{content_file_name, local_year_month};
+#[cfg(test)]
+pub(crate) use upload::{base64_len, MAX_UPLOAD_BASE64_BYTES};
 
 use std::path::Path;
 
@@ -50,6 +55,22 @@ fn get_str(args: &JsonValue, key: &str) -> String {
 
 fn get_bool(args: &JsonValue, key: &str) -> bool {
     args.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// 把上传份拆成回执字段：`(data, mediaType, imageScale, uploadSkipped)`。
+///
+/// `None` 表示连「缩放 + q85」都顶不住预算 —— 此时不发图，只回文字 + 落盘路径，
+/// 模型自己 `Read` 那个文件（`ToolCallProcessor` 对带 `filePath` 的图有预算豁免，但上游没有）。
+fn upload_fields(upload: Option<upload::Upload>) -> (JsonValue, &'static str, f64, bool) {
+    match upload {
+        Some(upload) => (
+            JsonValue::String(base64::engine::general_purpose::STANDARD.encode(&upload.bytes)),
+            upload.media_type,
+            upload.image_scale,
+            false,
+        ),
+        None => (JsonValue::Null, "image/png", 1.0, true),
+    }
 }
 
 /// `desktop:screenshot:capture`。
@@ -124,15 +145,20 @@ pub(super) fn screen_with_dir(data_dir: &Path, args: &JsonValue) -> JsonValue {
         Err(error) => return json!({ "success": false, "error": error }),
     };
 
+    // T-537：落盘那份留全尺寸 PNG（可回读、可裁剪），**上传**这份按预算阶梯另编
+    // —— 4K 屏的 PNG base64 有 6 MB，原样发过去上游直接 400。
+    let upload = encode_for_upload(&image, &png);
     let file_path = persist_png(data_dir, &png, &get_str(args, "targetPath"), &get_str(args, "baseDir"));
 
     // 相对坐标的参照系：这块图在物理像素坐标系里的位置与尺寸。`BitBlt` 出来的
-    // 就是物理像素，`imageScale` 恒为 1。
+    // 就是物理像素，所以只有走到「缩放档」时 `imageScale` 才不是 1。
     set_last_frame(Frame::from_capture(region));
+
+    let (data, media_type, image_scale, upload_skipped) = upload_fields(upload);
 
     json!({
         "success": true,
-        "data": base64::engine::general_purpose::STANDARD.encode(&png),
+        "data": data,
         "filePath": file_path,
         "width": image.width(),
         "height": image.height(),
@@ -140,7 +166,8 @@ pub(super) fn screen_with_dir(data_dir: &Path, args: &JsonValue) -> JsonValue {
         "originY": region.y,
         "scaleFactor": primary_scale,
         "displayCount": all.len(),
-        "imageScale": 1.0,
+        "imageScale": image_scale,
+        "uploadSkipped": upload_skipped,
         "gridApplied": grid_applied,
         "windowTitle": if window_title.is_empty() { JsonValue::Null } else { JsonValue::String(window_title) },
         "windowRect": requested.map(|r| json!({
@@ -155,7 +182,7 @@ pub(super) fn screen_with_dir(data_dir: &Path, args: &JsonValue) -> JsonValue {
             "height": d.height,
             "scaleFactor": d.scale_factor,
         })).collect::<Vec<_>>(),
-        "mediaType": "image/png",
+        "mediaType": media_type,
     })
 }
 
@@ -241,17 +268,23 @@ pub fn window_self(app: &AppHandle, args: &JsonValue) -> JsonValue {
         Ok(png) => png,
         Err(error) => return json!({ "success": false, "error": error }),
     };
+    // T-537：同 `screen_with_dir` —— 落盘全尺寸，上传走预算阶梯。
+    let upload = encode_for_upload(&image, &png);
     let file_path = persist_png(&data_dir, &png, &get_str(args, "targetPath"), &get_str(args, "baseDir"));
 
     let scale = unsafe { GetDpiForWindow(hwnd) };
     let scale_factor = if scale == 0 { 1.0 } else { scale as f64 / 96.0 };
+    let (data, media_type, image_scale, upload_skipped) = upload_fields(upload);
 
     json!({
         "success": true,
-        "data": base64::engine::general_purpose::STANDARD.encode(&png),
+        "data": data,
         "filePath": file_path,
         "width": image.width(),
         "height": image.height(),
+        "imageScale": image_scale,
+        "uploadSkipped": upload_skipped,
+        "mediaType": media_type,
         // 内容区在**屏幕**上的位置，单位 DIP（物理像素 ÷ 缩放）。模型据此把
         // 「图里的位置」换算成绝对坐标去点。
         "bounds": {

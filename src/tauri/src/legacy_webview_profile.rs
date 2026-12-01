@@ -4,7 +4,7 @@
 //!
 //! 2026-11-11 T-249 之前，`pane:create` 没设 `data_directory`，Tauri 在 Windows 上
 //! 兜底到 `app_local_data_dir()` = `%LOCALAPPDATA%\<identifier>`，也就是
-//! `%LOCALAPPDATA%\com.wishfulclaw.desktop\EBWebView`。**免费对话（`chat.deepseek.com`）
+//! `%LOCALAPPDATA%\com.wishfulwork.desktop\EBWebView`。**免费对话（`chat.deepseek.com`）
 //! 的登录态就落在那里**。
 //!
 //! T-249 把 pane 改到跟主窗口共用一个 UDF（`<data_dir>/webview`，为了省 300MB 进程组），
@@ -50,7 +50,7 @@ const IMPORT_ITEMS: [&str; 4] = [
 const MARKER_FILE: &str = "legacy-import.txt";
 
 /// 历史用过的 bundle identifier，越新越靠前。
-const LEGACY_IDENTIFIERS: [&str; 2] = ["com.wishfulclaw.desktop", "com.wishfulclaw.desktop"];
+const LEGACY_IDENTIFIERS: [&str; 2] = ["com.wishfulwork.desktop", "com.wishfulclaw.desktop"];
 
 /// 决定这一步要做什么（纯函数，不碰磁盘）。
 #[derive(Debug, PartialEq, Eq)]

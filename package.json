@@ -1,6 +1,6 @@
 {
   "name": "wishful-claw",
-  "version": "2.0.7",
+  "version": "2.0.11",
   "description": "Wishful Claw - Agent 编程软件",
   "author": "Wishful Claw",
   "scripts": {
@@ -112,6 +112,7 @@
     "test:extension-llm-directory": "esbuild tests/extension-llm-directory/program.ts --bundle --platform=node --format=cjs --outfile=tests/extension-llm-directory/out/program.cjs && node tests/extension-llm-directory/out/program.cjs",
     "test:plugin-llm-stream": "esbuild tests/plugin-llm-stream/program.ts --bundle --platform=node --format=cjs --outfile=tests/plugin-llm-stream/out/program.cjs && node tests/plugin-llm-stream/out/program.cjs",
     "test:profile-links": "esbuild tests/profile-links/program.ts --bundle --platform=node --format=cjs --outfile=tests/profile-links/out/program.cjs && node tests/profile-links/out/program.cjs",
+    "test:profile-bundles-prune": "esbuild tests/profile-bundles-prune/program.ts --bundle --platform=node --format=cjs --outfile=tests/profile-bundles-prune/out/program.cjs && node tests/profile-bundles-prune/out/program.cjs",
     "test:client-graph": "esbuild tests/client-graph/program.ts --bundle --platform=node --format=cjs --outfile=tests/client-graph/out/program.cjs && node tests/client-graph/out/program.cjs",
     "test:install-spec": "esbuild tests/install-spec/program.ts --bundle --platform=node --format=cjs --outfile=tests/install-spec/out/program.cjs && node tests/install-spec/out/program.cjs",
     "test:dsh-semver": "esbuild tests/dsh-semver/program.ts --bundle --platform=node --format=cjs --outfile=tests/dsh-semver/out/program.cjs && node tests/dsh-semver/out/program.cjs",

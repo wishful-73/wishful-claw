@@ -30,7 +30,7 @@
 //! 2026-11-11 实测发现两件事，那句话站不住：
 //!
 //! 1. 它**从来没真的独立过** —— `pane:create` 没设 `data_directory`，Tauri 在
-//!    Windows 上兜底到 `app_local_data_dir()` = `%LOCALAPPDATA%\com.wishfulclaw.desktop`。
+//!    Windows 上兜底到 `app_local_data_dir()` = `%LOCALAPPDATA%\com.wishfulwork.desktop`。
 //!    也就是说 dev 和正式版**共用同一个目录**，隔离是假的（T-249）。
 //! 2. 那个兜底目录跟主窗口的 `<data_dir>/webview/EBWebView` 不同 ⇒ **多出一整套
 //!    WebView2 进程组**，首个 pane 白烧 6 个进程 / 303 MB。
@@ -54,7 +54,7 @@
 //!
 //! ## ⚠️ 换 UDF 路径 = 换浏览器 profile = 用户所有站点登录全丢
 //!
-//! T-249 那次换路径就是血的例子：pane 从 `%LOCALAPPDATA%\com.wishfulclaw.desktop`
+//! T-249 那次换路径就是血的例子：pane 从 `%LOCALAPPDATA%\com.wishfulwork.desktop`
 //! 改到 `<data_dir>/webview`，但旧目录里的 cookie / localStorage 没搬，用户升级后
 //! 打开免费对话直接被要求重新登录（**T-361**）。补救见
 //! [`crate::legacy_webview_profile`]：目标 profile 还全新时才整份接管，已占用一律不碰。

@@ -1314,8 +1314,8 @@
     "title": "Terminal & SSH",
     "description": "Default shell for the built-in terminal, plus SSH connections for remote command execution.",
     "terminal": {
-      "title": "Terminal",
-      "description": "Shell used when opening a new terminal tab. Already-open tabs are unaffected.",
+      "title": "Terminal & agent commands",
+      "description": "Shell shared by the built-in terminal and the agent Bash tool. Terminal applies on a new tab; the agent applies after the app restarts.",
       "customPlaceholder": "/path/to/shell",
       "shellOptions": {
         "auto": "Auto (PowerShell first)",
@@ -1326,7 +1326,9 @@
         "bash": "bash",
         "sh": "sh",
         "custom": "Custom path"
-      }
+      },
+      "agentHint": "Tip: the agent reads the setting at app start; restart the app to switch. The built-in terminal applies on a new tab.",
+      "pwshMissing": "No usable PowerShell 7 on this machine yet. Install one under Runtime & Performance → PowerShell 7 runtime; until then this falls back to Windows PowerShell 5.1."
     },
     "connections": {
       "title": "SSH Connections",
@@ -1372,6 +1374,69 @@
   "runtimePage": {
     "title": "Runtime & Performance",
     "subtitle": "Agent runtime settings: request timeout, retries, tool execution and context compression",
+    "job": {
+      "resolving": "Fetching the official release info…",
+      "downloading": "Downloading",
+      "verifying": "Verifying the download…",
+      "extracting": "Extracting…",
+      "done": "Done",
+      "cancelled": "Cancelled",
+      "error": "Install failed"
+    },
+    "node": {
+      "title": "Node runtime",
+      "desc": "Node used by the plugin market and channels. It lives in the data folder, never in the system environment; the installer no longer bundles it (saves 87 MB).",
+      "version": "Current version",
+      "versionHint": "Plugins and channels run on it, and restart automatically after an update.",
+      "missing": "Not prepared",
+      "checking": "Checking…",
+      "check": "Check for updates",
+      "updating": "Updating…",
+      "update": "Update to {{version}}",
+      "latest": "Already up to date.",
+      "location": "Install location",
+      "locationHint": "Fully contained in this folder — deleting it is the same as never installing. Your system node and installed plugins are untouched.",
+      "openFolder": "Open folder",
+      "maintenance": "Maintenance",
+      "maintenanceHint": "\"Reinstall\" repairs a runtime that was removed or truncated by cleanup tools; \"Uninstall\" only deletes the runtime — plugin and channel settings stay, and it will be prepared again when needed.",
+      "install": "Install",
+      "reinstall": "Reinstall",
+      "remove": "Uninstall",
+      "removing": "Uninstalling…",
+      "removeTitle": "Uninstall the Node runtime?",
+      "removeDesc": "Only the Node runtime in the data folder is deleted. Installed plugins and channel settings are kept; opening the plugin market or starting a channel will offer to prepare it again.",
+      "installing": "Installing…",
+      "cancelInstall": "Cancel install",
+      "notInstalled": "No Node runtime yet. The version appears here once it is installed.",
+      "cancel": "Cancel"
+    },
+    "pwsh": {
+      "title": "PowerShell 7 runtime",
+      "desc": "Microsoft stopped shipping an installer with 7.7. This fetches the official zip and keeps it in the data folder — no admin rights, no system PATH changes.",
+      "version": "Current version",
+      "versionHint": "Once installed, pick pwsh under Terminal & SSH. Until then that setting keeps using Windows PowerShell 5.1.",
+      "missing": "Not prepared",
+      "checking": "Checking…",
+      "check": "Check for updates",
+      "updating": "Updating…",
+      "update": "Update to {{version}}",
+      "latest": "Already up to date.",
+      "location": "Location",
+      "locationHint": "Only lives in this folder; deleting it means \"never installed\". The system PowerShell 5.1 and any third-party pwsh are untouched.",
+      "openFolder": "Open folder",
+      "maintenance": "Maintenance",
+      "maintenanceHint": "\"Reinstall\" repairs a runtime swallowed or truncated by cleanup tools; \"Uninstall\" only removes this runtime and terminals fall back to Windows PowerShell 5.1.",
+      "install": "Install",
+      "reinstall": "Reinstall",
+      "remove": "Uninstall",
+      "removing": "Uninstalling…",
+      "removeTitle": "Uninstall the PowerShell 7 runtime?",
+      "removeDesc": "Only the PowerShell 7 runtime in the data folder is deleted. Terminals and agents set to pwsh fall back to Windows PowerShell 5.1; nothing else changes.",
+      "installing": "Installing…",
+      "cancelInstall": "Cancel install",
+      "notInstalled": "No PowerShell 7 runtime yet. The version appears here once it is installed.",
+      "cancel": "Cancel"
+    },
     "auxiliaryModels": {
       "title": "Auxiliary Request Models",
       "desc": "Pick models for prompt optimization and persona creation. Requests without a route use the fallback model; if the fallback is invalid, the validated global active model is used.",
@@ -1486,7 +1551,9 @@
     "webSearchRouting": "Retrieval strategy",
     "webSearchEngines": "Built-in engines",
     "webSearchIntents": "Intent routing",
-    "webSearchCustom": "Custom engines"
+    "webSearchCustom": "Custom engines",
+    "node": "Node runtime",
+    "pwsh": "PowerShell 7"
   },
   "memoryPage": {
     "title": "Memory",
@@ -1789,6 +1856,7 @@
     "removeConfirm": "Remove this extension?",
     "removed": "Extension removed",
     "installed": "Extension installed",
+    "installedToMarket": "Installed · find it under Plugins Marketplace → Installed",
     "updateDone": "Updated — restart to use the new version",
     "title": "Custom Extensions",
     "subtitle": "Install and manage local extensions that provide tools and components for the agent.",
@@ -2047,5 +2115,17 @@
       "other": "Other",
       "worker": "Worker"
     }
+  },
+  "runtimeNode": {
+    "title": "Node runtime required",
+    "reason": "The installer no longer bundles Node (saves 87 MB); the plugin market and channels fetch it only when needed. It lives in the data folder and leaves the system environment untouched.",
+    "marketReason": "The plugin market is itself a plugin that runs on the Node runtime. Prepare the runtime first to open the market and install plugins.",
+    "channelReason": "Channels are plugins too and run on the Node runtime. Prepare it once and the channel start carries on by itself.",
+    "checking": "Checking the Node runtime…",
+    "working": "Preparing…",
+    "cancel": "Cancel",
+    "failed": "Preparation failed",
+    "retry": "Retry",
+    "prepare": "Prepare now (about 30 MB)"
   }
 }

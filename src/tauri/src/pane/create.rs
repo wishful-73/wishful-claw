@@ -150,7 +150,7 @@ pub(super) fn create(app: &AppHandle, state: &AppState, args: &MpValue) -> Resul
         // 与主窗口共享同一个 WebView2 用户数据目录（T-249）。
         //
         // 不设的话 Tauri 会回落到 `app_local_data_dir()` =
-        // `%LOCALAPPDATA%\com.wishfulclaw.desktop`，而主窗口用的是
+        // `%LOCALAPPDATA%\com.wishfulwork.desktop`，而主窗口用的是
         // `<数据目录>\webview\EBWebView` —— **两个不同的 user data folder
         // 就是两套完整的浏览器进程组**。实测：建第一个 pane 就多出 6 个进程 /
         // 303 MB（browser + gpu + network + storage + crashpad + renderer），

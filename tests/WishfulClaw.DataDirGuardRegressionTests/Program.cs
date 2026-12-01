@@ -177,14 +177,14 @@ var fakeProduction = Path.Combine(
         $"ROOT={rootLine} exit={code}");
 }
 
-// ②b 同前缀的邻居目录（别的产品线 / 改名前的老目录）：非 prod 实例同样不许落进去。
+// ②b 旧实现正式库：本仓非 prod 实例同样不许落进去。
 //
-// 守卫用前缀判据，这条用例锁的是「前缀识别没失效」：只认自己那个默认名的话，
-// 邻居目录会被整条漏出去。
+// 这条是 T-171 的核心 —— 把「本仓默认名」和「旧实现正式库名」拆成两个常量之后，
+// 守卫必须**两个都认**，否则改掉默认名就把旧实现整个漏出去了。
 {
     var siblingProduct = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".wishful-somewhere-else");
+        WishfulClawPaths.MainRepoDataDirName);
     var env = new Dictionary<string, string>
     {
         ["WISHFULCLAW_PROBE_MODE"] = "root",
@@ -197,7 +197,7 @@ var fakeProduction = Path.Combine(
     var rootLine = stdout.Split('\n').FirstOrDefault(l => l.StartsWith("ROOT="))?.Substring(5).Trim();
 
     Check(
-        "dev 身份 + 同前缀邻居目录 ⇒ 必须改写到 dev 目录",
+        "dev 身份 + 旧实现正式库 .wishful-claw ⇒ 必须改写到本仓 dev 目录",
         code == 0 &&
         rootLine is not null &&
         rootLine.EndsWith(WishfulClawPaths.DevDataDirName, StringComparison.OrdinalIgnoreCase),

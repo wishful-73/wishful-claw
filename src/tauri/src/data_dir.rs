@@ -21,25 +21,24 @@ use std::sync::OnceLock;
 
 /// 数据目录名。与 `src/shared/data-dir.ts` / `project-dir.ts` 保持字面一致。
 ///
-/// ⚠️ **两套壳不能共用同一个目录**（T-011）：同时跑会各起一个 worker、同时打开同一个
-/// `index.db`（WAL），日志也写进同一个 `logs/`，出了事分不清是谁写的。
+/// ⚠️ **Tauri 壳不能与 Electron 共用同一个目录**（T-011）。实测过：Electron 生产版
+/// 与本壳同时跑，两家各起一个 worker、同时打开同一个 `index.db`（838 MB，WAL），
+/// 日志还写进同一个 `logs/YYYY-MM-DD.log`，按 `[main]` 根本分不清是谁。
 ///
-/// 身份固定 `.wishful-claw`：v1.0.x 用户的数据就在这个名字下，改名等于让用户以为数据丢了。
+/// 所以本仓用 `.wishful-claw`（dev 再带 `-dev`）做**物理隔离**。代价是本仓与
+/// 正式版各有一份会话库 —— 这正是想要的：本次是换壳验证，不是两个壳共享状态。
+///
+/// 历史：T-168 之前叫 `.wishful-claw-tauri` / `.wishful-claw-tauri-dev`，
+/// 改名是为了跟旧实现产物在路径、进程、注册表上都拉开距离。
 pub const DATA_DIR_NAME: &str = ".wishful-claw";
 pub const DEV_DATA_DIR_NAME: &str = ".wishful-claw-dev";
 
-/// 数据目录的公共前缀 —— 守卫拿它认定「这是生产库」。
+/// 正式发行版（Electron，装在 `C:\Program Files\WishfulClaw`）的数据目录。
 ///
-/// 判据用前缀而不是逐个列名字：同前缀、但**不是 dev 目录**的邻居可能是别的产品线，
-/// 也可能是本产品改名前的老目录，里面都是别人的真实会话库。
-/// 两者同时打开同一个 `index.db` 的代价（WAL 串行、数据竞争、日志混写）远比启动失败难查。
-const DATA_DIR_NAME_PREFIX: &str = ".wishful-";
-
-/// 目录名是不是「不归 dev 实例用」的库：同前缀但不是自己的 dev 目录。
-fn is_protected_leaf(leaf: &str) -> bool {
-    let a = leaf.to_lowercase();
-    a.starts_with(DATA_DIR_NAME_PREFIX) && a != DEV_DATA_DIR_NAME
-}
+/// **本仓的 Rust 壳永远不许落到这里** —— 它不是正式版的替代品，只是个验证壳，
+/// 两者同时打开同一个 `index.db` 的代价（WAL 串行、数据竞争、日志混写）远比
+/// 启动失败难查。这个常量存在的唯一用途，就是让守卫能**认出**正式库。
+const PROD_DATA_DIR_NAME: &str = ".wishful-claw";
 
 /// 进程级单实例锁。持有到进程退出（`_guard` 由 `main` 持有）。
 ///
@@ -153,13 +152,14 @@ pub fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
         }
     };
 
-    // 兜底守卫（T-044 建立，T-165 修正）：解析结果**一律不许**是别人的库（含本产品正式库）。
+    // 兜底守卫（T-044 建立，T-165 修正）：解析结果**一律不许**是正式库。
     //
-    // T-044 当年写的是 `home.join(DATA_DIR_NAME)` —— 只比一个写死的名字，跟正式库
-    // 根本不是同一个目录时**守卫等于没有**。一直在生效的只是 main 里那道「dev 主动覆盖
-    // 环境变量」，它挡不住 prod，也挡不住有人显式把 `WISHFULCLAW_DATA_DIR` 设成正式库路径。
+    // T-044 当年写的是 `home.join(DATA_DIR_NAME)` —— 那比的是 `.wishful-claw`，
+    // 跟正式库 `.wishful-claw` 根本不是同一个目录，**守卫等于没有**。一直在生效的
+    // 只是 main 里那道「dev 主动覆盖环境变量」，它挡不住 prod，也挡不住有人
+    // 显式把 `WISHFUL_CLAW_DEV_DATA_DIR` 设成正式库路径。
     //
-    // 现在改成前缀判据（`is_protected_leaf`），并且 dev / prod 都拦：
+    // 现在改成比 `PROD_DATA_DIR_NAME`，并且 dev / prod 都拦：
     //   dev  ⇒ 拒绝启动。开发路径踩正式库是隔离失效的明确信号，必须立刻知道。
     //   prod ⇒ 改写回自己的目录。用户双击就得能起，不能弹一个退出码。
     //
@@ -190,10 +190,10 @@ pub fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
     dir
 }
 
-/// 这个路径是不是「不归非 prod 实例用」的数据目录（见 `is_protected_leaf`）。
+/// 这个路径是不是正式发行版的数据目录。
 pub fn is_prod_library(dir: &std::path::Path) -> bool {
-    match dir.file_name().and_then(|s| s.to_str()) {
-        Some(leaf) => is_protected_leaf(leaf),
+    match home_dir() {
+        Some(home) => same_path(dir, &home.join(PROD_DATA_DIR_NAME)),
         None => false,
     }
 }
@@ -203,7 +203,6 @@ pub fn is_prod_library(dir: &std::path::Path) -> bool {
 /// 能 canonicalize 就用它（大小写、`..`、短名都归一到真实路径），失败就退化成
 /// 字符串归一（反斜杠统一 + 去尾部斜杠 + 小写）。不能因为「路径还不存在」就
 /// 放过 —— 继承来的正式库路径在没装正式版的机器上正是这个状态。
-#[allow(dead_code)]
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     fn norm(p: &std::path::Path) -> String {
         let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

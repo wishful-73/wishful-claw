@@ -294,6 +294,27 @@ impl Worker {
             }
         }
 
+        // T-529：Agent 侧「用哪个 shell」。**必须在这里注入** ——
+        // TS 侧 `native-worker.ts` 的 `WISHFUL_SHELL` 在打包时被
+        // `native-worker-shim.mjs` 整段替换掉，真壳的 worker 只由本函数拉起，
+        // 所以那段代码从来没执行过（表现为「选了 pwsh 只有终端变」）。
+        //
+        // 规则的翻译（pwsh 意图 → 数据目录里的绝对路径）在
+        // `runtime_pwsh::resolve_shell_from_settings` 里，与 TS 侧
+        // `resolvePwshShell` 同口径：注入点在哪，翻译就得在哪。
+        //
+        // 没配 / 没装运行时都**不注入**，交给 C# 候选链回落平台默认 ——
+        // 静默塞一个 `powershell.exe` 会把「我选了 pwsh 怎么还是 5.1」变成查不出来的假象。
+        match std::env::var("WISHFULCLAW_DATA_DIR") {
+            Ok(dir) => {
+                if let Some(shell) = crate::pwsh_shell::resolve_shell_from_settings(std::path::Path::new(&dir)) {
+                    log_line(&format!("[worker] 注入 WISHFUL_SHELL = {shell}"));
+                    cmd.env("WISHFUL_SHELL", &shell);
+                }
+            }
+            Err(_) => {} // 上一条循环已经为缺失的数据目录记过日志了
+        }
+
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("启动 worker 失败: {e}"))?;

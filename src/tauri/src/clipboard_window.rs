@@ -114,7 +114,7 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     // 2026-11-09 实测踩到两次，两个坑叠在一起：
     //
     // ① 不给 `data_directory` 时 Tauri 回落到 `app_local_data_dir()` =
-    //    `%LOCALAPPDATA%\com.wishfulclaw.desktop`，壳一开面板就多出**一整套**
+    //    `%LOCALAPPDATA%\com.wishfulwork.desktop`，壳一开面板就多出**一整套**
     //    浏览器进程组（browser/gpu/network/storage/renderer，实测 5 个），
     //    IndexedDB / LocalStorage / Cookies 全写进真实目录 —— 隔离数据目录就废了。
     // ② 给了 `data_directory(<data_dir>/webview)`（跟主窗口同目录）却撞上

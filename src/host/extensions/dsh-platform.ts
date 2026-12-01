@@ -36,6 +36,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { register, createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { pruneProfileRootRows } from './profile-root-rows'
 import { logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
 import { resolveNpmCommand } from './install-runner'
@@ -266,45 +267,12 @@ export function ensureProfileRootConfig(dir: string = dshHostDir()): string {
 }
 
 /**
- * T-509 刀三：把**我们的桥条目**从根配置里剔掉（返回剔掉的条数）。
- *
- * 扩展条目本来就「不落盘」：启停由 `runtimeStates` 说话（D-003），条目由 `ensureRuntime`
- * 每次启动动态 `tree.create`。但盘上曾经留下过 `wishful-ext-*` 四行（历史写入口的产物），
- * 于是启动顺序变成「`mountRootInclude` 先按旧 id 起一遍 → `ensureRuntime` 再按行 id 建一遍」，
- * 同一个插件 apply 两次，`dsh-boot-suite` 当场 `webserver: duplicate exact route
- * "/dsh-startup/splash.css"` 起不来，另几个悄悄起了两份。
- *
- * 判据是块里有没有 `config.extensionId` —— 只有我们造的桥条目有它，插件自己的行
- * （市场写进 `cordis.patch.yml` 的那些）不会出现在根配置里，碰到了也原样保留。
- *
- * 写回只在真有剔除时发生，其余情况一个字节都不动。
+ * T-509 刀三 / T-534：根配置里「不该在盘上」的块（桥条目、指向 ghost 的插件本体行）
+ * 已拆到 `profile-root-rows.ts`；调用处仍从本模块入口拿 —— 文件名常量留在这里，
+ * 免得 loader tree 那侧也记一遍。
  */
 export function pruneExtensionRows(dir: string = dshHostDir()): number {
-  const file = join(dir, PROFILE_ROOT_FILENAME)
-  if (!existsSync(file)) return 0
-  const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
-  if (!text.includes('extensionId')) return 0
-
-  const kept: string[] = []
-  let block: string[] = []
-  let removed = 0
-  const flush = (): void => {
-    if (block.length === 0) return
-    if (block.some((line) => /^\s+extensionId:\s*\S/.test(line))) removed += 1
-    else kept.push(...block)
-    block = []
-  }
-  for (const line of text.split(/\r?\n/)) {
-    // 顶层条目（`- id: …`）是分块边界，缩进行一律跟着上一块走。
-    if (/^-\s/.test(line)) flush()
-    block.push(line)
-  }
-  flush()
-  if (removed === 0) return 0
-
-  const rest = kept.join('\n').trim()
-  writeFileSync(file, rest.length === 0 ? '[]\n' : `${rest}\n`, 'utf8')
-  return removed
+  return pruneProfileRootRows(dir, PROFILE_ROOT_FILENAME)
 }
 
 /**

@@ -9,6 +9,7 @@ import App from './App'
 import { installRendererErrorLogger } from './lib/error-logger'
 import { installCssPreloadGuard } from './lib/css-preload-guard'
 import { installPerformanceTimelineGuard } from './lib/perf-timeline-guard'
+import { installWallpaperPresence } from './lib/theme/wallpaper-presence'
 
 // Install global error logger ASAP to catch early errors
 installRendererErrorLogger()
@@ -18,6 +19,9 @@ installCssPreloadGuard()
 
 // Cap the dev-only React 19 performance timeline (unbounded otherwise; see file)
 installPerformanceTimelineGuard()
+
+// 壁纸在场时宿主面才让位（T-525）：门由宿主自己判，不认插件私有标记
+installWallpaperPresence()
 
 const root = createRoot(document.getElementById('root')!)
 root.render(<App />)

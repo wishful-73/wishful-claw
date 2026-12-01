@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
+import { refreshRuntimeNode } from '@renderer/lib/runtime/node-runtime'
 
 // ── Types (mirrors backend ChannelInstance / ChannelProviderDescriptor) ──
 
@@ -187,6 +188,14 @@ export const useChannelStore = create<ChannelStore>((set, get) => ({
 
   startChannel: async (id) => {
     try {
+      // T-526 刀 4b：渠道跑在 sidecar（node）里。运行时没就绪时直接下发 `plugin:start`，
+      // 用户拿到的只会是一句「找不到 sidecar 入口 / node 不在 PATH」—— 读不懂也不知道去哪补。
+      // 这里先问一句，用一句能照做的话拦下来。
+      // 扫码等没有按钮可点的路径也走这条，所以判定放存储层，不只放按钮上。
+      const runtime = await refreshRuntimeNode()
+      if (runtime !== null && !runtime.installed) {
+        throw new Error('需要先准备 Node 运行时：点这个渠道的「启动」会弹出「一键准备」，装好会自动继续')
+      }
       const result = (await ipcClient.invoke(IPC.PLUGIN_START, id)) as {
         success?: boolean
         error?: string

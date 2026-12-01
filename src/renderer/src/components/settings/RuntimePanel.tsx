@@ -20,6 +20,8 @@ import { Switch } from '@renderer/components/ui/switch'
 import { Slider } from '@renderer/components/ui/slider'
 import { SettingsSection, SettingRow, SettingHint } from './settings-primitives'
 import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection'
+import { RuntimeNodeSection } from './runtime-node-section'
+import { RuntimePwshSection } from './runtime-pwsh-section'
 
 function RuntimePanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -458,6 +460,14 @@ function RuntimePanel(): React.JSX.Element {
           />
         </SettingRow>
       </SettingsSection>
+
+      {/* 运行时维护（T-526 / T-527，位置见 T-532）：装一次就不动的两段，放在页尾。
+          排在前面会把每天都要调的开关挤下去；也正因为「极少动」，当年才被漏在锚点表外。 */}
+      {/* Node 运行时（T-526）：逻辑在 `runtime-node-section.tsx`，这里只放位。 */}
+      <RuntimeNodeSection />
+
+      {/* PowerShell 7 运行时（T-527）：官方 7.7 起不发 MSI，壳托管官方 zip。 */}
+      <RuntimePwshSection />
     </div>
   )
 }

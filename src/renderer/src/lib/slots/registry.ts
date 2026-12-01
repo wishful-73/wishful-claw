@@ -1,4 +1,6 @@
 /**
+ * 超标待拆分（2026-11-27，行数以实际为准）：`SLOTS` 表（20 条 × kind/dsh/description）与「注册 / 订阅 / 查询」机制同住一个文件，而两者变更频率不同 —— 表随 dsh 契约增长（T-497 一次补 8 条），机制随渲染需求变。按此边界拆成 `slot-specs.ts`（纯数据表 + 类型）与 `registry.ts`（实现），出口仍从 `registry.ts` 再导出，调用点零改动。
+ *
  * T-386：座位注册表 —— 插件往「已知位置」落东西的唯一通道。
  *
  * ## 为什么内置界面也要注册进来
@@ -150,6 +152,83 @@ export const SLOTS = {
     kind: 'list',
     dsh: 'main',
     description: '主区面板（按 key 切换，未选中时显示会话）'
+  },
+
+  /*
+   * ===== T-497：补装的 7 个座位（t3-iter-12 刀 1）=====
+   *
+   * 这些名字**直接取 dsh 原名做 key**，与 `shell.overlay` / `settings.section` /
+   * `sidebar.right.pane.tab` 同一种写法。好处是 `slot-seat.ts` 的 `resolveSlotName`
+   * 第一跳 `isSlotName(name)` 就命中，不必绕 `dshSlotToOurSlot` 再查一遍；
+   * 也没有第二个名字要维护。
+   *
+   * **补进表 ≠ 已兑现**：表和落点必须同时到位，否则插件 `slots.inject` 探到「有」、
+   * 注册成功，界面上却什么都不出现 —— 比“座位未实现”更难查（那种至少有 warn）。
+   * 所以每个条目的 description 里写清挂载点。
+   */
+
+  /** T-497 #1：输入框容器内、编辑区下方的一排 dock 条（composer-plus 的工具栏）。 */
+  'conversation.composer.dock': {
+    kind: 'list',
+    dsh: 'conversation.composer.dock',
+    description: '输入框编辑区下方的 dock 条（挂载：InputArea）'
+  },
+  /**
+   * T-497 #2：与 #1 同一处渲染，但**是两个座位，不合并**。
+   *
+   * dsh 侧这两个名字各自独立（`composer.dock` 是工具条、`input.dock` 是输入区附加条），
+   * 插件按自己的语义选一个注册。合并会让“注进 A 却画在 B”变成静默错位。
+   */
+  'conversation.input.dock': {
+    kind: 'list',
+    dsh: 'conversation.input.dock',
+    description: '输入框附加 dock 条（挂载：InputArea，与 composer.dock 分开渲染）'
+  },
+  /** T-497 #3：会话右上角竖向浮动动作块（终端 / 文件 / 摘要）里追加一栏。 */
+  'conversation.session.header.utilities': {
+    kind: 'list',
+    dsh: 'conversation.session.header.utilities',
+    description: '会话头部右上角动作区（挂载：SessionConversationPane）'
+  },
+  /** T-497 #4：会话右键菜单里的一项。 */
+  'sidebar.workspaces.session.menu.item': {
+    kind: 'list',
+    dsh: 'sidebar.workspaces.session.menu.item',
+    description: '会话右键菜单项（挂载：workspace-sidebar-items）'
+  },
+  /** T-497 #5：会话行 hover 时右侧的行内动作按钮。 */
+  'sidebar.workspaces.session.row.action': {
+    kind: 'list',
+    dsh: 'sidebar.workspaces.session.row.action',
+    description: '会话行内动作按钮（挂载：workspace-sidebar-items）'
+  },
+  /**
+   * T-497 #6：「自定义扩展」里每个插件行。
+   *
+   * 注意与市场的账不混：市场装的东西归市场自己管，这一座只是**给插件一个占位**，
+   * `marketManaged` 过滤照旧 —— 我们不因为开了这个座位就接管市场的安装/卸载。
+   */
+  'settings.plugin.item': {
+    kind: 'list',
+    dsh: 'settings.plugin.item',
+    description: '自定义扩展里的插件行（挂载：ExtensionPanel）'
+  },
+  /** T-497 #7：设置页签左侧图标位（dshmarket 要把自己的图标放上去）。 */
+  'settings.section.icon': {
+    kind: 'list',
+    dsh: 'settings.section.icon',
+    description: '设置页签图标位（挂载：SettingsPage）'
+  },
+  /**
+   * T-511 §八移交：输入框左下「模型」按钮旁的标签位。
+   *
+   * 插件可以在这里显示自己的模型名/倍率等；没插件时保持现在我们自己的文本，
+   * 所以它是 list 座而且**不抢占**内置文本 —— 内置那条不注册，只在列表非空时追加。
+   */
+  'conversation.input.model.label': {
+    kind: 'list',
+    dsh: 'conversation.input.model.label',
+    description: '输入框模型按钮旁的标签位（挂载：InputArea 模型按钮）'
   }
 } as const satisfies Record<string, SlotSpec>
 

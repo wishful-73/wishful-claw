@@ -209,3 +209,5 @@ docs/plans/*
 # 只在本机持有。同步脚本找不到它们会直接失败，不会静默退回上游原样。
 patches/*.patch
 patches/*.delete.txt
+# 品牌归一化规则表：规则两侧都是内部用语，同样只在本机持有。
+patches/*.json

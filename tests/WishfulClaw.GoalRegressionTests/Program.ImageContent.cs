@@ -84,6 +84,45 @@ internal static partial class Program
             "Anthropic does not send a data URL prefix in source data");
         AssertEqual(1, CountBlocks(anthropicContent, "image"),
             "Anthropic filters the empty image block");
+
+        // ── T-536（2026-12-01）：tool 结果里的图不许再写进 tool.content ──
+        //
+        // 现场：全局 pm 跨会话派单 / 回执断在
+        //   422 messages.241.tool.content.str —— "Input should be a valid string"。
+        // 根因是我们把带图 tool 结果的 content 写成了 parts 数组；而 OpenAI 规范里
+        // tool.content 只有 string（parts 最多容 text），图片本来就不在这个位置。
+        // 靠上游宽容度活着的写法，OpenCode Go 一收紧就断。
+        //
+        // 这条断言盯三件事：content 是字符串、图没丢、图落在紧随其后的 user 消息里。
+        var toolImageConversation = new List<AgentRuntimeChatMessage>
+        {
+            AgentRuntimeChatMessage.User("截个图"),
+            AgentRuntimeChatMessage.UserToolResults(
+                [new AgentRuntimeToolResult("call_shot", ToolImageResult(pastedPngDataUrl))])
+        };
+
+        var toolImageBody = OpenAIChatProvider.BuildRequestBodyForTests(
+            parameters, openAiProvider, toolImageConversation, toolDefs, state);
+        using var toolImageDocument = JsonDocument.Parse(toolImageBody);
+        var toolMessages = toolImageDocument.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .Where(message => message.GetProperty("role").GetString() == "tool")
+            .ToList();
+        AssertEqual(1, toolMessages.Count, "T-536: one tool message is emitted");
+        AssertEqual(JsonValueKind.String, toolMessages[0].GetProperty("content").ValueKind,
+            "T-536: tool content is a string, never a parts array");
+
+        var carrier = toolImageDocument.RootElement.GetProperty("messages")
+            .EnumerateArray()
+            .Last();
+        AssertEqual("user", carrier.GetProperty("role").GetString(),
+            "T-536: the tool images ride on a user message after the tool batch");
+        var carrierImage = FindBlock(carrier.GetProperty("content"), "image_url");
+        AssertEqual(pastedPngDataUrl,
+            carrierImage.GetProperty("image_url").GetProperty("url").GetString(),
+            "T-536: the tool screenshot survives as an image_url");
+        Assert(!toolImageBody.Contains("base64,data:image", StringComparison.Ordinal),
+            "T-536: the data URL prefix is not duplicated on the carrier");
     }
 
     private static JsonElement Provider(string type, string baseUrl)
@@ -137,6 +176,29 @@ internal static partial class Program
             writer.WriteString("data", "");
             writer.WriteEndObject();
             writer.WriteEndObject();
+        });
+
+    /// <summary>
+    /// T-536：一条带图的 tool 结果的 content —— 图 + 文字，与桌面截图工具落库的形状一致
+    /// （<c>AgentRuntimeDesktopExecutor.Encoding.cs</c> 的 CreateScreenshotContent）。
+    /// </summary>
+    private static JsonElement ToolImageResult(string dataUrl)
+        => WorkerJsonHelper.BuildJsonElement(writer =>
+        {
+            writer.WriteStartArray();
+            writer.WriteStartObject();
+            writer.WriteString("type", "image");
+            writer.WriteStartObject("source");
+            writer.WriteString("type", "base64");
+            writer.WriteString("mediaType", "image/png");
+            writer.WriteString("data", dataUrl);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+            writer.WriteStartObject();
+            writer.WriteString("type", "text");
+            writer.WriteString("text", "截图已保存");
+            writer.WriteEndObject();
+            writer.WriteEndArray();
         });
 
     private static JsonElement FindMessageContent(JsonElement root, string messagesProperty)

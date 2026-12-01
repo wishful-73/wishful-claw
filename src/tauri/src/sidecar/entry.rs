@@ -76,16 +76,94 @@ pub fn resolve_entry() -> Option<PathBuf> {
     None
 }
 
-/// 解析 node 可执行文件。打包版优先用随包 runtime，dev 用系统 node。
+/// 打包后 node 可执行文件的名字。
+const NODE_EXE_NAME: &str = if cfg!(windows) { "node.exe" } else { "node" };
+
+/// 数据目录。`main` 的 startup 已经把它写进环境变量，这里优先读它，
+/// 读不到才走 `data_dir::resolve_data_dir`（它带着「不许解析到正式库」的守卫，
+/// 在 sidecar 启动路径上引发 `exit(2)` 不合适，所以只在环境变量缺失时用）。
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("WISHFULCLAW_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    crate::data_dir::resolve_data_dir(crate::data_dir::resolve_is_dev())
+}
+
+/// 数据目录下的运行时（T-526）：`<数据目录>/runtime/node/<版本>/node.exe`。
+///
+/// 版本只有一个真相：`runtime/node/current.json` 的 `version`（下载 / 更新落地时写）。
+/// **没有记录就不猜版本**——猜错的后果是启动了一个半旧解释器，比报错难查。
+/// 唯一容忍：目录下恰好只有**一个**版本子目录且有 `node.exe`（手工放进去的情形），
+/// 认它；多于一个就视为不确定，继续走后面的老路径。
+fn resolve_data_runtime_node() -> Option<PathBuf> {
+    let base = data_dir().join("runtime").join("node");
+
+    if let Ok(raw) = std::fs::read_to_string(base.join("current.json")) {
+        match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(json) => {
+                if let Some(version) = json.get("version").and_then(|v| v.as_str()) {
+                    let exe = base.join(version).join(NODE_EXE_NAME);
+                    if exe.is_file() {
+                        return Some(exe);
+                    }
+                    crate::log::log_line(&format!(
+                        "runtime 记录指向 {version}，但 {} 不在，继续找下一顺位",
+                        exe.display()
+                    ));
+                }
+            }
+            Err(error) => crate::log::log_line(&format!(
+                "runtime/node/current.json 解析失败（{error}），继续找下一顺位"
+            )),
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&base) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let exe = entry.path().join(NODE_EXE_NAME);
+            if exe.is_file() {
+                candidates.push(exe);
+            }
+        }
+    }
+    match candidates.len() {
+        1 => candidates.pop(),
+        0 => None,
+        count => {
+            crate::log::log_line(&format!(
+                "runtime/node 下有 {count} 个版本且无 current.json，不猜版本，继续找下一顺位"
+            ));
+            None
+        }
+    }
+}
+
+/// 解析 node 可执行文件。
+///
+/// 顺序（T-526 改）：
+/// 1. `WISHFUL_CLAW_NODE`（诊断 / 用户手动指定的离线运行时）
+/// 2. **数据目录 runtime**（按需下载的落点，与安装目录解耦，升级不丢）
+/// 3. 可执行文件旁边 `<exe>/sidecar/node.exe`（老安装的布局，兼容保留）
+/// 4. 字面量 `node`（吃 PATH，dev 与「系统 node 兜底」都走这条）
+///
+/// 四条任一命中即可用；**没有第五种魔法**。全都不可用时进程会在 `spawn` 处报
+/// 「启动 sidecar 失败（node）」——那正是 T-526 刀 3/4 要接「一键准备」的位置。
 pub(super) fn resolve_node() -> String {
     if let Ok(raw) = std::env::var("WISHFUL_CLAW_NODE") {
         if !raw.trim().is_empty() {
             return raw;
         }
     }
+    if let Some(runtime) = resolve_data_runtime_node() {
+        return runtime.to_string_lossy().to_string();
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let bundled = dir.join("sidecar").join("node.exe");
+            let bundled = dir.join("sidecar").join(NODE_EXE_NAME);
             if bundled.is_file() {
                 return bundled.to_string_lossy().to_string();
             }

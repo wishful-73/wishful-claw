@@ -53,8 +53,8 @@ ${StrLoc}
 
 !define MANUFACTURER "wishfulclaw"
 !define PRODUCTNAME "WishfulClaw"
-!define VERSION "2.0.7"
-!define VERSIONWITHBUILD "2.0.7.0"
+!define VERSION "2.0.11"
+!define VERSIONWITHBUILD "2.0.11.0"
 !define HOMEPAGE ""
 !define INSTALLMODE "currentUser"
 !define LICENSE ""
@@ -586,6 +586,13 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; T-526 刀 1：安装包不再内置 node.exe（87 MiB）。老安装目录里那一份要清掉，
+  ; 否则升级后它白白占着体积（新包不再覆盖它，也不会有人删它）。
+  ; 此处 App 已被 CheckIfAppIsRunning 收掉，sidecar 随主进程退出，文件不再被占用；
+  ; 万一还被占着，Delete 静默失败不阻断安装，下次升级再试。
+  ; 只认安装目录下这一处固定路径：不碰数据目录，也不碰 WISHFUL_CLAW_NODE 指向的文件。
+  Delete "$INSTDIR\sidecar\node.exe"
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -600,7 +607,7 @@ Section Install
     CreateDirectory "$INSTDIR\sidecar\node_modules\node-pty\lib"
     CreateDirectory "$INSTDIR\sidecar"
     File /a "/oname=es\es.exe" "${__FILEDIR__}\..\..\..\..\..\..\resources\es\es.exe"
-    File /a "/oname=sidecar\node.exe" "${__FILEDIR__}\..\..\..\..\..\..\resources\sidecar\node.exe"
+    ; T-526：原此处 File node.exe（87 MiB）已移除 —— 运行时改为「用到才取」，落数据目录。
     File /a "/oname=sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js" "${__FILEDIR__}\..\..\..\..\..\..\resources\sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js"
     File /a "/oname=sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js.map" "${__FILEDIR__}\..\..\..\..\..\..\resources\sidecar\node_modules\node-pty\lib\conpty_console_list_agent.js.map"
     File /a "/oname=sidecar\node_modules\node-pty\lib\eventEmitter2.js" "${__FILEDIR__}\..\..\..\..\..\..\resources\sidecar\node_modules\node-pty\lib\eventEmitter2.js"
@@ -707,12 +714,14 @@ Section Install
   ; wrapper has nothing left to do -- call the section body directly.
   Call CreateOrUpdateStartMenuShortcut
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
-  ${If} $PassiveMode = 1
-  ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
-  ${EndIf}
+  ; Create desktop shortcut for every install mode.
+  ; T-301 replaced MUI_PAGE_FINISH with the self-painted finish page (ui-pages.nsh), which
+  ; dropped the stock "create desktop shortcut" checkbox that used to be the only place an
+  ; interactive install got one. Keeping the call inside `${If} $PassiveMode` then left every
+  ; GUI install with no desktop icon at all (reported 2026-12-01 from a clean machine).
+  ; CreateOrUpdateDesktopShortcut still honours /NS ($NoShortcutMode) and /UPDATE ($UpdateMode)
+  ; internally, so an update never resurrects an icon the user deleted.
+  Call CreateOrUpdateDesktopShortcut
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL

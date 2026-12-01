@@ -82,7 +82,7 @@ pub const WORKER_EXE_NAME: &str = "wishful-claw-worker";
 ///
 /// 格式约定 `公司.产品[.子组件]`。
 ///
-/// T-053：`com.wishfulclaw.desktop` → `com.wishfulclaw.desktop`。旧实现那条注释
+/// T-053：`com.wishfulclaw.desktop` → `com.wishfulwork.desktop`。旧实现那条注释
 /// 说「AUMID 一旦发布就不该再变」——那是针对**已发布的同一产品**；本仓是
 /// 独立实验壳，AUMID 必须与正式版不同，否则两个实例在任务管理器「应用」组
 /// 里归到一起，正是本次要避免的混淆。

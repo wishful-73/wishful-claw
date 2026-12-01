@@ -581,8 +581,13 @@ const exeMB = statSync(exePath).size / 1024 / 1024
 log(`exe：${exePath}  ${exeMB.toFixed(2)} MB`)
 
 // 装机版必须带着 sidecar：缺了它渠道只能配置不能启动，而界面上看不出区别。
+//
+// T-535：清单里**只有 runtime.mjs**。`node.exe` 自 T-526 起就按需下载（落在
+// `<数据目录>/runtime/node/<版本>/`），装机包里**没有**它 —— 这张门禁原先还写着
+// node.exe，等于「要求一个被同一脚本主动删掉的文件存在」，出包必然 exit 1，
+// 而报错文案还把人往 `bundle.resources` 上引，照它去加映射会把 87 MB 解释器背回来。
 const exeDir = dirname(exePath)
-for (const name of ['runtime.mjs', 'node.exe']) {
+for (const name of ['runtime.mjs']) {
   const shipped = join(exeDir, 'sidecar', name)
   if (!existsSync(shipped)) {
     fail(
@@ -613,6 +618,11 @@ mkdirSync(RELEASE_DIR, { recursive: true })
 // （那样 setup 不可能是 15.8 MB）。T-526 刀 1 承诺的「不再随包」必须在归集前落实一次，
 // 否则 `release/sidecar/node.exe` 永远躺着一份 87 MB 解释器。
 // 删在归集前而不是 :305 附近：:305 跑在 tauri build 之前，那时这个目录还是上一版的。
+// T-535：这里同时是「node.exe 不该随包」唯一的落点。真被拷进来了就说一声再清掉，
+// 不 fail —— 那是上一版留下的孤儿，不是本次构建的缺陷（T-531 已定「删掉继续」）。
+if (existsSync(join(exeDir, 'sidecar', 'node.exe'))) {
+  log('清掉 sidecar/node.exe 孤儿：解释器按需下载，不随包（T-526 / T-535）')
+}
 rmSync(join(exeDir, 'sidecar', 'node.exe'), { force: true })
 
 const RUNTIME_ARTIFACTS = ['wishful-work.exe', 'worker', 'sidecar', 'es']

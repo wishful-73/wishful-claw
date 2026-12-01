@@ -50,8 +50,8 @@ ${StrLoc}
 
 !define MANUFACTURER "wishfulwork"
 !define PRODUCTNAME "WishfulWork"
-!define VERSION "2.0.8"
-!define VERSIONWITHBUILD "2.0.8.0"
+!define VERSION "2.0.10"
+!define VERSIONWITHBUILD "2.0.10.0"
 !define HOMEPAGE ""
 !define INSTALLMODE "currentUser"
 !define LICENSE ""
@@ -711,12 +711,14 @@ Section Install
   ; wrapper has nothing left to do -- call the section body directly.
   Call CreateOrUpdateStartMenuShortcut
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
-  ${If} $PassiveMode = 1
-  ${OrIf} ${Silent}
-    Call CreateOrUpdateDesktopShortcut
-  ${EndIf}
+  ; Create desktop shortcut for every install mode.
+  ; T-301 replaced MUI_PAGE_FINISH with the self-painted finish page (ui-pages.nsh), which
+  ; dropped the stock "create desktop shortcut" checkbox that used to be the only place an
+  ; interactive install got one. Keeping the call inside `${If} $PassiveMode` then left every
+  ; GUI install with no desktop icon at all (reported 2026-12-01 from a clean machine).
+  ; CreateOrUpdateDesktopShortcut still honours /NS ($NoShortcutMode) and /UPDATE ($UpdateMode)
+  ; internally, so an update never resurrects an icon the user deleted.
+  Call CreateOrUpdateDesktopShortcut
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL

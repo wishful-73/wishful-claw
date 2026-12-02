@@ -283,10 +283,10 @@ async fn install(
             )
         })?;
     }
-    fs::rename(&staging, &target).map_err(|err| {
-        let _ = fs::remove_dir_all(&staging);
-        format!("运行时目录落位失败（{}）：{err}", target.display())
-    })?;
+    // 落位交给 `place_dir`：它会退避重试并在必要时逐项移动，
+    // 失败时自己清掉半截目录。这里只负责把「是哪个运行时」包在错误里。
+    crate::dist_fetch::place_dir(&staging, &target)
+        .map_err(|err| format!("运行时目录落位失败（{}）：{err}", target.display()))?;
 
     // 5. 落位校验 + 写记录。**顺序不能反**：记录先写等于把半截目录当成可用运行时。
     let exe = target.join(NODE_EXE_NAME);

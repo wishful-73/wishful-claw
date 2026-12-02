@@ -18,7 +18,7 @@
 //!
 //! **注入点在哪，翻译就得在哪。**
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::dist_fetch;
 use crate::pwsh_fetch::{self, PWSH_EXE_NAME};
@@ -40,11 +40,40 @@ fn is_pwsh_command(shell: &str) -> bool {
     base == "pwsh" || base == "pwsh.exe"
 }
 
-/// 把「用户选了 pwsh」翻译成「数据目录里那个 pwsh 的绝对路径」。
+/// PowerShell 7 的**系统安装**位置（按优先级，越前越优先）。
 ///
-/// 没装运行时就把名字**原样返回**，交给 C# 的候选链回落到系统 5.1 ——
-/// 静默换成 `powershell.exe` 会让「我明明选了 pwsh」变成查不出来的假象。
-fn translate_pwsh_shell(data_dir: &Path, shell: &str) -> String {
+/// 与 `src/host/lib/pwsh-runtime.ts:systemPwshCandidates` 逐条同口径：
+/// 官方从 7.7 起不再发 MSI，装完也**不会**自动进 PATH（本机实测 `where pwsh` 失败），
+/// 所以「用户自己装的 7」必须靠固定位置认出来，不能靠 PATH —— 那正是 T-544 的病根。
+fn system_pwsh_candidates() -> Vec<PathBuf> {
+    let program_files = std::env::var_os("ProgramFiles")
+        .or_else(|| std::env::var_os("PROGRAMFILES"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    let mut out = vec![
+        program_files.join("PowerShell").join("7").join(PWSH_EXE_NAME),
+        program_files
+            .join("PowerShell")
+            .join("7-preview")
+            .join(PWSH_EXE_NAME),
+    ];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        out.push(
+            PathBuf::from(local)
+                .join("Microsoft")
+                .join("WindowsApps")
+                .join(PWSH_EXE_NAME),
+        );
+    }
+    out
+}
+
+/// 把「用户选了 pwsh」翻译成**可执行的绝对路径**。
+///
+/// 顺序（T-544）：数据目录里我们托管的那份 → 系统安装的那份 → 原样返回。
+/// 最后那个「原样返回」只留给「两边都没有」的情况：那时把名字交下去让执行期报真错，
+/// 比这里造一个假路径可查。
+fn translate_pwsh_shell(data_dir: &Path, shell: &str, system_candidates: &[PathBuf]) -> String {
     if !is_pwsh_command(shell) {
         return shell.to_string();
     }
@@ -55,6 +84,9 @@ fn translate_pwsh_shell(data_dir: &Path, shell: &str) -> String {
             return exe.to_string_lossy().into_owned();
         }
     }
+    if let Some(exe) = system_candidates.iter().find(|p| p.is_file()) {
+        return exe.to_string_lossy().into_owned();
+    }
     shell.to_string()
 }
 
@@ -62,6 +94,14 @@ fn translate_pwsh_shell(data_dir: &Path, shell: &str) -> String {
 ///
 /// 没配 / 没装运行时都**不注入**，交给 C# 候选链回落平台默认。
 pub(crate) fn resolve_shell_from_settings(data_dir: &Path) -> Option<String> {
+    resolve_shell_from_settings_with(data_dir, &system_pwsh_candidates())
+}
+
+/// `system_candidates` 只给单测注入（跑测机器可能真装着 pwsh 7，不许它干扰断言）。
+fn resolve_shell_from_settings_with(
+    data_dir: &Path,
+    system_candidates: &[PathBuf],
+) -> Option<String> {
     let map = crate::bridge::read_settings_map(data_dir);
     let shell = map
         .get(SETTINGS_KEY)
@@ -70,7 +110,7 @@ pub(crate) fn resolve_shell_from_settings(data_dir: &Path) -> Option<String> {
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
-    Some(translate_pwsh_shell(data_dir, shell))
+    Some(translate_pwsh_shell(data_dir, shell, system_candidates))
 }
 
 #[cfg(test)]
@@ -122,7 +162,7 @@ mod tests {
     #[test]
     fn no_setting_means_no_injection() {
         let dir = temp_dir("empty");
-        assert_eq!(resolve_shell_from_settings(&dir), None);
+        assert_eq!(resolve_shell_from_settings_with(&dir, &[]), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -132,7 +172,7 @@ mod tests {
         let exe = install_runtime(&dir, "7.7.0");
         write_settings(&dir, "pwsh");
         assert_eq!(
-            resolve_shell_from_settings(&dir),
+            resolve_shell_from_settings_with(&dir, &[]),
             Some(exe.to_string_lossy().into_owned())
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -140,12 +180,45 @@ mod tests {
 
     #[test]
     fn pwsh_intent_without_runtime_keeps_the_name() {
-        // 没装运行时**原样返回**，由 C# 候选链回落 5.1；不许静默换成 powershell.exe。
+        // 运行时装了、系统装的也没有 —— 才原样返回，由 C# 候选链报真错。
+        // 不许静默换成 powershell.exe：那会把「我选了 pwsh」变成查不出来的假象。
         let dir = temp_dir("missing");
         write_settings(&dir, "pwsh.exe");
         assert_eq!(
-            resolve_shell_from_settings(&dir),
+            resolve_shell_from_settings_with(&dir, &[]),
             Some("pwsh.exe".to_string())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// T-544：用户自己装的 7（不在我们数据目录、也不在 PATH）必须靠**固定位置**认出来。
+    /// 以前只认数据目录，这种机器上 Agent 拿到的还是裸名，只能请 PATH 帮忙 —— 而它帮不上。
+    #[test]
+    fn pwsh_intent_falls_back_to_system_install() {
+        let dir = temp_dir("system");
+        write_settings(&dir, "pwsh");
+        let system_exe = dir.join("system").join("PowerShell").join("7").join(PWSH_EXE_NAME);
+        std::fs::create_dir_all(system_exe.parent().unwrap()).expect("假系统目录建不出来");
+        std::fs::write(&system_exe, b"stub").expect("假系统 pwsh 写不进去");
+        assert_eq!(
+            resolve_shell_from_settings_with(&dir, std::slice::from_ref(&system_exe)),
+            Some(system_exe.to_string_lossy().into_owned())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 两份都在时，数据目录那份优先：那是我们管得住、能升能卸的那份。
+    #[test]
+    fn data_dir_runtime_wins_over_system_install() {
+        let dir = temp_dir("both");
+        let managed = install_runtime(&dir, "7.7.0");
+        write_settings(&dir, "pwsh");
+        let system_exe = dir.join("system").join("pwsh.exe");
+        std::fs::create_dir_all(system_exe.parent().unwrap()).expect("假系统目录建不出来");
+        std::fs::write(&system_exe, b"stub").expect("假系统 pwsh 写不进去");
+        assert_eq!(
+            resolve_shell_from_settings_with(&dir, std::slice::from_ref(&system_exe)),
+            Some(managed.to_string_lossy().into_owned())
         );
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -155,7 +228,7 @@ mod tests {
         let dir = temp_dir("cmd");
         write_settings(&dir, "cmd.exe");
         assert_eq!(
-            resolve_shell_from_settings(&dir),
+            resolve_shell_from_settings_with(&dir, &[]),
             Some("cmd.exe".to_string())
         );
         std::fs::remove_dir_all(&dir).ok();

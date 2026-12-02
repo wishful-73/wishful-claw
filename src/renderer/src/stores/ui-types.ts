@@ -9,7 +9,6 @@ export type NavItem =
   | 'skills'
   | 'souls'
   | 'sync'
-  | 'draw'
   | 'translate'
   | 'tasks'
 

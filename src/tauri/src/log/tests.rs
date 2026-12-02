@@ -141,13 +141,38 @@
         assert!(parse_log_file_name("2026-02-29.log").is_none());
     }
 
+    /// 清理窗口真跑一遍：`days=7` 保留今天 + 前 6 天，第 8 天的文件被删。
+    ///
+    /// T-556：口径改成**本地日期**后，这条才有意义 —— 以前只是同义反复地
+    /// 验一遍算术，分文件与清理各算一套 UTC。
     #[test]
     fn cleanup_window_counts_today_as_day_one() {
-        // days=1 只保留今天：cutoff 就是今天
-        let today = civil_from_days((now_secs() / 86_400) as i64);
-        let today_days = days_from_civil(today.0, today.1 as i64, today.2 as i64);
-        // days=7 ⇒ 保留今天 + 前 6 天，cutoff = today - 6
-        assert_eq!(today_days - (7 - 1), today_days - 6);
+        let dir = temp_dir("cleanup");
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+
+        let today = local_today_days();
+        let mut kept: Vec<String> = Vec::new();
+        for offset in 0..8 {
+            let (y, m, d) = civil_from_days(today - offset);
+            let name = format!("{y:04}-{m:02}-{d:02}.log");
+            std::fs::write(logs.join(&name), "x\n").unwrap();
+            if offset < 7 {
+                kept.push(name);
+            }
+        }
+        let (old_y, old_m, old_d) = civil_from_days(today - 7);
+        let oldest = format!("{old_y:04}-{old_m:02}-{old_d:02}.log");
+
+        let result = cleanup_old_log_files(&dir, 7);
+        assert_eq!(result["deletedCount"], 1);
+        assert_eq!(result["deletedNames"][0], oldest.as_str());
+        assert!(!logs.join(&oldest).exists(), "窗口外的那份必须真的删掉");
+        for name in kept {
+            assert!(logs.join(&name).exists(), "窗口内的 {name} 不能误删");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ─────────────── T-381：日志等级 ───────────────
@@ -164,7 +189,10 @@
         let dir = std::env::temp_dir().join(format!(
             "wc-log-{tag}-{}-{}",
             std::process::id(),
-            now_secs()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -253,6 +281,27 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// T-552：设置文件还没写出来时，默认必须是 `error`。
+    ///
+    /// 现场：新电脑、设置页显示「仅错误」，日志里仍是成片 `[INFO]` ——
+    /// 因为老代码在这里回落 `min_level()`（进程初值 `Info`），
+    /// 而 UI 侧的 `DEFAULT_LOG_LEVEL` 是 `error`。两处默认必须一致。
+    #[test]
+    fn missing_settings_falls_back_to_error() {
+        let _guard = lock_level();
+        let dir = temp_dir("nosettings");
+        LEVEL_PINNED.store(false, Ordering::Relaxed);
+        // 故意先弄成 Info，证明回落不依赖当前进程值
+        MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
+
+        assert_eq!(apply_level_from_settings(&dir), Level::Error);
+        assert_eq!(min_level(), Level::Error);
+
+        MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
+        LEVEL_PINNED.store(false, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// T-381 追加（2026-11-18）：dev 构建全开，打包版听设置。
     ///
     /// 用户口径：「不是应该 dev 模式就是调试么」—— 是。开发环境不该先去设置页
@@ -292,7 +341,7 @@
         let logs = dir.join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(
-            logs.join(format!("{}.log", time_now_utc_parts())),
+            logs.join(format!("{}.log", today_stamp())),
             "a\nb\nc\nd\n",
         )
         .unwrap();

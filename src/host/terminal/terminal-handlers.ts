@@ -25,6 +25,11 @@ import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { renderTerminalBuffer } from './terminal-output-text'
 // T-304：哨兵剥离与解析只有一份实现，host 与渲染层共用，避免两侧正则漂移。
 import { extractSentinelCode, stripSentinel, SENTINEL_PREFIX } from '../../shared/terminal-sentinel'
+// T-544：pwsh 意图 → 绝对路径。以前只有 Agent 侧（`WISHFUL_SHELL`）走这条，
+// 终端拿到裸名直接 spawn，pwsh 不在 PATH 上就静默落到 5.1。
+import { isPwshCommand, resolvePwshShell } from '../lib/pwsh-runtime'
+// T-544 刀 2：Windows 候选落成绝对路径（裸名拼 PATH + PATHEXT）。放在 lib 里是为了能单测。
+import { resolveWindowsExecutable } from '../lib/windows-executable'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -366,25 +371,43 @@ function getShellLaunchCandidates(
   env: Record<string, string>
 ): TerminalShellLaunch[] {
   const preferred = preferredShell?.trim()
+  // T-544：渲染端传下来的可能是裸名 `pwsh` / `pwsh.exe`，也可能是某个已经不存在的绝对路径。
+  // 裸名先翻译一次 —— 数据目录里托管的那份、系统安装的那份，哪个在就用哪个；
+  // 都没有就原样交给 spawn 走 PATH（用户自己配在 PATH 里的那种）。
+  // 不翻译的表现：只有 Agent 用上 7，终端还停在 5.1（老大 2026-12-01 真机）。
+  const resolvedPreferred =
+    preferred && isPwshCommand(preferred) ? resolvePwshShell(preferred) : preferred
 
   if (process.platform === 'win32') {
     // PowerShell 优先：ConPTY 下 cmd.exe 的历史回溯与行内编辑体验都差很多，
     // 而 PSReadLine 带完整的历史、补全与行编辑。cmd 退到候选链末位兜底。
     const shells = [
-      preferred,
+      resolvedPreferred,
       'powershell.exe',
       'pwsh.exe',
       env.ComSpec || env.COMSPEC || 'cmd.exe'
     ]
-    return shells
       .filter(
         (candidate, index, list): candidate is string =>
           Boolean(candidate) && list.indexOf(candidate) === index
       )
-      .map((shell) => ({ shell, args: [] }))
+      // T-544 刀 2：每个候选先落到绝对路径。解析不了的**不剔除**，原因有三：
+      //   · 剔除后可能一个都不剩，那就只能造一个兜底 —— 比让 spawn 报真错更糟；
+      //   · WindowsApps 下的 `pwsh.exe` 是重解析点，`accessSync` 也可能失败，而 spawn 能成；
+      //   · 那是用户明确选的，轮不到我们替他否定。
+      // 但解析失败必须留痕 —— 以前完全静默，才让「终端还是 5.1」无从下手。
+      .map((shell) => {
+        const resolved = resolveWindowsExecutable(shell, env)
+        if (resolved === null) {
+          console.warn(`[terminal] shell 候选解析失败，交给 spawn 试：${shell}`)
+          return { shell, args: [] }
+        }
+        return { shell: resolved, args: [] }
+      })
+    return shells
   }
 
-  const shells = [preferred, env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh'].filter(
+  const shells = [resolvedPreferred, env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh'].filter(
     (candidate, index, list): candidate is string =>
       Boolean(candidate) && list.indexOf(candidate) === index
   )

@@ -72,6 +72,11 @@ const nodeExe =
 
 for (const [label, path] of [
   ['sidecar/runtime.mjs', entry],
+  // T-545：runtime.mjs 运行时用 `new URL('./dsh-loader.mjs', import.meta.url)` 起 ESM
+  // resolve hook。它必须是**同一个目录里的独立文件** —— 漏了的话 `extension-js/list-tools`
+  // 直接 `Cannot find module`，所有 dsh 插件服务端半全灭，而 hello 握手仍然成功。
+  // 在此之前这个探针只看 runtime.mjs，于是 2.0.11 带着这个洞出了包。
+  ['sidecar/dsh-loader.mjs', join(exeDir, 'sidecar', 'dsh-loader.mjs')],
   ['worker/wishful-work-worker.exe', join(exeDir, 'worker', 'wishful-work-worker.exe')]
 ]) {
   check(`${label} 存在`, existsSync(path), path)

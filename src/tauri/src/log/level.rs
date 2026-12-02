@@ -58,9 +58,20 @@ impl Level {
     }
 }
 
-/// 进程级最低等级。默认 `Info`：**不是**照 Electron 的 `error` 默认值 ——
-/// 现状就是全 INFO 写盘，降到 error 会让启动日志直接消失，排查能力倒退。
-pub(super) static MIN_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
+/// 进程级最低等级。
+///
+/// ## 默认值必须是 `Error`（T-552）
+///
+/// `src/shared/logging.ts:10` 的 `DEFAULT_LOG_LEVEL` 是 `'error'` ——
+/// 那是设置页显示、也是持久化契约。本模块原先把初始值写成 `Info`，并且
+/// `apply_level_from_settings` 读不到设置时回落 `min_level()`（即 `Info`），
+/// 于是新机器上「设置页写着仅错误」而壳侧实际按 `Info` 落盘：**显示与实际不一致**。
+/// 2026-12-02 新电脑实测正是如此（设置仅错误，日志里仍是成片 `[INFO]`）。
+///
+/// 原先 `Info` 的理由是「降到 error 会让启动日志消失」—— 那个担心不成立：
+/// 壳自身日志走 `log_from` / `append`，本来不受这里管。
+/// T-557 之后壳自身也经这里过滤了，这个默认值才真正管住整个日志文件。
+pub(super) static MIN_LEVEL: AtomicU8 = AtomicU8::new(Level::Error as u8);
 
 /// 环境变量钉住的等级。钉住之后设置页的改动不生效（与 Electron
 /// `hasEnvLogLevelOverride` 同语义：手动设了环境变量的人，就是要那段原始噪音）。
@@ -118,10 +129,14 @@ pub(super) fn level_from_settings(data_dir: &Path) -> Option<&'static str> {
 }
 
 /// 启动时 seed + 设置页保存后重读。被环境变量钉住时不动。
+///
+/// 读不到设置（新机器、文件还没写出来）时**必须回落 `error`**，与
+/// `DEFAULT_LOG_LEVEL` 对齐；回落 `min_level()` 会让「出厂默认」这件事
+/// 随进程初始值漂移，正是 T-552 那条不一致的来源。
 pub fn apply_level_from_settings(data_dir: &Path) -> Level {
     match level_from_settings(data_dir) {
         Some(name) => set_min_level(name),
-        None => min_level(),
+        None => set_min_level("error"),
     }
 }
 
@@ -145,9 +160,14 @@ pub fn apply_level_for_build(data_dir: &Path, dev_all: bool) -> Level {
 
 /// 带等级的写入：低于 `min_level` 的直接丢。返回是否真的写盘（给测试用）。
 ///
-/// 只给**渲染层**用。壳自身来源（`main` / `worker` / `bridge` / `crash` …）走
-/// `log::log_from`，永不过滤 —— 那是诊断骨架，被静音就等于下次出问题零数据
-/// （Electron 侧 `writeDiagnosticLog` 为同一类坑吃过一次亏，S-247）。
+/// ## T-557：壳自身也走这里
+///
+/// 原本只给渲染层用，壳自身来源（`main` / `worker` / `bridge` / `crash` …）走
+/// `log::log_from` 无条件落盘 —— 「诊断骨架不能静音」。结果是设置页的「仅错误」
+/// 只对渲染层和 sidecar 转发生效，启动那几十条 `INFO` 照旧全写（2026-12-02 实测）。
+///
+/// 现在 `log_from` 先按 `classify` 判等级再进来：健康启动流是 `INFO`（被过滤），
+/// 失败分支升 `ERROR`（永远保留）。静音风险由「判据宁多不漏」承担。
 pub fn log_at(level_name: &str, source: &str, message: &str) -> bool {
     let level = Level::parse(level_name).unwrap_or(Level::Info);
     if (level as u8) > (min_level() as u8) {

@@ -278,17 +278,31 @@ pub(super) fn spawn_stderr_pump(mut stderr: tokio::process::ChildStderr) {
                     let text = String::from_utf8_lossy(&buffer[..n]);
                     for line in text.lines() {
                         if !line.trim().is_empty() {
-                            log_line(&format!("[sidecar] {line}"));
+                            forward_stderr_line(line);
                         }
                     }
                 }
                 Err(error) => {
+                    // 这条路断了就没有 sidecar 的任何输出了。消息含「失败」，
+                    // 会被 `log_from` 判成 `ERROR` 而永远落盘（T-557）。
                     log_line(&format!("[sidecar] stderr 读取失败: {error}"));
                     break;
                 }
             }
         }
     });
+}
+
+/// 转一行 sidecar stderr（T-552）。
+///
+/// - `ERROR` / `WARN`：走 [`crate::log::log_from`]-同级的 `log_filtered`，但在「仅错误」
+///   下 `WARN` 会被丢掉 —— 所以 `ERROR` 直接走 `log_filtered("error", …)`，
+///   只要用户没把级别调到比 `error` 更严（不存在这一档）就一定落盘。
+/// - `INFO`：严格遵守 `logLevel`。插件出口 4xx 就在这里被压掉。
+fn forward_stderr_line(line: &str) {
+    let prefixed = format!("[sidecar] {line}");
+    let level = super::stderr_level::classify(line);
+    crate::log::log_filtered(super::stderr_level::level_name(level), "worker", &prefixed);
 }
 
 /// sidecar stdout 的读循环。

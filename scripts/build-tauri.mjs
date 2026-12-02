@@ -81,6 +81,12 @@ const REPO = resolve(HERE, '..')
 const TAURI_DIR = join(REPO, 'src', 'tauri')
 const WORKER_EXE = join(REPO, 'resources', 'worker', 'wishful-work-worker.exe')
 const SIDECAR_DIST = join(REPO, 'src', 'sidecar', 'dist', 'runtime.mjs')
+// T-545：`runtime.mjs` 在运行时用 `new URL('./dsh-loader.mjs', import.meta.url)`
+// 起 ESM resolve hook（`dsh-platform.ts:98`）。它是个**独立的文件**，不是 bundle 的一部分
+// —— 漏拷的话，装到真机上就是一条 `Cannot find module ...\sidecar\dsh-loader.mjs`，
+// 然后所有 dsh 插件的服务端半全灭、出口全 404、市场报「已停止运行」。
+// dev 永远复现不了：dev 的 sidecar 路径就指向 `src/sidecar/dist/`，那里本来就有。
+const SIDECAR_LOADER_DIST = join(REPO, 'src', 'sidecar', 'dist', 'dsh-loader.mjs')
 const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 
 // 编译中间物放 cargo 的**默认位置** `<src/tauri>/target`。
@@ -270,8 +276,11 @@ for (const dir of ['worker', 'sidecar']) {
     const rel = `${dir}/${f}`
     // 目录（如 sidecar/node_modules）算已覆盖，只要映射里有它下面的东西 ——
     // Tauri 的目录映射会递归拷，不必逐个文件列出。
+    // T-545 刀 4：目录映射（`../../resources/sidecar` → `sidecar`）也算覆盖其下全部。
     const covered =
-      mapped.some((k) => k.endsWith(rel)) || mapped.some((k) => k.includes(`${rel}/`))
+      mapped.some((k) => k.endsWith(rel)) ||
+      mapped.some((k) => k.includes(`${rel}/`)) ||
+      mapped.some((k) => k.endsWith(`/${dir}`))
     if (!covered) uncovered.push(rel)
   }
 }
@@ -295,6 +304,12 @@ if (!existsSync(SIDECAR_DIST)) {
 mkdirSync(SIDECAR_RES, { recursive: true })
 copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 
+// T-545：loader 是 resolve hook 的实体文件，必须和 runtime.mjs 同目录同行。
+if (!existsSync(SIDECAR_LOADER_DIST)) {
+  fail(`sidecar 的 resolve hook 不存在：${SIDECAR_LOADER_DIST} —— 检查 build-sidecar.mjs`)
+}
+copyFileSync(SIDECAR_LOADER_DIST, join(SIDECAR_RES, 'dsh-loader.mjs'))
+
 // node.exe **不再随包**（T-526 刀 1）：解释器改由数据目录里的按需运行时提供
 // （`<数据目录>/runtime/node/<版本>/node.exe`，见 `runtime_node.rs` / `node_fetch.rs`）。
 // 安装包因此少 87 MB，代价是首次启用渠道 / 插件市场要先「一键准备运行时」——
@@ -305,7 +320,25 @@ copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
-log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+const loaderKB = statSync(join(SIDECAR_RES, 'dsh-loader.mjs')).size / 1024
+log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB + dsh-loader.mjs ${loaderKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+
+// T-545 刀 4：`installer.nsi` 对**不存在的映射目标不会报错，而是默默跳过那条 File 指令**。
+// 上游的「resources 里有文件没被映射」校验只盖了一个方向；反方向缺失时构建链路全绿，
+// 装到机器上才以「插件全 404」暴露（2.0.11 就是这么发出去的）。
+// 修在打包前，不靠装机后发现。
+const resourceMap = Object.entries(tauriConf.bundle?.resources ?? {})
+const missingRes = resourceMap
+  .map(([src, dst]) => [join(TAURI_DIR, src.replace(/\\/g, '/')), dst])
+  .filter(([abs]) => !existsSync(abs))
+if (missingRes.length) {
+  fail(
+    `bundle.resources 有 ${missingRes.length} 条映射指向不存在的文件：\n` +
+      missingRes.map(([abs, dst]) => `  ${dst}  ←  ${abs}`).join('\n') +
+      '\n  nsi 会默默跳过它们；装到机器上就是插件全 404。先让上游步骤把它们生成出来。'
+  )
+}
+log(`bundle.resources 映射目标全部就位（${resourceMap.length} 条）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //

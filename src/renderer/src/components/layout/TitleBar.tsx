@@ -41,7 +41,6 @@ export function TitleBar({
     (s) =>
       !s.settingsPageOpen &&
       s.activeNavItem === 'chat' &&
-      !s.drawPageOpen &&
       !s.tasksPageOpen &&
       !s.taskBoardPageOpen &&
       !s.freeChatPageOpen &&

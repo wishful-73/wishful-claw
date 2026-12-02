@@ -10,7 +10,7 @@
 //! 格式刻意与 Electron 的 `logger.ts` 一致：
 //!
 //! ```text
-//! [2026-11-04T09:35:12.345Z] [INFO] [main] memory role=renderer pid=14692 ws=234.7MB
+//! [2026-12-02 14:35:12.345] [INFO] [main] memory role=renderer pid=14692 ws=234.7MB
 //! ```
 //!
 //! 一致的目的是**能直接 grep 同一份时间线**，而不是看着两套格式手工对。
@@ -37,28 +37,21 @@ pub fn init(data_dir: &Path) {
 
 fn today_file() -> Option<PathBuf> {
     let dir = LOG_DIR.get()?;
-    let now = time_now_utc_parts();
-    Some(dir.join(format!("{}.log", now)))
+    Some(dir.join(format!("{}.log", today_stamp())))
 }
 
-/// 取 UTC 的 `YYYY-MM-DD`。
+/// 今天的日期 `YYYY-MM-DD`，**本地时区**。
 ///
-/// **刻意用 UTC 而不是本地时间**：Electron 侧 `logger.ts:76-80` 用的是本地
-/// `new Date()` 的 getFullYear/getMonth/getDate。两边不一致会让同一时刻的
-/// 两份日志落到不同文件里。这里先用 UTC 保证本模块自身稳定，跨壳对齐留待
-/// 真正需要并排看时再统一（记在 docs 的风险清单里）。
-fn time_now_utc_parts() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = secs / 86_400;
-    let (y, m, d) = civil_from_days(days as i64);
-    format!("{y:04}-{m:02}-{d:02}")
+/// T-556：原先按 UTC 取。北京时间 0 点到 8 点之间写的日志会落进**前一天**的
+/// 文件，界面上的日期与内容对不上；日志行本身又是 UTC，读起来“出戏”。
+/// 现在文件划分与行内时间戳都走本地时间，`logger.ts` 侧本来就是本地
+/// `new Date()`，两边终于一致了。
+fn today_stamp() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// 由「Unix 纪元起的天数」反推公历日期（Howard Hinnant 的算法）。
-/// 不引 chrono 只是因为一个日期格式化不值得多一个依赖。
+/// 日志文件名校验与清理窗口还要它；行内时间戳已改走 `chrono::Local`。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -72,49 +65,29 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// 把当前 UTC 时刻拆成 `(Y, M, D, h, m, s, ms)`。
-///
-/// 抽出来是因为崩溃现场要两种格式：正文用 `T` 分隔的 ISO（与日志行一致），
-/// 文件名用 `-` 分隔（`:` 不能出现在 Windows 文件名里）。
-fn utc_parts() -> (i64, u32, u32, u64, u64, u64, u32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = now.as_secs();
-    let millis = now.subsec_millis();
-    let secs_of_day = secs % 86_400;
-    let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
-    (
-        y,
-        mo,
-        d,
-        secs_of_day / 3600,
-        (secs_of_day % 3600) / 60,
-        secs_of_day % 60,
-        millis,
-    )
-}
-
 fn timestamp() -> String {
-    let (y, mo, d, h, mi, s, ms) = utc_parts();
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z")
+    chrono::Local::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string()
 }
 
-/// 供崩溃现场正文用：与日志行完全一致的 ISO 时间戳。
+/// 供崩溃现场正文用：与日志行完全一致的本地时间戳。
 pub fn iso_stamp() -> String {
     timestamp()
 }
 
-/// 供崩溃现场**文件名**用：`2026-11-11T05-34-26-123Z`。
+/// 供崩溃现场**文件名**用：`2026-11-11T05-34-26-123`（本地时间）。
 ///
 /// 秒级精度不够区分「同一秒内连续崩两次」，但文件名冲突会让 `rename` 覆盖现场，
 /// 所以带上毫秒。分隔符全用 `-`：Windows 文件名不允许 `:`。
 pub fn file_stamp() -> String {
-    let (y, mo, d, h, mi, s, ms) = utc_parts();
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}-{mi:02}-{s:02}-{ms:03}Z")
+    chrono::Local::now()
+        .format("%Y-%m-%dT%H-%M-%S-%3f")
+        .to_string()
 }
 
 mod level;
+pub(crate) mod classify;
 
 // 等级相关整体在 `log/level.rs`（T-381）。在这里 re-export，调用方路径保持
 // `crate::log::log_at` / `crate::log::Level`，不用知道拆分细节。
@@ -129,7 +102,7 @@ pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {
     // 借它会让用例互相串。界面上传过来的 `data_dir` 本来就是权威目录。
     let path = data_dir
         .join("logs")
-        .join(format!("{}.log", time_now_utc_parts()));
+        .join(format!("{}.log", today_stamp()));
     let Ok(text) = fs::read_to_string(&path) else {
         return String::new();
     };
@@ -142,7 +115,7 @@ pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {
     out
 }
 
-/// 落盘。**不做过滤** —— 过滤在 `level::log_at` 里；壳自身走 `log_from`，永不过滤。
+/// 落盘。**不做过滤** —— 过滤统一在 `level::log_at` 里（T-557 之后壳自身也过它）。
 pub(super) fn append(level: &str, source: &str, message: &str) {
     let Some(path) = today_file() else { return };
     let line = format!("[{}] [{}] [{}] {}\n", timestamp(), level, source, message);
@@ -153,26 +126,68 @@ pub(super) fn append(level: &str, source: &str, message: &str) {
     }
 }
 
-/// 普通日志：stdout + 文件。
+/// 普通日志：stdout + 文件（文件受 `logLevel` 约束）。
 ///
 /// 替代原来的 `worker::log_line`（那个只打 stdout）。保留 stdout 是因为
-/// `npm run dev:tauri` 的终端里要能实时看到启动过程。
+/// `npm run dev:tauri` 的终端里要能实时看到启动过程 —— **stdout 不受级别约束**，
+/// 设置页管的是「写进日志文件多少」，不是「终端里能看多少」。
 ///
 /// `source` 进方括号做区分（`main` / `worker` / `bridge`），与 Electron 日志的
 /// `[main]` / `[renderer]` 分栏同义 —— 混在一个文件里时不带来源等于没法看。
+///
+/// ## T-557：不再无条件落盘
+///
+/// 原先是 `append("INFO", …)` —— 设置页写着「仅错误」，启动那几十条 INFO 照样全部
+/// 落盘（2026-12-02 装机实测 4.3 KB 全是 INFO）。当时按 T-381「壳自身日志永不过滤」
+/// 一刀切，代价是那个设置对**大部分日志**根本不成立。
+///
+/// 现在按 [`classify`] 给消息判个等级再交给 `log_at`：健康启动流是 `INFO`（被过滤），
+/// 失败分支（`托盘创建失败` / `worker 启动失败` / `panic` …）升 `ERROR`（永远保留）。
 pub fn log_from(source: &str, message: &str) {
+    print_stdout(source, message);
+    let _ = level::log_at(classify::level_name(classify::classify_message(message)), source, message);
+}
+
+/// 不带来源的便捷入口，等价于 `log_from("main", …)`。
+pub fn log_line(message: &str) {
+    log_from("main", message);
+}
+
+/// 明确知道是**正常信息**的日志：不经过关键词判级，直接按 `INFO` 走（仍受 `logLevel`）。
+///
+/// 关键词法对机器输出（sidecar stderr）很准，对人写的自然语言会误伤：
+/// `崩溃取证已就绪` / `+120s 内未崩溃` / `失败 30 分钟退避` 都带错误词却是正常结果。
+/// 这几处调用点知道自己说的是什么，就别让它被猜错 —— 也不会因为这句话里有个「崩溃」
+/// 就冒充一条 ERROR。「仅错误」下它照样被过滤。
+pub fn log_info(source: &str, message: &str) {
+    print_stdout(source, message);
+    let _ = level::log_at("info", source, message);
+}
+
+/// 受 `logLevel` 约束的诊断日志：stdout + 文件，**但低于级别时两边都不写**。
+///
+/// 与 [`log_from`] 的唯一差别就是这一道过滤。新增它是为了 sidecar stderr 转发（T-552）：
+/// 被托管子进程的普通输出（插件出口 4xx 之类）不该享受任何豁免，
+/// 否则设置页的「仅错误」形同虚设、真错误被噪音淹没。
+///
+/// `source` 的 stdout 形状与 [`log_from`] 完全一致，方便沿用 `[shell][worker]` 的 grep 习惯。
+/// 返回是否真的写出（给测试与调用方判断用）。
+pub fn log_filtered(level_name: &str, source: &str, message: &str) -> bool {
+    if !level::log_at(level_name, source, message) {
+        return false;
+    }
+    print_stdout(source, message);
+    true
+}
+
+/// 终端输出。**不受** `logLevel` 约束 —— 设置页管的是日志文件。
+fn print_stdout(source: &str, message: &str) {
     if source == "main" {
         println!("[shell] {message}");
     } else {
         println!("[shell][{source}] {message}");
     }
     let _ = std::io::stdout().flush();
-    append("INFO", source, message);
-}
-
-/// 不带来源的便捷入口，等价于 `log_from("main", …)`。
-pub fn log_line(message: &str) {
-    log_from("main", message);
 }
 
 /// 记录一个「未登记 channel」。
@@ -205,8 +220,8 @@ pub fn log_unhandled_channel(channel: &str, attempted_method: &str) {
         .map(|mut seen| seen.insert(channel.to_string()))
         .unwrap_or(true); // 锁中毒时按首次处理，宁可多记一条也不静默丢失
     if first_time {
-        append(
-            "WARN",
+        let _ = level::log_at(
+            "warn",
             "bridge",
             &format!("未登记 channel `{channel}`，兜底转发为 `{attempted_method}`（后续同名校不再记录）"),
         );
@@ -262,12 +277,18 @@ static SEEN_CHANNELS: std::sync::LazyLock<std::sync::Mutex<std::collections::Has
 /// 排查时零数据，而且**不报错、不崩、界面正常**，属于最难发现的失效。
 ///
 /// 约束：调用方必须保证**低频**（当前只有 5 分钟一次的内存采样用它）。
+///
+/// ## T-557：不再绕过级别
+///
+/// 原先无条件 `append("INFO", …)`，为的是「遥测不能因设置而丢数据」。代价是
+/// 「仅错误」下仍然出现成片的 `INFO` —— 老大 2026-12-02 明确要求：设置写什么就
+/// 只写什么。采样本身照常进行（在内存里），只是**不再违背用户意愿落盘**。
 pub fn write_diagnostic_log(data_dir: &Path, message: &str) {
     // 允许在 `init` 之前被调用：那时 LOG_DIR 还空着，就地补建一次。
     if LOG_DIR.get().is_none() {
         init(data_dir);
     }
-    append("INFO", "main", message);
+    let _ = level::log_at(classify::level_name(classify::classify_message(message)), "main", message);
 }
 
 // ─────────────────── 日志文件管理（设置 → 日志页，T-004）───────────────────
@@ -332,6 +353,14 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+/// 今天（**本地时区**）的纪元天数。日志分文件与清理窗口统一用它，
+/// 不自己再算一遍 UTC —— 那样两个口径会差一天。
+fn local_today_days() -> i64 {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    days_from_civil(now.year() as i64, now.month() as i64, now.day() as i64)
 }
 
 /// `log:list-files`：列出日志文件，**新的在前**。
@@ -430,8 +459,9 @@ pub fn read_log_file(data_dir: &Path, name: &str) -> Option<serde_json::Value> {
 /// 与 Electron 侧同一口径，改了口径用户会觉得「怎么少留一天」。
 pub fn cleanup_old_log_files(data_dir: &Path, days: i64) -> serde_json::Value {
     let kept_days = days.clamp(1, LOG_CLEANUP_MAX_DAYS);
-    let today = civil_from_days((now_secs() / 86_400) as i64);
-    let cutoff = days_from_civil(today.0, today.1 as i64, today.2 as i64) - (kept_days - 1);
+    // 口径与 `today_file` 一致：日志按**本地日期**分文件，清理也得数本地日期。
+    // 否则北京时间 0 点到 8 点会差一天：该留的被删、该删的没删。
+    let cutoff = local_today_days() - (kept_days - 1);
 
     let mut deleted: Vec<String> = Vec::new();
     let dir = log_dir(data_dir);
@@ -458,13 +488,6 @@ pub fn cleanup_old_log_files(data_dir: &Path, days: i64) -> serde_json::Value {
         "deletedCount": deleted.len(),
         "deletedNames": deleted
     })
-}
-
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

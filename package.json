@@ -1,6 +1,6 @@
 {
   "name": "wishful-work",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "description": "Wishful Work - Agent 编程软件（Tauri 壳实验仓）",
   "author": "Wishful Claw",
   "scripts": {
@@ -71,6 +71,7 @@
     "test:memory-time-range": "esbuild tests/memory-time-range/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/memory-time-range/out/program.cjs && node tests/memory-time-range/out/program.cjs",
     "test:free-chat-sites": "esbuild tests/free-chat-sites/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/free-chat-sites/out/program.cjs && node tests/free-chat-sites/out/program.cjs",
     "test:shell-executable": "esbuild tests/shell-executable/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/shell-executable/out/program.cjs && node tests/shell-executable/out/program.cjs",
+    "test:shell-resolution": "esbuild tests/shell-resolution/program.ts --bundle --platform=node --format=cjs --outfile=tests/shell-resolution/out/program.cjs && node tests/shell-resolution/out/program.cjs",
     "test:queued-message-text": "esbuild tests/queued-message-text/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/queued-message-text/out/program.cjs && node tests/queued-message-text/out/program.cjs",
     "test:background-wake-message": "esbuild tests/background-wake-message/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/background-wake-message/out/program.cjs && node tests/background-wake-message/out/program.cjs",
     "test:subagent-concurrency": "esbuild tests/subagent-concurrency/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/subagent-concurrency/out/program.cjs && node tests/subagent-concurrency/out/program.cjs",
@@ -163,7 +164,8 @@
     "check:tool-routing": "node scripts/probes/tool-routing-parity.mjs",
     "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs",
     "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs",
-    "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs"
+    "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs",
+    "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

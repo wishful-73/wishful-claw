@@ -76,7 +76,6 @@
     "skills": "技能",
     "souls": "人格",
     "sync": "同步",
-    "draw": "绘图",
     "translate": "翻译",
     "tasks": "任务",
     "codegraph": "代码图"
@@ -203,7 +202,6 @@
     "folderUpdateFailed": "选择文件夹失败",
     "selectFolderLater": "右键菜单可选择工作文件夹",
     "searchLabel": "搜索",
-    "drawLabel": "绘图",
     "automationLabel": "自动化",
     "extensionsLabel": "扩展",
     "extensionViewOpenFailed": "窗口打不开：{{reason}}",

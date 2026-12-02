@@ -6,6 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogTitle } from '@renderer/compo
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
+import { isOfficialMarketId } from '@renderer/lib/extensions/official-market'
 import { PluginCenterMarketHost } from './plugin-center-market-host'
 import { RuntimeNodeGate } from './runtime-node-gate'
 import { PluginInstallProgress, type InstallResult, type InstallSession } from './plugin-install-progress'
@@ -60,7 +61,18 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
   const handleFinished = useCallback(
     (result: InstallResult) => {
       if (result.phase === 'done') {
+        const installedId = result.extensionId?.trim() ?? ''
         toast.success(t('pluginCenter.installDone', { defaultValue: '装好了，可以用了' }))
+        // T-559：装完这一刻是用户**马上要打开市场**的时点，提醒得放在这里。
+        // 市场自己是插件画的，它那边“加载中”的文案我们改不了 —— 只能提前告诉他
+        // 首次拉目录可能要几分钟（本机实测 267 秒），不然他会以为又卡死了。
+        if (isOfficialMarketId(installedId)) {
+          toast.info(
+            t('pluginCenter.officialFirstOpenSlowShort', {
+              defaultValue: '第一次打开市场要联网拉插件目录，网络慢时得等几分钟，别当成卡死。'
+            })
+          )
+        }
         // T-459：「用户主动点了安装」就是「他要用它」。T-457 之后缺条目算未启用，
         // 不补这一步，用户会以为「装了没反应」（市场里显示已安装、面板里却是关着的）。
         // 与 `client-plugin-boot` 自动装官方市场那条路同一个口径。
@@ -69,7 +81,6 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
           void loadExtensions()
           void refreshExtensionTools()
         }
-        const installedId = result.extensionId?.trim() ?? ''
         if (installedId === '') {
           reload()
           return

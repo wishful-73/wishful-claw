@@ -76,7 +76,6 @@
     "skills": "Skills",
     "souls": "Souls",
     "sync": "Sync",
-    "draw": "Draw",
     "translate": "Translate",
     "tasks": "Tasks",
     "codegraph": "Code Graph"
@@ -203,7 +202,6 @@
     "folderUpdateFailed": "Failed to select folder",
     "selectFolderLater": "Select working folder from right-click menu",
     "searchLabel": "Search",
-    "drawLabel": "Draw",
     "automationLabel": "Automation",
     "extensionsLabel": "Extensions",
     "extensionViewOpenFailed": "Can't open the window: {{reason}}",

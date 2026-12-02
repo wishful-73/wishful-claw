@@ -4,6 +4,11 @@
 
 ## 2026-12-02
 
+- **20:3x 刀 2b 收尾：命令面按 TS 契约对齐**。首版只是「能跑」，返回形状没对。趁没人消费把能对的全对上（等 2c 接完线再改就要连着渲染层一起动）：
+  - `terminal/resize` clamp + **同尺寸不碰 pty**（T-274 §5.5：PSReadLine 重画会往 pty 流里灌重复行）+ 不在的会话回 not found；`terminal/input` 区分 not found / already exited，Ctrl+C 置 `interrupted`；`terminal/kill` 不在就回 not found；补 `terminal:created` 事件（渲染层靠它先建 tab，T-360 已处理先后序）。
+  - **顺手修的一个真坑**：`WriteAsync` 的 `_writeLock.WaitAsync` 原先在 try 外面，kill 与写并发时 semaphore 已被 dispose，`ObjectDisposedException` 会一路抛回 IPC，变成一次莫名其妙的请求失败。现在两处都接住，并返 bool 表示「写没写进去」。
+  - **契约里还差的三项刻意不做，写进 design §七 当 2c 前置清单**：① `terminal:list`/`get` 在 TS 那边是平铺数组且带 `buffer`（2b 的 `{sessions}` 包装不带 buffer，接完线才能测）；② 记录缺 `command`/`commandRunning`/`interrupted`/`exitSignal`，其中 `commandRunning` 牵出哨兵解析 —— 仓库已有两份哨兵实现，写第三份必漂；③ `terminal/read` 是 2b 多加的通道（TS 壳侧没有）。
+  - **验证**：TerminalPtyRegistry **73 断言**（+7：created 事件、同尺寸 unchanged、真 resize 落到记录、clamp、未知会话 resize/write 被拒、已退出拒写）；`ci:checks` 132/132；C# 48/48。
 - **20:1x 三条长期红的 C# 套件结清 —— 没有一条是产品代码错了，`npm test -- --csharp-only` 首次 48/48**。
   - **ShellSelfGuard：根本没编进来**。`WishfulClaw.ShellSelfGuardRegressionTests` 从来不在 `tests/WishfulClaw.Tests.sln` 里，`run-tests.mjs` 编完找不到 exe 就判红。手写 sln 条目（`dotnet sln add` 会把 Worker 应用工程也登进去）。编进去后 **40 条断言一次全过**，gate 本身一行未改。**教训**：跑不起来与断言错了看起来一样，都是红；先分辨「这道测试到底跑了没有」。
   - **Goal：Read 的口径被 T-538 刀 3 改过，断言没跟上**。旧断言要求 Read 吃通用闸做内联截断；而刀 3 已经明确改成「Read 自管预算、全局闸放行」（`OutputLimit.cs:111-116`），连截断也不做。旧断言等于在要求一个被明确否决的行为。改成三条更严的：不落盘、不截断、**逐字节原样返回**。

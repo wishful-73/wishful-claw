@@ -30,6 +30,16 @@ public sealed record TerminalChunkRecord(long Seq, string Data);
 /// <summary>`terminal/read` 的返回：只含「上次读过之后」的新输出。</summary>
 public sealed record TerminalReadResult(string Id, IReadOnlyList<TerminalChunkRecord> Chunks);
 
+/// <summary>
+/// `terminal/resize` 的返回。字段对着 TS 侧 resize handler：`{ success, unchanged? }` / `{ error }`。
+/// </summary>
+/// <remarks>
+/// `unchanged` 不是装饰：TS 侧同一尺寸就不碰 pty（T-274 §5.5），因为 Windows 上
+/// PSReadLine 收到 resize 会把当前输入行整个重画一遍，而重画是纯增量写进 pty 流的 ——
+/// 多余的一次 resize 就会让缓冲里多一份「prompt + 已输入命令」。
+/// </remarks>
+public sealed record TerminalResizeResult(bool Success, bool Unchanged, string? Error);
+
 /// <summary>`terminal/list` 的返回。</summary>
 public sealed record TerminalListResult(IReadOnlyList<TerminalSessionRecord> Sessions);
 
@@ -107,6 +117,11 @@ public sealed class TerminalManager : IAsyncDisposable
             _runtimes[session.Id] = runtime;
         }
 
+        // `terminal:created`：TS 侧建会话时也会推这一帧（渲染层靠它先建 tab，且已经处理了
+        // 「事件比回包先到」的排序，见 T-360）。这里不等它 —— 泵线程已经在跑了，
+        // 先建好账、先回包，事件自己会到。
+        _ = runtime.EmitCreatedAsync();
+
         WorkerLog.Info(
             $"terminal session created id={session.Id} pid={backend.ProcessId} shell={session.Shell} " +
             $"size={session.Cols}x{session.Rows}");
@@ -124,27 +139,54 @@ public sealed class TerminalManager : IAsyncDisposable
 
     public bool TryGet(string id, out PtySession session) => _registry.TryGet(id, out session);
 
+    /// <summary>一个会话的对外记录，字段对着 TS 侧 `toSessionRecord(session, includeBuffer=false)`。</summary>
+    internal static TerminalSessionRecord ToRecord(PtySession session) => new(
+        session.Id,
+        session.Shell,
+        session.Cwd,
+        session.Cols,
+        session.Rows,
+        session.CreatedAt,
+        session.IsRunning,
+        session.Title,
+        session.SessionId,
+        session.ProjectId,
+        session.ExitCode);
+
     public IReadOnlyCollection<PtySession> Sessions => _registry.Sessions;
 
     public List<PtyOutputChunk>? Snapshot(string id) => _registry.Snapshot(id);
 
     public List<PtyOutputChunk>? ReadFresh(string id) => _registry.ReadFresh(id);
 
-    public ValueTask WriteAsync(string id, string data, CancellationToken cancellationToken = default)
+    public ValueTask<bool> WriteAsync(string id, string data, CancellationToken cancellationToken = default)
     {
-        if (!TryGetRuntime(id, out var runtime)) return ValueTask.CompletedTask;
+        if (!TryGetRuntime(id, out var runtime)) return ValueTask.FromResult(false);
         return runtime.WriteAsync(data, cancellationToken);
     }
 
-    public void Resize(string id, int cols, int rows)
+    /// <summary>
+    /// 改尺寸。口径逐项照 TS 的 resize handler：先 clamp 到最小值、**同尺寸就不碰 pty**、
+    /// 不在的会话明确回 NotFound（而不是默默当作成功）。
+    /// </summary>
+    public TerminalResizeResult Resize(string id, int cols, int rows)
     {
-        if (TryGet(id, out var session) && cols >= PtySessionRegistry.MinCols && rows >= PtySessionRegistry.MinRows)
+        if (!TryGet(id, out var session))
         {
-            // 会话记录跟着改：`terminal/list` 回的是「现在的尺寸」，不是建会话时的那个。
-            session.Resize(cols, rows);
+            return new TerminalResizeResult(false, false, "Terminal not found");
         }
 
-        if (TryGetRuntime(id, out var runtime)) runtime.Resize(cols, rows);
+        var clampedCols = Math.Max(PtySessionRegistry.MinCols, cols);
+        var clampedRows = Math.Max(PtySessionRegistry.MinRows, rows);
+        if (clampedCols == session.Cols && clampedRows == session.Rows)
+        {
+            return new TerminalResizeResult(true, true, null);
+        }
+
+        // 会话记录跟着改：`terminal/list` 回的是「现在的尺寸」，不是建会话时的那个。
+        session.Resize(clampedCols, clampedRows);
+        if (TryGetRuntime(id, out var runtime)) runtime.Resize(clampedCols, clampedRows);
+        return new TerminalResizeResult(true, false, null);
     }
 
     /// <summary>关掉会话：杀进程、摘句柄。会话记录留着供回读（120 秒后由注册表回收）。</summary>
@@ -245,6 +287,13 @@ public sealed class TerminalManager : IAsyncDisposable
 
         public string SessionId => _session.Id;
 
+        /// <summary>推 `terminal:created`（渲染层靠它先建 tab，与回包先到后到都能容忍）。</summary>
+        public Task EmitCreatedAsync()
+            => EmitAsync(
+                "terminal:created",
+                ToRecord(_session),
+                WishfulClawJsonContext.Default.TerminalSessionRecord).AsTask();
+
         public async ValueTask HandleOutputAsync(ReadOnlyMemory<byte> data)
         {
             var span = data.Span;
@@ -262,8 +311,7 @@ public sealed class TerminalManager : IAsyncDisposable
                 WishfulClawJsonContext.Default.TerminalOutputEvent).ConfigureAwait(false);
         }
 
-        public async ValueTask HandleExitAsync(int exitCode)
-        {
+        public async ValueTask HandleExitAsync(int exitCode)        {
             var marked = _registry.MarkExited(_session.Id, exitCode);
             if (exitCode != 0 && !_session.Interrupted)
             {
@@ -281,23 +329,45 @@ public sealed class TerminalManager : IAsyncDisposable
             _onExited(this);
         }
 
-        public async ValueTask WriteAsync(string data, CancellationToken cancellationToken)
-        {
+        public async ValueTask<bool> WriteAsync(string data, CancellationToken cancellationToken)        {
             var backend = _backend;
-            if (backend is null || string.IsNullOrEmpty(data)) return;
+            if (backend is null || string.IsNullOrEmpty(data)) return false;
 
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // 会话已经被 kill 掉，写锁跟着释放了。静默丢一次输入，不把异常抛回 IPC。
+                return false;
+            }
+
             try
             {
                 await backend.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+
+                // Ctrl+C 的含义在会话层就是已定的：不管它取消的是一条在跑的命令还是一行空提示，
+                // 之后都没有命令在跑。而任何其他按键都意味着「用户把 tab 拿回去了」，标记要摘掉。
+                // 与 TS 侧 `writeTerminalSession` 的 `session.interrupted = data.includes(INTERRUPT_CHAR)` 同口径。
+                _session.Interrupted = data.Contains('\u0003');
+                return true;
             }
             catch (Exception ex)
             {
                 WorkerLog.Debug($"terminal write failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
+                return false;
             }
             finally
             {
-                _writeLock.Release();
+                try
+                {
+                    _writeLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 同上：dispose 与释放赛跑，不当事。
+                }
             }
         }
 
@@ -324,8 +394,7 @@ public sealed class TerminalManager : IAsyncDisposable
             {
                 await Task.WhenAny(_firstOutput.Task, Task.Delay(initialWait)).ConfigureAwait(false);
                 await Task.Delay(submitDelay).ConfigureAwait(false);
-                await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);
-            }
+                await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);            }
             catch (Exception ex)
             {
                 WorkerLog.Warn($"terminal initial command failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");

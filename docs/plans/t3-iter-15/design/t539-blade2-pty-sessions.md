@@ -58,7 +58,6 @@ MiniPty 要引到 `WishfulClaw.Worker.csproj` 里。探针证明了「加 MiniPt
 引用后要重跑一次 `publish-aot-worker.mjs` 对比体积 —— 数字变了得先解释清楚再往下走。
 
 ## 六、风险
-
 1. **PSReadLine 在 ConPTY 下的重绘**：探针已验行为一致，但那是单会话。多 tab 并发未测。
 2. **`MESSAGEPACK_EVENTS` 白名单**：新增 worker 侧事件名要同步 `check-msgpack-events.mjs`，
    漏了就是「事件发了但前端收不到」这种最难查的静默故障。
@@ -66,3 +65,28 @@ MiniPty 要引到 `WishfulClaw.Worker.csproj` 里。探针证明了「加 MiniPt
    agent 的 Terminal 工具必须落在**同一批会话**上（用户看得见、摸得着），否则工具与 dock 分家。
 4. **双轨期两套缓冲口径**：如果 TS 与 C# 的缓冲/seq 语义有一处不一致，
    切开关后会出现「同一条命令，两个后端读到的尾部不同」。2a 的断言先把口径写死。
+
+## 七、刀 2b 已对齐 / 2c 还欠的契约差异（2026-12-02 实读 `terminal-handlers.ts` 得来）
+
+刀 2b 已经把能对上的对上了（都是一次性的形状问题，越早改越便宜）：
+
+| 项 | TS 口径 | 2b 现状 |
+|---|---|---|
+| `terminal:resize` | clamp 到 `MIN_COLS/MIN_ROWS`；**同尺寸不碰 pty**（T-274 §5.5）；不在的会话回 `{error}` | ✅ 已对齐 —— `TerminalResizeResult(Success, Unchanged, Error)` |
+| `terminal:input` | 不在 → `{error:'Terminal not found'}`；已退出 → `'Terminal already exited'`；Ctrl+C 置 `interrupted` | ✅ 已对齐（`WriteAsync` 返 bool，Ctrl+C 改标记） |
+| `terminal:kill` | 不在 → `{error:'Terminal not found'}` | ✅ 已对齐 |
+| `terminal:created` 事件 | 建会话时推一帧（渲染层先建 tab，T-360 处理了先到后到） | ✅ 已补 |
+
+**2c 必须补、现在刻意不做**（都不是形状问题，是真功能，该单独一刀）：
+
+1. **`terminal:list` 的返回是平铺数组，且带 `buffer`**（`listTerminalSessionRecords(true)`）；`terminal:get`
+   回的是**带 buffer 的快照**。2b 的 `{sessions}` 包装与不带 buffer 的记录是为了先能单测；
+   接线前得改成与 TS 同形，否则渲染层「重开 tab 回放」会拿到空的历史。
+2. **记录里的字段比 TS 少**：`command` / `commandRunning` / `interrupted` / `exitSignal`，
+   而且 TS 是「有值才写」（无值不出现 key）。其中 `commandRunning` / 哨兵退出码需要**哨兵解析** ——
+   2a 已明确不做（仓库里已经有两份，再写一份必漂）。2c 得先定：是复用 `src/shared/terminal-sentinel.ts`
+   的同一套正则，还是让 agent 那条路继续留在 sidecar。
+3. **`terminal/read` 是 2b 多加的**。TS 壳侧没有这个通道（`readTerminalOutput` 只给 agent 的
+   read 动作内部用）。接线时要确定：它是变成 worker 独有的方法，还是端上也加一个通道 ——
+   后者要同步三份白名单。
+

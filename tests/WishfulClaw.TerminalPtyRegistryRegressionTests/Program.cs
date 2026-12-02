@@ -314,6 +314,23 @@ internal static class Program
         Assert("the session is reported as running", session.IsRunning);
         Assert("the shell is recorded as requested", session.Shell == "cmd.exe");
 
+        // `terminal:created`：渲染层靠它先建 tab（TS 侧同样会推这一帧）。
+        Assert("a terminal:created event is emitted", sink.WaitForEvent("terminal:created", TimeSpan.FromSeconds(5)));
+
+        // resize 的三条口径逐条对 TS：同尺寸不碰 pty（T-274 §5.5，否则 PSReadLine 重画会往缓冲里灌重复行）、
+        // 真改尺寸时记录跟着走、不在的会话明确报 not found。
+        var sameSize = manager.Resize(session.Id, 80, 24);
+        Assert("a same-size resize reports unchanged", sameSize.Success && sameSize.Unchanged);
+        var grown = manager.Resize(session.Id, 100, 30);
+        Assert("a real resize is applied to the record",
+            grown.Success && !grown.Unchanged && session.Cols == 100 && session.Rows == 30);
+        manager.Resize(session.Id, 5, 1);
+        Assert("resize clamps to the documented minimum",
+            session.Cols == PtySessionRegistry.MinCols && session.Rows == PtySessionRegistry.MinRows);
+        Assert("resize on an unknown session reports not found", !manager.Resize("term-missing", 80, 24).Success);
+        Assert("writing to an unknown session is refused",
+            !manager.WriteAsync("term-missing", "x").AsTask().Result);
+
         try
         {
             manager.WriteAsync(session.Id, "echo MK\u4E2D\u6587\r").AsTask().Wait(TimeSpan.FromSeconds(10));
@@ -332,6 +349,8 @@ internal static class Program
             Assert("an exit event arrives", sink.WaitForEvent("terminal:exit", TimeSpan.FromSeconds(20)));
             Assert("the exit event carries the real exit code", sink.LastExitCode == 0);
             Assert("the session is no longer running", manager.TryGet(session.Id, out var live) && !live.IsRunning);
+            Assert("writing to an exited session is refused",
+                !manager.WriteAsync(session.Id, "x\r").AsTask().Result);
         }
         finally
         {

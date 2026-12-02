@@ -69,11 +69,22 @@ internal sealed class TerminalModule : IWorkerModule
         var data = GetString(parameters, "data") ?? string.Empty;
         if (string.IsNullOrEmpty(id))
         {
-            return WorkerResponse.Json(new SimpleOkResult(false, "id is required"), WishfulClawJsonContext.Default.SimpleOkResult);
+            return Fail("id is required");
         }
 
-        await Manager.WriteAsync(id, data, context.CancellationToken).ConfigureAwait(false);
-        return WorkerResponse.Json(new SimpleOkResult(true), WishfulClawJsonContext.Default.SimpleOkResult);
+        if (!Manager.TryGet(id, out var session))
+        {
+            return Fail("Terminal not found");
+        }
+
+        // TS 侧在这里就把「已退出的会话拒绝再写」判掉了，别让写入落在已死的 pty 上。
+        if (!session.IsRunning)
+        {
+            return Fail("Terminal already exited");
+        }
+
+        var written = await Manager.WriteAsync(id, data, context.CancellationToken).ConfigureAwait(false);
+        return written ? Ok() : Fail("Terminal not found");
     }
 
     private static WorkerResponse TerminalResize(JsonElement parameters)
@@ -81,11 +92,13 @@ internal sealed class TerminalModule : IWorkerModule
         var id = GetString(parameters, "id");
         if (string.IsNullOrEmpty(id))
         {
-            return WorkerResponse.Json(new SimpleOkResult(false, "id is required"), WishfulClawJsonContext.Default.SimpleOkResult);
+            return WorkerResponse.Json(
+                new TerminalResizeResult(false, false, "id is required"),
+                WishfulClawJsonContext.Default.TerminalResizeResult);
         }
 
-        Manager.Resize(id, GetInt(parameters, "cols", 80), GetInt(parameters, "rows", 24));
-        return WorkerResponse.Json(new SimpleOkResult(true), WishfulClawJsonContext.Default.SimpleOkResult);
+        var result = Manager.Resize(id, GetInt(parameters, "cols", 80), GetInt(parameters, "rows", 24));
+        return WorkerResponse.Json(result, WishfulClawJsonContext.Default.TerminalResizeResult);
     }
 
     private static async Task<WorkerResponse> TerminalKill(JsonElement parameters)
@@ -93,13 +106,11 @@ internal sealed class TerminalModule : IWorkerModule
         var id = GetString(parameters, "id");
         if (string.IsNullOrEmpty(id))
         {
-            return WorkerResponse.Json(new SimpleOkResult(false, "id is required"), WishfulClawJsonContext.Default.SimpleOkResult);
+            return Fail("id is required");
         }
 
         var existed = await Manager.KillAsync(id).ConfigureAwait(false);
-        return WorkerResponse.Json(
-            new SimpleOkResult(existed, existed ? null : "Session not found"),
-            WishfulClawJsonContext.Default.SimpleOkResult);
+        return existed ? Ok() : Fail("Terminal not found");
     }
 
     private static WorkerResponse TerminalGet(JsonElement parameters)
@@ -170,18 +181,18 @@ internal sealed class TerminalModule : IWorkerModule
 
     // ── Helpers ──
 
-    private static TerminalSessionRecord ToRecord(PtySession session) => new(
-        session.Id,
-        session.Shell,
-        session.Cwd,
-        session.Cols,
-        session.Rows,
-        session.CreatedAt,
-        session.IsRunning,
-        session.Title,
-        session.SessionId,
-        session.ProjectId,
-        session.ExitCode);
+    /// <summary>
+    /// TS 侧这几个 handler 失败时回的是 `{ error }`，成功回的是 `{ success: true }`。
+    /// 这里用 <see cref="SimpleSuccessResult"/> 对齐：形状同为 `{success, error}`，
+    /// 只是失败时会多一个 `success:false`（TS 不写）—— 消费方只查 `error` 在不在，多一个布尔无害。
+    /// </summary>
+    private static WorkerResponse Ok()
+        => WorkerResponse.Json(new SimpleSuccessResult(true), WishfulClawJsonContext.Default.SimpleSuccessResult);
+
+    private static WorkerResponse Fail(string error)
+        => WorkerResponse.Json(new SimpleSuccessResult(false, error), WishfulClawJsonContext.Default.SimpleSuccessResult);
+
+    private static TerminalSessionRecord ToRecord(PtySession session) => TerminalManager.ToRecord(session);
 
     private static string? GetString(JsonElement element, string name)
     {

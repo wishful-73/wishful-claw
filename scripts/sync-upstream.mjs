@@ -57,6 +57,7 @@ const OWN_FILES = [
   'scripts/lib/latest-manifest.mjs',
   'scripts/lib/latest-manifest.d.mts',
   'scripts/sync-identity.mjs',
+  'scripts/sync-roundtrip.mjs', // 往返验证：同步一次必须逐字回到 HEAD（S-373）
   'scripts/set-version.mjs', // 一条命令改齐各处的版本号（上游没有，本仓自有的发布工具）
   'src/tauri/nsis/utils.nsh',
   'src/tauri/src/updater/manifest.rs',

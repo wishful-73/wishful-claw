@@ -98,6 +98,9 @@ scripts/*
 # 上游同步规程（2026-11-27 刀 7）：以后每次同步就靠这两个，不在仓库里等于规程作废。
 !scripts/sync-upstream.mjs
 !scripts/sync-identity.mjs
+# S-373：同步的往返验证（同步一遍必须逐字回到 HEAD）。不入库则「同步后可复现」这条判据
+# 只存在于写它那天的那台机器上。
+!scripts/sync-roundtrip.mjs
 # 刀 4：发版清单生成器。`build-tauri.mjs` 直接 import 它 —— 不入库则打包脚本
 # 在 clone 下来的机器上 import 失败，而这只在 `--bundle` 时暴露。
 !scripts/lib/

@@ -32,6 +32,7 @@
 | [T-550](requirements/T-550.md) | 插件市场的「安装 Node」按钮：点后短暂显示进度又退回「安装」（进度态丢失或安装本身失败） | 🔧 刀 1 已落：根因实锤为 progress 事件不带 `running`、前端整体替换 job（`mergeProgressJob`，node/pwsh 两处同修，测试 7/7）；待真机验证 |
 | [T-551](requirements/T-551.md) | 新机器上市场装完后一直「加载中」不退出，插件出口日志全 404（症状同 T-545，但表现是「加载中」而非「已停止运行」） | 🔍 已排除一半：那个「加载中」是市场自己的界面（我们的 pending 屏 3 秒必转报错）；404 URL 已确认＝`/dsh-startup/config`（同 T-545）；刀 4 已验证在包里 ⇒ 剩「node 运行时/npm 解析不到 ⇒ dsh 平台包装不上」 |
 | [T-552](requirements/T-552.md) | 「仅错误」级别下，sidecar 转发的插件出口 404 仍成片落盘（INFO）；壳与 sidecar 转发日志不受 logLevel 管 | 🔧 两条根因实锤 + 按 A 落地：① 壳侧默认 `Info` 与 `DEFAULT_LOG_LEVEL='error'` 不一致 ② stderr 转发固定写 `[INFO]` 绕过过滤。改为 `stderr_level::classify` + `log_filtered`，4xx 降 INFO、`失败/Error` 升 ERROR；`test:rust` 612 通过，`ci:checks` 132/132；待真机验证 |
+| [T-553](requirements/T-553.md) | **「干净机器」无法本机复现**：本机验证对装机场景零覆盖，每验一条就消耗一台真机；需要可重复的装机模拟（`target/release` 布局 + 空数据目录 + 窄 PATH + 固定入口） | 📋 已登记（2026-12-02 11:40），待拍刀序 |
 
 > 两条都属「换一台干净机器才露」的族群（连同 T-543），见 §四 待决策 4。
 

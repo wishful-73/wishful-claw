@@ -39,7 +39,7 @@ import { pathToFileURL } from 'node:url'
 import { pruneProfileRootRows } from './profile-root-rows'
 import { logError, logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
-import { resolveNpmCommand } from './install-runner'
+import { npmChildEnv, resolveNpmCommand } from './install-runner'
 import { scanExtensionIds } from './extension-directory-scan'
 import { missingVendorDeps } from './dsh-vendor-tree'
 import { compareVersions, floorOf, parseVersion, satisfies } from './dsh-semver'
@@ -402,7 +402,9 @@ function runNpmInstall(specs: readonly string[]): Promise<{ ok: boolean; error?:
   logInfo('main', `[dsh-host] 装运行时：${specs.join(' ')}（首次约 1 分钟）`)
 
   return new Promise((resolve) => {
-    const child = spawn(npm.command, args, { cwd: dir, windowsHide: true })
+    // T-555：npm 执行包的安装脚本时靠 PATH 找 node（koffi 的 cnoke 就是 `node ./cnoke.cjs`），
+    // 而宿主 PATH 里没有 node —— 于是 koffi 装不上、cordis 缺失、整个共享容器立不起来。
+    const child = spawn(npm.command, args, { cwd: dir, env: npmChildEnv(), windowsHide: true })
     let stderr = ''
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString()

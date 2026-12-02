@@ -13,12 +13,13 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import {
   buildInstallArgs,
   cancelInstall,
+  npmChildEnv,
   parseAddedPackages,
   resolveNpmCommand,
   startInstall,
@@ -177,6 +178,20 @@ test('npm 探测：posix 上 npm 本身就是可执行文件，不改道', () =>
   const found = resolveNpmCommand('linux', (p) => p === join(dir, 'npm'), undefined, dir)
   assert.equal(found?.command, join(dir, 'npm'))
   assert.deepEqual(found?.prefixArgs, [])
+})
+
+// T-555：现场日志是 `cmd.exe /d /s /c node ./cnoke.cjs` → `'node' 不是内部或外部命令`。
+// npm 自己跑得起来（我们给的解释器就是自己的 node.exe），可包的安装脚本是 npm 另起的
+// cmd.exe，它靠 PATH 找 node —— 干净机器的 PATH 里根本没有。所以必须把那份 node 的目录顶上去。
+test('子进程环境 T-555：把我们自己的 node 目录顶到 PATH 最前面', () => {
+  const env = npmChildEnv({ Path: 'C:\\Windows\\system32', FOO: '1' }, 'D:\\data\\runtime\\node\\node.exe')
+  assert.equal(env.PATH, `D:\\data\\runtime\\node${delimiter}C:\\Windows\\system32`)
+  assert.equal(env.Path, undefined, 'PATH / Path 只能留一条，两条同名变量谁生效看运气')
+  assert.equal(env.FOO, '1', '其余环境变量照旧传递')
+})
+
+test('子进程环境 T-555：原本没有 PATH 时只给 node 目录，不去猜系统路径', () => {
+  assert.equal(npmChildEnv({}, '/opt/node/bin/node').PATH, '/opt/node/bin')
 })
 
 test('成功：installing → applying → done，写完 extension.json', async () => {

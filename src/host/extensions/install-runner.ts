@@ -18,7 +18,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
@@ -152,6 +152,33 @@ export function resolveNpmCommand(
     return { command: candidate, prefixArgs: [] }
   }
   return null
+}
+
+/**
+ * 给 npm 子进程的一组环境变量（T-555）。
+ *
+ * 病根：npm 本身是我们用 `process.execPath` 起的，跑得起来；但它装包时要执行**包自己的
+ * 安装脚本**，Windows 上是 `cmd.exe /d /s /c node ./cnoke.cjs` —— 这一步**靠 PATH 找 node**。
+ * 我们的宿主 PATH 里没有 node：干净机器本来就没装 Node，运行时是我们下载解压到数据目录的。
+ * 于是 npm 退 1、stderr 是「'node' 不是内部或外部命令」：koffi 装不上 →
+ * `@deepseek-ai/cordis` 缺失 → 共享容器立不起来 → 市场一直「正在加载」、插件出口全 404。
+ *
+ * 所以把解释器所在目录顶到 PATH 最前面。**不读操作系统的 PATH 来决定用哪个 node**：
+ * 用的是我们自己那份 runtime 的目录，PATH 只负责让下游 cmd.exe 找得到它。
+ */
+export function npmChildEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  execPath: string = process.execPath
+): NodeJS.ProcessEnv {
+  const nodeDir = dirname(execPath)
+  // Windows 的环境变量名不区分大小写，但 Node 的 env 就是普通对象：原进程里叫 `Path` 时
+  // 直接赋 `PATH` 会变成两条同名变量，谁生效看的是运气。先清两种写法，再统一写 `PATH`。
+  const inherited = base.PATH ?? base.Path ?? ''
+  const next: NodeJS.ProcessEnv = { ...base }
+  delete next.PATH
+  delete next.Path
+  next.PATH = inherited === '' ? nodeDir : `${nodeDir}${delimiter}${inherited}`
+  return next
 }
 
 /**
@@ -325,7 +352,8 @@ export async function startInstall(
   const child = deps.spawn(npm.command, args, {
     // 装到哪个目录就站在哪个目录：`--prefix` 在 npm 11 上不会把包落下（只写 lock）。
     cwd: dir,
-    env: { ...process.env, npm_config_yes: 'true' },
+    // T-555：postinstall 在 cmd.exe 里跑，靠 PATH 找 node —— 我们自己把它顶上去。
+    env: { ...npmChildEnv(), npm_config_yes: 'true' },
     windowsHide: true
   }) as ChildProcessWithoutNullStreams
   run.child = child

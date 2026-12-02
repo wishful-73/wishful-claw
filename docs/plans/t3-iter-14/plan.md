@@ -34,6 +34,7 @@
 | [T-552](requirements/T-552.md) | 「仅错误」级别下，sidecar 转发的插件出口 404 仍成片落盘（INFO）；壳与 sidecar 转发日志不受 logLevel 管 | 🔧 两条根因实锤 + 按 A 落地：① 壳侧默认 `Info` 与 `DEFAULT_LOG_LEVEL='error'` 不一致 ② stderr 转发固定写 `[INFO]` 绕过过滤。改为 `stderr_level::classify` + `log_filtered`，4xx 降 INFO、`失败/Error` 升 ERROR；`test:rust` 612 通过，`ci:checks` 132/132；待真机验证 |
 | [T-553](requirements/T-553.md) | **「干净机器」无法本机复现**：本机验证对装机场景零覆盖，每验一条就消耗一台真机；需要可重复的装机模拟（`target/release` 布局 + 空数据目录 + 窄 PATH + 固定入口） | 📋 已登记（2026-12-02 11:40），待拍刀序 |
 | [T-554](requirements/T-554.md) | **运行时落位报「拒绝访问 (os error 5)」**：下载/解压都成功，倒在最后一步目录改名；改为退避重试 + 逐项移动兜底，失败时带出具体文件名 | 🔧 已修复（2026-12-02 12:20），待真机复验 |
+| [T-555](requirements/T-555.md) | **dsh 运行时装不上（市场的真凶）**：npm 跑包的 postinstall 时是 `cmd.exe /d /s /c node …`，靠 PATH 找 node，而宿主 PATH 里没有 → `koffi` 装不上 → `cordis` 缺失 → 共享容器立不起来 → 市场一直「正在加载」、前端报 `Unexpected token '<'`。修法：把已选定的解释器目录顶到子进程 PATH（不依赖系统 PATH 决策） | 🔧 已修复（2026-12-02 14:05），本机 PATH 切换实测复现+通过，待真机复验 |
 
 > 两条都属「换一台干净机器才露」的族群（连同 T-543），见 §四 待决策 4。
 

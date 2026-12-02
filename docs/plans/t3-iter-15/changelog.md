@@ -4,6 +4,12 @@
 
 ## 2026-12-02
 
+- **19:4x 技术欠账结清：`ImageVisionMemory` 的反射序列化在发布版里是**必炸**，不是「隐患」**。
+  - **先取证再改**：临时搭了一个带 `JsonSerializerIsReflectionEnabledByDefault=false` 的小程序（与 `Worker.csproj` 同开关，不往仓里加工程），同一句话两种写法跑出来 —— 反射路径 `InvalidOperationException: Reflection-based serialization has been disabled`，源生成路径正常。worker 的 `wishful-work-worker.runtimeconfig.json` 里确实有这条开关（Debug / Release 两边都有，进程级生效）。
+  - **真实后果比欠账描述重**：`RememberUnsupported` 抛在 `AgentLoop` 剥图重试分支里，那个 `catch` 之后就是「剝图并重试」——异常一抛，重试永远走不到，用户拿到的是一个错误而不是「押掉图片的文字回答」；同时记忆文件从未写出来过（`Persist` 在写盘前就抛了）。
+  - **改法**：`AgentRuntimeJsonContext` 注册 `Dictionary<string, DateTimeOffset>`，读写都走源生成元数据（不依赖 worker 启动时配没配 resolver —— 那样会把库的正确性挂在 `Program.cs` 的一行上）。两个 catch 补上 `InvalidOperationException` / `NotSupportedException`：**记不住一张表，绝不能比它要省的那一次 400 代价更大**。
+  - **为什么它能藏这么久**：测试进程没有那条开关，反射路径在测试里一路绿。所以新增的 `tests/WishfulClaw.ImageVisionMemoryAotRegressionTests` **自己也带上同一条开关**，第一条断言就是「这个进程真的禁了反射」——否则后面几条绿全是假绿。九条断言，含「落盘内容能被源生成上下文原样读回」与「`JsonSerializable` 注册还在」（后者靠属性引用，删了就编译不过）。
+  - **验证**：新套件 9 断言 EXIT=0；`npm test -- --csharp-only` **45/48**（基线 43/46 + 新增 2，3 条既有红不变）。
 - **19:3x T-539 刀 2a：C# 侧会话表落地，一行接线都没动**。`src/runtime/WishfulClaw.Worker/Terminal/`（`PtyOutputBuffer` + `PtySessionRegistry`）+ `tests/WishfulClaw.TerminalPtyRegistryRegressionTests`（**51 断言**）。
   - **为什么先做这一刀**：刀 2b/2c 都要接进 shell 与渲染层，只有上了真机才看得出对不对；而 2a 是纯账本 —— 它是双轨里**唯一能在本机单测**的一段。先把两个后端的口径钉死，再谈接线。
   - **口径逐项照 TS**：seq 从 1 起、64 KB 按 **UTF-8 字节**淘汰、超限从头部丢但**至少留一片**、读游标推到 `NextSeq`（不是最后一片的 seq）、32 条活跃配额、退出 120 s 回收（`>` 严格大于）。这六条全在断言里，因为每一处都能让「切开关后同一条命令两个后端读到的尾巴不一样」。

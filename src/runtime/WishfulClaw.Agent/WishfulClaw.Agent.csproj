@@ -42,6 +42,7 @@
     <InternalsVisibleTo Include="WishfulClaw.SessionEvictionRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.ProtocolLeakRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.SshConnectionMetaRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.ImageVisionMemoryAotRegressionTests" />
   </ItemGroup>
 
 </Project>

@@ -64,7 +64,7 @@
 | 欠账 | 说明 | 处置 |
 |---|---|---|
 | `Goal` / `RequestBuildAllocation` / `ShellSelfGuard` | 3 条 C# 回归红，两轮前就在，**不进 `ci:checks`** | 清单要改断言，先定「什么算对」（§四 #3） |
-| `ImageVisionMemory.cs` 反射式 `JsonSerializer` | AOT 下有 IL2026 / IL3050 隐患 | 改源生成上下文，未排期 |
+| `ImageVisionMemory.cs` 反射式 `JsonSerializer` | AOT 下有 IL2026 / IL3050 隐患 | ✅ **2026-12-02 已修**，而且不只是「隐患」：worker 的 runtimeconfig 带 `JsonSerializerIsReflectionEnabledByDefault=false`，那两条反射写在**发布版里必抛 `InvalidOperationException`**（临时探针已复现）。后果：`Persist` 抛在 `AgentLoop` 剥图重试那个 catch 里 → 剥图重试永远走不到，用户拿到的是一个错误而不是「押掉图片的文字回答」；记忆文件也从未写出来过。改成源生成上下文 + 新增 `tests/WishfulClaw.ImageVisionMemoryAotRegressionTests`（**测试工程自己也关掉反射**，否则永远是假绿） |
 | `clean::target` 偶被跳过 | cargo 残留挡住，不影响产物 | 需要时手动跑 |
 | `manual-verification.md` 拆分 | 56 条 / 172 行，超它自己写的 40 条 / 120 行触发线 | ✅ 2026-12-02 已拆：明细进 `manual-verification/windows.md`（56 条 / 100 行），主文件留总览与规则；对账时更正 G 4 条、H 13 条、人眼 43 条 |
 

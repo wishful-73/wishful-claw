@@ -103,6 +103,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.FileReadWindowR
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.TerminalPtyRegistryRegressionTests", "WishfulClaw.TerminalPtyRegistryRegressionTests\WishfulClaw.TerminalPtyRegistryRegressionTests.csproj", "{272B31E3-002D-4192-A849-1F3A7F19065E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.ImageVisionMemoryAotRegressionTests", "WishfulClaw.ImageVisionMemoryAotRegressionTests\WishfulClaw.ImageVisionMemoryAotRegressionTests.csproj", "{3DCB9E87-041C-4200-989B-13EA32946C24}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -713,6 +715,18 @@ Global
 		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x64.Build.0 = Release|Any CPU
 		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x86.ActiveCfg = Release|Any CPU
 		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x86.Build.0 = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|x64.Build.0 = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Debug|x86.Build.0 = Debug|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x64.ActiveCfg = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x64.Build.0 = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x86.ActiveCfg = Release|Any CPU
+		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

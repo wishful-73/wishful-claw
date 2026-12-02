@@ -4,6 +4,13 @@
 
 ## 2026-12-02
 
+- **19:0x T-547 施工（P0 交付链）：`installer.nsi` 从「渲染产物」还原成真模板**。三条修法选了**模板化**——相对化靠「makensis 的 cwd 固定」这个由别人给的前提；把文件移出仓库则丢掉门禁的比对对象。
+  - **改了什么**：安装段 51 条 `File /a` + 9 行 `CreateDirectory` → `{{#each resources}}` / `{{#each resources_dirs}}`；卸载段 51 条 `Delete` → 同一个循环；三个 `!define`（`INSTALLERICON` / `MAINBINARYSRCPATH` / `ADDITIONALPLUGINSPATH`）→ handlebars 占位；语言 `!include` → `${__FILEDIR__}\SimpChinese.nsh`。`!define VERSION` **故意留字面量**——它是 T-310 版本号判据的锚点。
+  - **新增 `scripts/render-nsis-template.mjs`**：`--nsis-only` 绕过 tauri，必须自己渲染，否则 makensis 不认识 `{{#each}}`。只实现用到的 handlebars 子集，空值/未知语法**直接抛错**（静默留字面量会以「安装器少装文件」的形式在用户机器上出现）。上下文变量名照抄 tauri-cli 内嵌的默认模板（从 `cli.win32-x64-msvc.node` 里提取）。
+  - **门禁跟着换判据**：旧的「路径必须以本机仓库根开头」恰好是这次要消灭的东西。现在是：① 模板不许有机器绝对路径（只看代码行）；② 渲染清单必须与 `bundle.resources` 同源（漏装/漏删/目录缺建/RMDir 顺序反了都报）；③ 与 tauri 的真实渲染对账。
+  - **自证方式：与改动前逐项比对**（`git show HEAD:` 取旧文件）：File 52/52、CreateDirectory 9/9、Delete 55/55、RMDir 11/11，**零差异**——换写法没丢一个文件。加 `--nsis-only` 真编译 EXIT=0（安装包 15.83 MB，5 条告警全是既有的未引用函数）、`ci:checks` **132/132**。
+  - **一处必须说清楚的边界**：跨实现对账（tauri 渲染 vs 我们的渲染）**还没做**——本机有个 dev 实例的 cargo 还在跑，release 构建会抢同一个 target。`--nsis-only` 会在工作目录写一行 `; rendered-by: wishful-work/render-nsis-template.mjs`，门禁见到它就跳过而不自比自；下次真 bundle 时自动比对。
+
 - **18:1x T-560 取证：本机量不到那条灰边，所以不碰 `window-frame.cpp`**。新增 `scripts/probes/installer-frame-probe.ps1`（装到 `%TEMP%` 沙箱、拍窗口、量像素、注册表与快捷方式由 `probe-install-sandbox.mjs` 兜底还原，跑完 `--verify` 必须过；不点「立即安装」，磁盘上一个文件不落）。
   - **量到的（Win11 26300 / 150% / 浅色 / 2.0.12 构建）**：窗口与客户区都是 900×810（600×540 设计 ×1.5，正好对上）；顶层窗口 `GCLP_HBRBACKGROUND = 0`（**没有类画刷**）；首帧 t=0 / 120ms / 400ms 四边全 `#FFFFFF`；稳定后四边前 10px 全 `#FFFFFF`；四角全 `#FFFFFF`；`DWMWA_EXTENDED_FRAME_BOUNDS` 与窗口 rect 差 **0/0/0/0**。窗口外侧做差后 Δ 由 58 单调衰减、15px 内归零 —— 是**柔和投影**，不是硬边框。
   - **结论：§三 的「`FrameProc` 缺 `WM_ERASEBKGND return 1`」假设在本机被推翻**（连画刷都没有，谈不上擦成灰）。这一片已经被「猜着改」过四次（T-326/T-372 各两次），再猜一次的成本不是代码，是老大手上那台机器的可信度。所以本刀**只交取证能力和结论，零代码变更**。

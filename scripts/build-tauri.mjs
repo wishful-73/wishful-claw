@@ -75,6 +75,9 @@ import { builtinModules } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// T-547：--nsis-only 绕过 tauri，必须自己把仓库里的 NSIS 模板（含 handlebars 占位）渲染成
+// makensis 能吃的纯文本。
+import { RENDER_MARKER, renderNsisFromDisk } from './render-nsis-template.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
@@ -506,9 +509,26 @@ function buildNsisOnly() {
     )
   }
 
-  // 模板以仓库为准覆盖回去：--nsis-only 的价值就在「改完模板立刻看到效果」，
+  // 模板以仓库为准渲染进工作目录：--nsis-only 的价值就在「改完模板立刻看到效果」，
   // 用 target 里那份旧的等于什么都没改。
-  copyFileSync(join(TAURI_DIR, 'nsis', 'installer.nsi'), generatedNsi)
+  //
+  // T-547：仓库里那份是**真模板**（含 {{#each resources}} 之类的占位），不能直接拷给
+  // makensis —— 它不认识 handlebars，会报 `Invalid command: {{#each`。走 --bundle 时
+  // 由 tauri-cli 自己渲染；这条路径绕过了 tauri，所以由我们的渲染器补上同一份上下文。
+  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+  writeFileSync(
+    generatedNsi,
+    // 打上缝：这个文件从此是**我们**渲染的，不再是 tauri 的产物。
+    // check-nsis-template.mjs 靠它区分「跳过了跳过的跨实现对账」与「真的比过」。
+    `${RENDER_MARKER}\n${renderNsisFromDisk({
+      templatePath: join(TAURI_DIR, 'nsis', 'installer.nsi'),
+      tauriDir: TAURI_DIR,
+      cargoTargetDir: CARGO_TARGET_DIR,
+      conf,
+      localAppData: process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    })}`,
+    'utf8'
+  )
 
   // 上一次的产物占着输出路径 ⇒ `os error 32`（T-324 的成因之一）。
   // 不静默续跑：占着就是占着，让兄弟去关掉那个安装器窗口。
@@ -524,7 +544,6 @@ function buildNsisOnly() {
     }
   }
 
-  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
   const makensis = join(
     process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
     'tauri',

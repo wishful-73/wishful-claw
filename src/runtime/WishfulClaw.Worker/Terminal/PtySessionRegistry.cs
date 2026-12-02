@@ -1,0 +1,232 @@
+namespace WishfulClaw.Worker.Terminal;
+
+/// <summary>建会话的入参。字段对着 TS 侧 `CreateTerminalSessionArgs`，多一个都不加。</summary>
+public sealed record PtySessionSpec(
+    string Shell,
+    string Cwd,
+    int Cols = 80,
+    int Rows = 24,
+    string? Title = null,
+    string? Command = null,
+    string? SessionId = null,
+    string? ProjectId = null);
+
+/// <summary>
+/// 一个终端会话的**账本**部分：元数据 + 输出缓冲 + agent 的读取游标。
+/// </summary>
+/// <remarks>
+/// 这里刻意**没有** pty 句柄、没有 `signalFirstOutput`、没有哨兵字段 —— 刀 2a 只做会话与缓冲
+/// （见 `docs/plans/t3-iter-15/design/t539-blade2-pty-sessions.md` §四：哨兵解析留在 TS 侧的
+/// `terminal-sentinel.ts` 一份，C# 再写一份就成三份，必然漂移）。
+/// 句柄与生命周期在刀 2b 接进 worker 命令表时才加。
+/// </remarks>
+public sealed class PtySession
+{
+    internal PtySession(string id, PtySessionSpec spec, long createdAt)
+    {
+        Id = id;
+        Shell = spec.Shell;
+        Cwd = spec.Cwd;
+        Cols = spec.Cols;
+        Rows = spec.Rows;
+        Title = spec.Title ?? string.Empty;
+        Command = spec.Command;
+        SessionId = spec.SessionId;
+        ProjectId = spec.ProjectId;
+        CreatedAt = createdAt;
+    }
+
+    public string Id { get; }
+
+    public string Shell { get; }
+
+    public string Cwd { get; }
+
+    public int Cols { get; }
+
+    public int Rows { get; }
+
+    public long CreatedAt { get; }
+
+    public string Title { get; }
+
+    public string? Command { get; }
+
+    public string? SessionId { get; }
+
+    public string? ProjectId { get; }
+
+    public int? ExitCode { get; internal set; }
+
+    public long? ExitedAt { get; internal set; }
+
+    public bool Interrupted { get; internal set; }
+
+    public PtyOutputBuffer Output { get; } = new();
+
+    /// <summary>
+    /// 已经交给 agent 的最高 seq。`ReadFresh` 只回这之后的分片 —— 第二次读是新输出，
+    /// 不是把整段缓冲再讲一遍（TS 侧 `lastReadSeq` 的同一件事）。
+    /// </summary>
+    public long LastReadSeq { get; internal set; }
+
+    public bool IsRunning => ExitCode is null;
+}
+
+/// <summary>
+/// 终端会话表：建 / 删 / 配额 / 过期回收 / 输出追加与增量读取。
+/// </summary>
+/// <remarks>
+/// <para>
+/// **刀 2a 的阶段边界：这张表还没有接线。** worker 的命令表里没有它，壳也调不到它，
+/// 现网跑的仍是 sidecar 里那份 node-pty 实现。刻意如此 —— 这是双轨里唯一能在本机单测的一段，
+/// 先把口径钉死（`tests/WishfulClaw.TerminalPtyRegistryRegressionTests`），
+/// 再在 2b 里接 `terminal.*` 命令。
+/// </para>
+/// <para>
+/// 时间与 id 都是注入的（`clock` / `idFactory`）：「退出 120 秒后回收」这条如果不注入时钟，
+/// 测试就只能 `Thread.Sleep(120_000)` 或者干脆不测 —— 那种测试最后一定被删掉。
+/// </para>
+/// </remarks>
+public sealed class PtySessionRegistry
+{
+    /// <summary>与 TS `MAX_ACTIVE_SESSIONS` 同值。</summary>
+    public const int MaxActiveSessions = 32;
+
+    /// <summary>与 TS `EXITED_SESSION_RETENTION_MS` 同值：退出的会话留 2 分钟供回读。</summary>
+    public const long ExitedSessionRetentionMs = 120_000;
+
+    /// <summary>与 TS `MIN_COLS` / `MIN_ROWS` 同值。</summary>
+    public const int MinCols = 20;
+
+    public const int MinRows = 5;
+
+    private readonly Dictionary<string, PtySession> _sessions = new(StringComparer.Ordinal);
+    private readonly Func<long> _clock;
+    private readonly Func<string> _idFactory;
+
+    public PtySessionRegistry(Func<long>? clock = null, Func<string>? idFactory = null)
+    {
+        _clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        _idFactory = idFactory ?? (() => $"term-{Guid.NewGuid():D}");
+    }
+
+    public int Count => _sessions.Count;
+
+    /// <summary>还在跑的会话数（配额判据；退出的不占额）。</summary>
+    public int ActiveCount
+    {
+        get
+        {
+            var active = 0;
+            foreach (var session in _sessions.Values)
+            {
+                if (session.IsRunning) active += 1;
+            }
+
+            return active;
+        }
+    }
+
+    public IReadOnlyCollection<PtySession> Sessions => _sessions.Values;
+
+    /// <summary>
+    /// 建一个会话。配额满时返回 null 并把原因写进 <paramref name="error"/>，
+    /// 与 TS 侧「返回 `{ error }` 而不是抛」一致 —— 调用方要把它变成一条给用户看的话。
+    /// </summary>
+    public PtySession? TryCreate(PtySessionSpec spec, out string? error)
+    {
+        PruneExpiredExited();
+
+        if (ActiveCount >= MaxActiveSessions)
+        {
+            error = $"Terminal session quota exceeded ({MaxActiveSessions} active sessions).";
+            return null;
+        }
+
+        var normalized = spec with
+        {
+            Shell = spec.Shell ?? string.Empty,
+            Cwd = spec.Cwd ?? string.Empty,
+            Cols = Math.Max(MinCols, spec.Cols),
+            Rows = Math.Max(MinRows, spec.Rows),
+            Title = string.IsNullOrWhiteSpace(spec.Title) ? DeriveTitle(spec.Shell) : spec.Title.Trim(),
+            Command = string.IsNullOrWhiteSpace(spec.Command) ? null : spec.Command.Trim(),
+        };
+
+        var session = new PtySession(_idFactory(), normalized, _clock());
+        _sessions[session.Id] = session;
+        error = null;
+        return session;
+    }
+
+    public bool TryGet(string id, out PtySession session) => _sessions.TryGetValue(id, out session!);
+
+    /// <summary>
+    /// 追加输出。会话不存在时返回 null（迟到的 pty 输出不许把已回收的会话复活）。
+    /// </summary>
+    public PtyOutputChunk? AppendOutput(string id, ReadOnlySpan<byte> data)
+    {
+        if (!_sessions.TryGetValue(id, out var session)) return null;
+        return session.Output.Append(data);
+    }
+
+    /// <summary>
+    /// 读「上次读过之后」的新输出，并把游标推到当前 seq。
+    /// 会话不存在返回 null；没有新输出返回空列表（空是合法答案，不是错误）。
+    /// </summary>
+    public List<PtyOutputChunk>? ReadFresh(string id)
+    {
+        PruneExpiredExited();
+        if (!_sessions.TryGetValue(id, out var session)) return null;
+
+        var fresh = session.Output.ChunksAfter(session.LastReadSeq);
+
+        // 游标推到「已分配的最高 seq」，不是「最后一片的 seq」—— 否则缓冲把中间若干片丢掉时，
+        // 游标会停在被丢掉的区间里，下一次读会把已经读过的分片再给一遍。
+        session.LastReadSeq = session.Output.NextSeq;
+        return fresh;
+    }
+
+    /// <summary>整段缓冲副本（`terminal:list` 的 `includeBuffer`）。</summary>
+    public List<PtyOutputChunk>? Snapshot(string id)
+        => _sessions.TryGetValue(id, out var session) ? session.Output.Snapshot() : null;
+
+    public bool MarkExited(string id, int exitCode)
+    {
+        if (!_sessions.TryGetValue(id, out var session)) return false;
+        session.ExitCode = exitCode;
+        session.ExitedAt = _clock();
+        return true;
+    }
+
+    public bool Remove(string id) => _sessions.Remove(id);
+
+    /// <summary>
+    /// 回收退出超过 <see cref="ExitedSessionRetentionMs"/> 的会话；返回回收条数。
+    /// </summary>
+    public int PruneExpiredExited()
+    {
+        var now = _clock();
+        List<string>? expired = null;
+        foreach (var session in _sessions.Values)
+        {
+            if (session.ExitedAt is { } exitedAt && now - exitedAt > ExitedSessionRetentionMs)
+            {
+                (expired ??= new List<string>()).Add(session.Id);
+            }
+        }
+
+        if (expired is null) return 0;
+        foreach (var id in expired) _sessions.Remove(id);
+        return expired.Count;
+    }
+
+    private static string DeriveTitle(string? shell)
+    {
+        if (string.IsNullOrWhiteSpace(shell)) return string.Empty;
+        var trimmed = shell.Trim();
+        var cut = trimmed.LastIndexOfAny(new[] { '\\', '/' });
+        return cut >= 0 && cut + 1 < trimmed.Length ? trimmed[(cut + 1)..] : trimmed;
+    }
+}

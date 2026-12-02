@@ -101,6 +101,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.ExtensionPrompt
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.FileReadWindowRegressionTests", "WishfulClaw.FileReadWindowRegressionTests\WishfulClaw.FileReadWindowRegressionTests.csproj", "{D6567E3A-BF5E-4F14-AE12-AAA0B42E467E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.TerminalPtyRegistryRegressionTests", "WishfulClaw.TerminalPtyRegistryRegressionTests\WishfulClaw.TerminalPtyRegistryRegressionTests.csproj", "{272B31E3-002D-4192-A849-1F3A7F19065E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -699,6 +701,18 @@ Global
 		{D6567E3A-BF5E-4F14-AE12-AAA0B42E467E}.Release|x64.Build.0 = Release|Any CPU
 		{D6567E3A-BF5E-4F14-AE12-AAA0B42E467E}.Release|x86.ActiveCfg = Release|Any CPU
 		{D6567E3A-BF5E-4F14-AE12-AAA0B42E467E}.Release|x86.Build.0 = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|x64.Build.0 = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Debug|x86.Build.0 = Debug|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x64.ActiveCfg = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x64.Build.0 = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x86.ActiveCfg = Release|Any CPU
+		{272B31E3-002D-4192-A849-1F3A7F19065E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -932,10 +932,25 @@ Delete "$INSTDIR\sidecar\dsh-loader.mjs"
   ${EndIf}
 SectionEnd
 
+; T-561: 只有在「那个目录真的还在」时才沿用历史安装路径。
+;
+; 原来只要注册表里有值就照搬 —— 用户手动删掉安装目录再重装，会被「送回」一个
+; 不存在的路径；探针装到 %TEMP%\… 再把沙箱删掉，就是同一个形态（见 T-561 单据）。
+; 现在两条判据任一成立才沿用，否则保留 .onInit 刚算出来的默认路径：
+;   ① 目录里有 uninstall.exe —— 安装器每次都会写它，且与主 exe 名无关，
+;      T-252 改过 exe 名，用 exe 名做判据会误判成「不是我们的目录」；
+;   ② 目录存在且非空（"$4\*.*" 命中）—— 覆盖「uninstall.exe 被误删但安装还在」，
+;      升级安装必须走到这一条，不能因为一个文件缺失就换目录。
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  StrCmp $4 "" +2 0
+  StrCmp $4 "" RestorePreviousInstallLocation_done
+  IfFileExists "$4\uninstall.exe" RestorePreviousInstallLocation_keep
+  IfFileExists "$4\*.*" RestorePreviousInstallLocation_keep
+  ; 目录已经不在：不覆盖 $INSTDIR，落回默认路径
+  Goto RestorePreviousInstallLocation_done
+  RestorePreviousInstallLocation_keep:
     StrCpy $INSTDIR $4
+  RestorePreviousInstallLocation_done:
 FunctionEnd
 
 Function Skip

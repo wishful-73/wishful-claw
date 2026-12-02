@@ -39,7 +39,7 @@ use crate::bridge::{mp_to_json, AppState};
 
 pub use config::Store;
 pub use index::Index;
-pub use window::toggle_from_shortcut;
+pub use window::{toggle_from_shortcut, toggle_from_shortcut_at};
 
 /// 处理全部 `launcher:*`。返回 `None` 表示不归本模块管。
 ///

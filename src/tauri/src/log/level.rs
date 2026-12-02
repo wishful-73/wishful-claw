@@ -69,8 +69,8 @@ impl Level {
 /// 2026-12-02 新电脑实测正是如此（设置仅错误，日志里仍是成片 `[INFO]`）。
 ///
 /// 原先 `Info` 的理由是「降到 error 会让启动日志消失」—— 那个担心不成立：
-/// 壳自身日志走 `log_from` / `append`，本来就不经过这里（见 `log.rs:145`），
-/// 受影响的只有渲染层与 sidecar 转发这类经 `log_at` 的通道。
+/// 壳自身日志走 `log_from` / `append`，本来不受这里管。
+/// T-557 之后壳自身也经这里过滤了，这个默认值才真正管住整个日志文件。
 pub(super) static MIN_LEVEL: AtomicU8 = AtomicU8::new(Level::Error as u8);
 
 /// 环境变量钉住的等级。钉住之后设置页的改动不生效（与 Electron
@@ -160,9 +160,14 @@ pub fn apply_level_for_build(data_dir: &Path, dev_all: bool) -> Level {
 
 /// 带等级的写入：低于 `min_level` 的直接丢。返回是否真的写盘（给测试用）。
 ///
-/// 只给**渲染层**用。壳自身来源（`main` / `worker` / `bridge` / `crash` …）走
-/// `log::log_from`，永不过滤 —— 那是诊断骨架，被静音就等于下次出问题零数据
-/// （Electron 侧 `writeDiagnosticLog` 为同一类坑吃过一次亏，S-247）。
+/// ## T-557：壳自身也走这里
+///
+/// 原本只给渲染层用，壳自身来源（`main` / `worker` / `bridge` / `crash` …）走
+/// `log::log_from` 无条件落盘 —— 「诊断骨架不能静音」。结果是设置页的「仅错误」
+/// 只对渲染层和 sidecar 转发生效，启动那几十条 `INFO` 照旧全写（2026-12-02 实测）。
+///
+/// 现在 `log_from` 先按 `classify` 判等级再进来：健康启动流是 `INFO`（被过滤），
+/// 失败分支升 `ERROR`（永远保留）。静音风险由「判据宁多不漏」承担。
 pub fn log_at(level_name: &str, source: &str, message: &str) -> bool {
     let level = Level::parse(level_name).unwrap_or(Level::Info);
     if (level as u8) > (min_level() as u8) {

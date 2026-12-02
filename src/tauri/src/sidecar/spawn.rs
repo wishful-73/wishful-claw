@@ -283,7 +283,8 @@ pub(super) fn spawn_stderr_pump(mut stderr: tokio::process::ChildStderr) {
                     }
                 }
                 Err(error) => {
-                    // 这条路断了就没有 sidecar 的任何输出了，属于壳自身诊断：永不过滤。
+                    // 这条路断了就没有 sidecar 的任何输出了。消息含「失败」，
+                    // 会被 `log_from` 判成 `ERROR` 而永远落盘（T-557）。
                     log_line(&format!("[sidecar] stderr 读取失败: {error}"));
                     break;
                 }

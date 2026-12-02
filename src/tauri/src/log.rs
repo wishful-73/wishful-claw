@@ -10,7 +10,7 @@
 //! 格式刻意与 Electron 的 `logger.ts` 一致：
 //!
 //! ```text
-//! [2026-11-04T09:35:12.345Z] [INFO] [main] memory role=renderer pid=14692 ws=234.7MB
+//! [2026-12-02 14:35:12.345] [INFO] [main] memory role=renderer pid=14692 ws=234.7MB
 //! ```
 //!
 //! 一致的目的是**能直接 grep 同一份时间线**，而不是看着两套格式手工对。
@@ -87,6 +87,7 @@ pub fn file_stamp() -> String {
 }
 
 mod level;
+pub(crate) mod classify;
 
 // 等级相关整体在 `log/level.rs`（T-381）。在这里 re-export，调用方路径保持
 // `crate::log::log_at` / `crate::log::Level`，不用知道拆分细节。
@@ -114,7 +115,7 @@ pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {
     out
 }
 
-/// 落盘。**不做过滤** —— 过滤在 `level::log_at` 里；壳自身走 `log_from`，永不过滤。
+/// 落盘。**不做过滤** —— 过滤统一在 `level::log_at` 里（T-557 之后壳自身也过它）。
 pub(super) fn append(level: &str, source: &str, message: &str) {
     let Some(path) = today_file() else { return };
     let line = format!("[{}] [{}] [{}] {}\n", timestamp(), level, source, message);
@@ -125,21 +126,26 @@ pub(super) fn append(level: &str, source: &str, message: &str) {
     }
 }
 
-/// 普通日志：stdout + 文件。
+/// 普通日志：stdout + 文件（文件受 `logLevel` 约束）。
 ///
 /// 替代原来的 `worker::log_line`（那个只打 stdout）。保留 stdout 是因为
-/// `npm run dev:tauri` 的终端里要能实时看到启动过程。
+/// `npm run dev:tauri` 的终端里要能实时看到启动过程 —— **stdout 不受级别约束**，
+/// 设置页管的是「写进日志文件多少」，不是「终端里能看多少」。
 ///
 /// `source` 进方括号做区分（`main` / `worker` / `bridge`），与 Electron 日志的
 /// `[main]` / `[renderer]` 分栏同义 —— 混在一个文件里时不带来源等于没法看。
+///
+/// ## T-557：不再无条件落盘
+///
+/// 原先是 `append("INFO", …)` —— 设置页写着「仅错误」，启动那几十条 INFO 照样全部
+/// 落盘（2026-12-02 装机实测 4.3 KB 全是 INFO）。当时按 T-381「壳自身日志永不过滤」
+/// 一刀切，代价是那个设置对**大部分日志**根本不成立。
+///
+/// 现在按 [`classify`] 给消息判个等级再交给 `log_at`：健康启动流是 `INFO`（被过滤），
+/// 失败分支（`托盘创建失败` / `worker 启动失败` / `panic` …）升 `ERROR`（永远保留）。
 pub fn log_from(source: &str, message: &str) {
-    if source == "main" {
-        println!("[shell] {message}");
-    } else {
-        println!("[shell][{source}] {message}");
-    }
-    let _ = std::io::stdout().flush();
-    append("INFO", source, message);
+    print_stdout(source, message);
+    let _ = level::log_at(classify::level_name(classify::classify_message(message)), source, message);
 }
 
 /// 不带来源的便捷入口，等价于 `log_from("main", …)`。
@@ -150,7 +156,7 @@ pub fn log_line(message: &str) {
 /// 受 `logLevel` 约束的诊断日志：stdout + 文件，**但低于级别时两边都不写**。
 ///
 /// 与 [`log_from`] 的唯一差别就是这一道过滤。新增它是为了 sidecar stderr 转发（T-552）：
-/// 被托管子进程的普通输出（插件出口 4xx 之类）不该享受「壳自身日志永不过滤」的豁免，
+/// 被托管子进程的普通输出（插件出口 4xx 之类）不该享受任何豁免，
 /// 否则设置页的「仅错误」形同虚设、真错误被噪音淹没。
 ///
 /// `source` 的 stdout 形状与 [`log_from`] 完全一致，方便沿用 `[shell][worker]` 的 grep 习惯。
@@ -159,13 +165,18 @@ pub fn log_filtered(level_name: &str, source: &str, message: &str) -> bool {
     if !level::log_at(level_name, source, message) {
         return false;
     }
+    print_stdout(source, message);
+    true
+}
+
+/// 终端输出。**不受** `logLevel` 约束 —— 设置页管的是日志文件。
+fn print_stdout(source: &str, message: &str) {
     if source == "main" {
         println!("[shell] {message}");
     } else {
         println!("[shell][{source}] {message}");
     }
     let _ = std::io::stdout().flush();
-    true
 }
 
 /// 记录一个「未登记 channel」。
@@ -198,8 +209,8 @@ pub fn log_unhandled_channel(channel: &str, attempted_method: &str) {
         .map(|mut seen| seen.insert(channel.to_string()))
         .unwrap_or(true); // 锁中毒时按首次处理，宁可多记一条也不静默丢失
     if first_time {
-        append(
-            "WARN",
+        let _ = level::log_at(
+            "warn",
             "bridge",
             &format!("未登记 channel `{channel}`，兜底转发为 `{attempted_method}`（后续同名校不再记录）"),
         );
@@ -255,12 +266,18 @@ static SEEN_CHANNELS: std::sync::LazyLock<std::sync::Mutex<std::collections::Has
 /// 排查时零数据，而且**不报错、不崩、界面正常**，属于最难发现的失效。
 ///
 /// 约束：调用方必须保证**低频**（当前只有 5 分钟一次的内存采样用它）。
+///
+/// ## T-557：不再绕过级别
+///
+/// 原先无条件 `append("INFO", …)`，为的是「遥测不能因设置而丢数据」。代价是
+/// 「仅错误」下仍然出现成片的 `INFO` —— 老大 2026-12-02 明确要求：设置写什么就
+/// 只写什么。采样本身照常进行（在内存里），只是**不再违背用户意愿落盘**。
 pub fn write_diagnostic_log(data_dir: &Path, message: &str) {
     // 允许在 `init` 之前被调用：那时 LOG_DIR 还空着，就地补建一次。
     if LOG_DIR.get().is_none() {
         init(data_dir);
     }
-    append("INFO", "main", message);
+    let _ = level::log_at(classify::level_name(classify::classify_message(message)), "main", message);
 }
 
 // ─────────────────── 日志文件管理（设置 → 日志页，T-004）───────────────────

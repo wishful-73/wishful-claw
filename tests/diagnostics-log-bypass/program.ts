@@ -1,23 +1,25 @@
 /*
- * 诊断日志必须绕过 logLevel 过滤（回归）。
+ * 日志级别必须管住**每一条**落盘路径（回归）。
  *
- * 钉死的是一个真实发生过、且**失效时毫无征兆**的 bug：
+ * 文件名是历史遗留（T-557 之前它叫「诊断日志必须绕过 logLevel 过滤」），
+ * 现在钉的是**反过来**的契约。
  *
- *   S-247 的 `memory-monitor` 用 `logInfo` 落内存采样。用户把 `logLevel` 设成
- *   `warn`（默认值还是 `error`）之后，`logInfo` 全部被 `writeLog` 的优先级判断
- *   吞掉 —— 监控在正常跑、采样在正常采、**日志里零条记录**。当时连续 4 小时
- *   没有任何内存数据，而界面上一切正常，没有任何报错。
+ * ## 两次都是同一种失效
  *
- * 这类 bug 的代价在于「排查时才发现没数据」，而那时现场已经过去了。所以这里
- * 断言的不是「数字对不对」，而是**两个级别的写盘行为差异**：
+ *   - S-247：`memory-monitor` 用 `logInfo` 落采样，用户把 `logLevel` 调成 `warn`
+ *     后连续 4 小时零采样。当时的药方是给采样开一个「绕过过滤的逃生舱」。
+ *   - T-557：逃生舱 + T-381 的「壳自身日志永不过滤」一起，让设置页写了「仅错误」
+ *     却仍然落盘成片 `[INFO]`（2026-12-02 装机实测 4.3 KB 全是 INFO）—— 用户
+ *     看到的是「这个设置没用」。
  *
- *   ① 普通 `logInfo` 在 minLevel=warn 时**不写**（现状契约，不能顺手改掉）；
- *   ② `writeDiagnosticLog` 在同一个 minLevel 下**必须写**（本次修复的目标）；
+ * 2026-12-02 定了口径：**设置写什么就只写什么**。采样照常采集（在内存里），
+ * 只是不再违背用户意愿落盘。
+ *
+ * 这里钉三条：
+ *
+ *   ① `logInfo` 在 minLevel 之上时不写（现状契约）；
+ *   ② `writeDiagnosticLog` **同样**受过滤 —— 不再开小灶；
  *   ③ `logError` / `logWarn` 仍然照写（修复不能误伤原有行为）。
- *
- * 另外钉一条防滥用约束：`writeDiagnosticLog` 是**故意**绕过过滤的逃生舱，如果
- * 有人拿它当普通日志用，`logLevel` 这个设置就名存实亡了。这个测试文件里同时
- * 记录了它的适用边界（低频遥测），后续如果出现高频调用点，应在这里加断言拦。
  */
 
 import assert from 'node:assert/strict'
@@ -70,9 +72,9 @@ try {
   setLogMinLevel('warn')
   check('minLevel 生效为 warn', getLogMinLevel() === 'warn')
 
-  const commonMarker = `diag-bypass-${Date.now()}`
+  const commonMarker = `diag-level-${Date.now()}`
 
-  // ① 普通 info 必须被吞掉 —— 这是现状契约，也是这个 bug 的成因
+  // ① 普通 info 必须被吞掉
   logInfo('main', `${commonMarker} ordinary-info`)
   check('minLevel=warn 时 logInfo 不写盘', countOccurrences(readLog(), `${commonMarker} ordinary-info`) === 0)
 
@@ -83,23 +85,33 @@ try {
   check('minLevel=warn 时 logWarn 照写', countOccurrences(afterOrdinary, `${commonMarker} ordinary-warn`) === 1)
   check('minLevel=warn 时 logError 照写', countOccurrences(afterOrdinary, `${commonMarker} ordinary-error`) === 1)
 
-  // ② 本次修复的核心断言
-  writeDiagnosticLog('main', `${commonMarker} diagnostic-sample`)
+  // ② 采样不再开小灶
+  writeDiagnosticLog('main', `${commonMarker} diagnostic-at-warn`)
   check(
-    'minLevel=warn 时 writeDiagnosticLog 必须落盘',
-    countOccurrences(readLog(), `${commonMarker} diagnostic-sample`) === 1
+    'minLevel=warn 时 writeDiagnosticLog 不写盘',
+    countOccurrences(readLog(), `${commonMarker} diagnostic-at-warn`) === 0
   )
 
-  // ── 换到最严格的 error，逃生舱仍要通 ──
+  // ── 最严格的 error：错误照写，info 类全不写 ──
   setLogMinLevel('error')
   writeDiagnosticLog('main', `${commonMarker} diagnostic-at-error`)
+  logInfo('main', `${commonMarker} info-at-error`)
   const atError = readLog()
   check(
-    'minLevel=error 时 writeDiagnosticLog 仍然落盘',
-    countOccurrences(atError, `${commonMarker} diagnostic-at-error`) === 1
+    'minLevel=error 时 writeDiagnosticLog 不写盘',
+    countOccurrences(atError, `${commonMarker} diagnostic-at-error`) === 0
   )
-  logInfo('main', `${commonMarker} info-at-error`)
-  check('minLevel=error 时 logInfo 依旧不写盘', countOccurrences(readLog(), `${commonMarker} info-at-error`) === 0)
+  check('minLevel=error 时 logInfo 依旧不写盘', countOccurrences(atError, `${commonMarker} info-at-error`) === 0)
+  logError('main', `${commonMarker} error-at-error`)
+  check('minLevel=error 时 logError 照写', countOccurrences(readLog(), `${commonMarker} error-at-error`) === 1)
+
+  // ── 调回 info：采样恢复落盘（证明是「受控」而不是「禁用」）──
+  setLogMinLevel('info')
+  writeDiagnosticLog('main', `${commonMarker} diagnostic-sample`)
+  check(
+    'minLevel=info 时 writeDiagnosticLog 落盘',
+    countOccurrences(readLog(), `${commonMarker} diagnostic-sample`) === 1
+  )
 
   // ── 格式契约：落盘行必须能被人和脚本解析 ──
   // 采样行的解析依赖 `memory role=... pid=... ws=...` 这种固定形状；

@@ -18,6 +18,7 @@
 //! 宁可多记，不可漏记：升级只会多出一行，降级会直接丢掉排查线索。T-545 排查
 //! 走了整整一天，就是因为真错误被 404 淹着看不见。
 
+use crate::log::classify::{level_name as shared_level_name, looks_like_error, looks_like_warn};
 use crate::log::Level;
 
 /// 给一行 stderr 判等级。
@@ -47,64 +48,15 @@ fn egress_status(line: &str) -> Option<u16> {
     digits.parse().ok()
 }
 
-/// 像错误的行：宁多不漏。
-fn looks_like_error(line: &str) -> bool {
-    const NEEDLES: [&str; 8] = [
-        "错误",
-        "Error",
-        "ERROR",
-        "error",
-        "exception",
-        "Exception",
-        "panic",
-        "ERR_",
-    ];
-    if NEEDLES.iter().any(|needle| line.contains(needle)) {
-        return true;
-    }
-    if mentions_failure(line) {
-        return true;
-    }
-    // `TypeError:` / `RangeError:` 这类在 JS 栈里很常见，上面已被 `error` 覆盖。
-    line.contains(" at ")
-}
-
-/// 行里提到「失败」，且**不是** `失败 0` 这种统计尾巴。
+/// 像错误的文本：宁多不漏。判据已抽到 `log/classify.rs`（T-557），与壳自身共用。
 ///
-/// 现场原句：`[extension] dshmarket 补丁行：1 条（启动 0 / 失败 0）` —— 这是一次
-/// **正常**装配的结果，原来被 `contains("失败")` 一律升成 ERROR，于是「仅错误」下
-/// 冒出一条看着像事故的 ERROR，比 404 还误导人。计数为 0 就说明没失败。
-fn mentions_failure(line: &str) -> bool {
-    let mut rest = line;
-    while let Some(idx) = rest.find("失败") {
-        let after = rest[idx + "失败".len()..].trim_start();
-        let after = after
-            .trim_start_matches(|c: char| c == ':' || c == '：' || c == '=')
-            .trim_start();
-        // `失败 0` / `失败: 0` / `失败=0`：统计尾巴，跳过这次命中接着找
-        if after.starts_with('0') && !after[1..].starts_with(|c: char| c.is_ascii_digit()) {
-            rest = after;
-            continue;
-        }
-        return true;
-    }
-    false
-}
+/// 行内提到「失败」时还要排除 `失败 0` 这类统计尾巴，那个细节也在共享模块里。
+/// 见 [`crate::log::classify::looks_like_error`]。
+///
 
-/// 像警告的行。
-fn looks_like_warn(line: &str) -> bool {
-    line.contains("警告") || line.contains("WARN") || line.contains("warn")
-}
-
-/// 给一行等级取落盘用的名字（与 `log/level.rs::Level::as_config_str` 同义，
-/// 那边是私有方法，这里只映射我们要用到的三种）。
+/// 给一行等级取落盘用的名字。映射与 `log/classify.rs::level_name` 同一份。
 pub(super) fn level_name(level: Level) -> &'static str {
-    match level {
-        Level::Error => "error",
-        Level::Warn => "warn",
-        Level::Info => "info",
-        Level::Debug => "debug",
-    }
+    shared_level_name(level)
 }
 
 #[cfg(test)]

@@ -153,6 +153,17 @@ pub fn log_line(message: &str) {
     log_from("main", message);
 }
 
+/// 明确知道是**正常信息**的日志：不经过关键词判级，直接按 `INFO` 走（仍受 `logLevel`）。
+///
+/// 关键词法对机器输出（sidecar stderr）很准，对人写的自然语言会误伤：
+/// `崩溃取证已就绪` / `+120s 内未崩溃` / `失败 30 分钟退避` 都带错误词却是正常结果。
+/// 这几处调用点知道自己说的是什么，就别让它被猜错 —— 也不会因为这句话里有个「崩溃」
+/// 就冒充一条 ERROR。「仅错误」下它照样被过滤。
+pub fn log_info(source: &str, message: &str) {
+    print_stdout(source, message);
+    let _ = level::log_at("info", source, message);
+}
+
 /// 受 `logLevel` 约束的诊断日志：stdout + 文件，**但低于级别时两边都不写**。
 ///
 /// 与 [`log_from`] 的唯一差别就是这一道过滤。新增它是为了 sidecar stderr 转发（T-552）：

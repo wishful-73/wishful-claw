@@ -23,6 +23,16 @@ use crate::log::Level;
 
 /// 给一行 stderr 判等级。
 pub(super) fn classify(line: &str) -> Level {
+    // 显式标记优先：sidecar 自己已经判过级（T-557）。
+    // 现状：插件出口的**首次**失败会把 `[ERROR]` 写进行首，而它同时含 `→ 404`，
+    // 若不先看标记，下面 `egress_status` 会把它降回 `INFO` —— 默认「仅错误」下
+    // 就变成「市场卡在加载、日志一片空白」。
+    if line.contains("[ERROR]") {
+        return Level::Error;
+    }
+    if line.contains("[WARN]") {
+        return Level::Warn;
+    }
     // 插件出口是唯一能**精确**判定的类别：状态码在行里。
     if let Some(status) = egress_status(line) {
         return if status >= 500 { Level::Error } else { Level::Info };
@@ -130,6 +140,20 @@ mod tests {
         assert_eq!(
             classify("[extension] 补丁行：2 条（启动 1 / 失败 1）"),
             Level::Error
+        );
+    }
+
+    #[test]
+    fn explicit_error_marker_wins_over_egress_status() {
+        // T-557 现场：市场卡在「正在加载插件目录」，默认「仅错误」下日志完全空白。
+        // sidecar 对失败路由的首次命中标了 [ERROR]，不能被 `→ 404` 降回去。
+        assert_eq!(
+            classify("[extension] [ERROR] 插件出口 GET /dsh-market/installed → 404"),
+            Level::Error
+        );
+        assert_eq!(
+            classify("[extension] 插件出口 GET /dsh-market/installed → 404"),
+            Level::Info
         );
     }
 

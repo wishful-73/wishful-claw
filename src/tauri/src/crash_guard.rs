@@ -193,7 +193,7 @@ pub fn init(data_dir: &Path) {
     install_panic_hook();
     install_seh_filter();
 
-    crate::log::log_from(
+    crate::log::log_info(
         "crash",
         "崩溃取证已就绪：panic hook + SEH filter，现场写 crash/crash-live.txt",
     );

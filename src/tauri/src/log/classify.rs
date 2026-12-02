@@ -25,6 +25,9 @@ use super::Level;
 /// 走同一套关键词。区别只在 `sidecar::stderr_level` 会先试 egress 状态码（那边有
 /// 「插件出口 … → 404」这种可精确判定的形状），壳自身没有。
 pub(crate) fn classify_message(message: &str) -> Level {
+    if is_status_line(message) {
+        return Level::Info;
+    }
     if looks_like_error(message) {
         return Level::Error;
     }
@@ -32,6 +35,45 @@ pub(crate) fn classify_message(message: &str) -> Level {
         return Level::Warn;
     }
     Level::Info
+}
+
+/// 完成态 / 参数说明行：带错误词但是**正常**的（T-557 现场实测）。
+///
+/// 两条都是误升级：
+///
+/// - `崩溃取证已就绪：panic hook + SEH filter` —— 说的是取证机制装好了，
+///   含 `崩溃` / `panic`；
+/// - `调度器已安装：… 失败 30 分钟退避` —— `失败 30 分钟` 是重试策略参数，
+///   说的是「失败后退避 30 分钟」，不是「失败了 30 分钟」。
+///
+/// 只看**第一个冒号之前**的短语：那是主句，冒号后面是详情/参数。主句已经说完
+/// 「装好了 / 起好了」，后面再出现错误词也稀缺。混合句（`已启动，但 XX 失败`）
+/// 会被当 INFO —— 这是关键词法无法回避的代价，换来的是一栏不含假阳性。
+fn is_status_line(message: &str) -> bool {
+    const DONE: [&str; 8] = [
+        "已就绪",
+        "已安装",
+        "已创建",
+        "已启动",
+        "已连接",
+        "已注册",
+        "已启用",
+        "已生效",
+    ];
+    let head = message
+        .split(['：', ':'])
+        .next()
+        .unwrap_or(message);
+    // 主句自己就带「失败 / 错误 / 异常」的，不进白名单（`日志已就绪，但 XX 启动失败`）。
+    let head_is_clean = ["失败", "错误", "异常", "中止"]
+        .iter()
+        .all(|bad| !head.contains(bad));
+    if head_is_clean && DONE.iter().any(|done| head.contains(done)) {
+        return true;
+    }
+    // 「日志等级：Error（读自设置或默认值）」—— 等级名本身带 Error，
+    // 但它只是一句配置回显，不是事故。
+    message.starts_with("日志等级")
 }
 
 /// 像错误的文本：宁多不漏。
@@ -163,5 +205,27 @@ mod tests {
         assert_eq!(level_name(Level::Warn), "warn");
         assert_eq!(level_name(Level::Info), "info");
         assert_eq!(level_name(Level::Debug), "debug");
+    }
+
+    #[test]
+    fn completion_lines_are_not_errors() {
+        // 2026-12-02 L2 现场：这三条在「仅错误」下被误升级，ERROR 栏全是正常信息。
+        assert_eq!(
+            classify_message("崩溃取证已就绪：panic hook + SEH filter，现场写 crash/crash-live.txt"),
+            Level::Info
+        );
+        assert_eq!(
+            classify_message(
+                "调度器已安装：北京 08:00 后错开触发，首跳立即判，失败 30 分钟退避（当日最多 8 次）"
+            ),
+            Level::Info
+        );
+        assert_eq!(
+            classify_message("日志等级：Error（读自设置或默认值）"),
+            Level::Info
+        );
+        // 完成态不能把真失败一起吞了。
+        assert_eq!(classify_message("托盘创建失败: 句柄无效"), Level::Error);
+        assert_eq!(classify_message("日志已就绪，但 sidecar 启动失败: 拒绝访问"), Level::Error);
     }
 }

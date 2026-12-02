@@ -4,6 +4,13 @@
 
 ## 2026-12-02
 
+- **18:3x 文档欠账：`docs/manual-verification.md` 按它自己写的口径拆开**（iter-14 §七 / iter-15 计划第 69 行挂着的那条）。
+  - **触发线是文档自己定的**：第 65 行写「单节 > 40 条或文件 > 120 行就按平台拆」。当时 56 条 / 172 行，两条线都过。收尾那天没拆是怕带出链接锚点，现在拆成本已经最低。
+  - **拆法**：条目明细（A~H）整段搬进 `manual-verification/windows.md`（100 行），主文件只留状态总览、图例、口径、维护规则和平台索引（82 行）。mac / linux 仍是「未移植」一行字，**没有为了凑三个文件去建两个空文件** —— 拆分依据是条目数，不是对称。
+  - **拆的过程里顺手对出两处旧账**：总览表 G 节写 5 条、实际 4 条；H 节写 12 条、实际 13 条（T-543 开始菜单那条是后补的，没回头改表）；人眼合计因此从 44 更正为 **43**。总数 56 一直是对的。所以新规则写成「加条目时同一次提交里改两处」，并在总览表头写了「条数必须与明细逐节对得上」。
+  - **自证方式**：拿 `git show HEAD:` 的旧文件做集合比对，56 条**逐字一致**、顺序无关，零丢失零改写。`ci:checks` **132/132**。
+  - **引用跟着改**：`plans/t3-iter-15/plan.md` 里两处「`docs/manual-verification.md` H 节」改指 `manual-verification/windows.md`，否则按图索骥的人会翻到一个没有 H 节的文件。`AGENTS.md:484` 只提路径不指节，继续保持有效。
+
 - **19:0x T-547 施工（P0 交付链）：`installer.nsi` 从「渲染产物」还原成真模板**。三条修法选了**模板化**——相对化靠「makensis 的 cwd 固定」这个由别人给的前提；把文件移出仓库则丢掉门禁的比对对象。
   - **改了什么**：安装段 51 条 `File /a` + 9 行 `CreateDirectory` → `{{#each resources}}` / `{{#each resources_dirs}}`；卸载段 51 条 `Delete` → 同一个循环；三个 `!define`（`INSTALLERICON` / `MAINBINARYSRCPATH` / `ADDITIONALPLUGINSPATH`）→ handlebars 占位；语言 `!include` → `${__FILEDIR__}\SimpChinese.nsh`。`!define VERSION` **故意留字面量**——它是 T-310 版本号判据的锚点。
   - **新增 `scripts/render-nsis-template.mjs`**：`--nsis-only` 绕过 tauri，必须自己渲染，否则 makensis 不认识 `{{#each}}`。只实现用到的 handlebars 子集，空值/未知语法**直接抛错**（静默留字面量会以「安装器少装文件」的形式在用户机器上出现）。上下文变量名照抄 tauri-cli 内嵌的默认模板（从 `cli.win32-x64-msvc.node` 里提取）。

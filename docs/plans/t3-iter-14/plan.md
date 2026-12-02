@@ -170,5 +170,5 @@
 | 技术欠账：3 条 C# 回归红 | 不清也不影响 `ci:checks`（本就不进）；清要先定「断言改成什么才算对」 | 与 T-538 / T-537 / T-541 一起结 |
 | 技术欠账：`ImageVisionMemory.cs` 反射式 `JsonSerializer` | AOT 下 IL2026 / IL3050 隐患 | 改源生成上下文 |
 | 技术欠账：`clean::target` 偶被跳过 | 不影响产物 | 需要时手动 `npm run clean::target` |
-| 文档：`docs/manual-verification.md` 拆分 | 收尾期间条目涨到 56 条 / 163 行，超了它自己写的 40 条 / 120 行触发线；收尾不动结构 | 按平台拆成 `manual-verification/windows.md` / `/macos.md` / `/linux.md`，本文件只留状态总览 |
+| 文档：`docs/manual-verification.md` 拆分 | 收尾期间条目涨到 56 条 / 163 行，超了它自己写的 40 条 / 120 行触发线；收尾不动结构 | ✅ 2026-12-02 已拆（下一轮首项）：`manual-verification/windows.md` 拿明细，主文件只留状态总览与填表规则 |
 

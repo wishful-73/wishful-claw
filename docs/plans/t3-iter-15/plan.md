@@ -85,7 +85,7 @@
 |---|---|---|
 | 0 | **探针**：worker 里起一个**独立的** MiniPty 会话，不碰现有终端。只量三件事（敲键往返、PSReadLine/历史/Ctrl+C 语义、打包增量），并把「怎么跑」做成一条可重复命令 | ✅ **已落地 2026-12-02**（未碰 worker：探针独立成工程，避免污染基准）—— 三项全过，见 [`design/terminal-dual-track-probe.md`](design/terminal-dual-track-probe.md)。带出两条硬事实：in-box 下换库**不会**变快（P50 16.1 vs 17.5 ms），AOT 增量 **≈ 0** 且无原生文件 |
 | 1 | **后端接口抽层**：把「终端会话」抽成后端契约，node-pty 原样搬进旧实现（行为零变化），MiniPty 空实现先接上 | ✅ **已落地 2026-12-02** —— `src/host/terminal/terminal-backend.ts`。接触面比预想窄得多：只有 `spawn/write/resize/kill/onData/onExit` 六项，无一处依赖 `pty.pid`。三个为 RPC 后端留的口写在文件头（`spawn` 是 async、写类方法保持同步、退订返回函数）。验证：`typecheck:node` 绿；sidecar 打包 **665 → 666 模块 / 8175.8 → 8177.1 KB**（只多出新文件本身，node-pty 仍在外置集）；`ci:checks` 132/132 |
-| 2 | **MiniPty 后端实例化**（in-box ConPTY，不引额外原生二进制）：会话表 / seq / 输出回放 / 哨兵解析 / 按发起方路由 | 依赖刀 1 的契约；这一刀才是真写 PTY |
+| 2 | **MiniPty 后端实例化**（in-box ConPTY，不引额外原生二进制）：会话表 / seq / 输出回放 / 哨兵解析 / 按发起方路由 | ⚙️ **拆成 2a/2b/2c，施工前提已钉死（2026-12-02）**：见 [`design/t539-blade2-pty-sessions.md`](design/t539-blade2-pty-sessions.md)。关键一条 —— **不许让 sidecar 去连 worker**（那会变成四跳）；正确形状是 `渲染层 → 壳 → worker`，sidecar 在整个终端域里不该出现 |
 | 3 | **壳侧路由按后端分流**：`terminal:*` 事件两种来源合成同一路，白名单 / `reverse.rs` / renderer 订阅三处对齐 | 依赖刀 2 能跑 |
 | 4 | **设置开关**：系统 → 实验，切后端（默认旧），切换后新 tab 走后端 | 最后露出；切回去必须行为完全不变 |
 | 5 | **双轨验收**（不是代码刀）：`terminal:list` 两边 tab 都看得见、不串号；PSReadLine / 中文 / 粘贴守卫 / `Ctrl+C` 逐项对砂 | 老大指定的「确定可用」的唯一判据 |

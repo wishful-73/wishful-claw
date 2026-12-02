@@ -4,6 +4,13 @@
 
 ## 2026-12-02
 
+- **17:50 刀 2 拆细：先钉进程模型，再写代码**。摸完链路后写 [`design/t539-blade2-pty-sessions.md`](design/t539-blade2-pty-sessions.md)：
+  - 摸实的三条：worker 是 MessagePack IPC **服务端**（`maxNumberOfServerInstances: 1`）、它唯一的客户端是 **Rust 壳**、agent 的 Terminal 工具**已经**是反向请求（worker → 壳 → `terminal:*`）。
+  - **否决「sidecar 再开一条 pipe 直连 worker」**（看起最省事）：那会造出 `渲染层 → 壳 → sidecar → worker` **四跳**。单据 §四 收益 2 要的是**换宿主**，不是**加一段管道** —— 四跳多一次序列化、多一个会崩的中点，T-380 的自空闲判活还得继续盯终端域。
+  - 拆成 **2a**（C# `PtySessionRegistry`，不接线，可单测）/ **2b**（worker 的 `terminal.*` 命令 + 反向帧）/ **2c**（壳侧分流，即原刀 3）。
+  - **2a 实现边界里扣了两个细节**：① 不做哨兵解析 —— 已经有两份（`src/shared/terminal-sentinel.ts` + C# 消费方），再写一份就是三份，必漂；② 环形缓冲**按 UTF-8 字节**截断，不能按 `string.Length` —— 中文一字三字节，按字符截会劈开多字节序列，回放出乱码。
+  - **2a 开工前必须先量体积**：MiniPty 加进 21 MB 的 worker 后重跑 `publish-aot-worker.mjs`；探针上增量 ≈ 0 是**独立程序**的结论，不能直接搬到 worker 头上。
+
 - **17:30 刀 1 落地：后端契约抽层，行为未动**。新增 `src/host/terminal/terminal-backend.ts`；`terminal-handlers.ts` 只改四处（两个 import、`pty` 字段类型、`spawn` 调用）。
   - **接触面比预想小**：`IPty` 全局只用到 `spawn / write / resize / kill / onData / onExit` 六项，**没有一处读 `pty.pid`**。所以这一刀不靠猜。
   - **三个为 RPC 后端留的口**（写在文件头）：① `spawn` 定义为 async —— node-pty 同步包一层就行，MiniPty 在 worker 里必须过 RPC；写成同步的话刀 2 要回头改契约和所有调用点。② `write/resize/kill` 保持同步签名 —— RPC 后端自己入队、异步失败自己吞，否则「写一个按键」变成 await，改掉现有时序。③ `onData/onExit` 返回退订函数而不是 `IDisposable`。

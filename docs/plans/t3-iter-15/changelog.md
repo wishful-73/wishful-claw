@@ -4,6 +4,13 @@
 
 ## 2026-12-02
 
+- **19:5x T-539 刀 2b：真 shell 接上了，但仍然没接壳**。`Terminal/PtyBackend.cs`（MiniPty 1.7.1 薄封装）+ `Terminal/TerminalManager.cs`（泵线程 / 环缓 / 反向事件）+ `Modules/TerminalModule.cs`（`terminal/create|read|list|get|write|resize|kill`）。默认后端还是旧 node-pty，渲染层一行未改。
+  - **体积真实数字**：接线前 19.19 MB / 非 pdb 21.07 MB → 接线后 **19.59 / 21.47 MB**，**零新增原生 DLL**。即 ConPTY 双轨的全部代价是 **0.40 MB**。
+  - **一个差点写错的数字**：只引包不引用的那版 AOT 产物与基线**逐字节一致** —— 裁剪器把没人调的 MiniPty 整个扔了。所以「体积增量」只能在真接线之后量，否则拿到的是一个漂亮但假的 0。刀 0 与计划里插针那句「≈ 0」已按真数字修正。
+  - **事件绑连接不绑请求**：`create` 几百毫秒就回，泵要活到会话结束，所以事件走 `context.ForBackgroundOperation()`。
+  - **退出后摘句柄走线程池**：在泵自己的回调里 `await` 自己的 `DisposeAsync` 会 await 到自己身上，直接死锁；丢给 `Task.Run`，泵返回后自然完成。
+  - **名字口径两套是故意的**：命令用 `/`（跟 `worker/ping` / `memory/read` 同族），事件用 `:` —— 壳侧三份白名单（`events.rs` / `messagepack-channel-routing.ts` / `api-shim.js`）早就按渲染层名字锁好了 `terminal:output` / `terminal:exit`，三重一致的门禁会拦住任何一边写错。
+  - **验证**：`TerminalPtyRegistry` **66 断言**（新增 8 线程 × 400 片并发 append 不坏账、真 spawn 往返：起 shell → echo → 收到输出 → `exit 7` 收到退出码；ConPTY 不可用时打 SKIP 而不假装通过）；`ci:checks` 132/132；`npm test -- --csharp-only` **45/48**（三条既有红未变）；`dotnet build` EXIT=0。
 - **19:4x 技术欠账结清：`ImageVisionMemory` 的反射序列化在发布版里是**必炸**，不是「隐患」**。
   - **先取证再改**：临时搭了一个带 `JsonSerializerIsReflectionEnabledByDefault=false` 的小程序（与 `Worker.csproj` 同开关，不往仓里加工程），同一句话两种写法跑出来 —— 反射路径 `InvalidOperationException: Reflection-based serialization has been disabled`，源生成路径正常。worker 的 `wishful-work-worker.runtimeconfig.json` 里确实有这条开关（Debug / Release 两边都有，进程级生效）。
   - **真实后果比欠账描述重**：`RememberUnsupported` 抛在 `AgentLoop` 剥图重试分支里，那个 `catch` 之后就是「剝图并重试」——异常一抛，重试永远走不到，用户拿到的是一个错误而不是「押掉图片的文字回答」；同时记忆文件从未写出来过（`Persist` 在写盘前就抛了）。

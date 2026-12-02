@@ -253,6 +253,27 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// T-552：设置文件还没写出来时，默认必须是 `error`。
+    ///
+    /// 现场：新电脑、设置页显示「仅错误」，日志里仍是成片 `[INFO]` ——
+    /// 因为老代码在这里回落 `min_level()`（进程初值 `Info`），
+    /// 而 UI 侧的 `DEFAULT_LOG_LEVEL` 是 `error`。两处默认必须一致。
+    #[test]
+    fn missing_settings_falls_back_to_error() {
+        let _guard = lock_level();
+        let dir = temp_dir("nosettings");
+        LEVEL_PINNED.store(false, Ordering::Relaxed);
+        // 故意先弄成 Info，证明回落不依赖当前进程值
+        MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
+
+        assert_eq!(apply_level_from_settings(&dir), Level::Error);
+        assert_eq!(min_level(), Level::Error);
+
+        MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
+        LEVEL_PINNED.store(false, Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// T-381 追加（2026-11-18）：dev 构建全开，打包版听设置。
     ///
     /// 用户口径：「不是应该 dev 模式就是调试么」—— 是。开发环境不该先去设置页

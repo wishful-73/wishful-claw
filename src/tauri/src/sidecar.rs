@@ -56,6 +56,7 @@ mod entry;
 mod frame;
 mod slot;
 mod spawn;
+mod stderr_level;
 
 use std::time::Duration;
 

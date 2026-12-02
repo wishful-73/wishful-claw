@@ -175,6 +175,27 @@ pub fn log_line(message: &str) {
     log_from("main", message);
 }
 
+/// 受 `logLevel` 约束的诊断日志：stdout + 文件，**但低于级别时两边都不写**。
+///
+/// 与 [`log_from`] 的唯一差别就是这一道过滤。新增它是为了 sidecar stderr 转发（T-552）：
+/// 被托管子进程的普通输出（插件出口 4xx 之类）不该享受「壳自身日志永不过滤」的豁免，
+/// 否则设置页的「仅错误」形同虚设、真错误被噪音淹没。
+///
+/// `source` 的 stdout 形状与 [`log_from`] 完全一致，方便沿用 `[shell][worker]` 的 grep 习惯。
+/// 返回是否真的写出（给测试与调用方判断用）。
+pub fn log_filtered(level_name: &str, source: &str, message: &str) -> bool {
+    if !level::log_at(level_name, source, message) {
+        return false;
+    }
+    if source == "main" {
+        println!("[shell] {message}");
+    } else {
+        println!("[shell][{source}] {message}");
+    }
+    let _ = std::io::stdout().flush();
+    true
+}
+
 /// 记录一个「未登记 channel」。
 ///
 /// 用 `warn` 级别：这类问题不会崩，只会让功能安静地不工作 —— 正是最容易被忽略、

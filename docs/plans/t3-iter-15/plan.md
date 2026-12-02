@@ -105,6 +105,7 @@
 | 3 | ~~3 条既有 C# 红清不清（清要先定「断言改成什么才算对」）~~ | ✅ **已清（20:1x）48/48** —— 逐条取证后没有一条是产品代码错：`ShellSelfGuard` 从未编进 `tests.sln`（编进去 40 断言全过）；`Goal` 的 Read 断言停在 T-538 刀 3 之前；`RequestBuildAllocation` 的夹具超过 T-537 刀 2 的出口预算。细节见 `changelog.md` |
 | 4 | t3-iter-14 的 `main`（本地 ahead 47）与 tag `work-clean-machine-20261202` 还没推上去 | 不推就一直差一截；**推送由老大发起（D-007）** |
 | 5 | **本机找不到 `pwsh.exe`**（PATH / ProgramFiles\PowerShell\7 / WindowsApps 三处都没有），但老大 12-02 说装过 7 并选了 | 影响 T-544 的真机验收能不能在本机复现；探针因此只能用 5.1 对照。需单独取证（读设置里落的 `defaultShell` / `pwshRuntime`） |
+| 6 | **刀 2c 的哨兵口径怎么定**：`commandRunning` / 哨兵退出码要哨兵解析，而仓库里已经有两份（`src/shared/terminal-sentinel.ts` + C# 消费方），2a 明确「不写第三份」 | 不定这条，2c 只能做出「能开终端、但 agent 的 Terminal 工具看不到命令结束」的半成品；两个选项：① C# 复用同一套正则（两份拷贝，靠测试锁住一致）；② agent 那条路继续留在 sidecar（双轨变成「dock 走 worker、agent 走 sidecar」，会话要能互通） |
 
 ## 五、范围边界
 

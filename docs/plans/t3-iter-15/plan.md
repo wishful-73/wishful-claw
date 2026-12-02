@@ -102,7 +102,7 @@
 |---|---|---|
 | 1 | ~~本轮目标选 A / B / C / D~~ | ✅ **已定（16:58 老大）：T-539 双轨** —— 旧的先不动，新的并存 |
 | 2 | ~~T-547 三条修法选哪条（模板化 / 相对化 / 提交物移出仓库）~~ | ✅ **已定（12-02 晚）：模板化** —— 另两条要么靠隐含前提（makensis 的 cwd），要么丢掉门禁的比对对象 |
-| 3 | 3 条既有 C# 红清不清（清要先定「断言改成什么才算对」） | 不清就一直「绿着但有债」 |
+| 3 | ~~3 条既有 C# 红清不清（清要先定「断言改成什么才算对」）~~ | ✅ **已清（20:1x）48/48** —— 逐条取证后没有一条是产品代码错：`ShellSelfGuard` 从未编进 `tests.sln`（编进去 40 断言全过）；`Goal` 的 Read 断言停在 T-538 刀 3 之前；`RequestBuildAllocation` 的夹具超过 T-537 刀 2 的出口预算。细节见 `changelog.md` |
 | 4 | t3-iter-14 的 `main`（本地 ahead 47）与 tag `work-clean-machine-20261202` 还没推上去 | 不推就一直差一截；**推送由老大发起（D-007）** |
 | 5 | **本机找不到 `pwsh.exe`**（PATH / ProgramFiles\PowerShell\7 / WindowsApps 三处都没有），但老大 12-02 说装过 7 并选了 | 影响 T-544 的真机验收能不能在本机复现；探针因此只能用 5.1 对照。需单独取证（读设置里落的 `defaultShell` / `pwshRuntime`） |
 
@@ -124,7 +124,7 @@ t3-iter-14 收尾实测，本轮**不得低于**：
 |---|---|---|
 | 全量门禁 | `npm run ci:checks` | **132/132** exit 0（105.5 s） |
 | Rust 测试 | `npm run test:rust` | 全绿（t3-iter-14 单独跑为 625 条，24.5 s） |
-| C# 测试 | `npm test -- --csharp-only` | 43/46（3 条既有红：`Goal` / `RequestBuildAllocation` / `ShellSelfGuard`） |
+| C# 测试 | `npm test -- --csharp-only` | **48/48**（2026-12-02 20:1x 起；此前基线 43/46，3 条既有红已结清） |
 | 版本守卫 | `node scripts/check-version.mjs` | 六处一致（收尾后为 2.0.12） |
 | NSIS 模板 | `node scripts/check-nsis-template.mjs` | 通过；**出包后模板 `VERSION` 会落后，须手动同步** |
 | 出包 | `npm run build:tauri:bundle` | 不得回退到 `--nsis-only` |

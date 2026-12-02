@@ -4,6 +4,12 @@
 
 ## 2026-12-02
 
+- **20:1x 三条长期红的 C# 套件结清 —— 没有一条是产品代码错了，`npm test -- --csharp-only` 首次 48/48**。
+  - **ShellSelfGuard：根本没编进来**。`WishfulClaw.ShellSelfGuardRegressionTests` 从来不在 `tests/WishfulClaw.Tests.sln` 里，`run-tests.mjs` 编完找不到 exe 就判红。手写 sln 条目（`dotnet sln add` 会把 Worker 应用工程也登进去）。编进去后 **40 条断言一次全过**，gate 本身一行未改。**教训**：跑不起来与断言错了看起来一样，都是红；先分辨「这道测试到底跑了没有」。
+  - **Goal：Read 的口径被 T-538 刀 3 改过，断言没跟上**。旧断言要求 Read 吃通用闸做内联截断；而刀 3 已经明确改成「Read 自管预算、全局闸放行」（`OutputLimit.cs:111-116`），连截断也不做。旧断言等于在要求一个被明确否决的行为。改成三条更严的：不落盘、不截断、**逐字节原样返回**。
+  - **RequestBuildAllocation：夹具超出了 T-537 刀 2 的出口预算**。20 张 × 599,036 = 约 12 M 字符，而单请求图片预算是 3,000,000 字符，超出的按设计不发（就是日志里那串 `tool result image skipped before provider turn`）。所以 `body.Length > 20 张载荷` 永不成立。
+  - **差点把另一个数字搞错（记下防重蹈）**：把 T-045 的放大倍数分母也换成「闸后剩 5 张」后，1.38x 跳到 5.52x 并把 `under 3.5x` 判红 —— 因为组包在过闸**之前**就要把每张 base64 量一遍、拼一遍，成本在闸的上游。所以两个口径必须分开：T-045 用会话完整载荷（口径不变），「body 带没带图」用预算放行数。
+  - **门禁**：`npm test -- --csharp-only` **48/48**（此前 45/48）；Goal 398 断言 / ShellSelfGuard 40 / RequestBuildAllocation 8。
 - **19:5x T-539 刀 2b：真 shell 接上了，但仍然没接壳**。`Terminal/PtyBackend.cs`（MiniPty 1.7.1 薄封装）+ `Terminal/TerminalManager.cs`（泵线程 / 环缓 / 反向事件）+ `Modules/TerminalModule.cs`（`terminal/create|read|list|get|write|resize|kill`）。默认后端还是旧 node-pty，渲染层一行未改。
   - **体积真实数字**：接线前 19.19 MB / 非 pdb 21.07 MB → 接线后 **19.59 / 21.47 MB**，**零新增原生 DLL**。即 ConPTY 双轨的全部代价是 **0.40 MB**。
   - **一个差点写错的数字**：只引包不引用的那版 AOT 产物与基线**逐字节一致** —— 裁剪器把没人调的 MiniPty 整个扔了。所以「体积增量」只能在真接线之后量，否则拿到的是一个漂亮但假的 0。刀 0 与计划里插针那句「≈ 0」已按真数字修正。

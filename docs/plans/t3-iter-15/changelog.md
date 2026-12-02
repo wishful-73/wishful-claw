@@ -4,6 +4,14 @@
 
 ## 2026-12-02
 
+- **17:30 刀 1 落地：后端契约抽层，行为未动**。新增 `src/host/terminal/terminal-backend.ts`；`terminal-handlers.ts` 只改四处（两个 import、`pty` 字段类型、`spawn` 调用）。
+  - **接触面比预想小**：`IPty` 全局只用到 `spawn / write / resize / kill / onData / onExit` 六项，**没有一处读 `pty.pid`**。所以这一刀不靠猜。
+  - **三个为 RPC 后端留的口**（写在文件头）：① `spawn` 定义为 async —— node-pty 同步包一层就行，MiniPty 在 worker 里必须过 RPC；写成同步的话刀 2 要回头改契约和所有调用点。② `write/resize/kill` 保持同步签名 —— RPC 后端自己入队、异步失败自己吞，否则「写一个按键」变成 await，改掉现有时序。③ `onData/onExit` 返回退订函数而不是 `IDisposable`。
+  - **MiniPty 后端是故意空实现**（`spawn` 直接 throw「not wired yet」），不是忘了写。刀 1 的验收是「旧行为零变化」；先写个假的能切过去，会让人以为双轨已经能用。
+  - **验证**：`typecheck:node` 绿；sidecar 打包对照（stash 前后各打一次）**665 → 666 模块 / 8175.8 → 8177.1 KB** —— 只多出新文件本身，node-pty 仍在 `NATIVE_EXTERNAL`；`ci:checks` 132/132。
+  - **未加单测，理由写明**：`terminal-backend.ts` 模块顶层就 `import node-pty`（原生 .node），esbuild 要 `--external`、运行时还要对上 Electron 的 ABI，为一个三行的回落表引这一串风险不划算。**刀 4 真正把开关接上时补集成验收**（那时才真会 spawn）。
+  - 顺便记一笔：`build-sidecar.mjs` 文件头写的「609 模块 / 7.8 MB」是 2026-11-10 的数，早已过期（实际 665），但那不是这一刀造成的。
+
 - **17:10 刀 0 探针落地：三项判据全过，否决项一个没触发**。两套探针跑同一套判据（MiniPty 1.7.1 in-box vs node-pty 1.1.0）：
   - 敲键往返 P50 **16.1** vs 17.5 ms；P95 34.9 vs 54.6 ms。中文 / Tab 补全 / 历史 ↑ 重跑 / Ctrl+C 恢复（221 vs 227 ms）全部 ok。
   - **AOT 体积增量 ≈ 0**：同 TF→同裁剪参数下，同形状基线 1,960,448 B、含 MiniPty 的探针 1,925,120 B（反而小 35 KB，裁剪噪声）；publish 目录只有 `.exe`，**一个原生文件都不带**。对 21.06 MB 的 worker 而言就是零成本。

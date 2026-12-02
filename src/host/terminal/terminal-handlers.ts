@@ -1,4 +1,5 @@
-// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：沿用主仓同一份豁免（主仓 `src/main/ipc/terminal-handlers.ts`，2026-10-28）：整个文件就是 node-pty 的会话存储，没有别的 —— 会话 Map、输出/退出记账、按发起方的路由，共用同一个生命周期；
+// 500 行豁免（2026-11-10，行数以实际为准，AGENTS.md §大文件拆分 第 5 条）：沿用主仓同一份豁免（主仓 `src/main/ipc/terminal-handlers.ts`，2026-10-28）：整个文件就是终端会话的存储，没有别的 —— 会话 Map、输出/退出记账、按发起方的路由，共用同一个生命周期；
+// （T-539 刀 1 起，具体后端从 node-pty 换成了 `terminal-backend.ts` 的契约 —— 本文件的职责没变。）
 // Map 是刻意保持模块私有的：一旦把 handler 拆出去就必须导出 Map，等于给「谁能持有会话」新开一个跨文件口子，拆出来的两侧仍要反向 import 回来。
 // 本仓版本（T-182）只改了 Electron 触点，逻辑一行没动，豁免理由原样成立。
 /*
@@ -20,7 +21,9 @@
 import { homedir } from 'os'
 import { randomUUID, randomBytes } from 'crypto'
 import { statSync, accessSync, constants } from 'fs'
-import { spawn, type IPty } from 'node-pty'
+// T-539 刀 1：后端抽象。node-pty 的 import 只在 `terminal-backend.ts` 里，
+// 这个文件只认契约，以后并发 MiniPty 才不用碰会话存储。
+import { resolveTerminalBackend, type TerminalBackendSession } from './terminal-backend'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { renderTerminalBuffer } from './terminal-output-text'
 // T-304：哨兵剥离与解析只有一份实现，host 与渲染层共用，避免两侧正则漂移。
@@ -134,7 +137,7 @@ interface TerminalShellLaunch {
 
 interface TerminalSession {
   id: string
-  pty: IPty
+  pty: TerminalBackendSession
   shell: string
   cwd: string
   cols: number
@@ -575,7 +578,9 @@ export async function createTerminalSession(
 
   for (const launch of getShellLaunchCandidates(args.shell, env)) {
     try {
-      const pty = spawn(launch.shell, getLaunchArgs(launch), {
+      const pty = await resolveTerminalBackend().spawn({
+        file: launch.shell,
+        args: getLaunchArgs(launch),
         name: 'xterm-256color',
         cols,
         rows,

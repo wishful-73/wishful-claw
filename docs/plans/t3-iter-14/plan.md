@@ -37,6 +37,7 @@
 | [T-555](requirements/T-555.md) | **dsh 运行时装不上（市场的真凶）**：npm 跑包的 postinstall 时是 `cmd.exe /d /s /c node …`，靠 PATH 找 node，而宿主 PATH 里没有 → `koffi` 装不上 → `cordis` 缺失 → 共享容器立不起来 → 市场一直「正在加载」、前端报 `Unexpected token '<'`。修法：把已选定的解释器目录顶到子进程 PATH（不依赖系统 PATH 决策） | 🔧 已修复（2026-12-02 14:05），本机 PATH 切换实测复现+通过，待真机复验 |
 | [T-556](requirements/T-556.md) | **日志时间是 UTC，看着出戏**：改成行内与文件命名/清理窗口全走本地时区（TS 侧同步）；顺带修 `失败 0` 被分级器误判成 ERROR | 🔧 已修复（2026-12-02 14:40），`test:rust` 616 通过，待真机复验 |
 | [T-557](requirements/T-557.md) | **「仅错误」形同虚设**：四条写盘通道里，壳自身 `log_from` 无条件 `append("INFO")`、诊断采样 `writeDiagnosticLog` 绕过过滤 —— 设置页下拉对占日志 95% 的两条无效。修法：判据抽到 `log/classify.rs`，四条通道全走 `log_at`，stdout 不受限 | 🔧 已修复（2026-12-02 15:25），`test:rust` 624 / `ci:checks` 132/132；本机 L2：`error` 下 0 行、`info` 下 44 行 |
+| [T-558](requirements/T-558.md) | **运行时下载卡死无人知**：`node-v26.14.0-win-x64.zip.part` 停在 9.9 MB、60 秒不增长，界面进度定格、日志一片空白，只能等 1800 秒整请求超时才失败。根因：`response.chunk()` 没有停滞计时。修法：每读一次套 30 秒停滞计时，停滞判可重试并保留 `.part` 续传 | 🔧 已修复（2026-12-02 15:55），`test:rust` 625 通过（含半死连接用例），待本机 L2 长跑复验 |
 
 > 两条都属「换一台干净机器才露」的族群（连同 T-543），见 §四 待决策 4。
 

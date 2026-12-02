@@ -4,6 +4,13 @@
 
 ## 2026-12-02
 
+- **17:18 两个安装器问题登记：T-560（灰边）+ T-561（探针改坏真机）**。第二个是**自己造成的**，先说结论：
+  - 老大这台机器上，`HKCU\Software\wishfulwork\WishfulWork` 默认值、卸载键、**桌面与开始菜单快捷方式**全部指向 `…\Temp\ww-clean-probe`（**已被删掉的临时目录**）；而真实的 `D:\tools\WishfulWork`（2.0.10）**没有任何登记指向它**。净结果：快捷方式全点不开，卸载会失败，安装器第一步显示一个不存在的路径。
+  - 根因在**探针**，不在 NSIS：`-D=<dir>` 只改 `$INSTDIR`，而写注册表、建快捷方式这些是**全局且无条件**的。T-553 的探针装到临时目录，却没有对应的恢复步骤。
+  - **已现场清理**（可回滚）：备份两个 `.reg` + 两个 `.lnk` 到 `.wishful-work/notes/backup/20261202-171847-*`；删了 manu 键默认值（保留键内 `Installer Language`）、整个 Uninstall 键、两个快捷方式；**`D:\tools\WishfulWork` 没动**。清完默认值回落空 ⇒ 下次是全新安装，走 `$LOCALAPPDATA\WishfulWork`。
+  - **放大效应要记下**：本仓这周多条「其它机器装完找不到快捷方式」的记录，与本机无关；但本机这份污染会让每一次本地复现都指向同一个假象（想验全新安装，实际走的是 upgrade 分支）。以后凡「装一次看看」的结论，先确认机器是干净的。
+  - **T-560 没改代码，只钉了假设**：`FrameProc` 缺 `WM_ERASEBKGND return 1`（只有 `ProgressProc` 有）。T-326/T-372 那四条（NCCALCSIZE 两形式 / NCPAINT / DWM 34 / 扩展帧 1px）**代码全还在**，所以「系统 hairline」这条解释这次不成立 —— 现象比 hairline 宽。下一刀先取证再改，底部要能自证：卡片外 6px 像素必须全 `#FFFFFF`。
+
 - **17:50 刀 2 拆细：先钉进程模型，再写代码**。摸完链路后写 [`design/t539-blade2-pty-sessions.md`](design/t539-blade2-pty-sessions.md)：
   - 摸实的三条：worker 是 MessagePack IPC **服务端**（`maxNumberOfServerInstances: 1`）、它唯一的客户端是 **Rust 壳**、agent 的 Terminal 工具**已经**是反向请求（worker → 壳 → `terminal:*`）。
   - **否决「sidecar 再开一条 pipe 直连 worker」**（看起最省事）：那会造出 `渲染层 → 壳 → sidecar → worker` **四跳**。单据 §四 收益 2 要的是**换宿主**，不是**加一段管道** —— 四跳多一次序列化、多一个会崩的中点，T-380 的自空闲判活还得继续盯终端域。

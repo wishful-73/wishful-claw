@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>minpty-shape-baseline</AssemblyName>
+    <RootNamespace>minpty_shape_baseline</RootNamespace>
+    <!-- 第二个基线：代码「形状」与 minpty-probe 一致（async / Stopwatch / Process / StringBuilder），
+         唯一差别是不引 MiniPty。
+         为什么需要它：第一个基线只有 Console.WriteLine，探针自身那堆 async 代码的 AOT 成本
+         会全部算到 MiniPty 头上，差出来的数字会虚高。 -->
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <EventSourceSupport>false</EventSourceSupport>
+    <MetricsSupport>false</MetricsSupport>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>minpty-probe</AssemblyName>
+    <RootNamespace>minpty_probe</RootNamespace>
+    <!--
+      T-539 刀 0：常驻终端双轨的探针，不是产品代码。
+
+      目的只有一个 —— 在**不碰现有 node-pty 终端**的前提下，量三件事：
+        1. 敲键往返（in-box ConPTY 到底比 node-pty 慢/快多少）
+        2. PSReadLine / 历史 / Ctrl+C 语义是否与现终端一致（不一致 = 迁移否决项）
+        3. 打包增量（这一版走 in-box，理论增量应为 0）
+
+      刻意不设 PublishAot：探针只求跑得起来，AOT 增量用单独一次 publish 量，
+      免得探针自身的裁剪干扰判断。
+    -->
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MiniPty" Version="1.7.1" />
+  </ItemGroup>
+</Project>

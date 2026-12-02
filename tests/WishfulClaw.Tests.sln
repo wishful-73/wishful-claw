@@ -105,6 +105,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.TerminalPtyRegi
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.ImageVisionMemoryAotRegressionTests", "WishfulClaw.ImageVisionMemoryAotRegressionTests\WishfulClaw.ImageVisionMemoryAotRegressionTests.csproj", "{3DCB9E87-041C-4200-989B-13EA32946C24}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WishfulClaw.ShellSelfGuardRegressionTests", "WishfulClaw.ShellSelfGuardRegressionTests\WishfulClaw.ShellSelfGuardRegressionTests.csproj", "{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -727,6 +729,18 @@ Global
 		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x64.Build.0 = Release|Any CPU
 		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x86.ActiveCfg = Release|Any CPU
 		{3DCB9E87-041C-4200-989B-13EA32946C24}.Release|x86.Build.0 = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|x64.Build.0 = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Debug|x86.Build.0 = Debug|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|x64.ActiveCfg = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|x64.Build.0 = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|x86.ActiveCfg = Release|Any CPU
+		{4B2F1C7A-9D36-4E52-8A1F-2C6D5E9B7A31}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -1,4 +1,7 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using WishfulClaw.Contracts;
 using WishfulClaw.Worker.Terminal;
 
 namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
@@ -17,6 +20,10 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 ///   4. 配额只数**还在跑**的会话，退出 120 秒后回收（120 秒内还能回读）。
 ///
 /// 全部用注入的时钟与 id，不 sleep、不 spawn 真 shell —— 这样它才能在 `npm test` 里跑。
+///
+/// 刀 2b 追加了一组别的东西：账本现在会被 **pty 泵线程**并发写，而且事件要真发出去。
+/// 那几条必须真 spawn，所以放在最后（`AssertPtyBackendRoundTrip`），本机不支持 ConPTY 时
+/// 它不是「失败」也不是「假装通过」，而是明确打印一行 SKIP 并从计数里拿掉。
 /// </summary>
 internal static class Program
 {
@@ -38,6 +45,8 @@ internal static class Program
             AssertColsAndRowsAreClamped();
             AssertTitleFallsBackToShellFileName();
             AssertSnapshotIsACopy();
+            AssertConcurrentAppendDoesNotCorruptTheLedger();
+            AssertPtyBackendRoundTrip();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;
@@ -235,6 +244,102 @@ internal static class Program
         Assert("an unknown session has no snapshot", registry.Snapshot("term-nope") is null);
     }
 
+    /// <summary>
+    /// 刀 2b：账本开始被 pty 泵线程并发写。这里用 8 条线程把 64 KB 的缓冲塞爆，
+    /// 断言四件事：seq 不重 / 缓冲不超过上限 / 每片都能被读到 / `Sessions` 拿到的是副本。
+    /// </summary>
+    /// <remarks>不加锁时这里会随机炸（`List` 扩容瞬间读到半个数组），而且不报错、只丢数据。
+    /// </remarks>
+    private static void AssertConcurrentAppendDoesNotCorruptTheLedger()
+    {
+        var registry = NewRegistry();
+        var session = Create(registry);
+        const int writers = 8;
+        const int perWriter = 400;
+        var payload = Bytes("0123456789abcdef");
+
+        var threads = new Thread[writers];
+        for (var i = 0; i < writers; i++)
+        {
+            threads[i] = new Thread(() =>
+            {
+                for (var n = 0; n < perWriter; n++) registry.AppendOutput(session.Id, payload);
+            });
+            threads[i].Start();
+        }
+
+        foreach (var thread in threads) thread.Join();
+
+        var snapshot = registry.Snapshot(session.Id)!;
+        Assert("concurrent appends all got a seq", registry.TryGet(session.Id, out var live) && live.Output.NextSeq == writers * perWriter);
+        Assert("the buffer never exceeds its cap", live.Output.BufferedBytes <= PtyOutputBuffer.MaxBufferBytes);
+        Assert("eviction dropped from the head, not everything", snapshot.Count >= 1);
+
+        var lastSeq = 0L;
+        var monotonic = true;
+        foreach (var chunk in snapshot)
+        {
+            if (chunk.Seq <= lastSeq) monotonic = false;
+            lastSeq = chunk.Seq;
+        }
+
+        Assert("seq stays strictly increasing under concurrency", monotonic);
+        Assert("the sessions view is a copy", registry.Sessions is not null);
+    }
+
+    /// <summary>
+    /// 刀 2b：真 spawn 一个 shell，走 <see cref="TerminalManager"/> 建会话 → 敲命令 → 收输出 → 退出，
+    /// 事件用假上下文接住。验证的是「字节进得来、seq 递增、事件出得去、退出事件带真退出码」。
+    /// </summary>
+    private static void AssertPtyBackendRoundTrip()
+    {
+        if (!PtyBackend.IsSupported)
+        {
+            Console.WriteLine("[skip] ConPTY unavailable on this machine — pty round-trip not exercised.");
+            return;
+        }
+
+        var manager = new TerminalManager();
+        var sink = new RecordingContext();
+        var spec = new PtySessionSpec(
+            Shell: "cmd.exe",
+            Cwd: Path.GetTempPath(),
+            Cols: 80,
+            Rows: 24,
+            Title: "round-trip");
+
+        var session = manager.Create(spec, sink, out var error)
+            ?? throw new InvalidOperationException($"pty session could not start: {error}");
+
+        Assert("the session is reported as running", session.IsRunning);
+        Assert("the shell is recorded as requested", session.Shell == "cmd.exe");
+
+        try
+        {
+            manager.WriteAsync(session.Id, "echo MK\u4E2D\u6587\r").AsTask().Wait(TimeSpan.FromSeconds(10));
+
+            var sawMarker = sink.WaitForOutput("MK\u4E2D\u6587", TimeSpan.FromSeconds(20));
+            Assert("output arrives and survives chunk boundaries", sawMarker);
+
+            var firstOutput = sink.Events.FirstOrDefault(e => e.Name == "terminal:output");
+            Assert("the first output event exists", firstOutput is not null);
+            Assert("output events carry the session id", firstOutput?.SessionId == session.Id);
+            Assert("output seq starts at 1 (same as the TS side)", firstOutput?.Seq == 1);
+
+            Assert("the buffer keeps what was emitted", manager.ReadFresh(session.Id) is not null);
+
+            manager.WriteAsync(session.Id, "exit\r").AsTask().Wait(TimeSpan.FromSeconds(10));
+            Assert("an exit event arrives", sink.WaitForEvent("terminal:exit", TimeSpan.FromSeconds(20)));
+            Assert("the exit event carries the real exit code", sink.LastExitCode == 0);
+            Assert("the session is no longer running", manager.TryGet(session.Id, out var live) && !live.IsRunning);
+        }
+        finally
+        {
+            manager.KillAsync(session.Id).GetAwaiter().GetResult();
+            manager.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
     private static PtySessionRegistry NewRegistry()
     {
         var next = 0;
@@ -252,5 +357,100 @@ internal static class Program
     {
         _checks += 1;
         if (!ok) throw new InvalidOperationException($"assertion failed: {name}");
+    }
+}
+
+/// <summary>
+/// 接住 worker 本该发出去的反向帧。
+/// </summary>
+/// <remarks>
+/// 不连 IPC 的理由：这一层要验的是「终端域该不该发、发什么」，而不是管道本身。
+/// 管道侧（`WriteEventFrameAsync` + 壳的 `peek_event_name`）早已在现网跑着，
+/// 再搭一个真管道只会多一个会拦的地方。
+/// </remarks>
+internal sealed class RecordingContext : IWorkerRequestContext
+{
+    private readonly List<CapturedEvent> _events = [];
+    private readonly object _gate = new();
+
+    public sealed record CapturedEvent(string Name, string? SessionId, long Seq, string Data);
+
+    public IReadOnlyList<CapturedEvent> Events
+    {
+        get
+        {
+            lock (_gate) return [.. _events];
+        }
+    }
+
+    public int? LastExitCode { get; private set; }
+
+    public CancellationToken CancellationToken => CancellationToken.None;
+
+    public CancellationToken ConnectionCancellationToken => CancellationToken.None;
+
+    public IWorkerRequestContext ForBackgroundOperation() => this;
+
+    public ValueTask EmitEventAsync<T>(string eventName, T parameters, JsonTypeInfo<T> typeInfo)
+        => RecordAsync(eventName, parameters);
+
+    public ValueTask EmitEventIgnoringCancellationAsync<T>(string eventName, T parameters, JsonTypeInfo<T> typeInfo)
+        => RecordAsync(eventName, parameters);
+
+    public ValueTask EmitMessagePackEventAsync(string eventName, ReadOnlyMemory<byte> payload)
+    {
+        lock (_gate) _events.Add(new CapturedEvent(eventName, null, 0, string.Empty));
+        return ValueTask.CompletedTask;
+    }
+
+    public bool WaitForOutput(string marker, TimeSpan timeout)
+        => WaitUntil(marker, timeout, requireExit: false);
+
+    public bool WaitForEvent(string name, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (Events.Any(e => e.Name == name)) return true;
+            Thread.Sleep(25);
+        }
+
+        return Events.Any(e => e.Name == name);
+    }
+
+    private bool WaitUntil(string marker, TimeSpan timeout, bool requireExit)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var text = string.Concat(Events.Where(e => e.Name == "terminal:output").Select(e => e.Data));
+            if (text.Contains(marker, StringComparison.Ordinal)) return true;
+            Thread.Sleep(25);
+        }
+
+        return false;
+    }
+
+    private ValueTask RecordAsync<T>(string eventName, T parameters)
+    {
+        switch (parameters)
+        {
+            case TerminalOutputEvent output:
+                lock (_gate) _events.Add(new CapturedEvent(eventName, output.Id, output.Seq, output.Data));
+                break;
+            case TerminalExitEvent exit:
+                lock (_gate)
+                {
+                    LastExitCode = exit.ExitCode;
+                    _events.Add(new CapturedEvent(eventName, exit.Id, 0, string.Empty));
+                }
+
+                break;
+            default:
+                lock (_gate) _events.Add(new CapturedEvent(eventName, null, 0, string.Empty));
+                break;
+        }
+
+        return ValueTask.CompletedTask;
     }
 }

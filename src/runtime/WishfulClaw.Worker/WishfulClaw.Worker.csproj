@@ -60,6 +60,21 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      T-539 刀 2b（2026-12-02）：常驻终端的 C# 后端。
+
+      MiniPty 1.7.1（MIT），走 **in-box ConPTY**（`PtyStartInfo.ConPty` 不设）——
+      不自带 conpty.dll / OpenConsole.exe，打包不增原生文件。刀 0 的探针
+      （`scripts/probes/minpty-probe`）已在同机验过：敲键往返与行为与现终端一致，
+      独立程序体积增量在噪声内（−35 KB）。
+
+      刀 2b 引进来之后重跑了一次 AOT 对账，数字记在
+      `docs/plans/t3-iter-13/requirements/T-539.md` §「刀 2b 实测结果」。
+    -->
+    <PackageReference Include="MiniPty" Version="1.7.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\WishfulClaw.Contracts\WishfulClaw.Contracts.csproj" />
     <ProjectReference Include="..\WishfulClaw.Core\WishfulClaw.Core.csproj" />
     <ProjectReference Include="..\WishfulClaw.Agent\WishfulClaw.Agent.csproj" />

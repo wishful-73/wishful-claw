@@ -42,9 +42,9 @@ public sealed class PtySession
 
     public string Cwd { get; }
 
-    public int Cols { get; }
+    public int Cols { get; private set; }
 
-    public int Rows { get; }
+    public int Rows { get; private set; }
 
     public long CreatedAt { get; }
 
@@ -71,6 +71,15 @@ public sealed class PtySession
     public long LastReadSeq { get; internal set; }
 
     public bool IsRunning => ExitCode is null;
+
+    /// <summary>
+    /// 改尺寸。刀 2b 起会话存活期内会被反复 resize（拖窗口），而 `terminal/list` 回的是「现在的尺寸」。
+    /// </summary>
+    internal void Resize(int cols, int rows)
+    {
+        Cols = cols;
+        Rows = rows;
+    }
 }
 
 /// <summary>
@@ -105,30 +114,55 @@ public sealed class PtySessionRegistry
     private readonly Func<long> _clock;
     private readonly Func<string> _idFactory;
 
+    /// <summary>
+    /// 一把锁护住整张表与每个会话的缓冲。
+    /// </summary>
+    /// <remarks>
+    /// 刀 2a 里这张表只有 IPC 请求线程碰，天然串行；刀 2b 起多了 **pty 泵线程**
+    /// （append）与任意请求线程（read/list/kill）并发。不加锁的话 `List&lt;PtyOutputChunk&gt;`
+    /// 会在扩容瞬间被读到半个数组 —— 表现是「偶尔丢一片输出」，极难归因到终端。
+    /// </remarks>
+    private readonly object _gate = new();
+
     public PtySessionRegistry(Func<long>? clock = null, Func<string>? idFactory = null)
     {
         _clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _idFactory = idFactory ?? (() => $"term-{Guid.NewGuid():D}");
     }
 
-    public int Count => _sessions.Count;
+    public int Count
+    {
+        get
+        {
+            lock (_gate) return _sessions.Count;
+        }
+    }
 
     /// <summary>还在跑的会话数（配额判据；退出的不占额）。</summary>
     public int ActiveCount
     {
         get
         {
-            var active = 0;
-            foreach (var session in _sessions.Values)
+            lock (_gate)
             {
-                if (session.IsRunning) active += 1;
-            }
+                var active = 0;
+                foreach (var session in _sessions.Values)
+                {
+                    if (session.IsRunning) active += 1;
+                }
 
-            return active;
+                return active;
+            }
         }
     }
 
-    public IReadOnlyCollection<PtySession> Sessions => _sessions.Values;
+    public IReadOnlyCollection<PtySession> Sessions
+    {
+        get
+        {
+            lock (_gate) return [.. _sessions.Values];
+        }
+    }
 
     /// <summary>
     /// 建一个会话。配额满时返回 null 并把原因写进 <paramref name="error"/>，
@@ -136,39 +170,48 @@ public sealed class PtySessionRegistry
     /// </summary>
     public PtySession? TryCreate(PtySessionSpec spec, out string? error)
     {
-        PruneExpiredExited();
-
-        if (ActiveCount >= MaxActiveSessions)
+        lock (_gate)
         {
-            error = $"Terminal session quota exceeded ({MaxActiveSessions} active sessions).";
-            return null;
+            PruneExpiredExitedLocked();
+
+            if (ActiveCountLocked() >= MaxActiveSessions)
+            {
+                error = $"Terminal session quota exceeded ({MaxActiveSessions} active sessions).";
+                return null;
+            }
+
+            var normalized = spec with
+            {
+                Shell = spec.Shell ?? string.Empty,
+                Cwd = spec.Cwd ?? string.Empty,
+                Cols = Math.Max(MinCols, spec.Cols),
+                Rows = Math.Max(MinRows, spec.Rows),
+                Title = string.IsNullOrWhiteSpace(spec.Title) ? DeriveTitle(spec.Shell) : spec.Title.Trim(),
+                Command = string.IsNullOrWhiteSpace(spec.Command) ? null : spec.Command.Trim(),
+            };
+
+            var session = new PtySession(_idFactory(), normalized, _clock());
+            _sessions[session.Id] = session;
+            error = null;
+            return session;
         }
-
-        var normalized = spec with
-        {
-            Shell = spec.Shell ?? string.Empty,
-            Cwd = spec.Cwd ?? string.Empty,
-            Cols = Math.Max(MinCols, spec.Cols),
-            Rows = Math.Max(MinRows, spec.Rows),
-            Title = string.IsNullOrWhiteSpace(spec.Title) ? DeriveTitle(spec.Shell) : spec.Title.Trim(),
-            Command = string.IsNullOrWhiteSpace(spec.Command) ? null : spec.Command.Trim(),
-        };
-
-        var session = new PtySession(_idFactory(), normalized, _clock());
-        _sessions[session.Id] = session;
-        error = null;
-        return session;
     }
 
-    public bool TryGet(string id, out PtySession session) => _sessions.TryGetValue(id, out session!);
+    public bool TryGet(string id, out PtySession session)
+    {
+        lock (_gate) return _sessions.TryGetValue(id, out session!);
+    }
 
     /// <summary>
     /// 追加输出。会话不存在时返回 null（迟到的 pty 输出不许把已回收的会话复活）。
     /// </summary>
     public PtyOutputChunk? AppendOutput(string id, ReadOnlySpan<byte> data)
     {
-        if (!_sessions.TryGetValue(id, out var session)) return null;
-        return session.Output.Append(data);
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var session)) return null;
+            return session.Output.Append(data);
+        }
     }
 
     /// <summary>
@@ -177,35 +220,51 @@ public sealed class PtySessionRegistry
     /// </summary>
     public List<PtyOutputChunk>? ReadFresh(string id)
     {
-        PruneExpiredExited();
-        if (!_sessions.TryGetValue(id, out var session)) return null;
+        lock (_gate)
+        {
+            PruneExpiredExitedLocked();
+            if (!_sessions.TryGetValue(id, out var session)) return null;
 
-        var fresh = session.Output.ChunksAfter(session.LastReadSeq);
+            var fresh = session.Output.ChunksAfter(session.LastReadSeq);
 
-        // 游标推到「已分配的最高 seq」，不是「最后一片的 seq」—— 否则缓冲把中间若干片丢掉时，
-        // 游标会停在被丢掉的区间里，下一次读会把已经读过的分片再给一遍。
-        session.LastReadSeq = session.Output.NextSeq;
-        return fresh;
+            // 游标推到「已分配的最高 seq」，不是「最后一片的 seq」—— 否则缓冲把中间若干片丢掉时，
+            // 游标会停在被丢掉的区间里，下一次读会把已经读过的分片再给一遍。
+            session.LastReadSeq = session.Output.NextSeq;
+            return fresh;
+        }
     }
 
     /// <summary>整段缓冲副本（`terminal:list` 的 `includeBuffer`）。</summary>
     public List<PtyOutputChunk>? Snapshot(string id)
-        => _sessions.TryGetValue(id, out var session) ? session.Output.Snapshot() : null;
+    {
+        lock (_gate) return _sessions.TryGetValue(id, out var session) ? session.Output.Snapshot() : null;
+    }
 
     public bool MarkExited(string id, int exitCode)
     {
-        if (!_sessions.TryGetValue(id, out var session)) return false;
-        session.ExitCode = exitCode;
-        session.ExitedAt = _clock();
-        return true;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var session)) return false;
+            session.ExitCode = exitCode;
+            session.ExitedAt = _clock();
+            return true;
+        }
     }
 
-    public bool Remove(string id) => _sessions.Remove(id);
+    public bool Remove(string id)
+    {
+        lock (_gate) return _sessions.Remove(id);
+    }
 
     /// <summary>
     /// 回收退出超过 <see cref="ExitedSessionRetentionMs"/> 的会话；返回回收条数。
     /// </summary>
     public int PruneExpiredExited()
+    {
+        lock (_gate) return PruneExpiredExitedLocked();
+    }
+
+    private int PruneExpiredExitedLocked()
     {
         var now = _clock();
         List<string>? expired = null;
@@ -220,6 +279,17 @@ public sealed class PtySessionRegistry
         if (expired is null) return 0;
         foreach (var id in expired) _sessions.Remove(id);
         return expired.Count;
+    }
+
+    private int ActiveCountLocked()
+    {
+        var active = 0;
+        foreach (var session in _sessions.Values)
+        {
+            if (session.IsRunning) active += 1;
+        }
+
+        return active;
     }
 
     private static string DeriveTitle(string? shell)

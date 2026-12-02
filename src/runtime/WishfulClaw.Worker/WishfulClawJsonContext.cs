@@ -158,6 +158,17 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(IReadOnlyList<PluginAssetStatus>))]
 [JsonSerializable(typeof(PluginAssetCancelResult))]
 [JsonSerializable(typeof(PluginAssetRemoveResult))]
+// ── 刀 2b（T-539）：终端域的类型 ──
+// 响应走源生成（worker 关着反射序列化，见 csproj 的 JsonSerializerIsReflectionEnabledByDefault），
+// 事件也是 —— `terminal:output` / `terminal:exit` 的两个载荷类型必须在这里登记，
+// 漏了就是运行时 InvalidOperationException（不是“降级成反射”）。
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalSessionRecord))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalSessionResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalChunkRecord))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalReadResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalListResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalOutputEvent))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalExitEvent))]
 public sealed partial class WishfulClawJsonContext : JsonSerializerContext
 {
 }

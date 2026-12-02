@@ -56,6 +56,13 @@ ws.addEventListener('message', (ev) => {
 })
 await new Promise((r) => ws.addEventListener('open', r))
 
+// 窗口是「隐藏启动」的（壳日志：隐藏启动=true），托盘态下真实鼠标事件打不进
+// contenteditable。先试着把窗口提到前台并开焦点模拟；都不行时由 clickEditor 退回
+// 程序化聚焦，并在报告里标 focusFallback —— 别让「探针自己没点到」冒充成「粘贴丢了」。
+let focusEmulation = false
+try { await send('Emulation.setFocusEmulationEnabled', { enabled: true }); focusEmulation = true } catch {}
+try { await send('Page.bringToFront') } catch {}
+
 const evalJs = async (expr) => {
   const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
   if (r?.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails))
@@ -80,8 +87,36 @@ async function clickEditor() {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 })
   // 点不中就等于没测：焦点必须真的落进 contenteditable，否则 paste 会落到 body 上，
   // 事件根本不经过 React 的 root 容器，看着「没反应」其实是探针自己的锅。
-  const focused = await evalJs(`(() => { const a = document.activeElement; return !!a && a.isContentEditable === true })()`)
-  if (!focused) throw new Error('点击后焦点没进编辑器，本次结果不可信')
+  //
+  // 点完必须等一拍再读 activeElement：编辑器的 focus 走的是 React 的受控渲染，
+  // 同步读会拿到 BODY，误判成「点不进去」（实测：直接读是 BODY，等 150ms 就对了）。
+  await sleep(150)
+  let focused = await evalJs(`(() => { const a = document.activeElement; return !!a && a.isContentEditable === true })()`)
+  if (!focused) {
+    // 再点一次也算真实用户行为（第一次点在窗口刚激活时）。仍不成就退到程序化聚焦。
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 })
+    await sleep(150)
+    focused = await evalJs(`(() => { const a = document.activeElement; return !!a && a.isContentEditable === true })()`)
+  }
+  if (!focused) {
+    // 托盘隐藏窗口下真实点击拿不到焦点 —— 退到程序化聚焦，照样能测落不落地，
+    // 但必须在报告里留下标记，证明这一轮不是「真实点击」场景。
+    await evalJs(`(() => {
+      const el = document.querySelector('.composer-editor-content');
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    })()`)
+    focused = await evalJs(`(() => { const a = document.activeElement; return !!a && a.isContentEditable === true })()`)
+    if (!focused) throw new Error('点击与程序化聚焦都没把焦点送进编辑器，本次结果不可信')
+    focusFallback = true
+  }
 }
 
 // 清空：走键盘（全选 + 删除），不动 innerHTML —— 直接改 innerHTML 会让受控状态错位，
@@ -133,6 +168,7 @@ function countOccurrences(haystack, needle) {
 }
 
 const report = {}
+let focusFallback = false
 
 // ── 场景 C：点一下，等 300ms 再粘（对照） ──
 await armLogger()
@@ -175,6 +211,6 @@ await sleep(600)
   report.A_blurred = { ...r, hits: countOccurrences(r.text, NEEDLE) }
 }
 
-console.log(JSON.stringify(report, null, 2))
+console.log(JSON.stringify({ focusEmulation, focusFallback, ...report }, null, 2))
 ws.close()
 process.exit(0)

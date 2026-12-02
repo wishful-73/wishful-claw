@@ -103,6 +103,9 @@ scripts/*
 !scripts/check-exe-lock.mjs
 # T-364：target 历史分叉清理（打包末尾自动跑）
 !scripts/clean-cargo-junk.mjs
+# T-553：干净机器装机模拟探针（`npm run probe:clean` 不调它，但它是「换一台机器才露」
+# 那类 bug 的诊断唯一入口）。2026-12-02 收尾时补白名单 —— 先前一直只在本地存在。
+!scripts/probe-clean.mjs
 # T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
 # 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
 !scripts/stop-dev.mjs

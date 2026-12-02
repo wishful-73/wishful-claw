@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import {
   CalendarDays,
-  Image,
   Keyboard,
   MessageSquare,
   Moon,
@@ -38,7 +37,6 @@ interface QuickActionsProps {
   setShortcutsOpen: (open: boolean) => void
   toggleLeftSidebar: () => void
   toggleRightPanel: () => void
-  openDrawPage: () => void
   openTasksPage: () => void
   openTaskBoardPage: () => void
 }
@@ -53,7 +51,6 @@ export function QuickActions({
   setShortcutsOpen,
   toggleLeftSidebar,
   toggleRightPanel,
-  openDrawPage,
   openTasksPage,
   openTaskBoardPage
 }: QuickActionsProps): React.JSX.Element {
@@ -108,10 +105,6 @@ export function QuickActions({
 
       {/* Extensions */}
       <CommandGroup heading={t('sidebar.extensionsLabel', { defaultValue: 'Extensions' })}>
-        <CommandItem onSelect={() => onRunAndClose(openDrawPage)}>
-          <Image className="size-4" />
-          <span>{t('sidebar.drawLabel', { defaultValue: 'Draw' })}</span>
-        </CommandItem>
         <CommandItem onSelect={() => onRunAndClose(openTasksPage)}>
           <CalendarDays className="size-4" />
           <span>{t('sidebar.automationLabel', { defaultValue: 'Automation' })}</span>

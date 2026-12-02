@@ -49,8 +49,7 @@ fn egress_status(line: &str) -> Option<u16> {
 
 /// 像错误的行：宁多不漏。
 fn looks_like_error(line: &str) -> bool {
-    const NEEDLES: [&str; 9] = [
-        "失败",
+    const NEEDLES: [&str; 8] = [
         "错误",
         "Error",
         "ERROR",
@@ -63,8 +62,33 @@ fn looks_like_error(line: &str) -> bool {
     if NEEDLES.iter().any(|needle| line.contains(needle)) {
         return true;
     }
+    if mentions_failure(line) {
+        return true;
+    }
     // `TypeError:` / `RangeError:` 这类在 JS 栈里很常见，上面已被 `error` 覆盖。
     line.contains(" at ")
+}
+
+/// 行里提到「失败」，且**不是** `失败 0` 这种统计尾巴。
+///
+/// 现场原句：`[extension] dshmarket 补丁行：1 条（启动 0 / 失败 0）` —— 这是一次
+/// **正常**装配的结果，原来被 `contains("失败")` 一律升成 ERROR，于是「仅错误」下
+/// 冒出一条看着像事故的 ERROR，比 404 还误导人。计数为 0 就说明没失败。
+fn mentions_failure(line: &str) -> bool {
+    let mut rest = line;
+    while let Some(idx) = rest.find("失败") {
+        let after = rest[idx + "失败".len()..].trim_start();
+        let after = after
+            .trim_start_matches(|c: char| c == ':' || c == '：' || c == '=')
+            .trim_start();
+        // `失败 0` / `失败: 0` / `失败=0`：统计尾巴，跳过这次命中接着找
+        if after.starts_with('0') && !after[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            rest = after;
+            continue;
+        }
+        return true;
+    }
+    false
 }
 
 /// 像警告的行。
@@ -136,6 +160,25 @@ mod tests {
     #[test]
     fn warn_keyword_is_warn() {
         assert_eq!(classify("WARN 未登记 channel: foo:bar"), Level::Warn);
+    }
+
+    #[test]
+    fn zero_failure_count_is_not_error() {
+        // T-555 现场原句：一次正常装配，却被当成 ERROR 落盘。
+        assert_eq!(
+            classify("[extension] dshmarket 补丁行：1 条（启动 0 / 失败 0）"),
+            Level::Info
+        );
+        assert_eq!(classify("补丁行：1 条（启动 0 / 失败: 0）"), Level::Info);
+    }
+
+    #[test]
+    fn nonzero_failure_count_is_still_error() {
+        // 计数不为 0 就是真失败，不能跟着一起放过。
+        assert_eq!(
+            classify("[extension] 补丁行：2 条（启动 1 / 失败 1）"),
+            Level::Error
+        );
     }
 
     #[test]

@@ -89,6 +89,20 @@ function ensureLogDir(): void {
 
 // ─── Write ───
 
+/**
+ * 日志行时间戳：本地时区，`2026-12-02 14:14:33.123`（T-556）。
+ *
+ * 原来是 `toISOString()` 的 UTC 尾巴带 `Z`：看日志要心算 8 小时，还跟壳侧
+ * （`log.rs` 本地时间）同一行里两种写法。现在两边一种写法。
+ */
+function localStamp(date = new Date()): string {
+  const pad = (value: number, width = 2): string => String(value).padStart(width, '0')
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+  )
+}
+
 function formatEntry(entry: LogEntry): string {
   const parts: string[] = [
     `[${entry.timestamp}]`,
@@ -144,7 +158,7 @@ export function writeDiagnosticLog(
     fs.appendFileSync(
       getLogFilePath(),
       formatEntry({
-        timestamp: new Date().toISOString(),
+        timestamp: localStamp(),
         // 仍然记成 info：这是它的真实语义级别。区别只在于**不参与过滤**。
         level: 'info',
         source,
@@ -166,7 +180,7 @@ export function logError(
   options?: { stack?: string; extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'error',
     source,
     message,
@@ -181,7 +195,7 @@ export function logWarn(
   options?: { stack?: string; extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'warn',
     source,
     message,
@@ -196,7 +210,7 @@ export function logInfo(
   options?: { extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'info',
     source,
     message,
@@ -210,7 +224,7 @@ export function logDebug(
   options?: { extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'debug',
     source,
     message,

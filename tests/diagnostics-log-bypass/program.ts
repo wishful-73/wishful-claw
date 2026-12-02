@@ -106,7 +106,7 @@ try {
   // 这里只验前缀，具体字段由 memory-monitor 自己的断言管。
   const line = readLog().split('\n').find((l) => l.includes(`${commonMarker} diagnostic-sample`))
   check('落盘行存在', typeof line === 'string')
-  check('落盘行带 ISO 时间戳前缀', /^\[\d{4}-\d{2}-\d{2}T[\d:.]+Z\]/.test(line ?? ''))
+  check('落盘行带本地时间戳前缀', /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\]/.test(line ?? ''))
   check('落盘行带 [INFO] 级别', (line ?? '').includes('[INFO]'))
   check('落盘行带 [main] 来源', (line ?? '').includes('[main]'))
 

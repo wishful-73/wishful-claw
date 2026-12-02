@@ -37,28 +37,21 @@ pub fn init(data_dir: &Path) {
 
 fn today_file() -> Option<PathBuf> {
     let dir = LOG_DIR.get()?;
-    let now = time_now_utc_parts();
-    Some(dir.join(format!("{}.log", now)))
+    Some(dir.join(format!("{}.log", today_stamp())))
 }
 
-/// 取 UTC 的 `YYYY-MM-DD`。
+/// 今天的日期 `YYYY-MM-DD`，**本地时区**。
 ///
-/// **刻意用 UTC 而不是本地时间**：Electron 侧 `logger.ts:76-80` 用的是本地
-/// `new Date()` 的 getFullYear/getMonth/getDate。两边不一致会让同一时刻的
-/// 两份日志落到不同文件里。这里先用 UTC 保证本模块自身稳定，跨壳对齐留待
-/// 真正需要并排看时再统一（记在 docs 的风险清单里）。
-fn time_now_utc_parts() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = secs / 86_400;
-    let (y, m, d) = civil_from_days(days as i64);
-    format!("{y:04}-{m:02}-{d:02}")
+/// T-556：原先按 UTC 取。北京时间 0 点到 8 点之间写的日志会落进**前一天**的
+/// 文件，界面上的日期与内容对不上；日志行本身又是 UTC，读起来“出戏”。
+/// 现在文件划分与行内时间戳都走本地时间，`logger.ts` 侧本来就是本地
+/// `new Date()`，两边终于一致了。
+fn today_stamp() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// 由「Unix 纪元起的天数」反推公历日期（Howard Hinnant 的算法）。
-/// 不引 chrono 只是因为一个日期格式化不值得多一个依赖。
+/// 日志文件名校验与清理窗口还要它；行内时间戳已改走 `chrono::Local`。
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -72,46 +65,25 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// 把当前 UTC 时刻拆成 `(Y, M, D, h, m, s, ms)`。
-///
-/// 抽出来是因为崩溃现场要两种格式：正文用 `T` 分隔的 ISO（与日志行一致），
-/// 文件名用 `-` 分隔（`:` 不能出现在 Windows 文件名里）。
-fn utc_parts() -> (i64, u32, u32, u64, u64, u64, u32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = now.as_secs();
-    let millis = now.subsec_millis();
-    let secs_of_day = secs % 86_400;
-    let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
-    (
-        y,
-        mo,
-        d,
-        secs_of_day / 3600,
-        (secs_of_day % 3600) / 60,
-        secs_of_day % 60,
-        millis,
-    )
-}
-
 fn timestamp() -> String {
-    let (y, mo, d, h, mi, s, ms) = utc_parts();
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{ms:03}Z")
+    chrono::Local::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string()
 }
 
-/// 供崩溃现场正文用：与日志行完全一致的 ISO 时间戳。
+/// 供崩溃现场正文用：与日志行完全一致的本地时间戳。
 pub fn iso_stamp() -> String {
     timestamp()
 }
 
-/// 供崩溃现场**文件名**用：`2026-11-11T05-34-26-123Z`。
+/// 供崩溃现场**文件名**用：`2026-11-11T05-34-26-123`（本地时间）。
 ///
 /// 秒级精度不够区分「同一秒内连续崩两次」，但文件名冲突会让 `rename` 覆盖现场，
 /// 所以带上毫秒。分隔符全用 `-`：Windows 文件名不允许 `:`。
 pub fn file_stamp() -> String {
-    let (y, mo, d, h, mi, s, ms) = utc_parts();
-    format!("{y:04}-{mo:02}-{d:02}T{h:02}-{mi:02}-{s:02}-{ms:03}Z")
+    chrono::Local::now()
+        .format("%Y-%m-%dT%H-%M-%S-%3f")
+        .to_string()
 }
 
 mod level;
@@ -129,7 +101,7 @@ pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {
     // 借它会让用例互相串。界面上传过来的 `data_dir` 本来就是权威目录。
     let path = data_dir
         .join("logs")
-        .join(format!("{}.log", time_now_utc_parts()));
+        .join(format!("{}.log", today_stamp()));
     let Ok(text) = fs::read_to_string(&path) else {
         return String::new();
     };
@@ -355,6 +327,14 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// 今天（**本地时区**）的纪元天数。日志分文件与清理窗口统一用它，
+/// 不自己再算一遍 UTC —— 那样两个口径会差一天。
+fn local_today_days() -> i64 {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    days_from_civil(now.year() as i64, now.month() as i64, now.day() as i64)
+}
+
 /// `log:list-files`：列出日志文件，**新的在前**。
 ///
 /// 名字是 ISO 日期，字典序即时间序 —— 与 Electron 侧同一句注释、同一个理由。
@@ -451,8 +431,9 @@ pub fn read_log_file(data_dir: &Path, name: &str) -> Option<serde_json::Value> {
 /// 与 Electron 侧同一口径，改了口径用户会觉得「怎么少留一天」。
 pub fn cleanup_old_log_files(data_dir: &Path, days: i64) -> serde_json::Value {
     let kept_days = days.clamp(1, LOG_CLEANUP_MAX_DAYS);
-    let today = civil_from_days((now_secs() / 86_400) as i64);
-    let cutoff = days_from_civil(today.0, today.1 as i64, today.2 as i64) - (kept_days - 1);
+    // 口径与 `today_file` 一致：日志按**本地日期**分文件，清理也得数本地日期。
+    // 否则北京时间 0 点到 8 点会差一天：该留的被删、该删的没删。
+    let cutoff = local_today_days() - (kept_days - 1);
 
     let mut deleted: Vec<String> = Vec::new();
     let dir = log_dir(data_dir);
@@ -479,13 +460,6 @@ pub fn cleanup_old_log_files(data_dir: &Path, days: i64) -> serde_json::Value {
         "deletedCount": deleted.len(),
         "deletedNames": deleted
     })
-}
-
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

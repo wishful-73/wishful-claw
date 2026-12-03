@@ -28,6 +28,9 @@ import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { renderTerminalBuffer } from './terminal-output-text'
 // T-304：哨兵剥离与解析只有一份实现，host 与渲染层共用，避免两侧正则漂移。
 import { extractSentinelCode, stripSentinel, SENTINEL_PREFIX } from '../../shared/terminal-sentinel'
+// T-573 刀 4：给模型看的那一份按「我们自己写下去的区间」切，不再只靠形态剥。
+// 与 C# 侧 `TerminalTranscript` 同口径 —— 两条后端必须给模型同一个视图。
+import { TerminalTranscript } from '../../shared/terminal-transcript'
 // T-544：pwsh 意图 → 绝对路径。以前只有 Agent 侧（`WISHFUL_SHELL`）走这条，
 // 终端拿到裸名直接 spawn，pwsh 不在 PATH 上就静默落到 5.1。
 import { isPwshCommand, resolvePwshShell } from '../lib/pwsh-runtime'
@@ -181,6 +184,13 @@ interface TerminalSession {
   sentinelToken?: string
   /** 哨兵带回来的退出码，供 `start` / `read` 回给 agent。 */
   sentinelExitCode?: number
+  /**
+   * T-573 刀 4：这条会话【我们写下去的】每一行，用作区间切分依据。
+   *
+   * 与 C# 侧挂在 `PtySession` 上的 `Transcript` 同地位：为什么挂在会话上而不是全局 ——
+   * 同时开着多条终端时，A 会话的锚点不该影响 B 会话。
+   */
+  transcript: TerminalTranscript
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +619,7 @@ export async function createTerminalSession(
         nextSeq: 0,
         lastReadSeq: 0,
         ownerWindowId,
+        transcript: new TerminalTranscript(),
         signalFirstOutput: () => {}
       }
       terminalSessions.set(id, session)
@@ -654,6 +665,11 @@ export async function createTerminalSession(
           // T-304：首跑同样要包哨兵。原来这里写的是裸命令，`commandRunning` 恒为 undefined，
           // 哨兵永远不出现 ⇒ 「命令跑完了」永远不可判定，复用分支只能 attach 到空回。
           const wrapped = wrapWithSentinel(session, command)
+          // T-573 刀 4：写下去的**原样文本**当场登记，之后出口按区间切。
+          // 只有真套上哨兵才登记 —— 没包的命令（多行 / cmd.exe）没有可切分两端。
+          if (wrapped !== command && session.sentinelToken) {
+            session.transcript.register(session.sentinelToken, wrapped)
+          }
           session.pty.write(`${wrapped}\r`)
           session.commandRunning = wrapped !== command
           session.sentinelExitCode = undefined
@@ -731,8 +747,16 @@ export async function readTerminalOutput(id: string): Promise<TerminalOutputView
     // Empty is a real answer — "nothing new since you last looked" — and the caller says so in words
     // rather than handing the model a blank it cannot tell from a broken read.
     //
-    // T-304 裁定 2：哨兵行在这里剥掉，渲染层用同一个 `stripSentinel` 再剥一次。
-    text: fresh.length > 0 ? stripSentinel(renderTerminalBuffer(fresh)) : '',
+    // T-573 刀 4：先按**登记过的区间**切（我们自己写下去的回声 + 锚点），再跑 `stripSentinel` 兜底。
+    //
+    // 两道分工不同：区间切分认的是「这段是不是我写的」（位置/登记），剥不动用户数据；
+    // `stripSentinel` 只处理「token 被 PSReadLine 折行重绘整段盖掉、按位置已认不出」的包装残碎
+    // （T-365），那种仍是我们自己的字面量。去掉它会让旧场景回退。
+    // 渲染层不走这里，它继续只用 `stripSentinel`（T-573 §六：不动渲染层）。
+    text:
+      fresh.length > 0
+        ? stripSentinel(session.transcript.agentView(renderTerminalBuffer(fresh)))
+        : '',
     status: session.exitCode === undefined ? 'running' : 'exited',
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
     // T-304 裁定 3：最近一条命令的退出码单独回传 —— 它与 pty 的 `exitCode` 是两件事：
@@ -767,6 +791,10 @@ export async function submitTerminalCommand(
     // 捕获 stdout 并按 GBK 转字符串，把外部程序的中文输出弄乱（T-332）。
     // 取码细节见 `wrapWithSentinel`（PowerShell 的 `$?` 与 `$LASTEXITCODE` 各有坑，已实测）。
     const wrapped = wrapWithSentinel(session, command)
+    // T-573 刀 4：同 `createTerminalSession` 的写法 —— 真套上哨兵才登记。
+    if (wrapped !== command && session.sentinelToken) {
+      session.transcript.register(session.sentinelToken, wrapped)
+    }
     session.pty.write(`${wrapped}\r`)
     session.commandRunning = wrapped !== command
     session.sentinelExitCode = undefined

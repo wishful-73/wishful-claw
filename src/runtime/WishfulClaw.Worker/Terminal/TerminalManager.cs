@@ -146,91 +146,7 @@ public sealed class TerminalManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// `terminal/start` 的复用判据（T-568）：同一条命令已经在同一个 session 里跑着，
-    /// 就不要为它再花一个 pty。
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// 三条分支逐项对照 TS `handleTerminalStart`（`terminal-reverse-handler.ts:105-152`）：
-    /// </para>
-    /// <list type="number">
-    /// <item><b>running</b> —— 同 sessionId + 同 command + 还在跑（沉默窗口未到）：
-    ///   attach，**不再敲命令**。模型要的是「那条命令现在怎么样了」，再敲一遍就是重复执行；</item>
-    /// <item><b>idle</b> —— 同 sessionId + 同 command + 不处于 running（沉默够久，或被 Ctrl+C），
-    ///   且 shell 还活着：**往同一个 shell 里重敲**。tab 复用，游标不动，
-    ///   所以模型看到的 tail 是回显 + 新输出，不是上一轮的日志；</item>
-    /// <item>其余情况（不同命令 / 不同 session / shell 已退出）→ 新开，由调用方走 `CreateWithCommandAsync`。</item>
-    /// </list>
-    /// <para>
-    /// **不能只判 `Interrupted`**（此为 T-304 在 TS 侧己踩过的坑）：正常跑完的命令 `Interrupted`
-    /// 也是 false，只判它会让 idle 分支永远不可达，复用只会 attach 到空回。
-    /// </para>
-    /// <para>
-    /// 返回 `(session, reused, wasRunning)`：`session` 为 null 表示没命中任何复用分支；
-    /// `reused` 只在命中时为 true（与 TS 一致：走新开那条路时回执里就是 `reused:false`）。
-    /// </para>
-    /// <para>
-    /// **`wasRunning` 必须由这里给，调用方不能回头读活状态**（T-570 缺陷 2，
-    /// 2026-12-03 真机取证）：idle 分支在下面 `SubmitCommandAsync` 之后
-    /// `CommandRunning` 已经被置回 `true`，调用方再判它就会永远说「已 attach、没动它」，
-    /// 而实际上刚刚重敲了一遍 —— 回执与行为不一致，会诱导模型下一轮做错判断。
-    /// </para>
-    /// </remarks>
-    public async Task<(PtySession? Session, bool Reused, bool WasRunning)> TryReuseAsync(PtySessionSpec spec)
-    {
-        var command = spec.Command?.Trim();
-        var owner = spec.SessionId;
-        if (string.IsNullOrEmpty(command) || string.IsNullOrEmpty(owner)) return (null, false, false);
-
-        PtySession? running = null;
-        PtySession? idle = null;
-
-        lock (_gate)
-        {
-            // 账本是共享可变状态：pty 泵线程会同时改 `CommandRunning`，所以取候选与后续判定
-            // 都在这把锁里拿快照，锁外只做写入（写要 await，不能持锁）。
-            foreach (var session in _registry.Sessions)
-            {
-                if (session.ExitCode is not null) continue;
-                if (!string.Equals(session.SessionId, owner, StringComparison.Ordinal)) continue;
-                if (!string.Equals(session.Command?.Trim(), command, StringComparison.Ordinal)) continue;
-
-                if (IsCommandRunning(session))
-                {
-                    running = session;
-                    break;
-                }
-
-                // T-573 刀 5：锚点退了，「出现锚点 ⇒ 跑完了」这个确定性信号也跟着没了，
-                // 剩下唯一能问的就是沉默窗口。不处于 running 就是 idle 候选，包括两种情形：
-                // 「跑完了且静默够久」与「Ctrl+C 打断」。
-                //
-                // `CommandRunning == null`（刚建会话、还没提交完）也归到这里，是**有意的**：
-                // 宁可往这条 shell 重敲一次，也不为同一条命令再开一个 pty —— 后者正是
-                // T-570 / T-567 里「同一条命令连发两次 → 两个不同 id」的病灶。
-                idle ??= session;
-            }
-        }
-
-        if (running is not null) return (running, true, true);
-        if (idle is null) return (null, false, false);
-
-        TerminalSessionRuntime? runtime;
-        lock (_gate)
-        {
-            _runtimes.TryGetValue(idle.Id, out runtime);
-        }
-
-        // 账本里还在、句柄却没了 —— 那条会话已经名存实亡，不要往幽灵 shell 里敲命令。
-        if (runtime is null) return (null, false, false);
-
-        await runtime.SubmitCommandAsync(command!).ConfigureAwait(false);
-        // 这里刚重敲过，`wasRunning` 必须是 false；不要回头读 `CommandRunning`（已变 true）。
-        return (idle, true, false);
-    }
-
-    /// <summary>
-    /// 这条会话里那条命令还在跑吗 —— **只看输出流之外的事实**（T-573 刀 5）。
+    /// 这条会话里那条命令还在跑吗 —— **只用于回执告知，不参与任何决策**（T-573 刀 6）。
     /// </summary>
     /// <remarks>
     /// <para>
@@ -238,16 +154,16 @@ public sealed class TerminalManager : IAsyncDisposable
     /// 不足 <see cref="CommandIdleQuietMs"/>。沉默够久就当它跑完了。
     /// </para>
     /// <para>
-    /// **与旧判据的差别**：旧的是「输出里出现我们写的锚点」—— 确定性，但要求我们的参数进 shell；
-    /// 新的是启发式，**长静默命令会被误判成已完成**（例如 <c>Start-Sleep 120</c>），
-    /// 后果是同一个 tab 里把命令重敲一遍。这是为了「命令与反馈都原样」付的代价，不是疏忽。
+    /// **它是启发式，不是事实**：<c>Start-Sleep 120</c> 这种长静默命令中途会被算成「跑完了」。
+    /// 老大 2026-12-03 17:45 在 dev 上测到的「同一条命令真跑了两遍」就是拿它当判据的结果，
+    /// 所以复用已经改由调用方显式给 <c>terminalId</c> 决定，这里不再拿它猜任何事。
     /// </para>
     /// <para>
-    /// 缓释：<c>terminal/write</c> 回执里的 <c>note</c> 会明说这是启发式判定，让模型自己判断
-    /// 要不要再发一次，而不是替它断言「已经跑完」。
+    /// 既然只剩「告诉模型一声」的用途，回执里的文案必须明说它是启发式的，
+    /// 不替 shell 断言（见 <see cref="TerminalModule"/> 的 note）。
     /// </para>
     /// </remarks>
-    private bool IsCommandRunning(PtySession session)
+    internal bool IsCommandRunning(PtySession session)
     {        if (session.CommandRunning != true) return false;
         if (!session.IsRunning) return false;
 
@@ -260,17 +176,31 @@ public sealed class TerminalManager : IAsyncDisposable
     public bool TryGet(string id, out PtySession session) => _registry.TryGet(id, out session);
 
     /// <summary>
-    /// 测试专用：把 <see cref="IsCommandRunning(PtySession)"/> 暴露给回归项目。
+    /// 这条会话最近提交的命令看着还在跑吗（沉默窗口判据）。
+    /// </summary>
+    /// <remarks>
+    /// 只给回执用（`terminal/get` 与 `terminal/start` 的 `commandRunning` 字段），
+    /// **不参与复用决策** —— 复用已改由调用方显式给 `terminalId` 决定（T-573 刀 6）。
+    /// </remarks>
+    public bool? CommandRunningOf(string id)
+        => TryGet(id, out var session) ? IsCommandRunning(session) : null;
+
+    /// <summary>
+    /// 测试专用：把沉默窗口判据暴露给回归项目。
     /// </summary>
     /// <remarks>
     /// **不能改成读 `session.CommandRunning`** —— 那是个不会被自动改回 false 的惰性字段，
-    /// T-573 刀 5 之后「跑完了没」的唯一答案是沉默窗口，测试必须问同一份判据，否则
-    /// 它等的是一个永远不会变化的标志位，只会等到超时。
+    /// 「看着跑完了没」的唯一答案是沉默窗口。
     /// </remarks>
     internal bool IsCommandRunningForTest(PtySession session) => IsCommandRunning(session);
 
     /// <summary>一个会话的对外记录，字段对着 TS 侧 `toSessionRecord(session, includeBuffer=false)`。</summary>
-    internal static TerminalSessionRecord ToRecord(PtySession session) => new(
+    /// <remarks>
+    /// `CommandRunning` 要现算：`session.CommandRunning` 是「写下去就置 true、没人改回来」的惰性位，
+    /// 直接投影会恒为 true（TS 侧同一坑，那边靠 `commandLooksIdle` 反算）。这里必须问
+    /// <see cref="IsCommandRunning(PtySession)"/>，两份记录才同口径。
+    /// </remarks>
+    internal TerminalSessionRecord ToRecord(PtySession session) => new(
         session.Id,
         session.Shell,
         session.Cwd,
@@ -282,7 +212,9 @@ public sealed class TerminalManager : IAsyncDisposable
         session.SessionId,
         session.ProjectId,
         session.ExitCode,
-        session.Owner);
+        session.Owner,
+        null,
+        session.CommandRunning is null ? null : IsCommandRunning(session));
 
     public IReadOnlyCollection<PtySession> Sessions => _registry.Sessions;
 
@@ -321,6 +253,36 @@ public sealed class TerminalManager : IAsyncDisposable
     {
         if (!TryGetRuntime(id, out var runtime)) return ValueTask.FromResult(false);
         return runtime.WriteAsync(data, cancellationToken);
+    }
+
+    /// <summary>
+    /// `terminal/start` 带 `terminalId` 时走这里：往**已经在账本里的** tab 敲一条命令。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 走的是和新建 tab 完全同一份提交逻辑（<see cref="TerminalSessionRuntime.SubmitCommandAsync"/>），
+    /// 不另写一条 —— 否则「游标 / CommandRunning / 沉默窗口」三样一定有一条会忘。
+    /// </para>
+    /// <para>
+    /// 与 TS 侧 `submitTerminalCommand` 同口径：找不到、shell 已退出、写入失败都回 false，
+    /// 由调用方如实报错，**不静默新建**。
+    /// </para>
+    /// </remarks>
+    public async Task<bool> SubmitIntoAsync(string id, string command, CancellationToken cancellationToken = default)
+    {
+        if (!TryGet(id, out var session) || !session.IsRunning) return false;
+
+        TerminalSessionRuntime? runtime;
+        lock (_gate)
+        {
+            _runtimes.TryGetValue(id, out runtime);
+        }
+
+        if (runtime is null) return false;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await runtime.SubmitCommandAsync(command).ConfigureAwait(false);
+        return session.CommandRunning == true;
     }
 
     /// <summary>

@@ -51,10 +51,27 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     public string SessionId => _session.Id;
 
     /// <summary>推 `terminal:created`（渲染层靠它先建 tab，与回包先到后到都能容忍）。</summary>
+    /// <remarks>
+    /// 这里用 `TerminalManager.ToRecord` 就会跨到 Modules 命名空间（反向依赖）；
+    /// 而建会话这一刻 `commandRunning` 本来就是 `null`（还没写任何命令），
+    /// 所以直接拼记录，与两个 handler 的结果一字不差。
+    /// </remarks>
     public Task EmitCreatedAsync()
         => EmitAsync(
             "terminal:created",
-            TerminalManager.ToRecord(_session),
+            new TerminalSessionRecord(
+                _session.Id,
+                _session.Shell,
+                _session.Cwd,
+                _session.Cols,
+                _session.Rows,
+                _session.CreatedAt,
+                _session.IsRunning,
+                _session.Title,
+                _session.SessionId,
+                _session.ProjectId,
+                _session.ExitCode,
+                _session.Owner),
             WishfulClawJsonContext.Default.TerminalSessionRecord).AsTask();
 
     public async ValueTask HandleOutputAsync(ReadOnlyMemory<byte> data)
@@ -190,7 +207,8 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     /// </para>
     /// <para>
     /// 完成判据因此移到输出流之外：<see cref="PtySession.LastOutputAt"/> 由泵线程刷新，
-    /// 复用分支看「沉默够久且 shell 还活着」当 idle（启发式，代价见 <see cref="TerminalManager.TryReuseAsync"/>）。
+    /// 它只用于回执里的 `commandRunning` 提示（启发式，见 <see cref="TerminalManager.CommandRunningOf"/>）；
+    /// 是否复用同一个 tab 由调用方显式给 `terminalId` 决定，不猜（T-573 刀 6）。
     /// </para>
     /// </remarks>
     public async Task SubmitCommandAsync(string command)

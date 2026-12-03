@@ -108,10 +108,16 @@ public static class AgentRuntimeTerminalExecutor
         var title = JsonHelpers.GetString(input, "title")?.Trim();
         var projectId = JsonHelpers.GetString(runParameters, "projectId")?.Trim();
 
+        // T-573 刀 6（老大 2026-12-03 17:48）：**是否复用由这个参数决定**，不猜命令在不在跑。
+        // 带了就写进那个 tab，没带就新建 —— 不能在这里吞掉，否则 handler 永远只会新建。
+        var targetTerminalId = JsonHelpers.GetString(input, "terminalId")?.Trim();
+
         var request = CreateJsonObject(writer =>
         {
             writer.WriteString("command", command);
             writer.WriteString("sessionId", sessionId);
+            if (!string.IsNullOrWhiteSpace(targetTerminalId))
+                writer.WriteString("terminalId", targetTerminalId);
             if (!string.IsNullOrWhiteSpace(cwd))
                 writer.WriteString("cwd", cwd);
             if (!string.IsNullOrWhiteSpace(shell))

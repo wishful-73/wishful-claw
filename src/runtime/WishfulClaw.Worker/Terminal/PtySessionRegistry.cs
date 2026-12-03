@@ -101,7 +101,7 @@ public sealed class PtySession
     /// <para>
     /// 现在判据**在文本之外**：「写下去之后沉默够久、shell 还活着」⇒ 大概率跑完了。
     /// 这是启发式，长静默命令（`Start-Sleep 120`）会被误判 —— 代价与缓释写在与它的
-    /// 使用处 <see cref="TerminalManager.TryReuseAsync"/> 的注释里。
+    /// 使用处 <see cref="TerminalManager.CommandRunningOf"/> 的注释里。
     /// </para>
     /// </remarks>
     public long LastOutputAt { get; internal set; }

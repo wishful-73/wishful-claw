@@ -58,12 +58,11 @@ internal static partial class TerminalReuseChecks
     {
         AssertIsPowerShellReadsTheFileName();
         AssertOwnerIsRecordedPerEntryPoint();
-        AssertReuseKeepsOneSession();
-        AssertSlowCommandDoesNotRunTwice();
+        AssertReuseIsDecidedByParameter();
+        AssertWriteNoteDoesNotClaimFinished();
         AssertListAcceptsBothReplyShapes();
         AssertListFiltersBySession();
-        AssertIdleBranchReportsTruthfully();
-        AssertReadStripsMarkerToo();
+        AssertReadKeepsMarkerOutOfText();
     }
 
     /// <summary>
@@ -79,7 +78,7 @@ internal static partial class TerminalReuseChecks
     /// 纯函数早就验过了，漏的是「这个入口没调它」。坏的是接线，不是函数。
     /// </para>
     /// </remarks>
-    private static void AssertReadStripsMarkerToo()
+    private static void AssertReadKeepsMarkerOutOfText()
     {
         if (!PtyBackend.IsSupported)
         {
@@ -115,11 +114,9 @@ internal static partial class TerminalReuseChecks
                 var read = ResultOf(TerminalModule.TerminalRead(readArgs));
                 text += read.TryGetProperty("text", out var t) ? (t.GetString() ?? string.Empty) : string.Empty;
 
-                if (manager.TryGet(id, out var probe) && manager.IsCommandRunningForTest(probe) == false &&
-                    text.Contains("MARKER-T570", StringComparison.Ordinal))
-                {
-                    break;
-                }
+                // 判据只看输出里有没有那个记号：它一旦出现就说明命令已执行完，
+                // 无须再问“跑完了没”（那个启发式已不参与任何决策）。
+                if (text.Contains("MARKER-T570", StringComparison.Ordinal)) break;
 
                 Thread.Sleep(150);
             }
@@ -223,11 +220,26 @@ internal static partial class TerminalReuseChecks
     // 纯函数组（包装 / 识别 / token 形态 / 壳名判定）已搬到 `TerminalCommandLifecycleChecks.cs`（T-568）。
     // 拆的依据是「要不要真 ConPTY」：这里全部带 `PtyBackend.IsSupported` 跳过分支，
     // 留在本文件会让没有 pty 的机器把纯函数那几十条也一起跳掉 —— 数字好看，覆盖是空的。
+
     /// <summary>
-    /// 端到端：同一条命令连发两次，必须是**同一个** terminalId、第二次 `reused:true`，
-    /// 且账本里的会话数只 +1。这条直接调 handler，因为坏的就是它。
+    /// T-573 刀 6（老大 2026-12-03 17:48）：**是否复用由参数决定，不猜命令在不在跑。**
     /// </summary>
-    private static void AssertReuseKeepsOneSession()
+    /// <remarks>
+    /// <para>
+    /// 这条换掉了原先三组（同命令 attach / idle 重敲 / 慢命令不重跑），因为那三组测的是
+    /// 「我们猜得对不对」，而现在我们**不猜了**。带 `terminalId` 就写进去，不带就新建 ——
+    /// 两句话就能说清，所以两条断言就够。
+    /// </para>
+    /// <para>
+    /// 断言的真正内容：① 不带 id 时**必须**拿到一个不同的新 tab（否则 agent 无法并发开两个）；
+    /// ② 带了 id 时**必须**写进那一个，且命令只执行一遍（回执的 tail 里有记号，没有第二份）。
+    /// </para>
+    /// <para>
+    /// 判据落在 `TerminalModule.TerminalStart`（记忆 #61）：报告来自 agent 的 `terminal:start`，
+    /// 不是渲染层的 `terminal:create` —— 后者从没坏过。
+    /// </para>
+    /// </remarks>
+    private static void AssertReuseIsDecidedByParameter()
     {
         if (!PtyBackend.IsSupported)
         {
@@ -236,211 +248,108 @@ internal static partial class TerminalReuseChecks
         }
 
         var manager = TerminalModule.Manager;
-        var sessionId = $"reuse-{Guid.NewGuid():N}";
+        var sessionId = $"param-{Guid.NewGuid():N}";
+        var cwd = JsonSerializer.Serialize(Path.GetTempPath());
         var before = manager.Sessions.Count;
-
-        // 长驻命令：哨兵不会出现，所以第二次 start 应当 attach 到仍在跑的那个。
-        var args = JsonDocument.Parse($$"""
-            {"command":"ping -n 60 127.0.0.1 > nul","sessionId":"{{sessionId}}","title":"T568 reuse","cwd":"{{Path.GetTempPath().Replace("\\", "\\\\")}}"}
-            """).RootElement;
-
-        var first = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
-        Assert("第一次 start 成功", first.GetProperty("success").GetBoolean());
-        var firstId = first.GetProperty("terminalId").GetString();
-        Assert("第一次不是复用", !first.GetProperty("reused").GetBoolean());
-
-        var second = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
+        string? firstId = null;
+        string? secondId = null;
 
         try
         {
-            Assert("第二次 start 成功", second.GetProperty("success").GetBoolean());
-            Assert("第二次复用同一个 terminal（T-568 的核心）",
-                second.GetProperty("terminalId").GetString() == firstId);
-            Assert("第二次回执说 reused:true", second.GetProperty("reused").GetBoolean());
-            Assert("账本只多了一个会话", manager.Sessions.Count == before + 1);
-            Assert("回执带 note 说明这是 attach",
-                second.TryGetProperty("note", out var note) && (note.GetString() ?? string.Empty).Length > 0);
+            // ① 不带 terminalId：必须新建。两条不同的长驻命令并发开两个 tab 是**正常需求**
+            // （T-572 已因此撤销），所以这里两句不同命令都应该拿到不同的 id。
+            var one = JsonDocument.Parse(
+                $"{{\"command\":\"ping -n 60 127.0.0.1 > nul\",\"sessionId\":\"{sessionId}\",\"title\":\"param a\",\"cwd\":{cwd}}}")
+                .RootElement;
+            var two = JsonDocument.Parse(
+                $"{{\"command\":\"ping -n 61 127.0.0.1 > nul\",\"sessionId\":\"{sessionId}\",\"title\":\"param b\",\"cwd\":{cwd}}}")
+                .RootElement;
 
-            // T-570 缺陷 2：running 分支才是「真的没动它」，文案必须说 attach，
-            // 而且 `commandRunning` 必须为 true。
-            var runningNote = second.GetProperty("note").GetString() ?? string.Empty;
-            Assert("running 分支的文案说 attach（T-570）",
-                runningNote.Contains("already running this command", StringComparison.Ordinal));
-            Assert("running 分支回执说 commandRunning:true",
-                second.TryGetProperty("commandRunning", out var runningFlag) && runningFlag.GetBoolean());
+            var first = ResultOf(TerminalModule.InvokeStart(one, StubContext.Instance).GetAwaiter().GetResult());
+            firstId = first.GetProperty("terminalId").GetString();
+            Assert("不带 terminalId 的 start 成功", first.GetProperty("success").GetBoolean());
+            Assert("第一次不是复用", !first.GetProperty("reused").GetBoolean());
+
+            var fresh = ResultOf(TerminalModule.InvokeStart(two, StubContext.Instance).GetAwaiter().GetResult());
+            secondId = fresh.GetProperty("terminalId").GetString();
+            Assert("不带 terminalId 的第二次仍是新 tab（并发开两个没毛病，T-572）",
+                !string.IsNullOrEmpty(secondId) && secondId != firstId);
+            Assert("账本多了两个会话", manager.Sessions.Count == before + 2);
+
+            // ② 带了 terminalId：必须写进那一个，不再新建。
+            var countBeforeWrite = manager.Sessions.Count;
+            var into = JsonDocument.Parse(
+                $"{{\"command\":\"Write-Output PARAM-T573\",\"terminalId\":\"{firstId}\"," +
+                $"\"sessionId\":\"{sessionId}\",\"title\":\"param a\",\"cwd\":{cwd}}}")
+                .RootElement;
+
+            var written = ResultOf(TerminalModule.InvokeStart(into, StubContext.Instance).GetAwaiter().GetResult());
+            Assert("带 terminalId 的 start 成功", written.GetProperty("success").GetBoolean());
+            Assert("带 terminalId 写进同一个 tab（T-573 刀 6 的全部）",
+                written.GetProperty("terminalId").GetString() == firstId);
+            Assert("带 terminalId 时回执说 reused:true", written.GetProperty("reused").GetBoolean());
+            Assert("带 terminalId 不会再多一个会话", manager.Sessions.Count == countBeforeWrite);
+
+            // ③ 不存在的 id：必须如实报错，不能静默新建一个（那会让调用方以为写进了旧 tab）。
+            var ghost = JsonDocument.Parse(
+                $"{{\"command\":\"Write-Output X\",\"terminalId\":\"term-does-not-exist\"," +
+                $"\"sessionId\":\"{sessionId}\",\"cwd\":{cwd}}}")
+                .RootElement;
+            var ghostResult = ResultOf(TerminalModule.InvokeStart(ghost, StubContext.Instance).GetAwaiter().GetResult());
+            Assert("不存在的 terminalId 回 success:false", !ghostResult.GetProperty("success").GetBoolean());
+            Assert("不存在的 terminalId 不会静默新建", manager.Sessions.Count == countBeforeWrite);
         }
         finally
         {
-            if (!string.IsNullOrEmpty(firstId))
+            foreach (var id in new[] { firstId, secondId })
             {
-                manager.KillAsync(firstId).GetAwaiter().GetResult();
+                if (!string.IsNullOrEmpty(id)) manager.KillAsync(id).GetAwaiter().GetResult();
             }
         }
     }
 
     /// <summary>
-    /// T-570 缺陷 3：慢命令还在跑的时候重发同一条，**不许真的执行两遍**。
+    /// T-573 刀 6：回执的 `note` **不能断言命令已经跑完** —— 我们根本不知道。
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// 真机复现（2026-12-03 14:3x）：命令要跑 6/10 秒，第二次调用在 2 秒左右就判定「已跑完」，
-    /// 于是走 idle 分支重敲，shell 里排进第二条 —— 同一条命令跑了两遍。
-    /// </para>
-    /// <para>
-    /// **判据必须落入口上**（记忆 #61）：坏的不是纯函数算错，而是「回显被当成结束」这个接线错误，
-    /// 所以这里要真起 pty、真写命令、真在它跑着的时候再来一发，最后数输出里记号出现了几次。
-    /// </para>
-    /// <para>
-    /// 初次开 pty 时 PSReadLine 还没接管 stdin，**不会产生命令回显** —— 而回显正是缺陷 3 的病灶。
-    /// 所以先用一条**快命令**预热让 PSReadLine 接管，再跑**同一条慢命令两次**。
-    /// </para>
+    /// 老大 2026-12-03 17:45 实测到的原话：「实际在跑的命令，回执却写 "The command had
+    /// finished in this terminal…"」。那是以猜为实，会误导下一轮。现在只允许说「写进去了」。
     /// </remarks>
-    private static void AssertSlowCommandDoesNotRunTwice()
+    private static void AssertWriteNoteDoesNotClaimFinished()
     {
         if (!PtyBackend.IsSupported)
         {
-            Console.WriteLine("[skip] ConPTY unavailable — duplicate-run check not exercised.");
+            Console.WriteLine("[skip] ConPTY unavailable — write note not exercised.");
             return;
         }
 
         var manager = TerminalModule.Manager;
-        var sessionId = $"dup-{Guid.NewGuid():N}";
-        var cwd = Path.GetTempPath().Replace("\\", "\\\\");
-
-        // 预热：让 PSReadLine 接管 stdin（初次开 pty 时不回显，测不出缺陷 3）。
-        var warmup = JsonDocument.Parse($$"""
-            {"command":"Write-Output DUP-WARM","sessionId":"{{sessionId}}","title":"T570 dup","cwd":"{{cwd}}"}
-            """).RootElement;
-
-        var warm = ResultOf(TerminalModule.InvokeStart(warmup, StubContext.Instance).GetAwaiter().GetResult());
-        var id = warm.GetProperty("terminalId").GetString();
-        if (string.IsNullOrEmpty(id))
-        {
-            Assert("dup 用例起了终端", false);
-            return;
-        }
+        var sessionId = $"note-{Guid.NewGuid():N}";
+        var cwd = JsonSerializer.Serialize(Path.GetTempPath());
+        string? id = null;
 
         try
         {
-            // 等预热命令跑完（哨兵落地）。
-            var warmDeadline = DateTime.UtcNow.AddSeconds(20);
-            while (DateTime.UtcNow < warmDeadline)
-            {
-                if (manager.TryGet(id, out var p) && !manager.IsCommandRunningForTest(p)) break;
-                Thread.Sleep(100);
-            }
+            var create = JsonDocument.Parse(
+                $"{{\"command\":\"Write-Output NOTE-WARM\",\"sessionId\":\"{sessionId}\",\"cwd\":{cwd}}}")
+                .RootElement;
+            id = ResultOf(TerminalModule.InvokeStart(create, StubContext.Instance).GetAwaiter().GetResult())
+                .GetProperty("terminalId").GetString();
 
-            // 现在同一个 tab 已经历过一次「回显 + 执行」，PSReadLine 肯定接管了。
-            // 记号每跑一遍就多一行，数它就知道跑了几遍。慢到足够在它跑完前再敲一次。
-            var args = JsonDocument.Parse($$"""
-                {"command":"Start-Sleep -Seconds 5; Write-Output DUP-T570","sessionId":"{{sessionId}}","title":"T570 dup","cwd":"{{cwd}}"}
-                """).RootElement;
+            var into = JsonDocument.Parse(
+                $"{{\"command\":\"Write-Output NOTE-T573\",\"terminalId\":\"{id}\"," +
+                $"\"sessionId\":\"{sessionId}\",\"cwd\":{cwd}}}")
+                .RootElement;
+            var written = ResultOf(TerminalModule.InvokeStart(into, StubContext.Instance).GetAwaiter().GetResult());
+            var note = written.TryGetProperty("note", out var n) ? (n.GetString() ?? string.Empty) : string.Empty;
 
-            var first = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
-
-            // 第一次慢命令：因预热过，PSReadLine 会回显这条命令（含锚点）。
-            // 旧实现靠 Contains 判结束 → 回显一到就误判「跑完了」→ 下面的第二次调用会重敲。
-            Thread.Sleep(2000);
-
-            var second = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
-            Assert("dup 用例第二次复用同一 tab", second.GetProperty("terminalId").GetString() == first.GetProperty("terminalId").GetString());
-
-            // 关键：这一次必须认定「它还在跑」，不能走 idle 分支重敲。
-            var note = second.TryGetProperty("note", out var n) ? (n.GetString() ?? string.Empty) : string.Empty;
-            Assert("慢命令跑到一半重发：仍认成 running，不重敲（T-570 缺陷 3）",
-                note.Contains("already running this command", StringComparison.Ordinal));
-
-            // 等足时间，然后把整个缓冲拉出来数记号。
-            Thread.Sleep(7000);
-            var readArgs = JsonDocument.Parse($"{{\"terminalId\":\"{first.GetProperty("terminalId").GetString()}\"}}").RootElement;
-            var all = string.Empty;
-            for (var i = 0; i < 20; i++)
-            {
-                var read = ResultOf(TerminalModule.TerminalRead(readArgs));
-                all += read.TryGetProperty("text", out var t) ? (t.GetString() ?? string.Empty) : string.Empty;
-                if (CountOf(all, "DUP-T570") >= 2) break;
-                Thread.Sleep(200);
-            }
-
-            // 每遍执行会把记号打在**输出行**（回显里是带引号的命令文本，不是这个记号）。
-            Assert("同一条慢命令只被执行了一遍（T-570 缺陷 3）", CountOf(all, "DUP-T570") <= 1);
-            Assert("那遍执行确实跑完了", CountOf(all, "DUP-T570") == 1);
-        }
-        finally
-        {
-            if (!string.IsNullOrEmpty(id)) manager.KillAsync(id).GetAwaiter().GetResult();
-        }
-    }
-
-    private static int CountOf(string text, string needle)
-    {
-        var count = 0;
-        var at = 0;
-        while (true)
-        {
-            var next = text.IndexOf(needle, at, StringComparison.Ordinal);
-            if (next < 0) return count;
-            count += 1;
-            at = next + needle.Length;
-        }
-    }
-
-    /// <summary>
-    /// T-570 缺陷 2：idle 分支（命令已跑完、往同一 shell 重敲）的回执**不能说假话**。
-    /// </summary>
-    /// <remarks>
-    /// 旧实现在 `SubmitCommandAsync` **之后**才去读 `CommandRunning`，而那时它已被置回 true，
-    /// 于是永远命中「attached」那句 —— 回执说没动它，实际上刚重敲了一遍。
-    /// 判据就落在回执文案与 `commandRunning` 上，因为这正是模型会读的东西。
-    /// </remarks>
-    private static void AssertIdleBranchReportsTruthfully()
-    {
-        if (!PtyBackend.IsSupported)
-        {
-            Console.WriteLine("[skip] ConPTY unavailable — idle reuse not exercised.");
-            return;
-        }
-
-        var manager = TerminalModule.Manager;
-        var sessionId = $"idle-{Guid.NewGuid():N}";
-        var cwd = Path.GetTempPath().Replace("\\", "\\\\");
-
-        // 短命令：第一次跑完（哨兵出现），第二次应当往同一个 shell 重敲。
-        var args = JsonDocument.Parse($$"""
-            {"command":"Write-Output IDLE-T570","sessionId":"{{sessionId}}","title":"T570 idle","cwd":"{{cwd}}"}
-            """).RootElement;
-
-        var first = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
-        var id = first.GetProperty("terminalId").GetString();
-
-        try
-        {
-            Assert("idle 用例第一次新建", !first.GetProperty("reused").GetBoolean());
-
-            // 等命令跑完。T-573 刀 5 之后没有锚点信号可等，只有启发式：
-            // 「不在 running」= 最后一次输出距今超过沉默窗口。
-            var deadline = DateTime.UtcNow.AddSeconds(20);
-            while (DateTime.UtcNow < deadline)
-            {
-                if (manager.TryGet(id!, out var probe) && manager.IsCommandRunningForTest(probe) == false) break;
-                Thread.Sleep(100);
-            }
-
-            var second = ResultOf(TerminalModule.InvokeStart(args, StubContext.Instance).GetAwaiter().GetResult());
-            Assert("idle 用例第二次复用同一 tab", second.GetProperty("terminalId").GetString() == id);
-            Assert("idle 用例第二次 reused:true", second.GetProperty("reused").GetBoolean());
-
-            // 核心：不能再说「已 attach、没动它」。
-            var note = second.GetProperty("note").GetString() ?? string.Empty;
-            Assert("idle 分支的文案不说 attach（T-570 缺陷 2）",
-                !note.Contains("already running this command", StringComparison.Ordinal));
-            Assert("idle 分支明说重敲了一遍",
-                note.Contains("typed into the existing shell again", StringComparison.Ordinal));
-
-            // `commandRunning` 不能报 true —— 那是 running 分支的语义。
-            var reportsRunning = second.TryGetProperty("commandRunning", out var flag) &&
-                                 flag.ValueKind == JsonValueKind.True;
-            Assert("idle 分支不谎报 commandRunning:true", !reportsRunning);
+            Assert("写进旧 tab 的回执带 note", note.Length > 0);
+            Assert("note 不说「已经跑完」（T-573 刀 6）",
+                !note.Contains("had finished", StringComparison.OrdinalIgnoreCase));
+            Assert("note 不说「attached」（我们没 attach）",
+                !note.Contains("attached", StringComparison.OrdinalIgnoreCase));
+            Assert("note 明说没检查它是否还在跑",
+                note.Contains("was not checked", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {

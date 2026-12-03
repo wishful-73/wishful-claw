@@ -14,11 +14,15 @@ namespace WishfulClaw.Worker.Terminal;
 /// <para>
 /// 老大的口径是「命令与反馈都原样，我们自己的参数是结构化数据，不参与文本」。
 /// 那就别写进去 —— **不往 stdout 塞东西，就不需要事后拿掉任何东西**。
-/// 完成判据移到输出流之外（沉默窗口 + shell 存活），见 <see cref="TerminalManager.TryReuseAsync"/>。
+/// </para>
+/// <para>
+/// **T-573 刀 6（2026-12-03 17:48）之后，连「沉默窗口」也不再做决策**：
+/// 是否复用同一个 tab 由调用方显式给 <c>terminalId</c> 决定，不由我们猜。
+/// 那个启发式只剩一个用途 —— 回执里的 <c>commandRunning</c>，见 <see cref="TerminalManager.CommandRunningOf"/>。
 /// </para>
 /// <para>
 /// 代价照实记：完成判定从「确定性信号」降级为**启发式**，长静默命令（<c>Start-Sleep 120</c>）
-/// 会被误判成已结束，后果是同 tab 重敲一次。这是为了「原样」付的价，不是疏忽。
+/// 会被误判成已结束。它已经不再驱动任何决策，只影响回执里那一个提示字段。
 /// </para>
 /// </remarks>
 internal static class TerminalCommandLifecycle

@@ -93,17 +93,16 @@ export interface TerminalSessionListEntry {
   sessionId?: string
   projectId?: string
   /**
-   * The tab is alive but no command is running in it — the user pressed Ctrl+C. Present so `start`
-   * can tell "attach to the thing still running" from "type the command again"; see
-   * `writeTerminalSession`.
+   * The tab is alive but no command is running in it — the user pressed Ctrl+C. Present so callers
+   * can tell "still running" from "done or interrupted".
+   * T-573 刀 6：`start` 不再拿它选分支（复用由参数决定），只剩回执与列表展示用途。
    */
   interrupted?: boolean
   /**
    * T-304：这条记录对应的命令是否还在跑。
    *
-   * 和上面的 `interrupted` 是互补的两半：`interrupted` 说"被 Ctrl+C 掐了"，
-   * 这个说"它自己跑完了没"。两者合起来才等于"可以重打命令"。
-   * T-573 刀 5 之后不再由哨兵行判定，改看沉默窗口（见 `commandLooksIdle`）。
+   * T-573 刀 5 之后不再由哨兵行判定，改看沉默窗口（见 `commandLooksIdle`）；
+   * 刀 6 之后 `start` 也不再拿它选分支 —— 是否复用同一个 tab 由调用方给的 `terminalId` 决定。
    */
   commandRunning?: boolean
   buffer?: TerminalOutputChunk[]
@@ -121,7 +120,10 @@ export interface TerminalOutputView {
   text: string
   status: 'running' | 'exited'
   exitCode?: number
-  /** T-304 / T-573 刀 5：最近提交的那条命令看着还在跑吗（沉默窗口未到且 shell 活着）。 */
+  /**
+   * T-304 / T-573 刀 5・6：最近提交的那条命令**看着**还在跑吗（沉默窗口未到且 shell 活着）。
+   * 启发式，只用于告知 —— 不参与复用决策（复用看调用方给的 `terminalId`）。
+   */
   commandRunning?: boolean
 }
 
@@ -320,8 +322,9 @@ function wrapWithSentinel(session: TerminalSession, command: string): string {
  * 判据三样：提交过（`commandRunning === true`）、shell 还活着、且最后一次输出距今
  * 达到 `COMMAND_IDLE_QUIET_MS`。沉默够久就当它跑完了。
  *
- * 这是启发式，**长静默命令会被误判成已完成**（`Start-Sleep 120`），后果是同 tab 重敲一次。
- * 这是为了「命令与反馈都原样」付的代价，与 C# 侧 `TerminalManager.CommandIdleQuietMs` 同口径。
+ * 它是启发式，**不是事实**：`Start-Sleep 120` 中途就会被算成已完成。
+ * 老大 2026-12-03 17:45 在 dev 实测到的「同一条命令跑了两遍」就是拿它当决策依据的结果 ——
+ * 所以复用已改由调用方显式给 `terminalId` 决定（刀 6），这里**只用于回执告知**。
  */
 function commandLooksIdle(session: TerminalSession): boolean {
   if (session.exitCode !== undefined) return true
@@ -714,9 +717,9 @@ export async function readTerminalOutput(id: string): Promise<TerminalOutputView
  * Types a command into an already-running shell, exactly as the user would at its prompt, and returns
  * what that produced.
  *
- * This is what `start` uses when it finds its terminal alive but idle: re-using the tab is right,
- * attaching to it is not — the command the model asked for is no longer running, and an attach would
- * hand back a bare prompt as if it were output.
+ * T-573 刀 6（老大 2026-12-03 17:48）：这是 `start` 带了 `terminalId` 时唯一走的路。
+ * 不再先问「它是否还在跑」—— 那个问题只能靠猜（静默窗口），而猜错就是同一命令跑两遍。
+ * 写进去之后能不能成，由 shell 自己回答：正在跑的命令会让它排队，用户在某站点里只能敲 ctrl+c。
  */
 export async function submitTerminalCommand(
   id: string,
@@ -737,8 +740,8 @@ export async function submitTerminalCommand(
     return { error: error instanceof Error ? error.message : String(error) }
   }
 
-  // The command is running again, so the tab is no longer idle. The read cursor stays where it was,
-  // and readTerminalOutput picks up the echoed command and whatever the new run printed.
+  // 游标原地不动：`readTerminalOutput` 会把回显与新输出一并交出去，
+  // 所以 tail 从「上次读到的地方」开始，而不是上一轮的日志。
   session.interrupted = false
   await delay(COMMAND_ECHO_WAIT_MS)
 

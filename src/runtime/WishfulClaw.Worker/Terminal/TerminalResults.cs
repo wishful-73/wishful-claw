@@ -29,7 +29,10 @@ public sealed record TerminalSessionRecord(
     string? ProjectId,
     int? ExitCode,
     string? Owner = null,
-    string? Buffer = null);
+    string? Buffer = null,
+    // T-573 刀 6：与 TS 侧 toSessionRecord 同字段（老大 17:45 指出的「双轨口径差」）。
+    // 语义是启发式（沉默窗口未到且 shell 活着），只用于告知，不参与任何决策。
+    bool? CommandRunning = null);
 
 /// <summary>
 /// `terminal/read` 的返回 —— 形状对着 TS 侧 `handleTerminalRead` 的回执，不是对着 `terminal/get`。

@@ -49,6 +49,11 @@ internal static partial class Program
             AssertPredictionRedrawIsOneZone();
             AssertIncompleteEchoIsNotCut();
             AssertOverlappingWritesAreMerged();
+            AssertDoubleMarkerInOneBuffer();
+            AssertStaleTokenStillCut();
+            AssertDiffTrailingSpaceSurvives();
+            AssertRealReceiptIsCleaned();
+            AssertDataLineEqualToCommandIsKept();
         }
 
         /// <summary>
@@ -242,6 +247,121 @@ internal static partial class Program
             var view = transcript.AgentView(text);
 
             Assert("T-573 相邻区间合并后不重复", view == "真输出\r\n");
+        }
+
+        /// <summary>
+        /// 同一份缓冲里同一个锚点出现两次（回显一次 + 执行输出一次，T-570 第五节）。
+        /// </summary>
+        /// <remarks>
+        /// 旧实现要为此循环剥到干净；区间切分不用循环 ——
+        /// 回显那一个落在回声区内，执行那一个落在锚点区内，**两个位置各管各的**。
+        /// </remarks>
+        private static void AssertDoubleMarkerInOneBuffer()
+        {
+            var transcript = NewTranscript();
+
+            var text =
+                "\u001B[93m" + Written + "\u001B[0m\r\n" +
+                "real-output\r\n" +
+                Marker + "\r\n" +
+                Marker + "\r\n" +
+                "PS> ";
+
+            var view = transcript.AgentView(text);
+
+            Assert("T-573 双锚点都清干净",
+                !view.Contains(TerminalCommandLifecycle.SentinelPrefix, StringComparison.Ordinal));
+            Assert("T-573 双锚点场景下真实输出还在",
+                view.Contains("real-output", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// 复用过的 tab 里还躺着**上一轮**的锚点：它不是当前 token，但登记簿里有。
+        /// </summary>
+        /// <remarks>
+        /// 这是 T-570 真机踩过的分界：判定只认本轮（否则历史锚点会把新命令误判成已结束），
+        /// 而清走要认所有轮（否则历史锚点永远剥不掉）。本类也必须两边都认：
+        /// 登记簿里有的 token 才能成区间。
+        /// </remarks>
+        private static void AssertStaleTokenStillCut()
+        {
+            var transcript = new TerminalTranscript();
+            const string OldToken = "1111222233334444";
+            var oldMarker = "__WC_DONE_" + OldToken + "__";
+            var oldWritten = "Write-Output \"OLD\" ; Write-Output \"" + oldMarker + "\"";
+
+            transcript.Register(OldToken, oldWritten);
+            transcript.Register(Token, Written);
+
+            var text =
+                "T570-RACE-end\r\n" + oldMarker + "\r\n" +
+                "T570-RACE-start\r\n" + Marker + "\r\n" +
+                "PS> ";
+
+            var view = transcript.AgentView(text);
+
+            Assert("T-573 历史 token 的锚点也清",
+                !view.Contains(TerminalCommandLifecycle.SentinelPrefix, StringComparison.Ordinal));
+            Assert("T-573 历史 token 场景下两句真实输出都在",
+                view.Contains("T570-RACE-end", StringComparison.Ordinal) &&
+                view.Contains("T570-RACE-start", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// 行尾空白是用户数据（T-340 当年就把 `git diff` 的行尾空格削掉了）。
+        /// </summary>
+        private static void AssertDiffTrailingSpaceSurvives()
+        {
+            var transcript = NewTranscript();
+
+            var text =
+                "diff --git a/x b/x   \r\n" +
+                Marker + "\r\n";
+
+            var view = transcript.AgentView(text);
+
+            Assert("T-573 用户输出的行尾空白不被削（T-340 不得重演）",
+                view.Contains("b/x   \r\n", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// 真机拍下的回执（2026-12-03 15:15，dev 里跑出来的原文）—— 旧断言换到新实现上。
+        /// </summary>
+        /// <remarks>
+        /// 原文里那条回显被 `<c>&gt;</c>` 和 `\r` 重绘拼过，所以不能要求整行等值 ——
+        /// 区间切分只看「这一行的行首到行尾」，拼成什么样都能吃。
+        /// </remarks>
+        private static void AssertRealReceiptIsCleaned()
+        {
+            var transcript = NewTranscript();
+
+            // 真机原文（锚点仍在的状态）。
+            var text =
+                Command + " ; Write-Output \"" + Marker + "\">&gt;" + Command + " ; Write-Output \"" + Marker + "\"\r\n" +
+                "T571-A\r\n" +
+                "PS D:\\claw\\wishful-work> ";
+
+            var view = transcript.AgentView(text);
+
+            Assert("T-573 真机回显残骸整行被丢掉（T-571 15:15 的用例）",
+                !view.Contains("Write-Output", StringComparison.Ordinal));
+            Assert("T-573 真机场景下命令输出 T571-A 还在",
+                view.Contains("T571-A", StringComparison.Ordinal));
+            Assert("T-573 真机场景下提示符还在",
+                view.Contains("PS D:\\claw\\wishful-work>", StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// 反向：用户把命令当数据打出来（无锚点）→ 一个字不许动。
+        /// </summary>
+        private static void AssertDataLineEqualToCommandIsKept()
+        {
+            var transcript = NewTranscript();
+
+            var text = Command + "\r\n";
+
+            Assert("T-573 没有锚点时，含命令原文的真实输出不被删",
+                transcript.AgentView(text) == text);
         }
 
         private static TerminalTranscript NewTranscript()

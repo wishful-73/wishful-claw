@@ -108,15 +108,14 @@ public sealed class PtySession
     /// 挂在会话上而不是全局：同一台机器可能同时开着多条终端，
     /// A 会话的锚点不该影响 B 会话的清洗判断。
     /// </remarks>
-    internal TerminalScaffoldRegistry Scaffolds { get; } = new();
-
     /// <summary>
     /// 「我说了什么、什么时候说的」—— 输出区间的切分依据（T-573）。
     /// </summary>
     /// <remarks>
-    /// 与 <see cref="Scaffolds"/> 挂在同一个会话上的理由相同：A 会话的锚点不该影响 B 会话。
-    /// 两者寿命不同：<see cref="Scaffolds"/> 还没退役（<c>ObserveFinished</c> 仍需它），
-    /// 而 <see cref="Scaffolds" /> 里的清洗职责已全部交给本属性。
+    /// 挂在会话上而不是全局：同一台机器可能同时开着多条终端，
+    /// A 会话的锚点不该影响 B 会话。
+    /// 前身 <c>TerminalScaffoldRegistry</c>（T-571）已于 T-573 刀 3 退役：
+    /// 它靠「这行像不像回声」判断，而本类只问「这段是不是我发的」。
     /// </remarks>
     internal TerminalTranscript Transcript { get; } = new();
 

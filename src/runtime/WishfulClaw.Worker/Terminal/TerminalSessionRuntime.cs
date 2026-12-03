@@ -199,11 +199,8 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         _session.LastWrittenLine = wrappedForReal ? wrapped : null;
         _session.Interrupted = false;
 
-        // T-571：写下去的**原样文本**当场登记。之后剥洗只认登记过的串，
-        // 不靠形态猜（猜形态已经付过五次代价，见 TerminalScaffoldRegistry 注释）。
-        if (wrappedForReal) _session.Scaffolds.Register(token, wrapped, command);
-
-        // T-573：同一时刻登记到记录流。出口只读这一份 —— 它切区间，不猜形态。
+        // T-573：写下去的**原样文本**当场登记。之后出口按区间切，不猜形态 ——
+        // 猜形态已经付过五次代价（T-340 / T-346 / T-365 / T-570 第五节 / 缺陷 3）。
         if (wrappedForReal) _session.Transcript.Register(token, wrapped);
 
         var written = await WriteAsync(wrapped + "\r", CancellationToken.None).ConfigureAwait(false);

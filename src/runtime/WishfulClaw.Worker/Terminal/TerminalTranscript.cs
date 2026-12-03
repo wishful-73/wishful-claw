@@ -12,7 +12,7 @@ using System.Text;
 /// 而是**按位置认出我们自己制造的那一段，把它的两端标出来**。
 /// </para>
 /// <para>
-/// 为什么不能继续用「剥」那条路（<see cref="TerminalScaffoldRegistry.Strip"/> 及它的前身）：
+/// 为什么不能继续用「剥」那条路（T-571 的 <c>TerminalScaffoldRegistry.Strip</c> 及它的前身）：
 /// 剥的判据是形态 —— 这一行长什么样。形态这条路已经付过五次代价
 /// （T-340 / T-346 / T-365 / T-570 第五节 / T-570 缺陷 3），
 /// 而且**每来一种新情况就要加一条规则**。本单要终结的就是这个加法。
@@ -36,7 +36,7 @@ using System.Text;
 /// <para>
 /// **本类只切片，不做判定。**「命令跑完了没有」仍由
 /// <see cref="TerminalCommandLifecycle.ObserveFinished"/> 用**当前轮** token 判
-/// （口径分界见 <see cref="TerminalScaffoldRegistry"/> 头注释）。
+/// 口径分界见 T-571 的 <c>TerminalScaffoldRegistry</c> 头注释，T-573 刀 3 已将它删除）。
 /// </para>
 /// <para>
 /// **已知边界**：一次写入的回显若被劈在两次 pty read 之间，单个分片里凑不齐见证点，
@@ -46,8 +46,7 @@ using System.Text;
 internal sealed class TerminalTranscript
 {
     /// <summary>
-    /// 登记上限。与 <see cref="TerminalScaffoldRegistry"/> 同值同理由：
-    /// 一条会话的缓冲只有 64 KB，256 轮命令的锚点早被环形缓冲挤出去了 ——
+    /// 登记上限。理由：一条会话的缓冲只有 64 KB，256 轮命令的锚点早被环形缓冲挤出去了 ——
     /// 旧锚点还在缓冲里时，登记簿必然还在。
     /// </summary>
     private const int MaxWrites = 256;
@@ -162,8 +161,11 @@ internal sealed class TerminalTranscript
             var witness = whole >= 0 ? whole : text.IndexOf(write.Marker, StringComparison.Ordinal);
             if (witness < 0) continue;
 
-            // 锚点独占一行 = 命令真的跑完了。第一个这样的位置就是区间终点。
-            var close = IndexOfStandaloneMarker(text, write.Marker, witness);
+            // 锚点独占一行 = 命令真的跑完了。同一 token 可能出现**多次**（回显一次 + 执行输出一次，
+            // 或双锚点残留），所以取**最后一个**独占一行的位置：两个锚点之间夹着真实输出，
+            // 取第一个会把那段一起切掉（2026-12-03 断言打出来的，T-570 第五节同型）。
+            var close = LastIndexOfStandaloneMarker(text, write.Marker, witness);
+            var first = FirstIndexOfStandaloneMarker(text, write.Marker, witness);
 
             // 回声区：见证点所在**整行** → 其后的第一个换行（含）。
             // 无换行说明回声还没写完，这时不能凭空造一个终点 —— 交给下一次 read。
@@ -173,6 +175,19 @@ internal sealed class TerminalTranscript
                 // 认到整行时，回声可能从本行更早处就开始了（inline prediction 画在前面）。
                 var start = whole >= 0 ? LineStart(text, witness) : witness;
                 zones.Add(new Zone(start, lineEnd + 1));
+            }
+
+            // 首尾锚点之间的**其它锚点行**也要清掉（同一信号吐了不止一次）。
+            // 注意：只能清锚点那一行本身，不能把两行之间的真实输出一并当成区间 —— 那是丢数据。
+            AddMarkerLineZones(text, write.Marker, first, close, zones);
+
+            // 首个锚点行本身也要清（上面的循环从 first 之后开始找）。
+            if (first >= 0 && first != close)
+            {
+                var firstEnd = text.IndexOf('\n', first + write.Marker.Length);
+                zones.Add(new Zone(
+                    LineStart(text, first),
+                    firstEnd >= 0 ? firstEnd + 1 : first + write.Marker.Length));
             }
 
             // 锚点区：把锚点连它那一行的换行一起去掉，别给模型留一条空行。
@@ -189,6 +204,33 @@ internal sealed class TerminalTranscript
         return Merge(zones);
     }
 
+    /// <summary>
+    /// 把 <paramref name="from"/>..<paramref name="to"/> 之间每一行「独占一行的锚点」各自成区。
+    /// </summary>
+    /// <remarks>
+    /// 只包锚点那一行，不包中间的字节 —— 两个锚点之间可能是真实输出（T-570 第五节）。
+    /// 首个与末个由调用方单独处理（末个连换行一起去），这里只补中间那些。
+    /// </remarks>
+    private static void AddMarkerLineZones(string text, string marker, int from, int to, List<Zone> zones)
+    {
+        if (from < 0 || to <= from) return;
+
+        var at = from + marker.Length;
+        while (at < to)
+        {
+            var index = text.IndexOf(marker, at, StringComparison.Ordinal);
+            if (index < 0 || index >= to) return;
+            if (TerminalCommandLifecycle.IsMarkerOnItsOwnLine(text, index, marker.Length))
+            {
+                var lineStart = LineStart(text, index);
+                var lineEnd = text.IndexOf('\n', index + marker.Length);
+                zones.Add(new Zone(lineStart, lineEnd >= 0 ? lineEnd + 1 : index + marker.Length));
+            }
+
+            at = index + marker.Length;
+        }
+    }
+
     /// <summary>这一行的行首（上一个 <c>\n</c> 之后）。已经不在行内时回 0。</summary>
     private static int LineStart(string text, int index)
     {
@@ -196,11 +238,8 @@ internal sealed class TerminalTranscript
         return previousBreak < 0 ? 0 : previousBreak + 1;
     }
 
-    /// <summary>
-    /// 找「独占一行」的锚点。判据复用 <see cref="TerminalCommandLifecycle.IsMarkerOnItsOwnLine"/>，
-    /// 不在这里另写一份 —— 两侧判据一旦各写一份，早晚会漂移。
-    /// </summary>
-    private static int IndexOfStandaloneMarker(string text, string marker, int from)
+    /// <summary>找**第一个**「独占一行」的锚点（双锚点场景要单独补清中间那些）。</summary>
+    private static int FirstIndexOfStandaloneMarker(string text, string marker, int from)
     {
         var at = from;
         while (true)
@@ -208,6 +247,28 @@ internal sealed class TerminalTranscript
             var index = text.IndexOf(marker, at, StringComparison.Ordinal);
             if (index < 0) return -1;
             if (TerminalCommandLifecycle.IsMarkerOnItsOwnLine(text, index, marker.Length)) return index;
+            at = index + marker.Length;
+        }
+    }
+
+    /// <summary>
+    /// 找**最后一个**「独占一行」的锚点。判据复用
+    /// <see cref="TerminalCommandLifecycle.IsMarkerOnItsOwnLine"/>，不在这里另写一份 ——
+    /// 两侧判据一旦各写一份，早晚会漂移。
+    /// </summary>
+    /// <remarks>
+    /// 为什么取最后一个而不是第一个：同一 token 在缓冲里会出现多次（回显里一次、执行输出里一次）。
+    /// 取第一个会把两个锚点之间的真实输出一起当成区间内客 —— 那是丢数据，不是清噪音。
+    /// </remarks>
+    private static int LastIndexOfStandaloneMarker(string text, string marker, int from)
+    {
+        var found = -1;
+        var at = from;
+        while (true)
+        {
+            var index = text.IndexOf(marker, at, StringComparison.Ordinal);
+            if (index < 0) return found;
+            if (TerminalCommandLifecycle.IsMarkerOnItsOwnLine(text, index, marker.Length)) found = index;
             at = index + marker.Length;
         }
     }

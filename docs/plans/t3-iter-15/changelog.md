@@ -12,6 +12,8 @@
   - 断言单独成文件（`ShellPreferenceChecks.cs`，13 条）：`Program.cs` 本来就在 500 行门禁线上，加完就超了。切法是「测的是哪一条规则」，不是按行数切。
   - **判据不读真环境**（注入值当参数传）：否则在装着 pwsh 7 的机器上跑，断言会因为环境不同而飘 —— 与 `pwsh_shell.rs` 的 `resolve_shell_from_settings_with` 同一手法。
   - 门禁：`typecheck` 零错、`--csharp-only` **48/48**、`--ts-only` **131/131**、`ci:checks` 通过。
+  - **验收判据写错过一次，已改（11:37 老大纠正）**：初版写的是「底栗新开一个标签鼎 `$PSVersionTable`」——那一页**一直是 7**，拿它验等于测一个没坏的东西。渲染层 `terminal-store.ts:getRuntimePwshExe()` 会把绝对路径显式传下来，从来不靠补位；真正坏的是 **agent 调 `Terminal` 工具**：`terminal:start` 的入参里根本没有 `shell` 字段，`spec.Shell` 才能恒空。新增断言 `AssertAgentStartPathIsCovered` 把两种入参形状（agent 无 shell / 渲染层带绝对路径）钉在同一处。
+  - **教训**：修一个 bug 要先确认「谁在坏」，再写判据。错误从哪个入口报出来，就从那个入口验 —— 不然会出现「改了、验了、问题还在」。
 
 - **11:1x T-566 主体施工：拆掉「自动回收」，换回 Octopus 的「一布尔一动作」**。老大的口径（10:45）是「不能接受的是一秒内几十次跳动…不是回收问题，而是 1 秒内疯狂无效回收」，方案（10:47）是「先看他们方案，把我们的先调整了，登记上」。
   - **删什么**：`scroll-watermark.ts`（267 行）、`scroll-collapse-gate.ts`（74）、`scroll-jitter-probe.ts`（248）整文件，加两个套件；`useMessageListScroll.ts` 里回收分支、悬空救援、水位线、单调下界、冷却锁、两个补位定时器全删，**1046 → 671 行**。净减约 950 行。

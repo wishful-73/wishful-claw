@@ -33,8 +33,8 @@
 - [ ] 👁 底栏终端由 C#（ConPTY）托管：标题栏点终端按钮，dock 里画出 `PowerShell 7.x` 提示符；agent 用 `Terminal` 工具起的命令出现在**同一个** dock 列表（同一个 tab 列表，不是两套）（T-539 刀 2c）。`上次验证：✅ dev 2026-12-03 —— 提示符与事件链已证；agent 起的那条待老大在 dev 里点`
 - [ ] 👁 关掉 dev 壳后，终端面板里有进程退出的最终回显，不是无声消失（T-341）。`上次验证：—`
 - [ ] 🤖 agent 的 `Terminal` 工具走 worker 后端时，`action=read` 能真拿到 `text`（不是恒回 `Failed to read terminal.`）；同一条命令连读两次，第二次是 `success` 带 note（没新输出），不是失败（T-539 刀 2c 补丁）。`上次验证：—`
-- [ ] 👁 **C# 后端下选了 pwsh 7，底栏常驻终端真的是 7**（T-567）：设置 → 终端与 SSH 选 `pwsh`，重启；底栏新开一个标签，敲 `$PSVersionTable.PSVersion.Major`，期望 `7`（不是 `5`）。新开标签，别复用旧 tab —— 旧 tab 起的时候设置还没生效（同一个 tab 不能换边）。`上次验证：—`
-- [ ] 👁 **把 `defaultShell` 清空（对应「自动」）再新开一个标签**，期望回到平台默认 `5`（T-567）—— 确认候选链没被写死成 pwsh。`上次验证：—`
+- [ ] 👁 **C# 后端下选了 pwsh 7，【agent 起的】终端真的是 7**（T-567）：设置 → 终端与 SSH 选 `pwsh`，重启；让 agent 跑一条命令（如 `$PSVersionTable.PSVersion.Major`），期望 tail 里是 `7` 不是 `5`。**验的是 agent 那条路**：`terminal:start` 不带 `shell`；底栏新开标签本来就带绝对路径、从来没坏过，拿它验收测不出这个问题。`上次验证：—`
+- [ ] 👁 **把 `defaultShell` 清空（对应「自动」）重启，再让 agent 跑一次**，期望 `5`（T-567）—— 确认候选链没被写死成 pwsh。`上次验证：—`
 - [ ] 👁 设置 → 系统 → 「终端后端」：选 `Node（node-pty，旧）` 重启后，底栏终端照旧能开、能输入；再选回 `C#（ConPTY）` 重启，dock 里画出 `PowerShell 7.x`。日志里那行「终端后端：…｜来源=设置 → 系统 → 终端后端」会跟着变（T-539 刀 4）。`上次验证：—`
 - [ ] 🤖 让 agent 读一份文档：它直接用 `Read`；若它第一次用了 `Get-Content`/`Select-String`，同一文件第二次会被拒，拒绝文案里带可直接粘的 `Read(file_path=…)`（T-565）。`上次验证：—`
 

@@ -27,6 +27,31 @@ internal static partial class Program
             AssertExplicitPathsAreLeftAlone();
             AssertOtherShellsAreNotHijacked();
             AssertNoInjectionMatchesTheOldBehaviour();
+            AssertAgentStartPathIsCovered();
+        }
+
+        /// <summary>
+        /// 守的是**测错入口**这一类错（老大 2026-12-03 11:37 纠正）。
+        ///
+        /// 当初我把验收写成「底栗新开一个标签鼎 `$PSVersionTable`」—— 那一页一直是 7。
+        /// 因为渲染层 `terminal-store.ts:getRuntimePwshExe()` 会把绝对路径显式传下来，从来不靠补位。
+        /// 坏的是 agent 那条路：`terminal:start` 的入参里根本没有 `shell` 字段（dev 日志已证），
+        /// `spec.Shell` 才能恒空。所以断言必须以「空 shell」为起点 —— 那才是真实入参形状。
+        ///
+        /// 这里锁两件事：
+        /// 1. agent 的入参形状（没有 shell）→ 拿到注入值；
+        /// 2. 渲染层的入参形状（已带绝对路径）→ 原样不动，不能说「顺手统一成注入值」。
+        /// </summary>
+        private static void AssertAgentStartPathIsCovered()
+        {
+            // agent：terminal:start 的真实参数集（command/cwd/projectId/sessionId/title），shell 不存在。
+            Assert("an agent terminal:start (no shell field) gets the injected absolute path",
+                TerminalShellPreference.Resolve(null, Injected) == Injected);
+
+            // 渲染层：新开 tab 会显式传绝对路径，不能被改写（否则「新开标签一直对」这条会被改坏）。
+            const string rendererPath = @"C:\Users\someone\.wishful-work-dev\runtime\pwsh\7.7.0\pwsh.exe";
+            Assert("a renderer terminal:create (absolute path) is left untouched",
+                TerminalShellPreference.Resolve(rendererPath, Injected) == rendererPath);
         }
 
         /// <summary>主症：没人指定 shell（<c>terminal:start</c> 的常态）→ 用注入的那份。</summary>

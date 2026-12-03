@@ -82,42 +82,39 @@ public sealed class PtySession
     /// 上一次交给 shell 的那条命令**还在跑吗**（T-568）。
     /// </summary>
     /// <remarks>
+    /// <summary>
     /// 三态：<c>true</c> 提交过且没判到结束、<c>false</c> 已判到结束或被 Ctrl+C、
-    /// <c>null</c> 从未提交过命令（或这条命令没法安全地包锚点）。
+    /// <c>null</c> 从未提交过命令。
     /// 与 TS `TerminalSession.commandRunning` 同一语义 —— 它的取值决定 `terminal/start`
     /// 走「attach 正在跑的」还是「往空闲 shell 里重敲」。
     /// </remarks>
     public bool? CommandRunning { get; internal set; }
 
     /// <summary>
-    /// 本次命令的结束锚点 token（<see cref="TerminalCommandLifecycle"/>）。
-    /// 只认自己写下去的那个，防上一轮残留的输出把新命令判成「已结束」。
+    /// 上一次这个 shell 吐出任何东西的时刻（毫秒，由泵线程刷新）—— 完成判据的唯一依据。
     /// </summary>
-    public string? SentinelToken { get; internal set; }
+    /// <remarks>
+    /// <para>
+    /// T-573 刀 5（2026-12-03 16:12）：原来靠输出里出现我们写的 `__WC_DONE_` 锚点判定命令结束。
+    /// 锚点是我们自己的参数，写进 shell 就会出现在回显与输出里，事后剔除折行重绘那一类并不可靠。
+    /// </para>
+    /// <para>
+    /// 现在判据**在文本之外**：「写下去之后沉默够久、shell 还活着」⇒ 大概率跑完了。
+    /// 这是启发式，长静默命令（`Start-Sleep 120`）会被误判 —— 代价与缓释写在与它的
+    /// 使用处 <see cref="TerminalManager.TryReuseAsync"/> 的注释里。
+    /// </para>
+    /// </remarks>
+    public long LastOutputAt { get; internal set; }
 
     /// <summary>
-    /// 上一次写进 shell 的**原样文本**（T-571）。
-    /// 判定「这一行是回显还是真实输出」时拿它做等值比对，不再靠引号位置猜。
+    /// 上一次写进 shell 的**原样文本**。
     /// </summary>
+    /// <remarks>
+    /// T-571 时为「排掉回显行」加的（拿它做等值比对）。T-573 刀 5 之后锚点不再写进 shell，
+    /// 回显与真实输出一样原样返回，没有任何剔除动作，所以它现在只是记账用的诊断信息。
+    /// 留着是因为排查「命令到底写进去没有」时是唯一线索，不参与任何文本处理。
+    /// </remarks>
     public string? LastWrittenLine { get; internal set; }
-
-    /// <summary>
-    /// 我们写进这个 shell 的脚手架登记簿（T-571）。
-    /// </summary>
-    /// <remarks>
-    /// 挂在会话上而不是全局：同一台机器可能同时开着多条终端，
-    /// A 会话的锚点不该影响 B 会话的清洗判断。
-    /// </remarks>
-    /// <summary>
-    /// 「我说了什么、什么时候说的」—— 输出区间的切分依据（T-573）。
-    /// </summary>
-    /// <remarks>
-    /// 挂在会话上而不是全局：同一台机器可能同时开着多条终端，
-    /// A 会话的锚点不该影响 B 会话。
-    /// 前身 <c>TerminalScaffoldRegistry</c>（T-571）已于 T-573 刀 3 退役：
-    /// 它靠「这行像不像回声」判断，而本类只问「这段是不是我发的」。
-    /// </remarks>
-    internal TerminalTranscript Transcript { get; } = new();
 
     public PtyOutputBuffer Output { get; } = new();
 
@@ -186,6 +183,15 @@ public sealed class PtySessionRegistry
         _clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _idFactory = idFactory ?? (() => $"term-{Guid.NewGuid():D}");
     }
+
+    /// <summary>
+    /// 注册表的时钟读数（毫秒）。
+    /// </summary>
+    /// <remarks>
+    /// T-573 刀 5：沉默窗口判据需要**与 `LastOutputAt` 同一个时间基准**。
+    /// 测试里注入了固定时钟，这里如果让对方自己用 `DateTimeOffset.UtcNow` 就会两个基准相减。
+    /// </remarks>
+    internal long Now => _clock();
 
     public int Count
     {
@@ -267,7 +273,24 @@ public sealed class PtySessionRegistry
         lock (_gate)
         {
             if (!_sessions.TryGetValue(id, out var session)) return null;
+            // T-573 刀 5：沉默窗口从这里算起（完成判据的唯一依据，不进文本）。
+            session.LastOutputAt = _clock();
             return session.Output.Append(data);
+        }
+    }
+
+    /// <summary>
+    /// 把「沉默窗口」的起点刷成现在（T-573 刀 5）。
+    /// </summary>
+    /// <remarks>
+    /// 刚提交命令、还没吐出任何字节时，<see cref="PtySession.LastOutputAt"/> 还停在上一条命令上。
+    /// 不刷新的话，新命令一落地就满足「已经静默很久」，会被当成已跑完。
+    /// </remarks>
+    public void Touch(string id)
+    {
+        lock (_gate)
+        {
+            if (_sessions.TryGetValue(id, out var session)) session.LastOutputAt = _clock();
         }
     }
 

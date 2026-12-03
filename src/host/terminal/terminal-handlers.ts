@@ -19,18 +19,13 @@
  */
 
 import { homedir } from 'os'
-import { randomUUID, randomBytes } from 'crypto'
+import { randomUUID } from 'crypto'
 import { statSync, accessSync, constants } from 'fs'
 // T-539 刀 1：后端抽象。node-pty 的 import 只在 `terminal-backend.ts` 里，
 // 这个文件只认契约，以后并发 MiniPty 才不用碰会话存储。
 import { resolveTerminalBackend, type TerminalBackendSession } from './terminal-backend'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { renderTerminalBuffer } from './terminal-output-text'
-// T-304：哨兵剥离与解析只有一份实现，host 与渲染层共用，避免两侧正则漂移。
-import { extractSentinelCode, stripSentinel, SENTINEL_PREFIX } from '../../shared/terminal-sentinel'
-// T-573 刀 4：给模型看的那一份按「我们自己写下去的区间」切，不再只靠形态剥。
-// 与 C# 侧 `TerminalTranscript` 同口径 —— 两条后端必须给模型同一个视图。
-import { TerminalTranscript } from '../../shared/terminal-transcript'
 // T-544：pwsh 意图 → 绝对路径。以前只有 Agent 侧（`WISHFUL_SHELL`）走这条，
 // 终端拿到裸名直接 spawn，pwsh 不在 PATH 上就静默落到 5.1。
 import { isPwshCommand, resolvePwshShell } from '../lib/pwsh-runtime'
@@ -104,11 +99,11 @@ export interface TerminalSessionListEntry {
    */
   interrupted?: boolean
   /**
-   * T-304：这条记录对应的命令是否还在跑（由哨兵判定）。
+   * T-304：这条记录对应的命令是否还在跑。
    *
    * 和上面的 `interrupted` 是互补的两半：`interrupted` 说"被 Ctrl+C 掐了"，
-   * 这个说"哨兵已经带回退出码、它自己跑完了"。两者合起来才等于"可以重打命令"，
-   * 在此之前 `start` 只认前者，跑完的命令被当成"还在跑"，只能新开 pty。
+   * 这个说"它自己跑完了没"。两者合起来才等于"可以重打命令"。
+   * T-573 刀 5 之后不再由哨兵行判定，改看沉默窗口（见 `commandLooksIdle`）。
    */
   commandRunning?: boolean
   buffer?: TerminalOutputChunk[]
@@ -120,17 +115,14 @@ export interface TerminalSessionListEntry {
  * T-304 改写了这里的一段旧判断。原注释说"刻意不提供『命令是否在跑』字段，让文本自己说话"——
  * 文本确实说得出命令停没停，但它**说不清它是跑完了还是被 Ctrl+C 掐了**，更要命的是
  * 调用方需要这个答案来选"attach / 重打 / 新开 pty"，而这件事不能靠模型读文本去猜。
- * 现在哨兵把它变成确定的事实：`commandRunning` 与 `commandExitCode` 由真正的命令结束
- * 信号填充，不再依赖 node-pty 拿不到的前台进程信息。
+ * 现在口径见 T-573 刀 5：完成判定是**启发式**（沉默窗口 + shell 存活），不再靠哨兵。
  */
 export interface TerminalOutputView {
   text: string
   status: 'running' | 'exited'
   exitCode?: number
-  /** T-304：最近提交的那条命令是否还在跑。`undefined` 表示这条命令没能套哨兵。 */
+  /** T-304 / T-573 刀 5：最近提交的那条命令看着还在跑吗（沉默窗口未到且 shell 活着）。 */
   commandRunning?: boolean
-  /** T-304：最近提交的那条命令的退出码。 */
-  commandExitCode?: number
 }
 
 interface TerminalShellLaunch {
@@ -167,30 +159,19 @@ interface TerminalSession {
   /** See `TerminalSessionListEntry.interrupted`. */
   interrupted?: boolean
   /**
-   * T-304：agent 提交的命令是否还在跑。
+   * agent 提交的命令是否**可能**还在跑。
    *
-   * 以前 `start` 拿 `exitCode === undefined` 当"命令还在跑"，可那指的是**交互 shell 进程**
-   * 还活着 —— 交互 shell 跑完 `echo` 根本不退出，于是这条判据几乎恒为真，同一条命令
-   * 在同一个 session 里永远只会真正执行一次（第二次只 attach，返回空）。
-   *
-   * 现在改由哨兵行说话：命令提交时包一层 `(...) ; echo "__WC_DONE_<token>__:<code>"`，
-   * 输出里出现该 token ⇒ 命令结束、`commandRunning = false`。
-   * 长驻命令（`npm run dev`）永远不出 token ⇒ 正确保持 `true`。
-   *
-   * 缺省 `undefined` 表示"没有哨兵"，按老行为处理（见 `submitTerminalCommand`）。
+   * T-573 刀 5：不再由哨兵行判定 —— 哨兵是我们自己的参数，不再写进 shell。
+   * 现在是启发式：最后一条输出距今不足 `COMMAND_IDLE_QUIET_MS` 且 shell 还活着就当作在跑。
+   * 真实判据见 `commandLooksIdle`。
    */
   commandRunning?: boolean
-  /** 本 session 的哨兵 token；`undefined` 表示这条命令没法包（多行等）。 */
+  /** T-573 刀 5：最后一次吐输出的时刻（毫秒），沉默窗口的起点。 */
+  lastOutputAt: number
+  /** 旧哨兵字段：T-573 刀 5 后恒为 `undefined`，保留只为兼容旧数据形状。 */
   sentinelToken?: string
-  /** 哨兵带回来的退出码，供 `start` / `read` 回给 agent。 */
+  /** 旧哨兵退出码：同上，不再产生。 */
   sentinelExitCode?: number
-  /**
-   * T-573 刀 4：这条会话【我们写下去的】每一行，用作区间切分依据。
-   *
-   * 与 C# 侧挂在 `PtySession` 上的 `Transcript` 同地位：为什么挂在会话上而不是全局 ——
-   * 同时开着多条终端时，A 会话的锚点不该影响 B 会话。
-   */
-  transcript: TerminalTranscript
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +201,11 @@ const COMMAND_SUBMIT_DELAY_MS = 250
 const COMMAND_ECHO_WAIT_MS = 150
 /** Ctrl+C — the only keystroke with a settled session-level meaning. See `writeTerminalSession`. */
 const INTERRUPT_CHAR = '\u0003'
+/**
+ * 沉默多久算「这条命令跑完了」（T-573 刀 5），与 C# 侧 `CommandIdleQuietMs` 同值。
+ * 不参与任何文本处理，只决定走「attach 还在跑的」还是「重敲」。
+ */
+const COMMAND_IDLE_QUIET_MS = 1_500
 
 // ---------------------------------------------------------------------------
 // State
@@ -309,74 +295,38 @@ function isPowerShell(shell: string): boolean {
 }
 
 /**
- * T-304：给命令套上哨兵，返回真正要打进 shell 的那一行。
+ * T-573 刀 5（老大 2026-12-03 16:12）：**写进 shell 的就是命令原文**。
  *
- * 返回原命令表示"这条命令没法安全地包"—— 调用方据此把 `commandRunning` 留在 undefined，
- * 退回老行为，而不是误判成"已经跑完"。
+ * 原来这里会包一层 `(<cmd>) ; echo "__WC_DONE_<token>__:$?"`，用哨兵行精确回答
+ * 「跑完了没、退出码多少」。但那是**我们程序的参数**，写进 shell 就必然出现在回显与输出里，
+ * 而 PSReadLine 一旦把它折行重绘，事后再剔除就不可靠。
  *
- * 不能包的情况：
- *  - 多行命令：`\r` 会把它切成几条，括号跨行在 cmd 下直接语法错误。
- *  - 含 `\r` / `\n`。
- *  - 已经以 `&` / `|` 等控制符收尾的怪东西不管，括号包得住。
+ * 老大定的口径是：命令与反馈都原样；我们自己的参数属于结构化数据，不进文本。
+ * 那就别写进去 —— 不往 stdout 塞东西，就不需要事后拿掉任何东西。
  *
- * PowerShell 用 `$LASTEXITCODE`；但它在纯 cmdlet（如 `Write-Host`）之后不会被更新，
- * 会残留上一条外部命令的码。所以取 `$?` 优先：成功记 0，失败优先 `$LASTEXITCODE`。
- * 这比"直接信 `$LASTEXITCODE`"更接近真实语义。
+ * 代价（照实记）：完成判据失去确定性信号，降级为启发式（沉默窗口 + shell 存活，
+ * 见 `commandLooksIdle`），长静默命令会被误判。`commandRunning` / `sentinelExitCode`
+ * 因此不再产生，回执里就不会带这两个字段。
  */
 function wrapWithSentinel(session: TerminalSession, command: string): string {
-  const trimmed = command.trim()
-  if (trimmed === '' || /[\r\n]/.test(trimmed)) {
-    session.sentinelToken = undefined
-    return command
-  }
+  session.sentinelToken = undefined
+  session.sentinelExitCode = undefined
+  return command
+}
 
-  const token = randomBytes(8).toString('hex')
-  session.sentinelToken = token
-
-  const echo = isPowerShell(session.shell)
-    ? // PowerShell 的退出码不能只信一个变量。2026-11-16 在 PowerShell 5.1 上重测（T-332）：
-      //
-      //   $? 是「上一条语句成不成功」，cmdlet 和外部命令都认；但它**不含**具体码值。
-      //   $LASTEXITCODE 只由外部命令更新，跑 cmdlet 时**保留上一条的值**（是残留，不是 0）。
-      //
-      // 两个坑叠在一起：
-      //   · 只看 $LASTEXITCODE → `Get-Item 不存在` 会报上一条外部命令的残留码
-      //   · 只看 $? 且不清残留 → cmdlet 成功时仍读到残留码（实测报 3）
-      //
-      // 所以两条都要：**命令前清空 LASTEXITCODE**（见 `wrapWithSentinel` 的 PS 分支），
-      // 命令后先落 `$?`，$LASTEXITCODE 为 null 时用 `$?` 换算。
-      // 先落变量再拼字符串 —— 直接内联会让 $? 被表达式自身覆盖，实测失败命令会报 0。
-      `$wcok = $?; $wccode = $LASTEXITCODE; if ($null -ne $wccode) { $wcres = $wccode } elseif ($wcok) { $wcres = 0 } else { $wcres = 1 }; Write-Output ("${SENTINEL_PREFIX}${token}__:$wcres")`
-    : `echo "${SENTINEL_PREFIX}${token}__:$?"`
-
-  // T-332：**PowerShell 下不能加 `(...)`**。
-  //
-  // `(...)` 是分组运算符，分组里的 stdout 要参与后续运算，PowerShell 会先**捕获**
-  // 它、转成字符串，用的是 `[Console]::OutputEncoding`（本机实测 gb2312）。而 node /
-  // git 这类程序写的是 UTF-8 字节，被按 GBK 解一次就成了「涓枃娴」（U+6D93 U+E15F…）。
-  //
-  // 实测对照（`.wishful-work/notes/fix-verify-probe.mjs`）：
-  //   `(cmd) ; 哨兵`    → 中文 U+6D93 U+E15F（乱码），退出码 0 ✅
-  //   `cmd ; 哨兵`      → 中文 U+4E2D U+6587（正确），退出码 0 ✅
-  //   `失败cmd ; 哨兵`  → 退出码 3 ✅（去掉括号不影响 $? / $LASTEXITCODE）
-  //
-  // 顺带修掉 T-304 §9.4 记过的另一个症状：`(...)` 里放 `a; b` 会报「表达式中缺少
-  // 右")"」，命令压根不执行。不包括号就没有这个限制。
-  //
-  // sh 继续用 `( ... )`：POSIX 分组是子 shell，stdout 直通、不经过字符集转换，
-  // 还能避免 cd 之类影响父 shell。cmd.exe 不认括号，本来就不包。
-  const shellName = session.shell.split(/[\\/]/).pop()?.toLowerCase() ?? ''
-  if (shellName === 'cmd.exe' || shellName === 'cmd') return command
-
-  // 命令前清 `$LASTEXITCODE`：否则 cmdlet 会把上一条外部命令的残留码当自己的结果。
-  // `$?` 不受影响（它由紧邻的那条语句决定），所以清残留不会让外部命令的码失真 ——
-  // 实测 5/5 通过：外部成功 0 / 外部失败 3 / cmdlet 成功 0 / cmdlet 失败 1 / 含分号 0。
-  // 见 `.wishful-work/notes/exitcode-variants-probe.mjs`。
-  if (isPowerShell(session.shell)) {
-    return `$global:LASTEXITCODE = $null; ${trimmed} ; ${echo}`
-  }
-
-  return `(${trimmed}) ; ${echo}`
+/**
+ * 这条会话的最近一条命令看着跑完了没 —— 只看输出流之外的事实（T-573 刀 5）。
+ *
+ * 判据三样：提交过（`commandRunning === true`）、shell 还活着、且最后一次输出距今
+ * 达到 `COMMAND_IDLE_QUIET_MS`。沉默够久就当它跑完了。
+ *
+ * 这是启发式，**长静默命令会被误判成已完成**（`Start-Sleep 120`），后果是同 tab 重敲一次。
+ * 这是为了「命令与反馈都原样」付的代价，与 C# 侧 `TerminalManager.CommandIdleQuietMs` 同口径。
+ */
+function commandLooksIdle(session: TerminalSession): boolean {
+  if (session.exitCode !== undefined) return true
+  if (session.commandRunning !== true) return false
+  return Date.now() - session.lastOutputAt >= COMMAND_IDLE_QUIET_MS
 }
 
 function getShellLaunchCandidates(
@@ -450,16 +400,10 @@ function getLaunchArgs(launch: TerminalShellLaunch): string[] {
 }
 
 function appendSessionOutput(session: TerminalSession, data: string): TerminalOutputChunk {
-  // T-304：哨兵行到了 ⇒ 命令结束，退出码带回。判定放在入缓冲之前，
-  // 因为随后的 `start` / `read` 会立刻读 `commandRunning`。
-  if (session.commandRunning) {
-    const code = extractSentinelCode(data)
-    if (code !== undefined) {
-      session.commandRunning = false
-      session.sentinelExitCode = code
-      session.interrupted = false
-    }
-  }
+  // T-573 刀 5：这里原本有一道「哨兵行到了 ⇒ 命令结束」。锚点已不再写进 shell
+  // （我们自己的参数不进文本），判据改在输出流之外：沉默窗口 + shell 存活，
+  // 见 `commandLooksIdle`。这里只需刷新沉默窗口的起点。
+  session.lastOutputAt = Date.now()
 
   session.nextSeq += 1
   const chunk: TerminalOutputChunk = { seq: session.nextSeq, data }
@@ -495,7 +439,12 @@ function toSessionRecord(
     // （`terminal-reverse-handler.ts:115/138`）读的是这份记录，不是 `read` 的 view ——
     // 这里漏一个字段，两条判据就恒不成立，每次 `start` 都掉到最后新建 pty，
     // 一个会话攒出一堆 shell（判据 4 失败的真因，不是 sessionId 不匹配）。
-    ...(session.commandRunning !== undefined ? { commandRunning: session.commandRunning } : {}),
+    //
+    // T-573 刀 5：值改由 `commandLooksIdle`（沉默窗口）给 —— 原先是哨兵行落地的结果，
+    // 而那条路径已经退役。直接投影运行位会恒为 true（写下去就置了，没人改回来）。
+    ...(session.commandRunning !== undefined
+      ? { commandRunning: !commandLooksIdle(session) }
+      : {}),
     ...(includeBuffer ? { buffer: session.buffer.slice() } : {})
   }
 }
@@ -619,7 +568,7 @@ export async function createTerminalSession(
         nextSeq: 0,
         lastReadSeq: 0,
         ownerWindowId,
-        transcript: new TerminalTranscript(),
+        lastOutputAt: Date.now(),
         signalFirstOutput: () => {}
       }
       terminalSessions.set(id, session)
@@ -662,17 +611,11 @@ export async function createTerminalSession(
         }
         await delay(COMMAND_SUBMIT_DELAY_MS)
         try {
-          // T-304：首跑同样要包哨兵。原来这里写的是裸命令，`commandRunning` 恒为 undefined，
-          // 哨兵永远不出现 ⇒ 「命令跑完了」永远不可判定，复用分支只能 attach 到空回。
+          // T-573 刀 5：写下去的就是命令原文，不再包哨兵、不再登记。
           const wrapped = wrapWithSentinel(session, command)
-          // T-573 刀 4：写下去的**原样文本**当场登记，之后出口按区间切。
-          // 只有真套上哨兵才登记 —— 没包的命令（多行 / cmd.exe）没有可切分两端。
-          if (wrapped !== command && session.sentinelToken) {
-            session.transcript.register(session.sentinelToken, wrapped)
-          }
           session.pty.write(`${wrapped}\r`)
-          session.commandRunning = wrapped !== command
-          session.sentinelExitCode = undefined
+          session.commandRunning = true
+          session.lastOutputAt = Date.now()
         } catch {
           // The shell exited while we waited for its prompt. onExit already recorded that, and the
           // caller reads `status` to tell an exited terminal from a running one.
@@ -747,24 +690,23 @@ export async function readTerminalOutput(id: string): Promise<TerminalOutputView
     // Empty is a real answer — "nothing new since you last looked" — and the caller says so in words
     // rather than handing the model a blank it cannot tell from a broken read.
     //
-    // T-573 刀 4：先按**登记过的区间**切（我们自己写下去的回声 + 锚点），再跑 `stripSentinel` 兜底。
+    // T-573 刀 5（老大 2026-12-03 16:12）：**出口不做任何文本处理**。
     //
-    // 两道分工不同：区间切分认的是「这段是不是我写的」（位置/登记），剥不动用户数据；
-    // `stripSentinel` 只处理「token 被 PSReadLine 折行重绘整段盖掉、按位置已认不出」的包装残碎
-    // （T-365），那种仍是我们自己的字面量。去掉它会让旧场景回退。
-    // 渲染层不走这里，它继续只用 `stripSentinel`（T-573 §六：不动渲染层）。
-    text:
-      fresh.length > 0
-        ? stripSentinel(session.transcript.agentView(renderTerminalBuffer(fresh)))
-        : '',
+    // 命令与反馈都原样交给模型。我们自己的参数（sessionId / 状态 / 退出码）走结构化字段，
+    // 不进文本 —— 所以也就没有「把锚点剔除」这个动作。原来这里的
+    // `stripSentinel(transcript.agentView(...))` 已随 `TerminalTranscript` 一并退役：
+    // 锚点不再写进 shell（见 `submitTerminalCommand`），没有东西需要剥。
+    //
+    // `renderTerminalBuffer` **保留**：它把 pty 的原始字节投影成文本（去 ESC、
+    // 把 `\r` 折叠成屏幕上的样子），这是「读屏」而不是「改我们的数据」——
+    // 没有它，模型看到的是终端控制序列而不是终端显示的东西。
+    text: fresh.length > 0 ? renderTerminalBuffer(fresh) : '',
     status: session.exitCode === undefined ? 'running' : 'exited',
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
-    // T-304 裁定 3：最近一条命令的退出码单独回传 —— 它与 pty 的 `exitCode` 是两件事：
-    // 这个说的是"你上次让我跑的命令怎样了"，pty 那个说的是"shell 死没死"。
-    ...(session.sentinelExitCode !== undefined
-      ? { commandExitCode: session.sentinelExitCode }
-      : {}),
-    ...(session.commandRunning !== undefined ? { commandRunning: session.commandRunning } : {})
+    // T-573 刀 5：这里原来直读 `session.commandRunning` —— 那个字段写下去时就置 true，
+    // 之后没有任何东西会把它改回来（锚点退役了），直接报它等于永远说「在跑」。
+    // 唯一有意义的答案是 `commandLooksIdle` 的反面：沉默窗口没到且 shell 还活着。
+    ...(session.commandRunning === true ? { commandRunning: !commandLooksIdle(session) } : {})
   }
 }
 
@@ -786,18 +728,11 @@ export async function submitTerminalCommand(
   if (session.exitCode !== undefined) return { error: 'Terminal already exited' }
 
   try {
-    // T-304：包一层哨兵，让"命令跑完了"变成输出里可检测的事实。
-    // 写法是 `<cmd> ; <取码并打印哨兵>`。**PowerShell 下不加括号** —— 加括号会让它
-    // 捕获 stdout 并按 GBK 转字符串，把外部程序的中文输出弄乱（T-332）。
-    // 取码细节见 `wrapWithSentinel`（PowerShell 的 `$?` 与 `$LASTEXITCODE` 各有坑，已实测）。
+    // T-573 刀 5：同样不包哨兵、不登记 —— 写进 shell 的就是命令原文。
     const wrapped = wrapWithSentinel(session, command)
-    // T-573 刀 4：同 `createTerminalSession` 的写法 —— 真套上哨兵才登记。
-    if (wrapped !== command && session.sentinelToken) {
-      session.transcript.register(session.sentinelToken, wrapped)
-    }
     session.pty.write(`${wrapped}\r`)
-    session.commandRunning = wrapped !== command
-    session.sentinelExitCode = undefined
+    session.commandRunning = true
+    session.lastOutputAt = Date.now()
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }

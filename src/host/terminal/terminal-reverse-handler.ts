@@ -80,9 +80,10 @@ function describe(
     terminalId,
     status: view.status,
     ...(view.exitCode !== undefined ? { exitCode: view.exitCode } : {}),
-    // T-304：命令自己的退出码跟 shell 的 `exitCode` 分开报，免得模型把
-    // "命令返回 1" 读成 "终端挂了"。
-    ...(view.commandExitCode !== undefined ? { commandExitCode: view.commandExitCode } : {}),
+    // T-573 刀 5（2026-12-03 16:12）：`commandExitCode` 已退役。
+    // 它靠 `__WC_DONE_<token>__:<code>` 哨兵行算出来，而哨兵不再写进 shell
+    // （我们自己的参数不进文本），这个值永远不会产生。
+    // 不再往下传：字段永远缺省，对模型而言和不存在没区别，留着只会让人以为「本该有」。
     ...(view.commandRunning !== undefined ? { commandRunning: view.commandRunning } : {}),
     [textField]: view.text
   }

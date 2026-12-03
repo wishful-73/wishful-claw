@@ -51,7 +51,6 @@ internal static partial class Program
             AssertReadResultMatchesExecutorContract();
             AssertShellPreferenceHonoursInjectedShell();
             TerminalReuseChecks.Run();
-            TranscriptChecks.Run();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;

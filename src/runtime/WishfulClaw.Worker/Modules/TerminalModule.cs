@@ -184,13 +184,9 @@ internal sealed class TerminalModule : IWorkerModule
         // 那是「没输出」还是「没这个终端」，只有上面那次 TryGet 分得清。
         var text = DrainFreshText(id);
 
-        // 锚点行（`__WC_DONE_…`）是我们塞进 shell 的脚手架，不是命令输出（T-570 第五节）。
-        // T-571：按**写入时登记的原样文本**剥，不再按形态泛剥。
-        // T-573：改成**按区间切** —— 把我们写下去的那一段（回显 + 锚点）整段拿掉，
-        // 区间外一个字节不动（含提示符后的 `\u001B[?25h` 与用户自己的输出）。
-        // 这不是「清洗得更准」，而是不再需要有「清洗」这个动作：
-        // 判据从「这行像不像回声」变成「这段是不是我发的」。
-        text = session.Transcript.AgentView(text);
+        // T-573 刀 5（老大 2026-12-03 16:12）：**出口不做任何文本处理**。
+        // 命令与反馈都原样交给模型；我们自己的参数（sessionId / 状态 / 退出码）走结构化字段，
+        // 不进文本，所以也就不存在「从文本里剔除」这个动作。
         return WorkerResponse.Json(
             new TerminalReadResult(
                 true,
@@ -293,9 +289,8 @@ internal sealed class TerminalModule : IWorkerModule
     /// </param>
     private static WorkerResponse StartOk(PtySession session, bool reused, string? note, bool? commandRunning = null)
     {
-        // T-571：与 `terminal/read` 同一个出口函数，不各自记着剥。
-        // T-573：改成按区间切（与 read 完全同一份视图，不各自决定）。
-        var tail = session.Transcript.AgentView(DrainFreshText(session.Id));
+        // T-573 刀 5（老大 2026-12-03 16:12）：tail 就是这一屏原样输出，不出手处理。
+        var tail = DrainFreshText(session.Id);
         return WorkerResponse.Json(
             new TerminalStartResult(
                 Success: true,

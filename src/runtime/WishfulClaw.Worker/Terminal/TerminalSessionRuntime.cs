@@ -68,11 +68,9 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         var text = Decode(span);
         if (text.Length == 0) return;
 
-        // T-568：命令结束与否必须由**自己写下去的那个锚点**说话。
-        // 放在发事件之前 —— 否则模型先收到 tail、后到的心跳把它判成“还在跑”，
-        // 下一次 start 就会 attach 到一个已经空转的 tab（T-304 那个老症状）。
-        ObserveCommandFinished(text);
-
+        // T-573 刀 5：这里原本有一道「输出里出现我们写的锚点 ⇒ 命令结束」。
+        // 锚点已不再写进 shell（参数不进文本），判据改在输出流之外：
+        // 沉默窗口 + shell 存活，见 `TerminalManager.IsCommandRunning`。
         await EmitAsync(
             "terminal:output",
             new TerminalOutputEvent(_session.Id, text, chunk.Seq),
@@ -181,50 +179,33 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     }
 
     /// <summary>
-    /// 往 shell 里敲一条命令，并记下「它现在在跑」（T-568）。
+    /// 往 shell 里敲一条命令（就是命令原文，不加任何东西），并记下「它现在在跑」。
     /// </summary>
     /// <remarks>
-    /// 与 TS `wrapWithSentinel` + `submitTerminalCommand` 同一件事，只少了退出码解析。
-    /// `CommandRunning` 只在**真包上了锚点**时才写 true：包不上的命令（多行）我们无从判定它何时结束，
-    /// 写 true 会让下一次 `start` attach 到一个可能还在跑的 tab（TS 同样留 undefined）。
+    /// <para>
+    /// T-573 刀 5（2026-12-03 16:12）：原来这里会包一层 `__WC_DONE_` 锚点，靠输出里出现它来
+    /// 精确判定「跑完了」。代价是那个锚点是我们自己的参数，却进了 shell 的回显与输出，
+    /// 而一旦折行重绘，事后剔除并不可靠。老大定的口径是「命令与反馈都原样，参数不进文本」，
+    /// 所以现在写下去的就是命令原文。
+    /// </para>
+    /// <para>
+    /// 完成判据因此移到输出流之外：<see cref="PtySession.LastOutputAt"/> 由泵线程刷新，
+    /// 复用分支看「沉默够久且 shell 还活着」当 idle（启发式，代价见 <see cref="TerminalManager.TryReuseAsync"/>）。
+    /// </para>
     /// </remarks>
     public async Task SubmitCommandAsync(string command)
     {
-        var isPowerShell = TerminalCommandLifecycle.IsPowerShell(_session.Shell);
-        var token = TerminalCommandLifecycle.NewToken();
-        var wrapped = TerminalCommandLifecycle.Wrap(command, token, isPowerShell);
-
-        var wrappedForReal = !ReferenceEquals(wrapped, command) && !string.Equals(wrapped, command, StringComparison.Ordinal);
-        _session.SentinelToken = wrappedForReal ? token : null;
-        _session.LastWrittenLine = wrappedForReal ? wrapped : null;
+        _session.LastWrittenLine = command;
         _session.Interrupted = false;
 
-        // T-573：写下去的**原样文本**当场登记。之后出口按区间切，不猜形态 ——
-        // 猜形态已经付过五次代价（T-340 / T-346 / T-365 / T-570 第五节 / 缺陷 3）。
-        if (wrappedForReal) _session.Transcript.Register(token, wrapped);
-
-        var written = await WriteAsync(wrapped + "\r", CancellationToken.None).ConfigureAwait(false);
+        var written = await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);
 
         // 写入失败（会话已经 dispose）不谎报「在跑」—— 否则下一次 start 会 attach 到一个死 tab。
-        _session.CommandRunning = wrappedForReal && written ? true : null;
-    }
+        _session.CommandRunning = written ? true : null;
 
-    /// <summary>
-    /// 输出里出现**本次**锚点 ⇔ 命令结束。
-    /// </summary>
-    /// <remarks>
-    /// T-571：把「我们写下去的那一整行」一并交给判据 —— 回显行靠等值比对排掉，
-    /// 不再依赖「锚点在回显里带引号、在输出里是裸的」这条形态观察（T-570 缺陷 3 的修法）。
-    /// </remarks>
-    private void ObserveCommandFinished(string text)
-    {
-        if (_session.CommandRunning != true) return;
-
-        var token = _session.SentinelToken;
-        if (string.IsNullOrEmpty(token)) return;
-        if (!TerminalCommandLifecycle.ObserveFinished(text, token, _session.LastWrittenLine)) return;
-
-        _session.CommandRunning = false;
+        // T-573 刀 5：完成判据改看「最后一次输出距今多久」，而刚敲下去的那一瞬还没有新输出。
+        // 不把这里刷成当下，刚提交的命令会立刻满足「已经静默很久」⇒ 被当成跑完了 ⇒ 复用分支重敲一遍。
+        if (written) _registry.Touch(_session.Id);
     }
 
     /// <summary>

@@ -56,11 +56,7 @@ internal static partial class TerminalReuseChecks
 
     internal static void Run()
     {
-        AssertWrapProducesADeterministicMarker();
-        AssertWrapRefusesMultiLineCommands();
-        AssertObserveOnlyMatchesItsOwnToken();
         AssertIsPowerShellReadsTheFileName();
-        AssertTokenIsSixteenLowercaseHex();
         AssertOwnerIsRecordedPerEntryPoint();
         AssertReuseKeepsOneSession();
         AssertSlowCommandDoesNotRunTwice();
@@ -111,7 +107,7 @@ internal static partial class TerminalReuseChecks
             var readArgs = JsonDocument.Parse(
                 $"{{\"terminalId\":\"{id}\"}}").RootElement;
 
-            // 命令跑完后再读：这时缓冲里一定有锚点行（Write-Output 不会自己消失）。
+            // 命令跑完后再读：这时缓冲里一定有这条输出（Write-Output 不会自己消失）。
             var deadline = DateTime.UtcNow.AddSeconds(20);
             var text = string.Empty;
             while (DateTime.UtcNow < deadline)
@@ -119,7 +115,7 @@ internal static partial class TerminalReuseChecks
                 var read = ResultOf(TerminalModule.TerminalRead(readArgs));
                 text += read.TryGetProperty("text", out var t) ? (t.GetString() ?? string.Empty) : string.Empty;
 
-                if (manager.TryGet(id, out var probe) && probe.CommandRunning != true &&
+                if (manager.TryGet(id, out var probe) && manager.IsCommandRunningForTest(probe) == false &&
                     text.Contains("MARKER-T570", StringComparison.Ordinal))
                 {
                     break;
@@ -128,9 +124,10 @@ internal static partial class TerminalReuseChecks
                 Thread.Sleep(150);
             }
 
-            Assert("read 拿到了这条命令的输出", text.Contains("MARKER-T570", StringComparison.Ordinal));
+            Assert("read 拿到了这条命令的输出", text.Contains("MARKER-T570", StringComparison.Ordinal));            // T-573 刀 5：锚点已不再写进 shell，所以这里不可能出现。留着这条是为了防回潮 ——
+            // 哪天有人又想往命令尾巴上拼标记，这一行会立刻报。
             Assert("read 的文本里没有锚点残留（T-570 第五节）",
-                !text.Contains(TerminalCommandLifecycle.SentinelPrefix, StringComparison.Ordinal));
+                !text.Contains("__WC_DONE_", StringComparison.Ordinal));
         }
         finally
         {
@@ -329,7 +326,7 @@ internal static partial class TerminalReuseChecks
             var warmDeadline = DateTime.UtcNow.AddSeconds(20);
             while (DateTime.UtcNow < warmDeadline)
             {
-                if (manager.TryGet(id, out var p) && p.CommandRunning != true) break;
+                if (manager.TryGet(id, out var p) && !manager.IsCommandRunningForTest(p)) break;
                 Thread.Sleep(100);
             }
 
@@ -420,11 +417,12 @@ internal static partial class TerminalReuseChecks
         {
             Assert("idle 用例第一次新建", !first.GetProperty("reused").GetBoolean());
 
-            // 等命令跑完（哨兵落地）。给定宽，不靠固定 sleep 碰运气。
+            // 等命令跑完。T-573 刀 5 之后没有锚点信号可等，只有启发式：
+            // 「不在 running」= 最后一次输出距今超过沉默窗口。
             var deadline = DateTime.UtcNow.AddSeconds(20);
             while (DateTime.UtcNow < deadline)
             {
-                if (manager.TryGet(id!, out var probe) && probe.CommandRunning != true) break;
+                if (manager.TryGet(id!, out var probe) && manager.IsCommandRunningForTest(probe) == false) break;
                 Thread.Sleep(100);
             }
 

@@ -16,6 +16,24 @@ import {
 } from '../../host/channels/providers/weixin/weixin-login'
 import { manager, readChannelPlugins, notifyRenderer, resolveSendService, renderQrDataUrl } from './context.mjs'
 
+/**
+ * 决定微信二维码里要编什么内容（T-563）。
+ *
+ * 优先 `qrcode_img_content`（liteapp 落地页链接）—— 那才是扫码器要读的，
+ * 扫开才会跳绑定页；`qrcode` 是码 ID，只在服务端没给落地页时兑底。
+ *
+ * 守卫的必要性：万一服务端把 `qrcode_img_content` 改成图片地址，
+ * 直接编进去就会把「图片链接」当二维码内容 —— 跟 T-183 当年把码 ID 当内容
+ * 是同一类错。所以只要形态不像跳转页（`data:` / 图片扩展名），就不采信。
+ */
+function pickWeixinScanContent(result) {
+  const landing = typeof result?.qrcodeUrl === 'string' ? result.qrcodeUrl.trim() : ''
+  if (/^https?:\/\//i.test(landing) && !/\.(png|jpe?g|gif|webp|svg|bmp)(\?|#|$)/i.test(landing)) {
+    return landing
+  }
+  return result?.qrcode
+}
+
 // ── 运行时方法表 ───────────────────────────────────────────
 
 /**
@@ -274,13 +292,27 @@ export const runtimeHandlers = {
    *
    * ## 绕开截图的办法：自己生成二维码
    *
-   * 同一次响应里还有 `qrcode` 字段（`weixin-login.ts:24-26` 的
-   * `QRCodeResponse`），它是**二维码的原始内容字符串**，扫码器真正要读的就是它。
-   * `qrcode_img_content` 只是「把这个字符串画成图」的网页外壳。
+   * 既然落地页本身不能截，那就自己画码。画码用 `qrcode` 包（项目已有依赖，
+   * 纯 JS，无原生模块、无浏览器），`context.mjs:184` 的 `renderQrDataUrl`。
    *
-   * 所以这里用 `qrcode` 包（项目已有依赖，纯 JS，无原生模块、无浏览器）
-   * 把 `qrcode` 画成 PNG data URL —— 跟主仓截图出来的像素不同，但**扫出来
-   * 的结果一样**，而且不依赖任何窗口。
+   * ## 画什么内容：**`qrcode_img_content`，不是 `qrcode`**（T-563 更正）
+   *
+   * T-183 当时判反了，以为 `qrcode` 是「扫码器真正读的内容」，
+   * `qrcode_img_content` 只是「把它画成图」的外壳。**正好相反**：
+   *
+   * ```
+   * GET https://ilinkai.weixin.qq.com/ilink/bot/get_bot_qrcode?bot_type=3
+   * {"qrcode":"f330fcd07f4c971dcc65fe51f5a505d3",
+   *  "qrcode_img_content":"https://liteapp.weixin.qq.com/q/7GiQu1?qrcode=f330…&bot_type=3"}
+   * ```
+   *
+   * - `qrcode` 是**码 ID**（32 位 hex，看着像 GUID），`get_qrcode_status?qrcode=` 用它轮询，
+   *   所以绝不能拿来当扫码内容 —— 画出来微信只会显示一串纯文本；
+   * - `qrcode_img_content` 是**扫码器真正要读的内容**，一个微信 liteapp 落地页链接，
+   *   扫码后微信打开它走绑定。旧壳截图那条路截出来的就是它，所以那边一直是对的。
+   *
+   * 守卫：只有 `http(s)://` 且不是图片（`data:` / 常见图片扩展名）才拿它当内容 ——
+   * 万一哪天服务端真回图片链接，把链接编进码里会重演同一个错误。
    */
   async 'plugin/weixin/login-start'(params) {
     const baseUrl = params?.baseUrl || DEFAULT_WEIXIN_BASE_URL
@@ -292,12 +324,18 @@ export const runtimeHandlers = {
         force: params?.force
       })
 
-      const qrDataUrl = await renderQrDataUrl(result.qrcode)
+      const scanContent = pickWeixinScanContent(result)
+      const qrDataUrl = await renderQrDataUrl(scanContent)
+      process.stderr.write(
+        `[weixin/login-start] 二维码内容来源=${
+          scanContent === result.qrcodeUrl ? 'qrcode_img_content(落地页)' : 'qrcode(码ID，兜底)'
+        } 长度=${String(scanContent ?? '').length}\n`
+      )
       if (!qrDataUrl) {
-        // 拿不到原始内容就只能回网页地址。渲染层 `<img src>` 显示不出来，
+        // 画不出来就只能回网页地址。渲染层 `<img src>` 显示不出来，
         // 但至少 `qrUrl` 留给人工排查，不至于整条登录入口无响应。
         process.stderr.write(
-          `[weixin/login-start] 没拿到 qrcode 原始内容，回退网页地址: ${result.qrcodeUrl}\n`
+          `[weixin/login-start] 二维码生成失败，回退网页地址: ${result.qrcodeUrl}\n`
         )
       }
 

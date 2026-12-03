@@ -113,6 +113,13 @@
 - **16:55 已知未结（带过来，不假装已清）**：t3-iter-14 的 `main` 本地 **ahead 47**、tag `work-clean-machine-20261202` **未推到远端** —— 收尾当时本机没有任何代理端口在监听（`127.0.0.1:7897` 连不上，clash 内核未起），直连被 reset。推送属老大发起（D-007），开代理后补推 main + tag。
 - **16:55 推荐 A 的理由（若被否，改 §四）**：T-547 是账上唯一一条「现在就在伤害交付链」的 —— `installer.nsi` 51 条 `File /a`、54 行写死 `D:\claw\wishful-work\…`，同一台机器永远绿，换目录/换人/CI 就失败，最坏把旧文件打进安装包。且它的验收**能在本机完整证明**（clone 到临时目录构建 + 核对产物时间戳），不需要真机。
 
+- **08:2x T-563 微信扫码绑定的码内容修了（老大家里实测报的）**。现象：微信扫我们的码，出来的是一串 32 位 hex（像 GUID），不跳绑定页。
+  - **为什么「页面都是以前的、只换了壳」会变**：页面真没换，换的是画码的人。旧 Electron 壳走 `normalizeQrDisplayUrl` → 把 liteapp 页塞进隐藏 `BrowserWindow`（`qr-page-capture.ts:111`）截 canvas，截出来的码里编的是 `qrcode_img_content`（litteapp 落地页链接）；Tauri 的 sidecar 是纯 Node，起不了窗口，T-183 改成用 `qrcode` 包自己画，却拿的是 `qrcode` 字段（码 ID）。
+  - **字段语义实测翻过来**：`qrcode` = 码 ID（`get_qrcode_status?qrcode=` 轮询用）；`qrcode_img_content` = 扫码器真正读的 liteapp 链接。T-183 的结论写反了，且它唯一的真人扫码项一直空着，所以这个错判活到现在。
+  - 修法：`handlers.mjs` 新增 `pickWeixinScanContent`（优先落地页，`data:`/图片扩展名不采信，否则回退码 ID）+ 启动日志打出选了哪个来源；同步更正 `handlers.mjs` / `weixin-login.ts` / T-183 三处错误注释。
+  - 本机闭环（不靠手机）：`.wishful-work/notes/t563-qr-verify.mjs` —— 拉真响应 → 从 `handlers.mjs` 正则抽出**真函数** → 画码 → jsQR 解回来。结果：修复后解出 `https://liteapp.weixin.qq.com/q/7GiQu1?qrcode=…`，旧写法解出 `3f5c6839…`（复现 bug）。
+  - `node --check` 过；`build-sidecar.mjs --check` 可行（666 模块 / 8178.5 KB）。**门禁未跑**，真人扫码仍待老大。
+
 ## 收尾（待填）
 
 **门禁结果**：

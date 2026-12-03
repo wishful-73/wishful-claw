@@ -21,7 +21,9 @@ type ActiveLogin = {
 }
 
 type QRCodeResponse = {
+  /** 码 ID（轮询用），**不是**扫码内容 —— 见 `startWeixinLoginWithQr` 的返回说明。 */
   qrcode: string
+  /** 扫码器要读的内容：微信 liteapp 落地页链接（`https://liteapp.weixin.qq.com/q/…`）。 */
   qrcode_img_content: string
 }
 
@@ -120,10 +122,14 @@ export async function startWeixinLoginWithQr(opts: {
 }): Promise<{
   qrcodeUrl?: string
   /**
-   * 二维码的**原始内容字符串**（扫码器真正读的那串），T-183 补。
+   * 二维码的**码 ID**（32 位 hex，长得像 GUID）。
    *
-   * `qrcodeUrl` 指向的网页把这段内容渲染成 canvas，纯 Node 拿不到图；
-   * 有这串就能自己画码，不依赖浏览器截图。
+   * ⚠️ 这不是扫码内容（T-563 更正）。服务端用它认「哪一次扫码」，
+   * `get_qrcode_status?qrcode=` 靠它轮询；把它画成二维码，微信只会显示一串纯文本。
+   * 扫码器真正要读的是 `qrcodeUrl`（即响应里的 `qrcode_img_content`，
+   * 一个 liteapp 落地页链接，扫开才跳绑定页）。
+   *
+   * T-183 当年把两者判反了，注释写的是「扫码器真正读的就是它」——错。
    */
   qrcode?: string
   message: string

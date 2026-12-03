@@ -16,14 +16,16 @@ public sealed class TerminalToolProvider : IToolProvider
     private const string Description =
         "Run a LONG-LIVED process inside the user's bottom terminal panel and keep control of it, or read / stop one already there.\n"
         + "Use it for servers and watchers that must outlive a single call — a dev server, a file watcher, a log stream, a REPL you want to poke at — because the terminal stays alive between turns and the user can watch it, read it, and type into it.\n"
-        + "Do NOT use it for ordinary commands whose output and exit code you need in this turn: use Bash. Bash runs the command, waits, and hands back stdout/stderr/exit code; Terminal only starts something and returns the first output, so a short command leaves you with a terminal to clean up and nothing else.\n"
+        + "Do NOT use it for ordinary commands whose output and exit code you need in this turn: use Bash. Bash runs the command, waits, and hands back stdout/stderr/exit code; Terminal only writes something and returns the first output, so a short command leaves you with a terminal to clean up and nothing else.\n"
         + "\n"
-        + "The terminal is a real interactive shell and your command is typed into it, so the output carries the prompt and the command line the same way a hand-typed one would, and the user can take the tab over. If the user presses Ctrl+C the command stops while the shell stays alive: a read then shows `^C` and a fresh prompt, and start with the same command types it in again instead of attaching to an idle prompt.\n"
+        + "The terminal is a real interactive shell and your command is typed into it, so the output carries the prompt and the command line the same way a hand-typed one would, and the user can take the tab over. If the user presses Ctrl+C the command stops while the shell stays alive: a read then shows `^C` and a fresh prompt, and write with the same command types it in again instead of attaching to an idle prompt.\n"
         + "\n"
         + "Actions:\n"
-        + "- start: launch a process. Returns the terminalId plus the opening output (prompt and echoed command included). Reusing start with the same command in the same session re-uses the existing terminal instead of spawning a second one.\n"
-        + "- read: fetch what the terminal printed SINCE THE PREVIOUS READ, for a terminalId you got from start — the first read picks up right after the `tail` start already returned. Output is bounded (about the last 12000 characters) and is a text projection — no colours, no cursor moves. Empty text means nothing new, which is normal on a quiet terminal.\n"
-        + "- stop: kill a terminal's process and close its tab.\n"
+        + "- write: type a command into a terminal and return the first output (prompt and echoed command included) plus its terminalId. If the same command is already running in this session's terminal it attaches to it instead of starting a second one, and if that command has finished it is typed into the same shell again — so repeating a write never spawns duplicate tabs. `start` is accepted as an alias.\n"
+        + "- read: fetch what the terminal printed SINCE THE PREVIOUS READ, for a terminalId you got from write — the first read picks up right after the `tail` write already returned. Output is bounded (about the last 12000 characters) and is a text projection — no colours, no cursor moves. Empty text means nothing new, which is normal on a quiet terminal.\n"
+        + "- list: enumerate terminal sessions as summaries (terminalId, title, owner, status, cwd) — no output buffer, so it is always cheap. By default only this session's tabs; pass `all: true` for every session. Use this whenever you need to find a terminal you did not just create: a tab from an earlier session, one the user opened themselves, or one whose terminalId you lost after a context compaction.\n"
+        + "- get: read one session's current state by terminalId (title, owner, status, cwd, exitCode). Read-only, sends no input. Use it to confirm a terminal still exists before acting on it.\n"
+        + "- stop: kill a terminal's process and close its tab. The result reports `owner`, so you can see whether you just closed your own tab or one the user was working in — check with `list` first when you are not sure.\n"
         + "\n"
         + "Always LOCAL, even in an SSH project: this tool never runs on the remote host. It also does not inherit Bash's environment setup — it starts from the app's own environment plus the shell configured in Settings → Terminal & SSH, so a command that works under Bash may need its environment spelled out here.";
 
@@ -38,20 +40,22 @@ public sealed class TerminalToolProvider : IToolProvider
                 new Dictionary<string, JsonElement>
                 {
                     ["action"] = ToolSchemaBuilder.String(
-                        "Required. 'start' launches a process, 'read' fetches a terminal's output, 'stop' kills it.",
-                        ["start", "read", "stop"]),
+                        "Required. 'write' types a command into a terminal (reusing the same tab for a repeated command), 'read' fetches a terminal's output since your last read, 'list' enumerates sessions, 'get' reads one session's state, 'stop' kills it.",
+                        ["write", "read", "list", "get", "stop", "start"]),
                     ["command"] = ToolSchemaBuilder.String(
-                        "For 'start'. The command line to run, e.g. 'npm run dev'. Required when action is 'start'."),
+                        "For 'write'. The command line to run, e.g. 'npm run dev'. Required when action is 'write'."),
                     ["terminalId"] = ToolSchemaBuilder.String(
-                        "For 'read' and 'stop'. The terminalId returned by 'start'."),
+                        "For 'read', 'get' and 'stop'. The terminalId from 'write' or from a 'list' entry."),
+                    ["all"] = ToolSchemaBuilder.Boolean(
+                        "For 'list'. True lists sessions from every session id; default lists only this conversation's tabs."),
                     ["cwd"] = ToolSchemaBuilder.String(
-                        "For 'start'. Working directory. Defaults to the session's working folder."),
+                        "For 'write'. Working directory. Defaults to the session's working folder."),
                     ["shell"] = ToolSchemaBuilder.String(
-                        "For 'start'. Shell executable to launch. Defaults to the shell from Settings → Terminal & SSH."),
+                        "For 'write'. Shell executable to launch. Defaults to the shell from Settings → Terminal & SSH."),
                     ["env"] = ToolSchemaBuilder.Object(
-                        description: "For 'start'. Extra environment variables as a flat string-to-string object, merged over the app environment."),
+                        description: "For 'write'. Extra environment variables as a flat string-to-string object, merged over the app environment."),
                     ["title"] = ToolSchemaBuilder.String(
-                        "For 'start'. Title for the terminal's tab. Defaults to 'Agent: ' plus the start of the command.")
+                        "For 'write'. Title for the terminal's tab. Defaults to 'Agent: ' plus the start of the command.")
                 },
                 ["action"]),
             visibleScopes: ToolVisibilityScopes.HumanAttended,

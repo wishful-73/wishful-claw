@@ -28,6 +28,7 @@ public sealed record TerminalSessionRecord(
     string? SessionId,
     string? ProjectId,
     int? ExitCode,
+    string? Owner = null,
     string? Buffer = null);
 
 /// <summary>
@@ -81,6 +82,11 @@ public sealed record TerminalSessionResult(TerminalSessionRecord? Session, strin
 /// <remarks>
 /// `Reused` 是 `bool?`：失败时 TS 不写这个字段，而 `false` 与「没有这个字段」对模型是两句话
 /// （一个是新 shell，一个是根本没起）。`WhenWritingNull` 会把 null 略掉，形状正好对上。
+/// <para>
+/// T-568 补了 `CommandRunning` 与 `Note`：executor 的 <c>ProjectStartResult</c> 两个字段都读
+/// （`note` 是「attach 到还在跑的」还是「重敲了一遍」的差别，模型靠它判断 tail 的含义），
+/// 原来 C# 侧一个都不发 —— 又一个「读得到、写不出」的坑。
+/// </para>
 /// </remarks>
 public sealed record TerminalStartResult(
     bool Success,
@@ -89,7 +95,9 @@ public sealed record TerminalStartResult(
     bool? Reused,
     string? Tail,
     int? ExitCode,
-    string? Error);
+    string? Error,
+    bool? CommandRunning = null,
+    string? Note = null);
 
 /// <summary>`terminal/stop` 的返回 —— TS 侧是 `{ success, terminalId, status: 'stopped' }`。</summary>
 public sealed record TerminalStopResult(bool Success, string? TerminalId, string? Status, string? Error);
@@ -225,6 +233,86 @@ public sealed class TerminalManager : IAsyncDisposable
         return (session, null);
     }
 
+    /// <summary>
+    /// `terminal/start` 的复用判据（T-568）：同一条命令已经在同一个 session 里跑着，
+    /// 就不要为它再花一个 pty。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 三条分支逐项对照 TS `handleTerminalStart`（`terminal-reverse-handler.ts:105-152`）：
+    /// </para>
+    /// <list type="number">
+    /// <item><b>running</b> —— 同 sessionId + 同 command + <c>CommandRunning == true</c>：
+    ///   attach，**不再敲命令**。模型要的是「那条命令现在怎么样了」，再敲一遍就是重复执行；</item>
+    /// <item><b>idle</b> —— 同 sessionId + 同 command + 已不在跑（锚点出现了，或被 Ctrl+C），
+    ///   且 shell 还活着：**往同一个 shell 里重敲**。tab 复用，游标不动，
+    ///   所以模型看到的 tail 是回显 + 新输出，不是上一轮的日志；</item>
+    /// <item>其余情况（不同命令 / 不同 session / shell 已退出）→ 新开，由调用方走 `CreateWithCommandAsync`。</item>
+    /// </list>
+    /// <para>
+    /// **不能只判 `Interrupted`**（此为 T-304 在 TS 侧己踩过的坑）：正常跑完的命令 `Interrupted`
+    /// 也是 false，只判它会让 idle 分支永远不可达，复用只会 attach 到空回。
+    /// </para>
+    /// <para>
+    /// 返回 `(session, reused, wasRunning)`：`session` 为 null 表示没命中任何复用分支；
+    /// `reused` 只在命中时为 true（与 TS 一致：走新开那条路时回执里就是 `reused:false`）。
+    /// </para>
+    /// <para>
+    /// **`wasRunning` 必须由这里给，调用方不能回头读活状态**（T-570 缺陷 2，
+    /// 2026-12-03 真机取证）：idle 分支在下面 `SubmitCommandAsync` 之后
+    /// `CommandRunning` 已经被置回 `true`，调用方再判它就会永远说「已 attach、没动它」，
+    /// 而实际上刚刚重敲了一遍 —— 回执与行为不一致，会诱导模型下一轮做错判断。
+    /// </para>
+    /// </remarks>
+    public async Task<(PtySession? Session, bool Reused, bool WasRunning)> TryReuseAsync(PtySessionSpec spec)
+    {
+        var command = spec.Command?.Trim();
+        var owner = spec.SessionId;
+        if (string.IsNullOrEmpty(command) || string.IsNullOrEmpty(owner)) return (null, false, false);
+
+        PtySession? running = null;
+        PtySession? idle = null;
+
+        lock (_gate)
+        {
+            // 账本是共享可变状态：pty 泵线程会同时改 `CommandRunning`，所以取候选与后续判定
+            // 都在这把锁里拿快照，锁外只做写入（写要 await，不能持锁）。
+            foreach (var session in _registry.Sessions)
+            {
+                if (session.ExitCode is not null) continue;
+                if (!string.Equals(session.SessionId, owner, StringComparison.Ordinal)) continue;
+                if (!string.Equals(session.Command?.Trim(), command, StringComparison.Ordinal)) continue;
+
+                if (session.CommandRunning == true)
+                {
+                    running = session;
+                    break;
+                }
+
+                if (session.Interrupted || session.CommandRunning == false)
+                {
+                    idle ??= session;
+                }
+            }
+        }
+
+        if (running is not null) return (running, true, true);
+        if (idle is null) return (null, false, false);
+
+        TerminalSessionRuntime? runtime;
+        lock (_gate)
+        {
+            _runtimes.TryGetValue(idle.Id, out runtime);
+        }
+
+        // 账本里还在、句柄却没了 —— 那条会话已经名存实亡，不要往幽灵 shell 里敲命令。
+        if (runtime is null) return (null, false, false);
+
+        await runtime.SubmitCommandAsync(command!).ConfigureAwait(false);
+        // 这里刚重敲过，`wasRunning` 必须是 false；不要回头读 `CommandRunning`（已变 true）。
+        return (idle, true, false);
+    }
+
     public bool TryGet(string id, out PtySession session) => _registry.TryGet(id, out session);
 
     /// <summary>一个会话的对外记录，字段对着 TS 侧 `toSessionRecord(session, includeBuffer=false)`。</summary>
@@ -239,7 +327,8 @@ public sealed class TerminalManager : IAsyncDisposable
         session.Title,
         session.SessionId,
         session.ProjectId,
-        session.ExitCode);
+        session.ExitCode,
+        session.Owner);
 
     public IReadOnlyCollection<PtySession> Sessions => _registry.Sessions;
 

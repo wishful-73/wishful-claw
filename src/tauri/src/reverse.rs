@@ -366,6 +366,50 @@ pub fn handle_reverse_request(
     // 分叉的后果不是报错而是「看不见」：dock 的 tab 只列它那一批会话，
     // agent 起的终端落在另一批里，用户永远见不到那条正在跑的命令。
     // 所以这里先问 `terminal::backend()`，再决定发给谁。
+    // ── 终端查询（反向 `terminal:list` / `terminal:get`，T-569）──
+    //
+    // agent 的 `Terminal` 工具补了 `list` / `get` 两个只读动作，但这两条**和上面三条不一样**：
+    // 它们与渲染层正向的六条**同名**（`terminal/list` / `terminal/get` 在 `terminal.rs`
+    // 的 `handle` 里本来就实现了）。
+    //
+    // ## 为什么不把它们塞进上面那个分支
+    //
+    // 上面那三条走 `call_worker_public` 直连，**不过 `adapt`** —— 因为 start/read/stop
+    // 的响应形状本来就是 worker 自己的（TS 那边同名 handler 是反向专用）。
+    // 而 `list` / `get` 的消费者**跨后端**：worker 回 `{sessions}` / `{session, error}`，
+    // sidecar（TS）回的是渲染层口径，`terminal.rs::adapt` 干的就是把这个差异拌平。
+    // 直连 worker 就会让 agent 在切后端时拿到两种形状 —— 同一个工具两种解读，必然出二次 bug。
+    //
+    // 所以这两条直接交给 `terminal::handle`：它自己读完设置选后端，再统一过 `adapt`。
+    if method == "terminal:list" || method == "terminal:get" {
+        // 不在外部先取 state：`AppState` 的守卫不能跨进 spawn（'static）。只在这里确认一下
+        // 「壳已就绪」这个前提，真正要用的那份状态在闭包内取（`terminal::handle` 要 `&AppState`）。
+        if app.try_state::<AppState>().is_none() {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        }
+        let slot = Arc::clone(worker_slot);
+        let channel = method.clone();
+        let args = request_params.clone();
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let state = match app_handle.try_state::<AppState>() {
+                Some(state) => state,
+                None => {
+                    respond_error(&slot, worker_id, "壳尚未就绪：AppState 未初始化");
+                    return;
+                }
+            };
+            match crate::terminal::handle(&state, &channel, &args).await {
+                Some(Ok(value)) => respond_result(&slot, worker_id, value),
+                Some(Err(error)) => respond_error(&slot, worker_id, &error),
+                // `terminal::handle` 对 `terminal:` 前缀恒返回 Some，这里是防御分支。
+                None => respond_error(&slot, worker_id, &format!("terminal 方法未实现：{channel}")),
+            }
+        });
+        return;
+    }
+
     if method == "terminal:start" || method == "terminal:read" || method == "terminal:stop" {
         let Some(state) = app.try_state::<AppState>() else {
             respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");

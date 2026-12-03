@@ -82,8 +82,15 @@
 | [T-560](requirements/T-560.md) | 安装器首屏外面那圈灰色边框（视觉，第一个界面） | 🔧 **取证完成、代码未动**：`installer-frame-probe.ps1` 在本机（Win11 26300 / 150% / 浅色）量到客户区四边四角全 `#FFFFFF`、`GCLP_BRUSH=0`、DWM 帧厚 0，外侧只有 ≤15px 柔和投影 —— §三 的类画刷假设被推翻。等「报问题那台机器」跑一条命令（判据表见单据 §七） |
 | [T-561](requirements/T-561.md) | **干净机探针把真实机器的注册表与快捷方式改坏了** —— 本机现场已清理（备份在 `.wishful-work/notes/backup/20261202-171847-*`），待补「探针自动还原」+「安装器不无条件信任历史路径」 | 🔧 两步**已落地并本机自证**：新增 `scripts/probe-install-sandbox.mjs`（拍快照/还原/比对，`--run` 的还原在 finally）+ `RestorePreviousInstallLocation` 加存在性校验（`makensis` 真编译 EXIT=0）。剩「真机跑一次 `--run`」待老大在场 |
 | [T-562](requirements/T-562.md) | 输入框第一次粘贴没反应，要按第二次才进去 | 🔧 已落「失败即自愈 + 取证」（`cda917a`）；本机真实点击复测 **hits=1**。真机再出现靠 `[paste]` warn 定位；另有「失焦粘贴静默无效」观察待老大定是否做 |
+| [T-563](requirements/T-563.md) | 微信扫码出来的是一串码 ID，不跳绑定页 | 🔧 本机已闭环（真响应 → 抽真代码画码 → jsQR 解回落地页；飞书同坑已核）；**08:38 老大目视确认弹出的码对了**；剩真人扫码（§四 待决策 #7）。**补登：本单原只在 §四 出现，§2.5 漏行** |
+| [T-564](requirements/T-564.md) | `resolve_node()` 第 4 顺位静默吃系统 PATH，与「不依赖操作系统 path」冲突 | 🔧 **2026-12-03 取证完成、未动代码**（删兜底是方向类，等老大点头）：dev 不靠 PATH —— 本机 `.wishful-work-dev\runtime\node\v26.13.1` 命中第 2 顺位；`scripts/dev-*.mjs` 全无 `WISHFUL_CLAW_NODE` 注入点。所以删第 4 顺位在「已经准备过 runtime」的机器上影响为零 |
+| [T-565](requirements/T-565.md) | **agent 用 shell 命令读文件/搜文档，输出失真后反复重试可绕成死循环**（老大 09:34：「当成一个 bug 来登记」） | ✅ **2026-12-03 10:0x 已施工**：新增 `ShellFileReadGuard.cs`（只看每段命令首词，管道下游不判）+ 接在 `ToolDispatchRouter` 的 `ShellSelfGuard` 旁边；同一回合同一目标首次放行、第 2 次硬拒，拒绝文案带可直接粘的 `Read`/`Grep`/`Glob` 调用；prompt 补三行正反例。新用例 45 条（总 85 断言）全绿，零误伤覆盖 `npm run` / `dotnet` / `git log \| Select-String` / `tasklist \| findstr`。真机行为待验 |
 
-编号从 **T-560** 起（扫 `docs/plans/**/requirements/` 现有最大 = 559）。
+| [T-566](requirements/T-566.md) | **纯文本流输出时聊天窗也抖**（无组件展开/收起，与 T-376 / T-065 不同一机制）；家里那台打包版明显，本机弱 | ✅ **2026-12-03 10:5x~11:1x 已施工（方案 A 主体）**。老大 10:45 纠正口径：**不是「回收」问题，而是「1 秒内几十次无效回收」**。已实读 Octopus：他们只有 ~60 行「只跟随 + 一帧合并锁 + `maxLayoutClampDrop`」，**无水位线/无回收**。施工：删 `scroll-watermark.ts` / `scroll-collapse-gate.ts` / `scroll-jitter-probe.ts` + 两个套件（净减约 950 行），新建 `scroll-follow.ts`（`resolveFollowTarget` / `isLayoutClamp` / `shouldStayPinned`）与 `auto-collapse-signal.ts`；`useMessageListScroll.ts` 1046→671；外层自动折叠跑完 240ms 发信号重新贴底（手动折叠不发）。门禁：`ci:checks` 131/131、`typecheck` 零错、`test:scroll-follow` 57 项。**留白代价见单据 §5.3.5 / §7.3**。剩：真机两档人眼验收；一层（settle 换排版）未动 |
+
+编号从 **T-567** 起（扫 `docs/plans/**/requirements/` 现有最大 = 566）。
+
+| [T-567](requirements/T-567.md) | **C# 终端（ConPTY）不认设置里选的 pwsh，仍起 5.1** —— T-544 只修了 TS/sidecar 那条链，换后端就复发（老大 11:13：「这个是还没处理到位么」） | 🔧 **2026-12-03 11:2x~12:0x 已施工**：`spec.Shell` 为空时用壳侧注入的 `WISHFUL_SHELL` 补位（`terminal:start` 根本不带 shell，于是候选链第二项 `powershell.exe` 直接命中）。新增 `Terminal/TerminalShellPreference.cs`（纯函数，不读环境）+ `ShellPreferenceChecks.cs`（13 条断言，因 500 行门禁单独成文件）。**补位点前置到 `TerminalManager.Create` 入口**：账本 Shell / 派生标题 / 真起的进程必须是同一个值。门禁：`typecheck` 零错、`--csharp-only` 48/48、`--ts-only` 131/131、`ci:checks` 通过。剩：老大在 C# 后端新开标签敲 `$PSVersionTable.PSVersion.Major` 验 7 |
 
 ## 三、刀序
 
@@ -93,7 +100,7 @@
 | 1 | **后端接口抽层**：把「终端会话」抽成后端契约，node-pty 原样搬进旧实现（行为零变化），MiniPty 空实现先接上 | ✅ **已落地 2026-12-02** —— `src/host/terminal/terminal-backend.ts`。接触面比预想窄得多：只有 `spawn/write/resize/kill/onData/onExit` 六项，无一处依赖 `pty.pid`。三个为 RPC 后端留的口写在文件头（`spawn` 是 async、写类方法保持同步、退订返回函数）。验证：`typecheck:node` 绿；sidecar 打包 **665 → 666 模块 / 8175.8 → 8177.1 KB**（只多出新文件本身，node-pty 仍在外置集）；`ci:checks` 132/132 |
 | 2 | **MiniPty 后端实例化**（in-box ConPTY，不引额外原生二进制）：会话表 / seq / 输出回放 / 哨兵解析 / 按发起方路由 | ⚙️ **2a ✅ 2026-12-02、2b ✅ 2026-12-02（含契约对齐）、2c ✅ 2026-12-03**（[`design/t539-blade2-pty-sessions.md`](design/t539-blade2-pty-sessions.md)）。2a = C# 会话表与 64 KB 字节环缓 + `tests/WishfulClaw.TerminalPtyRegistryRegressionTests`（现 73 断言），**不接线**；刻意没引 MiniPty（体积对账归 2b）。2b = 真 shell（MiniPty 1.7.1）+ 7 个 `terminal/*` 命令 + `terminal:created/output/exit` 反向帧 + 返回形状按 TS 逐条对齐，**仍然不接壳**（默认后端还是旧 node-pty，渲染层一行没改）。体积真接线后重跑：exe **19.19 → 19.59 MB**、非 pdb **21.07 → 21.47 MB**、零新增原生 DLL —— 0.40 MB 是 ConPTY 双轨的全部代价。**2c（12-03）**：壳侧 `terminal:*` 按 `WISHFUL_TERMINAL_BACKEND` 双后端分流（双轨期临时默认 worker，一行 env 回退），`adapt` 对齐的是 TS handler 形状而非 worker；C# 补 `terminal/start` / `terminal/stop` 两条反向（`CreateWithCommandAsync` 会等命令真的敲进 shell 再回 tail）；反向三条在 `reverse.rs` 读**同一个**判定。取证：底栏 xterm 在 dev 壳里画出 `PowerShell 7.7.0` 提示符、正向六条探针全绿、`ci:checks` 132/132。**2c 前置差异清单在 design §七**。关键一条 —— **不许让 sidecar 去连 worker**（会变四跳）；正确形状是 `渲染层 → 壳 → worker` |
 | 3 | ~~壳侧路由按后端分流~~：`terminal:*` 事件两种来源合成同一路，白名单 / `reverse.rs` / renderer 订阅三处对齐 | ✅ **2026-12-03 随 2c 一起落地** —— 正向在 `terminal.rs`、反向在 `reverse.rs`，两处调同一个 `terminal::backend()`；事件名白名单（`events.rs` ↔ `MESSAGEPACK_EVENT_CHANNELS`）未动，`terminal:created/output/exit` 本来就是同一批名字 |
-| 4 | **设置开关**：系统 → 实验，切后端（默认旧），切换后新 tab 走后端 | 最后露出；切回去必须行为完全不变 |
+| 4 | **设置开关**：系统 → 实验，切后端（默认旧），切换后新 tab 走后端 | ✅ **2026-12-03 10:0x 已落**（叫「设置 → 系统 → 终端后端」，不在「实验」——这一页已经有两个运行时段落）：`settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`（`worker` / `sidecar`），壳侧 `terminal::backend(data_dir)` 读它，**env `WISHFUL_TERMINAL_BACKEND` 优先级最高**。读一次就缓存（会话一旦起在哪边就不能换边），所以 UI 写的是「重启后生效」。默认仍是 `worker`（老大 12-03 定的临时值），想改回 `sidecar` 只需改 `DEFAULT_TERMINAL_BACKEND` 一个常量 |
 | 5 | **双轨验收**（不是代码刀）：`terminal:list` 两边 tab 都看得见、不串号；PSReadLine / 中文 / 粘贴守卫 / `Ctrl+C` 逐项对砂 | 老大指定的「确定可用」的唯一判据 |
 
 ## 四、待决策
@@ -104,9 +111,11 @@
 | 2 | ~~T-547 三条修法选哪条（模板化 / 相对化 / 提交物移出仓库）~~ | ✅ **已定（12-02 晚）：模板化** —— 另两条要么靠隐含前提（makensis 的 cwd），要么丢掉门禁的比对对象 |
 | 3 | ~~3 条既有 C# 红清不清（清要先定「断言改成什么才算对」）~~ | ✅ **已清（20:1x）48/48** —— 逐条取证后没有一条是产品代码错：`ShellSelfGuard` 从未编进 `tests.sln`（编进去 40 断言全过）；`Goal` 的 Read 断言停在 T-538 刀 3 之前；`RequestBuildAllocation` 的夹具超过 T-537 刀 2 的出口预算。细节见 `changelog.md` |
 | 4 | t3-iter-14 的 `main`（本地 ahead 47）与 tag `work-clean-machine-20261202` 还没推上去 | 不推就一直差一截；**推送由老大发起（D-007）** |
-| 5 | **本机找不到 `pwsh.exe`**（PATH / ProgramFiles\PowerShell\7 / WindowsApps 三处都没有），但老大 12-02 说装过 7 并选了 | 影响 T-544 的真机验收能不能在本机复现；探针因此只能用 5.1 对照。需单独取证（读设置里落的 `defaultShell` / `pwshRuntime`） |
+| 5 | ~~**本机找不到 `pwsh.exe`**（PATH / ProgramFiles\PowerShell\7 / WindowsApps 三处都没有），但老大 12-02 说装过 7 并选了~~ | ✅ **已解（2026-12-03）**：pwsh 7.7.0 落在**数据目录** `.wishful-work\runtime\pwsh\7.7.0\pwsh.exe`（T-527 壳托管那条路），所以三处系统位置都搜不到——它本来就不往系统里装。agent 的 shell 现在跑的就是 7.7.0 |
 | 6 | ~~刀 2c 的哨兵口径怎么定~~ | ✅ **12-03 agent 自定，老大可一行推翻**（方案见 `changelog.md` 同名条目）：**双轨期不写第三份正则，也不复用 shell** —— C# 的 `terminal/start` 一律新开终端并回 `reused:false`，`commandRunning` / `commandExitCode` 两个字段先不报；`read` 仍靠增量游标给真输出。代价：同一命令重复 start 会多开 tab（不复用），模型无法从「命令跑完没有」判断要不要再 read —— 但都是**多余一个 shell**，不是错数据。反对的代价对照写在条目里；不认可就设 `WISHFUL_TERMINAL_BACKEND=sidecar` 回到旧路 |
 | 7 | **T-563 微信扫码：字段语义已定死，真人扫码仍待老大** | 本机已闭环（真响应 → 抽真代码画码 → jsQR 解回落地页），但「微信扫开后能不能确认绑定」只有手机能验 |
+| 8 | **T-564 删不删 `resolve_node()` 第 4 顺位（吃系统 PATH）** | 取证已完（见单据 §8.0）：本机 dev 走数据目录那份，不靠 PATH。删了会把「干净机器没准备 runtime 但装了 node」的现场暴露出来 —— 正是老大要的。但「删兜底」属方向类，agent 不自己拍 |
+| 9 | **T-539 刀 4 的默认值**：双轨期默认 `worker`（老大 12-03 原话要能看到 C# 终端），设置页可切 `sidecar` | 要不要在双轨验收通过后改回 `sidecar` 作默认（plan 原文写的是「默认旧」），一句话就能改：`DEFAULT_TERMINAL_BACKEND` 那个常量 |
 
 ## 五、范围边界
 

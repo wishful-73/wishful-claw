@@ -179,6 +179,11 @@ public sealed class PtyBackend : IAsyncDisposable
     /// 启动候选链，逐项对齐 TS 侧 `getShellLaunchCandidates` 的 Windows 分支：
     /// 用户选的那个排第一，然后 `powershell.exe`、`pwsh.exe`、`ComSpec` 兜底。
     /// </summary>
+    /// <remarks>
+    /// T-567：`shell` 在进来之前已经由 <see cref="TerminalShellPreference.Resolve"/> 定过
+    /// （没指定就取壳侧注入的 `WISHFUL_SHELL`），所以这里的首项通常是绝对路径。
+    /// 它为空只说明「用户没选、壳侧也没注入」，那时从 `powershell.exe` 起步是既定行为。
+    /// </remarks>
     private static IReadOnlyList<string> LaunchCandidates(string shell)
     {
         var candidates = new List<string>(4);

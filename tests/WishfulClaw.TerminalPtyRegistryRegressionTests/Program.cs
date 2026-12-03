@@ -49,6 +49,7 @@ internal static partial class Program
             AssertConcurrentAppendDoesNotCorruptTheLedger();
             AssertPtyBackendRoundTrip();
             AssertReadResultMatchesExecutorContract();
+            AssertShellPreferenceHonoursInjectedShell();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;
@@ -435,6 +436,12 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// T-567：壳侧注入的 `WISHFUL_SHELL` 必须能补上「没指定 shell」的坑 —— 断言在
+    /// <c>ShellPreferenceChecks.cs</c>（同 partial class），这里只留调用点。
+    /// </summary>
+    private static void AssertShellPreferenceHonoursInjectedShell()
+        => ShellPreferenceChecks.Run();
+
     /// <summary>把 worker 回执从 `{id?, result:{…}}` 里剥出来。</summary>
     private static JsonElement ResultOf(WorkerResponse response)
         => JsonDocument.Parse(response.ToJsonBytes(null)).RootElement.GetProperty("result");

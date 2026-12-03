@@ -4,6 +4,43 @@
 
 ## 2026-12-03
 
+- **12:0x T-567 收口：`WISHFUL_SHELL` 的补位从前移到入口，并把判据钉进断言**。老大 11:13 原话：「c# 终端还是 5.1 实际上我是设置了 7+ 的 这个是还没处理到位么」。
+  - 根因不是「忘了读」而是「读错了地方」：`terminal:start` 入参本身不带 `shell`（dev 日志 09:23 的 `反向请求 method=terminal:start {command,cwd,projectId,sessionId,title}`），所以 `spec.Shell` 恒为空，候选链第二项 `powershell.exe` 直接命中 —— 壳侧 08:52 明明已经注入过 `WISHFUL_SHELL=…\runtime\pwsh\7.7.0\pwsh.exe`。
+  - **补位点选在 `TerminalManager.Create` 入口，不在 `PtyBackend.LaunchCandidates` 里**，与单据 §四 字面描述有一处偏差，理由写进单据 §七：账本的 `Shell`、`DeriveTitle` 派生的标题、真起的那个进程必须是**同一个值**。只在候选链补的话，账本仍记空串、标签退化成 `powershell`，而实际起的是 7 —— 又一个三处口径不一致的坑。
+  - **`WISHFUL_SHELL` 只在进程启动时读一次**：worker 生命周期内它不会变（换设置要重启，壳侧也是这么跟用户说的）；每次都读环境变量只是白花时间，而终端建会话是热路径。
+  - **不改写的事比改写的事多**（这是本轮最容易做错的地方）：显式带目录的路径原样用（渲染层已翻译过的那份说了算）；裸名 `powershell.exe` / `cmd.exe` 不换（用户/agent 明确要的另一个 shell）；`WISHFUL_SHELL` 不是 pwsh 时不劫持裸名 `pwsh`；两侧都空时与 T-567 之前逐项一致 —— **默认值没被悄悄改**。
+  - 断言单独成文件（`ShellPreferenceChecks.cs`，13 条）：`Program.cs` 本来就在 500 行门禁线上，加完就超了。切法是「测的是哪一条规则」，不是按行数切。
+  - **判据不读真环境**（注入值当参数传）：否则在装着 pwsh 7 的机器上跑，断言会因为环境不同而飘 —— 与 `pwsh_shell.rs` 的 `resolve_shell_from_settings_with` 同一手法。
+  - 门禁：`typecheck` 零错、`--csharp-only` **48/48**、`--ts-only` **131/131**、`ci:checks` 通过。
+
+- **11:1x T-566 主体施工：拆掉「自动回收」，换回 Octopus 的「一布尔一动作」**。老大的口径（10:45）是「不能接受的是一秒内几十次跳动…不是回收问题，而是 1 秒内疯狂无效回收」，方案（10:47）是「先看他们方案，把我们的先调整了，登记上」。
+  - **删什么**：`scroll-watermark.ts`（267 行）、`scroll-collapse-gate.ts`（74）、`scroll-jitter-probe.ts`（248）整文件，加两个套件；`useMessageListScroll.ts` 里回收分支、悬空救援、水位线、单调下界、冷却锁、两个补位定时器全删，**1046 → 671 行**。净减约 950 行。
+  - **新建什么**：`scroll-follow.ts`（`resolveFollowTarget` / `isLayoutClamp` / `shouldStayPinned` / `clampScrollTop`）；`auto-collapse-signal.ts`（订阅式，**只自动折叠才发**）。
+  - **为什么删比加对**：旧系统四个延迟层（下界、偏低持续 48ms、240ms 冷却、两个补位定时器）全是在压同一个主环路的自激 —— 判定依据（每秒变几十次的几何）和动作（写 scrollTop）同频闭环。四层补偿的存在本身就证明主环路是错的。
+  - **`isLayoutClamp` 是整个新方案唯一的智能**：内容变矮 → 浏览器 clamp → `scrollTop` 变小，看起来像用户往上滚。不识别它，折叠动作本身就把 `isAtBottom` 踢成 false，之后再也不会跟随 —— 那就是「一折叠就永久失去跟随」。判据取「回退量 ≈ 内容缩短量」（容差 8px），是 Octopus `maxLayoutClampDrop` 在 DOM 上的对应物。
+  - **自动 vs 手动折叠（老大 10:53）：代码里本来就有这个判据**。`execution-process-block.tsx` 的 `expanded = userToggled ? userExpanded : isStreaming` —— `!userToggled` 就是自动。自动折叠（`isStreaming` true→false）跑完 240ms（面板动画 200ms + 余量）发一次信号重新贴底；手动折叠什么都不做。
+  - **内层工具 run 封口没接信号**：`deriveToolRunCollapsed` 是纯函数派生、没有 effect 挂载点。但封口发生在流式期间（下一段内容已开始），那时本来就在跟随，layout effect 会自然跟上 —— 不缺这次通知。
+  - **与单据 §5.3 的差异记账**：一帧合并锁未做（删掉回收后只剩一道幂等守卫，再加锁是第二层保险）；频率计探针改为删除（回收没了，假底/节拍两条判据无从成立）；`utils.ts` 的旧注释未改（两个常量现在零使用点，下轮顺手清）。
+  - 门禁：`ci:checks` **131/131**（两个旧套件被 `test:scroll-follow` 57 项替代，总数不变）、`typecheck` 零错。人眼四条已补进 `docs/manual-verification/windows.md` §I。
+
+- **10:0x 刀 4：终端后端从环境变量变成设置项**。老大 09:50 要求「其它登记的需求一起先推进」。
+  - 设置 → 系统 → 新增「终端后端」段（`worker` = C# ConPTY / `sidecar` = 旧 node-pty）。值落 `settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`；壳侧 `terminal::backend(data_dir)` 读它，**env `WISHFUL_TERMINAL_BACKEND` 仍优先**（诊断/临时回退不能被 UI 挡）。
+  - 为什么只在第一次取用时读一次：会话一旦起在哪边就不能换边（同一个 tab 一半在 sidecar 一半在 worker = 错数据）。所以 UI 写「重启后生效」，不给一个其实不会立刻变的开关。
+  - 默认仍是 `worker` —— 这是老大 12-03 要的「能在壳里看到 C# 终端」，不是 agent 自己改的默认值。
+
+- **10:0x T-565 落地：「用 shell 读文件」第二道闸**。判据形状（agent 自定，可一行推翻）写在单据 §7.1。
+  - **关键一条**：只看**每段命令的首词**，且**管道下游不判**。否则 `git log | Select-String` 会被误杀，而那是需求 §五 明说不禁止的用法。
+  - 首放二拒：初次只记一条 INFO（拦下来会让「偶尔查一眼」也变成一轮浪费），同一 `RunId` + 同一目标第 2 次硬拒。
+  - 拒绝文案给的是**可直接粘的** `Read(file_path="…")` / `Grep(pattern="…", path="…")` / `Glob(…)`，不是「请用 Read」这种废话（需求 §四 判据 4）。
+  - prompt 同步补三行正反例 —— 只靠 prompt 不够（那条规则本来就在，今天还是犯了），但两边一起才能让模型第一次就走对。
+  - 回归：`ShellSelfGuardRegressionTests` 40 → **85 断言**（新增 `FileReadGuardChecks.cs`）。
+
+- **09:4x 反向 `terminal:read` 修好：形状 + 参数名两个错叠在一起，都不报错**。老大 dev 实测恒回 `{"error":"Failed to read terminal."}`。
+  - 参数：executor 发 `terminalId`，C# handler 只读 `id` ⇒ 会话永远找不到。
+  - 形状：C# 回 `{id, chunks}`，executor 读 `{success, text, status}` ⇒ 没 `success` 走失败分支，`error` 也没有 ⇒ 拿默认文案。start / stop 当时已对齐，只有 read 漏了。
+  - 改法与回归写在 `docs/plans/t3-iter-13/requirements/T-539.md`「刀 2c 补丁」；断言 73 → 83，`ci:checks` 132/132。
+  - **教训记一笔**：契约定在「谁读这份返回」上，不在「IS 什么形状好看」。两个后端对同一命令给两种形状时，不会有一边报错，只会有一边永远空着。
+
 - **09:1x 刀 2c 完成：终端的正向与反向都落到 worker（C# ConPTY），默认后端临时改成 worker**。老大 08:40 原话：「你需要接入到壳当前的显示我才能测试，而且需要暂时把提供的工具常驻终端那个切换到 c# 的终端上」。
   - 正向（渲染层那六条 `terminal:create|input|resize|kill|get|list`）在 `terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流。**为什么不是「猜方法名」**：`guess_worker_method` 的兜底分支在 worker 零注册时只回「未知方法」，界面上表现是 dock 打开一片空白、输入无回显、而且**不报错**（`dispatch.rs:282-287` 记的就是这个坑）。
   - `adapt` 对齐的是 **TS handler 的返回形状**，不是 worker 的形状：`terminal:create` TS 把会话字段摊平、`terminal:get` 是 `{success, session}`、`list` 直接数组。照 worker 原样转出去的后果是渲染层拿不到 id（`{session:{id}}` 里翻不到）。

@@ -121,6 +121,16 @@ public sealed class TerminalManager : IAsyncDisposable
     private readonly object _gate = new();
     private int _disposed;
 
+    /// <summary>
+    /// 壳侧注入的「用户选的那个 shell」（T-529 / T-527 §8.4 的唯一注入点）。
+    ///
+    /// 进程起来时读一次：worker 的整个生命周期里这个值不会变（换设置要重启，壳侧也是这么
+    /// 跟用户说的），每次建会话都去读环境变量只是白花时间。
+    /// 没注入时为空串 —— 候选链与 T-567 之前逐项一致。
+    /// </summary>
+    private static readonly string InjectedShell =
+        Environment.GetEnvironmentVariable("WISHFUL_SHELL")?.Trim() ?? string.Empty;
+
     /// <summary>建一个会话并起真 shell。配额满 / 起不来时返回 null，原因写进 <paramref name="error"/>。</summary>
     public PtySession? Create(PtySessionSpec spec, IWorkerRequestContext context, out string? error)
     {
@@ -133,6 +143,10 @@ public sealed class TerminalManager : IAsyncDisposable
             return null;
         }
 
+        // T-567：先定「试哪个 shell」，再建账 —— 账本里的 Shell、派生出来的标题、真起的进程
+        // 必须是同一个值。以前账本只认 spec.Shell，而 agent 的 terminal:start 不带这个字段，
+        // 于是记录里写着空串、实际起的是 powershell.exe（5.1），设置里选的 pwsh 被整个跳过。
+        spec = spec with { Shell = TerminalShellPreference.Resolve(spec.Shell, InjectedShell) };
         var session = _registry.TryCreate(spec, out error);
         if (session is null) return null;
 

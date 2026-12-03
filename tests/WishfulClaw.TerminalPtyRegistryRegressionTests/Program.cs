@@ -50,6 +50,8 @@ internal static partial class Program
             AssertPtyBackendRoundTrip();
             AssertReadResultMatchesExecutorContract();
             AssertShellPreferenceHonoursInjectedShell();
+            TerminalReuseChecks.Run();
+            TranscriptChecks.Run();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;
@@ -459,7 +461,13 @@ internal static partial class Program
 
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);
 
-    private static void Assert(string name, bool ok)
+    /// <summary>
+    /// 计数必须全局一份（T-569）。`TerminalReuseChecks` 曾经自带一个**同名私有 Assert**，
+    /// 于是它那几十条断言的成败真的会抛异常，但**一条都不计入总数** —— 总数停在 97，
+    /// 而实际跑的远不止。那种数字比没有数字更坏：它看起来稳定，于是没人怀疑。
+    /// 改成 internal 让同程序集共享同一个计数器。
+    /// </summary>
+    internal static void Assert(string name, bool ok)
     {
         _checks += 1;
         if (!ok) throw new InvalidOperationException($"assertion failed: {name}");

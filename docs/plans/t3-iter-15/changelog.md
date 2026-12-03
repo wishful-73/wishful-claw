@@ -118,6 +118,9 @@
   - **字段语义实测翻过来**：`qrcode` = 码 ID（`get_qrcode_status?qrcode=` 轮询用）；`qrcode_img_content` = 扫码器真正读的 liteapp 链接。T-183 的结论写反了，且它唯一的真人扫码项一直空着，所以这个错判活到现在。
   - 修法：`handlers.mjs` 新增 `pickWeixinScanContent`（优先落地页，`data:`/图片扩展名不采信，否则回退码 ID）+ 启动日志打出选了哪个来源；同步更正 `handlers.mjs` / `weixin-login.ts` / T-183 三处错误注释。
   - 本机闭环（不靠手机）：`.wishful-work/notes/t563-qr-verify.mjs` —— 拉真响应 → 从 `handlers.mjs` 正则抽出**真函数** → 画码 → jsQR 解回来。结果：修复后解出 `https://liteapp.weixin.qq.com/q/7GiQu1?qrcode=…`，旧写法解出 `3f5c6839…`（复现 bug）。
+  - **08:38 老大真机扫码确认：弹对了。**
+  - **飞书对账（老大点名的）：没有同一个坑。** 飞书画的是 `verification_uri_complete`（跳转链，`open.feishu.cn/page/launcher?user_code=…`），而且画码在**渲染层**、不经壳，所以换壳前后行为一致。闭环（`t563-feishu-qr-verify.mjs`）：真 begin 响应 → 复刻 `buildQrUrl` → 画码 → jsQR 解回逐字相等、`user_code` 不丢、落地页 200。
+    - 两条未改的观察：飞书用 `width:200, margin:1`（微信是 320/2，静区偏窄，能扫但不稳）→ 改不改由老大定；`from/tp/source` 三个参数拄自 Reasonix，保留。
   - `node --check` 过；`build-sidecar.mjs --check` 可行（666 模块 / 8178.5 KB）。**门禁未跑**，真人扫码仍待老大。
 
 ## 收尾（待填）

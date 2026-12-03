@@ -68,6 +68,11 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         var text = Decode(span);
         if (text.Length == 0) return;
 
+        // T-568：命令结束与否必须由**自己写下去的那个锚点**说话。
+        // 放在发事件之前 —— 否则模型先收到 tail、后到的心跳把它判成“还在跑”，
+        // 下一次 start 就会 attach 到一个已经空转的 tab（T-304 那个老症状）。
+        ObserveCommandFinished(text);
+
         await EmitAsync(
             "terminal:output",
             new TerminalOutputEvent(_session.Id, text, chunk.Seq),
@@ -116,6 +121,10 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
             // 之后都没有命令在跑。而任何其他按键都意味着「用户把 tab 拿回去了」，标记要摘掉。
             // 与 TS 侧 `writeTerminalSession` 的 `session.interrupted = data.includes(INTERRUPT_CHAR)` 同口径。
             _session.Interrupted = data.Contains('\u0003');
+            
+            // T-568：Ctrl+C 之后那条命令确实不跑了 —— 直接落定，不必等锚点
+            // （被中断的命令很可能永远打不出锚点）。这正是 TS T-304 的 idle 分支所靠的信号。
+            if (_session.Interrupted) _session.CommandRunning = false;
             return true;
         }
         catch (Exception ex)
@@ -153,18 +162,72 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     /// 然后敲进去。延迟不是玄学 —— TS 侧注释写得很清楚：立刻敲会把 `npm run dev` 打成 `pm run dev`
     /// （首字符落在 shell 还没接管 stdin 的那一瞬间）。
     /// </summary>
+    /// <remarks>
+    /// T-568：包锚点、记账都在这里 —— 建会话时的首跑与复用时的重敲走同一份，
+    /// 两条入口各写一份迟早会有一边忘了记 <c>CommandRunning</c>（那正是旧行为的形状）。
+    /// </remarks>
     public async Task SubmitInitialCommandAsync(string command, TimeSpan initialWait, TimeSpan submitDelay)
     {
         try
         {
             await Task.WhenAny(_firstOutput.Task, Task.Delay(initialWait)).ConfigureAwait(false);
             await Task.Delay(submitDelay).ConfigureAwait(false);
-            await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);
+            await SubmitCommandAsync(command).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             WorkerLog.Warn($"terminal initial command failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 往 shell 里敲一条命令，并记下「它现在在跑」（T-568）。
+    /// </summary>
+    /// <remarks>
+    /// 与 TS `wrapWithSentinel` + `submitTerminalCommand` 同一件事，只少了退出码解析。
+    /// `CommandRunning` 只在**真包上了锚点**时才写 true：包不上的命令（多行）我们无从判定它何时结束，
+    /// 写 true 会让下一次 `start` attach 到一个可能还在跑的 tab（TS 同样留 undefined）。
+    /// </remarks>
+    public async Task SubmitCommandAsync(string command)
+    {
+        var isPowerShell = TerminalCommandLifecycle.IsPowerShell(_session.Shell);
+        var token = TerminalCommandLifecycle.NewToken();
+        var wrapped = TerminalCommandLifecycle.Wrap(command, token, isPowerShell);
+
+        var wrappedForReal = !ReferenceEquals(wrapped, command) && !string.Equals(wrapped, command, StringComparison.Ordinal);
+        _session.SentinelToken = wrappedForReal ? token : null;
+        _session.LastWrittenLine = wrappedForReal ? wrapped : null;
+        _session.Interrupted = false;
+
+        // T-571：写下去的**原样文本**当场登记。之后剥洗只认登记过的串，
+        // 不靠形态猜（猜形态已经付过五次代价，见 TerminalScaffoldRegistry 注释）。
+        if (wrappedForReal) _session.Scaffolds.Register(token, wrapped, command);
+
+        // T-573：同一时刻登记到记录流。出口只读这一份 —— 它切区间，不猜形态。
+        if (wrappedForReal) _session.Transcript.Register(token, wrapped);
+
+        var written = await WriteAsync(wrapped + "\r", CancellationToken.None).ConfigureAwait(false);
+
+        // 写入失败（会话已经 dispose）不谎报「在跑」—— 否则下一次 start 会 attach 到一个死 tab。
+        _session.CommandRunning = wrappedForReal && written ? true : null;
+    }
+
+    /// <summary>
+    /// 输出里出现**本次**锚点 ⇔ 命令结束。
+    /// </summary>
+    /// <remarks>
+    /// T-571：把「我们写下去的那一整行」一并交给判据 —— 回显行靠等值比对排掉，
+    /// 不再依赖「锚点在回显里带引号、在输出里是裸的」这条形态观察（T-570 缺陷 3 的修法）。
+    /// </remarks>
+    private void ObserveCommandFinished(string text)
+    {
+        if (_session.CommandRunning != true) return;
+
+        var token = _session.SentinelToken;
+        if (string.IsNullOrEmpty(token)) return;
+        if (!TerminalCommandLifecycle.ObserveFinished(text, token, _session.LastWrittenLine)) return;
+
+        _session.CommandRunning = false;
     }
 
     /// <summary>

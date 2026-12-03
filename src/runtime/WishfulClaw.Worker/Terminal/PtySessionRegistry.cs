@@ -1,6 +1,15 @@
 namespace WishfulClaw.Worker.Terminal;
 
 /// <summary>建会话的入参。字段对着 TS 侧 `CreateTerminalSessionArgs`，多一个都不加。</summary>
+/// <param name="Owner">
+/// 谁开的这个 tab（T-569）：<c>agent</c> = agent 的 `Terminal` 工具（`terminal/start`），
+/// <c>user</c> = 渲染层 dock 新建（`terminal/create`）。
+/// </param>
+/// <remarks>
+/// `Owner` 是**唯一多出来的那个字段**，而它不是猜的 —— 两条建会话入口在 handler 层就是两个不同方法
+/// （<c>TerminalModule.TerminalStart</c> / <c>TerminalModule.TerminalCreate</c>），所以它是已知事实。
+/// 默认空：TS 那条 `terminal/create` 不传，但它的 handler 会补成 <c>user</c>。
+/// </remarks>
 public sealed record PtySessionSpec(
     string Shell,
     string Cwd,
@@ -9,7 +18,8 @@ public sealed record PtySessionSpec(
     string? Title = null,
     string? Command = null,
     string? SessionId = null,
-    string? ProjectId = null);
+    string? ProjectId = null,
+    string? Owner = null);
 
 /// <summary>
 /// 一个终端会话的**账本**部分：元数据 + 输出缓冲 + agent 的读取游标。
@@ -33,6 +43,7 @@ public sealed class PtySession
         Command = spec.Command;
         SessionId = spec.SessionId;
         ProjectId = spec.ProjectId;
+        Owner = TerminalOwners.Normalize(spec.Owner);
         CreatedAt = createdAt;
     }
 
@@ -56,11 +67,58 @@ public sealed class PtySession
 
     public string? ProjectId { get; }
 
+    /// <summary>
+    /// 谁开的这个 tab（T-569）：见 <see cref="TerminalOwners"/>。
+    /// </summary>
+    public string Owner { get; }
+
     public int? ExitCode { get; internal set; }
 
     public long? ExitedAt { get; internal set; }
 
     public bool Interrupted { get; internal set; }
+
+    /// <summary>
+    /// 上一次交给 shell 的那条命令**还在跑吗**（T-568）。
+    /// </summary>
+    /// <remarks>
+    /// 三态：<c>true</c> 提交过且没判到结束、<c>false</c> 已判到结束或被 Ctrl+C、
+    /// <c>null</c> 从未提交过命令（或这条命令没法安全地包锚点）。
+    /// 与 TS `TerminalSession.commandRunning` 同一语义 —— 它的取值决定 `terminal/start`
+    /// 走「attach 正在跑的」还是「往空闲 shell 里重敲」。
+    /// </remarks>
+    public bool? CommandRunning { get; internal set; }
+
+    /// <summary>
+    /// 本次命令的结束锚点 token（<see cref="TerminalCommandLifecycle"/>）。
+    /// 只认自己写下去的那个，防上一轮残留的输出把新命令判成「已结束」。
+    /// </summary>
+    public string? SentinelToken { get; internal set; }
+
+    /// <summary>
+    /// 上一次写进 shell 的**原样文本**（T-571）。
+    /// 判定「这一行是回显还是真实输出」时拿它做等值比对，不再靠引号位置猜。
+    /// </summary>
+    public string? LastWrittenLine { get; internal set; }
+
+    /// <summary>
+    /// 我们写进这个 shell 的脚手架登记簿（T-571）。
+    /// </summary>
+    /// <remarks>
+    /// 挂在会话上而不是全局：同一台机器可能同时开着多条终端，
+    /// A 会话的锚点不该影响 B 会话的清洗判断。
+    /// </remarks>
+    internal TerminalScaffoldRegistry Scaffolds { get; } = new();
+
+    /// <summary>
+    /// 「我说了什么、什么时候说的」—— 输出区间的切分依据（T-573）。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="Scaffolds"/> 挂在同一个会话上的理由相同：A 会话的锚点不该影响 B 会话。
+    /// 两者寿命不同：<see cref="Scaffolds"/> 还没退役（<c>ObserveFinished</c> 仍需它），
+    /// 而 <see cref="Scaffolds" /> 里的清洗职责已全部交给本属性。
+    /// </remarks>
+    internal TerminalTranscript Transcript { get; } = new();
 
     public PtyOutputBuffer Output { get; } = new();
 

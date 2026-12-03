@@ -45,6 +45,7 @@ internal static partial class Program
             AssertRealOutputIsKeptByteForByte();
             AssertOutsideZonesAreUntouched();
             AssertUnregisteredLookalikeIsKept();
+            AssertEscapeSurvivesOnLookalikeLine();
             AssertPredictionRedrawIsOneZone();
             AssertIncompleteEchoIsNotCut();
             AssertOverlappingWritesAreMerged();
@@ -140,6 +141,44 @@ internal static partial class Program
                 "T-573 未登记的锚点同形串原样保留（这是区间切分与剥数据的区别）",
                 view.Contains(Lookalike, StringComparison.Ordinal));
             Assert("T-573 我们自己的锚点仍然被摘掉", !view.Contains(Marker, StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// **新旧实现真正有差异的那一处**（2026-12-03 对读代码时的发现，不是猜的）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// 旧 `Strip` 对「行内含锚点前缀」的行走的是：
+        /// <c>plain = StripAnsi(content)</c> → 各种形态判断 → `Append(StripInline(plain))`。
+        /// 也就是说：**只要一行里出现 `__WC_DONE_` 字样，这行的 ANSI 就没了** ——
+        /// 哪怕那串根本不是我们发的。
+        /// </para>
+        /// <para>
+        /// 这正是「靠形态猜」的代价：它分不清「我们的锚点」与「用户打出来的同样字样」，
+        /// 于是拿「含前缀」当了判据的入口。区间切分不需要这个入口：
+        /// 没登记过的 token 不是区间，那行的每个字节都不在区间内，原样放行。
+        /// </para>
+        /// <para>
+        /// 这条断言在旧实现下**会挂**（ANSI 丢了），所以它能区分两套实现 ——
+        /// 而入口上那条「锚点不泄漏」新旧都绿，区分不出接线到底接没接。
+        /// </para>
+        /// </remarks>
+        private static void AssertEscapeSurvivesOnLookalikeLine()
+        {
+            var transcript = NewTranscript();
+
+            // 用户程序自己吐的彩色输出，行内恰好带一个「像锚点」的串。
+            const string Lookalike = "__WC_DONE_fedcba9876543210__";
+            var text =
+                "\u001B[31m" + Lookalike + "\u001B[0m\r\n" +
+                "\u001B[31mCOLOR-KEPT\u001B[0m\r\n";
+
+            var view = transcript.AgentView(text);
+
+            Assert("T-573 未登记 token 所在行的 ANSI 不被剥（旧实现会丢）",
+                view.Contains("\u001B[31m" + Lookalike + "\u001B[0m", StringComparison.Ordinal));
+            Assert("T-573 普通彩色输出原样保留",
+                view.Contains("\u001B[31mCOLOR-KEPT\u001B[0m", StringComparison.Ordinal));
         }
 
         /// <summary>

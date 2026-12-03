@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using WishfulClaw.Contracts;
+using WishfulClaw.Worker.Modules;
 using WishfulClaw.Worker.Terminal;
 
 namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
@@ -25,7 +26,7 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 /// 那几条必须真 spawn，所以放在最后（`AssertPtyBackendRoundTrip`），本机不支持 ConPTY 时
 /// 它不是「失败」也不是「假装通过」，而是明确打印一行 SKIP 并从计数里拿掉。
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _checks;
 
@@ -47,6 +48,7 @@ internal static class Program
             AssertSnapshotIsACopy();
             AssertConcurrentAppendDoesNotCorruptTheLedger();
             AssertPtyBackendRoundTrip();
+            AssertReadResultMatchesExecutorContract();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;
@@ -359,6 +361,84 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// 刀 2c 回归（2026-12-03）：`terminal/read` 的**回执形状**必须能喂给 agent executor。
+    ///
+    /// 那天在 dev 里实测到两条错叠在一起：参数发的是 `terminalId`、handler 只读 `id`；
+    /// 返回 `{id, chunks}`、executor 读 `{success, text, status}`。两条都不报错 ——
+    /// 模型那边只会看到恒定的「Failed to read terminal.」，日志里也没有告状声。
+    /// 所以这一条必须直接调 handler，用序列化后的 JSON 断言。
+    /// </summary>
+    private static void AssertReadResultMatchesExecutorContract()
+    {
+        if (!PtyBackend.IsSupported)
+        {
+            Console.WriteLine("[skip] ConPTY unavailable — terminal/read contract not exercised.");
+            return;
+        }
+
+        var manager = TerminalModule.Manager;
+        var sink = new RecordingContext();
+        var session = manager.Create(
+            new PtySessionSpec("cmd.exe", Path.GetTempPath(), 80, 24, "read-contract"),
+            sink,
+            out var error) ?? throw new InvalidOperationException($"pty session could not start: {error}");
+
+        try
+        {
+            manager.WriteAsync(session.Id, "echo READCONTRACT\r").AsTask().Wait(TimeSpan.FromSeconds(10));
+            Assert("the marker reaches the buffer", sink.WaitForOutput("READCONTRACT", TimeSpan.FromSeconds(20)));
+
+            // 参数名逐字对着 executor：`terminalId`，不是 `id`。
+            var args = JsonDocument.Parse($$"""{"terminalId":"{{session.Id}}"}""").RootElement;
+            var result = ResultOf(TerminalModule.TerminalRead(args));
+
+            Assert("read reports success (the executor gates on this field)",
+                result.GetProperty("success").GetBoolean());
+            Assert("read echoes terminalId", result.GetProperty("terminalId").GetString() == session.Id);
+            Assert("read reports a status", result.GetProperty("status").GetString() is "running" or "exited");
+            Assert("read carries the output as text",
+                result.TryGetProperty("text", out var text)
+                && (text.GetString() ?? string.Empty).Contains("READCONTRACT"));
+
+            // 再读一次：要么还有尾巴，要么没有。两种都要把话说清楚 ——
+            // 「没新输出」是静默终端的正常答案，不是读坏了（TS 侧同一句 note）。
+            Thread.Sleep(400);
+            var quiet = ResultOf(TerminalModule.TerminalRead(args));
+            Assert("a second read still succeeds", quiet.GetProperty("success").GetBoolean());
+            var quietText = quiet.GetProperty("text").GetString() ?? string.Empty;
+            if (quietText.Length == 0)
+            {
+                Assert("a quiet read explains itself in note",
+                    quiet.TryGetProperty("note", out var note)
+                    && (note.GetString() ?? string.Empty).Length > 0);
+            }
+            else
+            {
+                Assert("a read with output carries no note", !quiet.TryGetProperty("note", out _));
+            }
+
+            var missing = JsonDocument.Parse("""{"terminalId":"term-gone"}""").RootElement;
+            var missingResult = ResultOf(TerminalModule.TerminalRead(missing));
+            Assert("an unknown id is success:false", !missingResult.GetProperty("success").GetBoolean());
+            Assert("an unknown id names the terminal",
+                (missingResult.GetProperty("error").GetString() ?? string.Empty).Contains("Terminal not found"));
+
+            var noId = JsonDocument.Parse("{}").RootElement;
+            Assert("a missing terminalId is refused",
+                !ResultOf(TerminalModule.TerminalRead(noId)).GetProperty("success").GetBoolean());
+        }
+        finally
+        {
+            manager.KillAsync(session.Id).GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// <summary>把 worker 回执从 `{id?, result:{…}}` 里剥出来。</summary>
+    private static JsonElement ResultOf(WorkerResponse response)
+        => JsonDocument.Parse(response.ToJsonBytes(null)).RootElement.GetProperty("result");
+
     private static PtySessionRegistry NewRegistry()
     {
         var next = 0;
@@ -376,100 +456,5 @@ internal static class Program
     {
         _checks += 1;
         if (!ok) throw new InvalidOperationException($"assertion failed: {name}");
-    }
-}
-
-/// <summary>
-/// 接住 worker 本该发出去的反向帧。
-/// </summary>
-/// <remarks>
-/// 不连 IPC 的理由：这一层要验的是「终端域该不该发、发什么」，而不是管道本身。
-/// 管道侧（`WriteEventFrameAsync` + 壳的 `peek_event_name`）早已在现网跑着，
-/// 再搭一个真管道只会多一个会拦的地方。
-/// </remarks>
-internal sealed class RecordingContext : IWorkerRequestContext
-{
-    private readonly List<CapturedEvent> _events = [];
-    private readonly object _gate = new();
-
-    public sealed record CapturedEvent(string Name, string? SessionId, long Seq, string Data);
-
-    public IReadOnlyList<CapturedEvent> Events
-    {
-        get
-        {
-            lock (_gate) return [.. _events];
-        }
-    }
-
-    public int? LastExitCode { get; private set; }
-
-    public CancellationToken CancellationToken => CancellationToken.None;
-
-    public CancellationToken ConnectionCancellationToken => CancellationToken.None;
-
-    public IWorkerRequestContext ForBackgroundOperation() => this;
-
-    public ValueTask EmitEventAsync<T>(string eventName, T parameters, JsonTypeInfo<T> typeInfo)
-        => RecordAsync(eventName, parameters);
-
-    public ValueTask EmitEventIgnoringCancellationAsync<T>(string eventName, T parameters, JsonTypeInfo<T> typeInfo)
-        => RecordAsync(eventName, parameters);
-
-    public ValueTask EmitMessagePackEventAsync(string eventName, ReadOnlyMemory<byte> payload)
-    {
-        lock (_gate) _events.Add(new CapturedEvent(eventName, null, 0, string.Empty));
-        return ValueTask.CompletedTask;
-    }
-
-    public bool WaitForOutput(string marker, TimeSpan timeout)
-        => WaitUntil(marker, timeout, requireExit: false);
-
-    public bool WaitForEvent(string name, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (Events.Any(e => e.Name == name)) return true;
-            Thread.Sleep(25);
-        }
-
-        return Events.Any(e => e.Name == name);
-    }
-
-    private bool WaitUntil(string marker, TimeSpan timeout, bool requireExit)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            var text = string.Concat(Events.Where(e => e.Name == "terminal:output").Select(e => e.Data));
-            if (text.Contains(marker, StringComparison.Ordinal)) return true;
-            Thread.Sleep(25);
-        }
-
-        return false;
-    }
-
-    private ValueTask RecordAsync<T>(string eventName, T parameters)
-    {
-        switch (parameters)
-        {
-            case TerminalOutputEvent output:
-                lock (_gate) _events.Add(new CapturedEvent(eventName, output.Id, output.Seq, output.Data));
-                break;
-            case TerminalExitEvent exit:
-                lock (_gate)
-                {
-                    LastExitCode = exit.ExitCode;
-                    _events.Add(new CapturedEvent(eventName, exit.Id, 0, string.Empty));
-                }
-
-                break;
-            default:
-                lock (_gate) _events.Add(new CapturedEvent(eventName, null, 0, string.Empty));
-                break;
-        }
-
-        return ValueTask.CompletedTask;
     }
 }

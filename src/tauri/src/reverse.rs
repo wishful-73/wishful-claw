@@ -374,6 +374,8 @@ pub fn handle_reverse_request(
         let sidecar = Arc::clone(&state.sidecar);
         let worker = Arc::clone(&state.worker);
         let worker_handle = Arc::clone(&state.worker);
+        // 刀 4：后端选择现在还要读设置文件，所以把 data_dir 一起带进 spawn。
+        let data_dir = state.data_dir.clone();
         let slot = Arc::clone(worker_slot);
         let channel = method.clone();
         let args = request_params.clone();
@@ -381,7 +383,7 @@ pub fn handle_reverse_request(
             // 冒号换斜杠，与 `plugin:*` / `mcp:*` 同一规则。
             let target = channel.replace(':', "/");
 
-            if crate::terminal::backend() == crate::terminal::Backend::Worker {
+            if crate::terminal::backend(&data_dir) == crate::terminal::Backend::Worker {
                 match crate::bridge::call_worker_public(&worker_handle, &target, args).await {
                     Ok(value) => {
                         respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))

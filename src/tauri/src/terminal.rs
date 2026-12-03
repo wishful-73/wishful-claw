@@ -6,15 +6,19 @@
 //! 刀 2b 起 worker 里也有了一份 ConPTY 实现（`MiniPty` + `TerminalManager`），
 //! 但那时**没有接线**：命令注册了，没人调。刀 2c 就是这根线。
 //!
-//! ## 开关
+//! ## 开关（刀 4：env → 设置 → 默认）
 //!
-//! `WISHFUL_TERMINAL_BACKEND`：
-//!   * 未设 / `worker` → 走 worker（C# ConPTY）
-//!   * `sidecar`      → 走旧的 node-pty
+//! 优先级从高到低：
+//!   1. `WISHFUL_TERMINAL_BACKEND`：环境变量，诊断 / 临时回退用，永远赢；
+//!   2. `settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`：设置页 → 系统 → 「终端后端」；
+//!   3. 默认 `worker`（C# ConPTY）—— 2026-12-03 老大指定的双轨期取值。
+//!
+//! 读设置只在**进程第一次用到终端**时做一次，因为会话一旦起在哪边就不能换边（同一个
+//! tab 不能一半在 sidecar 一半在 worker）。所以设置页的文案写的是「重启后生效」，
+//! 而不是给一个其实不会立刻变的开关。
 //!
 //! **双轨期的临时默认是 worker** —— 老大 12-03 要的就是「能在壳里看到 C# 终端」，
-//! 默认走旧的等于没接。出问题一行 env 回退，不用改代码。刀 4 会把它换成设置页开关
-//! （默认仍旧后端），这一处到时候只留一个「读哪」的入口。
+//! 默认走旧的等于没接。出问题一行设置或一行 env 就能回退，不用改代码。
 //!
 //! ## 为什么正向六条和反向三条必须打在同一个后端上
 //!
@@ -29,6 +33,7 @@
 //! 输入无回显、而且**不报错**（`dispatch.rs:282-287` 记的就是这个坑）。所以两条路
 //! 都在这里显式判，不留给兜底。
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 use rmpv::Value as MpValue;
@@ -45,29 +50,60 @@ pub enum Backend {
     Worker,
 }
 
-/// 本次进程选定的后端。第一次读取时把选择写进日志 ——
+/// 本次进程选定的后端。第一次读取时把选择与**来源**写进日志 ——
 /// 排查「到底跑的是哪条」时，日志里那一行比任何断言都直接。
-pub fn backend() -> Backend {
+///
+/// `data_dir` 只为读设置文件；一旦定下就不再重读（见文件头）。
+pub fn backend(data_dir: &Path) -> Backend {
     static CHOSEN: OnceLock<Backend> = OnceLock::new();
     *CHOSEN.get_or_init(|| {
-        let raw = std::env::var("WISHFUL_TERMINAL_BACKEND").unwrap_or_default();
-        let chosen = match raw.trim().to_ascii_lowercase().as_str() {
-            "sidecar" => Backend::Sidecar,
-            "" | "worker" => Backend::Worker,
-            other => {
-                crate::log::log_line(&format!(
-                    "终端后端取值无效（WISHFUL_TERMINAL_BACKEND={other}），按默认走 worker"
-                ));
-                Backend::Worker
-            }
-        };
+        let (chosen, source) = resolve(data_dir);
         let name = match chosen {
             Backend::Sidecar => "sidecar(node-pty)",
             Backend::Worker => "worker(ConPTY)",
         };
-        crate::log::log_line(&format!("终端后端：{name}"));
+        crate::log::log_line(&format!("终端后端：{name}｜来源={source}"));
         chosen
     })
+}
+
+/// 环境变量 > 设置文件 > 默认。返回「选了哪条」与「从哪读到的」，后者只进日志。
+fn resolve(data_dir: &Path) -> (Backend, &'static str) {
+    let raw = std::env::var("WISHFUL_TERMINAL_BACKEND").unwrap_or_default();
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if !trimmed.is_empty() {
+        if let Some(backend) = parse_backend(&trimmed) {
+            return (backend, "环境变量 WISHFUL_TERMINAL_BACKEND");
+        }
+        crate::log::log_line(&format!(
+            "终端后端取值无效（WISHFUL_TERMINAL_BACKEND={raw}），按设置/默认走"
+        ));
+    }
+    if let Some(backend) = backend_from_settings(data_dir) {
+        return (backend, "设置 → 系统 → 终端后端");
+    }
+    (Backend::Worker, "默认值")
+}
+
+/// 从 `settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend` 取选择。
+/// 读不出来 / 文件还没写出来 → `None`（交给默认值），不回写任何东西。
+fn backend_from_settings(data_dir: &Path) -> Option<Backend> {
+    let text = std::fs::read_to_string(data_dir.join("settings").join("general.json")).ok()?;
+    let root: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let raw = root
+        .get("wishfulclaw-settings")?
+        .get("state")?
+        .get("terminalBackend")?
+        .as_str()?;
+    parse_backend(&raw.trim().to_ascii_lowercase())
+}
+
+fn parse_backend(raw: &str) -> Option<Backend> {
+    match raw {
+        "sidecar" => Some(Backend::Sidecar),
+        "worker" => Some(Backend::Worker),
+        _ => None,
+    }
 }
 
 /// 处理归本模块管的 channel。返回 `None` 表示不归它管。
@@ -83,7 +119,7 @@ pub async fn handle(
     if !channel.starts_with("terminal:") {
         return None;
     }
-    Some(match backend() {
+    Some(match backend(&state.data_dir) {
         Backend::Worker => forward_worker(state, channel, args).await,
         Backend::Sidecar => forward_sidecar(state, channel, args).await,
     })

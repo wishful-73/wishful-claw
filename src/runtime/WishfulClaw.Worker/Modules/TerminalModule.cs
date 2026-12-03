@@ -24,7 +24,11 @@ internal sealed class TerminalModule : IWorkerModule
     /// 进程内唯一的管理器。模块本身由 <c>WorkerModuleCatalog</c> 持有一份实例，
     /// 但 `InitializeAsync` 之后再取会话也必须打到同一张表，所以放静态字段（与 TS 侧一致：全局一份）。
     /// </summary>
-    private static readonly TerminalManager Manager = new();
+    /// <remarks>
+    /// `internal`（不是 private）：回归测试要直接调 handler 验返回形状 ——
+    /// `terminal/read` 曾经回错形状且不报错（2026-12-03），没有断言就守不住。
+    /// </remarks>
+    internal static readonly TerminalManager Manager = new();
 
     public string Name => "terminal";
 
@@ -137,42 +141,62 @@ internal sealed class TerminalModule : IWorkerModule
     }
 
     /// <summary>
-    /// 取「上次读过之后」的新输出，并把游标推到当前 seq。
-    /// 缓冲里是原始字节（刀 2a 口径），**在出口这一处**才解码成 UTF-8 文本给调用方。
+    /// agent 的 `Terminal` 工具：`action: "read"` —— 取「上次读过之后」的新输出。
     /// </summary>
-    private static WorkerResponse TerminalRead(JsonElement parameters)
+    /// <remarks>
+    /// <para>
+    /// ## 两个错误曾叠加在这一个 handler 上（2026-12-03 修）
+    /// </para>
+    /// <para>
+    /// 1. **参数名**：executor 发的是 `terminalId`（`AgentRuntimeTerminalExecutor.ReadAsync`），
+    ///    这里原来只读 `id` —— 于是 id 永远为空，读不到任何会话。
+    /// 2. **返回形状**：原来回 `{ id, chunks }`，而 executor 读 `success` / `text` / `status`。
+    ///    形状不对不报错，只会恒回「Failed to read terminal.」—— 两个错误叠在一起时
+    ///    从日志上看起来就只是「读失败」，没有告状声。
+    /// </para>
+    /// <para>
+    /// 现在按 TS 侧 `handleTerminalRead` 逐字段对齐：`{ success, terminalId, status, text, exitCode?, note? }` /
+    /// `{ success: false, error }`。空文本是「静默终端」的正常答案，用 `note` 明说，
+    /// 免得模型把空串当成读坏了（TS 同一句）。
+    /// </para>
+    /// <para>
+    /// `internal`（不是 private）：同上，给回归测试直调用。
+    /// </para>
+    /// </remarks>
+    internal static WorkerResponse TerminalRead(JsonElement parameters)
     {
-        var id = GetString(parameters, "id");
-        var chunks = string.IsNullOrEmpty(id) ? null : Manager.ReadFresh(id);
-        if (chunks is null)
+        // 反向（agent）用 `terminalId`，正向/旧调用方可能用 `id`：两个都认，空则报错。
+        var id = GetString(parameters, "terminalId") ?? GetString(parameters, "id");
+        if (string.IsNullOrWhiteSpace(id))
         {
-            return WorkerResponse.Json(
-                new TerminalReadResult(id ?? string.Empty, []),
-                WishfulClawJsonContext.Default.TerminalReadResult);
+            return ReadFail("terminalId is required");
         }
 
-        var records = new List<TerminalChunkRecord>(chunks.Count);
-        // 逐片解码必须**串一个有状态的 Decoder**：一片的尾巴可能是半个 UTF-8 序列，
-        // 下一片的头部才是另一半。每片各自 `GetString` 会在裂口处分一个 U+FFFD。
-        var decoder = System.Text.Encoding.UTF8.GetDecoder();
-        foreach (var chunk in chunks)
+        if (!Manager.TryGet(id, out var session))
         {
-            var count = decoder.GetCharCount(chunk.Data, flush: false);
-            var text = string.Empty;
-            if (count > 0)
-            {
-                var chars = new char[count];
-                decoder.GetChars(chunk.Data, chars, flush: false);
-                text = new string(chars);
-            }
-
-            records.Add(new TerminalChunkRecord(chunk.Seq, text));
+            // 与 TS 同文案：把 id 带回去，模型能自己核对是不是用错了 tab。
+            return ReadFail($"Terminal not found: {id}");
         }
 
+        // 先确认会话在、再抽增量：`DrainFreshText` 在会话不存在时也回空串，
+        // 那是「没输出」还是「没这个终端」，只有上面那次 TryGet 分得清。
+        var text = DrainFreshText(id);
         return WorkerResponse.Json(
-            new TerminalReadResult(id!, records),
+            new TerminalReadResult(
+                true,
+                id,
+                session.IsRunning ? "running" : "exited",
+                text,
+                session.ExitCode,
+                text.Length == 0 ? "No new output since the previous read." : null,
+                null),
             WishfulClawJsonContext.Default.TerminalReadResult);
     }
+
+    private static WorkerResponse ReadFail(string error)
+        => WorkerResponse.Json(
+            new TerminalReadResult(false, null, null, null, null, null, error),
+            WishfulClawJsonContext.Default.TerminalReadResult);
 
     /// <summary>
     /// agent 的 `Terminal` 工具：`action: "start"`。开一个会话并把命令敲进去，回给模型

@@ -94,6 +94,10 @@ MiniPty 要引到 `WishfulClaw.Worker.csproj` 里。探针证明了「加 MiniPt
 3. **`terminal/read` 是 2b 多加的** → ✅ **保留为 worker 独有**（12-03 定）：壳侧只在
    **反向**（agent 那条 `terminal:read`）分流时把 `read` 变成目标方法，渲染层不知道它的存在。
    这是本仓独有的内通道，不往 TS 侧补——补了就要同步三份白名单，换不到任何行为。
+4. **`terminal/read` 的回执形状（12-03 09:4x 修）** → ❌ 曾经回 `{id, chunks}`，但读它的只有
+   `AgentRuntimeTerminalExecutor.ReadAsync`，它要 `{success, text, status}`；而且参数名是 `terminalId`
+   不是 `id`。两个错叠起来**一个错误都不报**，只恒回「Failed to read terminal.」。
+   已改成 TS `handleTerminalRead` 的逐字段口径 + `AssertReadResultMatchesExecutorContract` 断言锁住。
 
 ## 八、刀 2c 的取证边界（12-03）
 

@@ -30,11 +30,29 @@ public sealed record TerminalSessionRecord(
     int? ExitCode,
     string? Buffer = null);
 
-/// <summary>`terminal/get` / `terminal/read` 回的一小段输出。</summary>
-public sealed record TerminalChunkRecord(long Seq, string Data);
-
-/// <summary>`terminal/read` 的返回：只含「上次读过之后」的新输出。</summary>
-public sealed record TerminalReadResult(string Id, IReadOnlyList<TerminalChunkRecord> Chunks);
+/// <summary>
+/// `terminal/read` 的返回 —— 形状对着 TS 侧 `handleTerminalRead` 的回执，不是对着 `terminal/get`。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 读它的是 worker 里的 agent executor（`AgentRuntimeTerminalExecutor.ReadAsync`），
+/// 它按 `success` / `terminalId` / `status` / `text` 投影给模型。刀 2c 里这里曾回
+/// `{ id, chunks }` —— 形状不对不会报错，只会**恒**回「Failed to read terminal.」，
+/// 因为 executor 读不到 `success` 就走了失败分支（2026-12-03 老大在 dev 实测到）。
+/// </para>
+/// <para>
+/// `CommandExitCode` / `CommandRunning` 双轨期不报（与 `TerminalStartResult` 同口径）：
+/// C# 侧没有哨兵判据，报 `false` 会让模型以为命令没在跑。
+/// </para>
+/// </remarks>
+public sealed record TerminalReadResult(
+    bool Success,
+    string? TerminalId,
+    string? Status,
+    string? Text,
+    int? ExitCode,
+    string? Note,
+    string? Error);
 
 /// <summary>
 /// `terminal/resize` 的返回。字段对着 TS 侧 resize handler：`{ success, unchanged? }` / `{ error }`。

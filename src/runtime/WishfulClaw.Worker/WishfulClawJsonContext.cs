@@ -164,7 +164,6 @@ namespace WishfulClaw.Worker;
 // 漏了就是运行时 InvalidOperationException（不是“降级成反射”）。
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalSessionRecord))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalSessionResult))]
-[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalChunkRecord))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalReadResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalResizeResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalListResult))]

@@ -61,6 +61,15 @@
 
   <ItemGroup>
     <!--
+      T-565? 不是。这是 T-539 刀 2c 的回归测试（2026-12-03）：
+      `terminal/read` 的形状错了一次（回 `{id, chunks}` 而 agent executor 读 `{success, text}`），
+      而且不报错 —— 只恒回「Failed to read terminal.」。这种错只能靠直接调 handler 的断言拦住。
+    -->
+    <InternalsVisibleTo Include="WishfulClaw.TerminalPtyRegistryRegressionTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
       T-539 刀 2b（2026-12-02）：常驻终端的 C# 后端。
 
       MiniPty 1.7.1（MIT），走 **in-box ConPTY**（`PtyStartInfo.ConPty` 不设）——

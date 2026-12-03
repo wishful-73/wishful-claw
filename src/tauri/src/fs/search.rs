@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
 
-use super::args::arg_str;
+use super::args::{arg_str, arg_u64};
 
 /// 把 glob 模式转成正则。照抄 Electron `fs-handlers.ts:217` 的规则：
 /// `**` 跨目录、`*` 不跨、`?` 单字符。先替换 `**` 再替换 `*`，顺序不能反。
@@ -130,8 +130,29 @@ pub(super) fn search_files(args: &MpValue) -> Result<JsonValue, String> {
         .unwrap_or_default();
     let needle = query.to_lowercase();
 
+    // ## 预算为什么有两套（T-577）
+    //
+    // 旧实现只有一套：`walk(..., limit=200)`，而 `walk` 的 limit 是**访问条目数**——
+    // 目录也算、命中不算。于是遍历器根本不知道有没有找到东西：前 200 条永远是
+    // 字母序靠前的浅层条目，目标文件排在后面就一条都碰不到。
+    //
+    // 老大报「只能搜第一层」，实际是**字母序靠前的那几棵子树**吃干了预算。本机实测：
+    // `docs` 下两个中文文件分别排在第 773 / 第 921 个条目，永远走不到。
+    //
+    // 所以拆成两套：
+    //   - `hits`  —— 调用方要的条数（前端文件树传 100、输入框 @ 传 20）；
+    //   - `visit` —— 防病态大仓库扫穿的兜底，按条目量级取（`src` 实测 1.5 万条）。
+    // 命中满额立刻停；`walk` 自己的语义一个字没改（`glob` / `grep` 依赖它）。
+    let hits = arg_u64(args, "limit")
+        .map(|value| value.clamp(1, 500) as usize)
+        .unwrap_or(100);
+    const VISIT_BUDGET: usize = 20_000;
+
     let mut results: Vec<JsonValue> = Vec::new();
-    walk(&PathBuf::from(&root), 0, 5, 200, &mut |path, is_dir| {
+    walk(&PathBuf::from(&root), 0, 5, VISIT_BUDGET, &mut |path, is_dir| {
+        if results.len() >= hits {
+            return;
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())

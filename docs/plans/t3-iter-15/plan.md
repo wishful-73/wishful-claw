@@ -97,6 +97,7 @@
 | [T-577](requirements/T-577.md) | **右侧文件树搜索只搜得到浅层，深处的中文文件名搜不出来**（老大 12-03 18:16） | ✅ **已实施（18:3x）**。根因实测钉死：`fs:search-files` 的 `limit` 是**访问条目数**（200）而不是命中数，而目录也计入、遍历是字母序深度优先 —— 前 200 条永远是浅层，`docs` 下两个中文文件分别在第 773 / 921 个，永远到不了。**与中文无关**。另修：前端传的 `limit` 一直没人读（硬编码 200）。`test:rust` 627 过（含 2 条反证），`ci:checks` 130/130。剩：dev 里亲眼确认一次 |
 | [T-575](requirements/T-575.md) | **终端会话中途 not found + worker 重启**（`term-0c53d431`，12-03 17:41） | 📋 登记，待复现。现场已消失、无日志；先补「worker 启动落 PID/启动时刻/账本条数」与「not found 时列出当前账本 id」，下次现场能定死 |
 | [T-576](requirements/T-576.md) | **免费对话窗顶部不要图标与「免费对话」标题**（老大 12-03 17:59：「顶部的图标和免费对话这个标题不要」） | 🔧 **代码 + 门禁已完成（12-03 18:5x）**。那一条是**系统标题栏**（本窗建窗时没有 `decorations(false)`，与主窗/剪贴板窗不同），改法：无边框 + 站点 tab 条当拖动条 + 窗口控制通道改成「作用于调用者窗口」（原写死 `get_window("main")`）。`typecheck` / `cargo check` / `ci:checks` 130÷130 全过。剩：本机开 dev 看窗口观感（人眼 5 项） |
+| [T-578](requirements/T-578.md) | **内置浏览器「前往」「刷新」点了没反应** —— 壳侧 `<webview>` polyfill 缺 `reloadIgnoringCache` | ✅ **通道级已验（12-03 19:0x）**：新增 `pane:reload-ignoring-cache`（CDP 禁缓存→reload→恢复）+ shim 方法，并补「声明 vs 实现」对账套件与 `scripts/probes/probe-reload-ignoring-cache.mjs`（数 `did-start-loading` 增量，带 `--counterproof` 反证）。`ci:checks` **131/131**。剩：老大点一次刷新 / 同址回车看 loading 条走一遍 |
 
 > **T-572 已撤销**（老大 15:2x：「本身并发开两个没毛病啊」）。
 > 并发两条同命令各开一个 tab 是**合理行为**，不是竞态缺陷 —— 我当时把「单飞」当成了预期，

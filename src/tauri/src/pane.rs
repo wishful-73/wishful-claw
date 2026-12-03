@@ -29,6 +29,7 @@
 //! | `pane:set-visible` | `{ id, visible }` | `{ id, visible }` |
 //! | `pane:navigate` | `{ id, url }` | `{ id }` |
 //! | `pane:reload` | `{ id }` | `{ id }` |
+//! | `pane:reload-ignoring-cache` | `{ id }` | `{ id }` |
 //! | `pane:stop` | `{ id }` | `{ id }` |
 //! | `pane:eval` | `{ id, script }` | `{ id }` |
 //! | `pane:zoom` | `{ id, factor }` | `{ id, factor }` |
@@ -68,7 +69,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize};
 use crate::bridge::AppState;
 
 use args::{bool_arg, bounds_of, id_of, num_arg, str_arg};
-use cdp::{call_core, capture_png, eval_script, set_user_agent};
+use cdp::{call_core, capture_png, eval_script, reload_ignoring_cache, set_user_agent};
 use create::create;
 use events::emit_pane_event;
 
@@ -157,6 +158,21 @@ pub fn handle(
         "pane:reload" => with_pane(state, args, |wv| {
             let id = id_of(args)?;
             wv.reload().map_err(|e| format!("pane reload: {e}"))?;
+            Ok(json!({ "id": id }))
+        }),
+        // T-578：`webview.reloadIgnoringCache()` 的落地。
+        //
+        // 为什么不能复用 `pane:reload`：wry 的 `Webview::reload()` 到底吃不吃缓存
+        // 取决于 WebView2 实现细节，文档没承诺；而 S-220 的语义是**必须**绕过
+        // （本地开发服务器只给 `Last-Modified` 时，条件请求会停在 304）。
+        //
+        // 三步顺序不能换：先禁缓存（``setCacheDisabled`` 影响的是**下一次**请求
+        // 的缓存决策），再 `Page.reload{ignoreCache}`，最后恢复 —— 恢复放在
+        // reload **之后**，因为 reload 是异步发起的，提前恢复会让主文档那次请求
+        // 重新走缓存。恢复失败只记日志，不回滚整个操作：用户要的是「页面刷新了」。
+        "pane:reload-ignoring-cache" => with_pane(state, args, |wv| {
+            let id = id_of(args)?;
+            reload_ignoring_cache(wv)?;
             Ok(json!({ "id": id }))
         }),
         "pane:stop" => with_pane(state, args, |wv| {

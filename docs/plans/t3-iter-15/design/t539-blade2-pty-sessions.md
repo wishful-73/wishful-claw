@@ -79,14 +79,30 @@ MiniPty 要引到 `WishfulClaw.Worker.csproj` 里。探针证明了「加 MiniPt
 
 **2c 必须补、现在刻意不做**（都不是形状问题，是真功能，该单独一刀）：
 
-1. **`terminal:list` 的返回是平铺数组，且带 `buffer`**（`listTerminalSessionRecords(true)`）；`terminal:get`
-   回的是**带 buffer 的快照**。2b 的 `{sessions}` 包装与不带 buffer 的记录是为了先能单测；
-   接线前得改成与 TS 同形，否则渲染层「重开 tab 回放」会拿到空的历史。
-2. **记录里的字段比 TS 少**：`command` / `commandRunning` / `interrupted` / `exitSignal`，
-   而且 TS 是「有值才写」（无值不出现 key）。其中 `commandRunning` / 哨兵退出码需要**哨兵解析** ——
-   2a 已明确不做（仓库里已经有两份，再写一份必漂）。2c 得先定：是复用 `src/shared/terminal-sentinel.ts`
-   的同一套正则，还是让 agent 那条路继续留在 sidecar。
-3. **`terminal/read` 是 2b 多加的**。TS 壳侧没有这个通道（`readTerminalOutput` 只给 agent 的
-   read 动作内部用）。接线时要确定：它是变成 worker 独有的方法，还是端上也加一个通道 ——
-   后者要同步三份白名单。
+1. ~~**`terminal:list` 的返回是平铺数组，且带 `buffer`**~~ → ✅ **2c 已补（12-03）**：
+   壳侧 `adapt()` 把 worker 的 `{sessions}` 抽成数组，`TerminalModule` 的 list/get 都走
+   `WithBuffer`（`SnapshotText` 有状态解码）—— 重开 tab 能回放历史。
+2. **记录里的字段比 TS 少**：`command` / `commandRunning` / `interrupted` / `exitSignal`。
+   **2c 结论（plan §四 #6）**：
+   - `commandRunning` / 哨兵退出码 —— **双轨期不报**。不写第三份正则，代价是 C# 的
+     `terminal/start` 一律新开终端（`reused:false`），不复用 shell。判据：宁可多一个 tab，
+     不能把第二条命令打进还在跑第一条的 shell。
+   - `command` / `interrupted` —— 账本里有（`PtySession.Interrupted`），但记录里没导出。
+     不影响渲染层（它不读这四个），agent 侧也不读（executor 只读 `status` / `tail` /
+     `exitCode` / `commandRunning`），所以**不为了齐形而加字段**。
+   - `exitSignal` —— C# 的 ConPTY 只有退出码，没有「被哪个信号杀」这个概念，形状上就补不了。
+3. **`terminal/read` 是 2b 多加的** → ✅ **保留为 worker 独有**（12-03 定）：壳侧只在
+   **反向**（agent 那条 `terminal:read`）分流时把 `read` 变成目标方法，渲染层不知道它的存在。
+   这是本仓独有的内通道，不往 TS 侧补——补了就要同步三份白名单，换不到任何行为。
+
+## 八、刀 2c 的取证边界（12-03）
+
+**已证**（不需要机器）：dock 里 xterm 画出 `PowerShell 7.7.0` 提示符（`.wishful-work/notes/t539-dock.png`）；
+日志 `[shell] 终端后端：worker(ConPTY)` + `terminal:created/output/exit` 三条事件到达壳；
+`terminal-roundtrip` 探针（create/get/回显/kill）0 失败；`ci:checks` 132/132。
+
+**未证**：agent 的 `Terminal` 工具在 **dev 壳**里那一趟（反向 `terminal:start` 真的落到 worker）。
+原因不是没实现，是 agent 自己跑在正式版实例里 —— 那个实例的 worker 是 12-02 的旧二进制，
+反向怎么走都验不到 dev 里的新 worker。所以这条列进 `manual-verification/windows.md` D 节，
+由老大在 dev 里点一下（起一条命令，看它是不是出现在同一个 dock 列表）。
 

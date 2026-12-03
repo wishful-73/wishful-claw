@@ -37,6 +37,12 @@ internal sealed class TerminalModule : IWorkerModule
         context.Register("terminal/get", TerminalGet);
         context.Register("terminal/read", TerminalRead);
         context.Register("terminal/list", TerminalList);
+        // 反向三条里的两条（`read` 上面那条复用）：agent 的 Terminal 工具在 worker 里发的是
+        // `terminal:start` / `terminal:read` / `terminal:stop`（`AgentRuntimeTerminalExecutor`），
+        // 以前它们只会打到 sidecar 的 node-pty。刀 2c 把壳侧按开关分流后，这两条必须也落在
+        // worker 上 —— 否则「dock 里看到 agent 开的 tab」这一条就断了。
+        context.Register("terminal/start", TerminalStart);
+        context.Register("terminal/stop", TerminalStop);
     }
 
     // ── Handlers ──
@@ -123,8 +129,10 @@ internal sealed class TerminalModule : IWorkerModule
                 WishfulClawJsonContext.Default.TerminalSessionResult);
         }
 
+        // TS 侧 `terminal:get` 走 `getTerminalSessionSnapshot` —— 恒带 buffer（刀 2c 对齐）。
+        var record = WithBuffer(id, ToRecord(session));
         return WorkerResponse.Json(
-            new TerminalSessionResult(ToRecord(session), null),
+            new TerminalSessionResult(record, null),
             WishfulClawJsonContext.Default.TerminalSessionResult);
     }
 
@@ -166,12 +174,136 @@ internal sealed class TerminalModule : IWorkerModule
             WishfulClawJsonContext.Default.TerminalReadResult);
     }
 
+    /// <summary>
+    /// agent 的 `Terminal` 工具：`action: "start"`。开一个会话并把命令敲进去，回给模型
+    /// 「提示符 + 命令回显」那一屏。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// ## 为什么不复用（TS 侧会复用）
+    /// </para>
+    /// <para>
+    /// TS 的 `handleTerminalStart` 有三个分支：同命令还在跑就 attach、同 shell 刚跑完就重打进
+    /// 同一个 shell、否则新开。两个复用分支的判据都是 `commandRunning` ——
+    /// 而那个字段来自哨兵（`__WC_DONE_<token>__:$?`）解析，C# 侧还没有。
+    /// **没有判据就复用等于把第二条命令打进还在跑第一条的 shell**：两条输出会调在一起，
+    /// 模型读到的 tail 是别人的尾巴。多开一个 shell 只是多个 tab，串台是错数据。
+    /// 所以双轨期一律新开，`reused:false` 如实告诉模型「这是新 shell」。
+    /// 哨兵口径一旦定了（待决策 #6），把两个分支补在这里就行。
+    /// </para>
+    /// <para>
+    /// ## 为什么 tail 要占掉一次增量游标
+    /// </para>
+    /// <para>
+    /// TS 侧一样：start 先 `readTerminalOutput` 再把结果当 tail 返回，所以第一次 `read`
+    /// 不会把同一段再报一遍。占游标是为了让「start 的 tail + 后面 read 的 text」拼起来
+    /// 正好是完整输出，不重不漏。
+    /// </para>
+    /// </remarks>
+    private static async Task<WorkerResponse> TerminalStart(JsonElement parameters, IWorkerRequestContext context)
+    {
+        var command = GetString(parameters, "command");
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return StartFail("command is required");
+        }
+
+        // dock 的 tab 按 session 过滤：没有 sessionId 的终端跑起来了也没人看得到，
+        // 与 TS 侧「宁可拒绝也不建一个没有 pane 指着的会话」同口径。
+        var sessionId = GetString(parameters, "sessionId");
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return StartFail("sessionId is required");
+        }
+
+        var spec = new PtySessionSpec(
+            Shell: GetString(parameters, "shell") ?? string.Empty,
+            Cwd: GetString(parameters, "cwd") ?? string.Empty,
+            Cols: GetInt(parameters, "cols", 80),
+            Rows: GetInt(parameters, "rows", 24),
+            Title: GetString(parameters, "title"),
+            Command: command,
+            SessionId: sessionId,
+            ProjectId: GetString(parameters, "projectId"));
+
+        var (session, error) = await Manager.CreateWithCommandAsync(spec, context).ConfigureAwait(false);
+        if (session is null)
+        {
+            return StartFail(error ?? "Failed to start terminal");
+        }
+
+        var tail = DrainFreshText(session.Id);
+        return WorkerResponse.Json(
+            new TerminalStartResult(
+                Success: true,
+                TerminalId: session.Id,
+                Status: session.IsRunning ? "running" : "exited",
+                Reused: false,
+                Tail: tail,
+                ExitCode: session.ExitCode,
+                Error: null),
+            WishfulClawJsonContext.Default.TerminalStartResult);
+    }
+
+    /// <summary>agent 的 `Terminal` 工具：`action: "stop"`。</summary>
+    private static async Task<WorkerResponse> TerminalStop(JsonElement parameters)
+    {
+        var id = GetString(parameters, "terminalId");
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return WorkerResponse.Json(
+                new TerminalStopResult(false, null, null, "terminalId is required"),
+                WishfulClawJsonContext.Default.TerminalStopResult);
+        }
+
+        var existed = await Manager.KillAsync(id).ConfigureAwait(false);
+        return existed
+            ? WorkerResponse.Json(
+                new TerminalStopResult(true, id, "stopped", null),
+                WishfulClawJsonContext.Default.TerminalStopResult)
+            : WorkerResponse.Json(
+                new TerminalStopResult(false, null, null, "Terminal not found"),
+                WishfulClawJsonContext.Default.TerminalStopResult);
+    }
+
+    private static WorkerResponse StartFail(string error)
+        => WorkerResponse.Json(
+            new TerminalStartResult(false, null, null, null, null, null, error),
+            WishfulClawJsonContext.Default.TerminalStartResult);
+
+    /// <summary>
+    /// 取「上次读过之后」的新输出并推进游标，**只要文本**（`terminal/start` 的 tail）。
+    /// 解码口径与 `terminal/read` 逐字一致：一个有状态的 Decoder 串起所有分片。
+    /// </summary>
+    private static string DrainFreshText(string id)
+    {
+        var chunks = Manager.ReadFresh(id);
+        if (chunks is null || chunks.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var decoder = System.Text.Encoding.UTF8.GetDecoder();
+        var text = new System.Text.StringBuilder();
+        foreach (var chunk in chunks)
+        {
+            var count = decoder.GetCharCount(chunk.Data, flush: false);
+            if (count == 0) continue;
+            var chars = new char[count];
+            decoder.GetChars(chunk.Data, chars, flush: false);
+            text.Append(chars);
+        }
+
+        return text.ToString();
+    }
+
     private static WorkerResponse TerminalList(JsonElement parameters)
     {
         var sessions = new List<TerminalSessionRecord>();
         foreach (var session in Manager.Sessions)
         {
-            sessions.Add(ToRecord(session));
+            // TS 的 `terminal:list` 是 `listTerminalSessionRecords(true)` —— 同样带 buffer。
+            sessions.Add(WithBuffer(session.Id, ToRecord(session)));
         }
 
         return WorkerResponse.Json(
@@ -193,6 +325,13 @@ internal sealed class TerminalModule : IWorkerModule
         => WorkerResponse.Json(new SimpleSuccessResult(false, error), WishfulClawJsonContext.Default.SimpleSuccessResult);
 
     private static TerminalSessionRecord ToRecord(PtySession session) => TerminalManager.ToRecord(session);
+
+    /// <summary>把一段会话记录接上 buffer 文本（取不到就原样返回，不带这个字段）。</summary>
+    private static TerminalSessionRecord WithBuffer(string id, TerminalSessionRecord record)
+    {
+        var buffer = Manager.SnapshotText(id);
+        return buffer is null ? record : record with { Buffer = buffer };
+    }
 
     private static string? GetString(JsonElement element, string name)
     {

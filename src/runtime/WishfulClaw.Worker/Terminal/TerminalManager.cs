@@ -11,6 +11,11 @@ public sealed record TerminalOutputEvent(string Id, string Data, long Seq);
 public sealed record TerminalExitEvent(string Id, int ExitCode);
 
 /// <summary>一个会话的对外记录，字段对着 TS 侧 <c>toSessionRecord</c>。</summary>
+/// <remarks>
+/// <c>Buffer</c> 是刀 2c 补的：TS 侧 <c>terminal:get</c> 恒带 buffer（<c>getTerminalSessionSnapshot</c>），
+/// 渲染层重载窗口后靠它把 xterm 画回原样。<b>默认 null ⇒ 不进 JSON</b>（源生成器的
+/// <c>WhenWritingNull</c>），所以不带 buffer 的调用方形状不变。
+/// </remarks>
 public sealed record TerminalSessionRecord(
     string Id,
     string Shell,
@@ -22,7 +27,8 @@ public sealed record TerminalSessionRecord(
     string Title,
     string? SessionId,
     string? ProjectId,
-    int? ExitCode);
+    int? ExitCode,
+    string? Buffer = null);
 
 /// <summary>`terminal/get` / `terminal/read` 回的一小段输出。</summary>
 public sealed record TerminalChunkRecord(long Seq, string Data);
@@ -50,6 +56,27 @@ public sealed record TerminalListResult(IReadOnlyList<TerminalSessionRecord> Ses
 public sealed record TerminalSessionResult(TerminalSessionRecord? Session, string? Error);
 
 /// <summary>
+/// `terminal/start` 的返回 —— 形状对着 TS 侧 `handleTerminalStart` 的回执，因为读它的是
+/// worker 里的 agent executor（`AgentRuntimeTerminalExecutor.ProjectStartResult`），
+/// 它按 `success` / `terminalId` / `status` / `reused` / `tail` / `commandRunning` 投影给模型。
+/// </summary>
+/// <remarks>
+/// `Reused` 是 `bool?`：失败时 TS 不写这个字段，而 `false` 与「没有这个字段」对模型是两句话
+/// （一个是新 shell，一个是根本没起）。`WhenWritingNull` 会把 null 略掉，形状正好对上。
+/// </remarks>
+public sealed record TerminalStartResult(
+    bool Success,
+    string? TerminalId,
+    string? Status,
+    bool? Reused,
+    string? Tail,
+    int? ExitCode,
+    string? Error);
+
+/// <summary>`terminal/stop` 的返回 —— TS 侧是 `{ success, terminalId, status: 'stopped' }`。</summary>
+public sealed record TerminalStopResult(bool Success, string? TerminalId, string? Status, string? Error);
+
+/// <summary>
 /// 终端域的门面：会话表 + 真 pty 句柄 + 反向帧。<b>worker 里唯一持有进程的资源。</b>
 /// </summary>
 /// <remarks>
@@ -72,7 +99,7 @@ public sealed class TerminalManager : IAsyncDisposable
     private const int CommandSubmitDelayMs = 250;
 
     private readonly PtySessionRegistry _registry = new();
-    private readonly Dictionary<string, SessionRuntime> _runtimes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TerminalSessionRuntime> _runtimes = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private int _disposed;
 
@@ -93,7 +120,7 @@ public sealed class TerminalManager : IAsyncDisposable
 
         // 事件要活过这次请求（输出是异步来的），所以取一份背景上下文 ——
         // 它的 CancellationToken 绑的是**连接**，不是请求，连接断了才会取消。
-        var runtime = new SessionRuntime(_registry, session, context.ForBackgroundOperation(), OnSessionExited);
+        var runtime = new TerminalSessionRuntime(_registry, session, context.ForBackgroundOperation(), OnSessionExited);
 
         PtyBackend backend;
         try
@@ -128,13 +155,42 @@ public sealed class TerminalManager : IAsyncDisposable
 
         if (!string.IsNullOrWhiteSpace(spec.Command))
         {
-            _ = runtime.SubmitInitialCommandAsync(
+            _ = runtime.StartInitialCommand(
                 spec.Command,
                 TimeSpan.FromMilliseconds(InitialOutputWaitMs),
                 TimeSpan.FromMilliseconds(CommandSubmitDelayMs));
         }
 
         return session;
+    }
+
+    /// <summary>
+    /// `terminal/start` 专用：建会话，并且**等命令真的敲进 shell**。
+    /// </summary>
+    /// <remarks>
+    /// 为什么不能 `Create` 完直接 `ReadFresh`：<see cref="Create"/> 里提交命令是 fire-and-forget
+    /// （正向 create 不该被那 370 ms 拖住），而 start 要回给模型的 `tail` 恰恰是
+    /// 「提示符 + 命令回显」这一屏。抢在提交之前读，模型会拿到空 tail 并以为命令没起来。
+    /// </remarks>
+    public async Task<(PtySession? Session, string? Error)> CreateWithCommandAsync(
+        PtySessionSpec spec,
+        IWorkerRequestContext context)
+    {
+        var session = Create(spec, context, out var error);
+        if (session is null) return (null, error);
+
+        TerminalSessionRuntime? runtime;
+        lock (_gate)
+        {
+            _runtimes.TryGetValue(session.Id, out runtime);
+        }
+
+        if (runtime is not null && !string.IsNullOrWhiteSpace(spec.Command))
+        {
+            await runtime.SubmitTask.ConfigureAwait(false);
+        }
+
+        return (session, null);
     }
 
     public bool TryGet(string id, out PtySession session) => _registry.TryGet(id, out session);
@@ -156,6 +212,33 @@ public sealed class TerminalManager : IAsyncDisposable
     public IReadOnlyCollection<PtySession> Sessions => _registry.Sessions;
 
     public List<PtyOutputChunk>? Snapshot(string id) => _registry.Snapshot(id);
+
+    /// <summary>
+    /// 整段缓冲的文本形式（`terminal/get` · `terminal/list` 的 `buffer`）。
+    /// 会话不在返回 null。
+    /// </summary>
+    /// <remarks>
+    /// 逐片过**一个有状态的 Decoder** —— 理由同 <see cref="TerminalModule"/> 里的 read：
+    /// 一个 UTF-8 多字节序列可能被劈在缓冲分片之间，逐片 `GetString` 会在裂口处多出 U+FFFD。
+    /// </remarks>
+    public string? SnapshotText(string id)
+    {
+        var chunks = _registry.Snapshot(id);
+        if (chunks is null) return null;
+
+        var decoder = Encoding.UTF8.GetDecoder();
+        var text = new StringBuilder();
+        foreach (var chunk in chunks)
+        {
+            var count = decoder.GetCharCount(chunk.Data, flush: false);
+            if (count == 0) continue;
+            var chars = new char[count];
+            decoder.GetChars(chunk.Data, chars, flush: false);
+            text.Append(chars);
+        }
+
+        return text.ToString();
+    }
 
     public List<PtyOutputChunk>? ReadFresh(string id) => _registry.ReadFresh(id);
 
@@ -192,7 +275,7 @@ public sealed class TerminalManager : IAsyncDisposable
     /// <summary>关掉会话：杀进程、摘句柄。会话记录留着供回读（120 秒后由注册表回收）。</summary>
     public async Task<bool> KillAsync(string id)
     {
-        SessionRuntime? runtime;
+        TerminalSessionRuntime? runtime;
         lock (_gate)
         {
             _runtimes.Remove(id, out runtime);
@@ -208,7 +291,7 @@ public sealed class TerminalManager : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-        SessionRuntime[] runtimes;
+        TerminalSessionRuntime[] runtimes;
         lock (_gate)
         {
             runtimes = [.. _runtimes.Values];
@@ -221,7 +304,7 @@ public sealed class TerminalManager : IAsyncDisposable
         }
     }
 
-    private bool TryGetRuntime(string id, out SessionRuntime runtime)
+    private bool TryGetRuntime(string id, out TerminalSessionRuntime runtime)
     {
         lock (_gate)
         {
@@ -237,7 +320,7 @@ public sealed class TerminalManager : IAsyncDisposable
     /// 而 `DisposeAsync` 会 await 泵 —— 在泵里 await 自己就是死锁。所以丢给线程池，
     /// 泵返回后它自然就完成了。
     /// </remarks>
-    private void OnSessionExited(SessionRuntime runtime)
+    private void OnSessionExited(TerminalSessionRuntime runtime)
     {
         lock (_gate)
         {
@@ -250,199 +333,4 @@ public sealed class TerminalManager : IAsyncDisposable
         _ = Task.Run(async () => await runtime.DisposeAsync().ConfigureAwait(false));
     }
 
-    /// <summary>
-    /// 一个会话的运行时状态：pty 句柄、解码器、首屏信号、事件序列化。
-    /// </summary>
-    /// <remarks>
-    /// 解码器是**有状态**的（`Decoder` 而不是 `Encoding.GetString`）：pty 的一次 read 可以把
-    /// 一个 UTF-8 多字节序列劈在两片里，逐片 `GetString` 会在每个裂口产出一个 U+FFFD。
-    /// 缓冲里存的仍是原始字节（刀 2a 的口径不变），这个解码器**只服务事件文本**。
-    /// </remarks>
-    private sealed class SessionRuntime : IAsyncDisposable
-    {
-        private readonly PtySessionRegistry _registry;
-        private readonly PtySession _session;
-        private readonly IWorkerRequestContext _context;
-        private readonly Action<SessionRuntime> _onExited;
-        private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
-        private readonly TaskCompletionSource _firstOutput = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly SemaphoreSlim _writeLock = new(1, 1);
-        private PtyBackend? _backend;
-        private int _eventsDegraded;
-        private int _disposed;
-
-        public SessionRuntime(
-            PtySessionRegistry registry,
-            PtySession session,
-            IWorkerRequestContext context,
-            Action<SessionRuntime> onExited)
-        {
-            _registry = registry;
-            _session = session;
-            _context = context;
-            _onExited = onExited;
-        }
-
-        public void Attach(PtyBackend backend) => _backend = backend;
-
-        public string SessionId => _session.Id;
-
-        /// <summary>推 `terminal:created`（渲染层靠它先建 tab，与回包先到后到都能容忍）。</summary>
-        public Task EmitCreatedAsync()
-            => EmitAsync(
-                "terminal:created",
-                ToRecord(_session),
-                WishfulClawJsonContext.Default.TerminalSessionRecord).AsTask();
-
-        public async ValueTask HandleOutputAsync(ReadOnlyMemory<byte> data)
-        {
-            var span = data.Span;
-            var chunk = _registry.AppendOutput(_session.Id, span);
-            if (chunk is null) return;
-
-            if (!_firstOutput.Task.IsCompleted) _firstOutput.TrySetResult();
-
-            var text = Decode(span);
-            if (text.Length == 0) return;
-
-            await EmitAsync(
-                "terminal:output",
-                new TerminalOutputEvent(_session.Id, text, chunk.Seq),
-                WishfulClawJsonContext.Default.TerminalOutputEvent).ConfigureAwait(false);
-        }
-
-        public async ValueTask HandleExitAsync(int exitCode)        {
-            var marked = _registry.MarkExited(_session.Id, exitCode);
-            if (exitCode != 0 && !_session.Interrupted)
-            {
-                WorkerLog.Info($"terminal session exited id={_session.Id} exitCode={exitCode}");
-            }
-
-            if (marked)
-            {
-                await EmitAsync(
-                    "terminal:exit",
-                    new TerminalExitEvent(_session.Id, exitCode),
-                    WishfulClawJsonContext.Default.TerminalExitEvent).ConfigureAwait(false);
-            }
-
-            _onExited(this);
-        }
-
-        public async ValueTask<bool> WriteAsync(string data, CancellationToken cancellationToken)        {
-            var backend = _backend;
-            if (backend is null || string.IsNullOrEmpty(data)) return false;
-
-            try
-            {
-                await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (ObjectDisposedException)
-            {
-                // 会话已经被 kill 掉，写锁跟着释放了。静默丢一次输入，不把异常抛回 IPC。
-                return false;
-            }
-
-            try
-            {
-                await backend.WriteAsync(data, cancellationToken).ConfigureAwait(false);
-
-                // Ctrl+C 的含义在会话层就是已定的：不管它取消的是一条在跑的命令还是一行空提示，
-                // 之后都没有命令在跑。而任何其他按键都意味着「用户把 tab 拿回去了」，标记要摘掉。
-                // 与 TS 侧 `writeTerminalSession` 的 `session.interrupted = data.includes(INTERRUPT_CHAR)` 同口径。
-                _session.Interrupted = data.Contains('\u0003');
-                return true;
-            }
-            catch (Exception ex)
-            {
-                WorkerLog.Debug($"terminal write failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
-                return false;
-            }
-            finally
-            {
-                try
-                {
-                    _writeLock.Release();
-                }
-                catch (ObjectDisposedException)
-                {
-                    // 同上：dispose 与释放赛跑，不当事。
-                }
-            }
-        }
-
-        public void Resize(int cols, int rows)
-        {
-            try
-            {
-                _backend?.Resize(cols, rows);
-            }
-            catch (Exception ex)
-            {
-                WorkerLog.Debug($"terminal resize failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// `command` 参数：等首屏（最多 <paramref name="initialWait"/>）再等 <paramref name="submitDelay"/>，
-        /// 然后敲进去。延迟不是玄学 —— TS 侧注释写得很清楚：立刻敲会把 `npm run dev` 打成 `pm run dev`
-        /// （首字符落在 shell 还没接管 stdin 的那一瞬间）。
-        /// </summary>
-        public async Task SubmitInitialCommandAsync(string command, TimeSpan initialWait, TimeSpan submitDelay)
-        {
-            try
-            {
-                await Task.WhenAny(_firstOutput.Task, Task.Delay(initialWait)).ConfigureAwait(false);
-                await Task.Delay(submitDelay).ConfigureAwait(false);
-                await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);            }
-            catch (Exception ex)
-            {
-                WorkerLog.Warn($"terminal initial command failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-
-            _firstOutput.TrySetResult();
-            if (_backend is not null) await _backend.DisposeAsync().ConfigureAwait(false);
-            _writeLock.Dispose();
-        }
-
-        private string Decode(ReadOnlySpan<byte> bytes)
-        {
-            var count = _decoder.GetCharCount(bytes, flush: false);
-            if (count == 0) return string.Empty;
-
-            var chars = new char[count];
-            _decoder.GetChars(bytes, chars, flush: false);
-            return new string(chars);
-        }
-
-        /// <summary>
-        /// 发一条反向帧。<b>绝不让它把泵打断</b>：连接断了/超时了就把这条会话标成「事件降级」，
-        /// 之后只记账不发事件 —— 缓冲里还留着全文，消费方仍能用 `terminal/read` 取回来。
-        /// </summary>
-        private async ValueTask EmitAsync<T>(string eventName, T payload, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
-        {
-            if (Volatile.Read(ref _eventsDegraded) != 0) return;
-
-            try
-            {
-                await _context.EmitEventAsync(eventName, payload, typeInfo).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                if (Interlocked.Exchange(ref _eventsDegraded, 1) == 0)
-                {
-                    WorkerLog.Warn(
-                        $"terminal event channel dropped id={_session.Id} event={eventName} " +
-                        $"error={ex.GetType().Name}: {ex.Message}; buffering continues");
-                }
-            }
-        }
-
-        // 注册表是共享可变状态，而这里是泵线程 —— 走注册表的加锁版本。
-    }
 }

@@ -359,6 +359,13 @@ pub fn handle_reverse_request(
     // 三条反向通道和正向六条**没有一个同名**，合并进同一张表后壳侧只需要
     // 一条 `terminal:` 前缀规则。语义上也该合并：agent 起的终端和用户开的终端
     // 是**同一批** node-pty 会话，否则 dock 里看不到 agent 开的那一个 tab。
+    //
+    // ## 刀 2c：三条反向也按开关分流
+    //
+    // 正向六条在 `terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流，这里**必须读同一个判定**。
+    // 分叉的后果不是报错而是「看不见」：dock 的 tab 只列它那一批会话，
+    // agent 起的终端落在另一批里，用户永远见不到那条正在跑的命令。
+    // 所以这里先问 `terminal::backend()`，再决定发给谁。
     if method == "terminal:start" || method == "terminal:read" || method == "terminal:stop" {
         let Some(state) = app.try_state::<AppState>() else {
             respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
@@ -366,10 +373,27 @@ pub fn handle_reverse_request(
         };
         let sidecar = Arc::clone(&state.sidecar);
         let worker = Arc::clone(&state.worker);
+        let worker_handle = Arc::clone(&state.worker);
         let slot = Arc::clone(worker_slot);
         let channel = method.clone();
         let args = request_params.clone();
         tauri::async_runtime::spawn(async move {
+            // 冒号换斜杠，与 `plugin:*` / `mcp:*` 同一规则。
+            let target = channel.replace(':', "/");
+
+            if crate::terminal::backend() == crate::terminal::Backend::Worker {
+                match crate::bridge::call_worker_public(&worker_handle, &target, args).await {
+                    Ok(value) => {
+                        respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))
+                    }
+                    // worker 侧的业务失败（`command is required`、`Terminal not found`）
+                    // 是**成功回执里的 success:false**，走上面那条；这里的 `Err`
+                    // 只可能是帧层故障（管道断了/超时）。
+                    Err(error) => respond_error(&slot, worker_id, &error),
+                }
+                return;
+            }
+
             let live = match sidecar.ensure(worker).await {
                 Ok(live) => live,
                 Err(error) => {
@@ -377,7 +401,6 @@ pub fn handle_reverse_request(
                     return;
                 }
             };
-            let target = channel.replace(':', "/");
             match live.invoke(&target, args).await {
                 Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
                 // `terminal-reverse-handler.ts` 的业务失败都回成

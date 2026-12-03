@@ -16,7 +16,7 @@
 | A 窗口与面板像素 | 6 | **5** | 四角、描边、DPI、标题区背景、设备栏不遮、生图工作台面板内部 | — |
 | B 快捷键与焦点 | 3 | **3** | 谁抢到键、谁占前台 | — |
 | C 剪贴板闭环 | 2 | **2** | 粘贴落到哪、面板收不收 | — |
-| D 常驻终端 | 4 | 2 | 编码、`Ctrl+C`、pty 复用、退出回显 | — |
+| D 常驻终端 | 5 | 3 | 编码、`Ctrl+C`、pty 复用（仅旧后端）、退出回显、**C#/ConPTY 后端可见**（T-539 刀 2c） | — |
 | E 内置浏览器与 UA | 3 | **0** | 环境异常弹窗、指纹自洽、截图不冒充已加载 | — |
 | F 进程与生命周期 | 9 | 4 | 二次启动、内存量级、开机自启、签到调度、**开机 5 分钟内启动**、dev 启动无渲染错、**插件补丁行装载**（T-475）、**插件右侧栏 tab 与键位**（T-478） | — |
 | F.2 插件体系 | 12 | **12** | 市场遮罩实底、插件只列已启用、单条市场入口、插件图片像素、壁纸整窗透 | — |
@@ -77,6 +77,6 @@ FerroUI 的 `manual-verification.md` 开头写的是「其余全部由 CI / 虚�
 
 | 平台 | 明细 | 条目 | 状态 |
 |---|---|---:|---|
-| Windows | [`manual-verification/windows.md`](./manual-verification/windows.md) | 56 | 在跑 |
+| Windows | [`manual-verification/windows.md`](./manual-verification/windows.md) | 57 | 在跑 |
 | macOS | 未移植 | 0 | 等台账 01 / 02 / 11 三条推进后再建 `manual-verification/macos.md`。届时至少要有：辅助功能授权后全局快捷键生效、`Cmd` 组合不与系统冲突、圆角与阴影由 `NSWindow` 承担、屏幕录制授权后截图可用。 |
 | Linux | 未移植 | 0 | 再建 `manual-verification/linux.md`。届时至少要有：X11 与 Wayland 各跑一遍（Wayland 下焦点提权与全局快捷键大概率降级）、输入法（IBus / Fcitx）在输入框里的候选窗定位、截图与注入的 portal 授权流程。 |

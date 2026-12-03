@@ -168,6 +168,8 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalReadResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalResizeResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalListResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalStartResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalStopResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalOutputEvent))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalExitEvent))]
 public sealed partial class WishfulClawJsonContext : JsonSerializerContext

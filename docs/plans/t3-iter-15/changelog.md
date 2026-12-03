@@ -2,6 +2,20 @@
 
 > 只记「做了什么决定 + 为什么」。改哪个文件不用记，版本库里有。
 
+## 2026-12-03
+
+- **09:1x 刀 2c 完成：终端的正向与反向都落到 worker（C# ConPTY），默认后端临时改成 worker**。老大 08:40 原话：「你需要接入到壳当前的显示我才能测试，而且需要暂时把提供的工具常驻终端那个切换到 c# 的终端上」。
+  - 正向（渲染层那六条 `terminal:create|input|resize|kill|get|list`）在 `terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流。**为什么不是「猜方法名」**：`guess_worker_method` 的兜底分支在 worker 零注册时只回「未知方法」，界面上表现是 dock 打开一片空白、输入无回显、而且**不报错**（`dispatch.rs:282-287` 记的就是这个坑）。
+  - `adapt` 对齐的是 **TS handler 的返回形状**，不是 worker 的形状：`terminal:create` TS 把会话字段摊平、`terminal:get` 是 `{success, session}`、`list` 直接数组。照 worker 原样转出去的后果是渲染层拿不到 id（`{session:{id}}` 里翻不到）。
+  - 反向（agent 的 `Terminal` 工具那三条 `terminal:start|read|stop`）原先**硬指 sidecar**，`reverse.rs` 里连 `backend()` 都没读。不接的后果不是报错，而是「看不见」：dock 的 tab 只列它那一批会话，agent 起的那条永远不出现在底栏。现在反向也读同一个判定。
+  - **C# 补了两条反向命令**：`terminal/start`（`CreateWithCommandAsync` —— 建会话并**等命令真的敲进 shell** 才回 tail；不等的话模型拿到空 tail 会以为命令没起来）与 `terminal/stop`。
+  - **取证（本机，不靠真机）**：dev 壳里点标题栏终端按钮，xterm 画出 `PowerShell 7.7.0` + `PS D:\claw\wishful-work>`（`.wishful-work/notes/t539-dock.png`）；日志 `[shell] 终端后端：worker(ConPTY)` + `事件 terminal:created/output/exit`；`terminal-roundtrip` 探针 0 失败；`ci:checks` **132/132**。
+- **刀 2c 的哨兵口径（plan §四 #6）由 agent 定：双轨期不写第三份正则，也不复用 shell**。
+  - C# 的 `terminal/start` 一律新开终端、回 `reused:false`，`commandRunning` / `commandExitCode` 两个字段先不报。
+  - 理由：TS 那两个复用分支（同命令还在跑就 attach、同 shell 刚跑完就重打）判据都是 `commandRunning`，而它来自哨兵解析。**没有判据就复用 = 把第二条命令打进还在跑第一条的 shell**，两条输出调在一起，模型读到的 tail 是别人的尾巴。多开一个 shell 只是多个 tab，串台是错数据 —— 所以先选「多」，不选「错」。
+  - 代价说清：同一命令重复 start 会攒 tab；模型不能从「命令跑完没有」判断要不要再 read（只能看 `status` / `exitCode`）。仍不认可就设 `WISHFUL_TERMINAL_BACKEND=sidecar`，一行回旧路、不删代码。
+- **顺手拆了 `TerminalManager.cs`（546 行 → 336 行）**：`SessionRuntime` 搬成 `Terminal/TerminalSessionRuntime.cs`。不是为门禁好看 —— 这一块的寿命与 manager 不同（pty 泵线程直接进 `HandleOutputAsync`），混在一起时「谁在锁里」要靠翻 200 行才知道。
+
 ## 2026-12-02
 
 - **20:3x 刀 2b 收尾：命令面按 TS 契约对齐**。首版只是「能跑」，返回形状没对。趁没人消费把能对的全对上（等 2c 接完线再改就要连着渲染层一起动）：

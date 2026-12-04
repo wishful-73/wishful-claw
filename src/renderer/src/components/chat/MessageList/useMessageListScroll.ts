@@ -24,8 +24,8 @@ import { AssistantReplyRailItem } from './utils'
 // T-566：旧的 scroll-watermark / scroll-collapse-gate 已整份删除（自动回收系统）。
 // 现在跟随只有一个纯函数模块，判据与理由见 scroll-follow.ts 文件头。
 // 2026-10-29 崩溃修复的 clampScrollTop 也搬过去了（它原本在 scroll-watermark 里）。
-import { isLayoutClamp, resolveFollowTarget, shouldStayPinned } from './scroll-follow'
-import { subscribeAutoCollapse } from './auto-collapse-signal'
+import { isLayoutClamp, resolveFollowTarget, shouldStayPinned, BOTTOM_RESERVE_PX } from './scroll-follow'
+import { AUTO_COLLAPSE_SETTLE_MS, subscribeAutoCollapse } from './auto-collapse-signal'
 
 export interface MessageListScrollInput {
   activeSessionId: string | null
@@ -55,6 +55,8 @@ export interface MessageListScrollOutput {
   /** R-10.2: 执行中内容高度水位线——min-height 补齐，widget 收缩时高度只增不减。
    *  直写 DOM，不经 state，故不在这里回传。 */
   activeAssistantRailMessageIds: Set<string>
+  /** T-583：流式期间内容区底部的预留高度（px）。0 = 贴真底（执行结束后）。 */
+  bottomReserve: number
   highlightedMessageId: string | null
   handleListScroll: () => void
   scrollToBottom: () => void
@@ -103,6 +105,24 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const wasSessionOutputtingRef = React.useRef(isSessionOutputting)
   const previousStreamingMessageIdRef = React.useRef(streamingMessageId)
   const isLoadingOlderMessagesRef = React.useRef(false)
+
+  // T-583：流式期间的底部预留（老大 10:31：「贴的底是有预留高度的底，不是真实的底」）。
+  //
+  // 它不是滚动数学里的提前量 —— 值直接加在内容区 `height` 上（`VirtualListContent.tsx`），
+  // 所以「物理底」本身就比文字底高出一块，跟随仍然只有一个目标、一个动作，不会振荡。
+  //
+  // 归零时机跟自动折叠同拍（240ms）：老大 10:29「执行结束后可以没有这种空白区域」，
+  // 让「折叠」与「留白消失」一次动作到位，而不是流一停就先把内容往下抽 240px。
+  const [bottomReserve, setBottomReserve] = React.useState(0)
+  React.useEffect(() => {
+    if (isSessionOutputting) {
+      setBottomReserve(BOTTOM_RESERVE_PX)
+      return
+    }
+    if (bottomReserve === 0) return
+    const timer = window.setTimeout(() => setBottomReserve(0), AUTO_COLLAPSE_SETTLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [bottomReserve, isSessionOutputting])
 
   // ── State ───────────────────────────────────────────────────────
   const [isAtBottom, setIsAtBottom] = React.useState(true)
@@ -710,6 +730,7 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
     isLoadingOlderMessages,
     isPinnedTurnOverlayVisible,
     activeAssistantRailMessageIds,
+    bottomReserve,
     highlightedMessageId,
     handleListScroll,
     scrollToBottom,

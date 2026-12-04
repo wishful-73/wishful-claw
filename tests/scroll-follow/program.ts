@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict'
 import {
   BOTTOM_PIN_THRESHOLD,
+  BOTTOM_RESERVE_PX,
   LAYOUT_CLAMP_EPSILON,
   clampScrollTop,
   isLayoutClamp,
@@ -197,6 +198,45 @@ check(
 check(
   AUTO_COLLAPSE_SETTLE_MS <= 500,
   `结算时长 ${AUTO_COLLAPSE_SETTLE_MS}ms 不能太长，否则用户等得住看出停顿`
+)
+
+// ── 7. T-583 底部预留高度：留白由**布局**提供，不进跟随算式 ──────────
+// 老大 2026-12-04 10:31：「我希望贴的底是**有预留高度的底**，而不是真实的底。」
+// 这条分水岭决定了它不会变成 T-566 删掉的 `gapTarget`（提前量 + 回收的第二动作）。
+check(
+  BOTTOM_RESERVE_PX >= 200 && BOTTOM_RESERVE_PX <= 300,
+  `预留量 ${BOTTOM_RESERVE_PX}px 必须落在老大给的 200~300 区间内`
+)
+
+// 预留加在内容高度上 ⇒ 跟随目标整体下移同样的量，算式本身不变。
+const textBottom = 1200
+eq(
+  resolveFollowTarget(textBottom + BOTTOM_RESERVE_PX, 600),
+  resolveFollowTarget(textBottom, 600) + BOTTOM_RESERVE_PX,
+  '预留只让目标整体下移，不改变 target = scrollHeight - clientHeight 这个算式'
+)
+
+// 并且这块空白**真实存在**：视口底越过文字底 BOTTOM_RESERVE_PX。
+const withReserve = resolveFollowTarget(textBottom + BOTTOM_RESERVE_PX, 600)
+eq(
+  textBottom - (withReserve + 600),
+  -BOTTOM_RESERVE_PX,
+  `视口底停在文字底下方 ${BOTTOM_RESERVE_PX}px 处 —— 这就是老大要的「预留高度的底」`
+)
+
+// 反证：同样的数值若写成「滚动目标里的提前量」（旧 gapTarget），会被 maxOffset 吃掉。
+// 这个不等号就是「为什么必须改布局、不能改算式」的全部理由。
+const asTargetGap = clampScrollTop(textBottom + BOTTOM_RESERVE_PX - 600, textBottom, 600)
+check(
+  asTargetGap < withReserve,
+  `把预留写进目标算式会被 clamp 吃成 ${asTargetGap}px（实际留白 0），写进内容高度才是 ${withReserve}px`
+)
+
+// 执行结束后 reserve = 0，退化为「贴真底」（老大 10:29）。
+eq(
+  resolveFollowTarget(textBottom + 0, 600),
+  textBottom - 600,
+  'reserve 归零时目标回到真底，不多留一分'
 )
 
 console.log(`T-566 贴底跟随契约：${checks} 项全部通过`)

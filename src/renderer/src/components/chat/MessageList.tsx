@@ -149,6 +149,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       targetSessionId={targetSessionId}
       fullWidth={fullWidth}
       isAtBottom={scroll.isAtBottom}
+      bottomReserve={scroll.bottomReserve}
       animationsEnabled={animationsEnabled}
       assistantRailItems={data.assistantRailItems}
       activeAssistantRailMessageIds={scroll.activeAssistantRailMessageIds}

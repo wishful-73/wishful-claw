@@ -43,6 +43,28 @@
 export const BOTTOM_PIN_THRESHOLD = 42.0
 
 /**
+ * T-583 — 流式期间的底部预留高度（px）。
+ *
+ * 老大 2026-12-04 10:31 的口径：
+ *
+ * > 「并不是说不需要贴底……我希望贴的底是**有预留高度的底**，而不是真实的底。」
+ *
+ * 数值取 200~300 区间内的 240，执行结束后归零（老大 10:29：「执行结束后可以没有这种空白区域」）。
+ *
+ * ## 它不是旧实现里的 `gapTarget`
+ *
+ * T-566 删掉的那个 240px 是**目标算式里的提前量**（`realBottom + gap - clientHeight`），
+ * 旁边还挂着一个「留白超过 `gapTarget + ε` 就回收」的第二动作 —— 一补一收就是 1 秒几十次抖动。
+ *
+ * 这里的预留由**布局**提供：内容区高度 = `totalSize + BOTTOM_RESERVE_PX`。
+ * `resolveFollowTarget` 一行不改，目标仍是「物理底」，仍然只有一个动作；
+ * 只是这块内容比文字多出 240px，于是视口自然停在内容底上方。
+ *
+ * **改这个数只改观感，不改变任何跟随判据** —— 它是布局上的空白，不是滚动数学里的偏移量。
+ */
+export const BOTTOM_RESERVE_PX = 240
+
+/**
  * 判定「布局 clamp」时允许的误差（px）。
  *
  * 内容变矮 100px 时浏览器把 `scrollTop` 也压 100px，两者应当几乎相等；但行高取整、
@@ -77,6 +99,10 @@ export function clampScrollTop(
  * 旧实现的 `realBottom + gapTarget - clientHeight` 会把视口底边停在内容底**下方** 240px
  * 处，那 240px 就是老大看到的留白；留白涨过 `gapTarget + ε` 又触发「回收」，一补一收正是
  * 一秒内几十次跳动的来源。这里直接贴到最底，没有可振荡的余量。
+ *
+ * T-583 补一句：老大要的「预留高度的底」**不走这个函数**（见 `BOTTOM_RESERVE_PX` 的注释）——
+ * 那块空白在内容区的 `height` 里，所以「物理底」本身就比文字底高出一块。
+ * 一旦把预留写回这个算式，就等于把 T-566 删掉的 `gapTarget` 又请回来了。
  */
 export function resolveFollowTarget(scrollHeight: number, clientHeight: number): number {
   return clampScrollTop(Math.max(0, scrollHeight - clientHeight), scrollHeight, clientHeight)

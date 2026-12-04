@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WishfulClaw.Contracts;
+using WishfulClaw.Core.Protocol;
 using WishfulClaw.Worker.Terminal;
 
 namespace WishfulClaw.Worker.Modules;
@@ -18,7 +19,7 @@ namespace WishfulClaw.Worker.Modules;
 /// 也就是说「一个 shell 都不起」是双轨期的默认状态，不是漏接线。
 /// </para>
 /// </remarks>
-internal sealed class TerminalModule : IWorkerModule
+internal sealed partial class TerminalModule : IWorkerModule
 {
     /// <summary>
     /// 进程内唯一的管理器。模块本身由 <c>WorkerModuleCatalog</c> 持有一份实例，
@@ -97,6 +98,7 @@ internal sealed class TerminalModule : IWorkerModule
 
         if (!Manager.TryGet(id, out var session))
         {
+            LogMissingSession("terminal/input", id);
             return Fail("Terminal not found");
         }
 
@@ -187,6 +189,10 @@ internal sealed class TerminalModule : IWorkerModule
 
         if (!Manager.TryGet(id, out var session))
         {
+            // T-575：现场消失过一次（`term-0c53d431` 会话中期 not found，同时段 worker 重启过），
+            // 而当时的日志回答不了「到底是重启清空了账本，还是这个 id 从来不属于本进程」。
+            // 所以这里在**出错的那一刻**把两条判据一起记下来。
+            LogMissingSession("terminal/read", id);
             // 与 TS 同文案：把 id 带回去，模型能自己核对是不是用错了 tab。
             return ReadFail($"Terminal not found: {id}");
         }
@@ -312,6 +318,7 @@ internal sealed class TerminalModule : IWorkerModule
     {
         if (!Manager.TryGet(terminalId, out var session))
         {
+            LogMissingSession("terminal/start", terminalId);
             return StartFail($"Terminal not found: {terminalId}");
         }
 
@@ -451,50 +458,7 @@ internal sealed class TerminalModule : IWorkerModule
             WishfulClawJsonContext.Default.TerminalListResult);
     }
 
-    // ── Helpers ──
-
-    /// <summary>
-    /// TS 侧这几个 handler 失败时回的是 `{ error }`，成功回的是 `{ success: true }`。
-    /// 这里用 <see cref="SimpleSuccessResult"/> 对齐：形状同为 `{success, error}`，
-    /// 只是失败时会多一个 `success:false`（TS 不写）—— 消费方只查 `error` 在不在，多一个布尔无害。
-    /// </summary>
-    private static WorkerResponse Ok()
-        => WorkerResponse.Json(new SimpleSuccessResult(true), WishfulClawJsonContext.Default.SimpleSuccessResult);
-
-    private static WorkerResponse Fail(string error)
-        => WorkerResponse.Json(new SimpleSuccessResult(false, error), WishfulClawJsonContext.Default.SimpleSuccessResult);
-
-    private static TerminalSessionRecord ToRecord(PtySession session) => Manager.ToRecord(session);
-
-    /// <summary>把一段会话记录接上 buffer 文本（取不到就原样返回，不带这个字段）。</summary>
-    private static TerminalSessionRecord WithBuffer(string id, TerminalSessionRecord record)
-    {
-        var buffer = Manager.SnapshotText(id);
-        return buffer is null ? record : record with { Buffer = buffer };
-    }
-
-    private static string? GetString(JsonElement element, string name)
-    {
-        if (element.ValueKind == JsonValueKind.Object &&
-            element.TryGetProperty(name, out var prop) &&
-            prop.ValueKind == JsonValueKind.String)
-        {
-            return prop.GetString();
-        }
-
-        return null;
-    }
-
-    private static int GetInt(JsonElement element, string name, int defaultValue)
-    {
-        if (element.ValueKind == JsonValueKind.Object &&
-            element.TryGetProperty(name, out var prop) &&
-            prop.ValueKind == JsonValueKind.Number &&
-            prop.TryGetInt32(out var value))
-        {
-            return value;
-        }
-
-        return defaultValue;
-    }
+    // 行内小工具（`Ok` / `Fail` / `ToRecord` / `GetString` …）已随 500 行门禁搬到
+    // `TerminalModule.Helpers.cs` —— 那里是「形状对齐」与「参数提取」，
+    // 与命令分派无关，放在一起只会让这个文件持续膨胀。
 }

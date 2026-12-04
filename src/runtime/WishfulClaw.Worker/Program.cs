@@ -20,6 +20,13 @@ WorkerJsonHelper.ConfigureAotResolver(
 
 Console.OutputEncoding = Encoding.UTF8;
 
+// T-575：账本里的 terminalId 失效过一次而事后无法判定是不是重启导致的。
+// 启动时落一行指纹，重启前后一对比就清楚 —— 但只在 WARN 及以上记录不足以定位时才有用，
+// 所以挂 Warn（默认档位），不靠用户去调日志等级。
+WorkerLog.Warn(
+    $"worker 启动：{WorkerStartup.DescribeStartedAt()}｜账本口径的 terminalId 只活在本进程内，" +
+    "本进程重启后旧 id 一律 not found（T-575）");
+
 // Register global exception handlers so crashes are logged before the process dies
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
 {

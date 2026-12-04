@@ -49,6 +49,9 @@ public static class WorkerModuleCatalog
         new SkillModule(),
         new PluginAssetModule(),
         new WebFetchModule(),
-        new GoalModule()
+        new GoalModule(),
+        // 刀 2b（T-539）：终端域的 C# 后端。**惰性**——没请求进来一个 shell 都不起，
+        // 壳侧还没分流过来（刀 2c），所以现网行为零变化。
+        new TerminalModule()
     ];
 }

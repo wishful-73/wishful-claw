@@ -43,6 +43,10 @@ const STEPS = [
   // 升级 tauri-cli 后官方模板可能增删变量，我们的副本照样编译得过但缺新逻辑。
   // 这里比对「官方模板里有、副本里没有的 !define」以及手工修改白名单，静态扫描 0.1 s。
   { name: 'NSIS 模板一致性', cmd: 'node scripts/check-nsis-template.mjs', always: true },
+  // T-581：`docs/REQUIREMENTS.md` 是脚本算出来的总览，靠人记得手动 `npm run docs:index` 必然滞后 ——
+  // 一份状态行改了没重算，总览就继续报旧数字，而「总览上的数字」正是判断欠账的唯一入口。
+  // 0.9 s 静态比对，`always: true`：改一行需求单状态也要立刻知道总览过期了。
+  { name: '需求总览一致性', cmd: 'npm run docs:index:check', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

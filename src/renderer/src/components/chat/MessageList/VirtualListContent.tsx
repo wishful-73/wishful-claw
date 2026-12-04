@@ -47,6 +47,8 @@ interface VirtualListContentProps {
   targetSessionId: string | null
   fullWidth: boolean
   isAtBottom: boolean
+  /** T-583：流式期底部预留高度（px），加在内容区高度上，不是滚动目标的偏移量。 */
+  bottomReserve: number
   animationsEnabled: boolean
   assistantRailItems: Array<{ id: string; sortOrder: number }>
   activeAssistantRailMessageIds: Set<string>
@@ -84,6 +86,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     targetSessionId,
     fullWidth,
     isAtBottom,
+    bottomReserve,
     animationsEnabled,
     assistantRailItems,
     activeAssistantRailMessageIds,
@@ -131,7 +134,10 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
           ref={virtualContentRef}
           className="relative w-full"
           style={{
-            height: `${rowVirtualizer.getTotalSize()}px`
+            // T-583：预留高度直接加在内容区高度上 —— “贴的底是有预留高度的底”。
+            // 不能写成 padding-bottom：Tailwind preflight 是 border-box，
+            // `height = totalSize` + 240 的 padding 会把最后一行裁掉 240px。
+            height: `${rowVirtualizer.getTotalSize() + bottomReserve}px`
             // 注：R-10.2 的执行中高度水位线**不写在这里** —— 由 useMessageListScroll
             // 直写 el.style.minHeight（见 applyMinHeight）。只要 minHeight 不出现在 JSX 的
             // style 里，React 的 diff 就不会碰这个属性，手写的值留得住；写成 state 等于

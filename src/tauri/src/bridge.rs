@@ -187,13 +187,24 @@ use rmpv::Value as MpValue;
 use std::path::Path;
 
 /// 前端 → Rust 的唯一入口。
+///
+/// `webview` 是 Tauri 注入的**调用者**（T-576）。不接它也能跑，但窗口控制那组通道
+/// （`window:minimize` / `maximize` / `close` / `isMaximized` / `start-drag`）就只能
+/// 一律打在 `main` 上 —— 免费对话独立窗口一旦去掉系统标题栏、改自绘按钮，点最小化
+/// 会去缩主窗，那扇窗自己纹丝不动。
 #[tauri::command]
 pub async fn bridge_invoke(
+    webview: tauri::Webview,
     app: tauri::AppHandle,
     channel: String,
     payload: Option<JsonValue>,
     state: State<'_, AppState>,
 ) -> Result<JsonValue, String> {
+    // 调用者窗口 label。主窗是 `main`，免费对话是 `free-chat`。
+    //
+    // 取 `label()` 而不是判断「是不是主窗」：以后再加独立窗口不用回来改这里。
+    // 拿不到（理论不会）就退回 `main`，窗口控制仍有去处，不会变成点了没反应。
+    let caller_window = webview.label().to_string();
     let wire = if channel.ends_with(":msgpack") {
         Wire::MessagePack
     } else {
@@ -219,7 +230,7 @@ pub async fn bridge_invoke(
     // 不记 payload：可能含密钥、可能几百 KB，写它反而会让崩溃更容易发生。
     crate::crash_guard::note_channel(&base);
 
-    let outcome = dispatch(&app, &state, &base, args).await;
+    let outcome = dispatch(&app, &state, &caller_window, &base, args).await;
 
     match (wire, outcome) {
         (Wire::Json, Ok(value)) => Ok(mp_to_json(&value)),

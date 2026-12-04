@@ -890,6 +890,33 @@
       return Promise.resolve()
     }
 
+    /**
+     * 绕过缓存重载（T-578）。
+     *
+     * ## 为什么不能拿 `reload()` 顶
+     *
+     * `reload()` 走 wry 的 `Webview::reload()`，它到底吃不吃缓存取决于 WebView2
+     * 实现细节，文档没承诺。而 S-220 的语义是**必须**绕过：本地开发服务器常只给
+     * `Last-Modified`、不给 `Cache-Control`，条件请求会停在 304，刷新完还是旧版本。
+     * 所以壳侧另起一条通道走 CDP `Page.reload{ignoreCache:true}`。
+     *
+     * ## 为什么以前是「点了没反应」
+     *
+     * `types/webview.ts:132` 声明了本方法，`BrowserPanel` 的「刷新」按钮、
+     * 「前往（同址）」与「重试」三处都在调，而这里**从来没有实现** ⇒ 调用即
+     * `TypeError` ⇒ 被 `runWebviewCommand` 的 catch 静默吞掉 ⇒ 界面上什么都不变。
+     * 判据见 `tests/webview-shim-contract`。
+     *
+     * 不 await 重载落定：调用方是 fire-and-forget（与 `reload()` 一致），
+     * `did-stop-loading` 才是「加载完了」的准信。
+     */
+    reloadIgnoringCache() {
+      this.__send('pane:reload-ignoring-cache', { id: this.__paneId }).catch((err) =>
+        console.error('[shell-shim] pane:reload-ignoring-cache 失败', err)
+      )
+      return Promise.resolve()
+    }
+
     stop() {
       this.__send('pane:stop', { id: this.__paneId })
     }
@@ -920,6 +947,18 @@
 
     isLoading() {
       return false
+    }
+
+    /**
+     * 主帧是否在加载。声明在 `types/webview.ts:139`，此前没有实现（T-578 一并补）。
+     *
+     * 目前没有调用方；与 `isLoading()` 同源 —— 壳侧真正的加载状态由
+     * `did-start-loading` / `did-stop-loading` 事件推给渲染层，store 记的就是那个。
+     * 这里给一个布尔形状，是为了「声明了就必须能用」，而不是让下一个人踩
+     * `is not a function`。真要按帧区分，得走 CDP `Page.frameStartedLoading`。
+     */
+    isLoadingMainFrame() {
+      return this.isLoading()
     }
 
     /**
@@ -1085,6 +1124,17 @@
 
     closeDevTools() {}
 
+    /**
+     * devtools 是否打开着。声明在 `types/webview.ts:162`，此前没有实现（T-578 一并补）。
+     *
+     * 不撒谎：壳侧**没有**查询入口（`pane:devtools` 是单向打开），所以这里恒
+     * `false`，而不是猜一个「打开过就 true」的本地状态 —— 用户可能已经手动关了。
+     * 调用方若真要靠它做开关，应先补一条 `pane:devtools-state` 通道。
+     */
+    isDevToolsOpened() {
+      return false
+    }
+
     // 以下是「有调用但功能无所谓」的占位：不留空方法会让调用方在
     // `webview.isAudioMuted is not a function` 上直接崩。
     setAudioMuted() {}
@@ -1095,6 +1145,18 @@
 
     insertCSS() {
       return Promise.resolve('')
+    }
+
+    /**
+     * 撤掉 `insertCSS` 插进去的样式表。声明在 `types/webview.ts:145`，此前没有实现
+     * （T-578 一并补）。
+     *
+     * `insertCSS()` 本来就是占位（恒回空 key），所以这里没有东西可撤，直接 resolve。
+     * 声明留着是因为主仓同步过来的调用方会成对调用；若哪天 `insertCSS` 真接上 CDP
+     * `CSS.createStyleSheet`，这里要同步改成 `CSS.removeStyleSheet`。
+     */
+    removeInsertedCSS() {
+      return Promise.resolve()
     }
 
     send() {}

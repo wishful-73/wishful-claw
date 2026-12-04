@@ -1,0 +1,531 @@
+# T-560: forensics for the grey ring around the installer's first page.
+#
+# The doc (docs/plans/t3-iter-15/requirements/T-560.md) forbids guessing: four
+# previous attempts at this same band (T-326 / T-372) all assumed "system
+# hairline" and the band came back. So this probe measures instead:
+#
+#   1. window rect / client rect / dpi            -- is the client area bigger
+#                                                    than the page that fills it?
+#   2. every child window's rect                  -- where the page (nsDialogs
+#                                                    child dialog) actually ends
+#   3. GCLP_HBRBACKGROUND of both windows         -- non-zero means WM_ERASEBKGND
+#                                                    falls through to a class brush,
+#                                                    and that brush is COLOR_3DFACE
+#                                                    (#F0F0F0) = "uniform light grey"
+#   4. a PrintWindow capture (PNG, kept)          -- the pixels themselves
+#   5. a scan of the first N px from each edge    -- ring width + exact colour
+#
+# The judgement is written down, not eyeballed: the ring is "the class brush" only
+# if the sampled colour equals COLOR_3DFACE and the brush is non-zero. If instead
+# the ring is white-but-not-#FFFFFF or matches the brand artwork, the cause is a
+# different one and the doc has to change -- do not "fix" it by guessing.
+#
+# The installer is launched with /D= into a sandbox directory, and the registry /
+# shortcut state is snapshotted + restored by scripts/probe-install-sandbox.mjs,
+# so a probe run can never leave the real machine's uninstall entry or Start-menu
+# shortcut pointing at a temp directory (that is exactly T-561).
+#
+# NOTE: this file is intentionally pure ASCII. PowerShell 5.1 decodes .ps1 files
+# without BOM as the system ANSI code page (GBK here); CJK bytes would break the
+# parse. Chinese notes live in the requirement doc.
+#
+# Usage:
+#   pwsh -NoProfile -File scripts/probes/installer-frame-probe.ps1
+#   ... -Exe src\tauri\target\release\nsis\x64\nsis-output.exe -EdgePx 12
+#   ... -KeepOpen          # leave the window up for a human to look at
+#   ... -SkipSnapshot      # only if a snapshot was already taken this session
+
+[CmdletBinding()]
+param(
+  [string]$Exe = "",
+  [string]$OutDir = "",
+  [int]$EdgePx = 10,
+  [int]$SettleMs = 1200,
+  [int]$TimeoutSec = 90,
+  [switch]$KeepOpen,
+  [switch]$SkipSnapshot
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
+
+if (-not $Exe) {
+  $Exe = Join-Path $repo 'src\tauri\target\release\nsis\x64\nsis-output.exe'
+}
+if (-not $OutDir) {
+  $OutDir = Join-Path $repo '.wishful-work\notes\frame-probe'
+}
+if (-not (Test-Path -LiteralPath $Exe)) {
+  throw "installer not found: $Exe  (build it with: npm run build:tauri:bundle)"
+}
+if (-not (Test-Path -LiteralPath $OutDir)) {
+  New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+}
+
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$reportPath = Join-Path $OutDir "frame-$stamp.txt"
+$pngPath = Join-Path $OutDir "frame-$stamp.png"
+$log = New-Object System.Collections.Generic.List[string]
+function Emit([string]$s) {
+  $script:log.Add($s) | Out-Null
+  Write-Host $s
+}
+
+# ---- native ---------------------------------------------------------------
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public class FrameProbe {
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetClassLongPtr(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern int GetClassNameW(IntPtr h, StringBuilder s, int max);
+  [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+  public delegate bool EnumProc(IntPtr h, IntPtr lp);
+
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+
+  public const int GCLP_HBRBACKGROUND = -10;
+
+  public static List<IntPtr> Children(IntPtr parent) {
+    List<IntPtr> found = new List<IntPtr>();
+    EnumChildWindows(parent, delegate(IntPtr h, IntPtr lp) { found.Add(h); return true; }, IntPtr.Zero);
+    return found;
+  }
+
+  public static string ClassName(IntPtr h) {
+    StringBuilder sb = new StringBuilder(256);
+    GetClassNameW(h, sb, sb.Capacity);
+    return sb.ToString();
+  }
+}
+'@
+
+# Without this the process stays DPI-virtualised: GetWindowRect reports 600x540 for a
+# window that is really 900x810 at 150%, PrintWindow then renders the window into a
+# too-small bitmap and silently CROPS it -- the first version of this probe "found"
+# the grey band purely because the capture ended in the middle of the path pill.
+$awareSettable = [FrameProbe]::SetProcessDpiAwarenessContext([IntPtr](-4))
+$script:dpiAwareness = if ($awareSettable) { 'per-monitor-v2 (set by this probe)' } else { 'PRE-SET by the host -> coordinates stay virtualised' }
+
+# COLOR_3DFACE, the dialog class background every frameless page here inherits.
+$classFace = [System.Drawing.Color]::FromArgb(255, 240, 240, 240).ToArgb()
+$white = [System.Drawing.Color]::White.ToArgb()
+
+function Hex([System.Drawing.Color]$c) { return ('#{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B) }
+
+# ---- 1. registry / shortcut guard ----------------------------------------
+$sandboxGuard = Join-Path $repo 'scripts\probe-install-sandbox.mjs'
+$guardReady = $false
+if (-not $SkipSnapshot) {
+  Emit '[1/6] snapshot registry + shortcuts (so the probe cannot leave damage behind)'
+  & node $sandboxGuard --snapshot
+  if ($LASTEXITCODE -ne 0) { throw "guard snapshot failed: EXIT=$LASTEXITCODE" }
+  $guardReady = $true
+} else {
+  Emit '[1/6] snapshot SKIPPED (-SkipSnapshot)'
+}
+
+$sandbox = Join-Path $env:TEMP ("ww-frame-" + $stamp)
+New-Item -ItemType Directory -Path $sandbox -Force | Out-Null
+
+$proc = $null
+$closed = $false
+try {
+  # ---- 2. launch into the sandbox ----------------------------------------
+  Emit ''
+  Emit '[2/6] launch'
+  Emit ("  exe     : " + $Exe)
+  Emit ("  sandbox : " + $sandbox)
+  # /D= must be the LAST argument and unquoted -- NSIS rule (docs/tauri-build-guide.md:158).
+  $proc = Start-Process -FilePath $Exe -ArgumentList "/D=$sandbox" -PassThru
+  Emit ("  pid     : " + $proc.Id)
+
+  $hwnd = [IntPtr]::Zero
+  $deadline = (Get-Date).AddSeconds($TimeoutSec)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 200
+    $proc.Refresh()
+    if ($proc.HasExited) { throw ("installer exited early: code=" + $proc.ExitCode) }
+    if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+      # The NSIS wizard window is the top-level #32770; MainWindowHandle can land on
+      # an inner control while the page is still being built, so wait for visibility.
+      if ([FrameProbe]::IsWindowVisible($proc.MainWindowHandle)) {
+        $hwnd = $proc.MainWindowHandle
+        break
+      }
+    }
+  }
+  if ($hwnd -eq [IntPtr]::Zero) { throw "no visible installer window within ${TimeoutSec}s" }
+  Emit ("  hwnd    : 0x{0:X}" -f $hwnd.ToInt64())
+
+  # ---- 2b. catch the transient frame ------------------------------------
+  # The report is "sometimes", and T-372's comment says the band came from DWM
+  # being applied while the window was still hidden. If what the user sees is a
+  # first-frame artefact, sampling once after a settle delay (what the first
+  # version of this probe did) is guaranteed to miss it. So measure the edges at
+  # the moment of visibility and twice on the way in, before the detailed pass.
+  function EdgeReport([IntPtr]$h, [string]$tag) {
+    $r = New-Object FrameProbe+RECT
+    [FrameProbe]::GetWindowRect($h, [ref]$r) | Out-Null
+    $w = $r.Right - $r.Left
+    $ht = $r.Bottom - $r.Top
+    if ($w -le 0 -or $ht -le 0) { Emit ("  {0,-8} : no rect" -f $tag); return }
+    $b = New-Object System.Drawing.Bitmap($w, $ht, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $d = $g.GetHdc()
+    $okNow = [FrameProbe]::PrintWindow($h, $d, 2)
+    $g.ReleaseHdc($d)
+    $g.Dispose()
+    if (-not $okNow) { Emit ("  {0,-8} : PrintWindow failed" -f $tag); $b.Dispose(); return }
+    $mx = [int]($w / 2); $my = [int]($ht / 2)
+    $parts = @()
+    foreach ($e in @('left', 'right', 'top', 'bottom')) {
+      $colors = @()
+      for ($i = 0; $i -lt 6; $i++) {
+        switch ($e) {
+          'left' { $c = $b.GetPixel($i, $my) }
+          'right' { $c = $b.GetPixel($w - 1 - $i, $my) }
+          'top' { $c = $b.GetPixel($mx, $i) }
+          'bottom' { $c = $b.GetPixel($mx, $ht - 1 - $i) }
+        }
+        $colors += (Hex $c)
+      }
+      $uniq = ($colors | Select-Object -Unique) -join '/'
+      $parts += ("{0}={1}" -f $e, $uniq)
+    }
+    Emit ("  {0,-8} : {1}" -f $tag, ($parts -join '  '))
+    $b.Dispose()
+  }
+
+  Emit ''
+  Emit '[2b] transient sweep (first visible frame, then 120ms / 400ms)'
+  EdgeReport $hwnd 't=0'
+  Start-Sleep -Milliseconds 120
+  EdgeReport $hwnd 't=120ms'
+  Start-Sleep -Milliseconds 280
+  EdgeReport $hwnd 't=400ms'
+
+  # The page is built by nsDialogs inside WM_INITDIALOG and the first WM_PAINT lands
+  # after InstallerPresentWelcome; sampling too early catches the pre-DWM state.
+  Start-Sleep -Milliseconds $SettleMs
+
+  Add-Type -AssemblyName System.Drawing
+
+  # ---- 3. geometry -------------------------------------------------------
+  Emit ''
+  Emit '[3/6] geometry'
+  $wr = New-Object FrameProbe+RECT
+  $cr = New-Object FrameProbe+RECT
+  [FrameProbe]::GetWindowRect($hwnd, [ref]$wr) | Out-Null
+  [FrameProbe]::GetClientRect($hwnd, [ref]$cr) | Out-Null
+  $winW = $wr.Right - $wr.Left
+  $winH = $wr.Bottom - $wr.Top
+  $dpi = [FrameProbe]::GetDpiForWindow($hwnd)
+  $style = [FrameProbe]::GetWindowLongW($hwnd, -16)
+  Emit ("  window rect : {0},{1} {2}x{3}" -f $wr.Left, $wr.Top, $winW, $winH)
+  Emit ("  client rect : {0}x{1}" -f $cr.Right, $cr.Bottom)
+  Emit ("  dpi         : {0} (scale {1:N0}%)" -f $dpi, ($dpi * 100.0 / 96.0))
+  Emit ("  awareness   : " + $script:dpiAwareness)
+  # Physical size the design implies; a mismatch means the capture is not 1:1.
+  $expectW = [int][Math]::Round(600 * $dpi / 96.0)
+  $expectH = [int][Math]::Round(540 * $dpi / 96.0)
+  Emit ("  expected    : {0}x{1} physical for a 600x540 design at this dpi" -f $expectW, $expectH)
+  if ($awareSettable -and $winW -ne $expectW) {
+    Emit ("  WARNING     : window is {0}x{1}, design says {2}x{3} -- the page is NOT laid out at this dpi" -f $winW, $winH, $expectW, $expectH)
+  }
+  Emit ("  style       : 0x{0:X8}  WS_THICKFRAME={1}" -f $style, [bool]($style -band 0x00040000))
+
+  $brush = [FrameProbe]::GetClassLongPtr($hwnd, [FrameProbe]::GCLP_HBRBACKGROUND)
+  Emit ("  class brush (top-level) : 0x{0:X}  {1}" -f $brush.ToInt64(), $(if ($brush -eq [IntPtr]::Zero) { 'none -> DefWindowProc erases with nothing' } else { 'SET -> WM_ERASEBKGND falls through to a real brush' }))
+
+  Emit ''
+  Emit '  child windows (page geometry; the ring shows where the page stops short):'
+  $children = [FrameProbe]::Children($hwnd)
+  foreach ($child in $children) {
+    $rc = New-Object FrameProbe+RECT
+    [FrameProbe]::GetWindowRect($child, [ref]$rc) | Out-Null
+    $cls = [FrameProbe]::ClassName($child)
+    $vis = [FrameProbe]::IsWindowVisible($child)
+    $cb = [FrameProbe]::GetClassLongPtr($child, [FrameProbe]::GCLP_HBRBACKGROUND)
+    Emit ("    {0,-16} id=0x{1:X4} {2},{3} {4}x{5} visible={6} brush=0x{7:X}" -f `
+      $cls, [FrameProbe]::GetWindowLongW($child, -12), ($rc.Left - $wr.Left), ($rc.Top - $wr.Top), `
+      ($rc.Right - $rc.Left), ($rc.Bottom - $rc.Top), $vis, $cb.ToInt64())
+  }
+
+  # ---- 4. capture --------------------------------------------------------
+  Emit ''
+  Emit '[4/6] capture (PrintWindow PW_RENDERFULLCONTENT)'
+  $bmp = New-Object System.Drawing.Bitmap($winW, $winH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+  $hdc = $gfx.GetHdc()
+  $ok = [FrameProbe]::PrintWindow($hwnd, $hdc, 2)
+  $gfx.ReleaseHdc($hdc)
+  $gfx.Dispose()
+  Emit ("  PrintWindow returned {0}" -f $ok)
+  if (-not $ok) { throw 'PrintWindow failed -- the capture would be all black, refusing to judge on it' }
+  $bmp.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
+  Emit ("  png : " + $pngPath)
+  Emit ("  size: {0}x{1}" -f $bmp.Width, $bmp.Height)
+
+  # ---- 5. edge scan ------------------------------------------------------
+  Emit ''
+  Emit ("[5/6] edge scan -- first {0}px inward from each side, middle row/column" -f $EdgePx)
+  $midX = [int]($winW / 2)
+  $midY = [int]($winH / 2)
+
+  # $varAxis = the coordinate that walks inward, $fixedAxis = the other one.
+  function ScanEdge([System.Drawing.Bitmap]$b, [string]$name, [bool]$walkX, [int]$fixedAxis, [bool]$fromFar, [int]$limit) {
+    $first = $null
+    $ring = 0
+    $allWhite = $true
+    $colors = @()
+    $extent = if ($walkX) { $b.Width } else { $b.Height }
+    for ($i = 0; $i -lt $limit; $i++) {
+      $pos = if ($fromFar) { $extent - 1 - $i } else { $i }
+      $c = if ($walkX) { $b.GetPixel($pos, $fixedAxis) } else { $b.GetPixel($fixedAxis, $pos) }
+      $colors += (Hex $c)
+      if ($null -eq $first) { $first = $c.ToArgb() }
+      if ($c.ToArgb() -eq $first) { $ring = $i + 1 }
+      if ($c.ToArgb() -ne $white) { $allWhite = $false }
+    }
+    return [pscustomobject]@{
+      Edge = $name; Ring = $ring; First = $colors[0]; AllWhite = $allWhite
+      Colors = ($colors -join ' ')
+    }
+  }
+
+  # left/right walk x along the middle row; top/bottom walk y along the middle column.
+  $scans = @(
+    (ScanEdge $bmp 'left  ' $true $midY $false $EdgePx),
+    (ScanEdge $bmp 'right ' $true $midY $true $EdgePx),
+    (ScanEdge $bmp 'top   ' $false $midX $false $EdgePx),
+    (ScanEdge $bmp 'bottom' $false $midX $true $EdgePx)
+  )
+  foreach ($s in $scans) {
+    Emit ("  {0} : first={1} uniform-run={2}px all-white={3}" -f $s.Edge, $s.First, $s.Ring, $s.AllWhite)
+    Emit ("           {0}" -f $s.Colors)
+  }
+
+  # ---- 6. verdict --------------------------------------------------------
+  Emit ''
+  Emit '[6/6] verdict'
+  $grey = $scans | Where-Object { $_.First -ne '#FFFFFF' }
+  if ($grey.Count -eq 0) {
+    Emit '  no ring at all: every sampled edge pixel is #FFFFFF on this machine.'
+    Emit '  -> the report is NOT reproducible here (see T-560 doc: 150% dpi / Win11 may be required).'
+  } else {
+    $faces = $scans | Where-Object { $_.First -eq (Hex ([System.Drawing.Color]::FromArgb(255, 240, 240, 240))) }
+    Emit ("  edges not white : " + (($grey | ForEach-Object { $_.Edge.Trim() + '=' + $_.First }) -join ', '))
+    Emit ("  edges == #F0F0F0 (COLOR_3DFACE): " + $faces.Count + ' / 4')
+    if ($faces.Count -gt 0 -and $brush -ne [IntPtr]::Zero) {
+      Emit '  => verdict: class brush. The ring colour IS the dialog background and the'
+      Emit '     top-level window still carries a background brush, so WM_ERASEBKGND is'
+      Emit '     not intercepted on this page (ProgressProc intercepts it, FrameProc does not).'
+    } elseif ($faces.Count -gt 0) {
+      Emit '  => colour matches COLOR_3DFACE but no class brush is set: the page itself'
+      Emit '     paints it (nsDialogs page background), not the erase path.'
+    } else {
+      Emit '  => neither white nor COLOR_3DFACE: this is NOT the class-brush hypothesis.'
+      Emit '     Look at the artwork / DWM path before changing window-frame.cpp.'
+    }
+  }
+
+  # Corners matter on their own: with a rounded window the four corner pixels are the
+  # first place "outside the page" shows up, and mid-edge scans walk right past them.
+  Emit ''
+  Emit '  corner pixels (rounded-corner reveal shows up here first):'
+  $corners = @(
+    [pscustomobject]@{ Name = 'top-left    '; X = 0; Y = 0 },
+    [pscustomobject]@{ Name = 'top-right   '; X = $bmp.Width - 1; Y = 0 },
+    [pscustomobject]@{ Name = 'bottom-left '; X = 0; Y = $bmp.Height - 1 },
+    [pscustomobject]@{ Name = 'bottom-right'; X = $bmp.Width - 1; Y = $bmp.Height - 1 }
+  )
+  foreach ($cnr in $corners) {
+    $c = $bmp.GetPixel($cnr.X, $cnr.Y)
+    Emit ("    {0} : {1}" -f $cnr.Name, (Hex $c))
+  }
+
+  # ---- 6b. what the USER sees: the compositor, not PrintWindow ----------------
+  # WM_NCCALCSIZE returns 0, so window rect == client rect and PrintWindow shows
+  # nothing outside it. Anything DWM paints for the frame (hairline, shadow, the
+  # rounded corner reveal) exists only on screen, which is exactly the layer the
+  # installers' four previous "fixes" were aimed at. So grab the screen too.
+  Emit ''
+  Emit '  screen capture (pad = 16px around the window rect, includes the DWM frame):'
+  # CopyFromScreen captures whatever is on top at those pixels, so the installer has to
+  # be the foreground window first -- otherwise the shot is of the app behind it and
+  # every colour around the edge is a lie. InstallerPresentWelcome deliberately does
+  # NOT take focus (it only flashes the taskbar), so this has to be done here.
+  $wasForeground = [FrameProbe]::GetForegroundWindow() -eq $hwnd
+  if (-not $wasForeground) { [FrameProbe]::BringWindowToTop($hwnd) | Out-Null; [FrameProbe]::SetForegroundWindow($hwnd) | Out-Null }
+  Start-Sleep -Milliseconds 300
+  # SetForegroundWindow is refused for a process that does not own the foreground
+  # (the installer page never takes focus on purpose). Topmost is the one z-order
+  # change Windows will let a background process make, so use it for the capture
+  # and drop it again immediately after.
+  $topmost = $false
+  if ([FrameProbe]::GetForegroundWindow() -ne $hwnd) {
+    # HWND_TOPMOST = -1, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE = 0x2|0x1|0x10
+    $topmost = [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13)
+    Start-Sleep -Milliseconds 300
+  }
+  $srcW = New-Object FrameProbe+RECT
+  [FrameProbe]::GetWindowRect($hwnd, [ref]$srcW) | Out-Null
+  $pad = 16
+  $shotW = $winW + $pad * 2
+  $shotH = $winH + $pad * 2
+  $shotPath = Join-Path $OutDir ("screen-" + $stamp + ".png")
+  $shot = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $sg = [System.Drawing.Graphics]::FromImage($shot)
+  $sg.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+  $sg.Dispose()
+  $shot.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+  Emit ("  png : " + $shotPath)
+
+  # Self-check: 4px inside the top-left corner must be the page fill (white). If it is
+  # not, the installer is covered and the outer colours describe somebody else's window.
+  $probeC = $shot.GetPixel($pad + 4, $pad + 4)
+  Emit ("  foreground at capture: {0}; topmost applied: {1}; pixel inside the corner = {2}" -f [bool]($wasForeground -or $topmost -or ([FrameProbe]::GetForegroundWindow() -eq $hwnd)), [bool]($topmost -or $wasForeground), (Hex $probeC))
+  if ($topmost) {
+    # HWND_NOTOPMOST = -2
+    [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+  }
+  if ($probeC.ToArgb() -ne $white) {
+    Emit '  WARNING     : the window content is not at the expected place in this shot --'
+    Emit '                the installer was covered or moved. Do not trust the outer colours.'
+  }
+
+  # The frame DWM claims for the window, independent of what got captured.
+  $frameBounds = New-Object FrameProbe+RECT
+  $hrFrame = [FrameProbe]::DwmGetWindowAttribute($hwnd, 9, [ref]$frameBounds, 16)  # DWMWA_EXTENDED_FRAME_BOUNDS
+  if ($hrFrame -eq 0) {
+    Emit ("  DWM extended frame bounds: {0},{1} {2}x{3} (window rect {4},{5} {6}x{7})" -f `
+      $frameBounds.Left, $frameBounds.Top, ($frameBounds.Right - $frameBounds.Left), ($frameBounds.Bottom - $frameBounds.Top), `
+      $srcW.Left, $srcW.Top, $winW, $winH)
+    Emit ("  frame thickness : left={0} top={1} right={2} bottom={3} px" -f `
+      ($srcW.Left - $frameBounds.Left), ($srcW.Top - $frameBounds.Top), ($frameBounds.Right - $srcW.Right), ($frameBounds.Bottom - $srcW.Bottom))
+  } else {
+    Emit ("  DWM extended frame bounds unavailable (hr=0x{0:X8})" -f $hrFrame)
+  }
+
+  # Walk across each boundary of the window (the window edge sits at $pad inside
+  # the shot) and print the colours on both sides. A hairline is 1-2 px of one
+  # solid colour; a shadow is a long monotonic ramp; a page bleed is #FFFFFF.
+  function CrossBoundary([System.Drawing.Bitmap]$b, [string]$name, [bool]$walkX, [int]$fixedAxis, [int]$edgeAt, [int]$span) {
+    $colors = @()
+    for ($d = -$span; $d -le $span; $d++) {
+      $pos = $edgeAt + $d
+      if ($pos -lt 0 -or $pos -ge $(if ($walkX) { $b.Width } else { $b.Height })) { $colors += '-----'; continue }
+      $c = if ($walkX) { $b.GetPixel($pos, $fixedAxis) } else { $b.GetPixel($fixedAxis, $pos) }
+      $colors += (Hex $c)
+    }
+    return [pscustomobject]@{ Name = $name; Colors = ($colors -join ' ') }
+  }
+  $midSX = [int]($shotW / 2)
+  $midSY = [int]($shotH / 2)
+  $cross = @(
+    (CrossBoundary $shot 'left  ' $true $midSY $pad 6),
+    (CrossBoundary $shot 'right ' $true $midSY ($pad + $winW - 1) 6),
+    (CrossBoundary $shot 'top   ' $false $midSX $pad 6),
+    (CrossBoundary $shot 'bottom' $false $midSX ($pad + $winH - 1) 6)
+  )
+  foreach ($x in $cross) { Emit ("  {0} : {1}" -f $x.Name, $x.Colors) }
+  Emit '    (the 7th value on each line is the window edge pixel; everything left of it is outside)'
+  $shot.Dispose()
+
+  $bmp.Dispose()
+
+  if ($KeepOpen) {
+    Emit ''
+    Emit '  -KeepOpen: leaving the installer up. Close it by hand when done.'
+  } else {
+    # The welcome page's close button calls Quit; WM_CLOSE on the wizard window is the
+    # supported path and does not touch the installed tree (nothing has run yet).
+    [FrameProbe]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $waitClose = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $waitClose) {
+      Start-Sleep -Milliseconds 200
+      $proc.Refresh()
+      if ($proc.HasExited) { $closed = $true; break }
+    }
+    if (-not $closed) {
+      # Same PID we started five seconds ago: not somebody else's window.
+      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+      $closed = $true
+      Emit '  window did not honour WM_CLOSE; stopped the probe process'
+    }
+    Emit ("  installer closed (exit code: {0})" -f $(if ($proc.HasExited) { $proc.ExitCode } else { 'n/a' }))
+
+    # Differential shot: the same screen region with the window gone. Whatever differs is
+    # the window's own footprint. A soft shadow falls off gradually across the pad; a hard
+    # grey frame is a constant colour with a crisp edge -- the two look similar in a
+    # screenshot and are told apart here, not by eye.
+    Start-Sleep -Milliseconds 300
+    $afterPath = Join-Path $OutDir ("screen-after-" + $stamp + ".png")
+    $after = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $ag = [System.Drawing.Graphics]::FromImage($after)
+    $ag.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+    $ag.Dispose()
+    $after.Save($afterPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    Emit ''
+    Emit '  differential (with vs without the window) across each boundary:'
+    $before = New-Object System.Drawing.Bitmap($shotPath)
+    $midAY = [int]($shotH / 2)
+    foreach ($edge in @(
+        [pscustomobject]@{ Name = 'left  '; WalkX = $true; Fixed = $midAY; EdgeAt = $pad },
+        [pscustomobject]@{ Name = 'right '; WalkX = $true; Fixed = $midAY; EdgeAt = $pad + $winW - 1 },
+        [pscustomobject]@{ Name = 'top   '; WalkX = $false; Fixed = $midSX; EdgeAt = $pad },
+        [pscustomobject]@{ Name = 'bottom'; WalkX = $false; Fixed = $midSX; EdgeAt = $pad + $winH - 1 })) {
+      $withC = @(); $withoutC = @()
+      for ($d = -8; $d -le -1; $d++) {
+        $pos = $edge.EdgeAt + $d
+        $cb = if ($edge.WalkX) { $before.GetPixel($pos, $edge.Fixed) } else { $before.GetPixel($edge.Fixed, $pos) }
+        $ca = if ($edge.WalkX) { $after.GetPixel($pos, $edge.Fixed) } else { $after.GetPixel($edge.Fixed, $pos) }
+        $withC += (Hex $cb); $withoutC += (Hex $ca)
+      }
+      Emit ("  {0} outside with window : {1}" -f $edge.Name, ($withC -join ' '))
+      Emit ("  {0} outside after close : {1}" -f $edge.Name, ($withoutC -join ' '))
+    }
+    $before.Dispose()
+    $after.Dispose()
+    Emit ("  png : " + $afterPath)
+  }
+}
+finally {
+  if (-not $KeepOpen -and $proc -and -not $proc.HasExited) {
+    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+  }
+  if ($guardReady) {
+    Write-Host ''
+    Write-Host '[guard] restore registry + shortcuts'
+    & node $sandboxGuard --restore
+    $restoreExit = $LASTEXITCODE
+    Write-Host ("[guard] --verify")
+    & node $sandboxGuard --verify
+    $verifyExit = $LASTEXITCODE
+    $script:log.Add("guard restore EXIT=$restoreExit verify EXIT=$verifyExit") | Out-Null
+    Write-Host ("[guard] restore EXIT=$restoreExit verify EXIT=$verifyExit")
+  }
+  Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+  $log | Set-Content -LiteralPath $reportPath -Encoding UTF8
+  Write-Host ''
+  Write-Host ("report: " + $reportPath)
+}

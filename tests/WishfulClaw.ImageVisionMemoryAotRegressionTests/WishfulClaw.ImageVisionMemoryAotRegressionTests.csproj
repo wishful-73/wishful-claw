@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!--
+      与 WishfulClaw.Worker.csproj 保持一致：这个开关会落进 *.runtimeconfig.json，进程级生效，
+      而 worker 是 NativeAOT 发布，反射路径在那边必然抛。
+      **本项目的存在意义就是带上这条开关跑** —— 不带的话 ImageVisionMemory 的反射写法在测试里
+      永远是绿的，bug 只在用户机器上出现（2026-12-02 之前就是这样）。
+    -->
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\runtime\WishfulClaw.Agent\WishfulClaw.Agent.csproj" />
+  </ItemGroup>
+
+</Project>

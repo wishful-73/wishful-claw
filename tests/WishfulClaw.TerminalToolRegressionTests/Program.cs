@@ -32,7 +32,7 @@ internal static class Program
         try
         {
             var definition = AssertDefinitionIsRegistered();
-            AssertSchemaTellsTheThreeActionsApart(definition);
+            AssertSchemaTellsTheActionsApart(definition);
             AssertOnlyTheExactNameIsRoutedToTheTerminalExecutor();
             AssertDefaultModeAsksBeforeStartingAProcess();
             AssertStartProjectionKeepsEveryFieldTheHostSends();
@@ -88,7 +88,7 @@ internal static class Program
         return definition;
     }
 
-    private static void AssertSchemaTellsTheThreeActionsApart(ToolDefinition definition)
+    private static void AssertSchemaTellsTheActionsApart(ToolDefinition definition)
     {
         var schema = definition.InputSchema;
         Assert("the schema is an object", schema.GetProperty("type").GetString() == "object");
@@ -99,7 +99,13 @@ internal static class Program
         var properties = schema.GetProperty("properties");
         var actions = properties.GetProperty("action").GetProperty("enum")
             .EnumerateArray().Select(e => e.GetString()).ToArray();
-        Assert("start / read / stop are the declared actions", actions.SequenceEqual(new[] { "start", "read", "stop" }));
+        // T-569 新增 list / get，T-573 刀 6 对外主名改叫 write（start 仍是别名）。
+        // 这条断言钉的是「模型能选到的动作」而不是它们的排列顺序 —— 顺序无意义，
+        // 写成 SequenceEqual 只会让以后每一个加动作的人都要回来改一次排序。
+        Assert(
+            "the schema offers write / read / list / get / stop, plus start as the legacy alias",
+            actions.OrderBy(a => a, StringComparer.Ordinal)
+                .SequenceEqual(new[] { "get", "list", "read", "start", "stop", "write" }));
 
         // A missing property here is a parameter the executor reads but the model cannot fill in.
         foreach (var name in new[] { "command", "terminalId", "cwd", "shell", "env", "title" })

@@ -1,16 +1,18 @@
 # 文档地图
 
 > 一份文档只讲一件事。找不到东西先看这张表。
-> 最后整理：**2026-11-12**（t3-iter-3 收口时）。
+> 最后整理：**2026-12-04**（t3-iter-15 进行中）。
 
 ## 一、按「我想知道什么」查
 
 | 想知道 | 看 |
 |---|---|
+| **所有需求单汇总、哪些还没推进** | [REQUIREMENTS.md](./REQUIREMENTS.md) —— 脚本生成的总览，`npm run docs:index` 重新生成 |
+| **新冒出来、还没排进迭代的需求** | [requirements/](./requirements/) —— 公共池，规则见它的 README |
 | 项目现在到哪一步 | [PROGRESS.md](./PROGRESS.md) —— 跨迭代进度总账 |
-| 当前迭代做什么、做到哪 | [plans/t3-iter-5/plan.md](./plans/t3-iter-5/plan.md)（🔧 进行中，实测驱动、不排刀序） |
-| 上个迭代干了什么 | [plans/t3-iter-3/plan.md](./plans/t3-iter-3/plan.md)（✅ 已收口，T-174 ~ T-285 共 112 条） |
-| 某条需求为什么这么做 | `plans/t3-iter-<N>/requirements/T-<NNN>.md` |
+| 当前迭代做什么、做到哪 | `plans/t3-iter-<N>/plan.md` 里标「进行中」的那份 |
+| 上个迭代干了什么 | `plans/t3-iter-<N>/plan.md` 里标「已收口」的最近一份 |
+| 某条需求为什么这么做 | `plans/t3-iter-<N>/requirements/T-<NNN>.md`（不知道在哪个迭代 → 查 `REQUIREMENTS.md`） |
 | 某天改了什么、怎么验的 | `plans/t3-iter-<N>/changelog.md` |
 | 代码怎么组织的 | [project-structure.md](./project-structure.md) |
 | 怎么开发、跑测试、跑门禁 | [dev-workflow.md](./dev-workflow.md) |
@@ -28,6 +30,8 @@
 
 | 文档 | 内容 |
 |---|---|
+| `REQUIREMENTS.md` | **需求总览**：需求总数 + 还没结束的待办清单一表看尽，按「总体 / 待办 / 公共池 / 按迭代 / 历史」五节。⚠ 脚本生成，`npm run docs:index` 重算，**不要手改** |
+| `requirements/` | **公共池**：还没排进任何迭代的需求单。试跑 / 测试中发现的新需求先落这里，开迭代时从这里挑（规则见 `requirements/README.md`） |
 | `PROGRESS.md` | 跨迭代总账：每个迭代干了什么、当前门禁基线 |
 | `plans/t3-iter-<N>/plan.md` | 迭代计划 + 刀序 + 收口判据 + 结论 |
 | `plans/t3-iter-<N>/changelog.md` | 提交级流水（每次改动一行） |
@@ -64,7 +68,9 @@
 ```
 docs/
 ├─ README.md            ← 你在这，唯一入口
+├─ REQUIREMENTS.md      需求总览（脚本生成，勿手改）
 ├─ PROGRESS.md          跨迭代进度总账
+├─ requirements/        公共池：还没排进迭代的需求单（+ _TEMPLATE.md）
 ├─ plans/
 │  └─ t3-iter-<N>/
 │     ├─ plan.md          迭代计划与结论
@@ -77,6 +83,10 @@ docs/
 └─ *.md                 专题文档（见 §一）
 ```
 
+**需求单放哪**：已经在做的进 `plans/t3-iter-<N>/requirements/`；
+还没排进任何迭代的进 `docs/requirements/`（公共池）。
+两类都会被索引脚本扫到，池子里的单在总览里单占一节。
+
 ## 四、三处都记进度，分工是死的
 
 | 位置 | 粒度 | 谁维护 |
@@ -84,8 +94,14 @@ docs/
 | `plans/t3-iter-<N>/changelog.md` | **最细**：每次提交 / 每个发现一行，带时间 | 干活时随手加 |
 | `plans/t3-iter-<N>/plan.md` | **迭代级**：刀序、判据、结论、移交项 | 开迭代 / 收口时写 |
 | `progress/t3-iter-<N>.md` → `PROGRESS.md` | **跨迭代**：一迭代一页摘要 + 总账表 | 收口时更新 |
+| `REQUIREMENTS.md` | **交叉索引**：从单据状态行算出来，不是手写账；只列待办 + 总数，历史只给数 | 脚本（`docs:index`） |
 
 写新东西时按这个分层选位置，别在三处都写一遍。
+
+`REQUIREMENTS.md` 为什么是算的：手写的汇总表三天就与事实脱节，
+而它一旦脱节就没人再信 —— 干脆不让它有机会脱节。
+需求单一有变化就 `npm run docs:index`；`npm run docs:index:check` 只比对不写盘，
+用来判断总览有没有滞后（可挂进 `ci:checks`）。
 
 ## 五、三条硬规矩
 

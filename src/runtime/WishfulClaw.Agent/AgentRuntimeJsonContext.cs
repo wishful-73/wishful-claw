@@ -16,6 +16,9 @@ namespace WishfulClaw.Agent;
     GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+// ImageVisionMemory：`{provider:model}` → 首次撞上「不吃图」的时刻。
+// 这条不带属性会被 AOT 禁反射的 worker 直接抛 InvalidOperationException（见 tests/WishfulClaw.ImageVisionMemoryAotRegressionTests）。
+[JsonSerializable(typeof(Dictionary<string, DateTimeOffset>))]
 [JsonSerializable(typeof(GoalPlanItem))]
 [JsonSerializable(typeof(List<GoalPlanItem>))]
 [JsonSerializable(typeof(GoalToolGoal))]

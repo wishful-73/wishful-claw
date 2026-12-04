@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::worker::{log_line, Worker};
 
-use super::entry::{resolve_entry, resolve_node};
+use super::entry::{resolve_entry, resolve_node_with_source, NodeSource};
 use super::frame::{
     encode_call_result, encode_hello, encode_invoke, encode_map_value, mp_bool, mp_get, mp_str,
     mp_u64, read_frame,
@@ -185,9 +185,21 @@ pub async fn start(worker: Arc<Worker>) -> Result<Arc<Sidecar>, String> {
 渠道运行时未安装，渠道只能配置不能启动。先跑 node scripts/build-sidecar.mjs。"
             .to_string()
     })?;
-    let node = resolve_node();
+    let (node, node_source) = resolve_node_with_source();
 
-    log_line(&format!("启动 sidecar: {node} {}", entry.display()));
+    // T-564 判据 3：“这次用的是哪一份 node”必须一眼看出，而且第 4 顺位要单独告状。
+    // 以前这行只有路径；而 PATH 兜底那段路径就是字面的 `node`，看不出它不属于我们。
+    log_line(&format!(
+        "启动 sidecar: {node} {}｜node 来源：{}",
+        entry.display(),
+        node_source.label()
+    ));
+    if node_source == NodeSource::SystemPath {
+        log_line(
+            "[warn] node 来自系统 PATH（自动兜底）：本次运行的解释器版本/行为都不受我们控制，\
+若本机其实已准备好运行时，说明运行时落位失败 —— 这正是 T-564 要暴露的现场。",
+        );
+    }
 
     let mut command = Command::new(&node);
     // T-284：node.exe 是 console 子系统程序，不隐藏就会弹一个 cmd 窗口

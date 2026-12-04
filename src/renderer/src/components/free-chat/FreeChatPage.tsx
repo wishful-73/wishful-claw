@@ -1,6 +1,6 @@
 import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw, Settings, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronUp, Minus, RefreshCw, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -25,6 +25,12 @@ import {
  * 分区**写死** `BUILTIN_BROWSER_PARTITION`，不再跟随「复用浏览器数据」设置：
  * 那个开关会让分区在默认 session 与独立分区之间摇摆，而两者是两套 cookie 存储，登录态会丢。
  * 登录由用户自己在页面内完成，应用只提供一个固定的浏览器目标。
+ *
+ * T-576（2026-12-03）：独立窗口**没有系统标题栏**了（`free_chat_window.rs` 改
+ * `decorations(false)`）—— 老大：「顶部的图标和免费对话这个标题不要」。
+ * 所以 `standalone` 时这排站点 tab 条要兼职窗口标题栏：
+ * 条上挂 `.titlebar-drag`（拖动 / 双击最大化由 `api-shim.js` 接管），
+ * 条内每个可点元素挂 `.titlebar-no-drag`，尾巴补「最小化 / 关闭」。
  */
 export function FreeChatPage({ standalone = false }: { standalone?: boolean } = {}): React.JSX.Element {
   const { t } = useTranslation('layout')
@@ -100,6 +106,16 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
     }
   }, [activeId])
 
+  // T-576：本窗无系统标题栏，最小化 / 关闭只能自绘。
+  // 两点都靠 `window:*` 通道，壳侧已改成「作用于调用者窗口」。
+  const handleMinimize = useCallback((): void => {
+    void window.api.invoke('window:minimize', {})
+  }, [])
+
+  const handleCloseWindow = useCallback((): void => {
+    void window.api.invoke('window:close', {})
+  }, [])
+
   const getRefCallback = (siteId: string): ((node: WebviewElement | null) => void) => {
     const cached = refCallbacksRef.current.get(siteId)
     if (cached) return cached
@@ -140,9 +156,17 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
       )}
 
       {showTabs && (
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-        {/* standalone（T-402 独立窗口）：这扇窗自带系统关闭按钮，
-            「返回」在这里没有去处 —— 它原本的语义是「回到聊天页」。 */}
+      <div
+        className={cn(
+          'flex h-9 shrink-0 items-center gap-1 border-b px-2',
+          // T-576：独立窗口没有系统标题栏，这排 tab 就是拖动带。
+          // `.titlebar-drag` / `.titlebar-no-drag` 是 shim 扫的类名，不是 CSS 行为
+          // （WebView2 不支持 `-webkit-app-region`，见 `api-shim.js` 那段注释）。
+          standalone && 'titlebar-drag'
+        )}
+      >
+        {/* standalone（T-402 独立窗口）：「返回」在这里没有去处 ——
+            它原本的语义是「回到聊天页」。 */}
         {!standalone && (
           <button
             type="button"
@@ -167,7 +191,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
                   type="button"
                   onClick={() => handleOpenTab(site.id)}
                   title={site.url}
-                  className="h-6 shrink-0 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                  className="titlebar-no-drag h-6 shrink-0 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
                 >
                   {site.name}
                 </button>
@@ -178,7 +202,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
               <div
                 key={site.id}
                 className={cn(
-                  'flex h-6 shrink-0 items-center rounded-md pl-2 pr-1 text-xs font-medium transition-colors',
+                  'titlebar-no-drag flex h-6 shrink-0 items-center rounded-md pl-2 pr-1 text-xs font-medium transition-colors',
                   isActive ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50'
                 )}
               >
@@ -186,7 +210,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
                   type="button"
                   onClick={() => handleOpenTab(site.id)}
                   title={site.url}
-                  className="max-w-[10rem] truncate"
+                  className="titlebar-no-drag max-w-[10rem] truncate"
                 >
                   {site.name}
                 </button>
@@ -195,7 +219,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
                   onClick={() => handleCloseTab(site.id)}
                   title={t('freeChat.tabClose', { defaultValue: '关闭' })}
                   aria-label={`${t('freeChat.tabClose', { defaultValue: '关闭' })} ${site.name}`}
-                  className="ml-1 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-background/60 hover:text-foreground"
+                  className="titlebar-no-drag ml-1 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-background/60 hover:text-foreground"
                 >
                   <X className="size-3" />
                 </button>
@@ -210,7 +234,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
           disabled={!activeId}
           title={t('freeChat.reload', { defaultValue: '重新加载' })}
           aria-label={t('freeChat.reload', { defaultValue: '重新加载' })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
+          className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
         >
           <RefreshCw className="size-4" />
         </button>
@@ -220,7 +244,7 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
           onClick={() => setSitesDialogOpen(true)}
           title={t('freeChat.sitesSettings', { defaultValue: '站点设置' })}
           aria-label={t('freeChat.sitesSettings', { defaultValue: '站点设置' })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <Settings className="size-4" />
         </button>
@@ -233,10 +257,36 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
           }}
           title={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
           aria-label={t('freeChat.tabsCollapse', { defaultValue: '收起站点栏' })}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <ChevronUp className="size-4" />
         </button>
+
+        {/* T-576：本窗无系统标题栏，最小化 / 关闭只能自绘。
+            只在这扇独立窗口里出现 —— 内嵌页（`standalone=false`）背后是主窗，
+            主窗自己那条 TitleBar 已经有这两颗。 */}
+        {standalone && (
+          <>
+            <button
+              type="button"
+              onClick={handleMinimize}
+              title={t('freeChat.minimize', { defaultValue: '最小化' })}
+              aria-label={t('freeChat.minimize', { defaultValue: '最小化' })}
+              className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Minus className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCloseWindow}
+              title={t('freeChat.closeWindow', { defaultValue: '关闭窗口' })}
+              aria-label={t('freeChat.closeWindow', { defaultValue: '关闭窗口' })}
+              className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive hover:text-white"
+            >
+              <X className="size-4" />
+            </button>
+          </>
+        )}
       </div>
       )}
 

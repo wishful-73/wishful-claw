@@ -11,7 +11,6 @@
 import {
   createTerminalSession,
   killTerminalSession,
-  listTerminalSessionRecords,
   readTerminalOutput,
   submitTerminalCommand,
   type TerminalOutputView
@@ -27,6 +26,8 @@ interface TerminalStartParams {
   env?: unknown
   sessionId?: string
   projectId?: string
+  /** 带了就往这个 tab 写（老大 2026-12-03 17:48 定的复用规则）；不带就新建。 */
+  terminalId?: string
 }
 
 interface TerminalRefParams {
@@ -80,9 +81,10 @@ function describe(
     terminalId,
     status: view.status,
     ...(view.exitCode !== undefined ? { exitCode: view.exitCode } : {}),
-    // T-304：命令自己的退出码跟 shell 的 `exitCode` 分开报，免得模型把
-    // "命令返回 1" 读成 "终端挂了"。
-    ...(view.commandExitCode !== undefined ? { commandExitCode: view.commandExitCode } : {}),
+    // T-573 刀 5（2026-12-03 16:12）：`commandExitCode` 已退役。
+    // 它靠 `__WC_DONE_<token>__:<code>` 哨兵行算出来，而哨兵不再写进 shell
+    // （我们自己的参数不进文本），这个值永远不会产生。
+    // 不再往下传：字段永远缺省，对模型而言和不存在没区别，留着只会让人以为「本该有」。
     ...(view.commandRunning !== undefined ? { commandRunning: view.commandRunning } : {}),
     [textField]: view.text
   }
@@ -102,52 +104,25 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
   const sessionId = readString(args.sessionId)
   if (!sessionId) return { success: false, error: 'sessionId is required' }
 
-  // Re-running the same command is the common case — the model checks on a server it already
-  // started. Attach to the live terminal instead of spending a second pty on the same job.
-  const sameCommand = listTerminalSessionRecords().filter(
-    (record) =>
-      record.exitCode === undefined && record.sessionId === sessionId && record.command === command
-  )
-
-  // T-304：判据必须认 `commandRunning`。原来只判 `!interrupted`，而正常跑完的命令
-  // `interrupted` 也是 false，于是它在哨兵带回退出码之后**仍然**先命中这里，
-  // 下面 `idle` 分支永远不可达 —— 复用只会 attach 到空回。
-  const running = sameCommand.find((record) => record.commandRunning === true)
-  if (running) {
-    const view = await readTerminalOutput(running.id)
-    return {
-      success: true,
-      ...(view
-        ? describe(running.id, view, 'tail')
-        : { terminalId: running.id, status: 'running', tail: '' }),
-      reused: true,
-      note: 'Attached to the terminal already running this command in this session. The tail is everything since your last read.'
-    }
-  }
-
-  // The tab is alive but the user pressed Ctrl+C in it, so the command is not running any more.
-  // Attaching would hand back a bare prompt as if it were the answer; type the command into the same
-  // shell instead — same tab, new run. `read` returning only what is new is what makes this honest:
-  // the model sees the echoed command and the new output, not the previous run's log.
-  // T-304：`interrupted` 只覆盖 Ctrl+C，跑完的命令从前不在这个集合里 ——
-  // 于是它既不算 running、也不算 idle，一路掉到下面"开新 pty"，
-  // 一个 session 攒出一堆 shell。哨兵现在把"跑完了"也变成可判定的事实，一并收进来。
+  // 老大 2026-12-03 17:48（本仓口径，C# 侧同改）：**是否复用由参数决定，不猜命令在不在跑。**
   //
-  // 判据：`exitCode === undefined`（shell 还活着）且命令已不在跑 ——
-  // 要么被 Ctrl+C，要么哨兵已带回退出码。
-  const idle = sameCommand.find((record) => record.interrupted || record.commandRunning === false)
-  if (idle) {
-    const submitted = await submitTerminalCommand(idle.id, command)
+  // > 「首次写入没带终端标识就建终端并返回标识；二次写入带了旧标识就往旧终端写。
+  // >  至于能不能写进去 —— 正在跑的站点只能写 ctrl+c，正常命令写不进去，该报错就报错。」
+  //
+  // 下面那段「同命令 → running / idle 分支」已整块退役。它不是调参能救的：
+  // 实测 `Start-Sleep 15` 在模型往返一次后就被当成已完成、往同一 tab 重敲，**同一条命令真跑了两遍**（2026-12-03 17:45 dev）。
+  // 根因不是窗口窄，而是「猜 shell 里在跑什么」这件事本身。shell 自己就是唯一真相。
+  const targetId = readString(args.terminalId)
+  if (targetId) {
+    const submitted = await submitTerminalCommand(targetId, command)
     if (submitted.error || !submitted.view) {
-      return { success: false, error: submitted.error ?? 'Failed to start terminal' }
+      return { success: false, error: submitted.error ?? `Failed to write into terminal: ${targetId}` }
     }
     return {
       success: true,
-      ...describe(idle.id, submitted.view, 'tail'),
+      ...describe(targetId, submitted.view, 'tail'),
       reused: true,
-      note: idle.interrupted
-        ? 'The command was no longer running in this terminal (it had been interrupted), so it was typed into the existing shell again. The tail starts where your last read stopped, so it may begin with output from the earlier run.'
-        : 'The command had finished in this terminal, so it was typed into the existing shell again. The tail starts where your last read stopped, so it may begin with output from the earlier run.'
+      note: 'Typed into the terminal you named. Whether anything was still running there was not checked — the shell decides what happens next. The tail starts where your last read stopped, so it may begin with output from what was already running there.'
     }
   }
 

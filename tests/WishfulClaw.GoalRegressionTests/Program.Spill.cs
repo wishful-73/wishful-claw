@@ -60,6 +60,9 @@ internal static partial class Program
             "spilled files live under the data dir's spill folder");
 
         // Read 是取回工具：不落盘，避免 read → spill → read 死循环。
+        // T-538 刀 3 之后更进一步：Read 自己按 96 KB 字节预算切窗、整行对齐、给出继续位置，
+        // 所以连内联腰斩也不做 —— 原样返回。再吃一次「头 16 KB + 尾 16 KB」等于把它的
+        // 预算作废，且中段连一份拷贝都不留（这正是 dev 报的「读一次断一次」）。
         var readCall = new AgentRuntimeNativeToolCall(
             "spill-read", "Read", WorkerJsonHelper.BuildJsonElement(writer =>
             {
@@ -68,9 +71,12 @@ internal static partial class Program
                 writer.WriteEndObject();
             }));
         var readOutput = ToolCallProcessor.ApplyToolOutputLimit(readCall, bigOutput, "session-spill");
-        Assert(readOutput.Contains("[truncated ", StringComparison.Ordinal)
-               && !readOutput.Contains("saved to", StringComparison.Ordinal),
+        Assert(!readOutput.Contains("saved to", StringComparison.Ordinal),
             "retrieval tools are never spilled, so Read cannot re-spill its own output");
+        Assert(!readOutput.Contains("[truncated ", StringComparison.Ordinal),
+            "retrieval tools are exempt from the global truncation gate as well (T-538 blade 3)");
+        AssertEqual(bigOutput, readOutput,
+            "Read output passes through byte-for-byte: it owns its own byte budget");
     }
 
     private static string ExtractSpilledLocator(string spillNotice)

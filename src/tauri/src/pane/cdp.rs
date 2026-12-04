@@ -431,6 +431,43 @@ pub fn clear_cache(state: &AppState, args: &MpValue) -> Result<JsonValue, String
     }
 }
 
+/// `pane:reload-ignoring-cache`：绕过缓存重载当前文档（T-578）。
+///
+/// ## 为什么需要它
+///
+/// 渲染层 `webview.reloadIgnoringCache()` 是 S-220 定下的语义：内置浏览器「刷新」
+/// 按钮、地址栏**同址再回车**、加载失败后的「重试」三处都走它。壳侧原来只有
+/// `pane:reload`（wry 的 `Webview::reload()`），而它到底绕不绕缓存没有承诺。
+///
+/// ## 为什么是三步，而不是一句 `Page.reload{ignoreCache}`
+///
+/// Chromium 的 HTTP 缓存分内存层与磁盘层，`ignoreCache` 主要作用于后者。
+/// 单发 `Page.reload` 时，内存里那份仍可能被直接复用 —— 这正是 S-235「清除浏览
+/// 数据」那条需求踩过的坑，所以两侧口径统一：先 `setCacheDisabled` 关掉缓存
+/// 决策，再 reload，再恢复。
+///
+/// ## 恢复失败为什么不回滚
+///
+/// 用户要的结果是「页面是新的」。恢复失败只意味着**后续**请求仍不带缓存，
+/// 影响是性能不是正确性；为它回滚等于把已经发起的重载丢掉，让用户又看到一次
+/// 「点了没反应」。所以只记日志。
+pub(super) fn reload_ignoring_cache(webview: &tauri::Webview) -> Result<(), String> {
+    call_cdp(webview, "Network.setCacheDisabled", r#"{"cacheDisabled":true}"#)
+        .map_err(|e| format!("关缓存失败: {e}"))?;
+
+    let reloaded = call_cdp(webview, "Page.reload", r#"{"ignoreCache":true}"#);
+
+    // 无论 reload 成没成，都要把缓存开关恢复 —— 否则这个 pane 之后所有请求
+    // 都绕过缓存，用户会在下一次导航里觉得「怎么突然变慢了」。
+    if let Err(e) = call_cdp(webview, "Network.setCacheDisabled", r#"{"cacheDisabled":false}"#) {
+        eprintln!("[shell][pane] 恢复缓存开关失败（不影响本次重载）: {e}");
+    }
+
+    reloaded.map_err(|e| format!("Page.reload 失败: {e}"))?;
+    Ok(())
+}
+
+
 /// `browser:clear-cookies`：清这个面板的全部 cookie。
 ///
 /// 与 `clear_cache` 是**两条独立的 CDP 命令**（`Network.clearBrowserCookies`），

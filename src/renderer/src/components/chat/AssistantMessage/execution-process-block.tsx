@@ -8,10 +8,11 @@
 // - User can manually toggle; once toggled, auto behavior is overridden
 
 import * as React from 'react'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
+import { AUTO_COLLAPSE_SETTLE_MS, notifyAutoCollapse } from '../MessageList/auto-collapse-signal'
 
 export interface ExecutionProcessBlockProps {
   /** Whether the block can collapse. true when there is process content (thinking/tool_use/intermediate text). */
@@ -47,6 +48,25 @@ export function ExecutionProcessBlock({
   // Auto behavior: expanded while streaming, collapsed when done
   // User override takes precedence once toggled
   const expanded = userToggled ? userExpanded : isStreaming
+
+  // T-566：**自动**折叠（流式结束导致、用户没手动改过）跑完动画后，通知消息列表重新贴底。
+  //
+  // 老大 2026-12-03 10:53：「自动折叠的时候直接触发一次滚动到底部喂，手动折叠不用跟随，
+  // 理论上折叠说明执行已经结束了」。
+  //
+  // 为什么不靠 layout effect 自己跟上：面板是 `height 0.2s` 过渡，动画期间 scrollHeight
+  // 每帧都在变，中途贴上去的是中间态。所以等动画跑完（AUTO_COLLAPSE_SETTLE_MS）再通知。
+  //
+  // 频率：这个 effect 只盯 `isStreaming` 的 true→false 边沿，**一场对话 1 次**。
+  const previousStreamingRef = useRef(isStreaming)
+  useEffect(() => {
+    const wasStreaming = previousStreamingRef.current
+    previousStreamingRef.current = isStreaming
+    // 用户手动改过折叠状态 ⇒ 不跟随（不能抢用户视线）。
+    if (!wasStreaming || isStreaming || userToggled) return
+    const timer = window.setTimeout(notifyAutoCollapse, AUTO_COLLAPSE_SETTLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [isStreaming, userToggled])
 
   const handleToggle = useCallback(() => {
     if (!userToggled) {

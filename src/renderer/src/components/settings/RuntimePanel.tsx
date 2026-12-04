@@ -22,6 +22,7 @@ import { SettingsSection, SettingRow, SettingHint } from './settings-primitives'
 import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection'
 import { RuntimeNodeSection } from './runtime-node-section'
 import { RuntimePwshSection } from './runtime-pwsh-section'
+import { TerminalBackendSection } from './terminal-backend-section'
 
 function RuntimePanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -460,6 +461,10 @@ function RuntimePanel(): React.JSX.Element {
           />
         </SettingRow>
       </SettingsSection>
+
+      {/* 终端后端（T-539 刀 4）：两条实现并存，切回去只换一个字段。壳侧启动时读，
+          所以这里只负责写设置 —— 不给「立即生效」的假象。 */}
+      <TerminalBackendSection />
 
       {/* 运行时维护（T-526 / T-527，位置见 T-532）：装一次就不动的两段，放在页尾。
           排在前面会把每天都要调的开关挤下去；也正因为「极少动」，当年才被漏在锚点表外。 */}

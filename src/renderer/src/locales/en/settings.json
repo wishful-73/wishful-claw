@@ -1415,6 +1415,13 @@
       "cancelled": "Cancelled",
       "error": "Install failed"
     },
+    "terminalBackend": {
+      "title": "Terminal backend",
+      "desc": "Who owns the dock terminal and the agent's terminal commands. Both implementations ship together: switching back changes nothing else.",
+      "worker": "C# (ConPTY)",
+      "sidecar": "Node (node-pty, legacy)",
+      "hint": "Takes effect after restarting the app. If one backend misbehaves, switch to the other instead of reinstalling."
+    },
     "node": {
       "title": "Node runtime",
       "desc": "Node used by the plugin market and channels. It lives in the data folder, never in the system environment; the installer no longer bundles it (saves 87 MB).",

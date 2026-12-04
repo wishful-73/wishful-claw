@@ -91,12 +91,16 @@ function pickStatus(head) {
 const WAITING =
   /待真机验收|待验收|待老大|待确认|待复现|待签字|待报|待拍板|待定案|待真人|待机|待实测|部分落地|部分兑现/
 const OPEN = /已登记|📋|⏸|规划中|未动手|未开工|未做|未实施|未排期|研究中/
+/** 终态：明说「不做 / 搁置 / 关了」的，不是欠账。注意要排在 WAITING 之后 ——
+ *  `🟡 部分落地（…按「不做」关闭…剩刀 1 卡住）` 这种仍挂着活，不能归完成。 */
+const DROPPED = /不做|搁置|已撤销|已作废|已并入|不接管|已结案|已关闭/
 const DONE =
   /✅|已交付|已完成|已修|已实施|已验收|已收口|已结清|已定案|已撤销|已作废|不做|已结案|已并入|不接管|已关闭/
 
 export function classify(status) {
   if (!status) return 'unknown'
   if (WAITING.test(status)) return 'waiting'
+  if (DROPPED.test(status)) return 'done'
   if (OPEN.test(status)) return 'open'
   if (DONE.test(status)) return 'done'
   return 'unknown'

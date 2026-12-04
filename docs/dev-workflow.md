@@ -686,6 +686,14 @@ git checkout -- <该步涉及的文件>
 
 **跨迭代（全局索引）**：迭代索引统一收敛在 `docs/PROGRESS.md`（每迭代一行），明细见下方「进度文档结构」节。
 
+**跨迭代（需求总览）**：`docs/REQUIREMENTS.md` —— 全部单据的**状态总表**，由 `npm run docs:index` 扫各单状态行**算出来**，勿手改。
+
+> 两者分工：`PROGRESS.md` 答「哪个迭代干什么」；`REQUIREMENTS.md` 答「**某一条需求现在死没死**」。
+> 后者必须算 —— 手写的状态汇总表三天就与事实脱节，脱节之后它就从「入口」变成「误导」。
+> 判据：`npm run docs:index:check` 能报出总览是否滞后（挂得进 `ci:checks`）。
+> 未结清单只含**未收口迭代**（读该轮 `plan.md` 头部状态）；旧单按迭代折叠在第三节，不静默消失也不占视线。
+> 单据状态行格式见下方「需求状态行格式」节 —— 总览靠它归类，写得含糊就会掉进「需人工确认」。
+
 > **`docs/archive/main-repo/iteration-plan.md` 与 `docs/archive/main-repo/iterations/` 已废弃**：v2-iter-27 起迭代正文全部落在 `docs/plans/iter-v2-{N}/`（**v3 代际起为 `docs/plans/iter-v3-{M}/`**，历史目录不改名），这两个位置自 iter-34 后停更，仅存历史归档，**新迭代不再写、也不再引用**。
 
 **单个迭代：**

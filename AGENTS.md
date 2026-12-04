@@ -458,6 +458,7 @@ docs/progress/t3-iter-3.md    # 进度明细
 
 ### 迭代开工
 
+- **规划新迭代前，先查需求总览**：`docs/REQUIREMENTS.md`（`npm run docs:index` 生成，勿手改）第一节「未结清单」就是「还欠哪些」的入口 —— 别靠翻 `docs/plans/*/requirements/` 挨个看，也不要用 shell 去 grep 目录。单据或状态行一改就重跑一次生成，`npm run docs:index:check` 可以判断总览是否滞后
 - **规划新迭代前，先检查知识库最新内容**（路径与回写规则见上节「知识库」）
 - **迭代范围必须先与老大确认**：`docs/archive/main-repo/iteration-plan.md` 是规划草案不是最终需求，不得按默认规划直接开工，以老大确认的范围为准
 

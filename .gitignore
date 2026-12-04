@@ -114,6 +114,9 @@ scripts/*
 # T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
 # 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
 !scripts/stop-dev.mjs
+# 需求总览生成器（Package.json 里的 docs:index）。它产出的 docs/REQUIREMENTS.md 是
+# 跨迭代的「还欠哪些」唯一入口，脚本不入库 = 换了机器就没人能把总览重算出来。
+!scripts/requirements-index.mjs
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

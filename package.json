@@ -19,6 +19,8 @@
     "build:tauri:nsis": "node scripts/build-tauri.mjs --nsis-only",
     "init:packaged-data": "node scripts/init-packaged-data.mjs",
     "mem:check": "node scripts/memory-regression.mjs",
+    "docs:index": "node scripts/requirements-index.mjs",
+    "docs:index:check": "node scripts/requirements-index.mjs --check",
     "build:frontend:tauri": "node scripts/build-frontend-tauri.mjs",
     "build:frontend:tauri:map": "node scripts/build-frontend-tauri.mjs --sourcemap",
     "build:worker": "dotnet build src/runtime/WishfulClaw.sln",

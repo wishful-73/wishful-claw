@@ -521,6 +521,21 @@ extern "C" __declspec(dllexport) BOOL __cdecl InstallerFinishProgress(HWND windo
     return TRUE;
 }
 
+// T-560: the grey ring is DWM's own 1px window border. Measured 2026-12-04 on Win11 26H2 (26300,
+// 150% dpi, this repo's own setup.exe): setting attribute 34 to DWMWA_COLOR_NONE makes the ring
+// vanish (#FFFFFF on all four edges) and setting it back to the default brings it straight back
+// (#8B8687, two device px = one logical px). So the attribute does work here -- the earlier note
+// that "Windows 10 rejects 34" was read off DwmGetWindowAttribute(34), which fails for *every*
+// window because the attribute is write-only; the set path returns S_OK.
+// That leaves exactly one way to see the ring: DWM painting the frame while 34 is not on the
+// window yet. The installer sets it while still HideWindow'd, where DWM drops it, so a window that
+// never got the set shows the system border colour as soon as DWM repaints -- and DWM repaints on
+// activation changes, which is why it only appeared "after losing focus once".
+static HRESULT ApplyBorderNone(HWND window) {
+    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
+    return DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
+}
+
 // Applies everything that has to reach the DWM. Split out of InstallerApplyFrame (T-372) because
 // it has to run again once the window is actually visible: called while the installer is still
 // HideWindow'd, DWM quietly drops part of it, the window comes up square with the system border
@@ -539,15 +554,11 @@ static HRESULT ApplyDwmFrame(HWND window) {
     // worst. DWMWA_COLOR_NONE removes the line and leaves the shadow and the rounded
     // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
     // it is deliberately not propagated to the caller.
-    const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-    const HRESULT borderHr = DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
+    const HRESULT borderHr = ApplyBorderNone(window);
     // T-560: only pull the frame inside the client area when we can also erase the line in it.
-    // Measured 2026-12-04 on Win11 26H2 (26300, 150% dpi): attribute 34 is rejected here
-    // (DwmGetWindowAttribute(34) returns E_INVALIDARG for *any* window), so "set it to NONE"
-    // silently did nothing while the {1,1,1,1} band stayed available for DWM to fill with the
-    // inactive border colour -- the grey ring that only appears after the window loses focus.
-    // Windows 10 rejects 34 as well. No extension, no band, nothing to paint. Where 34 does
-    // work the old behaviour is kept exactly (the hairline still gets pulled in and erased).
+    // Where 34 cannot be set (Windows 10) the {1,1,1,1} band would be free for DWM to fill with
+    // the inactive border colour. No extension, no band, nothing to paint. Where it works the old
+    // behaviour is kept exactly (the hairline still gets pulled in and erased).
     if (SUCCEEDED(borderHr)) {
         const MARGINS margins = {1, 1, 1, 1};
         result = DwmExtendFrameIntoClientArea(window, &margins);
@@ -570,13 +581,26 @@ static LRESULT CALLBACK FrameProc(HWND window, UINT message, WPARAM wparam,
         return 0;
     }
     if (message == WM_NCACTIVATE) {
-        // T-560: on the deactivate path DefDlgProc runs DefWindowProc, and *that* paints the
-        // non-client frame; returning TRUE afterwards cannot un-paint it. Nothing out there is
-        // supposed to exist (WM_NCCALCSIZE returns 0, WM_NCPAINT returns 0), so on the losing
-        // side skip the default and just claim the frame is handled. The winning side keeps the
-        // default so window state stays consistent.
-        if (!wparam) return TRUE;
-        return DefSubclassProc(window, message, wparam, lparam);
+        // T-560: this is the moment DWM repaints the frame, and it repaints it with the system
+        // border colour unless attribute 34 is on the window *right now*. Re-asserting it here is
+        // what keeps the grey ring from coming back after the window loses focus.
+        ApplyBorderNone(window);
+        // Both sides skip DefDlgProc now. Measured 2026-12-04 on the user's own live window (the
+        // 19:09 package, after the real popup dance): the *activate* side of DefDlgProc paints a
+        // legacy 8px dialog frame in COLOR_3DFACE (#F0F0F0) that DWM composites over the client
+        // edge -- 2px white rim, then the band, all four edges. A full repaint clears it and
+        // another WM_NCACTIVATE(TRUE) paints it straight back, so the default handler draws it
+        // and nothing in the normal flow ever repaints over it: that is the persistent grey ring
+        // (the DWM border colour ring is a second, thinner artifact on top of it). lParam = -1,
+        // which the docs say makes DefWindowProc skip the repaint, does NOT suppress it here
+        // (measured: identical band). Nothing out there is supposed to exist anyway (WM_NCCALCSIZE
+        // returns 0, WM_NCPAINT returns 0), and the deactivate side has been skipped since the
+        // previous cut with no ill effect, so claim both sides handled.
+        return TRUE;
+    }
+    if (message == WM_ACTIVATEAPP) {
+        // Same reason as WM_NCACTIVATE: switching to another application repaints the frame too.
+        ApplyBorderNone(window);
     }
     if (message == WM_SHOWWINDOW && wparam) {
         // First real show: re-apply now that there is a DWM association. Idempotent, and cheap

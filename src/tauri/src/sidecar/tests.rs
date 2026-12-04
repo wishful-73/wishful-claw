@@ -1,5 +1,5 @@
     use super::*;
-    use super::entry::{pick_node, resolve_entry, NodeSource};
+    use super::entry::{parse_major, pick_node, resolve_entry, NodeSource, MIN_NODE_MAJOR};
     use super::frame::*;
     use super::slot::{activity_is_busy, channels_have_running};
     use std::path::Path;
@@ -109,27 +109,51 @@
 
     // ── T-564：node 顺位与出处 ──
 
-    /// 四条顺位必须按文档里的顺序命中。
+    /// 四条顺位必须按文档里的顺序命中（T-564 §5.1）。
     ///
     /// 这条断言不验 IO，只验「谁压住谁」—— 而这一层一错，表现就是
-    /// 「用户明明在设置里选了运行时，实际跑的却是系统 node」，不报错，也看不出来。
+    /// 「用户明明选了运行时，实际跑的却是另一份」，不报错，也看不出来。
     #[test]
     fn pick_node_honours_the_documented_order() {
-        let (path, source) = pick_node(Some("C:/x/node.exe"), Some("C:/data/node.exe".into()), Some("C:/b/node.exe".into()));
+        let (path, source) = pick_node(
+            Some("C:/x/node.exe"),
+            Some("C:/local/node.exe".into()),
+            Some("C:/data/node.exe".into()),
+            Some("C:/b/node.exe".into()),
+        )
+        .expect("显式指定应当命中");
         assert_eq!(path, "C:/x/node.exe");
         assert_eq!(source, NodeSource::Explicit);
 
-        let (path, source) = pick_node(None, Some("C:/data/node.exe".into()), Some("C:/b/node.exe".into()));
+        let (path, source) = pick_node(
+            None,
+            Some("C:/local/node.exe".into()),
+            Some("C:/data/node.exe".into()),
+            Some("C:/b/node.exe".into()),
+        )
+        .expect("本机已装的应当压过数据目录");
+        assert_eq!(path, "C:/local/node.exe");
+        assert_eq!(source, NodeSource::LocalInstalled);
+
+        let (path, source) = pick_node(
+            None,
+            None,
+            Some("C:/data/node.exe".into()),
+            Some("C:/b/node.exe".into()),
+        )
+        .expect("数据目录应当压过安装目录");
         assert_eq!(path, "C:/data/node.exe");
         assert_eq!(source, NodeSource::DataRuntime);
 
-        let (path, source) = pick_node(None, None, Some("C:/b/node.exe".into()));
+        let (path, source) = pick_node(None, None, None, Some("C:/b/node.exe".into()))
+            .expect("安装目录是最后一顺位");
         assert_eq!(path, "C:/b/node.exe");
         assert_eq!(source, NodeSource::Bundled);
 
-        let (path, source) = pick_node(None, None, None);
-        assert_eq!(path, "node");
-        assert_eq!(source, NodeSource::SystemPath);
+        assert!(
+            pick_node(None, None, None, None).is_none(),
+            "全落空必须回 None —— 旧实现在这里回字面量 `node` 让 OS 去猜，正是 T-564 要去掉的那条"
+        );
     }
 
     /// 空白环境变量等同「没指定」。
@@ -138,31 +162,46 @@
     /// 不是取消），若当成指定，sidecar 会拿着一个空路径去 spawn。
     #[test]
     fn blank_explicit_node_falls_through() {
-        let (path, source) = pick_node(Some("   "), Some("C:/data/node.exe".into()), None);
+        let (path, source) = pick_node(Some("   "), None, Some("C:/data/node.exe".into()), None)
+            .expect("空白指定应当跳过去看下一顺位");
         assert_eq!(path, "C:/data/node.exe");
         assert_eq!(source, NodeSource::DataRuntime);
     }
 
-    /// 第 4 顺位的 label 必须自己招认「来源不可控」。
+    /// 四份来源的 label 必须互不相同，且本机那份要说清「试跑过」。
     ///
-    /// 这就是 T-564 可观测性的核心：以前这一顺位在日志里只显示字面的 `node`，
-    /// 看不出它不属于我们——于是「干净机器 runtime 没准备好、系统碰巧装了 node」
-    /// 会伪装成一切正常。
+    /// 这就是 T-564 可观测性的核心：日志里要能一眼看出用的是谁。
+    /// 以前最后一顺位只显示字面的 `node`，看不出它不属于我们——
+    /// 于是「干净机器 runtime 没准备好、系统碰巧装了 node」会伪装成一切正常。
     #[test]
-    fn system_path_source_admits_it_is_uncontrolled() {
-        assert!(NodeSource::SystemPath.label().contains("系统 PATH"));
-        assert!(NodeSource::SystemPath.label().contains("兜底"));
-        // 四份 label 不重复，否则日志里分辨不出来。
+    fn node_source_labels_are_distinct() {
+        assert!(
+            NodeSource::LocalInstalled.label().contains("试跑"),
+            "本机那份必须写明是试跑通过的，否则与「文件在」分不清"
+        );
         let labels = [
             NodeSource::Explicit.label(),
+            NodeSource::LocalInstalled.label(),
             NodeSource::DataRuntime.label(),
             NodeSource::Bundled.label(),
-            NodeSource::SystemPath.label(),
         ];
         let mut unique = labels.to_vec();
         unique.sort_unstable();
         unique.dedup();
         assert_eq!(unique.len(), labels.len(), "四份来源的 label 必须互不相同");
+    }
+
+    /// 版本下限（T-564 §5.3）：18 已 EOL，老解释器跑市场插件会报语法错。
+    #[test]
+    fn node_version_floor_rejects_old_interpreters() {
+        assert_eq!(parse_major("v26.13.1\n"), Some(26));
+        assert_eq!(parse_major("v20.0.0"), Some(20));
+        assert!(
+            parse_major("v16.20.0").map_or(false, |major| major < MIN_NODE_MAJOR),
+            "v16 必须被判为低于下限"
+        );
+        assert_eq!(parse_major(""), None);
+        assert_eq!(parse_major("node: not found"), None);
     }
 
     // ── T-191 空闲回收的纯逻辑 ──

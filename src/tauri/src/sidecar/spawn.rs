@@ -185,20 +185,24 @@ pub async fn start(worker: Arc<Worker>) -> Result<Arc<Sidecar>, String> {
 渠道运行时未安装，渠道只能配置不能启动。先跑 node scripts/build-sidecar.mjs。"
             .to_string()
     })?;
-    let (node, node_source) = resolve_node_with_source();
+    let (node, node_source) = resolve_node_with_source().ok_or_else(|| {
+        "未准备 Node 运行时：本机没找到可用的 node（主版本需 ≥ 20），数据目录里也没有。\
+请在插件市场页面点「一键准备」下载运行时后再试。"
+            .to_string()
+    })?;
 
-    // T-564 判据 3：“这次用的是哪一份 node”必须一眼看出，而且第 4 顺位要单独告状。
-    // 以前这行只有路径；而 PATH 兜底那段路径就是字面的 `node`，看不出它不属于我们。
+    // T-564 判据 3：“这次用的是哪一份 node”必须一眼看出。
+    // 旧实现在这里可能拿的是字面量 `node`，连路径都没有，看不出它不属于我们。
     log_line(&format!(
         "启动 sidecar: {node} {}｜node 来源：{}",
         entry.display(),
         node_source.label()
     ));
-    if node_source == NodeSource::SystemPath {
-        log_line(
-            "[warn] node 来自系统 PATH（自动兜底）：本次运行的解释器版本/行为都不受我们控制，\
-若本机其实已准备好运行时，说明运行时落位失败 —— 这正是 T-564 要暴露的现场。",
-        );
+    if node_source == NodeSource::LocalInstalled {
+        log_line(&format!(
+            "[info] 用的是本机已装的 node（{node}）：本机有就不必下载；\
+其版本与行为由这台机器的安装决定。若要改用我们下载的那份，清掉运行时后重试。"
+        ));
     }
 
     let mut command = Command::new(&node);

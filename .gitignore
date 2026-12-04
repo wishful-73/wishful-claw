@@ -117,6 +117,9 @@ scripts/*
 # 需求总览生成器（Package.json 里的 docs:index）。它产出的 docs/REQUIREMENTS.md 是
 # 跨迭代的「还欠哪些」唯一入口，脚本不入库 = 换了机器就没人能把总览重算出来。
 !scripts/requirements-index.mjs
+# T-582：生成器的手写声明（只给 tests/ 用）。tsconfig.test 没开 allowJs，
+# 少了它 clone 下来 `npm run typecheck:test` 直接 TS7016 —— 跟上面同一个坑。
+!scripts/requirements-index.d.mts
 # 诊断/探针脚本（2026-11-06 从 .wishful-claw/notes 迁入）。
 # 这些脚本的产出是 docs 里的结论，必须进仓库，否则文档引用断链。
 # 探针子工程里的编译产物照旧忽略。

@@ -208,9 +208,8 @@ public static class AgentRuntimeTerminalExecutor
         var status = JsonHelpers.GetString(response, "status") ?? "running";
         var text = JsonHelpers.GetString(response, "text") ?? string.Empty;
         var exitCode = JsonHelpers.GetInt(response, "exitCode", -1);
-        // 同 start：这两个字段是 T-304 的判据，read 不报等于判据断在半路。
+        // 同 start：`commandExitCode` 是 T-304 的判据，read 不报等于判据断在半路。
         var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
-        var commandRunning = ReadNullableBool(response, "commandRunning");
 
         var output = EncodeJsonObject(writer =>
         {
@@ -220,8 +219,6 @@ public static class AgentRuntimeTerminalExecutor
                 writer.WriteNumber("exitCode", exitCode);
             if (commandExitCode.HasValue)
                 writer.WriteNumber("commandExitCode", commandExitCode.Value);
-            if (commandRunning.HasValue)
-                writer.WriteBoolean("commandRunning", commandRunning.Value);
             writer.WriteString("text", text);
         });
 
@@ -504,8 +501,8 @@ public static class AgentRuntimeTerminalExecutor
         var note = JsonHelpers.GetString(response, "note") ?? string.Empty;
 
         // T-304：命令自己的退出码与 shell 的 exitCode 是两件事。
+        // T-584（2026-12-04）：`commandRunning` 已整个退役，两边都不再产生它。
         var commandExitCode = JsonHelpers.GetIntNullable(response, "commandExitCode");
-        var commandRunning = ReadNullableBool(response, "commandRunning");
 
         return EncodeJsonObject(writer =>
         {
@@ -516,8 +513,6 @@ public static class AgentRuntimeTerminalExecutor
                 writer.WriteNumber("exitCode", exitCode);
             if (commandExitCode.HasValue)
                 writer.WriteNumber("commandExitCode", commandExitCode.Value);
-            if (commandRunning.HasValue)
-                writer.WriteBoolean("commandRunning", commandRunning.Value);
             writer.WriteString("command", command);
             writer.WriteString("tail", tail);
             if (!string.IsNullOrEmpty(note))
@@ -529,9 +524,13 @@ public static class AgentRuntimeTerminalExecutor
 
     /// <summary>
     /// Reads a tri-state boolean. JsonHelpers.GetBool needs a fallback and therefore cannot express
-    /// "the field was absent" — for commandRunning absent and false mean different things: Main only
-    /// reports it when it actually wrapped the command with a sentinel.
+    /// "the field was absent".
     /// </summary>
+    /// <remarks>
+    /// T-584（2026-12-04）：唯一的使用者（`commandRunning`）已退役，这个方法暂时没有调用点。
+    /// 留着是因为 `commandExitCode` 这类「可选数值」将来还会需要同形状的读取器
+    /// —— 到那时再重写一遍才是浪费。若下一个迭代仍无人用，直接删。
+    /// </remarks>
     private static bool? ReadNullableBool(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))

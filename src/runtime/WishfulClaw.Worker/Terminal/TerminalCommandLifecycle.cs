@@ -18,11 +18,11 @@ namespace WishfulClaw.Worker.Terminal;
 /// <para>
 /// **T-573 刀 6（2026-12-03 17:48）之后，连「沉默窗口」也不再做决策**：
 /// 是否复用同一个 tab 由调用方显式给 <c>terminalId</c> 决定，不由我们猜。
-/// 那个启发式只剩一个用途 —— 回执里的 <c>commandRunning</c>，见 <see cref="TerminalManager.CommandRunningOf"/>。
+/// T-584（2026-12-04）起那个启发式整体退役 —— 回执里也不再有任何「跑完没」的判定。
 /// </para>
 /// <para>
-/// 代价照实记：完成判定从「确定性信号」降级为**启发式**，长静默命令（<c>Start-Sleep 120</c>）
-/// 会被误判成已结束。它已经不再驱动任何决策，只影响回执里那一个提示字段。
+/// 回望当年：完成判定一度从「确定性信号」降级为**启发式**，长静默命令会被误判成已结束；
+/// 那东西只影响回执里一个提示字段，猜错的代价却是命令多跑一遍。T-584 之后连字段也删了。
 /// </para>
 /// </remarks>
 internal static class TerminalCommandLifecycle

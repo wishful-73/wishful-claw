@@ -20,7 +20,7 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 /// <list type="number">
 /// <item>纯函数层：锚点的包装与识别（不 spawn，任何机器都能跑）；</item>
 /// <item>判据层：三条分支各一条，用真实的 pty 会话但只调一次 <c>TerminalStart</c>；</item>
-/// <item>账本层：`CommandRunning` 的三态怎么变。</item>
+/// <item>账本层：复用/新建这件事实有没有被如实记下（`CommandRunning` 已随 T-584 退役）。</item>
 /// </list>
 /// <para>
 /// 判据必须落在**出问题的那个入口**（记忆 #61）：报告来自 agent 的 `terminal:start`，

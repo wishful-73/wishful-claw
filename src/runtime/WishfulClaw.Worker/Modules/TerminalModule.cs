@@ -37,8 +37,6 @@ internal sealed partial class TerminalModule : IWorkerModule
     /// <remarks>
     /// 不等就会回一个空 tail —— 调用方分不清是「写进去了但还没吐字」还是「根本没写进去」。
     /// 而这段等待同时也让新输出落进游标，tail 与后续 read 才能拼成完整一圈（不重不漏）。
-    /// 副作用：静默窗口可能刚好被这段时间刷过，所以回执里的 `commandRunning` 会偏保守，
-    /// 它本来就只用于告知，不参与决策（T-573 刀 6）。
     /// </remarks>
     private const int CommandEchoWaitMs = 150;
 
@@ -297,7 +295,7 @@ internal sealed partial class TerminalModule : IWorkerModule
             return StartFail(error ?? "Failed to start terminal");
         }
 
-        return StartOk(session, reused: false, note: null, commandRunning: Manager.CommandRunningOf(session.Id));
+        return StartOk(session, reused: false, note: null);
     }
 
     /// <summary>
@@ -346,18 +344,17 @@ internal sealed partial class TerminalModule : IWorkerModule
         return StartOk(session, reused: true, note:
             "Typed into the terminal you named. Whether anything was still running there was not " +
             "checked — the shell decides what happens next. The tail starts where your last read " +
-            "stopped, so it may begin with output from what was already running there.",
-            commandRunning: Manager.CommandRunningOf(terminalId));
+            "stopped, so it may begin with output from what was already running there.");
     }
 
     /// <summary>把一条 start 回执按 executor 读的字段组装出来（新建与复用共用）。</summary>
-    /// <param name="commandRunning">
-    /// 这条 tab 最近提交的命令看着还在跑吗。**它是启发式，不是事实**：
-    /// 沉默窗口过了就当跑完了，`Start-Sleep 120` 中途会被算成完成。
-    /// 老大 2026-12-03 17:45 实测到「同一条命令跑了两遍」就是拿它当决策依据的结果，
-    /// 所以它只出现在回执里告诉模型一声，**不再驱动 attach / 重敲**（T-573 刀 6）。
-    /// </param>
-    private static WorkerResponse StartOk(PtySession session, bool reused, string? note, bool? commandRunning = null)
+    /// <remarks>
+    /// T-584（2026-12-04）：原来的 `commandRunning` 参数已退役。它报的是「这条 tab 最近提交的
+    /// 命令看着还在跑吗」—— 沉默窗口过了就当跑完了，`Start-Sleep 120` 中途会被算成完成。
+    /// 老大 2026-12-03 17:45 实测到「同一条命令跑了两遍」就是模型拿它当完成结论的结果。
+    /// 现在回执里不再有任何完成判定，模型要看结束就看 `read` 的尾部输出。
+    /// </remarks>
+    private static WorkerResponse StartOk(PtySession session, bool reused, string? note)
     {
         // T-573 刀 5（老大 2026-12-03 16:12）：tail 就是这一屏原样输出，不出手处理。
         var tail = DrainFreshText(session.Id);
@@ -370,7 +367,6 @@ internal sealed partial class TerminalModule : IWorkerModule
                 Tail: tail,
                 ExitCode: session.ExitCode,
                 Error: null,
-                CommandRunning: commandRunning,
                 Note: note),
             WishfulClawJsonContext.Default.TerminalStartResult);
     }

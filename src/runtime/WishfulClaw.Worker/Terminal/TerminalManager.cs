@@ -26,16 +26,6 @@ public sealed class TerminalManager : IAsyncDisposable
     /// <summary>与 TS `COMMAND_SUBMIT_DELAY_MS` 同值（250 ms）：等首屏落地再敲命令。</summary>
     private const int CommandSubmitDelayMs = 250;
 
-    /// <summary>
-    /// 沉默多久算「这条命令跑完了」（T-573 刀 5）。
-    /// </summary>
-    /// <remarks>
-    /// 这个数是启发式的唯一旋钮：太小会把大命令的平稳输出当成结束，太大则复用时白等。
-    /// 取 1.5 s：比交互式 shell 两次输出之间的正常间隔宽裕，又不至于让模型干等。
-    /// **它不参与任何文本处理** —— 只决定走「attach 还在跑的」还是「重敲」。
-    /// </remarks>
-    private const long CommandIdleQuietMs = 1_500;
-
     private readonly PtySessionRegistry _registry = new();
     private readonly Dictionary<string, TerminalSessionRuntime> _runtimes = new(StringComparer.Ordinal);
     private readonly object _gate = new();
@@ -145,60 +135,16 @@ public sealed class TerminalManager : IAsyncDisposable
         return (session, null);
     }
 
-    /// <summary>
-    /// 这条会话里那条命令还在跑吗 —— **只用于回执告知，不参与任何决策**（T-573 刀 6）。
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// 判据就三样：提交过（<c>CommandRunning == true</c>）、shell 还活着、且最后一次输出距今
-    /// 不足 <see cref="CommandIdleQuietMs"/>。沉默够久就当它跑完了。
-    /// </para>
-    /// <para>
-    /// **它是启发式，不是事实**：<c>Start-Sleep 120</c> 这种长静默命令中途会被算成「跑完了」。
-    /// 老大 2026-12-03 17:45 在 dev 上测到的「同一条命令真跑了两遍」就是拿它当判据的结果，
-    /// 所以复用已经改由调用方显式给 <c>terminalId</c> 决定，这里不再拿它猜任何事。
-    /// </para>
-    /// <para>
-    /// 既然只剩「告诉模型一声」的用途，回执里的文案必须明说它是启发式的，
-    /// 不替 shell 断言（见 <see cref="TerminalModule"/> 的 note）。
-    /// </para>
-    /// </remarks>
-    internal bool IsCommandRunning(PtySession session)
-    {        if (session.CommandRunning != true) return false;
-        if (!session.IsRunning) return false;
-
-        // 与注册表同一个时钟（`PtySessionRegistry._clock`）：`LastOutputAt` 是它写的，
-        // 这里若用 `Environment.TickCount64` 就是两个时间基准相减，永远算不出正确差值。
-        var quietFor = _registry.Now - session.LastOutputAt;
-        return quietFor < CommandIdleQuietMs;
-    }
-
     public bool TryGet(string id, out PtySession session) => _registry.TryGet(id, out session);
 
     /// <summary>
-    /// 这条会话最近提交的命令看着还在跑吗（沉默窗口判据）。
+    /// 一个会话的对外记录，字段对着 TS 侧 `toSessionRecord(session, includeBuffer=false)`。
     /// </summary>
     /// <remarks>
-    /// 只给回执用（`terminal/get` 与 `terminal/start` 的 `commandRunning` 字段），
-    /// **不参与复用决策** —— 复用已改由调用方显式给 `terminalId` 决定（T-573 刀 6）。
-    /// </remarks>
-    public bool? CommandRunningOf(string id)
-        => TryGet(id, out var session) ? IsCommandRunning(session) : null;
-
-    /// <summary>
-    /// 测试专用：把沉默窗口判据暴露给回归项目。
-    /// </summary>
-    /// <remarks>
-    /// **不能改成读 `session.CommandRunning`** —— 那是个不会被自动改回 false 的惰性字段，
-    /// 「看着跑完了没」的唯一答案是沉默窗口。
-    /// </remarks>
-    internal bool IsCommandRunningForTest(PtySession session) => IsCommandRunning(session);
-
-    /// <summary>一个会话的对外记录，字段对着 TS 侧 `toSessionRecord(session, includeBuffer=false)`。</summary>
-    /// <remarks>
-    /// `CommandRunning` 要现算：`session.CommandRunning` 是「写下去就置 true、没人改回来」的惰性位，
-    /// 直接投影会恒为 true（TS 侧同一坑，那边靠 `commandLooksIdle` 反算）。这里必须问
-    /// <see cref="IsCommandRunning(PtySession)"/>，两份记录才同口径。
+    /// T-584（2026-12-04）：原来最后一项是 `CommandRunning` —— 一个靠沉默窗口猜出来的
+    /// 「命令还在跑吗」。它写进记录后既被模型读去选分支，也会在猜错时直接让命令多跑一遍，
+    /// 所以整套退役（连同 `IsCommandRunning` / `CommandRunningOf` / 常量 `CommandIdleQuietMs`）。
+    /// 模型要看命令有没有结束，看 `read` 的尾部输出 —— 那是 shell 自己说的，不是我们猜的。
     /// </remarks>
     internal TerminalSessionRecord ToRecord(PtySession session) => new(
         session.Id,
@@ -213,8 +159,7 @@ public sealed class TerminalManager : IAsyncDisposable
         session.ProjectId,
         session.ExitCode,
         session.Owner,
-        null,
-        session.CommandRunning is null ? null : IsCommandRunning(session));
+        null);
 
     public IReadOnlyCollection<PtySession> Sessions => _registry.Sessions;
 
@@ -261,7 +206,8 @@ public sealed class TerminalManager : IAsyncDisposable
     /// <remarks>
     /// <para>
     /// 走的是和新建 tab 完全同一份提交逻辑（<see cref="TerminalSessionRuntime.SubmitCommandAsync"/>），
-    /// 不另写一条 —— 否则「游标 / CommandRunning / 沉默窗口」三样一定有一条会忘。
+    /// 不另写一条 —— 否则「游标 / 写入成败」两样一定有一条会忘。
+    /// （T-584 之后「沉默窗口」那一项已退役，这条理由不变。）
     /// </para>
     /// <para>
     /// 与 TS 侧 `submitTerminalCommand` 同口径：找不到、shell 已退出、写入失败都回 false，
@@ -281,8 +227,8 @@ public sealed class TerminalManager : IAsyncDisposable
         if (runtime is null) return false;
 
         cancellationToken.ThrowIfCancellationRequested();
-        await runtime.SubmitCommandAsync(command).ConfigureAwait(false);
-        return session.CommandRunning == true;
+        // T-584：返回值就是「写进去了没有」这个确定事实；不再是猜「命令还在跑」的那个惰性位。
+        return await runtime.SubmitCommandAsync(command).ConfigureAwait(false);
     }
 
     /// <summary>

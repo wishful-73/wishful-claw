@@ -53,7 +53,7 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     /// <summary>推 `terminal:created`（渲染层靠它先建 tab，与回包先到后到都能容忍）。</summary>
     /// <remarks>
     /// 这里用 `TerminalManager.ToRecord` 就会跨到 Modules 命名空间（反向依赖）；
-    /// 而建会话这一刻 `commandRunning` 本来就是 `null`（还没写任何命令），
+    /// 而建会话这一刻还没有任何命令被提交，字段本来就是空的，
     /// 所以直接拼记录，与两个 handler 的结果一字不差。
     /// </remarks>
     public Task EmitCreatedAsync()
@@ -86,8 +86,9 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         if (text.Length == 0) return;
 
         // T-573 刀 5：这里原本有一道「输出里出现我们写的锚点 ⇒ 命令结束」。
-        // 锚点已不再写进 shell（参数不进文本），判据改在输出流之外：
-        // 沉默窗口 + shell 存活，见 `TerminalManager.IsCommandRunning`。
+        // 锚点已不再写进 shell（参数不进文本）。
+        // T-584（2026-12-04）：原来下一句是「判据改在输出流之外：沉默窗口 + shell 存活」。
+        // 那套启发式现已整体退役 —— 它猜错了就是同一条命令跑两遍，再也不往回执里报。
         await EmitAsync(
             "terminal:output",
             new TerminalOutputEvent(_session.Id, text, chunk.Seq),
@@ -136,10 +137,6 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
             // 之后都没有命令在跑。而任何其他按键都意味着「用户把 tab 拿回去了」，标记要摘掉。
             // 与 TS 侧 `writeTerminalSession` 的 `session.interrupted = data.includes(INTERRUPT_CHAR)` 同口径。
             _session.Interrupted = data.Contains('\u0003');
-            
-            // T-568：Ctrl+C 之后那条命令确实不跑了 —— 直接落定，不必等锚点
-            // （被中断的命令很可能永远打不出锚点）。这正是 TS T-304 的 idle 分支所靠的信号。
-            if (_session.Interrupted) _session.CommandRunning = false;
             return true;
         }
         catch (Exception ex)
@@ -179,7 +176,8 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     /// </summary>
     /// <remarks>
     /// T-568：包锚点、记账都在这里 —— 建会话时的首跑与复用时的重敲走同一份，
-    /// 两条入口各写一份迟早会有一边忘了记 <c>CommandRunning</c>（那正是旧行为的形状）。
+    /// 两条入口各写一份迟早会有一边忘了记（那正是旧行为的形状）。
+    /// T-584：要记的不再是「命令还在跑」这种猜测，只有写入成功与否这个确定事实。
     /// </remarks>
     public async Task SubmitInitialCommandAsync(string command, TimeSpan initialWait, TimeSpan submitDelay)
     {
@@ -196,7 +194,7 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     }
 
     /// <summary>
-    /// 往 shell 里敲一条命令（就是命令原文，不加任何东西），并记下「它现在在跑」。
+    /// 往 shell 里敲一条命令（就是命令原文，不加任何东西），返回**这次写入是否成功**。
     /// </summary>
     /// <remarks>
     /// <para>
@@ -206,24 +204,20 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     /// 所以现在写下去的就是命令原文。
     /// </para>
     /// <para>
-    /// 完成判据因此移到输出流之外：<see cref="PtySession.LastOutputAt"/> 由泵线程刷新，
-    /// 它只用于回执里的 `commandRunning` 提示（启发式，见 <see cref="TerminalManager.CommandRunningOf"/>）；
-    /// 是否复用同一个 tab 由调用方显式给 `terminalId` 决定，不猜（T-573 刀 6）。
+    /// T-584（2026-12-04）：返回值是「写进去了没有」这个**确定的事实**，不再是
+    /// 「那条命令还在跑」的猜测。原来调用方读 <c>PtySession.CommandRunning</c> 那个惰性位
+    /// 当返回值 —— 它写下去就置 true、之后没人改回来，被当成「还在跑」报给模型，
+    /// 模型据此判定上一轮已结束、带着 <c>terminalId</c> 又写一次，同一条命令真的跑了两遍。
     /// </para>
     /// </remarks>
-    public async Task SubmitCommandAsync(string command)
+    public async Task<bool> SubmitCommandAsync(string command)
     {
         _session.LastWrittenLine = command;
         _session.Interrupted = false;
 
         var written = await WriteAsync(command + "\r", CancellationToken.None).ConfigureAwait(false);
 
-        // 写入失败（会话已经 dispose）不谎报「在跑」—— 否则下一次 start 会 attach 到一个死 tab。
-        _session.CommandRunning = written ? true : null;
-
-        // T-573 刀 5：完成判据改看「最后一次输出距今多久」，而刚敲下去的那一瞬还没有新输出。
-        // 不把这里刷成当下，刚提交的命令会立刻满足「已经静默很久」⇒ 被当成跑完了 ⇒ 复用分支重敲一遍。
-        if (written) _registry.Touch(_session.Id);
+        return written;
     }
 
     /// <summary>

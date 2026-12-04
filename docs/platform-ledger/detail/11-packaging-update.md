@@ -44,6 +44,15 @@
 - **开始菜单未到最后一层**：创建逻辑本身无条件，落点 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\WishfulWork\WishfulWork.lnk`（`tauri.conf.json` `installMode: currentUser` ⇒ 用户级），代码里没找到跳过分支。真机「找不到」要先 `Test-Path` 那条路径，区分「没建」还是「Win11 要展开所有应用」。
 - 本机无法复现 2.0.10 / 2.0.11：本机只装了 2.0.7（`D:\tools\WishfulWork`），旧 `.lnk` 也是那时建的。
 
+## 2026-12-04（t3-iter-15 收尾）：2.0.13 出包 + NSIS 模板化跨实现对账
+
+- 版本号六处同步到 `2.0.13`；`release/WishfulWork-2.0.13-x64-setup.exe` **15.99 MiB**（构建 781.9 s）。壳 15.10 MB / worker 21.58 MB / sidecar 10.60 MB / es 0.25 MB。未签名，不产 `latest.json`。
+- **T-547（P0）已结**：`installer.nsi` 从「51 条 `File /a` + 54 行写死 `D:\claw\wishful-work\…`」改成模板（渲染时注入），本次真 `--bundle` 后 `check-nsis-template` 报
+  「渲染清单一致：51 个资源文件、9 个目录」「与 tauri 渲染结果一致：**52 条 File**」—— **跨实现逐条对平**，不再只是“本机能建包”。
+  这一条的意义：以前换构建目录 / 换人 / CI 就是“打进旧文件但包里看不出来”，现在列表由 tauri 的渲染结果当基准。
+- `package-lock.json` 根条目跟着改成 `2.0.13`（t3-iter-13 记过的坑）。
+- 构建耗时观察：release 全量编译 10m05s（`clean-target` 收尾回收 1912.1 MB），`ci:checks` 在**出包后**跑才不假红（版本守卫要读前端产物）。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。

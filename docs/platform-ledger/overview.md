@@ -9,7 +9,7 @@
 |---|---|---|---|---|---|
 | 01 | 窗口轮廓与浮层（圆角/边框/阴影） | 壳 Rust | `overlay_window.rs:square_off`（DWM） | 已实现(Win) | [01](./detail/01-window-chrome.md) |
 | 02 | WebView2 宿主（注入/CDP/可见性/进程模型） | 壳 Rust | `pane/cdp.rs`、`boot_window.rs`、`minimize_freeze.rs` | 已实现(Win) | [02](./detail/02-webview-host.md) |
-| 03 | 常驻终端（PTY） | Node sidecar | `terminal.rs` 转发 → `node-pty`（ConPTY） | 可复用 | [03](./detail/03-terminal-pty.md) |
+| 03 | 常驻终端（PTY） | Node sidecar／壳（双轨） | `terminal.rs` 转发 → `node-pty`；或 worker `MiniPty`（in-box ConPTY） | 可复用（双轨） | [03](./detail/03-terminal-pty.md) |
 | 04 | 全局快捷键与低级键盘钩子 | 壳 Rust | `shortcut_hook.rs`（`WH_KEYBOARD_LL`）、`tauri-plugin-global-shortcut` | 门控待归位 | [04](./detail/04-shortcuts.md) |
 | 05 | 剪贴板与剪贴板历史面板 | 壳 Rust | `clipboard.rs`、`clipboard_window.rs`、`arboard` | 门控待归位 | [05](./detail/05-clipboard.md) |
 | 06 | 屏幕截图与输入注入 | 壳 Rust | `desktop/capture.rs`、`desktop/input.rs` | 已实现(Win) | [06](./detail/06-capture-input.md) |

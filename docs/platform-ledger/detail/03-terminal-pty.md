@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 |---|---|
-| 归属层 | Node sidecar（壳只转发） |
-| 状态 | `可复用` |
-| Windows 实现 | `src/tauri/src/terminal.rs`（整块透传）→ `src/host/terminal/terminal-handlers.ts` → `node-pty`（ConPTY） |
+| 归属层 | **双轨**：Node sidecar（旧，默认） / 壳 → `WishfulClaw.Worker`（新，可选） |
+| 状态 | `可复用`（旧） / `已实现(Win)`（新，双轨验中） |
+| Windows 实现 | 旧：`src/tauri/src/terminal.rs`（整块透传）→ `src/host/terminal/terminal-handlers.ts` → `node-pty`（ConPTY）；新（t3-iter-15）：`terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流 → worker 的 `TerminalModule` → MiniPty（in-box ConPTY，无额外原生 DLL） |
 | 依赖的 Windows 原语 | ConPTY（由 `node-pty` 承办）、`resources/sidecar/node_modules/node-pty/prebuilds/win32-x64/` |
 | 其它平台等价物 | `node-pty` 自带 `darwin-arm64` / `darwin-x64` / `linux-x64` prebuild，走 `forkpty`，**不需要改代码** |
 | 判据 | 目标平台 `npm run dev:full` 能 spawn 默认 shell、多行输出不乱码、`Ctrl+C` 只取消当前行不杀 shell、同一会话二次 `start` 复用同一 pty |
@@ -25,6 +25,24 @@
 
 - 需求：T-182（终端域整块转发）、T-304（退出码与二次 start 复用）、T-336 ~ T-346 / T-365（回显残渣清理）。**后一串不改 pty 本体** —— 清理全在 `stripSentinel`（纯字符串处理），换平台无需重做。
 - 本域与 09（内存观测）无耦合，可以独立搬。
+
+## t3-iter-15 追加：双轨（两条后端并存，2026-12-04）
+
+**结论：C# 侧能接，但它“更好”的点不是性能。** 探针量到的硬事实（`design/terminal-dual-track-probe.md`）：
+
+| 项 | 结果 |
+|---|---|
+| 敲键往返 | in-box ConPTY P50 **16.1 ms** vs node-pty **17.5 ms** —— 换库**不会**变快 |
+| AOT 增量 | 接线后壳 exe **19.19 → 19.59 MB**（0.40 MB），**零新增原生 DLL**（MiniPty 走 in-box） |
+| PSReadLine / 历史 / Ctrl+C | 与旧后端一致 |
+
+双轨形态：`settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`（`worker` / `sidecar`），
+环境变量 `WISHFUL_TERMINAL_BACKEND` 优先级最高；读一次就缓存（会话起在哪边就不能换边，UI 写「重启后生效」）。
+旧路径 `terminal-handlers.ts` / `terminal.rs` **一行未删**，切回 `sidecar` 行为不变。
+
+**下一轮（t3-iter-16）接手的第一件事**：刀 5「两条后端的 tab 都看得见、不串号」缺一个**不靠肉眼**的读法 ——
+老大 2026-12-04 14:09：「T-539 刀 5 这个观测不了一点」。平台层的启示：
+**“两套实现并存”这种能力，验收面必须先从日志 / 回执里读得出来**，否则双轨永远停在今日。
 
 ## t3-iter-8 追加：pty 的生命周期不只归终端（2026-11-18）
 

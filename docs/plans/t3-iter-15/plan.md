@@ -1,6 +1,6 @@
 # t3-iter-15 · 迭代计划
 
-> 状态：**🔧 推进中**（2026-12-02 16:55 开轮；**目标已定**，见 §一）
+> 状态：**🧾 收尾中**（2026-12-04 14:09 老大发话收尾）—— 目标 T-539 双轨已交付，刀 5 判据「观测不了」移交，见 §七
 > 目标：**T-539 常驻终端双轨** —— 旧的 node-pty 一行不删，C#（MiniPty）作为**第二条后端并存**，验证可用之后再谈弃旧
 
 ## 一、本轮目标
@@ -40,24 +40,24 @@
 | [T-547](./requirements/T-547.md) | `installer.nsi` 51 条 `File /a`、54 行写死 `D:\claw\…`：换构建目录就失败，最坏打进旧文件 | ✅ 已施工（2026-12-02 晚；等一次真 `--bundle` 做跨实现对账） |
 | [T-546](../t3-iter-14/requirements/T-546.md) | 干净机器装出来的 dsh 平台包落 `0.1.7-rc.2`：semver prerelease 规则，不是装错 | 📋 移交，修法待定 |
 
-### 2.2 承接：已落待真机验收（12 条）
+### 2.2 承接的 12 条：收尾结论（2026-12-04）
 
 > 判据在各自单据；人眼清单见 `docs/manual-verification/windows.md` **H 节**。
 
-| 编号 | 摘要 | 欠什么 |
+| 编号 | 摘要 | 收尾结论 |
 |---|---|---|
-| [T-544](../t3-iter-14/requirements/T-544.md) | 设置里选 pwsh 7，常驻终端仍是 5.1 | 真机：选 → 重启 → 看终端版本行 |
-| [T-545](../t3-iter-14/requirements/T-545.md) | 干净机器市场「已停止运行」+ 侧栏不让位 | 真机：装 → 点市场 |
-| [T-548](../t3-iter-14/requirements/T-548.md) | 移除「扩展 → 绘图」 | 人眼：侧栏 + `Ctrl+K` 各看一遍 |
-| [T-550](../t3-iter-14/requirements/T-550.md) | 「安装 Node」进度一闪又跳回「安装」 | 真机：点一次看进度是否持续 |
-| [T-551](../t3-iter-14/requirements/T-551.md) | 市场装完一直「正在加载插件目录」 | 真机（真凶并入 T-555） |
-| [T-552](../t3-iter-14/requirements/T-552.md) | 插件出口 4xx 成片落盘 | 真机：装市场 → 数日志行 |
-| [T-554](../t3-iter-14/requirements/T-554.md) | 运行时就位报 `os error 5`，不知卡哪个文件 | 真机：装运行时一次 |
-| [T-555](../t3-iter-14/requirements/T-555.md) | 市场加载中真凶：postinstall 的 PATH 里没 node | 真机：看 `dsh-host\node_modules` 里 `koffi` / `cordis` |
-| [T-556](../t3-iter-14/requirements/T-556.md) | 日志时间戳是 UTC | 真机：看时间戳 |
-| [T-557](../t3-iter-14/requirements/T-557.md) | 「仅错误」下 INFO 照样成片落盘 | 真机：切等级 → 重启 → 看 `logs/` |
-| [T-558](../t3-iter-14/requirements/T-558.md) | 运行时下载能静默挂半小时 | 真机：限网环境装一次 |
-| [T-559](../t3-iter-14/requirements/T-559.md) | 市场首开「加载中」4 分半（远端目录 267.1 s） | 人眼：安装页三处提示 |
+| [T-544](../t3-iter-14/requirements/T-544.md) | 设置里选 pwsh 7，常驻终端仍是 5.1 | ✅ **由 T-567 覆盖**：同一条解析链（壳侧注入 `WISHFUL_SHELL`），12-04 13:58 已验收 |
+| [T-545](../t3-iter-14/requirements/T-545.md) | 干净机器市场「已停止运行」+ 侧栏不让位 | ⏸ 移交 —— 那台机器 12-04 仍表现为 404 / 一直加载中，归入 T-551 / T-555 那条链 |
+| [T-548](../t3-iter-14/requirements/T-548.md) | 移除「扩展 → 绘图」 | ⏸ 移交 —— 代码已落（`b46bde4` / `677b139` / `833f9da`），人眼未过 |
+| [T-550](../t3-iter-14/requirements/T-550.md) | 「安装 Node」进度一闪又跳回「安装」 | ✅ **12-04 老大**：「这次进度显示正常了 没有一直跳回安装」 |
+| [T-551](../t3-iter-14/requirements/T-551.md) | 市场装完一直「正在加载插件目录」 | ⏸ 移交 —— 与 T-564 / T-580 合并（node 检索），见池单 |
+| [T-552](../t3-iter-14/requirements/T-552.md) | 插件出口 4xx 成片落盘 | ⏸ 移交 —— 需装市场后数日志行 |
+| [T-554](../t3-iter-14/requirements/T-554.md) | 运行时就位报 `os error 5`，不知卡哪个文件 | ⏸ 移交 —— 12-04 仍出现同一条拒绝访问 |
+| [T-555](../t3-iter-14/requirements/T-555.md) | 市场加载中真凶：postinstall 的 PATH 里没 node | ⏸ 移交 —— 并入 T-564 / T-580 |
+| [T-556](../t3-iter-14/requirements/T-556.md) | 日志时间戳是 UTC | ✅ **agent 自判**：`2026-12-04.log` 尾行 `14:07:40` 与本地时间一致，不再差 8 小时 |
+| [T-557](../t3-iter-14/requirements/T-557.md) | 「仅错误」下 INFO 照样成片落盘 | ⏸ 移交 —— dev 写 INFO 是**设计**（`apply_level_for_build` 强制 debug，拆出 T-586）；打包版分支待装机验 |
+| [T-558](../t3-iter-14/requirements/T-558.md) | 运行时下载能静默挂半小时 | ⏸ 移交 —— 需限网环境长跑 |
+| [T-559](../t3-iter-14/requirements/T-559.md) | 市场首开「加载中」4 分半 | ⏸ 移交 —— 安装页三处提示未装机看 |
 
 ### 2.3 技术欠账
 
@@ -114,7 +114,7 @@
 | 2 | **MiniPty 后端实例化**（in-box ConPTY，不引额外原生二进制）：会话表 / seq / 输出回放 / 哨兵解析 / 按发起方路由 | ⚙️ **2a ✅ 2026-12-02、2b ✅ 2026-12-02（含契约对齐）、2c ✅ 2026-12-03**（[`design/t539-blade2-pty-sessions.md`](design/t539-blade2-pty-sessions.md)）。2a = C# 会话表与 64 KB 字节环缓 + `tests/WishfulClaw.TerminalPtyRegistryRegressionTests`（现 73 断言），**不接线**；刻意没引 MiniPty（体积对账归 2b）。2b = 真 shell（MiniPty 1.7.1）+ 7 个 `terminal/*` 命令 + `terminal:created/output/exit` 反向帧 + 返回形状按 TS 逐条对齐，**仍然不接壳**（默认后端还是旧 node-pty，渲染层一行没改）。体积真接线后重跑：exe **19.19 → 19.59 MB**、非 pdb **21.07 → 21.47 MB**、零新增原生 DLL —— 0.40 MB 是 ConPTY 双轨的全部代价。**2c（12-03）**：壳侧 `terminal:*` 按 `WISHFUL_TERMINAL_BACKEND` 双后端分流（双轨期临时默认 worker，一行 env 回退），`adapt` 对齐的是 TS handler 形状而非 worker；C# 补 `terminal/start` / `terminal/stop` 两条反向（`CreateWithCommandAsync` 会等命令真的敲进 shell 再回 tail）；反向三条在 `reverse.rs` 读**同一个**判定。取证：底栏 xterm 在 dev 壳里画出 `PowerShell 7.7.0` 提示符、正向六条探针全绿、`ci:checks` 132/132。**2c 前置差异清单在 design §七**。关键一条 —— **不许让 sidecar 去连 worker**（会变四跳）；正确形状是 `渲染层 → 壳 → worker` |
 | 3 | ~~壳侧路由按后端分流~~：`terminal:*` 事件两种来源合成同一路，白名单 / `reverse.rs` / renderer 订阅三处对齐 | ✅ **2026-12-03 随 2c 一起落地** —— 正向在 `terminal.rs`、反向在 `reverse.rs`，两处调同一个 `terminal::backend()`；事件名白名单（`events.rs` ↔ `MESSAGEPACK_EVENT_CHANNELS`）未动，`terminal:created/output/exit` 本来就是同一批名字 |
 | 4 | **设置开关**：系统 → 实验，切后端（默认旧），切换后新 tab 走后端 | ✅ **2026-12-03 10:0x 已落**（叫「设置 → 系统 → 终端后端」，不在「实验」——这一页已经有两个运行时段落）：`settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`（`worker` / `sidecar`），壳侧 `terminal::backend(data_dir)` 读它，**env `WISHFUL_TERMINAL_BACKEND` 优先级最高**。读一次就缓存（会话一旦起在哪边就不能换边），所以 UI 写的是「重启后生效」。默认仍是 `worker`（老大 12-03 定的临时值），想改回 `sidecar` 只需改 `DEFAULT_TERMINAL_BACKEND` 一个常量 |
-| 5 | **双轨验收**（不是代码刀）：`terminal:list` 两边 tab 都看得见、不串号；PSReadLine / 中文 / 粘贴守卫 / `Ctrl+C` 逐项对砂 | 老大指定的「确定可用」的唯一判据 |
+| 5 | **双轨验收**（不是代码刀）：`terminal:list` 两边 tab 都看得见、不串号；PSReadLine / 中文 / 粘贴守卫 / `Ctrl+C` 逐项对砂 | ⏸ **未闭环（2026-12-04 14:09）**：老大「T-539 刀 5 这个观测不了一点」—— 缺可观测手段，移交 t3-iter-16 先定「怎么算看见」 |
 
 ## 四、待决策
 
@@ -126,9 +126,9 @@
 | 4 | t3-iter-14 的 `main`（本地 ahead 47）与 tag `work-clean-machine-20261202` 还没推上去 | 不推就一直差一截；**推送由老大发起（D-007）** |
 | 5 | ~~**本机找不到 `pwsh.exe`**（PATH / ProgramFiles\PowerShell\7 / WindowsApps 三处都没有），但老大 12-02 说装过 7 并选了~~ | ✅ **已解（2026-12-03）**：pwsh 7.7.0 落在**数据目录** `.wishful-work\runtime\pwsh\7.7.0\pwsh.exe`（T-527 壳托管那条路），所以三处系统位置都搜不到——它本来就不往系统里装。agent 的 shell 现在跑的就是 7.7.0 |
 | 6 | ~~刀 2c 的哨兵口径怎么定~~ | ✅ **12-03 agent 自定，老大可一行推翻**（方案见 `changelog.md` 同名条目）：**双轨期不写第三份正则，也不复用 shell** —— C# 的 `terminal/start` 一律新开终端并回 `reused:false`，`commandRunning` / `commandExitCode` 两个字段先不报；`read` 仍靠增量游标给真输出。代价：同一命令重复 start 会多开 tab（不复用），模型无法从「命令跑完没有」判断要不要再 read —— 但都是**多余一个 shell**，不是错数据。反对的代价对照写在条目里；不认可就设 `WISHFUL_TERMINAL_BACKEND=sidecar` 回到旧路 |
-| 7 | **T-563 微信扫码：字段语义已定死，真人扫码仍待老大** | 本机已闭环（真响应 → 抽真代码画码 → jsQR 解回落地页），但「微信扫开后能不能确认绑定」只有手机能验 |
+| 7 | ~~**T-563 微信扫码**~~ | ✅ **已结（2026-12-04 09:41 老大：「已经扇码确认过了」）** —— 画码与真响应均闭环 |
 | 8 | ~~**T-564 删不删 `resolve_node()` 第 4 顺位（吃系统 PATH）**~~ | **已入公共池**（todo 2026-12-04 14:0x）：本轮不拍，开工时与 T-580 一起定 |
-| 9 | **T-539 刀 4 的默认值**：双轨期默认 `worker`（老大 12-03 原话要能看到 C# 终端），设置页可切 `sidecar` | 要不要在双轨验收通过后改回 `sidecar` 作默认（plan 原文写的是「默认旧」），一句话就能改：`DEFAULT_TERMINAL_BACKEND` 那个常量 |
+| 9 | **T-539 刀 4 的默认值**：双轨期默认 `worker` | ⏸ **移交** —— 刀 5 未闭环，默认值不动（改回去的先决条件是「确定可用」，现在还谈不上） |
 | 10 | ~~**T-571 内存增长能不能接受**~~ | ✅ **已定（2026-12-03 15:05）**：不复制整份缓冲，只存写入时登记的原样字符串（≈ 十几 KB／会话）。原始字节缓冲仍是一份 |
 | 11 | ~~**T-571 本迭代做还是下迭代**~~ | ✅ **本迭代做**（老大 15:05：「根据开发工作流推进，本迭代处理」） |
 | 12 | ~~**T-573 用户数据里的 ESC 要不要保留**~~ | ❌ **已作废（老大 15:27）**：「用户数据里面的东西不用管，我们不需要做数据清洗」。不用问，不碰 |
@@ -151,6 +151,7 @@ t3-iter-14 收尾实测，本轮**不得低于**：
 
 | 项 | 命令 | 基线 |
 |---|---|---|
+| **本迭代收尾实测（2026-12-04 14:1x）** | `ci:checks` / `--csharp-only` / `check-version` | **132/132（208.5 s）、48/48、六处一致 2.0.12** |
 | 全量门禁 | `npm run ci:checks` | **132/132** exit 0（105.5 s） |
 | Rust 测试 | `npm run test:rust` | 全绿（t3-iter-14 单独跑为 625 条，24.5 s） |
 | C# 测试 | `npm test -- --csharp-only` | **48/48**（2026-12-02 20:1x 起；此前基线 43/46，3 条既有红已结清） |
@@ -168,3 +169,14 @@ t3-iter-14 收尾实测，本轮**不得低于**：
 | [T-564](../../requirements/T-564.md) | 启动链自己检索本机 node（探测 → 试跑 → 失败引导安装） | 与 T-580 合并施工 |
 | [T-579](../../requirements/T-579.md) | 时间轴详细两处调整（浮层收起 / 极简档折叠块 + 限高） | 独立 |
 | [T-580](../../requirements/T-580.md) | pwsh 优先用本机已装的那份 | 只做 pwsh 半边 |
+| [T-586](../../requirements/T-586.md) | dev 构建日志等级**不看设置页**（`apply_level_for_build` 强制 debug） | 先拍 A / B / C |
+
+**留在本迭代单据里、未闭环的（下一轮接手，当“已过”处理就是假账）**：
+
+| 单 | 现在到哪 | 下一轮第一件事 |
+|---|---|---|
+| T-539 | 双轨已交付（刀 0–4），刀 5 观测不了 | 先给「两条后端都看得见」一个**不靠肉眼**的读法（例如 `terminal:list` 回执里带后端名），再谈验收 |
+| T-560 | 安装器灰边取证完成 | 拿那台机器的 `installer-frame-probe.ps1` 输出，或装一次 |
+| T-575 | `not found` 取证已落 | 等现场；复发时按单据三条判据定案 |
+| T-547 | NSIS 模板化已落 | 本次收尾出包后做跨实现对账，对平即结 |
+| 承接 12 条里的 9 条 | T-545 / T-548 / T-551 / T-552 / T-554 / T-555 / T-557 / T-558 / T-559 | 逐条看 §2.2「收尾结论」列，别重新考古 |

@@ -108,6 +108,8 @@ public class FrameProbe {
   // that differ only in the type behind [ref].
   [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
   public static extern int DwmGetWindowAttributeDword(IntPtr h, int attr, out int value, int size);
+  // 6f: attribute 34 is write-only, so the SET path is the only way to talk to it.
+  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
   public delegate bool EnumProc(IntPtr h, IntPtr lp);
 
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -706,6 +708,174 @@ try {
   [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
   Start-Sleep -Milliseconds 200
   SampleEdges 're-enabled                 '
+
+  # ---- 6f. forced-ring A/B (T-560 section 10) --------------------------------
+  # The 18:56 A/B (ab-a-default / ab-b-none / ab-c-default-again.png) proved the
+  # ring IS DWM's own window border: attribute 34 = DEFAULT paints it, COLOR_NONE
+  # erases it, DEFAULT brings it straight back. What the packaged DLL still has to
+  # prove is narrower: the subclass re-asserts COLOR_NONE at the moment DWM
+  # repaints the frame (an activation change). So force the ring into existence,
+  # then let the window's own WM_NCACTIVATE handler answer:
+  #   [f1] 34 = DEFAULT, no message sent     -> ring MUST show (mechanism alive)
+  #   [f2] 34 = DEFAULT + NCACTIVATE(FALSE)  -> handler re-asserts NONE -> ring gone
+  #   [f3] 34 = DEFAULT + NCACTIVATE(TRUE)   -> same on the winning side
+  # If [f2]/[f3] still show the ring, the DLL inside this setup.exe has no fix.
+  Emit ''
+  Emit '[6f] forced-ring A/B: set 34 = DEFAULT, then let WM_NCACTIVATE answer'
+  $forceDefault = [FrameProbe]::DWMWA_COLOR_DEFAULT
+  $hrForce = [FrameProbe]::DwmSetWindowAttribute($hwnd, [FrameProbe]::DWMWA_BORDER_COLOR, [ref]$forceDefault, 4)
+  if ($hrForce -ne 0) {
+    Emit ('  set 34 = DEFAULT failed (hr=0x{0:X8}) -- this window cannot be forced; section SKIPPED.' -f $hrForce)
+  } else {
+    Emit '  set 34 = DEFAULT : S_OK (window is now in the ring-painting state)'
+    function RingCount([System.Drawing.Bitmap]$b) {
+      $mx = [int]($winW / 2); $my = [int]($winH / 2)
+      $bad = 0
+      $detail = @()
+      foreach ($e in @(
+          [pscustomobject]@{ Name = 'left  '; WalkX = $true;  Fixed = ($pad + $my); Start = $pad;               Step = 1 },
+          [pscustomobject]@{ Name = 'right '; WalkX = $true;  Fixed = ($pad + $my); Start = ($pad + $winW - 1); Step = -1 },
+          [pscustomobject]@{ Name = 'top   '; WalkX = $false; Fixed = ($pad + $mx); Start = $pad;               Step = 1 },
+          [pscustomobject]@{ Name = 'bottom'; WalkX = $false; Fixed = ($pad + $mx); Start = ($pad + $winH - 1); Step = -1 })) {
+        $colors = @()
+        for ($i = 0; $i -lt 3; $i++) {
+          $pos = $e.Start + $i * $e.Step
+          $c = if ($e.WalkX) { $b.GetPixel($pos, $e.Fixed) } else { $b.GetPixel($e.Fixed, $pos) }
+          $colors += (Hex $c)
+          if ($c.ToArgb() -ne $white) { $bad++ }
+        }
+        $detail += ("{0}={1}" -f $e.Name, ($colors -join '/'))
+      }
+      return [pscustomobject]@{ Bad = $bad; Detail = ($detail -join '  ') }
+    }
+    function ForcedShot([string]$tag, [string]$pngName) {
+      $fPath = Join-Path $OutDir ($pngName + '-' + $stamp + '.png')
+      $fs = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      $fg2 = [System.Drawing.Graphics]::FromImage($fs)
+      $fg2.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+      $fg2.Dispose()
+      $fs.Save($fPath, [System.Drawing.Imaging.ImageFormat]::Png)
+      $ring = RingCount $fs
+      Emit ('  [{0}] non-white of 12 inner-edge px: {1}   {2}' -f $tag, $ring.Bad, $ring.Detail)
+      Emit ('  png : ' + $fPath)
+      foreach ($x in @(
+          (CrossBoundary $fs 'left  ' $true $midSY $pad 6),
+          (CrossBoundary $fs 'right ' $true $midSY ($pad + $winW - 1) 6),
+          (CrossBoundary $fs 'top   ' $false $midSX $pad 6),
+          (CrossBoundary $fs 'bottom' $false $midSX ($pad + $winH - 1) 6))) {
+        Emit ('    {0} : {1}' -f $x.Name, $x.Colors)
+      }
+      $fs.Dispose()
+    }
+    # Topmost so the compositor shot is of the installer; SWP_NOACTIVATE on purpose --
+    # becoming active would itself fire the handler this section is trying to test.
+    [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+    Start-Sleep -Milliseconds 300
+    ForcedShot 'f1 DEFAULT          ' 'forced-default'
+    [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 300
+    ForcedShot 'f2 DEFAULT+NCFALSE  ' 'forced-ncfalse'
+    [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 300
+    ForcedShot 'f3 DEFAULT+NCTRUE   ' 'forced-nctrue'
+    # Leave the window the way the fix wants it, and drop the topmost flag.
+    $restoreNone = [FrameProbe]::DWMWA_COLOR_NONE
+    [FrameProbe]::DwmSetWindowAttribute($hwnd, [FrameProbe]::DWMWA_BORDER_COLOR, [ref]$restoreNone, 4) | Out-Null
+    [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+    Emit '  (f1 grey + f2/f3 white = the packaged DLL re-asserts COLOR_NONE on activation'
+    Emit '   changes, i.e. the fix IS in this setup.exe. f2/f3 still grey = it is NOT.)'
+  }
+
+  # ---- 6g. does the re-activation band persist? ------------------------------
+  # f3 (NCACTIVATE(TRUE) running the default handler) showed a #F0F0F0 band from
+  # 2px inward on all four edges. #F0F0F0 is COLOR_3DFACE -- the dialog class
+  # background -- and "uniform light grey, a few px wide" is the user's own
+  # wording for the original report. Before touching anything: is that band a
+  # one-frame repaint artifact or does it STICK (which would make every
+  # re-activation leave the ring the user sees)? Sample the window's own
+  # rendering (PrintWindow) and the compositor layer (screen) separately, over
+  # time, with and without attribute 34 forced to DEFAULT.
+  Emit ''
+  Emit '[6g] re-activation band: does the f3 grey persist?'
+  function EdgeRun12([System.Drawing.Bitmap]$b, [int]$o) {
+    # $o = offset of the window origin inside the bitmap: 0 for PrintWindow,
+    # $pad for a padded screen shot. Walks the first 12 inward pixels per edge.
+    $mx = [int]($winW / 2); $my = [int]($winH / 2)
+    $bad = 0
+    $detail = @()
+    foreach ($e in @(
+        [pscustomobject]@{ Name = 'left  '; WalkX = $true;  Fixed = ($o + $my); Start = $o;               Step = 1 },
+        [pscustomobject]@{ Name = 'right '; WalkX = $true;  Fixed = ($o + $my); Start = ($o + $winW - 1); Step = -1 },
+        [pscustomobject]@{ Name = 'top   '; WalkX = $false; Fixed = ($o + $mx); Start = $o;               Step = 1 },
+        [pscustomobject]@{ Name = 'bottom'; WalkX = $false; Fixed = ($o + $mx); Start = ($o + $winH - 1); Step = -1 })) {
+      $colors = @()
+      for ($i = 0; $i -lt 12; $i++) {
+        $pos = $e.Start + $i * $e.Step
+        $c = if ($e.WalkX) { $b.GetPixel($pos, $e.Fixed) } else { $b.GetPixel($e.Fixed, $pos) }
+        $colors += (Hex $c)
+        if ($c.ToArgb() -ne $white) { $bad++ }
+      }
+      $detail += ("{0}={1}" -f $e.Name, ($colors -join '/'))
+    }
+    return [pscustomobject]@{ Bad = $bad; Detail = ($detail -join '  ') }
+  }
+  function DualSample([string]$tag) {
+    $wb = New-Object System.Drawing.Bitmap($winW, $winH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $wg = [System.Drawing.Graphics]::FromImage($wb)
+    $wh = $wg.GetHdc()
+    $wok = [FrameProbe]::PrintWindow($hwnd, $wh, 2)
+    $wg.ReleaseHdc($wh)
+    $wg.Dispose()
+    if ($wok) {
+      $wr = EdgeRun12 $wb 0
+      Emit ('  [{0}] window : non-white of 48 inner px: {1}   {2}' -f $tag, $wr.Bad, $wr.Detail)
+    } else {
+      Emit ('  [{0}] window : PrintWindow failed' -f $tag)
+    }
+    $wb.Dispose()
+    $sb2 = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $sg3 = [System.Drawing.Graphics]::FromImage($sb2)
+    $sg3.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+    $sg3.Dispose()
+    $sr = EdgeRun12 $sb2 $pad
+    Emit ('  [{0}] screen : non-white of 48 inner px: {1}   {2}' -f $tag, $sr.Bad, $sr.Detail)
+    $sb2.Dispose()
+  }
+  # Keep the window visually on top WITHOUT activating it while sampling.
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+  Start-Sleep -Milliseconds 250
+  DualSample 'g0 before           '
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 300
+  DualSample 'g1 NCTRUE +300ms    '
+  Start-Sleep -Milliseconds 700
+  DualSample 'g2 NCTRUE +1000ms   '
+  Start-Sleep -Milliseconds 1500
+  DualSample 'g3 NCTRUE +2500ms   '
+  # A REAL activation for comparison: this is what the user actually does.
+  [FrameProbe]::ForceForeground($hwnd) | Out-Null
+  Start-Sleep -Milliseconds 500
+  DualSample 'g4 real active      '
+  $other2 = [FrameProbe]::FirstVisibleOther($hwnd, 200)
+  if ($other2 -ne [IntPtr]::Zero) {
+    [FrameProbe]::ForceForeground($other2) | Out-Null
+    Start-Sleep -Milliseconds 500
+    DualSample 'g5 real inactive    '
+  }
+  # Replicate f3 exactly -- 34 = DEFAULT at the time of NCACTIVATE(TRUE) -- and
+  # watch whether the band sticks or gets repainted away.
+  $forceDefault2 = [FrameProbe]::DWMWA_COLOR_DEFAULT
+  [FrameProbe]::DwmSetWindowAttribute($hwnd, [FrameProbe]::DWMWA_BORDER_COLOR, [ref]$forceDefault2, 4) | Out-Null
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 300
+  DualSample 'g6 DEFAULT+NCTRUE   '
+  Start-Sleep -Milliseconds 1200
+  DualSample 'g7 +1500ms after    '
+  $restoreNone2 = [FrameProbe]::DWMWA_COLOR_NONE
+  [FrameProbe]::DwmSetWindowAttribute($hwnd, [FrameProbe]::DWMWA_BORDER_COLOR, [ref]$restoreNone2, 4) | Out-Null
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+  Emit '  (g1-g3 answer "does the message-level band stick"; g4/g5 answer "does a real'
+  Emit '   activation leave anything"; g6/g7 replay the f3 observation over time.)'
 
   if ($KeepOpen) {
     Emit ''

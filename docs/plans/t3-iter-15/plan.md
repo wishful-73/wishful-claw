@@ -98,6 +98,7 @@
 | [T-575](requirements/T-575.md) | **终端会话中途 not found + worker 重启**（`term-0c53d431`，12-03 17:41） | 🔧 **取证已落（12-04 08:5x），待下一次现场定案**。不猜修：not found 时记「失效 id + 出错命令 + 本进程启动指纹 + 当前账本清单」，三条成因各有一个判据；worker 启动落一行指纹（时刻 + PID）。`read`/`start`/`input` 三处都记（只记 read 会漏掉「写不进去」那种现场）。拆出 `TerminalModule.Helpers.cs` 顶住 500 行门禁。反证已做（去掉指纹即红） |
 | [T-576](requirements/T-576.md) | **免费对话窗顶部不要图标与「免费对话」标题**（老大 12-03 17:59：「顶部的图标和免费对话这个标题不要」） | 🔧 **代码 + 门禁已完成（12-03 18:5x）**。那一条是**系统标题栏**（本窗建窗时没有 `decorations(false)`，与主窗/剪贴板窗不同），改法：无边框 + 站点 tab 条当拖动条 + 窗口控制通道改成「作用于调用者窗口」（原写死 `get_window("main")`）。`typecheck` / `cargo check` / `ci:checks` 130÷130 全过。剩：本机开 dev 看窗口观感（人眼 5 项） |
 | [T-578](requirements/T-578.md) | **内置浏览器「前往」「刷新」点了没反应** —— 壳侧 `<webview>` polyfill 缺 `reloadIgnoringCache` | ✅ **通道级已验（12-03 19:0x）**：新增 `pane:reload-ignoring-cache`（CDP 禁缓存→reload→恢复）+ shim 方法，并补「声明 vs 实现」对账套件与 `scripts/probes/probe-reload-ignoring-cache.mjs`（数 `did-start-loading` 增量，带 `--counterproof` 反证）。`ci:checks` **131/131**。剩：老大点一次刷新 / 同址回车看 loading 条走一遍 |
+| [T-579](requirements/T-579.md) | **时间轴详细两处调整**：①右上角浮层选了档位后自动收起（找不到入口）；②极简档要「默认收起的折叠块 + 顶部统计 + 内部执行详细 + 限高」 | ⏸ **已登记，下迭代（t3-iter-16）处理** —— 老大 12-04 08:43 明确「只登记需求 下个迭代处理」。②根因已定位（`text` 档是 `line` 形态，压根没有折叠块）；①现象待复现定案（「浮层收起」vs「右栏 Timeline 面板收起」两种读法，见单据 §1.1） |
 
 > **T-572 已撤销**（老大 15:2x：「本身并发开两个没毛病啊」）。
 > 并发两条同命令各开一个 tab 是**合理行为**，不是竞态缺陷 —— 我当时把「单飞」当成了预期，

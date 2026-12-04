@@ -97,6 +97,7 @@ public class FrameProbe {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
   [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr region, uint flags);
+  [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr h, bool enable);
   [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lp);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
@@ -670,6 +671,41 @@ try {
   SampleEdges 'NCACTIVATE(TRUE) restored  '
   Emit '  (A grey/non-white row only in the FALSE samples = the default handler is the painter,'
   Emit '   i.e. candidate A; all rows white = the message path is not the source on this build.)'
+
+  # ---- 6e. disabled (modal) sample ------------------------------------------
+  # The report is "点「立即安装」后会弹窗": that popup is a MODAL owned by the installer, and
+  # Windows DISABLES the owner for as long as it is up. Every sample above ran with the window
+  # still enabled, so this state had never been measured -- and it is exactly the state the
+  # welcome page is left in after the user comes back from that popup.
+  Emit ''
+  Emit '[6e] disabled (modal) sample: EnableWindow(FALSE) + deactivate, then measure'
+  $wasEnabled = [FrameProbe]::EnableWindow($hwnd, $false)
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 300
+  Emit ('  EnableWindow(FALSE) returned ' + $wasEnabled)
+  SampleEdges 'disabled + inactive        '
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+  Start-Sleep -Milliseconds 250
+  $dPath = Join-Path $OutDir ('disabled-' + $stamp + '.png')
+  $ds = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $dg = [System.Drawing.Graphics]::FromImage($ds)
+  $dg.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+  $dg.Dispose()
+  $ds.Save($dPath, [System.Drawing.Imaging.ImageFormat]::Png)
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+  Emit ('  png : ' + $dPath)
+  $dCross = @(
+    (CrossBoundary $ds 'left  ' $true $midSY $pad 6),
+    (CrossBoundary $ds 'right ' $true $midSY ($pad + $winW - 1) 6),
+    (CrossBoundary $ds 'top   ' $false $midSX $pad 6),
+    (CrossBoundary $ds 'bottom' $false $midSX ($pad + $winH - 1) 6)
+  )
+  foreach ($x in $dCross) { Emit ('  {0} : {1}' -f $x.Name, $x.Colors) }
+  $ds.Dispose()
+  [FrameProbe]::EnableWindow($hwnd, $true) | Out-Null
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 200
+  SampleEdges 're-enabled                 '
 
   if ($KeepOpen) {
     Emit ''

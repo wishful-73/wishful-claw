@@ -117,6 +117,21 @@ export function classify(status) {
   return 'unknown'
 }
 
+/** T-582：状态行里显式写「验：agent」或「验：老大」，用来分派。
+ *
+ * 为什么不猜：一条「待验收」到底该谁去点，只有写单的人知道。
+ * 猜错一次的代价是「我能跑的命令探针挂在老大桌上一天」（T-561 现场）。
+ * 所以没写就进 `unknown`，**不静默当成人眼验收**。 */
+const VERIFY_AGENT = /验\s*[：:]\s*(agent|机器|探针|自动|自己跑)/i
+const VERIFY_BOSS = /验\s*[：:]\s*(老大|人眼|用户|人工)/
+
+export function pickVerifyBy(status) {
+  if (!status) return 'unknown'
+  if (VERIFY_AGENT.test(status)) return 'agent'
+  if (VERIFY_BOSS.test(status)) return 'boss'
+  return 'unknown'
+}
+
 /** 一条需求单的索引项。 */
 function parseDoc(path, iteration, iterationClosed, inPool = false) {
   const head = readHead(path)
@@ -132,6 +147,8 @@ function parseDoc(path, iteration, iterationClosed, inPool = false) {
     title: pickTitle(head, name),
     status,
     kind: classify(status),
+    /** T-582：这一条该谁验（agent / boss / unknown），只认状态行里显式写的。 */
+    verifyBy: pickVerifyBy(status),
     /** 未排进任何迭代（公共池 / 独立登记） */
     inPool,
     /** 所属迭代已收口 —— 状态不明的单子不该再占用「未结」的视线 */
@@ -235,6 +252,10 @@ function render(docs) {
    */
   const waiting = liveInIter.filter((d) => d.kind === 'waiting' && !d.archived)
   const waitingArchived = liveInIter.filter((d) => d.kind === 'waiting' && d.archived)
+  /** T-582：待验收再按「谁验得了」分三档 —— agent 能跑的不上老大桌子。 */
+  const verifyAgent = waiting.filter((d) => d.verifyBy === 'agent')
+  const verifyBoss = waiting.filter((d) => d.verifyBy === 'boss')
+  const verifyUnmarked = waiting.filter((d) => d.verifyBy === 'unknown')
   const open = liveInIter.filter((d) => d.kind === 'open')
   /** 需确认只列未收口迭代的：已收口迭代里写不清的旧单按「大体已完成」对待，
    *  否则 100+ 条历史噪声会把真正需要补状态的那几条淹了。 */
@@ -259,6 +280,9 @@ function render(docs) {
   out.push(`| **需求总数** | **${docs.length}** |`)
   out.push(`| ✅ 已结（含不做） | ${archive.length} |`)
   out.push(`| **⏳ 待验收 / 待拍板** | **${waiting.length}** |`)
+  out.push(`| — 其中 🧪 agent 自己能跑 | ${verifyAgent.length} |`)
+  out.push(`| — 其中 👤 要老大看 / 拍板 | ${verifyBoss.length} |`)
+  out.push(`| — 其中 ❓ 没标「谁验」 | ${verifyUnmarked.length} |`)
   out.push(`| **📋 未开工（已排进迭代）** | **${open.length}** |`)
   out.push(`| **🗂 公共池（还没排进迭代）** | **${poolLive.length}** |`)
   out.push(`| ❓ 状态行写不清（仅未收口迭代） | ${unknown.length} |`)
@@ -286,19 +310,8 @@ function render(docs) {
   out.push('> ② **已收口迭代里写着「待验收」的不列** —— 收口即过账（老大 12-04 10:02 定）。')
   out.push('> 「未开工」不受例外 ② 影响：真没做的就是欠账，收不收口都得接着挂。')
   out.push('')
-  const sections = [
-    ['waiting', '⏳ 待验收 / 待拍板', waiting],
-    ['open', '📋 未开工', open],
-    ['unknown', '❓ 需人工确认（状态行认不出来，仅限未收口迭代）', unknown]
-  ]
-  sections.forEach(([, label, list], i) => {
-    out.push(`### 2.${i + 1} ${label}（${list.length}）`)
-    out.push('')
-    if (list.length === 0) {
-      out.push('_无_')
-      out.push('')
-      return
-    }
+  /** 单号 | 迭代 | 标题 | 状态 那四列，待验收与未开工共用。 */
+  const pushRows = (list) => {
     out.push('| 单号 | 迭代 | 标题 | 状态 |')
     out.push('|---|---|---|---|')
     for (const d of list) {
@@ -307,6 +320,42 @@ function render(docs) {
       )
     }
     out.push('')
+  }
+
+  // 2.1 待验收 —— **先按「谁验得了」分开**（T-582）
+  out.push(`### 2.1 ⏳ 待验收 / 待拍板（${waiting.length}）`)
+  out.push('')
+  out.push('> 这一栏按「谁验得了」分开：`🧪 agent` 是**我自己能跑的命令**，不该挂在老大桌上；')
+  out.push('> 状态行里没写「验：agent」或「验：老大」的进「未标明」，**不静默当成人眼验收**。')
+  out.push('')
+  for (const [label, list] of [
+    ['🧪 agent 自己跑', verifyAgent],
+    ['👤 老大要看 / 拍板', verifyBoss],
+    ['❓ 未标明（在状态行补一句「验：agent」或「验：老大」）', verifyUnmarked]
+  ]) {
+    out.push(`#### ${label}（${list.length}）`)
+    out.push('')
+    if (list.length === 0) {
+      out.push('_无_')
+      out.push('')
+      continue
+    }
+    pushRows(list)
+  }
+
+  const sections = [
+    ['📋 未开工', open],
+    ['❓ 需人工确认（状态行认不出来，仅限未收口迭代）', unknown]
+  ]
+  sections.forEach(([label, list], i) => {
+    out.push(`### 2.${i + 2} ${label}（${list.length}）`)
+    out.push('')
+    if (list.length === 0) {
+      out.push('_无_')
+      out.push('')
+      return
+    }
+    pushRows(list)
   })
 
   // ── 三、公共池 ──
@@ -366,29 +415,34 @@ function render(docs) {
   out.push('| 状态 | 单据前 12 行里第一条 `状态：`；没找到则看「登记：」同行有没有状态标；再看标题括号 |')
   out.push('| 迭代是否收口 | 该轮 `plan.md` 前 8 行状态行 |')
   out.push('| 归类 | 先看有没有「待…」⇒ 待验收；再看 `不做/已并入/已结案` ⇒ 终态；再看 `已登记/📋/未开工` ⇒ 未开工；最后才看 `✅/已实施/已完成` ⇒ 已完成；都没命中 ⇒ 需人工确认 |')
+  out.push('| 谁验 | 状态行里的 `验：agent` / `验：老大`（T-582）。都没写 ⇒ 未标明。不讲证据只写「待真机验收」的，一律算未标明 |')
   out.push('')
   out.push('> 归类顺序为什么这样：「✅ 已实施…待真机验收」事实上还挂着一件事，')
   out.push('> 归成「已完成」等于把这份欠账从总览里抹掉了。')
   out.push('')
-  return { content: out.join('\n'), stats: { total: docs.length, archive: archive.length, waiting: waiting.length, waitingArchived: waitingArchived.length, open: open.length, pool: poolLive.length, unknown: unknown.length, unknownArchived } }
+  return { content: out.join('\n'), stats: { total: docs.length, archive: archive.length, waiting: waiting.length, waitingArchived: waitingArchived.length, open: open.length, pool: poolLive.length, unknown: unknown.length, unknownArchived, verifyAgent: verifyAgent.length, verifyBoss: verifyBoss.length, verifyUnmarked: verifyUnmarked.length } }
 }
 
 // ─────────────────────────── 入口 ───────────────────────────
-
-const docs = collect()
-const { content, stats } = render(docs)
-if (process.argv.includes('--check')) {
-  const current = existsSync(OUT_FILE) ? readFileSync(OUT_FILE, 'utf8') : ''
-  if (current !== content) {
-    console.error('docs/REQUIREMENTS.md 已过期：请运行 npm run docs:index')
-    process.exit(1)
+//
+// 用 `import.meta.main` 守住：T-582 的回归测试要 import 上面的纯函数
+// （`classify` / `pickVerifyBy`），不能被「导入即重写 REQUIREMENTS.md」坑到。
+if (import.meta.main) {
+  const docs = collect()
+  const { content, stats } = render(docs)
+  if (process.argv.includes('--check')) {
+    const current = existsSync(OUT_FILE) ? readFileSync(OUT_FILE, 'utf8') : ''
+    if (current !== content) {
+      console.error('docs/REQUIREMENTS.md 已过期：请运行 npm run docs:index')
+      process.exit(1)
+    }
+    console.log(`需求总览已是最新（${docs.length} 份需求单）`)
+    process.exit(0)
   }
-  console.log(`需求总览已是最新（${docs.length} 份需求单）`)
-  process.exit(0)
-}
 
-writeFileSync(OUT_FILE, content, 'utf8')
-console.log(`已生成 docs/REQUIREMENTS.md —— ${docs.length} 份需求单`)
-// 这五行要与总览第一节**逐字对得上**，否则日志就会骗人（待验收曾报 76、实际只列 15）。
-console.log(`  已结 ${stats.archive} · 待验收 ${stats.waiting} · 未开工 ${stats.open} · 公共池 ${stats.pool} · 需确认 ${stats.unknown}`)
-console.log(`  （另有已收口迭代里待验收 ${stats.waitingArchived} + 状态写不清 ${stats.unknownArchived}，不列清单）`)
+  writeFileSync(OUT_FILE, content, 'utf8')
+  console.log(`已生成 docs/REQUIREMENTS.md —— ${docs.length} 份需求单`)
+  // 这五行要与总览第一节**逐字对得上**，否则日志就会骗人（待验收曾报 76、实际只列 15）。
+  console.log(`  已结 ${stats.archive} · 待验收 ${stats.waiting}（🧪 agent ${stats.verifyAgent} / 👤 老大 ${stats.verifyBoss} / ❓ 未标 ${stats.verifyUnmarked}） · 未开工 ${stats.open} · 公共池 ${stats.pool} · 需确认 ${stats.unknown}`)
+  console.log(`  （另有已收口迭代里待验收 ${stats.waitingArchived} + 状态写不清 ${stats.unknownArchived}，不列清单）`)
+}

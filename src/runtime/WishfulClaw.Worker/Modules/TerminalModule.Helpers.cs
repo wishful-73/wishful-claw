@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WishfulClaw.Contracts;
+using WishfulClaw.Worker.Terminal;
 
 namespace WishfulClaw.Worker.Modules;
 

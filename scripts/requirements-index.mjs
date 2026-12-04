@@ -222,7 +222,19 @@ function render(docs) {
   const count = (list, kind) => list.filter((d) => d.kind === kind).length
   /** 待办三栏**不含公共池**：池子是单独一类，否则同一条单会被数两次。 */
   const liveInIter = live.filter((d) => !d.inPool)
-  const waiting = liveInIter.filter((d) => d.kind === 'waiting')
+  /** 2026-12-04 10:02 老大定口径：**已收口迭代里的「待验收」= 已过账**，不再列清单。
+   *
+   * 理由（老大原话）：「这些东西已经进行迭代收尾的东西，拿出来再讲个啥」。
+   * 一轮迭代收口时，它里面「已实施、待真机验收」的单是**当场就已经点过头的**，
+   * 收口后又按今天的眼光逐条重验一遍，等于把去年的活拾回来重做，而且验的人也记不得当时细节。
+   *
+   * **但只对「待验收」例外，不对「未开工」例外**：未开工是「真没做」，无论那轮收没收口
+   * 都是欠账（t3-iter-11 收口把 T-496/T-510 藏进历史的教训）。两类欠账性质不同：
+   *   待验收 = 做完了、只差一句点头 → 收口即点头；
+   *   未开工 = 压根没动 → 收口也得接着挂着。
+   */
+  const waiting = liveInIter.filter((d) => d.kind === 'waiting' && !d.archived)
+  const waitingArchived = liveInIter.filter((d) => d.kind === 'waiting' && d.archived)
   const open = liveInIter.filter((d) => d.kind === 'open')
   /** 需确认只列未收口迭代的：已收口迭代里写不清的旧单按「大体已完成」对待，
    *  否则 100+ 条历史噪声会把真正需要补状态的那几条淹了。 */
@@ -251,12 +263,13 @@ function render(docs) {
   out.push(`| **🗂 公共池（还没排进迭代）** | **${poolLive.length}** |`)
   out.push(`| ❓ 状态行写不清（仅未收口迭代） | ${unknown.length} |`)
   out.push(`| — 另有已收口迭代里的旧单 | ${unknownArchived} |`)
+  out.push(`| — 另有已收口迭代里写着待验收（**收口即过账**，不列清单） | ${waitingArchived.length} |`)
   out.push('')
   const residual = unknown.length + unknownArchived
-  const sum = archive.length + poolLive.length + waiting.length + open.length + residual
+  const sum = archive.length + poolLive.length + waiting.length + open.length + residual + waitingArchived.length
   if (sum !== docs.length) {
     // 账算不平就不要静静输出一个假总数 —— 直接让生成失败，人来修。
-    throw new Error(`需求计数不自洽：已结 ${archive.length} + 公共池 ${poolLive.length} + 待验收 ${waiting.length} + 未开工 ${open.length} + 待确认 ${residual} = ${sum} ≠ 总数 ${docs.length}`)
+    throw new Error(`需求计数不自洽：已结 ${archive.length} + 公共池 ${poolLive.length} + 待验收 ${waiting.length} + 未开工 ${open.length} + 待确认 ${residual} + 已收口迭代里待验收 ${waitingArchived.length} = ${sum} ≠ 总数 ${docs.length}`)
   }
   out.push(
     `迭代：共 ${iterNames.length} 个，**进行中 ${iterCount(false)}** / 已收口 ${iterCount(true)}。`
@@ -269,7 +282,9 @@ function render(docs) {
   out.push('## 二、待办清单')
   out.push('')
   out.push('> 全仓范围：不管单在哪个迭代，只要状态行还写着「未完成」就列在这里。')
-  out.push('> 还没排进任何迭代的**不在本节**，它们在第三节的公共池里。')
+  out.push('> 两个例外：① 还没排进任何迭代的**不在本节**，它们在第三节的公共池里；')
+  out.push('> ② **已收口迭代里写着「待验收」的不列** —— 收口即过账（老大 12-04 10:02 定）。')
+  out.push('> 「未开工」不受例外 ② 影响：真没做的就是欠账，收不收口都得接着挂。')
   out.push('')
   const sections = [
     ['waiting', '⏳ 待验收 / 待拍板', waiting],
@@ -355,14 +370,13 @@ function render(docs) {
   out.push('> 归类顺序为什么这样：「✅ 已实施…待真机验收」事实上还挂着一件事，')
   out.push('> 归成「已完成」等于把这份欠账从总览里抹掉了。')
   out.push('')
-  return out.join('\n')
+  return { content: out.join('\n'), stats: { total: docs.length, archive: archive.length, waiting: waiting.length, waitingArchived: waitingArchived.length, open: open.length, pool: poolLive.length, unknown: unknown.length, unknownArchived } }
 }
 
 // ─────────────────────────── 入口 ───────────────────────────
 
 const docs = collect()
-const content = render(docs)
-
+const { content, stats } = render(docs)
 if (process.argv.includes('--check')) {
   const current = existsSync(OUT_FILE) ? readFileSync(OUT_FILE, 'utf8') : ''
   if (current !== content) {
@@ -375,5 +389,6 @@ if (process.argv.includes('--check')) {
 
 writeFileSync(OUT_FILE, content, 'utf8')
 console.log(`已生成 docs/REQUIREMENTS.md —— ${docs.length} 份需求单`)
-const k = (kind) => docs.filter((d) => d.kind === kind).length
-console.log(`  已完成 ${k('done')} · 待验收/待拍板 ${k('waiting')} · 未开工 ${k('open')} · 需人工确认 ${k('unknown')}`)
+// 这五行要与总览第一节**逐字对得上**，否则日志就会骗人（待验收曾报 76、实际只列 15）。
+console.log(`  已结 ${stats.archive} · 待验收 ${stats.waiting} · 未开工 ${stats.open} · 公共池 ${stats.pool} · 需确认 ${stats.unknown}`)
+console.log(`  （另有已收口迭代里待验收 ${stats.waitingArchived} + 状态写不清 ${stats.unknownArchived}，不列清单）`)

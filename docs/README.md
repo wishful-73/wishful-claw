@@ -29,7 +29,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| `REQUIREMENTS.md` | **需求总览**：全部需求单的状态算成一张表，按「未结 / 按迭代 / 历史残留」三节。⚠ 脚本生成，`npm run docs:index` 重算，**不要手改** |
+| `REQUIREMENTS.md` | **需求总览**：需求总数 + 还没结束的待办清单一表看尽，按「总体 / 待办 / 按迭代 / 历史」四节。⚠ 脚本生成，`npm run docs:index` 重算，**不要手改** |
 | `PROGRESS.md` | 跨迭代总账：每个迭代干了什么、当前门禁基线 |
 | `plans/t3-iter-<N>/plan.md` | 迭代计划 + 刀序 + 收口判据 + 结论 |
 | `plans/t3-iter-<N>/changelog.md` | 提交级流水（每次改动一行） |
@@ -90,7 +90,7 @@ docs/
 | `plans/t3-iter-<N>/changelog.md` | **最细**：每次提交 / 每个发现一行，带时间 | 干活时随手加 |
 | `plans/t3-iter-<N>/plan.md` | **迭代级**：刀序、判据、结论、移交项 | 开迭代 / 收口时写 |
 | `progress/t3-iter-<N>.md` → `PROGRESS.md` | **跨迭代**：一迭代一页摘要 + 总账表 | 收口时更新 |
-| `REQUIREMENTS.md` | **交叉索引**：从单据状态行算出来，不是手写账 | 脚本（`docs:index`） |
+| `REQUIREMENTS.md` | **交叉索引**：从单据状态行算出来，不是手写账；只列待办 + 总数，历史只给数 | 脚本（`docs:index`） |
 
 写新东西时按这个分层选位置，别在三处都写一遍。
 

@@ -195,44 +195,70 @@ function render(docs) {
     byIter.get(d.iteration).push(d)
   }
 
-  // 「未结」只看**未收口迭代 + 独立登记区**：历史迭代里状态写不清的单子不能再占视线，
-  // 否则 400+ 份历史单的噪声会把当前真正欠的事滝掉。
-  const live = docs.filter((d) => !d.archived)
-  const archive = docs.filter((d) => d.archived && d.kind !== 'done')
+  // 「待办」看的是**单据自己是否还欠着**，不是它所在迭代收没收口。
+  // 早期版本按「未收口迭代」筛，结果 t3-iter-11 一收口，它里没做完的 T-496、T-510
+  // 就整批被归进「历史」藏了起来 —— 那正是最不能淡出视线的移交欠账。
+  // 迭代收口只用来决定「状态写不清的单子该不该占视线」（见 isIterationClosed）。
+  const live = docs.filter((d) => d.kind !== 'done')
+  const archive = docs.filter((d) => d.kind === 'done')
 
   const count = (list, kind) => list.filter((d) => d.kind === kind).length
   const waiting = live.filter((d) => d.kind === 'waiting')
   const open = live.filter((d) => d.kind === 'open')
-  const unknown = live.filter((d) => d.kind === 'unknown')
+  /** 需确认只列未收口迭代的：已收口迭代里写不清的旧单按「大体已完成」对待，
+   *  否则 100+ 条历史噪声会把真正需要补状态的那几条淹了。 */
+  const unknown = live.filter((d) => d.kind === 'unknown' && !d.archived)
+  const unknownArchived = live.length - count(live, 'waiting') - count(live, 'open') - unknown.length
+  const iterCount = (closed) =>
+    [...byIter.keys()].filter((it) => byIter.get(it).every((d) => d.archived) === closed).length
 
   const out = []
   out.push('# 需求总览')
   out.push('')
   out.push('> **本文件由脚本生成，不要手改** —— 改了下一次运行就被覆盖。')
   out.push('> 重新生成：`npm run docs:index`（或 `node scripts/requirements-index.mjs`）。')
-  out.push('>')
-  out.push('> 真相来源永远是需求单本身，这里只是把它们的状态行**算**成一张表。')
-  out.push('> 归类靠关键词匹配，认不出来的**不猜** —— 宁可让它进「需人工确认」。')
-  out.push('')
-  out.push(`共 **${docs.length}** 份需求单；其中**未收口迭代**里 **${live.length}** 份：`)
-  out.push(`✅ 已完成 ${count(live, 'done')} ·`)
-  out.push(`⏳ 待验收/待拍板 ${waiting.length} ·`)
-  out.push(`📋 未开工 ${open.length} ·`)
-  out.push(`❓ 需人工确认 ${unknown.length}`)
+  out.push('> 真相来源永远是需求单本身，这里只把它们的状态行**算**成数字与待办。')
   out.push('')
 
-  // ── 一、未结清单 ──
-  out.push('## 一、未结清单（只看未收口迭代）')
+  // ── 一、总体 ──
+  out.push('## 一、总体')
   out.push('')
-  out.push('> 「还有哪些没推进」看这一节就够了。已收口迭代的单据在第三节，不混在这里。')
+  out.push('| | 份数 |')
+  out.push('|---|---|')
+  out.push(`| **需求总数** | **${docs.length}** |`)
+  out.push(`| ✅ 已结（含不做） | ${archive.length} |`)
+  out.push(`| **⏳ 待验收 / 待拍板** | **${waiting.length}** |`)
+  out.push(`| **📋 未开工** | **${open.length}** |`)
+  out.push(`| ❓ 状态行写不清（仅未收口迭代） | ${unknown.length} |`)
+  out.push(
+    `| — 另有已收口迭代里的旧单 | ${unknownArchived} |`
+  )
+  out.push('')
+  const residual = unknown.length + unknownArchived
+  const sum = archive.length + waiting.length + open.length + residual
+  if (sum !== docs.length) {
+    // 账算不平就不要静静输出一个假总数 —— 直接让生成失败，人来修。
+    throw new Error(`需求计数不自洽：已结 ${archive.length} + 待验收 ${waiting.length} + 未开工 ${open.length} + 待确认 ${residual} = ${sum} ≠ 总数 ${docs.length}`)
+  }
+  out.push(
+    `迭代：共 ${byIter.size} 个，**进行中 ${iterCount(false)}** / 已收口 ${iterCount(true)}。`
+  )
+  out.push('')
+  out.push('> 下面只看**还没结束的那部分**。历史单不展开 —— 它们躺在各自迭代目录里。')
+  out.push('')
+
+  // ── 二、待办清单 ──
+  out.push('## 二、待办清单')
+  out.push('')
+  out.push('> 全仓范围：不管单在哪个迭代，只要状态行还写着「未完成」就列在这里。')
   out.push('')
   const sections = [
     ['waiting', '⏳ 待验收 / 待拍板', waiting],
     ['open', '📋 未开工', open],
-    ['unknown', '❓ 需人工确认（状态行认不出来）', unknown]
+    ['unknown', '❓ 需人工确认（状态行认不出来，仅限未收口迭代）', unknown]
   ]
   sections.forEach(([, label, list], i) => {
-    out.push(`### 1.${i + 1} ${label}（${list.length}）`)
+    out.push(`### 2.${i + 1} ${label}（${list.length}）`)
     out.push('')
     if (list.length === 0) {
       out.push('_无_')
@@ -249,8 +275,8 @@ function render(docs) {
     out.push('')
   })
 
-  // ── 二、按迭代 ──
-  out.push('## 二、按迭代')
+  // ── 三、按迭代 ──
+  out.push('## 三、按迭代')
   out.push('')
   out.push('| 迭代 | 状态 | 需求数 | 已完成 | 待验收 | 未开工 | 需确认 |')
   out.push('|---|---|---|---|---|---|---|')
@@ -263,38 +289,22 @@ function render(docs) {
   }
   out.push('')
 
-  // ── 三、历史残留 ──
-  out.push('## 三、已收口迭代里的状态不明单')
+  // ── 四、历史（只给数，不列单） ──
+  out.push('## 四、历史')
   out.push('')
   out.push(
-    `> ${archive.length} 份。这些迭代已经出包收尾，但单据里要么没写状态行、要么写得不带🔍关键词。`
+    `已结 **${archive.length}** 份（含「不做 / 搁置」），分布在 ${iterCount(true)} 个已收口迭代里。`
   )
-  out.push('> **大部分应当已完成**（随迭代一起交付） —— 列在这里是为了不让它们静默消失；')
-  out.push('> 真要追某一条时再点开看正文，不要把这张表当成欠账清单。')
+  out.push(
+    `另有 **${unknownArchived}** 份在已收口迭代里状态行写得不带关键词 —— 它们不计入上方任何一类，` +
+      `也**不当欠账看**（迭代收口时已一并结账）。`
+  )
   out.push('')
-  if (archive.length === 0) {
-    out.push('_无_')
-  } else {
-    // 按迭代折叠：119 条平铺会把文件撑成一张谁也不想看的表。
-    const byArch = new Map()
-    for (const d of archive) {
-      if (!byArch.has(d.iteration)) byArch.set(d.iteration, [])
-      byArch.get(d.iteration).push(d)
-    }
-    for (const [iter, list] of byArch) {
-      out.push(`<details><summary>${iter}（${list.length}）</summary>`)
-      out.push('')
-      out.push('| 单号 | 标题 |')
-      out.push('|---|---|')
-      for (const d of list) out.push(`| [${d.id}](${d.rel}) | ${cell(d.title)} |`)
-      out.push('')
-      out.push('</details>')
-      out.push('')
-    }
-  }
+  out.push('> 本文件不列历史单。追某一条时：看它的迭代目录，')
+  out.push('> 或者用单号直接找 `docs/plans/*/requirements/T-<NNN>.md`。')
   out.push('')
 
-  out.push('## 四、字段口径')
+  out.push('## 五、字段口径')
   out.push('')
   out.push('| 字段 | 从哪来 |')
   out.push('|---|---|')
@@ -302,7 +312,7 @@ function render(docs) {
   out.push('| 标题 | 单据第一行 `# ` 之后 |')
   out.push('| 状态 | 单据前 12 行里第一条 `状态：`；没找到则看「登记：」同行有没有状态标；再看标题括号 |')
   out.push('| 迭代是否收口 | 该轮 `plan.md` 前 8 行状态行 |')
-  out.push('| 归类 | 先看有没有「待…」⇒ 待验收；再看 `已登记/📋/未开工` ⇒ 未开工；最后才看 `✅/已实施/已完成` ⇒ 已完成；都没命中 ⇒ 需人工确认 |')
+  out.push('| 归类 | 先看有没有「待…」⇒ 待验收；再看 `不做/已并入/已结案` ⇒ 终态；再看 `已登记/📋/未开工` ⇒ 未开工；最后才看 `✅/已实施/已完成` ⇒ 已完成；都没命中 ⇒ 需人工确认 |')
   out.push('')
   out.push('> 归类顺序为什么这样：「✅ 已实施…待真机验收」事实上还挂着一件事，')
   out.push('> 归成「已完成」等于把这份欠账从总览里抹掉了。')

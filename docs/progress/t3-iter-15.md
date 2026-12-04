@@ -69,6 +69,14 @@ T-547 作为唯一在伤害交付链的 P0 在 12-02 晚插队施工完毕。
 | `node scripts/check-nsis-template.mjs` | 68 符号 / 52 条 `File` 与 tauri 渲染一致 |
 | `npm run build:tauri:bundle` | ✅ `WishfulWork-2.0.13-x64-setup.exe` 15.99 MiB |
 
+## 收尾动作（2026-12-04 14:5x）
+
+- 出包：`release/WishfulWork-2.0.13-x64-setup.exe` **15.99 MiB**（15,837,184 B 壳本体 + 全量资源归集，`release/` 只留当前版本）。
+- 台账回填：`platform-ledger/detail/03`（双轨 + 探针硬数字）、`detail/11`（T-547 对账）、`manual-verification/windows.md`（T-539 刀 5 / T-562 / T-576 / T-578 / T-560）。
+- Git：`main` ← `--no-ff` 合并 = `ae077f3`；tag `work-terminal-dual-track-20261204` 已推；
+  `dev/t3-iter-15` 本地已删（远端本来就没推过）。推送**直连成功**（7.8 s），未用代理。
+- 需求总览 `docs/REQUIREMENTS.md` 重生成：**452 份需求单**（已结 288 / 待验收 0 / 未开工 21 / 公共池 7）。
+
 ## 交接下一轮
 
 - **刀 5 的读法**（T-539）、**安装器灰边**（T-560，需装机）、**not found 现场**（T-575）；

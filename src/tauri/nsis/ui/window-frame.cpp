@@ -540,9 +540,18 @@ static HRESULT ApplyDwmFrame(HWND window) {
     // corners alone. Windows 10 rejects attribute 34, and that failure is expected, so
     // it is deliberately not propagated to the caller.
     const DWORD borderNone = 0xFFFFFFFE; // DWMWA_COLOR_NONE
-    DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
-    const MARGINS margins = {1, 1, 1, 1};
-    result = DwmExtendFrameIntoClientArea(window, &margins);
+    const HRESULT borderHr = DwmSetWindowAttribute(window, 34, &borderNone, sizeof(borderNone));
+    // T-560: only pull the frame inside the client area when we can also erase the line in it.
+    // Measured 2026-12-04 on Win11 26H2 (26300, 150% dpi): attribute 34 is rejected here
+    // (DwmGetWindowAttribute(34) returns E_INVALIDARG for *any* window), so "set it to NONE"
+    // silently did nothing while the {1,1,1,1} band stayed available for DWM to fill with the
+    // inactive border colour -- the grey ring that only appears after the window loses focus.
+    // Windows 10 rejects 34 as well. No extension, no band, nothing to paint. Where 34 does
+    // work the old behaviour is kept exactly (the hairline still gets pulled in and erased).
+    if (SUCCEEDED(borderHr)) {
+        const MARGINS margins = {1, 1, 1, 1};
+        result = DwmExtendFrameIntoClientArea(window, &margins);
+    }
     SetWindowPos(window, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return result;
@@ -561,11 +570,13 @@ static LRESULT CALLBACK FrameProc(HWND window, UINT message, WPARAM wparam,
         return 0;
     }
     if (message == WM_NCACTIVATE) {
-        // Run the default so the window state stays consistent, then claim it is done: this stops
-        // the system re-painting a non-client frame when the window gains or loses focus, which is
-        // the "appears when something steals focus" half of the report.
-        DefSubclassProc(window, message, wparam, lparam);
-        return TRUE;
+        // T-560: on the deactivate path DefDlgProc runs DefWindowProc, and *that* paints the
+        // non-client frame; returning TRUE afterwards cannot un-paint it. Nothing out there is
+        // supposed to exist (WM_NCCALCSIZE returns 0, WM_NCPAINT returns 0), so on the losing
+        // side skip the default and just claim the frame is handled. The winning side keeps the
+        // default so window state stays consistent.
+        if (!wparam) return TRUE;
+        return DefSubclassProc(window, message, wparam, lparam);
     }
     if (message == WM_SHOWWINDOW && wparam) {
         // First real show: re-apply now that there is a DWM association. Idempotent, and cheap

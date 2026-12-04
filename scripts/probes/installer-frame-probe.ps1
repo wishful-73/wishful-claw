@@ -95,14 +95,57 @@ public class FrameProbe {
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT value, int size);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr region, uint flags);
   [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr lp);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool doAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  // Separate method name on purpose: PowerShell cannot disambiguate two overloads
+  // that differ only in the type behind [ref].
+  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+  public static extern int DwmGetWindowAttributeDword(IntPtr h, int attr, out int value, int size);
   public delegate bool EnumProc(IntPtr h, IntPtr lp);
 
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 
   public const int GCLP_HBRBACKGROUND = -10;
+  public const int DWMWA_BORDER_COLOR = 34;
+  public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+  public const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+
+  // T-560: hand focus to somebody else and the ring shows up. Pick a real visible
+  // top-level window that is not the installer -- the probe's own console may be
+  // hidden, so assuming "my own window" is not good enough.
+  public static IntPtr FirstVisibleOther(IntPtr exclude, int minSide) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr lp) {
+      if (h == exclude) return true;
+      if (!IsWindowVisible(h)) return true;
+      if (GetWindowLongW(h, -16) == 0) return true;              // GWL_STYLE == 0: not a real window
+      RECT r;
+      if (!GetWindowRect(h, out r)) return true;
+      if ((r.Right - r.Left) < minSide || (r.Bottom - r.Top) < minSide) return true;
+      found = h;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // SetForegroundWindow is refused unless the caller owns the foreground. Attaching
+  // to the current foreground thread is the documented way around that lock.
+  public static bool ForceForeground(IntPtr h) {
+    IntPtr fg = GetForegroundWindow();
+    uint fgThread = 0;
+    if (fg != IntPtr.Zero) { uint pid; fgThread = (uint)GetWindowThreadProcessId(fg, out pid); }
+    uint self = GetCurrentThreadId();
+    bool attached = false;
+    if (fgThread != 0 && fgThread != self) { attached = AttachThreadInput(self, fgThread, true); }
+    try { return SetForegroundWindow(h); }
+    finally { if (attached) AttachThreadInput(self, fgThread, false); }
+  }
 
   public static List<IntPtr> Children(IntPtr parent) {
     List<IntPtr> found = new List<IntPtr>();
@@ -452,6 +495,181 @@ try {
   $shot.Dispose()
 
   $bmp.Dispose()
+
+  # ---- 6c. inactive-state sample (T-560 §8.2) --------------------------------
+  # The report is: the ring is absent while the window is active and appears the
+  # moment it loses focus once. Every earlier pass measured the ACTIVE state only,
+  # which is how four "fixes" got signed off while the ring kept coming back.
+  # So: steal focus, then re-measure the exact same edges with the exact same code.
+  Emit ''
+  Emit '[6c] inactive-state sample (hand focus away, then measure the same edges)'
+
+  function ReadBorderColor([IntPtr]$h) {
+    $v = 0
+    $hr = [FrameProbe]::DwmGetWindowAttributeDword($h, [FrameProbe]::DWMWA_BORDER_COLOR, [ref]$v, 4)
+    if ($hr -ne 0) { return ('unavailable (hr=0x{0:X8})' -f $hr) }
+    if ($v -eq [FrameProbe]::DWMWA_COLOR_NONE) { return 'COLOR_NONE (DWM told not to draw one)' }
+    if ($v -eq [FrameProbe]::DWMWA_COLOR_DEFAULT) { return 'COLOR_DEFAULT (system decides per state)' }
+    return ('0x{0:X8}' -f $v)
+  }
+
+  $activeBorder = ReadBorderColor $hwnd
+  Emit ('  DWMWA_BORDER_COLOR active   : ' + $activeBorder)
+
+  $other = [FrameProbe]::FirstVisibleOther($hwnd, 200)
+  if ($other -eq [IntPtr]::Zero) {
+    Emit '  WARNING: no other visible top-level window to hand focus to -- sample SKIPPED.'
+    Emit '           (This probe cannot prove absence in that case; say so, do not claim green.)'
+  } else {
+    Emit ('  handing focus to 0x{0:X}' -f $other.ToInt64())
+    [FrameProbe]::ForceForeground($other) | Out-Null
+    Start-Sleep -Milliseconds 250
+    $fgNow = [FrameProbe]::GetForegroundWindow()
+    $lost = ($fgNow -ne $hwnd)
+    Emit ('  foreground now 0x{0:X}  -> installer lost focus = {1}' -f $fgNow.ToInt64(), $lost)
+    if (-not $lost) {
+      Emit '  WARNING: focus could not be taken away; the numbers below still describe the ACTIVE state.'
+    }
+
+    $inactiveBorder = ReadBorderColor $hwnd
+    Emit ('  DWMWA_BORDER_COLOR inactive : ' + $inactiveBorder)
+    if ($inactiveBorder -ne $activeBorder) {
+      Emit '  => the DWM border colour CHANGED on focus loss -> candidate B is live: DWM repaints'
+      Emit '     the extended frame with the inactive border colour. Re-apply or drop the extension.'
+    } else {
+      Emit '  => DWM border colour read back identical -> candidate B not confirmed by this readback'
+      Emit '     (still possible: the repaint happens below this attribute, e.g. NC area by DefDlgProc).'
+    }
+
+    $ib = New-Object System.Drawing.Bitmap($winW, $winH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $ig = [System.Drawing.Graphics]::FromImage($ib)
+    $ihdc = $ig.GetHdc()
+    $iok = [FrameProbe]::PrintWindow($hwnd, $ihdc, 2)
+    $ig.ReleaseHdc($ihdc)
+    $ig.Dispose()
+    if (-not $iok) {
+      Emit '  WARNING: PrintWindow failed while inactive -- no pixel evidence from this path.'
+    } else {
+      $iPath = Join-Path $OutDir ('inactive-' + $stamp + '.png')
+      $ib.Save($iPath, [System.Drawing.Imaging.ImageFormat]::Png)
+      Emit ('  png : ' + $iPath)
+      $iScans = @(
+        (ScanEdge $ib 'left  ' $true $midY $false $EdgePx),
+        (ScanEdge $ib 'right ' $true $midY $true $EdgePx),
+        (ScanEdge $ib 'top   ' $false $midX $false $EdgePx),
+        (ScanEdge $ib 'bottom' $false $midX $true $EdgePx)
+      )
+      foreach ($s in $iScans) {
+        Emit ('  {0} : first={1} uniform-run={2}px all-white={3}' -f $s.Edge, $s.First, $s.Ring, $s.AllWhite)
+      }
+      foreach ($cnr in $corners) {
+        Emit ('    {0} : {1}' -f $cnr.Name, (Hex $ib.GetPixel($cnr.X, $cnr.Y)))
+      }
+      $iGrey = $iScans | Where-Object { $_.First -ne '#FFFFFF' }
+      if ($iGrey.Count -eq 0) {
+        Emit '  => inactive edges are #FFFFFF too: this capture path shows no ring.'
+        Emit '     (A DWM-drawn frame lives OUTSIDE the window rect, where PrintWindow is blind --'
+        Emit '      the screen shot below is the authority for that layer, not this table.)'
+      } else {
+        Emit ('  => edges NOT white after focus loss: ' + (($iGrey | ForEach-Object { $_.Edge.Trim() + '=' + $_.First }) -join ', '))
+        Emit '     The difference against the ACTIVE table in [5/6] is the bug itself.'
+      }
+    }
+    $ib.Dispose()
+
+    # Compositor layer, still inactive. HWND_TOPMOST with SWP_NOACTIVATE so the
+    # window is visible without becoming active again (that would defeat the test).
+    $iTopmost = [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13)
+    Start-Sleep -Milliseconds 250
+    $iShotPath = Join-Path $OutDir ('screen-inactive-' + $stamp + '.png')
+    $iShot = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $isg = [System.Drawing.Graphics]::FromImage($iShot)
+    $isg.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+    $isg.Dispose()
+    $iShot.Save($iShotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    if ($iTopmost) { [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null }
+    Emit ('  png : ' + $iShotPath)
+    if ($iShot.GetPixel($pad + 4, $pad + 4).ToArgb() -ne $white) {
+      Emit '  WARNING: the inactive screen shot is covered or off-position -- outer colours are not trustworthy.'
+    }
+    $iCross = @(
+      (CrossBoundary $iShot 'left  ' $true $midSY $pad 6),
+      (CrossBoundary $iShot 'right ' $true $midSY ($pad + $winW - 1) 6),
+      (CrossBoundary $iShot 'top   ' $false $midSX $pad 6),
+      (CrossBoundary $iShot 'bottom' $false $midSX ($pad + $winH - 1) 6)
+    )
+    foreach ($x in $iCross) { Emit ('  {0} : {1}' -f $x.Name, $x.Colors) }
+    $iShot.Dispose()
+    Emit '    (7th value on each line = the window edge pixel; left of it is outside the window)'
+  }
+
+  # ---- 6d. message-level activation (isolate candidate A) ---------------------
+  # 6c hands focus away the way a user would, and on this machine that does NOT bring
+  # the ring back. So drive the one message 8.1-A names: the subclass runs
+  # DefSubclassProc(WM_NCACTIVATE) and only THEN returns TRUE, which cannot un-paint
+  # what the default has already drawn. Sending the message ourselves separates two
+  # different claims: "losing focus paints a frame" vs "the default handler paints one
+  # when the window deactivates". Pixels only; no interpretation in here.
+  Emit ''
+  Emit '[6d] message-level activation: send WM_NCACTIVATE ourselves (candidate A)'
+  $WM_NCACTIVATE = 0x0086
+  $RDW_FLAGS = 0x0400 + 0x0001 + 0x0100 + 0x0080   # FRAME|INVALIDATE|UPDATENOW|ALLCHILDREN
+
+  function SampleEdges([string]$tag) {
+    $sb = New-Object System.Drawing.Bitmap($winW, $winH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $sg2 = [System.Drawing.Graphics]::FromImage($sb)
+    $shdc = $sg2.GetHdc()
+    $sok = [FrameProbe]::PrintWindow($hwnd, $shdc, 2)
+    $sg2.ReleaseHdc($shdc)
+    $sg2.Dispose()
+    if (-not $sok) { Emit ('  [' + $tag + '] PrintWindow failed -- no evidence'); $sb.Dispose(); return }
+    $sx = [int]($winW / 2)
+    $sy = [int]($winH / 2)
+    $s = @(
+      (ScanEdge $sb 'left  ' $true $sy $false $EdgePx),
+      (ScanEdge $sb 'right ' $true $sy $true $EdgePx),
+      (ScanEdge $sb 'top   ' $false $sx $false $EdgePx),
+      (ScanEdge $sb 'bottom' $false $sx $true $EdgePx)
+    )
+    $bad = @($s | Where-Object { $_.First -ne '#FFFFFF' })
+    Emit ('  [' + $tag + '] ' + (($s | ForEach-Object { $_.Edge.Trim() + '=' + $_.First }) -join '  ') + '   non-white edges: ' + $bad.Count)
+    $sb.Dispose()
+  }
+
+  SampleEdges 'before                     '
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 200
+  SampleEdges 'NCACTIVATE(FALSE)          '
+  [FrameProbe]::RedrawWindow($hwnd, [IntPtr]::Zero, [IntPtr]::Zero, $RDW_FLAGS) | Out-Null
+  Start-Sleep -Milliseconds 200
+  SampleEdges 'FALSE + RDW_FRAME          '
+
+  # The DWM layer lives outside the window rect, where PrintWindow is blind. Shoot the
+  # screen now (still inactive) so a compositor-drawn band shows up if it exists.
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
+  Start-Sleep -Milliseconds 250
+  $nPath = Join-Path $OutDir ('ncactive-false-' + $stamp + '.png')
+  $ns = New-Object System.Drawing.Bitmap($shotW, $shotH, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $ng = [System.Drawing.Graphics]::FromImage($ns)
+  $ng.CopyFromScreen($srcW.Left - $pad, $srcW.Top - $pad, 0, 0, (New-Object System.Drawing.Size($shotW, $shotH)))
+  $ng.Dispose()
+  $ns.Save($nPath, [System.Drawing.Imaging.ImageFormat]::Png)
+  [FrameProbe]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+  Emit ('  png : ' + $nPath)
+  $nCross = @(
+    (CrossBoundary $ns 'left  ' $true $midSY $pad 6),
+    (CrossBoundary $ns 'right ' $true $midSY ($pad + $winW - 1) 6),
+    (CrossBoundary $ns 'top   ' $false $midSX $pad 6),
+    (CrossBoundary $ns 'bottom' $false $midSX ($pad + $winH - 1) 6)
+  )
+  foreach ($x in $nCross) { Emit ('  {0} : {1}' -f $x.Name, $x.Colors) }
+  $ns.Dispose()
+
+  [FrameProbe]::SendMessageW($hwnd, $WM_NCACTIVATE, [IntPtr]1, [IntPtr]::Zero) | Out-Null
+  Start-Sleep -Milliseconds 200
+  SampleEdges 'NCACTIVATE(TRUE) restored  '
+  Emit '  (A grey/non-white row only in the FALSE samples = the default handler is the painter,'
+  Emit '   i.e. candidate A; all rows white = the message path is not the source on this build.)'
 
   if ($KeepOpen) {
     Emit ''

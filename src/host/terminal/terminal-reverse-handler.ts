@@ -84,8 +84,8 @@ function describe(
     // T-573 刀 5（2026-12-03 16:12）：`commandExitCode` 已退役。
     // 它靠 `__WC_DONE_<token>__:<code>` 哨兵行算出来，而哨兵不再写进 shell
     // （我们自己的参数不进文本），这个值永远不会产生。
-    // 不再往下传：字段永远缺省，对模型而言和不存在没区别，留着只会让人以为「本该有」。
-    ...(view.commandRunning !== undefined ? { commandRunning: view.commandRunning } : {}),
+    // T-584（2026-12-04）：`commandRunning` 同样不再传 —— 它是靠沉默窗口猜的，
+    // 猜错时会让同一条命令重跑一遍。模型要知道结果就读 `text`。
     [textField]: view.text
   }
 }

@@ -290,9 +290,21 @@ impl Slot {
     }
 
     pub async fn status_json(&self) -> JsonValue {
-        // T-564：除了“是哪一份”，还要说清“从哪一顺位拿的”——
-        // 系统 PATH 兜底与数据目录 runtime 在旧回执里长得一模一样。
-        let (node, node_source) = resolve_node_with_source();
+        // T-564：除了“是哪一份”，还要说清“从哪一顺位拿的”。
+        // T-564 定案（§5）：全落空时不再拿字面量 `node` 兜底，而是如实报「未准备」。
+        let resolved = resolve_node_with_source();
+        let node = resolved
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap_or_default();
+        let node_source = resolved
+            .as_ref()
+            .map(|(_, source)| source.label())
+            .unwrap_or("未准备（点一键准备）");
+        let node_ready = resolved.is_some();
+        let node_from_local_install = resolved
+            .as_ref()
+            .map_or(false, |(_, source)| *source == NodeSource::LocalInstalled);
         let current = self.current.lock().await;
         match current.as_ref() {
             Some(sidecar) => json!({
@@ -300,16 +312,18 @@ impl Slot {
                 "pid": sidecar.pid(),
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
                 "node": node,
-                "nodeSource": node_source.label(),
-                "nodeFromSystemPath": node_source == NodeSource::SystemPath,
+                "nodeSource": node_source,
+                "nodeReady": node_ready,
+                "nodeFromLocalInstall": node_from_local_install,
             }),
             None => json!({
                 "running": false,
                 "pid": 0,
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
                 "node": node,
-                "nodeSource": node_source.label(),
-                "nodeFromSystemPath": node_source == NodeSource::SystemPath,
+                "nodeSource": node_source,
+                "nodeReady": node_ready,
+                "nodeFromLocalInstall": node_from_local_install,
             }),
         }
     }

@@ -100,13 +100,6 @@ export interface TerminalSessionListEntry {
    * T-573 刀 6：`start` 不再拿它选分支（复用由参数决定），只剩回执与列表展示用途。
    */
   interrupted?: boolean
-  /**
-   * T-304：这条记录对应的命令是否还在跑。
-   *
-   * T-573 刀 5 之后不再由哨兵行判定，改看沉默窗口（见 `commandLooksIdle`）；
-   * 刀 6 之后 `start` 也不再拿它选分支 —— 是否复用同一个 tab 由调用方给的 `terminalId` 决定。
-   */
-  commandRunning?: boolean
   buffer?: TerminalOutputChunk[]
 }
 
@@ -122,11 +115,6 @@ export interface TerminalOutputView {
   text: string
   status: 'running' | 'exited'
   exitCode?: number
-  /**
-   * T-304 / T-573 刀 5・6：最近提交的那条命令**看着**还在跑吗（沉默窗口未到且 shell 活着）。
-   * 启发式，只用于告知 —— 不参与复用决策（复用看调用方给的 `terminalId`）。
-   */
-  commandRunning?: boolean
 }
 
 interface TerminalShellLaunch {
@@ -162,20 +150,6 @@ interface TerminalSession {
   lastReadSeq: number
   /** See `TerminalSessionListEntry.interrupted`. */
   interrupted?: boolean
-  /**
-   * agent 提交的命令是否**可能**还在跑。
-   *
-   * T-573 刀 5：不再由哨兵行判定 —— 哨兵是我们自己的参数，不再写进 shell。
-   * 现在是启发式：最后一条输出距今不足 `COMMAND_IDLE_QUIET_MS` 且 shell 还活着就当作在跑。
-   * 真实判据见 `commandLooksIdle`。
-   */
-  commandRunning?: boolean
-  /** T-573 刀 5：最后一次吐输出的时刻（毫秒），沉默窗口的起点。 */
-  lastOutputAt: number
-  /** 旧哨兵字段：T-573 刀 5 后恒为 `undefined`，保留只为兼容旧数据形状。 */
-  sentinelToken?: string
-  /** 旧哨兵退出码：同上，不再产生。 */
-  sentinelExitCode?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -205,11 +179,7 @@ const COMMAND_SUBMIT_DELAY_MS = 250
 const COMMAND_ECHO_WAIT_MS = 150
 /** Ctrl+C — the only keystroke with a settled session-level meaning. See `writeTerminalSession`. */
 const INTERRUPT_CHAR = '\u0003'
-/**
- * 沉默多久算「这条命令跑完了」（T-573 刀 5），与 C# 侧 `CommandIdleQuietMs` 同值。
- * 不参与任何文本处理，只决定走「attach 还在跑的」还是「重敲」。
- */
-const COMMAND_IDLE_QUIET_MS = 1_500
+
 
 // ---------------------------------------------------------------------------
 // State
@@ -298,42 +268,6 @@ function isPowerShell(shell: string): boolean {
   )
 }
 
-/**
- * T-573 刀 5（老大 2026-12-03 16:12）：**写进 shell 的就是命令原文**。
- *
- * 原来这里会包一层 `(<cmd>) ; echo "__WC_DONE_<token>__:$?"`，用哨兵行精确回答
- * 「跑完了没、退出码多少」。但那是**我们程序的参数**，写进 shell 就必然出现在回显与输出里，
- * 而 PSReadLine 一旦把它折行重绘，事后再剔除就不可靠。
- *
- * 老大定的口径是：命令与反馈都原样；我们自己的参数属于结构化数据，不进文本。
- * 那就别写进去 —— 不往 stdout 塞东西，就不需要事后拿掉任何东西。
- *
- * 代价（照实记）：完成判据失去确定性信号，降级为启发式（沉默窗口 + shell 存活，
- * 见 `commandLooksIdle`），长静默命令会被误判。`commandRunning` / `sentinelExitCode`
- * 因此不再产生，回执里就不会带这两个字段。
- */
-function wrapWithSentinel(session: TerminalSession, command: string): string {
-  session.sentinelToken = undefined
-  session.sentinelExitCode = undefined
-  return command
-}
-
-/**
- * 这条会话的最近一条命令看着跑完了没 —— 只看输出流之外的事实（T-573 刀 5）。
- *
- * 判据三样：提交过（`commandRunning === true`）、shell 还活着、且最后一次输出距今
- * 达到 `COMMAND_IDLE_QUIET_MS`。沉默够久就当它跑完了。
- *
- * 它是启发式，**不是事实**：`Start-Sleep 120` 中途就会被算成已完成。
- * 老大 2026-12-03 17:45 在 dev 实测到的「同一条命令跑了两遍」就是拿它当决策依据的结果 ——
- * 所以复用已改由调用方显式给 `terminalId` 决定（刀 6），这里**只用于回执告知**。
- */
-function commandLooksIdle(session: TerminalSession): boolean {
-  if (session.exitCode !== undefined) return true
-  if (session.commandRunning !== true) return false
-  return Date.now() - session.lastOutputAt >= COMMAND_IDLE_QUIET_MS
-}
-
 function getShellLaunchCandidates(
   preferredShell: string | undefined,
   env: Record<string, string>
@@ -405,11 +339,6 @@ function getLaunchArgs(launch: TerminalShellLaunch): string[] {
 }
 
 function appendSessionOutput(session: TerminalSession, data: string): TerminalOutputChunk {
-  // T-573 刀 5：这里原本有一道「哨兵行到了 ⇒ 命令结束」。锚点已不再写进 shell
-  // （我们自己的参数不进文本），判据改在输出流之外：沉默窗口 + shell 存活，
-  // 见 `commandLooksIdle`。这里只需刷新沉默窗口的起点。
-  session.lastOutputAt = Date.now()
-
   session.nextSeq += 1
   const chunk: TerminalOutputChunk = { seq: session.nextSeq, data }
   session.buffer.push(chunk)
@@ -440,16 +369,6 @@ function toSessionRecord(
     ...(session.sessionId ? { sessionId: session.sessionId } : {}),
     ...(session.projectId ? { projectId: session.projectId } : {}),
     ...(session.interrupted ? { interrupted: true } : {}),
-    // T-304：`commandRunning` 必须在这里也投影出去。`start` 的复用判据
-    // （`terminal-reverse-handler.ts:115/138`）读的是这份记录，不是 `read` 的 view ——
-    // 这里漏一个字段，两条判据就恒不成立，每次 `start` 都掉到最后新建 pty，
-    // 一个会话攒出一堆 shell（判据 4 失败的真因，不是 sessionId 不匹配）。
-    //
-    // T-573 刀 5：值改由 `commandLooksIdle`（沉默窗口）给 —— 原先是哨兵行落地的结果，
-    // 而那条路径已经退役。直接投影运行位会恒为 true（写下去就置了，没人改回来）。
-    ...(session.commandRunning !== undefined
-      ? { commandRunning: !commandLooksIdle(session) }
-      : {}),
     ...(includeBuffer ? { buffer: session.buffer.slice() } : {})
   }
 }
@@ -597,7 +516,6 @@ export async function createTerminalSession(
         nextSeq: 0,
         lastReadSeq: 0,
         ownerWindowId,
-        lastOutputAt: Date.now(),
         signalFirstOutput: () => {}
       }
       terminalSessions.set(id, session)
@@ -641,10 +559,7 @@ export async function createTerminalSession(
         await delay(COMMAND_SUBMIT_DELAY_MS)
         try {
           // T-573 刀 5：写下去的就是命令原文，不再包哨兵、不再登记。
-          const wrapped = wrapWithSentinel(session, command)
-          session.pty.write(`${wrapped}\r`)
-          session.commandRunning = true
-          session.lastOutputAt = Date.now()
+          session.pty.write(`${command}\r`)
         } catch {
           // The shell exited while we waited for its prompt. onExit already recorded that, and the
           // caller reads `status` to tell an exited terminal from a running one.
@@ -731,11 +646,7 @@ export async function readTerminalOutput(id: string): Promise<TerminalOutputView
     // 没有它，模型看到的是终端控制序列而不是终端显示的东西。
     text: fresh.length > 0 ? renderTerminalBuffer(fresh) : '',
     status: session.exitCode === undefined ? 'running' : 'exited',
-    ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
-    // T-573 刀 5：这里原来直读 `session.commandRunning` —— 那个字段写下去时就置 true，
-    // 之后没有任何东西会把它改回来（锚点退役了），直接报它等于永远说「在跑」。
-    // 唯一有意义的答案是 `commandLooksIdle` 的反面：沉默窗口没到且 shell 还活着。
-    ...(session.commandRunning === true ? { commandRunning: !commandLooksIdle(session) } : {})
+    ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {})
   }
 }
 
@@ -758,10 +669,7 @@ export async function submitTerminalCommand(
 
   try {
     // T-573 刀 5：同样不包哨兵、不登记 —— 写进 shell 的就是命令原文。
-    const wrapped = wrapWithSentinel(session, command)
-    session.pty.write(`${wrapped}\r`)
-    session.commandRunning = true
-    session.lastOutputAt = Date.now()
+    session.pty.write(`${command}\r`)
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }

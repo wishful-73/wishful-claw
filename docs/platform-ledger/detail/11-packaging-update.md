@@ -53,6 +53,31 @@
 - `package-lock.json` 根条目跟着改成 `2.0.13`（t3-iter-13 记过的坑）。
 - 构建耗时观察：release 全量编译 10m05s（`clean-target` 收尾回收 1912.1 MB），`ci:checks` 在**出包后**跑才不假红（版本守卫要读前端产物）。
 
+## 2026-12-04（t3-iter-16 收尾）：2.0.14 出包 + T-560 灰框两道来源
+
+- 版本号同步到 `2.0.14`；`release/WishfulWork-2.0.14-x64-setup.exe` **16,770,211 B**（release 里旧的 2.0.13 已清）。
+  壳 15.11 MB / worker 21.58 MB / sidecar 10.60 MB / es 0.25 MB。未签名，不产 `latest.json`。
+- **`package-lock.json` 根条目从 2.0.12 真正补到 2.0.14** —— 本文件和 t3-iter-15 都记过这个坑，
+  但上一轮只记不改；`check-version.mjs` 不核根条目，所以红灯从来不会亮。这次已改。
+- **T-560（灰框，第三次）本迭代收尾**：不是一条 bug，是两条叠加，前两轮（T-326 / T-372）都只追了后一条。
+  | # | 来源 | 颜色/宽度 | 触发 |
+  |---|---|---|---|
+  | 主 | `WM_NCACTIVATE(TRUE)` 走 `DefDlgProc` → `DefWindowProc` 画 legacy 对话框非客户区 | `COLOR_3DFACE` `#F0F0F0`，**8 逻辑像素**，四边 | 每次激活；全量重绘能清，再激活又回来；`lParam = -1` 压不住 |
+  | 次 | DWM 自己的 1px 窗口边框色 | 默认 `#8B8687`，**1 逻辑像素** | DWM 重画边框时（激活/失活） |
+
+  修法：`WM_NCACTIVATE` 两向直接 `return TRUE` + `ApplyBorderNone()` 在 `WM_NCACTIVATE`/`WM_ACTIVATEAPP` 补设。
+- **测量方法本身是错的，这是三轮没修掉的真正原因**（对“窗口边缘颜色不对”类问题永久有效）：
+  - 别用 `PrintWindow` 判有没有边框 —— 它不含 DWM 合成层，永远全白；
+  - 截图进程第一句必须 `SetProcessDpiAwarenessContext(-4)`（否则 150% 下 1 逻辑像素被压成亚像素）；
+  - **边缘固定出现的颜色先当嫌疑人，别当背景**：`#F0F0F0` = `COLOR_3DFACE`（对话框带），
+    `#8B8687` = DWM 边框色 —— 来源不同，修法也不同。
+- **新探针（不安装、不动注册表）**：
+  - `scripts/probes/installer-live-ring.ps1 -Pid0 <PID>` —— 对用户正开着的安装器活体量边；
+  - `scripts/probes/installer-pages-probe.ps1` —— 三个页面（欢迎 / 进度 / 结束）都能建出来量，
+    因为真安装到了进度页会按**进程名**杀掉 `wishful-work.exe`（`installer.nsi` 593/735）。
+    宿主必须是 32 位 PowerShell（`window-frame.dll` 是 x86），委托必须 `CharSet.Unicode`
+    （否则品牌图路径按 ANSI 出去、`Image` 加载失败、`ShowProgress` 静默返回 0）。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。

@@ -29,10 +29,7 @@ public sealed record TerminalSessionRecord(
     string? ProjectId,
     int? ExitCode,
     string? Owner = null,
-    string? Buffer = null,
-    // T-573 刀 6：与 TS 侧 toSessionRecord 同字段（老大 17:45 指出的「双轨口径差」）。
-    // 语义是启发式（沉默窗口未到且 shell 活着），只用于告知，不参与任何决策。
-    bool? CommandRunning = null);
+    string? Buffer = null);
 
 /// <summary>
 /// `terminal/read` 的返回 —— 形状对着 TS 侧 `handleTerminalRead` 的回执，不是对着 `terminal/get`。
@@ -45,8 +42,9 @@ public sealed record TerminalSessionRecord(
 /// 因为 executor 读不到 `success` 就走了失败分支（2026-12-03 老大在 dev 实测到）。
 /// </para>
 /// <para>
-/// `CommandExitCode` / `CommandRunning` 双轨期不报（与 `TerminalStartResult` 同口径）：
+/// `CommandExitCode` 双轨期不报（与 `TerminalStartResult` 同口径）：
 /// C# 侧没有哨兵判据，报 `false` 会让模型以为命令没在跑。
+/// T-584（2026-12-04）：`CommandRunning` 已整个退役，两边都不再产生它。
 /// </para>
 /// </remarks>
 public sealed record TerminalReadResult(
@@ -80,15 +78,18 @@ public sealed record TerminalSessionResult(TerminalSessionRecord? Session, strin
 /// <summary>
 /// `terminal/start` 的返回 —— 形状对着 TS 侧 `handleTerminalStart` 的回执，因为读它的是
 /// worker 里的 agent executor（`AgentRuntimeTerminalExecutor.ProjectStartResult`），
-/// 它按 `success` / `terminalId` / `status` / `reused` / `tail` / `commandRunning` 投影给模型。
+/// 它按 `success` / `terminalId` / `status` / `reused` / `tail` / `note` 投影给模型。
 /// </summary>
 /// <remarks>
 /// `Reused` 是 `bool?`：失败时 TS 不写这个字段，而 `false` 与「没有这个字段」对模型是两句话
 /// （一个是新 shell，一个是根本没起）。`WhenWritingNull` 会把 null 略掉，形状正好对上。
 /// <para>
-/// T-568 补了 `CommandRunning` 与 `Note`：executor 的 <c>ProjectStartResult</c> 两个字段都读
-/// （`note` 是「attach 到还在跑的」还是「重敲了一遍」的差别，模型靠它判断 tail 的含义），
-/// 原来 C# 侧一个都不发 —— 又一个「读得到、写不出」的坑。
+/// T-568 补了 `Note`：executor 的 <c>ProjectStartResult</c> 会读它（「tail 可能接着上一轮没读到的输出」
+/// 与「这就是刚起的 shell」对模型是两句话），原来 C# 侧不发 —— 又一个「读得到、写不出」的坑。
+/// </para>
+/// <para>
+/// T-584（2026-12-04）：`CommandRunning` 退役。它是一个靠沉默窗口猜的「命令还在跑吗」，
+/// 猜错就是同一条命令多跑一遍；退役后模型要看命令结没结束，只能读 `read` 的尾部输出。
 /// </para>
 /// </remarks>
 public sealed record TerminalStartResult(
@@ -99,7 +100,6 @@ public sealed record TerminalStartResult(
     string? Tail,
     int? ExitCode,
     string? Error,
-    bool? CommandRunning = null,
     string? Note = null);
 
 /// <summary>`terminal/stop` 的返回 —— TS 侧是 `{ success, terminalId, status: 'stopped' }`。</summary>

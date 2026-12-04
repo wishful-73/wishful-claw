@@ -67,8 +67,19 @@ const packagedNode = join(exeDir, 'sidecar', 'node.exe')
 
 // T-526：解释器按壳的顺序找，包里没有就往下落，不再当硬前置。
 // 数据目录那份 runtime 由按需下载落地，探针不替它猜路径（需要时用 WISHFUL_CLAW_NODE 指定）。
+//
+// T-564：这里的兜底与产品 `resolve_node_with_source()` **同一条顺位**（字面量 `node`
+// 走 OS 的 PATH），所以它不是「替产品兜」，而是「赛真实的现场」。代价是探针绿了
+// 并不能证明产品自己能找到解释器 —— 下面会把命中的是第几顺位单独打出来，
+// 对账时直接与壳日志里 `node 来源：` 那一行比。
 const nodeExe =
   process.env.WISHFUL_CLAW_NODE?.trim() || (existsSync(packagedNode) ? packagedNode : 'node')
+
+const nodePosition = process.env.WISHFUL_CLAW_NODE?.trim()
+  ? '1. WISHFUL_CLAW_NODE 显式指定'
+  : existsSync(packagedNode)
+    ? '3. 安装目录 sidecar'
+    : '4. 系统 PATH（自动兜底，来源不可控）'
 
 for (const [label, path] of [
   ['sidecar/runtime.mjs', entry],
@@ -90,11 +101,7 @@ if (failures > 0) {
 check(
   'node 解释器可用',
   nodeExe === 'node' ? true : existsSync(nodeExe),
-  nodeExe === packagedNode
-    ? `包内 ${packagedNode}`
-    : nodeExe === 'node'
-      ? '包内无 node.exe（T-526 预期），落系统 PATH'
-      : `环境指定 ${nodeExe}`
+  `${nodePosition}${nodeExe === 'node' ? '' : ` ${nodeExe}`}`
 )
 
 // ── 起 sidecar（用包里那个 node.exe，不是系统 node）───────────────────

@@ -31,7 +31,7 @@ use serde_json::{json, Value as JsonValue};
 
 use crate::worker::{log_line, Worker};
 
-use super::entry::{resolve_entry, resolve_node};
+use super::entry::{resolve_entry, resolve_node_with_source, NodeSource};
 use super::spawn::{start, Sidecar};
 
 /// 当前时刻的毫秒数（from UNIX_EPOCH），供空闲回收判时用（T-191）。
@@ -290,19 +290,26 @@ impl Slot {
     }
 
     pub async fn status_json(&self) -> JsonValue {
+        // T-564：除了“是哪一份”，还要说清“从哪一顺位拿的”——
+        // 系统 PATH 兜底与数据目录 runtime 在旧回执里长得一模一样。
+        let (node, node_source) = resolve_node_with_source();
         let current = self.current.lock().await;
         match current.as_ref() {
             Some(sidecar) => json!({
                 "running": sidecar.is_ready(),
                 "pid": sidecar.pid(),
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
-                "node": resolve_node(),
+                "node": node,
+                "nodeSource": node_source.label(),
+                "nodeFromSystemPath": node_source == NodeSource::SystemPath,
             }),
             None => json!({
                 "running": false,
                 "pid": 0,
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
-                "node": resolve_node(),
+                "node": node,
+                "nodeSource": node_source.label(),
+                "nodeFromSystemPath": node_source == NodeSource::SystemPath,
             }),
         }
     }

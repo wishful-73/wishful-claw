@@ -142,6 +142,35 @@ fn resolve_data_runtime_node() -> Option<PathBuf> {
     }
 }
 
+/// node 到底从哪一份拿到的（T-564 判据 3）。
+///
+/// 为什么需要它：第 2 顺位（数据目录 runtime）与第 4 顺位（吃 PATH 的 `node`）
+/// 在日志里只差一行路径，而 `node` 这个字面量**根本不包含路径**。
+/// 于是「干净机器 runtime 没准备好、碰巧系统装了 node」这种现场会伪装成一切正常 ——
+/// 这正是 T-550 / T-553 / T-554 那批「这台能用那台不能用」查不出来的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeSource {
+    /// 1. `WISHFUL_CLAW_NODE` 显式指定
+    Explicit,
+    /// 2. `<数据目录>/runtime/node/<版本>/node.exe`
+    DataRuntime,
+    /// 3. `<exe>/sidecar/node.exe`（老布局）
+    Bundled,
+    /// 4. 字面量 `node` —— 由 OS 去 PATH 里找，我们不知道它是谁
+    SystemPath,
+}
+
+impl NodeSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            NodeSource::Explicit => "WISHFUL_CLAW_NODE 显式指定",
+            NodeSource::DataRuntime => "数据目录 runtime",
+            NodeSource::Bundled => "安装目录 sidecar",
+            NodeSource::SystemPath => "系统 PATH（自动兜底，来源不可控）",
+        }
+    }
+}
+
 /// 解析 node 可执行文件。
 ///
 /// 顺序（T-526 改）：
@@ -152,22 +181,45 @@ fn resolve_data_runtime_node() -> Option<PathBuf> {
 ///
 /// 四条任一命中即可用；**没有第五种魔法**。全都不可用时进程会在 `spawn` 处报
 /// 「启动 sidecar 失败（node）」——那正是 T-526 刀 3/4 要接「一键准备」的位置。
-pub(super) fn resolve_node() -> String {
-    if let Ok(raw) = std::env::var("WISHFUL_CLAW_NODE") {
+/// 从四条顺位的候选里选一条（纯函数，无 IO）。
+///
+/// 把选择拆出来是为了能断言：顺位顺序是**约定的行为**，不是实现细节。
+/// 没有这个函数时，只能靠真去造四个目录来测，结果是一行断言都没有 ——
+/// 而「先看环境变量、再数据目录、再安装目录、最后 PATH」这个顺序一旦改错，
+/// 表现就是「用户明明选了运行时，实际用的却是系统 node」，与 T-564 同类。
+///
+/// `explicit` 全空格或者 `None` 视为「没指定」（环境变量空串不是指定）。
+pub(super) fn pick_node(
+    explicit: Option<&str>,
+    data_runtime: Option<String>,
+    bundled: Option<String>,
+) -> (String, NodeSource) {
+    if let Some(raw) = explicit {
         if !raw.trim().is_empty() {
-            return raw;
+            return (raw.to_string(), NodeSource::Explicit);
         }
     }
-    if let Some(runtime) = resolve_data_runtime_node() {
-        return runtime.to_string_lossy().to_string();
+    if let Some(runtime) = data_runtime {
+        return (runtime, NodeSource::DataRuntime);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let bundled = dir.join("sidecar").join(NODE_EXE_NAME);
-            if bundled.is_file() {
-                return bundled.to_string_lossy().to_string();
-            }
-        }
+    if let Some(bundled) = bundled {
+        return (bundled, NodeSource::Bundled);
     }
-    "node".to_string()
+    ("node".to_string(), NodeSource::SystemPath)
+}
+
+/// 与旧 `resolve_node()` 同一条顺位，但把「命中哪一顺位」也带出来（T-564）。
+///
+/// 为什么不再保留一个不带 source 的 `resolve_node()` 同名包装：两套实现（哪怕一个是转发）
+/// 迟早会漂 —— 而这里漂的后果是「日志说是 A，实际用 B」。所以只留一个入口。
+pub(super) fn resolve_node_with_source() -> (String, NodeSource) {
+    let explicit = std::env::var("WISHFUL_CLAW_NODE").ok();
+    let data_runtime = resolve_data_runtime_node().map(|p| p.to_string_lossy().to_string());
+    let bundled = std::env::current_exe().ok().and_then(|exe| {
+        let dir = exe.parent()?;
+        let candidate = dir.join("sidecar").join(NODE_EXE_NAME);
+        candidate.is_file().then(|| candidate.to_string_lossy().to_string())
+    });
+
+    pick_node(explicit.as_deref(), data_runtime, bundled)
 }

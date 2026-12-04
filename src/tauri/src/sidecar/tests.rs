@@ -1,5 +1,5 @@
     use super::*;
-    use super::entry::resolve_entry;
+    use super::entry::{pick_node, resolve_entry, NodeSource};
     use super::frame::*;
     use super::slot::{activity_is_busy, channels_have_running};
     use std::path::Path;
@@ -105,6 +105,64 @@
             text.ends_with("sidecar/dist/runtime.mjs"),
             "应命中构建产物，实际 {text}"
         );
+    }
+
+    // ── T-564：node 顺位与出处 ──
+
+    /// 四条顺位必须按文档里的顺序命中。
+    ///
+    /// 这条断言不验 IO，只验「谁压住谁」—— 而这一层一错，表现就是
+    /// 「用户明明在设置里选了运行时，实际跑的却是系统 node」，不报错，也看不出来。
+    #[test]
+    fn pick_node_honours_the_documented_order() {
+        let (path, source) = pick_node(Some("C:/x/node.exe"), Some("C:/data/node.exe".into()), Some("C:/b/node.exe".into()));
+        assert_eq!(path, "C:/x/node.exe");
+        assert_eq!(source, NodeSource::Explicit);
+
+        let (path, source) = pick_node(None, Some("C:/data/node.exe".into()), Some("C:/b/node.exe".into()));
+        assert_eq!(path, "C:/data/node.exe");
+        assert_eq!(source, NodeSource::DataRuntime);
+
+        let (path, source) = pick_node(None, None, Some("C:/b/node.exe".into()));
+        assert_eq!(path, "C:/b/node.exe");
+        assert_eq!(source, NodeSource::Bundled);
+
+        let (path, source) = pick_node(None, None, None);
+        assert_eq!(path, "node");
+        assert_eq!(source, NodeSource::SystemPath);
+    }
+
+    /// 空白环境变量等同「没指定」。
+    ///
+    /// `WISHFUL_CLAW_NODE=""` 在 Windows 上很常见（cmd 里 `set X=` 留下的是空串，
+    /// 不是取消），若当成指定，sidecar 会拿着一个空路径去 spawn。
+    #[test]
+    fn blank_explicit_node_falls_through() {
+        let (path, source) = pick_node(Some("   "), Some("C:/data/node.exe".into()), None);
+        assert_eq!(path, "C:/data/node.exe");
+        assert_eq!(source, NodeSource::DataRuntime);
+    }
+
+    /// 第 4 顺位的 label 必须自己招认「来源不可控」。
+    ///
+    /// 这就是 T-564 可观测性的核心：以前这一顺位在日志里只显示字面的 `node`，
+    /// 看不出它不属于我们——于是「干净机器 runtime 没准备好、系统碰巧装了 node」
+    /// 会伪装成一切正常。
+    #[test]
+    fn system_path_source_admits_it_is_uncontrolled() {
+        assert!(NodeSource::SystemPath.label().contains("系统 PATH"));
+        assert!(NodeSource::SystemPath.label().contains("兜底"));
+        // 四份 label 不重复，否则日志里分辨不出来。
+        let labels = [
+            NodeSource::Explicit.label(),
+            NodeSource::DataRuntime.label(),
+            NodeSource::Bundled.label(),
+            NodeSource::SystemPath.label(),
+        ];
+        let mut unique = labels.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), labels.len(), "四份来源的 label 必须互不相同");
     }
 
     // ── T-191 空闲回收的纯逻辑 ──

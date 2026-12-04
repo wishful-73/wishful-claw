@@ -249,7 +249,7 @@ public sealed class PtySessionRegistry
                 Cwd = spec.Cwd ?? string.Empty,
                 Cols = Math.Max(MinCols, spec.Cols),
                 Rows = Math.Max(MinRows, spec.Rows),
-                Title = string.IsNullOrWhiteSpace(spec.Title) ? DeriveTitle(spec.Shell) : spec.Title.Trim(),
+                Title = ResolveTitleLocked(spec),
                 Command = string.IsNullOrWhiteSpace(spec.Command) ? null : spec.Command.Trim(),
             };
 
@@ -370,6 +370,45 @@ public sealed class PtySessionRegistry
         }
 
         return active;
+    }
+
+    /// <summary>
+    /// T-574：标题去重的作用域 = **同一个 dock**，也就是同一个 `sessionId`。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 为什么按 `sessionId` 而不是全库：dock 只显示本会话的 tab（渲染层按 `sessionId` 过滤），
+    /// 别的会话里那个同名 tab 用户根本看不见，给它让号反而会让序号莫名其妙地跳。
+    /// </para>
+    /// <para>
+    /// 为什么连已退出的会话也算：退出后 120 秒内还能回读、tab 也还可能留在 dock 上，
+    /// 这时候新开一个同名 tab 撞的正是它。回收之后自然重新从头取号（见 <see cref="TerminalTitle"/> 的最小空闲序号）。
+    /// </para>
+    /// <para>
+    /// 没有 `sessionId` 的会话**不参与去重**：它不属于任何 dock（没有 pane 指着它时 dock 根本
+    /// 显示不出来），也就没有「撞名」这回事。这一条同时保住了
+    /// `AssertTitleFallsBackToShellFileName` 的既有口径 —— 那条断言验的是「回落成 shell 文件名」，
+    /// 不是「第几个同名」。
+    /// </para>
+    /// </remarks>
+    private string ResolveTitleLocked(PtySessionSpec spec)
+    {
+        var baseTitle = string.IsNullOrWhiteSpace(spec.Title)
+            ? DeriveTitle(spec.Shell)
+            : spec.Title.Trim();
+        if (baseTitle.Length == 0) return baseTitle;
+
+        var scope = spec.SessionId;
+        if (string.IsNullOrWhiteSpace(scope)) return baseTitle;
+
+        List<string>? taken = null;
+        foreach (var existing in _sessions.Values)
+        {
+            if (!string.Equals(existing.SessionId, scope, StringComparison.Ordinal)) continue;
+            (taken ??= new List<string>()).Add(existing.Title);
+        }
+
+        return taken is null ? baseTitle : TerminalTitle.ResolveUnique(baseTitle, taken);
     }
 
     private static string DeriveTitle(string? shell)

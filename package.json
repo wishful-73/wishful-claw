@@ -81,6 +81,7 @@
     "test:scroll-follow": "esbuild tests/scroll-follow/program.ts --bundle --platform=node --format=cjs --outfile=tests/scroll-follow/out/program.cjs && node tests/scroll-follow/out/program.cjs",
     "test:protocol-leak-render": "esbuild tests/protocol-leak-render/program.ts --bundle --platform=node --format=cjs --outfile=tests/protocol-leak-render/out/program.cjs && node tests/protocol-leak-render/out/program.cjs",
     "test:terminal-tab-lifecycle": "esbuild tests/terminal-tab-lifecycle/program.ts --bundle --platform=node --format=cjs --outfile=tests/terminal-tab-lifecycle/out/program.cjs && node tests/terminal-tab-lifecycle/out/program.cjs",
+    "test:terminal-title": "esbuild tests/terminal-title/program.ts --bundle --platform=node --format=cjs --outfile=tests/terminal-title/out/program.cjs && node tests/terminal-title/out/program.cjs",
     "test:image-format": "esbuild tests/image-format/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-format/out/program.cjs && node tests/image-format/out/program.cjs",
     "test:image-block-source": "esbuild tests/image-block-source/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/image-block-source/out/program.cjs && node tests/image-block-source/out/program.cjs",
     "test:desktop-tool-blocks": "esbuild tests/desktop-tool-blocks/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/desktop-tool-blocks/out/program.cjs && node tests/desktop-tool-blocks/out/program.cjs",

@@ -26,6 +26,8 @@ import { statSync, accessSync, constants } from 'fs'
 import { resolveTerminalBackend, type TerminalBackendSession } from './terminal-backend'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { renderTerminalBuffer } from './terminal-output-text'
+// T-574：同会话里标题撞名时，后来的加 ` (2)`（老大 2026-12-04 定的方案）。
+import { resolveUniqueTerminalTitle } from './terminal-title'
 // T-544：pwsh 意图 → 绝对路径。以前只有 Agent 侧（`WISHFUL_SHELL`）走这条，
 // 终端拿到裸名直接 spawn，pwsh 不在 PATH 上就静默落到 5.1。
 import { isPwshCommand, resolvePwshShell } from '../lib/pwsh-runtime'
@@ -452,6 +454,27 @@ function toSessionRecord(
   }
 }
 
+/**
+ * T-574：同会话（同一个 dock）里标题撞名时，后来的加 ` (2)`。
+ *
+ * 作用域按 `sessionId` 而不是全库：dock 只显示本会话的 tab（渲染层按 `sessionId` 过滤），
+ * 别的会话里那个同名 tab 用户根本看不见，给它让号反而会让序号莫名其妙地跳。
+ * 已退出但还没回收的会话也算在内 —— 120 秒内它还有可能留在 dock 上。
+ *
+ * 没有 `sessionId` 的会话不参与去重：它不属于任何 dock，也就没有「撞名」这回事。
+ */
+function uniqueTitleFor(baseTitle: string, sessionId: string | undefined): string {
+  const scope = sessionId?.trim()
+  if (!scope) return baseTitle
+
+  const taken: string[] = []
+  for (const session of terminalSessions.values()) {
+    if (session.sessionId === scope) taken.push(session.title)
+  }
+
+  return resolveUniqueTerminalTitle(baseTitle, taken)
+}
+
 function pruneExpiredExitedSessions(): void {
   const now = Date.now()
   for (const [id, session] of terminalSessions) {
@@ -562,7 +585,10 @@ export async function createTerminalSession(
         cols,
         rows,
         createdAt: Date.now(),
-        title: args.title?.trim() || launch.shell.split(/[\\/]/).pop() || launch.shell,
+        title: uniqueTitleFor(
+          args.title?.trim() || launch.shell.split(/[\\/]/).pop() || launch.shell,
+          args.sessionId?.trim()
+        ),
         ...(command ? { command } : {}),
         ...(args.sessionId?.trim() ? { sessionId: args.sessionId.trim() } : {}),
         ...(args.projectId?.trim() ? { projectId: args.projectId.trim() } : {}),

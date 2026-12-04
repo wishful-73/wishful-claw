@@ -458,7 +458,9 @@ docs/progress/t3-iter-3.md    # 进度明细
 
 ### 迭代开工
 
-- **规划新迭代前，先查需求总览**：`docs/REQUIREMENTS.md`（`npm run docs:index` 生成，勿手改）第一节「未结清单」就是「还欠哪些」的入口 —— 别靠翻 `docs/plans/*/requirements/` 挨个看，也不要用 shell 去 grep 目录。单据或状态行一改就重跑一次生成，`npm run docs:index:check` 可以判断总览是否滞后
+- **规划新迭代前，先查需求总览**：`docs/REQUIREMENTS.md`（`npm run docs:index` 生成，勿手改）第一节给数字、第二节「待办清单」给未结单 —— 别靠翻 `docs/plans/*/requirements/` 挨个看，也不要用 shell 去 grep 目录。单据或状态行一改就重跑一次生成，`npm run docs:index:check` 可以判断总览是否滞后
+- **规划新迭代前，先看公共池**：`docs/requirements/` 是「还没排进任何迭代」的需求池（总览第三节），**开新迭代的候选范围主要从这里出**。挑中的单**搬进** `plans/t3-iter-<N>/requirements/`，编号不变，步骤见 `docs/requirements/README.md`
+- **新需求先入池，不当场开工**：迭代进行中冒出来的新需求（试跑、测试、聊天里提的），一律登记到 `docs/requirements/T-<NNN>.md` 并在总览里可见，**不塞进当前迭代** —— 判据一句话：「这条要在本轮做完吗？」答不上「是」就进池子。老大明确说「本迭代做」的才例外
 - **规划新迭代前，先检查知识库最新内容**（路径与回写规则见上节「知识库」）
 - **迭代范围必须先与老大确认**：`docs/archive/main-repo/iteration-plan.md` 是规划草案不是最终需求，不得按默认规划直接开工，以老大确认的范围为准
 

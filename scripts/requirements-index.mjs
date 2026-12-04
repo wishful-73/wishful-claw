@@ -20,7 +20,11 @@ import { join, relative } from 'node:path'
 
 const ROOT = process.cwd()
 const PLANS_DIR = join(ROOT, 'docs', 'plans')
-const STANDALONE_DIR = join(ROOT, 'docs', 'requirements')
+/**
+ * 公共池：试跑 / 测试中现现的需求先落这里，不当场塞进当前迭代。
+ * 开新迭代时从这里挑，挑中的搬进 `plans/t3-iter-<N>/requirements/`。
+ */
+const POOL_DIR = join(ROOT, 'docs', 'requirements')
 const OUT_FILE = join(ROOT, 'docs', 'REQUIREMENTS.md')
 
 // ─────────────────────────── 读取与解析 ───────────────────────────
@@ -107,7 +111,7 @@ export function classify(status) {
 }
 
 /** 一条需求单的索引项。 */
-function parseDoc(path, iteration, iterationClosed) {
+function parseDoc(path, iteration, iterationClosed, inPool = false) {
   const head = readHead(path)
   const name = path.replace(/\\/g, '/').split('/').pop().replace(/\.md$/, '')
   const idMatch = name.match(/^(T-\d+)/)
@@ -121,6 +125,8 @@ function parseDoc(path, iteration, iterationClosed) {
     title: pickTitle(head, name),
     status,
     kind: classify(status),
+    /** 未排进任何迭代（公共池 / 独立登记） */
+    inPool,
     /** 所属迭代已收口 —— 状态不明的单子不该再占用「未结」的视线 */
     archived: iterationClosed,
     closed: iterationClosed || classify(status) === 'done',
@@ -165,10 +171,11 @@ function collect() {
       docs.push(parseDoc(join(reqDir, f), iter, closed))
     }
   }
-  if (existsSync(STANDALONE_DIR)) {
-    for (const f of readdirSync(STANDALONE_DIR)) {
+  if (existsSync(POOL_DIR)) {
+    for (const f of readdirSync(POOL_DIR)) {
       if (!f.startsWith('T-') || !f.endsWith('.md')) continue
-      docs.push(parseDoc(join(STANDALONE_DIR, f), '（独立登记）', false))
+      // 池子里的单**永远不算归档**：池子就是「还没排进迭代」的意思。
+      docs.push(parseDoc(join(POOL_DIR, f), '（公共池）', false, true))
     }
   }
   return docs
@@ -201,16 +208,21 @@ function render(docs) {
   // 迭代收口只用来决定「状态写不清的单子该不该占视线」（见 isIterationClosed）。
   const live = docs.filter((d) => d.kind !== 'done')
   const archive = docs.filter((d) => d.kind === 'done')
+  /** 公共池 = 还没排进任何迭代的单。它们不进「按迭代」表，单独一节。 */
+  const pool = docs.filter((d) => d.inPool)
+  const poolLive = pool.filter((d) => d.kind !== 'done')
 
   const count = (list, kind) => list.filter((d) => d.kind === kind).length
-  const waiting = live.filter((d) => d.kind === 'waiting')
-  const open = live.filter((d) => d.kind === 'open')
+  /** 待办三栏**不含公共池**：池子是单独一类，否则同一条单会被数两次。 */
+  const liveInIter = live.filter((d) => !d.inPool)
+  const waiting = liveInIter.filter((d) => d.kind === 'waiting')
+  const open = liveInIter.filter((d) => d.kind === 'open')
   /** 需确认只列未收口迭代的：已收口迭代里写不清的旧单按「大体已完成」对待，
    *  否则 100+ 条历史噪声会把真正需要补状态的那几条淹了。 */
-  const unknown = live.filter((d) => d.kind === 'unknown' && !d.archived)
-  const unknownArchived = live.length - count(live, 'waiting') - count(live, 'open') - unknown.length
-  const iterCount = (closed) =>
-    [...byIter.keys()].filter((it) => byIter.get(it).every((d) => d.archived) === closed).length
+  const unknown = liveInIter.filter((d) => d.kind === 'unknown' && !d.archived)
+  const unknownArchived = liveInIter.length - count(liveInIter, 'waiting') - count(liveInIter, 'open') - unknown.length
+  const iterNames = [...byIter.keys()].filter((it) => it !== '（公共池）')
+  const iterCount = (closed) => iterNames.filter((it) => byIter.get(it).every((d) => d.archived) === closed).length
 
   const out = []
   out.push('# 需求总览')
@@ -228,20 +240,19 @@ function render(docs) {
   out.push(`| **需求总数** | **${docs.length}** |`)
   out.push(`| ✅ 已结（含不做） | ${archive.length} |`)
   out.push(`| **⏳ 待验收 / 待拍板** | **${waiting.length}** |`)
-  out.push(`| **📋 未开工** | **${open.length}** |`)
+  out.push(`| **📋 未开工（已排进迭代）** | **${open.length}** |`)
+  out.push(`| **🗂 公共池（还没排进迭代）** | **${poolLive.length}** |`)
   out.push(`| ❓ 状态行写不清（仅未收口迭代） | ${unknown.length} |`)
-  out.push(
-    `| — 另有已收口迭代里的旧单 | ${unknownArchived} |`
-  )
+  out.push(`| — 另有已收口迭代里的旧单 | ${unknownArchived} |`)
   out.push('')
   const residual = unknown.length + unknownArchived
-  const sum = archive.length + waiting.length + open.length + residual
+  const sum = archive.length + poolLive.length + waiting.length + open.length + residual
   if (sum !== docs.length) {
     // 账算不平就不要静静输出一个假总数 —— 直接让生成失败，人来修。
-    throw new Error(`需求计数不自洽：已结 ${archive.length} + 待验收 ${waiting.length} + 未开工 ${open.length} + 待确认 ${residual} = ${sum} ≠ 总数 ${docs.length}`)
+    throw new Error(`需求计数不自洽：已结 ${archive.length} + 公共池 ${poolLive.length} + 待验收 ${waiting.length} + 未开工 ${open.length} + 待确认 ${residual} = ${sum} ≠ 总数 ${docs.length}`)
   }
   out.push(
-    `迭代：共 ${byIter.size} 个，**进行中 ${iterCount(false)}** / 已收口 ${iterCount(true)}。`
+    `迭代：共 ${iterNames.length} 个，**进行中 ${iterCount(false)}** / 已收口 ${iterCount(true)}。`
   )
   out.push('')
   out.push('> 下面只看**还没结束的那部分**。历史单不展开 —— 它们躺在各自迭代目录里。')
@@ -251,6 +262,7 @@ function render(docs) {
   out.push('## 二、待办清单')
   out.push('')
   out.push('> 全仓范围：不管单在哪个迭代，只要状态行还写着「未完成」就列在这里。')
+  out.push('> 还没排进任何迭代的**不在本节**，它们在第三节的公共池里。')
   out.push('')
   const sections = [
     ['waiting', '⏳ 待验收 / 待拍板', waiting],
@@ -275,12 +287,31 @@ function render(docs) {
     out.push('')
   })
 
-  // ── 三、按迭代 ──
-  out.push('## 三、按迭代')
+  // ── 三、公共池 ──
+  out.push('## 三、公共池（还没排进迭代）')
+  out.push('')
+  out.push('> 试跑、测试中发现的需求先落这里，不当场塞进当前迭代。')
+  out.push('> 开新迭代时从这里挑，挑中的搬进去、把「迭代」一栏写上。')
+  out.push('')
+  if (poolLive.length === 0) {
+    out.push('_空_')
+    out.push('')
+  } else {
+    out.push('| 单号 | 标题 | 状态 |')
+    out.push('|---|---|---|')
+    for (const d of poolLive) {
+      out.push(`| [${d.id}](${d.rel}) | ${cell(d.title)} | ${cell(d.status || '（没写状态行）', 70)} |`)
+    }
+    out.push('')
+  }
+
+  // ── 四、按迭代 ──
+  out.push('## 四、按迭代')
   out.push('')
   out.push('| 迭代 | 状态 | 需求数 | 已完成 | 待验收 | 未开工 | 需确认 |')
   out.push('|---|---|---|---|---|---|---|')
   for (const iter of byIter.keys()) {
+    if (iter === '（公共池）') continue
     const list = byIter.get(iter)
     const closed = list.every((d) => d.archived)
     out.push(
@@ -289,8 +320,8 @@ function render(docs) {
   }
   out.push('')
 
-  // ── 四、历史（只给数，不列单） ──
-  out.push('## 四、历史')
+  // ── 五、历史（只给数，不列单） ──
+  out.push('## 五、历史')
   out.push('')
   out.push(
     `已结 **${archive.length}** 份（含「不做 / 搁置」），分布在 ${iterCount(true)} 个已收口迭代里。`
@@ -304,7 +335,7 @@ function render(docs) {
   out.push('> 或者用单号直接找 `docs/plans/*/requirements/T-<NNN>.md`。')
   out.push('')
 
-  out.push('## 五、字段口径')
+  out.push('## 六、字段口径')
   out.push('')
   out.push('| 字段 | 从哪来 |')
   out.push('|---|---|')

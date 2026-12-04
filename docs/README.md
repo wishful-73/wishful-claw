@@ -8,6 +8,7 @@
 | 想知道 | 看 |
 |---|---|
 | **所有需求单汇总、哪些还没推进** | [REQUIREMENTS.md](./REQUIREMENTS.md) —— 脚本生成的总览，`npm run docs:index` 重新生成 |
+| **新冒出来、还没排进迭代的需求** | [requirements/](./requirements/) —— 公共池，规则见它的 README |
 | 项目现在到哪一步 | [PROGRESS.md](./PROGRESS.md) —— 跨迭代进度总账 |
 | 当前迭代做什么、做到哪 | `plans/t3-iter-<N>/plan.md` 里标「进行中」的那份 |
 | 上个迭代干了什么 | `plans/t3-iter-<N>/plan.md` 里标「已收口」的最近一份 |
@@ -29,7 +30,8 @@
 
 | 文档 | 内容 |
 |---|---|
-| `REQUIREMENTS.md` | **需求总览**：需求总数 + 还没结束的待办清单一表看尽，按「总体 / 待办 / 按迭代 / 历史」四节。⚠ 脚本生成，`npm run docs:index` 重算，**不要手改** |
+| `REQUIREMENTS.md` | **需求总览**：需求总数 + 还没结束的待办清单一表看尽，按「总体 / 待办 / 公共池 / 按迭代 / 历史」五节。⚠ 脚本生成，`npm run docs:index` 重算，**不要手改** |
+| `requirements/` | **公共池**：还没排进任何迭代的需求单。试跑 / 测试中发现的新需求先落这里，开迭代时从这里挑（规则见 `requirements/README.md`） |
 | `PROGRESS.md` | 跨迭代总账：每个迭代干了什么、当前门禁基线 |
 | `plans/t3-iter-<N>/plan.md` | 迭代计划 + 刀序 + 收口判据 + 结论 |
 | `plans/t3-iter-<N>/changelog.md` | 提交级流水（每次改动一行） |
@@ -68,6 +70,7 @@ docs/
 ├─ README.md            ← 你在这，唯一入口
 ├─ REQUIREMENTS.md      需求总览（脚本生成，勿手改）
 ├─ PROGRESS.md          跨迭代进度总账
+├─ requirements/        公共池：还没排进迭代的需求单（+ _TEMPLATE.md）
 ├─ plans/
 │  └─ t3-iter-<N>/
 │     ├─ plan.md          迭代计划与结论
@@ -80,8 +83,9 @@ docs/
 └─ *.md                 专题文档（见 §一）
 ```
 
-需求单只进 `plans/t3-iter-<N>/requirements/`；想在迭代之外先记一笔，
-用 `docs/requirements/T-<NNN>.md`（独立登记区，索引脚本会一起扫）。
+**需求单放哪**：已经在做的进 `plans/t3-iter-<N>/requirements/`；
+还没排进任何迭代的进 `docs/requirements/`（公共池）。
+两类都会被索引脚本扫到，池子里的单在总览里单占一节。
 
 ## 四、三处都记进度，分工是死的
 

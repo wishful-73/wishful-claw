@@ -20,6 +20,7 @@ import {
   deriveToolRunCollapsed,
   deriveProcessRenderForm,
   deriveProcessBlockExpanded,
+  deriveProcessBlockCap,
   getDensityPolicy,
   isChatRenderDensity,
   normalizeChatRenderDensity,
@@ -51,7 +52,7 @@ test('normalizeChatRenderDensity 把来路不明的值压回 compact', () => {
 
 test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
-    processBlockOpenWhileActive: false,
+    processBlockOpenWhenDone: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -62,7 +63,7 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('compact'), {
-    processBlockOpenWhileActive: true,
+    processBlockOpenWhenDone: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -73,7 +74,7 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('detail'), {
-    processBlockOpenWhileActive: true,
+    processBlockOpenWhenDone: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -240,20 +241,27 @@ test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
   }
 })
 
-// ── T-579 ②：过程折叠块的默认开合（极简档＝默认就是收起的折叠块） ──
+// ── T-579 ②：过程折叠块的默认开合与内容区限高（老大 12-05 12:31 定口径） ──
+//
+// 「极简模式下 1.应该默认是展开 2.执行中也应该超过 50vh 就出滚动条」
+// ⇒ 极简档 = 默认展开的那一个盒子（顶部统计 + 里面执行详细），超 50vh 在盒子里滚。
 
-test('过程折叠块：极简档执行中也收起，紧凑/详情执行中展开', () => {
-  // 老大 12-04 08:43：「极简模式下 在现有基础上 默认就是执行结束后的折叠块样式
-  // 顶部统计 内部是执行详细」—— 收起的折叠块不能只在结束后才出现。
-  assert.equal(deriveProcessBlockExpanded('text', true), false)
-  assert.equal(deriveProcessBlockExpanded('compact', true), true)
-  assert.equal(deriveProcessBlockExpanded('detail', true), true)
+test('过程折叠块：三档执行中都展开（极简档也不例外）', () => {
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, true), true, density)
+  }
 })
 
-test('过程折叠块：结束后三档一律收起（旧口径不动，detail 也不许改）', () => {
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveProcessBlockExpanded(density, false), false, density)
-  }
+test('过程折叠块：结束后只有极简档保持展开，紧凑 / 详情照旧收起', () => {
+  assert.equal(deriveProcessBlockExpanded('text', false), true)
+  assert.equal(deriveProcessBlockExpanded('compact', false), false)
+  assert.equal(deriveProcessBlockExpanded('detail', false), false)
+})
+
+test('过程折叠块内容区限高：极简 50vh 且执行中也封顶，其余 70vh 只在定格后封', () => {
+  assert.deepEqual(deriveProcessBlockCap('text'), { maxVh: 50, capWhileStreaming: true })
+  assert.deepEqual(deriveProcessBlockCap('compact'), { maxVh: 70, capWhileStreaming: false })
+  assert.deepEqual(deriveProcessBlockCap('detail'), { maxVh: 70, capWhileStreaming: false })
 })
 
 // ── S-248：形态轴（card / line） ──

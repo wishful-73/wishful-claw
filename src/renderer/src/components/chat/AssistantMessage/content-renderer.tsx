@@ -20,6 +20,7 @@ import {
   type ToolExecutionRun
 } from '../execution-outline'
 import {
+  deriveProcessBlockCap,
   deriveProcessBlockExpanded,
   deriveProcessRenderForm,
   shouldPinOutsideCollapsedRun
@@ -565,8 +566,10 @@ export function ContentRenderer({
         <ExecutionProcessBlock
           collapsible={true}
           isStreaming={!!isStreaming}
-          // T-579 ②：极简档连执行中也收起（顶部统计照出、点开才是详细）
+          // T-579 ②：极简档那个盒子默认就展开，超 50vh 在盒子里滚（执行中也封）
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
+          contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
+          capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >

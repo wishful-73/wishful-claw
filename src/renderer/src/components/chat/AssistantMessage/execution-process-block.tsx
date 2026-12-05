@@ -4,8 +4,8 @@
 // Behavior:
 // - collapsible=false: not rendered (no process content)
 // - collapsible=true + isStreaming: expanded, showing live process
-//   —— 但 `defaultExpanded` 为 false 的档位（T-579 极简档）执行中也收起，只露顶部统计
-// - collapsible=true + !isStreaming: auto-collapsed, showing summary
+// - collapsible=true + !isStreaming: collapsed unless the tier says stay open（极简档）
+// - 内容区封顶高度、执行中是否也封，由 `contentMaxVh` / `capWhileStreaming` 给
 // - User can manually toggle; once toggled, auto behavior is overridden
 
 import * as React from 'react'
@@ -25,13 +25,16 @@ export interface ExecutionProcessBlockProps {
   /** Optional active detail text shown while streaming (e.g., "Running Bash..."). */
   activeDetail?: string | null
   /**
-   * 执行进行中的**默认**开合（用户未手动改过时）。
+   * **默认**开合（用户未手动改过时）。缺省值就是 `isStreaming`（流式中展开）。
    *
-   * 缺省值就是 `isStreaming`（流式中展开）—— 那是 T-376 以来的旧口径。
-   * T-579 起极简档传 `false`：连执行中也保持收起，用户看到的始终是那个
-   * 「顶部统计 + 点开才是详细」的折叠块，而不是先摊一屏再收回去。
+   * T-579 起由 `deriveProcessBlockExpanded(density, isStreaming)` 算好传进来：
+   * 三档执行中都展开，结束后极简档保持展开、紧凑 / 详情收起。
    */
   defaultExpanded?: boolean
+  /** 内容区封顶高度（vh），缺省 70。极简档传 50。 */
+  contentMaxVh?: number
+  /** 执行中也封顶？缺省 false（R-10.3 老口径：只有定格后封）。极简档传 true。 */
+  capWhileStreaming?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */
   children: React.ReactNode
 }
@@ -42,6 +45,8 @@ export function ExecutionProcessBlock({
   summary,
   activeDetail,
   defaultExpanded,
+  contentMaxVh = 70,
+  capWhileStreaming = false,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const [userToggled, setUserToggled] = useState(false)
@@ -55,7 +60,7 @@ export function ExecutionProcessBlock({
     }
   }, [isStreaming])
 
-  // Auto behavior: 默认展开度由档位给（缺省＝流式中展开），结束一律收起
+  // Auto behavior: 默认展开度由档位给（缺省＝流式中展开）
   // User override takes precedence once toggled
   const defaultOpen = defaultExpanded ?? isStreaming
   const expanded = userToggled ? userExpanded : defaultOpen
@@ -88,15 +93,37 @@ export function ExecutionProcessBlock({
     setUserToggled(true)
   }, [expanded, userToggled])
 
-  // 流式态平时不出 header（过程就摊在眼前，多一行是噪声）。但默认收起时 header 是
-  // **唯一入口**：没有它，极简档一轮执行中只剩一片空白，拼手速才能展开（T-579）。
+  // 流式态平时不出 header（过程就摊在眼前，多一行是噪声）。默认不展开时 header 是**唯一入口**。
   const showHeader = !isStreaming || !defaultOpen
+
+  // T-579：内容区是否封顶。R-10.3 老口径是「只有定格 + 展开才封」，极简档把这个盒子
+  // 当屏幕占位来用，所以执行中也封（`capWhileStreaming`），否则流式一久就又漫出一屏。
+  const capContent = expanded && (capWhileStreaming || !isStreaming)
+
+  // 盒子封顶后整页不再跟着长，真正在动的是盒子自己的滚动条 —— 不跟底的话
+  // 用户永远停在盒子开头那几行（看起来和「流式卡死」一模一样）。只在用户没手动上翻时跟，
+  // 新一轮流式（isStreaming 重新变 true）复位成跟随。
+  const contentRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  useEffect(() => {
+    if (isStreaming) stickToBottomRef.current = true
+  }, [isStreaming])
+  useEffect(() => {
+    if (!isStreaming || !capContent) return
+    const el = contentRef.current
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [children, isStreaming, capContent])
+  const handleContentScroll = useCallback(() => {
+    const el = contentRef.current
+    if (!el) return
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+  }, [])
 
   if (!collapsible) return null
 
   // Determine display text: streaming shows activeDetail, done shows summary
-  // T-579：极简档流式中也收起 ⇒ 头部不能因为「此刻没有 activeDetail」就只剩一个箭头，
-  // 退一步用统计文案。紧凑 / 详情两档流式中头部本来就不渲染，这个回落碰不到它们。
+  // 流式态没有 activeDetail 时退一步用统计文案（极简档这个头部是常驻的，不能只剩一个箭头）。
   const displayText = isStreaming
     ? (activeDetail ?? summary ?? undefined)
     : (summary ?? undefined)
@@ -107,7 +134,7 @@ export function ExecutionProcessBlock({
   // mount、初始 height 0 —— 收缩于是是**结构替换**而不是折叠，实测一帧就掉 227 / 100 px
   // （T-376 §6.1），观感就是聊天窗抖。现在结束时面板从当前像素高度过渡到 0，同样的收缩摊到 0.2s。
   //
-  // 视觉等价：流式态本来就没有 header、没有左边框、没有 70vh 封顶，这三项仍按 !isStreaming 挂。
+  // 视觉等价：流式态本来就没有 header、没有左边框，这两项仍按 !isStreaming 挂。
   return (
     <div className="space-y-1">
       {showHeader && (
@@ -129,13 +156,17 @@ export function ExecutionProcessBlock({
       </button>
       )}
       <CollapsibleHeightPanel open={expanded} className="overflow-hidden">
-        {/* R-10.3: 定格过程展开封顶 70vh 出内部滚动条；流式态不受限（下方 !isStreaming 条件） */}
+        {/* R-10.3 + T-579：封顶高度由档位给（默认 70vh，极简 50vh），执行中是否封由 capWhileStreaming 定。
+            用内联 style 而不是动态 Tailwind 类 —— 档位算出来的数字拼不进类名，Tailwind 扫不到就静默失效。 */}
         <div
+          ref={contentRef}
+          onScroll={handleContentScroll}
+          style={capContent ? { maxHeight: `${contentMaxVh}vh` } : undefined}
           className={cn(
             'space-y-2',
             // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线
             !isStreaming && 'border-l border-border/40 ml-2 pl-3',
-            !isStreaming && expanded && 'max-h-[70vh] overflow-y-auto'
+            capContent && 'overflow-y-auto'
           )}
         >
           {children}

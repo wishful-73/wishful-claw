@@ -512,7 +512,7 @@ docs/progress/t3-iter-3.md    # 进度明细
   挂在 `npm test` 的「守卫:版本号」；`scripts/check-nsis-template.mjs` 单独核模板与 `tauri.conf.json` 是否一致。
   两处不一致都直接红。
 
-  外加 `docs/PROGRESS.md` 总览表新增一行。README 无版本徽章，不需要动
+  外加 `docs/PROGRESS.md` 总览表新增一行（与版本号同进收尾一刀，见下方「收尾主线」）。README 无版本徽章，不需要动
 - **打包（唯一的发布出口）**：
 
   ```
@@ -534,7 +534,9 @@ docs/progress/t3-iter-3.md    # 进度明细
 - **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
   - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
   - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
-- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → **关闭代理（技术）** → 删除迭代分支 → 更新进度文档 → **回填两份台账**
+- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 出包后跑全量门禁 → **收尾一刀**（版本号 6 处 + 需求单状态 + `plan.md` + `docs/progress/t3-iter-{M}.md` + `PROGRESS.md` 一行 + `changelog.md` + 两份台账，全进同一个 commit）→ 合并 main（`--no-ff`）→ 打 tag **`v{产品版本}`** → 推送 main + tag → **关闭代理（技术）** → 删除迭代分支
+  - **文档必须进收尾那一刀、必须赶在合并之前**：tag 指向 merge commit，文档晚一步提交就落在 tag 外面，只能等下一轮再推 —— 等于本轮台账缺失。
+  - **2026-12-05 修口径**：旧写法是「… → 打 tag（`work-…`）→ 推送 → 关代理 → 删分支 → 更新进度文档 → 回填两份台账」，两处坏：①tag 名与上面 495–498 行的 `v{产品版本}` 冲突；②把文档排在 push 之后，与「文档并进收尾一刀」「只在收尾 push」互斥。已按本条重写，其余段不再重复“更新进度文档”。
   - 出包排在合并之前：包里带的必须是本迭代最终代码；包名与 `tauri.conf.json` / `installer.nsi` 版本号一致才算出成功
   - 门禁跟着出包跑：`npm run ci:checks` 的版本号守卫会核前端产物 `dist-renderer/app-version.ts`，**先出包再跑门禁**才不会假红（别用 `--nsis-only` 绕）
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支

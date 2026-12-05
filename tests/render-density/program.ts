@@ -53,7 +53,7 @@ test('normalizeChatRenderDensity 把来路不明的值压回 compact', () => {
 
 test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
-    processBlockOpenWhenDone: true,
+    processBlockOpenWhenDone: false,
     processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
@@ -245,10 +245,12 @@ test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
   }
 })
 
-// ── T-579 ②：过程折叠块的默认开合与内容区限高（老大 12-05 12:31 定口径） ──
+// ── T-579 ②：过程折叠块的默认开合与内容区限高 ──
 //
-// 「极简模式下 1.应该默认是展开 2.执行中也应该超过 50vh 就出滚动条」
-// ⇒ 极简档 = 默认展开的那一个盒子（顶部统计 + 里面执行详细），超 50vh 在盒子里滚。
+// 老大 2026-12-05 12:31：「极简模式下 1.应该默认是展开 2.执行中也应该超过 50vh 就出滚动条」
+// 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+// ⇒ 执行中：三档过程都是展开的（极简档多一个可收起的折叠块壳）；
+//   结束后：三档一律收起成折叠块（极简档不例外）。
 
 test('过程折叠块：三档执行中都展开（极简档也不例外）', () => {
   for (const density of CHAT_RENDER_DENSITIES) {
@@ -256,10 +258,11 @@ test('过程折叠块：三档执行中都展开（极简档也不例外）', ()
   }
 })
 
-test('过程折叠块：结束后只有极简档保持展开，紧凑 / 详情照旧收起', () => {
-  assert.equal(deriveProcessBlockExpanded('text', false), true)
-  assert.equal(deriveProcessBlockExpanded('compact', false), false)
-  assert.equal(deriveProcessBlockExpanded('detail', false), false)
+test('过程折叠块：结束后三档一律收起（极简档也不例外）', () => {
+  // 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, false), false, density)
+  }
 })
 
 test('过程折叠块外观：只有极简档执行中就出现折叠块，其余两档执行中不出现', () => {

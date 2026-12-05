@@ -37,3 +37,6 @@
   `processBlockChromeWhileActive`（text=true，其余 false）+ 派生 `deriveProcessBlockShowsChrome()`，
   组件里 header 条件从「执行中一律不出」改为 `!isStreaming || showChromeWhileStreaming`。
   紧凑 / 详情两档执行中仍然没有 header、结束后长出折叠块 —— 与旧观感一致。
+- **20:36 老大三纠：收尾后三档一律收起。** 「所有的档位都是结束后 出现折叠块 收起」。
+  上一版让极简档收拾完还开着（我从 12:31 那句「默认是展开」多读了一层）。现在 `processBlockOpenWhenDone`
+  三档全 false：极简档跟另外两档的差别只在「执行中就有那个可收起的壳」，不在收尾后。

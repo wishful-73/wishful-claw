@@ -567,7 +567,7 @@ export function ContentRenderer({
         <ExecutionProcessBlock
           collapsible={true}
           isStreaming={!!isStreaming}
-          // T-579 ②：极简档那个盒子默认就展开，超 50vh 在盒子里滚（执行中也封）
+          // T-579 ②：执行中展开（极简档这个壳超 50vh 在盒子里滚，执行中也封），结束后三档都收起
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
           contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
           capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}

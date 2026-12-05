@@ -37,9 +37,9 @@ export interface ChatRenderDensityPolicy {
   /**
    * 过程层折叠块（`ExecutionProcessBlock`）：**执行结束后**是否保持展开。
    *
-   * T-579（2026-12-05 12:31 老大定口径）：「极简模式下应该默认是展开」。
-   * 三档执行中都展开；差别只在收尾后 —— 极简档那个盒子收拾完不自己合上，
-   * 紧凑 / 详情仍是「跑完就合上、要看再点」的旧观感。
+   * 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+   * ⇒ 三档一律 false。极简档执行中有折叠块（可收起），但收尾后同样合上；
+   * 它跟另外两档的差别只在「执行中就有那个壳」，不在收尾后。
    */
   processBlockOpenWhenDone: boolean
   /**
@@ -73,7 +73,7 @@ export interface ChatRenderDensityPolicy {
 const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 纯文本：只看消息。过程层一律收起，执行中也不展开。
   text: {
-    processBlockOpenWhenDone: true,
+    processBlockOpenWhenDone: false,
     processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
@@ -139,12 +139,14 @@ export function deriveToolRunCollapsed(
 }
 
 /**
- * 过程层折叠块（`ExecutionProcessBlock`）的**默认**开合。
+ * 过程层折叠块的**默认**开合。
  *
  * 只管默认值 —— 用户手动点过之后由组件自己的 `userToggled / userExpanded` 接管，
  * 这条纯函数不参与判定。
  *
- * 执行中三档都展开（旧口径），结束后只有极简档保持展开（T-579）。
+ * - 执行中：三档都展开（过程就在眼前）。
+ * - 结束后：三档一律收起成折叠块 —— 老大 2026-12-05 20:36「所有的档位都是结束后
+ *   出现折叠块 收起」。极简档也不例外，它只是执行中多一个可收起的壳。
  */
 export function deriveProcessBlockExpanded(
   density: ChatRenderDensity,

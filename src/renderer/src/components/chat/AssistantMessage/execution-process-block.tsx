@@ -28,7 +28,7 @@ export interface ExecutionProcessBlockProps {
    * **默认**开合（用户未手动改过时）。缺省值就是 `isStreaming`（流式中展开）。
    *
    * T-579 起由 `deriveProcessBlockExpanded(density, isStreaming)` 算好传进来：
-   * 三档执行中都展开，结束后极简档保持展开、紧凑 / 详情收起。
+   * 三档执行中都展开，结束后三档一律收起（极简档也不例外）。
    */
   defaultExpanded?: boolean
   /** 内容区封顶高度（vh），缺省 70。极简档传 50。 */
@@ -39,7 +39,7 @@ export interface ExecutionProcessBlockProps {
    * **执行中**是否也出折叠块 header（可收起）。缺省 false = 执行中不出现 header。
    *
    * 老大 2026-12-05 17:35：只有极简档执行中就有折叠块；紧凑 / 详情执行中过程直接摊开，
-   * 结束后才出现折叠块。
+   * 结束后才出现折叠块——三档收尾后都收起（2026-12-05 20:36）。
    */
   showChromeWhileStreaming?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */

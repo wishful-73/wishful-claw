@@ -19,6 +19,7 @@ import {
   deriveToolOutputOpen,
   deriveToolRunCollapsed,
   deriveProcessRenderForm,
+  deriveProcessBlockExpanded,
   getDensityPolicy,
   isChatRenderDensity,
   normalizeChatRenderDensity,
@@ -50,6 +51,7 @@ test('normalizeChatRenderDensity 把来路不明的值压回 compact', () => {
 
 test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
+    processBlockOpenWhileActive: false,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -60,6 +62,7 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('compact'), {
+    processBlockOpenWhileActive: true,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -70,6 +73,7 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('detail'), {
+    processBlockOpenWhileActive: true,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -233,6 +237,22 @@ test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
         )
       }
     }
+  }
+})
+
+// ── T-579 ②：过程折叠块的默认开合（极简档＝默认就是收起的折叠块） ──
+
+test('过程折叠块：极简档执行中也收起，紧凑/详情执行中展开', () => {
+  // 老大 12-04 08:43：「极简模式下 在现有基础上 默认就是执行结束后的折叠块样式
+  // 顶部统计 内部是执行详细」—— 收起的折叠块不能只在结束后才出现。
+  assert.equal(deriveProcessBlockExpanded('text', true), false)
+  assert.equal(deriveProcessBlockExpanded('compact', true), true)
+  assert.equal(deriveProcessBlockExpanded('detail', true), true)
+})
+
+test('过程折叠块：结束后三档一律收起（旧口径不动，detail 也不许改）', () => {
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, false), false, density)
   }
 })
 

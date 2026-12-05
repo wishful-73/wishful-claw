@@ -4,6 +4,7 @@
 // Behavior:
 // - collapsible=false: not rendered (no process content)
 // - collapsible=true + isStreaming: expanded, showing live process
+//   —— 但 `defaultExpanded` 为 false 的档位（T-579 极简档）执行中也收起，只露顶部统计
 // - collapsible=true + !isStreaming: auto-collapsed, showing summary
 // - User can manually toggle; once toggled, auto behavior is overridden
 
@@ -23,6 +24,14 @@ export interface ExecutionProcessBlockProps {
   summary?: string | null
   /** Optional active detail text shown while streaming (e.g., "Running Bash..."). */
   activeDetail?: string | null
+  /**
+   * 执行进行中的**默认**开合（用户未手动改过时）。
+   *
+   * 缺省值就是 `isStreaming`（流式中展开）—— 那是 T-376 以来的旧口径。
+   * T-579 起极简档传 `false`：连执行中也保持收起，用户看到的始终是那个
+   * 「顶部统计 + 点开才是详细」的折叠块，而不是先摊一屏再收回去。
+   */
+  defaultExpanded?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */
   children: React.ReactNode
 }
@@ -32,6 +41,7 @@ export function ExecutionProcessBlock({
   isStreaming,
   summary,
   activeDetail,
+  defaultExpanded,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const [userToggled, setUserToggled] = useState(false)
@@ -45,9 +55,10 @@ export function ExecutionProcessBlock({
     }
   }, [isStreaming])
 
-  // Auto behavior: expanded while streaming, collapsed when done
+  // Auto behavior: 默认展开度由档位给（缺省＝流式中展开），结束一律收起
   // User override takes precedence once toggled
-  const expanded = userToggled ? userExpanded : isStreaming
+  const defaultOpen = defaultExpanded ?? isStreaming
+  const expanded = userToggled ? userExpanded : defaultOpen
 
   // T-566：**自动**折叠（流式结束导致、用户没手动改过）跑完动画后，通知消息列表重新贴底。
   //
@@ -77,11 +88,17 @@ export function ExecutionProcessBlock({
     setUserToggled(true)
   }, [expanded, userToggled])
 
+  // 流式态平时不出 header（过程就摊在眼前，多一行是噪声）。但默认收起时 header 是
+  // **唯一入口**：没有它，极简档一轮执行中只剩一片空白，拼手速才能展开（T-579）。
+  const showHeader = !isStreaming || !defaultOpen
+
   if (!collapsible) return null
 
   // Determine display text: streaming shows activeDetail, done shows summary
+  // T-579：极简档流式中也收起 ⇒ 头部不能因为「此刻没有 activeDetail」就只剩一个箭头，
+  // 退一步用统计文案。紧凑 / 详情两档流式中头部本来就不渲染，这个回落碰不到它们。
   const displayText = isStreaming
-    ? (activeDetail ?? undefined)
+    ? (activeDetail ?? summary ?? undefined)
     : (summary ?? undefined)
 
   // T-376（2026-11-17）：流式态与完成态共用同一个 CollapsibleHeightPanel，只让 header 条件渲染。
@@ -93,7 +110,7 @@ export function ExecutionProcessBlock({
   // 视觉等价：流式态本来就没有 header、没有左边框、没有 70vh 封顶，这三项仍按 !isStreaming 挂。
   return (
     <div className="space-y-1">
-      {!isStreaming && (
+      {showHeader && (
       <button
         type="button"
         onClick={handleToggle}

@@ -34,6 +34,13 @@ export function isChatRenderDensity(value: unknown): value is ChatRenderDensity 
  * 五个 true 排在一起没人看得出这档到底藏了多少东西。
  */
 export interface ChatRenderDensityPolicy {
+  /**
+   * 过程层折叠块（`ExecutionProcessBlock`）：执行进行中是否**默认展开**。
+   *
+   * T-579（2026-12-05）：极简档要「默认就是执行结束后的折叠块样式」——
+   * 收起的折叠块不能在结束后才第一次出现，否则一轮对话里极简档全程还是一屏过程。
+   */
+  processBlockOpenWhileActive: boolean
   /** 工具 run 分组：有工具正在跑时是否折叠。 */
   runCollapseWhileActive: boolean
   /** 工具 run 分组：全部跑完之后是否折叠。 */
@@ -55,6 +62,7 @@ export interface ChatRenderDensityPolicy {
 const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 纯文本：只看消息。过程层一律收起，执行中也不展开。
   text: {
+    processBlockOpenWhileActive: false,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -66,6 +74,7 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   },
   // 紧凑（默认）：与 1.0.1 线上行为等价 —— 升级后观感零变化。
   compact: {
+    processBlockOpenWhileActive: true,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -77,6 +86,7 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   },
   // 详情：过程层全摊开，跑完也不收。
   detail: {
+    processBlockOpenWhileActive: true,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -112,6 +122,23 @@ export function deriveToolRunCollapsed(
   if (ordinaryCount <= 0) return false
   const policy = getDensityPolicy(density)
   return sealed ? policy.runCollapseWhenDone : policy.runCollapseWhileActive
+}
+
+/**
+ * 过程层折叠块（`ExecutionProcessBlock`）的**默认**开合。
+ *
+ * 只管默认值 —— 用户手动点过之后由组件自己的 `userToggled / userExpanded` 接管，
+ * 这条纯函数不参与判定。
+ *
+ * - 执行中：极简档收起（顶部统计照出），紧凑 / 详情维持「边跑边摊开」的旧观感；
+ * - 执行结束：三档一律收起 —— 这是 T-376 以来的旧口径，`detail` 档也不许在这里改，
+ *   它「跑完不收」说的是内部的 run / 思考块，不是外面的折叠块。
+ */
+export function deriveProcessBlockExpanded(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): boolean {
+  return isStreaming ? getDensityPolicy(density).processBlockOpenWhileActive : false
 }
 
 /**

@@ -19,7 +19,11 @@ import {
   type ToolExecutionItem,
   type ToolExecutionRun
 } from '../execution-outline'
-import { deriveProcessRenderForm, shouldPinOutsideCollapsedRun } from '../render-density'
+import {
+  deriveProcessBlockExpanded,
+  deriveProcessRenderForm,
+  shouldPinOutsideCollapsedRun
+} from '../render-density'
 import { PROCESS_LINE_CARD_ONLY_TOOL_NAMES } from './tool-block-renderer'
 import { ThinkingBlock } from '../ThinkingBlock'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
@@ -561,6 +565,8 @@ export function ContentRenderer({
         <ExecutionProcessBlock
           collapsible={true}
           isStreaming={!!isStreaming}
+          // T-579 ②：极简档连执行中也收起（顶部统计照出、点开才是详细）
+          defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >

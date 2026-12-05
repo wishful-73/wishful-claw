@@ -16,9 +16,15 @@
  *   4. 2026-10-29 老大又说这块「打开以后呈现的内容太多了」—— 弹层里每档两行（名字 + 描述），
  *      三档就是 6 行，还顶着一条总述。改成**只列档位名，描述挂 title**（本项目 `ui/tooltip`
  *      就是原生 title 的包装，别为此引入 Radix）。
+ *
+ *   5. T-579 ①（2026-12-05）：老大「主页面右上角悬浮块 选择了时间轴后组件自动收起」。
+ *      旧代码里三个档位按钮的 `onClick` 只写 `updateSettings`，从未调过 close —— 选完弹层还挂在原地，
+ *      选完得再点一下齿轮或点空白才能看效果。现在改**受控**：选中即关。
+ *      弹层里只剩三行档位名，本来也没有要在里面连续停留的内容，关掉才是「选完就能看到结果」。
  */
 
 import * as React from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, Settings2 } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
@@ -35,9 +41,11 @@ export function RenderDensityToggle(): React.JSX.Element {
   const chatRenderDensity = useSettingsStore((s) => s.chatRenderDensity)
   const updateSettings = useSettingsStore((s) => s.updateSettings)
   const label = t('messageList.renderDensity.open')
+  // T-579 ①：受控 —— 选中一档立刻收起，让用户当场看到观感变化
+  const [open, setOpen] = useState(false)
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -65,7 +73,10 @@ export function RenderDensityToggle(): React.JSX.Element {
                 type="button"
                 aria-pressed={active}
                 title={t(`general.renderDensity.options.${item}.desc`, { ns: 'settings' })}
-                onClick={() => updateSettings({ chatRenderDensity: item })}
+                onClick={() => {
+                  updateSettings({ chatRenderDensity: item })
+                  setOpen(false)
+                }}
                 className={cn(
                   'w-full rounded-md px-2 py-1.5 text-left transition-colors',
                   active

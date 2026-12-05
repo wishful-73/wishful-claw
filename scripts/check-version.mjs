@@ -6,11 +6,14 @@
 //
 // 判据靠自觉就会漏，所以钉进 `npm test`：不一致直接红，不给人放过的机会。
 //
-// 四个来源：
-//   1. package.json          —— renderer / 构建脚本读它
-//   2. src/tauri/tauri.conf.json —— 壳的 bundle 版本，装包名带它
-//   3. src/tauri/Cargo.toml   —— Rust crate 版本
-//   4. src/tauri/Cargo.lock   —— 锁文件里本包那一条（cargo 自动写，但要核）
+// 五个文件、六处（T-590 补了 package-lock.json 的两处）：
+//   1. package.json              —— renderer / 构建脚本读它
+//   2. package-lock.json         —— 顶层 `version`（T-590）
+//   3. package-lock.json         —— `packages[""].version`（T-590，与 2 是两个独立字段）
+//   4. src/tauri/tauri.conf.json —— 壳的 bundle 版本，装包名带它
+//   5. src/tauri/Cargo.toml      —— Rust crate 版本
+//   6. src/tauri/Cargo.lock      —— 锁文件里本包那一条（cargo 自动写，但要核）
+//   （外加前端产物里 bake 进去的版本，见下方第 5 段）
 //
 // 用法：node scripts/check-version.mjs
 import { readFileSync, readdirSync } from 'node:fs'
@@ -121,6 +124,38 @@ const sources = []
   }
 }
 
+// 6-7. package-lock.json 的两处版本号（T-590）
+//
+// 现场：2.0.13 那轮只改了 package.json，lock 根条目停在 2.0.12，而当时这个守卫压根不核 lock
+// —— 漏改能一路绿灯（2.0.14 收尾时才手工补上）。npm 自己会拿 lock 的版本号与 package.json 对账
+// （`npm ci` 等），漏久了会以「依赖树莫名变化」的形式出现，离病因很远。
+//
+// 顶层 `version` 与 `packages[""].version` 是**两个独立字段**：只改一个是最容易犯的错，
+// 所以分两条登记，任何一条对不上都能红。
+{
+  const raw = read('package-lock.json')
+  if (raw === null) {
+    sources.push({ file: 'package-lock.json', version: null, missing: true })
+  } else {
+    let lock = null
+    try {
+      lock = JSON.parse(raw)
+    } catch (e) {
+      console.error(`FAIL package-lock.json 不是合法 JSON：${e.message}`)
+      process.exit(1)
+    }
+    sources.push({
+      file: 'package-lock.json',
+      version: typeof lock.version === 'string' ? lock.version : null
+    })
+    const root = lock.packages && typeof lock.packages === 'object' ? lock.packages[''] : null
+    sources.push({
+      file: 'package-lock.json packages[""]',
+      version: root && typeof root.version === 'string' ? root.version : null
+    })
+  }
+}
+
 // 报告
 const present = sources.filter((s) => !s.missing)
 const missing = sources.filter((s) => s.missing)
@@ -145,7 +180,7 @@ if (withVersion.length !== present.length) {
 
 if (versions.length > 1) {
   console.error(`\nFAIL 版本号不一致：${versions.join(' / ')}`)
-  console.error('  五份必须一样。改了哪一处就五份一起改。')
+  console.error('  以上各处（含 package-lock.json 的两处）必须一样。改了哪一处就全部一起改。')
   console.error('  若只有「前端产物」对不上：版本号或源码改了但前端没重建，')
   console.error('  重跑 npm run build:tauri:bundle —— 不要用 --nsis-only，它跳过前端与 cargo。')
   process.exit(1)

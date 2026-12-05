@@ -22,6 +22,7 @@ import {
 import {
   deriveProcessBlockCap,
   deriveProcessBlockExpanded,
+  deriveProcessBlockShowsChrome,
   deriveProcessRenderForm,
   shouldPinOutsideCollapsedRun
 } from '../render-density'
@@ -570,6 +571,8 @@ export function ContentRenderer({
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
           contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
           capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}
+          // T-579：执行中只有极简档出折叠块（可收起），紧凑 / 详情结束后才有
+          showChromeWhileStreaming={deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >

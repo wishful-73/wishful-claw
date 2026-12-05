@@ -42,6 +42,16 @@ export interface ChatRenderDensityPolicy {
    * 紧凑 / 详情仍是「跑完就合上、要看再点」的旧观感。
    */
   processBlockOpenWhenDone: boolean
+  /**
+   * 过程层折叠块：**执行中**是否就出现折叠块外观（header / 可收起）。
+   *
+   * 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块 然后可以收起
+   * 其它档只有执行结束后才有折叠块」。
+   *
+   * 所以执行中只有极简档有 header；紧凑 / 详情执行中不出现 header（过程直接摊开，
+   * 旧观感），结束后才有折叠块。
+   */
+  processBlockChromeWhileActive: boolean
   /** 工具 run 分组：有工具正在跑时是否折叠。 */
   runCollapseWhileActive: boolean
   /** 工具 run 分组：全部跑完之后是否折叠。 */
@@ -64,6 +74,7 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 纯文本：只看消息。过程层一律收起，执行中也不展开。
   text: {
     processBlockOpenWhenDone: true,
+    processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -76,6 +87,7 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 紧凑（默认）：与 1.0.1 线上行为等价 —— 升级后观感零变化。
   compact: {
     processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -88,6 +100,7 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 详情：过程层全摊开，跑完也不收。
   detail: {
     processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -138,6 +151,20 @@ export function deriveProcessBlockExpanded(
   isStreaming: boolean
 ): boolean {
   return isStreaming ? true : getDensityPolicy(density).processBlockOpenWhenDone
+}
+
+/**
+ * 过程层折叠块**是否出现**（header 是否渲染、能不能收起）。
+ *
+ * - 执行中：只有极简档出现（折叠块可收起）；紧凑 / 详情不出现 —— 过程直接摊开，
+ *   那是它们从 T-376 以来的旧观感（老大 2026-12-05 17:35 定口径）。
+ * - 结束后：三档都出现 —— 收起的盒子没 header 就点不开。
+ */
+export function deriveProcessBlockShowsChrome(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): boolean {
+  return isStreaming ? getDensityPolicy(density).processBlockChromeWhileActive : true
 }
 
 /**

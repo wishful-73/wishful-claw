@@ -20,6 +20,7 @@ import {
   deriveToolRunCollapsed,
   deriveProcessRenderForm,
   deriveProcessBlockExpanded,
+  deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
   getDensityPolicy,
   isChatRenderDensity,
@@ -53,6 +54,7 @@ test('normalizeChatRenderDensity 把来路不明的值压回 compact', () => {
 test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
     processBlockOpenWhenDone: true,
+    processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -64,6 +66,7 @@ test('三档矩阵逐字段快照', () => {
   })
   assert.deepEqual(getDensityPolicy('compact'), {
     processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -75,6 +78,7 @@ test('三档矩阵逐字段快照', () => {
   })
   assert.deepEqual(getDensityPolicy('detail'), {
     processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -256,6 +260,18 @@ test('过程折叠块：结束后只有极简档保持展开，紧凑 / 详情�
   assert.equal(deriveProcessBlockExpanded('text', false), true)
   assert.equal(deriveProcessBlockExpanded('compact', false), false)
   assert.equal(deriveProcessBlockExpanded('detail', false), false)
+})
+
+test('过程折叠块外观：只有极简档执行中就出现折叠块，其余两档执行中不出现', () => {
+  // 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块，然后可以收起，
+  // 其它档只有执行结束后才有折叠块」
+  assert.equal(deriveProcessBlockShowsChrome('text', true), true)
+  assert.equal(deriveProcessBlockShowsChrome('compact', true), false)
+  assert.equal(deriveProcessBlockShowsChrome('detail', true), false)
+  // 结束后三档都得有折叠块 —— 收起的盒子没 header 就点不开
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockShowsChrome(density, false), true, density)
+  }
 })
 
 test('过程折叠块内容区限高：极简 50vh 且执行中也封顶，其余 70vh 只在定格后封', () => {

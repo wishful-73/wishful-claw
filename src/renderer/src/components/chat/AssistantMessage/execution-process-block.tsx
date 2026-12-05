@@ -35,6 +35,13 @@ export interface ExecutionProcessBlockProps {
   contentMaxVh?: number
   /** 执行中也封顶？缺省 false（R-10.3 老口径：只有定格后封）。极简档传 true。 */
   capWhileStreaming?: boolean
+  /**
+   * **执行中**是否也出折叠块 header（可收起）。缺省 false = 执行中不出现 header。
+   *
+   * 老大 2026-12-05 17:35：只有极简档执行中就有折叠块；紧凑 / 详情执行中过程直接摊开，
+   * 结束后才出现折叠块。
+   */
+  showChromeWhileStreaming?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */
   children: React.ReactNode
 }
@@ -47,6 +54,7 @@ export function ExecutionProcessBlock({
   defaultExpanded,
   contentMaxVh = 70,
   capWhileStreaming = false,
+  showChromeWhileStreaming = false,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const [userToggled, setUserToggled] = useState(false)
@@ -93,8 +101,9 @@ export function ExecutionProcessBlock({
     setUserToggled(true)
   }, [expanded, userToggled])
 
-  // 流式态平时不出 header（过程就摊在眼前，多一行是噪声）。默认不展开时 header 是**唯一入口**。
-  const showHeader = !isStreaming || !defaultOpen
+  // 流式态默认不出 header（过程就摊在眼前，多一行是噪声）—— 但极简档例外：
+  // 它执行中就是那个可收起的折叠块（`showChromeWhileStreaming`）。定格后三档都要 header。
+  const showHeader = !isStreaming || showChromeWhileStreaming
 
   // T-579：内容区是否封顶。R-10.3 老口径是「只有定格 + 展开才封」，极简档把这个盒子
   // 当屏幕占位来用，所以执行中也封（`capWhileStreaming`），否则流式一久就又漫出一屏。

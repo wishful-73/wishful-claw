@@ -19,3 +19,9 @@ deploy/**/*.service text eol=lf
 *.rs        text eol=lf
 *.toml      text eol=lf
 Cargo.lock  text eol=lf
+
+# 生成物（T-589）：`docs/REQUIREMENTS.md` 由 `scripts/requirements-index.mjs` 写出，内容永远是 LF。
+# 在 core.autocrlf=true 的机器上检出会把它转成 CRLF，于是 `docs:index:check` 逐字节比必红 ——
+# 脚本侧已改成「只归一比较」（治本），这条让工作区也保持 LF（工具链看到同一份字节）。
+# 同类生成物以后再加规则时，记得 `git add --renormalize <文件>`。
+docs/REQUIREMENTS.md text eol=lf

@@ -31,6 +31,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:test",
     "test": "node scripts/run-tests.mjs",
     "test:requirements-index-dispatch": "esbuild tests/requirements-index-dispatch/program.ts --bundle --platform=node --format=cjs --log-override:empty-import-meta=silent --outfile=tests/requirements-index-dispatch/out/program.cjs && node tests/requirements-index-dispatch/out/program.cjs",
+    "test:requirements-index-eol": "esbuild tests/requirements-index-eol/program.ts --bundle --platform=node --format=cjs --log-override:empty-import-meta=silent --outfile=tests/requirements-index-eol/out/program.cjs && node tests/requirements-index-eol/out/program.cjs",
     "test:session-todo-batch": "esbuild tests/session-todo-batch/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/session-todo-batch/out/program.cjs && node tests/session-todo-batch/out/program.cjs",
     "test:context-cap": "esbuild tests/context-cap/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/context-cap/out/program.cjs && node tests/context-cap/out/program.cjs",
     "test:renderable-chat-items": "esbuild tests/renderable-chat-items/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/renderable-chat-items/out/program.cjs && node tests/renderable-chat-items/out/program.cjs",

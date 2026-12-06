@@ -22,6 +22,7 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
+  deriveCapMaxHeight,
   deriveToolRunCap,
   getDensityPolicy,
   isChatRenderDensity,
@@ -56,7 +57,7 @@ test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
     processBlockOpenWhenDone: false,
     processBlockChromeWhileActive: true,
-    runCollapseWhileActive: true,
+    runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
     thinkingOpenWhileActive: false,
@@ -91,6 +92,20 @@ test('三档矩阵逐字段快照', () => {
   })
 })
 
+test('封顶高度：同时受视口与聊天区实测高度约束', () => {
+  // 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下 60vh 是不是不行」
+  // vh 只看窗口（视口），聊天区还要被输入框、侧栏吃掉一截，非最大化时 60vh 会越过可视区。
+  // 所以取两者小的那个：聊天区实测高度写在 --chat-viewport-h 上，没这个变量时退化成纯 vh。
+  assert.equal(
+    deriveCapMaxHeight(60),
+    'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))'
+  )
+  assert.equal(
+    deriveCapMaxHeight(50),
+    'min(50vh, calc(var(--chat-viewport-h, 100vh) * 0.5))'
+  )
+})
+
 test('工具 run：没有可折叠的 ordinary 项时恒不折叠', () => {
   for (const density of CHAT_RENDER_DENSITIES) {
     assert.equal(deriveToolRunCollapsed(density, 0, false), false, density)
@@ -99,8 +114,9 @@ test('工具 run：没有可折叠的 ordinary 项时恒不折叠', () => {
 })
 
 test('工具 run：三档 × 未封口/已封口', () => {
-  // 纯文本：封不封口都收
-  assert.equal(deriveToolRunCollapsed('text', 2, false), true)
+  // 纯文本（极简）：执行中摊开 —— 它要靠「顶部统计 + 内部执行详细」那层壳，
+  // 内层再自己收起来就只剩一行摘要，封顶与滚动条都无从生效；封口后才收。
+  assert.equal(deriveToolRunCollapsed('text', 2, false), false)
   assert.equal(deriveToolRunCollapsed('text', 2, true), true)
   // 紧凑：未封口摊开、封口收起
   assert.equal(deriveToolRunCollapsed('compact', 2, false), false)

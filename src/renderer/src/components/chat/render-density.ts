@@ -71,11 +71,13 @@ export interface ChatRenderDensityPolicy {
 }
 
 const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
-  // 纯文本：只看消息。过程层一律收起，执行中也不展开。
+  // 纯文本（极简）：执行中过程壳展开，内层工具 run 也摊开 —— 老大 2026-12-04 08:43
+  // 「默认就是执行结束后的折叠块样式 顶部统计 内部是执行详细 这个折叠区域有高度限制」。
+  // 内层自己收起来只剩一行摘要，封顶与滚动条无从生效（2026-12-06 老大反馈「极简没生效」）。
   text: {
     processBlockOpenWhenDone: false,
     processBlockChromeWhileActive: true,
-    runCollapseWhileActive: true,
+    runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
     thinkingOpenWhileActive: false,
@@ -186,6 +188,21 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
   return density === 'text'
     ? { maxVh: 50, capWhileStreaming: true }
     : { maxVh: 60, capWhileStreaming: false }
+}
+
+/**
+ * 封顶高度的 CSS 表达式。
+ *
+ * 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下 60vh 是不是不行」。
+ * `vh` 只看视口 —— 聊天区的真实可用高度还要被输入框、固定层吃掉一截，
+ * 非最大化窗口下 60vh 会越过可视区，看起来就像没封住。
+ *
+ * 所以取两者小的那个：`--chat-viewport-h` 是聊天滚动容器的实测高度（
+ * `VirtualListContent` 用 ResizeObserver 直接写在容器 style 上），
+ * 变量没挂上时 fallback 回 `100vh`，表达式退化成旧行为。
+ */
+export function deriveCapMaxHeight(maxVh: number): string {
+  return `min(${maxVh}vh, calc(var(--chat-viewport-h, 100vh) * ${maxVh / 100}))`
 }
 
 /**

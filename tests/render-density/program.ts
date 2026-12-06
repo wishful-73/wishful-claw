@@ -22,6 +22,7 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
+  deriveCapMaxHeight,
   deriveToolRunCap,
   getDensityPolicy,
   isChatRenderDensity,
@@ -278,14 +279,25 @@ test('过程折叠块外观：只有极简档执行中就出现折叠块，其�
   }
 })
 
-test('过程折叠块内容区限高：极简 50vh 且执行中也封顶，其余 60vh 只在定格后封', () => {
-  assert.deepEqual(deriveProcessBlockCap('text'), { maxVh: 50, capWhileStreaming: true })
+test('过程折叠块内容区限高：极简 60vh 且执行中也封顶，其余 60vh 只在定格后封', () => {
+  // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
+  // 12-05 时给的是 50vh，17:46 统一到 60 —— 闸门的量只有一档，不再两套数。
+  assert.deepEqual(deriveProcessBlockCap('text'), { maxVh: 60, capWhileStreaming: true })
   assert.deepEqual(deriveProcessBlockCap('compact'), { maxVh: 60, capWhileStreaming: false })
   assert.deepEqual(deriveProcessBlockCap('detail'), { maxVh: 60, capWhileStreaming: false })
 })
 
+test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {
+  // 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下60vh是不是不行」
+  // vh 只认窗口，聊天区还要被输入框、固定层吃掉一截：非最大化时 60vh 会越过可视区。
+  // 取两者小的那个；--chat-viewport-h 没挂上时退化成纯 vh。
+  assert.equal(
+    deriveCapMaxHeight(60),
+    'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))'
+  )
+})
+
 // ── 工具 run 内容区：谁负责封顶 ──
-//
 // 老大 2026-12-06 17:35：「紧凑模式行为不对」—— 第一版给紧凑档封了 70vh；
 // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
 //

@@ -174,18 +174,34 @@ export function deriveProcessBlockShowsChrome(
  *
  * `maxVh` 是封顶高度，`capWhileStreaming` 决定**执行中是否也封**：
  *
- * - 极简档：50vh + 执行中也封 —— 老大 2026-12-05 12:31「执行中也应该超过 50vh 就出滚动条」。
- *   这个盒子的意义就是「过程再多也只占屏幕一半」，流式期间放开就等于又变回漫无边界。
- * - 紧凑 / 详情：60vh，只在定格后封（R-10.3 老口径，2026-12-06 17:46 由 70 降为 60 ——
- *   输入框占屏幕高度，70 太高）。
+ * - 极简档：60vh + 执行中也封 —— 闸门的量按老大 2026-12-06 17:46「70vh 改成 60vh」
+ *   统一到 60（12-05 时给的是 50，现在只留一套数）。这个盒子的意义就是「过程再多也只占一屏六成」。
+ *   老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」
+ *   —— 撑高度的是壳里这堆东西，所以封的是**外壳**，跟内层 run 折不折叠无关。
+ * - 紧凑 / 详情：60vh，只在定格后封（R-10.3 老口径）。
  */
 export function deriveProcessBlockCap(density: ChatRenderDensity): {
   maxVh: number
   capWhileStreaming: boolean
 } {
   return density === 'text'
-    ? { maxVh: 50, capWhileStreaming: true }
+    ? { maxVh: 60, capWhileStreaming: true }
     : { maxVh: 60, capWhileStreaming: false }
+}
+
+/**
+ * 封顶高度的 CSS 表达式。
+ *
+ * 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下60vh是不是不行」。
+ * `vh` 只看视口 —— 聊天区的真实可用高度还要被输入框、固定层吃掉一截，
+ * 非最大化窗口下 60vh 会越过可视区，看起来就像没封住。
+ *
+ * 所以取两者小的那个：`--chat-viewport-h` 是聊天滚动容器的实测高度（
+ * `VirtualListContent` 用 ResizeObserver 直接写在容器 style 上），
+ * 变量没挂上时 fallback 回 `100vh`，表达式退化成旧行为。
+ */
+export function deriveCapMaxHeight(maxVh: number): string {
+  return `min(${maxVh}vh, calc(var(--chat-viewport-h, 100vh) * ${maxVh / 100}))`
 }
 
 /**

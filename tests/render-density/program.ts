@@ -279,12 +279,16 @@ test('过程折叠块外观：只有极简档执行中就出现折叠块，其�
   }
 })
 
-test('过程折叠块内容区限高：极简 60vh 且执行中也封顶，其余 60vh 只在定格后封', () => {
+test('过程折叠块内容区限高：三档一律 60vh，执行中也封', () => {
   // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
   // 12-05 时给的是 50vh，17:46 统一到 60 —— 闸门的量只有一档，不再两套数。
-  assert.deepEqual(deriveProcessBlockCap('text'), { maxVh: 60, capWhileStreaming: true })
-  assert.deepEqual(deriveProcessBlockCap('compact'), { maxVh: 60, capWhileStreaming: false })
-  assert.deepEqual(deriveProcessBlockCap('detail'), { maxVh: 60, capWhileStreaming: false })
+  //
+  // 老大 2026-12-06 20:30（截图：紧凑档执行中无 header、内容无限平铺）
+  // 「执行效果是 执行态的时候内容根本没有高度限制」—— 17:46 那句「其它不封」作废。
+  // 执行态必须有闸门，档位只决定执行中出不出现折叠块标题，不再决定封不封。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: true }, density)
+  }
 })
 
 test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {
@@ -302,8 +306,9 @@ test('封顶高度同时受聊天区实测高度约束（窗体非最大化）',
 // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
 //
 // 所以责任这么分：
-// - 极简（最低档）：执行中也封 60vh —— 它才是需要被压住的那个档；
-// - 紧凑 / 详情：执行中不封（过程直接摊开，旧观感）；
+// - 过程外壳（ExecutionProcessBlock）：三档执行中 + 结束后都封 60vh（见 deriveProcessBlockCap）——
+//   一个外壳一个滚动条，紧凑 / 详情内层就不再封，避免嵌套双滚动条。
+// - 这里的内层 run 内容区：执行中只有极简档封（它那档 run 本身是折叠的，不构成嵌套）；
 // 结束后三档都封 60vh。
 
 test('工具 run 内容区：执行中只有极简档封顶（其余不封），结束后三档都封 60vh', () => {

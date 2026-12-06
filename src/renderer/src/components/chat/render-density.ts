@@ -174,19 +174,24 @@ export function deriveProcessBlockShowsChrome(
  *
  * `maxVh` 是封顶高度，`capWhileStreaming` 决定**执行中是否也封**：
  *
- * - 极简档：60vh + 执行中也封 —— 闸门的量按老大 2026-12-06 17:46「70vh 改成 60vh」
+ * - 三档：60vh + **执行中也封** —— 闸门的量按老大 2026-12-06 17:46「70vh 改成 60vh」
  *   统一到 60（12-05 时给的是 50，现在只留一套数）。这个盒子的意义就是「过程再多也只占一屏六成」。
  *   老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」
  *   —— 撑高度的是壳里这堆东西，所以封的是**外壳**，跟内层 run 折不折叠无关。
- * - 紧凑 / 详情：60vh，只在定格后封（R-10.3 老口径）。
+ *
+ *   2026-12-06 20:30 实测截图：紧凑档执行中的那条消息**没有 header**（紧凑 / 详情本来执行中就不出折叠块），
+ *   过程一路平铺，聊天窗无限长 —— 因为那两档 `capWhileStreaming` 是 false。老大当天最后一句
+ *   「执行态的时候内容根本没有高度限制」就落在这一格。17:46 的「其它不封」作废：
+ *   **执行态必须有闸门，与档位无关**，档位只决定执行中出不出现折叠块标题。
  */
 export function deriveProcessBlockCap(density: ChatRenderDensity): {
   maxVh: number
   capWhileStreaming: boolean
 } {
-  return density === 'text'
-    ? { maxVh: 60, capWhileStreaming: true }
-    : { maxVh: 60, capWhileStreaming: false }
+  // 三档现在同一个数、同一个开关。参数保留是因为调用点与测试都按「档位 → 策略」问，
+  // 真要再分档时只改这里，不用回去翻组件。
+  void density
+  return { maxVh: 60, capWhileStreaming: true }
 }
 
 /**
@@ -212,7 +217,8 @@ export function deriveCapMaxHeight(maxVh: number): string {
  *
  * 封顶责任按档分：
  * - 极简（最低档）：**执行中也封 60vh** —— 它才是需要被压住的那个档；
- * - 紧凑 / 详情：执行中不封 —— 过程直接摊开是这两档的旧观感。
+ * - 紧凑 / 详情：执行中不封 —— 但它们的**外壳**已经封了（见 `deriveProcessBlockCap`），
+ *   一个滚动条就够，内层再封就是嵌套双滚动条，老大 2026-12-05 明确不要。
  * 结束后三档一律封 60vh。
  *
  * 60 而不是 70：输入框占掉一块屏幕高度，70vh 把聊天窗主内容挤得太扁。

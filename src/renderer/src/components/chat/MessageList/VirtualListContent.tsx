@@ -96,24 +96,6 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     onEditUserMessage
   } = props
 
-  // T-579（2026-12-06 17:54）：把聊天滚动区的**实测**高度写给子树。
-  //
-  // 封顶原来只写 `60vh` —— vh 只看窗口，可聊天区还要被输入框、固定层吃掉一截，
-  // 窗口不最大化时 60vh 会越过可视区，“封住”看起来就像没封住。
-  // 这里只挂一个 CSS 变量（`--chat-viewport-h`），不改布局、不进 state，
-  // 消费端自己取 `min(60vh, 聊天区高度 * 0.6)`（见 render-density 的 deriveCapMaxHeight）。
-  React.useLayoutEffect(() => {
-    const el = listRef.current
-    if (!el) return
-    const apply = (): void => {
-      el.style.setProperty('--chat-viewport-h', `${el.clientHeight}px`)
-    }
-    apply()
-    const observer = new ResizeObserver(apply)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [listRef])
-
   // S-255: 吸附卡改成复合预览（图片 / 粘贴块 / 选中文件 / 命令 + 两行文本），
   // 组件内部的 memo 负责解析，这里只需要「消息是否换了一条」来做高度重测。
   // R-10.5 的「紧凑、不展开、不占满窗口」由 PinnedTurnBar 自己守着。

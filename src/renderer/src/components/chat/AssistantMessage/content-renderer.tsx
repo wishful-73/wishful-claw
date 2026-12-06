@@ -24,7 +24,6 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessRenderForm,
-  deriveCapMaxHeight,
   deriveToolRunCap,
   shouldPinOutsideCollapsedRun
 } from '../render-density'
@@ -149,7 +148,7 @@ function ToolRunContentPanel({
       <div
         ref={contentRef}
         onScroll={handleScroll}
-        style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
+        style={capped ? { maxHeight: `${maxVh}vh` } : undefined}
         className={capped ? `${className} overflow-y-auto` : className}
       >
         {children}

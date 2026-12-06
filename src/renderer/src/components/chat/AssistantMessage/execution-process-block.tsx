@@ -14,7 +14,6 @@ import { ChevronDown } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
 import { AUTO_COLLAPSE_SETTLE_MS, notifyAutoCollapse } from '../MessageList/auto-collapse-signal'
-import { deriveCapMaxHeight } from '../render-density'
 
 export interface ExecutionProcessBlockProps {
   /** Whether the block can collapse. true when there is process content (thinking/tool_use/intermediate text). */
@@ -171,7 +170,7 @@ export function ExecutionProcessBlock({
         <div
           ref={contentRef}
           onScroll={handleContentScroll}
-          style={capContent ? { maxHeight: deriveCapMaxHeight(contentMaxVh) } : undefined}
+          style={capContent ? { maxHeight: `${contentMaxVh}vh` } : undefined}
           className={cn(
             'space-y-2',
             // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线

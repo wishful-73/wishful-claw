@@ -176,7 +176,8 @@ export function deriveProcessBlockShowsChrome(
  *
  * - 极简档：50vh + 执行中也封 —— 老大 2026-12-05 12:31「执行中也应该超过 50vh 就出滚动条」。
  *   这个盒子的意义就是「过程再多也只占屏幕一半」，流式期间放开就等于又变回漫无边界。
- * - 紧凑 / 详情：70vh，只在定格后封（R-10.3 老口径），执行中不受限。
+ * - 紧凑 / 详情：60vh，只在定格后封（R-10.3 老口径，2026-12-06 17:46 由 70 降为 60 ——
+ *   输入框占屏幕高度，70 太高）。
  */
 export function deriveProcessBlockCap(density: ChatRenderDensity): {
   maxVh: number
@@ -184,27 +185,28 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
 } {
   return density === 'text'
     ? { maxVh: 50, capWhileStreaming: true }
-    : { maxVh: 70, capWhileStreaming: false }
+    : { maxVh: 60, capWhileStreaming: false }
 }
 
 /**
  * 工具 run 内容区（标题条下面那一块）的封顶。
  *
- * 老大 2026-12-06 17:35：「紧凑模式行为不对，只是出现了折叠块的标题，实际上下面的内容
- * 根本没有限制高度，还是在无限增长聊天窗主体，而不是在固定高度内出滚动条」
+ * 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh
+ * 现在有输入框占用高度，70 太多了」
  *
  * 封顶责任按档分：
- * - 紧凑：没过程层外壳，内容直接进聊天窗 ⇒ 执行中也必须封，不封就是无限长；
- * - 极简：外层 50vh 盒子已经封住，内层再封就成嵌套双滚动条 ⇒ 执行中不封；
- * - 详情：「全摊开」是它的语义 ⇒ 执行中不封（旧口径不变）。
- * 结束后三档一律封。
+ * - 极简（最低档）：**执行中也封 60vh** —— 它才是需要被压住的那个档；
+ * - 紧凑 / 详情：执行中不封 —— 过程直接摊开是这两档的旧观感。
+ * 结束后三档一律封 60vh。
+ *
+ * 60 而不是 70：输入框占掉一块屏幕高度，70vh 把聊天窗主内容挤得太扁。
  */
 export function deriveToolRunCap(
   density: ChatRenderDensity,
   isStreaming: boolean
 ): { maxVh: number; capped: boolean } {
-  if (!isStreaming) return { maxVh: 70, capped: true }
-  return { maxVh: 70, capped: density === 'compact' }
+  if (!isStreaming) return { maxVh: 60, capped: true }
+  return { maxVh: 60, capped: density === 'text' }
 }
 
 /**

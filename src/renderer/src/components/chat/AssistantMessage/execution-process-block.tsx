@@ -31,7 +31,7 @@ export interface ExecutionProcessBlockProps {
    * 三档执行中都展开，结束后三档一律收起（极简档也不例外）。
    */
   defaultExpanded?: boolean
-  /** 内容区封顶高度（vh），缺省 70。极简档传 50。 */
+  /** 内容区封顶高度（vh），缺省 60。极简档过程盒子传 50。 */
   contentMaxVh?: number
   /** 执行中也封顶？缺省 false（R-10.3 老口径：只有定格后封）。极简档传 true。 */
   capWhileStreaming?: boolean
@@ -52,7 +52,7 @@ export function ExecutionProcessBlock({
   summary,
   activeDetail,
   defaultExpanded,
-  contentMaxVh = 70,
+  contentMaxVh = 60,
   capWhileStreaming = false,
   showChromeWhileStreaming = false,
   children
@@ -165,7 +165,7 @@ export function ExecutionProcessBlock({
       </button>
       )}
       <CollapsibleHeightPanel open={expanded} className="overflow-hidden">
-        {/* R-10.3 + T-579：封顶高度由档位给（默认 70vh，极简 50vh），执行中是否封由 capWhileStreaming 定。
+        {/* R-10.3 + T-579：封顶高度由档位给（默认 60vh，极简过程盒子 50vh），执行中是否封由 capWhileStreaming 定。
             用内联 style 而不是动态 Tailwind 类 —— 档位算出来的数字拼不进类名，Tailwind 扫不到就静默失效。 */}
         <div
           ref={contentRef}

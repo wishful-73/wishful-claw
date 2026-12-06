@@ -390,7 +390,7 @@ export function ContentRenderer({
     // 老大在极简档里看到的就是被这一句拎出来的那张截图卡。现在它们跟其它工具一样进折叠块，
     // 一行「桌面截图 · 1920×1080」就够。
     const processForm = deriveProcessRenderForm(renderDensity)
-    // T-579：run 内容区封顶责任按档分（紧凑执行中也封，详见 deriveToolRunCap）。
+    // T-579：run 内容区封顶责任按档分 —— 执行中只有极简档封 60vh，紧凑 / 详情不封（详见 deriveToolRunCap）。
     const runCap = deriveToolRunCap(renderDensity, !!isStreaming)
     const pinnedTools = renderedTools.filter(
       (entry) =>

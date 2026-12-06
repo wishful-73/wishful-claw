@@ -188,6 +188,26 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
 }
 
 /**
+ * 工具 run 内容区（标题条下面那一块）的封顶。
+ *
+ * 老大 2026-12-06 17:35：「紧凑模式行为不对，只是出现了折叠块的标题，实际上下面的内容
+ * 根本没有限制高度，还是在无限增长聊天窗主体，而不是在固定高度内出滚动条」
+ *
+ * 封顶责任按档分：
+ * - 紧凑：没过程层外壳，内容直接进聊天窗 ⇒ 执行中也必须封，不封就是无限长；
+ * - 极简：外层 50vh 盒子已经封住，内层再封就成嵌套双滚动条 ⇒ 执行中不封；
+ * - 详情：「全摊开」是它的语义 ⇒ 执行中不封（旧口径不变）。
+ * 结束后三档一律封。
+ */
+export function deriveToolRunCap(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): { maxVh: number; capped: boolean } {
+  if (!isStreaming) return { maxVh: 70, capped: true }
+  return { maxVh: 70, capped: density === 'compact' }
+}
+
+/**
  * 思考块是否折叠。
  *
  * 没有思考内容时恒 false —— 此时组件本身就 return null，这里的返回值不会被看到，

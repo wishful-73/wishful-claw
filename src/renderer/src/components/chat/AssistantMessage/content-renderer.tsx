@@ -24,6 +24,7 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessRenderForm,
+  deriveToolRunCap,
   shouldPinOutsideCollapsedRun
 } from '../render-density'
 import { PROCESS_LINE_CARD_ONLY_TOOL_NAMES } from './tool-block-renderer'
@@ -93,6 +94,67 @@ export interface ContentRendererProps {
    */
   fragmentPosition?: MessageFragmentPosition
   t: TFunction
+}
+
+/**
+ * 工具 run 的内容区容器（标题条下面那一块）。
+ *
+ * 单独抽出来的唯一理由：封顶后需要「盒内跟底」。执行中盒子被限高，整页不再跟着长，
+ * 真正在动的是这块自己的滚动条 —— 不跟底用户就永远停在开头那几张工具卡上，
+ * 看起来和「执行卡死」一模一样。
+ *
+ * 跟底只在执行中且实际封顶时生效，且用户自己上翻过就让位。
+ *
+ * 封顶高度用内联 style 而不是 Tailwind 类 —— 档位算出来的数字拼不进类名，
+ * Tailwind 扫不到就静默失效。
+ */
+function ToolRunContentPanel({
+  open,
+  capped,
+  maxVh,
+  stickToBottom,
+  className,
+  children
+}: {
+  open: boolean
+  capped: boolean
+  maxVh: number
+  stickToBottom: boolean
+  className: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  const contentRef = React.useRef<HTMLDivElement>(null)
+  const stickRef = React.useRef(true)
+
+  React.useEffect(() => {
+    if (stickToBottom) stickRef.current = true
+  }, [stickToBottom])
+
+  React.useEffect(() => {
+    if (!stickToBottom || !capped) return
+    const el = contentRef.current
+    if (!el || !stickRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [children, stickToBottom, capped])
+
+  const handleScroll = React.useCallback(() => {
+    const el = contentRef.current
+    if (!el) return
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+  }, [])
+
+  return (
+    <CollapsibleHeightPanel open={open} className="overflow-hidden">
+      <div
+        ref={contentRef}
+        onScroll={handleScroll}
+        style={capped ? { maxHeight: `${maxVh}vh` } : undefined}
+        className={capped ? `${className} overflow-y-auto` : className}
+      >
+        {children}
+      </div>
+    </CollapsibleHeightPanel>
+  )
 }
 
 export function ContentRenderer({
@@ -328,6 +390,8 @@ export function ContentRenderer({
     // 老大在极简档里看到的就是被这一句拎出来的那张截图卡。现在它们跟其它工具一样进折叠块，
     // 一行「桌面截图 · 1920×1080」就够。
     const processForm = deriveProcessRenderForm(renderDensity)
+    // T-579：run 内容区封顶责任按档分（紧凑执行中也封，详见 deriveToolRunCap）。
+    const runCap = deriveToolRunCap(renderDensity, !!isStreaming)
     const pinnedTools = renderedTools.filter(
       (entry) =>
         shouldPinOutsideCollapsedRun(collapsed, entry.item.visibility) &&
@@ -366,20 +430,15 @@ export function ContentRenderer({
           </div>
         ) : null}
         {run.showToggle ? (
-          <CollapsibleHeightPanel open={!collapsed} className="overflow-hidden">
-            {/* R-10.3: 展开且非流式（定格态手动展开）时封顶 70vh 出内部滚动条 */}
-            <div
-              className={
-                !collapsed && !isStreaming
-                  ? `max-h-[70vh] overflow-y-auto ${processForm === 'line' ? 'space-y-0' : 'space-y-2'}`
-                  : processForm === 'line'
-                    ? 'space-y-0'
-                    : 'space-y-2'
-              }
-            >
-              {panelTools.map((entry) => entry.node)}
-            </div>
-          </CollapsibleHeightPanel>
+          <ToolRunContentPanel
+            open={!collapsed}
+            capped={!collapsed && runCap.capped}
+            maxVh={runCap.maxVh}
+            stickToBottom={!!isStreaming}
+            className={processForm === 'line' ? 'space-y-0' : 'space-y-2'}
+          >
+            {panelTools.map((entry) => entry.node)}
+          </ToolRunContentPanel>
         ) : (
           panelTools.map((entry) => entry.node)
         )}

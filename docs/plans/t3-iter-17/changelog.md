@@ -37,6 +37,10 @@
   `processBlockChromeWhileActive`（text=true，其余 false）+ 派生 `deriveProcessBlockShowsChrome()`，
   组件里 header 条件从「执行中一律不出」改为 `!isStreaming || showChromeWhileStreaming`。
   紧凑 / 详情两档执行中仍然没有 header、结束后长出折叠块 —— 与旧观感一致。
+- **17:35 老大四纠：紧凑档执行中内容不封顶。** 过程层盒子改对了，但**内层**工具 run 还挂着旧条件
+  `!collapsed && !isStreaming` —— 紧凑没有外层盒子，内容就直接撑聊天窗主体。新增 `deriveToolRunCap()`：
+  紧凑执行中封 70vh，极简交给外层 50vh 盒子（避免嵌套双滚动），详情保持全摊开；结束后三档都封。
+  封顶后补了盒内跟底（与过程折叠块同思路），否则用户永远停在开头那几张工具卡上。
 - **20:36 老大三纠：收尾后三档一律收起。** 「所有的档位都是结束后 出现折叠块 收起」。
   上一版让极简档收拾完还开着（我从 12:31 那句「默认是展开」多读了一层）。现在 `processBlockOpenWhenDone`
   三档全 false：极简档跟另外两档的差别只在「执行中就有那个可收起的壳」，不在收尾后。

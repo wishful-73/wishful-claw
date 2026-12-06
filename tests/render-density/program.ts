@@ -22,6 +22,7 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
+  deriveMessageCap,
   deriveCapMaxHeight,
   deriveToolRunCap,
   getDensityPolicy,
@@ -279,16 +280,26 @@ test('过程折叠块外观：只有极简档执行中就出现折叠块，其�
   }
 })
 
-test('过程折叠块内容区限高：三档一律 60vh，执行中也封', () => {
+test('过程折叠块限高：三档一律 60vh，执行中不自己封（整条消息封）', () => {
   // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
   // 12-05 时给的是 50vh，17:46 统一到 60 —— 闸门的量只有一档，不再两套数。
   //
-  // 老大 2026-12-06 20:30（截图：紧凑档执行中无 header、内容无限平铺）
-  // 「执行效果是 执行态的时候内容根本没有高度限制」—— 17:46 那句「其它不封」作废。
-  // 执行态必须有闸门，档位只决定执行中出不出现折叠块标题，不再决定封不封。
+  // 老大 2026-12-06 20:13：「执行效果是 执行态的时候内容根本没有高度限制」——
+  // 那一刻真正撑高度的不只是这个壳（壳里只有 processItems），壳外的正文也在长。
+  // 所以执行中的闸门上移到了 `ContentRenderer` 最外层（deriveMessageCap）；
+  // 这个壳只在**结束后展开**时封 60vh，执行中自己不封，避免嵌套双滚动条。
   for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: true }, density)
+    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: false }, density)
   }
+})
+
+test('执行态整条消息封 60vh，结束后解除，transcript 从不封', () => {
+  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 60, capped: true })
+  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 60, capped: false })
+  assert.deepEqual(deriveMessageCap({ isStreaming: true, transcript: true }), {
+    maxVh: 60,
+    capped: false
+  })
 })
 
 test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {

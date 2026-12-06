@@ -20,11 +20,12 @@ import {
   type ToolExecutionRun
 } from '../execution-outline'
 import {
+  deriveCapMaxHeight,
+  deriveMessageCap,
   deriveProcessBlockCap,
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessRenderForm,
-  deriveCapMaxHeight,
   deriveToolRunCap,
   shouldPinOutsideCollapsedRun
 } from '../render-density'
@@ -616,8 +617,19 @@ export function ContentRenderer({
     return renderToolRun(item.runId)
   }
 
+  // T-579 ③：执行态整条消息（过程 + 正文 + 结束语）统一封顶，盒内单一滚动条；执行结束即解除。
+  const messageCap = deriveMessageCap({
+    isStreaming: !!isStreaming,
+    transcript: renderMode === 'transcript'
+  })
+
   return (
-    <div className="space-y-2">
+    <div
+      className={`space-y-2${messageCap.capped ? ' overflow-y-auto' : ''}`}
+      style={
+        messageCap.capped ? { maxHeight: deriveCapMaxHeight(messageCap.maxVh) } : undefined
+      }
+    >
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
           <div className="space-y-2">
@@ -627,7 +639,7 @@ export function ContentRenderer({
         <ExecutionProcessBlock
           collapsible={true}
           isStreaming={!!isStreaming}
-          // T-579 ②：执行中展开（极简档这个壳超 50vh 在盒子里滚，执行中也封），结束后三档都收起
+          // T-579 ②：执行中展开（极简档），结束后三档都收起
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
           contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
           capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}

@@ -180,9 +180,13 @@ export function deriveProcessBlockShowsChrome(
  *   —— 撑高度的是壳里这堆东西，所以封的是**外壳**，跟内层 run 折不折叠无关。
  *
  *   2026-12-06 20:30 实测截图：紧凑档执行中的那条消息**没有 header**（紧凑 / 详情本来执行中就不出折叠块），
- *   过程一路平铺，聊天窗无限长 —— 因为那两档 `capWhileStreaming` 是 false。老大当天最后一句
- *   「执行态的时候内容根本没有高度限制」就落在这一格。17:46 的「其它不封」作废：
- *   **执行态必须有闸门，与档位无关**，档位只决定执行中出不出现折叠块标题。
+ *   过程一路平铺，聊天窗无限长。
+ *
+ *   T-579 ③（老大 2026-12-06 20:13「执行效果是 执行态的时候内容根本没有高度限制」）：
+ *   **执行中这个壳一封都封不住消息** —— 壳里只有 processItems（思考 / 工具），模型输出的正文
+ *   是 `finalItems`，挂在壳外面，照样一路撑高。所以执行中改由 `ContentRenderer` 最外层
+ *   整条消息统一封顶（`deriveMessageCap`），壳在执行中自己不再封，避免嵌套双滚动条。
+ *   壳的 60vh 只留给**结束后展开**那一刻。
  */
 export function deriveProcessBlockCap(density: ChatRenderDensity): {
   maxVh: number
@@ -191,7 +195,26 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
   // 三档现在同一个数、同一个开关。参数保留是因为调用点与测试都按「档位 → 策略」问，
   // 真要再分档时只改这里，不用回去翻组件。
   void density
-  return { maxVh: 60, capWhileStreaming: true }
+  return { maxVh: 60, capWhileStreaming: false }
+}
+
+/**
+ * 执行态整条消息的限高（T-579 ③）。
+ *
+ * 老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」——
+ * 撑高度的不只是过程壳，还有壳外的正文。真正需要压住的是**整条 assistant 消息**：
+ * 执行中把过程 + 正文 + 结束语一起塞进一个盒子，盒子内单一滚动条
+ * （老大 2026-12-05 明确不要嵌套双滚动条）。
+ *
+ * 执行结束就解除：结束后的正文该完整摊开，收起与否交给各档的折叠块。
+ * transcript（历史无壳视图）从不封。
+ */
+export function deriveMessageCap(params: {
+  isStreaming: boolean
+  transcript?: boolean
+}): { maxVh: number; capped: boolean } {
+  if (params.transcript || !params.isStreaming) return { maxVh: 60, capped: false }
+  return { maxVh: 60, capped: true }
 }
 
 /**

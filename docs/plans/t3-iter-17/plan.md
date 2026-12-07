@@ -101,7 +101,7 @@ bug 只有两条、且都是脚本级小改（半天量）⇒ 体量够，按规
 | 3 · T-579 ② | ✅ 代码 + 断言落地（门禁 134/134）。**口径经老大五次修正（12:31 / 17:35 / 20:36 / 12-06 17:35 / 17:46）重做**：执行中三档都展开，只有极简档有可收起的壳；结束后三档一律收起；内层工具 run 执行中**只有极简档**封 60vh（其余不封）、结束后三档都封 60vh，详见单据 §7.1 |
 | 4 · T-579 ① | ✅ 定案按「诉求」实现（选中即关），待老大肉眼验 |
 | 5 · T-580 | ✅ 代码落地（2026-12-07）：Rust `translate_pwsh_shell_with` + 试跑 + 7.4 提示、TS `resolvePwshShell` 同口径翻转；`cargo test pwsh` 18/18、`test:shell-resolution` 40 断言、`typecheck:web` / `npm test` 182/182 / `ci:checks` 134/134 全绿。**待老大验**（本机装着 pwsh 7 的机器上看日志写「使用本机已装」） |
-| 6 · T-596 | ✅ 已落地（2026-12-07）：`SendableImage` 加 `FilePath` + 文案抽成 `DescribeSkippedMessageImage` / `DescribeSkippedToolImages`；`test:provider-rejection` 54 → **65**（两次反证各挂 2 / 1 条）；`build:worker` 0 警告；`ci:checks` 134/134。验：agent（已完成） |
+| 6 · T-596 | ✅ 已落地（2026-12-07）：`SendableImage` 加 `FilePath` + 文案抽成 `DescribeSkippedMessageImage` / `DescribeSkippedToolImages`；`test:provider-rejection` 54 → **65**（两次反证各挂 2 / 1 条）；`build:worker` 0 警告；`ci:checks` 134/134。**10:11 实测暴露断链**（壳侧根本没有 `image:persist-chat` 分支）⇒ 同日补 `image::persist_chat`（内容哈希命名 + 本地月目录 + 去重 + 失败落 ERROR 日志）与渲染层留痕，`cargo test image::` 20/20，dev 里 CDP 实测真落盘（§9.5）。验：agent（已完成）；文案类遗留 #2/#4/#5 未动 |
 
 ## 四、待决策
 

@@ -37,6 +37,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 pub fn handle(state: &AppState, channel: &str, args: &MpValue) -> Option<Result<JsonValue, String>> {
     match channel {
         "image:persist-generated" => Some(Ok(persist_generated(state, args))),
+        "image:persist-chat" => Some(Ok(persist_chat(state, args))),
         _ => None,
     }
 }
@@ -89,6 +90,108 @@ fn persist_generated(state: &AppState, args: &MpValue) -> JsonValue {
         "mediaType": media_type,
         "data": data,
     })
+}
+
+/// 聊天图片落盘（S-224）。
+///
+/// 渲染层发送前把图片块的 base64 交过来，换回磁盘路径写进 `block.source.filePath`
+/// （`image-persist-chat.ts:47`）。落点 `{dataRoot}/images/{yyyy-MM}/`，文件名是
+/// **内容哈希前 16 字节**——同一张图重发、编辑重发都落回同一个文件，不会越积越多。
+///
+/// 这条以前**壳侧根本没人接**：`api-shim.js:422` 发 `image:persist-chat`，而 `handle`
+/// 只认 `image:persist-generated`，于是落到 dispatch 兜底被猜成 `image/persist-chat`
+/// 发给 worker；worker 零注册 ⇒ 返回错误 ⇒ `attachChatImagePaths` 静默降级回内联
+/// base64（`image-persist-chat.ts:48`）⇒ 消息库里没有路径，上游一过期历史图就是裂图。
+///
+/// **永远返回 `Ok`**，失败走 `{ error }` 字段：落盘失败不能挡住发送。
+fn persist_chat(state: &AppState, args: &MpValue) -> JsonValue {
+    let Some(raw) = map_str(args, "data").filter(|d| !d.trim().is_empty()) else {
+        return chat_fail("Missing image data".to_string());
+    };
+
+    // 渲染层递的是裸 base64；渠道 / 剪贴板那条线偶尔整条 data URL 递进来。
+    // 两种都认。前缀里的 mime 比入参 `mediaType` 可信 —— 它跟着字节走。
+    let (payload, mime_from_url) = split_data_url(&raw);
+
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload.as_bytes()) else {
+        return chat_fail("图片数据不是合法 base64".to_string());
+    };
+
+    let media_type = mime_from_url
+        .or_else(|| map_str(args, "mediaType"))
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "image/png".to_string());
+
+    // 本地时间分月（`images/{yyyy-MM}/`）。用 UTC 会让 8 点以后的图落进「下个月」。
+    let month = chrono::Local::now().format("%Y-%m").to_string();
+    let target = chat_image_path(&state.data_dir, &month, &bytes, &media_type);
+
+    if let Some(parent) = target.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return chat_fail(format!("创建目录 `{}` 失败: {e}", parent.display()));
+        }
+    }
+    // 同内容已在盘上就不再写：重发同一张图不该刷新 mtime，
+    // 否则 T-597 的按期老化永远等不到它。
+    if !target.exists() {
+        if let Err(e) = std::fs::write(&target, &bytes) {
+            return chat_fail(format!("写入 `{}` 失败: {e}", target.display()));
+        }
+    }
+
+    json!({
+        "filePath": target.to_string_lossy(),
+        "mediaType": media_type,
+    })
+}
+
+/// 落盘失败的统一出口：写一条日志再回 `{ error }`。
+///
+/// 不记账的代价有前车之鉴（T-596 §9.1 #3）：这条链从 10-29 断到 12-07
+/// 一个多月没人发现，因为渲染层故意静默降级、壳侧又根本没人接这条通道。
+/// 消息里带「失败」⇒ `classify` 会判成 ERROR，用户在「仅错误」模式下也能看到。
+fn chat_fail(message: String) -> JsonValue {
+    crate::log::log_from("image", &format!("聊天图落盘失败：{message}"));
+    json!({ "error": message })
+}
+
+/// `data:image/png;base64,xxx` → `("xxx", Some("image/png"))`；裸 base64 原样返回。
+///
+/// 解析不了就当裸 base64 用，交给下面的解码器报错 —— 这里不制造第二种失败路径。
+fn split_data_url(raw: &str) -> (String, Option<String>) {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("data:") else {
+        return (trimmed.to_string(), None);
+    };
+    let Some((meta, payload)) = rest.split_once(',') else {
+        return (trimmed.to_string(), None);
+    };
+    if !meta.contains("base64") {
+        return (trimmed.to_string(), None);
+    }
+    let mime = meta.split(';').next().unwrap_or("").trim();
+    (
+        payload.to_string(),
+        if mime.contains('/') {
+            Some(mime.to_string())
+        } else {
+            None
+        },
+    )
+}
+
+/// 聊天图的最终落点：`{dataRoot}/images/{yyyy-MM}/{sha256 前 16 hex}{扩展名}`。
+///
+/// 抽成纯函数给单测直接打生产实现（同 `plan_path` 的理由）。
+fn chat_image_path(data_root: &Path, month: &str, bytes: &[u8], media_type: &str) -> PathBuf {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    data_root
+        .join("images")
+        .join(month)
+        .join(format!("{name}{}", extension_for(media_type)))
 }
 
 /// 把一段**已经解码好的字节**按 §「语义照抄主仓」那三条规则落盘。
@@ -453,5 +556,49 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.ends_with(".png"));
         assert!(next_file_name("image/webp").ends_with(".webp"));
+    }
+
+    // ───────────────────────── 聊天图落盘（S-224） ─────────────────────────
+
+    /// 同一份字节必须落同一个文件，不同字节不能撞名。
+    ///
+    /// 反向验证点：把文件名换成 `next_file_name`（时间戳），第一条断言立刻挂 ——
+    /// 那正是「重发一张图就在磁盘上多一份」的老行为。
+    #[test]
+    fn chat_images_are_named_by_content_hash() {
+        let a = chat_image_path(&data_root(), "2026-12", b"same-bytes", "image/png");
+        let b = chat_image_path(&data_root(), "2026-12", b"same-bytes", "image/png");
+        let c = chat_image_path(&data_root(), "2026-12", b"other-bytes", "image/png");
+
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(
+            a.parent().unwrap(),
+            PathBuf::from("C:/data/images/2026-12").as_path()
+        );
+        assert!(a.to_string_lossy().ends_with(".png"));
+
+        // 同一份字节但 mime 不同必须两个文件 —— 前端按扩展名渲染，
+        // 把 jpeg 存成 .png 会让浏览器按 PNG 解，直接裂图。
+        let jpeg = chat_image_path(&data_root(), "2026-12", b"same-bytes", "image/jpeg");
+        assert!(jpeg.to_string_lossy().ends_with(".jpg"));
+        assert_ne!(a, jpeg);
+    }
+
+    /// `data:` 前缀要剥掉并贡献 mime；裸 base64 原样返回。
+    #[test]
+    fn data_url_prefix_is_stripped() {
+        let (payload, mime) = split_data_url("data:image/webp;base64,AAAA");
+        assert_eq!(payload, "AAAA");
+        assert_eq!(mime.as_deref(), Some("image/webp"));
+
+        let (payload, mime) = split_data_url("  AAAAAAAA  ");
+        assert_eq!(payload, "AAAAAAAA");
+        assert_eq!(mime, None);
+
+        // 不像 data URL 的东西不能被当成「已剥前缀」吞掉逗号前面的部分
+        let (payload, mime) = split_data_url("data:not-a-url,AAAA");
+        assert_eq!(payload, "data:not-a-url,AAAA");
+        assert_eq!(mime, None);
     }
 }

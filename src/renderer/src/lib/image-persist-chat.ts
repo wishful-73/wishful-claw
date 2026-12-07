@@ -45,7 +45,13 @@ export async function attachChatImagePaths(
         if (typeof data !== 'string' || !data) return block
 
         const persisted = await persist({ data, mediaType: source.mediaType })
-        if (!persisted?.filePath) return block
+        if (!persisted?.filePath) {
+          // 落盘失败不拦发送（降级为内联 base64），但**必须留痕**：
+          // 这条链从 2026-10-29 断到 12-07 无人发现，就因为这里一声不响
+          // （壳侧没有 `image:persist-chat` 分支，每次落盘都静默失败，T-596 §9.1 #3）。
+          console.warn('[image-persist-chat] 落盘未返回路径，保留内联 base64', persisted?.error ?? '')
+          return block
+        }
         return { ...block, source: { ...source, filePath: persisted.filePath } }
       } catch (error) {
         console.warn('[image-persist-chat] 落盘失败，保留内联 base64', error)

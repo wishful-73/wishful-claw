@@ -321,6 +321,8 @@ node scripts/site-stats.mjs --json     # 原样打印 summary.json
 gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝对路径**调用）。
 
 ```bash
+# 这是 GitHub 存档那份（带编号、带校验）。应用内弹窗那份是另一个文件：
+# release-notes/<版本>.md，规范见 release-notes/README.md，别拷来拷去（S-374）。
 # 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v2.0.{N}.md（按下面模板写）
 /d/claw/tools/gh/bin/gh.exe release create v2.0.{N} \
   --repo wishful-73/wishful-claw \
@@ -366,18 +368,28 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 - 条目一律写**用户视角**：说清「解决什么问题 / 怎么用」。**不写 commit hash、不写文件路径、不写实现细节**（那些在 `docs/progress/` 里）
 - 确实需要用户知晓的限制或不兼容，在 `### 校验` **之后**加 `### 已知限制` —— 这是**唯一**允许的可选小节
 
-#### 一份真源喂两个发布面
+#### 两个发布面各有各的文案（S-374 起）
 
-收尾时写的**那一份** `.wishful-claw/notes/release-notes-v2.0.{N}.md` 同时喂两个面，不另写第二份、不靠人工对齐：
+**⚠️ 2026-12-07 起改成两份（S-374）。** 下面「一份真源」的旧口径已废弃，保留说明只为讲清为什么改。
 
-| 面 | 喂法 | 谁读 |
-|---|---|---|
-| GitHub Release 正文（存档） | `gh release create --notes-file …`（见上） | 人 —— 找旧版 / 回滚时看 |
-| 官网下载目录（应用内弹窗） | `deploy.mjs installer` 把它传成清单里 `releaseNotesFile` 写的那个名字 | 应用 —— `src/tauri/src/updater/check.rs` 按清单字段拉 |
+两个面的读者不同，一份文案不可能同时合适：
+
+| 面 | 文件 | 读者 | 口径 |
+|---|---|---|---|
+| GitHub Release 正文（存档） | `.wishful-claw/notes/release-notes-v2.0.{N}.md` | 开发者 / 查旧账 / 回滚 | 带需求编号，带 `### 校验` |
+| 官网下载目录（应用内弹窗） | `release-notes/<版本>.md` | **装了软件的普通用户** | **不带编号、不带校验、白话** |
+
+旧做法是「收尾时写的那一份同时喂两个面」，于是弹窗里长出了 `（S-26）` 和
+「C# 0 警告 0 错误」—— 用户读不懂，也不需要懂。现在拆成两份，各写各的。
+
+**应用内那份的规范见 [`release-notes/README.md`](../release-notes/README.md)，门禁是
+`scripts/check-release-notes.mjs`（已进 `ci:checks` 第七步）。**
+
+`build-tauri.mjs` 仍按「`release-notes/<版本>.md` 存不存在」决定写不写 `releaseNotesFile` 字段 ——
+不写是正常状态，不是缺陷：没有文案时弹窗只问「有新版本，要不要装」。
 
 **为什么放清单外**：清单里只写**文件名**（`releaseNotesFile`），正文单独一份。这样清单本身仍然小、可 diff，
-说明文档也改得动而不用重算清单的 sha512。字段由 `build-tauri.mjs` 按「`release-notes/<版本>.md` 存不存在」决定写不写，
-**不写是正常状态，不是缺陷**。
+说明文档也改得动而不用重算清单的 sha512。
 
 **拉不到就显示空态**：404 / 超时 / 空文档，一律当「没有说明」，只 `log_line()` 留痕 —— **绝不回落显示上一版的说明**。
 
@@ -430,6 +442,8 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 - 本地安装包的 sha512 与线上一致（`deploy.mjs` 上传后已自动校验，这里只需确认它没报错）
 - 站点下载按钮指向的地址能下到包（与 `latest.yml` 的 `files[0].url` 同源）
 - 发了更新说明的话：`downloads/<releaseNotesFile>` 非 404
+- **该文件内容是用户口径**（S-374）：无需求编号、无 `### 校验` —— 它原样显示在应用内弹窗里。
+  拿不准就跑 `node scripts/check-release-notes.mjs`，本地过了线上才可能对
 
 **GitHub 侧（存档）**：
 

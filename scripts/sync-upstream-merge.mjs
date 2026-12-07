@@ -234,6 +234,18 @@ if (dirty) {
 }
 
 // ── 5. 门禁 ────────────────────────────────────────────────────────────────────
+// 先跑锚点检查：它只花 0.02 s，而它拦的是「本仓改造被静默吃掉」这类
+// 几十秒门禁**永远看不见**的问题 —— 代码照样 typecheck 过、测试照样绿，
+// 只是某个修复不在文件里了（S-375）。放全量门禁之前，坏了先报它。
+console.log('\n[sync] 5.5/6 改造锚点…')
+const anchors = run('node', ['scripts/check-sync-anchors.mjs'], { stdio: 'inherit' })
+if (anchors.status !== 0) {
+  die(
+    '改造锚点丢了。这是静默回退，不是普通冲突 —— 逐条加回去再重跑。\n' +
+      '  清单与理由：node scripts/check-sync-anchors.mjs --list'
+  )
+}
+
 if (!skipChecks) {
   console.log('\n[sync] 6/6 门禁…')
   const ci = run('npm', ['run', 'ci:checks'], { stdio: 'inherit' })

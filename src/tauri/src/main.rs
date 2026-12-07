@@ -53,6 +53,7 @@ mod media;
 mod minimize_freeze;
 mod memory;
 mod memory_organization;
+mod migrate_1x;
 mod nav;
 mod notify;
 mod overlay_window;

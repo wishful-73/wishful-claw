@@ -858,8 +858,16 @@ Section Uninstall
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
 
     SetShellVarContext current
+    ; S-372：勾选框删的必须是**真实**数据目录。
+    ; 原先只有下面两行 ${BUNDLEID}，那是 electron-store 时代的落点（v1.0.x），
+    ; 与 2.0 的落点毫无交集 —— 勾了等于什么都没删，而用户以为清干净了。
+    ; 2.0 的真源是 src/tauri/src/data_dir.rs 的 DATA_DIR_NAME：
+    ; %USERPROFILE%\.wishful-claw，会话 / 配置 / 凭据 / 日志全在里面。
+    ; 两行 ${BUNDLEID} 保留：1.x 升上来的机器上那里真有东西，属于残留清理。
+    ; 注意：WISHFULCLAW_DATA_DIR 能把数据挪到别处，安装器不追这种自定义路径。
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    RmDir /r "$PROFILE\.wishful-claw"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

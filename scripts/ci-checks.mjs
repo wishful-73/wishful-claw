@@ -47,6 +47,15 @@ const STEPS = [
   // 升级 tauri-cli 后官方模板可能增删变量，我们的副本照样编译得过但缺新逻辑。
   // 这里比对「官方模板里有、副本里没有的 !define」以及手工修改白名单，静态扫描 0.1 s。
   { name: 'NSIS 模板一致性', cmd: 'node scripts/check-nsis-template.mjs', always: true },
+  // S-374：应用内更新弹窗读的是 `release-notes/<版本>.md`，读者是普通用户，
+  // 但发布 SOP 曾要求「一份真源喂两个发布面」，于是编号 / `### 校验` / AOT 结论
+  // 会被搬进弹窗。现在两份分开写，这里只守弹窗那份别被写回开发者口径。
+  // `always: true` 必须：下面的 EXEMPT 会豁免 `.md`，而本脚本查的正是 .md。
+  { name: '更新日志口径', cmd: 'node scripts/check-release-notes.mjs', always: true },
+  // S-375：本仓在「与上游共用文件」里加的那几行，`git merge` 会静默吃掉。
+  // 那次丢的是卸载删数据，直到写更新日志时读卸载代码才发现。0.02 s。
+  // `always: true`：被吃的往往是一两行，改动面看起来很小，不该因此被豁免跳过。
+  { name: '改造锚点', cmd: 'node scripts/check-sync-anchors.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

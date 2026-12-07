@@ -94,7 +94,7 @@ T-593（渠道消息渲染进聊天窗）仍在池里：它是「新增能力」
 |---|---|---|
 | 0 | ✅ 完成（2026-12-07 11:2x） | `npm run ci:checks` **134/134 通过**（84s） |
 | 1 | ❌ 不做（实测为原生行为） | T-591：4 类场景全部整齐；根因是 PowerShell 打断 `.cmd` 的 `终止批处理操作吗(Y/N)?`（不换行）后新输入落在同一行。证据链见单据 §五 |
-| 2 | 🧪 打回重修后待重验（2026-12-07 15:25 老大验：切 YOLO 仍弹窗） | T-595：根因是 `AgentLoop` 全程拿着 run 启动快照跑，`state.Parameters` 的更新进不到工具批次 → 每轮迭代开头回读；另新增 `approvePendingToolApprovals()` 关掉挂着的审批弹窗 |
+| 2 | ✅ 验收通过（2026-12-07 15:39） | T-595：① `agent/update-permission` + 审批豁免信号；② 15:25 打回后补：`AgentLoop` 每轮迭代回读 `state.Parameters`（原来全程拿 run 启动快照，外部更新进不到工具批次）+ `approvePendingToolApprovals()` 关掉挂着的工具审批弹窗 |
 | 3 | ✅ 代码完成，待人眼验（2026-12-07） | T-594：代理路径补标记 + 判据合一 + 超时对齐 300 s + 渲染端兜底 + 渠道档位归一；门禁 134/134 |
 | 4 | ✅ 代码完成，待人眼验（2026-12-07） | T-600：`startBridge.emitEvent` → `emitEvent`（函数 vs 返回值）；`console.info/warn/debug/trace` 一并改道 stderr；门禁 134/134，dev 已重启 |
 | 5 | ✅ 代码完成，待人眼验（2026-12-07） | T-601：`autoStartChannels()` 全仓无调用点（老 Electron 主进程专用路径），sidecar 启动后补一次自启；dev 14:25 实证「自启已连接：飞书」，门禁 134/134 |

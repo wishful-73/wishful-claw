@@ -28,6 +28,7 @@ use crate::login_item;
 use crate::log;
 use crate::memory;
 use crate::memory_organization;
+use crate::migrate_1x;
 use crate::notify;
 use crate::shortcuts;
 use crate::sidecar;
@@ -74,6 +75,16 @@ if let Some(state) = app.try_state::<AppState>() {
     // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为
     // 一次失败的 `plugin:start` 就永久还回去。
     sidecar::install_idle_reclaimer(Arc::clone(&state.sidecar));
+
+    // S-376：1.x → 2.0 升级的旧版清算。
+    //
+    // **必须等窗口建好再调**，理由同上面几个后台服务：这是一次可能要跑十几秒的
+    // 外部进程（旧 NSIS 卸载器），放在窗口之前会把「双击图标到看见界面」的间隔
+    // 拉长到用户以为启动失败。这里还只是 `spawn` 一个线程，本函数立刻返回。
+    //
+    // 只清旧版安装，绝不动数据目录 —— 数据在 `%USERPROFILE%\.wishful-claw`，
+    // 与安装位置无关，所以「先装新版、再清旧版」对用户是零风险路径。
+    migrate_1x::cleanup_if_needed(&state.data_dir, is_dev);
 
     // ── T-174 / T-177：全局快捷键 ──
     //

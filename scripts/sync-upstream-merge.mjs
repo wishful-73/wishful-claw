@@ -23,15 +23,22 @@ const dryRun = argv.includes('--dry-run')
 const skipChecks = argv.includes('--skip-checks')
 
 const run = (cmd, args, opt = {}) =>
-  spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...opt })
+  spawnSync(cmd, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 512 * 1024 * 1024,
+    // -c core.quotepath=false：docs/ 下有中文文件名，不关掉 ls-tree 会把路径加引号并
+    // 转成 \346\217... 八进制，之后 update-index 全找不到文件。
+    ...opt
+  })
 const git = (...args) => {
-  const r = run('git', args)
+  const r = run('git', ['-c', 'core.quotepath=false', ...args])
   if (r.status !== 0 && !args.includes('--dry-run')) {
     throw new Error(`git ${args.join(' ')}\n${r.stdout}\n${r.stderr}`)
   }
   return (r.stdout ?? '').trim()
 }
-const gitRaw = (...args) => run('git', args)
+const gitRaw = (...args) => run('git', ['-c', 'core.quotepath=false', ...args])
 const die = (msg) => {
   console.error(`\n[sync] ${msg}`)
   process.exit(1)
@@ -150,26 +157,25 @@ if (merge.status !== 0) {
 // 的 docs/ 文件 git 会直接接受。所以这里取 merge 前的树，整体还原这几个目录。
 console.log('\n[sync] 3/6 还原本仓独有目录…')
 const PRE_MERGE = git('rev-parse', 'HEAD^1') // 本次 merge 的第一父 = 合并前的 sync
-const OWN_DIRS = ['docs/', 'scripts/probes/', 'release-notes/']
+const OWN_DIRS = ['docs', 'scripts/probes', 'release-notes']
 let restored = 0
 for (const dir of OWN_DIRS) {
-  // 先删掉 merge 带来的这个目录下所有内容
-  const inTree = git('ls-tree', '-r', '--name-only', 'HEAD', '--', dir)
+  // 先把 merge 带进来的这个目录整个从索引与工作区删掉
+  const inTree = git('ls-tree', '-r', '--name-only', 'HEAD', '--', dir + '/')
     .split('\n')
     .filter(Boolean)
   if (inTree.length > 0) {
-    gitRaw('rm', '-q', '-r', '-f', '--ignore-unmatch', '--', dir)
+    for (const rel of inTree) gitRaw('rm', '-q', '-f', '--ignore-unmatch', '--', rel)
   }
-  // 再从 merge 前那棵树恢复
-  const before = git('ls-tree', '-r', '--name-only', PRE_MERGE, '--', dir)
-    .split('\n')
-    .filter(Boolean)
-  for (const rel of before) {
-    const blob = git('rev-parse', `${PRE_MERGE}:${rel}`)
-    git('update-index', '--add', '--cacheinfo', `100644,${blob},${rel}`)
-    restored += 1
+  // 再从 merge 前的树整体检出（git checkout <commit> -- <dir> 会同时更新索引与工作区）
+  const r = gitRaw('checkout', PRE_MERGE, '--', dir)
+  if (r.status === 0) {
+    restored +=
+      git('ls-tree', '-r', '--name-only', PRE_MERGE, '--', dir + '/').split('\n').filter(Boolean)
+        .length
   }
 }
+console.log(`  还原 ${restored} 个文件（docs/ scripts/probes/ release-notes/）`)
 // 工作区与索引对齐
 gitRaw('checkout', '--', '.')
 console.log(`  还原 ${restored} 个文件（docs/ scripts/probes/ release-notes/）`)

@@ -104,3 +104,17 @@
   ③ 60vh → **40vh**（执行中这一档）。
   顺带把 `deriveToolRunCap()` 执行中改成一律不封：内层 60 比外层 40 还高，滚轮先被内层吃掉，
   正好伪装成「不出新内容」。`test:render-density` 27/27、`test:tool-run-folding` 18/18、typecheck 三道全过。
+- **10:11 T-596 实测撞出断链（壳侧根本没有 `image:persist-chat`）。** 链路是
+  `attachChatImagePaths` → `window.api.persistChatImage` → shim `bridge_invoke` → `dispatch.rs` → `image::handle`；
+  断点在第一跳之后：`image.rs:handle` 只注册 `image:persist-generated`，`image:persist-chat` 落到兜底被猜成
+  `image/persist-chat` 发给 worker，worker 零注册 ⇒ 报错 ⇒ 渲染层「绝不让写盘问题挡住发送」吞掉 ⇒ 消息永无 `filePath`。
+  证据：`.wishful-work-dev/images` 最新文件停在 `2026-10 / 10-29 09:59`。
+  修法：`handle` 补分支 + 新增 `persist_chat`（落 `{dataRoot}/images/{yyyy-MM}/`，**内容哈希前 16 hex** 命名，
+  同内容不重写以保住 mtime 供 T-597 老化；裸 base64 与整条 `data:` URL 都认）；失败写一条 ERROR 日志，
+  「仅错误」模式下也查得到。渲染层拿不到 `filePath` 时 `console.warn`，不再静默。
+  实测（CDP 直调 `window.api.persistChatImage`）：落盘 `…\images\2026-12\497790947d4666760ce38f3c00e852c7.png`，
+  70 B，同字节再调同路径、mtime 不变。`cargo test image::` 20/20。
+- **10:2x 两条新需求入公共池（本迭代不加）。** T-597 图片统一落盘 + 按期清理（默认 30 天，历史消息引用着的图照删）；
+  T-598 T-579 折叠块样式待优化（等老大截图说「哪里丑」）。
+- **10:4x 收尾。** 500 行门禁发现 `image.rs` 涨到 604 行（生产 375 + 测试 229）⇒ 按 `bridge.rs` 先例把测试外移到
+  `image/tests.rs`，主文件 377 行；`ci:checks` 134/134、`test:rust` 636/636、出包 **2.0.15**、tag `v2.0.15`。

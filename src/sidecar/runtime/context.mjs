@@ -20,27 +20,43 @@ import { ChannelManager } from '../../host/channels/channel-manager'
 import { handleChannelAutoReply, setPluginManager } from '../../host/channels/auto-reply'
 import { setActiveChannelManager } from '../../host/ipc/channel-handlers/channel-handler-utils'
 import QRCode from 'qrcode'
-import { startBridge } from '../main.mjs'
+import { emitEvent } from '../main.mjs'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
 /**
- * 业务代码的 `console.log` 全部改道 stderr。
+ * 业务代码的 `console.*` **全部**改道 stderr —— stdout 上只许有 MessagePack 帧。
  *
  * 必须在 `startBridge()` **之前**执行：一旦开始读帧，任何多余的 stdout 写入
  * 都会污染协议。放在文件顶部、import 之后、启动之前。
  *
  * 注意这不影响 `process.stdout.write` 的直接调用 —— 帧写走的就是那条，
  * 而 `main.mjs` 里已经保证只有 `writeFrame` 碰它。
+ *
+ * ## T-600：为什么必须逐个点名，而不是只改 log / error
+ *
+ * Node 里 `console.log` / `console.info` / `console.debug` 走 **stdout**，
+ * `console.warn` / `console.error` 走 stderr。原来只改了 `log` 和 `error`，
+ * **`console.info` 漏了** —— 而飞书 SDK 的 logger 恰好用 `console.info`
+ * （`LoggerProxy.info → console.info`，T-600 现场堆栈）。
+ *
+ * 后果不是「日志没地方看」，是**帧流被文本污染**：壳按前 4 字节读长度，
+ * 读到日志文本的 ASCII ⇒ `sidecar 帧过大：1533636198 字节` ⇒ 壳判定 sidecar 已死
+ * ⇒ 关管道 ⇒ 后续全部 `EPIPE` ⇒ 回收重启 ⇒ 渠道重启 ⇒ 再被自己的日志撑爆。
+ *
+ * 所以这里把六个通道全部收归 stderr。第三方 SDK 用什么打日志我们管不了，
+ * 但 `console` 是全局的，我们能管。
  */
+const toStderr = (...args) => {
+  process.stderr.write(`${args.map(String).join(' ')}\n`)
+}
 const originalLog = console.log.bind(console)
-console.log = (...args) => {
-  process.stderr.write(`${args.map(String).join(' ')}\n`)
-}
-// 保留一个显式的 stderr 版本，免得连诊断都没法打
-console.error = (...args) => {
-  process.stderr.write(`${args.map(String).join(' ')}\n`)
-}
+console.log = toStderr
+console.info = toStderr
+console.warn = toStderr
+console.debug = toStderr
+console.trace = toStderr
+console.error = toStderr
 void originalLog // 留个引用，需要时可在调试器里恢复
 
 // ── ChannelManager ─────────────────────────────────────────
@@ -94,7 +110,7 @@ setActiveChannelManager(manager)
  */
 const emit = (name, payload) => {
   try {
-    startBridge.emitEvent(name, payload)
+    emitEvent(name, payload)
   } catch (error) {
     process.stderr.write(`推事件失败 ${name}: ${error?.message ?? error}\n`)
   }

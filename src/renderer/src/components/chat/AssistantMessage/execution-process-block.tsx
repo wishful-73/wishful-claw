@@ -174,7 +174,19 @@ export function ExecutionProcessBlock({
           // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
           // 看上去就像只切了一边。现在去掉 `-mx-2`：盒子贴在滚动容器左右边界上（内容区本来就没有
           // 横向 padding，宽度没变小），文字位置不动（仍靠 `px-2` 的 8px 缩进），两边圆角一致。
-          stickyHeader && 'sticky top-0 z-10 bg-background/85 px-2 backdrop-blur-sm'
+          //
+          // T-604（老大 2026-12-07 17:47）：标题与内容之间要有 15px 间隔，内容滚到标题下方一点点
+          // 就不见了。**不能给内容加 `padding-top`** —— 那个 padding 属于滚动内容，会跟着一起
+          // 向上滚出可视区（极简档执行中总是贴底，内容顶部那份 padding 根本不在可视区内），
+          // 内容照样贴着标题字底边被切。能形成「滚到某条线就看不见」的，只能是包裹在
+          // **sticky 标题自身**上的底色：下方多盖 15px，静止时是留白，滚动时正好在那里挡住内容。
+          // 用 after 伪元素 + 同色，而不是在 button 上 `pb-[15px]`：后者会把 15px 算进标题高度、
+          // 把文字整体抬上去，而文字位置属于 T-598 已验收的 `py-1`，不动。
+          stickyHeader && [
+            'sticky top-0 z-10 bg-background/85 px-2 backdrop-blur-sm',
+            'after:pointer-events-none after:absolute after:inset-x-0 after:top-full',
+            'after:h-[15px] after:bg-background/85 after:backdrop-blur-sm'
+          ]
         )}
       >
         {displayText && (

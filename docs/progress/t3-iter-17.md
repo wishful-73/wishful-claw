@@ -1,7 +1,7 @@
 # t3-iter-17：门禁两处漏子 + 时间轴详细（T-579）+ pwsh 本机优先（T-580）+ 超预算图像不撒谎（T-596）
 
 - 状态：**✅ 已收尾**（2026-12-05 11:5x 开，2026-12-07 10:4x 收尾）
-- 版本：`2.0.15`（安装包 `release/WishfulWork-2.0.15-x64-setup.exe`）
+- 版本：`2.0.15`（安装包 `release/WishfulWork-2.0.15-x64-setup.exe`，16,770,903 B / 15.99 MiB）
 - Tag：`v2.0.15`
 - 分支：`dev/t3-iter-17`
 - Plan: [`docs/plans/t3-iter-17/plan.md`](../plans/t3-iter-17/plan.md)

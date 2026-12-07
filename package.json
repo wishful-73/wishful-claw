@@ -162,7 +162,9 @@
     "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs",
     "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs",
     "test:latest-manifest": "esbuild tests/latest-manifest/program.ts --bundle --platform=node --format=cjs --outfile=tests/latest-manifest/out/program.cjs && node tests/latest-manifest/out/program.cjs",
-    "test:blockmap": "esbuild tests/blockmap/program.ts --bundle --platform=node --format=cjs --outfile=tests/blockmap/out/program.cjs && node tests/blockmap/out/program.cjs"
+    "test:blockmap": "esbuild tests/blockmap/program.ts --bundle --platform=node --format=cjs --outfile=tests/blockmap/out/program.cjs && node tests/blockmap/out/program.cjs",
+    "sync:upstream": "node scripts/sync-upstream-merge.mjs",
+    "sync:publish": "node scripts/publish-to-main.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

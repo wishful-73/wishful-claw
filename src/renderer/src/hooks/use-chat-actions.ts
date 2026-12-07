@@ -578,11 +578,6 @@ export interface PendingSessionMessageItem {
   draft?: string
   /** 见 SendMessageRequest.rawParams —— 有它时出队直接重放这份参数。 */
   rawParams?: Parameters<ChatStore['sendMessage']>[0]
-  /**
-   * T-593：这条消息**已经**进了会话（store + 库），出队只需跑、不要再插一条。
-   * 值是会话里那条 ChatMessage 的 id，用于出队时定位「拿哪一条当本轮用户消息」。
-   */
-  transcriptMessageId?: string
 }
 
 export type ManualCompressionResult = 'compressed' | 'skipped' | 'blocked' | 'restore_failed' | 'failed'
@@ -798,41 +793,6 @@ export function enqueuePendingSessionMessage(request: SendMessageRequest, sessio
   notifyPendingSessionMessageListeners()
 }
 
-/**
- * T-593：把一条**已落到会话里**的用户消息排进队列，而不是再插一次。
- *
- * 唯一差别在出队：走这条的项带着 `transcriptMessageId`，`dispatchNextQueuedMessageForSession`
- * 派发时不调 `sendMessage`（那会 `beginUserTurn` 再 push 一条 user 气泡），而是走
- * `runQueuedMessageWithRecordedTurn` —— 「这一轮已经记录过了，直接跑」。
- *
- * 谁需要它：那些「消息必须先进聊天窗、但现在不能立即跑」的调用方。目前是渠道自动回复
- * （T-593：会话正忙时消息不能凭空消失）。
- */
-export function enqueuePendingSessionMessageForRecordedTurn(
-  request: SendMessageRequest,
-  sessionId: string,
-  transcriptMessageId: string
-): void {
-  enqueuePendingSessionMessage(request, sessionId)
-  markPendingSessionMessageRecorded(sessionId, transcriptMessageId)
-}
-
-/**
- * T-593：把队尾那条标成「已经进过会话」。
- *
- * 凭什么认队尾而不是拿 item.id：调用方刚 enqueue 完就调，中间没有任何 await，
- * 队列不可能被别人插进一条。传 `TranscriptMessageId`（会话里那条 ChatMessage 的 id）
- * 而不是队列自己的 id，是因为出队时要靠它去会话里找「拿哪一条当本轮用户消息」。
- */
-export function markPendingSessionMessageRecorded(
-  sessionId: string,
-  transcriptMessageId: string
-): void {
-  const list = _pendingMessages.get(sessionId)
-  const tail = list?.[list.length - 1]
-  if (tail) tail.transcriptMessageId = transcriptMessageId
-}
-
 export function getPendingSessionMessages(sessionId: string): PendingSessionMessageItem[] {
   return _pendingMessages.get(sessionId) ?? []
 }
@@ -1036,23 +996,17 @@ export function dispatchNextQueuedMessageForSession(
       if (!item) return
       // rawParams 项原样重放 store 级参数（跨会话派发带着 sessionMode / maxIterations
       // 这类 handleSendMessage 表达不出的东西）；其余仍走 handler 重新解析。
-      // T-593：`transcriptMessageId` 项的用户消息已经在会话里（没人时机跑的那条路径），
-      // 只能跑、不能再进 beginUserTurn，否则一个提问会变成两个气泡。
-      const started = item.transcriptMessageId
-        ? await useChatStore
-            .getState()
-            .runQueuedMessageWithRecordedTurn(item.rawParams!, item.transcriptMessageId)
-        : item.rawParams
-          ? await useChatStore.getState().sendMessage(item.rawParams)
-          : handler
-            ? await handler({
-                text: item.requestText,
-                images: item.images,
-                sessionId,
-                opts: item.opts,
-                queuedDispatch: true
-              })
-            : false
+      const started = item.rawParams
+        ? await useChatStore.getState().sendMessage(item.rawParams)
+        : handler
+          ? await handler({
+              text: item.requestText,
+              images: item.images,
+              sessionId,
+              opts: item.opts,
+              queuedDispatch: true
+            })
+          : false
       // 未受理才暂停（保留队列头等重试）；入队属已受理（S-177 起 sendMessage 返 true），
       // 出队前 :875 / :890 已确认不忙，正常不会走到入队分支。
       if (!started) {

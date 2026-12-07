@@ -160,12 +160,6 @@ export interface SessionSlice {
     assistantMsg: ChatMessage | null,
     streamingMessageId: string | null
   ) => void
-  /**
-   * T-593：把一条「将要发的」用户消息提前落进会话 + 库，但不开始 run。
-   * 用于会话忙时 —— 消息不该因为要等队列而看不见。
-   * @returns 是否真的插进去了（会话不在内存时为 false，调用方应退回原路）
-   */
-  recordUserMessageForQueuedTurn: (sessionId: string, msg: ChatMessage) => boolean
   updateMessage: (sessionId: string, msgId: string, patch: Partial<ChatMessage>) => void
   removeMessageById: (sessionId: string, msgId: string) => boolean
   appendTextDelta: (sessionId: string, msgId: string, text: string) => void
@@ -803,30 +797,6 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
       session.isRuntimeResident = true
       session.updatedAt = now
     })
-  },
-
-  recordUserMessageForQueuedTurn: (sessionId, msg) => {
-    const now = Date.now()
-    const maxResidentTurns = useSettingsStore.getState().maxResidentTurns
-    let recorded = false
-    set((state) => {
-      const session = state.sessions.find((s) => s.id === sessionId)
-      if (!session) return
-      recorded = true
-      session.messages.push(msg)
-      session.messageCount = session.messages.length
-      session.messagesLoaded = true
-      session.isRuntimeResident = true
-      session.updatedAt = now
-      // 与 beginUserTurn 同一个窗口口径：落一条就裁一次，否则忙的时候连发十条
-      // 会把整个长会话搬进内存。
-      const trimmed = trimMessagesToRecentTurns(session.messages, maxResidentTurns)
-      if (trimmed.removed > 0) {
-        session.messages = trimmed.messages
-        session.loadedRangeStart = trimmed.messages[0]?.createdAt ?? 0
-      }
-    })
-    return recorded
   },
 
   beginUserTurn: (sessionId, userMsg, assistantMsg, streamingMessageId) => {

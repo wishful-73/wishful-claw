@@ -101,6 +101,10 @@ scripts/*
 # S-373：同步的往返验证（同步一遍必须逐字回到 HEAD）。不入库则「同步后可复现」这条判据
 # 只存在于写它那天的那台机器上。
 !scripts/sync-roundtrip.mjs
+# 上游同步的新入口：git merge 口径（fetch→merge→还原→归一→裁剪→门禁），
+# 以及把 sync 的树搬上公开分支。两者是本仓日常同步的全部工具，不在仓库里等于同步断链。
+!scripts/sync-upstream-merge.mjs
+!scripts/publish-to-main.mjs
 # 刀 4：发版清单生成器。`build-tauri.mjs` 直接 import 它 —— 不入库则打包脚本
 # 在 clone 下来的机器上 import 失败，而这只在 `--bundle` 时暴露。
 !scripts/lib/

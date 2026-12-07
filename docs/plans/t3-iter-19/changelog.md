@@ -73,3 +73,27 @@
   T-593 刚因方向错被撤，T-575 欠现场。硬捡回来只是重演同一个错误。
 - 两处代码已核对现码（`terminal-store.ts:398` 的 `setBottomTerminalDockOpen(sessionId, true)`、
   `index.html:191` 的 `setTimeout(pull, RETRY_MS)`），单据 §二 的描述与现码一致，不是炒冷饭。
+
+## 2026-12-07 17:4x 刀 4（T-587）收工
+
+- **改动面**：`terminal-store._onCreated` 去掉 `setBottomTerminalDockOpen(sessionId, true)`；
+  新增 `terminal/show` 动作，全链 worker → 壳 → 渲染层。
+- **保留了两样东西**，并且是有意保留的：
+  1. 同会话匹配时仍要 `activeTabId: id` —— 只收起「自动开面板」，不是连「新 tab 在前」一起去掉；
+  2. `terminal:created` 事件本身、tab 照建、输出照进 buffer —— 面板隐藏≠销毁会话。
+- **为什么把「显示」做成一个 action 而不是一个开关**：老大要的是默认隐藏，
+  不是「再来一个配置项」。开关会变成「用户得先知道有这么个东西才能用」；
+  action 是「用户说一句『我想看看』」—— 判据在一句人话上。
+- **工具描述写了三层反悔保护**：`action` 枚举说明、`- show:` 条目、以及
+  「Do NOT call it on every write」。不写第三层，模型会把 show 当成每次执行的前置动作，
+  等于换个方式弹窗（单据 §四 早就把这条列为**非可选项**）。
+- **三表同步被守卫拓了**：`messagepack-channel-routing.ts` / `src/tauri/src/events.rs` /
+  `src/tauri/shim/api-shim.js` 三份事件名单必须逐字一致。
+  第一次只改了一处，`守卫:事件方向` 直接报「渲染层有、Rust 缺 1 个：terminal:show」。
+- **新闸 `tests/terminal-panel-hidden`（19 断言）**：它不测行为（行为靠 dev 肉眼），
+  它防的是**那一行被随手改回去** —— 把 `setBottomTerminalDockOpen` 加回 `_onCreated`
+  只需要一行，而且看起来非常像「为用户好」。同时钉住 show 全链每一环，
+  任何一环断掉都是「回执成功、界面毫无反应」那种最难查的形态。
+- **C# 侧回归也动了**：`TerminalToolRegressionTests` 的 action 枚举断言
+  把 `show` 加进去（按它自己的写法：排序后比对，不钉顺序）。
+- **顺手修了单据 §八 的重复表格**（同一张表贴了两遍，第二张还是「待排期」旧态）。

@@ -82,6 +82,7 @@ t3-iter-18 已收尾（2.0.16，tag `v2.0.16`），无移交单。
 | 2 | ~~**T-593** 用户消息渲染~~ | — | ❌ 16:48 撤单 |
 | 3 | **T-599** 启动桥退避：`RETRY_MS` 固定间隔 → 指数退避，次数 ~40 → 6，4 秒窗口与「拉不到就撤遮罩」一律不变 | 刀 0 即可，与刀 1 无交 | 低（单段脚本，但有四项不得回归的约束） |
 | 4 | **T-587** 终端面板默认隐藏：`_onCreated` 不再拉起 + 新增 `terminal/show`（worker → 壳 → 渲染层） | 刀 0 | 中（跳三道边界；工具描述写不清就会变成换个方式弹窗） |
+| 4✅ | 实做记录：`terminal:show` 必须同时登记在 `messagepack-channel-routing.ts` / `src/tauri/src/events.rs` / `src/tauri/shim/api-shim.js` 三处（守卫:事件方向 会卡） | — | — |
 
 > 刀 1（图）与刀 3/4（首屏、终端）零交集，可以任意顺序；拍定先图片、后首屏、最后终端 ——
 > 图要人眼看，先交出去；终端那条要改默认行为，放最后不影响前面的验收。
@@ -94,9 +95,9 @@ t3-iter-18 已收尾（2.0.16，tag `v2.0.16`），无移交单。
 | 1 | ✅ 完成（16:3x） | 抽公共 fit 层，两处预览共用；`ci:checks` 134/134 |
 | 2 | ❌ **撤回**（16:48） | 代码 `e0ef0ff` 回退，单回公共池；门禁 135→134 |
 | 3 | ✅ 完成（17:1x） | T-599 退避：~40 → 7 次；`ci:checks` 135/135 |
-| 4 | ⏳ 未开工（16:53 排入） | T-587 |
+| 4 | ✅ 完成（17:4x） | T-587：`_onCreated` 不再拉起 dock；新增 `terminal/show` 全链；新闸 19 断言；`npm test` 184/184 |
 
-已交两条代码（T-592 待人眼看、T-599 待人眼看 404 条数），T-587 待开工。
+三条代码已交（T-592 图 / T-599 404 / T-587 终端面板），三条都等人眼验。
 **迭代不收尾 —— 收尾时点由老大定。**
 
 ## 四、待决策
@@ -119,7 +120,8 @@ t3-iter-18 已收尾（2.0.16，tag `v2.0.16`），无移交单。
 |---|---|---|
 | 分支起点 | `main` @ `a6da930`（v2.0.16，已推 `origin/main` + tag `v2.0.16`） | 2026-12-07 16:0x |
 | 原则巡检 | **10 条，0 新增**（详见下表） | 2026-12-07 16:0x |
-| `npm run ci:checks` | **135/135**（开轮时 133；本轮新增 `test:image-viewer-fit`、`test:startup-bridge-backoff`；T-593 撤单时撤掉 `test:pending-message-recorded`） | 2026-12-07 17:1x |
+| `npm run ci:checks` | **136/136**（开轮时 133；本轮新增 `test:image-viewer-fit`、`test:startup-bridge-backoff`、`test:terminal-panel-hidden`；T-593 撤单时撤掉 `test:pending-message-recorded`） | 2026-12-07 17:4x |
+| `npm test`（含 C# 全量） | **184/184**（刀 4 同时改了 `TerminalToolRegressionTests` 的 action 断言） | 2026-12-07 17:4x |
 
 **原则巡检明细**（`docs/principle-drift.md` §三 逐条）：
 

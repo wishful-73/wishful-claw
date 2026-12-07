@@ -15,6 +15,7 @@ import {
   submitTerminalCommand,
   type TerminalOutputView
 } from './terminal-handlers'
+import { safeSendMessagePackToAllWindows } from '../window-ipc'
 
 const DEFAULT_TITLE_MAX_CHARS = 40
 
@@ -183,4 +184,38 @@ export async function handleTerminalStop(params: Record<string, unknown>): Promi
   if (result.error) return { success: false, error: result.error }
 
   return { success: true, terminalId, status: 'stopped' }
+}
+
+/**
+ * T-587：把底部终端面板**显示出来**，并选中指定 tab。故意做成一个单独的动作。
+ *
+ * ## 为什么不自动开
+ *
+ * 以前 `terminal:created` 一到，渲染层 `_onCreated` 就调 `setBottomTerminalDockOpen(true)`。
+ * 结果是 agent 每跑一条命令就抢一次注意力 —— 长任务（build / test / 打包）尤甚。
+ * 「用户能监督」不等于「必须弹窗」：tab 照建、输出照进 buffer，想看时自己开。
+ *
+ * ## 为什么由 agent 调
+ *
+ * 改成隐藏之后多了一个新问题：用户说「我想看看」，而他并不知道面板在哪、
+ * 甚至不知道有这么个面板。所以把「显示」交成一个显式动作，由 agent 在**用户要求时**调 ——
+ * 判断权在用户那句话上，不在一个无条件触发的事件上。
+ *
+ * 只发事件、只做显示，**不碰进程**：不带 terminalId 时只开面板，不换 tab。
+ */
+export async function handleTerminalShow(params: Record<string, unknown>): Promise<unknown> {
+  const terminalId = readString((params as TerminalRefParams).terminalId)
+  const sessionId = readString((params as { sessionId?: string }).sessionId)
+
+  safeSendMessagePackToAllWindows('terminal:show', {
+    ...(terminalId ? { terminalId } : {}),
+    ...(sessionId ? { sessionId } : {})
+  })
+
+  return {
+    success: true,
+    shown: true,
+    ...(terminalId ? { terminalId } : {}),
+    note: 'Bottom terminal panel is now open. This only reveals it — no process was started or touched.'
+  }
 }

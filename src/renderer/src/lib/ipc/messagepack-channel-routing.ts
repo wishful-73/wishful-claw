@@ -396,6 +396,8 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   'terminal:created',
   'terminal:output',
   'terminal:exit',
+  // T-587：漏登记的话，agent 调了 `terminal/show` 而面板毫无反应 —— 而回执一切正常。
+  'terminal:show',
   'ssh:output',
   'ssh:exec-output',
   'cron:run-started',

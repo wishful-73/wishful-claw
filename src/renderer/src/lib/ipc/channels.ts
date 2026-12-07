@@ -66,6 +66,9 @@ export const IPC = {
   TERMINAL_CREATED: 'terminal:created',
   TERMINAL_OUTPUT: 'terminal:output',
   TERMINAL_EXIT: 'terminal:exit',
+  // T-587：agent 主动要求显示底部终端面板（用户说「我想看看」时）。
+  // 与 `TERMINAL_CREATED` 相反 —— 创建**不再**自动拉开面板。
+  TERMINAL_SHOW: 'terminal:show',
 
   // SSH Agent Output (real-time exec output for terminal旁观)
   SSH_EXEC_OUTPUT: 'ssh:exec-output',

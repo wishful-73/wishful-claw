@@ -72,7 +72,9 @@ public static class AgentRuntimeTerminalExecutor
             // T-569：查询。默认只看本会话，`all: true` 看全部；`owner` 区分谁开的。
             "list" => await ListAsync(call, runParameters, context, cancellationToken),
             "get" => await GetAsync(call, context, cancellationToken),
-            _ => (EncodeError("Missing or invalid 'action'. Use 'write', 'read', 'stop', 'list', or 'get'."), true)
+            // T-587：把底部面板抬起来（用户说「我想看看」时）。不碰进程、不新建 tab。
+            "show" => await ShowAsync(call, runParameters, context, cancellationToken),
+            _ => (EncodeError("Missing or invalid 'action'. Use 'write', 'read', 'stop', 'list', 'get', or 'show'."), true)
         };
     }
 
@@ -481,9 +483,59 @@ public static class AgentRuntimeTerminalExecutor
 
         return (output, false);
     }
+
+    /// <summary>
+    /// `show`：把底部终端面板显示出来（T-587）。**只显示，不新建、不改状态**。
+    /// </summary>
+    /// <remarks>
+    /// 存在的理由：面板改成默认不自动弹出后，「用户在哪儿看」就成了个需要回答的问题。
+    /// 而用户往往不知道有这个面板 —— 他说「我想看看」，这句话就是授权，
+    /// 由它触发一次显式显示，而不是让每个 `terminal:created` 无条件抢注意力。
+    /// </remarks>
+    private static async Task<(string Output, bool IsError)> ShowAsync(
+        AgentRuntimeNativeToolCall call,
+        JsonElement runParameters,
+        IWorkerRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        var terminalId = JsonHelpers.GetString(call.Input, "terminalId")?.Trim();
+        var sessionId = JsonHelpers.GetString(runParameters, "sessionId")?.Trim();
+
+        var request = CreateJsonObject(writer =>
+        {
+            if (!string.IsNullOrWhiteSpace(terminalId))
+                writer.WriteString("terminalId", terminalId);
+            if (!string.IsNullOrWhiteSpace(sessionId))
+                writer.WriteString("sessionId", sessionId);
+        });
+
+        JsonElement response;
+        try
+        {
+            response = await AgentRuntimeReverseRequests.RequestAsync(
+                context, "terminal:show", request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            WorkerLog.Warn($"agent terminal show failed: {ex.GetType().Name}: {ex.Message}");
+            return (EncodeError($"Failed to show terminal panel: {ex.Message}"), true);
+        }
+
+        var output = EncodeJsonObject(writer =>
+        {
+            writer.WriteBoolean("shown", JsonHelpers.GetBool(response, "shown", false));
+            var id = JsonHelpers.GetString(response, "terminalId");
+            if (!string.IsNullOrEmpty(id)) writer.WriteString("terminalId", id);
+            writer.WriteString("note", "Bottom terminal panel is now open. No process was started or touched.");
+        });
+
+        return (output, false);
+    }
+
+    /// <summary>
+    /// 把宿主 `terminal/start` 的回执投影成模型看到的那一小块（T-304 / T-343 / T-584）。
     ///
     /// 为什么单独抽出来：这一层已经丢过两次字段 —— T-304 丢了 `commandExitCode` 与 `commandRunning`，
-    /// T-343 丢了 `reused`，两次的形状一模一样：`JsonHelpers.GetXXX` 读出来、打了日志、
     /// 然后 `EncodeJsonObject` 里没有对应的 `Write`。抽成纯函数才能直接喂一份宿主回执去断言。
     ///
     /// `reused` 必须**总是**写（true / false 都写）：缺省会让模型去猜自己是拿到了一个新 shell

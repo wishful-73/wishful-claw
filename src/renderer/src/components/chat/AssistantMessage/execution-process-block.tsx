@@ -168,7 +168,13 @@ export function ExecutionProcessBlock({
           // 外层滚动容器就在上一层，sticky 参照它；背景必须能挡住内容，否则会从字缝里穿过去。
           // T-598：原来是不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，
           // 与 `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
-          stickyHeader && 'sticky top-0 z-10 -mx-2 bg-background/85 px-2 backdrop-blur-sm'
+          //
+          // T-598 续（老大 2026-12-07 14:50「右边有圆角左边没有」）：原来还有 `-mx-2`，
+          // 把这块横向推出滚动容器内容区 8px。`overflow-y-auto` 会顺带把 `overflow-x` 算成 auto，
+          // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
+          // 看上去就像只切了一边。现在去掉 `-mx-2`：盒子贴在滚动容器左右边界上（内容区本来就没有
+          // 横向 padding，宽度没变小），文字位置不动（仍靠 `px-2` 的 8px 缩进），两边圆角一致。
+          stickyHeader && 'sticky top-0 z-10 bg-background/85 px-2 backdrop-blur-sm'
         )}
       >
         {displayText && (

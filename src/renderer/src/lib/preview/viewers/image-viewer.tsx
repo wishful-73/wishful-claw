@@ -11,6 +11,8 @@ import { Button } from '@renderer/components/ui/button'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { writeImageBlobToClipboard } from '@renderer/lib/utils/image-clipboard'
+import { ImageSurface } from '../image-surface'
+import { useImageTransform } from '../use-image-transform'
 import type { ViewerProps } from '../viewer-registry'
 import { viewerText } from '../viewer-text'
 
@@ -40,30 +42,18 @@ function getMimeType(filePath: string): string {
   return MIME_TYPES[ext] || 'application/octet-stream'
 }
 
-function clampScale(scale: number): number {
-  return Math.min(Math.max(scale, 0.25), 5)
-}
-
 export function ImageViewer({
   filePath,
   sshConnectionId,
   fileVersion
 }: ViewerProps): React.JSX.Element {
-  const [scale, setScale] = React.useState(1)
-  const [rotation, setRotation] = React.useState(0)
-  const [offset, setOffset] = React.useState({ x: 0, y: 0 })
   const [src, setSrc] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
-  const [isPanning, setIsPanning] = React.useState(false)
   const [isCopying, setIsCopying] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
-  const imageRef = React.useRef<HTMLImageElement | null>(null)
-  const panStartRef = React.useRef<{
-    x: number
-    y: number
-    offsetX: number
-    offsetY: number
-  } | null>(null)
+  // 换图信号就是 src 本身：每读一次盘都是一个新 objectURL，缩放/旋转自然归零。
+  const transform = useImageTransform(src)
+  const { imageRef } = transform
   const copiedTimerRef = React.useRef<number | null>(null)
 
   React.useEffect(() => {
@@ -72,10 +62,6 @@ export function ImageViewer({
 
     setSrc(null)
     setError(null)
-    setScale(1)
-    setRotation(0)
-    setOffset({ x: 0, y: 0 })
-    setIsPanning(false)
     setCopied(false)
 
     const channel = sshConnectionId ? IPC.SSH_FS_READ_FILE_BINARY : IPC.FS_READ_FILE_BINARY
@@ -116,58 +102,7 @@ export function ImageViewer({
     }
   }, [])
 
-  React.useEffect(() => {
-    if (!isPanning) return
-
-    const handleMouseMove = (event: MouseEvent): void => {
-      const panStart = panStartRef.current
-      if (!panStart) return
-      setOffset({
-        x: panStart.offsetX + event.clientX - panStart.x,
-        y: panStart.offsetY + event.clientY - panStart.y
-      })
-    }
-
-    const handleMouseUp = (): void => {
-      panStartRef.current = null
-      setIsPanning(false)
-    }
-
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
-
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [isPanning])
-
-  const zoomIn = (): void => setScale((current) => clampScale(current + 0.25))
-  const zoomOut = (): void => setScale((current) => clampScale(current - 0.25))
-  const rotate = (): void => setRotation((current) => (current + 90) % 360)
-  const resetView = (): void => {
-    setScale(1)
-    setRotation(0)
-    setOffset({ x: 0, y: 0 })
-  }
-
-  const handleWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
-    event.preventDefault()
-    const delta = event.deltaY < 0 ? 0.1 : -0.1
-    setScale((current) => clampScale(Number((current + delta).toFixed(2))))
-  }
-
-  const handleMouseDown = (event: React.MouseEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    panStartRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      offsetX: offset.x,
-      offsetY: offset.y
-    }
-    setIsPanning(true)
-  }
+  const fileName = filePath.split(/[\\/]/).pop() || ''
 
   const handleCopyImage = async (): Promise<void> => {
     if (!imageRef.current || isCopying) return
@@ -234,23 +169,38 @@ export function ImageViewer({
     <div className="flex size-full flex-col">
       {/* Toolbar */}
       <div className="flex items-center gap-1 border-b px-3 py-1">
-        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[10px]" onClick={zoomOut}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 px-2 text-[10px]"
+          onClick={transform.zoomOut}
+        >
           <ZoomOut className="size-3" />
         </Button>
         <span className="min-w-[3rem] text-center text-[10px] text-muted-foreground">
-          {Math.round(scale * 100)}%
+          {Math.round(transform.scale * 100)}%
         </span>
-        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[10px]" onClick={zoomIn}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 px-2 text-[10px]"
+          onClick={transform.zoomIn}
+        >
           <ZoomIn className="size-3" />
         </Button>
-        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-[10px]" onClick={rotate}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 gap-1 px-2 text-[10px]"
+          onClick={transform.rotate}
+        >
           <RotateCw className="size-3" />
         </Button>
         <Button
           variant="ghost"
           size="sm"
           className="h-6 gap-1 px-2 text-[10px]"
-          onClick={resetView}
+          onClick={transform.reset}
         >
           <Maximize2 className="size-3" />
         </Button>
@@ -272,34 +222,17 @@ export function ImageViewer({
           )}
         </Button>
         <div className="flex-1" />
-        <span className="truncate text-[10px] text-muted-foreground/50">
-          {filePath.split(/[\\/]/).pop()}
-        </span>
+        <span className="truncate text-[10px] text-muted-foreground/50">{fileName}</span>
       </div>
 
-      {/* Image display */}
-      <div
-        className="flex flex-1 items-center justify-center overflow-hidden bg-[repeating-conic-gradient(hsl(var(--muted))_0%_25%,transparent_0%_50%)] bg-[length:16px_16px] select-none"
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        style={{ cursor: isPanning ? 'grabbing' : 'grab' }}
-      >
-        <div
-          className="flex items-center justify-center"
-          style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}
-        >
-          <img
-            ref={imageRef}
-            src={src}
-            alt={filePath.split(/[\\/]/).pop() || ''}
-            className="max-w-none transition-transform duration-200 will-change-transform"
-            onError={() => setError('This image format is not supported by the embedded preview.')}
-            style={{
-              transform: `scale(${scale}) rotate(${rotation}deg)`
-            }}
-            draggable={false}
-          />
-        </div>
+      {/* Image display —— T-592：初始 scale 由容器与图尺寸算出来，不再是原图裸像素。 */}
+      <div className="flex-1 overflow-hidden bg-[repeating-conic-gradient(hsl(var(--muted))_0%_25%,transparent_0%_50%)] bg-[length:16px_16px]">
+        <ImageSurface
+          src={src}
+          alt={fileName}
+          transform={transform}
+          onError={() => setError('This image format is not supported by the embedded preview.')}
+        />
       </div>
     </div>
   )

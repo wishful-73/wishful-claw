@@ -144,6 +144,8 @@ export async function handleSubAgentApprovalRequest(
       confirmLabel: '允许执行',
       cancelLabel: '拒绝',
       variant: 'warning',
+      // T-595：切 YOLO 时这一类弹窗要能被自动关掉（其它确认不行）
+      kind: 'tool-approval',
       sequence: typeof record.startedAt === 'number' ? record.startedAt : undefined
     })
     return { approved }

@@ -310,6 +310,13 @@ internal static partial class AgentLoop
             // 每轮覆盖一次，循环退出后仍然拿得到最后一次的值。
             state.IterationCount = iteration;
 
+            // T-595（2026-12-07 15:25 老大打回后补）：用户可以在这一轮跑到一半时切权限档，
+            // 那条通路（`agent/update-permission`）改的是 `state.Parameters`。可这里一旦一直拿着
+            // **run 启动时的快照** 往下跑，后面每批工具读到的都是旧档位 —— 表现就是「切了 YOLO 还弹窗」。
+            // 每轮迭代回 state 上取一次，外部更新才追得进来；`provider` 等内容由 `WithPermissionMode`
+            // 原样拷回，所以不影响后面的模型调用。
+            parameters = state.Parameters;
+
             // ── Cancellation check ──
             if (state.IsCancellationRequested)
             {

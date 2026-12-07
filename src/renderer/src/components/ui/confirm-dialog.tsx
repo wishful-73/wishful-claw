@@ -33,6 +33,11 @@ interface ConfirmOptions {
   status?: string
   /** Ordering key for concurrent dialogs (e.g. tool startedAt ms). Lower shows first. */
   sequence?: number
+  /**
+   * T-595：工具审批弹窗。切 YOLO 时只有这一类会被自动判过并关掉 ——
+   * 别的确认（删会话、切换档位自身的确认、沙箱提权）一概不动。
+   */
+  kind?: 'tool-approval'
   [key: string]: unknown
 }
 
@@ -51,6 +56,9 @@ interface QueuedDialog {
 }
 const _dialogQueue: QueuedDialog[] = []
 let _dialogActive = false
+/** 正在显示的那一条（T-595 需要从外部关掉指定的那一类）。 */
+let _activeOptions: ConfirmOptions | null = null
+let _activeResolve: ResolveCallback | null = null
 
 interface DialogState {
   title: string
@@ -112,6 +120,18 @@ function pumpDialogQueue(): void {
   if (!next) return
   _dialogActive = true
   const { title, description } = next.options
+  _activeOptions = next.options
+  _activeResolve = (confirmed: boolean) => {
+    _dialogActive = false
+    _activeOptions = null
+    _activeResolve = null
+    _setDialog?.(null)
+    next.resolve(confirmed)
+    // Defer: the caller (handleConfirm/handleCancel) also calls setDialog(null)
+    // after resolve() returns. Pumping synchronously would get wiped by that
+    // trailing setDialog(null), leaving the next queued promise unresolved.
+    setTimeout(pumpDialogQueue, 0)
+  }
   _setDialog({
     title: title ?? '',
     description,
@@ -121,16 +141,36 @@ function pumpDialogQueue(): void {
     // warning is rendered like the default variant — it is a caution, not
     // a destructive action.
     variant: next.options.variant === 'destructive' ? 'destructive' : 'default',
-    resolve: (confirmed: boolean) => {
-      _dialogActive = false
-      _setDialog?.(null)
-      next.resolve(confirmed)
-      // Defer: the caller (handleConfirm/handleCancel) also calls setDialog(null)
-      // after resolve() returns. Pumping synchronously would get wiped by that
-      // trailing setDialog(null), leaving the next queued promise unresolved.
-      setTimeout(pumpDialogQueue, 0)
-    }
+    resolve: (confirmed: boolean) => _activeResolve?.(confirmed)
   })
+}
+
+/**
+ * T-595：把**还挂着的工具审批弹窗**全部按「已批准」关掉，返回关了几条。
+ *
+ * 为什么要这一手：用户把档位切到 YOLO 时，worker 那边已经按豁免放行了，
+ * 界面上的弹窗却还挂在那儿等人点 —— 体感就是「切了 YOLO 还得再点一次」，
+ * 不点就等到 300 s 超时（单据 §五.1）。
+ *
+ * **只认 `kind: 'tool-approval'`**：删会话、切档位自身的确认、沙箱提权都不许被它顺手判过。
+ */
+export function approvePendingToolApprovals(): number {
+  let approved = 0
+
+  if (_activeOptions?.kind === 'tool-approval' && _activeResolve) {
+    _activeResolve(true)
+    approved++
+  }
+
+  for (let i = _dialogQueue.length - 1; i >= 0; i--) {
+    const entry = _dialogQueue[i]
+    if (entry.options.kind !== 'tool-approval') continue
+    _dialogQueue.splice(i, 1)
+    entry.resolve(true)
+    approved++
+  }
+
+  return approved
 }
 
 // ── Provider component (mount once at app root) ──

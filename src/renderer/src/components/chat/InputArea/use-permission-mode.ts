@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { TFunction } from 'i18next'
-import { confirm } from '@renderer/components/ui/confirm-dialog'
+import { approvePendingToolApprovals, confirm } from '@renderer/components/ui/confirm-dialog'
 import { useChatStore } from '@renderer/stores/chat-store'
 
 // Permission modes were simplified to two tiers: default (ask for risky
@@ -54,6 +54,11 @@ export function usePermissionMode(opts: UsePermissionModeOptions) {
       if (opts.sessionId) {
         useChatStore.getState().updateSessionPermissionMode(opts.sessionId, mode)
         void pushRuntimePermissionMode(opts.sessionId, mode)
+        // T-595 §五.1：已经挂在上面的那条审批要跟着消失，不能让人「切了 YOLO 还得再点一次」。
+        // 只关工具审批弹窗 —— 沙箱提权在 YOLO 之上，不在此列。
+        if (mode === 'fullAccess' && approvePendingToolApprovals() > 0) {
+          console.info('[permission-mode] 已把挂着的工具审批按 YOLO 放行')
+        }
       } else {
         opts.onPendingModeChange?.(mode)
       }

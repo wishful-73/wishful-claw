@@ -5,6 +5,7 @@ import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import type { ChannelEvent, ChannelInstance, ChannelIncomingMessageData } from './channel-types'
 import type { ChannelManager } from './channel-manager'
 import { isChannelCancelCommand, tryHandleCommand } from './plugin-commands'
+import { parseShellApprovalVerdict } from '../../shared/channel-approval'
 
 interface NativePluginRouteSessionResult {
   success: boolean
@@ -104,6 +105,15 @@ export function handleChannelAutoReply(event: ChannelEvent): void {
   }
 
   const queueKey = `${event.pluginId}:${data.chatId}`
+
+  // T-603 §3.1：审批回执**不是一次 run**，不能排在「正卡在这条审批上的那一轮」后面 —— 那是自己等自己，
+  // 队列的解锁条件（上一轮 run 结束）正是它要解的那个等待。所以带审批用词的消息直接派发。
+  // 判据只认「是不是审批用词」：不是用词的消息照旧排队，一个字都不改。
+  if (activeChannelTasks.has(queueKey) && parseShellApprovalVerdict(data.content ?? '') !== null) {
+    void handleChannelAutoReplyAsync(event, randomUUID(), true)
+    return
+  }
+
   const queue = channelEventQueues.get(queueKey) ?? []
   queue.push({ id: randomUUID(), event })
   channelEventQueues.set(queueKey, queue)
@@ -144,7 +154,12 @@ async function dispatchNextChannelEvent(queueKey: string): Promise<void> {
   }
 }
 
-async function handleChannelAutoReplyAsync(event: ChannelEvent, channelTaskId: string): Promise<boolean> {
+async function handleChannelAutoReplyAsync(
+  event: ChannelEvent,
+  channelTaskId: string,
+  /** 这条消息只是一句审批回执：只投给渲染端裁决，不算一次 run。 */
+  approvalReply = false
+): Promise<boolean> {
   const data = event.data as ChannelIncomingMessageData
   const pluginId = event.pluginId
 
@@ -183,14 +198,17 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent, channelTaskId: s
 
     const sessionId = routedSession.sessionId
     const queueKey = `${pluginId}:${data.chatId}`
-    const hadSessionBeforeCancel = activeChannelTaskSessions.has(channelTaskId)
-    const cancelWasPending = pendingChannelCancels.has(queueKey)
-    activeChannelTaskSessions.set(channelTaskId, sessionId)
-    if (cancelWasPending && !hadSessionBeforeCancel) {
-      // A cancel command may arrive while this task is still being routed. Do
-      // not dispatch a new Agent run after the user has already cancelled it.
-      pendingChannelCancels.delete(queueKey)
-      return false
+    // 审批回执不登记 active/取消状态：那是运行中那一轮的账，改了就把它自己的取消信号吃掉了。
+    const cancelWasPending = approvalReply ? false : pendingChannelCancels.has(queueKey)
+    if (!approvalReply) {
+      const hadSessionBeforeCancel = activeChannelTaskSessions.has(channelTaskId)
+      activeChannelTaskSessions.set(channelTaskId, sessionId)
+      if (cancelWasPending && !hadSessionBeforeCancel) {
+        // A cancel command may arrive while this task is still being routed. Do
+        // not dispatch a new Agent run after the user has already cancelled it.
+        pendingChannelCancels.delete(queueKey)
+        return false
+      }
     }
     // The Worker creates the title once; every later message reuses the stored title.
     const sessionTitle =
@@ -200,7 +218,7 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent, channelTaskId: s
 
     // ── Command interception: handle /help, /new, /init, /status etc. before agent loop ──
     // Always attempt command parsing — tryHandleCommand handles @mention stripping internally
-    if (_pluginManager && data.content?.trim()) {
+    if (!approvalReply && _pluginManager && data.content?.trim()) {
       const commandResult = await tryHandleCommand({
         pluginId,
         pluginType: event.pluginType,
@@ -221,7 +239,7 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent, channelTaskId: s
 
     // Re-check after awaited command handling; cancellation may have arrived
     // while routing this task and must prevent the Agent event from being sent.
-    if (pendingChannelCancels.delete(queueKey)) {
+    if (!approvalReply && pendingChannelCancels.delete(queueKey)) {
       return false
     }
 
@@ -255,7 +273,9 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent, channelTaskId: s
       chatType: data.chatType,
       projectId: routedSession.projectId ?? undefined,
       workingFolder: pluginWorkDir || undefined,
-      sshConnectionId: pluginSshConnectionId
+      sshConnectionId: pluginSshConnectionId,
+      // 渲染端据此知道：这句只用来裁决审批，不许当成新指令起一轮 run。
+      approvalReply
     }
     // S-152: 可选能力 —— 开始生成回复时点亮渠道的「正在输入」（目前只有微信实现）。
     // 不 await：typing 是尽力而为，不能拖慢入站消息路由；失败在服务层已吞掉。

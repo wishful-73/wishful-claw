@@ -23,11 +23,12 @@ export const SHELL_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000
 /** 文案里的分钟数从常量推，不写字面量 —— 改超时就不会留下过期的说明。 */
 const TIMEOUT_MINUTES = Math.round(SHELL_APPROVAL_TIMEOUT_MS / 60_000)
 
-/** Words that mean "run it". Kept tight: an ambiguous reply is not a verdict. */
-const APPROVE_WORDS = new Set(['同意', '批准', '允许', '是', 'yes', 'y', 'ok', '1'])
+// T-603：词表挪到 `src/shared/channel-approval.ts` —— host 侧（`auto-reply.ts`）必须用**同一份**
+// 判据决定「这条消息要不要绕过 run 串行队列立刻投给渲染端」，两份词表各自漂移就又是一次
+// 「回了同意也没反应」。这里重新导出，调用方与既有测试零改动。
+import { parseShellApprovalVerdict } from '../../../../shared/channel-approval'
 
-/** Words that mean "do not run it". */
-const REJECT_WORDS = new Set(['拒绝', '取消', '否', 'no', 'n', '0'])
+export { parseShellApprovalVerdict }
 
 interface PendingApproval {
   toolCallId: string
@@ -40,21 +41,6 @@ const pendingBySession = new Map<string, PendingApproval>()
 /** Whether this session is currently waiting on a channel shell approval. */
 export function hasPendingChannelShellApproval(sessionId: string): boolean {
   return pendingBySession.has(sessionId)
-}
-
-/**
- * Interprets a channel message as an approval verdict.
- *
- * Returns null when the text is not a verdict — the caller must then treat the
- * message as an ordinary request and start a normal run, so an unrelated message
- * arriving during a pending approval is never swallowed.
- */
-export function parseShellApprovalVerdict(content: string): boolean | null {
-  const text = content.trim().toLowerCase()
-  if (!text) return null
-  if (APPROVE_WORDS.has(text)) return true
-  if (REJECT_WORDS.has(text)) return false
-  return null
 }
 
 /**

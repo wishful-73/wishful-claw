@@ -100,7 +100,7 @@ T-593（渠道消息渲染进聊天窗）仍在池里：它是「新增能力」
 | 5 | ✅ 代码完成，待人眼验（2026-12-07） | T-601：`autoStartChannels()` 全仓无调用点（老 Electron 主进程专用路径），sidecar 启动后补一次自启；dev 14:25 实证「自启已连接：飞书」，门禁 134/134 |
 | 6 | ✅ 代码完成，待人眼验（2026-12-07） | T-598：`bg-background` → `bg-background/85 backdrop-blur-sm`；标题 `text-sm` → `text-xs`、`shrink-0` → `min-w-0 truncate`、`py-0.5` → `py-1`；门禁 134/134，dev HMR 已生效 |
 | 7 | ✅ 代码完成，待人眼验（2026-12-07） | T-602：五个渠道整体删除 + `plugin:list` 迁移剔孤儿实例 |
-| 8 | ✅ 代码完成，待人眼验（2026-12-07） | T-603：审批回执绕过 run 串行队列（词表挪 `src/shared/channel-approval.ts` 两边同源）+ 壳对交互类 method 单给 330 s；门禁 133/133 |
+| 8 | ✅ 验收通过（2026-12-07 15:19） | T-603：审批回执绕过 run 串行队列（词表挪 `src/shared/channel-approval.ts` 两边同源）+ 壳对交互类 method 单给 330 s；门禁 133/133；手机真机「申请提权 → 回同意」通过 |
 
 ## 四、待决策
 

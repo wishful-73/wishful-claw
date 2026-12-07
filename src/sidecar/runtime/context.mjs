@@ -15,7 +15,10 @@
  */
 
 import { registerBuiltInChannelProviders } from '../../host/channels/register-providers'
-import { readChannelPlugins } from '../../host/channels/channel-config-store'
+import {
+  readChannelPlugins,
+  readGlobalChannelSettings
+} from '../../host/channels/channel-config-store'
 import { ChannelManager } from '../../host/channels/channel-manager'
 import { handleChannelAutoReply, setPluginManager } from '../../host/channels/auto-reply'
 import { setActiveChannelManager } from '../../host/ipc/channel-handlers/channel-handler-utils'
@@ -134,6 +137,86 @@ const notifyRenderer = (event) => {
 }
 
 /**
+ * 启动时自动连接已启用的渠道（T-601）。
+ *
+ * ## 为什么在这儿，而不是渲染层
+ *
+ * 「启动时自动连接」这个开关一直是有的（设置页 → 渠道 → 全局渠道设置），
+ * 实现也一直有（`channel-plugin-handlers.ts::autoStartChannels`），但换壳之后
+ * **没有任何调用点** —— 那条函数只挂在 Electron 主进程的老路径上
+ * （`registerChannelHandlers`），sidecar 的运行时方法表是 `runtime/handlers.mjs` 那份，
+ * 于是开关能拨、状态能存，就是没人执行：每次开机都得人去设置页点一次「启动」。
+ *
+ * sidecar 正好对应 Electron 的「主进程」 —— 只要壳活着它就在，跟窗口开没开无关，
+ * 所以自启放在这里。渲染层不合适：窗口一关就没了，还会跟用户手动「启动」抢实例。
+ *
+ * ## 几条刻意的取舍
+ *
+ * 1. **fail closed**：`autoStart` 为假就一个都不起。读设置失败也**不猜默认值** ——
+ *    拿 `true` 兜底会把用户明确关掉的渠道又连回去。
+ * 2. **读设置重试 3 次 × 2s**：sidecar 刚起时 worker 桥偶尔还没接线，
+ *    「读不到」与「用户关了」是两件事，不能用同一条路处理。
+ * 3. **单个失败不拦其它**：一个渠道凭据过期不该让别的渠道一起躺下。
+ */
+async function autoStartChannels() {
+  const MAX_TRIES = 3
+  const RETRY_DELAY_MS = 2000
+
+  let settings
+  for (let attempt = 1; attempt <= MAX_TRIES; attempt += 1) {
+    try {
+      settings = await readGlobalChannelSettings()
+      break
+    } catch (error) {
+      process.stderr.write(
+        `[Channel Manager] 自启：读全局渠道设置失败（第 ${attempt}/${MAX_TRIES} 次）：${error?.message ?? error}\n`
+      )
+      if (attempt < MAX_TRIES) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+      }
+    }
+  }
+
+  if (!settings) {
+    process.stderr.write('[Channel Manager] 自启跳过：全局渠道设置读不到（不猜默认值）\n')
+    return
+  }
+  if (!settings.autoStart) {
+    process.stderr.write('[Channel Manager] 自启跳过：「启动时自动连接」是关的\n')
+    return
+  }
+
+  let plugins
+  try {
+    plugins = await readChannelPlugins()
+  } catch (error) {
+    process.stderr.write(
+      `[Channel Manager] 自启跳过：读渠道列表失败：${error?.message ?? error}\n`
+    )
+    return
+  }
+
+  const enabled = plugins.filter((instance) => instance?.enabled)
+  if (enabled.length === 0) {
+    process.stderr.write('[Channel Manager] 自启：没有已启用的渠道\n')
+    return
+  }
+
+  for (const instance of enabled) {
+    try {
+      await manager.startPlugin(instance, notifyRenderer)
+      process.stderr.write(
+        `[Channel Manager] 自启已连接：${instance.name}（${instance.type}）\n`
+      )
+    } catch (error) {
+      process.stderr.write(
+        `[Channel Manager] 自启失败 ${instance.name}（${instance.type}）：${error?.message ?? error}\n`
+      )
+    }
+  }
+}
+
+/**
  * 找出该把这条消息交给哪个正在跑的 service。
  *
  * 逐条对齐主仓 `resolveSendService`（`channel-plugin-handlers.ts:58-82`）：
@@ -215,4 +298,12 @@ async function renderQrDataUrl(content) {
   }
 }
 
-export { manager, readChannelPlugins, emit, notifyRenderer, resolveSendService, renderQrDataUrl }
+export {
+  manager,
+  readChannelPlugins,
+  autoStartChannels,
+  emit,
+  notifyRenderer,
+  resolveSendService,
+  renderQrDataUrl
+}

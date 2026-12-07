@@ -1,7 +1,9 @@
     use super::*;
 
+    // T-602：渠道只留微信 / QQ / 飞书，其余五个（钉钉、企业微信、Telegram、Discord、WhatsApp）
+    // 连实现一起删了，期望集合必须跟着缩 —— 否则这条测试会替已删除的渠道「守住」入口。
     #[test]
-    fn providers_cover_all_eight_types() {
+    fn providers_cover_all_three_types() {
         let list = providers();
         let types: Vec<&str> = list
             .as_array()
@@ -9,17 +11,8 @@
             .iter()
             .filter_map(|d| d.get("type").and_then(JsonValue::as_str))
             .collect();
-        assert_eq!(types.len(), 8, "provider 数量必须与主仓一致");
-        for expected in [
-            "weixin-official",
-            "feishu-bot",
-            "qq-bot",
-            "dingtalk-bot",
-            "wecom-bot",
-            "telegram-bot",
-            "discord-bot",
-            "whatsapp-bot",
-        ] {
+        assert_eq!(types.len(), 3, "provider 数量必须与主仓一致");
+        for expected in ["weixin-official", "feishu-bot", "qq-bot"] {
             assert!(types.contains(&expected), "缺少 provider：{expected}");
         }
     }

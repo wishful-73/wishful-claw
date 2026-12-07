@@ -16,13 +16,11 @@ function eq(actual: unknown, expected: unknown, message: string): void {
 }
 
 // ── Each channel type reports its own identifier ─────────────────────────────
+// T-602 之后只剩三个渠道（钉钉 / 企业微信 / WhatsApp 的 provider 已整体删除）。
 {
   const cases: Array<[string, Record<string, string>, string]> = [
     ['feishu-bot', { appId: 'cli_a1b2c3', appSecret: 'shhh' }, 'cli_a1b2c3'],
-    ['dingtalk-bot', { appKey: 'ding_xyz', appSecret: 'shhh' }, 'ding_xyz'],
-    ['wecom-bot', { corpId: 'corp_9f2', secret: 'shhh', agentId: '1' }, 'corp_9f2'],
     ['qq-bot', { appId: '102000', clientSecret: 'shhh' }, '102000'],
-    ['whatsapp-bot', { phoneNumberId: '1099', accessToken: 'shhh' }, '1099'],
     ['weixin-official', { accountId: 'gh_abc', token: 'shhh' }, 'gh_abc']
   ]
 

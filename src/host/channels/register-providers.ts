@@ -14,46 +14,8 @@ export function registerBuiltInChannelProviders(channelManager: ChannelManager):
     return createFeishuService(instance, notify)
   })
 
-  channelManager.registerFactory('dingtalk-bot', async (instance, notify) => {
-    const { createDingTalkService } = await import('./providers/dingtalk/dingtalk-service')
-    return createDingTalkService(instance, notify)
-  })
-
-  channelManager.registerFactory('telegram-bot', async (instance, notify) => {
-    const [{ createTelegramService }, { parseTelegramWsMessage }] = await Promise.all([
-      import('./providers/telegram/telegram-service'),
-      import('./providers/telegram/parse-ws-message')
-    ])
-    channelManager.registerParser('telegram-bot', parseTelegramWsMessage)
-    return createTelegramService(instance, notify)
-  })
-
-  channelManager.registerFactory('discord-bot', async (instance, notify) => {
-    const [{ createDiscordService }, { parseDiscordWsMessage }] = await Promise.all([
-      import('./providers/discord/discord-service'),
-      import('./providers/discord/parse-ws-message')
-    ])
-    channelManager.registerParser('discord-bot', parseDiscordWsMessage)
-    return createDiscordService(instance, notify)
-  })
-
-  channelManager.registerFactory('whatsapp-bot', async (instance, notify) => {
-    const [{ createWhatsAppService }, { parseWhatsAppWsMessage }] = await Promise.all([
-      import('./providers/whatsapp/whatsapp-service'),
-      import('./providers/whatsapp/parse-ws-message')
-    ])
-    channelManager.registerParser('whatsapp-bot', parseWhatsAppWsMessage)
-    return createWhatsAppService(instance, notify)
-  })
-
-  channelManager.registerFactory('wecom-bot', async (instance, notify) => {
-    const [{ createWeComService }, { parseWeComWsMessage }] = await Promise.all([
-      import('./providers/wecom/wecom-service'),
-      import('./providers/wecom/parse-ws-message')
-    ])
-    channelManager.registerParser('wecom-bot', parseWeComWsMessage)
-    return createWeComService(instance, notify)
-  })
+  // T-602：钉钉 / 企业微信 / Telegram / Discord / WhatsApp 的工厂已随 provider 实现一起删除。
+  // 描述符（壳侧 `providers.rs` + 本仓 `channel-descriptors.ts`）同步收缩到三条。
 
   channelManager.registerFactory('qq-bot', async (instance, notify) => {
     const [{ createQQService }, { parseQQWsMessage }] = await Promise.all([

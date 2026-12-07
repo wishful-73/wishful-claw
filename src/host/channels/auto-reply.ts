@@ -29,15 +29,11 @@ const activeChannelTaskSessions = new Map<string, string>()
 const pendingChannelCancels = new Set<string>()
 const channelTaskQueueKeys = new Map<string, string>()
 
+// T-602：只剩微信 / QQ / 飞书；表里保留 type 兜底（历史会话标题里可能还带旧渠道名）。
 const CHANNEL_DISPLAY_NAMES: Record<string, string> = {
   'feishu-bot': '飞书',
   'weixin-official': '微信',
-  'qq-bot': 'QQ',
-  'dingtalk-bot': '钉钉',
-  'wecom-bot': '企业微信',
-  'telegram-bot': 'Telegram',
-  'discord-bot': 'Discord',
-  'whatsapp-bot': 'WhatsApp'
+  'qq-bot': 'QQ'
 }
 
 function buildInitialChannelSessionTitle(pluginType: string, botName?: string): string {

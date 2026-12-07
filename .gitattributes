@@ -43,13 +43,13 @@ patches/*.patch -text
 # 动到同一块才需要人裁决 —— 上游只开发功能，这种情形很少。
 
 # 本仓刻意不跟的目录（上游的内部分账本、探针、归档）
-docs/            merge=ours
-scripts/probes/  merge=ours
+docs/**          merge=ours
+scripts/probes/** merge=ours
 
 # 本仓独有，上游没有；万一上游将来建了同名，也以本仓为准
-site/            merge=ours
-patches/         merge=ours
-release-notes/   merge=ours
+site/**          merge=ours
+patches/**       merge=ours
+release-notes/** merge=ours
 
 # 品牌与身份真源：冲突时以本仓为准
 package.json                              merge=brand

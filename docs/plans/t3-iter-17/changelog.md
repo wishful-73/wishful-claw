@@ -81,3 +81,19 @@
   → 数据目录 → bundled，字面量 `node` 已删），所以 T-580 不用再设计一套，**照抄 node 改 pwsh 就行**；
   ② 旧单据 §2.1 还在写“四条顺位含字面量 node”—— 那是旧账，已按代码核实后重写。
   #4“要不要删第 4 顺位”因此自动作废（已删）。只剩 #3 门槛值（建议 pwsh 7.4）等一句话。
+- **08:34 门槛定案 + 刀 5 落地（老大：「最低版本 7.4 如果用户的低于这个版本 给提示，不强求」）。**
+  这句把 #3 从“拍一个门槛”改成了“拍一条提示线”：`PWSH_RECOMMENDED = (7, 4)` 只写日志、不拦人，
+  7.0～7.3 照样采纳。落地两处，**同一条顺序**：
+  - Rust `pwsh_shell.rs`：`translate_pwsh_shell_with(data_dir, shell, system_candidates, probe)` ——
+    本机候选 `is_file()` + `probe()` 试跑通过 → 数据目录 `read_record` → 原样返回。旧的三参
+    `translate_pwsh_shell` 删掉，不留两条并行链。试跑用 `$PSVersionTable.PSVersion.ToString()`、3s 超时、
+    退出码非 0 或版本认不出都当跑不起来 —— 与 `probe_node` 同一判据（“文件在”≠“能用”）。
+  - TS `pwsh-runtime.ts`：`resolvePwshShell` 顺序翻成 系统安装 → 数据目录 → 原样。
+    TS 侧**不试跑**：终端创建路径上同步 spawn 一次 pwsh 太贵，且版本提示启动日志已有一条。
+  - 断言：`cargo test pwsh` 18/18（新增 `system_pwsh_below_7_4_is_still_used`、
+    `unrunnable_system_pwsh_falls_through_to_runtime`、`parse_version_reads_major_minor`；
+    旧“数据目录优先”那条翻成本机优先）；`test:shell-resolution` 40 断言。
+  - **一条要说的实话**：§五 原写“记录 `Managed` / `LocalInstalled`”，落地**没做这个存储**。
+    没有“用户在我们这里安装”这个动作入口，来源只能从“数据目录里有没有 current.json”推出来 ——
+    那就是解析顺序本身，再存一份就是第二个真相源。所以本单是纯解析顺序，日志如实写用了哪份、哪个版本。
+    要做“我们下过就固定用它”的置顶语义，得老大单独一句话，那是新单。

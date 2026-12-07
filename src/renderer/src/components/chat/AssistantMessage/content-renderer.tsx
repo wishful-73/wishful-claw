@@ -159,6 +159,64 @@ function ToolRunContentPanel({
   )
 }
 
+/**
+ * 执行中「整条 assistant 消息」的外壳（T-579）。
+ *
+ * 它同时干三件事，三件都不能少：
+ * 1. 执行中封顶（`maxHeight`），这是进程流水**唯一**的滚动条；
+ * 2. 盒内跟底 —— 不跟的话滚动条永远停在顶部，用户看到的是开头那几条历史内容，
+ *    看起来就像「不出新内容」（老大 2026-12-07 09:19）；
+ * 3. 给内部折叠块 header 提供 sticky 参照（header 必须留在这个滚动容器里才能 sticky）。
+ *
+ * 判据跟 `ToolRunContentPanel` / `ExecutionProcessBlock` 一致：用户自己上翻就让位，
+ * 滚回底部（或新一轮执行开始）重新跟随。
+ */
+function CappedMessageShell({
+  capped,
+  maxVh,
+  follow,
+  className,
+  children
+}: {
+  capped: boolean
+  maxVh: number
+  /** 是否开启跟底（只在执行中开）。 */
+  follow: boolean
+  className: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  const shellRef = React.useRef<HTMLDivElement>(null)
+  const stickRef = React.useRef(true)
+
+  React.useEffect(() => {
+    if (follow) stickRef.current = true
+  }, [follow])
+
+  React.useEffect(() => {
+    if (!capped || !follow) return
+    const el = shellRef.current
+    if (!el || !stickRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [children, capped, follow])
+
+  const handleScroll = React.useCallback(() => {
+    const el = shellRef.current
+    if (!el) return
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+  }, [])
+
+  return (
+    <div
+      ref={shellRef}
+      onScroll={capped ? handleScroll : undefined}
+      className={capped ? `${className} overflow-y-auto` : className}
+      style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
+    >
+      {children}
+    </div>
+  )
+}
+
 export function ContentRenderer({
   content,
   isStreaming,
@@ -618,17 +676,19 @@ export function ContentRenderer({
   }
 
   // T-579 ③：执行态整条消息（过程 + 正文 + 结束语）统一封顶，盒内单一滚动条；执行结束即解除。
+  // T-579 返工（12-07）：40vh + 盒内跟底 + header 常驻 —— 见 `deriveMessageCap` 的注释。
   const messageCap = deriveMessageCap({
     isStreaming: !!isStreaming,
     transcript: renderMode === 'transcript'
   })
+  const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
   return (
-    <div
-      className={`space-y-2${messageCap.capped ? ' overflow-y-auto' : ''}`}
-      style={
-        messageCap.capped ? { maxHeight: deriveCapMaxHeight(messageCap.maxVh) } : undefined
-      }
+    <CappedMessageShell
+      capped={messageCap.capped}
+      maxVh={messageCap.maxVh}
+      follow={messageCap.capped && !!isStreaming}
+      className="space-y-2"
     >
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
@@ -644,7 +704,10 @@ export function ContentRenderer({
           contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
           capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}
           // T-579：执行中只有极简档出折叠块（可收起），紧凑 / 详情结束后才有
-          showChromeWhileStreaming={deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)}
+          showChromeWhileStreaming={processBlockShowsChrome}
+          // T-579 返工（12-07）：滚动容器在外面，header 必须自己 sticky 才不会被滚走。
+          // 只在「执行中 + 有 header + 真的封了」时挂，结束后盒子解除、header 本身就是静态。
+          stickyHeader={processBlockShowsChrome && messageCap.capped}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >
@@ -684,6 +747,6 @@ export function ContentRenderer({
           />
         </div>
       )}
-    </div>
+    </CappedMessageShell>
   )
 }

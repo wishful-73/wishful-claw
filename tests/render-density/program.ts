@@ -293,11 +293,13 @@ test('过程折叠块限高：三档一律 60vh，执行中不自己封（整条
   }
 })
 
-test('执行态整条消息封 60vh，结束后解除，transcript 从不封', () => {
-  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 60, capped: true })
-  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 60, capped: false })
+test('执行态整条消息封 40vh（唯一滚动条），结束后解除，transcript 从不封', () => {
+  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40。执行中封的是**整条消息**，
+  // 内层过程壳 / 工具 run 执行中一律不封 —— 全局只有一个滚动条。
+  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 40, capped: true })
+  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 40, capped: false })
   assert.deepEqual(deriveMessageCap({ isStreaming: true, transcript: true }), {
-    maxVh: 60,
+    maxVh: 40,
     capped: false
   })
 })
@@ -322,10 +324,12 @@ test('封顶高度同时受聊天区实测高度约束（窗体非最大化）',
 // - 这里的内层 run 内容区：执行中只有极简档封（它那档 run 本身是折叠的，不构成嵌套）；
 // 结束后三档都封 60vh。
 
-test('工具 run 内容区：执行中只有极简档封顶（其余不封），结束后三档都封 60vh', () => {
-  assert.deepEqual(deriveToolRunCap('text', true), { maxVh: 60, capped: true })
-  assert.deepEqual(deriveToolRunCap('compact', true), { maxVh: 60, capped: false })
-  assert.deepEqual(deriveToolRunCap('detail', true), { maxVh: 60, capped: false })
+test('工具 run 内容区：执行中一律不封（外层已封），结束后三档都封 60vh', () => {
+  // 执行中再封就是盒里套盒：内层 60vh 比外层 40vh 还高，滚轮先被内层吃掉，
+  // 外层永远不动 —— 2026-12-07 09:19「内容不会往下出新内容」的成因之一。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(deriveToolRunCap(density, true), { maxVh: 60, capped: false }, density)
+  }
   for (const density of CHAT_RENDER_DENSITIES) {
     assert.deepEqual(deriveToolRunCap(density, false), { maxVh: 60, capped: true }, density)
   }

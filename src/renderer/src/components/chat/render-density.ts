@@ -206,6 +206,17 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
  * 执行中把过程 + 正文 + 结束语一起塞进一个盒子，盒子内单一滚动条
  * （老大 2026-12-05 明确不要嵌套双滚动条）。
  *
+ * 老大 2026-12-07 09:19（T-579 返工三条）：「高度感觉还是太高了」「内容不会往下出新内容，
+ * 显示的是历史内容」「滚动滚动条能出新内容，然后折叠块的标题不见了」。
+ * 这三条全落在这一个盒子上，因为执行中的唯一滚动条就在这儿（内层过程壳执行中不封）：
+ *
+ * 1. 60vh 收到 **40vh** —— 过程流水没必要占掉六成屏幕，执行结束就解除；
+ * 2. 盒内**跟底**（`CappedMessageShell`）：不跟底就一直停在开头，看着像「卡死 / 不出新内容」；
+ * 3. 折叠块 header **常驻**（`stickyHeader`）：header 原来在这个滚动容器内部，
+ *    滚一下就跟着滚走，用户就「找不到标题」了。
+ *
+ * 40 是执行中这一档的数，只在这一个函数里；嫌高/嫌矮改这一个字面量即可。
+ *
  * 执行结束就解除：结束后的正文该完整摊开，收起与否交给各档的折叠块。
  * transcript（历史无壳视图）从不封。
  */
@@ -213,8 +224,8 @@ export function deriveMessageCap(params: {
   isStreaming: boolean
   transcript?: boolean
 }): { maxVh: number; capped: boolean } {
-  if (params.transcript || !params.isStreaming) return { maxVh: 60, capped: false }
-  return { maxVh: 60, capped: true }
+  if (params.transcript || !params.isStreaming) return { maxVh: 40, capped: false }
+  return { maxVh: 40, capped: true }
 }
 
 /**
@@ -235,23 +246,22 @@ export function deriveCapMaxHeight(maxVh: number): string {
 /**
  * 工具 run 内容区（标题条下面那一块）的封顶。
  *
- * 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh
- * 现在有输入框占用高度，70 太多了」
+ * 分层责任（2026-12-07 收敛）：
+ * - 执行中：**外层整条消息**（`deriveMessageCap`）是唯一闸门 / 唯一滚动条 —— 内层不封；
+ * - 结束后：外层解除，三档都封 60vh（那时过程块本身已收成一条 header，点开才看得到）。
  *
- * 封顶责任按档分：
- * - 极简（最低档）：**执行中也封 60vh** —— 它才是需要被压住的那个档；
- * - 紧凑 / 详情：执行中不封 —— 但它们的**外壳**已经封了（见 `deriveProcessBlockCap`），
- *   一个滚动条就够，内层再封就是嵌套双滚动条，老大 2026-12-05 明确不要。
- * 结束后三档一律封 60vh。
- *
- * 60 而不是 70：输入框占掉一块屏幕高度，70vh 把聊天窗主内容挤得太扁。
+ * 60 而不是 70：输入框占掉一块屏幕高度，70vh 把聊天窗主内容挤得太扁（老大 12-06 17:46）。
  */
 export function deriveToolRunCap(
   density: ChatRenderDensity,
   isStreaming: boolean
 ): { maxVh: number; capped: boolean } {
+  // 执行中**一律不封**（T-579 返工，2026-12-07）：外层整条消息已经是执行中唯一的滚动条，
+  // 而且带跟底；内层再封就是盒里套盒 —— 极简档尤其明显（内层 60vh 比外层 40vh 还高，
+  // 滚轮先被内层吃掉，于是外层永远不动，看起来还是「不出新内容」）。
+  void density
   if (!isStreaming) return { maxVh: 60, capped: true }
-  return { maxVh: 60, capped: density === 'text' }
+  return { maxVh: 60, capped: false }
 }
 
 /**

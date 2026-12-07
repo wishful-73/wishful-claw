@@ -43,6 +43,14 @@ export interface ExecutionProcessBlockProps {
    * 结束后才出现折叠块——三档收尾后都收起（2026-12-05 20:36）。
    */
   showChromeWhileStreaming?: boolean
+  /**
+   * header 是否 sticky（贴在滚动容器顶部常驻）。
+   *
+   * T-579 返工（老大 2026-12-07 09:19）：「滚动滚动条能出新内容，然后折叠块的标题不见了」。
+   * 执行中整条消息封顶后，滚动容器在 `ContentRenderer` 外层，header 就在它内部 ——
+   * 不给 sticky 就跟着内容一起滚走。只在「外层真的封了」时传 true。
+   */
+  stickyHeader?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */
   children: React.ReactNode
 }
@@ -56,6 +64,7 @@ export function ExecutionProcessBlock({
   contentMaxVh = 60,
   capWhileStreaming = false,
   showChromeWhileStreaming = false,
+  stickyHeader = false,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const [userToggled, setUserToggled] = useState(false)
@@ -152,7 +161,11 @@ export function ExecutionProcessBlock({
         type="button"
         onClick={handleToggle}
         aria-expanded={expanded}
-        className="group flex items-center gap-1.5 rounded-md py-0.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
+        className={cn(
+          'group flex items-center gap-1.5 rounded-md py-0.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground',
+          // 外层滚动容器就在上一层，sticky 参照它；背景必须不透明，否则内容会从字缝里穿过去。
+          stickyHeader && 'sticky top-0 z-10 -mx-2 bg-background px-2'
+        )}
       >
         {displayText && (
           <span className="shrink-0">{displayText}</span>

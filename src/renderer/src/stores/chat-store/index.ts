@@ -115,6 +115,13 @@ export interface AgentActions {
     /** 挂到乐观用户消息上；必须在构造期带出，beginUserTurn 经 immer 会深冻结该对象。 */
     meta?: MessageMeta
 
+    /**
+     * T-593：本轮的用户消息**已经在会话里**（调用方自己插的，见
+     * `recordUserMessageForQueuedTurn`），这里只负责建 assistant 气泡 + 起 run。
+     * 不传则照旧：`beginUserTurn` 同时插 user + assistant。
+     */
+    recordedUserMessageId?: string
+
     sessionId?: string
 
     systemPrompt?: string
@@ -178,6 +185,18 @@ export interface AgentActions {
 
   handleEnvelope: (envelope: AgentStreamEnvelope) => void
 
+  /**
+   * T-593：跑一条「用户消息已经在会话里」的排队项。
+   *
+   * 与 `sendMessage` 的唯一差别：不再插 user 气泡、不再 upsert 那条用户消息。
+   * 其余（provider 盖章、streaming 占位、标题）全部复用同一条路 —— 开两份实现
+   * 就是两套口径，而这两套口径恰恰要一致。
+   */
+  runQueuedMessageWithRecordedTurn: (
+    params: Parameters<AgentActions['sendMessage']>[0],
+    recordedUserMessageId: string
+  ) => Promise<boolean>
+
 }
 
 
@@ -235,6 +254,9 @@ export const useChatStore = create<ChatStore>()(
 
     // ─── Agent Actions ───
 
+    runQueuedMessageWithRecordedTurn: async (params, recordedUserMessageId) =>
+      (args[1] as () => ChatStore)().sendMessage({ ...params, recordedUserMessageId }),
+
     sendMessage: async (params) => {
 
       const get = args[1] as () => ChatStore
@@ -282,7 +304,31 @@ export const useChatStore = create<ChatStore>()(
       // （无 sessionId / Worker 拒绝 / 抛异常）才返回 false。历史上这里返回 false，被渠道
       // 派发侧一律当「未启动」，于是空闲后首条消息误报「Agent run was not started」。
       if (state.streamingMessages[sessionId]) {
-        const { enqueuePendingSessionMessage } = await import('@renderer/hooks/use-chat-actions')
+        const { enqueuePendingSessionMessage, markPendingSessionMessageRecorded } = await import(
+          '@renderer/hooks/use-chat-actions'
+        )
+        // T-593：会话忙的时候这条消息**不能凭空消失**。以前只入队、不碰会话，
+        // 得等当前轮结束才能真正落库 —— 期间聊天窗里什么都没有，用户看到一个提问
+        // 石沉大海（渠道会话尤其明显：人不在机器前，只看到手机那头没反应）。
+        // 现在先按「发送中」把 user 气泡落进会话 + 库，出队时不再插第二条。
+        // 本地手打也走这条路：对用户来说两种来源应当一模一样。
+        //
+        // 插入失败（会话不在内存）就退回「只入队」，出队时走原路重插 —— 不能因为
+        // 优化一条观感把消息弄丢。
+        // 快照必须在这里单独构：下面那条 `userMessage` 声明在忙分支之后。
+        const queuedUserMessage: ChatMessage = {
+          id: `user_${Date.now()}`,
+          role: 'user',
+          text: userText,
+          ...(Array.isArray(userContent)
+            ? { content: userContent as unknown as ContentBlock[] }
+            : {}),
+          ...(params.meta ? { meta: params.meta } : {}),
+          createdAt: Date.now()
+        }
+        const recorded = state.recordUserMessageForQueuedTurn(sessionId, queuedUserMessage)
+        if (recorded) void dbUpsertMessage(sessionId, queuedUserMessage, 0)
+        const recordedId = recorded ? queuedUserMessage.id : undefined
         // T-223：这条入队路径过去只把 `userText`（上面 filter 掉图片块后剩下的纯文本）
         // 传进队列，`images` 落成 undefined → []。后果有两处，都在队列这一侧：
         //   ① 队列面板只显示 `[仅图片]` 占位，看不出这条带了图；
@@ -297,6 +343,10 @@ export const useChatStore = create<ChatStore>()(
           { text: userText, images: queuedImages, sessionId, rawParams: params },
           sessionId
         )
+        if (recordedId) {
+          // 刚入队那条就是队尾（enqueue 只追加），给它打上「已记录」标记。
+          markPendingSessionMessageRecorded(sessionId, recordedId)
+        }
         return true
       }
 
@@ -354,7 +404,22 @@ export const useChatStore = create<ChatStore>()(
 
       // Add messages to session
 
-      state.beginUserTurn(sessionId, userMessage, assistantMessage, assistantMessage.id)
+      // T-593：`recordedUserMessageId` ⇒ 这条用户消息已经在会话里（忙时先落了气泡），
+      // 这里只插 assistant 气泡。再插一次 user 就成了一个提问两个气泡。
+      // 找不到那条（被裁掉 / 会话重建）就退回普通路径，宁可多插也不能吞消息。
+      const recordedUser =
+        params.recordedUserMessageId &&
+        get()
+          .sessions.find((s) => s.id === sessionId)
+          ?.messages.some((m) => m.id === params.recordedUserMessageId)
+          ? null
+          : undefined
+      state.beginUserTurn(
+        sessionId,
+        recordedUser === null ? null : userMessage,
+        assistantMessage,
+        assistantMessage.id
+      )
       const _afterTurn = get().sessions.find((s) => s.id === sessionId)
       writeLog('info', '[sendMessage] after beginUserTurn: sessionExists=' + (!!_afterTurn) + ' msgCount=' + (_afterTurn?.messages?.length ?? -1) + ' lastMsgId=' + (_afterTurn?.messages?.[_afterTurn.messages.length - 1]?.id ?? 'none'))
 
@@ -364,12 +429,15 @@ export const useChatStore = create<ChatStore>()(
 
       // Use the message's index in the session as sortOrder for correct ordering
 
-      const _sessForUserSort = get().sessions.find((s) => s.id === sessionId)
+      // T-593：已记录的那条已经落过库，重复 upsert 会把 createdAt/sortOrder 写回旧值。
+      if (!(params.recordedUserMessageId && recordedUser === null)) {
+        const _sessForUserSort = get().sessions.find((s) => s.id === sessionId)
 
-      const _userSortOrder = _sessForUserSort ? _sessForUserSort.messages.findIndex((m) => m.id === userMessage.id) : 0
+        const _userSortOrder = _sessForUserSort ? _sessForUserSort.messages.findIndex((m) => m.id === userMessage.id) : 0
 
-      void dbUpsertMessage(sessionId, userMessage, Math.max(0, _userSortOrder))
-      writeLog('info', '[sendMessage] dbUpsertMessage called for sessionId: ' + sessionId + ' msgId: ' + userMessage.id)
+        void dbUpsertMessage(sessionId, userMessage, Math.max(0, _userSortOrder))
+        writeLog('info', '[sendMessage] dbUpsertMessage called for sessionId: ' + sessionId + ' msgId: ' + userMessage.id)
+      }
 
 
 
@@ -449,6 +517,7 @@ export const useChatStore = create<ChatStore>()(
         const workerParams = { ...params }
         delete workerParams.userMessageText
         delete workerParams.meta
+        delete workerParams.recordedUserMessageId
         const capSession = get().sessions.find((item) => item.id === sessionId)
 
         // sendMessage is the only door to agent/run and it knows the session, so the

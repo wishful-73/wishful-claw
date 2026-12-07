@@ -19,7 +19,7 @@ T-599 属优化）留池。
 | 编号 | 一句话 | 结果 |
 |---|---|---|
 | [T-592](../plans/t3-iter-19/requirements/T-592.md) | 图片预览不能缩放/旋转，大图被裁 | ✅ 已实施，待老大看观感 |
-| [T-593](../plans/t3-iter-19/requirements/T-593.md) | 渠道来的用户消息没渲染进聊天窗 | ⏳ 未开工 |
+| [T-593](../plans/t3-iter-19/requirements/T-593.md) | 渠道来的用户消息没渲染进聊天窗 | 🔍 待验收（会话忙时只入队不落会话） |
 
 ## T-592：根因是两个「各写一份」
 
@@ -43,15 +43,33 @@ T-599 属优化）留池。
 `tests/image-viewer-fit` 把这条接缝钉死了 —— **两处必须共用，不许自带 `scale` state**，
 因为「各写一份」正是这个 bug 的成因，不是巧合。
 
-## 门禁（T-592 完成时实测）
+## T-593：取证把三个候选钉成一个
+
+单据 §二 当时列了三种「看不见」的形态。关键证据在 `sendMessage` 的忙分支：
+`if (state.streamingMessages[sessionId])` 里**只把消息塞进内存队列就 `return true`**，
+根本不调 `beginUserTurn`。渠道会话正忙时，那条提问从未进过会话、也没落过库 ——
+手机那头看到的「发了没反应」，是因为聊天窗里压根没有过它。
+
+修法就是把「先落会话」提到入队之前，并给出队加一个「已记录」标记：
+
+| 层 | 改动 |
+|---|---|
+| `session-slice` | 新增 `recordUserMessageForQueuedTurn`：只推进消息 + 裁窗口，不碰 streaming |
+| `chat-store` | 忙分支先落会话 + 落库再入队；`recordedUserMessageId` 让出队时不再插第二条 user 气泡 |
+| `use-chat-actions` | 队列项带 `transcriptMessageId`，派发按它分流到 `runQueuedMessageWithRecordedTurn` |
+
+没有在渲染层加任何东西 —— 渠道路径与本地手打共用一个 `sendMessage`，气泡形态天然一致。
+
+## 门禁（T-593 完成时实测）
 
 | 项 | 结果 |
 |---|---|
 | `typecheck` | 0 错 |
-| `ci:checks` | **134/134**（新增 `test:image-viewer-fit` 一项） |
+| `ci:checks` | **135/135**（新增 `test:image-viewer-fit` / `test:pending-message-recorded` 两项） |
 | `check-file-size` | 超行 75 / 豁免 61 / 待拆分 14 / **无标记 0** |
 | `test:image-viewer-fit` | 14 断言 |
 | `test:image-lightbox` | 15 断言（第 3 组按新口径改写：不再要求 `object-contain` 静态回退） |
+| `test:pending-message-recorded` | 14 断言 |
 
 ## 原则巡检（本轮开工）
 
@@ -64,5 +82,7 @@ T-599 属优化）留池。
 
 ## 交接
 
-- T-593 未开工，§四 的三步取证（渠道回不回 / hook 有没有收到 / store 里有没有那条消息）没做。
-- T-592 的 §五 1~4 条人眼项待老大验：图是否居中、缩放是否跟手、浮层左下缩放条会不会挡图。
+- 两条单据都需要老大真机过一眼：
+  - T-592：点开大图是否完整可见、缩放是否跟手、浮层左下缩放条会不会挡图。
+  - T-593：**在 agent 正在跑的当口**从手机发一条 —— 那正是本单修的那个分支。
+- 本轮没有碰图片下载/复制、渠道插件收发、agent 自动回复链路（单据 §七/§八 的「不做什么」）。

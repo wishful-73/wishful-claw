@@ -254,11 +254,12 @@ internal static partial class OpenAIChatProvider
                 else
                 {
                     WorkerLog.Warn($"message image skipped before provider turn: {reason}");
+                    // T-596：文案抽到 `DescribeSkippedMessageImage`，有路径给路径、没落盘就明说。
                     writer.WriteStartObject();
                     writer.WriteString("type", "text");
                     writer.WriteString(
                         "text",
-                        $"[image omitted] 这张图片超出本轮图片发送预算，未随请求发出（{reason}）；需要时请 Read 对应落盘文件。");
+                        ProviderContentHelpers.DescribeSkippedMessageImage(reason, image.FilePath));
                     writer.WriteEndObject();
                 }
             }
@@ -334,6 +335,9 @@ internal static partial class OpenAIChatProvider
         // 一张都发不了就不插（空 parts 数组上游报 400）。
         var admitted = new List<ProviderContentHelpers.SendableImage>(images.Count);
         var skipped = 0;
+        // T-596：被拦下的图如果有盘上路径，一并写进提示 —— 「已落盘，可 Read 回看」这句话
+        // 不附路径等于没说，模型只能去猜。
+        var skippedPaths = new List<string>();
         foreach (var image in images)
         {
             if (budget.TryAdmit(image.Data.Length, out var reason))
@@ -343,6 +347,10 @@ internal static partial class OpenAIChatProvider
             }
 
             skipped++;
+            if (!string.IsNullOrWhiteSpace(image.FilePath))
+            {
+                skippedPaths.Add(image.FilePath!);
+            }
             WorkerLog.Warn($"tool result image skipped before provider turn: {reason}");
         }
 
@@ -357,10 +365,7 @@ internal static partial class OpenAIChatProvider
         writer.WriteString("type", "text");
         writer.WriteString(
             "text",
-            skipped == 0
-                ? $"[tool result images] 上一步工具结果里的 {admitted.Count} 张图片随本条消息送达。"
-                : $"[tool result images] 上一步工具结果里的 {admitted.Count} 张图片随本条消息送达；" +
-                  $"另有 {skipped} 张超出本轮图片发送预算未发送（已落盘，可 Read 回看）。");
+            ProviderContentHelpers.DescribeSkippedToolImages(admitted.Count, skipped, skippedPaths));
         writer.WriteEndObject();
 
         foreach (var image in admitted)

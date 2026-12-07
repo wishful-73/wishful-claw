@@ -52,6 +52,10 @@ const STEPS = [
   // 会被搬进弹窗。现在两份分开写，这里只守弹窗那份别被写回开发者口径。
   // `always: true` 必须：下面的 EXEMPT 会豁免 `.md`，而本脚本查的正是 .md。
   { name: '更新日志口径', cmd: 'node scripts/check-release-notes.mjs', always: true },
+  // S-375：本仓在「与上游共用文件」里加的那几行，`git merge` 会静默吃掉。
+  // 那次丢的是卸载删数据，直到写更新日志时读卸载代码才发现。0.02 s。
+  // `always: true`：被吃的往往是一两行，改动面看起来很小，不该因此被豁免跳过。
+  { name: '改造锚点', cmd: 'node scripts/check-sync-anchors.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

@@ -1,3 +1,7 @@
+// 超标待拆分（2026-12-02，行数以实际为准）：按「状态机」与「回调」分家 ——
+// `State` / `CAPTURING_KEYS` 及其读写（install/set_hotkeys/start_capture/stop_capture）
+// 挪到 `shortcut_state.rs`；`hook_proc` 只留「读状态 → 匹配 → 投递」，
+// 门面（parse/is_ready/now_ms/diag_enabled）继续由本文件 re-export。
 //! 低级键盘钩子（T-308）。
 //!
 //! ## 为什么不能用 `RegisterHotKey`
@@ -69,7 +73,10 @@ struct State {
     /// 我们合成过 KEYUP 的修饰键。真实 UP 到来时吞掉，避免应用看到第二次按下。
     released_mods: Vec<u32>,
     /// 动作出口。命中时只往里塞 id，由主线程执行。
-    sink: Option<Sender<&'static str>>,
+    ///
+    /// T-549：第二个元素是**按下时刻**（[`now_ms`] 基准）。主线程执行时拿它判断
+    /// 「这次按键是不是在窗口出现之前按的」—— 排队积压的那几次靠它认出来。
+    sink: Option<Sender<(&'static str, u64)>>,
     /// T-330：设置页录入快捷键时置 `true`。此模式下**不匹配热键表**，
     /// 而是把按下的组合拼成加速键串，经 `capture_sink` 送回渲染层，并吞掉按键。
     ///
@@ -93,6 +100,19 @@ static HOOK_READY: AtomicBool = AtomicBool::new(false);
 /// 钩子线程 id，用于退出时投递 `WM_QUIT`。
 static HOOK_THREAD: Mutex<Option<u32>> = Mutex::new(None);
 
+/// T-549 诊断开关：`WISHFUL_WORK_SHORTCUT_DIAG=1`。
+///
+/// 为什么要它：「快捷键按下去到窗口出现」这段以前**一条日志也没有**，
+/// 而且钩子会主动跳过 `SendInput` 注入的事件（坑 1），自动化根本按不出真实按键。
+///
+/// 打开后做两件事，都只影响诊断，不影响生产：
+/// 1. 允许**注入的按下**参与匹配（我们合成的 UP 仍过滤，避免坑 1 的死循环）
+/// 2. 在钩子命中和主线程执行两处各记一行，能算出「投递到主线程」的延迟
+///
+/// 与 T-373 的 `WISHFUL_WORK_NO_SHORTCUT_HOOK` 同一类东西：让「平时没法复现」的
+/// 时序问题变得可测。默认关闭，不设它一切照旧。
+static DIAG: AtomicBool = AtomicBool::new(false);
+
 /// T-373：当前是否在低级键盘钩子车道上。
 ///
 /// 设置页要用它来解释「为什么 `Alt+Space` 按下去弹的是系统菜单」：钩子车道能抢在
@@ -102,10 +122,35 @@ pub fn is_ready() -> bool {
     HOOK_READY.load(Ordering::Acquire)
 }
 
+/// 进程内的单调毫秒。
+///
+/// 钩子线程打时间戳、主线程比对，**两边必须是同一个基准** —— 所以只有这一份。
+/// （`launcher` 的宽限期计时也用它。）
+pub fn now_ms() -> u64 {
+    use std::sync::OnceLock;
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// T-549：诊断开关是否打开（见 [`DIAG`]）。`shortcuts.rs` 用它决定要不要记录
+/// 「主线程开始执行」—— 与钩子里的命中行配对，才能算出投递延迟。
+pub fn diag_enabled() -> bool {
+    DIAG.load(Ordering::Relaxed)
+}
+
 /// 装钩子。返回 `true` 表示装上、可以接管键位。
 ///
 /// `sink` 收到的是动作 id，**在主线程被调用**（见模块头最后一段）。
-pub fn install(sink: Sender<&'static str>) -> bool {
+pub fn install(sink: Sender<(&'static str, u64)>) -> bool {
+    let diag = std::env::var("WISHFUL_WORK_SHORTCUT_DIAG").as_deref() == Ok("1");
+    DIAG.store(diag, Ordering::Relaxed);
+    if diag {
+        crate::log::log_from(
+            "shortcut",
+            "WISHFUL_WORK_SHORTCUT_DIAG=1：允许注入按键、记录钩子命中与主线程执行时间",
+        );
+    }
     {
         let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(State {
@@ -178,14 +223,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     let data = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
     let flags = data.flags;
 
-    // 坑 1：我们自己 SendInput 出去的事件不能再进逻辑，否则死循环。
-    if flags.contains(LLKHF_INJECTED) {
-        return CallNextHookEx(None, code, wparam, lparam);
-    }
-
     let event = wparam.0 as u32;
     let is_down = event == WM_KEYDOWN || event == WM_SYSKEYDOWN;
     let is_up = event == WM_KEYUP || event == WM_SYSKEYUP;
+
+    // 坑 1：我们自己 SendInput 出去的事件不能再进逻辑，否则死循环。
+    // T-549：诊断开关下注入事件全部放行 —— UP 分支里没有 SendInput，不会造成
+    // 坑 1 的递归；而只放开 DOWN 不放 UP，会让 `suppressed` 永远清不掉，
+    // 第二次按同一个键就被当成自动重复吞掉，测出来的现象是假的。
+    if flags.contains(LLKHF_INJECTED) && !DIAG.load(Ordering::Relaxed) {
+        return CallNextHookEx(None, code, wparam, lparam);
+    }
+
     let vk = data.vkCode;
 
     let mut guard = match STATE.try_lock() {
@@ -327,8 +376,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
 
     // 动作只投递 id，执行交给主线程（模块头最后一段）。
+    if DIAG.load(Ordering::Relaxed) {
+        crate::log::log_from("shortcut", &format!("钩子命中 {id}，投递给主线程"));
+    }
     if let Some(sink) = state.sink.as_ref() {
-        let _ = sink.send(id);
+        let _ = sink.send((id, now_ms()));
     }
 
     // 吃掉：系统永远看不到这个按键，`SC_KEYMENU` 也就无从产生。

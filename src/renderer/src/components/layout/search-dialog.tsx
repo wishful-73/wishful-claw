@@ -37,7 +37,6 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps): React.J
   const toggleRightPanel = useUIStore((s) => s.toggleRightPanel)
   const openSettings = useUIStore((s) => s.openSettings)
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen)
-  const openDrawPage = useUIStore((s) => s.openDrawPage)
   const openTasksPage = useUIStore((s) => s.openTasksPage)
   const openTaskBoardPage = useUIStore((s) => s.openTaskBoardPage)
   const navigateToHome = useUIStore((s) => s.navigateToHome)
@@ -194,7 +193,6 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps): React.J
             setShortcutsOpen={setShortcutsOpen}
             toggleLeftSidebar={toggleLeftSidebar}
             toggleRightPanel={toggleRightPanel}
-            openDrawPage={openDrawPage}
             openTasksPage={openTasksPage}
             openTaskBoardPage={openTaskBoardPage}
           />

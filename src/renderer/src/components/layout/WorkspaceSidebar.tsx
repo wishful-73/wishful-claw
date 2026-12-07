@@ -6,7 +6,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useTranslation } from 'react-i18next'
-import { MessageSquare, Settings, Plus, Puzzle, ChevronRight, Image, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
+import { MessageSquare, Settings, Plus, Puzzle, ChevronRight, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel } from '@renderer/components/ui/dropdown-menu'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -104,7 +104,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     }, 150)
   }, [])
 
-  const openDrawPage = useUIStore((s) => s.openDrawPage)
   const openTasksPage = useUIStore((s) => s.openTasksPage)
   const openTaskBoardPage = useUIStore((s) => s.openTaskBoardPage)
 
@@ -260,7 +259,6 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
   // ─── Extension items ───
   const extensionItems = [
-    { id: 'draw', icon: <Image className="size-4" />, label: t('sidebar.drawLabel', { defaultValue: 'Draw' }), onClick: openDrawPage },
     { id: 'automation', icon: <Clock3 className="size-4" />, label: t('sidebar.automationLabel', { defaultValue: 'Automation' }), onClick: openTasksPage },
     { id: 'taskboard', icon: <SquareKanban className="size-4" />, label: t('sidebar.taskBoardLabel', { defaultValue: 'Task Board' }), onClick: openTaskBoardPage }
   ]

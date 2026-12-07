@@ -32,7 +32,7 @@ internal static class Program
         try
         {
             var definition = AssertDefinitionIsRegistered();
-            AssertSchemaTellsTheThreeActionsApart(definition);
+            AssertSchemaTellsTheActionsApart(definition);
             AssertOnlyTheExactNameIsRoutedToTheTerminalExecutor();
             AssertDefaultModeAsksBeforeStartingAProcess();
             AssertStartProjectionKeepsEveryFieldTheHostSends();
@@ -88,7 +88,7 @@ internal static class Program
         return definition;
     }
 
-    private static void AssertSchemaTellsTheThreeActionsApart(ToolDefinition definition)
+    private static void AssertSchemaTellsTheActionsApart(ToolDefinition definition)
     {
         var schema = definition.InputSchema;
         Assert("the schema is an object", schema.GetProperty("type").GetString() == "object");
@@ -99,7 +99,13 @@ internal static class Program
         var properties = schema.GetProperty("properties");
         var actions = properties.GetProperty("action").GetProperty("enum")
             .EnumerateArray().Select(e => e.GetString()).ToArray();
-        Assert("start / read / stop are the declared actions", actions.SequenceEqual(new[] { "start", "read", "stop" }));
+        // T-569 新增 list / get，T-573 刀 6 对外主名改叫 write（start 仍是别名）。
+        // 这条断言钉的是「模型能选到的动作」而不是它们的排列顺序 —— 顺序无意义，
+        // 写成 SequenceEqual 只会让以后每一个加动作的人都要回来改一次排序。
+        Assert(
+            "the schema offers write / read / list / get / stop, plus start as the legacy alias",
+            actions.OrderBy(a => a, StringComparer.Ordinal)
+                .SequenceEqual(new[] { "get", "list", "read", "start", "stop", "write" }));
 
         // A missing property here is a parameter the executor reads but the model cannot fill in.
         foreach (var name in new[] { "command", "terminalId", "cwd", "shell", "env", "title" })
@@ -136,6 +142,9 @@ internal static class Program
     /// 这一层已经丢过三次（T-304 的 commandExitCode / commandRunning，T-343 的 reused），
     /// 每次形状一模一样：宿主报上来了、C# 读出来了、最后 `EncodeJsonObject` 里漏了 `Write`。
     /// 这种丢失**不会报错**，只会让模型少一个事实 —— 所以只能拿真机形状的回执钉住。
+    ///
+    /// T-584（2026-12-04）：`commandRunning` 已退役，回执里不该再有它；
+    /// 下面那份 fixture 故意仍然带着，拿它验「宿主人给也透不出去」。
     /// </summary>
     private static void AssertStartProjectionKeepsEveryFieldTheHostSends()
     {
@@ -162,9 +171,8 @@ internal static class Program
             "命令退出码没被抹（T-304 那两个字段）",
             reusedRoot.TryGetProperty("commandExitCode", out var code) && code.GetInt32() == 0);
         Assert(
-            "commandRunning 报 false 也要写出来（false 与「未包装」不是一回事）",
-            reusedRoot.TryGetProperty("commandRunning", out var running)
-                && running.ValueKind == JsonValueKind.False);
+            "commandRunning 已退役（T-584），宿主人给也不往模型投影",
+            !reusedRoot.TryGetProperty("commandRunning", out _));
         Assert("宿主给的 note 原样保留（措辞归宿主）",
             reusedRoot.TryGetProperty("note", out var note)
                 && note.GetString()!.Contains("typed into the existing shell", StringComparison.Ordinal));

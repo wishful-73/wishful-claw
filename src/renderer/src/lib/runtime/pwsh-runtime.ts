@@ -11,6 +11,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { mergeProgressJob } from '@renderer/lib/runtime/job-progress'
 
 /** 壳侧 `Snapshot` 的形状（字段一一对应，别改名）。 */
 export interface RuntimePwshJob {
@@ -83,7 +84,8 @@ function bindEvents(): void {
       void refreshRuntimePwsh()
       return
     }
-    const next = asStatus({ ...snapshot, job: payload })
+    // T-550：与 `node-runtime.ts` 同一处判定（progress 不带 running）。
+    const next = asStatus({ ...snapshot, job: mergeProgressJob(snapshot.job, payload) })
     if (next !== null) emit(next)
   })
   ipcClient.on('runtime-pwsh:state', () => {

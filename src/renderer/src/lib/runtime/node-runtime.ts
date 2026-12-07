@@ -16,6 +16,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { mergeProgressJob } from '@renderer/lib/runtime/job-progress'
 
 /** 壳侧 `Snapshot` 的形状（字段一一对应，别改名）。 */
 export interface RuntimeNodeJob {
@@ -89,7 +90,9 @@ function bindEvents(): void {
       void refreshRuntimeNode()
       return
     }
-    const next = asStatus({ ...snapshot, job: payload })
+    // T-550：progress 只描述进度，**不带 running**。以前拿它整体替换 job，会把
+    // `begin()` 刚置好的 running:true 冲成 false，按钮于是退回「一键准备」。
+    const next = asStatus({ ...snapshot, job: mergeProgressJob(snapshot.job, payload) })
     if (next !== null) emit(next)
   })
   ipcClient.on('runtime-node:state', () => {

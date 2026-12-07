@@ -56,7 +56,11 @@ export async function handleSandboxElevationRequest(
     return { approved: false }
   }
 
-  if (record.channelSession === true) {
+  // T-594 §四：不能只认 Worker 带来的 `channelSession` —— 漏传一处就退化成弹窗，
+  // 而渠道那头根本没人在电脑前。会话自己绑着渠道（pluginId + externalChatId）就按渠道走。
+  const boundSession = useChatStore.getState().sessions.find((item) => item.id === sessionId)
+  const boundToChannel = Boolean(boundSession?.pluginId && boundSession?.externalChatId)
+  if (record.channelSession === true || boundToChannel) {
     return await handleChannelRequest({ sessionId, toolCallId, reason })
   }
 

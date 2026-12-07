@@ -53,7 +53,9 @@ import {
 } from './settings-store-types'
 import {
   DEFAULT_API_REQUEST_TIMEOUT_SECONDS,
-  clampApiRequestTimeoutSeconds
+  DEFAULT_TERMINAL_BACKEND,
+  clampApiRequestTimeoutSeconds,
+  normalizeTerminalBackend
 } from './settings-store'
 import { LEFT_SIDEBAR_DEFAULT_WIDTH } from '@renderer/components/layout/right-panel-defs'
 
@@ -139,6 +141,13 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
     state.logLevel = DEFAULT_LOG_LEVEL
   } else {
     state.logLevel = normalizeLogLevel(state.logLevel)
+  }
+  // 终端后端（T-539 刀 4）：老配置里没这个字段 → 落到默认值。
+  // 不做“猜”的迁移：旧版本从来没有这个键，凭空猜成 sidecar 会让壳侧的分支没人踩过。
+  if (state.terminalBackend === undefined) {
+    state.terminalBackend = DEFAULT_TERMINAL_BACKEND
+  } else {
+    state.terminalBackend = normalizeTerminalBackend(state.terminalBackend)
   }
   if (
     typeof state.contextCompressionThreshold !== 'number' ||

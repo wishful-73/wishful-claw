@@ -86,11 +86,29 @@ function preflightHeaders(req) {
   }
 }
 
-/** T-515：写操作与所有失败都留一行 —— 「点了没反应」这种事要查得到。 */
+/** T-515：写操作与所有失败都留一行 —— 「点了没反应」这种事要查得到。
+ *
+ * ## T-557：失败的路由**首次**出现时必须看见
+ *
+ * 壳按等级过滤 stderr：4xx 是 `INFO`（T-552 定的，因为 T-545 时每秒十条 404 刷屏）。
+ * 但默认等级是「仅错误」—— 市场卡在「正在加载插件目录」时，**一行日志都没有**，
+ * 排查无从下手（2026-12-02 现场）。
+ *
+ * 所以：同一条 `method + path + status` **首次**出现时行首带 `[ERROR]`（壳侧据此升
+ * ERROR，永远落盘），后续同样命中只写不带前缀的普通行（`INFO`，默认被过滤）。
+ * 一个失败的路由留一条，不会刷屏；`?query` 与动态段已在 key 里归一。
+ */
+const seenFailureRoutes = new Set()
+
 function logEgress(method, path, status) {
   const quiet = (method === 'GET' || method === 'HEAD') && status < 400
   if (quiet) return
-  process.stderr.write(`[extension] 插件出口 ${method} ${path} → ${status}\n`)
+  const bare = typeof path === 'string' ? path.split('?')[0] : String(path)
+  const key = `${method} ${bare} ${status}`
+  const first = !seenFailureRoutes.has(key)
+  if (first) seenFailureRoutes.add(key)
+  const prefix = first && status >= 400 ? '[ERROR] ' : ''
+  process.stderr.write(`[extension] ${prefix}插件出口 ${method} ${path} → ${status}\n`)
 }
 
 /**

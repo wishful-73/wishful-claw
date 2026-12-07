@@ -25,12 +25,13 @@ use super::AppState;
 pub(super) fn local_channel(
     app: &tauri::AppHandle,
     state: &AppState,
+    caller_window: &str,
     channel: &str,
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {
     use tauri::Manager;
 
-    // ## 为什么是 `get_window` 不是 `get_webview_window`（T-274-A）
+    // ## 为什么用 `get_window` 不是 `get_webview_window`（T-274-A）
     //
     // 开过内置浏览器之后 `get_webview_window("main")` 恒 `None` ⇒
     // `window:minimize` / `window:maximize` / `window:isMaximized` / `window:close` /
@@ -39,7 +40,18 @@ pub(super) fn local_channel(
     // 根因见 `tray::toggle_main_window` 的注释（`is_webview_window()` 的 `all()` 判断）。
     // 下面这些都只用 `Window` 的方法（`minimize` / `maximize` / `is_maximized` /
     // `close` / `start_dragging`），不需要 webview 句柄 ⇒ 用 `get_window` 绕开。
-    let window = || app.get_window("main").ok_or("主窗口不存在".to_string());
+    // 窗口控制作用在**调用者那扇窗**上（T-576）。
+    //
+    // 原来这里写死 `get_window("main")`：主窗是唯一有无边框自绘标题栏的窗，所以一直
+    // 「能用」。免费对话窗去描系统标题栏后也会自绘按钮，那一刻写死主窗就成了硬伤 ——
+    // 点最小化缩的是主窗，点关闭关的是主窗，而用户眼前那扇窗纹丝不动。
+    //
+    // 保留「取不到就回落 main」：调用方 label 异常时宁可打在主窗上，也好过报错让按钮彻底失效。
+    let window = || {
+        app.get_window(caller_window)
+            .or_else(|| app.get_window("main"))
+            .ok_or("窗口不存在".to_string())
+    };
 
     let result: Result<JsonValue, String> = match channel {
         // ── 环境判定（`WorkspaceSidebar` 用它决定显示「Wishful Claw」还是「开发版」）──

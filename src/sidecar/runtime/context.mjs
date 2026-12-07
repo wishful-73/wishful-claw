@@ -15,32 +15,51 @@
  */
 
 import { registerBuiltInChannelProviders } from '../../host/channels/register-providers'
-import { readChannelPlugins } from '../../host/channels/channel-config-store'
+import {
+  readChannelPlugins,
+  readGlobalChannelSettings
+} from '../../host/channels/channel-config-store'
 import { ChannelManager } from '../../host/channels/channel-manager'
 import { handleChannelAutoReply, setPluginManager } from '../../host/channels/auto-reply'
 import { setActiveChannelManager } from '../../host/ipc/channel-handlers/channel-handler-utils'
 import QRCode from 'qrcode'
-import { startBridge } from '../main.mjs'
+import { emitEvent } from '../main.mjs'
 
 // ── 先把 stdout 封死，再干别的 ──────────────────────────────
 
 /**
- * 业务代码的 `console.log` 全部改道 stderr。
+ * 业务代码的 `console.*` **全部**改道 stderr —— stdout 上只许有 MessagePack 帧。
  *
  * 必须在 `startBridge()` **之前**执行：一旦开始读帧，任何多余的 stdout 写入
  * 都会污染协议。放在文件顶部、import 之后、启动之前。
  *
  * 注意这不影响 `process.stdout.write` 的直接调用 —— 帧写走的就是那条，
  * 而 `main.mjs` 里已经保证只有 `writeFrame` 碰它。
+ *
+ * ## T-600：为什么必须逐个点名，而不是只改 log / error
+ *
+ * Node 里 `console.log` / `console.info` / `console.debug` 走 **stdout**，
+ * `console.warn` / `console.error` 走 stderr。原来只改了 `log` 和 `error`，
+ * **`console.info` 漏了** —— 而飞书 SDK 的 logger 恰好用 `console.info`
+ * （`LoggerProxy.info → console.info`，T-600 现场堆栈）。
+ *
+ * 后果不是「日志没地方看」，是**帧流被文本污染**：壳按前 4 字节读长度，
+ * 读到日志文本的 ASCII ⇒ `sidecar 帧过大：1533636198 字节` ⇒ 壳判定 sidecar 已死
+ * ⇒ 关管道 ⇒ 后续全部 `EPIPE` ⇒ 回收重启 ⇒ 渠道重启 ⇒ 再被自己的日志撑爆。
+ *
+ * 所以这里把六个通道全部收归 stderr。第三方 SDK 用什么打日志我们管不了，
+ * 但 `console` 是全局的，我们能管。
  */
+const toStderr = (...args) => {
+  process.stderr.write(`${args.map(String).join(' ')}\n`)
+}
 const originalLog = console.log.bind(console)
-console.log = (...args) => {
-  process.stderr.write(`${args.map(String).join(' ')}\n`)
-}
-// 保留一个显式的 stderr 版本，免得连诊断都没法打
-console.error = (...args) => {
-  process.stderr.write(`${args.map(String).join(' ')}\n`)
-}
+console.log = toStderr
+console.info = toStderr
+console.warn = toStderr
+console.debug = toStderr
+console.trace = toStderr
+console.error = toStderr
 void originalLog // 留个引用，需要时可在调试器里恢复
 
 // ── ChannelManager ─────────────────────────────────────────
@@ -94,7 +113,7 @@ setActiveChannelManager(manager)
  */
 const emit = (name, payload) => {
   try {
-    startBridge.emitEvent(name, payload)
+    emitEvent(name, payload)
   } catch (error) {
     process.stderr.write(`推事件失败 ${name}: ${error?.message ?? error}\n`)
   }
@@ -112,6 +131,86 @@ const notifyRenderer = (event) => {
       // 必须留痕：自动回复链路上没人看得到异常，只有这行能定位。
       process.stderr.write(
         `[auto-reply] 处理入站消息失败 plugin=${event?.pluginId}: ${error?.stack ?? error}\n`
+      )
+    }
+  }
+}
+
+/**
+ * 启动时自动连接已启用的渠道（T-601）。
+ *
+ * ## 为什么在这儿，而不是渲染层
+ *
+ * 「启动时自动连接」这个开关一直是有的（设置页 → 渠道 → 全局渠道设置），
+ * 实现也一直有（`channel-plugin-handlers.ts::autoStartChannels`），但换壳之后
+ * **没有任何调用点** —— 那条函数只挂在 Electron 主进程的老路径上
+ * （`registerChannelHandlers`），sidecar 的运行时方法表是 `runtime/handlers.mjs` 那份，
+ * 于是开关能拨、状态能存，就是没人执行：每次开机都得人去设置页点一次「启动」。
+ *
+ * sidecar 正好对应 Electron 的「主进程」 —— 只要壳活着它就在，跟窗口开没开无关，
+ * 所以自启放在这里。渲染层不合适：窗口一关就没了，还会跟用户手动「启动」抢实例。
+ *
+ * ## 几条刻意的取舍
+ *
+ * 1. **fail closed**：`autoStart` 为假就一个都不起。读设置失败也**不猜默认值** ——
+ *    拿 `true` 兜底会把用户明确关掉的渠道又连回去。
+ * 2. **读设置重试 3 次 × 2s**：sidecar 刚起时 worker 桥偶尔还没接线，
+ *    「读不到」与「用户关了」是两件事，不能用同一条路处理。
+ * 3. **单个失败不拦其它**：一个渠道凭据过期不该让别的渠道一起躺下。
+ */
+async function autoStartChannels() {
+  const MAX_TRIES = 3
+  const RETRY_DELAY_MS = 2000
+
+  let settings
+  for (let attempt = 1; attempt <= MAX_TRIES; attempt += 1) {
+    try {
+      settings = await readGlobalChannelSettings()
+      break
+    } catch (error) {
+      process.stderr.write(
+        `[Channel Manager] 自启：读全局渠道设置失败（第 ${attempt}/${MAX_TRIES} 次）：${error?.message ?? error}\n`
+      )
+      if (attempt < MAX_TRIES) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+      }
+    }
+  }
+
+  if (!settings) {
+    process.stderr.write('[Channel Manager] 自启跳过：全局渠道设置读不到（不猜默认值）\n')
+    return
+  }
+  if (!settings.autoStart) {
+    process.stderr.write('[Channel Manager] 自启跳过：「启动时自动连接」是关的\n')
+    return
+  }
+
+  let plugins
+  try {
+    plugins = await readChannelPlugins()
+  } catch (error) {
+    process.stderr.write(
+      `[Channel Manager] 自启跳过：读渠道列表失败：${error?.message ?? error}\n`
+    )
+    return
+  }
+
+  const enabled = plugins.filter((instance) => instance?.enabled)
+  if (enabled.length === 0) {
+    process.stderr.write('[Channel Manager] 自启：没有已启用的渠道\n')
+    return
+  }
+
+  for (const instance of enabled) {
+    try {
+      await manager.startPlugin(instance, notifyRenderer)
+      process.stderr.write(
+        `[Channel Manager] 自启已连接：${instance.name}（${instance.type}）\n`
+      )
+    } catch (error) {
+      process.stderr.write(
+        `[Channel Manager] 自启失败 ${instance.name}（${instance.type}）：${error?.message ?? error}\n`
       )
     }
   }
@@ -199,4 +298,12 @@ async function renderQrDataUrl(content) {
   }
 }
 
-export { manager, readChannelPlugins, emit, notifyRenderer, resolveSendService, renderQrDataUrl }
+export {
+  manager,
+  readChannelPlugins,
+  autoStartChannels,
+  emit,
+  notifyRenderer,
+  resolveSendService,
+  renderQrDataUrl
+}

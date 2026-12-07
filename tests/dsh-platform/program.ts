@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { collectDshPeers, ensureProfileRootConfig, pickDshRange } from '../../src/host/extensions/dsh-platform'
+import { missingVendorDeps } from '../../src/host/extensions/dsh-vendor-tree'
 
 const tests: Array<[string, () => void]> = []
 
@@ -111,6 +112,80 @@ test('profile 根配置：目录空时补一份空数组，重复调用不改内
     writeFileSync(file, '- id: user\n  name: some-plugin\n', 'utf8')
     ensureProfileRootConfig(root)
     assert.match(readFileSync(file, 'utf8'), /some-plugin/, '已存在的根配置不该被覆盖')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// T-545：vendor 树的「完整性」判据 —— 「已装好」和「真的完整」是两件事。
+//
+// 现场（2026-12-01，另一台机器）：所有插件出口全 404，因为 dsh 运行时是**半棵树**，
+// 而 `installedVersion()` 只看聚合包自己的 `package.json`，判它已装好、永不重试、
+// 也不再报错 —— 只能手工删目录。这组用例专门钉住「清单在、依赖缺」这个形状。
+
+/** 造一棵 vendor 树：`present` 里的包落地，其余只写聚合包清单。 */
+function makeVendorTree(root: string, deps: string[], present: string[]): string {
+  const modules = join(root, 'node_modules')
+  const meta = join(modules, '@deepseek-ai', 'dsh')
+  mkdirSync(meta, { recursive: true })
+  writeFileSync(
+    join(meta, 'package.json'),
+    JSON.stringify({
+      name: '@deepseek-ai/dsh',
+      version: '0.2.2-rc.5',
+      dependencies: Object.fromEntries(deps.map((dep) => [dep, '*']))
+    }),
+    'utf8'
+  )
+  for (const name of present) {
+    const dir = join(modules, ...name.split('/'))
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0' }), 'utf8')
+  }
+  return modules
+}
+
+test('vendor 树完整 ⇒ 一个也不缺', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-vendor-'))
+  try {
+    const deps = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-llm', 'yocto-queue']
+    assert.deepEqual(missingVendorDeps(makeVendorTree(root, deps, deps)), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('半棵树：清单在、依赖全缺 ⇒ 全算缺（现场就是这种）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-vendor-'))
+  try {
+    const deps = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-llm', 'yocto-queue']
+    const missing = missingVendorDeps(makeVendorTree(root, deps, []))
+    assert.deepEqual([...missing].sort(), [...deps].sort(), '依赖一个没落地时，每个直接依赖都该报缺')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('只缺一个也算不完整（不许「差不多就行」）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-vendor-'))
+  try {
+    const deps = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-llm']
+    const missing = missingVendorDeps(makeVendorTree(root, deps, deps.slice(1)))
+    assert.deepEqual(missing, ['@deepseek-ai/dsh-session'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('聚合包清单不在 / 没有 dependencies ⇒ 空数组（视为完整，由 installedVersion 判没装）', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-vendor-'))
+  try {
+    assert.deepEqual(missingVendorDeps(join(root, 'node_modules')), [], '目录不存在时不该报缺')
+
+    const meta = join(root, 'node_modules', '@deepseek-ai', 'dsh')
+    mkdirSync(meta, { recursive: true })
+    writeFileSync(join(meta, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }), 'utf8')
+    assert.deepEqual(missingVendorDeps(join(root, 'node_modules')), [], '没有 dependencies 就没有可查的对象')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

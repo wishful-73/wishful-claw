@@ -41,13 +41,27 @@ public static class ToolDispatchRouter
 
         // T-397 刀 A：命令进 shell 之前过一道 gate。Terminal 走 reverse 回主进程、Bash 走
         // shell executor，两条路在分发前先挡一次 —— 远端命令不算（那不是我们的壳）。
+        var remoteShell = AgentRuntimeSshToolExecutor.ShouldRouteToSsh(toolCall.Name, toolCall.Input, state.Parameters);
         if (ShellSelfGuard.RejectionForToolCall(
                 toolCall.Name,
                 toolCall.Input,
-                AgentRuntimeSshToolExecutor.ShouldRouteToSsh(toolCall.Name, toolCall.Input, state.Parameters))
+                remoteShell)
             is { } selfGuardRefusal)
         {
             return (selfGuardRefusal, true, null);
+        }
+
+        // T-565：用 shell 读 / 搜文件之前再一道闸。同一回合对同一目标第一次放行（只记 INFO），
+        // 第二次起拒绝并给出可直接粘的文件工具调用 —— 拦的理由是那条路永远可用、
+        // 输出又失真，重试几次就绕成死循环（需求 §二 三层缺口）。
+        if (ShellFileReadGuard.RejectionForToolCall(
+                toolCall.Name,
+                toolCall.Input,
+                remoteShell,
+                state.RunId)
+            is { } fileReadRefusal)
+        {
+            return (fileReadRefusal, true, null);
         }
 
         // Cron/background runs are non-interactive: never wait for a renderer/user

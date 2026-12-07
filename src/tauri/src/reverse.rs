@@ -62,6 +62,39 @@ const RENDERER_TOOL_REQUEST_EVENT: &str = "sidecar:renderer-tool-request:msgpack
 /// 真超时了也要回执 —— 不回执 worker 就永久挂住，那是比「工具失败」严重得多的事故。
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(150);
 
+/// 「等人点」类请求的上限。
+///
+/// T-603 §3.2：上限不是随便定的 —— Worker 那边等人就是 `ToolCallTimeout.HumanWaitLimit` = 300 s，
+/// 渠道文本审批（`SHELL_APPROVAL_TIMEOUT_MS`）也是 300 s。壳这侧 150 s 就撤单，
+/// 于是「人 150 秒后才回同意」100% 失败，而且用户看不到任何解释。
+/// 330 s = 300 s 上限 + 30 s 余量，保证渲染端 300 s 给出的结论能先到。
+const INTERACTION_TIMEOUT: Duration = Duration::from_secs(330);
+
+/// 等人回复的 method。其余 method 不该等人，继续用 150 s。
+///
+/// 加新的「弹窗/卡片/渠道文本审批」类 method 时，这里和渲染端 handler 一起加。
+const INTERACTION_METHODS: &[&str] = &[
+    // 向用户提问（交互卡片，也在渠道里走文本）
+    "ask-user/request",
+    // 计划评审
+    "plan/review-request",
+    // 目标执行前的确认卡
+    "goal/confirm-request",
+    // 子 agent / 主循环工具审批（渠道会话走文本审批，等 300 s）
+    "sub-agent:approve-tool",
+    // 申请临时关闭沙箱（S-207）
+    "sandbox/elevation-request",
+];
+
+/// 这个 method 该等多久。
+fn response_timeout(method: &str) -> Duration {
+    if INTERACTION_METHODS.contains(&method) {
+        INTERACTION_TIMEOUT
+    } else {
+        RESPONSE_TIMEOUT
+    }
+}
+
 /// 回执发给 worker 时的超时。照抄 Electron `sendReverseResponse` 的 30s。
 const RESPONSE_SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -359,6 +392,57 @@ pub fn handle_reverse_request(
     // 三条反向通道和正向六条**没有一个同名**，合并进同一张表后壳侧只需要
     // 一条 `terminal:` 前缀规则。语义上也该合并：agent 起的终端和用户开的终端
     // 是**同一批** node-pty 会话，否则 dock 里看不到 agent 开的那一个 tab。
+    //
+    // ## 刀 2c：三条反向也按开关分流
+    //
+    // 正向六条在 `terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流，这里**必须读同一个判定**。
+    // 分叉的后果不是报错而是「看不见」：dock 的 tab 只列它那一批会话，
+    // agent 起的终端落在另一批里，用户永远见不到那条正在跑的命令。
+    // 所以这里先问 `terminal::backend()`，再决定发给谁。
+    // ── 终端查询（反向 `terminal:list` / `terminal:get`，T-569）──
+    //
+    // agent 的 `Terminal` 工具补了 `list` / `get` 两个只读动作，但这两条**和上面三条不一样**：
+    // 它们与渲染层正向的六条**同名**（`terminal/list` / `terminal/get` 在 `terminal.rs`
+    // 的 `handle` 里本来就实现了）。
+    //
+    // ## 为什么不把它们塞进上面那个分支
+    //
+    // 上面那三条走 `call_worker_public` 直连，**不过 `adapt`** —— 因为 start/read/stop
+    // 的响应形状本来就是 worker 自己的（TS 那边同名 handler 是反向专用）。
+    // 而 `list` / `get` 的消费者**跨后端**：worker 回 `{sessions}` / `{session, error}`，
+    // sidecar（TS）回的是渲染层口径，`terminal.rs::adapt` 干的就是把这个差异拌平。
+    // 直连 worker 就会让 agent 在切后端时拿到两种形状 —— 同一个工具两种解读，必然出二次 bug。
+    //
+    // 所以这两条直接交给 `terminal::handle`：它自己读完设置选后端，再统一过 `adapt`。
+    if method == "terminal:list" || method == "terminal:get" {
+        // 不在外部先取 state：`AppState` 的守卫不能跨进 spawn（'static）。只在这里确认一下
+        // 「壳已就绪」这个前提，真正要用的那份状态在闭包内取（`terminal::handle` 要 `&AppState`）。
+        if app.try_state::<AppState>().is_none() {
+            respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
+            return;
+        }
+        let slot = Arc::clone(worker_slot);
+        let channel = method.clone();
+        let args = request_params.clone();
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let state = match app_handle.try_state::<AppState>() {
+                Some(state) => state,
+                None => {
+                    respond_error(&slot, worker_id, "壳尚未就绪：AppState 未初始化");
+                    return;
+                }
+            };
+            match crate::terminal::handle(&state, &channel, &args).await {
+                Some(Ok(value)) => respond_result(&slot, worker_id, value),
+                Some(Err(error)) => respond_error(&slot, worker_id, &error),
+                // `terminal::handle` 对 `terminal:` 前缀恒返回 Some，这里是防御分支。
+                None => respond_error(&slot, worker_id, &format!("terminal 方法未实现：{channel}")),
+            }
+        });
+        return;
+    }
+
     if method == "terminal:start" || method == "terminal:read" || method == "terminal:stop" {
         let Some(state) = app.try_state::<AppState>() else {
             respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
@@ -366,10 +450,29 @@ pub fn handle_reverse_request(
         };
         let sidecar = Arc::clone(&state.sidecar);
         let worker = Arc::clone(&state.worker);
+        let worker_handle = Arc::clone(&state.worker);
+        // 刀 4：后端选择现在还要读设置文件，所以把 data_dir 一起带进 spawn。
+        let data_dir = state.data_dir.clone();
         let slot = Arc::clone(worker_slot);
         let channel = method.clone();
         let args = request_params.clone();
         tauri::async_runtime::spawn(async move {
+            // 冒号换斜杠，与 `plugin:*` / `mcp:*` 同一规则。
+            let target = channel.replace(':', "/");
+
+            if crate::terminal::backend(&data_dir) == crate::terminal::Backend::Worker {
+                match crate::bridge::call_worker_public(&worker_handle, &target, args).await {
+                    Ok(value) => {
+                        respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))
+                    }
+                    // worker 侧的业务失败（`command is required`、`Terminal not found`）
+                    // 是**成功回执里的 success:false**，走上面那条；这里的 `Err`
+                    // 只可能是帧层故障（管道断了/超时）。
+                    Err(error) => respond_error(&slot, worker_id, &error),
+                }
+                return;
+            }
+
             let live = match sidecar.ensure(worker).await {
                 Ok(live) => live,
                 Err(error) => {
@@ -377,7 +480,6 @@ pub fn handle_reverse_request(
                     return;
                 }
             };
-            let target = channel.replace(':', "/");
             match live.invoke(&target, args).await {
                 Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
                 // `terminal-reverse-handler.ts` 的业务失败都回成
@@ -653,8 +755,9 @@ fn route_to_renderer(
     // 或者这个 method 它根本没接。壳这一侧必须独立兜住，否则 worker 那一句
     // `await` 就是无期徒刑。
     let handle = app.clone();
+    let timeout = response_timeout(method);
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(RESPONSE_TIMEOUT).await;
+        tokio::time::sleep(timeout).await;
         let Some(state) = handle.try_state::<AppState>() else {
             return;
         };

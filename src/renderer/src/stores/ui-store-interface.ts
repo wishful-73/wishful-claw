@@ -96,9 +96,6 @@ export interface UIStore {
   closeSettingsPage: () => void
 
   // Feature page toggles
-  drawPageOpen: boolean
-  openDrawPage: () => void
-  closeDrawPage: () => void
   freeChatPageOpen: boolean
   openFreeChatPage: () => void
   closeFreeChatPage: () => void

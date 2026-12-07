@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using WishfulClaw.Core.Protocol;
 using WishfulClaw.Infrastructure.Storage;
 
@@ -35,6 +36,20 @@ internal static class ImageVisionMemory
 
     private static readonly object Gate = new();
     private static bool _loaded;
+
+    /// <summary>
+    /// 落盘用的源生成元数据。**不能用 `JsonSerializer.Serialize(obj)` 或 `new JsonSerializerOptions()`**：
+    /// worker 的 csproj 里写了 `JsonSerializerIsReflectionEnabledByDefault=false`（这个开关落在
+    /// `*.runtimeconfig.json` 里，进程级生效），那种写法在**发布出去的那个进程**里会抛
+    /// `InvalidOperationException: Reflection-based serialization has been disabled`，
+    /// 而单元测试进程没这个开关、照样绿 —— 这正是它藏了这么久的原因。
+    /// </summary>
+    private static readonly JsonSerializerOptions PersistOptions =
+        new(AgentRuntimeJsonContext.Default.Options) { WriteIndented = true };
+
+    private static readonly JsonTypeInfo<Dictionary<string, DateTimeOffset>> PersistTypeInfo =
+        (JsonTypeInfo<Dictionary<string, DateTimeOffset>>)PersistOptions
+            .GetTypeInfo(typeof(Dictionary<string, DateTimeOffset>));
 
     private static string FilePath => WishfulClawDataDir.Resolve(FileName);
 
@@ -98,16 +113,20 @@ internal static class ImageVisionMemory
                 var raw = File.ReadAllText(FilePath);
                 if (string.IsNullOrWhiteSpace(raw)) return;
 
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(raw);
+                var parsed = JsonSerializer.Deserialize(
+                    raw,
+                    AgentRuntimeJsonContext.Default.DictionaryStringDateTimeOffset);
                 if (parsed is null) return;
                 foreach (var item in parsed)
                 {
                     Entries[item.Key] = item.Value;
                 }
             }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
             {
                 // 文件坏了就当没记过 —— 顶多重撞一次 400，不影响功能。
+                // 后面两种是「元数据没注册」的形态：以前不接就往外抛，把整条图像降级分支弄挂；
+                // 记不住一张表绝不能比它要省的那一次 400 代价更大。
                 WorkerLog.Warn($"image vision memory could not be loaded: {ex.Message}");
             }
         }
@@ -126,16 +145,14 @@ internal static class ImageVisionMemory
                 }
 
                 var snapshot = new Dictionary<string, DateTimeOffset>(Entries, StringComparer.OrdinalIgnoreCase);
-                var json = JsonSerializer.Serialize(
-                    snapshot,
-                    new JsonSerializerOptions { WriteIndented = true });
+                var json = JsonSerializer.Serialize(snapshot, PersistTypeInfo);
 
                 // 先写临时文件再替换：半截写入的 json 会让下次启动读不出全部记录。
                 var temp = FilePath + ".tmp";
                 File.WriteAllText(temp, json);
                 File.Move(temp, FilePath, overwrite: true);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
             {
                 WorkerLog.Warn($"image vision memory could not be saved ({justAddedKey}): {ex.Message}");
             }

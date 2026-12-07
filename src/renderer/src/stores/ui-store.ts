@@ -292,16 +292,12 @@ export const useUIStore = create<UIStore>((set, get) => ({
   closeSettingsPage: () => set({ settingsPageOpen: false }),
 
   // Feature page toggles
-  drawPageOpen: false,
-  openDrawPage: () => set({ drawPageOpen: true, freeChatPageOpen: false, tasksPageOpen: false, taskBoardPageOpen: false }),
-  closeDrawPage: () => set({ drawPageOpen: false }),
   freeChatPageOpen: false,
   openFreeChatPage: () =>
     set({
       freeChatPageOpen: true,
       // 网页需要宽度：进免费对话页时把左侧栏让出去（用户仍可用标题栏按钮展开）。
       leftSidebarOpen: false,
-      drawPageOpen: false,
       tasksPageOpen: false,
       taskBoardPageOpen: false
     }),
@@ -309,10 +305,10 @@ export const useUIStore = create<UIStore>((set, get) => ({
   closeFreeChatPage: () =>
     set((state: any) => ({ freeChatPageOpen: false, ...openLeftSidebarWithGuard(state) })),
   tasksPageOpen: false,
-  openTasksPage: () => set({ drawPageOpen: false, tasksPageOpen: true, taskBoardPageOpen: false }),
+  openTasksPage: () => set({ tasksPageOpen: true, taskBoardPageOpen: false }),
   closeTasksPage: () => set({ tasksPageOpen: false }),
   taskBoardPageOpen: false,
-  openTaskBoardPage: () => set({ drawPageOpen: false, tasksPageOpen: false, taskBoardPageOpen: true }),
+  openTaskBoardPage: () => set({ tasksPageOpen: false, taskBoardPageOpen: true }),
   closeTaskBoardPage: () => set({ taskBoardPageOpen: false }),
 
   // Dialogs

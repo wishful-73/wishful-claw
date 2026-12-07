@@ -37,6 +37,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 pub fn handle(state: &AppState, channel: &str, args: &MpValue) -> Option<Result<JsonValue, String>> {
     match channel {
         "image:persist-generated" => Some(Ok(persist_generated(state, args))),
+        "image:persist-chat" => Some(Ok(persist_chat(state, args))),
         _ => None,
     }
 }
@@ -89,6 +90,108 @@ fn persist_generated(state: &AppState, args: &MpValue) -> JsonValue {
         "mediaType": media_type,
         "data": data,
     })
+}
+
+/// 聊天图片落盘（S-224）。
+///
+/// 渲染层发送前把图片块的 base64 交过来，换回磁盘路径写进 `block.source.filePath`
+/// （`image-persist-chat.ts:47`）。落点 `{dataRoot}/images/{yyyy-MM}/`，文件名是
+/// **内容哈希前 16 字节**——同一张图重发、编辑重发都落回同一个文件，不会越积越多。
+///
+/// 这条以前**壳侧根本没人接**：`api-shim.js:422` 发 `image:persist-chat`，而 `handle`
+/// 只认 `image:persist-generated`，于是落到 dispatch 兜底被猜成 `image/persist-chat`
+/// 发给 worker；worker 零注册 ⇒ 返回错误 ⇒ `attachChatImagePaths` 静默降级回内联
+/// base64（`image-persist-chat.ts:48`）⇒ 消息库里没有路径，上游一过期历史图就是裂图。
+///
+/// **永远返回 `Ok`**，失败走 `{ error }` 字段：落盘失败不能挡住发送。
+fn persist_chat(state: &AppState, args: &MpValue) -> JsonValue {
+    let Some(raw) = map_str(args, "data").filter(|d| !d.trim().is_empty()) else {
+        return chat_fail("Missing image data".to_string());
+    };
+
+    // 渲染层递的是裸 base64；渠道 / 剪贴板那条线偶尔整条 data URL 递进来。
+    // 两种都认。前缀里的 mime 比入参 `mediaType` 可信 —— 它跟着字节走。
+    let (payload, mime_from_url) = split_data_url(&raw);
+
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload.as_bytes()) else {
+        return chat_fail("图片数据不是合法 base64".to_string());
+    };
+
+    let media_type = mime_from_url
+        .or_else(|| map_str(args, "mediaType"))
+        .map(|m| m.trim().to_lowercase())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "image/png".to_string());
+
+    // 本地时间分月（`images/{yyyy-MM}/`）。用 UTC 会让 8 点以后的图落进「下个月」。
+    let month = chrono::Local::now().format("%Y-%m").to_string();
+    let target = chat_image_path(&state.data_dir, &month, &bytes, &media_type);
+
+    if let Some(parent) = target.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return chat_fail(format!("创建目录 `{}` 失败: {e}", parent.display()));
+        }
+    }
+    // 同内容已在盘上就不再写：重发同一张图不该刷新 mtime，
+    // 否则 T-597 的按期老化永远等不到它。
+    if !target.exists() {
+        if let Err(e) = std::fs::write(&target, &bytes) {
+            return chat_fail(format!("写入 `{}` 失败: {e}", target.display()));
+        }
+    }
+
+    json!({
+        "filePath": target.to_string_lossy(),
+        "mediaType": media_type,
+    })
+}
+
+/// 落盘失败的统一出口：写一条日志再回 `{ error }`。
+///
+/// 不记账的代价有前车之鉴（T-596 §9.1 #3）：这条链从 10-29 断到 12-07
+/// 一个多月没人发现，因为渲染层故意静默降级、壳侧又根本没人接这条通道。
+/// 消息里带「失败」⇒ `classify` 会判成 ERROR，用户在「仅错误」模式下也能看到。
+fn chat_fail(message: String) -> JsonValue {
+    crate::log::log_from("image", &format!("聊天图落盘失败：{message}"));
+    json!({ "error": message })
+}
+
+/// `data:image/png;base64,xxx` → `("xxx", Some("image/png"))`；裸 base64 原样返回。
+///
+/// 解析不了就当裸 base64 用，交给下面的解码器报错 —— 这里不制造第二种失败路径。
+fn split_data_url(raw: &str) -> (String, Option<String>) {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("data:") else {
+        return (trimmed.to_string(), None);
+    };
+    let Some((meta, payload)) = rest.split_once(',') else {
+        return (trimmed.to_string(), None);
+    };
+    if !meta.contains("base64") {
+        return (trimmed.to_string(), None);
+    }
+    let mime = meta.split(';').next().unwrap_or("").trim();
+    (
+        payload.to_string(),
+        if mime.contains('/') {
+            Some(mime.to_string())
+        } else {
+            None
+        },
+    )
+}
+
+/// 聊天图的最终落点：`{dataRoot}/images/{yyyy-MM}/{sha256 前 16 hex}{扩展名}`。
+///
+/// 抽成纯函数给单测直接打生产实现（同 `plan_path` 的理由）。
+fn chat_image_path(data_root: &Path, month: &str, bytes: &[u8], media_type: &str) -> PathBuf {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    data_root
+        .join("images")
+        .join(month)
+        .join(format!("{name}{}", extension_for(media_type)))
 }
 
 /// 把一段**已经解码好的字节**按 §「语义照抄旧实现」那三条规则落盘。
@@ -271,187 +374,4 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn data_root() -> PathBuf {
-        PathBuf::from("C:/data")
-    }
-
-    // ───────────────────────── 扩展名 ─────────────────────────
-
-    #[test]
-    fn media_type_maps_to_extension() {
-        assert_eq!(extension_for("image/jpeg"), ".jpg");
-        assert_eq!(extension_for("IMAGE/JPEG"), ".jpg");
-        assert_eq!(extension_for("image/webp"), ".webp");
-        assert_eq!(extension_for("image/gif"), ".gif");
-        assert_eq!(extension_for("image/bmp"), ".bmp");
-        // 未知一律 png —— 旧实现 default 分支也是这个
-        assert_eq!(extension_for("image/png"), ".png");
-        assert_eq!(extension_for("application/octet-stream"), ".png");
-        assert_eq!(extension_for(""), ".png");
-    }
-
-    /// 目标路径已经有图片扩展名就**不能**再追加，否则变成 `a.png.png`。
-    #[test]
-    fn known_extension_is_not_duplicated() {
-        assert!(has_known_image_extension("a.png"));
-        assert!(has_known_image_extension("a.PNG"));
-        assert!(has_known_image_extension("dir/a.jpeg"));
-        assert!(!has_known_image_extension("a"));
-        assert!(!has_known_image_extension("docs/images/panel"));
-        assert!(!has_known_image_extension("a.txt"));
-    }
-
-    // ───────────────────────── 落点规划 ─────────────────────────
-
-    /// 没给 targetPath ⇒ 落到默认目录，文件名用生成的那个。
-    #[test]
-    fn missing_target_falls_into_default_dir() {
-        let plan = plan_path("", "", &data_root().join("image"), "image/png", "x.png").unwrap();
-        assert_eq!(plan, PathBuf::from("C:/data/image/x.png"));
-    }
-
-    /// 给相对路径 ⇒ 按 baseDir 解析；没给扩展名就补一个。
-    #[test]
-    fn relative_target_uses_base_dir_and_gains_extension() {
-        let plan = plan_path(
-            "out/panel",
-            "C:/work",
-            &data_root().join("image"),
-            "image/png",
-            "x.png",
-        )
-        .unwrap();
-        assert_eq!(plan, PathBuf::from("C:/work/out/panel.png"));
-    }
-
-    /// 已经带扩展名就不再追加。
-    #[test]
-    fn relative_target_keeps_existing_extension() {
-        let plan = plan_path(
-            "out/panel.webp",
-            "C:/work",
-            &data_root().join("image"),
-            "image/png",
-            "x.png",
-        )
-        .unwrap();
-        assert_eq!(plan, PathBuf::from("C:/work/out/panel.webp"));
-    }
-
-    /// 绝对路径不受 baseDir 影响。
-    ///
-    /// 这条防的是「给了 D:/shot.png 却落到工作目录下」—— 旧实现 `isAbsolute` 分支
-    /// 直接 `normalize`，不拼 base。
-    #[test]
-    fn absolute_target_ignores_base_dir() {
-        let plan = plan_path(
-            "D:/shots/a",
-            "C:/work",
-            &data_root().join("image"),
-            "image/png",
-            "x.png",
-        )
-        .unwrap();
-        assert_eq!(plan, PathBuf::from("D:/shots/a.png"));
-    }
-
-    /// `/tmp/a.png` 这种「有前导分隔符但没盘符」的写法，Node 认绝对、Rust 默认不认。
-    /// 这里必须认绝对，否则会拼到 baseDir 下面。
-    #[test]
-    fn leading_separator_counts_as_absolute() {
-        let plan = plan_path(
-            "/tmp/a.png",
-            "C:/work",
-            &data_root().join("image"),
-            "image/png",
-            "x.png",
-        )
-        .unwrap();
-        assert_eq!(plan, PathBuf::from("/tmp/a.png"));
-    }
-
-    // ───────────────────────── 默认目录三分 ─────────────────────────
-
-    /// 本地项目 ⇒ `{workingFolder}/{项目目录名}/image`。
-    ///
-    /// 这是「sandbox 内」那条线最要紧的一支：落错地方 agent 读不回自己截的图。
-    #[test]
-    fn local_project_lands_in_working_folder() {
-        let args = MpValue::Map(vec![
-            (MpValue::from("scope"), MpValue::from("project")),
-            (MpValue::from("workingFolder"), MpValue::from("D:/proj")),
-        ]);
-        let dir = resolve_generated_dir(&args, &data_root(), ".wishful-claw");
-        assert_eq!(dir, PathBuf::from("D:/proj/.wishful-claw/image"));
-    }
-
-    /// SSH 项目 ⇒ `{dataRoot}/projects/{projectId}/image`，**忽略** workingFolder。
-    ///
-    /// 反向验证点：把 `if !ssh.trim().is_empty()` 那个分支删掉，这条会变成
-    /// workingFolder 路径而失败。
-    #[test]
-    fn ssh_project_uses_data_root_slot() {
-        let args = MpValue::Map(vec![
-            (MpValue::from("scope"), MpValue::from("project")),
-            (MpValue::from("sshConnectionId"), MpValue::from("ssh-1")),
-            (MpValue::from("projectId"), MpValue::from("proj-9")),
-            (MpValue::from("workingFolder"), MpValue::from("/remote/path")),
-        ]);
-        let dir = resolve_generated_dir(&args, &data_root(), ".wishful-claw");
-        assert_eq!(dir, PathBuf::from("C:/data/projects/proj-9/image"));
-    }
-
-    /// 作用域字段缺失 / 只有 global ⇒ 数据根，绝不猜。
-    #[test]
-    fn incomplete_scope_falls_back_to_data_root() {
-        let cases = [
-            MpValue::Map(vec![]),
-            MpValue::Map(vec![(MpValue::from("scope"), MpValue::from("global"))]),
-            // project 但缺 workingFolder（本地）
-            MpValue::Map(vec![(MpValue::from("scope"), MpValue::from("project"))]),
-            // SSH 但缺 projectId —— 不能退化成 workingFolder
-            MpValue::Map(vec![
-                (MpValue::from("scope"), MpValue::from("project")),
-                (MpValue::from("sshConnectionId"), MpValue::from("ssh-1")),
-                (MpValue::from("workingFolder"), MpValue::from("D:/proj")),
-            ]),
-        ];
-        for args in cases {
-            assert_eq!(
-                resolve_generated_dir(&args, &data_root(), ".wishful-claw"),
-                PathBuf::from("C:/data/image"),
-                "这个作用域必须回落到数据根"
-            );
-        }
-    }
-
-    // ───────────────────────── 路径归一化 ─────────────────────────
-
-    #[test]
-    fn lexical_normalize_collapses_dot_and_parent() {
-        assert_eq!(
-            lexical_normalize(Path::new("C:/work/./a/../b.png")),
-            PathBuf::from("C:/work/b.png")
-        );
-        // 不能把盘符弹掉
-        assert_eq!(
-            lexical_normalize(Path::new("C:/../a.png")),
-            PathBuf::from("C:/a.png")
-        );
-    }
-
-    // ───────────────────────── 文件名 ─────────────────────────
-
-    /// 连续两次生成的名字不能相同 —— 同毫秒落两张图是真实场景（批量截图）。
-    #[test]
-    fn generated_names_do_not_collide() {
-        let a = next_file_name("image/png");
-        let b = next_file_name("image/png");
-        assert_ne!(a, b);
-        assert!(a.ends_with(".png"));
-        assert!(next_file_name("image/webp").ends_with(".webp"));
-    }
-}
+mod tests;

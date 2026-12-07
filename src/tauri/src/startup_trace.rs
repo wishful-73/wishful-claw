@@ -42,13 +42,13 @@ pub fn install() {
                 std::thread::sleep(TRACE_STEP);
                 let elapsed = started.elapsed();
                 if elapsed > TRACE_WINDOW {
-                    crate::log::log_from(
+                    crate::log::log_info(
                         "trace",
                         "startup 打点结束（+120s 内未崩溃，后续崩溃不在本窗口内）",
                     );
                     return;
                 }
-                crate::log::log_from(
+                crate::log::log_info(
                     "trace",
                     &format!("startup +{}s", elapsed.as_secs()),
                 );

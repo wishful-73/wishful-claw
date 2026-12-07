@@ -1,6 +1,6 @@
 [package]
 name = "wishful-claw"
-version = "2.0.11"
+version = "2.0.16"
 edition = "2021"
 description = "Wishful Claw (experiment) Tauri 2 shell — 真实应用（非样张）"
 

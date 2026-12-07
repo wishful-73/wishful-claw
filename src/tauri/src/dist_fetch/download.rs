@@ -20,6 +20,16 @@ use super::{hex_lower, CANCELLED, DOWNLOAD_TIMEOUT, USER_AGENT};
 const DOWNLOAD_ATTEMPTS: usize = 5;
 /// 第一次重试前等多久；之后每次翻倍，最长 16 秒。
 const RETRY_BASE: Duration = Duration::from_secs(1);
+/// 停滞阈值：这么久没收到**任何**新字节就判这条连接死了（T-558）。
+///
+/// 为什么必须有：`DOWNLOAD_TIMEOUT`（1800 秒）是**整个请求**的上限，不是「多久没动静」。
+/// 2026-12-02 实测：`node-v26.14.0-win-x64.zip.part` 停在 9.9 MB，60 秒没长一个字节，
+/// 而界面上还是那个进度条、日志里一行都没有 —— 用户只能干等半小时才看到失败。
+#[cfg(not(test))]
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// 单测里缩短，否则一条用例要真等半分钟。判据相同，只差数字。
+#[cfg(test)]
+const STALL_TIMEOUT: Duration = Duration::from_millis(150);
 
 /// 下载到 `.part`，返回实际算出来的 sha256。取消时删文件并返回 `CANCELLED`。
 ///
@@ -122,21 +132,34 @@ async fn download_once(
 
     progress(received, total);
 
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| fail(format!("下载中断：{err}"), true))?
-    {
+    loop {
+        // T-558：每一次读都套一个停滞计时。连接半死（TCP 不报错、只是不发数据）时，
+        // 只有这里能发现；否则要等整个 `DOWNLOAD_TIMEOUT` 才肯失败。
+        let next = match tokio::time::timeout(STALL_TIMEOUT, response.chunk()).await {
+            Err(_) => {
+                let got = received;
+                return Err(fail(
+                    format!(
+                        "下载停滞：{} 秒内没有新数据（已下 {got} 字节，将续传重试）",
+                        STALL_TIMEOUT.as_secs()
+                    ),
+                    true,
+                ));
+            }
+            Ok(Err(err)) => return Err(fail(format!("下载中断：{err}"), true)),
+            Ok(Ok(None)) => break,
+            Ok(Ok(Some(chunk))) => chunk,
+        };
         if cancelled() {
             drop(file_handle);
             let _ = fs::remove_file(part);
             return Err(fail(CANCELLED, false));
         }
-        hasher.update(&chunk);
+        hasher.update(&next);
         file_handle
-            .write_all(&chunk)
+            .write_all(&next)
             .map_err(|err| fail(format!("写 {} 失败：{err}", part.display()), true))?;
-        received += chunk.len() as u64;
+        received += next.len() as u64;
         progress(received, total);
     }
 
@@ -193,6 +216,60 @@ fn fail(message: impl Into<String>, retryable: bool) -> Failure {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    mod stall {
+        use super::super::*;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        /// 声明 8 字节、只发 4 字节，然后**不发也不关** —— 半死连接。
+        /// 这正是 2026-12-02 那台机器的形态：`.part` 停在 9.9 MB，`chunk()` 永不返回。
+        async fn serve_half_dead() -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 1024];
+                let _ = stream.read(&mut buffer).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd")
+                    .await;
+                // 不 shutdown、不再发：让客户端挂在 `chunk()` 上。
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            });
+            format!("http://{address}/pkg.zip")
+        }
+
+        #[tokio::test]
+        async fn half_dead_connection_is_reported_as_retryable() {
+            let url = serve_half_dead().await;
+            let dir = std::env::temp_dir().join(format!(
+                "wc-stall-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let part = dir.join("pkg.zip.part");
+            let client = reqwest::Client::new();
+
+            let error = download_once(&client, &url, &part, &mut |_, _| {}, &|| false)
+                .await
+                .expect_err("半死连接必须报出来，不能无限等");
+
+            assert!(error.retryable, "停滞要可重试，`.part` 留给续传");
+            assert!(
+                error.message.contains("下载停滞"),
+                "要能读懂：{}",
+                error.message
+            );
+            // 已经收到的部分要留在 `.part` 里，下一轮续传靠它。
+            assert_eq!(std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0), 4);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 
     mod resume {
         use super::super::*;

@@ -13,8 +13,6 @@ import {
   INITIAL_TAIL_RENDER_COUNT,
   PROGRAMMATIC_SCROLL_GUARD_MS,
   STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD,
-  STREAMING_BOTTOM_FOLLOW_CHUNK,
-  STREAMING_BOTTOM_FOLLOW_REFILL_AT,
   USER_LOCATOR_HIGHLIGHT_MS,
   VIRTUAL_ROW_ESTIMATED_HEIGHT,
   VIRTUAL_ROW_OVERSCAN,
@@ -23,28 +21,11 @@ import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { AssistantReplyRailItem as RailItem } from './utils'
 import { createJumpToAssistantMessage, applySuggestedPrompt as applySuggestedPromptImpl } from './scroll-utils'
 import { AssistantReplyRailItem } from './utils'
-import {
-  admitCollapse,
-  COLLAPSE_GATE_CONFIG,
-  createCollapseGate,
-  isCollapseCoolingDown,
-  type CollapseGate
-} from './scroll-collapse-gate'
-import {
-  collapseRetryDelay,
-  createFloorTracker,
-  observeFloor,
-  clampScrollTop as clampScrollTopValue,
-  observeGrowthOnly,
-  resolveGapTarget,
-  resolveReclaimPlan,
-  shrinkProbeDelay,
-  shouldReclaim,
-  type FloorTracker
-} from './scroll-watermark'
-// T-376：抖动有随机性，靠一次采样碰运气等于不测。采样点只挂在这条跟进入口上，
-// 逻辑分支一行不动；探针自己判定「像不像抖」，撞上才 console.warn 落盘。
-import { sampleJitterFrame } from '@renderer/lib/scroll-jitter-probe'
+// T-566：旧的 scroll-watermark / scroll-collapse-gate 已整份删除（自动回收系统）。
+// 现在跟随只有一个纯函数模块，判据与理由见 scroll-follow.ts 文件头。
+// 2026-10-29 崩溃修复的 clampScrollTop 也搬过去了（它原本在 scroll-watermark 里）。
+import { isLayoutClamp, resolveFollowTarget, shouldStayPinned, BOTTOM_RESERVE_PX } from './scroll-follow'
+import { AUTO_COLLAPSE_SETTLE_MS, subscribeAutoCollapse } from './auto-collapse-signal'
 
 export interface MessageListScrollInput {
   activeSessionId: string | null
@@ -74,6 +55,8 @@ export interface MessageListScrollOutput {
   /** R-10.2: 执行中内容高度水位线——min-height 补齐，widget 收缩时高度只增不减。
    *  直写 DOM，不经 state，故不在这里回传。 */
   activeAssistantRailMessageIds: Set<string>
+  /** T-583：流式期间内容区底部的预留高度（px）。0 = 贴真底（执行结束后）。 */
+  bottomReserve: number
   highlightedMessageId: string | null
   handleListScroll: () => void
   scrollToBottom: () => void
@@ -104,12 +87,6 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
 
   const virtualRowCount = rows.length + (hasLoadOlderRow ? 1 : 0)
 
-  // S-233：虚拟行总数转一手 ref —— measureContentBottom 需要它判「尾部行是否挂载」，
-  // 但那个回调必须保持恒定的身份（它被 bottom-anchor effect 与 ResizeObserver 的依赖
-  // 数组引用，身份一变就重建观察器）。读 ref 即可拿到最新值，不必让回调跟着重建。
-  const virtualRowCountRef = React.useRef(virtualRowCount)
-  virtualRowCountRef.current = virtualRowCount
-
   // ── Refs ────────────────────────────────────────────────────────
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const containerRef = React.useRef<HTMLDivElement | null>(null)
@@ -124,11 +101,28 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const initialTailReleaseFrameRef = React.useRef<number | null>(null)
   const scheduledAssistantRailSyncRef = React.useRef<number | null>(null)
   const highlightedMessageTimerRef = React.useRef<number | null>(null)
-  const lastScrollOffsetRef = React.useRef(0)
   const programmaticScrollUntilRef = React.useRef(0)
   const wasSessionOutputtingRef = React.useRef(isSessionOutputting)
   const previousStreamingMessageIdRef = React.useRef(streamingMessageId)
   const isLoadingOlderMessagesRef = React.useRef(false)
+
+  // T-583：流式期间的底部预留（老大 10:31：「贴的底是有预留高度的底，不是真实的底」）。
+  //
+  // 它不是滚动数学里的提前量 —— 值直接加在内容区 `height` 上（`VirtualListContent.tsx`），
+  // 所以「物理底」本身就比文字底高出一块，跟随仍然只有一个目标、一个动作，不会振荡。
+  //
+  // 归零时机跟自动折叠同拍（240ms）：老大 10:29「执行结束后可以没有这种空白区域」，
+  // 让「折叠」与「留白消失」一次动作到位，而不是流一停就先把内容往下抽 240px。
+  const [bottomReserve, setBottomReserve] = React.useState(0)
+  React.useEffect(() => {
+    if (isSessionOutputting) {
+      setBottomReserve(BOTTOM_RESERVE_PX)
+      return
+    }
+    if (bottomReserve === 0) return
+    const timer = window.setTimeout(() => setBottomReserve(0), AUTO_COLLAPSE_SETTLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [bottomReserve, isSessionOutputting])
 
   // ── State ───────────────────────────────────────────────────────
   const [isAtBottom, setIsAtBottom] = React.useState(true)
@@ -138,53 +132,6 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null)
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = React.useState(false)
   const [isPinnedTurnOverlayVisible, setIsPinnedTurnOverlayVisible] = React.useState(false)
-
-  // ── R-10.2 执行中高度水位线 ──────────────────────────────────────
-  // 执行中虚拟内容总高度可能随动态组件渲染收缩，贴底重算会让整个窗口跳。
-  // 水位线取执行期间观测到的最大 totalSize，以 min-height 补在内容容器上：
-  // 高度只增不减，收缩部分由底部留白顶住；执行结束立即收回（一次跳动可接受）。
-  const contentHeightWatermarkRef = React.useRef(0)
-  // 水位线**直写 DOM**，不走 React state。
-  // 内容按渲染池 catch-up 的粒度增长时（单帧几百 px），水位线每帧都在抬；走 setState 就是
-  // 每帧一次整棵消息树的 re-render —— 那本身就成了抖动的来源之一。
-  // 只要 `minHeight` 不出现在 JSX 的 style 里，React 的 diff 就不会碰这个属性，手写的值留得住。
-  const applyMinHeight = React.useCallback((height: number) => {
-    const el = virtualContentRef.current
-    if (el) el.style.minHeight = height > 0 ? `${height}px` : ''
-  }, [])
-  // 2026-10-29 崩溃修复：**写入 scrollTop 一律先夹进可滚范围**。
-  //
-  // 判据与理由见 `scroll-watermark.ts` 的 `clampScrollTop` —— 核心是：跟随目标
-  // `realBottom + gapTarget - clientHeight` 里的 gapTarget 是提前量（最多 240px），
-  // 比容器底部 padding 大得多；`scrollHeight` 撑不住时浏览器会 clamp 写入值，
-  // 写 1000 读回 760，下面 `:361` 那道「已钉底就返回」的 `<= 1` 守卫从此永远判不成立，
-  // 每帧写 scrollTop → scroll 事件 → setIsAtBottom → layout effect → 再写，
-  // 渲染进程涨到 4.3GB、最后报 "Maximum update depth exceeded"（真机日志 2026-10-29 17:20）。
-  const clampScrollTop = React.useCallback((value: number): number => {
-    const ref = listRef.current
-    if (!ref) return Math.max(0, value)
-    return clampScrollTopValue(value, ref.scrollHeight, ref.clientHeight)
-  }, [])
-  // 内容底 DOM 真值缓存（getRealContentBottom 的最近一次结果）。scroll 事件
-  // 频率高，syncBottomState 用缓存判定即可，80px 阈值下毫秒级滞后无感。
-  const realContentBottomRef = React.useRef(0)
-  // S-150 补充：流式期内内容底的单调下界（tracker 同时记「偏低起点时刻」）。
-  // 虚拟化下 getRealContentBottom 的挂载行集合是动态的，尾行在可见范围边界进出会让内容底
-  // 骤降回升，跟随目标于是每帧变、每帧写 scrollTop —— 自激噪声，取历史最大值即可滤掉。
-  //
-  // S-176 修正：**只增不减**把「真收缩」一并滤掉了（三个工具卡折叠各降 100px，下界纹丝不动，
-  // 那 300px 全变成可见留白且永不收回）。所以改成「上抬立即、回落要偏低持续 refloorHoldMs」——
-  // 见 scroll-watermark.ts 的 observeFloor / shouldRefloor。噪声是「一帧往返」，真收缩是
-  // 「持续偏低」，两者靠**时长**分开。同一时刻重复观测幂等，所以两处都可以喂帧。
-  const streamingBottomTrackerRef = React.useRef<FloorTracker>(createFloorTracker())
-  // S-176 真机反馈（2026-10-09）：时间制判定仍然要「有人来判」，而喂帧的只有 bottom-anchor
-  // effect（只在 re-render 之后跑）。下面两个一次性定时器补上「没人来判」的两种情形，
-  // 到点自己调一次 scrollToBottomImmediate（走同一条判定路径，不新增任何回收做法）。
-  const shrinkProbeTimerRef = React.useRef<number | null>(null)
-  const collapseRetryTimerRef = React.useRef<number | null>(null)
-  // S-150：高度回收冷却锁。折叠动画 / 行高重测 / 水位线撤销会在同一瞬间连着报几次
-  // 高度回缩，每报一次跟随逻辑就往回收一把 ⇒ 来回拉锯。见 scroll-collapse-gate.ts。
-  const collapseGateRef = React.useRef<CollapseGate>(createCollapseGate())
 
   // ── Helpers ─────────────────────────────────────────────────────
   const canAutoScroll = React.useCallback(() => {
@@ -197,213 +144,51 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   const canAutoScrollRef = React.useRef(canAutoScroll)
   canAutoScrollRef.current = canAutoScroll
 
-  // isAtBottom 的 ref 镜像，供 ResizeObserver 回调读取（那个回调的身份必须
-  // 恒定，不能把 isAtBottom 挂进依赖 —— 见 :105 同款约束）。
-  const isAtBottomRef = React.useRef(isAtBottom)
-  isAtBottomRef.current = isAtBottom
+  // T-566：`isAtBottom` 的 ref 镜像，供订阅回调（自动折叠信号）与 ResizeObserver 读取。
+  // 它们的回调要长期存活，不能把 `isAtBottom` 挂进依赖数组 —— 跟着它重建的话，
+  // 每次重渲染都可能错过一次通知。
+  const pinnedToBottomRef = React.useRef(isAtBottom)
+  pinnedToBottomRef.current = isAtBottom
+
+  // T-566：上一次观测到的 scrollTop / scrollHeight / clientHeight。
+  //
+  // 用途只有一个 —— 识别「布局 clamp」（内容变矮 → 浏览器压低 scrollTop）。
+  // DOM 的 scroll 事件不带 ExtentDelta，只能自己存一份几何来算（见 scroll-follow.ts
+  // 的 isLayoutClamp）。这三个数每帧都变，**只写 ref，不进 state**。
+  const lastGeometryRef = React.useRef({
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0
+  })
 
   const markProgrammaticScroll = React.useCallback(() => {
     programmaticScrollUntilRef.current = window.performance.now() + PROGRAMMATIC_SCROLL_GUARD_MS
   }, [])
 
-  // ── R-10.2 三轮：DOM 地面真值 ────────────────────────────────────
-  // 虚拟器 totalSize 是账面值（未测行按估算高计），流式期间尾行系统性偏小，
-  // 不能当地面真值——d0eb6bdd 的教训。行是绝对定位 + translateY，offsetTop
-  // 不含 transform，必须用 getBoundingClientRect 取各行真实底边的最大值，
-  // 该值与 scrollTop 同坐标系，可直接参与贴底/悬空计算。
-  // S-233（2026-10-27）：**同时**给出「尾部行是否挂载」。
-  //
-  // 只返回 bottom 是不够的 —— 行是虚拟化的，`content.children` 只含已挂载的行。
-  // 尾部跑出 overscan 时，这里的 bottom 是「最后一个已挂载行的底」，比真实内容底
-  // 少一整行甚至几行，此时它不是内容底而是**测量盲区**。调用方必须知道这一点，
-  // 否则会把盲区当成真收缩采信（见 scroll-watermark.ts 的 observeGrowthOnly）。
-  const measureContentBottom = React.useCallback((): {
-    bottom: number
-    tailMounted: boolean
-  } => {
-    const content = virtualContentRef.current
-    if (!content || content.children.length === 0) {
-      return { bottom: 0, tailMounted: false }
-    }
-    const contentTop = content.getBoundingClientRect().top
-    const tailIndex = virtualRowCountRef.current - 1
-    let bottom = 0
-    let tailMounted = false
-    for (const child of content.children) {
-      const el = child as HTMLElement
-      const childBottom = el.getBoundingClientRect().bottom - contentTop
-      if (childBottom > bottom) bottom = childBottom
-      if (!tailMounted && Number(el.dataset.index) === tailIndex) tailMounted = true
-    }
-    return { bottom, tailMounted }
-  }, [])
+  // T-566：旧的 measureContentBottom / 水位线 / 下界 tracker / 冷却锁 / 两个补位定时器
+  // 全部删除（合计约 800 行）。删除理由见 requirements/T-566.md §5.3 与 scroll-follow.ts
+  // 的文件头：它们的骨架是「按几何每帧判回收」，一秒内几十次跳动就是这条环路的自激。
+  // 现在跟随只有一个判据（离底距离）和一个动作（写 scrollTop 到物理底）。
 
-  // S-176 真机反馈（2026-10-09）：两个「没人来判」的补位定时器。
-  //
-  // 用 ref 转一手是为了断开 useCallback 的循环依赖 —— 这两个排程函数被
-  // scrollToBottomImmediate 调用，而它们到点又要回调它。
-  const scrollToBottomImmediateRef = React.useRef<(behavior?: ScrollBehavior) => void>(() => {})
-
-  // ① 偏低未确认：按剩余时长排一次。折叠动画停下、又没有新内容到达时，靠它把链收尾。
-  const scheduleShrinkProbe = React.useCallback(() => {
-    if (shrinkProbeTimerRef.current !== null) return
-    const delay = shrinkProbeDelay(streamingBottomTrackerRef.current, window.performance.now())
-    if (delay === null) return
-    shrinkProbeTimerRef.current = window.setTimeout(() => {
-      shrinkProbeTimerRef.current = null
-      scrollToBottomImmediateRef.current()
-    }, delay + 1)
-  }, [])
-
-  // ② 回收被冷却锁压掉：按剩余冷却时长排一次。把 S-150「窗口过了按当时的几何重判」落到实处，
-  // 免得几何稳定下来之后再也等不到那次重判（回收白白漏掉）。
-  const scheduleReclaimRetry = React.useCallback((now: number) => {
-    if (collapseRetryTimerRef.current !== null) return
-    const delay = collapseRetryDelay(
-      collapseGateRef.current.lastCollapseAt,
-      now,
-      COLLAPSE_GATE_CONFIG.cooldownMs
-    )
-    if (delay === null) return
-    collapseRetryTimerRef.current = window.setTimeout(() => {
-      collapseRetryTimerRef.current = null
-      scrollToBottomImmediateRef.current()
-    }, delay + 1)
-  }, [])
-
+  /**
+   * T-566：**唯一**的跟随写入口。
+   *
+   * 和旧实现的差别是「没有分支」—— 旧版这里要依次判：水位线、单调下界、悬空救援、
+   * 冷却锁、回收、提前量补填，六个分支每个都能独立写 `scrollTop`，这就是抖动来源。
+   * 现在只做三件事：算目标、已贴底就返回、否则写一次。
+   */
   const scrollToBottomImmediate = React.useCallback(
     (behavior: ScrollBehavior = 'auto') => {
       const ref = listRef.current
       if (!ref || rows.length === 0) return
-      let bottom = Math.max(0, ref.scrollHeight - ref.clientHeight)
-      if (contentHeightWatermarkRef.current > 0) {
-        // R-10.2：水位线激活时地面真值用 DOM（getRealContentBottom），totalSize
-        // 是账面值（未测行按估算计）不可用。
-        // S-150 补充：先过单调下界 —— 挂载行集合逐帧变化时，实测底会骤降一整行，
-        // 跟随目标跟着跳，写出的 scrollTop 每帧一个值，滚动条就高频重定位。
-        //
-        // S-176：**上抬**在这一路立即采信（内容在长，跟迟了就是丢帧）；**回落**不在这里决定 ——
-        // 回落到真收缩要「连续 K 帧确认」，计数只在 bottom-anchor effect 一处走。
-        // 两处都数会把同一帧数掉两格，K 就名存实亡（见 scroll-watermark.ts 的 observeFloor）。
-        // S-176：**总是**观测（不再只在上抬时）—— 时间制判定下重复观测幂等，
-        // 而「偏低起点」恰恰要在内容底第一次变低那一刻记下；只在上抬时观测就永远记不到起点。
-        const now = window.performance.now()
-        // S-233（2026-10-27）：尾部行未挂载时，实测底只是「最后一个已挂载行的底」，
-        // 比真实内容底少一整行甚至几行 —— 它是盲区，不是收缩。这种帧一律不采信回落
-        // （只升不降），否则 floor 被压到假值，下面 :274 的「整屏悬空」会把视口一次
-        // 拽走几百像素，紧接着一滚尾部又挂载回来、floor 抬回、再拽 —— 极限环。
-        const measured = measureContentBottom()
-        streamingBottomTrackerRef.current = measured.tailMounted
-          ? observeFloor(streamingBottomTrackerRef.current, measured.bottom, now)
-          : observeGrowthOnly(streamingBottomTrackerRef.current, measured.bottom)
-        // 偏低未确认 ⇒ 排一次自驱动重判：动画停下又没有新内容时，没有别的调用会来喂帧。
-        scheduleShrinkProbe()
-        const realBottom = streamingBottomTrackerRef.current.floor
-        if (realBottom > 0) {
-          realContentBottomRef.current = realBottom
-          // 余量目标 = 视口底边应当停在内容底下方多远，**同时就是可见留白的上限**：
-          // min(提前量块, 半屏, maxGap)。S-176：不再允许留白攒到半屏才清。
-          const gapTarget = resolveGapTarget(STREAMING_BOTTOM_FOLLOW_CHUNK, ref.clientHeight)
-          // 悬空救援与跟随姿态共用一个目标：内容底之下留一整块余量。
-          const followTarget = Math.max(0, realBottom + gapTarget - ref.clientHeight)
-          // T-376：基础采样 —— 这一帧用的「基准」（floor）与真实内容底到底差多少。
-          // 假底判据就靠这两个数的差值持续时长成立。
-          sampleJitterFrame({
-            scrollTop: ref.scrollTop,
-            scrollHeight: ref.scrollHeight,
-            clientHeight: ref.clientHeight,
-            floor: realBottom,
-            measuredBottom: measured.bottom
-          })
-          if (ref.scrollTop > realBottom + 1) {
-            // 整屏悬空（收缩使视口内零内容）：无条件救回跟随姿态，一次到位。
-            // S-150：救援**不受冷却锁阻挡**（挡了就是让用户盯着空白屏），但救完立刻记账 ——
-            // 紧接着那一串跟随回收要被压掉，否则「救一次 + 补几次」又是一次拉锯。
-            collapseGateRef.current = admitCollapse(collapseGateRef.current, now)
-            markProgrammaticScroll()
-            // 2026-10-29：救援目标同样可能超过可滚范围（水位线此刻还没压）——
-            // 不夹取的话读回来比目标小，下一帧又判「悬空」，救援自己变成循环。
-            ref.scrollTop = clampScrollTop(followTarget)
-            sampleJitterFrame({
-              scrollTop: ref.scrollTop,
-              scrollHeight: ref.scrollHeight,
-              clientHeight: ref.clientHeight,
-              floor: realBottom,
-              measuredBottom: measured.bottom,
-              rescue: true
-            })
-            return
-          }
-          // 非钉底（用户在上方阅读）：不补、不回收、也不压水位线 —— 拽了就是抢用户的位置。
-          if (!canAutoScrollRef.current()) return
-          const remaining = ref.scrollTop + ref.clientHeight - realBottom
-          if (shouldReclaim(remaining, gapTarget)) {
-            // **回收**方向：余量涨过 gapTarget + ε ⇒ 内容是**真的**缩回去了（下界已按真收缩回落）。
-            // 线不再给到半屏 —— 留白涨过半屏才被清理，正是本需求要治的那几百 px。
-            // S-150：冷却窗口内不做 —— 一次回收之后紧接着又来一次，正是本需求要治的抖动。
-            // 窗口过了再按当时的几何重判，**不补做**窗口里被压掉的那几次
-            // （每次收缩都补一遍 = 位移总量不变、只是分几刀落，照样看得出上下动）。
-            if (isCollapseCoolingDown(collapseGateRef.current, now)) {
-              // S-176 真机反馈：那句「窗口过了再重判」原先只依赖**下一次调用** —— 几何稳定下来
-              // 就再也等不到，回收白漏一次（留白挂到有新内容才消）。这里按剩余冷却排一次。
-              scheduleReclaimRetry(now)
-              return
-            }
-            collapseGateRef.current = admitCollapse(collapseGateRef.current, now)
-            // S-176 真修的关键，也是与 iter-30 那次被推翻的做法**唯一的区别**：顺序。
-            // **先**把 scrollTop 对齐、**再**把水位线压到 realBottom + gapTarget，两者成对 ——
-            // 压完 scrollHeight == 水位线、maxScrollTop == 刚写下的 scrollTop
-            // ⇒ 浏览器没有可 clamp 的余量 ⇒ 这一帧不回跳（顺序契约见 resolveReclaimPlan）。
-            // iter-30 被否掉的是「**不对齐就撤**」（撤在前、clamp 在后，必然回跳），不是「撤」本身。
-            // 流式结束那一帧早就这么干了（见下面的撤水位线分支），本需求只是把它搬进流式中途。
-            const plan = resolveReclaimPlan(realBottom, gapTarget, ref.clientHeight)
-            markProgrammaticScroll()
-            // 2026-10-29：plan.scrollTop = realBottom + gapTarget - clientHeight，与跟随目标同值，
-            // 是四处写入点里最容易超范围的一处 —— 必须夹（见 clampScrollTop）。
-            const scrollTopBeforeReclaim = ref.scrollTop
-            ref.scrollTop = clampScrollTop(plan.scrollTop)
-            if (plan.minHeight < contentHeightWatermarkRef.current) {
-              contentHeightWatermarkRef.current = plan.minHeight
-              applyMinHeight(plan.minHeight)
-            }
-            // T-376：回收帧单独标出来 —— 「向上跳了多少」与「距上次回收多久」都用它。
-            sampleJitterFrame({
-              scrollTop: ref.scrollTop,
-              scrollHeight: ref.scrollHeight,
-              clientHeight: ref.clientHeight,
-              floor: realBottom,
-              measuredBottom: measured.bottom,
-              reclaimDelta: ref.scrollTop - scrollTopBeforeReclaim
-            })
-            return
-          }
-          // 提前量跟随（老大 2026-09-16 定）：视口底边先一步停在内容底下方 gapTarget 处，
-          // 这段 gapTarget 就是「提前量」。内容长进提前量里时滚动条一动不动
-          // （remaining 从 gapTarget 一路降到 REFILL_AT）；用尽那一刻再补满，垫出下一段。
-          //
-          // 与「攒着不滚」的区别就在滚动条停下时领先不领先：提前量恒为 0 才是攒着不滚，
-          // 那样下一帧又得滚一下，等于没有缓冲。
-          // 也不能无条件 followTarget（每帧都跟）—— 那样内容底位置是稳的，但滚动条每帧
-          // 都在滑，观感是持续晃动。
-          // 带内（REFILL_AT ≤ 余量 ≤ gapTarget + ε）什么都不做，两个方向都只回到 gapTarget。
-          if (remaining >= STREAMING_BOTTOM_FOLLOW_REFILL_AT) return
-          bottom = followTarget
-        }
-      }
-          // Already pinned: re-writing scrollTop would dispatch another scroll
-          // event, whose handler sets state and re-runs the auto-scroll layout
-          // effects — that cycle is what React reports as "Maximum update depth
-          // exceeded".
-          //
-          // 2026-10-29：**先夹再比**。超范围的 bottom 会被浏览器 clamp，拿未夹取的值
-          // 去比就永远判不成「已钉底」（见 clampScrollTop 的注释）。
-          bottom = clampScrollTop(bottom)
-          if (Math.abs(ref.scrollTop - bottom) <= 1) return
-      // S-150：向小（回收）方向的位移才记账开冷却；向大（贴底 / 补提前量）永远放行 ——
-      // 内容长出去不跟才是真问题，那不叫抖动。
-      if (bottom < ref.scrollTop) {
-        collapseGateRef.current = admitCollapse(collapseGateRef.current, window.performance.now())
-      }
+      // 2026-10-29（保留）：**先夹再比**。超范围的 bottom 会被浏览器 clamp，
+      // 拿未夹取的值去比就永远判不成「已钉底」。
+      const bottom = resolveFollowTarget(ref.scrollHeight, ref.clientHeight)
+      // Already pinned: re-writing scrollTop would dispatch another scroll
+      // event, whose handler sets state and re-runs the auto-scroll layout
+      // effects — that cycle is what React reports as "Maximum update depth
+      // exceeded". 1px 容差吸收亚像素取整。
+      if (Math.abs(ref.scrollTop - bottom) <= 1) return
       markProgrammaticScroll()
       if (behavior === 'auto') {
         ref.scrollTop = bottom
@@ -411,50 +196,66 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
       }
       ref.scrollTo({ top: bottom, behavior })
     },
-    [
-      applyMinHeight,
-      clampScrollTop,
-      measureContentBottom,
-      markProgrammaticScroll,
-      rows.length,
-      scheduleReclaimRetry,
-      scheduleShrinkProbe
-    ]
+    [markProgrammaticScroll, rows.length]
   )
 
-  // 两个补位定时器到点回调它（见上面 scheduleShrinkProbe / scheduleReclaimRetry）。
-  scrollToBottomImmediateRef.current = scrollToBottomImmediate
+  // ── Auto-collapse re-pin ────────────────────────────────────────
+  //
+  // T-566：自动折叠（流式结束 / 工具 run 封口）动画跑完后，主动贴一次底，消掉 clamp 留下的
+  // 留白。老大 2026-12-03 10:53：「自动折叠的时候直接触发一次滚动到底部，手动折叠不用跟随」。
+  //
+  // 这里用**普通** scrollToBottomImmediate，不强制：如果用户已经滚上去读历史了，
+  // `isAtBottom === false` ⇒ 直接返回，不抢视线。
+  //
+  // 为什么用 `pinnedToBottomRef` 而不是 `canAutoScroll()`：流式一结束，上面那个 effect
+  // 会把 `autoScrollModeRef` 切回 `'off'`，于是 `canAutoScroll()` 恒为 false —— 而折叠动画
+  // 恰好在流式结束后才跑完。拿它判的话，这个回调永远不会生效。
+  // 「自动折叠不丢跟随」靠的是 scroll-follow.ts 的 isLayoutClamp，不是靠强制滚动。
+  React.useEffect(() => {
+    return subscribeAutoCollapse(() => {
+      if (isLoadingOlderMessagesRef.current) return
+      if (!pinnedToBottomRef.current) return
+      scrollToBottomImmediate()
+    })
+  }, [scrollToBottomImmediate])
 
   const syncBottomState = React.useCallback(() => {
     const ref = listRef.current
     if (!ref) return
-    // R-10.2：水位线激活时 dist 对「真实内容底」算（可为负——跟随姿态视口
-    // 底边低于内容底 GAP）。悬空（视口顶越过内容底、零内容可见）强制判
-    // not atBottom：让「滚到底部」按钮出现，且不复活跟随模式——救援由
-    // scrollToBottomImmediate 的悬空分支负责。
-    if (contentHeightWatermarkRef.current > 0 && realContentBottomRef.current > 0) {
-      const contentBottom = realContentBottomRef.current
-      if (ref.scrollTop > contentBottom + 1) {
-        lastScrollOffsetRef.current = ref.scrollTop
-        setIsAtBottom((p) => (p === false ? p : false))
+    const previous = lastGeometryRef.current
+    const nextGeometry = {
+      scrollTop: ref.scrollTop,
+      scrollHeight: ref.scrollHeight,
+      clientHeight: ref.clientHeight
+    }
+    lastGeometryRef.current = nextGeometry
+    // T-566：内容变矮（工具卡自动折叠、思考块收起、浏览器窗口缩高）会让浏览器把
+    // scrollTop 一起压低。这是**布局**造成的位移，不是用户在滚。若当成「用户往上滚」
+    // 就会把 isAtBottom 踢成 false —— 那正是「一折叠就永久失去跟随」的机械成因。
+    const layoutClamp = isLayoutClamp({
+      scrollTop: nextGeometry.scrollTop,
+      lastScrollTop: previous.scrollTop,
+      scrollHeight: nextGeometry.scrollHeight,
+      lastScrollHeight: previous.scrollHeight
+    })
+    // 距底距离直接用物理几何算 —— 没有水位线之后，「内容底」就是 scrollHeight
+    // （旧实现这里另算 realContentBottomRef，是因为 min-height 把留白也算进了
+    // scrollHeight；留白已删除，两者同一）。
+    const dist = getDistanceToBottom(ref)
+    const threshold = isSessionOutputting
+      ? STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD
+      : AUTO_SCROLL_BOTTOM_THRESHOLD
+    const isProg = window.performance.now() < programmaticScrollUntilRef.current
+    // T-566：用户向上滚才退出跟随；布局 clamp 不算。
+    if (!layoutClamp && dist > threshold && !isProg) {
+      const movedUp = nextGeometry.scrollTop < previous.scrollTop
+      if (movedUp) {
+        autoScrollModeRef.current = 'off'
+        setIsAtBottom(false)
         return
       }
     }
-    const dist =
-      contentHeightWatermarkRef.current > 0 && realContentBottomRef.current > 0
-        ? realContentBottomRef.current - (ref.scrollTop + ref.clientHeight)
-        : getDistanceToBottom(ref)
-    const threshold = isSessionOutputting ? STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD : AUTO_SCROLL_BOTTOM_THRESHOLD
-    const prev = lastScrollOffsetRef.current
-    const cur = ref.scrollTop
-    const isProg = window.performance.now() < programmaticScrollUntilRef.current
-    lastScrollOffsetRef.current = cur
-    if (cur < prev && dist > threshold && !isProg) {
-      autoScrollModeRef.current = 'off'
-      setIsAtBottom(false)
-      return
-    }
-    const atBottom = dist <= threshold
+    const atBottom = shouldStayPinned(dist, threshold)
     if (atBottom && isSessionOutputting && autoScrollModeRef.current === 'off') autoScrollModeRef.current = 'stream'
     const next = atBottom || (isSessionOutputting && autoScrollModeRef.current === 'stream')
     setIsAtBottom((p) => (p === next ? p : next))
@@ -564,8 +365,11 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   // 而用户一滚，锚点行整个移出视口，`item.end < scrollOffset` 不再成立。
   //
   // 判据从「canAutoScroll()」加宽到「视口底边已到达内容底」：跟随姿态下尺寸变化的
-  // 位移由本 hook 自己按 gapTarget 处理，virtualizer 再叠一次 delta 就是双重位移，
+  // 位移由本 hook 自己处理，virtualizer 再叠一次 delta 就是双重位移，
   // 方向还可能相反。用户在上方阅读时（视口底边够不到内容底）仍放行原逻辑。
+  //
+  // T-566：前半段原来看水位线的 `realContentBottomRef`（留白姿态下那才是内容底）。
+  // 留白已删除，`scrollHeight - clientHeight` 就是内容底，两条分支合并成一条。
   const shouldAdjustScrollPositionOnItemSizeChange = React.useCallback(
     (item: { end: number }, _delta: number, instance: { scrollOffset: number | null }): boolean => {
       if (canAutoScroll()) return false
@@ -574,12 +378,6 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
       if (isLoadingOlderMessagesRef.current) return false
       const ref = listRef.current
       if (ref) {
-        // 水位线激活时内容底可信（留白姿态下视口底边落在内容底之下，同样算贴底）。
-        const contentBottom = realContentBottomRef.current
-        if (contentBottom > 0 && ref.scrollTop + ref.clientHeight >= contentBottom - 2) {
-          return false
-        }
-        // 水位线已撤（contentBottom 可能是上一轮的残留，不足为凭）：退化用物理贴底。
         const maxOffset = ref.scrollHeight - ref.clientHeight
         if (ref.scrollTop >= maxOffset - 2) return false
       }
@@ -780,29 +578,15 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   // ── Session reset layout effect ─────────────────────────────────
   React.useLayoutEffect(() => {
     pendingInitialScrollSessionIdRef.current = activeSessionId
-    lastScrollOffsetRef.current = 0
+    lastGeometryRef.current = { scrollTop: 0, scrollHeight: 0, clientHeight: 0 }
     programmaticScrollUntilRef.current = 0
     measuredMessageHeightsRef.current.clear()
     setAssistantRailMeasureVersion((version) => version + 1)
     setActiveAssistantRailIds(new Set())
     setIsPinnedTurnOverlayVisible(false)
-    // R-10.2: 水位线不跨会话残留
-    contentHeightWatermarkRef.current = 0
-    realContentBottomRef.current = 0
-    // S-150 补充：单调下界同样不跨会话（S-176 起连「偏低起点」一起归零）
-    streamingBottomTrackerRef.current = createFloorTracker()
-    applyMinHeight(0)
-    // S-150: 冷却锁同理 —— 上个会话的回收时间戳不能压住新会话的第一屏跟随
-    collapseGateRef.current = createCollapseGate()
-    // S-176：两个补位定时器也不能跨会话 —— 上个会话排下的重判会把新会话的视口拽走。
-    if (shrinkProbeTimerRef.current !== null) {
-      window.clearTimeout(shrinkProbeTimerRef.current)
-      shrinkProbeTimerRef.current = null
-    }
-    if (collapseRetryTimerRef.current !== null) {
-      window.clearTimeout(collapseRetryTimerRef.current)
-      collapseRetryTimerRef.current = null
-    }
+    // T-566：几何快照不跨会话 —— 上个会话的 scrollHeight 与本会话没有可比性，
+    // 留着会让新会话第一帧被误判成「布局 clamp」。
+    lastGeometryRef.current = { scrollTop: 0, scrollHeight: 0, clientHeight: 0 }
   }, [activeSessionId, setActiveAssistantRailIds])
 
   // ── Initial scroll to bottom ────────────────────────────────────
@@ -878,105 +662,20 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   }, [canAutoScroll, pendingAskUserQuestion, rows.length, scrollToBottomImmediate])
 
   // ── Bottom anchor: re-pin on virtual size change ────────────────
+  //
+  // T-566：这里原本是整个「水位线 + 单调下界 + 回收」的主场（约 100 行）。现在只剩一句
+  // 话：布局变了，如果还在跟随姿态，就再贴一次底。
+  //
+  // 内容**变矮**时（工具卡自动折叠）这里同样会跑 —— 那是对的：浏览器会先 clamp 掉
+  // scrollTop，而 isLayoutClamp 保证这不算「用户往上滚」，所以 canAutoScroll 仍为真，
+  // 这一句会接着把视口拉回新底部。这就是「一折叠就永久失去跟随」的正面修法。
   const virtualListTotalSize = rowVirtualizer.getTotalSize()
   React.useLayoutEffect(() => {
     if (pendingAskUserQuestion) return
     if (isLoadingOlderMessagesRef.current) return
-    // iter-30 S-31/S-32 水位线：min-height 撑住 scrollHeight，挡住「内容收缩 ⇒ scrollHeight
-    // 骤减 ⇒ 浏览器 clamp scrollTop」这条链路。只要水位线不降，就没有 clamp，也就没有回跳。
-    //
-    // S-176 修正：本 effect 里**只抬不压**。「超半屏就收 min-height」+ 节流那条路 2026-09-16
-    // 试过，跳得更凶 —— 收 min-height 本身就是制造 scrollHeight 骤减，节流只是把攒下的位移
-    // 合并成一次更大的跳。**压**挪进了 scrollToBottomImmediate：那里先对齐 scrollTop、再压
-    // 水位线，压之前视口已经落位，就没有可 clamp 的余量（见该函数回收分支）。
-    if (isSessionOutputting) {
-      // S-150 补充：与 scrollToBottomImmediate 共用同一份下界（同一个 tracker）—— 若两边各取
-      // 一份实测量，内容底骤降时一边抬水位线一边不抬，min-height 与跟随目标互相追，同样是抖源。
-      // S-176：判定改时间制之后**两处都可以喂**（同一时刻重复观测幂等）。本 effect 只在 re-render
-      // 后跑 —— 折叠动画停下、又没有新内容到达时就没人喂帧，所以另有 scheduleShrinkProbe 补位。
-      // S-233（2026-10-27）：与 scrollToBottomImmediate 同一口径 —— 尾部行未挂载的帧
-      // 只升不降。两处共用同一个 tracker，口径必须一致，否则一边采信一边不采信照样打架。
-      const measured = measureContentBottom()
-      streamingBottomTrackerRef.current = measured.tailMounted
-        ? observeFloor(
-            streamingBottomTrackerRef.current,
-            measured.bottom,
-            window.performance.now()
-          )
-        : observeGrowthOnly(streamingBottomTrackerRef.current, measured.bottom)
-      scheduleShrinkProbe()
-      const realBottom = streamingBottomTrackerRef.current.floor
-      if (realBottom > 0) {
-        // 补给量上限 = min(CHUNK, 半屏, maxGap)：视口矮的时候 CHUNK(240) 可能不止半屏，
-        // 撑个比视口还深的坑没意义。
-        const viewportHeight = listRef.current?.clientHeight ?? 0
-        const gapTarget = resolveGapTarget(STREAMING_BOTTOM_FOLLOW_CHUNK, viewportHeight)
-
-        const hasWatermark = contentHeightWatermarkRef.current > 0
-        const gap = hasWatermark ? contentHeightWatermarkRef.current - realBottom : 0
-
-        if (!hasWatermark || gap < STREAMING_BOTTOM_FOLLOW_REFILL_AT) {
-          const needed = realBottom + gapTarget
-          // 只增不减：needed 没超过当前水位线就什么都不做。
-          if (needed > contentHeightWatermarkRef.current) {
-            contentHeightWatermarkRef.current = needed
-            applyMinHeight(needed)
-          }
-        }
-        realContentBottomRef.current = realBottom
-      }
-    } else if (contentHeightWatermarkRef.current !== 0) {
-      // iter-30 S-32：撤留白之前，先把视口对齐到「真实内容底」。
-      // 旧实现在这里直接清 0，可 DOM 的 min-height 要等下一次提交才撤——于是
-      // 同帧的 scrollToBottomImmediate 会按「含留白」的 scrollHeight 把视口推到
-      // 底，下一帧留白消失、scrollHeight 骤减，浏览器又把 scrollTop clamp 回来。
-      // 一推一弹，正是那次最难受的回跳。
-      // 先落到真底：撤销 min-height 之后它仍是合法位置，撤销帧不再产生任何位移，
-      // 而 GAP 姿态收掉的 80px 也退化成一次单向、可预期的贴底动作。
-      const ref = listRef.current
-      // S-233（2026-10-27）：与输出分支同一口径 —— 必须过 tracker，不能拿裸实测值落位。
-      //
-      // 这是**口径补齐**，不是某次抖动的成因：同一函数里三处调用点，另外两处（:302 / :299）
-      // 都带了 tailMounted 分流，只有这里漏了。尾部行未挂载时实测底是「最后一个已挂载行的
-      // 底」，少一整行甚至几行，裸用它算出的 target 会把视口往前拽；走 tracker 后这种帧
-      // 只升不降（floor 保持真底），可信帧才按 observeFloor 采信。
-      //
-      // 实测口径见 2026-10-27 17:45 那份 DEV 探针日志：该次抖动期间 `tail=1`、`rb` 恒为
-      // 994.5，尾部行**一直挂着**，所以它解释不了那次位移 —— 真凶仍未定位，见 S-233 §11。
-      const measured = measureContentBottom()
-      streamingBottomTrackerRef.current = measured.tailMounted
-        ? observeFloor(
-            streamingBottomTrackerRef.current,
-            measured.bottom,
-            window.performance.now()
-          )
-        : observeGrowthOnly(streamingBottomTrackerRef.current, measured.bottom)
-      const realBottom = streamingBottomTrackerRef.current.floor
-      if (ref && realBottom > 0) {
-        const target = Math.max(0, realBottom - ref.clientHeight)
-        if (Math.abs(ref.scrollTop - target) > 1) {
-          markProgrammaticScroll()
-          // 2026-10-29：同一个 clamp 口径（这里的水位线正要撤，scrollHeight 可能比目标小）。
-          ref.scrollTop = clampScrollTop(target)
-        }
-      }
-      contentHeightWatermarkRef.current = 0
-      // S-150 补充：下界与水位线同生命周期 —— 一起归零，下一轮重新起算。
-      streamingBottomTrackerRef.current = createFloorTracker()
-      realContentBottomRef.current = realBottom
-      applyMinHeight(0)
-      return
-    }
-    if (contentHeightWatermarkRef.current > 0) {
-      // 水位线激活：贴底跟随（GAP 姿态、只推不拽、钉底门控）与整屏悬空
-      // 救援都统一在 scrollToBottomImmediate 内处理，无论钉底与否都执行——
-      // 悬空救援不能被 !canAutoScroll 门挡住。
-      scrollToBottomImmediate()
-      return
-    }
     if (!canAutoScroll() && !isAtBottom) return
     scrollToBottomImmediate()
-  }, [canAutoScroll, measureContentBottom, isAtBottom, isSessionOutputting, scheduleShrinkProbe, scrollToBottomImmediate, virtualListTotalSize])
+  }, [canAutoScroll, isAtBottom, scrollToBottomImmediate, virtualListTotalSize])
 
   // ── Pinned overlay sync on anchor/layout changes ────────────────
   React.useEffect(() => {
@@ -1009,9 +708,6 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
       // S-274 续：rail 重测的尾调用定时器同样不能活过组件。
       if (railMeasureTimerRef.current !== null) window.clearTimeout(railMeasureTimerRef.current)
       if (highlightedMessageTimerRef.current !== null) window.clearTimeout(highlightedMessageTimerRef.current)
-      // S-176：两个补位定时器不能活过组件（回调会碰已卸载的 DOM）。
-      if (shrinkProbeTimerRef.current !== null) window.clearTimeout(shrinkProbeTimerRef.current)
-      if (collapseRetryTimerRef.current !== null) window.clearTimeout(collapseRetryTimerRef.current)
     }
   }, [])
 
@@ -1034,6 +730,7 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
     isLoadingOlderMessages,
     isPinnedTurnOverlayVisible,
     activeAssistantRailMessageIds,
+    bottomReserve,
     highlightedMessageId,
     handleListScroll,
     scrollToBottom,

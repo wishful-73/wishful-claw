@@ -26,7 +26,6 @@ import {
 } from '@renderer/components/ui/context-menu'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useTerminalStore } from '@renderer/stores/terminal-store'
-import { stripSentinel } from '@shared/terminal-sentinel'
 import { Clipboard, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -152,9 +151,13 @@ export function LocalTerminal({
       const seq = typeof chunk.seq === 'number' ? chunk.seq : lastSeqRef.current + 1
       if (seq <= lastSeqRef.current) return
       lastSeqRef.current = seq
-      // T-304 裁定 2：哨兵行两边都过滤，且用 host 那侧同一个 `stripSentinel`。
-      // 这里剥是为了终端窗里看不见 `__WC_DONE_...`；host 那边剥是为了模型看不见。
-      term.write(stripSentinel(chunk.data))
+      // T-573 刀 5（2026-12-03 16:12）：**这里不再过滤任何东西**。
+      //
+      // 原来这里是 `term.write(stripSentinel(chunk.data))` —— 因为当时 shell 里会被塞
+      // 一行 `__WC_DONE_<token>__`，终端窗得自己剔掉才不碍眼。锚点已经不再写进 shell
+      // （我们自己的参数走结构化字段，不进文本），所以这里不会有东西需要剔，
+      // 写下去的就是 shell 吐出来的原样字节。
+      term.write(chunk.data)
     }
 
     const selectionDisposable = term.onSelectionChange(() => {

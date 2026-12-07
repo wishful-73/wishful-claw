@@ -17,18 +17,6 @@ use serde_json::{json, Value as JsonValue};
 /// ⚠️ 改这里必须同步改 `channel-descriptors.ts` —— 否则同一个配置项在
 /// 旧实现和本仓显示成两个名字（`label` 是 i18n key，渲染层按 key 取译名）。
 pub(super) fn providers() -> JsonValue {
-    // 旧实现 `channel-descriptors.ts:19-25` 的 wsRelayField
-    let ws_relay = |required_note: &str| -> JsonValue {
-        json!({
-            "key": "wsUrl",
-            "label": "channel.wsUrl",
-            "type": "text",
-            "required": false,
-            "placeholder": "wss://your-relay-server/ws",
-            "_note": required_note,
-        })
-    };
-
     // `COMMON_PLUGIN_TOOLS`（:27-36）
     let common_tools = [
         "ChannelSendImage",
@@ -100,69 +88,6 @@ pub(super) fn providers() -> JsonValue {
                 { "key": "markdownSupport", "label": "channel.qq.markdownSupport", "type": "text", "placeholder": "true / false" }
             ]
         },
-        {
-            "type": "dingtalk-bot",
-            "displayName": "钉钉",
-            "description": "channel.provider.dingtalk.desc",
-            "icon": "dingtalk",
-            "builtin": true,
-            "tools": common_tools,
-            "configSchema": [
-                { "key": "appKey", "label": "channel.dingtalk.appKey", "type": "text", "required": true },
-                { "key": "appSecret", "label": "channel.dingtalk.appSecret", "type": "secret", "required": true },
-                { "key": "cardTemplateId", "label": "channel.dingtalk.cardTemplateId", "type": "text", "required": false, "placeholder": "channel.dingtalk.cardTemplateIdPlaceholder" }
-            ]
-        },
-        {
-            "type": "wecom-bot",
-            "displayName": "企业微信",
-            "description": "channel.provider.wecom.desc",
-            "icon": "wecom",
-            "builtin": true,
-            "tools": common_tools,
-            "configSchema": [
-                { "key": "corpId", "label": "channel.wecom.corpId", "type": "text", "required": true },
-                { "key": "secret", "label": "channel.wecom.secret", "type": "secret", "required": true },
-                { "key": "agentId", "label": "channel.wecom.agentId", "type": "text", "required": true },
-                ws_relay("wecom 走 WS relay"),
-            ]
-        },
-        {
-            "type": "telegram-bot",
-            "displayName": "Telegram",
-            "description": "channel.provider.telegram.desc",
-            "icon": "telegram",
-            "builtin": true,
-            "tools": common_tools,
-            "configSchema": [
-                { "key": "botToken", "label": "channel.telegram.botToken", "type": "secret", "required": true },
-                ws_relay("telegram 走 WS relay"),
-            ]
-        },
-        {
-            "type": "discord-bot",
-            "displayName": "Discord",
-            "description": "channel.provider.discord.desc",
-            "icon": "discord",
-            "builtin": true,
-            "tools": common_tools,
-            "configSchema": [
-                { "key": "botToken", "label": "channel.discord.botToken", "type": "secret", "required": true }
-            ]
-        },
-        {
-            "type": "whatsapp-bot",
-            "displayName": "WhatsApp",
-            "description": "channel.provider.whatsapp.desc",
-            "icon": "whatsapp",
-            "builtin": true,
-            "tools": common_tools,
-            "configSchema": [
-                { "key": "phoneNumberId", "label": "channel.whatsapp.phoneNumberId", "type": "text", "required": true },
-                { "key": "accessToken", "label": "channel.whatsapp.accessToken", "type": "secret", "required": true },
-                ws_relay("whatsapp 走 WS relay"),
-            ]
-        }
     ])
 }
 

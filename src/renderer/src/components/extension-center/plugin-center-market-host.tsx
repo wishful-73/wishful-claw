@@ -244,6 +244,14 @@ function OfficialMarketMissing({ onInstall }: { onInstall: () => void }): React.
       >
         {t('pluginCenter.officialMissingInstall', { defaultValue: '安装官方市场' })}
       </button>
+      {/* T-559：这句话必须写在**装之前**。市场装好之后它是自己画的，
+          它的「加载中」我们插不进去 —— 那时再解释就晚了，用户已经站在转圈前面了。 */}
+      <p className="max-w-md text-[11px] leading-relaxed text-muted-foreground/80">
+        {t('pluginCenter.officialFirstOpenSlow', {
+          defaultValue:
+            '装好后第一次打开它要联网拉插件目录，网络慢时得等几分钟（本机实测 4 分半），看着像卡住但会自己好，别反复重开。'
+        })}
+      </p>
       <code className="text-[11px] text-muted-foreground">npm i {OFFICIAL_MARKET_SPEC}</code>
     </div>
   )
@@ -372,6 +380,13 @@ function OfficialMarketPending(): React.JSX.Element {
       <Store className="size-8 text-muted-foreground" />
       <div className="text-xs text-muted-foreground">
         {t('pluginCenter.officialPending', { defaultValue: '正在加载官方插件市场…' })}
+      </div>
+      {/* T-559：宽限期只有 3 秒，正常情况根本看不到这句；真慢到看得见时，
+          至少在转圈旁边有个「为什么会慢」的说法。 */}
+      <div className="max-w-md text-[11px] text-muted-foreground/70">
+        {t('pluginCenter.officialPendingSlow', {
+          defaultValue: '首次装载要联网拉插件目录，网络慢时可能要几分钟。'
+        })}
       </div>
     </div>
   )

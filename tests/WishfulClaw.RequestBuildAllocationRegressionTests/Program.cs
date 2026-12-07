@@ -200,13 +200,24 @@ var imageAlloc = bigAlloc - baselineAlloc;
 // 载荷按 **UTF-8 字节** 计（`Length` 是 UTF-16 字符数，翻倍才是托管堆上的真实占用）。
 // base64 是纯 ASCII，UTF-8 字节数 == 字符数，所以这里是 ImageCount * Length。
 // 而托管 string 本身占 2 倍 —— 两个口径都打出来，避免再算混。
-var payloadUtf8Bytes = (long)ImageCount * pngBase64.Length;
+//
+// 口径分两个，别混：
+//   · `payload*Bytes` = **会话里的完整载荷**（20 张）—— T-045 的放大倍数用它做分母。
+//     组包在过预算闸**之前**就得把每张的 base64 量一遍、拼一遍，成本发生在闸的上游；
+//     拿「闸后剩下几张」当分母会把这个固定成本除小，凭空把放大倍数报大。
+//   · `admittedPayloadChars` = **真正进了 body 的部分**（T-537 刀 2 的出口预算放行数）。
+//     「body 里到底有没有图」这类断言用它。
+var admittedImages = (int)(ImageUploadBudget.MaxRequestBase64Chars / pngBase64.Length);
+var admittedPayloadChars = (long)admittedImages * pngBase64.Length;
+var totalPayloadChars = (long)ImageCount * pngBase64.Length;
+var payloadUtf8Bytes = totalPayloadChars;
 var payloadUtf16Bytes = payloadUtf8Bytes * 2;
 var ratioVsUtf8 = (double)imageAlloc / payloadUtf8Bytes;
 
 Console.WriteLine($"png base64:            {pngBase64.Length,12:N0} chars  ({ShotBase64Chars} 是真实截图量级)");
 Console.WriteLine($"text-only (20 turns):  body={baselineBody.Length,12:N0} chars  alloc={baselineAlloc,14:N0} B");
 Console.WriteLine($"20 images:             body={bigBody.Length,12:N0} chars  alloc={bigAlloc,14:N0} B");
+Console.WriteLine($"  预算放行 {admittedImages}/{ImageCount} 张（单请求上限 {ImageUploadBudget.MaxRequestBase64Chars:N0} 字符），其余不发");
 Console.WriteLine($"image-attributable:    alloc={imageAlloc,14:N0} B");
 Console.WriteLine($"  payload (UTF-8 口径): {payloadUtf8Bytes,12:N0} B  -> amplification {ratioVsUtf8:F2}x");
 Console.WriteLine($"  payload (UTF-16 口径):{payloadUtf16Bytes,12:N0} B  -> amplification {(double)imageAlloc / payloadUtf16Bytes:F2}x");
@@ -284,7 +295,11 @@ Console.WriteLine($"省下                    {stringVersionAlloc - byteVersionA
 
 Check(baselineAlloc > 0, "allocated bytes are measurable");
 Check(bigAlloc > baselineAlloc, "images dominate allocation vs text-only baseline");
-Check(bigBody.Length > payloadUtf8Bytes, "request body carries the image payload");
+Check(admittedImages is > 0 and < ImageCount,
+      $"the fixture straddles the per-request budget (admitted {admittedImages} of {ImageCount})");
+Check(bigBody.Length > admittedPayloadChars, "request body carries the images the budget admits");
+Check(bigBody.Length < totalPayloadChars,
+      "the over-budget remainder is dropped instead of being sent (T-537 blade 2)");
 
 // T-048：嗅探必须零分配。这是它存在的唯一理由，回归要卡死。
 Check(detectAlloc == 0, $"media-type sniffing is allocation-free (actual {detectAlloc:N0} B)");

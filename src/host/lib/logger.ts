@@ -89,6 +89,20 @@ function ensureLogDir(): void {
 
 // ─── Write ───
 
+/**
+ * 日志行时间戳：本地时区，`2026-12-02 14:14:33.123`（T-556）。
+ *
+ * 原来是 `toISOString()` 的 UTC 尾巴带 `Z`：看日志要心算 8 小时，还跟壳侧
+ * （`log.rs` 本地时间）同一行里两种写法。现在两边一种写法。
+ */
+function localStamp(date = new Date()): string {
+  const pad = (value: number, width = 2): string => String(value).padStart(width, '0')
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    ` ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+  )
+}
+
 function formatEntry(entry: LogEntry): string {
   const parts: string[] = [
     `[${entry.timestamp}]`,
@@ -121,41 +135,33 @@ function writeLog(entry: LogEntry): void {
 }
 
 /**
- * 绕过 `minLevel` 过滤直接落盘。
+ * 诊断采样（内存时间序列这类低频遥测）。
  *
- * **为什么需要这个**：`logLevel` 是「用户想看到多吵的日志」的偏好，默认 `error`、
- * 实测配置 `warn`。但诊断采样（内存时间序列）不是噪音，是**遥测数据** —— 它的价值
- * 完全在于「连续、可比、能回看趋势」。一旦被日志级别吞掉，排查时就是零数据。
+ * ## T-557：不再绕过 `minLevel`
  *
- * 实际踩过：S-247 的 `memory-monitor` 用 `logInfo` 落采样，用户把 `logLevel` 设成
- * `warn` 后连续 4 小时一条采样都没写下来，而监控本身在正常跑 —— **不报错、不崩、
- * 界面完全正常**，属于最难发现的那类失效。
+ * 原先它是「故意绕过过滤的逃生舱」：S-247 时 `memory-monitor` 用 `logInfo` 落采样，
+ * 用户把 `logLevel` 设成 `warn` 后连续 4 小时零采样，而界面一切正常。当时的药方是
+ * 「采样不受级别约束」。
  *
- * 约束：调用方必须保证**低频**（当前只有 5 分钟一次的内存采样用它）。高频调用会
- * 把日志撑爆，那就变成另一个问题。
+ * 后果是另一个方向的失效：设置页写「仅错误」，日志里仍然成片 `[INFO]` —— 用户看到
+ * 的是「这个设置没用」。2026-12-02 老大定了口径：**设置写什么就只写什么**。
+ *
+ * 采样本身照常采集（在内存里），只是不再违背用户意愿落盘；要回看就先把级别调到
+ * `info`。真要留一份不可关闭的现场，该写在崩溃取证（`crash/`）那种独立目录里，
+ * 不是塞回用户已经调过的日志文件。
  */
 export function writeDiagnosticLog(
   source: LogEntry['source'],
   message: string,
   options?: { extra?: Record<string, unknown> }
 ): void {
-  try {
-    ensureLogDir()
-    fs.appendFileSync(
-      getLogFilePath(),
-      formatEntry({
-        timestamp: new Date().toISOString(),
-        // 仍然记成 info：这是它的真实语义级别。区别只在于**不参与过滤**。
-        level: 'info',
-        source,
-        message,
-        extra: options?.extra
-      }),
-      'utf-8'
-    )
-  } catch {
-    // 与 writeLog 同策略：日志失败不能影响主流程
-  }
+  writeLog({
+    timestamp: localStamp(),
+    level: 'info',
+    source,
+    message,
+    extra: options?.extra
+  })
 }
 
 // ─── Public API ───
@@ -166,7 +172,7 @@ export function logError(
   options?: { stack?: string; extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'error',
     source,
     message,
@@ -181,7 +187,7 @@ export function logWarn(
   options?: { stack?: string; extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'warn',
     source,
     message,
@@ -196,7 +202,7 @@ export function logInfo(
   options?: { extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'info',
     source,
     message,
@@ -210,7 +216,7 @@ export function logDebug(
   options?: { extra?: Record<string, unknown> }
 ): void {
   writeLog({
-    timestamp: new Date().toISOString(),
+    timestamp: localStamp(),
     level: 'debug',
     source,
     message,

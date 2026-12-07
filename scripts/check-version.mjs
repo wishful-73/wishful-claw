@@ -6,13 +6,16 @@
 //
 // 判据靠自觉就会漏，所以钉进 `npm test`：不一致直接红，不给人放过的机会。
 //
-// 版本来源：
-//   1. package.json          —— renderer / 构建脚本读它
-//   2. src/tauri/tauri.conf.json —— 壳的 bundle 版本，装包名带它
-//   3. src/tauri/Cargo.toml   —— Rust crate 版本
-//   4. src/tauri/Cargo.lock   —— 锁文件里本包那一条（cargo 自动写，但要核）
-//   5. 前端产物             —— 编译后 bake 进去的版本（T-337）
-//   6. src/tauri/nsis/installer.nsi —— 安装器模板的 !define VERSION，差分留包名靠它
+// 五个文件、八处（T-590 补了 package-lock.json 的两处）：
+//   1. package.json              —— renderer / 构建脚本读它
+//   2. package-lock.json         —— 顶层 `version`（T-590）
+//   3. package-lock.json         —— `packages[""].version`（T-590，与 2 是两个独立字段）
+//   4. src/tauri/tauri.conf.json —— 壳的 bundle 版本，装包名带它
+//   5. src/tauri/Cargo.toml      —— Rust crate 版本
+//   6. src/tauri/Cargo.lock      —— 锁文件里本包那一条（cargo 自动写，但要核）
+//   7. src/tauri/nsis/installer.nsi —— !define VERSION（安装器“程序和功能”里显示的版本）
+//   8. src/tauri/nsis/installer.nsi —— !define VERSIONWITHBUILD（同上，带 .0）
+//   （外加前端产物里 bake 进去的版本，见下方第 5 段）
 //
 // 用法：node scripts/check-version.mjs
 import { readFileSync, readdirSync } from 'node:fs'
@@ -123,31 +126,59 @@ const sources = []
   }
 }
 
-// 6. NSIS 模板里的 !define VERSION
+// 6-7. package-lock.json 的两处版本号（T-590）
 //
-// 为什么要单列一条：安装器装成功后会把「自己」留一份给下一版做块级差分，
-// 文件名是 %USERPROFILE%\.wishful-claw\pending\setup-<VERSION>.exe，
-// 而客户端按 CARGO_PKG_VERSION 去找同一个名字。
+// 现场：2.0.13 那轮只改了 package.json，lock 根条目停在 2.0.12，而当时这个守卫压根不核 lock
+// —— 漏改能一路绿灯（2.0.14 收尾时才手工补上）。npm 自己会拿 lock 的版本号与 package.json 对账
+// （`npm ci` 等），漏久了会以「依赖树莫名变化」的形式出现，离病因很远。
 //
-// 模板里的 VERSION 是写死的，不随 tauri.conf.json 走（整份模板都是静态 !define，
-// 没有 handlebars 占位）。一旦忘了改，后果是差分永远拿不到旧包、安静地退回全量：
-// 不报错、不崩溃，只是流量单上看不出来。所以钉在这里。
+// 顶层 `version` 与 `packages[""].version` 是**两个独立字段**：只改一个是最容易犯的错，
+// 所以分两条登记，任何一条对不上都能红。
+{
+  const raw = read('package-lock.json')
+  if (raw === null) {
+    sources.push({ file: 'package-lock.json', version: null, missing: true })
+  } else {
+    let lock = null
+    try {
+      lock = JSON.parse(raw)
+    } catch (e) {
+      console.error(`FAIL package-lock.json 不是合法 JSON：${e.message}`)
+      process.exit(1)
+    }
+    sources.push({
+      file: 'package-lock.json',
+      version: typeof lock.version === 'string' ? lock.version : null
+    })
+    const root = lock.packages && typeof lock.packages === 'object' ? lock.packages[''] : null
+    sources.push({
+      file: 'package-lock.json packages[""]',
+      version: root && typeof root.version === 'string' ? root.version : null
+    })
+  }
+}
+
+// 7-8. NSIS 安装器里的版本号（安装器元数据）
+//
+// 安装包**文件名**来自 tauri.conf.json，而「程序和功能」里显示的版本来自 installer.nsi 的
+// `!define VERSION`。两者是两个独立来源：只改一边 ⇒ 文件名是 2.0.16、装完显示 2.0.15。
+// 上游已把这两行改成模板占位，本仓那份仍是字面量，所以必须核。
 {
   const raw = read('src/tauri/nsis/installer.nsi')
   if (raw === null) {
     sources.push({ file: 'src/tauri/nsis/installer.nsi', version: null, missing: true })
   } else {
-    const ver = raw.match(/^!define\s+VERSION\s+"([^"]+)"/m)
-    const withBuild = raw.match(/^!define\s+VERSIONWITHBUILD\s+"([^"]+)"/m)
-    sources.push({ file: 'src/tauri/nsis/installer.nsi', version: ver ? ver[1] : null })
-    if (ver && withBuild && withBuild[1] !== `${ver[1]}.0`) {
-      console.error(`\nFAIL installer.nsi 的 VERSIONWITHBUILD "${withBuild[1]}" 应为 "${ver[1]}.0"`)
-      process.exit(1)
-    }
+    const m = raw.match(/^!define VERSION "([^"]+)"/m)
+    sources.push({ file: 'src/tauri/nsis/installer.nsi', version: m ? m[1] : null })
+    const wb = raw.match(/^!define VERSIONWITHBUILD "([^"]+)"/m)
+    sources.push({
+      file: 'src/tauri/nsis/installer.nsi VERSIONWITHBUILD',
+      version: wb ? wb[1].replace(/\.0$/, '') : null
+    })
   }
 }
 
-// 报告
+
 const present = sources.filter((s) => !s.missing)
 const missing = sources.filter((s) => s.missing)
 
@@ -171,7 +202,7 @@ if (withVersion.length !== present.length) {
 
 if (versions.length > 1) {
   console.error(`\nFAIL 版本号不一致：${versions.join(' / ')}`)
-  console.error('  上面各处必须一样。改了哪一处就全部一起改。')
+  console.error('  以上各处（含 package-lock.json 的两处）必须一样。改了哪一处就全部一起改。')
   console.error('  若只有「前端产物」对不上：版本号或源码改了但前端没重建，')
   console.error('  重跑 npm run build:tauri:bundle —— 不要用 --nsis-only，它跳过前端与 cargo。')
   process.exit(1)

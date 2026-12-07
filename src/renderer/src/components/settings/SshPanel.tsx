@@ -61,14 +61,36 @@ export function SshPanel(): React.JSX.Element {
   //   - shellExecutionEndpoint 给内置终端（terminal-store 新建标签时解析）；
   //   - defaultShell 给 agent 的 Bash 工具（worker 启动时注入 WISHFUL_SHELL）。
   // 两者共用同一份「用户想用哪个 shell」的意图，不再各管各的。
-  const applyShellEndpoint = (value: ShellExecutionEndpoint): void => {
-    const resolved = resolveShellExecutable({
-      endpoint: value,
-      customShellExecutable,
-      platform: window.electron?.process?.platform
-    })
-    updateSettings({ shellExecutionEndpoint: value, defaultShell: resolved ?? '' })
+  //
+  // T-544：选 pwsh 时写下去的必须是**验证到的那份解释器**，不是裸名。
+  // `pwshRuntime.exe` 就是上面那句「验证是否已安装」用的同一个事实；写成绝对路径之后，
+  // 终端与 Agent 读到的都是同一个 exe，「验证通过」与「真的用上它」不再各走一条链。
+  // 没装运行时（installed=false）才退回语义名，交给下游回落并在下面提示去装。
+  const shellPathFor = (value: ShellExecutionEndpoint): string => {
+    if (value === 'pwsh' && pwshRuntime?.installed === true && pwshRuntime.exe) {
+      return pwshRuntime.exe
+    }
+    return (
+      resolveShellExecutable({
+        endpoint: value,
+        customShellExecutable,
+        platform: window.electron?.process?.platform
+      }) ?? ''
+    )
   }
+
+  const applyShellEndpoint = (value: ShellExecutionEndpoint): void => {
+    updateSettings({ shellExecutionEndpoint: value, defaultShell: shellPathFor(value) })
+  }
+
+  // 先选 pwsh、后去装运行时：装完那一刻把路径补写进去，不必让用户回来再选一次。
+  // 只在端点确实是 pwsh、且确实装了的时候动，不碰用户选的别的 shell。
+  React.useEffect(() => {
+    if (shellExecutionEndpoint !== 'pwsh') return
+    if (pwshRuntime?.installed !== true || !pwshRuntime.exe) return
+    if (useSettingsStore.getState().defaultShell === pwshRuntime.exe) return
+    updateSettings({ defaultShell: pwshRuntime.exe })
+  }, [pwshRuntime, shellExecutionEndpoint, updateSettings])
 
   const applyCustomShell = (value: string): void => {
     updateSettings({ customShellExecutable: value, defaultShell: value.trim() })

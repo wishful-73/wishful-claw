@@ -1538,6 +1538,13 @@
       "cancelled": "已取消",
       "error": "安装失败"
     },
+    "terminalBackend": {
+      "title": "终端后端",
+      "desc": "常驻终端与 agent 的终端命令由谁托管。两条实现并存：换成旧的一条，行为完全不变。",
+      "worker": "C#（ConPTY）",
+      "sidecar": "Node（node-pty，旧）",
+      "hint": "改动后需要重启应用才生效。若某条后端出问题，换成另一条即可回退，不需要装旧版本。"
+    },
     "node": {
       "title": "Node 运行时",
       "desc": "插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。",
@@ -1983,6 +1990,9 @@
     "officialBrokenRetry": "重试",
     "officialBrokenReinstall": "重新安装",
     "officialPending": "正在加载官方插件市场…",
+    "officialPendingSlow": "首次装载要联网拉插件目录，网络慢时可能要几分钟。",
+    "officialFirstOpenSlow": "装好后第一次打开它要联网拉插件目录，网络慢时得等几分钟（本机实测 4 分半），看着像卡住但会自己好，别反复重开。",
+    "officialFirstOpenSlowShort": "第一次打开市场要联网拉插件目录，网络慢时得等几分钟，别当成卡死。",
     "installTitle": "安装插件",
     "installWaitingLog": "等待 npm 输出…",
     "installCancel": "停止",

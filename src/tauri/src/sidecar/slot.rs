@@ -31,7 +31,7 @@ use serde_json::{json, Value as JsonValue};
 
 use crate::worker::{log_line, Worker};
 
-use super::entry::{resolve_entry, resolve_node};
+use super::entry::{resolve_entry, resolve_node_with_source, NodeSource};
 use super::spawn::{start, Sidecar};
 
 /// 当前时刻的毫秒数（from UNIX_EPOCH），供空闲回收判时用（T-191）。
@@ -290,19 +290,40 @@ impl Slot {
     }
 
     pub async fn status_json(&self) -> JsonValue {
+        // T-564：除了“是哪一份”，还要说清“从哪一顺位拿的”。
+        // T-564 定案（§5）：全落空时不再拿字面量 `node` 兜底，而是如实报「未准备」。
+        let resolved = resolve_node_with_source();
+        let node = resolved
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap_or_default();
+        let node_source = resolved
+            .as_ref()
+            .map(|(_, source)| source.label())
+            .unwrap_or("未准备（点一键准备）");
+        let node_ready = resolved.is_some();
+        let node_from_local_install = resolved
+            .as_ref()
+            .map_or(false, |(_, source)| *source == NodeSource::LocalInstalled);
         let current = self.current.lock().await;
         match current.as_ref() {
             Some(sidecar) => json!({
                 "running": sidecar.is_ready(),
                 "pid": sidecar.pid(),
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
-                "node": resolve_node(),
+                "node": node,
+                "nodeSource": node_source,
+                "nodeReady": node_ready,
+                "nodeFromLocalInstall": node_from_local_install,
             }),
             None => json!({
                 "running": false,
                 "pid": 0,
                 "entry": resolve_entry().map(|p| p.to_string_lossy().to_string()),
-                "node": resolve_node(),
+                "node": node,
+                "nodeSource": node_source,
+                "nodeReady": node_ready,
+                "nodeFromLocalInstall": node_from_local_install,
             }),
         }
     }

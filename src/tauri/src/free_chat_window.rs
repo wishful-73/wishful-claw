@@ -11,8 +11,13 @@
 //!
 //! `clipboard_window.rs` 那个是**浮层**：无边框、置顶、不进任务栏、失焦自动隐藏，
 //! 并且 `decorations(false)` / `shadow(false)` / `transparent(true)` 三件套必须成对
-//! （T-329 的四角白块就是这套参数没对齐）。这里是**普通窗口**：有系统边框与标题栏、
-//! 可缩放、进任务栏。那三件套一个都不抄。
+//! （T-329 的四角白块就是这套参数没对齐）。这里是**普通窗口**：可缩放、进任务栏。
+//! 那三件套一个都不抄。
+//!
+//! T-576 起本窗也是 `decorations(false)`，但**只取这一项**：`shadow` / `transparent`
+//! 一个都不加 —— 它们会把「普通窗口」变成浮层。理由：老大要的直接是「顶部不要图标
+//! 与标题」，而这两样由系统标题栏画，不关掉 decorations 无论怎么调都去掉不干净。
+//! 无边框后的拖动 / 关闭由前端站点 tab 条自己顶（见 `create()` 里那段注释）。
 //!
 //! ## 单例
 //!
@@ -92,6 +97,20 @@ fn create(app: &AppHandle) -> Result<(), String> {
             .min_inner_size(720.0, 520.0)
             .data_directory(webview_data_dir)
             .initialization_script(&shim_script)
+            // T-576：**不要系统标题栏**。
+            //
+            // 老大 2026-12-03 17:59：「顶部的图标和免费对话这个标题不要」。
+            // 那两样都是 DWM 画在同一条标题栏上的，只改标题文字 / 换图标都去不干净 ——
+            // 唯一干净的做法是不要这条标题栏，与主窗（`boot_window.rs`）同款。
+            //
+            // 代价与配套：窗口从此没有拖动带与关闭按钮，由前端的站点 tab 条自己顶上
+            // （`.titlebar-drag` 在 `api-shim.js` 里被接管成拖动 + 双击最大化），
+            // 窗口控制通道已改成「作用于调用者窗口」（`bridge/local_channel.rs`），
+            // 所以自绘按钮点的是这扇窗而不是主窗。
+            //
+            // 边缘缩放不用自己写：tao 对未最大化的 undecorated 窗口仍返回 hittest
+            // （`tao-0.37.2/src/platform_impl/windows/event_loop.rs` 的 `WM_NCHITTEST` 分支）。
+            .decorations(false)
             // 先不显示，等 `show` 再亮 —— 否则会看到一次白屏闪（主窗、剪贴板同款）。
             .visible(false)
             .center();

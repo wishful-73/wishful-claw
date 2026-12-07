@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::worker::{log_line, Worker};
 
-use super::entry::{resolve_entry, resolve_node};
+use super::entry::{resolve_entry, resolve_node_with_source, NodeSource};
 use super::frame::{
     encode_call_result, encode_hello, encode_invoke, encode_map_value, mp_bool, mp_get, mp_str,
     mp_u64, read_frame,
@@ -185,9 +185,25 @@ pub async fn start(worker: Arc<Worker>) -> Result<Arc<Sidecar>, String> {
 渠道运行时未安装，渠道只能配置不能启动。先跑 node scripts/build-sidecar.mjs。"
             .to_string()
     })?;
-    let node = resolve_node();
+    let (node, node_source) = resolve_node_with_source().ok_or_else(|| {
+        "未准备 Node 运行时：本机没找到可用的 node（主版本需 ≥ 20），数据目录里也没有。\
+请在插件市场页面点「一键准备」下载运行时后再试。"
+            .to_string()
+    })?;
 
-    log_line(&format!("启动 sidecar: {node} {}", entry.display()));
+    // T-564 判据 3：“这次用的是哪一份 node”必须一眼看出。
+    // 旧实现在这里可能拿的是字面量 `node`，连路径都没有，看不出它不属于我们。
+    log_line(&format!(
+        "启动 sidecar: {node} {}｜node 来源：{}",
+        entry.display(),
+        node_source.label()
+    ));
+    if node_source == NodeSource::LocalInstalled {
+        log_line(&format!(
+            "[info] 用的是本机已装的 node（{node}）：本机有就不必下载；\
+其版本与行为由这台机器的安装决定。若要改用我们下载的那份，清掉运行时后重试。"
+        ));
+    }
 
     let mut command = Command::new(&node);
     // T-284：node.exe 是 console 子系统程序，不隐藏就会弹一个 cmd 窗口
@@ -278,17 +294,31 @@ pub(super) fn spawn_stderr_pump(mut stderr: tokio::process::ChildStderr) {
                     let text = String::from_utf8_lossy(&buffer[..n]);
                     for line in text.lines() {
                         if !line.trim().is_empty() {
-                            log_line(&format!("[sidecar] {line}"));
+                            forward_stderr_line(line);
                         }
                     }
                 }
                 Err(error) => {
+                    // 这条路断了就没有 sidecar 的任何输出了。消息含「失败」，
+                    // 会被 `log_from` 判成 `ERROR` 而永远落盘（T-557）。
                     log_line(&format!("[sidecar] stderr 读取失败: {error}"));
                     break;
                 }
             }
         }
     });
+}
+
+/// 转一行 sidecar stderr（T-552）。
+///
+/// - `ERROR` / `WARN`：走 [`crate::log::log_from`]-同级的 `log_filtered`，但在「仅错误」
+///   下 `WARN` 会被丢掉 —— 所以 `ERROR` 直接走 `log_filtered("error", …)`，
+///   只要用户没把级别调到比 `error` 更严（不存在这一档）就一定落盘。
+/// - `INFO`：严格遵守 `logLevel`。插件出口 4xx 就在这里被压掉。
+fn forward_stderr_line(line: &str) {
+    let prefixed = format!("[sidecar] {line}");
+    let level = super::stderr_level::classify(line);
+    crate::log::log_filtered(super::stderr_level::level_name(level), "worker", &prefixed);
 }
 
 /// sidecar stdout 的读循环。

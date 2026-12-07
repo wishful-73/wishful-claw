@@ -28,6 +28,7 @@ use super::AppState;
 pub(super) async fn dispatch(
     app: &tauri::AppHandle,
     state: &AppState,
+    caller_window: &str,
     channel: &str,
     args: MpValue,
 ) -> Result<MpValue, String> {
@@ -365,7 +366,7 @@ pub(super) async fn dispatch(
     if let Some(result) = crate::runtime_pwsh::handle(app, &state.data_dir, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
-    if let Some(result) = local_channel(app, state, channel, &args) {
+    if let Some(result) = local_channel(app, state, caller_window, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
 

@@ -47,6 +47,8 @@ interface VirtualListContentProps {
   targetSessionId: string | null
   fullWidth: boolean
   isAtBottom: boolean
+  /** T-583：流式期底部预留高度（px），加在内容区高度上，不是滚动目标的偏移量。 */
+  bottomReserve: number
   animationsEnabled: boolean
   assistantRailItems: Array<{ id: string; sortOrder: number }>
   activeAssistantRailMessageIds: Set<string>
@@ -84,6 +86,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     targetSessionId,
     fullWidth,
     isAtBottom,
+    bottomReserve,
     animationsEnabled,
     assistantRailItems,
     activeAssistantRailMessageIds,
@@ -92,6 +95,24 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     t,
     onEditUserMessage
   } = props
+
+  // T-579（2026-12-06 17:54）：把聊天滚动区的**实测**高度写给子树。
+  //
+  // 过程块的封顶原来只写 `60vh` —— vh 只看窗口，可聊天区还要被输入框、固定层吃掉一截，
+  // 窗口不最大化时 60vh 会越过可视区，“封住”看起来就像没封住。
+  // 这里只挂一个 CSS 变量（`--chat-viewport-h`），不改布局、不进 state，
+  // 消费端自己取 `min(60vh, 聊天区高度 * 0.6)`（见 render-density 的 deriveCapMaxHeight）。
+  React.useLayoutEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const apply = (): void => {
+      el.style.setProperty('--chat-viewport-h', `${el.clientHeight}px`)
+    }
+    apply()
+    const observer = new ResizeObserver(apply)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [listRef])
 
   // S-255: 吸附卡改成复合预览（图片 / 粘贴块 / 选中文件 / 命令 + 两行文本），
   // 组件内部的 memo 负责解析，这里只需要「消息是否换了一条」来做高度重测。
@@ -131,7 +152,10 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
           ref={virtualContentRef}
           className="relative w-full"
           style={{
-            height: `${rowVirtualizer.getTotalSize()}px`
+            // T-583：预留高度直接加在内容区高度上 —— “贴的底是有预留高度的底”。
+            // 不能写成 padding-bottom：Tailwind preflight 是 border-box，
+            // `height = totalSize` + 240 的 padding 会把最后一行裁掉 240px。
+            height: `${rowVirtualizer.getTotalSize() + bottomReserve}px`
             // 注：R-10.2 的执行中高度水位线**不写在这里** —— 由 useMessageListScroll
             // 直写 el.style.minHeight（见 applyMinHeight）。只要 minHeight 不出现在 JSX 的
             // style 里，React 的 diff 就不会碰这个属性，手写的值留得住；写成 state 等于

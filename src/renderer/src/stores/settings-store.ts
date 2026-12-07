@@ -90,6 +90,24 @@ export function clampApiRequestTimeoutSeconds(value: number): number {
   )
 }
 
+/**
+ * T-539 刀 4：终端由谁托管。
+ *
+ * - `worker`  → worker 里的 C# ConPTY（MiniPty，新路，双轨期默认）
+ * - `sidecar` → sidecar 里的 node-pty（旧路，一行没删）
+ *
+ * 壳侧读的是 `settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`，
+ * 环境变量 `WISHFUL_TERMINAL_BACKEND` 优先于它（诊断/临时回退用）。
+ */
+export type TerminalBackend = 'worker' | 'sidecar'
+
+/** 默认值 = `worker`：与 2026-12-03 老大指定的「暂时切到 C# 终端」一致。 */
+export const DEFAULT_TERMINAL_BACKEND: TerminalBackend = 'worker'
+
+export function normalizeTerminalBackend(value: unknown): TerminalBackend {
+  return value === 'sidecar' || value === 'worker' ? value : DEFAULT_TERMINAL_BACKEND
+}
+
 // Re-export constants and functions for consumers
 export {
   DEFAULT_MAX_CONCURRENT_SUB_AGENTS,
@@ -269,6 +287,10 @@ interface SettingsStore {
   // entries are always written regardless of this level)
   logLevel: LogLevel
 
+  // 终端后端（T-539 刀 4）：worker = C# ConPTY（双轨期默认），sidecar = 旧 node-pty。
+  // 壳侧在启动时读一次，改动后需重启应用生效。
+  terminalBackend: TerminalBackend
+
   // Session model selection
   mainModelSelectionMode: MainModelSelectionMode
   projectSessionDefaultCollaborationMode: ProjectSessionDefaultCollaborationMode
@@ -411,6 +433,9 @@ export const useSettingsStore = create<SettingsStore>()(
 
       // Logging Settings（dev 全开，打包版仅错误；壳侧见 T-381）
       logLevel: INITIAL_LOG_LEVEL,
+
+      // 终端后端（T-539 刀 4）
+      terminalBackend: DEFAULT_TERMINAL_BACKEND,
 
       // Session model selection
       mainModelSelectionMode: 'auto',
@@ -567,6 +592,8 @@ export const useSettingsStore = create<SettingsStore>()(
         systemProxyUrl: state.systemProxyUrl,
         // Logging Settings
         logLevel: normalizeLogLevel(state.logLevel),
+        // 终端后端（T-539 刀 4）
+        terminalBackend: normalizeTerminalBackend(state.terminalBackend),
         // Session model selection
         mainModelSelectionMode: state.mainModelSelectionMode,
         projectSessionDefaultCollaborationMode: state.projectSessionDefaultCollaborationMode,

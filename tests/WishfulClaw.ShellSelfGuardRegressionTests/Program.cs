@@ -39,6 +39,8 @@ internal static class Program
             AllowsRemoteAndNonShellTools();
             AllowsTerminalWithoutACommand();
             RefusalCarriesPidAndPath();
+            // T-565：另一道闸（shell 读文件），判据不同、计数不同，单独一组
+            _checks += FileReadGuardChecks.Run();
 
             Console.WriteLine($"Shell self-guard regression checks passed ({_checks} assertions).");
             return 0;

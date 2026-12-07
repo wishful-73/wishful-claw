@@ -123,6 +123,9 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
 }
 
 mod download;
+mod place;
+
+pub(crate) use place::place_dir;
 pub(crate) use download::download;
 
 // ──────────────────────── 校验单 ────────────────────────

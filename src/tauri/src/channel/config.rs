@@ -103,6 +103,37 @@ pub(super) async fn list(worker: &Arc<Worker>) -> Result<JsonValue, String> {
         }
     }
 
+    // ①.5 剔除已下线的渠道实例（T-602）。
+    //
+    // 描述符只剩三个（微信 / QQ / 飞书），但老机器的 `plugins.json` 里还留着当年 ② 播种
+    // 出来的五条（钉钉 / 企业微信 / Telegram / Discord / WhatsApp）。描述符没了，面板上
+    // 查不到它属于哪个 provider，渲染层就把它显示成一条永远「未配置」的死行 —— 而且它
+    // 还能被点、被启动（工厂已删，启动必失败）。
+    //
+    // 判据：`type` 在本仓描述符清单里 ⇒ 留，否则 ⇒ 删。这里删的是**渠道实例记录**，
+    // 不是会话数据；老大 2026-12-07 的裁定是「其它的删了」，故不做软删除。
+    {
+        let known: Vec<String> = providers()
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|d| d.get("type").and_then(JsonValue::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let before = plugins.len();
+        plugins.retain(|p| {
+            p.get("type")
+                .and_then(JsonValue::as_str)
+                .map(|ty| known.iter().any(|k| k == ty))
+                .unwrap_or(false)
+        });
+        if plugins.len() != before {
+            changed = true;
+        }
+    }
+
     // ② 自动播种 + 迁移：每个 provider 恰好一个全局实例。
     let all_providers = providers();
     for descriptor in all_providers.as_array().cloned().unwrap_or_default() {

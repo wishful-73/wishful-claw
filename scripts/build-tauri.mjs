@@ -78,12 +78,21 @@ import { builtinModules } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// T-547：--nsis-only 绕过 tauri，必须自己把仓库里的 NSIS 模板（含 handlebars 占位）渲染成
+// makensis 能吃的纯文本。
+import { RENDER_MARKER, renderNsisFromDisk } from './render-nsis-template.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const TAURI_DIR = join(REPO, 'src', 'tauri')
 const WORKER_EXE = join(REPO, 'resources', 'worker', 'wishful-claw-worker.exe')
 const SIDECAR_DIST = join(REPO, 'src', 'sidecar', 'dist', 'runtime.mjs')
+// T-545：`runtime.mjs` 在运行时用 `new URL('./dsh-loader.mjs', import.meta.url)`
+// 起 ESM resolve hook（`dsh-platform.ts:98`）。它是个**独立的文件**，不是 bundle 的一部分
+// —— 漏拷的话，装到真机上就是一条 `Cannot find module ...\sidecar\dsh-loader.mjs`，
+// 然后所有 dsh 插件的服务端半全灭、出口全 404、市场报「已停止运行」。
+// dev 永远复现不了：dev 的 sidecar 路径就指向 `src/sidecar/dist/`，那里本来就有。
+const SIDECAR_LOADER_DIST = join(REPO, 'src', 'sidecar', 'dist', 'dsh-loader.mjs')
 const SIDECAR_RES = join(REPO, 'resources', 'sidecar')
 
 // 编译中间物放 cargo 的**默认位置** `<src/tauri>/target`。
@@ -193,7 +202,7 @@ function dirSize(dir) {
 // **写死的，没有任何配置项**（`bundle.windows.nsis` 那十几个键里没有 filename）。
 // 所以只能在这一步改名 —— 好在 `release/` 才是用户拿到的东西，target 里叫什么无所谓。
 //
-// 只把前两个下划线换成连字符，不用全局替换：productName 里将来若带下划线（`Wishful_Claw`）
+// 只把前两个下划线换成连字符，不用全局替换：productName 里将来若带下划线（`Wishful_Work`）
 // 不该被动到。匹配不上就原样返回，绝不擅自改一个看不懂的名字。
 function deliveryInstallerName(tauriName) {
   const m = /^(.+?)_([^_]+)_([^_]+-setup\.exe)$/i.exec(tauriName)
@@ -273,8 +282,11 @@ for (const dir of ['worker', 'sidecar']) {
     const rel = `${dir}/${f}`
     // 目录（如 sidecar/node_modules）算已覆盖，只要映射里有它下面的东西 ——
     // Tauri 的目录映射会递归拷，不必逐个文件列出。
+    // T-545 刀 4：目录映射（`../../resources/sidecar` → `sidecar`）也算覆盖其下全部。
     const covered =
-      mapped.some((k) => k.endsWith(rel)) || mapped.some((k) => k.includes(`${rel}/`))
+      mapped.some((k) => k.endsWith(rel)) ||
+      mapped.some((k) => k.includes(`${rel}/`)) ||
+      mapped.some((k) => k.endsWith(`/${dir}`))
     if (!covered) uncovered.push(rel)
   }
 }
@@ -298,6 +310,12 @@ if (!existsSync(SIDECAR_DIST)) {
 mkdirSync(SIDECAR_RES, { recursive: true })
 copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 
+// T-545：loader 是 resolve hook 的实体文件，必须和 runtime.mjs 同目录同行。
+if (!existsSync(SIDECAR_LOADER_DIST)) {
+  fail(`sidecar 的 resolve hook 不存在：${SIDECAR_LOADER_DIST} —— 检查 build-sidecar.mjs`)
+}
+copyFileSync(SIDECAR_LOADER_DIST, join(SIDECAR_RES, 'dsh-loader.mjs'))
+
 // node.exe **不再随包**（T-526 刀 1）：解释器改由数据目录里的按需运行时提供
 // （`<数据目录>/runtime/node/<版本>/node.exe`，见 `runtime_node.rs` / `node_fetch.rs`）。
 // 安装包因此少 87 MB，代价是首次启用渠道 / 插件市场要先「一键准备运行时」——
@@ -308,7 +326,25 @@ copyFileSync(SIDECAR_DIST, join(SIDECAR_RES, 'runtime.mjs'))
 rmSync(join(SIDECAR_RES, 'node.exe'), { force: true })
 
 const sidecarKB = statSync(join(SIDECAR_RES, 'runtime.mjs')).size / 1024
-log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+const loaderKB = statSync(join(SIDECAR_RES, 'dsh-loader.mjs')).size / 1024
+log(`sidecar 就绪：runtime.mjs ${sidecarKB.toFixed(1)} KB + dsh-loader.mjs ${loaderKB.toFixed(1)} KB（node.exe 不随包，T-526）`)
+
+// T-545 刀 4：`installer.nsi` 对**不存在的映射目标不会报错，而是默默跳过那条 File 指令**。
+// 上游的「resources 里有文件没被映射」校验只盖了一个方向；反方向缺失时构建链路全绿，
+// 装到机器上才以「插件全 404」暴露（2.0.11 就是这么发出去的）。
+// 修在打包前，不靠装机后发现。
+const resourceMap = Object.entries(tauriConf.bundle?.resources ?? {})
+const missingRes = resourceMap
+  .map(([src, dst]) => [join(TAURI_DIR, src.replace(/\\/g, '/')), dst])
+  .filter(([abs]) => !existsSync(abs))
+if (missingRes.length) {
+  fail(
+    `bundle.resources 有 ${missingRes.length} 条映射指向不存在的文件：\n` +
+      missingRes.map(([abs, dst]) => `  ${dst}  ←  ${abs}`).join('\n') +
+      '\n  nsi 会默默跳过它们；装到机器上就是插件全 404。先让上游步骤把它们生成出来。'
+  )
+}
+log(`bundle.resources 映射目标全部就位（${resourceMap.length} 条）`)
 
 // ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
 //
@@ -406,12 +442,6 @@ if (illegal.length) {
 }
 log(`sidecar 裸模块自检通过（外部依赖只有：${bareImports.join(', ') || '无'}）`)
 
-// ── 发布清单（S-362 / S-364）──────────────────────────────────────────
-//
-// 清单在归集阶段生成（见下面 `--bundle` 段）—— 那时安装包的最终文件名已定，
-// `sha512` 也算得准。这里**没有「是否签名」的分支**：清单只负责描述产物，
-// 签名是安装器自己的事（Authenticode，走证书环节），两者不该缠在一起。
-//
 // 换壳前这段是 `tauri-plugin-updater` 的 minisign 私钥逻辑：找私钥 → tauri CLI
 // 产 `.sig` + `latest.json`。刀 4 之后整条链改读 `latest.yml`
 // （`scripts/lib/latest-manifest.mjs` 产、`src/tauri/src/updater/manifest.rs` 读），
@@ -442,9 +472,26 @@ function buildNsisOnly() {
     )
   }
 
-  // 模板以仓库为准覆盖回去：--nsis-only 的价值就在「改完模板立刻看到效果」，
+  // 模板以仓库为准渲染进工作目录：--nsis-only 的价值就在「改完模板立刻看到效果」，
   // 用 target 里那份旧的等于什么都没改。
-  copyFileSync(join(TAURI_DIR, 'nsis', 'installer.nsi'), generatedNsi)
+  //
+  // T-547：仓库里那份是**真模板**（含 {{#each resources}} 之类的占位），不能直接拷给
+  // makensis —— 它不认识 handlebars，会报 `Invalid command: {{#each`。走 --bundle 时
+  // 由 tauri-cli 自己渲染；这条路径绕过了 tauri，所以由我们的渲染器补上同一份上下文。
+  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+  writeFileSync(
+    generatedNsi,
+    // 打上缝：这个文件从此是**我们**渲染的，不再是 tauri 的产物。
+    // check-nsis-template.mjs 靠它区分「跳过了跳过的跨实现对账」与「真的比过」。
+    `${RENDER_MARKER}\n${renderNsisFromDisk({
+      templatePath: join(TAURI_DIR, 'nsis', 'installer.nsi'),
+      tauriDir: TAURI_DIR,
+      cargoTargetDir: CARGO_TARGET_DIR,
+      conf,
+      localAppData: process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    })}`,
+    'utf8'
+  )
 
   // 上一次的产物占着输出路径 ⇒ `os error 32`（T-324 的成因之一）。
   // 不静默续跑：占着就是占着，让兄弟去关掉那个安装器窗口。
@@ -460,7 +507,6 @@ function buildNsisOnly() {
     }
   }
 
-  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
   const makensis = join(
     process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
     'tauri',

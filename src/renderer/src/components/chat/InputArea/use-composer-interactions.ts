@@ -2,6 +2,7 @@ import * as React from 'react'
 import type { FileAwareEditorHandle } from '../file-aware-editor-utils'
 import type { SelectedFileItem } from '@renderer/lib/select-file-editor'
 import { buildPastedBlockLabel, createPastedBlockTag } from '@renderer/lib/select-file-tags'
+import { writeLog } from '@renderer/lib/error-logger'
 
 type EditorSelection = { start: number; end: number }
 
@@ -112,6 +113,43 @@ export function useComposerInteractions({
     editorRef.current?.focus()
   }, [editorRef, setHighlightedFileId])
 
+  /**
+   * T-562：粘贴落地校验 —— 只在「没落地」时才动。
+   *
+   * `execCommand('insertHTML')` 返回 true 只代表命令被受理，不代表节点活到了下一帧：
+   * 这个编辑器是受控的，同一帧里布局 effect 会按 state 重绘（`replaceChildren`），
+   * 把刚插进去的节点整体抹掉。用户侧看到的就是「第一次 Ctrl+V 毫无反应，
+   * 必须再按一次」—— 第二次之所以成功，是因为那时 DOM 与 state 已经对齐。
+   *
+   * 所以在一帧之后回读 DOM：内容在，什么都不做，也不写日志；内容不在，
+   * 落一条 warn 留证据，并立刻改走受控替换把这段补上，用户不必再按一次。
+   *
+   * 判据取粘贴文本的头部片段而不是长度 —— 长度相等不代表内容对，头部命中则基本可以
+   * 认定插入生效。片段不足 4 个字符时放弃校验：短文本（比如单个字母）与已有内容
+   * 撞车的概率高于收益，误判成「已落地」的后果也就是维持现状。
+   */
+  const verifyPasteLanded = React.useCallback(
+    (plainText: string): void => {
+      const needle = plainText.trim().slice(0, 12)
+      if (needle.length < 4) return
+      window.requestAnimationFrame(() => {
+        const editor = editorRef.current
+        if (!editor) return
+        const snapshot = editor.getDocumentSnapshot()
+        if (JSON.stringify(snapshot).includes(needle)) return
+        const selection = editor.getSelectionOffsets()
+        void writeLog('warn', '[paste] Ctrl+V 插入未落地，已用受控替换补写', undefined, {
+          plainLength: plainText.length,
+          needle,
+          selection,
+          snapshotLen: snapshot.length
+        })
+        replaceSelectionWithText(plainText, selection)
+      })
+    },
+    [editorRef, replaceSelectionWithText]
+  )
+
   const handlePaste = React.useCallback((event: React.ClipboardEvent<HTMLDivElement>): void => {
     const imageFiles = getPastedImageFiles(event.clipboardData)
     if (imageFiles.length > 0) {
@@ -161,13 +199,16 @@ export function useComposerInteractions({
       // 不用 insertText：它把换行交给 Blink 拆成 <div> 块，解析器只补块后换行会吞掉换行，
       // 且选区未变更的连续 insertText 会被并入同一撤销组。
       const inserted = document.execCommand('insertHTML', false, clipboardTextToHtml(plainText))
-      if (inserted) return
+      if (inserted) {
+        verifyPasteLanded(plainText)
+        return
+      }
     } catch {
       // Fall through to the controlled editor replacement path.
     }
     const selection = editorRef.current?.getSelectionOffsets() ?? editorSelection
     replaceSelectionWithText(plainText, selection)
-  }, [addImages, editorRef, editorSelection, getPastedImageFiles, replaceSelectionWithText])
+  }, [addImages, editorRef, editorSelection, getPastedImageFiles, replaceSelectionWithText, verifyPasteLanded])
 
   const handleEditorSelectionChange = React.useCallback((selection: EditorSelection): void => {
     setEditorSelection((current) => current.start === selection.start && current.end === selection.end ? current : selection)

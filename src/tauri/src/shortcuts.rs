@@ -115,7 +115,12 @@ fn hook_ready(app: &AppHandle) -> bool {
             return false;
         }
 
-        let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+        // T-549：通道里除了动作 id 还带**按下时刻**。
+        //
+        // 不带它的话，「建窗期间按下的那几次」没法被认出来：它们在 `run_on_main_thread`
+        // 里排队，等 build 结束、`CREATING` 早就复位了才执行，照样把刚 show 出来的
+        // 窗口 toggle 掉。带上时刻，收端才能判断「这次按键发生在窗口出现之前」。
+        let (tx, rx) = std::sync::mpsc::channel::<(&'static str, u64)>();
         if !crate::shortcut_hook::install(tx) {
             return false;
         }
@@ -125,11 +130,11 @@ fn hook_ready(app: &AppHandle) -> bool {
         std::thread::Builder::new()
             .name("shortcut-dispatch".into())
             .spawn(move || {
-                for id in rx {
+                for (id, hit_ms) in rx {
                     let handle = handle.clone();
                     let inner = handle.clone();
                     // 主线程执行动作。投递失败（窗口已销毁）就忽略。
-                    let _ = handle.run_on_main_thread(move || dispatch(&inner, id));
+                    let _ = handle.run_on_main_thread(move || dispatch(&inner, id, hit_ms));
                 }
             })
             .ok();
@@ -139,7 +144,14 @@ fn hook_ready(app: &AppHandle) -> bool {
 }
 
 /// 执行一个快捷键动作。**在主线程调用**。
-fn dispatch(app: &AppHandle, id: &'static str) {
+///
+/// `hit_ms` 是按键**被钩子命中的时刻**（与 `launcher::window::now_ms` 同一基准）。
+/// 排队期间它不会变，所以能拿它和「窗口何时出现的」作比较。
+fn dispatch(app: &AppHandle, id: &'static str, hit_ms: u64) {
+    // T-549：与钩子里的「命中」那行配对，两者时间差就是投递到主线程的延迟。
+    if crate::shortcut_hook::diag_enabled() {
+        crate::log::log_from("shortcut", &format!("主线程开始执行 {id}"));
+    }
     match id {
         "clipboard" => {
             if let Err(error) = crate::clipboard_window::toggle(app) {
@@ -147,7 +159,7 @@ fn dispatch(app: &AppHandle, id: &'static str) {
             }
         }
         "main-window" => crate::tray::toggle_main_window(app),
-        "launcher" => crate::launcher::toggle_from_shortcut(app),
+        "launcher" => crate::launcher::toggle_from_shortcut_at(app, hit_ms),
         other => crate::log::log_from("shortcut", &format!("未知快捷键动作: {other}")),
     }
 }

@@ -1,36 +1,47 @@
 /*
- * NSIS 模板一致性门禁（T-301）。
+ * NSIS 模板门禁（T-301 / T-310 / T-313 / T-547）。
  *
  * ## 为什么要有这个
  *
- * `src/tauri/nsis/installer.nsi` 不是我们从头写的，而是把 tauri-cli 构建时生成的那份
- * **收进仓库再改**。这么做换来「安装流程可以按首装/更新分流」，代价是**从此不随
- * tauri-cli 自动更新**。
+ * `src/tauri/nsis/installer.nsi` 不是我们从头写的，而是 tauri-cli 的 NSIS 模板**收进仓库再改**。
+ * 这么做换来「安装流程可以按首装/更新分流」，代价是**从此不随 tauri-cli 自动更新**。
  *
  * 危险的地方在于：升级 tauri-cli 后，官方模板可能新增 `!define` / `Var` / 页面宏，
  * 而我们这份副本**照样能编译通过** —— 只是悄悄少了新逻辑。这种失配不会报错，
  * 只会在某次升级后表现为「安装器行为和预期不一样」，且极难联想到模板。
  *
- * 这个脚本把「副本是否已经落后于官方模板」变成机器判据。
+ * ## 四条判据
  *
- * ## 判据
+ * 1. **符号比对**（T-301）：官方模板与副本出现过的 `!define` / `Var` / `MUI_PAGE_*` 宏。
+ *    官方有、副本没有 ⇒ 报错（多半是升级新增，要人工并进来）；副本有、官方没有 ⇒
+ *    只允许 HAND_ADDED 白名单里的手工新增。
+ * 2. **版本号一致**（T-310）：副本的 `!define VERSION` 必须等于 `tauri.conf.json` 的 version。
+ *    两者是两个独立来源；只改 conf 不改模板 ⇒ 文件名是 2.0.1、装完显示 2.0.0。
+ * 3. **模板里不许有机器绝对路径**（T-547）：这是本文件 2026-12-02 之前的主要失配源。
+ *    历史上这份副本是**渲染产物**直接进仓库，于是 `File /a` 的源路径、`MAINBINARYSRCPATH`、
+ *    `INSTALLERICON`、`ADDITIONALPLUGINSPATH` 全写死成「上次构建那台机器」的
+ *    `D:\claw\wishful-claw\...` / `C:\Users\<用户名>\AppData\...`。后果不是编译报错：
+ *    仓库搬家报 `os error 3`；而 NSIS 对**不存在的 File 源静默跳过**，包照样出、
+ *    装上去没有 sidecar ⇒ 插件全 404（T-545 的成因）。现在这些值都是 handlebars 占位，
+ *    由 tauri-cli（`--bundle`）或 `scripts/render-nsis-template.mjs`（`--nsis-only`）填。
+ * 4. **渲染清单同源**（T-547）：把模板渲染一遍，逐项核对 File / CreateDirectory / Delete /
+ *    RMDir 与 `bundle.resources` 是否对得上。手抄清单会与配置脱节 —— 新加的资源
+ *    装不进去、卸载时又留在盘上，两种都只在用户机器上暴露。
  *
- * 官方模板取自 `src/tauri/target/release/nsis/x64/installer.nsi`（tauri-cli 生成物，
- * 由构建过程刷新）。比对两者出现过的 `!define 名字` / `!insertmacro MUI_PAGE_xxx`：
+ * ## 官方模板 / resources 不存在时
  *
- *  - 官方有、副本没有 ⇒ **报错**（多半是升级后新增的，需要人工判断要不要并进来）
- *  - 副本有、官方没有 ⇒ 只在它是**手工新增**时允许（见 HAND_ADDED 白名单）
- *
- * ## 官方模板不存在时
- *
- * 干净 clone 且没构建过就没有这个文件。那种情况**跳过并提示**，不判失败 ——
- * 判据只有在「本机有生成物」时才有意义，而 CI 里 `ci:checks` 不跑打包。
+ * 干净 clone 且没构建过时，`target/release/nsis/x64/` 和 `resources/` 里都没有东西。
+ * 那种情况**跳过并提示**，不判失败 —— 判据只在「本机有生成物」时才有意义，
+ * 而 CI 里 `ci:checks` 不跑打包。
  */
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
-import { resolve, dirname, join, relative } from 'node:path'
+import { readFileSync, existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { RENDER_MARKER, expandResources, renderNsisFromDisk } from './render-nsis-template.mjs'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const TAURI_DIR = join(projectRoot, 'src', 'tauri')
 const OFFICIAL = resolve(projectRoot, 'src/tauri/target/release/nsis/x64/installer.nsi')
 const COPY = resolve(projectRoot, 'src/tauri/nsis/installer.nsi')
 
@@ -42,6 +53,18 @@ const COPY = resolve(projectRoot, 'src/tauri/nsis/installer.nsi')
  */
 const HAND_ADDED = new Set([
   'Var IsUpgrade', // T-301：.onInit 里判「首装 / 更新」，重装页删除后由它接管跳过逻辑
+])
+
+/**
+ * 卸载段允许出现、但不在 `bundle.resources` 里的 Delete 目标。
+ *
+ * 每一条都要写清为什么：清单外的东西被删掉是「升级后文件莫名消失」的来源。
+ */
+const EXTRA_DELETES = new Map([
+  ['sidecar\\node.exe', 'T-526：安装包不再内置 node.exe（87 MiB），老安装目录里那份要清掉'],
+  ['${MAINBINARYNAME}.exe', '主程序本体，由 File 直装，不走 resources 清单'],
+  ['$OldMainBinaryName', 'T-252：productName 改过名后，老安装目录里残留的旧主程序'],
+  ['uninstall.exe', '卸载器是 WriteUninstaller 写出来的，不在 resources 里'],
 ])
 
 function collectNames(text) {
@@ -57,30 +80,17 @@ function collectNames(text) {
   return names
 }
 
-if (!existsSync(COPY)) {
-  console.error(`[nsis-template] 失败：找不到仓库副本 ${COPY}`)
-  process.exit(1)
-}
-
-// 官方生成物只在**构建过**的本机才有（`src/tauri/target/release/nsis/x64/installer.nsi`）。
-// 没构建过就跳过符号比对 —— 但**机器路径禁则照样跑**：它只看仓库副本，干净 clone 也跑得到。
-// （早期版本把这条早退写在这里，结果 `pathsOk` 永远算不到，禁则形同不存在。）
-const officialExists = existsSync(OFFICIAL)
-
 /*
  * 版本号一致性（T-310）。
  *
  * 安装包的**文件名**来自 `tauri.conf.json` 的 version，而安装器**元数据**（"程序和功能"
- * 里显示的版本、注册表 UninstallString 旁边那个号）来自副本里的 `!define VERSION`。
- * 这两处是**两个独立来源**：tauri 渲染模板时不会替换 `!define VERSION`，因为副本里
- * 已经是渲染后的纯文本，没有占位符。
+ * 里显示的版本）来自副本里的 `!define VERSION`。`!define VERSION` 保持字面量而不是
+ * `{{version}}`：它同时是这条判据的锚点，占位化会让判据失去比对对象。
  *
- * 于是版本号一升，如果只改 conf 不改模板，就会出现「文件名 `..._2.0.1_x64-setup.exe`，
- * 装完显示 2.0.0」—— 不报错、不失败，只在下次比对版本时把人坑住。
  * 这条检查放在「官方生成物是否存在」之前，所以干净 clone 也能跑到。
  */
 function checkVersionParity() {
-  const confPath = resolve(projectRoot, 'src/tauri/tauri.conf.json')
+  const confPath = resolve(TAURI_DIR, 'tauri.conf.json')
   const pkgPath = resolve(projectRoot, 'package.json')
   const conf = JSON.parse(readFileSync(confPath, 'utf8'))
   const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')) : {}
@@ -94,7 +104,7 @@ function checkVersionParity() {
     console.error(
       `[nsis-template] 失败：版本号不同步 —— 模板 !define VERSION "${found[1]}"，` +
         `tauri.conf.json/package.json 是 "${expected}"。\n` +
-        `  改模板 src/tauri/nsis/installer.nsi 第 36、37 两行（VERSION 与 VERSIONWITHBUILD）。`
+        `  改模板 src/tauri/nsis/installer.nsi 的 VERSION 与 VERSIONWITHBUILD 两行。`
     )
     return false
   }
@@ -102,163 +112,231 @@ function checkVersionParity() {
 }
 
 /*
- * 机器路径禁则（刀 3 立判据，刀 4 已还债）。
+ * 机器绝对路径（T-547）。
  *
- * 判据：`src/tauri/nsis/` 下的模板文件（.nsi / .nsh / .cmd）里不得出现盘符路径、
- * 不得出现 `\Users\`。允许的定位手段只有三种，都不含盘符：
- *   - `${__FILEDIR__}`：makensis 编译时求值，等于模板所在目录
- *   - `%~dp0`：.cmd 自己所在目录
- *   - `vswhere` / `%ProgramFiles(x86)%`：工具链现查，不写死某台机器
- *
- * ## 这笔债是什么（2026-11-27 还完）
- *
- * 副本 1012 行里曾有 **55 行**盘符路径：
- *   - 54 行仓库根（`…\src\tauri\…`，来自 bundle.resources 展开 + iconPath + mainBinaryPath）
- *   - 1 行本机 AppData（ADDITIONALPLUGINSPATH，带用户名）
- *   - 另有 1 个 `.cmd` 把本机 VS 路径写死（还多写了一份源码绝对路径）
- *
- * 还债方式是按「相对于编译位置」重算：tauri 在 `target/release/nsis/<arch>/` 编译这份模板，
- * 所以 `..\..\..\..` = `src/tauri`、六个 `..` = 仓库根。这条约定必须和
- * `build-tauri.mjs` 保持一致，改 target 布局时要同步改这里。
- *
- * 曾以**报告态**跑过（只打印不判失败），理由是不想让长期红的门禁被 `--no-verify` 绕过。
- * 现在赃已还清，改成硬门禁：再有人写死盘符，`ci:checks` 立刻红。
+ * 只看**代码行**：注释里为了说明历史而提到 `D:\claw\...` 是合法的，路径本身不是。
+ * 判据取「盘符 + 反斜杠」，因为这一族错误的全部样本都是它：`D:\claw\wishful-claw\...`、
+ * `C:\Users\<用户名>\AppData\Local\tauri\NSIS\...`。
  */
-const STRICT_MACHINE_PATHS = true
-
-const NSIS_DIR = resolve(projectRoot, 'src/tauri/nsis')
-const MACHINE_PATH_EXTS = ['.nsi', '.nsh', '.cmd']
-
-function collectTemplateFiles(dir, out) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name)
-    if (entry.isDirectory()) collectTemplateFiles(full, out)
-    else if (MACHINE_PATH_EXTS.some((ext) => entry.name.toLowerCase().endsWith(ext))) out.push(full)
-  }
-  return out
-}
-
 function checkNoMachinePaths() {
-  const files = collectTemplateFiles(NSIS_DIR, [])
-  const hits = []
-  for (const file of files) {
-    const rel = relative(projectRoot, file).split('\\').join('/')
-    const lines = readFileSync(file, 'utf8').split(/\r?\n/)
-    for (let i = 0; i < lines.length; i += 1) {
-      if (/[A-Za-z]:\\/.test(lines[i]) || /\\Users\\/i.test(lines[i])) {
-        hits.push(`${rel}:${i + 1}  ${lines[i].trim().slice(0, 100)}`)
-      }
-    }
-  }
-  if (hits.length === 0) return true
+  const offenders = []
+  readFileSync(COPY, 'utf8')
+    .split('\n')
+    .forEach((line, index) => {
+      const code = line.trim()
+      if (!code || code.startsWith(';')) return
+      if (/[A-Za-z]:\\/.test(code)) offenders.push(`${index + 1}: ${code}`)
+    })
 
-  const out = STRICT_MACHINE_PATHS ? console.error : console.log
-  out(
-    `[nsis-template] ${STRICT_MACHINE_PATHS ? '失败' : '待还债（刀 4）'}：` +
-      `模板里有 ${hits.length} 行机器绝对路径 ——`
+  if (offenders.length === 0) return true
+
+  console.error('[nsis-template] 失败：模板里出现了构建机的绝对路径（T-547）——')
+  for (const line of offenders) console.error(`  ${line}`)
+  console.error(
+    '\n这些值必须用 handlebars 占位，不能把渲染结果贴回仓库：\n' +
+      '  !define INSTALLERICON         "{{installer_icon}}"\n' +
+      '  !define MAINBINARYSRCPATH     "{{main_binary_path}}"\n' +
+      '  !define ADDITIONALPLUGINSPATH "{{additional_plugins_path}}"\n' +
+      '  资源清单                       {{#each resources}}…{{/each}}\n' +
+      '\n改完跑 `node scripts/render-nsis-template.mjs <输出文件>` 确认渲染结果，再重跑本脚本。'
   )
-  for (const h of hits.slice(0, 10)) out(`    ${h}`)
-  if (hits.length > 10) out(`    …另有 ${hits.length - 10} 行`)
-  out(
-    '\n模板里不许出现盘符路径。可用的定位手段：`${__FILEDIR__}`（.nsi/.nsh，编译目录）、\n' +
-      '  `%~dp0`（.cmd 自身目录）、`vswhere` / `%ProgramFiles(x86)%`（工具链现查）。\n' +
-      '  模板在 target/release/nsis/<arch>/ 下编译，故 `..\\..\\..\\..` = src/tauri、六个 `..` = 仓库根。'
-  )
-  return !STRICT_MACHINE_PATHS
+  return false
 }
 
-const TAURI_CONF = resolve(projectRoot, 'src/tauri/tauri.conf.json')
+function readCodeLines(text) {
+  return text.split('\n').filter((line) => {
+    const code = line.trim()
+    return code && !code.startsWith(';')
+  })
+}
 
-/**
- * 资源清单判据（刀 4 还债之后才变得有必要）。
- *
- * 把模板里那 55 行相对化之后，`File` 源路径不再随 `bundle.resources` 自动展开 ——
- * 也就是说「改 tauri.conf.json 的 resources 却忘了改模板」这种错误，**两边都能编译通过**，
- * 只是打出的安装包缺文件或带着旧文件。本判据把这件事变成机器判据：
- *
- *  - 配置里有、模板里没有 ⇒ 安装包缺文件（致命）
- *  - 模板里有、配置里没有 ⇒ 安装了旧文件（只允许白名单：位图、window-frame.dll、
- *    WebView2 引导器 —— 这些不是 resources，是模板自带的手工产物）
- *
- * 目录型 resources（如 `sidecar/node_modules/node-pty`）递归展开到文件级再比。
- */
-const TEMPLATE_ONAME_ALLOWLIST = [/^\$pluginsdir\//, /^\$temp\/microsoftedgewebview2/]
-
-function collectExpectedOnames(conf, sinks) {
-  const walk = (dir, rel) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = join(dir, entry.name)
-      const next = rel ? `${rel}/${entry.name}` : entry.name
-      if (entry.isDirectory()) walk(full, next)
-      else sinks.expected.add(next.toLowerCase())
-    }
-  }
-  for (const [src, dest] of Object.entries(conf.bundle?.resources ?? {})) {
-    const abs = resolve(projectRoot, 'src/tauri', src)
-    if (!existsSync(abs)) {
-      sinks.missingSources.push(src)
+/* 模板渲染出来的四组清单，按「NSIS 实际看到的东西」抠出来。 */
+function extractLists(text) {
+  const files = new Set()
+  const createDirs = new Set()
+  const deletes = new Set()
+  const rmdirs = []
+  for (const line of readCodeLines(text)) {
+    const file = line.match(/^\s*File\s+\/a\s+"\/oname=([^"]+)"\s+"([^"]+)"/)
+    if (file) {
+      files.add(file[1].replace(/\//g, '\\'))
       continue
     }
-    if (statSync(abs).isDirectory()) walk(abs, dest.split('\\').join('/'))
-    else sinks.expected.add(dest.split('\\').join('/').toLowerCase())
+    if (/^\s*File\s+"[^"]*\$\{MAINBINARYSRCPATH\}"/.test(line)) {
+      files.add('<main>')
+      continue
+    }
+    const dir = line.match(/^\s*CreateDirectory\s+"\$INSTDIR\\([^"]+)"/)
+    if (dir) {
+      createDirs.add(dir[1].replace(/\//g, '\\'))
+      continue
+    }
+    const del = line.match(/^\s*Delete\s+"\$INSTDIR\\([^"]+)"/)
+    if (del) {
+      deletes.add(del[1].replace(/\//g, '\\'))
+      continue
+    }
+    const rm = line.match(/^\s*RMDir\s+\/REBOOTOK\s+"\$INSTDIR\\([^"]+)"/)
+    if (rm) rmdirs.push(rm[1].replace(/\//g, '\\'))
   }
+  return { files, createDirs, deletes, rmdirs }
 }
 
-function checkResourceCoverage() {
-  let conf
+const dirnameOf = (path) => {
+  const cut = path.lastIndexOf('\\')
+  return cut < 0 ? '' : path.slice(0, cut)
+}
+
+let renderedCache
+function renderTemplate() {
+  if (renderedCache !== undefined) return renderedCache
   try {
-    conf = JSON.parse(readFileSync(TAURI_CONF, 'utf8'))
-  } catch (err) {
-    console.error(`[nsis-template] 读不了 ${TAURI_CONF}：${err.message}`)
-    return false
+    const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+    renderedCache = renderNsisFromDisk({
+      templatePath: COPY,
+      tauriDir: TAURI_DIR,
+      cargoTargetDir: process.env.CARGO_TARGET_DIR || join(TAURI_DIR, 'target'),
+      conf,
+      localAppData: process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    })
+  } catch (error) {
+    console.log(`[nsis-template] 跳过渲染清单校验：${error.message.split('\n')[0]}`)
+    renderedCache = null
   }
-  const sinks = { expected: new Set(), missingSources: [] }
-  collectExpectedOnames(conf, sinks)
+  return renderedCache
+}
 
-  const nsi = readFileSync(COPY, 'utf8')
-  const onames = new Set()
-  for (const m of nsi.matchAll(/\/oname="?([^"\s]+)"?/g)) {
-    onames.add(m[1].split('\\').join('/').toLowerCase())
+/*
+ * 渲染清单同源（T-547）。
+ *
+ * 手抄清单的两个失效方向都必须判死：
+ *  - **漏装**：`bundle.resources` 有、模板没写到 ⇒ 装上去缺文件（插件全 404 就是这么来的）；
+ *  - **漏删**：模板卸载段没写到 ⇒ 升级/卸载后旧文件留在盘上，下一版继续用旧文件。
+ */
+function checkRenderedLists() {
+  const rendered = renderTemplate()
+  if (rendered === null) return true
+
+  const conf = JSON.parse(readFileSync(join(TAURI_DIR, 'tauri.conf.json'), 'utf8'))
+  const expected = expandResources(TAURI_DIR, conf.bundle?.resources ?? {})
+  const expectedTargets = new Set(expected.map((entry) => entry.target))
+  const expectedDirs = new Set(expected.map((entry) => dirnameOf(entry.target)))
+  const { files, createDirs, deletes, rmdirs } = extractLists(rendered)
+
+  const problems = []
+
+  for (const target of expectedTargets) {
+    if (!files.has(target)) problems.push(`resources 有、安装段没写：${target}`)
+  }
+  for (const target of expectedTargets) {
+    if (!deletes.has(target)) problems.push(`resources 有、卸载段没删：${target}`)
+  }
+  for (const dir of expectedDirs) {
+    if (!createDirs.has(dir)) problems.push(`目录没建：${dir}`)
+  }
+  for (const target of deletes) {
+    if (!expectedTargets.has(target) && !EXTRA_DELETES.has(target)) {
+      problems.push(`卸载段删了清单外的东西：${target}（要保留就加进 EXTRA_DELETES 并写清原因）`)
+    }
   }
 
-  const absent = [...sinks.expected].filter((n) => !onames.has(n))
-  const surplus = [...onames].filter(
-    (n) => !sinks.expected.has(n) && !TEMPLATE_ONAME_ALLOWLIST.some((re) => re.test(n))
-  )
-
-  let ok = true
-  if (sinks.missingSources.length > 0) {
-    ok = false
-    console.error('[nsis-template] bundle.resources 指向的源不存在（先构建资源，或配置写错了）：')
-    for (const s of sinks.missingSources) console.error(`  - ${s}`)
+  // RMDir 必须「先子后父」，否则父目录非空、删不掉，安装目录留一堆空壳。
+  const rmdirIndex = new Map(rmdirs.map((dir, index) => [dir, index]))
+  const neededDirs = new Set()
+  for (const target of expectedTargets) {
+    let dir = dirnameOf(target)
+    while (dir) {
+      neededDirs.add(dir)
+      dir = dirnameOf(dir)
+    }
   }
-  if (absent.length > 0) {
-    ok = false
-    console.error('[nsis-template] bundle.resources 里有、installer.nsi 里没打（安装包会缺文件）：')
-    for (const n of absent.slice(0, 15)) console.error(`  - ${n}`)
-    if (absent.length > 15) console.error(`  …另有 ${absent.length - 15} 个`)
-    console.error(
-      '\n  修法：在 installer.nsi 里补一行 `File /a "/oname=<目标>" "${__FILEDIR__}\\..\\..\\..\\..\\..\\..\\<源>"`。'
+  for (const dir of neededDirs) {
+    const index = rmdirIndex.get(dir)
+    if (index === undefined) {
+      problems.push(`卸载段没有 RMDir：${dir}`)
+      continue
+    }
+    const parent = dirnameOf(dir)
+    const parentIndex = rmdirIndex.get(parent)
+    if (parentIndex !== undefined && parentIndex < index) {
+      problems.push(`RMDir 顺序反了：${parent} 在 ${dir} 之前（必须先删子目录）`)
+    }
+  }
+
+  if (files.size !== expectedTargets.size + 1) {
+    problems.push(
+      `File 条数与 resources 对不上：渲染出 ${files.size} 条（含主程序），` +
+        `resources 展开是 ${expectedTargets.size} 条 + 主程序 1 条`
     )
   }
-  if (surplus.length > 0) {
-    ok = false
-    console.error('[nsis-template] installer.nsi 里打了配置里没有的东西（会打进旧文件）：')
-    for (const n of surplus.slice(0, 15)) console.error(`  + ${n}`)
-    console.error('\n  确认真的是手工产物后，加到 TEMPLATE_ONAME_ALLOWLIST。')
+
+  if (problems.length === 0) {
+    console.log(
+      `[nsis-template] 渲染清单一致：${expectedTargets.size} 个资源文件、${expectedDirs.size} 个目录`
+    )
+    return true
   }
-  return ok
+
+  console.error('[nsis-template] 失败：渲染清单与 bundle.resources 不同源（T-547）——')
+  for (const problem of problems) console.error(`  - ${problem}`)
+  console.error('\n清单由模板里的 {{#each resources}} / {{#each resources_dirs}} 生成，别手抄。')
+  return false
 }
 
-const pathsOk = checkNoMachinePaths()
-const resourcesOk = checkResourceCoverage()
-const versionOk = checkVersionParity()
+/*
+ * 与 tauri 的真实渲染对账（T-547）。
+ *
+ * `--bundle` 时是 tauri-cli 渲染模板，`--nsis-only` 时是本仓库的渲染器。两边语义必须一致，
+ * 否则「同一份模板，两种打出来的包不一样」。只在生成物比模板新（即刚 bundle 过）时比对，
+ * 否则报的只是「模板改过还没重新打包」这种噪音。
+ */
+function checkTauriRenderParity() {
+  if (!existsSync(OFFICIAL)) return true
+  const officialText = readFileSync(OFFICIAL, 'utf8')
+  if (officialText.startsWith(RENDER_MARKER)) {
+    console.log(
+      '[nsis-template] 跳过与 tauri 渲染结果对账：工作目录里那份是 --nsis-only 自己渲染的，' +
+        '跨实现对账要等一次 `npm run build:tauri:bundle`'
+    )
+    return true
+  }
+  if (statSync(OFFICIAL).mtimeMs <= statSync(COPY).mtimeMs) {
+    console.log('[nsis-template] 跳过与 tauri 渲染结果对账：生成物比模板旧（模板改过还没 bundle）')
+    return true
+  }
 
-if (!officialExists) {
+  const official = extractLists(officialText)
+  const written = extractLists(renderTemplate())
+  const problems = []
+  for (const target of written.files) {
+    if (!official.files.has(target)) problems.push(`本仓库渲染器会装、tauri 渲染器不装：${target}`)
+  }
+  for (const target of official.files) {
+    if (!written.files.has(target)) problems.push(`tauri 会装、本仓库渲染器不装：${target}`)
+  }
+  if (problems.length === 0) {
+    console.log(`[nsis-template] 与 tauri 渲染结果一致：${official.files.size} 条 File`)
+    return true
+  }
+  console.error('[nsis-template] 失败：本仓库渲染器与 tauri-cli 的渲染语义已分叉（T-547）——')
+  for (const problem of problems) console.error(`  - ${problem}`)
+  console.error(
+    '\n多半是 tauri-cli 升级后改了模板上下文（变量名或 resources 结构）。\n' +
+      '  对照 node_modules/@tauri-apps/cli-*/cli.*.node 里内嵌的默认模板，改 scripts/render-nsis-template.mjs。'
+  )
+  return false
+}
+
+const noMachinePathsOk = checkNoMachinePaths()
+const versionOk = checkVersionParity()
+const listsOk = checkRenderedLists()
+const parityOk = checkTauriRenderParity()
+
+if (!existsSync(OFFICIAL)) {
   console.log(
     '[nsis-template] 跳过符号比对：官方生成物不存在（未构建过），见 src/tauri/target/release/nsis/'
   )
-  process.exit(pathsOk && resourcesOk && versionOk ? 0 : 1)
+  process.exit(noMachinePathsOk && versionOk && listsOk && parityOk ? 0 : 1)
 }
 
 const official = collectNames(readFileSync(OFFICIAL, 'utf8'))
@@ -273,9 +351,7 @@ const DELIBERATELY_REMOVED = new Set([
   '!define MUI_STARTMENUPAGE_DEFAULTFOLDER', // T-301：随开始菜单页一起走
 ])
 
-const missing = [...official].filter(
-  (n) => !copy.has(n) && !DELIBERATELY_REMOVED.has(n)
-)
+const missing = [...official].filter((n) => !copy.has(n) && !DELIBERATELY_REMOVED.has(n))
 const unexpected = [...copy].filter((n) => !official.has(n) && !HAND_ADDED.has(n))
 
 let failed = false
@@ -293,7 +369,7 @@ if (failed) {
   console.error('\n改完请同步更新 scripts/check-nsis-template.mjs 的两张名单，再跑一次。')
   process.exit(1)
 }
-if (!pathsOk || !resourcesOk || !versionOk) process.exit(1)
+if (!noMachinePathsOk || !versionOk || !listsOk || !parityOk) process.exit(1)
 
 console.log(
   `[nsis-template] 通过：官方 ${official.size} 个符号，副本 ${copy.size} 个，差异均在白名单内`

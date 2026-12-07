@@ -167,24 +167,15 @@ export function ChannelCollapsible({
   // Check if channel has been configured with required credentials
   const isConfigured = (() => {
     // T-167：同一条脏记录也可能没有 config，`cfg.appId` 会抛在 `in`/读取上。
+    // T-602：只剩微信 / QQ / 飞书三个渠道，其余五个已整体下线。
     const cfg = (channel.config ?? {}) as Record<string, string>
     switch (channel.type) {
       case 'feishu-bot':
         return !!(cfg.appId && cfg.appSecret)
-      case 'dingtalk-bot':
-        return !!(cfg.appKey && cfg.appSecret)
-      case 'wecom-bot':
-        return !!(cfg.corpId && cfg.secret && cfg.agentId)
       case 'qq-bot':
         return !!(cfg.appId && cfg.clientSecret)
       case 'weixin-official':
         return !!cfg.token
-      case 'telegram-bot':
-        return !!cfg.botToken
-      case 'discord-bot':
-        return !!cfg.botToken
-      case 'whatsapp-bot':
-        return !!(cfg.phoneNumberId && cfg.accessToken)
       default:
         return false
     }

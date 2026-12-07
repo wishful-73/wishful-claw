@@ -42,6 +42,10 @@
     <InternalsVisibleTo Include="WishfulClaw.SessionEvictionRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.ProtocolLeakRegressionTests" />
     <InternalsVisibleTo Include="WishfulClaw.SshConnectionMetaRegressionTests" />
+    <InternalsVisibleTo Include="WishfulClaw.ImageVisionMemoryAotRegressionTests" />
+    <!-- T-569：`terminal:list` 的回执形状。这个缺陷不抛异常、不改状态，只让工具静默变空，
+         只能靠直接喂两种形状的断言拦住（2026-12-03 老大实测到「Failed to list terminals」）。 -->
+    <InternalsVisibleTo Include="WishfulClaw.TerminalPtyRegistryRegressionTests" />
   </ItemGroup>
 
 </Project>

@@ -7,14 +7,7 @@
 
 import type { ChannelProviderDescriptor } from './channel-types'
 
-/** Optional WS relay URL — only for platforms without native WS support */
-const wsRelayField = {
-  key: 'wsUrl',
-  label: 'channel.wsUrl',
-  type: 'text' as const,
-  required: false,
-  placeholder: 'wss://your-relay-server/ws'
-}
+// T-602 之后只留三个渠道，`wsRelayField`（给「没有原生 WS 的平台」用的中继地址）随之无人使用，已删。
 
 const COMMON_PLUGIN_TOOLS = [
   'ChannelSendImage',
@@ -147,119 +140,7 @@ export const CHANNEL_PROVIDERS: ChannelProviderDescriptor[] = [
       }
     ]
   },
-  {
-    type: 'dingtalk-bot',
-    displayName: '钉钉',
-    description: 'channel.provider.dingtalk.desc',
-    icon: 'dingtalk',
-    builtin: true,
-    tools: COMMON_PLUGIN_TOOLS,
-    configSchema: [
-      {
-        key: 'appKey',
-        label: 'channel.dingtalk.appKey',
-        type: 'text',
-        required: true
-      },
-      {
-        key: 'appSecret',
-        label: 'channel.dingtalk.appSecret',
-        type: 'secret',
-        required: true
-      },
-      {
-        key: 'cardTemplateId',
-        label: 'channel.dingtalk.cardTemplateId',
-        type: 'text',
-        required: false,
-        placeholder: 'channel.dingtalk.cardTemplateIdPlaceholder'
-      }
-    ]
-  },
-  {
-    type: 'wecom-bot',
-    displayName: '企业微信',
-    description: 'channel.provider.wecom.desc',
-    icon: 'wecom',
-    builtin: true,
-    tools: COMMON_PLUGIN_TOOLS,
-    configSchema: [
-      {
-        key: 'corpId',
-        label: 'channel.wecom.corpId',
-        type: 'text',
-        required: true
-      },
-      {
-        key: 'secret',
-        label: 'channel.wecom.secret',
-        type: 'secret',
-        required: true
-      },
-      {
-        key: 'agentId',
-        label: 'channel.wecom.agentId',
-        type: 'text',
-        required: true
-      },
-      wsRelayField
-    ]
-  },
-  // ── International ──
-  {
-    type: 'telegram-bot',
-    displayName: 'Telegram',
-    description: 'channel.provider.telegram.desc',
-    icon: 'telegram',
-    builtin: true,
-    tools: COMMON_PLUGIN_TOOLS,
-    configSchema: [
-      {
-        key: 'botToken',
-        label: 'channel.telegram.botToken',
-        type: 'secret',
-        required: true
-      },
-      wsRelayField
-    ]
-  },
-  {
-    type: 'discord-bot',
-    displayName: 'Discord',
-    description: 'channel.provider.discord.desc',
-    icon: 'discord',
-    builtin: true,
-    tools: COMMON_PLUGIN_TOOLS,
-    configSchema: [
-      {
-        key: 'botToken',
-        label: 'channel.discord.botToken',
-        type: 'secret',
-        required: true
-      }
-    ]
-  },
-  {
-    type: 'whatsapp-bot',
-    displayName: 'WhatsApp',
-    description: 'channel.provider.whatsapp.desc',
-    icon: 'whatsapp',
-    builtin: true,
-    tools: COMMON_PLUGIN_TOOLS,
-    configSchema: [
-      {
-        key: 'phoneNumberId',
-        label: 'channel.whatsapp.phoneNumberId',
-        type: 'text',
-        required: true
-      },
-      {
-        key: 'accessToken',
-        label: 'channel.whatsapp.accessToken',
-        type: 'secret',
-        required: true
-      },
-      wsRelayField
-    ]
-  }
 ]
+
+// T-602：钉钉 / 企业微信 / Telegram / Discord / WhatsApp 已整体下线（连 provider 实现一起删），
+// 只保留微信、QQ、飞书。壳侧 `src/tauri/src/channel/providers.rs` 是同一份元数据的副本，必须同步。

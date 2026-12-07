@@ -36,11 +36,11 @@ function flush(): Promise<void> {
 async function main(): Promise<void> {
   // ── Verdict parsing ──
 
-  for (const word of ['同意', '批准', '允许', '是', 'yes', 'Y', 'ok', 'OK', '1', ' 同意 ']) {
+  for (const word of ['同意', '批准', '允许', '是', 'yes', 'Y', 'ok', 'OK', '1', ' 同意 ', '同意。', '同意！']) {
     eq(parseShellApprovalVerdict(word), true, `"${word}" reads as approval`)
   }
 
-  for (const word of ['拒绝', '取消', '否', 'no', 'N', '0', ' 拒绝 ']) {
+  for (const word of ['拒绝', '取消', '否', 'no', 'N', '0', ' 拒绝 ', '拒绝。']) {
     eq(parseShellApprovalVerdict(word), false, `"${word}" reads as rejection`)
   }
 

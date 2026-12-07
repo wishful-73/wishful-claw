@@ -79,14 +79,16 @@ public static partial class ToolCallProcessor
         // Channel sessions cannot complete a remote approval dialog. The
         // channel file/image tools are therefore explicitly non-interactive
         // for those runs, while desktop sessions retain their normal policy.
-        if (IsChannelSession(state.Parameters) && IsChannelFileTool(toolCall.Name))
+        if (AgentRunContextPolicy.IsChannelSession(state.Parameters) && IsChannelFileTool(toolCall.Name))
         {
             return false;
         }
 
         // Shell from a channel is the one approval the user can switch off globally:
         // the tool stays visible and callable, only the confirmation step disappears.
-        if (IsChannelShellApprovalWaived(toolCall.Name, IsChannelSession(state.Parameters)))
+        // T-594 §2.3：渠道判据只认一个源 —— 两套判据（一套认布尔、一套还认 sessionMode）
+        // 的代价是换一条入口就有一边失效，T-544 / T-580 已经吃过两次。
+        if (IsChannelShellApprovalWaived(toolCall.Name, AgentRunContextPolicy.IsChannelSession(state.Parameters)))
         {
             return false;
         }
@@ -119,9 +121,6 @@ public static partial class ToolCallProcessor
     {
         return DefaultModeApprovalTools.Contains(toolName);
     }
-
-    private static bool IsChannelSession(JsonElement parameters) =>
-        JsonHelpers.GetBool(parameters, "channelSession", false);
 
     private static bool IsChannelFileTool(string toolName) =>
         toolName is "ChannelSendImage" or "ChannelSendFile" or

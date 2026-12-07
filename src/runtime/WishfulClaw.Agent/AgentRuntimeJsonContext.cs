@@ -40,6 +40,7 @@ namespace WishfulClaw.Agent;
 [JsonSerializable(typeof(AgentRuntimeStopResult))]
 [JsonSerializable(typeof(AgentRuntimeAppendMessagesResult))]
 [JsonSerializable(typeof(AgentRuntimeDrainResult))]
+    [JsonSerializable(typeof(AgentRuntimeUpdatePermissionResult))]
 [JsonSerializable(typeof(ClearSessionResult))]
 [JsonSerializable(typeof(ProviderTestResult))]
 [JsonSerializable(typeof(ProviderTestModelsResult))]

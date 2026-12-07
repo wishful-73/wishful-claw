@@ -36,6 +36,7 @@ import { bindBridge } from './native-worker-shim.mjs'
 // 顺序有意义：`./runtime/context.mjs` 在导入期把 `console.log` 改道 stderr，
 // 必须早于任何会打日志的模块被求值。
 import './runtime/context.mjs'
+import { autoStartChannels } from './runtime/context.mjs'
 import { runtimeHandlers } from './runtime/registrations.mjs'
 
 // ── 启动 ───────────────────────────────────────────────────
@@ -58,3 +59,11 @@ try {
   process.stderr.write(`sidecar 启动失败: ${error?.stack ?? error}\n`)
   process.exit(1)
 }
+
+// ── 启动时自动连接已启用的渠道（T-601）────────────────
+//
+// 必须在 `startBridge()` **之后**：自启要发 `channel/settings-read` 反向请求，
+// 桥没挂上时只能报「未绑定」。不 await：自启失败再常见不过（凭据过期、网络不通），
+// 它不该拖住 sidecar 启动，更不该把进程带下去 —— 单条失败在 `autoStartChannels`
+// 里各自落 stderr。
+void autoStartChannels()

@@ -17,6 +17,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using WishfulClaw.Contracts;
@@ -278,6 +279,104 @@ public static partial class AgentRuntimeTools
         var count = state.EnqueueMessages(parameters);
         WorkerLog.Debug($"agent run append messages runId={runId} count={count}");
         return WorkerResponse.Json(new AgentRuntimeAppendMessagesResult(count > 0, runId, count), AgentRuntimeJsonContext.Default.AgentRuntimeAppendMessagesResult);
+    }
+
+    /// <summary>
+    /// T-595：把权限档推给**正在跑的那一轮**。
+    ///
+    /// run 的参数是 <c>agent/run</c> 时整份克隆的快照，跑起来之后没人再看库，所以用户在
+    /// 输入框切 YOLO 只改了内存和数据库，这一轮完全不知道。这个接口就是那条缺失的通路。
+    ///
+    /// 生效粒度：<c>ToolCallProcessor</c> 是**每批**工具调用读一次 <c>permissionMode</c>，
+    /// 所以准确定义是「下一批工具调用开始前生效」；同一批里已经起跑的多个工具不半路改判。
+    /// </summary>
+    public static WorkerResponse UpdatePermission(JsonElement parameters)
+    {
+        var mode = JsonHelpers.GetString(parameters, "permissionMode")?.Trim();
+        var normalized = string.Equals(mode, "fullAccess", StringComparison.OrdinalIgnoreCase) ? "fullAccess"
+            : string.Equals(mode, "default", StringComparison.OrdinalIgnoreCase) ? "default"
+            : null;
+        if (normalized is null)
+        {
+            return WorkerResponse.Error($"Unknown permissionMode: {mode ?? "(null)"}");
+        }
+
+        var runId = JsonHelpers.GetString(parameters, "runId")?.Trim();
+        var sessionId = JsonHelpers.GetString(parameters, "sessionId")?.Trim();
+
+        var updated = 0;
+        if (!string.IsNullOrEmpty(runId))
+        {
+            if (ActiveRuns.TryGetValue(runId, out var state))
+            {
+                ApplyPermissionMode(state, normalized);
+                updated = 1;
+            }
+        }
+        else if (!string.IsNullOrEmpty(sessionId))
+        {
+            foreach (var kvp in ActiveRuns)
+            {
+                if (!string.Equals(kvp.Value.SessionId, sessionId, StringComparison.Ordinal)) continue;
+                ApplyPermissionMode(kvp.Value, normalized);
+                updated++;
+            }
+        }
+        else
+        {
+            return WorkerResponse.Error("agent/update-permission requires runId or sessionId");
+        }
+
+        WorkerLog.Info($"agent permission mode updated mode={normalized} sessionId={sessionId} runId={runId} updatedRuns={updated}");
+        return WorkerResponse.Json(
+            new AgentRuntimeUpdatePermissionResult(true, updated, normalized),
+            AgentRuntimeJsonContext.Default.AgentRuntimeUpdatePermissionResult);
+    }
+
+    private static void ApplyPermissionMode(AgentRuntimeRunState state, string mode)
+    {
+        state.ReplaceParameters(WithPermissionMode(state.Parameters, mode));
+        // 切到 YOLO 时，已经挂在审批上的那一条也要立刻放行（T-595 §六 定案）：
+        // 只更新参数的话，用户切完还得眼睁睁看着弹窗等 300 秒超时。
+        if (string.Equals(mode, "fullAccess", StringComparison.Ordinal))
+        {
+            state.GrantApprovalBypass();
+        }
+    }
+
+    /// <summary>
+    /// 复制一份 run 参数，只把 <c>permissionMode</c> 换掉，其余键原样保留 ——
+    /// 直接 new 一份精简对象会让 cwd / projectId / 模型配置这些全部丢失。
+    /// </summary>
+    private static JsonElement WithPermissionMode(JsonElement parameters, string mode)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            var replaced = false;
+            if (parameters.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in parameters.EnumerateObject())
+                {
+                    if (string.Equals(property.Name, "permissionMode", StringComparison.Ordinal))
+                    {
+                        writer.WriteString("permissionMode", mode);
+                        replaced = true;
+                        continue;
+                    }
+                    property.WriteTo(writer);
+                }
+            }
+            if (!replaced)
+            {
+                writer.WriteString("permissionMode", mode);
+            }
+            writer.WriteEndObject();
+        }
+
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
     }
 
 

@@ -89,3 +89,27 @@
         ]);
         assert_eq!(merge_tool_input(&bad), bad);
     }
+
+    /// 回归闸：等人点的请求必须比「人的上限」等得久（T-603 §3.2）。
+    ///
+    /// 判据错的后果只在真机上暴露：人 150 秒后才回「同意」，壳早就撒单回了「渲染端超时未回执」，
+    /// 而渠道那头收不到任何解释 —— 表现就是「回了同意也没用」。
+    /// 反向的错（所有 method 都 330 s）也不好：浏览器/MCP 卡住时要多等 3 分钟才能失败。
+    #[test]
+    fn interaction_methods_wait_longer_than_human_wait_limit() {
+        // Worker `ToolCallTimeout.HumanWaitLimit` = 300 s，壳必须比它晚
+        assert!(INTERACTION_TIMEOUT > Duration::from_secs(300));
+
+        for method in INTERACTION_METHODS {
+            assert_eq!(response_timeout(method), INTERACTION_TIMEOUT, "{method} 应等人");
+        }
+
+        // 不该等人的 request 仍然 150 s
+        assert_eq!(response_timeout("browser/tool-request"), RESPONSE_TIMEOUT);
+        assert_eq!(response_timeout("mcp:capability-list"), RESPONSE_TIMEOUT);
+
+        // 每个「等人」的 method 都必须是已知的渲染端 method，否则这条超时设了也无人处理
+        for method in INTERACTION_METHODS {
+            assert!(is_renderer_method(method), "{method} 不在 RENDERER_METHODS 里");
+        }
+    }

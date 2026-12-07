@@ -62,6 +62,39 @@ const RENDERER_TOOL_REQUEST_EVENT: &str = "sidecar:renderer-tool-request:msgpack
 /// 真超时了也要回执 —— 不回执 worker 就永久挂住，那是比「工具失败」严重得多的事故。
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(150);
 
+/// 「等人点」类请求的上限。
+///
+/// T-603 §3.2：上限不是随便定的 —— Worker 那边等人就是 `ToolCallTimeout.HumanWaitLimit` = 300 s，
+/// 渠道文本审批（`SHELL_APPROVAL_TIMEOUT_MS`）也是 300 s。壳这侧 150 s 就撤单，
+/// 于是「人 150 秒后才回同意」100% 失败，而且用户看不到任何解释。
+/// 330 s = 300 s 上限 + 30 s 余量，保证渲染端 300 s 给出的结论能先到。
+const INTERACTION_TIMEOUT: Duration = Duration::from_secs(330);
+
+/// 等人回复的 method。其余 method 不该等人，继续用 150 s。
+///
+/// 加新的「弹窗/卡片/渠道文本审批」类 method 时，这里和渲染端 handler 一起加。
+const INTERACTION_METHODS: &[&str] = &[
+    // 向用户提问（交互卡片，也在渠道里走文本）
+    "ask-user/request",
+    // 计划评审
+    "plan/review-request",
+    // 目标执行前的确认卡
+    "goal/confirm-request",
+    // 子 agent / 主循环工具审批（渠道会话走文本审批，等 300 s）
+    "sub-agent:approve-tool",
+    // 申请临时关闭沙箱（S-207）
+    "sandbox/elevation-request",
+];
+
+/// 这个 method 该等多久。
+fn response_timeout(method: &str) -> Duration {
+    if INTERACTION_METHODS.contains(&method) {
+        INTERACTION_TIMEOUT
+    } else {
+        RESPONSE_TIMEOUT
+    }
+}
+
 /// 回执发给 worker 时的超时。照抄 Electron `sendReverseResponse` 的 30s。
 const RESPONSE_SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -722,8 +755,9 @@ fn route_to_renderer(
     // 或者这个 method 它根本没接。壳这一侧必须独立兜住，否则 worker 那一句
     // `await` 就是无期徒刑。
     let handle = app.clone();
+    let timeout = response_timeout(method);
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(RESPONSE_TIMEOUT).await;
+        tokio::time::sleep(timeout).await;
         let Some(state) = handle.try_state::<AppState>() else {
             return;
         };

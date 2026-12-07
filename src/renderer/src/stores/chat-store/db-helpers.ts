@@ -224,11 +224,20 @@ function persistNormalizedSessionContext(row: SessionRow, session: Session): voi
 
 function rowToSession(row: SessionRow): Session {
   const settings = useSettingsStore.getState()
+  // T-594 §2.6：渠道会话固定 fullAccess（S-59 定案，且定案里明确「不给开关」）。
+  //
+  // 这一列被历史迁移写成 'default' 的会话，读回来强制归一成 fullAccess，紧接着
+  // persistNormalizedSessionContext 会把归一结果写回库 —— 等于一次自动补写，
+  // 不需要额外的迁移表，也不会每次启动覆盖用户的选择（渠道会话本来就不允许选）。
+  // 渠道那头没有桌面弹窗，档位掉到 default 就是每个写工具都挂到超时。
+  const isChannelSessionRow = Boolean(row.pluginId || row.externalChatId)
   const context = normalizeSessionContext(
     {
       scope: row.scope as Session['scope'] | null,
       collaborationMode: row.collaborationMode as Session['collaborationMode'] | null,
-      permissionMode: row.permissionMode as Session['permissionMode'] | null,
+      permissionMode: isChannelSessionRow
+        ? 'fullAccess'
+        : (row.permissionMode as Session['permissionMode'] | null),
       contextCapTokens: row.contextCapTokens,
       contextCapModelId: row.contextCapModelId,
       compressionThreshold: row.compressionThreshold,

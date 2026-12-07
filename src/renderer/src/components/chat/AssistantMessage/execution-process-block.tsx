@@ -162,13 +162,25 @@ export function ExecutionProcessBlock({
         onClick={handleToggle}
         aria-expanded={expanded}
         className={cn(
-          'group flex items-center gap-1.5 rounded-md py-0.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground',
-          // 外层滚动容器就在上一层，sticky 参照它；背景必须不透明，否则内容会从字缝里穿过去。
-          stickyHeader && 'sticky top-0 z-10 -mx-2 bg-background px-2'
+          // T-598：标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
+          // 字号比条目小一档（text-xs vs text-sm），颜色再压一层（-foreground/80）。
+          'group flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground',
+          // 外层滚动容器就在上一层，sticky 参照它；背景必须能挡住内容，否则会从字缝里穿过去。
+          // T-598：原来是不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，
+          // 与 `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
+          //
+          // T-598 续（老大 2026-12-07 14:50「右边有圆角左边没有」）：原来还有 `-mx-2`，
+          // 把这块横向推出滚动容器内容区 8px。`overflow-y-auto` 会顺带把 `overflow-x` 算成 auto，
+          // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
+          // 看上去就像只切了一边。现在去掉 `-mx-2`：盒子贴在滚动容器左右边界上（内容区本来就没有
+          // 横向 padding，宽度没变小），文字位置不动（仍靠 `px-2` 的 8px 缩进），两边圆角一致。
+          stickyHeader && 'sticky top-0 z-10 bg-background/85 px-2 backdrop-blur-sm'
         )}
       >
         {displayText && (
-          <span className="shrink-0">{displayText}</span>
+          // T-598：极简档这个标题装的是「正在执行 Shell 命令: <整条命令>」，
+          // 原来 `shrink-0` 让它整条铺开，箭头被挤到远右端。改成单行省略。
+          <span className="min-w-0 truncate">{displayText}</span>
         )}
         <ChevronDown
           className={cn(

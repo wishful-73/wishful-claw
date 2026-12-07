@@ -19,17 +19,12 @@ export function channelAccountLabel(channel: ChannelLike): string | null {
   const cfg = channel.config ?? {}
   const pick = (value: string | undefined): string | null => value?.trim() || null
 
+  // T-602：只剩微信 / QQ / 飞书三个渠道。
   switch (channel.type) {
     case 'feishu-bot':
       return pick(cfg.appId)
-    case 'dingtalk-bot':
-      return pick(cfg.appKey)
-    case 'wecom-bot':
-      return pick(cfg.corpId)
     case 'qq-bot':
       return pick(cfg.appId)
-    case 'whatsapp-bot':
-      return pick(cfg.phoneNumberId)
     case 'weixin-official':
       return pick(cfg.accountId)
     default:

@@ -5868,7 +5868,7 @@ dependencies = [
 
 [[package]]
 name = "wishful-work"
-version = "2.0.15"
+version = "2.0.16"
 dependencies = [
  "arboard",
  "base64 0.22.1",

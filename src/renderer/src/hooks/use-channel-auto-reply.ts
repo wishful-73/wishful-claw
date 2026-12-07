@@ -58,6 +58,8 @@ interface SessionTaskPayload {
   workingFolder?: string
   sshConnectionId?: string | null
   channelTaskId?: string
+  /** T-603：这句只是审批回执（host 判定为审批用词且该会话正在跑），不许当新指令起 run。 */
+  approvalReply?: boolean
 }
 
 // ── State: track active auto-reply sessions ──
@@ -158,6 +160,14 @@ async function handleSessionTask(task: SessionTaskPayload): Promise<boolean> {
   // reply resolves it rather than starting a new run. A non-verdict message falls
   // through to the normal path, so an unrelated message is never swallowed.
   if (resolvePendingChannelShellApproval(sessionId, content)) {
+    return false
+  }
+
+  // T-603：host 把这句当审批回执绕过了串行队列直接投过来，但那条审批已经不在等了
+  // （超时/已解/或另有回复先到）。绝不能再当新指令起一轮 run —— 会话里还跑着一轮，
+  // 两轮抢同一个会话比丢一句话严重。明确回一句，别让人干等。
+  if (task.approvalReply) {
+    await sendChannelNotice(task, '当前没有等待确认的请求。')
     return false
   }
 

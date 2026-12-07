@@ -198,7 +198,7 @@ internal static class ToolCallTimeout
     private static TimeSpan Elapsed(long startedAt) =>
         Stopwatch.GetElapsedTime(startedAt);
 
-    private static void ObserveLater(Task work)
+    internal static void ObserveLater(Task work)
     {
         _ = work.ContinueWith(
             static t => _ = t.Exception,

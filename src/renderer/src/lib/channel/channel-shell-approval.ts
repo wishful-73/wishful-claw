@@ -11,14 +11,24 @@
  * reason `quota-failure.ts` was split out).
  */
 
-/** How long a channel approval waits before it is treated as a rejection. */
-export const SHELL_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000
+/**
+ * How long a channel approval waits before it is treated as a rejection.
+ *
+ * T-594：必须与 Worker 侧 `ToolCallTimeout.HumanWaitLimit`（300 s）同值。
+ * 原来是 10 分钟 —— 而 Worker 300 秒就不等了，用户第 6 分钟回「同意」也放行不了，
+ * 表现就是「超时无法使用」。这两个数改一个必须同时改另一个。
+ */
+export const SHELL_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000
 
-/** Words that mean "run it". Kept tight: an ambiguous reply is not a verdict. */
-const APPROVE_WORDS = new Set(['同意', '批准', '允许', '是', 'yes', 'y', 'ok', '1'])
+/** 文案里的分钟数从常量推，不写字面量 —— 改超时就不会留下过期的说明。 */
+const TIMEOUT_MINUTES = Math.round(SHELL_APPROVAL_TIMEOUT_MS / 60_000)
 
-/** Words that mean "do not run it". */
-const REJECT_WORDS = new Set(['拒绝', '取消', '否', 'no', 'n', '0'])
+// T-603：词表挪到 `src/shared/channel-approval.ts` —— host 侧（`auto-reply.ts`）必须用**同一份**
+// 判据决定「这条消息要不要绕过 run 串行队列立刻投给渲染端」，两份词表各自漂移就又是一次
+// 「回了同意也没反应」。这里重新导出，调用方与既有测试零改动。
+import { parseShellApprovalVerdict } from '../../../../shared/channel-approval'
+
+export { parseShellApprovalVerdict }
 
 interface PendingApproval {
   toolCallId: string
@@ -31,21 +41,6 @@ const pendingBySession = new Map<string, PendingApproval>()
 /** Whether this session is currently waiting on a channel shell approval. */
 export function hasPendingChannelShellApproval(sessionId: string): boolean {
   return pendingBySession.has(sessionId)
-}
-
-/**
- * Interprets a channel message as an approval verdict.
- *
- * Returns null when the text is not a verdict — the caller must then treat the
- * message as an ordinary request and start a normal run, so an unrelated message
- * arriving during a pending approval is never swallowed.
- */
-export function parseShellApprovalVerdict(content: string): boolean | null {
-  const text = content.trim().toLowerCase()
-  if (!text) return null
-  if (APPROVE_WORDS.has(text)) return true
-  if (REJECT_WORDS.has(text)) return false
-  return null
 }
 
 /**
@@ -79,7 +74,7 @@ export function buildShellApprovalPrompt(
   const detail = summary ? `\n\n${summary}` : ''
   return (
     `Agent 请求执行命令（${toolName}），需要你确认：${detail}\n\n` +
-    '回复「同意」执行，回复「拒绝」取消。10 分钟内未回复将自动拒绝。'
+    `回复「同意」执行，回复「拒绝」取消。${TIMEOUT_MINUTES} 分钟内未回复将自动拒绝。`
   )
 }
 
@@ -123,7 +118,7 @@ export function requestChannelShellApproval(
       const entry = pendingBySession.get(sessionId)
       if (entry === undefined || entry.toolCallId !== toolCallId) return
       pendingBySession.delete(sessionId)
-      void send('审批已超时（10 分钟未回复），本次命令按拒绝处理。')
+      void send(`审批已超时（${TIMEOUT_MINUTES} 分钟未回复），本次命令按拒绝处理。`)
       resolve(false)
     }, SHELL_APPROVAL_TIMEOUT_MS)
 

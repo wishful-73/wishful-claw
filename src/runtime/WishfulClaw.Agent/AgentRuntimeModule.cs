@@ -27,6 +27,8 @@ public sealed class AgentRuntimeModule : IWorkerModule
         context.Register("agent/cancel-subagent", AgentRuntimeTools.CancelSubAgent);
         context.Register("agent/request-stop", AgentRuntimeTools.RequestStop);
         context.Register("agent/append-messages", AgentRuntimeTools.AppendMessages);
+        // T-595：运行中切 YOLO 立即生效 —— 把新权限档推给正在跑的那一轮
+        context.Register("agent/update-permission", AgentRuntimeTools.UpdatePermission);
         context.Register("agent/drain-sub-agent-notifications", AgentRuntimeTools.DrainSubAgentNotifications);
         context.Register("agent/reverse-response", AgentRuntimeTools.ReverseResponse);
         context.Register("agent/clear-session", AgentRuntimeTools.ClearSession);

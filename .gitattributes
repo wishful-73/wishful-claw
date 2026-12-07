@@ -28,3 +28,38 @@ docs/REQUIREMENTS.md text eol=lf
 
 # git apply 对 CRLF 的补丁文件按逐字节匹配，autocrlf=true checkout 出来必炸。
 patches/*.patch -text
+
+# ── 上游同步：合并策略（本地 sync 分支用，不影响公开仓） ──────────────────────
+#
+# 本仓 = 上游功能 + 公共仓的三处差异（品牌身份 / 合规裁剪 / 发布链）。
+# 同步走 `git merge upstream/main`，下面按差异类型指定策略：
+#
+#   merge=ours     本仓不跟上游的路径。上游改它、本仓没有实现，一律留本仓现状，
+#                  不产生冲突。加新目录进「本仓不跟」清单时，在这里补一行。
+#   merge=brand    品牌/身份位。三方合并，但**冲突时以本仓为准** —— 这几处是
+#                  本仓必须叫 wishful-claw 的地方，不能被上游品牌名盖掉。
+#
+# 其余文件走 git 默认三方合并：上游改的块取上游，本仓改的块取本仓，只有两边
+# 动到同一块才需要人裁决 —— 上游只开发功能，这种情形很少。
+
+# 本仓刻意不跟的目录（上游的内部分账本、探针、归档）
+docs/**          merge=ours
+scripts/probes/** merge=ours
+
+# 本仓独有，上游没有；万一上游将来建了同名，也以本仓为准
+site/**          merge=ours
+patches/**       merge=ours
+release-notes/** merge=ours
+
+# 品牌与身份真源：冲突时以本仓为准
+package.json                              merge=brand
+src/tauri/tauri.conf.json                 merge=brand
+src/tauri/Cargo.toml                      merge=brand
+src/tauri/nsis/installer.nsi              merge=brand
+src/tauri/nsis/ui-strings.nsh             merge=brand
+src/shared/data-dir.ts                    merge=brand
+src/shared/project-dir.ts                 merge=brand
+src/renderer/src/lib/project-data-dir.ts  merge=brand
+src/runtime/WishfulClaw.Contracts/WishfulClawPaths.cs            merge=brand
+src/runtime/WishfulClaw.Infrastructure/Storage/WishfulClawDataDir.cs merge=brand
+

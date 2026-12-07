@@ -140,6 +140,7 @@
     "test:right-panel-scope": "esbuild tests/right-panel-scope/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@renderer/stores/chat-store=./tests/right-panel-scope/stubs/chat-store.ts --outfile=tests/right-panel-scope/out/program.cjs && node tests/right-panel-scope/out/program.cjs",
     "test:clean": "node -e \"require('fs').rmSync('.wishful-claw/tmp',{recursive:true,force:true});console.log('cleaned .wishful-claw/tmp')\"",
     "test:image-lightbox": "esbuild tests/image-lightbox/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-lightbox/out/program.cjs && node tests/image-lightbox/out/program.cjs",
+    "test:image-viewer-fit": "esbuild tests/image-viewer-fit/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-viewer-fit/out/program.cjs && node tests/image-viewer-fit/out/program.cjs",
     "test:global-dispatch-meta": "esbuild tests/global-dispatch-meta/program.ts --bundle --platform=node --format=cjs --alias:@renderer/lib/project-data-dir=./tests/global-dispatch-meta/stubs/project-data-dir.ts --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/global-dispatch-meta/out/program.cjs && node tests/global-dispatch-meta/out/program.cjs",
     "test:message-signature": "esbuild tests/message-signature/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/message-signature/out/program.cjs && node tests/message-signature/out/program.cjs",
     "test:search-recent-sessions": "esbuild tests/search-recent-sessions/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/search-recent-sessions/out/program.cjs && node tests/search-recent-sessions/out/program.cjs",
@@ -162,7 +163,9 @@
     "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs",
     "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs",
     "test:latest-manifest": "esbuild tests/latest-manifest/program.ts --bundle --platform=node --format=cjs --outfile=tests/latest-manifest/out/program.cjs && node tests/latest-manifest/out/program.cjs",
-    "test:blockmap": "esbuild tests/blockmap/program.ts --bundle --platform=node --format=cjs --outfile=tests/blockmap/out/program.cjs && node tests/blockmap/out/program.cjs"
+    "test:blockmap": "esbuild tests/blockmap/program.ts --bundle --platform=node --format=cjs --outfile=tests/blockmap/out/program.cjs && node tests/blockmap/out/program.cjs",
+    "sync:upstream": "node scripts/sync-upstream-merge.mjs",
+    "sync:publish": "node scripts/publish-to-main.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

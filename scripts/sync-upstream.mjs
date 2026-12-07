@@ -40,12 +40,20 @@ const allowMissingPatches = argv.includes('--allow-missing-patches')
 
 // ── 规则表 ──────────────────────────────────────────────────────────────────
 // 源树里命中这些前缀/文件，一律不铺（本仓不需要，或铺进来就是内部信息外泄）。
-const EXCLUDE_PREFIXES = ['docs/']
+const EXCLUDE_PREFIXES = [
+  'docs/',
+  // 上游把需求单做成了一套可校验的索引（docs/REQUIREMENTS.md + scripts/requirements-index.mjs
+  // + 两份对拍测试）。本仓不同步 docs/，索引没有输入，这套机制在本仓无从落地，连同测试一起排除。
+  'tests/requirements-index-dispatch/',
+  'tests/requirements-index-eol/'
+]
 const EXCLUDE_FILES = [
   'dev-app-update.yml', // electron-updater 的残留配置，本仓更新链读 latest.yml
   'README.md', // 本仓门面，用自己那份
   'README.product.md', // 上游产品说明，含内部定位表述
-  'AGENTS.md' // 上游那份写的是内部协作规则（带内部仓名）；本仓自己维护一份
+  'AGENTS.md', // 上游那份写的是内部协作规则（带内部仓名）；本仓自己维护一份
+  'scripts/requirements-index.mjs', // 需求总览生成器，同上：本仓无 docs/ 索引输入
+  'scripts/requirements-index.d.mts'
 ]
 
 // 本仓独有、上游从来没有的文件。它们不属于「上游删了」那一类，`--prune` 绝不能动：

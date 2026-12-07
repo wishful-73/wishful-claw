@@ -91,13 +91,20 @@ export function resolveSystemPwshExe(
 /**
  * 把「用户选了 pwsh」翻译成可执行的绝对路径。
  *
- * 顺序（T-544 补的第二级）：数据目录里我们托管的那份 → 系统安装的那份 → 原样返回。
+ * 顺序（T-580，老大 2026-12-07 08:31 / 08:34）：
+ * **本机已装 → 数据目录里我们托管的那份 → 原样返回**。
+ *
+ * 为什么本机排在前面：老大原话「常规情况下 本机已安装优先」；
+ * 「如果要在我们下进行更新，那可以下载最新的，地址也用我们的」——
+ * 我们那份只在本机没有可用版本时才轮到它，不为「曾经下过」永远占着位置。
+ *
+ * 与 Rust 侧 `pwsh_shell.rs::translate_pwsh_shell_with` **同一条顺序**
+ * （T-544 的教训：两条链各认一套，换后端就有一边复发）。
+ * Rust 侧多了「试跑 + 7.4 提示」；这里只做顺序解析 —— 在终端创建路径上
+ * 同步 spawn 一次 pwsh 太贵，而且版本提示在启动日志里已经有一条了。
+ *
  * 最后那个「原样返回」是必要的：用户可能把 pwsh 放在 PATH 里或自己填了路径，
  * 我们不该在他机器上替 PATH 做判定 —— 交给 spawn 试一次，失败再走候选链。
- *
- * 为什么必须在这里翻译，而不是在 C# 的候选链里再加一条数据目录候选：
- * `WISHFUL_SHELL` 是**唯一**注入点，两处各认一套的话，换版本后必有一边失效
- * （T-527 §8.4 定案）。不是 pwsh 的名字原样返回，交给后面的候选链。
  *
  * `options` 只给单测用（不碰真盘、不依赖跑测机器的环境）；生产调用一个参数都不传。
  */
@@ -112,11 +119,13 @@ export function resolvePwshShell(
 ): string {
   if (!isPwshCommand(shell)) return shell
   const exists = options?.exists ?? existsSync
+  const system = resolveSystemPwshExe(options?.env ?? process.env, exists)
+  if (system !== null) return system
   const runtime = resolveRuntimePwshExe(
     options?.runtimeRoot ?? runtimePwshRoot(),
     exists,
     options?.read
   )
   if (runtime !== null) return runtime
-  return resolveSystemPwshExe(options?.env ?? process.env, exists) ?? shell
+  return shell
 }

@@ -34,6 +34,24 @@ export function isChatRenderDensity(value: unknown): value is ChatRenderDensity 
  * 五个 true 排在一起没人看得出这档到底藏了多少东西。
  */
 export interface ChatRenderDensityPolicy {
+  /**
+   * 过程层折叠块（`ExecutionProcessBlock`）：**执行结束后**是否保持展开。
+   *
+   * 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+   * ⇒ 三档一律 false。极简档执行中有折叠块（可收起），但收尾后同样合上；
+   * 它跟另外两档的差别只在「执行中就有那个壳」，不在收尾后。
+   */
+  processBlockOpenWhenDone: boolean
+  /**
+   * 过程层折叠块：**执行中**是否就出现折叠块外观（header / 可收起）。
+   *
+   * 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块 然后可以收起
+   * 其它档只有执行结束后才有折叠块」。
+   *
+   * 所以执行中只有极简档有 header；紧凑 / 详情执行中不出现 header（过程直接摊开，
+   * 旧观感），结束后才有折叠块。
+   */
+  processBlockChromeWhileActive: boolean
   /** 工具 run 分组：有工具正在跑时是否折叠。 */
   runCollapseWhileActive: boolean
   /** 工具 run 分组：全部跑完之后是否折叠。 */
@@ -55,6 +73,8 @@ export interface ChatRenderDensityPolicy {
 const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   // 纯文本：只看消息。过程层一律收起，执行中也不展开。
   text: {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -66,6 +86,8 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   },
   // 紧凑（默认）：与 1.0.1 线上行为等价 —— 升级后观感零变化。
   compact: {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -77,6 +99,8 @@ const POLICIES: Record<ChatRenderDensity, ChatRenderDensityPolicy> = {
   },
   // 详情：过程层全摊开，跑完也不收。
   detail: {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -112,6 +136,132 @@ export function deriveToolRunCollapsed(
   if (ordinaryCount <= 0) return false
   const policy = getDensityPolicy(density)
   return sealed ? policy.runCollapseWhenDone : policy.runCollapseWhileActive
+}
+
+/**
+ * 过程层折叠块的**默认**开合。
+ *
+ * 只管默认值 —— 用户手动点过之后由组件自己的 `userToggled / userExpanded` 接管，
+ * 这条纯函数不参与判定。
+ *
+ * - 执行中：三档都展开（过程就在眼前）。
+ * - 结束后：三档一律收起成折叠块 —— 老大 2026-12-05 20:36「所有的档位都是结束后
+ *   出现折叠块 收起」。极简档也不例外，它只是执行中多一个可收起的壳。
+ */
+export function deriveProcessBlockExpanded(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): boolean {
+  return isStreaming ? true : getDensityPolicy(density).processBlockOpenWhenDone
+}
+
+/**
+ * 过程层折叠块**是否出现**（header 是否渲染、能不能收起）。
+ *
+ * - 执行中：只有极简档出现（折叠块可收起）；紧凑 / 详情不出现 —— 过程直接摊开，
+ *   那是它们从 T-376 以来的旧观感（老大 2026-12-05 17:35 定口径）。
+ * - 结束后：三档都出现 —— 收起的盒子没 header 就点不开。
+ */
+export function deriveProcessBlockShowsChrome(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): boolean {
+  return isStreaming ? getDensityPolicy(density).processBlockChromeWhileActive : true
+}
+
+/**
+ * 过程层折叠块内容区的限高。
+ *
+ * `maxVh` 是封顶高度，`capWhileStreaming` 决定**执行中是否也封**：
+ *
+ * - 三档：60vh + **执行中也封** —— 闸门的量按老大 2026-12-06 17:46「70vh 改成 60vh」
+ *   统一到 60（12-05 时给的是 50，现在只留一套数）。这个盒子的意义就是「过程再多也只占一屏六成」。
+ *   老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」
+ *   —— 撑高度的是壳里这堆东西，所以封的是**外壳**，跟内层 run 折不折叠无关。
+ *
+ *   2026-12-06 20:30 实测截图：紧凑档执行中的那条消息**没有 header**（紧凑 / 详情本来执行中就不出折叠块），
+ *   过程一路平铺，聊天窗无限长。
+ *
+ *   T-579 ③（老大 2026-12-06 20:13「执行效果是 执行态的时候内容根本没有高度限制」）：
+ *   **执行中这个壳一封都封不住消息** —— 壳里只有 processItems（思考 / 工具），模型输出的正文
+ *   是 `finalItems`，挂在壳外面，照样一路撑高。所以执行中改由 `ContentRenderer` 最外层
+ *   整条消息统一封顶（`deriveMessageCap`），壳在执行中自己不再封，避免嵌套双滚动条。
+ *   壳的 60vh 只留给**结束后展开**那一刻。
+ */
+export function deriveProcessBlockCap(density: ChatRenderDensity): {
+  maxVh: number
+  capWhileStreaming: boolean
+} {
+  // 三档现在同一个数、同一个开关。参数保留是因为调用点与测试都按「档位 → 策略」问，
+  // 真要再分档时只改这里，不用回去翻组件。
+  void density
+  return { maxVh: 60, capWhileStreaming: false }
+}
+
+/**
+ * 执行态整条消息的限高（T-579 ③）。
+ *
+ * 老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」——
+ * 撑高度的不只是过程壳，还有壳外的正文。真正需要压住的是**整条 assistant 消息**：
+ * 执行中把过程 + 正文 + 结束语一起塞进一个盒子，盒子内单一滚动条
+ * （老大 2026-12-05 明确不要嵌套双滚动条）。
+ *
+ * 老大 2026-12-07 09:19（T-579 返工三条）：「高度感觉还是太高了」「内容不会往下出新内容，
+ * 显示的是历史内容」「滚动滚动条能出新内容，然后折叠块的标题不见了」。
+ * 这三条全落在这一个盒子上，因为执行中的唯一滚动条就在这儿（内层过程壳执行中不封）：
+ *
+ * 1. 60vh 收到 **40vh** —— 过程流水没必要占掉六成屏幕，执行结束就解除；
+ * 2. 盒内**跟底**（`CappedMessageShell`）：不跟底就一直停在开头，看着像「卡死 / 不出新内容」；
+ * 3. 折叠块 header **常驻**（`stickyHeader`）：header 原来在这个滚动容器内部，
+ *    滚一下就跟着滚走，用户就「找不到标题」了。
+ *
+ * 40 是执行中这一档的数，只在这一个函数里；嫌高/嫌矮改这一个字面量即可。
+ *
+ * 执行结束就解除：结束后的正文该完整摊开，收起与否交给各档的折叠块。
+ * transcript（历史无壳视图）从不封。
+ */
+export function deriveMessageCap(params: {
+  isStreaming: boolean
+  transcript?: boolean
+}): { maxVh: number; capped: boolean } {
+  if (params.transcript || !params.isStreaming) return { maxVh: 40, capped: false }
+  return { maxVh: 40, capped: true }
+}
+
+/**
+ * 封顶高度的 CSS 表达式。
+ *
+ * 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下60vh是不是不行」。
+ * `vh` 只看视口 —— 聊天区的真实可用高度还要被输入框、固定层吃掉一截，
+ * 非最大化窗口下 60vh 会越过可视区，看起来就像没封住。
+ *
+ * 所以取两者小的那个：`--chat-viewport-h` 是聊天滚动容器的实测高度（
+ * `VirtualListContent` 用 ResizeObserver 直接写在容器 style 上），
+ * 变量没挂上时 fallback 回 `100vh`，表达式退化成旧行为。
+ */
+export function deriveCapMaxHeight(maxVh: number): string {
+  return `min(${maxVh}vh, calc(var(--chat-viewport-h, 100vh) * ${maxVh / 100}))`
+}
+
+/**
+ * 工具 run 内容区（标题条下面那一块）的封顶。
+ *
+ * 分层责任（2026-12-07 收敛）：
+ * - 执行中：**外层整条消息**（`deriveMessageCap`）是唯一闸门 / 唯一滚动条 —— 内层不封；
+ * - 结束后：外层解除，三档都封 60vh（那时过程块本身已收成一条 header，点开才看得到）。
+ *
+ * 60 而不是 70：输入框占掉一块屏幕高度，70vh 把聊天窗主内容挤得太扁（老大 12-06 17:46）。
+ */
+export function deriveToolRunCap(
+  density: ChatRenderDensity,
+  isStreaming: boolean
+): { maxVh: number; capped: boolean } {
+  // 执行中**一律不封**（T-579 返工，2026-12-07）：外层整条消息已经是执行中唯一的滚动条，
+  // 而且带跟底；内层再封就是盒里套盒 —— 极简档尤其明显（内层 60vh 比外层 40vh 还高，
+  // 滚轮先被内层吃掉，于是外层永远不动，看起来还是「不出新内容」）。
+  void density
+  if (!isStreaming) return { maxVh: 60, capped: true }
+  return { maxVh: 60, capped: false }
 }
 
 /**

@@ -423,6 +423,22 @@ function render(docs) {
   return { content: out.join('\n'), stats: { total: docs.length, archive: archive.length, waiting: waiting.length, waitingArchived: waitingArchived.length, open: open.length, pool: poolLive.length, unknown: unknown.length, unknownArchived, verifyAgent: verifyAgent.length, verifyBoss: verifyBoss.length, verifyUnmarked: verifyUnmarked.length } }
 }
 
+// ─────────────────────────── 行尾归一（T-589） ───────────────────────────
+/**
+ * 把文本的行尾统一压成 LF，**只用于比较**。
+ *
+ * 现场：本仓 `core.autocrlf=true`（Windows 工作区），入库转 LF、检出转 CRLF，
+ * 而生成脚本 `writeFileSync` 写出去的一直是 LF。`--check` 原先是逐字节比，
+ * 于是**干净检出上必然报「已过期」**，跟单据写没写对毫无关系 ——
+ * 实测 `git hash-object` 与索引 blob 同一个 SHA、字节数都是 10035，`git status` 却报 `M`。
+ *
+ * 修法选的是「归一只归一比较，不归一写盘」：磁盘上仍是 LF，比较时不看行尾。
+ * 不选「改 core.autocrlf」是因为老大机器上别的仓库也受影响。
+ */
+export function normalizeEol(text) {
+  return text.replace(/\r\n/g, '\n')
+}
+
 // ─────────────────────────── 入口 ───────────────────────────
 //
 // 用 `import.meta.main` 守住：T-582 的回归测试要 import 上面的纯函数
@@ -432,7 +448,8 @@ if (import.meta.main) {
   const { content, stats } = render(docs)
   if (process.argv.includes('--check')) {
     const current = existsSync(OUT_FILE) ? readFileSync(OUT_FILE, 'utf8') : ''
-    if (current !== content) {
+    // 行尾不算内容（T-589）：CRLF/LF 的差异只说明检出方式不同，不说明总览过期。
+    if (normalizeEol(current) !== normalizeEol(content)) {
       console.error('docs/REQUIREMENTS.md 已过期：请运行 npm run docs:index')
       process.exit(1)
     }

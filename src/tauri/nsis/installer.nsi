@@ -57,8 +57,8 @@ ${StrLoc}
 
 !define MANUFACTURER "wishfulwork"
 !define PRODUCTNAME "WishfulWork"
-!define VERSION "2.0.14"
-!define VERSIONWITHBUILD "2.0.14.0"
+!define VERSION "2.0.15"
+!define VERSIONWITHBUILD "2.0.15.0"
 !define HOMEPAGE ""
 !define INSTALLMODE "currentUser"
 !define LICENSE ""

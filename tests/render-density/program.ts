@@ -19,6 +19,12 @@ import {
   deriveToolOutputOpen,
   deriveToolRunCollapsed,
   deriveProcessRenderForm,
+  deriveProcessBlockExpanded,
+  deriveProcessBlockShowsChrome,
+  deriveProcessBlockCap,
+  deriveMessageCap,
+  deriveCapMaxHeight,
+  deriveToolRunCap,
   getDensityPolicy,
   isChatRenderDensity,
   normalizeChatRenderDensity,
@@ -50,6 +56,8 @@ test('normalizeChatRenderDensity 把来路不明的值压回 compact', () => {
 
 test('三档矩阵逐字段快照', () => {
   assert.deepEqual(getDensityPolicy('text'), {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: true,
     runCollapseWhileActive: true,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -60,6 +68,8 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('compact'), {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: true,
     toolOutputOpen: false,
@@ -70,6 +80,8 @@ test('三档矩阵逐字段快照', () => {
     fileChangeOpen: false
   })
   assert.deepEqual(getDensityPolicy('detail'), {
+    processBlockOpenWhenDone: false,
+    processBlockChromeWhileActive: false,
     runCollapseWhileActive: false,
     runCollapseWhenDone: false,
     toolOutputOpen: true,
@@ -233,6 +245,93 @@ test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
         )
       }
     }
+  }
+})
+
+// ── T-579 ②：过程折叠块的默认开合与内容区限高 ──
+//
+// 老大 2026-12-05 12:31：「极简模式下 1.应该默认是展开 2.执行中也应该超过 50vh 就出滚动条」
+// 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+// ⇒ 执行中：三档过程都是展开的（极简档多一个可收起的折叠块壳）；
+//   结束后：三档一律收起成折叠块（极简档不例外）。
+
+test('过程折叠块：三档执行中都展开（极简档也不例外）', () => {
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, true), true, density)
+  }
+})
+
+test('过程折叠块：结束后三档一律收起（极简档也不例外）', () => {
+  // 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, false), false, density)
+  }
+})
+
+test('过程折叠块外观：只有极简档执行中就出现折叠块，其余两档执行中不出现', () => {
+  // 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块，然后可以收起，
+  // 其它档只有执行结束后才有折叠块」
+  assert.equal(deriveProcessBlockShowsChrome('text', true), true)
+  assert.equal(deriveProcessBlockShowsChrome('compact', true), false)
+  assert.equal(deriveProcessBlockShowsChrome('detail', true), false)
+  // 结束后三档都得有折叠块 —— 收起的盒子没 header 就点不开
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockShowsChrome(density, false), true, density)
+  }
+})
+
+test('过程折叠块限高：三档一律 60vh，执行中不自己封（整条消息封）', () => {
+  // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
+  // 12-05 时给的是 50vh，17:46 统一到 60 —— 闸门的量只有一档，不再两套数。
+  //
+  // 老大 2026-12-06 20:13：「执行效果是 执行态的时候内容根本没有高度限制」——
+  // 那一刻真正撑高度的不只是这个壳（壳里只有 processItems），壳外的正文也在长。
+  // 所以执行中的闸门上移到了 `ContentRenderer` 最外层（deriveMessageCap）；
+  // 这个壳只在**结束后展开**时封 60vh，执行中自己不封，避免嵌套双滚动条。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: false }, density)
+  }
+})
+
+test('执行态整条消息封 40vh（唯一滚动条），结束后解除，transcript 从不封', () => {
+  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40。执行中封的是**整条消息**，
+  // 内层过程壳 / 工具 run 执行中一律不封 —— 全局只有一个滚动条。
+  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 40, capped: true })
+  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 40, capped: false })
+  assert.deepEqual(deriveMessageCap({ isStreaming: true, transcript: true }), {
+    maxVh: 40,
+    capped: false
+  })
+})
+
+test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {
+  // 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下60vh是不是不行」
+  // vh 只认窗口，聊天区还要被输入框、固定层吃掉一截：非最大化时 60vh 会越过可视区。
+  // 取两者小的那个；--chat-viewport-h 没挂上时退化成纯 vh。
+  assert.equal(
+    deriveCapMaxHeight(60),
+    'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))'
+  )
+})
+
+// ── 工具 run 内容区：谁负责封顶 ──
+// 老大 2026-12-06 17:35：「紧凑模式行为不对」—— 第一版给紧凑档封了 70vh；
+// 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
+//
+// 所以责任这么分：
+// - 过程外壳（ExecutionProcessBlock）：三档执行中 + 结束后都封 60vh（见 deriveProcessBlockCap）——
+//   一个外壳一个滚动条，紧凑 / 详情内层就不再封，避免嵌套双滚动条。
+// - 这里的内层 run 内容区：执行中只有极简档封（它那档 run 本身是折叠的，不构成嵌套）；
+// 结束后三档都封 60vh。
+
+test('工具 run 内容区：执行中一律不封（外层已封），结束后三档都封 60vh', () => {
+  // 执行中再封就是盒里套盒：内层 60vh 比外层 40vh 还高，滚轮先被内层吃掉，
+  // 外层永远不动 —— 2026-12-07 09:19「内容不会往下出新内容」的成因之一。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(deriveToolRunCap(density, true), { maxVh: 60, capped: false }, density)
+  }
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(deriveToolRunCap(density, false), { maxVh: 60, capped: true }, density)
   }
 })
 

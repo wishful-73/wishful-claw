@@ -6,12 +6,12 @@
 // 必须能用假盘锁住，否则下次还是在用户机器上发现。
 //
 // 两组，对应两刀：
-//   A. pwsh 解析（刀 1）：数据目录 → 系统安装 → 原样返回
+//   A. pwsh 解析（刀 1）：本机已装 → 数据目录 → 原样返回（T-580 翻转了前两级）
 //   B. Windows 可执行名解析（刀 2）：裸名拼 PATH + PATHEXT，带目录的直接验
 //
 // 重点锁的几条：
-//   1. 数据目录里有 → 用它（第一级，不让系统安装抢前面）
-//   2. 数据目录没有、系统 Program Files 有 → 用系统那份（本次补的第二级）
+//   1. 本机已装与数据目录都有 → 用**本机**那份（T-580，老大 2026-12-07）
+//   2. 本机没有时 → 用我们托管的那份；两边都没有 → 原样返回
 //   3. 7-preview 排在 7 之后（同版本优先稳定版）
 //   4. 哪儿都没有 → 原样返回，交给 spawn 走 PATH，不替用户猜
 //   5. 不是 pwsh 的名字一律不动（powershell / cmd / 自定义路径）
@@ -104,8 +104,19 @@ eq(
     exists: fakeDisk([runtimeRecord, SYSTEM_7]),
     read: fakeRead
   }),
+  SYSTEM_7,
+  'T-580：本机已装与数据目录都有时，用本机那份（老大「常规情况下本机已安装优先」）'
+)
+
+eq(
+  resolvePwshShell('pwsh', {
+    runtimeRoot: RUNTIME_ROOT,
+    env: ENV,
+    exists: fakeDisk([runtimeRecord]),
+    read: fakeRead
+  }),
   runtimeRecord,
-  '数据目录与系统都有时，用数据目录那份（第一级不被动摇）'
+  '本机没有可用版本时，才用我们托管的那份'
 )
 
 eq(
@@ -115,7 +126,7 @@ eq(
     exists: fakeDisk([SYSTEM_7])
   }),
   SYSTEM_7,
-  '数据目录没有时用系统安装的那份 —— 这就是老大那台机器缺的一级'
+  '只有系统安装也能用 —— 这就是老大那台机器缺的一级'
 )
 
 eq(

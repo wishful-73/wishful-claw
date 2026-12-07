@@ -311,5 +311,52 @@ Check(singleImageBudget.Used == 0, "the per-image refusal consumes nothing eithe
 Check(singleImageBudget.TryAdmit(ImageUploadBudget.MaxImageBase64Chars, out _),
     "an image exactly at the per-image budget still goes out");
 
+// ── 十、T-596（2026-12-07）：超预算的提示不许说“去 Read 落盘文件”却不给路径 ──
+//
+// 现场：聊天窗贴 1.55 MB 截图，模型收到「需要时请 Read 对应落盘文件」—— 没有路径。
+// 根因有两层：① `SendableImage` 把 `filePath` 丢了；② 文案不分「有路径 / 没路径」。
+// 所以这里两边都断言：载体带路径 + 文案两种分支各不相同。
+
+var TinyPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+var imageWithPath = System.Text.Json.JsonDocument.Parse(
+    "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"mediaType\":\"image/png\"," +
+    "\"data\":\"" + TinyPng + "\",\"filePath\":\"C:\\\\images\\\\shot.png\"}}").RootElement;
+var carrier = ProviderContentHelpers.BuildSendableImage(imageWithPath, warn: false);
+Check(carrier is { FilePath: "C:\\images\\shot.png" },
+    "SendableImage carries the on-disk path so the hint can point at it");
+
+var imageWithoutPath = System.Text.Json.JsonDocument.Parse(
+    "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"mediaType\":\"image/png\"," +
+    "\"data\":\"" + TinyPng + "\"}}").RootElement;
+var carrierNoPath = ProviderContentHelpers.BuildSendableImage(imageWithoutPath, warn: false);
+Check(carrierNoPath is { FilePath: null },
+    "a paste-only image has no path and must say so instead of inventing one");
+
+var hintWithPath = ProviderContentHelpers.DescribeSkippedMessageImage("over budget", "C:\\images\\shot.png");
+Check(hintWithPath.Contains("C:\\images\\shot.png", StringComparison.Ordinal),
+    "the hint with a path actually prints that path");
+Check(hintWithPath.Contains("Read", StringComparison.Ordinal),
+    "the hint with a path tells the model it may Read it");
+
+var hintWithoutPath = ProviderContentHelpers.DescribeSkippedMessageImage("over budget", null);
+Check(!hintWithoutPath.Contains("Read 对应落盘文件", StringComparison.Ordinal),
+    "without a path the old lie (Read the persisted file) is gone");
+Check(hintWithoutPath.Contains("没有落盘", StringComparison.Ordinal),
+    "without a path the hint says the image was never persisted");
+
+var toolHintWithPath = ProviderContentHelpers.DescribeSkippedToolImages(
+    1, 2, new[] { "C:\\images\\a.png", "C:\\images\\b.png" });
+Check(toolHintWithPath.Contains("C:\\images\\a.png", StringComparison.Ordinal) &&
+      toolHintWithPath.Contains("C:\\images\\b.png", StringComparison.Ordinal),
+    "tool-result hint lists every skipped path, not just says 'persisted'");
+Check(ProviderContentHelpers.DescribeSkippedToolImages(1, 1, Array.Empty<string>())
+        .Contains("未落盘", StringComparison.Ordinal),
+    "tool-result hint without paths admits the images are unreachable");
+Check(ProviderContentHelpers.DescribeSkippedToolImages(2, 0, Array.Empty<string>())
+        .Contains("2 张图片随本条消息送达", StringComparison.Ordinal),
+    "nothing skipped keeps the plain delivery sentence");
+
 Console.WriteLine($"passed: {passed}, failed: {failed}");
 return failed == 0 ? 0 : 1;

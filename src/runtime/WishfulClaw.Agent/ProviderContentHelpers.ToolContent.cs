@@ -117,9 +117,14 @@ public static partial class ProviderContentHelpers
     /// 调用方不需要再自己判一遍。
     ///
     /// <summary>
-    /// 可出门图像块的最小载体（T-045）：判据通过后只留这两样，URL 由写入侧按需拼。
+    /// 可出门图像块的最小载体（T-045）：判据通过后只留这几样，URL 由写入侧按需拼。
+    ///
+    /// `FilePath`（T-596）：这张图在盘上的位置，**只有真落过盘才有值**。
+    /// 它的唯一用途是超预算被拦下时能告诉模型「图在哪、去 Read」。
+    /// 聊天窗的图发送前已经落盘（`image-persist-chat.ts`）⇒ 这一段本来就有值，
+    /// 之前没带下去，于是提示里只能写一句没有路径的「请 Read 落盘文件」—— 模型无路可走。
     /// </summary>
-    public readonly record struct SendableImage(string Data, string MediaType);
+    public readonly record struct SendableImage(string Data, string MediaType, string? FilePath = null);
 
     /// <summary>
     /// base64 图像块的出门判据，**返回载荷而不是拼好的 URL**（T-045）。
@@ -157,7 +162,7 @@ public static partial class ProviderContentHelpers
         {
             // url 形态走原路径：上游自己拉取，载荷小，不值得做字节层优化
             var url = SendableImageUrl(source, warn);
-            return url is null ? null : new SendableImage(url, "url");
+            return url is null ? null : new SendableImage(url, "url", JsonHelpers.GetString(source, "filePath"));
         }
 
         var data = JsonHelpers.GetString(source, "data");
@@ -191,7 +196,49 @@ public static partial class ProviderContentHelpers
         }
 
         // StripDataUrlPrefix：已是纯 base64 时返回原引用，不复制
-        return new SendableImage(StripDataUrlPrefix(data), mediaType);
+        return new SendableImage(
+            StripDataUrlPrefix(data),
+            mediaType,
+            JsonHelpers.GetString(source, "filePath"));
+    }
+
+    /// <summary>
+    /// 用户消息里一张图被预算拦下时，替它写的那行字（T-596）。
+    ///
+    /// ## 为什么抽成函数
+    ///
+    /// 旧文案写「需要时请 Read 对应落盘文件」，但**没给路径**，模型无处可 Read；
+    /// 而没落盘时这句话又是纯假话。两条分支必须分开写，且必须能被断言抓住 ——
+    /// 文案写在 `Utf8JsonWriter` 调用里就只能靠人看。
+    /// </summary>
+    /// <param name="reason">预算判据给出的原因（撞了哪条线）。</param>
+    /// <param name="filePath">盘上路径；<c>null</c> / 空白表示这张图没落盘。</param>
+    public static string DescribeSkippedMessageImage(string reason, string? filePath)
+    {
+        var hint = string.IsNullOrWhiteSpace(filePath)
+            ? "这张图没有落盘，你也无法 Read 它 —— 需要看图请让用户重发（可以拆小 / 压缩），或改用文字描述。"
+            : $"原图已落盘：{filePath}（可 Read 回看）。";
+        return $"[image omitted] 这张图片超出本轮图片发送预算，未随请求发出（{reason}）；{hint}";
+    }
+
+    /// <summary>
+    /// 工具结果里的图被预算拦下时的抬头句（T-596）：有路径就一并列出，没有就说没有。
+    /// </summary>
+    public static string DescribeSkippedToolImages(
+        int sent,
+        int skipped,
+        IReadOnlyList<string> skippedPaths)
+    {
+        if (skipped <= 0)
+        {
+            return $"[tool result images] 上一步工具结果里的 {sent} 张图片随本条消息送达。";
+        }
+
+        var tail = skippedPaths.Count > 0
+            ? $"（已落盘，可 Read 回看：{string.Join("、", skippedPaths)}）。"
+            : "（未落盘，Read 不到；需要内容请让用户重发或改用文字描述）。";
+        return $"[tool result images] 上一步工具结果里的 {sent} 张图片随本条消息送达；" +
+               $"另有 {skipped} 张超出本轮图片发送预算未发送{tail}";
     }
 
     /// <summary>

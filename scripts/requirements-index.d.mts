@@ -15,3 +15,6 @@ export type VerifyBy = 'agent' | 'boss' | 'unknown'
 export function classify(status: string | null | undefined): RequirementKind
 
 export function pickVerifyBy(status: string | null | undefined): VerifyBy
+
+/** T-589：把行尾压成 LF，**只用于比较**（`--check` 不再被 CRLF/LF 差异判成过期）。 */
+export function normalizeEol(text: string): string

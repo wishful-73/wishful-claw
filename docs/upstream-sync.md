@@ -3,13 +3,94 @@
 > 一句话：**本仓不独立长出功能。** 功能在上游长，本仓只做三件事 —— 同步进来、去掉不能公开的、补上公开面自己的东西。
 > 这是单向流，不是双向分叉：上游是源头，本仓是它的公开剪裁版。
 
-## 为什么是单向
+## 同步 = 一次 `git merge`
 
-两仓各自改同一个文件，第三次同步就会开始互相覆盖对方的修复，而且没人说得清哪边是最新。所以规则要硬：
+本仓与上游现在**共享共同祖先**，同步就是一次普通的三方合并：
 
-- **功能代码 → 只在上游改。** 本仓发现了 bug，先在上游修，再同步下来。
-- **身份、品牌、发布链、官网 → 只在本仓改。** 这些上游没有，也不需要有。
-- 真有只能在公开仓做的修补，做完立刻落成补丁（见下），否则下次覆盖就没了。
+```bash
+git switch sync
+npm run sync:upstream          # fetch → merge → 还原 → 归一 → 裁剪 → 门禁
+npm run sync:publish           # 树搬到 main（压成一条提交，不带上游历史）
+```
+
+`sync:upstream` 可以带参：
+
+| 参数 | 作用 |
+|---|---|
+| `<分支或 tag>` | 同步目标，默认 `upstream/main` |
+| `--dry-run` | 只预演，不落盘 |
+| `--skip-checks` | 跳过末尾的 `ci:checks`（调试用，正式同步不要加） |
+
+需要人工裁决时脚本以退出码 2 停下并列出冲突文件；修完 `git add` 后重跑即可，放弃用 `git merge --abort`。
+
+## 为什么不是「脚本铺文件」
+
+曾经的做法是：脚本把上游文件逐个复制过来，再跑身份表、品牌归一、重放改造补丁。
+这套东西**是在用脚本重新实现 git 已有的三方合并**，代价是每次都要维护补丁能否贴上的脆弱平衡 ——
+补丁是 diff，上游改一行上下文就贴不上，于是每次同步都在修补丁本身。
+
+改成真 `git merge` 之后，冲突由 git 自己按行判断：上游改的块取上游，本仓改的块取本仓，
+只有两边动到同一块才需要人看。上游只开发功能、很少碰品牌位，所以这种情形很少。
+
+## 血缘锚点（换机器必读）
+
+两仓原本**没有共同祖先**——上游是从本仓某次提交「移交」后重新 `init` 的。
+`sync` 分支用一个空合并提交把这段血缘接上：
+
+```bash
+# 本仓 sync 分支的某个提交，用 -s ours 把上游 v2.0.16 登记为第二父
+git merge --allow-unrelated-histories -s ours <上游 tag> -m "chore(sync): 声明上游血缘锚点"
+```
+
+`-s ours` 表示**内容全部取本仓**，这次合并不引入上游任何文件，只为让 `git merge-base` 从此有效。
+
+验证锚点在不在：
+
+```bash
+git merge-base sync upstream/main     # 有输出 = 在；报错 = 断了
+```
+
+**断了怎么办**（换机器、重克隆时必然发生，因为 `sync` 分支不推送）：
+
+```bash
+git remote add upstream <上游仓库路径>
+git fetch upstream
+git switch -c sync main
+git merge --allow-unrelated-histories -s ours <上次同步的上游 tag> -m "chore(sync): 重建血缘锚点"
+git reset --hard <上次同步完成后的 sync 内容>   # 若手上有备份提交
+```
+
+关键是 `<上次同步的上游 tag>` 必须选**上次真正同步过的那个版本**，不能随手挑最新的，
+否则 git 会以为中间那些提交还没合，把已经处理过的改动重新算一遍。
+
+## 两条分支，必须分清
+
+| 分支 | 用途 | 带上游历史 | 推送到 GitHub |
+|---|---|---|---|
+| `sync` | 合并与冲突解决都在这里发生 | **是** | **绝对不推** |
+| `main` | 公开仓，用户看到的 | 否 | 推 |
+
+`main` 用 `git commit-tree` 造提交，父提交只有 `main` 自己 —— 这是硬约束：
+`sync` 带着上游全部提交信息与文件历史，推上去等于把私有仓公开。
+
+`npm run sync:publish` 做的就是这件事，它打印新 `main` 的提交数与父提交，提交数应该 = 本仓原历史 + 1。
+
+## 三道防线，各管一段
+
+同步时「本仓的东西不要被上游盖掉」由三层保证，缺一层就有盲区：
+
+| 层 | 机制 | 管什么 |
+|---|---|---|
+| 1 | `.gitattributes` 的 `merge=ours` | 双方**都改了同一文件**时不冲突，留本仓版本 |
+| 2 | `.gitattributes` 的 `merge=brand` | 品牌身份真源，三方合并但冲突时取本仓 |
+| 3 | `sync:upstream` 的还原步骤 | 上游**新增**的 `docs/` 等文件，merge 后整体还原到合并前的树 |
+
+**为什么需要第 3 层**：merge driver 只在「双方都改了同一文件」时被调用。
+上游新增的 `docs/plans/xxx.md` 本仓没有，git 直接接受，既不触发 driver 也不报冲突。
+`modify/delete` 类冲突同理绕过 driver。所以脚本在合并后按目录整体还原 `docs/`、
+`scripts/probes/`、`release-notes/`。
+
+三层的分工在 `.gitattributes` 里有逐行注释，改规则前先读那段。
 
 ## 三类内容，边界要清楚
 
@@ -21,92 +102,27 @@
 | 官网 | `wishful-claw.work` 全站 | 本仓独有 |
 | 不宜公开的能力 | 三方账号授权、订阅额度、机构/企业向能力 | **不进本仓** |
 
-## 怎么同步：跑脚本，别手工搬
+**功能代码只在上游改。** 本仓发现 bug，先在上游修，再同步下来。
+真有只能在公开仓做的修补，做完要写进 `patches/`，否则下次同步会被覆盖。
 
-> 同步前先看 [上游同步差异清单](upstream-sync-inventory.md)：哪些是本仓独有（直接还原）、
-> 哪些是下架项（不要带回来）、哪 27 个是真改动（必须人工核）。**别靠「先覆盖再捞」。**
+## 品牌归一与合规裁剪
 
-```bash
-# 1. 先把上游钉在一个提交上，不要拿它的工作区
-git -C <上游 checkout> checkout <tag>
+merge 只保证文件内容合到一起，不会自动把上游的品牌名改成本仓的。脚本在合并后跑两步：
 
-# 2. 试跑（默认只报告，不写盘）
-node scripts/sync-upstream.mjs --source <上游 checkout>
+- **品牌归一**：`patches/0001-identity-normalize.json` 的文本替换规则。上游若在某些注释、字符串、
+  测试断言里带了品牌词，这一步统一改回。
+- **合规裁剪**：`patches/0001-public-fork-baseline.delete.txt` 是纯路径下架清单，
+  列出的路径同步时直接删除，不留在仓库里。
 
-# 3. 落盘
-node scripts/sync-upstream.mjs --source <上游 checkout> --apply
-
-# 4. 往返验证：同步一遍必须逐字回到 HEAD
-node scripts/sync-roundtrip.mjs --source <上游 checkout>
-```
-
-第 4 步不是可选项。它克隆当前 HEAD，对它跑一遍完整链路（铺文件 → 身份 → 归一 → 下架 → 补丁），
-然后要求 `git status` 为空。**门禁只能盖住它检查的地方**：被覆盖坏的注释、文案、以及
-「恰好也能编过」的实现都是盲区。幂等是唯一能盖住全部文件的判据。
-
-差异不为空时，脚本按状态码给方向：`??` 是本仓自有文件漏进 `OWN_*`，`M` 是本仓口径
-没被身份表／归一／补丁覆盖，`D` 是本仓文件被当成「上游已删」清掉了。
-
-脚本按固定顺序做六件事：**铺文件 → 改身份 → 品牌归一 → 执行下架清单 → 重放改造补丁 → 跑合规闸门**。
-
-顺序有硬依赖，不要动：**身份表认的是上游原文**，必须最先；归一必须在补丁之前，因为补丁的
-preimage 就是「上游 + 身份 + 归一」。归一提前跑过一次就翻车了 —— 上游 `Cargo.toml` 的
-`description = "Wishful Work ..."` 被归一改掉，身份表那条正则便再也匹配不上，同步直接中断。
-
-- 身份真源只有一张表：`scripts/sync-identity.mjs`。同步脚本和补丁生成共用它，避免两边跑偏。
-  它只管「常量赋值那一行」（一个常量、一个值），改不到注释、字符串、测试断言里散着的品牌词。
-- 散落的品牌词靠 `patches/*.json` 那套归一规则（全仓文本替换）。上游一动就是两百多个文件，
-  逐文件写补丁跟不上 —— 补丁是 diff，上游改一行上下文就贴不上。
-- 本仓改造记在 `patches/`：`*.delete.txt` 是纯路径下架清单，`*.patch` 是其余修改，
-  `*.json` 是归一规则。**都不入库**，只在本机持有 —— 它们必然含被下架实现的原文或上游仓名，
-  那等于把删掉的东西又公开发布一次。规程和脚本入库，内容不入库。详见 [patches/README.md](../patches/README.md)。
-- 缺补丁时 `--apply` 会直接失败，不会静默退回上游原样 —— 这比报错严重得多。
-- **本仓自有文件已写进脚本的 `OWN_FILES` / `OWN_PREFIXES`**（自写更新链、块表与清单生成器、
-  同步与身份工具、块表对拍 fixture）。它们上游从来没有，缺了这一层，`--prune` 会把它们当
-  「上游已删」一并删掉 —— 删掉 `manifest.rs` 直接编不过，删掉 `blockmap.mjs` 就再也产不出
-  块表。**新增本仓自有文件时，记得同时补进这两张表**，否则下一次同步就是一个隱形地雷。
-- 同步开头会把「本仓保留、但上游也有同名」的路径列出来（`= 路径`）—— 那是提醒你：这一条
-  本仓在盖住上游的版本，如果上游真在改同一个文件，本仓会静默落后。见到不该出现的项就去核
-  一下两边 diff，别当它是噪声。
-
-## 四类归属：同步前先出清单，不要覆盖完再捞
-
-覆盖之前就要知道「哪些是本仓的」。下面这张表是 2026-12-02 对一组具体基准实测的结果
-（本仓 `0c650503` ↔ 上游 `6a18978`）。**数字会变，判据不变** —— 别把数量当标准，
-把「怎么判」当标准。
-
-| 类别 | 实测 | 怎么判 | 同步时谁来处理 |
-|---|---|---|---|
-| 完全相同 | 1912 | blob 一致 | 照铺 |
-| 纯身份位 | 57 | 归一化后逐字相同 | `0001-identity-normalize.json` 机械改写 |
-| 本仓自改 | 197 | 上游历史里从来没有这段内容 | `0001-public-fork-baseline.patch` 重放 |
-| 本仓独有 | 235 | 上游没有这个路径 | `KEEP_PREFIXES` / `OWN_FILES` 保留 |
-| 双向分叉 | 13 | 两边都改过 | 身份表 + 归一 + 补丁三段联合解 |
-| 上游有本仓无 | 1487 | 刻意排除 1479 + 合规下架 8 | 不做任何事 |
-
-判「本仓自改」还是「本仓落后」的方法（两个仓不共享历史，所以只能按 blob 交叉核）：
-
-- 本仓这一版的内容在上游历史里**找不到** → 本仓自改，必须保住
-- 上游这一版的内容在本仓历史里**找不到** → 本仓落后，直接取上游
-- 两边都找得到 → 双向分叉，按下面「覆盖后必须恢复的清单」逐条对
-
-**本仓独有 235 的构成**（全部已被 `KEEP_*` / `OWN_*` 覆盖，`--prune` 不会动）：
-`docs/` 124、`site/` 80、`experiments/` 13、`scripts/` 8、`src/` 7、`tests/` 2、`patches/` 1。
-
-**上游有本仓无 1487 的构成**：`docs/archive` 780、`docs/plans` 417、`scripts/probes` 235、
-`docs/platform-ledger` 19、`docs/progress` 8（以上刻意不入库）、`src/**/workbuddy*` 8（合规下架）、
-`build/installer.nsh` 与 `dev-app-update.yml`（1.x 残留）、`README.product.md`（上游品牌文件）。
-
-> 这 1487 里**没有一件是「上游删了本仓的东西」**。上一轮把「本仓刻意没搬」和「上游删了」
-> 混成一个数字，于是花时间担心覆盖会丢东西 —— 实测上游对 `src/tauri/src/updater/` 零改动，
-> `site/` 上游从来没有。清点差异时先把这两类拆开，否则永远在防不存在的敌人。
+这两个文件**都不入库**——它们必然含被下架实现的原文或上游仓名，公开出去等于把删掉的东西又发一遍。
+规程和脚本入库，内容不入库。详见 [patches/README.md](../patches/README.md)。
 
 ## 覆盖后必须恢复的清单
 
 | 项 | 位置 | 判据 |
 |---|---|---|
 | 产品名 / 可执行名 | `package.json`、`src/tauri/tauri.conf.json`、`src/tauri/Cargo.toml` | 构建产物的 exe 名与应用显示名 |
-| 版本号 | 同上 + `Cargo.lock` + 前端产物 + `src/tauri/nsis/installer.nsi` | `node scripts/check-version.mjs` 全绿（六处一致；安装器那处是差分留包的文件名，忘了改会让差分静默失效） |
+| 版本号 | 同上 + `Cargo.lock` + 前端产物 + `src/tauri/nsis/installer.nsi` | `node scripts/check-version.mjs` 全绿（九处一致） |
 | 应用标识 / AUMID | `tauri.conf.json`、`ui-strings.nsh` | 任务栏分组、卸载项名称 |
 | 安装器品牌 | `src/tauri/nsis/**`、`branding/` | 安装器窗口标题、位图、注册表 Publisher |
 | 更新链 | `src/tauri/src/updater/**`（`manifest.rs` / `diff.rs` / `blockmap.rs` 三份是本仓自有）、`scripts/lib/latest-manifest.mjs`、`scripts/lib/blockmap.mjs` | 清单是自产的 `latest.yml`，不依赖上游的更新组件；块表与清单同批产 |
@@ -122,16 +138,16 @@ preimage 就是「上游 + 身份 + 归一」。归一提前跑过一次就翻�
 - **上游的品牌资产**：图标、位图、安装器视觉、文案里的产品名。
 
 剔除不靠记性，靠闸门：`scripts/check-compliance.mjs` 在 `ci:checks` 第一位，命中即失败。
-新面孔（现有词表之外的三方接入）挡不住，所以同步时仍需人工过一遍 diff —— 判断依据是
+新面孔（现有词表之外的三方接入）挡不住，所以同步后仍需人工过一遍 diff —— 判断依据是
 「这段代码是不是在复用别人的账号额度」，而不是「名字里有没有某个词」。
 
 ## 判据（同步完必须全绿）
 
+`sync:upstream` 末尾会自动跑 `ci:checks`，此外建议单独确认：
+
 ```bash
-npm run ci:checks        # 含合规闸门、mojibake、模板一致性、脚本入库、类型、测试
-node scripts/check-version.mjs
-node scripts/sync-roundtrip.mjs --source <上游 checkout>   # 幂等（见「怎么同步」第 4 步）
-npm run build:tauri:bundle
+node scripts/check-version.mjs      # 九处版本号一致
+npm run build:tauri:bundle          # 出包
 ```
 
 出包后确认 `release/` 里同时有三件：`WishfulClaw-<版本>-x64-setup.exe`、它自己的 `.blockmap`、
@@ -150,7 +166,13 @@ npm run build:tauri:bundle
 
 同步前一定打点，一个 `git tag` 的成本远低于一次误覆盖的排查成本。
 
-出问题：`git reset --hard <回滚点 tag>`，然后重新来。**不要在覆盖后的树上手工回滚** —— 那是只滚了一半的状态，比不滚更难判断。
+```bash
+git tag sync-before-<版本>          # 同步前
+git reset --hard sync-before-<版本>  # 出问题
+```
+
+**不要在合并后的树上手工回滚** —— 那是只滚了一半的状态，比不滚更难判断。
+`sync` 分支回滚后，`main` 也要用 `sync:publish` 重新生成，否则两边不一致。
 
 ## 什么时候同步
 

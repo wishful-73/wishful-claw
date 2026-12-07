@@ -169,7 +169,8 @@
     "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs",
     "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs",
     "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs",
-    "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs"
+    "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs",
+    "test:startup-bridge-backoff": "esbuild tests/startup-bridge-backoff/program.ts --bundle --platform=node --format=cjs --outfile=tests/startup-bridge-backoff/out/program.cjs && node tests/startup-bridge-backoff/out/program.cjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

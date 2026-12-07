@@ -93,6 +93,10 @@ scripts/*
 # T-301：NSIS 模板一致性门禁。**同一个坑第三次** —— 接进 ci-checks.mjs 了，
 # 但 .gitignore 白名单忘了加，clone 下来第一次跑 ci:checks 就是「文件不存在」。
 !scripts/check-nsis-template.mjs
+# S-374：应用内更新日志的口径门禁。同上面那个坑第四次 —— 接进 ci-checks.mjs 却忘了
+# 进白名单，clone 下来第一次跑就是「文件不存在」。注意它查的是 .md，而 ci-checks 的
+# EXEMPT 会豁免 .md，所以那一步必须 `always: true`。
+!scripts/check-release-notes.mjs
 # 合规闸门。接进 ci-checks.mjs 的**第一步**，脚本不在仓库里等于门禁不存在。
 !scripts/check-compliance.mjs
 # 上游同步规程（2026-11-27 刀 7）：以后每次同步就靠这两个，不在仓库里等于规程作废。

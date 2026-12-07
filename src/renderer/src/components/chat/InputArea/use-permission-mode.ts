@@ -10,6 +10,27 @@ import { useChatStore } from '@renderer/stores/chat-store'
 
 export type PermissionMode = 'default' | 'fullAccess'
 
+/**
+ * T-595：把新档位推给 worker —— 正在跑的那一轮参数是 `agent/run` 时的整份快照，
+ * 只改内存和数据库它看不到，于是「运行中切 YOLO 不生效，必须停下重发」。
+ *
+ * 失败只记日志、不弹错：数据库已经写过了，下一轮自然按新档走，
+ * 不该因为「这条推送没送到」让用户以为切换失败。
+ */
+async function pushRuntimePermissionMode(
+  sessionId: string,
+  mode: PermissionMode
+): Promise<void> {
+  try {
+    await window.api.workerRequest('agent/update-permission', {
+      sessionId,
+      permissionMode: mode
+    })
+  } catch (error) {
+    console.warn('[permission-mode] 同步运行中权限档失败（不影响下一轮）:', error)
+  }
+}
+
 interface UsePermissionModeOptions {
   sessionId: string | null
   permissionMode: PermissionMode
@@ -32,6 +53,7 @@ export function usePermissionMode(opts: UsePermissionModeOptions) {
       }
       if (opts.sessionId) {
         useChatStore.getState().updateSessionPermissionMode(opts.sessionId, mode)
+        void pushRuntimePermissionMode(opts.sessionId, mode)
       } else {
         opts.onPendingModeChange?.(mode)
       }

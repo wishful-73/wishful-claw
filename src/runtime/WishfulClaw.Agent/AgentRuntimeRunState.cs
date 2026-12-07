@@ -229,6 +229,56 @@ public sealed class AgentRuntimeRunState : IDisposable
         Parameters = parameters;
     }
 
+    // ── T-595：运行中切 YOLO 的「审批豁免」信号 ──
+    //
+    // 为什么是信号而不是「把 permissionMode 改成每次工具调用都回读」：每批工具调用读一次
+    // 参数是刻意的边界（同批工具半路改判会出依赖顺序事故）。可这管不住**已经挂在审批上的
+    // 那一条** —— 用户切了 YOLO 之后它还死等 300 秒，体感就是「没生效」。
+    // 所以补一个独立信号：切档时放行所有正在等的审批，同时让下一批按新档走。
+    private CancellationTokenSource _approvalBypass = new();
+
+    /// <summary>
+    /// T-595：等一次「审批豁免」—— 用户在 run 跑到一半把权限档切到 fullAccess 时触发。
+    ///
+    /// 返回 true 恒成立；只有调用方取消才会以异常结束（与 <c>ToolCallTimeout.RaceAsync</c> 同口径：
+    /// 用户停 = 取消，不是豁免）。
+    /// </summary>
+    public async Task<bool> WaitApprovalBypassAsync(CancellationToken cancellationToken)
+    {
+        var token = Volatile.Read(ref _approvalBypass).Token;
+        if (token.IsCancellationRequested) return true;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, token);
+        try
+        {
+            await Task.Delay(Timeout.Infinite, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// T-595：切到 fullAccess 时调用 —— 立刻放行所有正在等审批的工具调用。
+    ///
+    /// 每调一次都换一个新的信号源并取消旧的：切回 default 什么都不用做（新信号源本来就没被取消），
+    /// 下次再切 YOLO 又是干净的一次，不会因为「这轮已经放过」而永久免审。
+    /// </summary>
+    public void GrantApprovalBypass()
+    {
+        var previous = Interlocked.Exchange(ref _approvalBypass, new CancellationTokenSource());
+        try
+        {
+            previous.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // run 已经收尾，信号源被 Dispose 过：这一放行没有等待者，忽略即可。
+        }
+        previous.Dispose();
+    }
+
     public long NextSeq()
     {
         return Interlocked.Increment(ref _seq);
@@ -341,5 +391,6 @@ public sealed class AgentRuntimeRunState : IDisposable
             _messageQueueClosed = true;
         }
         _cancellation.Dispose();
+        Volatile.Read(ref _approvalBypass).Dispose();
     }
 }

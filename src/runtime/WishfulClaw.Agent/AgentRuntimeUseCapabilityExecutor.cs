@@ -449,13 +449,44 @@ internal static partial class AgentRuntimeUseCapabilityExecutor
             w.WriteString("toolName", toolName);
             w.WriteString("source", "default-mode");
             w.WriteString("viaProxy", "use_capability");
+            // T-594 §2.1：这两行以前没有，代理路径的写入类工具在渠道会话里必然弹窗 ——
+            // 渲染端拿不到 channelSession，只能按桌面会话处理。
+            w.WriteString("sessionId", state.SessionId);
+            if (AgentRunContextPolicy.IsChannelSession(state.Parameters))
+            {
+                w.WriteBoolean("channelSession", true);
+            }
             w.WritePropertyName("input");
             arguments.WriteTo(w);
             w.WriteEndObject();
         });
 
-        var approvalResult = await AgentRuntimeReverseRequests.RequestAsync(
+        var approvalTask = AgentRuntimeReverseRequests.RequestAsync(
             context, "sub-agent:approve-tool", approvalParams, cancellationToken);
+        // T-595：与主循环那条审批同一口径 —— 代理路径也不许在切了 YOLO 之后继续挂在这儿。
+        var bypassTask = state.WaitApprovalBypassAsync(cancellationToken);
+        // T-594 §2.4：这条路径原来连上限都没有，渠道文本审批给 10 分钟、这边 300 s 就放弃，
+        // 用户第 6 分钟回「同意」也放行不了。统一走同一套竞速。
+        var (racedWinner, approvalTimedOut, _) = await ToolCallTimeout.RaceAsync<Task>(
+            Task.WhenAny(approvalTask, bypassTask),
+            ToolCallTimeout.HumanWaitLimit,
+            cancellationToken);
+
+        if (approvalTimedOut)
+        {
+            ToolCallTimeout.ObserveLater(approvalTask);
+            WorkerLog.Warn(
+                $"proxy tool approval timed out tool={toolName} id={toolCallId} — treated as not approved");
+            return false;
+        }
+
+        if (ReferenceEquals(racedWinner, bypassTask))
+        {
+            await bypassTask.ConfigureAwait(false);
+            return true;
+        }
+
+        var approvalResult = await approvalTask.ConfigureAwait(false);
 
         return approvalResult.ValueKind == JsonValueKind.Object &&
                approvalResult.TryGetProperty("approved", out var approvedVal) &&

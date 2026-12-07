@@ -40,6 +40,61 @@ export interface SubAgentApprovalResponse {
 }
 
 /**
+ * 渠道会话的审批投递目标。
+ *
+ * T-594 §四：**不能只看 `record.channelSession`** —— worker 漏传一处，这里就退化成弹窗，
+ * 而对面的用户根本看不到。会话本身就知道答案：绑了 `pluginId` + `externalChatId`
+ * 就是渠道会话，不依赖 worker 把标记带上。
+ */
+interface ChannelApprovalTarget {
+  sessionId: string
+  pluginId: string
+  chatId: string
+}
+
+function resolveChannelApprovalTarget(
+  record: Record<string, unknown>
+): ChannelApprovalTarget | null {
+  const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : ''
+  if (!sessionId) return null
+
+  const session = useChatStore.getState().sessions.find((item) => item.id === sessionId)
+  const pluginId = session?.pluginId
+  const chatId = session?.externalChatId
+  const boundToChannel = Boolean(pluginId && chatId)
+  if (record.channelSession !== true && !boundToChannel) return null
+  if (!pluginId || !chatId) return null
+
+  return { sessionId, pluginId, chatId }
+}
+
+/** 把审批转发进渠道，等用户回「同意 / 拒绝」。 */
+function approveViaChannel(
+  target: ChannelApprovalTarget,
+  toolCallId: string,
+  toolName: string,
+  input: Record<string, unknown>
+): Promise<boolean> {
+  return requestChannelShellApproval({
+    sessionId: target.sessionId,
+    toolCallId,
+    toolName,
+    summary: inputSummary(toolName, input),
+    send: async (message) => {
+      try {
+        await ipcClient.invoke(IPC.PLUGIN_EXEC, {
+          pluginId: target.pluginId,
+          action: 'sendMessage',
+          params: { chatId: target.chatId, content: message }
+        })
+      } catch (error) {
+        console.error('[SubAgentApproval] Failed to relay channel approval:', error)
+      }
+    }
+  })
+}
+
+/**
  * Called by the renderer tool bridge when a sub-agent:approve-tool
  * reverse-request arrives. Returns a promise that resolves when the
  * user clicks approve/reject in the SubAgentCard UI.
@@ -66,32 +121,18 @@ export async function handleSubAgentApprovalRequest(
     // Channel runs have no dialog to render. Relay the prompt back into the
     // channel and let the user's reply decide it — otherwise the run hangs on a
     // confirmation the user can never see.
+    const channel = resolveChannelApprovalTarget(record)
+    if (channel) {
+      return { approved: await approveViaChannel(channel, toolCallId, toolName, input) }
+    }
+
+    // 标了 channelSession 却找不到绑定：会话还没落到 store 里，或者插件解绑了。
+    // 这时弹窗没人看、文本也发不出去，只能按「未批准」走安全默认。
     if (record.channelSession === true) {
-      const sessionId = typeof record.sessionId === 'string' ? record.sessionId.trim() : ''
-      const session = useChatStore.getState().sessions.find((item) => item.id === sessionId)
-      const pluginId = session?.pluginId
-      const chatId = session?.externalChatId
-      if (!sessionId || !pluginId || !chatId) {
-        return { approved: false }
-      }
-      const approved = await requestChannelShellApproval({
-        sessionId,
-        toolCallId,
-        toolName,
-        summary: inputSummary(toolName, input),
-        send: async (message) => {
-          try {
-            await ipcClient.invoke(IPC.PLUGIN_EXEC, {
-              pluginId,
-              action: 'sendMessage',
-              params: { chatId, content: message }
-            })
-          } catch (error) {
-            console.error('[SubAgentApproval] Failed to relay channel approval:', error)
-          }
-        }
-      })
-      return { approved }
+      console.warn(
+        `[SubAgentApproval] 渠道审批缺少会话绑定，按未批准处理 sessionId=${String(record.sessionId ?? '')}`
+      )
+      return { approved: false }
     }
 
     const detail = inputSummary(toolName, input)
@@ -106,6 +147,13 @@ export async function handleSubAgentApprovalRequest(
       sequence: typeof record.startedAt === 'number' ? record.startedAt : undefined
     })
     return { approved }
+  }
+
+  // T-594：子 agent 的审批（`source: 'sub-agent'`）以前只有卡片这一条路 ——
+  // 渠道会话里没人点得到卡片，只能等到超时。渠道会话一律走文本。
+  const subAgentChannel = resolveChannelApprovalTarget(record)
+  if (subAgentChannel) {
+    return { approved: await approveViaChannel(subAgentChannel, toolCallId, toolName, input) }
   }
 
   // Check if user already resolved before the request arrived

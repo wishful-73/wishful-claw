@@ -58,10 +58,17 @@ check(
 )
 check(lightbox.includes('onDownload'), 'ImageViewer 不带下载，浮层必须自己补 —— 验收要求四个入口能力一致')
 
-// —— 3. 无 filePath 的图（data: / blob: / http:）退回等比塞满，不许报错 ——
+// —— 3. 无 filePath 的图（data: / blob: / http:）也要能缩放 ——
+// T-592 改口径：以前这里钉「必须保留 object-contain 静态回退」，但那张图点开只能看
+// 不能缩放旋转，与另一条路径的四项能力对不上。现在钉相反的东西。
 check(
-  /object-contain/.test(lightbox) && /motion\.img/.test(lightbox),
-  '没有盘上路径时必须保留原 object-contain 浮层作为回退'
+  lightbox.includes("from '@renderer/lib/preview/image-surface'"),
+  '无盘上路径的分支必须复用 ImageSurface（与 ImageViewer 同源的缩放 / 旋转 / 拖拽）'
+)
+check(/<ImageSurface\b/.test(lightbox), '无 filePath 时必须渲染 ImageSurface，而不是静态图')
+check(
+  !/motion\.img/.test(lightbox),
+  '旧版 motion.img 静态回退不能回来 —— 它没有缩放状态，就是 T-592 里「不能缩放」的那一块'
 )
 
 // —— 4. 缩略宽高都限 ——

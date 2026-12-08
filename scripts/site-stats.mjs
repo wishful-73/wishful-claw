@@ -7,8 +7,9 @@
  * 最近 3 天；3 天明细内嵌在 `summary.recent`）。**聚合在服务器上做**（日志只在服务器），
  * 本地只负责取回来给人看。
  *
- * 配置与 `scripts/deploy.mjs` 同源（同主机、同密钥），但那份**不入版本库**
- * （见 `docs/archive/main-repo/release-workflow.md` 4.2），所以这里自包含一份，不 import 它。
+ * 配置与 `scripts/deploy.mjs` 同源（同主机、同密钥）：统一读 `.wishful-claw/deploy.config.json`，
+ * 该目录被 `.gitignore` 的 `.wishful-*` 通配挡住，永不入库。
+ * 本文件因此可以入库 —— 它自己不含任何服务器信息。
  *
  * 用法：
  *   node scripts/site-stats.mjs               # 累计 + 最近 7 天
@@ -16,15 +17,26 @@
  *   node scripts/site-stats.mjs --json        # 原样打印 summary.json（喂别的工具用）
  */
 import { spawn } from 'node:child_process'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { loadConfig } from './deploy/config.mjs'
 
-const CFG = {
-  sshHost: '119.45.103.252',
-  sshUser: 'ubuntu',
-  // 部署专用密钥（与 deploy.mjs 同一把）
-  sshKey: join(homedir(), '.ssh', 'wishfulclaw_deploy'),
-  statsDir: '/data/stats'
+// 统计目录跟在私有配置里。缺省 `/data/stats` 不写在这里 —— 它属于远端路径，
+// 属于「运行环境长什么样」，与 deploy 是同一份配置范畴。
+const CFG = (() => {
+  const c = loadConfig()
+  return {
+    sshHost: c.sshHost,
+    sshUser: c.sshUser,
+    sshKey: c.sshKey,
+    statsDir: c.statsDir
+  }
+})()
+
+if (!CFG.statsDir) {
+  console.error(
+    '\n[stats] 配置里缺 statsDir（服务器上统计结果的目录，例：/data/stats）。\n' +
+      '  文件：.wishful-claw/deploy.config.json\n'
+  )
+  process.exit(1)
 }
 
 const SSH_OPTS = ['-i', CFG.sshKey, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new']

@@ -23,7 +23,9 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // 受管范围：发布脚本本体。示例配置也在内 —— 它入库，更要干净。
-const SCOPE = ['scripts/deploy.mjs', 'scripts/deploy/']
+// site-stats.mjs 也在内：它跟发布脚本共用主机与密钥，历史上正因为自包含一份 CFG
+// 而把 IP 与密钥名带进了公开仓（已在本轮改成读同一份私有配置）。
+const SCOPE = ['scripts/deploy.mjs', 'scripts/deploy/', 'scripts/site-stats.mjs']
 const EXT = /\.(mjs|cjs|js|json)$/
 
 const RULES = [
@@ -73,15 +75,24 @@ if (files.length === 0) {
 
 const failures = []
 for (const rel of files) {
-  const lines = readFileSync(join(ROOT, rel), 'utf8').split(/\r?\n/)
-  lines.forEach((text, i) => {
-    // 注释里的说明文字不拦：那里举例说明「什么算泄露」本身就是文档。
-    // 判据是「代码里出现了真值」，注释里的反例不构成泄露。
-    const code = text.replace(/\/\/.*$/, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const raw = readFileSync(join(ROOT, rel), 'utf8')
+
+  // 注释里的说明文字不拦：那里举例说明「什么算泄露」本身就是文档。
+  // 判据是「代码里出现了真值」，注释里的反例不构成泄露。
+  //
+  // 必须先整体剥完块注释再拆行 —— 不先剥的话，跨多行的 `/** ... */` 头注释
+  // 里提一句路径就会被误报（site-stats.mjs 就是这么炸的）。
+  // 把注释换成等量空行，行号才能保持与原文对上（报错要能直接跳过去）。
+  const stripped = raw
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''))
+    .replace(/^\s*\/\/.*$/gm, '')
+
+  stripped.split(/\r?\n/).forEach((code, i) => {
     if (!code.trim()) return
     for (const rule of RULES) {
       if (!rule.pattern.test(code)) continue
-      failures.push({ where: `${rel}:${i + 1}`, text: text.trim().slice(0, 120), rule })
+      const original = raw.split(/\r?\n/)[i] ?? code
+      failures.push({ where: `${rel}:${i + 1}`, text: original.trim().slice(0, 120), rule })
       break
     }
   })

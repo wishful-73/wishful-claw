@@ -15,9 +15,16 @@
 >
 > 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
 >
-> **2026-12-01 补记**：`scripts/deploy.mjs` 当前**不在仓库里**（`.gitignore` 也没排除它，是全盘搜不到）。
+> **2026-12-01 补记**：`scripts/deploy.mjs` 当前**不在仓库里**（全盘搜不到，git 历史里也从无提交记录）。
 > 2.0.11 首次上线是手工 `scp` 到 `/tmp` 再 `sudo mv` 进 `/data/downloads/wishfulclaw/` 完成的，
 > 四件逐件核过 sha512。**下次发版前先把 `deploy.mjs` 补回来**，否则又是手工四步。
+>
+> **2026-12-08 订正上文**：原写「`.gitignore` 也没排除它」是错的。实测
+> `git check-ignore -v scripts/deploy.mjs` → 命中 `.gitignore:62:scripts/*`。
+> `scripts/` 是**白名单制**（先 `scripts/*` 全排除，再逐条 `!` 放行），
+> `deploy.mjs` 不在放行名单里 —— 所以即使文件当时还在磁盘上，`git add` 也进不去。
+> 结论：它从未入过库，**不是“被人删了”，是从来没写进来过**（历史 grep 已验证）。
+> 1.x 时代反复 `node scripts/deploy.mjs installer` 能跑，是因为文件只存在于开发机磁盘。
 
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
@@ -251,8 +258,11 @@ curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downl
 > ② `.blockmap` 保持必填（2.0 产它，而且**缺了差分就永远不生效**）；
 > ③ 清旧件按 `.exe` 与 `.blockmap` 各删旧版（各留一份当前版，不再算 `CFG.blockmapKeepCount` 的 5 版）。
 
-> ⚠️ **`deploy.mjs` 不在版本库** —— `.gitignore:57` 的 `scripts/*`（白名单制）刻意排除它（内含服务器
-> 地址与部署密钥路径）。换机器时手动拷过去，密钥生成见知识库《官网部署》。
+> ⚠️ **`deploy.mjs` 不在版本库** —— 实测 `git check-ignore -v scripts/deploy.mjs` → 命中
+> `.gitignore:62` 的 `scripts/*`（白名单制：先全排除，再逐条 `!` 放行，它不在放行名单里）。
+> **注意：这是白名单没放它，不是有人特意为了保密而排除** —— 1.x 时它一直在开发机磁盘上跑，
+> 但从未 `git add` 进去过（git 历史里搜不到任何提交）。它内含服务器地址与密钥路径，
+> 真入仓前要想清楚是否脱敏。换机器时手动拷过去，密钥生成见知识库《官网部署》。
 >
 > **2026-12-08 实发 2.0.17 时仍未恢复，走的手工路（下次可照抄）**：
 >

@@ -94,6 +94,25 @@ check(
 )
 check(!/(?:^|\s)mb-\[\d+px\]/.test(sticky), 'sticky 标题不许用 mb-[..px] 当间隔 —— sticky 的外边距会跟着滚')
 
+// ── 2.5. 承载 sticky 的那一层必须满宽，不能是 shrink-to-fit 的元素 ──────
+//
+// 老大 2026-12-08 08:4x 打回：「元素还是跑到内容还是会滚动到标题背后去」。
+//
+// 根因不在 15px：15px 色带早在 `a552330` 就渲染了（CDP 实测 `::after` content=""、height=15px）。
+// 真正的原因是 sticky 与背景**挂在 `<button>` 上**，而 button 是 shrink-to-fit：
+// CDP 实测标题宽 121px、父容器 772px —— 背景只盖住文字那一小段宽，
+// 正文从右侧整片透出。所以这一条钉：
+//
+//   · sticky 分支必须包在一个容器元素上（背景才有整行宽度）；
+//   · sticky 分支里不许出现 `flex`、`inline-flex`（那是 button 的 shrink-to-fit 配方）。
+const beforeSticky = block.slice(0, block.indexOf('stickyHeader &&'))
+const tail = beforeSticky.slice(-400)
+check(
+  /<div\s*\n?\s*className=\{cn\(\s*$/.test(tail) || /<div[^>]*>\s*$/.test(tail),
+  '承载 sticky 的必须是一个满宽容器（<div className={cn(...)}>），不能直接挂在 <button> 上'
+)
+check(!/flex|inline-flex/.test(sticky), 'sticky 分支里不许出现 flex —— shrink-to-fit 会让背景只有文字那么宽')
+
 // ── 3. 滚动容器不许为这个间隔加 padding-top ──────────────────────
 function cappedShell(source: string): string {
   const start = source.indexOf('function CappedMessageShell')

@@ -85,4 +85,29 @@ check(
   'ImagePreview 里不该再有浮层动画 —— 已拆进 ImageLightbox.tsx'
 )
 
+// —— 6. 所有「点图预览」入口必须经过 ImageLightbox ——
+//
+// 老大 2026-12-08 08:44：「任何图点击后弹窗预览都应该有缩小放大旋转这些」——
+// 上轮只改了 ImagePreview / ImageViewer，而聊天里最常走的两条路各手搓了一个
+// `Dialog` + 裸 `<img>`，根本没有缩放/旋转、大图直接被裁。这里钉住它们回归 ImageLightbox。
+const ENTRY_FILES = [
+  ['UserMessage.tsx', read('UserMessage.tsx')],
+  ['InputArea/image-preview-strip.tsx',
+    readFileSync(join(CHAT, 'InputArea', 'image-preview-strip.tsx'), 'utf8')]
+] as const
+
+for (const [name, source] of ENTRY_FILES) {
+  check(
+    source.includes("from './ImageLightbox'") || source.includes("from '../ImageLightbox'"),
+    `${name} 必须复用 ImageLightbox —— 不许再手搓预览浮层`
+  )
+  check(/<ImageLightbox\b/.test(source), `${name} 必须渲染 ImageLightbox`)
+  // 手搓特征：自带一个 Dialog 包着裸 img 做预览。允许 Dialog 出现在别处（如确认框），
+  // 但不允许 `object-contain` 裸预览图回潮 —— 那就是「裁剪遮挡 + 不能缩放」的配方。
+  check(
+    !/max-h-\[calc\(90vh-3rem\)\][\s\S]{0,80}object-contain/.test(source),
+    `${name} 里不许再出现裸 <img object-contain> 预览 —— 大图会被裁且不能缩放`
+  )
+}
+
 console.log(`image lightbox regression checks passed (${checks} assertions).`)

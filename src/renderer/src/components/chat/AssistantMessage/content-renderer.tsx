@@ -32,6 +32,7 @@ import {
 import { PROCESS_LINE_CARD_ONLY_TOOL_NAMES } from './tool-block-renderer'
 import { ThinkingBlock } from '../ThinkingBlock'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
+import { useStickToBottom } from './use-stick-to-bottom'
 import { WebSearchBlock } from '../WebSearchBlock'
 import { ImageGeneratingLoader } from '../ImageGeneratingLoader'
 import { ImagePreview } from '../ImagePreview'
@@ -125,31 +126,19 @@ function ToolRunContentPanel({
   className: string
   children: React.ReactNode
 }): React.JSX.Element {
-  const contentRef = React.useRef<HTMLDivElement>(null)
-  const stickRef = React.useRef(true)
-
-  React.useEffect(() => {
-    if (stickToBottom) stickRef.current = true
-  }, [stickToBottom])
-
-  React.useEffect(() => {
-    if (!stickToBottom || !capped) return
-    const el = contentRef.current
-    if (!el || !stickRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [children, stickToBottom, capped])
-
-  const handleScroll = React.useCallback(() => {
-    const el = contentRef.current
-    if (!el) return
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-  }, [])
+  // T-611：跟底交给 `useStickToBottom`（`ResizeObserver` 盯内容层），
+  // 不再靠 `children` 引用变化触发、也不再用「距离 < 24」当判据（长高时必假）。
+  const follow = stickToBottom && capped
+  const { ref: contentRef, onScroll: handleScroll } = useStickToBottom<HTMLDivElement>({
+    enabled: follow,
+    restart: follow
+  })
 
   return (
     <CollapsibleHeightPanel open={open} className="overflow-hidden">
       <div
         ref={contentRef}
-        onScroll={handleScroll}
+        onScroll={follow ? handleScroll : undefined}
         style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
         className={capped ? `${className} overflow-y-auto` : className}
       >
@@ -185,30 +174,17 @@ function CappedMessageShell({
   className: string
   children: React.ReactNode
 }): React.JSX.Element {
-  const shellRef = React.useRef<HTMLDivElement>(null)
-  const stickRef = React.useRef(true)
-
-  React.useEffect(() => {
-    if (follow) stickRef.current = true
-  }, [follow])
-
-  React.useEffect(() => {
-    if (!capped || !follow) return
-    const el = shellRef.current
-    if (!el || !stickRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [children, capped, follow])
-
-  const handleScroll = React.useCallback(() => {
-    const el = shellRef.current
-    if (!el) return
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-  }, [])
+  // T-611：同 `ExecutionProcessBlock` —— 靠几何而非 `children` 引用变化触发。
+  const stick = capped && follow
+  const { ref: shellRef, onScroll } = useStickToBottom<HTMLDivElement>({
+    enabled: stick,
+    restart: stick
+  })
 
   return (
     <div
       ref={shellRef}
-      onScroll={capped ? handleScroll : undefined}
+      onScroll={capped ? onScroll : undefined}
       className={capped ? `${className} overflow-y-auto` : className}
       style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
     >

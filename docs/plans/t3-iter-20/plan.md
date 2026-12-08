@@ -1,7 +1,7 @@
 # t3-iter-20 · 迭代计划
 
 > 状态：**进行中**（2026-12-08 14:5x 开，从 `main` @ `e332f5e`（v2.0.17）拆出）
-> 目标：**公共池里的 bug 一条不剩（T-607 / T-609 / T-610）**，新需求留在池里
+> 目标：**公共池里的 bug 一条不剩（T-607 / T-609 / T-610 / T-611 / T-612 / T-613）**，新需求留在池里
 
 ## 一、本轮目标
 
@@ -20,6 +20,22 @@ T-610 的修法是把一个 `useState` 挪进已有持久化容器（单据 §�
 
 **T-575 / T-593 / T-597 / T-608 不收**，理由逐条写在 §2.3。
 
+### 2.0.1 2026-12-08 15:30 追加（老大：「最近登记的这些都是bug 进本迭代」）
+
+本轮又收了三条。**都是 bug 堆**，按 AGENTS.md「开迭代 bug 全收」的口径本来也该在这里 ——
+它们是在 14:5x 开轮**之后**才从 dev 实测里冒出来的，所以是补收。
+
+| 编号 | 摘要 | 性质 |
+|---|---|---|
+| [T-611](requirements/T-611.md) | 极简档执行中，折叠块内容盒「贴着贴着就不贴底了」 | bug（盒内跟随判据错） |
+| [T-612](requirements/T-612.md) | 右侧悬浮条（回合导航）里消息顺序没跟时间走 | bug（排序键混量纲） |
+| [T-613](requirements/T-613.md) | `LatestSummary` 取「最新摘要卡」用 `sort_order` 优先 | bug（同一类错，姊妹单） |
+
+**T-612 / T-613 是同一个根因的两处**（`messages.sort_order` 被当时间用），
+但**不同源**：一个在渲染层比较器，一个在 worker 侧 SQL —— 按「风险不同源不合成一刀」分开落。
+
+它们的历史复核已补进下面 §2.0 的表（三张单都不是炒冷饭）。
+
 收尾时必须能回答：
 
 1. **T-607 要答出「预测从哪来、为什么只在 pty 里有」** —— 只把某处输出剪掉不算修好（那违背 T-573「不剥数据」）。
@@ -35,6 +51,9 @@ T-610 的修法是把一个 `useState` 挪进已有持久化容器（单据 §�
 | T-607 | T-570（同一个 `read` 出口，那次是**锚点泄漏**、已修）、T-591（PSReadLine 打断 `.cmd` 原生询问）、T-573 刀 6 / T-571（**出口不剥数据**的口径） | 三张同款单都是「已修 / 已定案」，**没有一张修的是「行内预测」** | `Grep PredictionSource\|PredictionViewStyle` 全仓 `src/` **0 命中** ⇒ 从没设过预测开关，单据的根因成立；`terminal-handlers.ts:329` 至今仍是空 args 起 shell（`-NoProfile` 只在注释里被否决） | ✅ 真 bug，收 |
 | T-609 | T-494（左栏 30%）、T-500（顶栏 90%）、T-501（左栏面）、T-524 / T-525（`.pinned-turn-surface` 25%、中栏 76%） | 五张都是「已修」，修的是**别的面板** | `main.css:866-871` 的全局兜底只认 `.bg-background` 一族，且 `RightPanel.tsx:401` 内层又刷一遍不透明底色 —— 与单据 §二 描述逐字一致 | ✅ 真 bug（壁纸场景下这块是坏的），收 |
 | T-610 | T-362（这个勾选本身就是它加的，本轮只加「记住」） | T-362「已实施」，但当初只做到「能勾」，未提持久 | `use-file-tree.ts:58` 仍是 `useState(false)` ⇒ 缺口还在 | ✅ 新需求（体量极小），收 |
+| T-611 | T-579（盒内跟底**首次**落地）、T-583（主聊天窗同款「暴涨后丢跟」）、T-566（主窗跟随重写） | 都是「已修」；但 T-579 修的是「**完全**不跟」，T-583 修的是**主聊天窗** | `execution-process-block.tsx:119-134` 仍是 `useEffect(..., [children, isStreaming, capContent])` + `距离 < 24` 判据 ⇒ 与单据 §2.1 逐字一致 | ✅ 真 bug（盒内跟一段就掉），收 |
+| T-612 | T-235（rail 数据源收窄）、T-090（locator 通道恒返空） | 两张都是「已修」，都不碰**排序** | `useMessageListData.ts:296-299` 仍是 `sortOrder` 优先、fallback 仍用 `loadedRangeStart + messageIndex`（时间戳加下标）⇒ 单据成立 | ✅ 真 bug，收 |
+| T-613 | T-612（同一根因的渲染层那处）、T-036（这条查询本身是它加的） | T-612 尚未开修；T-036 建的是**性能**（下沉 SQL），排序优先级从未被验 | `DbMessageToolsQueries.cs:101` 仍是 `ORDER BY sort_order DESC, created_at DESC` ⇒ 优先级确实反着 | ✅ 真 bug（多卡会话才暴露），收 |
 
 > **撤掉的一条**：T-608 单据 §二 自证「当前已经不会泄漏」—— 它不是坏的东西，
 > 剩下那半（精炼提醒）是提示词口径变更，留池（见 §2.3）。
@@ -78,11 +97,21 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 | 1 | **T-610** 文件树勾选持久：`useState(false)` → 持久化容器读写，两个入口（`file-tree-header` / `agent-file-tree-toolbar`）自动同源 | 刀 0 | **低**（纯渲染层，缺字段回落 `false`，老用户行为不变） |
 | 2 | **T-607** 终端历史夹带：按单据 §4.2 候选 A 起 shell 时关预测，配 §五 的 canary 探针做 A/B | 刀 0 | **中**（改「起 shell 的方式」，与「agent 的 tab 和用户的 tab 是同一个对象」有张力；探针必须反向验过） |
 | 3 | **T-609** 右栏 + 终端面板透明度：按 55% 档挂面，内层容器不再刷实底 | 刀 1（同一处右栏，先让 T-610 落地免得改同一片文件） | **中**（要证明壁纸门关着时计算样式逐字节不变） |
-| 4 | 收尾前全量门禁 + 人眼验收单（T-609 / T-610 要老大看，T-607 我自己跑探针） | 刀 1-3 | 低 |
+| 4 | **T-612** 右侧悬浮条排序：比较器改 `createdAt` 优先，fallback 换 `messageIndex`；`buildAssistantRailLayout` 入口加防御排序 | 刀 0 | **低**（纯渲染层纯函数，库不动） |
+| 5 | **T-613** `LatestSummary` 排序：`ORDER BY created_at DESC, sort_order DESC` 一行 + 注释 | 刀 0 | **低**（只改两键顺序，返回形状不变） |
+| 6 | **T-611** 盒内贴底：抽 `use-stick-to-bottom`（`ResizeObserver` 盯内容层），三处换用 | 刀 4 | **中**（改跟随判据，弄错就是“完全不跟”回退） |
+| 7 | 收尾前全量门禁 + 人眼验收单（T-609 / T-610 要老大看，T-607 我自己跑探针） | 刀 1-6 | 低 |
 
 > **排序理由**：T-610 最小且纯渲染层，先落它把右栏那片文件的手感摸清；
 > T-607 独立在 worker / 起 shell 侧，与两条渲染层的刀零交集，放中间隔开风险不同源的两类改动；
 > T-609 与 T-610 同碰右栏，排最后，一次改完一次验收。
+>
+> **追加三条的排序理由**（2026-12-08 15:30）：
+> 刀 4 / 5 都是「把 `sort_order` 降级」这一条口径的两处落地，**都小且低风险**，紧跟底座之后先做；
+> 其中 T-613 在 C# 侧、T-612 在 TS 侧，不同源不合并。
+> 刀 6（T-611）排最后，因为它是**唯一会碰跟随判据**的一条 —— 要抽新 hook、要反向验，
+> 把它放在三条小刀之后，万一它出问题不会拖累前三刀。
+> （刀 7 的日期向后顺延一位，不是新增一刀。）
 
 ### 3.1 进度
 
@@ -92,6 +121,10 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 | 1 | ✅ 完成（2026-12-08 15:0x） | T-610：`useState(false)` → `settings-store.fileTreeShowHidden`（接口 + 默认值 + `partialize` + `migrate` 兜底）；新闸 `test:file-tree-show-hidden` 12 断言，反向验过 |
 | 2 | ✅ 完成（2026-12-08 15:5x） | T-607：`PtyLaunchArgs.cs`（新）+ `PtyBackend.ResolveLaunchArgs` + TS 轨 `owner` 透传；两条新闸（`LaunchArgsChecks` / `PredictionCarryOverChecks`），183 断言全绿，反向验过 |
 | 3 | ✅ 完成（2026-12-08 15:2x，终端半已定不做） | T-609 右栏：`right-panel-surface` 五处挂面 + 壁纸门内 55% `--card` 规则；新闸 `test:right-panel-transparency` 8 断言。终端半老大 15:02 定不做 |
+| 4 | ✅ 完成（2026-12-08 16:0x） | T-612：比较器改 `createdAt` 优先、`sortOrder` 仅同毫秒 tie-break；fallback 换 `messageIndex`；`buildAssistantRailLayout` 入口防御排序。新闸 `test:rail-order` 17 断言，反向验过 |
+| 5 | ✅ 完成（2026-12-08 16:1x） | T-613：`DbMessageToolsQueries.cs:101` → `ORDER BY created_at DESC, sort_order DESC`；新 C# 套件 `WishfulClaw.LatestSummaryOrderRegressionTests`（已加进 `tests/WishfulClaw.Tests.sln`，`npm test` 自动发现）12 断言，反向验过 |
+| 6 | ✅ 完成（2026-12-08 16:2x） | T-611：新 `stick-to-bottom-decision.ts`（纯判据）+ `use-stick-to-bottom.ts`（`ResizeObserver` 盯内容层），三处接入（`execution-process-block` / `CappedMessageShell` / `ToolRunContentPanel`）。新闸 `test:stick-to-bottom` 20 断言，反向验过；`test:collapsible-header-gap` 的 T-579 断言已重定向到 hook |
+| 7 | ⏳ 未开工 | 收尾前全量门禁 + 人眼验收单 |
 
 ## 四、待决策
 
@@ -145,8 +178,8 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 |---|---|---|
 | 分支起点 | `main` @ `e332f5e`（v2.0.17，已推 `origin/main` + tag `v2.0.17`） | 2026-12-08 14:5x |
 | 分支 | `dev/t3-iter-20` | 2026-12-08 14:5x |
-| `npm run ci:checks` | **140/140**（开轮 138；本轮新增 `test:file-tree-show-hidden` / `test:right-panel-transparency`） | 2026-12-08 15:3x |
-| `npm test`（含 C# 全量） | ⏳ 待跑 | |
+| `npm run ci:checks` | **142/142**（开轮 141；本轮新增 `test:file-tree-show-hidden` / `test:right-panel-transparency` / `test:rail-order` / `test:stick-to-bottom`） | 2026-12-08 16:3x |
+| `npm test`（含 C# 全量） | **191/191**（含新增 C# 套件 `LatestSummaryOrder`） | 2026-12-08 16:3x |
 
 ## 七、移交下一轮
 

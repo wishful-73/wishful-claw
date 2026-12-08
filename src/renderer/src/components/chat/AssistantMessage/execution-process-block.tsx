@@ -15,6 +15,7 @@ import { cn } from '@renderer/lib/utils'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
 import { AUTO_COLLAPSE_SETTLE_MS, notifyAutoCollapse } from '../MessageList/auto-collapse-signal'
 import { deriveCapMaxHeight } from '../render-density'
+import { useStickToBottom } from './use-stick-to-bottom'
 
 export interface ExecutionProcessBlockProps {
   /** Whether the block can collapse. true when there is process content (thinking/tool_use/intermediate text). */
@@ -114,24 +115,17 @@ export function ExecutionProcessBlock({
   const capContent = expanded && (capWhileStreaming || !isStreaming)
 
   // 盒子封顶后整页不再跟着长，真正在动的是盒子自己的滚动条 —— 不跟底的话
-  // 用户永远停在盒子开头那几行（看起来和「流式卡死」一模一样）。只在用户没手动上翻时跟，
-  // 新一轮流式（isStreaming 重新变 true）复位成跟随。
-  const contentRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  useEffect(() => {
-    if (isStreaming) stickToBottomRef.current = true
-  }, [isStreaming])
-  useEffect(() => {
-    if (!isStreaming || !capContent) return
-    const el = contentRef.current
-    if (!el || !stickToBottomRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [children, isStreaming, capContent])
-  const handleContentScroll = useCallback(() => {
-    const el = contentRef.current
-    if (!el) return
-    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-  }, [])
+  // 用户永远停在盒子开头那几行（看起来和「流式卡死」一模一样）。
+  //
+  // T-611（2026-12-08 15:20 老大：「跑着跑着就没有贴底了」）：跟随**不能**靠 `children` 引用变化
+  // 触发 —— 思考块/工具输出在自己的容器里长高，这一层的 `children` 引用根本不变；
+  // 判据也**不能**是「距离 < 24」—— 内容越长距离越大，长高触发的 onScroll 会把跟随判成关。
+  // 现在交给 `useStickToBottom`：`ResizeObserver` 盯内容层几何，长高 ≠ 用户上滚。
+  const stickEnabled = isStreaming && capContent
+  const { ref: contentRef, onScroll: handleContentScroll } = useStickToBottom<HTMLDivElement>({
+    enabled: stickEnabled,
+    restart: isStreaming
+  })
 
   if (!collapsible) return null
 
@@ -190,7 +184,7 @@ export function ExecutionProcessBlock({
             用内联 style 而不是动态 Tailwind 类 —— 档位算出来的数字拼不进类名，Tailwind 扫不到就静默失效。 */}
         <div
           ref={contentRef}
-          onScroll={handleContentScroll}
+          onScroll={stickEnabled ? handleContentScroll : undefined}
           style={capContent ? { maxHeight: deriveCapMaxHeight(contentMaxVh, minContentPx) } : undefined}
           className={cn(
             'space-y-2',

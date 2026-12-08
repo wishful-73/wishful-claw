@@ -84,6 +84,8 @@
     "test:stream-segments": "esbuild tests/stream-segments/program.ts --bundle --platform=node --format=cjs --outfile=tests/stream-segments/out/program.cjs && node tests/stream-segments/out/program.cjs",
     "test:video-frames": "esbuild tests/video-frames/program.ts --bundle --platform=node --format=cjs --outfile=tests/video-frames/out/program.cjs && node tests/video-frames/out/program.cjs",
     "test:scroll-follow": "esbuild tests/scroll-follow/program.ts --bundle --platform=node --format=cjs --outfile=tests/scroll-follow/out/program.cjs && node tests/scroll-follow/out/program.cjs",
+    "test:rail-order": "esbuild tests/rail-order/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/rail-order/out/program.cjs && node tests/rail-order/out/program.cjs",
+    "test:stick-to-bottom": "esbuild tests/stick-to-bottom/program.ts --bundle --platform=node --format=cjs --outfile=tests/stick-to-bottom/out/program.cjs && node tests/stick-to-bottom/out/program.cjs",
     "test:collapsible-header-gap": "esbuild tests/collapsible-header-gap/program.ts --bundle --platform=node --format=cjs --outfile=tests/collapsible-header-gap/out/program.cjs && node tests/collapsible-header-gap/out/program.cjs",
     "test:probe-hide-console": "esbuild tests/probe-hide-console/program.ts --bundle --platform=node --format=cjs --outfile=tests/probe-hide-console/out/program.cjs && node tests/probe-hide-console/out/program.cjs",
     "test:protocol-leak-render": "esbuild tests/protocol-leak-render/program.ts --bundle --platform=node --format=cjs --outfile=tests/protocol-leak-render/out/program.cjs && node tests/protocol-leak-render/out/program.cjs",

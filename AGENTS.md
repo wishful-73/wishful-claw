@@ -462,7 +462,7 @@ docs/progress/v3-iter-12.md    # 进度明细
   - 中间物在 `src/tauri/target`（已 gitignore），**不是**发布目录，别从那儿拿包
   - 三道构建期闸别绕：`bundle.resources` 覆盖校验（漏一个文件＝装机后跑不起来）、sidecar 残留 `from "electron"` 反证、`--features custom-protocol` 缺失即编译失败（缺了会编出连 devUrl 的假生产包）
   - `release/` 里跑着旧实例会让拷贝报 `EBUSY` —— 先关掉它，脚本不替人杀进程
-- **GitHub Release：不发。** 仓库私有、用户只用本地包，`release/` 留着就是存档；要回滚就留上一版目录树，不靠 Release 资产
+- **GitHub Release：本仓要发。** ⚠️ 2026-12-08 订正：旧文写「不发」是**上游私仓**的口径（仓库私有、用户只用本地包），**不适用本仓**。本仓是公开仓库，Release 是「找旧版 / 回滚」入口；但 app 内更新**只走官网**（见 `docs/release-workflow.md` 第四节）。两个面各司其职，别混。
 - **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
   - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
   - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。

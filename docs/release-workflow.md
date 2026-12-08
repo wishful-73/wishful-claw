@@ -240,6 +240,18 @@ curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downl
 
 > ⚠️ **`deploy.mjs` 不在版本库** —— `.gitignore:57` 的 `scripts/*`（白名单制）刻意排除它（内含服务器
 > 地址与部署密钥路径）。换机器时手动拷过去，密钥生成见知识库《官网部署》。
+>
+> **2026-12-08 实发 2.0.17 时仍未恢复，走的手工路（下次可照抄）**：
+>
+> ```powershell
+> $k = "$env:USERPROFILE\.ssh\wishfulclaw_deploy"
+> scp -i $k release/WishfulClaw-2.0.{N}-x64-setup.exe `
+>   release/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap `
+>   release/latest.yml release/release-notes-2.0.{N}.md `
+>   ubuntu@119.45.103.252:/tmp/
+> # 远端先 sha512sum 比对本地，再 sudo mv 归位；顺序：说明 → 包+块表 → 清单（清单最后）
+> ```
+> 归位后用第六节那四条 curl 核验，一个都不能省。
 
 #### 4.2.1 1.x 时代的历史块表（仅存档）
 
@@ -268,8 +280,13 @@ ssh -i ~/.ssh/wishfulclaw_deploy ubuntu@119.45.103.252 "echo $b64 | base64 -d | 
 
 - **`/downloads/` 原来是 `access_log off`** —— S-182 起改为记录；`latest.yml`（检查更新）**不计入**。
 - **下载的两个来源靠 UA 分**：含 `WishfulClaw-Updater` ⇒ 应用内自动更新，否则 ⇒ 官网点的「本站直链」。
-  这个 UA 由壳自己带（`src/tauri/src/updater/mod.rs` 的 `USER_AGENT`），所以 nginx snippet 的判据要从
+  这个 UA 由壳自己带（`src/tauri/src/updater/mod.rs` 的 `USER_AGENT` = `concat!("WishfulClaw-Updater/", CARGO_PKG_VERSION)`），所以 nginx snippet 的判据要从
   1.x 的 `electron-updater` 换成 `WishfulClaw-Updater` —— **不改就分不出两类下载，app 更新会全部计成网页点击**。
+  - ✅ **2026-12-08 已改**：`/usr/local/bin/wishfulclaw-stats.sh:191` 现为
+    `tolower(ua) ~ /wishfulclaw-updater|electron-updater|electron-builder/` ——
+    **三个都留**，因为 1.x 老客户端还有人在用，摘掉会把它们的历史下载错记成网页点击。
+    旧版备份在同目录 `wishfulclaw-stats.sh.bak-before-2.0-ua`。
+  - ⚠️ 这项是**服务器侧脚本，不在仓库**。`ci:checks` 抓不到，换服务器时容易漏。
 - **中转页 `/go` 不写任何上报代码** —— 页面请求本身就被 nginx 记下。location 里写了 `access_log` 会**覆盖** server 级的 ⇒ `/go` 的请求不会同时进 `access.log`（这是「两源正交」的前提）。
 
 **计数规则**：按「客户端 IP + User-Agent + 文件名」去重，**窗口 1 小时**（实现上按小时桶）。这样并掉浏览器多线程 `Range` 与 updater 的分段请求；代价是 NAT 出口同小时的多人并成 1 次。

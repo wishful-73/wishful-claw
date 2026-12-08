@@ -118,7 +118,7 @@ T-609 只剩「终端正文区要不要跟着透 55%」一问（单据 §六）�
 |---|---|---|
 | 分支起点 | `main` @ `e332f5e`（v2.0.17，已推 `origin/main` + tag `v2.0.17`） | 2026-12-08 14:5x |
 | 分支 | `dev/t3-iter-20` | 2026-12-08 14:5x |
-| `npm run ci:checks` | **138/138**（开轮基线，纯文档改动不影响） | 2026-12-08 14:5x |
+| `npm run ci:checks` | **140/140**（开轮 138；本轮新增 `test:file-tree-show-hidden` / `test:right-panel-transparency`） | 2026-12-08 15:3x |
 | `npm test`（含 C# 全量） | ⏳ 待跑 | |
 
 ## 七、移交下一轮

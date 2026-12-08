@@ -32,8 +32,10 @@ export interface ExecutionProcessBlockProps {
    * 三档执行中都展开，结束后三档一律收起（极简档也不例外）。
    */
   defaultExpanded?: boolean
-  /** 内容区封顶高度（vh），缺省 60。极简档过程盒子传 50。 */
+  /** 内容区封顶高度（vh），缺省 60。极简档过程盒子传 55。 */
   contentMaxVh?: number
+  /** 内容盒的最低高度（px），0 = 不设底线。T-605：极简档执行中不让窗体缩小把盒子压成一条。 */
+  minContentPx?: number
   /** 执行中也封顶？缺省 false（R-10.3 老口径：只有定格后封）。极简档传 true。 */
   capWhileStreaming?: boolean
   /**
@@ -43,14 +45,6 @@ export interface ExecutionProcessBlockProps {
    * 结束后才出现折叠块——三档收尾后都收起（2026-12-05 20:36）。
    */
   showChromeWhileStreaming?: boolean
-  /**
-   * header 是否 sticky（贴在滚动容器顶部常驻）。
-   *
-   * T-579 返工（老大 2026-12-07 09:19）：「滚动滚动条能出新内容，然后折叠块的标题不见了」。
-   * 执行中整条消息封顶后，滚动容器在 `ContentRenderer` 外层，header 就在它内部 ——
-   * 不给 sticky 就跟着内容一起滚走。只在「外层真的封了」时传 true。
-   */
-  stickyHeader?: boolean
   /** Process content: thinking blocks, tool calls, intermediate text. */
   children: React.ReactNode
 }
@@ -62,9 +56,9 @@ export function ExecutionProcessBlock({
   activeDetail,
   defaultExpanded,
   contentMaxVh = 60,
+  minContentPx = 0,
   capWhileStreaming = false,
   showChromeWhileStreaming = false,
-  stickyHeader = false,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const [userToggled, setUserToggled] = useState(false)
@@ -157,21 +151,12 @@ export function ExecutionProcessBlock({
   return (
     <div className="space-y-1">
       {showHeader && (
-      // T-604 续三（老大 2026-12-08 10:07「增加一个外层完全透明，然后标题本身处理圆角」）：
+      // T-605（老大 2026-12-08 10:36）：闸门已在内容盒里，标题永远在流内 —— 不用 sticky，
+      // 也就不需要遮罩。于是四轮补丁的互相牺牲全部消失，标题回到 T-598 验收时的药丸本身。
       //
-      // 两层分工，各管一件事：
-      //   • 外层 div：只管 `sticky` 定位和标题下方 15px 留白，**完全透明**（无底色、无模糊、无圆角）
-      //     —— 它不参与观感，所以不会变成一条横条；
-      //   • 标题 button：药丸外观全在这里（`rounded-md` + `bg-background/85` + `backdrop-blur-sm`），
-      //     宽度随文字，与 T-598 验收时一致。
-      //
-      // 15px 不放 `::after` 了：伪元素落在 `top-full`（盒子外部），要跟随文字宽度就得自己算宽度，
-      // 而 `padding-bottom` 在透明层上天然不显形，省事且不会画出色带。
-      <div
-        className={cn(
-          stickyHeader && 'sticky top-0 z-10 pb-[15px]'
-        )}
-      >
+      // 外层仍然保留，但只干一件事：标题下方 15px 留白（老大 2026-12-07 17:47）。
+      // 它完全透明（无底色 / 无模糊 / 无圆角），所以不会被看成一条横条。
+      <div className="pb-[15px]">
       <button
         type="button"
         onClick={handleToggle}
@@ -182,8 +167,9 @@ export function ExecutionProcessBlock({
           'group flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground',
           // T-598：不用不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，与
           // `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
-          // 底色只挂在标题自己这个药丸上，只在 sticky 时才需要（不 sticky 时底下没东西可挡）。
-          stickyHeader && 'bg-background/85 backdrop-blur-sm',
+          // T-605：底色回到无条件挂 —— 原来是 `stickyHeader &&`，而 sticky 已不存在，
+          // 再留着条件就永远不会生效，药丸会退化成裸文字。
+          'bg-background/85 backdrop-blur-sm',
           // T-598 续（老大 2026-12-07 14:50「右边有圆角左边没有」）：原来还有 `-mx-2`，
           // 把这块横向推出滚动容器内容区 8px。`overflow-y-auto` 会顺带把 `overflow-x` 算成 auto，
           // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
@@ -211,7 +197,7 @@ export function ExecutionProcessBlock({
         <div
           ref={contentRef}
           onScroll={handleContentScroll}
-          style={capContent ? { maxHeight: deriveCapMaxHeight(contentMaxVh) } : undefined}
+          style={capContent ? { maxHeight: deriveCapMaxHeight(contentMaxVh, minContentPx) } : undefined}
           className={cn(
             'space-y-2',
             // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线

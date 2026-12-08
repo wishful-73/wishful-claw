@@ -675,11 +675,19 @@ export function ContentRenderer({
     return renderToolRun(item.runId)
   }
 
-  // T-579 ③：执行态整条消息（过程 + 正文 + 结束语）统一封顶，盒内单一滚动条；执行结束即解除。
-  // T-579 返工（12-07）：40vh + 盒内跟底 + header 常驻 —— 见 `deriveMessageCap` 的注释。
+  // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进过程块内容盒，
+  // 闸门也随之搬进盒内 —— 外面的整条消息不再重复封（否则盒里套盒）。
+  // 紧凑 / 详情执行中本来就不出折叠块，正文无处可放，闸门仍留在外层，行为不变。
+  const processBlockCap = deriveProcessBlockCap(renderDensity)
+  // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
+  // 正文若被标成"已放进盒里"就会整段消失。
+  const outputInsideProcessBlock =
+    !!isStreaming && renderDensity === 'text' && hasProcessContent && renderMode !== 'transcript'
+
   const messageCap = deriveMessageCap({
     isStreaming: !!isStreaming,
-    transcript: renderMode === 'transcript'
+    transcript: renderMode === 'transcript',
+    gateInsideProcessBlock: outputInsideProcessBlock
   })
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
@@ -701,25 +709,29 @@ export function ContentRenderer({
           isStreaming={!!isStreaming}
           // T-579 ②：执行中展开（极简档），结束后三档都收起
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
-          contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
-          capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}
+          contentMaxVh={processBlockCap.maxVh}
+          minContentPx={processBlockCap.minPx}
+          capWhileStreaming={processBlockCap.capWhileStreaming}
           // T-579：执行中只有极简档出折叠块（可收起），紧凑 / 详情结束后才有
           showChromeWhileStreaming={processBlockShowsChrome}
-          // T-579 返工（12-07）：滚动容器在外面，header 必须自己 sticky 才不会被滚走。
-          // 只在「执行中 + 有 header + 真的封了」时挂，结束后盒子解除、header 本身就是静态。
-          stickyHeader={processBlockShowsChrome && messageCap.capped}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >
           {processItems.map((item) => renderItem(item))}
+          {/* T-605：极简档执行中，正文也是过程 —— 按顺序接在过程后面一起滚。 */}
+          {outputInsideProcessBlock
+            ? finalItems.map((item, index) =>
+                renderItem(item, index === finalItems.length - 1)
+              )
+            : null}
         </ExecutionProcessBlock>
         )
       ) : (
         processItems.map((item) => renderItem(item))
       )}
-      {finalItems.length > 0 ? (
+      {!outputInsideProcessBlock && finalItems.length > 0 ? (
         finalItems.map((item, index) => renderItem(item, index === finalItems.length - 1))
-      ) : hasProcessContent && !isStreaming && renderMode !== 'transcript' && !runEndText ? (
+      ) : !outputInsideProcessBlock && hasProcessContent && !isStreaming && renderMode !== 'transcript' && !runEndText ? (
         // 折叠块外面没正文时补一句，说明「为什么这儿没正文」：
         // - `before` 分片 = 压缩卡片把这一轮劈成两半，前半截本来就没有收尾正文，任务没结束；
         // - 其余 = 老消息没有 runEnd（那会儿还没落库这个数据），只能沿用旧文案，不编原因。

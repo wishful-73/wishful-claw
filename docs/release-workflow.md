@@ -256,6 +256,12 @@ curl -s -o /dev/null -w "%{http_code}\n" https://wishful-claw.work/downloads/Wis
 curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downloads/WishfulClaw-2.0.{N}-x64-setup.exe
 ```
 
+> ⚠️ **发完必看这一步的 `✓` 行数（2026-12-08 血的教训）**：`installer` 动作应当出现
+> **四条**「上传并校验」。发 2.0.18 时归位段用相对路径判存在性，装好的包与块表被
+> 逐件静默 `continue`，只剩 `latest.yml` 到位 —— 线上立刻变成「清单指向 404」，
+> 而脚本跑到最后才在抽查那一步报错，前四行 `✓` 全是假的。已修（缺件改为 `exit 1`），
+> 但**看到「归位完成」不等于万事大吉，务必核对末尾的抽查与线上 HEAD**。
+
 > ✅ **`deploy.mjs` 已重建并入仓（2026-12-08）**，2.0 三处差异一并做完：
 > ① 包名取 `release/` 里唯一那个 `*-setup.exe`，不拼死；② `.blockmap` 必填；
 > ③ 清旧件按「各留当前版」（含旧更新说明与旧清单备份）。

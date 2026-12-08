@@ -11,8 +11,8 @@
 ```
 Host wishfulclaw
     HostName <服务器地址>
-    User ubuntu
-    IdentityFile ~/.ssh/wishfulclaw_deploy
+    User <登录用户名>
+    IdentityFile <私钥路径，如 ~/.ssh/你的密钥名>
     ServerAliveInterval 30
 ```
 

@@ -31,9 +31,10 @@ const CFG = (() => {
   }
 })()
 
-if (!CFG.statsDir) {
+if (!CFG.statsDir || /^填写/.test(String(CFG.statsDir))) {
+  const why = CFG.statsDir ? '还是模板占位值' : '缺 statsDir'
   console.error(
-    '\n[stats] 配置里缺 statsDir（服务器上统计结果的目录，例：/data/stats）。\n' +
+    `\n[stats] 配置${why}（服务器上统计结果的目录，例：/data/stats）。\n` +
       '  文件：.wishful-claw/deploy.config.json\n'
   )
   process.exit(1)

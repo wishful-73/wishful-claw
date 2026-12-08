@@ -89,8 +89,13 @@ git merge dev/v4-iter-{M} --no-ff -m "merge: v4-iter-{M} - {迭代名称}"
 git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
 
 # 3. 推送远程
+#    ❗ tag 必须点名推，永远不要用 git push --tags（原因见下方警告）
 git push origin main
 git push origin v2.0.{N}
+
+# 3b. 【推送前必查】本地哪些 tag 会跟上游历史一起被推出去
+#     预期：只输出当前版本那一个；若出现 v2.0.13~v2.0.16 就是危险的
+git tag --merged HEAD | Select-String 'v2\.0\.1[3-6]'
 
 # 4. 删除本地迭代分支
 git branch -d dev/v4-iter-{M}
@@ -98,6 +103,14 @@ git branch -d dev/v4-iter-{M}
 # 5. 删除远程迭代分支（如果之前 push 过）
 git push origin --delete dev/v4-iter-{M}
 ```
+
+> ⛔ **禁止 `git push --tags`。** 本地存在一批**指向上游历史、不在 `main` 祖先链上**的 tag：
+> `v2.0.13` / `v2.0.14` / `v2.0.15` / `v2.0.16`（2026-12-08 核实：四个都不在 main 里，`v2.0.16` 指向
+> 上游提交 `a6da930a`）。`--tags` 会把它们和它们带的上游提交一起推上 GitHub，等于把私仓历史
+> 泄露到公开仓。**只能点名推当次版本那一个 tag**，推完用 `git ls-remote --tags origin` 核对。
+>
+> 本仓 `v2.1.0`~`v2.11.0` 是**本项目 v2 时期（2026-07~08）的历史 tag**，都在 main 祖先链上，与本条无关 ——
+> 别把「本地 tag 里有 2.1.0 但当前是 2.0.17」当成异常，那是壳换代前的老序列。
 
 > 起点映射：`v3-iter-1` ↔ `v1.0.1`；**改壳那一次（`2.0.0`）开了 `v4`**。产品版本断了代，迭代序号也跟着重起 —— 两条序列各走各的，不要拿一个推另一个。
 

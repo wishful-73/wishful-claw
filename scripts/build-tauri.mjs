@@ -570,6 +570,27 @@ if (wantNsisOnly) {
   run('npx', tauriArgs, { cwd: TAURI_DIR })
 }
 
+// ── 步骤 4b：安装器一律用**本仓渲染器**重打（2026-12-08）────────────────
+//
+// 为什么 --bundle 也要重打一次：tauri-cli 用**真 Handlebars** 渲染 installer.nsi，
+// 而 Handlebars 把 `\{{` 当作「转义一个 mustache」。模板里那句
+//     CreateDirectory "$INSTDIR\{{this}}"
+// 于是被渲染成
+//     CreateDirectory "$INSTDIR{{this}}"
+// —— 反斜杠被吃掉、`{{this}}` 留成字面量。**51 个资源全被装进 `$INSTDIR{{this}}\`**，
+// 安装根目录下只剩 exe 和 uninstall.exe。用户看到的是：装好了、有桌面图标、
+// 双击毫无反应。（2.0.17 / 2.0.18 都是这个包，2.0.18 线上已下架重发。）
+//
+// 本仓的 render-nsis-template.mjs 是**朴素扫描**，不认反斜杠转义，输出是对的。
+// 所以正确做法不是改编排去迎合 Handlebars，而是让两条构建路径共用同一个渲染器：
+// `--nsis-only` 本来就走它，这里让 `--bundle` 也对齐。
+//
+// 代价是 makensis 多跑一遍（几秒，复用 cargo/前端的成品），换来「两种构建不可能分叉」。
+if (wantBundle && !wantNsisOnly) {
+  log('步骤 4b：用本仓渲染器重打安装器（绕开 tauri-cli 的 Handlebars 转义）')
+  buildNsisOnly()
+}
+
 // ── 结果核对 ──────────────────────────────────────────────────────────
 const exePath = join(CARGO_TARGET_DIR, 'release', 'wishful-claw.exe')
 if (!existsSync(exePath)) fail(`构建声称成功但没找到 exe：${exePath}`)

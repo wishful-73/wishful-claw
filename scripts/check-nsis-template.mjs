@@ -156,6 +156,8 @@ function extractLists(text) {
   const createDirs = new Set()
   const deletes = new Set()
   const rmdirs = []
+  /** 没被渲染掉的模板变量（畸形路径）—— 出现即是安装包废了。 */
+  const unrendered = []
   for (const line of readCodeLines(text)) {
     const file = line.match(/^\s*File\s+\/a\s+"\/oname=([^"]+)"\s+"([^"]+)"/)
     if (file) {
@@ -171,6 +173,14 @@ function extractLists(text) {
       createDirs.add(dir[1].replace(/\//g, '\\'))
       continue
     }
+    // 模板变量没渲染的畸形目录：`CreateDirectory "$INSTDIR{{this}}"`（反斜杠被
+    // Handlebars 当作转义吃掉）。正则要求 `$INSTDIR\` 后面有反斜杠，这种行**配不上**,
+    // 于是被静默忽略 —— 而 createDirs 是拿自己的渲染结果比的，拿自己比自己永远是绿的。
+    // 2.0.17 / 2.0.18 的「装了起不来」就是这么漏出去的。
+    if (/^\s*CreateDirectory\s+"\$INSTDIR[^"]*\{\{/.test(line)) {
+      unrendered.push(line.trim())
+      continue
+    }
     const del = line.match(/^\s*Delete\s+"\$INSTDIR\\([^"]+)"/)
     if (del) {
       deletes.add(del[1].replace(/\//g, '\\'))
@@ -179,7 +189,7 @@ function extractLists(text) {
     const rm = line.match(/^\s*RMDir\s+\/REBOOTOK\s+"\$INSTDIR\\([^"]+)"/)
     if (rm) rmdirs.push(rm[1].replace(/\//g, '\\'))
   }
-  return { files, createDirs, deletes, rmdirs }
+  return { files, createDirs, deletes, rmdirs, unrendered }
 }
 
 const dirnameOf = (path) => {
@@ -221,9 +231,14 @@ function checkRenderedLists() {
   const expected = expandResources(TAURI_DIR, conf.bundle?.resources ?? {})
   const expectedTargets = new Set(expected.map((entry) => entry.target))
   const expectedDirs = new Set(expected.map((entry) => dirnameOf(entry.target)))
-  const { files, createDirs, deletes, rmdirs } = extractLists(rendered)
+  const { files, createDirs, deletes, rmdirs, unrendered } = extractLists(rendered)
 
   const problems = []
+
+  // 自己的渲染器也不允许留字面量 —— 否则下面拿它当基准本身就不成立。
+  if (unrendered.length > 0) {
+    for (const line of unrendered) problems.push(`渲染后仍有未替换的模板变量：${line}`)
+  }
 
   for (const target of expectedTargets) {
     if (!files.has(target)) problems.push(`resources 有、安装段没写：${target}`)
@@ -293,10 +308,36 @@ function checkRenderedLists() {
 function checkTauriRenderParity() {
   if (!existsSync(OFFICIAL)) return true
   const officialText = readFileSync(OFFICIAL, 'utf8')
+  const official = extractLists(officialText)
+
+  // ── 不管产物是谁渲染的，「有未渲染变量」一律硬失败（2026-12-08 加）──
+  //
+  // 这条必须放在「跳过跨实现对账」之前。自 2026-12-08 起 --bundle 也用本仓
+  // 渲染器重打，所以工作目录里通常带 RENDER_MARKER、下面两条跳过都会命中 ——
+  // 检查不能跟着一起被跳过去，这正是 2.0.17 / 2.0.18 漏出去的那个坑。
+  //
+  // 为什么单靠比 File 清单拦不住：File /a "/oname={{this.[1]}}" 前面没有反斜杠，
+  // 渲染是正常的，File 集合永远对得上；坏掉的只有 CreateDirectory "$INSTDIR\{{this}}"
+  // —— 文件全写进了 $INSTDIR{{this}}\，而安装根目录只剩 exe。
+  if (official.unrendered.length > 0) {
+    console.error('[nsis-template] 失败：安装器渲染产物里有未渲染的模板变量 ——')
+    for (const line of official.unrendered.slice(0, 5)) console.error(`  ${line}`)
+    if (official.unrendered.length > 5) {
+      console.error(`  …共 ${official.unrendered.length} 行`)
+    }
+    console.error(
+      '\n后果：资源被装进 $INSTDIR{{this}}\\ 这种畸形目录，安装根目录下只剩 exe，\n' +
+        '  用户双击后毫无反应（2.0.17 / 2.0.18 就是这个）。\n' +
+        '  成因：tauri-cli 用真 Handlebars，把 \\{{this}} 当成「转义一个 mustache」，\n' +
+        '  反斜杠被吃掉、变量留成字面量；本仓渲染器不认这个转义。\n' +
+        '  处理：确认 build-tauri.mjs 的「步骤 4b」还在（--bundle 后重打安装器）。'
+    )
+    return false
+  }
+
   if (officialText.startsWith(RENDER_MARKER)) {
     console.log(
-      '[nsis-template] 跳过与 tauri 渲染结果对账：工作目录里那份是 --nsis-only 自己渲染的，' +
-        '跨实现对账要等一次 `npm run build:tauri:bundle`'
+      '[nsis-template] 渲染产物无未处理变量；跳过跨实现对账：工作目录里那份是 --nsis-only 自己渲染的'
     )
     return true
   }
@@ -305,7 +346,6 @@ function checkTauriRenderParity() {
     return true
   }
 
-  const official = extractLists(officialText)
   const written = extractLists(renderTemplate())
   const problems = []
   for (const target of written.files) {

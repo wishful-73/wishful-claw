@@ -177,25 +177,38 @@ export function deriveProcessBlockShowsChrome(
  * T-605（老大 2026-12-08 10:39）重新划分责任：
  *
  * - **极简档（text）执行中**：输出（过程 + 正文）全在那个盒子里渲染，
- *   所以闸门就在这个盒子上—— `{ maxVh: 40, capWhileStreaming: true }`。
+ *   所以闸门就在这个盒子上—— `{ maxVh: 28, capWhileStreaming: true, minPx: 150 }`。
  *   整条消息不再重复封（见 `deriveMessageCap`），否则标题会被圈进滚动容器。
  * - **紧凑 / 详情**：执行中不出 header、过程直接摊开，闸门仍在外层整条消息上；
  *   这个壳只在**结束后展开**时封 60vh。
+ * - **三档执行结束后展开**：一律 60vh。这条必须按 `isStreaming` 分开判 ——
+ *   28vh 是「执行流水的窥视窗」，而结束后点开是要读全文的，两者语义不同。
+ *   （T-605 §六「不改极简档结束后的渲染方式」：漏掉这个分支会让极简档结束后
+ *   点开折叠块只有 28vh，比改动前矮一半。）
  *
- * 为什么 40 而不是 60：老大 2026-12-07 09:19「高度感觉还是太高了」。
- * 极简档执行中这个盒子就是「执行流水的占位」，不该占掉大半个屏幕。
+ * 为什么是 28：老大 2026-12-08 11:2x「极简的内容盒高度太高了，砍半都行…
+ * 因为我们输入框上方还有空白区域加上我们输入框本身也有高度，所以现在直接被顶上去了」。
+ * 原来 55%（默认窗口 ≈380），砍半 → 28%（≈190）。这一档的盒子是「执行流水的窥视窗」，
+ * 不是主力阅读区 —— 要看全文就点开折叠块或切到紧凑档。
+ * 最低高度同步从 240 收到 150：否则窗体一小，盒子卡在 240 下不去，
+ * “砍半”在那种窗口下会失效。
  */
-export function deriveProcessBlockCap(density: ChatRenderDensity): {
+export function deriveProcessBlockCap(
+  density: ChatRenderDensity,
+  isStreaming = false
+): {
   maxVh: number
   capWhileStreaming: boolean
   /** 内容盒的最低高度（px）；0 = 不设底线。 */
   minPx: number
 } {
-  // T-605：极简档执行中的盒子是「所有输出的容器」，所以它自己要封，且要有底线 ——
-  // 55% 而不是 40：55% × 聊天区实测高 与 40vh 在默认窗口下几乎相等（380 vs 376），
-  // 但窗体缩小时它跟着聊天区走，不会像 vh 那样咬着窗口高度不放到溢出。
-  // 240 底线：再矮就只剩两行工具流水，滚也看不出东西；同时任何窗口下都 < 70% 聊天区，不挤输入框。
-  if (density === 'text') return { maxVh: 55, capWhileStreaming: true, minPx: 240 }
+  // 比例而不是固定 px：任何 dpr 下占聊天区的份额一致；窗体缩小它跟着缩。
+  //
+  // 只在**执行中 + 极简档**用 28vh 这套数；执行结束后点开折叠块是要读全文的，
+  // 三档一律 60vh（T-605 §六 明确「不改极简档结束后的渲染方式」）。
+  if (density === 'text' && isStreaming) {
+    return { maxVh: 28, capWhileStreaming: true, minPx: 150 }
+  }
   return { maxVh: 60, capWhileStreaming: false, minPx: 0 }
 }
 

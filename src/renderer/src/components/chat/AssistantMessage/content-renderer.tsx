@@ -678,7 +678,7 @@ export function ContentRenderer({
   // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进过程块内容盒，
   // 闸门也随之搬进盒内 —— 外面的整条消息不再重复封（否则盒里套盒）。
   // 紧凑 / 详情执行中本来就不出折叠块，正文无处可放，闸门仍留在外层，行为不变。
-  const processBlockCap = deriveProcessBlockCap(renderDensity)
+  const processBlockCap = deriveProcessBlockCap(renderDensity, !!isStreaming)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
   const outputInsideProcessBlock =

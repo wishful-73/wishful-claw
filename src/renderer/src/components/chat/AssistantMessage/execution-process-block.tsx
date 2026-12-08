@@ -162,19 +162,13 @@ export function ExecutionProcessBlock({
         onClick={handleToggle}
         aria-expanded={expanded}
         className={cn(
-          // T-598：标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
+          // 标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
           // 字号比条目小一档（text-xs vs text-sm），颜色再压一层（-foreground/80）。
-          'group flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground',
-          // T-598：不用不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，与
-          // `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
-          // T-605：底色回到无条件挂 —— 原来是 `stickyHeader &&`，而 sticky 已不存在，
-          // 再留着条件就永远不会生效，药丸会退化成裸文字。
-          'bg-background/85 backdrop-blur-sm',
-          // T-598 续（老大 2026-12-07 14:50「右边有圆角左边没有」）：原来还有 `-mx-2`，
-          // 把这块横向推出滚动容器内容区 8px。`overflow-y-auto` 会顺带把 `overflow-x` 算成 auto，
-          // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
-          // 看上去就像只切了一边。去掉 `-mx-2` 后两边圆角一致。
-          'px-2'
+          //
+          // 2026-12-08 11:26 老大：「完全透明，执行前和执行结束都是，不需要去研究其它乱七八糟」。
+          // 药丸不要底色、不要模糊 —— 就是一行文字 + 箭头，浮在背景图上不抢注意力。
+          // 注意：别再加回 `bg-background/*` —— 有底就是一块色块，无论多透都显突兀。
+          'group flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground'
         )}
       >
         {displayText && (

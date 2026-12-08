@@ -280,15 +280,29 @@ test('过程折叠块外观：只有极简档执行中就出现折叠块，其�
   }
 })
 
-test('过程折叠块限高：极简档执行中 55vh/封/240 底线，其余档只结束后封 60vh', () => {
+test('过程折叠块限高：极简档执行中 28vh/封/150 底线，其余档只结束后封 60vh', () => {
   // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进这个盒子，
   // 所以闸门就在盒子上，且带最低高度 —— 窗体缩小时跟着缩，但不被压成一条。
   //
-  // 紧凑 / 详情执行中不出折叠块，正文无处可放，闸门仍在外层整条消息上；
-  // 这个壳只在**结束后展开**时封 60vh —— 它们的行为一个像素不动。
-  assert.deepEqual(deriveProcessBlockCap('text'), { maxVh: 55, capWhileStreaming: true, minPx: 240 })
+  // 11:2x 老大「高度太高了，砍半都行，因为我们输入框上方还有空白区域加上
+  // 我们输入框本身也有高度，所以现在直接被顶上去了」：55 → 28（≈190），
+  // 底线 240 → 150（否则窗体一小，盒子卡在 240 下不去，“砍半”就失效）。
+  assert.deepEqual(deriveProcessBlockCap('text', true), {
+    maxVh: 28,
+    capWhileStreaming: true,
+    minPx: 150
+  })
+  // 执行结束后点开折叠块是要读全文的 —— 三档一律 60vh，不能被 28vh 的
+  // 「执行中窥视窗」误伤（T-605 §六：不改极简档结束后的渲染方式）。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(
+      deriveProcessBlockCap(density, false),
+      { maxVh: 60, capWhileStreaming: false, minPx: 0 },
+      `${density} 结束后`
+    )
+  }
   for (const density of ['compact', 'detail'] as const) {
-    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: false, minPx: 0 }, density)
+    assert.deepEqual(deriveProcessBlockCap(density, true), { maxVh: 60, capWhileStreaming: false, minPx: 0 }, density)
   }
 })
 
@@ -323,6 +337,10 @@ test('封顶高度同时受聊天区实测高度约束（窗体非最大化）',
   assert.equal(
     deriveCapMaxHeight(55, 240),
     'max(240px, min(55vh, calc(var(--chat-viewport-h, 100vh) * 0.55)))'
+  )
+  assert.equal(
+    deriveCapMaxHeight(28, 150),
+    'max(150px, min(28vh, calc(var(--chat-viewport-h, 100vh) * 0.28)))'
   )
   // 不传底线时表达式与旧版一字不差 —— 紧凑 / 详情 / 结束后的三档不受影响。
   assert.equal(deriveCapMaxHeight(60, 0), 'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))')

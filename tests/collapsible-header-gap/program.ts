@@ -112,15 +112,18 @@ check(
   '外层必须完全透明：不许挂圆角 —— 圆角是药丸（标题 button）的属性，透明的层要圆角只会让人以为它本可以有底色'
 )
 
-// ── 2. 药丸外观在标题 button 上（T-598 验收过的样子）──────────────
-check(/rounded-md/.test(pill), '标题 button 必须保留 rounded-md —— 用药丸观感（T-598）')
+// ── 2. 标题 button：完全透明，只留文字与箭头 ──────────────────────
+// 老大 2026-12-08 11:26：「完全透明，执行前和执行结束都是，不需要去研究其它乱七八糟」。
+// 所以底色不许有任何不透明度、不许靠模糊凑 —— 只要一上 `bg-*` 或 `backdrop-blur-*`，
+// 背景图上就会出现一块色块，无论多透都显突兀。
+check(/rounded-md/.test(pill), '标题 button 保留 rounded-md —— 悬停时的观感仍按药丸处理')
 check(
-  /bg-background\/85/.test(pill),
-  '标题 button 必须带半透明底（bg-background/85）'
+  !/bg-background/.test(pill),
+  '标题 button 必须完全透明：不许挂底色（老大 2026-12-08 11:26）'
 )
 check(
-  /backdrop-blur-sm/.test(pill),
-  '标题 button 必须带 backdrop-blur-sm —— 与 SessionTodoPanel / 贴底按钮同一套浮层观感（T-598）'
+  !/backdrop-blur/.test(pill),
+  '标题 button 必须完全透明：不许挂 backdrop-blur —— 模糊范围会显成一块色块'
 )
 check(/py-1/.test(pill), '标题 button 的文字位置必须仍是 py-1（T-598 已验收）')
 check(

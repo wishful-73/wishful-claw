@@ -11,6 +11,7 @@
   "sshKey": "填写私钥路径，支持 ~ 开头（例：~/.ssh/example_deploy）",
 
   "downloadsDir": "填写下载目录绝对路径（四条发布资产落在这里）",
+  "statsDir": "填写官网统计结果的目录（site-stats.mjs 读它下面的 summary.json）",
   "siteDir": "填写站点目录绝对路径（site 发布时整目录原子替换）",
   "siteReleasesDir": "填写站点目录的同级暂存区（发布时先传到这儿，再整体 mv 就位）",
 

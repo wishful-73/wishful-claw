@@ -289,8 +289,10 @@ curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downl
 
 ```bash
 # Windows → 远端传脚本的正确姿势（不用拼多行引号）
+# 主机与密钥都在不入库的私有配置里（.wishful-claw/deploy.config.json），
+# 也可以用 ~/.ssh/config 里的别名（见 site/feedback/deploy/install.md §0.1）
 $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script))
-ssh -i ~/.ssh/wishfulclaw_deploy ubuntu@119.45.103.252 "echo $b64 | base64 -d | bash"
+ssh <SSH别名> "echo $b64 | base64 -d | bash"
 ```
 
 #### 4.2.2 官网统计口径（下载次数 / 访问次数，S-182）

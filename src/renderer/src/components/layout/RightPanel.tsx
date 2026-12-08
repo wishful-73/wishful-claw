@@ -372,7 +372,7 @@ export function RightPanel(): React.JSX.Element {
     >
       <aside
         className={cn(
-          'relative flex h-full w-full flex-col border-l border-border/60 bg-background shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
+          'relative flex h-full w-full flex-col border-l border-border/60 bg-background right-panel-surface shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
           rightPanelOpen
             ? 'translate-x-0 opacity-100'
             : 'pointer-events-none translate-x-full opacity-0'
@@ -398,7 +398,7 @@ export function RightPanel(): React.JSX.Element {
               t={t}
             />
 
-            <div className="relative min-h-0 flex-1 overflow-hidden bg-background">
+            <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-surface">
               <AnimatePresence mode="wait">
                 {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
                   <motion.div

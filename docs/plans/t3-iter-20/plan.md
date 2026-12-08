@@ -91,7 +91,7 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 | 0 | ✅ 完成（2026-12-08 14:5x） | 基线 `ci:checks` **138/138 全绿** |
 | 1 | ✅ 完成（2026-12-08 15:0x） | T-610：`useState(false)` → `settings-store.fileTreeShowHidden`（接口 + 默认值 + `partialize` + `migrate` 兜底）；新闸 `test:file-tree-show-hidden` 12 断言，反向验过 |
 | 2 | ⏳ 待开工 | |
-| 3 | ⏳ 待开工 | |
+| 3 | 🟡 右栏已完 / 终端待拍（2026-12-08 15:2x） | T-609 右栏：`right-panel-surface` 五处挂面 + 壁纸门内 55% `--card` 规则；新闸 `test:right-panel-transparency` 8 断言。终端那半待 §六 拍板 |
 
 ## 四、待决策
 

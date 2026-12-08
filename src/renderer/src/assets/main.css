@@ -893,6 +893,28 @@ body[data-we-wallpaper] .bg-muted {
   background-color: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
+/* T-609：右侧面板也要透出壁纸（左栏 T-501、顶栏 T-500、中栏 T-525 都已让开，右栏漏了）。
+
+   为什么不能只靠上面那条 76% 兜底：右栏 aside 确实挂着 `bg-background`，但**内层内容容器
+   又刷了一遍 `.bg-background` 并 inset 铺满整个 aside**（`RightPanel.tsx:401`，以及
+   `SubAgentsPanel` 的三处），等于把透明度整个盖回去 —— T-501 修左栏时踏过的同一个坑：
+   同一条账只许记一次，逐层都得到位。
+
+   55% 的算法照抄输入框（`main.css:387-391`）：把它前面那个 token 换成不透明的 `--card`。
+   **不能直接 `color-mix(… var(--dsw-alias-bg-base) 55%, …)`** —— 插件会把那个 token 本身
+   改成 `transparent`，`color-mix` 按预乘 alpha 算，得到的就是全透（T-501 实测：58% 算出
+   `color(srgb 0 0 0 / 0)`，列表文字发浮）。`--card` 浅色白 / 深色深灰，两套主题都自适应。
+
+   数值：左栏 30% ‹ **右栏 55%** ‹ 中栏 76% —— 右栏铺的是成排小字，比左栏实、比中栏透。
+
+   为什么带 `!important`：与 T-500/T-501 同一条账 —— `dsh-chat-wallpaper` 会给 `aside` 打
+   `.dsh-cw-panel-dark` 并写 `rgba(248,250,253,.93) !important`，不加就被它压回实底。
+   宿主对自己的外壳有最终解释权（D-012）。 */
+body[data-wc-wallpaper] .right-panel-surface,
+body[data-we-wallpaper] .right-panel-surface {
+  background-color: color-mix(in srgb, var(--card) 55%, transparent) !important;
+}
+
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
    （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。

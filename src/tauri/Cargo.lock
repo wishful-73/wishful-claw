@@ -5560,7 +5560,7 @@ dependencies = [
 
 [[package]]
 name = "wishful-claw"
-version = "2.0.16"
+version = "2.0.17"
 dependencies = [
  "arboard",
  "base64 0.22.1",

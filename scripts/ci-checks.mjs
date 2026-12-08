@@ -43,6 +43,12 @@ const STEPS = [
   // T-244：`scripts/` 是 .gitignore 白名单制，新脚本忘了加一行就「本机跑得好、仓库里没有」。
   // `check-mojibake.mjs` 就这样整整没进过仓库，而它是本文件的第一步。0.1 s。
   { name: '脚本入库检查', cmd: 'node scripts/check-script-tracking.mjs', always: true },
+  // 发布脚本的泄露闸门（2026-12-08）：`deploy.mjs` 历史上正因为「里面写着服务器地址」
+  // 而不入库，结果它在白名单外待了几个月，每次发版靠手敲 scp。现在配置外置到
+  // `.wishful-claw/deploy.config.json`，脚本本身能入库 —— 但这层保护靠结构维持，
+  // 一句 `const FALLBACK_HOST = '1.2.3.4'` 就能把它变回不可公开，而这种改动在 review 里极不起眼。
+  // 0.05 s，纯静态扫描。`always: true`：纯文档改动也可能把它写回代码示例里。
+  { name: '发布脚本泄露', cmd: 'node scripts/check-deploy-leak.mjs', always: true },
   // T-301：`src/tauri/nsis/installer.nsi` 是从 tauri-cli 生成物收进仓库的副本，
   // 升级 tauri-cli 后官方模板可能增删变量，我们的副本照样编译得过但缺新逻辑。
   // 这里比对「官方模板里有、副本里没有的 !define」以及手工修改白名单，静态扫描 0.1 s。

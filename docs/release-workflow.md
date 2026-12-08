@@ -15,16 +15,16 @@
 >
 > 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
 >
-> **2026-12-01 补记**：`scripts/deploy.mjs` 当前**不在仓库里**（全盘搜不到，git 历史里也从无提交记录）。
+> **2026-12-01 补记**：`scripts/deploy.mjs` 当时**不在仓库里**（全盘搜不到，git 历史里也从无提交记录）。
 > 2.0.11 首次上线是手工 `scp` 到 `/tmp` 再 `sudo mv` 进 `/data/downloads/wishfulclaw/` 完成的，
-> 四件逐件核过 sha512。**下次发版前先把 `deploy.mjs` 补回来**，否则又是手工四步。
+> 四件逐件核过 sha512。
 >
-> **2026-12-08 订正上文**：原写「`.gitignore` 也没排除它」是错的。实测
-> `git check-ignore -v scripts/deploy.mjs` → 命中 `.gitignore:62:scripts/*`。
-> `scripts/` 是**白名单制**（先 `scripts/*` 全排除，再逐条 `!` 放行），
-> `deploy.mjs` 不在放行名单里 —— 所以即使文件当时还在磁盘上，`git add` 也进不去。
-> 结论：它从未入过库，**不是“被人删了”，是从来没写进来过**（历史 grep 已验证）。
-> 1.x 时代反复 `node scripts/deploy.mjs installer` 能跑，是因为文件只存在于开发机磁盘。
+> **2026-12-08 已解决**：脚本重建并入仓，配置外置到不入库的文件。详见 4.2 节的告示。
+> 下文保留作历史记录 —— 那个「为什么它从未入仓」的判别仍值得知道：
+> 原写「`.gitignore` 也没排除它」是错的，实测 `git check-ignore -v scripts/deploy.mjs`
+> 命中 `.gitignore` 的 `scripts/*` 白名单规则；它从未入过库，不是「被人删了」，
+> 而是从来没写进来过。1.x 时代反复 `node scripts/deploy.mjs installer` 能跑，
+> 是因为文件只存在于开发机磁盘。
 
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
@@ -236,6 +236,10 @@ node scripts/deploy.mjs cert        # 查证书状态
 > 只发静态站不带服务：`site --no-api`。
 > 服务端没装过时同一条命令会顺手建起来（目录、管理口令、systemd 单元、logrotate、备份 cron）；
 > nginx 的 `/api/` 片段**不自动改**（改错一个字符整站挂），缺了会明确提示贴哪一段。
+>
+> ⚠️ **反馈服务同步暂未实现**（2026-12-08 重建时留的缺）：需要口令与 systemd 路径，
+> 那些参数同样敏感。现阶段 `site` 会明确提示「跳过服务端同步」，不假装做过。
+> 需要时照 `site/feedback/deploy/install.md` 手工做。
 
 > **发版不重建官网**（2026-09-23 定）：站点前端是**运行时**读 `./downloads/latest.yml`，下载按钮
 > 与版本号都由此而来，所以只换下载目录里的四件就生效。`installer` 动作**不碰官网**；仅当官网
@@ -252,29 +256,29 @@ curl -s -o /dev/null -w "%{http_code}\n" https://wishful-claw.work/downloads/Wis
 curl -s -o /dev/null -w "%{http_code}\n" -r 0-99 https://wishful-claw.work/downloads/WishfulClaw-2.0.{N}-x64-setup.exe
 ```
 
-> ⚠️ **`deploy.mjs` 需要跟着 2.0 改，改之前 `installer` 动作会直接报缺件**：它现在按 1.x 口径拼包名
-> （`wishful-claw-1.0.{N}-setup.exe`），而 2.0 的产物是 `WishfulClaw-2.0.{N}-x64-setup.exe`（连字符 + 产品名大写）。
-> 三处要改：① 安装包名取 `release/` 里唯一那个 `*-setup.exe`，不拼死名字；
-> ② `.blockmap` 保持必填（2.0 产它，而且**缺了差分就永远不生效**）；
-> ③ 清旧件按 `.exe` 与 `.blockmap` 各删旧版（各留一份当前版，不再算 `CFG.blockmapKeepCount` 的 5 版）。
-
-> ⚠️ **`deploy.mjs` 不在版本库** —— 实测 `git check-ignore -v scripts/deploy.mjs` → 命中
-> `.gitignore:62` 的 `scripts/*`（白名单制：先全排除，再逐条 `!` 放行，它不在放行名单里）。
-> **注意：这是白名单没放它，不是有人特意为了保密而排除** —— 1.x 时它一直在开发机磁盘上跑，
-> 但从未 `git add` 进去过（git 历史里搜不到任何提交）。它内含服务器地址与密钥路径，
-> 真入仓前要想清楚是否脱敏。换机器时手动拷过去，密钥生成见知识库《官网部署》。
+> ✅ **`deploy.mjs` 已重建并入仓（2026-12-08）**，2.0 三处差异一并做完：
+> ① 包名取 `release/` 里唯一那个 `*-setup.exe`，不拼死；② `.blockmap` 必填；
+> ③ 清旧件按「各留当前版」（含旧更新说明与旧清单备份）。
 >
-> **2026-12-08 实发 2.0.17 时仍未恢复，走的手工路（下次可照抄）**：
+> **它能入仓的原因：脚本里一丝服务器信息都没有。** 主机、用户、密钥、远端目录
+> 全在 `.wishful-claw/deploy.config.json`（该目录被 `.gitignore` 的 `.wishful-*` 通配挡住）。
+> 首次使用：
 >
 > ```powershell
-> $k = "$env:USERPROFILE\.ssh\wishfulclaw_deploy"
-> scp -i $k release/WishfulClaw-2.0.{N}-x64-setup.exe `
->   release/WishfulClaw-2.0.{N}-x64-setup.exe.blockmap `
->   release/latest.yml release/release-notes-2.0.{N}.md `
->   ubuntu@119.45.103.252:/tmp/
-> # 远端先 sha512sum 比对本地，再 sudo mv 归位；顺序：说明 → 包+块表 → 清单（清单最后）
+> mkdir .wishful-claw
+> Copy-Item scripts/deploy/deploy.config.example.json .wishful-claw/deploy.config.json
+> # 把每一项的真实值填上（模板里的中文占位值会被脚本识别并拒绝）
+> node scripts/deploy.mjs installer --dry   # 只做本地校验，不连服务器
 > ```
-> 归位后用第六节那四条 curl 核验，一个都不能省。
+>
+> 守门的是 `scripts/check-deploy-leak.mjs`（已接 `ci:checks`，`always: true`）：
+> 扫描 `scripts/deploy.mjs` 与 `scripts/deploy/**`，命中 **IP 字面量 / 真实域名 /
+> 私钥路径 / 远端绝对目录** 即失败。这不是洁癖 —— 脚本里一旦出现真值，它就不能入库，
+> 发布链就又退回手工 `scp`（这就是 1.x 的处境，而且没人记得为什么）。
+>
+> **配置项里有一项容易踩：`sudo`**。多数服务器把 `/data` 下的发布目录给了 root（755），
+> 登录用户写不进去。默认 `true`（用 `sudo -n`，不带 `-n` 会卡在密码提示上等到超时）。
+> 实测教训：漏了它会在「备份旧清单」那一步以 `Permission denied` 中断 —— 而且是四件传完之后才炸。
 
 #### 4.2.1 1.x 时代的历史块表（仅存档）
 

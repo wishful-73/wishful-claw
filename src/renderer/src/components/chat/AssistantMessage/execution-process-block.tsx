@@ -157,19 +157,19 @@ export function ExecutionProcessBlock({
   return (
     <div className="space-y-1">
       {showHeader && (
-      // T-604 续（老大 2026-12-08 08:4x「元素还是会滚动到标题背后去」）：
-      // sticky 和背景必须挂在**满宽**的那一层上。原来它们跟 button 挤在一起，而
-      // `<button>` 是 shrink-to-fit（宽 = 内容宽，实测 121px），背景只有文字那么宽，
-      // 正文滚上来时从右侧整片透出 —— 看上去就像标题被内容压住。
-      // 现在外包一层 div 承担 sticky / 背景 / 15px 间隔带，button 保持原样
-      // （箭头仍紧跟文字，T-598 的 `py-1` 与截断都不动）。
+      // T-604 续三（老大 2026-12-08 10:07「增加一个外层完全透明，然后标题本身处理圆角」）：
+      //
+      // 两层分工，各管一件事：
+      //   • 外层 div：只管 `sticky` 定位和标题下方 15px 留白，**完全透明**（无底色、无模糊、无圆角）
+      //     —— 它不参与观感，所以不会变成一条横条；
+      //   • 标题 button：药丸外观全在这里（`rounded-md` + `bg-background/85` + `backdrop-blur-sm`），
+      //     宽度随文字，与 T-598 验收时一致。
+      //
+      // 15px 不放 `::after` 了：伪元素落在 `top-full`（盒子外部），要跟随文字宽度就得自己算宽度，
+      // 而 `padding-bottom` 在透明层上天然不显形，省事且不会画出色带。
       <div
         className={cn(
-          stickyHeader && [
-            'sticky top-0 z-10 bg-background/85 backdrop-blur-sm',
-            'after:pointer-events-none after:absolute after:inset-x-0 after:top-full',
-            'after:h-[15px] after:bg-background/85 after:backdrop-blur-sm'
-          ]
+          stickyHeader && 'sticky top-0 z-10 pb-[15px]'
         )}
       >
       <button
@@ -180,17 +180,14 @@ export function ExecutionProcessBlock({
           // T-598：标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
           // 字号比条目小一档（text-xs vs text-sm），颜色再压一层（-foreground/80）。
           'group flex max-w-full items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground',
-          // 外层滚动容器就在上一层，sticky 参照它；背景必须能挡住内容，否则会从字缝里穿过去。
-          // T-598：原来是不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，
-          // 与 `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
-          //
+          // T-598：不用不透明 `bg-background` —— 开着背景图时像贴上去一张灰纸，与
+          // `SessionTodoPanel` / 贴底按钮那批浮层（`bg-background/80 + backdrop-blur`）不是一套。
+          // 底色只挂在标题自己这个药丸上，只在 sticky 时才需要（不 sticky 时底下没东西可挡）。
+          stickyHeader && 'bg-background/85 backdrop-blur-sm',
           // T-598 续（老大 2026-12-07 14:50「右边有圆角左边没有」）：原来还有 `-mx-2`，
           // 把这块横向推出滚动容器内容区 8px。`overflow-y-auto` 会顺带把 `overflow-x` 算成 auto，
           // 而左侧溢出在 LTR 里是够不着的 —— 于是左圆角被裁平、右侧因宽度被封在内容区里圆角完好，
-          // 看上去就像只切了一边。现在去掉 `-mx-2`：盒子贴在滚动容器左右边界上（内容区本来就没有
-          // 横向 padding，宽度没变小），文字位置不动（仍靠 `px-2` 的 8px 缩进），两边圆角一致。
-          //
-          // T-604：15px 间隔与 sticky/背景一起移到了外层满宽 div 上（见上方注释）。
+          // 看上去就像只切了一边。去掉 `-mx-2` 后两边圆角一致。
           'px-2'
         )}
       >

@@ -1,25 +1,31 @@
-// T-604 — 折叠块标题与内容之间的间隔（15px），钉死「间隔长在标题上，不长在内容上」。
+// T-604 — 折叠块标题与内容之间的间隔（15px），以及「两层分工」的观感约束。
 //
-// 老大 2026-12-07 17:47 原话：
+// ── 方案沿革（为什么现在是这个样子）──────────────────────────────
 //
-//   「就是折叠块下的内容区域一个 padding-top 15px 就可以了。当然需要看你自己的想法」
+// 老大 2026-12-07 17:47：「就是折叠块下的内容区域一个 padding-top 15px 就可以了」
 //
-// 想法的分歧只有一处，也是这个套件存在的理由：
+// 那 15px 一开始挂在 sticky 标题的 `::after` 上（向下延伸一条同色遮罩）。但那个做法
+// 要求「承载 sticky 的必须是满宽层，否则正文从标题右侧整片透出」—— 而满宽 + 底色，
+// 就把标题从「贴着文字的圆角药丸」变成一条横跨到底的浅色带。
 //
-//   极简档执行中，**唯一的滚动条在最外层 `CappedMessageShell`（40vh）**，而它是：
-//     · 滚动内容 —— 上面任何 padding 都属于内容，会跟着一起向上滚出可视区；
-//     · 永远贴底 —— 内容顶部那份 padding 根本不在可视区里。
-//   所以给内容加 `padding-top: 15px`，滚动时那 15px 一路滚走，内容照样贴着标题字底边被切。
+// 老大 2026-12-08 09:45：「高度可以了，但是背景色圆角这些都搞坏了」
+// 老大 2026-12-08 10:07：「当前折叠块标题，增加一个外层 完全透明，然后标题本身处理圆角
+//                        这些不可以么？」
 //
-// 能形成「滚到某条线就看不见」的，只有包裹在 **sticky 标题自身**上的底色：
-// 标题底色向下多盖 15px —— 静止时是留白，滚动时正好在那里挡住内容。
+// 于是定案为**两层分工**：
 //
-// 本套件因此钉两条：
-//   1. sticky 标题上有 15px 的向下延伸（after 伪元素 + 同色 + 同 backdrop-blur）；
-//   2. 滚动容器上**没有**为这个间隔加的 padding-top（防止后人「更直观地」改回去）。
+//   · 外层 `<div>`：只管 `sticky` 定位和标题下方 15px 留白，**完全透明**
+//     （无底色、无 backdrop-blur、无圆角）—— 它不参与观感，所以不会变成一条横条；
+//   · 标题 `<button>`：药丸外观全在这里（`rounded-md` + `bg-background/85`
+//     + `backdrop-blur-sm`），宽度随文字，与 T-598 验收时一致。
 //
-// 以及一条反向保护：这 15px 不许写进标题自身的 padding（那会把文字抬上去，
-// 破坏 T-598 已验收的 `py-1` 文字位置）。
+// 15px 用外层 div 的 `pb-[15px]`：透明层上留白天然不显形，不需要给自己算宽度。
+//
+// 本套件钉：
+//   1. 外层是透明的（没有底色 / 模糊 / 圆角），且带 sticky + 15px 留白；
+//   2. 药丸外观在 button 上（圆角 + 半透明底 + 模糊 + py-1 文字位置）；
+//   3. 滚动容器上**没有**为这个间隔加的 padding-top（防止后人「更直观地」改回去）；
+//   4. T-579 的三条功能（封顶 / 跟底 / 标题常驻）不被顺手改掉。
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -44,74 +50,125 @@ function check(condition: unknown, message: string): asserts condition {
   assert.ok(condition, message)
 }
 
-/** 把 `stickyHeader && (...)` 那一段切出来 —— 只看标题的类名，别的地方的 sticky 无关。 */
+/** 把 `stickyHeader && (...) | '...'` 那一段切出来 —— 它是外层透明层。 */
 function stickyBranch(source: string): string {
   const start = source.indexOf('stickyHeader &&')
   assert.ok(start >= 0, '找不到 stickyHeader 分支 —— 选择器已改名？')
-  // 从第一个 `(` 或 `[` 开始做配对，取到与之匹配的闭合符 —— 不猜缩进，也不怕以后加条目。
-  const openParen = source.indexOf('(', start)
-  const openBracket = source.indexOf('[', start)
-  const open = (openParen < 0
-    ? openBracket
-    : openBracket < 0
-      ? openParen
-      : Math.min(openParen, openBracket)) as number
-  check(open > 0, 'stickyHeader 分支后面找不到括号')
+  // 先跳过 `&&` 与空白，看第一个字符是什么：
+  //   · 字符串（`'sticky top-0 ...'`）—— 取到引号闭合；
+  //   · 括号（`(...)` / `[...]`）—— 做深度配对。
+  // 不能直接“找第一个 ( 或 [”：字符串里的 `pb-[15px]` 会被当成数组开头（踩过）。
+  let i = start + 'stickyHeader &&'.length
+  while (i < source.length && /\s/.test(source[i])) i++
+  const first = source[i]
+  if (first === "'" || first === '"' || first === '`') {
+    const quote = first
+    for (let j = i + 1; j < source.length; j++) {
+      if (source[j] === '\\') {
+        j++
+        continue
+      }
+      if (source[j] === quote) return source.slice(i, j + 1)
+    }
+    throw new Error('stickyHeader 分支的字符串没有闭合')
+  }
+  if (first !== '(' && first !== '[') {
+    throw new Error(`stickyHeader 分支后面不是字符串也不是括号（实际是 ${JSON.stringify(first)}）`)
+  }
   let depth = 0
-  for (let i = open; i < source.length; i++) {
-    const ch = source[i]
+  for (let j = i; j < source.length; j++) {
+    const ch = source[j]
     if (ch === '(' || ch === '[') depth++
     else if (ch === ')' || ch === ']') {
       depth--
-      if (depth === 0) return source.slice(open, i + 1)
+      if (depth === 0) return source.slice(i, j + 1)
     }
   }
   throw new Error('stickyHeader 分支括号不配对')
 }
 
+/** 标题 `<button>` 的 className 分支（药丸外观都在这里）。 */
+function pillBranch(source: string): string {
+  const anchor = source.indexOf('onClick={handleToggle}')
+  assert.ok(anchor >= 0, '找不到标题 button（onClick={handleToggle}）—— 结构已改名？')
+  const start = source.indexOf('className={cn(', anchor)
+  assert.ok(start > 0, '标题 button 上找不到 className={cn(...)}')
+  let depth = 0
+  for (let i = start + 'className='.length; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === '(') depth++
+    else if (ch === ')') {
+      depth--
+      if (depth === 0) return source.slice(start, i + 1)
+    }
+  }
+  throw new Error('标题 button 的 className 括号不配对')
+}
+
 const sticky = stickyBranch(block)
+const pill = stripComments(pillBranch(block))
 
-// ── 1. 间隔必须长在 sticky 标题上 ────────────────────────────────
-check(/after:h-\[15px\]/.test(sticky), 'sticky 标题必须有 15px 的向下延伸（after:h-[15px]）')
-check(/after:top-full/.test(sticky), '延伸块必须从标题底边往下（after:top-full），不能盖住标题文字')
-check(/after:inset-x-0/.test(sticky), '延伸块要横向铺满标题宽度，否则下方留白只挡住中间一截')
+/** 去掉注释 —— 断言只该看真的类名，不该被注释里的历史字样绊倒。 */
+function stripComments(source: string): string {
+  return (
+    source
+      // 块注释 `/* ... */`（含注释里的 `-mx-2` 这种说明）
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      // 行注释：本仓 JSX 里的注释都是整行 `// ...`，避免误删 `http://`
+      .split('\n')
+      .map((line) => (/^\s*\/\//.test(line) ? ' ' : line))
+      .join('\n')
+  )
+}
+
+// ── 1. 外层：透明，只负责定位与留白 ──────────────────────────────
+check(/sticky/.test(sticky), '外层必须有 sticky —— 否则标题会跟着内容一起滚走（T-579）')
+check(/top-0/.test(sticky), '外层必须 sticky top-0')
 check(
-  /after:bg-background\/85/.test(sticky),
-  '延伸块底色必须与标题一致（bg-background/85），否则会在标题下方露一条色差'
+  /pb-\[15px\]/.test(sticky),
+  '外层必须带 pb-[15px] —— 这是标题与内容之间的 15px 留白（T-604 的正文要求）'
 )
 check(
-  /after:backdrop-blur-sm/.test(sticky),
-  '延伸块必须同样 backdrop-blur-sm —— 否则渐变/背景图会在这一条断开'
+  !/(?:^|[\s'"`])bg-background/.test(sticky),
+  '外层必须完全透明：不许挂底色 —— 否则又变成一条横跨到底的浅色带（老大 2026-12-08 09:45 打回的就是这个）'
 )
-check(/after:pointer-events-none/.test(sticky), '延伸块只是遮罩，不许拦截标题的点击（折叠/展开）')
-check(/after:absolute/.test(sticky), '延伸块必须 absolute 定位，才能以 sticky 标题为包含块')
-
-// ── 2. 不许把间隔算进标题自己的 padding ──────────────────────────
-// T-598 定的文字位置是 `py-1`；改成 pb-[15px] 会把文字往上顶，等于偷偷改了已验收的样子。
 check(
-  !/(?:^|\s)pb-\[\d+px\]/.test(sticky),
-  'sticky 标题的 padding 不许出现 pb-[..px] —— 间隔要盖在下方，不是把标题撑高'
+  !/backdrop-blur/.test(sticky),
+  '外层必须完全透明：不许挂 backdrop-blur —— 模糊范围是满宽的，一样会显出横条'
 )
-check(!/(?:^|\s)mb-\[\d+px\]/.test(sticky), 'sticky 标题不许用 mb-[..px] 当间隔 —— sticky 的外边距会跟着滚')
+check(
+  !/rounded-/.test(sticky),
+  '外层必须完全透明：不许挂圆角 —— 圆角是药丸（标题 button）的属性，透明的层要圆角只会让人以为它本可以有底色'
+)
 
-// ── 2.5. 承载 sticky 的那一层必须满宽，不能是 shrink-to-fit 的元素 ──────
-//
-// 老大 2026-12-08 08:4x 打回：「元素还是跑到内容还是会滚动到标题背后去」。
-//
-// 根因不在 15px：15px 色带早在 `a552330` 就渲染了（CDP 实测 `::after` content=""、height=15px）。
-// 真正的原因是 sticky 与背景**挂在 `<button>` 上**，而 button 是 shrink-to-fit：
-// CDP 实测标题宽 121px、父容器 772px —— 背景只盖住文字那一小段宽，
-// 正文从右侧整片透出。所以这一条钉：
-//
-//   · sticky 分支必须包在一个容器元素上（背景才有整行宽度）；
-//   · sticky 分支里不许出现 `flex`、`inline-flex`（那是 button 的 shrink-to-fit 配方）。
+// ── 2. 药丸外观在标题 button 上（T-598 验收过的样子）──────────────
+check(/rounded-md/.test(pill), '标题 button 必须保留 rounded-md —— 用药丸观感（T-598）')
+check(
+  /bg-background\/85/.test(pill),
+  '标题 button 必须带半透明底（bg-background/85）—— 遮住从它背后滚过的内容'
+)
+check(
+  /backdrop-blur-sm/.test(pill),
+  '标题 button 必须带 backdrop-blur-sm —— 与 SessionTodoPanel / 贴底按钮同一套浮层观感（T-598）'
+)
+check(/py-1/.test(pill), '标题 button 的文字位置必须仍是 py-1（T-598 已验收）')
+check(
+  /px-2/.test(pill),
+  '标题 button 必须带 px-2：文字缩进 8px，且不能靠 -mx-2 横向外推（否则左圆角会被 overflow 裁平，T-598）'
+)
+check(
+  !/-mx-2/.test(pill),
+  '标题 button 不许出现 -mx-2 —— 横向外推会让左圆角被 overflow-y-auto 裁平（T-598 左侧无圆角的根因）'
+)
+
+// ── 2.5. 承载 sticky 的必须是容器元素，不是 button ────────────────
 const beforeSticky = block.slice(0, block.indexOf('stickyHeader &&'))
 const tail = beforeSticky.slice(-400)
 check(
   /<div\s*\n?\s*className=\{cn\(\s*$/.test(tail) || /<div[^>]*>\s*$/.test(tail),
-  '承载 sticky 的必须是一个满宽容器（<div className={cn(...)}>），不能直接挂在 <button> 上'
+  '承载 sticky 的必须是一个容器 <div>，不能直接挂在 <button> 上'
 )
-check(!/flex|inline-flex/.test(sticky), 'sticky 分支里不许出现 flex —— shrink-to-fit 会让背景只有文字那么宽')
+check(!/flex|inline-flex/.test(sticky), '外层透明分支里不许出现 flex —— 那会让它 shrink-to-fit，留白只盖住文字宽度')
 
 // ── 3. 滚动容器不许为这个间隔加 padding-top ──────────────────────
 function cappedShell(source: string): string {

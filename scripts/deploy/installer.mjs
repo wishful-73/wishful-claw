@@ -159,8 +159,11 @@ export async function deployInstaller(cfg, { dry = false } = {}) {
       `${SUDO}mkdir -p "${remote}"`,
       // 备份旧清单，出事能回滚
       `if [ -f "${remote}/latest.yml" ]; then ${SUDO}cp -f "${remote}/latest.yml" "${remote}/latest.yml.bak-$(date +%Y%m%d%H%M%S)"; fi`,
+      // 源侧必须写全路径：这里不做 `cd`，相对路径会落在登录目录，`[ -f ]` 一律为假，
+      // 于是每一件都被静默 `continue` 跳过，只剩 latest.yml 到位 —— 2026-12-08 实测
+      // 发 2.0.18 就这么把线上弄成了「清单指向 404」。
       `for f in ${items.filter((i) => i.name !== 'latest.yml').map((i) => `"${i.name}"`).join(' ')}; do`,
-      '  [ -f "$f" ] || continue',
+      `  if [ ! -f "${staging}/$f" ]; then echo "缺件：$f" >&2; exit 1; fi`,
       `  ${SUDO}mv -f "${staging}/$f" "${remote}/$f"`,
       'done',
       `${SUDO}mv -f "${staging}/latest.yml" "${remote}/latest.yml"`,

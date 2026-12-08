@@ -915,6 +915,20 @@ body[data-we-wallpaper] .right-panel-surface {
   background-color: color-mix(in srgb, var(--card) 55%, transparent) !important;
 }
 
+/* T-609 补充（2026-12-08 16:45）：右栏里**最常用**的那块 —— 文件树 —— 自己又刷了一层实底，
+   把上面那条规则整个盖住，壁纸透不过来。
+   `.workspace-filetree-surface--agent` 的 `background: var(--agent-files-panel)`（`:711-714`）
+   是**不透明 token**：浅色 `#ffffff` / 暗色 `#181818`，没有 alpha 通道，外层再透也白搭
+   —— 它是同一条链上更靠内的一层，必须在这里补一条同样 55% 的规则。
+
+   只在 `--agent` 那一档补：`FileTreePanel` 还有 `--card`（对话框里的悬浮树）和 `--sheet`
+   （sheet 内嵌，本来就是 transparent）两种形态，它们不在右栏里，不该跟着变。
+   与上面那条共用同一个 55% 数值，右栏里任何一层都不该比邻居更实。 */
+body[data-wc-wallpaper] .workspace-filetree-surface--agent,
+body[data-we-wallpaper] .workspace-filetree-surface--agent {
+  background-color: color-mix(in srgb, var(--card) 55%, transparent) !important;
+}
+
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
    （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。

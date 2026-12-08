@@ -98,4 +98,40 @@ const CLASS = 'right-panel-surface'
   )
 }
 
+// ── 判据 4：右栏里最常用的那块（文件树）也要让开 ───────────────────────────
+{
+  const css = read(CSS)
+  const FILE_TREE_CLASS = 'workspace-filetree-surface--agent'
+  const ruleStart = css.indexOf(`.${FILE_TREE_CLASS}`)
+  assert.notStrictEqual(
+    ruleStart,
+    -1,
+    `${CSS}：找不到 .${FILE_TREE_CLASS} —— 结构变了，这条闸要跟着改`
+  )
+
+  // 壁纸门内那一条（同一条链上靠内的层，外层透、内层实底 = 白透）
+  const overlayStart = css.indexOf(`body[data-wc-wallpaper] .${FILE_TREE_CLASS}`)
+  check(
+    overlayStart !== -1,
+    `${CSS}：.${FILE_TREE_CLASS} 没补壁纸门内的规则 —— 文件树会自己刷实底，把右栏的 55% 整个盖回去`
+  )
+  if (overlayStart !== -1) {
+    const bodyStart = css.indexOf('{', overlayStart)
+    const body = css.slice(bodyStart, css.indexOf('}', bodyStart))
+    check(
+      /color-mix\(in srgb, var\(--card\) 55%, transparent\)/.test(body),
+      `${CSS}：文件树的混色必须与右栏同源（--card 55%），实得：${body.trim()}`
+    )
+    check(/!important/.test(body), `${CSS}：文件树那条也要 !important，否则压不住 --agent-files-panel`)
+  }
+
+  // 底层的 token 本身必须仍是不透明色 —— 它同时被「会话里的文件树」用着，
+  // 改成带 alpha 的会把那边一起弄透（那是另一个场景，不归这条单管）。
+  const tokenLine = css.split('\n').find((line) => /--agent-files-panel:\s*#/.test(line))
+  check(
+    tokenLine !== undefined,
+    `${CSS}：--agent-files-panel 应仍是纯 #rrggbb —— 若改成带 alpha 的色值，会话里的文件树也会跟着透`
+  )
+}
+
 console.log(`ok 右栏壁纸透明度闸：${checks} 条断言通过`)

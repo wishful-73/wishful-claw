@@ -90,12 +90,18 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 |---|---|---|
 | 0 | ✅ 完成（2026-12-08 14:5x） | 基线 `ci:checks` **138/138 全绿** |
 | 1 | ✅ 完成（2026-12-08 15:0x） | T-610：`useState(false)` → `settings-store.fileTreeShowHidden`（接口 + 默认值 + `partialize` + `migrate` 兜底）；新闸 `test:file-tree-show-hidden` 12 断言，反向验过 |
-| 2 | ⏳ 待开工 | |
-| 3 | 🟡 右栏已完 / 终端待拍（2026-12-08 15:2x） | T-609 右栏：`right-panel-surface` 五处挂面 + 壁纸门内 55% `--card` 规则；新闸 `test:right-panel-transparency` 8 断言。终端那半待 §六 拍板 |
+| 2 | ✅ 完成（2026-12-08 15:5x） | T-607：`PtyLaunchArgs.cs`（新）+ `PtyBackend.ResolveLaunchArgs` + TS 轨 `owner` 透传；两条新闸（`LaunchArgsChecks` / `PredictionCarryOverChecks`），183 断言全绿，反向验过 |
+| 3 | ✅ 完成（2026-12-08 15:2x，终端半已定不做） | T-609 右栏：`right-panel-surface` 五处挂面 + 壁纸门内 55% `--card` 规则；新闸 `test:right-panel-transparency` 8 断言。终端半老大 15:02 定不做 |
 
 ## 四、待决策
 
-**一条，开工前必须定（2026-12-08 15:02 老大：「607 我不太明白」—— 改用大白话重写）**：
+**无。** 两条待决都已在 2026-12-08 当天收完：
+
+- T-607「打哪个东西」 → 15:05 老大答「1」= 走候选 A（起 shell 时关预测），见 `requirements/T-607.md` §4.3；
+- T-609 终端半 → 15:02 老大答「终端可以不处理」，改为 ⏸ 不做（xterm 底色是 canvas 画的，要透得开
+  `allowTransparency`，文字直接压壁纸，可读性优先）。
+
+以下保留 T-607 当初用大白话写的那段场景，留作后来人理解「为什么要动起 shell 的参数」：
 
 ### T-607 要打的那个东西
 

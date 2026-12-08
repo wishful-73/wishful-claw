@@ -1,6 +1,6 @@
 # t3-iter-20 · 迭代计划
 
-> 状态：**进行中**（2026-12-08 14:5x 开，从 `main` @ `e332f5e`（v2.0.17）拆出）
+> 状态：**✅ 已收尾**（2026-12-08 14:5x 开 → 17:4x 收，出包 **2.0.18**，Tag `v2.0.18`）
 > 目标：**公共池里的 bug 一条不剩（T-607 / T-609 / T-610 / T-611 / T-612 / T-613）**，新需求留在池里
 
 ## 一、本轮目标
@@ -124,7 +124,7 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 | 4 | ✅ 完成（2026-12-08 16:0x） | T-612：比较器改 `createdAt` 优先、`sortOrder` 仅同毫秒 tie-break；fallback 换 `messageIndex`；`buildAssistantRailLayout` 入口防御排序。新闸 `test:rail-order` 17 断言，反向验过 |
 | 5 | ✅ 完成（2026-12-08 16:1x） | T-613：`DbMessageToolsQueries.cs:101` → `ORDER BY created_at DESC, sort_order DESC`；新 C# 套件 `WishfulClaw.LatestSummaryOrderRegressionTests`（已加进 `tests/WishfulClaw.Tests.sln`，`npm test` 自动发现）12 断言，反向验过 |
 | 6 | ✅ 完成（2026-12-08 16:2x） | T-611：新 `stick-to-bottom-decision.ts`（纯判据）+ `use-stick-to-bottom.ts`（`ResizeObserver` 盯内容层），三处接入（`execution-process-block` / `CappedMessageShell` / `ToolRunContentPanel`）。新闸 `test:stick-to-bottom` 20 断言，反向验过；`test:collapsible-header-gap` 的 T-579 断言已重定向到 hook |
-| 7 | ⏳ 未开工 | 收尾前全量门禁 + 人眼验收单 |
+| 7 | ✅ 完成（2026-12-08 17:2x） | 收尾前全量门禁：`ci:checks` **142/142**、`npm test` **191/191**；三条人眼单 T-609 / T-610 / T-611 老大 17:2x「这些都验收过了」—— 本轮 6 条需求全部结清 |
 
 ## 四、待决策
 
@@ -178,9 +178,22 @@ t3-iter-19 已收尾（2.0.17，tag `v2.0.17`），无移交单。
 |---|---|---|
 | 分支起点 | `main` @ `e332f5e`（v2.0.17，已推 `origin/main` + tag `v2.0.17`） | 2026-12-08 14:5x |
 | 分支 | `dev/t3-iter-20` | 2026-12-08 14:5x |
-| `npm run ci:checks` | **142/142**（开轮 141；本轮新增 `test:file-tree-show-hidden` / `test:right-panel-transparency` / `test:rail-order` / `test:stick-to-bottom`） | 2026-12-08 16:3x |
-| `npm test`（含 C# 全量） | **191/191**（含新增 C# 套件 `LatestSummaryOrder`） | 2026-12-08 16:3x |
+| `npm run ci:checks` | **142/142**（开轮 141；本轮新增 `test:file-tree-show-hidden` / `test:right-panel-transparency` / `test:rail-order` / `test:stick-to-bottom`） | 2026-12-08 17:2x |
+| `npm test`（含 C# 全量） | **191/191**（含新增 C# 套件 `LatestSummaryOrder`） | 2026-12-08 17:2x |
+| 需求收口 | 482 份 / 已结 317 / 待验收 **0** / 未开工 19 / 公共池 7 | 2026-12-08 17:2x |
 
 ## 七、移交下一轮
 
-（收尾时填）
+**无代码级移交。** 本轮 6 条全结清，没有「改完只差验」的单。
+
+留在公共池的四条（本轮有意不做，不是遗忘）：
+
+| 单 | 内容 | 为什么不在本轮 |
+|---|---|---|
+| T-575 | 终端 not found | 欠现场证据，老大 12-07 亲自退回 |
+| T-593 | 渠道消息渲染进聊天窗 | 12-07 16:48 撤单：飞书验不出、原案出自微信，需差分重现 |
+| T-597 | 媒体落盘 + 定期清理 | 跨 Rust / C# / 渲染三层，单独一轮 |
+| T-608 | 渠道回执精炼 | 提示词口径，要人眼判「像不像小作文」 |
+
+**给下一轮的一句**：T-609 那三次错不是手误，是没先数层级。接类面板透明前先把合成增算出来，
+再挑百分比 —— 写在 `main.css` 注释与 §六 教训里了。

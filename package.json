@@ -1,6 +1,6 @@
 {
   "name": "wishful-work",
-  "version": "2.0.17",
+  "version": "2.0.18",
   "description": "Wishful Work - Agent 编程软件（Tauri 壳实验仓）",
   "author": "Wishful Claw",
   "scripts": {

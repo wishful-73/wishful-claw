@@ -398,7 +398,7 @@ export function RightPanel(): React.JSX.Element {
               t={t}
             />
 
-            <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-surface">
+            <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-flat">
               <AnimatePresence mode="wait">
                 {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
                   <motion.div

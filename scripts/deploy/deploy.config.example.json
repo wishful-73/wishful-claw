@@ -1,0 +1,33 @@
+{
+  "_说明": [
+    "发布配置的模板 —— 这份可以入库，因为它里面没有任何真实值。",
+    "真实配置放在 .wishful-claw/deploy.config.json（整目录被 .gitignore 的 .wishful-*/ 挡住，永不入库）。",
+    "首次使用：把本文件另存到 .wishful-claw/deploy.config.json，再逐项填实。",
+    "deploy.mjs 只认后者；找不到就报错退出，不会退回任何内置默认值 —— 内置默认值等于把服务器地址写进代码。"
+  ],
+
+  "sshHost": "填写服务器公网地址",
+  "sshUser": "填写登录用户名",
+  "sshKey": "填写私钥路径，支持 ~ 开头（例：~/.ssh/example_deploy）",
+
+  "downloadsDir": "填写下载目录绝对路径（四条发布资产落在这里）",
+  "siteDir": "填写站点目录绝对路径（site 发布时整目录原子替换）",
+  "siteReleasesDir": "填写站点目录的同级暂存区（发布时先传到这儿，再整体 mv 就位）",
+
+  "publicBaseUrl": "填写下载目录对应的对外地址（例：https://example.com/downloads）",
+  "siteUrl": "填写站点对外地址（cert 动作与核验用）",
+
+  "sudo": true,
+
+  "retain": {
+    "_说明": "下载目录的保留策略。2.0 起客户端只请求当前版本的块表，历史块表无人读取。",
+    "keepInstallerVersions": 1,
+    "keepBlockmapVersions": 1
+  },
+
+  "feedback": {
+    "_说明": "反馈服务的发布参数。只跑 installer 时用不到；跑 site 时若不填会跳过服务端同步。",
+    "serviceName": "填写 systemd 单元名",
+    "remoteAppDir": "填写反馈服务代码在服务器上的落点"
+  }
+}

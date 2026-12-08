@@ -102,6 +102,19 @@ scripts/*
 !scripts/check-sync-anchors.mjs
 # 合规闸门。接进 ci-checks.mjs 的**第一步**，脚本不在仓库里等于门禁不存在。
 !scripts/check-compliance.mjs
+# 发布脚本（2026-12-08）：跑官网发布的三个动作。能入库的前提是**它自己不含任何服务器信息** ——
+# 主机 / 用户 / 密钥 / 远端目录全在 `.wishful-claw/deploy.config.json`（该目录被忽略）。
+# 守门的是 `scripts/check-deploy-leak.mjs`：谁往脚本里写一个 IP，门禁就红。
+!scripts/deploy.mjs
+!scripts/deploy/
+scripts/deploy/*
+!scripts/deploy/config.mjs
+!scripts/deploy/lib.mjs
+!scripts/deploy/installer.mjs
+!scripts/deploy/site.mjs
+!scripts/deploy/cert.mjs
+!scripts/deploy/deploy.config.example.json
+!scripts/check-deploy-leak.mjs
 # 上游同步规程（2026-11-27 刀 7）：以后每次同步就靠这两个，不在仓库里等于规程作废。
 !scripts/sync-upstream.mjs
 !scripts/sync-identity.mjs

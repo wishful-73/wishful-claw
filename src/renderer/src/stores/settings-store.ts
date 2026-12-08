@@ -254,6 +254,8 @@ interface SettingsStore {
   /** 聊天窗时间轴渲染详细度（S-225）：只控过程层（工具 / 思考 / 子 Agent），正文消息恒显示。 */
   chatRenderDensity: ChatRenderDensity
   toolbarCollapsedByDefault: boolean
+  /** 文件树「显示隐藏文件」勾选（T-610）：用户偏好，全局一个值，跨会话记住。默认 false（T-362 定的口径）。 */
+  fileTreeShowHidden: boolean
   leftSidebarWidth: number
   /** Chat column fills the whole conversation panel instead of the 820px cap. */
   conversationPanelFullWidth: boolean
@@ -411,6 +413,7 @@ export const useSettingsStore = create<SettingsStore>()(
       liveOutputAnimationStyle: 'agile',
       chatRenderDensity: 'compact',
       toolbarCollapsedByDefault: false,
+      fileTreeShowHidden: false,
       leftSidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
       conversationPanelFullWidth: false,
 
@@ -579,6 +582,7 @@ export const useSettingsStore = create<SettingsStore>()(
         liveOutputAnimationStyle: state.liveOutputAnimationStyle,
         chatRenderDensity: state.chatRenderDensity,
         toolbarCollapsedByDefault: state.toolbarCollapsedByDefault,
+        fileTreeShowHidden: state.fileTreeShowHidden,
         leftSidebarWidth: clampLeftSidebarWidth(state.leftSidebarWidth),
         conversationPanelFullWidth: state.conversationPanelFullWidth,
         // Speech (TTS) Settings (S-138)

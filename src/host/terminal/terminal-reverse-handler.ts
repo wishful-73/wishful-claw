@@ -136,6 +136,9 @@ export async function handleTerminalStart(params: Record<string, unknown>): Prom
     command,
     title: readString(args.title) || defaultTitle(command),
     sessionId,
+    // T-607：这条入口只有 agent 的 Terminal 工具会打（与 C# 侧 `TerminalOwners.Agent` 同一判据），
+    // 带了它才关行内预测。用户自己开的 tab 走 terminal/create，不带这个字段。
+    owner: 'agent',
     ...(cwd ? { cwd } : {}),
     ...(shell ? { shell } : {}),
     ...(projectId ? { projectId } : {}),

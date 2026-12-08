@@ -251,6 +251,10 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
   if (state.toolbarCollapsedByDefault === undefined) {
     state.toolbarCollapsedByDefault = false
   }
+  // T-610：文件树「显示隐藏文件」勾选。缺字段的老档案读 false —— 与 T-362 的默认行为一致。
+  if (typeof state.fileTreeShowHidden !== 'boolean') {
+    state.fileTreeShowHidden = false
+  }
   if (state.leftSidebarWidth === undefined || typeof state.leftSidebarWidth !== 'number') {
     state.leftSidebarWidth = LEFT_SIDEBAR_DEFAULT_WIDTH
   } else {

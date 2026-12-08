@@ -893,6 +893,71 @@ body[data-we-wallpaper] .bg-muted {
   background-color: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 
+/* T-609：右侧面板也要透出壁纸（左栏 T-501、顶栏 T-500、中栏 T-525 都已让开，右栏漏了）。
+
+   为什么不能只靠上面那条 76% 兜底：右栏 aside 确实挂着 `bg-background`，但**内层内容容器
+   又刷了一遍 `.bg-background` 并 inset 铺满整个 aside**（`RightPanel.tsx:401`，以及
+   `SubAgentsPanel` 的三处），等于把透明度整个盖回去 —— T-501 修左栏时踏过的同一个坑：
+   同一条账只许记一次，逐层都得到位。
+
+   55% 的算法照抄输入框（`main.css:387-391`）：把它前面那个 token 换成不透明的 `--card`。
+   **不能直接 `color-mix(… var(--dsw-alias-bg-base) 55%, …)`** —— 插件会把那个 token 本身
+   改成 `transparent`，`color-mix` 按预乘 alpha 算，得到的就是全透（T-501 实测：58% 算出
+   `color(srgb 0 0 0 / 0)`，列表文字发浮）。`--card` 浅色白 / 深色深灰，两套主题都自适应。
+
+   数值：2026-12-08 17:0x 老大「左右有点不对应」，从 55% 降到 **40%**。
+   原来的 55% 是按「比左栏实、比中栏透」推的，但左栏是 30% —— 同为一对侧栏，差 25 个百分点，
+   并排看就是一实一透。现在口径改成「两侧同一档」，右栏比左栏多 10 个点：
+   右栏铺的是成排小字、表格行、时间轴节点，比左栏的项目/会话列表密，同样 30% 会发飘。
+   中栏 76% 不动（那是正文阅读区，另一条账）。
+
+   为什么带 `!important`：与 T-500/T-501 同一条账 —— `dsh-chat-wallpaper` 会给 `aside` 打
+   `.dsh-cw-panel-dark` 并写 `rgba(248,250,253,.93) !important`，不加就被它压回实底。
+   宿主对自己的外壳有最终解释权（D-012）。 */
+body[data-wc-wallpaper] .right-panel-surface,
+body[data-we-wallpaper] .right-panel-surface {
+  background-color: color-mix(in srgb, var(--card) 40%, transparent) !important;
+}
+
+/* T-609 补充（2026-12-08 16:45 / 刀 4 17:2x 修正）：右栏里**最常用**的那块 —— 文件树。
+   `.workspace-filetree-surface--agent` 的 `background: var(--agent-files-panel)`（`:711-714`）
+   是**不透明 token**：浅色 `#ffffff` / 暗色 `#181818`，没有 alpha 通道，外层再透也白搭。
+
+   16:45 第一版给它补了 40%，但那是**又一层**：aside 40% + 文件树 40%，合成
+   1-(.6×.6) = **64% 白** —— 实测 `color(srgb 1 1 1 / 0.4)` 叠在 aside 的 `color(srgb 1 1 1 / 0.4)` 上，
+   老大看完就是一句「感觉没啥变化」。跟上一刀 aside/内层容器叠加是同一个错误。
+
+   所以这里不能是「同样 40%」，而是**透明**：文件树铺满整个右栏，aside 已经是那层底了。
+   `.workspace-filetree-surface--agent` 全仓**只在右栏用一处**（`AgentFilesPanel.tsx:74`
+   `surface="agent"`），不存在「别处也用这个形态」的顾虑；`--card`（对话框悬浮树）与
+   `--sheet`（内嵌 sheet，本来 transparent）两档不碰。 */
+body[data-wc-wallpaper] .workspace-filetree-surface--agent,
+body[data-we-wallpaper] .workspace-filetree-surface--agent {
+  background-color: transparent !important;
+}
+
+/* T-609 刀 3（2026-12-08 16:5x 老大：「浏览器可以不用透明，其它的都需要考虑有点透明」）：
+   右栏里**只有 aside 一层刷底**，内层全部让开。
+
+   上一刀的 55% 是加在每一层的（aside / 内层容器 / 面板根节点），本意是「同一层链都到位」，
+   结果算成了叠加：三层半透明不是「看起来 55%」，而是 1-(1-.55)³ ≈ 91% —— 实测右栏仍是
+   一片实白，跟改动前肉眼无差。透明度是**合成量**，不是「每层都标一遍」的量。
+
+   现在口径：
+   - `aside.right-panel-surface` → 40%（唯一的底色，见上一条）；
+   - 内层凡是「铺满右栏的整块面」（`RightPanel` 内容容器、`SubAgentsPanel` 三态、
+     `ActivityPanel` / `TimelinePanel` 的 `bg-card/50`、内嵌的 `PreviewPanel`）
+     → 挂 `.right-panel-flat`，壁纸在场时**透明**，让底下那层 aside 透出来。
+   内层若是卡片、列表行这种「局部小面」，不挂 flat，仍吃上面 68% / 55% 的既有档位。
+
+   为什么必须 !important：`.bg-card/50` 会被 `[class*="bg-card/"]` 那条规则刷成 68%，
+   `.bg-background` 会被刷成 76% —— 都是同权重内的后写覆盖，不压就回到叠加。
+   壁纸门关着时这条规则整体不生效，右栏外观与改动前逐字节相同。 */
+body[data-wc-wallpaper] .right-panel-flat,
+body[data-we-wallpaper] .right-panel-flat {
+  background-color: transparent !important;
+}
+
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
    （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。

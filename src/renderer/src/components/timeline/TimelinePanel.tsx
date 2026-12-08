@@ -97,7 +97,7 @@ export function TimelinePanel({
   }, [scope, activeSessionId])
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-card/50">
+    <div className="flex h-full min-h-0 flex-col bg-card/50 right-panel-flat">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <div className="flex items-center gap-1.5">

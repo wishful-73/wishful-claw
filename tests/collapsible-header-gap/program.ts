@@ -33,6 +33,23 @@ const shell = readFileSync(
   join(ROOT, 'src', 'renderer', 'src', 'components', 'chat', 'AssistantMessage', 'content-renderer.tsx'),
   'utf8'
 )
+// T-611：三处盒内跟底都换成了同一个 hook（跟随改靠 `ResizeObserver` 盯几何，
+// 不再靠 `children` 引用变化 + 「距离 < 24」判据）。断言跟着看 hook 本体。
+const stickHook = stripComments(
+  readFileSync(
+    join(
+      ROOT,
+      'src',
+      'renderer',
+      'src',
+      'components',
+      'chat',
+      'AssistantMessage',
+      'use-stick-to-bottom.ts'
+    ),
+    'utf8'
+  )
+)
 
 let checks = 0
 function check(condition: unknown, message: string): asserts condition {
@@ -182,9 +199,22 @@ check(
   /maxHeight:\s*deriveCapMaxHeight/.test(shellBody),
   'T-579 的封顶必须仍在（maxHeight: deriveCapMaxHeight）'
 )
+// T-611：跟底从壳内联 effect 换到 `useStickToBottom` —— 但「跟到底」这件事本身不能被弄丢。
 check(
-  /el\.scrollTop = el\.scrollHeight/.test(shellBody),
-  'T-579 的贴底必须仍在（scrollTop = scrollHeight）'
+  /useStickToBottom/.test(shellBody),
+  'T-579 / T-611：CappedMessageShell 的跟底必须仍在（现在走 useStickToBottom）'
+)
+check(
+  /el\.scrollTop = target/.test(stickHook),
+  'T-579 的贴底必须仍在：hook 里必须真的写 scrollTop（目标由 resolveStickTarget 给出）'
+)
+check(
+  /resolveStickTarget/.test(stickHook),
+  'T-611：写出目标必须来自 resolveStickTarget（物理底），不许在 hook 里另算一个带提前量的目标'
+)
+check(
+  !/\b24\b/.test(stickHook),
+  'T-611：hook 里不许再出现「距离 < 24」当跟随判据 —— 内容长高时它必假，就是「跑着跑着就掉」的根因'
 )
 
 console.log(`passed: ${checks}`)

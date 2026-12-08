@@ -18,7 +18,7 @@ import {
   buildTranscriptStaticAnalysis,
   type TailToolExecutionState
 } from '../transcript-utils'
-import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, findPendingAskUserQuestion, EMPTY_MESSAGE_LOCATOR_ROWS } from './utils'
+import { type MessageListRow, type MessageLocatorIndexRow, type MessageLocatorSource, type AssistantRailLayout, type AssistantReplyRailItem, type AssistantRailLayoutRow, getMessageToolUseIds, collectDuplicatePlanReviewToolUseIds, buildAssistantRailLayout, findPendingAskUserQuestion, compareLocatorChronology, EMPTY_MESSAGE_LOCATOR_ROWS } from './utils'
 import {
   selectMessageListSession,
 } from './utils'
@@ -279,6 +279,12 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
   // 所以数据源收窄成内存窗口本身。宽度信息（`sortOrder`）仍然取自 locator 行，
   // 保证排序与库一致；locator 通道保留 —— 它还有别的用处（见 worker 侧注释），
   // 只是不再喂 rail 的标记集。
+  //
+  // T-612（2026-12-08）：**顺序只认时间**。原来比较器是 `sortOrder` 优先、`createdAt` 只当
+  // tie-break，而 `sort_order` 是渲染层数组下标快照（`chat-store/index.ts` 的
+  // `session.messages.indexOf`），压缩插边界时会整体错位、部分路径写死 0 ——
+  // 于是一条 0 号行会排到所有有时间戳的行前面（0 < 1.7e12），rail 顺序整体乱掉。
+  // 改判据前先想清楚：rail 上唯一有意义的序是「聊天顺序」，也就是 `createdAt`。
   const messageLocatorSources = React.useMemo<MessageLocatorSource[]>(() => {
     const sortOrderById = new Map<string, number>()
     for (const row of messageLocatorRows) {
@@ -290,14 +296,14 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
       content: message.content,
       meta: message.meta,
       createdAt: message.createdAt,
-      sortOrder: sortOrderById.get(message.id) ?? loadedRangeStart + messageIndex,
+      // T-612：fallback 用 `messageIndex`，**不是** `loadedRangeStart + messageIndex` ——
+      // 后者是「时间戳 + 条数」，量纲已经错了（见 session-slice.ts 的
+      // `loadedRangeStart = trimmed.messages[0]?.createdAt`）。
+      sortOrder: sortOrderById.get(message.id) ?? messageIndex,
       source: message.source
     }))
-    return sources.sort((first, second) => {
-      if (first.sortOrder !== second.sortOrder) return first.sortOrder - second.sortOrder
-      return first.createdAt - second.createdAt
-    })
-  }, [loadedRangeStart, messageLocatorRows, messages])
+    return sources.sort(compareLocatorChronology)
+  }, [messageLocatorRows, messages])
   // ── Assistant rail layout ───────────────────────────────────────
   const hiddenAssistantRailCompactSummaryIds = React.useMemo(() => {
     const hiddenIds = new Set<string>()

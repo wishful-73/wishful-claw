@@ -612,12 +612,34 @@ Section Install
   ; `os error 3`；更糟的是 NSIS 对**不存在的 File 源静默跳过**，包照样出、
   ; 装上去没有 sidecar ⇒ 插件全 404（T-545 的成因）。
   ; T-526：此处原有的 File node.exe（87 MiB）已移除，运行时按需取、落数据目录。
+
+  ; ---- 资源文件的覆盖策略：跳过，而不是弹窗卡死 ----
+  ;
+  ; NSIS 默认 `SetOverwrite on` 配默认 `SetErrors overwrite`：某个文件打不开就
+  ; **弹窗等人点**。用户看到「无法打开要写入的文件 … 后面跟 [Abort] / [Retry] /
+  ; [Ignore]」，不知道点哪个，安装就停在那儿。2026-12-08 实测卡在
+  ; `sidecar\node_modules\node-pty\lib\unixTerminal.js` 就是这么来的。
+  ;
+  ; 为什么会打不开：`CheckIfAppIsRunning` 只把**主 exe** 登记给 Restart Manager，
+  ; 它只能查出「谁打开了 wishful-claw.exe」。真正占着 `sidecar\` 的是 node 子进程
+  ; （node-pty 是 native 模块，由 sidecar 加载），它不打开主 exe，所以查不出来。
+  ; 壳正常退出时 `kill_on_drop` 会带走 sidecar，但被强杀 / 崩溃时子进程会成孤儿留着。
+  ;
+  ; 作用域刻意只到资源为止：主 exe （上面那条 File）继续用默认的严格覆盖。
+  ; 主 exe 被安静地跳过 ⇒ 程序还是旧版、注册表却已是新版本，比卡死难查得多。
+  ; 资源被跳过则无损：同版本重装时内容相同，跨版本时下一轮更新补上。
+  ; 与 utils.nsh 给静默模式修的是同一类问题（S-371），那次只覆盖了 /S 分支。
+  SetOverwrite try
 {{#each resources_dirs}}
   CreateDirectory "$INSTDIR\{{this}}"
 {{/each}}
 {{#each resources}}
   File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
 {{/each}}
+
+  ; 资源写完立即还原：下面的 `WriteUninstaller` 与注册表写入需要严格覆盖语义。
+  ; 卸载器被安静跳过会留下旧版文件清单，卸载时按旧清单删 —— 比报错难查。
+  SetOverwrite on
 
   ; Copy external binaries
 

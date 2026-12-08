@@ -266,6 +266,8 @@
     'terminal:created',
     'terminal:output',
     'terminal:exit',
+    // T-587
+    'terminal:show',
     'ssh:output',
     'ssh:exec-output',
     'cron:run-started',

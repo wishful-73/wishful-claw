@@ -41,6 +41,10 @@
         var MEMO_KEY = 'wc-startup-memo'
         var MAX_TRIES = 60
         var RETRY_MS = 100
+        /* T-599：重试间隔不固定，指数退避。插件已卸时这条桥每次开机都白拉 ~40 次
+           （4000 / 100）。退避后同一 4 秒窗口只发 6~7 次，噪音降一个量级，
+           而「路由晚注册」的容错窗口一天没少 —— 首枪仍是立刻发。 */
+        var RETRY_MAX_MS = 1600
         var GIVE_UP_MS = 4000
         var FALLBACK_MS = 9000
         var veil = null
@@ -150,6 +154,9 @@
         }
 
         var tries = 0
+        /* T-599：下一次重试要等多久。100 → 200 → 400 → 800 → 1600 封顶；
+           最后一次会被下面的剩余窗口截短到刚好压在 4 秒线上。 */
+        var retryMs = RETRY_MS
         function pull() {
           tries += 1
           fetch('/dsh-startup/config', {
@@ -188,7 +195,12 @@
                 drop()
                 return
               }
-              if (tries < MAX_TRIES) setTimeout(pull, RETRY_MS)
+              /* T-599：退避的下一次间隔不能越过 4 秒窗口 —— 越了就没意义了，
+                 截短到剩余时间，让它刚好在窗口边缘再问最后一次。 */
+              var remaining = GIVE_UP_MS - (Date.now() - startedAt)
+              var wait = retryMs < remaining ? retryMs : remaining
+              retryMs = retryMs * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : retryMs * 2
+              if (tries < MAX_TRIES) setTimeout(pull, wait)
             })
         }
         var startedAt = Date.now()

@@ -1,6 +1,6 @@
 {
   "name": "wishful-work",
-  "version": "2.0.16",
+  "version": "2.0.17",
   "description": "Wishful Work - Agent 编程软件（Tauri 壳实验仓）",
   "author": "Wishful Claw",
   "scripts": {
@@ -82,9 +82,12 @@
     "test:stream-segments": "esbuild tests/stream-segments/program.ts --bundle --platform=node --format=cjs --outfile=tests/stream-segments/out/program.cjs && node tests/stream-segments/out/program.cjs",
     "test:video-frames": "esbuild tests/video-frames/program.ts --bundle --platform=node --format=cjs --outfile=tests/video-frames/out/program.cjs && node tests/video-frames/out/program.cjs",
     "test:scroll-follow": "esbuild tests/scroll-follow/program.ts --bundle --platform=node --format=cjs --outfile=tests/scroll-follow/out/program.cjs && node tests/scroll-follow/out/program.cjs",
+    "test:collapsible-header-gap": "esbuild tests/collapsible-header-gap/program.ts --bundle --platform=node --format=cjs --outfile=tests/collapsible-header-gap/out/program.cjs && node tests/collapsible-header-gap/out/program.cjs",
+    "test:probe-hide-console": "esbuild tests/probe-hide-console/program.ts --bundle --platform=node --format=cjs --outfile=tests/probe-hide-console/out/program.cjs && node tests/probe-hide-console/out/program.cjs",
     "test:protocol-leak-render": "esbuild tests/protocol-leak-render/program.ts --bundle --platform=node --format=cjs --outfile=tests/protocol-leak-render/out/program.cjs && node tests/protocol-leak-render/out/program.cjs",
     "test:terminal-tab-lifecycle": "esbuild tests/terminal-tab-lifecycle/program.ts --bundle --platform=node --format=cjs --outfile=tests/terminal-tab-lifecycle/out/program.cjs && node tests/terminal-tab-lifecycle/out/program.cjs",
     "test:terminal-title": "esbuild tests/terminal-title/program.ts --bundle --platform=node --format=cjs --outfile=tests/terminal-title/out/program.cjs && node tests/terminal-title/out/program.cjs",
+    "test:terminal-panel-hidden": "esbuild tests/terminal-panel-hidden/program.ts --bundle --platform=node --format=cjs --outfile=tests/terminal-panel-hidden/out/program.cjs && node tests/terminal-panel-hidden/out/program.cjs",
     "test:image-format": "esbuild tests/image-format/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-format/out/program.cjs && node tests/image-format/out/program.cjs",
     "test:image-block-source": "esbuild tests/image-block-source/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/image-block-source/out/program.cjs && node tests/image-block-source/out/program.cjs",
     "test:desktop-tool-blocks": "esbuild tests/desktop-tool-blocks/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/desktop-tool-blocks/out/program.cjs && node tests/desktop-tool-blocks/out/program.cjs",
@@ -145,6 +148,7 @@
     "test:right-panel-scope": "esbuild tests/right-panel-scope/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@renderer/stores/chat-store=./tests/right-panel-scope/stubs/chat-store.ts --outfile=tests/right-panel-scope/out/program.cjs && node tests/right-panel-scope/out/program.cjs",
     "test:clean": "node -e \"require('fs').rmSync('.wishful-claw/tmp',{recursive:true,force:true});console.log('cleaned .wishful-claw/tmp')\"",
     "test:image-lightbox": "esbuild tests/image-lightbox/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-lightbox/out/program.cjs && node tests/image-lightbox/out/program.cjs",
+    "test:image-viewer-fit": "esbuild tests/image-viewer-fit/program.ts --bundle --platform=node --format=cjs --outfile=tests/image-viewer-fit/out/program.cjs && node tests/image-viewer-fit/out/program.cjs",
     "test:global-dispatch-meta": "esbuild tests/global-dispatch-meta/program.ts --bundle --platform=node --format=cjs --alias:@renderer/lib/project-data-dir=./tests/global-dispatch-meta/stubs/project-data-dir.ts --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/global-dispatch-meta/out/program.cjs && node tests/global-dispatch-meta/out/program.cjs",
     "test:message-signature": "esbuild tests/message-signature/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --alias:@shared=./src/shared --outfile=tests/message-signature/out/program.cjs && node tests/message-signature/out/program.cjs",
     "test:search-recent-sessions": "esbuild tests/search-recent-sessions/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/search-recent-sessions/out/program.cjs && node tests/search-recent-sessions/out/program.cjs",
@@ -168,7 +172,8 @@
     "check:window-channels": "node scripts/probes/window-channel-after-pane.mjs",
     "check:terminal-resize": "node scripts/probes/terminal-resize-echo.mjs",
     "test:update-check": "esbuild tests/update-check/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/update-check/out/program.cjs && node tests/update-check/out/program.cjs",
-    "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs"
+    "test:runtime-node-progress": "esbuild tests/runtime-node-progress/program.ts --bundle --platform=node --format=cjs --alias:@renderer=./src/renderer/src --outfile=tests/runtime-node-progress/out/program.cjs && node tests/runtime-node-progress/out/program.cjs",
+    "test:startup-bridge-backoff": "esbuild tests/startup-bridge-backoff/program.ts --bundle --platform=node --format=cjs --outfile=tests/startup-bridge-backoff/out/program.cjs && node tests/startup-bridge-backoff/out/program.cjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "^4.1.0",

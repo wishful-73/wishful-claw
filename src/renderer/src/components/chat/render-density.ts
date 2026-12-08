@@ -172,30 +172,44 @@ export function deriveProcessBlockShowsChrome(
 /**
  * 过程层折叠块内容区的限高。
  *
- * `maxVh` 是封顶高度，`capWhileStreaming` 决定**执行中是否也封**：
+ * `maxVh` 是封顶高度，`capWhileStreaming` 决定**执行中是否也封**。
  *
- * - 三档：60vh + **执行中也封** —— 闸门的量按老大 2026-12-06 17:46「70vh 改成 60vh」
- *   统一到 60（12-05 时给的是 50，现在只留一套数）。这个盒子的意义就是「过程再多也只占一屏六成」。
- *   老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」
- *   —— 撑高度的是壳里这堆东西，所以封的是**外壳**，跟内层 run 折不折叠无关。
+ * T-605（老大 2026-12-08 10:39）重新划分责任：
  *
- *   2026-12-06 20:30 实测截图：紧凑档执行中的那条消息**没有 header**（紧凑 / 详情本来执行中就不出折叠块），
- *   过程一路平铺，聊天窗无限长。
+ * - **极简档（text）执行中**：输出（过程 + 正文）全在那个盒子里渲染，
+ *   所以闸门就在这个盒子上—— `{ maxVh: 28, capWhileStreaming: true, minPx: 150 }`。
+ *   整条消息不再重复封（见 `deriveMessageCap`），否则标题会被圈进滚动容器。
+ * - **紧凑 / 详情**：执行中不出 header、过程直接摊开，闸门仍在外层整条消息上；
+ *   这个壳只在**结束后展开**时封 60vh。
+ * - **三档执行结束后展开**：一律 60vh。这条必须按 `isStreaming` 分开判 ——
+ *   28vh 是「执行流水的窥视窗」，而结束后点开是要读全文的，两者语义不同。
+ *   （T-605 §六「不改极简档结束后的渲染方式」：漏掉这个分支会让极简档结束后
+ *   点开折叠块只有 28vh，比改动前矮一半。）
  *
- *   T-579 ③（老大 2026-12-06 20:13「执行效果是 执行态的时候内容根本没有高度限制」）：
- *   **执行中这个壳一封都封不住消息** —— 壳里只有 processItems（思考 / 工具），模型输出的正文
- *   是 `finalItems`，挂在壳外面，照样一路撑高。所以执行中改由 `ContentRenderer` 最外层
- *   整条消息统一封顶（`deriveMessageCap`），壳在执行中自己不再封，避免嵌套双滚动条。
- *   壳的 60vh 只留给**结束后展开**那一刻。
+ * 为什么是 28：老大 2026-12-08 11:2x「极简的内容盒高度太高了，砍半都行…
+ * 因为我们输入框上方还有空白区域加上我们输入框本身也有高度，所以现在直接被顶上去了」。
+ * 原来 55%（默认窗口 ≈380），砍半 → 28%（≈190）。这一档的盒子是「执行流水的窥视窗」，
+ * 不是主力阅读区 —— 要看全文就点开折叠块或切到紧凑档。
+ * 最低高度同步从 240 收到 150：否则窗体一小，盒子卡在 240 下不去，
+ * “砍半”在那种窗口下会失效。
  */
-export function deriveProcessBlockCap(density: ChatRenderDensity): {
+export function deriveProcessBlockCap(
+  density: ChatRenderDensity,
+  isStreaming = false
+): {
   maxVh: number
   capWhileStreaming: boolean
+  /** 内容盒的最低高度（px）；0 = 不设底线。 */
+  minPx: number
 } {
-  // 三档现在同一个数、同一个开关。参数保留是因为调用点与测试都按「档位 → 策略」问，
-  // 真要再分档时只改这里，不用回去翻组件。
-  void density
-  return { maxVh: 60, capWhileStreaming: false }
+  // 比例而不是固定 px：任何 dpr 下占聊天区的份额一致；窗体缩小它跟着缩。
+  //
+  // 只在**执行中 + 极简档**用 28vh 这套数；执行结束后点开折叠块是要读全文的，
+  // 三档一律 60vh（T-605 §六 明确「不改极简档结束后的渲染方式」）。
+  if (density === 'text' && isStreaming) {
+    return { maxVh: 28, capWhileStreaming: true, minPx: 150 }
+  }
+  return { maxVh: 60, capWhileStreaming: false, minPx: 0 }
 }
 
 /**
@@ -223,8 +237,19 @@ export function deriveProcessBlockCap(density: ChatRenderDensity): {
 export function deriveMessageCap(params: {
   isStreaming: boolean
   transcript?: boolean
+  /**
+   * 闸门已经搬到过程块内容盒里去了（T-605：极简档执行中）。
+   *
+   * 这时**不能**再封整条消息：一层封在盒内、一层封在盒外，就是嵌套双滚动条，
+   * 而且外层会把折叠块标题一起圈进滚动容器 —— 那正是 T-604 四轮补丁的死结。
+   *
+   * 只在「极简档 + 执行中 + 真的有过程块」时传 true：
+   * 纯文字回复没有折叠块可装，闸门无处可搬，就仍由这里封。
+   */
+  gateInsideProcessBlock?: boolean
 }): { maxVh: number; capped: boolean } {
   if (params.transcript || !params.isStreaming) return { maxVh: 40, capped: false }
+  if (params.gateInsideProcessBlock) return { maxVh: 40, capped: false }
   return { maxVh: 40, capped: true }
 }
 
@@ -239,8 +264,10 @@ export function deriveMessageCap(params: {
  * `VirtualListContent` 用 ResizeObserver 直接写在容器 style 上），
  * 变量没挂上时 fallback 回 `100vh`，表达式退化成旧行为。
  */
-export function deriveCapMaxHeight(maxVh: number): string {
-  return `min(${maxVh}vh, calc(var(--chat-viewport-h, 100vh) * ${maxVh / 100}))`
+export function deriveCapMaxHeight(maxVh: number, minPx = 0): string {
+  const base = `min(${maxVh}vh, calc(var(--chat-viewport-h, 100vh) * ${maxVh / 100}))`
+  // T-605：极简档执行中的盒子要底线 —— 窗体缩小时跟着缩，但不缩到没意义的高度。
+  return minPx > 0 ? `max(${minPx}px, ${base})` : base
 }
 
 /**

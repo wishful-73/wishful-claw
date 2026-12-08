@@ -1,11 +1,10 @@
 import * as React from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X } from 'lucide-react'
-import {
-  Dialog, DialogContent, DialogTitle
-} from '@renderer/components/ui/dialog'
 import { useTranslation } from 'react-i18next'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
+import { ImageLightbox } from '../ImageLightbox'
+import { copyImageSourceToClipboard } from '../user-message-views'
 
 interface ImagePreviewStripProps {
   attachedImages: ImageAttachment[]
@@ -25,6 +24,30 @@ export function ImagePreviewStrip({
   previewImage
 }: ImagePreviewStripProps) {
   const { t } = useTranslation('chat')
+  const [copied, setCopied] = React.useState(false)
+
+  // T-592 续：没盘上路径的图回到 blob 下载（与 `ImagePreview` 的兜底同口径）。
+  const handleCopy = React.useCallback(async (): Promise<void> => {
+    if (!previewImage) return
+    try {
+      await copyImageSourceToClipboard(previewImage.dataUrl)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch (error) {
+      console.error('[ImagePreviewStrip] copy failed:', error)
+    }
+  }, [previewImage])
+
+  const handleDownload = React.useCallback((): void => {
+    if (!previewImage) return
+    const ext = (previewImage.mediaType || 'image/png').split('/')[1] || 'png'
+    const link = document.createElement('a')
+    link.href = previewImage.dataUrl
+    link.download = `image-${Date.now()}.${ext}`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+  }, [previewImage])
 
   return (
     <>
@@ -74,25 +97,17 @@ export function ImagePreviewStrip({
         </div>
       )}
 
-      <Dialog
+      {/* T-592 续：这里原来也是手搓 `Dialog` + 裸 `<img>`（无缩放/旋转、大图被裁）。
+          并发给 `ImageLightbox`（无盘上路径 → `ImageSurface` 分支），与另两处能力同源。 */}
+      <ImageLightbox
         open={Boolean(previewImage)}
-        onOpenChange={(open) => {
-          if (!open) setPreviewImage(null)
-        }}
-      >
-        <DialogContent className="max-h-[90vh] !w-fit !max-w-[min(96vw,1100px)] overflow-hidden p-2 sm:!max-w-[min(96vw,1100px)]">
-          <DialogTitle className="sr-only">{t('userMessage.imagePreview')}</DialogTitle>
-          {previewImage && (
-            <div className="flex max-w-full items-center justify-center overflow-hidden">
-              <img
-                src={previewImage.dataUrl}
-                alt={t('userMessage.imagePreview')}
-                className="block h-auto max-h-[calc(90vh-3rem)] w-auto max-w-[min(92vw,1068px)] rounded object-contain"
-              />
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+        src={previewImage?.dataUrl ?? ''}
+        alt={t('userMessage.imagePreview')}
+        copied={copied}
+        onClose={() => setPreviewImage(null)}
+        onCopy={() => void handleCopy()}
+        onDownload={handleDownload}
+      />
     </>
   )
 }

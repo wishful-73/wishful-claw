@@ -44,6 +44,24 @@
 老大 2026-12-04 14:09：「T-539 刀 5 这个观测不了一点」。平台层的启示：
 **“两套实现并存”这种能力，验收面必须先从日志 / 回执里读得出来**，否则双轨永远停在今日。
 
+## t3-iter-19 追加：终端面新增 `terminal/show`（2026-12-08）
+
+**结论：常驻终端从「建会话就拉起面板」改成「默认隐藏 + 按需 show」。**
+
+| 项 | 内容 |
+|---|---|
+| 变更点 | `terminal-store._onCreated` 去掉 `setBottomTerminalDockOpen(sessionId, true)`；新增 `terminal/show` 动作 |
+| 跨越的边界 | worker → 壳 Rust（`events.rs`）→ shim（`api-shim.js`）→ 渲染层 四段 |
+| 有意保留 | 同会话匹配仍要 `activeTabId: id`（只收「自动开面板」，不收「新 tab 在前」）；`terminal:created` 事件、tab、buffer 全不变 |
+| 为什么是 action 不是开关 | 开关会变成「用户得先知道有这东西才能用」；action 对应一句人话「我想看看」 |
+
+**平台层的启示**：这一动作属「窗口可见性”而非「终端本体」，但它必须与终端域同链登记 ——
+因为新事件是靠**三张表逐字一致**来保证方向的（`messagepack-channel-routing.ts` / `events.rs` / `api-shim.js`）。
+第一次只改了一处，`守卫:事件方向` 直接报「渲染层有、Rust 缺 1 个：terminal:show」。
+**新事件跨边界时，先找这三张表，不要从调用点往下改。**
+
+需求：**T-587**（守卫闸 `tests/terminal-panel-hidden` 19 断言）。
+
 ## t3-iter-8 追加：pty 的生命周期不只归终端（2026-11-18）
 
 **sidecar 被空闲回收时，挂在它身上的 pty 一起死**（T-380）。原来的保活名单只认

@@ -196,11 +196,20 @@ pub(super) fn parse_major(version_output: &str) -> Option<u64> {
 ///
 /// 为什么非要真跑一次（T-564 §5）：「文件在」不等于「能用」——
 /// 路径可能指向已卸载版本的残骸、或被杀软挂起的进程。
+///
+/// T-606（2026-12-08）：`node.exe` 是 console 子系统程序，壳是无控制台的 GUI 进程 ——
+/// 不设 `CREATE_NO_WINDOW` 时 Windows 会**为每一次试跑新建一个控制台窗口**。
+/// `local_node_candidates()` 会给出好几个候选（PATH 每个目录 + 常见安装位置），
+/// 于是冷启动时屏幕上「一大堆黑窗一闪而过」。`proc::hide_console` 就是为这件事建的，
+/// 本函数以前漏了它。
 fn probe_node(path: &Path) -> bool {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
-    let mut child = match Command::new(path)
+    let mut cmd = Command::new(path);
+    // T-606：隐藏控制台。只影响「分不分配窗口」，不影响标准流（全部走管道）。
+    crate::proc::hide_console(&mut cmd);
+    let mut child = match cmd
         .arg("-v")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

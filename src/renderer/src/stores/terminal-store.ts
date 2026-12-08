@@ -119,6 +119,18 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       get()._onCreated(payload as Parameters<TerminalStore['_onCreated']>[0])
     })
 
+    // T-587：agent 调了 `terminal/show` —— 用户说「我想看看」时的显式「把面板抬起来」。
+    // 这条**只开面板**，不新建、不改状态：要不要看由用户那句话决定。
+    ipcClient.on(IPC.TERMINAL_SHOW, (payload) => {
+      const event = payload as { terminalId?: string; sessionId?: string }
+      const sessionId = event.sessionId || useChatStore.getState().activeSessionId
+      if (!sessionId) return
+      if (event.terminalId && get().tabs.some((tab) => tab.id === event.terminalId)) {
+        set({ activeTabId: event.terminalId })
+      }
+      useUIStore.getState().setBottomTerminalDockOpen(sessionId, true)
+    })
+
     // Listen for SSH exec output — ensure a single agent tab per session
     ipcClient.on(IPC.SSH_EXEC_OUTPUT, (payload) => {
       const event = payload as { execId?: string; stream?: string; data?: string }
@@ -385,17 +397,16 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     set((state) => ({ tabs: [...state.tabs, tab] }))
 
-    // An agent-started terminal the user cannot see is one they cannot supervise, so bring the dock up
-    // for that session and put the new tab in front. Two restraint rules: only for the session the user
-    // is actually looking at (a background run's terminal belongs to a session they are not in), and
-    // never re-select a tab while the dock is already open — there the user is watching something of
-    // their own choosing, and the new tab is on the strip either way.
+    // T-587：**不再自动拉起底部 dock**。以前这里会给当前会话 `setBottomTerminalDockOpen(true)`，
+    // 代价是 agent 每跑一条命令就抢一次注意力（长任务 build / test 尤其明显）。
+    // 「可监督」不应该实现成「强制弹窗」：tab 照建、输出照进 buffer，用户想看时自己开，
+    // 或让 agent 调 `terminal/show`（行动由用户一句「我想看看」触发）。
+    //
+    // 保留的只有「同会话才切 activeTab」—— 面板若本来开着，新 tab 应该在最前；
+    // 会话不同就不切，否则会把用户正在看的那个会话的 tab 换掉。
     const sessionId = event.sessionId
     if (!sessionId) return
     if (useChatStore.getState().activeSessionId !== sessionId) return
-    const ui = useUIStore.getState()
-    if (ui.isBottomTerminalDockOpen(sessionId)) return
-    ui.setBottomTerminalDockOpen(sessionId, true)
     set({ activeTabId: id })
   },
 

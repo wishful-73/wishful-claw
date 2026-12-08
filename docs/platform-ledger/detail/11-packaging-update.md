@@ -78,7 +78,29 @@
     宿主必须是 32 位 PowerShell（`window-frame.dll` 是 x86），委托必须 `CharSet.Unicode`
     （否则品牌图路径按 ANSI 出去、`Image` 加载失败、`ShowProgress` 静默返回 0）。
 
+## 2026-12-07（t3-iter-18 收尾）：2.0.16 出包
+
+- 版本号六处同步到 `2.0.16`；`release/WishfulWork-2.0.16-x64-setup.exe` **15.98 MiB**。壳 15.10 MB。未签名，不产 `latest.json`。
+
+## 2026-12-08（t3-iter-19 收尾）：2.0.17 出包 + 首启探测不再弹黑窗
+
+- 版本号六处同步到 `2.0.17`（`package.json` / `package-lock.json` 两处 / `Cargo.toml` / `Cargo.lock` / `tauri.conf.json` / `installer.nsi` 的 `VERSION` 与 `VERSIONWITHBUILD`）；
+  `release/WishfulWork-2.0.17-x64-setup.exe` **15.98 MiB**（16,752,867 B），壳 `wishful-work.exe` 15.10 MB。未签名，不产 `latest.json`。
+  **体积与 2.0.16 持平**是对的 —— 本轮没有增删依赖。
+- **T-606：首启探测的黑窗**。`probe_node()` / `probe_pwsh_version()` 各接一行现成的 `proc::hide_console`，
+  探测逻辑一个字符不动。守卫闸 `test:probe-hide-console`（10 断言，已反向验过「去掉调用就红」）。
+  **这一类修正的危险不在改错，而在下次重构把这两行当冗余删了而看不出任何异常。**
+- **T-599 的验收方法值得记**：不等装机，用一个环境变量把数据目录抬走就能在新包上冷启动取证 ——
+  `WISHFULCLAW_DATA_DIR=<临时目录>` 起 `release/wishful-work.exe`，与用户已装的正式版（另一数据根）互不干扰。
+  实测日志里 `GET /dsh-startup/config → 404` **只 1 条**，静置 2 分 15 秒无增长（修前 ~40 条 / 4 秒）。
+  **平台层启示：只要数据目录可重定向，「必须拿干净机器验」就不是硬约束。**
+- 本机同时存在两份安装：`D:\tools\WishfulWork`（2.0.7，用户自装、长期开着）与本轮 `release/` 下的 2.0.17。
+  两份各写各的数据根，可以同时运行 —— 这也是上面那条取证方法成立的前提。
+
 ## 备注
 
 - 构建细节：`docs/tauri-build-guide.md`。
 - 版本号五处同步清单见 AGENTS.md「迭代收尾与发布」表格，`scripts/check-version.mjs` 会核。
+- **数据目录可重定向**（`WISHFULCLAW_DATA_DIR` → `src/tauri/src/data_dir.rs:resolve_data_dir`）：
+  同一个 exe 可以开多个互不干扰的实例，这是「不靠干净机器验新包」与「多路径并存安装」两件事的共同底座。
+  注意 `is_prod_library` 守卫：dev 版指到正式库会拒启（退出码 2）。

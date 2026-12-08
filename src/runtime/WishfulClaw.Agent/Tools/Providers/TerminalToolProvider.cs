@@ -25,6 +25,7 @@ public sealed class TerminalToolProvider : IToolProvider
         + "- read: fetch what the terminal printed SINCE THE PREVIOUS READ, for a terminalId you got from write — the first read picks up right after the `tail` write already returned. Output is bounded (about the last 12000 characters) and is a text projection — no colours, no cursor moves. Empty text means nothing new, which is normal on a quiet terminal.\n"
         + "- list: enumerate terminal sessions as summaries (terminalId, title, owner, status, cwd) — no output buffer, so it is always cheap. By default only this session's tabs; pass `all: true` for every session. Use this whenever you need to find a terminal you did not just create: a tab from an earlier session, one the user opened themselves, or one whose terminalId you lost after a context compaction.\n"
         + "- get: read one session's current state by terminalId (title, owner, status, cwd, exitCode). Read-only, sends no input. Use it to confirm a terminal still exists before acting on it.\n"
+        + "- show: reveal the bottom terminal panel so the user can watch. Use this when the user asks to see what a terminal is doing (\"let me see\", \"open it for me\") — or the first time they seem not to know the panel exists. It opens the panel and selects `terminalId` if given; it starts nothing and changes no process state. Do NOT call it on every write: the panel is deliberately not auto-opened, and calling this per command reproduces exactly the attention-stealing that was removed.\n"
         + "- stop: kill a terminal's process and close its tab. The result reports `owner`, so you can see whether you just closed your own tab or one the user was working in — check with `list` first when you are not sure.\n"
         + "\n"
         + "Always LOCAL, even in an SSH project: this tool never runs on the remote host. It also does not inherit Bash's environment setup — it starts from the app's own environment plus the shell configured in Settings → Terminal & SSH, so a command that works under Bash may need its environment spelled out here.";
@@ -40,12 +41,12 @@ public sealed class TerminalToolProvider : IToolProvider
                 new Dictionary<string, JsonElement>
                 {
                     ["action"] = ToolSchemaBuilder.String(
-                        "Required. 'write' types a command into a terminal (pass terminalId to reuse a tab, omit it for a new one), 'read' fetches a terminal's output since your last read, 'list' enumerates sessions, 'get' reads one session's state, 'stop' kills it.",
-                        ["write", "read", "list", "get", "stop", "start"]),
+                        "Required. 'write' types a command into a terminal (pass terminalId to reuse a tab, omit it for a new one), 'read' fetches a terminal's output since your last read, 'list' enumerates sessions, 'get' reads one session's state, 'stop' kills it, 'show' opens the bottom terminal panel for the user.",
+                        ["write", "read", "list", "get", "stop", "show", "start"]),
                     ["command"] = ToolSchemaBuilder.String(
                         "For 'write'. The command line to run, e.g. 'npm run dev'. Required when action is 'write'."),
                     ["terminalId"] = ToolSchemaBuilder.String(
-                        "For 'read', 'get' and 'stop'; for 'write' it is optional and means 'type into this tab instead of opening a new one'. The terminalId from an earlier 'write' or from a 'list' entry."),
+                        "For 'read', 'get', 'stop' and 'show'; for 'write' it is optional and means 'type into this tab instead of opening a new one'. The terminalId from an earlier 'write' or from a 'list' entry."),
                     ["all"] = ToolSchemaBuilder.Boolean(
                         "For 'list'. True lists sessions from every session id; default lists only this conversation's tabs."),
                     ["cwd"] = ToolSchemaBuilder.String(

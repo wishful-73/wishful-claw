@@ -972,6 +972,35 @@ body[data-we-wallpaper] .right-panel-flat {
   background-color: transparent !important;
 }
 
+/* T-621（2026-12-09 老大：「左侧和右侧面板 的边框连接处都是灰色边框 不好看，之前纯白看着还好，
+   现在有背景图的时候看着很难受」）：T-609 把面板逐层透出来了（aside / 内层容器 / 面板根节点），
+   **唯独边框这一层没跟着走** —— 于是「透的面 + 实色的线」并置，线被衬得格外扎眼。
+
+   两条接缝本来还不是一个浓度：
+   - 左栏 `border-r` 取全局 `--border`（`main.css:85` 浅色 #dedee3）→ **100% 不透明**；
+   - 右栏 `border-border/60`（`RightPanel.tsx:375`）→ **60%**；
+   - 右栏另挂 `shadow-[-18px_0_42px_rgba(0,0,0,.16)]`，黑影压在分界上会把线重新「描」一遍。
+
+   所以这里只做两件事，全在壁纸门内：
+   1. 两条接缝淡到 35% 并**拉齐**（原来是 100% vs 60%，并排看一边深一边浅）；
+   2. 右栏那道黑影减到 8% —— **只减不删**：全删掉右栏会失去「浮在正文之上」的层级感
+      （那是它在无壁纸时的作用，`RightPanel.tsx:375` 的原意），8% 保留一层极淡的悬浮。
+
+   为什么只改 `border-color` 与 `box-shadow`、**不碰 `border-*-width`**：宽度一变，两侧面板
+   拖动抓手的命中区就跟着变（`right-panel-defs.ts` 那套宽度账按边框内沿算）。
+
+   壁纸门关着时整段不生效 —— 纯白 / 暗色实底下的外观与改动前逐字节相同（老大原话「之前纯白
+   看着还好」，那一档一律不碰）。门只用宿主自己的 `data-wc-wallpaper`（T-525 已经把门从
+   插件私有标记 `data-we-wallpaper` 换成它）。 */
+body[data-wc-wallpaper] aside.sidebar-surface,
+body[data-wc-wallpaper] aside.right-panel-surface {
+  border-color: color-mix(in srgb, var(--border) 35%, transparent) !important;
+}
+
+body[data-wc-wallpaper] aside.right-panel-surface {
+  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.08) !important;
+}
+
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
    （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。

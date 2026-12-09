@@ -269,6 +269,49 @@ test('过程折叠块：结束后三档一律收起（极简档也不例外）',
   }
 })
 
+// ── T-623：一轮被压缩卡片切成多段时，只有末段执行中展开 ──
+//
+// 老大 2026-12-09 16:06：「极简模式下 我们本身会被压缩上下文渲染的组件分隔 折叠块，
+//   导致会有多个折叠块，这个本身没有问题，只是分隔前的折叠块这时候能收起来最好」
+// 且同日确认：三档都给，不只极简档。
+test('过程折叠块 T-623：执行中非末段默认收起、末段展开（三档同判据）', () => {
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(deriveProcessBlockExpanded(density, true, false), false, `${density} 前序块`)
+    assert.equal(deriveProcessBlockExpanded(density, true, true), true, `${density} 末段`)
+    // 结束后与「第几段」无关：一律收起（T-579 的口径没被动）
+    assert.equal(deriveProcessBlockExpanded(density, false, false), false, `${density} 结束后前序块`)
+    assert.equal(deriveProcessBlockExpanded(density, false, true), false, `${density} 结束后末段`)
+  }
+})
+
+test('过程折叠块 T-623：缺省就是末段（既有调用点不被改口径）', () => {
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.equal(
+      deriveProcessBlockExpanded(density, true),
+      deriveProcessBlockExpanded(density, true, true),
+      density
+    )
+  }
+})
+
+test('过程折叠块 T-623：调用点按 fragmentPosition 判末段', () => {
+  // 片段信息是渲染层挂在 item.fragment 上的（renderable-chat-items.ts）：
+  // `before` = 压缩卡片前面那几段，`after` / 无片段 = 末段。
+  // 这里锁住调用点在，且不许用「第几个块 / 下标」之类不稳定的东西代替它。
+  const source = readFileSync(
+    join(
+      __dirname,
+      '../../../src/renderer/src/components/chat/AssistantMessage/content-renderer.tsx'
+    ),
+    'utf8'
+  )
+  assert.match(
+    source,
+    /deriveProcessBlockExpanded\(\s*renderDensity,\s*!!isStreaming,\s*fragmentPosition !== 'before'\s*\)/,
+    'defaultExpanded 必须把 fragmentPosition 传进去'
+  )
+})
+
 test('过程折叠块外观：只有极简档执行中就出现折叠块，其余两档执行中不出现', () => {
   // 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块，然后可以收起，
   // 其它档只有执行结束后才有折叠块」

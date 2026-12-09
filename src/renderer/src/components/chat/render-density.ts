@@ -147,12 +147,20 @@ export function deriveToolRunCollapsed(
  * - 执行中：三档都展开（过程就在眼前）。
  * - 结束后：三档一律收起成折叠块 —— 老大 2026-12-05 20:36「所有的档位都是结束后
  *   出现折叠块 收起」。极简档也不例外，它只是执行中多一个可收起的壳。
+ *
+ * T-623（2026-12-09）：补上「这是这一轮里的第几块」这一维。
+ * 一轮被上下文压缩卡片切成好几段时（`fragment.position === 'before'`），
+ * 只有**末段**执行中保持展开，前面的段默认收起 —— 否则分隔越多，屏上叠得越高。
+ * 老大原话：「这个本身没有问题，只是分隔前的折叠块这时候能收起来最好」。
+ * 缺省 `isRoundTail = true`：没传就是旧口径（不特殊处理），不改变既有调用点。
  */
 export function deriveProcessBlockExpanded(
   density: ChatRenderDensity,
-  isStreaming: boolean
+  isStreaming: boolean,
+  isRoundTail = true
 ): boolean {
-  return isStreaming ? true : getDensityPolicy(density).processBlockOpenWhenDone
+  if (!isStreaming) return getDensityPolicy(density).processBlockOpenWhenDone
+  return isRoundTail
 }
 
 /**

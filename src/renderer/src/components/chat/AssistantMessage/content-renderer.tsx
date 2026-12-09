@@ -629,7 +629,13 @@ export function ContentRenderer({
           collapsible={true}
           isStreaming={!!isStreaming}
           // T-579 ②：执行中展开（极简档），结束后三档都收起
-          defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
+          // T-623：只有这一轮的**末段**（`fragmentPosition` 不是 `before`）执行中展开，
+          // 前面被压缩卡片切出来的段默认收起。
+          defaultExpanded={deriveProcessBlockExpanded(
+            renderDensity,
+            !!isStreaming,
+            fragmentPosition !== 'before'
+          )}
           contentMaxVh={processBlockCap.maxVh}
           minContentPx={processBlockCap.minPx}
           capWhileStreaming={processBlockCap.capWhileStreaming}

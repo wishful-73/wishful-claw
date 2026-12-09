@@ -57,7 +57,7 @@
 
 | # | 原则（出处） | 反面形态 | 怎么扫（文件工具） | 已知漂移 | 状态 |
 |---|---|---|---|---|---|
-| 1 | **不依赖操作系统 PATH**（老大 2026-12-03：「不能依赖操作系统的 path，本身就是让选择的」） | 把程序名当字面量直接 spawn：`"node"`、`"pwsh"`、`"git"`、`"python"`、`"bash"`；或 `where` / `which` 探测后拼路径 | Grep `Command::new\("` 与 `"(node\|pwsh\|git\|python\|bash)"` 于 `src/tauri/src`、`src/runtime`，人工分辨「程序名」与「路径片段」 | 已修（2026-12-08 复扫）：`sidecar/entry.rs` 已改成四顺位候选 + 逐个试跑，不再返回字面量 `node``scripts/probes/sidecar-packaged-smoke.mjs:71` 探针兜底 `'node'`（工具链，同单提一句）。**已备案不算漂移**：`src/tauri/src/launcher/index/uwp.rs:266` `Command::new("powershell.exe")` —— UWP 枚举要的就是 Windows 自带那份，无可选性（2026-12-07 巡检） | **已修**（T-564，2026-12-08 复扫确认） |
+| 1 | **不依赖操作系统 PATH**（老大 2026-12-03：「不能依赖操作系统的 path，本身就是让选择的」） | 把程序名当字面量直接 spawn：`"node"`、`"pwsh"`、`"git"`、`"python"`、`"bash"`；或 `where` / `which` 探测后拼路径 | Grep `Command::new\("` 与 `"(node\|pwsh\|git\|python\|bash)"` 于 `src/tauri/src`、`src/runtime`，**并 Grep `FileName\s*=\s*"` 于 `src/runtime`（C# 的 spawn 出口，2026-12-09 补进口径）**，人工分辨「程序名」与「路径片段」 | 已修（2026-12-08 复扫）：`sidecar/entry.rs` 已改成四顺位候选 + 逐个试跑，不再返回字面量 `node``scripts/probes/sidecar-packaged-smoke.mjs:71` 探针兜底 `'node'`（工具链，同单提一句）。**已备案不算漂移**：`src/tauri/src/launcher/index/uwp.rs:266` `Command::new("powershell.exe")` —— UWP 枚举要的就是 Windows 自带那份，无可选性（2026-12-07 巡检）。**C# 侧新漂移**：`src/runtime/WishfulClaw.Agent/Modules/Git/GitExecutor.cs:33` `FileName = "git"` ⇒ **T-617**（2026-12-09 开工巡检发现，留池待拍板） | **Rust 侧已修**（T-564）；**C# 侧漂移**（T-617） |
 | 2 | **日志时间戳用本地时区**（T-556） | `Utc::now()` 直接格式化落盘、`to_rfc3339()` 带 `Z`、`OffsetDateTime::now_utc` | Grep `Utc::now\|to_rfc3339\|now_utc` 于 `src/tauri/src`、`src/runtime/**/*.cs` | 无（T-556 已修） | 已修（回归判据在单据） |
 | 3 | **「仅错误」等级下 INFO 不落盘**（T-557；老大：「日志明明写的是仅错误，实际上日志中一大堆 info」） | 绕过等级过滤的 `write` 直写；sidecar stdout 重定向不分级；每个 logger 自己判等级导致漏一处 | Grep 所有写日志入口（`log_line(`、`LogLevel`、`logs/` 写入点），确认**只有一个出口**做过滤 | 无（T-557 已修；T-557 单据记了漏点清单） | 已修（需真机复核） |
 | 4 | **agent 不得自行收尾 / 升版本 / 推送**（D-007；老大 12-02：「你已经两次独立升级版本号了，这让我有点不满」） | `package.json` / `tauri.conf.json` / `Cargo.toml` 版本号被无端改动；`git push`；`git tag` | Grep 版本字符串于三个配置文件；`git log --oneline -20` 看有没有不在收尾轮里的 bump | 2026-12-02 犯过一次（老大点名） | 行为纪律，AGENTS.md + 记忆 #53 |
@@ -69,8 +69,9 @@
 | 10 | **读写文件走文件工具**（老大 2026-12-03：「这点让我很烦躁」→ 09:34「当成一个 bug 来登记」） | 用 `Get-Content` / `Select-String` / `cat` / `type` / `head` / `tail` / `rg` / `findstr` 经 shell 读文件、搜内容；输出截断/带 ANSI 转义/无行号后靠重试硬覆 | 产品侧：Grep `Reading is done with the file tools` 于 `src/runtime/WishfulClaw.Persona/PromptBuilder.cs`（规则存在）；行为侧：看一轮会话里**同一文件**被 shell 读的遍数 | 规则早就有（`PromptBuilder.cs:314`），但只是建议、`shell` 永远可用 ⇒ 反复重试可成死循环。**T-565** 已施工（闸 + prompt 正反例），待真机行为确认 | **已修待验**（T-565） |
 | 11 | **一个功能先枚举全部入口，再动手**（老大 2026-12-09 08:43：「你这次属于重大事故，需求探查不够，需要总结一下记录经验」） | 改完组件 A 就宣布「界面已改」，而同一个功能还有第二扇门通向另一个组件；或把单据里「这块语义是整页」这种**没跑起来的判断**当结论 | 动手前 Grep 该功能的组件名与挂载点，列出**所有**能到达它的入口（`<XxxDialog`、`XxxPanel`、路由、插件座位 `sidebar.item` / `layout.main`），每条写清「入口 → 组件 → 尺寸/行为来源」；改完在 dev 里用 CDP 量 `getBoundingClientRect()`，不信单据描述 | 2026-12-09 **T-614 事故**：插件市场两扇门 —— 没装走 `PluginCenterDialog`（860×640），装完走 `PluginPanelDialog`（`w-screen` 1440×908），只改了前者，老大验收直接不过 | **已修**（T-614 §九统一为同一共用件；纪律固化在本账 + 工作流阶段一） |
 
-**最近巡检**：2026-12-09（T-614 事故后**加第 11 条**：一个功能先枚举全部入口；其余 10 条未重扫）。
-上一次：2026-12-08（t3-iter-21 开工，10 条全扫，**0 新增**；一条备案 `uwp.rs:266`；T-564 复扫确认已修）。
+**最近巡检**：2026-12-09（t3-iter-22 开工，11 条全扫，**1 条新增 → T-617**：把扫描口径从「只扫 Rust」扩到 `src/runtime` 的 `FileName = "` 才看见 C# 侧 `GitExecutor.cs:33`）。
+上一次：2026-12-09（T-614 事后**加第 11 条**：一个功能先枚举全部入口；其余 10 条未重扫）。
+再上一次：2026-12-08（t3-iter-21 开工，10 条全扫，**0 新增**；一条备案 `uwp.rs:266`；T-564 复扫确认已修）。
 
 ---
 

@@ -279,6 +279,19 @@ export function RightPanel(): React.JSX.Element {
   useEffect(() => {
     if (!isDragging) return
 
+    // T-621 定案 6：拖动期间**不再铺全屏遮罩**。
+    //
+    // 那颗 `fixed inset-0` 遮罩看着只在 DOM 里，但 shim 判断「面板是不是被浮层盖住」
+    // 用的是 `document.elementFromPoint()`（`src/tauri/shim/api-shim.js:1418-1427`），
+    // 一被盖住就 `pane:set-visible false` 把原生子 WebView `hide()` 掉 —— 于是右栏里的
+    // 浏览器在按下拖动的瞬间整块消失，松手才回来。而拖宽度的目的恰恰是看页面响应式
+    // （老大 2026-12-09 14:09：「希望边拖边看到样式的变化」）。
+    //
+    // 改用 body 光标 + 禁选，与左侧栏拖动同一套做法
+    // （`workspace-sidebar-nav.tsx:35-37`）。原生子 WebView 是独立 HWND，本来也遮不住它。
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+
     const handleMouseMove = (event: MouseEvent): void => {
       if (!draggingRef.current) return
       const delta = startXRef.current - event.clientX
@@ -295,6 +308,8 @@ export function RightPanel(): React.JSX.Element {
     return () => {
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mouseup', handleMouseUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
     }
   }, [isDragging, setRightPanelWidth])
 
@@ -368,7 +383,12 @@ export function RightPanel(): React.JSX.Element {
   return (
     <div
       data-tour="right-panel"
-      className="relative z-40 h-full shrink-0 transition-[width] duration-300 ease-out"
+      className={cn(
+        'relative z-40 h-full shrink-0',
+        // 拖拽中关掉 300ms 宽度过渡：过渡是给「开关面板」用的，拖拽时它让面板宽度
+        // 永远慢光标一拍，浏览器的响应式断点反而看着不在自己手上（T-621 定案 6）。
+        isDragging ? 'transition-none' : 'transition-[width] duration-300 ease-out'
+      )}
       style={{ width: rightPanelOpen ? targetPanelWidth : 0 }}
     >
       {/* T-621 定案 5：裁剪层从外层挪到这里 —— 外层不裁剪，抓手（-translate-x-1/2，
@@ -481,8 +501,6 @@ export function RightPanel(): React.JSX.Element {
           ) : null}
         </aside>
       </div>
-
-      {isDragging && <div className="fixed inset-0 z-[100] cursor-col-resize" />}
 
       {rightPanelOpen ? (
         <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />

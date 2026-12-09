@@ -111,9 +111,13 @@ t3-iter-22 §七 移交下一轮为空（七单全验收、全收尾）。
 
 | 项 | 命令 | 基线 |
 |---|---|---|
-| 全量 | `npm run ci:checks` | 144/144（v2.0.20 收尾实测）+ 本轮新增 GitLocator 套件 |
+| 全量 | `npm run ci:checks` | **145/145**（本轮实测：v2.0.20 的 144 + 新增 GitLocator 套件） |
 | 类型检查 | `npm run typecheck` | 0 错 |
-| 需求总览 | `npm run docs:index` | 计数自洽 |
+| 需求总览 | `npm run docs:index` | 计数自洽（刀 4 后：待验收 2 · 未开工 21 · 公共池 1） |
+
+> 刀 3 / 刀 4 落地时撞到的两道门禁已一并修完：`entry.rs` 540 行 → 拆出 `node_probe.rs`；
+> `tests/render-density/program.ts` 538 行 → 拆出 `shape-axis.ts`；`probe-hide-console` 跟随
+> `probe_node` → `probe_node_version` 改名；i18n 补齐 T-625 新增的 7 个键。
 
 ## 七、移交下一轮
 

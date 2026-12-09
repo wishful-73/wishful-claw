@@ -134,9 +134,11 @@
 
 **已从主仓带来的历史文档不改编号**：`docs/plans/iter-v3-*/` 与其中的 `S-{NNN}.md` 是**主仓的历史记录**，保持原样。本仓新开的迭代才用 `T-{NNN}`。改历史编号会让「哪份文档对应主仓哪次提交」这个映射断掉。
 
-### 2.3 版本号与 tag：只做「附注」，不抢主序列
+### 2.3 版本号与 tag：本仓自持，不对外发布
 
-产品版本（`package.json` 的 `version`）和 tag 是主仓的发布责任，本仓**不参与对外发布**。
+产品版本（`package.json` 的 `version`）由**本仓自持**（2026-11-12 起），tag 用 `v{产品版本}`；本仓**不参与对外发布**——
+发布流程照走（升版本号 → 出包归档 `release/` → 合并 + tag → 推送），只是不往官网 / GitHub Release 发。
+递增口径（2026-12-09 起）：**收尾 `MINOR +1`、`PATCH` 恒 `0`**（`2.0.20` → `2.1.0` → `2.2.0`），正文见 `AGENTS.md`「迭代收尾与发布（本仓）」。
 
 | 场景 | 做法 |
 |---|---|
@@ -157,7 +159,7 @@
 | `src/tauri/tauri.conf.json` | `1.0.6` | **撞车主仓在途的 `v1.0.6`**（`dev/v3-iter-6`） |
 | `src/tauri/Cargo.toml` | `1.0.6` | 同上，且 crate 名还是 `wishful-claw-shell` |
 
-**已定（2026-11-12）**：本仓产品版本**自持独立序列，从 `2.0.0` 起，不再跟主仓 `1.0.{N}`**。四处（`package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock`）由 `scripts/check-version.mjs` 钉住一致性，递增规则见 `AGENTS.md`「迭代收尾与发布（本仓）」。
+**已定（2026-11-12）**：本仓产品版本**自持独立序列，从 `2.0.0` 起，不再跟主仓 `1.0.{N}`**。全部同步点（`package.json` / `package-lock.json` ×2 / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` / `installer.nsi` 两个 define）由 `scripts/check-version.mjs` 钉住一致性，递增规则见 `AGENTS.md`「迭代收尾与发布（本仓）」。
 
 > 曾考虑过 `0.0.1-work` 这种「明确不是发布版」的串，最后没走 —— 本仓自己打包自用，不需要靠版本号声明「这不是官方发布」，改个永不撞车的起点更省事。
 

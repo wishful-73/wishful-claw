@@ -990,15 +990,43 @@ body[data-we-wallpaper] .right-panel-flat {
    拖动抓手的命中区就跟着变（`right-panel-defs.ts` 那套宽度账按边框内沿算）。
 
    壁纸门关着时整段不生效 —— 纯白 / 暗色实底下的外观与改动前逐字节相同（老大原话「之前纯白
-   看着还好」，那一档一律不碰）。门只用宿主自己的 `data-wc-wallpaper`（T-525 已经把门从
-   插件私有标记 `data-we-wallpaper` 换成它）。 */
+   看着还好」，那一档一律不碰）。门与 T-609 那批保持同两道（`data-wc-wallpaper` + 插件私有
+   `data-we-wallpaper`）—— 门口不一致的话，壁纸引擎换一个就又漏。 */
 body[data-wc-wallpaper] aside.sidebar-surface,
-body[data-wc-wallpaper] aside.right-panel-surface {
-  border-color: color-mix(in srgb, var(--border) 35%, transparent) !important;
+body[data-we-wallpaper] aside.sidebar-surface,
+body[data-wc-wallpaper] aside.right-panel-surface,
+body[data-we-wallpaper] aside.right-panel-surface {
+  border-color: transparent !important;
 }
 
-body[data-wc-wallpaper] aside.right-panel-surface {
+/* 为什么透明边框能真的无缝：CSS 背景默认 `background-clip: border-box`，边框区域底下就是
+   元素自己的半透明底色 —— 透明边框透出来的是「面板自己那层 40%」，而不是壁纸原图，所以
+   既没有灰线也不会出现一道比旁边亮一格的 1px 白边。 */
+body[data-wc-wallpaper] aside.right-panel-surface,
+body[data-we-wallpaper] aside.right-panel-surface {
   box-shadow: -18px 0 42px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 2026-12-09 13:48 老大改口径：「接缝我希望直接没有，只有在 hover 时才能看到效果，
+   并且生效面积可以宽一点，因为我们左右面板是可以拖动改变宽度的」。
+   所以壁纸下：
+   1. 常显 1px 线收成透明（`PaneResizeHandle` 里那颗 `.pane-resize-line`）—— 平时根本
+      看不到接缝，壁纸是完整的；
+   2. hover 才浮出 1px 主题色线，同时命中区（现为 16px，`PaneResizeHandle.tsx:36`）
+      铺一层极淡主题色 —— 把「这 16px 能拖」这件事直接画出来，不用靠摸。 */
+body[data-wc-wallpaper] .pane-resize-line,
+body[data-we-wallpaper] .pane-resize-line {
+  background-color: transparent !important;
+}
+
+body[data-wc-wallpaper] .pane-resize-handle:hover,
+body[data-we-wallpaper] .pane-resize-handle:hover {
+  background-color: color-mix(in srgb, var(--primary) 7%, transparent);
+}
+
+body[data-wc-wallpaper] .pane-resize-handle:hover .pane-resize-line,
+body[data-we-wallpaper] .pane-resize-handle:hover .pane-resize-line {
+  background-color: color-mix(in srgb, var(--primary) 45%, transparent) !important;
 }
 
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。

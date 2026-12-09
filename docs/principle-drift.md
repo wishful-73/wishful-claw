@@ -31,7 +31,7 @@
 |---|---|---|
 | **每轮迭代开工**（六阶段的阶段一之前） | 按 §三 表**逐条**扫一遍 | 有新漂移 → 登记 `T-56X` 单据；没有 → 在 `docs/progress/` 当轮文件里写一行「原则巡检：10 条，0 新增」 |
 | **干活路上撞见** | **立刻停手登记，不顺手改** | 单据 + `plan.md` §2.5 一行 |
-| **收尾审查态** | 复查本迭代的改动有没有**引入**新漂移 | 审查清单一律加一问：「这次改动有没有留下只有本机能用的兜底？」 |
+| **收尾审查态** | 复查本迭代的改动有没有**引入**新漂移 | 审查清单一律加两问：①「这次改动有没有留下只有本机能用的兜底？」②「这个功能的所有入口都改到了吗？入口表在不在单据里？」（第 11 条） |
 
 ### 2.2 单据必须写清的四件事
 
@@ -57,7 +57,7 @@
 
 | # | 原则（出处） | 反面形态 | 怎么扫（文件工具） | 已知漂移 | 状态 |
 |---|---|---|---|---|---|
-| 1 | **不依赖操作系统 PATH**（老大 2026-12-03：「不能依赖操作系统的 path，本身就是让选择的」） | 把程序名当字面量直接 spawn：`"node"`、`"pwsh"`、`"git"`、`"python"`、`"bash"`；或 `where` / `which` 探测后拼路径 | Grep `Command::new\("` 与 `"(node\|pwsh\|git\|python\|bash)"` 于 `src/tauri/src`、`src/runtime`，人工分辨「程序名」与「路径片段」 | `src/tauri/src/sidecar/entry.rs:172` 第 4 顺位 `"node"`（**T-564**）；`scripts/probes/sidecar-packaged-smoke.mjs:71` 探针兜底 `'node'`（工具链，同单提一句）。**已备案不算漂移**：`src/tauri/src/launcher/index/uwp.rs:266` `Command::new("powershell.exe")` —— UWP 枚举要的就是 Windows 自带那份，无可选性（2026-12-07 巡检） | **漂移**（仅 T-564 那条） |
+| 1 | **不依赖操作系统 PATH**（老大 2026-12-03：「不能依赖操作系统的 path，本身就是让选择的」） | 把程序名当字面量直接 spawn：`"node"`、`"pwsh"`、`"git"`、`"python"`、`"bash"`；或 `where` / `which` 探测后拼路径 | Grep `Command::new\("` 与 `"(node\|pwsh\|git\|python\|bash)"` 于 `src/tauri/src`、`src/runtime`，人工分辨「程序名」与「路径片段」 | 已修（2026-12-08 复扫）：`sidecar/entry.rs` 已改成四顺位候选 + 逐个试跑，不再返回字面量 `node``scripts/probes/sidecar-packaged-smoke.mjs:71` 探针兜底 `'node'`（工具链，同单提一句）。**已备案不算漂移**：`src/tauri/src/launcher/index/uwp.rs:266` `Command::new("powershell.exe")` —— UWP 枚举要的就是 Windows 自带那份，无可选性（2026-12-07 巡检） | **已修**（T-564，2026-12-08 复扫确认） |
 | 2 | **日志时间戳用本地时区**（T-556） | `Utc::now()` 直接格式化落盘、`to_rfc3339()` 带 `Z`、`OffsetDateTime::now_utc` | Grep `Utc::now\|to_rfc3339\|now_utc` 于 `src/tauri/src`、`src/runtime/**/*.cs` | 无（T-556 已修） | 已修（回归判据在单据） |
 | 3 | **「仅错误」等级下 INFO 不落盘**（T-557；老大：「日志明明写的是仅错误，实际上日志中一大堆 info」） | 绕过等级过滤的 `write` 直写；sidecar stdout 重定向不分级；每个 logger 自己判等级导致漏一处 | Grep 所有写日志入口（`log_line(`、`LogLevel`、`logs/` 写入点），确认**只有一个出口**做过滤 | 无（T-557 已修；T-557 单据记了漏点清单） | 已修（需真机复核） |
 | 4 | **agent 不得自行收尾 / 升版本 / 推送**（D-007；老大 12-02：「你已经两次独立升级版本号了，这让我有点不满」） | `package.json` / `tauri.conf.json` / `Cargo.toml` 版本号被无端改动；`git push`；`git tag` | Grep 版本字符串于三个配置文件；`git log --oneline -20` 看有没有不在收尾轮里的 bump | 2026-12-02 犯过一次（老大点名） | 行为纪律，AGENTS.md + 记忆 #53 |
@@ -67,9 +67,10 @@
 | 8 | **不为「能构建」写死本机绝对路径**（plan §五：不为能构建把绝对路径换成另一个绝对路径） | `D:\claw\wishful-work\…` 出现在构建输入 / NSIS 脚本 / 脚本常量里 | Grep `D:[\\/]claw` 于 `src/tauri/nsis/`、`scripts/`、`package.json` | T-547 已修（NSIS 模板化） | 已修（需一次真 bundle 对账） |
 | 9 | **500 行门禁**（AGENTS.md「大文件拆分」） | 单文件超 500 行且没有豁免标记 | `npm run ci:checks`（门禁自带 500 行检查） | 无 | 生效中 |
 | 10 | **读写文件走文件工具**（老大 2026-12-03：「这点让我很烦躁」→ 09:34「当成一个 bug 来登记」） | 用 `Get-Content` / `Select-String` / `cat` / `type` / `head` / `tail` / `rg` / `findstr` 经 shell 读文件、搜内容；输出截断/带 ANSI 转义/无行号后靠重试硬覆 | 产品侧：Grep `Reading is done with the file tools` 于 `src/runtime/WishfulClaw.Persona/PromptBuilder.cs`（规则存在）；行为侧：看一轮会话里**同一文件**被 shell 读的遍数 | 规则早就有（`PromptBuilder.cs:314`），但只是建议、`shell` 永远可用 ⇒ 反复重试可成死循环。**T-565** 已施工（闸 + prompt 正反例），待真机行为确认 | **已修待验**（T-565） |
+| 11 | **一个功能先枚举全部入口，再动手**（老大 2026-12-09 08:43：「你这次属于重大事故，需求探查不够，需要总结一下记录经验」） | 改完组件 A 就宣布「界面已改」，而同一个功能还有第二扇门通向另一个组件；或把单据里「这块语义是整页」这种**没跑起来的判断**当结论 | 动手前 Grep 该功能的组件名与挂载点，列出**所有**能到达它的入口（`<XxxDialog`、`XxxPanel`、路由、插件座位 `sidebar.item` / `layout.main`），每条写清「入口 → 组件 → 尺寸/行为来源」；改完在 dev 里用 CDP 量 `getBoundingClientRect()`，不信单据描述 | 2026-12-09 **T-614 事故**：插件市场两扇门 —— 没装走 `PluginCenterDialog`（860×640），装完走 `PluginPanelDialog`（`w-screen` 1440×908），只改了前者，老大验收直接不过 | **已修**（T-614 §九统一为同一共用件；纪律固化在本账 + 工作流阶段一） |
 
-**最近巡检**：2026-12-07（t3-iter-19 开工，10 条全扫，**0 新增**；一条备案 `uwp.rs:266`）。
-上一次：2026-12-03（建立日，全表初扫；1 条漂移 → T-564；同日 10:0x 复扫，T-565 已施工待验）。
+**最近巡检**：2026-12-09（T-614 事故后**加第 11 条**：一个功能先枚举全部入口；其余 10 条未重扫）。
+上一次：2026-12-08（t3-iter-21 开工，10 条全扫，**0 新增**；一条备案 `uwp.rs:266`；T-564 复扫确认已修）。
 
 ---
 

@@ -117,4 +117,5 @@
 | `npm run test:render-density` | ✅ 27 |
 | `npm run test:collapsible-header-gap` | ✅ 22 |
 | `npm run typecheck` | ✅ node / web / test |
+| 真机 | ✅ 老大 14:37「可以 这次对了」—— 紧凑 / 详情 / 极简三档 + 纯文字兜底全过 |
 

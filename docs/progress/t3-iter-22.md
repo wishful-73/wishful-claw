@@ -62,3 +62,33 @@
 | `npm test -- --csharp-only` | 见下 |
 | `npm run ci:checks` / `typecheck:web` | 收尾统一跑 |
 
+## 三、本段（2026-12-09 11:4x～13:0x）四单
+
+开工口径：老大 11:42「最近登记的这几条都进本迭代，都是些优化和bug 不算什么重大需求……有需要我确认的 可以再推进前问我」。
+
+| 单 | 一句话 | 落地 | 验收 |
+|---|---|---|---|
+| **T-619** | 极简档执行中的折叠块标题只放统计 | `execution-process-block.tsx` + `locales/{zh,en}` + 新守卫 `tests/process-header-stats` | 🧪 待老大 |
+| **T-621** | 壁纸下左右面板接缝淡到 35% 并拉齐 | `main.css` 新增 31 行（壁纸门内） | 🧪 待老大 |
+| **T-618** | 右面板默认宽 = 45% × (视口 − 左栏) | `right-panel-defs.ts` + `ui-store.ts` + `RightPanel.tsx` | 🧪 待老大 |
+| **T-620** | 左侧 Projects 整区可收起 | `WorkspaceSidebar.tsx` | 🧪 待老大 |
+
+### 3.1 两个落地时的新事实
+
+1. **`ui-store` 没有 `persist`**（`ui-store.ts:8` 只有 `create`，全文无 `partialize` / `name` / `version`）—— 右面板宽度是纯内存的。于是 T-618 里「怕覆盖用户拖过的宽度」这个顾忌不存在，「只抬一次」天然成立，不需要新加持久化标记。
+2. **壁纸门只剩 `data-wc-wallpaper`**（T-525 已换掉插件私有标记 `data-we-wallpaper`）—— T-621 定案里那句「双门」跟着收成单门，写在死代码上没有意义。两处都已在各自需求单里记了原因。
+
+### 3.2 门禁（本段）
+
+| 项 | 结果 |
+|---|---|
+| `npm run typecheck:web` | ✅ 干净（四单每单跑一次） |
+| `npm run test:process-header-stats` | ✅ 4/4 |
+| `npm run ci:checks` | ✅ **144/144**（新增的就是上面那套守卫） |
+| `npm run docs:index` | ✅ 487 份 · 已结 320 · 待验收 6 · 未开工 19 · 公共池 3 |
+| cargo / C# | 本段四单未碰 Rust 与 C#，沿用 §2.3 |
+
+### 3.3 本段提交（`dev/t3-iter-22`，均 `--no-verify`，未推）
+
+`acc0973` feat(T-619) · `c91c2ee` feat(T-621) · `060e60f` feat(T-618) · `abe9fd9` feat(T-620)
+

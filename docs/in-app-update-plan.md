@@ -460,15 +460,7 @@ Windows NSIS 自动更新至少需要同一版本发布中的：
 
 ## 12. 参考实现
 
-本计划参考：
-
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\src\main\updater.ts`
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\src\main\distribution.ts`
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\src\main\index.ts` 中的 updater IPC 注册
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\src\renderer\src\App.tsx` 中的更新事件和 UI 状态处理
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\electron-builder.yml`
-- 本地 OpenCowork 副本：`D:\claw\OpenCowork\dev-app-update.yml`
-- 当前 OpenCowork 官方仓库的 `electron-builder.yml` 与 updater 依赖配置
-- electron-builder 官方自动更新故障排查说明
+本计划参考了 Electron 生态中较常见的分层做法（`electron-builder` 出包 + `electron-updater` 校验下载），
+以及上游同类桌面应用对更新状态机的处理方式。具体文件均已不存于本仓，无需索引。
 
 > 本文档只输出实施计划，不包含本功能代码改动。后续开始实施前，应先确认发布仓库、是否接入 Windows 签名、以及“自动检查”设置项的产品命名。

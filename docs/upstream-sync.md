@@ -350,6 +350,9 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 这两个文件**都不入库** —— 它们必然含被下架实现的原文或上游仓名。
 规程和脚本入库，内容不入库。详见 [patches/README.md](../patches/README.md)。
 
+> 早期那套「铺文件 + 重放 `.patch`」的同步机制已废弃，对应的 `sync-upstream.mjs`、
+> `sync-identity.mjs`、`sync-roundtrip.mjs` 已从仓库删除。现在只有上面两张表 + `sync-upstream-merge.mjs`。
+
 ## 必须剔除的
 
 - **第三方账号授权 / 第三方身份绑定**：本仓不承载任何第三方平台的身份接入。

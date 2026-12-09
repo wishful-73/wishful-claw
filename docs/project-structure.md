@@ -25,7 +25,7 @@ wishful-claw/
 │   └── feedback/                         #   用户反馈服务（独立 Node 应用 + 自有 SQLite）
 ├── experiments/                          # 一次性技术验证，留着当证据，不参与构建
 ├── tests/                                # 各专题的独立回归（node 直跑，不进 vitest）
-├── patches/                              # 同步规程的改造补丁（只入库 README，补丁内容不入库）
+├── patches/                              # 同步后的两张规则表（只入库 README，规则内容不入库）
 └── README.md
 ```
 

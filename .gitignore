@@ -115,13 +115,7 @@ scripts/deploy/*
 !scripts/deploy/cert.mjs
 !scripts/deploy/deploy.config.example.json
 !scripts/check-deploy-leak.mjs
-# 上游同步规程（2026-11-27 刀 7）：以后每次同步就靠这两个，不在仓库里等于规程作废。
-!scripts/sync-upstream.mjs
-!scripts/sync-identity.mjs
-# S-373：同步的往返验证（同步一遍必须逐字回到 HEAD）。不入库则「同步后可复现」这条判据
-# 只存在于写它那天的那台机器上。
-!scripts/sync-roundtrip.mjs
-# 上游同步的新入口：git merge 口径（fetch→merge→还原→归一→裁剪→门禁），
+# 上游同步的入口：git merge 口径（fetch→merge→还原→归一→裁剪→门禁），
 # 以及把 sync 的树搬上公开分支。两者是本仓日常同步的全部工具，不在仓库里等于同步断链。
 !scripts/sync-upstream-merge.mjs
 !scripts/publish-to-main.mjs
@@ -233,8 +227,9 @@ docs/plans/*
 # 不入库，磁盘保留。要复现某次审计时按需求文档里的记录重跑，不靠版本控制留底。
 # 2026-11-27：`scripts/probes/` 已整目录排除（白名单只留 ipc-gap-scan/verify），
 # 下面这些逐条规则因此作废，不再单列。
-# 改造补丁与下架清单：必然含被下架代码的原文，公开仓不能收（理由见 patches/README.md）。
-# 只在本机持有。同步脚本找不到它们会直接失败，不会静默退回上游原样。
+# 同步后的两张规则表：归一规则两侧写着上游仓名，下架清单指向被剔掉的三方接入，
+# 公开仓不能收（理由见 patches/README.md）。只在本机持有。
+# 同步脚本找不到它们会直接失败，不会静默退回上游原样。
 patches/*.patch
 patches/*.delete.txt
 # 品牌归一化规则表：规则两侧都是内部用语，同样只在本机持有。

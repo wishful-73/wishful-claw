@@ -47,7 +47,7 @@
 | `experiments/avalonia-shell/` | 桌面壳实验（不参与构建） | 不参与同步 |
 | `scripts/`（同步工具、合规闸门、块表/清单生成器、发版脚本） | 本仓工具链 | `OWN_FILES` + `.gitignore` 白名单 |
 | `src/tauri/src/updater/`（`manifest.rs` / `diff.rs` / `blockmap.rs`） | **自写更新链**：清单解析、差分、块表 | `merge=ours` 之外仍需逐次核（上游也在改这一带） |
-| `patches/` | 归一规则、下架清单、改造补丁 | 不入库，本机持有 |
+| `patches/` | 归一规则、下架清单（仅两张表，`.patch` 机制已废） | 不入库，本机持有 |
 | `release-notes/` | 各版本发布说明 | `merge=ours` |
 
 ## B. 本仓下架 —— 不要带回来

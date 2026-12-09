@@ -147,7 +147,8 @@ npm run dev:full          # 编译 Worker + 起 Tauri 壳 + Vite 热重载
 | `npm run build:tauri` | 构建（`--no-bundle`，只出 exe） |
 | `npm run build:tauri:bundle` | 出安装包 + `.blockmap` + `latest.yml`（发版用） |
 | `npm run build:tauri:nsis` | 只重打 NSIS 安装包（壳已编译时用） |
-| `npm run version:set -- 2.0.{N}` | 发版前改齐六份版本真源（前端产物那份由构建生成） |
+| `node scripts/check-version.mjs` | 校验六份版本真源已一致 |
+| `npm run version:set -- 2.0.{N}` | 改齐六份版本真源（前端产物那份由构建生成）—— 仅由同步链路调用，日常发版不手工用 |
 
 > **数据目录：** 全局生产 `~/.wishful-claw/`，开发态 `~/.wishful-claw-dev/` — SQLite 数据库、全局记忆/人格文件、日志；项目级同源区分，生产 `{工作区}/.wishful-claw/`，开发态 `{工作区}/.wishful-claw-dev/`（`WISHFULCLAW_PROJECT_DIR` 可覆盖，见 `data-storage.md`）
 

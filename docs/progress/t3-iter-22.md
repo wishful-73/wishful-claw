@@ -102,3 +102,19 @@
 > 14:12 初版曾把它写成「要不要作废 T-579 口径」等拍板 —— **现已改版**：
 > 性质是极简档搬进内容盒后、另两档的旧封顶没拆，属于漏搬，不是方向题（定性见需求单 §六）。
 
+### 4.1 落地（2026-12-09 14:3x）
+
+| 文件 | 改动 |
+|---|---|
+| `render-density.ts` | `deriveMessageCap` 的 `gateInsideProcessBlock` 换成 **`hasProcessContent`**：有过程块 → 不封（极简在内容盒滚、紧凑/详情在聊天窗滚）；纯文字回复 → 仍封 40vh；三处过时注释改口 |
+| `content-renderer.tsx` | 调用点改传 `hasProcessContent`，不再自己拼「极简 + 有过程块 + 非导出」那串豁免 |
+| `tests/render-density/program.ts` | 那条断言重写：三档有过程块 → `capped:false`；三档纯文字 → `capped:true`；`transcript` / 非流式 → `false` |
+
+**与设计稿的一处差异**：原计划给 `deriveMessageCap` 加 `density` 入参，实际**没加** —— 三档在这个函数里判据完全一致（有过程块就不封），档位差异全在 `deriveProcessBlockCap` 与 `outputInsideProcessBlock`。加一个永不生效的参数只会误导后人（同 T-605 §七第 6 行删 `stickyHeader` 的理由）。
+
+| 门禁 | 结果 |
+|---|---|
+| `npm run test:render-density` | ✅ 27 |
+| `npm run test:collapsible-header-gap` | ✅ 22 |
+| `npm run typecheck` | ✅ node / web / test |
+

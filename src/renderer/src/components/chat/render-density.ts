@@ -179,7 +179,8 @@ export function deriveProcessBlockShowsChrome(
  * - **极简档（text）执行中**：输出（过程 + 正文）全在那个盒子里渲染，
  *   所以闸门就在这个盒子上—— `{ maxVh: 28, capWhileStreaming: true, minPx: 150 }`。
  *   整条消息不再重复封（见 `deriveMessageCap`），否则标题会被圈进滚动容器。
- * - **紧凑 / 详情**：执行中不出 header、过程直接摊开，闸门仍在外层整条消息上；
+ * - **紧凑 / 详情**：执行中不出 header、过程直接摊开在聊天窗里，这里不封、外层也不封
+ *   （T-622）—— 聊天窗本身就是定高滚动容器，执行中的滚动交给它；
  *   这个壳只在**结束后展开**时封 60vh。
  * - **三档执行结束后展开**：一律 60vh。这条必须按 `isStreaming` 分开判 ——
  *   28vh 是「执行流水的窥视窗」，而结束后点开是要读全文的，两者语义不同。
@@ -213,43 +214,38 @@ export function deriveProcessBlockCap(
 }
 
 /**
- * 执行态整条消息的限高（T-579 ③）。
+ * 执行态整条消息的限高。
  *
- * 老大 2026-12-06 18:16：「内部还有一行思考 多行文本 多行调用折叠 这个实际上也会超出高度的」——
- * 撑高度的不只是过程壳，还有壳外的正文。真正需要压住的是**整条 assistant 消息**：
- * 执行中把过程 + 正文 + 结束语一起塞进一个盒子，盒子内单一滚动条
- * （老大 2026-12-05 明确不要嵌套双滚动条）。
+ * 只对**纯文字回复**生效：一轮里没有过程块（工具 / 思考）时，长回答不能一屏拉到天亮。
  *
- * 老大 2026-12-07 09:19（T-579 返工三条）：「高度感觉还是太高了」「内容不会往下出新内容，
- * 显示的是历史内容」「滚动滚动条能出新内容，然后折叠块的标题不见了」。
- * 这三条全落在这一个盒子上，因为执行中的唯一滚动条就在这儿（内层过程壳执行中不封）：
+ * T-622（2026-12-09）定案：
  *
- * 1. 60vh 收到 **40vh** —— 过程流水没必要占掉六成屏幕，执行结束就解除；
- * 2. 盒内**跟底**（`CappedMessageShell`）：不跟底就一直停在开头，看着像「卡死 / 不出新内容」；
- * 3. 折叠块 header **常驻**（`stickyHeader`）：header 原来在这个滚动容器内部，
- *    滚一下就跟着滚走，用户就「找不到标题」了。
+ * - **极简档 + 有过程块**：盒内已是唯一滚动条（T-605 把闸门搬进 `ExecutionProcessBlock`），
+ *   外层再封就是盒里套盒，所以不封。
+ * - **紧凑 / 详情 + 有过程块**：执行中过程直接摊在聊天窗里，滚就靠聊天窗 ——
+ *   聊天窗本身是定高滚动容器（`flex-1` + `overflow-y: auto`），内容再长也只是滚动变长，
+ *   不会把窗口撑高。这两档那层 40vh 是 `72d7bf4` 的遗留，T-605 搬闸门时没拆，本条拆掉。
+ * - **纯文字回复（无过程块）**：三档都仍封 —— 旧行为，不许丢。
  *
- * 40 是执行中这一档的数，只在这一个函数里；嫌高/嫌矮改这一个字面量即可。
- *
- * 执行结束就解除：结束后的正文该完整摊开，收起与否交给各档的折叠块。
  * transcript（历史无壳视图）从不封。
+ *
+ * 为何入参只有「有没有过程块」而没有档位：三档在这里的判据完全一致（有过程块就不封），
+ * 差异全在 `deriveProcessBlockCap`（盒高）与 `outputInsideProcessBlock`（正文往哪儿放）。
+ * 加一个永不生效的 `density` 参数只会误导后人 —— T-605 §七第 6 行就是拿这个理由删 `stickyHeader` 的。
  */
 export function deriveMessageCap(params: {
   isStreaming: boolean
   transcript?: boolean
   /**
-   * 闸门已经搬到过程块内容盒里去了（T-605：极简档执行中）。
+   * 这一轮有没有过程块（工具调用 / 思考 / 子 agent）。
    *
-   * 这时**不能**再封整条消息：一层封在盒内、一层封在盒外，就是嵌套双滚动条，
-   * 而且外层会把折叠块标题一起圈进滚动容器 —— 那正是 T-604 四轮补丁的死结。
-   *
-   * 只在「极简档 + 执行中 + 真的有过程块」时传 true：
-   * 纯文字回复没有折叠块可装，闸门无处可搬，就仍由这里封。
+   * 有 → 不封：过程要么在极简档的内容盒里滚、要么在紧凑 / 详情档的聊天窗里滚。
+   * 无（纯文字回复）→ 仍封：没有折叠块可装，长回答需要自己一个滚动条。
    */
-  gateInsideProcessBlock?: boolean
+  hasProcessContent?: boolean
 }): { maxVh: number; capped: boolean } {
   if (params.transcript || !params.isStreaming) return { maxVh: 40, capped: false }
-  if (params.gateInsideProcessBlock) return { maxVh: 40, capped: false }
+  if (params.hasProcessContent) return { maxVh: 40, capped: false }
   return { maxVh: 40, capped: true }
 }
 
@@ -283,9 +279,10 @@ export function deriveToolRunCap(
   density: ChatRenderDensity,
   isStreaming: boolean
 ): { maxVh: number; capped: boolean } {
-  // 执行中**一律不封**（T-579 返工，2026-12-07）：外层整条消息已经是执行中唯一的滚动条，
-  // 而且带跟底；内层再封就是盒里套盒 —— 极简档尤其明显（内层 60vh 比外层 40vh 还高，
-  // 滚轮先被内层吃掉，于是外层永远不动，看起来还是「不出新内容」）。
+  // 执行中**一律不封**（T-579 返工，2026-12-07；T-622 后依据更新）：
+  // 极简档的滚动条在过程块内容盒，紧凑 / 详情档的滚动条在聊天窗 —— 两种情况下
+  // 内层工具 run 再封都是盒里套盒（滚轮先被内层吃掉，外层永远不动，
+  // 2026-12-07 09:19「内容不会往下出新内容」就是这么来的）。
   void density
   if (!isStreaming) return { maxVh: 60, capped: true }
   return { maxVh: 60, capped: false }

@@ -306,20 +306,34 @@ test('过程折叠块限高：极简档执行中 28vh/封/150 底线，其余档
   }
 })
 
-test('执行态整条消息封 40vh；闸门揣进过程块后不再重复封，transcript 从不封', () => {
-  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40。
+test('执行态只封纯文字回复；有过程块则不封（三档一致），transcript 从不封', () => {
+  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40（这个字面量没变）。
   //
   // T-605：极简档执行中闸门揣到过程块内容盒里了，外层就不能再封 ——
-  // 盒里套盒是双滚动条，而且外层会把折叠块标题一起圈进滚动容器
-  // （T-604 四轮遮罩补丁就是因为这个才不得不打）。
+  // 盒里套盒是双滚动条。
+  // T-622（2026-12-09 14:12）：紧凑 / 详情执行中也不封 —— 过程直接摊在聊天窗里，
+  // 聊天窗本身就是定高滚动容器。之前那层 40vh 是 T-605 搬闸门时没拆干净的遗留。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(
+      deriveMessageCap({ isStreaming: true, hasProcessContent: true }),
+      { maxVh: 40, capped: false },
+      `${density}：有过程块就不封（极简在内容盒滚，紧凑/详情在聊天窗滚）`
+    )
+  }
+  // 纯文字回复没有折叠块可装，闸门无处可搬 —— 三档都得封，否则长回答一屏拉到天亮。
+  for (const density of CHAT_RENDER_DENSITIES) {
+    assert.deepEqual(
+      deriveMessageCap({ isStreaming: true, hasProcessContent: false }),
+      { maxVh: 40, capped: true },
+      `${density}：纯文字回复仍封`
+    )
+  }
   assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 40, capped: true })
-  assert.deepEqual(
-    deriveMessageCap({ isStreaming: true, gateInsideProcessBlock: true }),
-    { maxVh: 40, capped: false },
-    '闸门已经在过程块里了，外层再封就是双滚动条'
-  )
-  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 40, capped: false })
-  assert.deepEqual(deriveMessageCap({ isStreaming: true, transcript: true }), {
+  assert.deepEqual(deriveMessageCap({ isStreaming: false, hasProcessContent: true }), {
+    maxVh: 40,
+    capped: false
+  })
+  assert.deepEqual(deriveMessageCap({ isStreaming: true, hasProcessContent: true, transcript: true }), {
     maxVh: 40,
     capped: false
   })

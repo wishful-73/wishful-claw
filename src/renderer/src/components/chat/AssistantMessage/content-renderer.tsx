@@ -653,7 +653,8 @@ export function ContentRenderer({
 
   // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进过程块内容盒，
   // 闸门也随之搬进盒内 —— 外面的整条消息不再重复封（否则盒里套盒）。
-  // 紧凑 / 详情执行中本来就不出折叠块，正文无处可放，闸门仍留在外层，行为不变。
+  // T-622（2026-12-09）：紧凑 / 详情执行中不再封整条消息 —— 过程直接摊在聊天窗里，
+  // 聊天窗本来就是定高滚动容器。之前那层 40vh 是 T-605 搬闸门时没拆干净的遗留。
   const processBlockCap = deriveProcessBlockCap(renderDensity, !!isStreaming)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
@@ -663,7 +664,9 @@ export function ContentRenderer({
   const messageCap = deriveMessageCap({
     isStreaming: !!isStreaming,
     transcript: renderMode === 'transcript',
-    gateInsideProcessBlock: outputInsideProcessBlock
+    // 「有没有过程块」而不是「是不是极简档」：判据在 deriveMessageCap 里一处写完，
+    // 调用点不再自己拼豁免条件（T-622 之前正是漏传豁免导致紧凑/详情静默沿用旧封顶）。
+    hasProcessContent
   })
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 

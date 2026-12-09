@@ -440,9 +440,50 @@ use super::policy::PREVIEW_MAX_CHARS;
         assert_eq!(store.snapshot().len(), 10);
     }
 
+    /// T-597：删条目 / 顶额度 / 清空，三处都必须把盘上的 png 一起删掉。
     #[test]
-    fn store_touch_reports_missing_and_flushes_once() {
-        let dir = temp_dir("store-flush");
+    fn store_delete_prune_and_clear_remove_image_files() {
+        let dir = temp_dir("store-image-files");
+        let month = dir.join(IMAGES_DIR_NAME).join("2026-12");
+        std::fs::create_dir_all(&month).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(month.join(name), b"png").unwrap();
+        }
+        // 老写法（平铺）的存量文件也要删得掉
+        std::fs::write(dir.join(IMAGES_DIR_NAME).join("flat.png"), b"png").unwrap();
+
+        let store = Store::load(&dir);
+        store.push_image("2026-12/a.png", 2, 2, "a".into(), 100);
+        store.push_image("2026-12/b.png", 2, 2, "b".into(), 200);
+        store.push_image("2026-12/c.png", 2, 2, "c".into(), 300);
+        assert_eq!(store.snapshot().len(), 3);
+
+        // ① 删单条
+        store.delete("b");
+        assert!(!month.join("b.png").exists(), "删条目必须同时删盘");
+        assert!(month.join("a.png").exists());
+        assert!(month.join("c.png").exists());
+
+        // ② 额度淘汰：maxItems=1 ⇒ 只剩 c，a 的 png 跟着走
+        store.update_config(&json!({ "maxItems": 1 }), 1000);
+        assert_eq!(store.snapshot().len(), 1);
+        assert!(
+            !month.join("a.png").exists(),
+            "被额度顶掉的条目，文件也要删"
+        );
+
+        // ③ 清空（固定项也清）
+        store.clear();
+        assert!(
+            !month.join("c.png").exists(),
+            "清空必须连盘上文件一起清"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn store_touch_reports_missing_and_flushes_once() {        let dir = temp_dir("store-flush");
         let store = Store::empty();
         store.push_text("a", "1".into(), 100);
 

@@ -62,6 +62,9 @@ pub fn load_history(dir: &Path) -> Vec<Entry> {
 }
 
 /// 条目是否还能用：文本条目恒真，图片条目要求文件仍在。
+///
+/// 路径解析统一交给 `clipboard_image::resolve_image_path` —— 它同时认
+/// 新写法 `2026-12/x.png` 和老写法 `x.png`，也挡住路径穿越（T-597）。
 fn is_entry_usable(dir: &Path, entry: &Entry) -> bool {
     if !entry.is_image() {
         return true;
@@ -69,18 +72,10 @@ fn is_entry_usable(dir: &Path, entry: &Entry) -> bool {
     let Some(file) = entry.image_file.as_deref() else {
         return false;
     };
-    if !is_plain_file_name(file) {
-        return false;
+    match crate::clipboard_image::resolve_image_path(&dir.join(IMAGES_DIR_NAME), file) {
+        Ok(path) => path.is_file(),
+        Err(_) => false,
     }
-    dir.join(IMAGES_DIR_NAME).join(file).is_file()
-}
-
-/// 是否「纯文件名」—— 与 `clipboard.rs` 的同名函数同一套规则，挡路径穿越。
-fn is_plain_file_name(file: &str) -> bool {
-    if file.is_empty() || file == "." || file == ".." {
-        return false;
-    }
-    !file.contains(['/', '\\', ':', '\0'])
 }
 
 /// 写历史。失败只记日志不上抛 —— 主仓 `writeHistory` 也是纯 try/catch。

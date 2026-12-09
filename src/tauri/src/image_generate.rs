@@ -191,10 +191,16 @@ async fn generate(data_dir: &std::path::Path, args: &JsonValue) -> JsonValue {
             items
                 .iter()
                 .map(|img| {
+                    // T-597：生成图必须落盘。上游 `url` 是临时链接，过期后历史消息
+                    // 里的图就裂了 —— 拿到 b64 就写一份到 `images/{yyyy-MM}/`，
+                    // 返回值多带一个 `filePath`（渲染端优先用它）。
+                    let b64 = img.get("b64_json").and_then(JsonValue::as_str);
+                    let file_path = b64.and_then(|b64| crate::image::persist_media_b64(data_dir, b64));
                     json!({
                         "url": img.get("url").cloned().unwrap_or(JsonValue::Null),
                         "b64_json": img.get("b64_json").cloned().unwrap_or(JsonValue::Null),
                         "revised_prompt": img.get("revised_prompt").cloned().unwrap_or(JsonValue::Null),
+                        "filePath": file_path.map(|p| p.to_string_lossy().to_string()),
                     })
                 })
                 .collect()

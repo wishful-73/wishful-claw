@@ -162,6 +162,12 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   // default since it is the primary unscoped session list.
   const [conversationsExpanded, setConversationsExpanded] = useState(true)
 
+  // T-620（2026-12-09 老大：「现在我希望项目本身也能收起，也就是把项目折叠起来」）：
+  // 「Projects」整区收起（区头下面所有项目行一起收），与「对话」区同一个交互。
+  // 默认展开、**不持丽化** —— 跟「对话」区现在一样，每次启动都是展开（待拍板 #1 若改成
+  // 「盼重启记住」，就在这里换成一个 localStorage 键，做法与 `projectSortMode` 同形）。
+  const [projectsExpanded, setProjectsExpanded] = useState(true)
+
   const toggleProjectExpand = useCallback((projectId: string) => {
     setExpandedProjects((prev) => {
       const next = new Set(prev)
@@ -416,15 +422,26 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         </DropdownMenu>
       </div>
 
-      {/* Project section header */}
-      <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
+      {/* Project section header
+          T-620：整行可点（收起整个项目列表）。三个按钮在行尾，各自 `stopPropagation`，
+          否则刷新 / 排序 / 新建每点一次都会顺手把列表收起来。 */}
+      <div
+        onClick={() => setProjectsExpanded((v) => !v)}
+        className="group flex cursor-pointer select-none items-center gap-1 rounded-md px-2 pb-1 pt-2 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+      >
+        <ChevronRight
+          className={cn(
+            'size-3 shrink-0 text-muted-foreground/60 transition-transform',
+            projectsExpanded && 'rotate-90'
+          )}
+        />
         <span className="text-[9px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/80">
           {t('sidebar.projects', { defaultValue: 'Projects' })}
         </span>
 
-        <div className="flex items-center gap-0.5">
+        <div className="ml-auto flex items-center gap-0.5">
           <button
-            onClick={() => { void handleRefreshProjects() }}
+            onClick={(event) => { event.stopPropagation(); void handleRefreshProjects() }}
             className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-foreground"
             title={t('sidebar.refreshProjects', { defaultValue: 'Refresh projects' })}
           >
@@ -433,6 +450,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
+                onClick={(event) => event.stopPropagation()}
                 className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-foreground"
                 title={t('sidebar.projectSortTitle', { defaultValue: 'Sort projects' })}
               >
@@ -467,7 +485,7 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
           <Tooltip>
             <TooltipTrigger asChild>
               <button
-                onClick={handleNewProject}
+                onClick={(event) => { event.stopPropagation(); handleNewProject() }}
                 className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-foreground"
                 title={t('sidebar.newProject', { defaultValue: 'New Project' })}
               >
@@ -481,8 +499,8 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
 
       {/* Session list */}
       <div className="flex-1 overflow-y-auto px-1.5 pb-2">
-        {/* Projects */}
-        {sortedProjects.map((project) => (
+        {/* Projects（T-620：整区收起时这一段不渲染，不留空白占位） */}
+        {projectsExpanded && sortedProjects.map((project) => (
           <ProjectItem
             key={project.id}
             project={project}

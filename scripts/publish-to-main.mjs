@@ -75,12 +75,12 @@ const upstream = (() => {
   }
 })()
 
-// 标题里的版本号取上游的：这句话说的是「上游同步到了哪」，不是本仓的版本。
-// 两仓版本号各自独立，本仓的值在正文里单独交代，免得看起来像给自己升了版。
+// 标题里的版本号取上游的：这句话说的是「上游同步到了哪」。
+// 本仓版本号跟随上游（末位可因本仓单独修复而不同），相同就不重复写。
 const body = [
   '上游此次改动已由 sync 分支合并完成，本提交只带内容，不带上游历史。',
   upstream?.version && upstream.version !== pkg.version
-    ? `本仓版本仍为 ${pkg.version}，与上游版本号各自独立。`
+    ? `本仓版本为 ${pkg.version}，上游为 ${upstream.version}。`
     : '',
   upstream?.label ? `上游末端：${upstream.label}` : ''
 ].filter(Boolean)

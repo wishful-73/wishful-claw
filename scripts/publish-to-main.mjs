@@ -46,9 +46,17 @@ if (lines.length > 20) console.log(`  …另有 ${lines.length - 20} 行`)
 
 // 版本号与上游提交主题，拼一条能人读的提交信息
 const pkg = JSON.parse(git('show', 'sync:package.json'))
+// 「上游末端」必须取**合并提交的第二父**，不能取 `sync` 自身的末端。
+// 两者的区别是泄漏与否：sync 的末端是我们在同步后自己补的提交（剔除内部台账、
+// 修文档之类），把它的标题写进公开 main 的提交信息，等于把内部仓库的文档痕迹
+// 直接发布出去。第二父才是这次真正同步进来的上游提交。
 const upstreamSubject = (() => {
   try {
-    return git('log', '-1', '--format=%s', 'sync')
+    const parents = git('log', '-1', '--merges', '--format=%P', 'sync')
+      .split(/\s+/)
+      .filter(Boolean)
+    if (parents.length < 2) return ''
+    return git('log', '-1', '--format=%s', parents[1])
   } catch {
     return ''
   }

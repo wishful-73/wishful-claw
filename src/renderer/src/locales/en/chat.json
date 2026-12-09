@@ -1331,6 +1331,7 @@
     "deletedFiles_other": "Deleted {{count}} files",
     "processResponse": "response",
     "processTools": "Tool calls",
+    "processRunning": "Running",
     "thinkingStatus": "Thinking...",
     "retryingRequest": "Request retrying",
     "retryingRequestDetail": "Attempt {{attempt}} / {{maxAttempts}}",

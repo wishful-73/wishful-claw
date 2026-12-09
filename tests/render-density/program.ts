@@ -10,6 +10,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   CHAT_RENDER_DENSITIES,
   DEFAULT_CHAT_RENDER_DENSITY,
@@ -22,7 +24,6 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
-  deriveMessageCap,
   deriveCapMaxHeight,
   deriveToolRunCap,
   getDensityPolicy,
@@ -280,28 +281,56 @@ test('过程折叠块外观：只有极简档执行中就出现折叠块，其�
   }
 })
 
-test('过程折叠块限高：三档一律 60vh，执行中不自己封（整条消息封）', () => {
-  // 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
-  // 12-05 时给的是 50vh，17:46 统一到 60 —— 闸门的量只有一档，不再两套数。
+test('过程折叠块限高：极简档执行中 28vh/封/150 底线，其余档只结束后封 60vh', () => {
+  // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进这个盒子，
+  // 所以闸门就在盒子上，且带最低高度 —— 窗体缩小时跟着缩，但不被压成一条。
   //
-  // 老大 2026-12-06 20:13：「执行效果是 执行态的时候内容根本没有高度限制」——
-  // 那一刻真正撑高度的不只是这个壳（壳里只有 processItems），壳外的正文也在长。
-  // 所以执行中的闸门上移到了 `ContentRenderer` 最外层（deriveMessageCap）；
-  // 这个壳只在**结束后展开**时封 60vh，执行中自己不封，避免嵌套双滚动条。
+  // 11:2x 老大「高度太高了，砍半都行，因为我们输入框上方还有空白区域加上
+  // 我们输入框本身也有高度，所以现在直接被顶上去了」：55 → 28（≈190），
+  // 底线 240 → 150（否则窗体一小，盒子卡在 240 下不去，“砍半”就失效）。
+  assert.deepEqual(deriveProcessBlockCap('text', true), {
+    maxVh: 28,
+    capWhileStreaming: true,
+    minPx: 150
+  })
+  // 执行结束后点开折叠块是要读全文的 —— 三档一律 60vh，不能被 28vh 的
+  // 「执行中窥视窗」误伤（T-605 §六：不改极简档结束后的渲染方式）。
   for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(deriveProcessBlockCap(density), { maxVh: 60, capWhileStreaming: false }, density)
+    assert.deepEqual(
+      deriveProcessBlockCap(density, false),
+      { maxVh: 60, capWhileStreaming: false, minPx: 0 },
+      `${density} 结束后`
+    )
+  }
+  for (const density of ['compact', 'detail'] as const) {
+    assert.deepEqual(deriveProcessBlockCap(density, true), { maxVh: 60, capWhileStreaming: false, minPx: 0 }, density)
   }
 })
 
-test('执行态整条消息封 40vh（唯一滚动条），结束后解除，transcript 从不封', () => {
-  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40。执行中封的是**整条消息**，
-  // 内层过程壳 / 工具 run 执行中一律不封 —— 全局只有一个滚动条。
-  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 40, capped: true })
-  assert.deepEqual(deriveMessageCap({ isStreaming: false }), { maxVh: 40, capped: false })
-  assert.deepEqual(deriveMessageCap({ isStreaming: true, transcript: true }), {
-    maxVh: 40,
-    capped: false
-  })
+test('执行中消息层不允许再有任何盒子（T-622，老大 12-09 14:40）', () => {
+  // 老大：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」。
+  // 执行中的滚动只有两处：极简档的内容盒、聊天窗自己。消息这一层不允许再加网罩。
+  //
+  // 这条是源码级断言：那块壳（`CappedMessageShell`）与派生函数（`deriveMessageCap`）
+  // 已整份删除，谁再加回来就必须同时改掉这个测试 —— 逼他先想清楚为什么。
+  // 不能用 `import.meta.url`：esbuild 打成 CJS 后它是空的（T-587 踩过）。
+  // 产物落在 tests/render-density/out/program.cjs，从 out 往上三层是仓库根。
+  const repoRoot = join(__dirname, '..', '..', '..')
+  const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf8')
+
+  const renderer = read('src/renderer/src/components/chat/AssistantMessage/content-renderer.tsx')
+  assert.equal(
+    /CappedMessageShell|deriveMessageCap/.test(renderer),
+    false,
+    'content-renderer 不得再引用消息层封顶壳 / 派生函数'
+  )
+
+  const density = read('src/renderer/src/components/chat/render-density.ts')
+  assert.equal(
+    /export function deriveMessageCap/.test(density),
+    false,
+    'render-density 不得再导出 deriveMessageCap'
+  )
 })
 
 test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {
@@ -312,6 +341,17 @@ test('封顶高度同时受聊天区实测高度约束（窗体非最大化）',
     deriveCapMaxHeight(60),
     'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))'
   )
+  // T-605：极简档执行中的盒子带底线 —— 窗体再小也不被压成一条。
+  assert.equal(
+    deriveCapMaxHeight(55, 240),
+    'max(240px, min(55vh, calc(var(--chat-viewport-h, 100vh) * 0.55)))'
+  )
+  assert.equal(
+    deriveCapMaxHeight(28, 150),
+    'max(150px, min(28vh, calc(var(--chat-viewport-h, 100vh) * 0.28)))'
+  )
+  // 不传底线时表达式与旧版一字不差 —— 紧凑 / 详情 / 结束后的三档不受影响。
+  assert.equal(deriveCapMaxHeight(60, 0), 'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))')
 })
 
 // ── 工具 run 内容区：谁负责封顶 ──

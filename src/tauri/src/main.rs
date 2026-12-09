@@ -50,6 +50,7 @@ mod login_item;
 mod main_window_config;
 mod mcp;
 mod media;
+mod media_retention;
 mod minimize_freeze;
 mod memory;
 mod memory_organization;

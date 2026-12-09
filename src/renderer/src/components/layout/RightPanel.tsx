@@ -1,3 +1,7 @@
+// 超标待拆分（2026-12-09，行数以实际为准）：本文件目前是「壳结构 + 拖拽/宽度 + 标签头 + 面板分发」四件事挤在一起。
+// 拆法：把 `startResize` / 宽度 clamp / 拖拽期 body 光标那套抽成 `useRightPanelResize.ts`；
+// 标签头与 +／… 菜单抽成 `RightPanelTabBar.tsx`；`tab id → 面板组件` 的映射抽成 `right-panel-content.tsx`。
+// 现在不做：T-621 刚在同一块区域连改七轮（抓手裁剪层 / 拖拽期浏览器隐藏），趁热拆容易把刚稳定的结构再弄坏。
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +27,7 @@ import { SessionChangeReviewPanel } from '@renderer/components/layout/SessionCha
 import { SessionSummaryPanel } from '@renderer/components/layout/SessionSummaryPanel'
 import { GoalHistoryPanel } from '@renderer/components/goal/GoalHistoryPanel'
 import { TimelinePanel } from '@renderer/components/timeline/TimelinePanel'
-import { RIGHT_PANEL_DEFAULT_WIDTH, clampRightPanelWidth } from './right-panel-defs'
+import { resolveRightPanelDefaultWidth, clampRightPanelWidth } from './right-panel-defs'
 import {
   GLOBAL_TAB_SCOPE_ID,
   readActiveRightPanelTabId,
@@ -272,11 +276,25 @@ export function RightPanel(): React.JSX.Element {
   const targetPanelWidth = clampRightPanelWidth(rightPanelWidth)
 
   useEffect(() => {
-    if (rightPanelWidth === 0) setRightPanelWidth(RIGHT_PANEL_DEFAULT_WIDTH)
+    // T-618：宽度为 0 是「从没量过」的哨兵值，补算默认宽（不再是写死的 384）。
+    if (rightPanelWidth === 0) setRightPanelWidth(resolveRightPanelDefaultWidth())
   }, [rightPanelWidth, setRightPanelWidth])
 
   useEffect(() => {
     if (!isDragging) return
+
+    // T-621 定案 6：拖动期间**不再铺全屏遮罩**。
+    //
+    // 那颗 `fixed inset-0` 遮罩看着只在 DOM 里，但 shim 判断「面板是不是被浮层盖住」
+    // 用的是 `document.elementFromPoint()`（`src/tauri/shim/api-shim.js:1418-1427`），
+    // 一被盖住就 `pane:set-visible false` 把原生子 WebView `hide()` 掉 —— 于是右栏里的
+    // 浏览器在按下拖动的瞬间整块消失，松手才回来。而拖宽度的目的恰恰是看页面响应式
+    // （老大 2026-12-09 14:09：「希望边拖边看到样式的变化」）。
+    //
+    // 改用 body 光标 + 禁选，与左侧栏拖动同一套做法
+    // （`workspace-sidebar-nav.tsx:35-37`）。原生子 WebView 是独立 HWND，本来也遮不住它。
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
 
     const handleMouseMove = (event: MouseEvent): void => {
       if (!draggingRef.current) return
@@ -294,6 +312,8 @@ export function RightPanel(): React.JSX.Element {
     return () => {
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mouseup', handleMouseUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
     }
   }, [isDragging, setRightPanelWidth])
 
@@ -367,118 +387,128 @@ export function RightPanel(): React.JSX.Element {
   return (
     <div
       data-tour="right-panel"
-      className="relative z-40 h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out"
+      className={cn(
+        'relative z-40 h-full shrink-0',
+        // 拖拽中关掉 300ms 宽度过渡：过渡是给「开关面板」用的，拖拽时它让面板宽度
+        // 永远慢光标一拍，浏览器的响应式断点反而看着不在自己手上（T-621 定案 6）。
+        isDragging ? 'transition-none' : 'transition-[width] duration-300 ease-out'
+      )}
       style={{ width: rightPanelOpen ? targetPanelWidth : 0 }}
     >
-      <aside
-        className={cn(
-          'relative flex h-full w-full flex-col border-l border-border/60 bg-background shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
-          rightPanelOpen
-            ? 'translate-x-0 opacity-100'
-            : 'pointer-events-none translate-x-full opacity-0'
-        )}
-      >
-        {rightPanelOpen ? (
-          <>
-            <RightPanelHeader
-              tabs={tabs}
-              activeTabId={activePluginSpec !== null ? `plugin:${activePluginSpec.kind}` : activeTab?.id ?? ''}
-              browserEnabled={browserPluginEnabled}
-              onSelectTab={selectTab}
-              onCloseTab={closeTab}
-              onCloseOtherTabs={closeOtherRightPanelTabs}
-              onCloseAllTabs={() => {
-                setPluginTabKind(null)
-                closeAllRightPanelTabs()
-              }}
-              onAddActivity={ensureActivityTab}
-              onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
-              onOpenFile={() => ensureFilesTab(panelSessionId)}
-              onClosePanel={() => setRightPanelOpen(false)}
-              t={t}
-            />
+      {/* T-621 定案 5：裁剪层从外层挪到这里 —— 外层不裁剪，抓手（-translate-x-1/2，
+          一半要伸进聊天区）才不会被裁成 8px；aside 的滑出动画仍然被这层夹住。 */}
+      <div className="h-full w-full overflow-hidden">
+        <aside
+          className={cn(
+            'relative flex h-full w-full flex-col border-l border-border/60 bg-background right-panel-surface shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
+            rightPanelOpen
+              ? 'translate-x-0 opacity-100'
+              : 'pointer-events-none translate-x-full opacity-0'
+          )}
+        >
+          {rightPanelOpen ? (
+            <>
+              <RightPanelHeader
+                tabs={tabs}
+                activeTabId={activePluginSpec !== null ? `plugin:${activePluginSpec.kind}` : activeTab?.id ?? ''}
+                browserEnabled={browserPluginEnabled}
+                onSelectTab={selectTab}
+                onCloseTab={closeTab}
+                onCloseOtherTabs={closeOtherRightPanelTabs}
+                onCloseAllTabs={() => {
+                  setPluginTabKind(null)
+                  closeAllRightPanelTabs()
+                }}
+                onAddActivity={ensureActivityTab}
+                onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
+                onOpenFile={() => ensureFilesTab(panelSessionId)}
+                onClosePanel={() => setRightPanelOpen(false)}
+                t={t}
+              />
 
-            <div className="relative min-h-0 flex-1 overflow-hidden bg-background">
-              <AnimatePresence mode="wait">
-                {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
-                  <motion.div
-                    key={activeTab?.id ?? 'empty'}
-                    className="absolute inset-0 min-h-0"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -6 }}
-                    transition={{ duration: 0.16, ease: 'easeOut' }}
-                  >
-                    {renderActivePanel(activeTab)}
-                  </motion.div>
-                ) : null}
-              </AnimatePresence>
+              <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-flat">
+                <AnimatePresence mode="wait">
+                  {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
+                    <motion.div
+                      key={activeTab?.id ?? 'empty'}
+                      className="absolute inset-0 min-h-0"
+                      initial={{ opacity: 0, x: 10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -6 }}
+                      transition={{ duration: 0.16, ease: 'easeOut' }}
+                    >
+                      {renderActivePanel(activeTab)}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+
+            </>
+          ) : null}
+
+          {/* Persistent browser layer: only pool members are mounted (S-260, cap 2).
+              A hidden member stays in the DOM (webview connected) but non-interactive
+              and transparent, so agent tools keep working after the panel closes. */}
+          {keepAliveScopeIds.map((scopeId) => {
+            const entry = browserKeepAliveBySession?.[scopeId]
+            const sessionId = scopeId === GLOBAL_TAB_SCOPE_ID ? null : scopeId
+            const visible = browserVisible && scopeId === panelScopeId
+            return (
+              <div
+                key={scopeId}
+                className={cn(
+                  'absolute inset-x-0 bottom-0 top-10',
+                  visible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
+                )}
+              >
+                <BrowserPanel sessionId={sessionId} projectId={entry?.projectId ?? null} />
+              </div>
+            )
+          })}
+
+          {/* 名额没拿到时不许留一片空白 —— 用户看不出来是「满了」还是「坏了」。 */}
+          {browserScopeBlocked ? (
+            <div className="absolute inset-x-0 bottom-0 top-10 z-10 flex items-center justify-center p-6">
+              <div className="max-w-sm space-y-3 rounded-lg border border-border bg-card p-4 text-center">
+                <p className="text-sm font-medium">{t('rightPanel.browserPoolFull.title')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('rightPanel.browserPoolFull.description')}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    ensureBrowserKeepAlive(panelSessionId, {
+                      explicit: true,
+                      projectId: activeProjectId
+                    })
+                  }
+                >
+                  {t('rightPanel.browserPoolFull.action')}
+                </Button>
+              </div>
             </div>
+          ) : null}
 
-            <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />
-          </>
-        ) : null}
-
-        {/* Persistent browser layer: only pool members are mounted (S-260, cap 2).
-            A hidden member stays in the DOM (webview connected) but non-interactive
-            and transparent, so agent tools keep working after the panel closes. */}
-        {keepAliveScopeIds.map((scopeId) => {
-          const entry = browserKeepAliveBySession?.[scopeId]
-          const sessionId = scopeId === GLOBAL_TAB_SCOPE_ID ? null : scopeId
-          const visible = browserVisible && scopeId === panelScopeId
-          return (
+          {/* Persistent files layer: mounted whenever a files tab exists so the
+              file tree state (expanded folders, scroll position) survives tab
+              switches. When hidden it stays in the DOM but non-interactive. */}
+          {hasFilesTab ? (
             <div
-              key={scopeId}
               className={cn(
                 'absolute inset-x-0 bottom-0 top-10',
-                visible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
+                filesVisible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
               )}
             >
-              <BrowserPanel sessionId={sessionId} projectId={entry?.projectId ?? null} />
+              <AgentFilesPanel sessionId={panelSessionId} />
             </div>
-          )
-        })}
+          ) : null}
+        </aside>
+      </div>
 
-        {/* 名额没拿到时不许留一片空白 —— 用户看不出来是「满了」还是「坏了」。 */}
-        {browserScopeBlocked ? (
-          <div className="absolute inset-x-0 bottom-0 top-10 z-10 flex items-center justify-center p-6">
-            <div className="max-w-sm space-y-3 rounded-lg border border-border bg-card p-4 text-center">
-              <p className="text-sm font-medium">{t('rightPanel.browserPoolFull.title')}</p>
-              <p className="text-xs text-muted-foreground">
-                {t('rightPanel.browserPoolFull.description')}
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  ensureBrowserKeepAlive(panelSessionId, {
-                    explicit: true,
-                    projectId: activeProjectId
-                  })
-                }
-              >
-                {t('rightPanel.browserPoolFull.action')}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Persistent files layer: mounted whenever a files tab exists so the
-            file tree state (expanded folders, scroll position) survives tab
-            switches. When hidden it stays in the DOM but non-interactive. */}
-        {hasFilesTab ? (
-          <div
-            className={cn(
-              'absolute inset-x-0 bottom-0 top-10',
-              filesVisible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
-            )}
-          >
-            <AgentFilesPanel sessionId={panelSessionId} />
-          </div>
-        ) : null}
-      </aside>
-
-      {isDragging && <div className="fixed inset-0 z-[100] cursor-col-resize" />}
+      {rightPanelOpen ? (
+        <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />
+      ) : null}
     </div>
   )
 }

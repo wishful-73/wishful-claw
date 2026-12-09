@@ -213,9 +213,12 @@ public static class OpenAIAudioTools
             _ => "audio/mpeg"
         };
 
+        // T-597：按**本地日期**分目录。原来用 `DateTime.UtcNow`，本地晚上 8 点之后
+        // 生成的音频会落进「明天」的目录，跟聊天图（`images/{yyyy-MM}/`）、
+        // 截图（`screenshots/{yyyy-MM}/`）那两处刻意用本地时间的口径不一致。
         var mediaDir = WishfulClawDataDir.Resolve(
             "media", "audio",
-            DateTime.UtcNow.ToString("yyyy-MM-dd"));
+            DateTime.Now.ToString("yyyy-MM-dd"));
         Directory.CreateDirectory(mediaDir);
 
         var filePath = Path.Combine(mediaDir,

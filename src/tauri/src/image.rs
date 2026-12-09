@@ -181,6 +181,69 @@ fn split_data_url(raw: &str) -> (String, Option<String>) {
     )
 }
 
+/// 把一段**已经解码好的字节**落到 `{dataRoot}/images/{yyyy-MM}/`（T-597）。
+///
+/// 聊天图（`persist_chat`）与**生成图**（`image_generate`）共用这一条落盘规则：
+/// 同目录、同命名（`sha256 前 16 hex` + 扩展名）、同「已存在就不重写」。
+/// 生成图以前只回上游临时 URL，过期后历史消息里的图全裂 —— 这是补上的那一半。
+pub(crate) fn persist_media_bytes(
+    data_dir: &Path,
+    bytes: &[u8],
+    media_type: &str,
+) -> Result<PathBuf, String> {
+    let month = chrono::Local::now().format("%Y-%m").to_string();
+    let target = chat_image_path(data_dir, &month, bytes, media_type);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建目录 `{}` 失败: {e}", parent.display()))?;
+    }
+    if !target.exists() {
+        std::fs::write(&target, bytes).map_err(|e| format!("写入 `{}` 失败: {e}", target.display()))?;
+    }
+    Ok(target)
+}
+
+/// `b64` → 落盘，落盘失败回 `None`（调用方手里还有 b64 可用），但必须留一条日志。
+///
+/// 静默降级正是 T-596 断了一个多月没人发现的原因；消息里带「失败」⇒
+/// `classify` 会判成 ERROR，用户在「仅错误」模式下也能看到。
+/// 放在这里而不是 `image_generate.rs`：解 base64 + 猜类型 + 落盘是一件事，
+/// 不该让调用方自己拼（生成图那个文件也快顶到 500 行门禁了）。
+pub(crate) fn persist_media_b64(data_dir: &Path, b64: &str) -> Option<PathBuf> {
+    use base64::Engine as _;
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        Ok(_) => return None,
+        Err(error) => {
+            crate::log::log_from("image", &format!("base64 图片解不开，未落盘：{error}"));
+            return None;
+        }
+    };
+    let media_type = sniff_media_type(&bytes);
+    match persist_media_bytes(data_dir, &bytes, media_type) {
+        Ok(path) => Some(path),
+        Err(error) => {
+            crate::log::log_from("image", &format!("图片落盘失败：{error}"));
+            None
+        }
+    }
+}
+
+/// 从字节头部猜图片类型。只认我们落盘会用到的四种，猜不出按 png。
+pub(crate) fn sniff_media_type(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/png"
+    }
+}
+
 /// 聊天图的最终落点：`{dataRoot}/images/{yyyy-MM}/{sha256 前 16 hex}{扩展名}`。
 ///
 /// 抽成纯函数给单测直接打生产实现（同 `plan_path` 的理由）。

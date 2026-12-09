@@ -96,9 +96,22 @@ public static partial class DbMessageTools
             DbClient.EnsureInitialized(parameters);
             var db = DbClient.GetClient(parameters);
 
+            // T-613（2026-12-08）：**取「哪张卡更晚落刀」只认 `created_at`**。
+            //
+            // 这里原来是 `ORDER BY sort_order DESC, created_at DESC` —— 优先级反了。
+            // `messages.sort_order` 是渲染层数组下标快照（`session.messages.indexOf`），
+            // 部分路径写死 0；压缩插 boundary+summary 时还会整体错位
+            // （见 `SessionRestoreTools.cs` 的注释：因此不敢拿它当游标）。
+            // 拿它当「谁更新」的判据，多卡会话就会取到旧的那张（T-613）。
+            //
+            // **`sort_order` 留着做 tie-break 不是懒**：`adjustCompactArtifactTimestamps`
+            // （`chat-store/index.ts`）在毫秒不够时会把两张卡的 `created_at`
+            // 写成同一个值，那时先后全靠它。删了就退化成引擎任意序。
+            //
+            // 改回去之前先读 T-612 §2.0：同一根因的另一处（渲染层 rail 排序）。
             var entities = db.Query(
                 "SELECT * FROM messages WHERE session_id = @sid AND " + SummaryMessagePredicate +
-                " ORDER BY sort_order DESC, created_at DESC LIMIT 1",
+                " ORDER BY created_at DESC, sort_order DESC LIMIT 1",
                 EntityMappers.MapMessage,
                 new SqliteParameter("@sid", sessionId));
 

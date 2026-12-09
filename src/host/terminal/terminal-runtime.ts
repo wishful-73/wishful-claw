@@ -27,6 +27,7 @@
 import { registerTerminalHandlers } from './terminal-handlers'
 import {
   handleTerminalRead,
+  handleTerminalShow,
   handleTerminalStart,
   handleTerminalStop
 } from './terminal-reverse-handler'
@@ -36,7 +37,9 @@ const colonHandlers: Record<string, (params: unknown) => Promise<unknown>> = {
   ...registerTerminalHandlers(),
   'terminal:start': (params) => handleTerminalStart(params as Record<string, unknown>),
   'terminal:read': (params) => handleTerminalRead(params as Record<string, unknown>),
-  'terminal:stop': (params) => handleTerminalStop(params as Record<string, unknown>)
+  'terminal:stop': (params) => handleTerminalStop(params as Record<string, unknown>),
+  // T-587：显式「把面板显示出来」。只发事件，不碰进程。
+  'terminal:show': (params) => handleTerminalShow(params as Record<string, unknown>)
 }
 
 /**

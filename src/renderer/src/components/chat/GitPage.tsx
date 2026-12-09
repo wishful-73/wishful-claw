@@ -330,8 +330,8 @@ export function GitPage({ workingFolder: workingFolderProp }: GitPageProps = {})
     ) : null
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background right-panel-flat">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background right-panel-flat">
         {/* SCM 侧栏 — 对齐 VS Code「源代码管理」结构 */}
         <ScmSidebar
           t={t}

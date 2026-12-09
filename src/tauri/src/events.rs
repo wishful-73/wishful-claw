@@ -49,6 +49,8 @@ pub const MESSAGEPACK_EVENTS: &[&str] = &[
     "terminal:created",
     "terminal:output",
     "terminal:exit",
+    // T-587：agent 主动要求把底部面板抬起来（用户说「我想看看」时）。
+    "terminal:show",
     "ssh:output",
     "ssh:exec-output",
     "cron:run-started",

@@ -616,6 +616,8 @@
     "tabsExpand": "展开站点栏",
     "sitesSettings": "站点设置",
     "minimize": "最小化",
+    "maximize": "全屏",
+    "restore": "还原",
     "closeWindow": "关闭窗口",
     "empty": "尚未配置免费对话站点，点右上角齿轮添加。",
     "noOpenTab": "点击上方站点名称开始。"

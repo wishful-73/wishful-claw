@@ -569,6 +569,7 @@ export function findPendingAskUserQuestion(
 // Locator utilities extracted to locator-utils.ts
 export {
   normalizeLocatorPreview,
+  compareLocatorChronology,
   truncateAssistantRailPreview,
   isSystemPromptText,
   getUserMessageText,

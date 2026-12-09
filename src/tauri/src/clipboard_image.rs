@@ -46,10 +46,11 @@ pub const IMAGES_DIR_NAME: &str = "clipboard-images";
 
 /// 图片条目回填：读文件 → 解码 → 写剪贴板。返回 `boolean`。
 pub async fn async_wrap_image_write(images_dir: &Path, file: &str) -> JsonValue {
-    if !is_plain_file_name(file) {
-        return json!(false);
-    }
-    let Ok(bytes) = std::fs::read(images_dir.join(file)) else {
+    let path = match resolve_image_path(images_dir, file) {
+        Ok(path) => path,
+        Err(_) => return json!(false),
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
         return json!(false);
     };
     let Some(image) = decode_rgba(&bytes) else {
@@ -118,11 +119,55 @@ pub fn read_image(images_dir: &Path, file: &str) -> JsonValue {
 }
 
 /// 把用户给的 `file` 解析成目录内的绝对路径，顺便挡掉路径穿越。
-fn resolve_image_path(images_dir: &Path, file: &str) -> Result<PathBuf, String> {
+///
+/// **两种形状都认**（T-597，2026-12-09）：
+/// - `2026-12/abc.png` —— 新写法，按月分目录（`clipboard-images/{yyyy-MM}/`）；
+/// - `abc.png` —— 老写法（平铺），存量条目一个都不迁移，照样读得出来。
+///
+/// 月份段只认 `yyyy-MM` 四个数字 + 连字符 + 两个数字，其余一律拒绝 ——
+/// 这条是 `file !== basename(file)` 那个守卫的等价物，不能让 `../` 混进来。
+pub(crate) fn resolve_image_path(images_dir: &Path, file: &str) -> Result<PathBuf, String> {
+    if let Some((month, name)) = file.split_once('/') {
+        if !is_month_dir(month) || !is_plain_file_name(name) {
+            return Err("Invalid image file".to_string());
+        }
+        return Ok(images_dir.join(month).join(name));
+    }
     if !is_plain_file_name(file) {
         return Err("Invalid image file".to_string());
     }
     Ok(images_dir.join(file))
+}
+
+/// 月份目录名：`yyyy-MM`，本地时间分月（与 `images/` 同一口径）。
+///
+/// 月份段卡在 `01..=12`：写盘只会产出合法月份，`2026-13` 这种只可能来自
+/// 脏数据或构造的请求，一律当穿越挡掉。
+pub(crate) fn is_month_dir(month: &str) -> bool {
+    let bytes = month.as_bytes();
+    if bytes.len() != 7
+        || !bytes[..4].iter().all(u8::is_ascii_digit)
+        || bytes[4] != b'-'
+        || !bytes[5..].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let mm = (bytes[5] - b'0') * 10 + (bytes[6] - b'0');
+    (1..=12).contains(&mm)
+}
+
+/// 删掉一个图片条目的文件（T-597：条目淘汰了，盘上那份也得跟着走）。
+///
+/// 返回是否「已经不在了」。文件本来就不算失败（同一条目可能被淘汰两次，
+/// 或者用户手工删过）—— 只有真的删不掉（占用、只读）才回 `false`。
+pub(crate) fn remove_image_file(images_dir: &Path, file: &str) -> bool {
+    match resolve_image_path(images_dir, file) {
+        Ok(path) => match std::fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        },
+        Err(_) => false,
+    }
 }
 
 /// 是否是「纯文件名」—— 等价于旧实现的 `file === basename(file)`。
@@ -271,6 +316,57 @@ mod tests {
         let missing = read_image(&dir, "nope.png");
         assert!(missing["error"].is_string(), "缺 error: {missing}");
         assert!(missing.get("dataUrl").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T-597：新条目按 `{yyyy-MM}/名字` 存，读、写回填、删除三处都得认这条形状。
+    #[test]
+    fn month_directory_entries_resolve_and_delete() {
+        let dir = temp_dir("month");
+        let month = dir.join("2026-12");
+        std::fs::create_dir_all(&month).unwrap();
+        let png = sample_png();
+        std::fs::write(month.join("abc.png"), &png).unwrap();
+
+        // 读得出（data URL 与原文件一致）
+        let value = read_image(&dir, "2026-12/abc.png");
+        assert!(value["dataUrl"].is_string(), "按月目录读不出来: {value}");
+
+        // 删除：文件真的消失；再删一次也算成功（幂等，调用方只计数）
+        assert!(remove_image_file(&dir, "2026-12/abc.png"));
+        assert!(!month.join("abc.png").exists(), "盘上那份没删掉");
+        assert!(remove_image_file(&dir, "2026-12/abc.png"));
+    }
+
+    /// 月份段是唯一允许的子目录形状，其余一切带分隔符的写法照样拒绝。
+    #[test]
+    fn month_directory_guard_rejects_traversal() {
+        assert!(is_month_dir("2026-12"));
+        for bad in ["2026-13", "26-12", "2026_12", "2026-1", "2026-123", "../etc", ""] {
+            assert!(!is_month_dir(bad), "应拒绝: {bad:?}");
+        }
+
+        let dir = temp_dir("month-guard");
+        for bad in [
+            "2026-12/../../secret.png",
+            "2026-12/a/b.png",
+            "2026-12/..",
+            "202612/abc.png",
+            "../2026-12/abc.png",
+            "2026-12\\abc.png",
+        ] {
+            assert!(resolve_image_path(&dir, bad).is_err(), "应拒绝: {bad:?}");
+        }
+        // 老写法（平铺）继续放行 —— 存量条目不做迁移
+        assert_eq!(
+            resolve_image_path(&dir, "abc.png").unwrap(),
+            dir.join("abc.png")
+        );
+        assert_eq!(
+            resolve_image_path(&dir, "2026-12/abc.png").unwrap(),
+            dir.join("2026-12").join("abc.png")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -14,6 +14,10 @@ import { Input } from '@renderer/components/ui/input'
 import { SettingsSection } from '@renderer/components/settings/settings-primitives'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import {
+  MAX_MEDIA_RETENTION_DAYS,
+  MIN_MEDIA_RETENTION_DAYS
+} from '@shared/media-retention'
 import type {
   LogCleanupResult,
   LogFileContent,
@@ -43,6 +47,7 @@ function formatBytes(bytes: number): string {
 export function LogsPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const logLevel = useSettingsStore((s) => s.logLevel)
+  const mediaRetentionDays = useSettingsStore((s) => s.mediaRetentionDays)
   const updateSettings = useSettingsStore((s) => s.updateSettings)
 
   const [files, setFiles] = useState<LogFileInfo[] | null>(null)
@@ -52,6 +57,8 @@ export function LogsPanel(): React.JSX.Element {
   const [previewState, setPreviewState] = useState<PreviewState>('empty')
   const [cleanupDays, setCleanupDays] = useState(String(DEFAULT_CLEANUP_DAYS))
   const [cleaning, setCleaning] = useState(false)
+  const [mediaDays, setMediaDays] = useState(String(mediaRetentionDays))
+  const [mediaCleaning, setMediaCleaning] = useState(false)
   const loadSeq = useRef(0)
 
   const refreshList = useCallback(async (): Promise<LogFileInfo[]> => {
@@ -152,6 +159,56 @@ export function LogsPanel(): React.JSX.Element {
     }
   }, [cleanupDays, selected, refreshList, t])
 
+  const handleMediaDaysChange = useCallback(
+    (raw: string): void => {
+      setMediaDays(raw)
+      const days = Math.floor(Number(raw))
+      if (Number.isFinite(days) && days >= MIN_MEDIA_RETENTION_DAYS && days <= MAX_MEDIA_RETENTION_DAYS) {
+        // 合法就立刻落库（壳侧启动时读这个键）；非法值只留在输入框里，不写坏配置
+        updateSettings({ mediaRetentionDays: days })
+      }
+    },
+    [updateSettings]
+  )
+
+  const handleMediaCleanup = useCallback(async (): Promise<void> => {
+    const days = mediaRetentionDays
+    const ok = await confirm({
+      title: t('logsPage.media.confirmTitle', { days }),
+      description: t('logsPage.media.confirmDesc', { days }),
+      confirmText: t('logsPage.media.confirm'),
+      cancelText: t('logsPage.media.cancel'),
+      variant: 'destructive'
+    })
+    if (!ok) return
+    setMediaCleaning(true)
+    try {
+      const result = await window.api.invoke<{
+        deletedCount?: number
+        freedBytes?: number
+      }>('media:cleanup', { days })
+      const deleted = result?.deletedCount ?? 0
+      if (deleted > 0) {
+        toast.success(
+          t('logsPage.media.success', {
+            count: deleted,
+            size: formatBytes(result?.freedBytes ?? 0)
+          })
+        )
+      } else {
+        toast.info(t('logsPage.media.none'))
+      }
+    } catch (error) {
+      toast.error(
+        t('logsPage.media.failed', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      )
+    } finally {
+      setMediaCleaning(false)
+    }
+  }, [mediaRetentionDays, t])
+
   const parsedDays = Math.floor(Number(cleanupDays))
   const displayDays =
     Number.isFinite(parsedDays) && parsedDays >= MIN_CLEANUP_DAYS
@@ -184,6 +241,42 @@ export function LogsPanel(): React.JSX.Element {
               {t(`logsPage.level.${logLevel}Desc`)}
             </p>
           </div>
+        </SettingsSection>
+
+        {/* ── 图片与媒体文件保留期（T-597）── */}
+        <SettingsSection
+          id="sec-media-retention"
+          title={t('logsPage.media.title')}
+          description={t('logsPage.media.desc')}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              type="number"
+              min={MIN_MEDIA_RETENTION_DAYS}
+              max={MAX_MEDIA_RETENTION_DAYS}
+              value={mediaDays}
+              onChange={(e) => handleMediaDaysChange(e.target.value)}
+              onBlur={() => {
+                const days = Math.floor(Number(mediaDays))
+                if (!Number.isFinite(days) || days < MIN_MEDIA_RETENTION_DAYS || days > MAX_MEDIA_RETENTION_DAYS) {
+                  setMediaDays(String(mediaRetentionDays))
+                }
+              }}
+              className="h-8 w-20"
+              aria-label={t('logsPage.media.days')}
+            />
+            <span className="shrink-0 text-xs text-muted-foreground">{t('logsPage.media.unit')}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleMediaCleanup()}
+              disabled={mediaCleaning}
+            >
+              {mediaCleaning ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+              {t('logsPage.media.button', { days: mediaRetentionDays })}
+            </Button>
+          </div>
+          <p className="pt-1.5 text-xs text-muted-foreground">{t('logsPage.media.hint')}</p>
         </SettingsSection>
       </div>
 

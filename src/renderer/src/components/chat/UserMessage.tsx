@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@renderer/components/ui/dropdown-menu'
 import { Pencil, Check, Copy, Ellipsis, Volume2, Share2, ChevronsUpDown, ChevronsDownUp, CornerDownRight } from 'lucide-react'
 import { formatTokens } from '@renderer/lib/format-tokens'
@@ -31,6 +30,7 @@ interface UserMessageProps {
 }
 import { ActionIconButton, UserSkillBadge, parseUserSkillDirective, USER_MESSAGE_WIDTH_CLASS, USER_MESSAGE_BUBBLE_CLASS } from './user-message-helpers'
 import { UserSelectedFileReadsView, UserImageAttachmentView, GlobalDispatchBadge, GlobalDispatchReplyBadge, copyImageSourceToClipboard } from './user-message-views'
+import { ImageLightbox } from './ImageLightbox'
 
 export function UserMessage({
   messageId,
@@ -191,54 +191,20 @@ export function UserMessage({
               </div>
             )}
 
-            <Dialog
-              open={Boolean(previewImageSrc)}
-              onOpenChange={(open) => {
-                if (!open) setPreviewImageSrc(null)
-              }}
-            >
-              <DialogContent className="max-h-[90vh] !w-fit !max-w-[min(96vw,1100px)] overflow-hidden p-2 sm:!max-w-[min(96vw,1100px)]">
-                <DialogTitle className="sr-only">{t('userMessage.imagePreview')}</DialogTitle>
-                {previewImageSrc && (
-                  <div
-                    tabIndex={0}
-                    className="relative flex max-w-full items-center justify-center overflow-hidden outline-none"
-                    onKeyDown={(event) => {
-                      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'c') {
-                        return
-                      }
-                      event.preventDefault()
-                      event.stopPropagation()
-                      void handleCopyPreviewImage()
-                    }}
-                    title={t('userMessage.copyImageShortcut')}
-                  >
-                    <button
-                      type="button"
-                      className="absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md border border-border/50 bg-background/90 text-muted-foreground shadow-sm transition-colors hover:text-foreground"
-                      aria-label={
-                        previewCopied ? t('userMessage.imageCopied') : t('userMessage.copyImage')
-                      }
-                      title={
-                        previewCopied ? t('userMessage.imageCopied') : t('userMessage.copyImage')
-                      }
-                      onClick={() => void handleCopyPreviewImage()}
-                    >
-                      {previewCopied ? (
-                        <Check className="size-4 text-green-500" />
-                      ) : (
-                        <Copy className="size-4" />
-                      )}
-                    </button>
-                    <img
-                      src={previewImageSrc}
-                      alt={t('userMessage.imagePreview')}
-                      className="block h-auto max-h-[calc(90vh-3rem)] w-auto max-w-[min(92vw,1068px)] rounded object-contain"
-                    />
-                  </div>
-                )}
-              </DialogContent>
-            </Dialog>
+              {/* T-592 续（老大 2026-12-08 08:44「任何图点击后弹窗预览都应该有缩小放大旋转」）：
+                  这里原来自手搓一个 `Dialog` + 裸 `<img>`，既没有缩放/旋转，也没有等比适配，
+                  大图直接被裁 —— T-592 当时只改了 `ImagePreview` / `ImageViewer` 两个入口，
+                  漏了「用户消息里的图片附件」这第三个入口。现在统一交给 `ImageLightbox`：
+                  无盘上路径（dataURL）走它的 `ImageSurface` 分支，能力与另两处同源。 */}
+              <ImageLightbox
+                open={Boolean(previewImageSrc)}
+                src={previewImageSrc ?? ''}
+                alt={t('userMessage.imagePreview')}
+                copied={previewCopied}
+                onClose={() => setPreviewImageSrc(null)}
+                onCopy={() => void handleCopyPreviewImage()}
+                onDownload={() => void handleCopyPreviewImage()}
+              />
           </div>
         )}
         {!compact && createdAt && (

@@ -53,7 +53,7 @@ git status --short
 ## 第 3 步：跑同步
 
 ```powershell
-npm run sync:upstream v2.0.20            # 目标写 tag 名，不写分支名
+npm run sync:upstream -- v2.0.20            # 目标写 tag 名，不写分支名
 ```
 
 脚本按序做六件事，每步都会打印：
@@ -68,12 +68,16 @@ npm run sync:upstream v2.0.20            # 目标写 tag 名，不写分支名
 | 5.5/6 | 改造锚点检查（`check-sync-anchors.mjs`） | 锚点丢了 → 见「改造锚点」 |
 | 6/6 | 全量门禁 `ci:checks` | 红了修完重跑 |
 
-常用参数：
+常用参数（**必须带 `--` 分隔符**，否则参数会被 npm 吞掉）：
 
 ```powershell
-npm run sync:upstream v2.0.20 --dry-run    # 只预演，不落盘
-npm run sync:upstream -- --skip-checks      # 跳过门禁（调试用，正式同步别加）
+npm run sync:upstream -- v2.0.20 --dry-run    # 只预演，不落盘
+npm run sync:upstream -- --skip-checks         # 跳过门禁（调试用，正式同步别加）
 ```
+
+> **实测（2026-12-09）**：写成 `npm run sync:upstream v2.0.20 --dry-run`（不带 `--`）时，
+> npm 会把 `v2.0.20` 和 `--dry-run` 都当自己的参数吃掉，脚本收到的 argv 为空 ——
+> 于是静默回退到默认目标 `upstream/main` 并**真跑合并**，不是预演。这个坑没任何报错。
 
 ## 第 4 步：处理冲突（**这一步最容易踩坑**）
 
@@ -88,8 +92,12 @@ npm run sync:upstream -- --skip-checks      # 跳过门禁（调试用，正式�
 git diff --name-only --diff-filter=U
 
 # docs/ 下的冲突：直接删（本仓不跟上游文档）
-git rm -f --ignore-unmatch -- $(git diff --name-only --diff-filter=U | Select-String '^docs/')
+git diff --name-only --diff-filter=U | Where-Object { $_ -like 'docs/*' } | ForEach-Object { git rm -qf --ignore-unmatch -- $_ }
 ```
+
+> **写法要点**：用 `Where-Object { $_ -like 'docs/*' }`，不要用 `Select-String '^docs/'` ——
+> `Select-String` 返回的是 MatchInfo 对象（打印像路径，传给 `git rm` 却不认），
+> `Where-Object` 返回的仍是原字符串。
 
 **为什么不能靠脚本自动做**：脚本的自动解决逻辑只处理 `modify/delete` 和 `rename/delete`（文件被一方删掉）。而**双方都改过**同一文件时，git 报的是 **content 冲突**，绕过那条逻辑。
 
@@ -116,7 +124,7 @@ git add package-lock.json src/tauri/Cargo.lock
 ```powershell
 git add -A
 git commit --no-edit
-npm run sync:upstream v2.0.20              # 重跑，走完 3~6 步
+npm run sync:upstream -- v2.0.20           # 重跑，走完 3~6 步
 ```
 
 `--resume` 参数此版本**没有实现**，重跑就是「再跑一遍」，已合并的部分不会重复。

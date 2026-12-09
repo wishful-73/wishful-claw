@@ -274,6 +274,31 @@ npm run sync:publish                      # main 也要重新生成
 **不要在合并后的树上手工回滚** —— 那是只滚了一半的状态，比不滚更难判断。
 `sync` 回滚后 `main` 必须跟着重新生成，否则两边不一致。
 
+## 3.6 脚本报「已是最新」但 docs/ 多出上游文件
+
+**实测过（2.0.20 首次实跑）**：脚本合并成功后若判定「已是最新」会提前 `return`，
+此时第 3 步的还原（`docs/`、`scripts/probes/`、`release-notes/`）**根本没跑**。
+症状是 `git merge` 已成功、但 `docs/` 文件数从 137 涨到 165 —— 多出来的全是上游的
+内部需求单、迭代计划与进度记录。它们一旦跟着 `sync:publish` 进 `main`，就公开了。
+
+脚本提前退出后，必须手工把这三处按合并前基准还原完再提交：
+
+```powershell
+$pre = git rev-parse HEAD^1          # 合并提交的第一父 = 合并前本仓
+$inTree = git -c core.quotepath=false ls-tree -r --name-only HEAD -- docs/
+foreach ($rel in $inTree) { git -c core.quotepath=false rm -q -f --ignore-unmatch -- $rel }
+git -c core.quotepath=false checkout $pre -- docs/
+```
+
+`release-notes/` 与 `scripts/probes/` 同理，把路径换掉重跑一遍。
+
+**自检（每次同步后必看）**：
+
+```powershell
+(git ls-files -- docs/ | Measure-Object -Line).Lines      # 应为 137
+git ls-files -- "docs/plans/t3-iter-*" "docs/progress/t3-iter-*"   # 应为空
+```
+
 ---
 
 # 四、分支与目录规则
@@ -358,3 +383,4 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 | 日期 | 目标 | 冲突 | 版本号 | 备注 |
 |---|---|---|---|---|
 | 2026-12-09 | — | — | 2.0.18 | 建立本工作流；验证 `merge=brand` 生效；预演 2.0.20 时 21 处冲突中 16 处在 `docs/` |
+| 2026-12-09 | `v2.0.20` | 21（16 在 `docs/`，5 处手工） | 2.0.18（不动） | 首次实跑。手工 5 处：`boot_services.rs`（留 `media_retention` 启动清理、剔 `workbuddy_checkin`）、`clipboard_history/policy.rs`、`clipboard_image.rs`、两个锁文件（依赖取上游、name/version 留本仓）。**碰到脚本提前退出，见 3.3** |

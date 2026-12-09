@@ -1,6 +1,6 @@
 import type { WebviewElement } from '@renderer/types/webview'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronDown, ChevronUp, Minus, RefreshCw, Settings, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronUp, Copy, Minus, RefreshCw, Settings, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -110,6 +110,24 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
   // 两点都靠 `window:*` 通道，壳侧已改成「作用于调用者窗口」。
   const handleMinimize = useCallback((): void => {
     void window.api.invoke('window:minimize', {})
+  }, [])
+
+  // T-616：独立窗口自绘标题栏补一颗「全屏 / 还原」。
+  //
+  // 图标**不**由点击自己切 —— 双击拖动条也能最大化（shim 接管），
+  // 窗口 `window:maximized` 事件才是唯一真相（`boot_window.rs` 发），
+  // 否则「双击最大化后按钮还写着最大化」。
+  const [windowMaximized, setWindowMaximized] = useState(false)
+
+  useEffect(() => {
+    if (!standalone) return
+    void window.api.invoke<boolean>('window:isMaximized', {}).then(setWindowMaximized)
+    return window.api.on<boolean>('window:maximized', setWindowMaximized)
+  }, [standalone])
+
+  const handleToggleMaximize = useCallback((): void => {
+    // 壳侧 `window:maximize` 已经是 toggle（已最大化就还原），见 `bridge/local_channel.rs`。
+    void window.api.invoke('window:maximize', {})
   }, [])
 
   const handleCloseWindow = useCallback((): void => {
@@ -275,6 +293,28 @@ export function FreeChatPage({ standalone = false }: { standalone?: boolean } = 
               className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <Minus className="size-4" />
+            </button>
+            {/* T-616：Windows 惯例 —— 最小化、全屏/还原、关闭（`— □ ×`）。 */}
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              title={
+                windowMaximized
+                  ? t('freeChat.restore', { defaultValue: '还原' })
+                  : t('freeChat.maximize', { defaultValue: '全屏' })
+              }
+              aria-label={
+                windowMaximized
+                  ? t('freeChat.restore', { defaultValue: '还原' })
+                  : t('freeChat.maximize', { defaultValue: '全屏' })
+              }
+              className="titlebar-no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              {windowMaximized ? (
+                <Copy className="size-3.5 -scale-x-100" />
+              ) : (
+                <Square className="size-3" />
+              )}
             </button>
             <button
               type="button"

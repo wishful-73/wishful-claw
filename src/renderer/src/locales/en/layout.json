@@ -616,6 +616,8 @@
     "tabsExpand": "Expand site bar",
     "sitesSettings": "Site settings",
     "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore",
     "closeWindow": "Close window",
     "empty": "No free chat site configured yet. Use the gear icon above to add one.",
     "noOpenTab": "Pick a site above to get started."

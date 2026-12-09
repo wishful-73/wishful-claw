@@ -6,7 +6,7 @@
 > **⚠️ 本仓（wishful-work）的编号规则不同**：迭代 `t3-iter-{M}`、需求 `T-{NNN}`（**固定三位补零，从 `T-001` 起**）。
 > 本文所有 `v3-iter-{M}` / `S-{NNN}` / `dev/iter-{N}` 请按此替换，其余流程照用。权威见 `docs/iteration-naming.md`。
 > 分支 **`dev/t3-iter-{M}`**、迭代目录 **`docs/plans/t3-iter-{M}/`**、进度 **`docs/progress/t3-iter-{M}.md`** —— 三处同名，只差一层 `dev/`（2026-11-09 定型）。
-> 收尾 tag 用 **`v{产品版本}`**（如 `v2.0.13`，与 `tauri.conf.json` 的 `version` 一字不差；历史 `work-{描述}-{YYYYMMDD}` 保留不改，2026-12-04 改口径）；发布流程照走（升版本号 → 出包归档 `release/` → 合并 + tag → 推送），**只是不往官网 / GitHub Release 发**（见 `AGENTS.md`「迭代收尾与发布（本仓）」）。
+> 收尾 tag 用 **`v{产品版本}`**（如 `v2.1.0`，与 `tauri.conf.json` 的 `version` 一字不差；历史 `work-{描述}-{YYYYMMDD}` 保留不改，2026-12-04 改口径）；发布流程照走（升版本号 → 出包归档 `release/` → 合并 + tag → 推送），**只是不往官网 / GitHub Release 发**（见 `AGENTS.md`「迭代收尾与发布（本仓）」）。
 
 ---
 
@@ -859,8 +859,8 @@ docs/plans/iter-v3-{M}/
 - 分支：dev/v3-iter-{M}（合并后清理）
 - Plan: docs/plans/iter-v3-{M}/plan.md
 - VERDICT: PASS（编译验证 + 用户人工验证）
-- 产品版本: 1.0.{N}
-- Tag: v1.0.{N}
+- 产品版本: {产品版本}（本仓 2026-12-09 起收尾 `MINOR +1`、`PATCH` 恒 `0`）
+- Tag: v{产品版本}
 - Commit: {merge commit}
 - 日期: {YYYY-MM-DD}
 - 范围与功能单元：

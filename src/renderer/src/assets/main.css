@@ -360,6 +360,20 @@
   -webkit-app-region: no-drag;
 }
 
+/* ── 弹窗标题条：按住它整体挪动弹窗（T-614，2026-12-09 09:09） ──
+   手型只落在这条上，条里的按钮 / 输入框仍然是 pointer —— 标题条能拖，按钮不能。 */
+[data-dialog-drag-region] {
+  cursor: grab;
+}
+[data-dialog-drag-region]:active {
+  cursor: grabbing;
+}
+[data-dialog-drag-region] button,
+[data-dialog-drag-region] a,
+[data-dialog-drag-region] input {
+  cursor: pointer;
+}
+
 /* ── Composer shell styles ── */
 @layer components {
 /* ── 文档预览的「排版语义」复位 ──

@@ -5,6 +5,10 @@ import {
   normalizeLogLevel
 } from '../../../shared/logging'
 import {
+  DEFAULT_MEDIA_RETENTION_DAYS,
+  clampMediaRetentionDays
+} from '../../../shared/media-retention'
+import {
   DEFAULT_APP_THEME_PRESET,
   DEFAULT_SSH_TERMINAL_THEME_PRESET,
   isAppThemePreset
@@ -141,6 +145,13 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
     state.logLevel = DEFAULT_LOG_LEVEL
   } else {
     state.logLevel = normalizeLogLevel(state.logLevel)
+  }
+  // T-597：媒体文件保留期（天）。壳侧启动时读同一个键（`media_retention.rs`），
+  // 缺失 ⇒ 30 天；0 / 负数 / 非数值一律夹到 [1, 3650]，别让「手滑」等于「全删」。
+  if (typeof state.mediaRetentionDays !== 'number' || !Number.isFinite(state.mediaRetentionDays)) {
+    state.mediaRetentionDays = DEFAULT_MEDIA_RETENTION_DAYS
+  } else {
+    state.mediaRetentionDays = clampMediaRetentionDays(state.mediaRetentionDays as number)
   }
   // 终端后端（T-539 刀 4）：老配置里没这个字段 → 落到默认值。
   // 不做“猜”的迁移：旧版本从来没有这个键，凭空猜成 sidecar 会让壳侧的分支没人踩过。

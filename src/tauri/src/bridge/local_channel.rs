@@ -158,6 +158,15 @@ pub(super) fn local_channel(
                 .unwrap_or(0);
             Ok(crate::log::cleanup_old_log_files(&state.data_dir, days))
         }
+        // ── 媒体文件老化清理（T-597）──
+        // `days` 不给就用设置里那份（默认 30 天）。给 0 / 负数由 `clamp_keep_days`
+        // 夹成 1 天 —— 设置页已经做过校验，这里是防止别的调用方绕过。
+        "media:cleanup" => {
+            let days = map_get(args, "days")
+                .and_then(|v| v.as_i64())
+                .unwrap_or_else(|| crate::media_retention::keep_days_from_settings(&state.data_dir));
+            Ok(crate::media_retention::cleanup(&state.data_dir, days))
+        }
         // ── 桌面通知（T-069）──
         // 此前这里固定返回 `{success:true}`，界面以为弹出去了、实际什么都没发生。
         // 通知是窗口不在前台时唯一能把用户拉回来的通道，静默假成功比报错更恶劣。

@@ -2135,6 +2135,23 @@
       "none": "No log files to delete",
       "previewCleared": "The previewed log file has been deleted",
       "failed": "Cleanup failed: {{error}}"
+    },
+    "media": {
+      "title": "Images & media files",
+      "desc": "Chat images, screenshots, audio and clipboard images live in the data directory and are cleaned by file modification time. Images still referenced by old sessions are deleted too (they render as broken images).",
+      "days": "Keep for",
+      "unit": "days",
+      "hint": "30 days by default. Takes effect immediately; the app also cleans once about 3 minutes after startup.",
+      "button": "Delete files older than {{days}} days",
+      "confirmTitle": "Delete images and media older than {{days}} days?",
+      "confirmDesc": "Chat images, screenshots, audio and clipboard images older than {{days}} days will be deleted permanently.",
+      "confirm": "Delete",
+      "cancel": "Cancel",
+      "invalidDays": "Enter a number of days between {{min}} and {{max}}",
+      "success": "Deleted {{count}} file(s) ({{size}})",
+      "none": "No files to delete",
+      "failed": "Cleanup failed: {{error}}",
+      "saved": "Retention saved"
     }
   },
   "diagnostics": {

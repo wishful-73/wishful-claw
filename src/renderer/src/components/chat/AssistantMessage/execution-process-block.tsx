@@ -10,7 +10,8 @@
 
 import * as React from 'react'
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Loader2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
 import { AUTO_COLLAPSE_SETTLE_MS, notifyAutoCollapse } from '../MessageList/auto-collapse-signal'
@@ -24,7 +25,9 @@ export interface ExecutionProcessBlockProps {
   isStreaming: boolean
   /** Summary text shown when collapsed (e.g., "运行了3个命令，查看了2个文件"). */
   summary?: string | null
-  /** Optional active detail text shown while streaming (e.g., "Running Bash..."). */
+  /** Optional active detail text shown while streaming (e.g., "Running Bash...").
+   *  T-619（2026-12-09）起**不再当标题文案** —— 它只在 hover 时作 `title` 露出，
+   *  可见的那一行永远是统计。 */
   activeDetail?: string | null
   /**
    * **默认**开合（用户未手动改过时）。缺省值就是 `isStreaming`（流式中展开）。
@@ -62,6 +65,7 @@ export function ExecutionProcessBlock({
   showChromeWhileStreaming = false,
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
+  const { t } = useTranslation('chat')
   const [userToggled, setUserToggled] = useState(false)
   const [userExpanded, setUserExpanded] = useState(false)
 
@@ -129,11 +133,21 @@ export function ExecutionProcessBlock({
 
   if (!collapsible) return null
 
-  // Determine display text: streaming shows activeDetail, done shows summary
-  // 流式态没有 activeDetail 时退一步用统计文案（极简档这个头部是常驻的，不能只剩一个箭头）。
-  const displayText = isStreaming
-    ? (activeDetail ?? summary ?? undefined)
-    : (summary ?? undefined)
+  // T-619（2026-12-09 老大：「极简模式下执行中 折叠块的标题只需要统计就行 不需要显示当前是运行读取文件
+  // 还是shell，主要是这个本身在聊天输入框上方有状态显示的」）：
+  // 执行中这一行**只放统计**。动作（「正在执行 Shell 命令: …」）交给输入框上方那条状态条，
+  // 两处说是重复，而且标题还会把命令截成半句（T-598 的账）。
+  //
+  // 但统计要等第一个工具落地才由 `buildProcessSummary` 算得出来 —— 一轮刚起步那几秒是空的：
+  //   · 不能回落 `activeDetail`：会先闪一句动作文案、半秒后换成统计，**同一行跳一下**，比空着更难看；
+  //   · 也不能什么都不放：极简档这个 header 是常驻的，只剩一个箭头就是 T-579 踩过的坑。
+  // 所以给一个固定占位「执行中」：占位 → 统计是同一语义的延展，切过去不跳。
+  //
+  // 结束态本来就是统计，这里一个字都不改（结束无统计时也不硬塞占位）。
+  const runningPlaceholder = isStreaming
+    ? t('assistantMessage.processRunning', { defaultValue: '执行中' })
+    : undefined
+  const displayText = summary?.trim() ? summary : runningPlaceholder
 
   // T-376（2026-11-17）：流式态与完成态共用同一个 CollapsibleHeightPanel，只让 header 条件渲染。
   //
@@ -155,6 +169,8 @@ export function ExecutionProcessBlock({
         type="button"
         onClick={handleToggle}
         aria-expanded={expanded}
+        // T-619：标题只放统计；完整动作文案退到原生 title（hover 才看得到），不占那一行。
+        title={activeDetail ?? undefined}
         className={cn(
           // 标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
           // 字号比条目小一档（text-xs vs text-sm），颜色再压一层（-foreground/80）。
@@ -165,6 +181,15 @@ export function ExecutionProcessBlock({
           'group flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground/80 transition-colors hover:text-foreground'
         )}
       >
+        {/* T-619：执行中的转圈标记。复用左栏项目行运行态同款 `Loader2` + `animate-spin`
+            （`workspace-sidebar-items.tsx:439-441`）—— 它只是个**状态指示**，不是「点一下重跑」的按钮，
+            所以不挂 onClick（点它跟点标题一样只是收/展）。 */}
+        {isStreaming && (
+          <Loader2
+            className="size-3 shrink-0 animate-spin text-muted-foreground/60 pointer-events-none"
+            aria-hidden="true"
+          />
+        )}
         {displayText && (
           // T-598：极简档这个标题装的是「正在执行 Shell 命令: <整条命令>」，
           // 原来 `shrink-0` 让它整条铺开，箭头被挤到远右端。改成单行省略。

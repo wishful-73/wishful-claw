@@ -3,6 +3,17 @@ export const LEFT_SIDEBAR_MIN_WIDTH = 272
 export const LEFT_SIDEBAR_MAX_WIDTH = 420
 
 export const RIGHT_PANEL_DEFAULT_WIDTH = 384
+/**
+ * 右面板默认宽 = **45% × (视口宽 − 左栏默认宽)**，算完还要过 `clampRightPanelWidth`。
+ *
+ * T-618（2026-12-09 老大拍板）：内置浏览器挂在右面板里，面板多宽页面就多宽；
+ * 原来写死 384 ⇒ 页面按 384px 布局，看电脑网站就是被挤成一条。Android / ZCode 同位置
+ * 都是「窗口可用宽的 45%」（`ZCode/packages/ui/src/app-shell/sidePaneLayout.ts:1-2`），
+ * 这里取 45% 作为同一口径；减掉左栏是因为「可用宽」不含导航栏。
+ *
+ * 数值：默认窗 1440 ⇒ 517，1080p 最大化 1920 ⇒ 733（两档聊天窗都在 600 以上）。
+ */
+export const RIGHT_PANEL_DEFAULT_WIDTH_RATIO = 0.45
 export const RIGHT_PANEL_MIN_WIDTH = 280
 export const RIGHT_PANEL_MAX_WIDTH = Number.POSITIVE_INFINITY
 export const RIGHT_PANEL_MAX_WIDTH_RATIO = 0.8
@@ -49,6 +60,21 @@ export function clampRightPanelWidth(width: number): number {
       : RIGHT_PANEL_MAX_WIDTH
   const maxWidth = Math.min(RIGHT_PANEL_MAX_WIDTH, budgetMax, ratioMax)
   return Math.min(maxWidth, Math.max(RIGHT_PANEL_MIN_WIDTH, width))
+}
+
+/**
+ * 右面板**首次出现时**的宽度（T-618）。
+ *
+ * 只在「从没量过」的场合调 —— 我们的右面板宽度是**纯内存**的（`ui-store.ts` 没有 persist），
+ * 每次启动就是这一次，之后用户拖成多少就是多少，不会被这里盖回去。
+ * 视口不可知（SSR / 自检脚本）时退回写死的 384。
+ */
+export function resolveRightPanelDefaultWidth(): number {
+  if (typeof window === 'undefined' || !(window.innerWidth > 0)) {
+    return RIGHT_PANEL_DEFAULT_WIDTH
+  }
+  const available = window.innerWidth - LEFT_SIDEBAR_DEFAULT_WIDTH
+  return clampRightPanelWidth(Math.round(available * RIGHT_PANEL_DEFAULT_WIDTH_RATIO))
 }
 
 /**

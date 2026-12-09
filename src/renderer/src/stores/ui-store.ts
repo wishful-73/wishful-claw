@@ -8,7 +8,7 @@
 import { create } from 'zustand'
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
-  RIGHT_PANEL_DEFAULT_WIDTH,
+  resolveRightPanelDefaultWidth,
   clampLeftSidebarWidth,
   clampRightPanelWidth,
   resolveChatWidthGuard,
@@ -144,7 +144,9 @@ export const useUIStore = create<UIStore>((set, get) => ({
     set((state: any) =>
       open ? openRightPanelWithGuard(state) : { rightPanelOpen: false }
     ),
-  rightPanelWidth: RIGHT_PANEL_DEFAULT_WIDTH,
+  // T-618：首次宽度 = 45% × (视口 − 左栏)，过 clamp；纯内存（本 store 无 persist），
+  // 所以只在启动这一次生效，用户拖过之后一律以他拖的为准。
+  rightPanelWidth: resolveRightPanelDefaultWidth(),
   setRightPanelWidth: (width: any) =>
     set((state: any) => {
       const nextWidth = clampRightPanelWidth(width)

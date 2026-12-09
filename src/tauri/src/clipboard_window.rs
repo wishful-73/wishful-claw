@@ -515,7 +515,11 @@ fn capture_image(data_dir: &std::path::Path) -> Option<(String, u32, u32)> {
     let digest = sha2::Sha256::digest(&png);
     let name = format!("{}.png", hex_lower(&digest[..16]));
 
-    let images_dir = data_dir.join(IMAGE_DIR_NAME);
+    // 按月分目录（T-597）：`clipboard-images/{yyyy-MM}/{hash}.png`。
+    // 平铺的话 T-597 的按期老化只能扫一整个目录的 mtime，且目录里条目无上限；
+    // 分月之后淘汰可以直接按目录整块删，老条目（平铺的）照样读得出来，不迁移。
+    let month = current_month();
+    let images_dir = data_dir.join(IMAGE_DIR_NAME).join(&month);
     let target = images_dir.join(&name);
     // 已经存在就是同一张图，不用重写。
     if !target.is_file() {
@@ -523,7 +527,18 @@ fn capture_image(data_dir: &std::path::Path) -> Option<(String, u32, u32)> {
         std::fs::write(&target, &png).ok()?;
     }
 
-    Some((name, image.width as u32, image.height as u32))
+    // 条目里存的是相对路径 `2026-12/xxx.png`，渲染层原样透传、壳侧按它解析。
+    Some((
+        format!("{month}/{name}"),
+        image.width as u32,
+        image.height as u32,
+    ))
+}
+
+/// 本地时间的 `yyyy-MM`。与 `image.rs:127` / `screenshots/` 同一口径 ——
+/// 用 UTC 会让本地 8 点以后的图落进「下个月」。
+fn current_month() -> String {
+    chrono::Local::now().format("%Y-%m").to_string()
 }
 
 /// 图片目录名。与 `clipboard.rs` 的 `IMAGES_DIR_NAME` 必须一致。

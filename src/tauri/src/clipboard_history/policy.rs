@@ -73,7 +73,20 @@ pub fn image_fingerprint(file: &str) -> u64 {
 /// 一条 3 天前复制、今天又用过一次的条目，按 `timestamp` 判会算成 3 天前 —— 但它
 /// 今天刚被用过，不该过期。`copy` 时会同时刷新这两个字段，所以对 `copy` 过的条目
 /// 两者一致；只有「复制后又被用过」的分叉才需要 `lastUsed`。
+/// 淘汰（不给淘汰出来的条目）。生产路径一律走 [`prune_collect`]，
+/// 这个包装只给单测与「只关心留下什么」的调用方留着。
+#[cfg(test)]
 pub fn prune(entries: Vec<Entry>, config: &Config, now: i64) -> Vec<Entry> {
+    prune_collect(entries, config, now).0
+}
+
+/// 与 [`prune`] 同一套规则，但**把被淘汰的条目也交出来**（T-597：条目走了，
+/// 盘上那张 png 也得跟着走）。纯函数依旧不碰 IO —— 删文件是 `store.rs` 的活。
+pub fn prune_collect(
+    entries: Vec<Entry>,
+    config: &Config,
+    now: i64,
+) -> (Vec<Entry>, Vec<Entry>) {
     // `maxDays <= 0` 表示不按天数清（主仓 `purgeExpired` 开头就 return）。
     let cutoff = if config.max_days == 0 {
         i64::MIN
@@ -82,16 +95,20 @@ pub fn prune(entries: Vec<Entry>, config: &Config, now: i64) -> Vec<Entry> {
     };
 
     // 第 1 步：过期清理。固定项永不过期 —— 用户明确说"这条留着"。
-    let mut kept: Vec<Entry> = entries
-        .into_iter()
-        .filter(|entry| {
-            if entry.is_pinned() {
-                return true;
-            }
-            let reference = entry.last_used.unwrap_or(entry.timestamp);
-            reference >= cutoff
-        })
-        .collect();
+    let mut removed: Vec<Entry> = Vec::new();
+    let mut kept: Vec<Entry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.is_pinned() {
+            kept.push(entry);
+            continue;
+        }
+        let reference = entry.last_used.unwrap_or(entry.timestamp);
+        if reference >= cutoff {
+            kept.push(entry);
+        } else {
+            removed.push(entry);
+        }
+    }
 
     // 第 2 步：条数上限。列表是**新在前**（渲染层拿到的顺序就是显示顺序），
     // 所以从尾部砍。固定项不占名额也不算被砍的对象。
@@ -104,10 +121,14 @@ pub fn prune(entries: Vec<Entry>, config: &Config, now: i64) -> Vec<Entry> {
             return true;
         }
         seen_non_pinned += 1;
-        seen_non_pinned <= non_pinned_budget
+        let keep = seen_non_pinned <= non_pinned_budget;
+        if !keep {
+            removed.push(entry.clone());
+        }
+        keep
     });
 
-    kept
+    (kept, removed)
 }
 
 /// 把一条文本插到列表头部，并做去重。

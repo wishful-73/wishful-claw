@@ -43,3 +43,15 @@
   `pane:nav-state` 透出。属壳改动，留下一迭代。
 - 证据：`scripts/probes/t410b-pane-loading.js` 的事件时间线；推理链见
   `docs/plans/t3-iter-8/requirements/T-410.md` §11.6。
+
+## t3-iter-22 追加：可见性判定对宿主层遮罩敏感（2026-12-09）
+
+**一条容易踩的陷阱**：shim 判「pane 可见」用的是 `document.elementFromPoint(中心点)`，
+盖在上面的不是它自己就判不可见（`src/tauri/shim/api-shim.js:1418-1427`）→ 发
+`pane:set-visible{false}` → `pane.rs:142-147` 真的 `wv.hide()`。
+
+- 后果：**任何盖在面板上的宿主层遮罩都会把原生子 WebView 灭掉**。右栅拖动时自挂在
+  `fixed inset-0` 的「防误选遮罩」就是这个下场 —— 拖动全程浏览器消失，松手才回来（T-621）。
+- 结论：需要「拖动中禁选 / 换光标」时，用 `document.body` 的 `cursor` + `userSelect`，
+  **不要拿全屏 DOM 遮罩挡**。原生 HWND 本来也挡不住，遮罩唯一实际效果就是把自己判成被盖住。
+- 同类风险点：任何模态层（弹窗、浮层、加载蒙层）若与 pane 区域重叠，都可能触发同一误判。

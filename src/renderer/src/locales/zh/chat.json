@@ -1332,6 +1332,7 @@
     "ranCommandsInline": "执行命令 {{count}} 次",
     "processResponse": "response",
     "processTools": "工具调用",
+    "processRunning": "执行中",
     "thinkingStatus": "正在思考中...",
     "retryingRequest": "请求重试中",
     "retryingRequestDetail": "第 {{attempt}} / {{maxAttempts}} 次重试",

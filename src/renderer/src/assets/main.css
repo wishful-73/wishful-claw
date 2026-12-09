@@ -972,6 +972,65 @@ body[data-we-wallpaper] .right-panel-flat {
   background-color: transparent !important;
 }
 
+/* T-621（2026-12-09 老大：「左侧和右侧面板 的边框连接处都是灰色边框 不好看，之前纯白看着还好，
+   现在有背景图的时候看着很难受」）：T-609 把面板逐层透出来了（aside / 内层容器 / 面板根节点），
+   **唯独边框这一层没跟着走** —— 于是「透的面 + 实色的线」并置，线被衬得格外扎眼。
+
+   两条接缝本来还不是一个浓度：
+   - 左栏 `border-r` 取全局 `--border`（`main.css:85` 浅色 #dedee3）→ **100% 不透明**；
+   - 右栏 `border-border/60`（`RightPanel.tsx:375`）→ **60%**；
+   - 右栏另挂 `shadow-[-18px_0_42px_rgba(0,0,0,.16)]`，黑影压在分界上会把线重新「描」一遍。
+
+   第一版（详见需求单 §8.1 / §8.2）只把接缝淡到 35% 并拉齐、黑影减到 8%（**只减不删**：
+   全删掉右栏会失去「浮在正文之上」的层级感，那是 `RightPanel.tsx:375` 的原意）。
+
+   为什么只改 `border-color` 与 `box-shadow`、**不碰 `border-*-width`**：宽度一变，两侧面板
+   拖动的命中区就跟着变（`right-panel-defs.ts` 那套宽度账按边框内沿算）。 */
+
+/* T-621 定案 3（2026-12-09 14:0x 老大：「在没有背景图时 接缝线还是很显眼」）：
+
+   接缝上其实**叠着两颗 1px 线**（上一版只发现一颗）：
+   - aside 自己的 `border-r`（左栏、吃 `--border` #dedee3）/ `border-l border-border/60`（右栏）；
+   - `PaneResizeHandle` 那根常显线（`bg-border`，T-309 定的「常显才好瞄准」）。
+   两颗差半个像素并排 → 看到的是一条 **2px 的灰边**，比任何正常分隔线都重；右栏还压着
+   16% 黑影。纯白底上一眼就看出来。
+
+   既然拖动抓手已经在自己画线（且壁纸下还归它管 hover 显隐），aside 这根就是**重复的那一根**，
+   所以**无条件**收掉 —— 接缝全档只剩一根 1px。边框宽度一律不动（拖动命中区按边框内沿算）。 */
+aside.sidebar-surface,
+aside.right-panel-surface {
+  border-color: transparent !important;
+}
+
+/* 右栏黑影：壁纸下减到 8%（无壁纸档保持 16%，那是右栏「浮在正文之上」的层级感，
+   `RightPanel.tsx:375` 的原意）。
+
+   为什么透明边框能真的无缝：CSS 背景默认 `background-clip: border-box`，边框区域底下就是
+   元素自己的底色 —— 透明边框透出来的是「面板自己那层」，而不是壁纸原图，所以既没有灰线也
+   不会出现一道比旁边亮一格的 1px 白边。
+
+   门与 T-609 那批保持同两道（`data-wc-wallpaper` + 插件私有 `data-we-wallpaper`）——
+   门口不一致的话，壁纸引擎换一个就又漏。 */
+body[data-wc-wallpaper] aside.right-panel-surface,
+body[data-we-wallpaper] aside.right-panel-surface {
+  box-shadow: -18px 0 42px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 2026-12-09 13:48 老大改口径：「接缝我希望直接没有，只有在 hover 时才能看到效果，
+   并且生效面积可以宽一点，因为我们左右面板是可以拖动改变宽度的」；
+   14:0x 又补一句「在没有背景图时 接缝线还是很显眼」。
+
+   定案 4（2026-12-09 14:0x，「接缝」这一单的最终形）：接缝**不再分壁纸档**，全档静止
+   不可见、hover / 按下才淡入 —— 那三条壁纸门规则从这份文件里删了，全部收到组件里
+   （`PaneResizeHandle.tsx`）。
+
+   参照来自本地开源件 ZCode：抓手自己 `bg-transparent`，线挂在 `after:` 伪元素上默认
+   `opacity-0`，只有 `hover / data-[separator=active] / focus-visible` 才 `opacity-100`
+   （`D:\claw\ZCode\packages\ui\src\app-shell\WorkspaceShellLayout.tsx:1626-1631`；
+   通用抓手 `packages/ui/src/components/ui/resizable.tsx:70-88` 另用 `my-6` + 两端
+   `mask-image` 渐隐做到「不通头」）。结论：静止状态那条线在前端白底上就是最重的
+   一笔，设计成熟的产品都宁愿让它不存在。 */
+
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件
    （`dsh-boot-suite` 的 `dsh-chat-wallpaper`，标记是 `html.dsh-cw-*` + `#dsh-cw-bg`）就漏。

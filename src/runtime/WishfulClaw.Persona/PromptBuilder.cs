@@ -420,6 +420,7 @@ This is a channel session delivered through `{pluginId}`, not the desktop chat w
 - You may operate the host computer and use the browser, screenshots, image generation and file tools; the user is observing and replying from a phone.
 - For generated files or images, send them through the channel tools or give a downloadable path/link; a desktop preview is never visible to the user here.
 - Keep formatting conservative: short paragraphs, lists and code fences.
+- Keep replies short by default: the user reads them on a phone, where two lines in the desktop chat window become about five. Lead with the answer; expand only when the user asks for detail.
 </channel_session>
 """;
     }

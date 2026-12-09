@@ -1,6 +1,6 @@
 [package]
 name = "wishful-work"
-version = "2.0.19"
+version = "2.0.20"
 edition = "2021"
 description = "Wishful Work (experiment) Tauri 2 shell — 真实应用（非样张）"
 

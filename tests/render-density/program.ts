@@ -10,6 +10,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   CHAT_RENDER_DENSITIES,
   DEFAULT_CHAT_RENDER_DENSITY,
@@ -22,7 +24,6 @@ import {
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
   deriveProcessBlockCap,
-  deriveMessageCap,
   deriveCapMaxHeight,
   deriveToolRunCap,
   getDensityPolicy,
@@ -306,37 +307,30 @@ test('过程折叠块限高：极简档执行中 28vh/封/150 底线，其余档
   }
 })
 
-test('执行态只封纯文字回复；有过程块则不封（三档一致），transcript 从不封', () => {
-  // 12-07 09:19 老大「高度感觉还是太高了」：60 → 40（这个字面量没变）。
+test('执行中消息层不允许再有任何盒子（T-622，老大 12-09 14:40）', () => {
+  // 老大：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」。
+  // 执行中的滚动只有两处：极简档的内容盒、聊天窗自己。消息这一层不允许再加网罩。
   //
-  // T-605：极简档执行中闸门揣到过程块内容盒里了，外层就不能再封 ——
-  // 盒里套盒是双滚动条。
-  // T-622（2026-12-09 14:12）：紧凑 / 详情执行中也不封 —— 过程直接摊在聊天窗里，
-  // 聊天窗本身就是定高滚动容器。之前那层 40vh 是 T-605 搬闸门时没拆干净的遗留。
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(
-      deriveMessageCap({ isStreaming: true, hasProcessContent: true }),
-      { maxVh: 40, capped: false },
-      `${density}：有过程块就不封（极简在内容盒滚，紧凑/详情在聊天窗滚）`
-    )
-  }
-  // 纯文字回复没有折叠块可装，闸门无处可搬 —— 三档都得封，否则长回答一屏拉到天亮。
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(
-      deriveMessageCap({ isStreaming: true, hasProcessContent: false }),
-      { maxVh: 40, capped: true },
-      `${density}：纯文字回复仍封`
-    )
-  }
-  assert.deepEqual(deriveMessageCap({ isStreaming: true }), { maxVh: 40, capped: true })
-  assert.deepEqual(deriveMessageCap({ isStreaming: false, hasProcessContent: true }), {
-    maxVh: 40,
-    capped: false
-  })
-  assert.deepEqual(deriveMessageCap({ isStreaming: true, hasProcessContent: true, transcript: true }), {
-    maxVh: 40,
-    capped: false
-  })
+  // 这条是源码级断言：那块壳（`CappedMessageShell`）与派生函数（`deriveMessageCap`）
+  // 已整份删除，谁再加回来就必须同时改掉这个测试 —— 逼他先想清楚为什么。
+  // 不能用 `import.meta.url`：esbuild 打成 CJS 后它是空的（T-587 踩过）。
+  // 产物落在 tests/render-density/out/program.cjs，从 out 往上三层是仓库根。
+  const repoRoot = join(__dirname, '..', '..', '..')
+  const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf8')
+
+  const renderer = read('src/renderer/src/components/chat/AssistantMessage/content-renderer.tsx')
+  assert.equal(
+    /CappedMessageShell|deriveMessageCap/.test(renderer),
+    false,
+    'content-renderer 不得再引用消息层封顶壳 / 派生函数'
+  )
+
+  const density = read('src/renderer/src/components/chat/render-density.ts')
+  assert.equal(
+    /export function deriveMessageCap/.test(density),
+    false,
+    'render-density 不得再导出 deriveMessageCap'
+  )
 })
 
 test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {

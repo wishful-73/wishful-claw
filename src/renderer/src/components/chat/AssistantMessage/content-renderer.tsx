@@ -21,7 +21,6 @@ import {
 } from '../execution-outline'
 import {
   deriveCapMaxHeight,
-  deriveMessageCap,
   deriveProcessBlockCap,
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
@@ -145,51 +144,6 @@ function ToolRunContentPanel({
         {children}
       </div>
     </CollapsibleHeightPanel>
-  )
-}
-
-/**
- * 执行中「整条 assistant 消息」的外壳（T-579）。
- *
- * 它同时干三件事，三件都不能少：
- * 1. 执行中封顶（`maxHeight`），这是进程流水**唯一**的滚动条；
- * 2. 盒内跟底 —— 不跟的话滚动条永远停在顶部，用户看到的是开头那几条历史内容，
- *    看起来就像「不出新内容」（老大 2026-12-07 09:19）；
- * 3. 给内部折叠块 header 提供 sticky 参照（header 必须留在这个滚动容器里才能 sticky）。
- *
- * 判据跟 `ToolRunContentPanel` / `ExecutionProcessBlock` 一致：用户自己上翻就让位，
- * 滚回底部（或新一轮执行开始）重新跟随。
- */
-function CappedMessageShell({
-  capped,
-  maxVh,
-  follow,
-  className,
-  children
-}: {
-  capped: boolean
-  maxVh: number
-  /** 是否开启跟底（只在执行中开）。 */
-  follow: boolean
-  className: string
-  children: React.ReactNode
-}): React.JSX.Element {
-  // T-611：同 `ExecutionProcessBlock` —— 靠几何而非 `children` 引用变化触发。
-  const stick = capped && follow
-  const { ref: shellRef, onScroll } = useStickToBottom<HTMLDivElement>({
-    enabled: stick,
-    restart: stick
-  })
-
-  return (
-    <div
-      ref={shellRef}
-      onScroll={capped ? onScroll : undefined}
-      className={capped ? `${className} overflow-y-auto` : className}
-      style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
-    >
-      {children}
-    </div>
   )
 }
 
@@ -652,31 +606,19 @@ export function ContentRenderer({
   }
 
   // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进过程块内容盒，
-  // 闸门也随之搬进盒内 —— 外面的整条消息不再重复封（否则盒里套盒）。
-  // T-622（2026-12-09）：紧凑 / 详情执行中不再封整条消息 —— 过程直接摊在聊天窗里，
-  // 聊天窗本来就是定高滚动容器。之前那层 40vh 是 T-605 搬闸门时没拆干净的遗留。
+  // 闸门也随之搬进盒内 —— 外面的整条消息不重复封。
+  // T-622（2026-12-09）：整条消息封顶**全部拆除**（老大 14:40「这个封它做什么？我们一直只是想处理极简模式」）。
+  // 执行中的滚动只有两处：极简档的内容盒、其余情况都交给聊天窗（它本来就是定高滚动容器）。
   const processBlockCap = deriveProcessBlockCap(renderDensity, !!isStreaming)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
   const outputInsideProcessBlock =
     !!isStreaming && renderDensity === 'text' && hasProcessContent && renderMode !== 'transcript'
 
-  const messageCap = deriveMessageCap({
-    isStreaming: !!isStreaming,
-    transcript: renderMode === 'transcript',
-    // 「有没有过程块」而不是「是不是极简档」：判据在 deriveMessageCap 里一处写完，
-    // 调用点不再自己拼豁免条件（T-622 之前正是漏传豁免导致紧凑/详情静默沿用旧封顶）。
-    hasProcessContent
-  })
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
   return (
-    <CappedMessageShell
-      capped={messageCap.capped}
-      maxVh={messageCap.maxVh}
-      follow={messageCap.capped && !!isStreaming}
-      className="space-y-2"
-    >
+    <div className="space-y-2">
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
           <div className="space-y-2">
@@ -738,6 +680,6 @@ export function ContentRenderer({
           />
         </div>
       )}
-    </CappedMessageShell>
+    </div>
   )
 }

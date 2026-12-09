@@ -173,37 +173,21 @@ function renderDensityToOutputInside(source: string): boolean {
   return /renderDensity === 'text'/.test(slice) && /hasProcessContent/.test(slice)
 }
 
-// ── 4. 滚动容器不许为这个间隔加 padding-top ──────────────────────
-function cappedShell(source: string): string {
-  const start = source.indexOf('function CappedMessageShell')
-  assert.ok(start >= 0, '找不到 CappedMessageShell —— 滚动容器已改名？')
-  // 按区间取：从函数定义到下一个 export 之前。不能用大括号配对 ——
-  // 函数的第一个 `{` 是参数解构，配对到那里就停了。
-  const end = source.indexOf('export function ContentRenderer', start)
-  check(end > start, '无法确定 CappedMessageShell 的结尾')
-  return source.slice(start, end)
-}
-
-const shellBody = cappedShell(shell)
+// ── 4. 消息层不许再有任何盒子（T-622，2026-12-09 14:40）────────
+// 老大：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」。
+// 执行中的滚动只有两处：极简档的过程块内容盒、聊天窗自己。
+// 原来这一节验的是 `CappedMessageShell` 不许加 padding —— 壳已整份删除，
+// 改为验「壳真的不在了」，防止以后谁又把它加回来。
 check(
-  !/pt-\[\d+px\]/.test(shellBody),
-  'CappedMessageShell 不许有 pt-[..px] —— 那是滚动内容上的 padding，会跟着滚走，形成不了可见间隔'
+  !/CappedMessageShell/.test(shell),
+  'T-622：消息层封顶壳已整份删除，不许再加回来（执行中的滚动只交给内容盒 / 聊天窗）'
 )
 check(
-  !/paddingTop/.test(shellBody),
-  'CappedMessageShell 不许内联 paddingTop —— 同上，滚动内容上的留白滚起来就没了'
+  !/deriveMessageCap/.test(shell),
+  'T-622：`deriveMessageCap` 已删除，content-renderer 不许再引用'
 )
 
-// ── 5. 功能侧不许被顺手改掉（T-579 的判据）──────────────────────
-check(
-  /maxHeight:\s*deriveCapMaxHeight/.test(shellBody),
-  'T-579 的封顶必须仍在（maxHeight: deriveCapMaxHeight）'
-)
-// T-611：跟底从壳内联 effect 换到 `useStickToBottom` —— 但「跟到底」这件事本身不能被弄丢。
-check(
-  /useStickToBottom/.test(shellBody),
-  'T-579 / T-611：CappedMessageShell 的跟底必须仍在（现在走 useStickToBottom）'
-)
+// ── 5. 功能侧不许被顺手改掉（T-579 / T-611 的判据）─────────────────
 check(
   /el\.scrollTop = target/.test(stickHook),
   'T-579 的贴底必须仍在：hook 里必须真的写 scrollTop（目标由 resolveStickTarget 给出）'

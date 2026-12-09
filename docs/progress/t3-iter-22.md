@@ -112,10 +112,28 @@
 
 **与设计稿的一处差异**：原计划给 `deriveMessageCap` 加 `density` 入参，实际**没加** —— 三档在这个函数里判据完全一致（有过程块就不封），档位差异全在 `deriveProcessBlockCap` 与 `outputInsideProcessBlock`。加一个永不生效的参数只会误导后人（同 T-605 §七第 6 行删 `stickyHeader` 的理由）。
 
-| 门禁 | 结果 |
-|---|---|
+| 门禁 | `npm run test:render-density` | ✅ 27 |
+|---|---|---|
 | `npm run test:render-density` | ✅ 27 |
 | `npm run test:collapsible-header-gap` | ✅ 22 |
 | `npm run typecheck` | ✅ node / web / test |
 | 真机 | ✅ 老大 14:37「可以 这次对了」—— 紧凑 / 详情 / 极简三档 + 纯文字兜底全过 |
+
+### 4.2 定案二（14:40）：消息层封顶整份删除
+
+老大：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」→ 连「纯文字仍封 40vh」那个兜底也不留。
+
+| 文件 | 改动 |
+|---|---|
+| `render-density.ts` | 删除 `deriveMessageCap`，原位留「为何不许加回来」说明 |
+| `content-renderer.tsx` | 删除 `CappedMessageShell`，消息外层退回 `<div className="space-y-2">` |
+| `tests/render-density` | 换成源码级守卫：两处不得再出现壳 / 派生函数 |
+| `tests/collapsible-header-gap` | 壳已不存在，四条壳断言→两条「壳真的不在了」 |
+| `layout/RightPanel.tsx` | 补 500 行标记（T-621 留下的超行，让 `ci:checks` 红了，与 T-622 无关） |
+
+| 门禁（重跑） | 结果 |
+|---|---|
+| `test:render-density` / `test:collapsible-header-gap` | ✅ 27 / ✅ 19 |
+| `typecheck` 三道 | ✅ |
+| `ci:checks` | ✅ **144/144** |
 

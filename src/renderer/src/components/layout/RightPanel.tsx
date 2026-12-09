@@ -1,3 +1,7 @@
+// 超标待拆分（2026-12-09，行数以实际为准）：本文件目前是「壳结构 + 拖拽/宽度 + 标签头 + 面板分发」四件事挤在一起。
+// 拆法：把 `startResize` / 宽度 clamp / 拖拽期 body 光标那套抽成 `useRightPanelResize.ts`；
+// 标签头与 +／… 菜单抽成 `RightPanelTabBar.tsx`；`tab id → 面板组件` 的映射抽成 `right-panel-content.tsx`。
+// 现在不做：T-621 刚在同一块区域连改七轮（抓手裁剪层 / 拖拽期浏览器隐藏），趁热拆容易把刚稳定的结构再弄坏。
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useTranslation } from 'react-i18next'

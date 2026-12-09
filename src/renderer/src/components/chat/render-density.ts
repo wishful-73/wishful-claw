@@ -213,41 +213,21 @@ export function deriveProcessBlockCap(
   return { maxVh: 60, capWhileStreaming: false, minPx: 0 }
 }
 
-/**
- * 执行态整条消息的限高。
+/*
+ * 曾经的 `deriveMessageCap`（执行中把整条 assistant 消息封 40vh）已整份删除 —— T-622，2026-12-09 14:40。
  *
- * 只对**纯文字回复**生效：一轮里没有过程块（工具 / 思考）时，长回答不能一屏拉到天亮。
+ * 老大原话：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」。
  *
- * T-622（2026-12-09）定案：
+ * 现在执行中的滚动只有两处，没有第三处：
+ * - **极简档**：过程 + 正文同进 `ExecutionProcessBlock` 的内容盒，盒内滚（T-605）；
+ * - **其余一切**（紧凑 / 详情 / 纯文字回复 / 结束后的正文）：聊天窗自己滚。
+ *   聊天窗本就是定高滚动容器，内容再长也只是滚动变长，不需要在消息上再套一层盒子。
  *
- * - **极简档 + 有过程块**：盒内已是唯一滚动条（T-605 把闸门搬进 `ExecutionProcessBlock`），
- *   外层再封就是盒里套盒，所以不封。
- * - **紧凑 / 详情 + 有过程块**：执行中过程直接摊在聊天窗里，滚就靠聊天窗 ——
- *   聊天窗本身是定高滚动容器（`flex-1` + `overflow-y: auto`），内容再长也只是滚动变长，
- *   不会把窗口撑高。这两档那层 40vh 是 `72d7bf4` 的遗留，T-605 搬闸门时没拆，本条拆掉。
- * - **纯文字回复（无过程块）**：三档都仍封 —— 旧行为，不许丢。
- *
- * transcript（历史无壳视图）从不封。
- *
- * 为何入参只有「有没有过程块」而没有档位：三档在这里的判据完全一致（有过程块就不封），
- * 差异全在 `deriveProcessBlockCap`（盒高）与 `outputInsideProcessBlock`（正文往哪儿放）。
- * 加一个永不生效的 `density` 参数只会误导后人 —— T-605 §七第 6 行就是拿这个理由删 `stickyHeader` 的。
+ * 历史教训留这儿，免得以后又加回来：
+ * - T-579 的 40vh 是为了治「执行中的过程流水占满一屏」，但它连纯文字回复一起封了，
+ *   还导致「执行结束 → 盒子解除 → 消息高度一跳」。根治走的是极简档内容盒（T-605），
+ *   不是继续在消息层加盒子。
  */
-export function deriveMessageCap(params: {
-  isStreaming: boolean
-  transcript?: boolean
-  /**
-   * 这一轮有没有过程块（工具调用 / 思考 / 子 agent）。
-   *
-   * 有 → 不封：过程要么在极简档的内容盒里滚、要么在紧凑 / 详情档的聊天窗里滚。
-   * 无（纯文字回复）→ 仍封：没有折叠块可装，长回答需要自己一个滚动条。
-   */
-  hasProcessContent?: boolean
-}): { maxVh: number; capped: boolean } {
-  if (params.transcript || !params.isStreaming) return { maxVh: 40, capped: false }
-  if (params.hasProcessContent) return { maxVh: 40, capped: false }
-  return { maxVh: 40, capped: true }
-}
 
 /**
  * 封顶高度的 CSS 表达式。

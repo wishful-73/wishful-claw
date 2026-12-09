@@ -1017,26 +1017,19 @@ body[data-we-wallpaper] aside.right-panel-surface {
 }
 
 /* 2026-12-09 13:48 老大改口径：「接缝我希望直接没有，只有在 hover 时才能看到效果，
-   并且生效面积可以宽一点，因为我们左右面板是可以拖动改变宽度的」。
-   所以壁纸下：
-   1. 常显 1px 线收成透明（`PaneResizeHandle` 里那颗 `.pane-resize-line`）—— 平时根本
-      看不到接缝，壁纸是完整的；
-   2. hover 才浮出 1px 主题色线，同时命中区（现为 16px，`PaneResizeHandle.tsx:36`）
-      铺一层极淡主题色 —— 把「这 16px 能拖」这件事直接画出来，不用靠摸。 */
-body[data-wc-wallpaper] .pane-resize-line,
-body[data-we-wallpaper] .pane-resize-line {
-  background-color: transparent !important;
-}
+   并且生效面积可以宽一点，因为我们左右面板是可以拖动改变宽度的」；
+   14:0x 又补一句「在没有背景图时 接缝线还是很显眼」。
 
-body[data-wc-wallpaper] .pane-resize-handle:hover,
-body[data-we-wallpaper] .pane-resize-handle:hover {
-  background-color: color-mix(in srgb, var(--primary) 7%, transparent);
-}
+   定案 4（2026-12-09 14:0x，「接缝」这一单的最终形）：接缝**不再分壁纸档**，全档静止
+   不可见、hover / 按下才淡入 —— 那三条壁纸门规则从这份文件里删了，全部收到组件里
+   （`PaneResizeHandle.tsx`）。
 
-body[data-wc-wallpaper] .pane-resize-handle:hover .pane-resize-line,
-body[data-we-wallpaper] .pane-resize-handle:hover .pane-resize-line {
-  background-color: color-mix(in srgb, var(--primary) 45%, transparent) !important;
-}
+   参照来自本地开源件 ZCode：抓手自己 `bg-transparent`，线挂在 `after:` 伪元素上默认
+   `opacity-0`，只有 `hover / data-[separator=active] / focus-visible` 才 `opacity-100`
+   （`D:\claw\ZCode\packages\ui\src\app-shell\WorkspaceShellLayout.tsx:1626-1631`；
+   通用抓手 `packages/ui/src/components/ui/resizable.tsx:70-88` 另用 `my-6` + 两端
+   `mask-image` 渐隐做到「不通头」）。结论：静止状态那条线在前端白底上就是最重的
+   一笔，设计成熟的产品都宁愿让它不存在。 */
 
 /* T-500：顶栏不再挂 `bg-background/90`，改挂 `.titlebar-surface` —— 直接读 dsh token。
    原来那条让开规则只认壁纸引擎的 `body[data-we-wallpaper]`，换成另一个聊天背景插件

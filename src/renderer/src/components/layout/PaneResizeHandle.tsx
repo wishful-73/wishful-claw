@@ -10,10 +10,17 @@ import { cn } from '@renderer/lib/utils'
 //    （2026-12-09 T-621：12 → 16。老大：「生效面积可以宽一点，因为我们左右面板是可以
 //    拖动改变宽度的」—— 面板宽度是整个拖手拖出来的，命中区给宽一点才不致于每次都得
 //    瞄半天；再宽就会抢面板内侧 10px+ 的点击，到此为止。）
-// 2. 视觉线默认常显 1px，不带 hover 才出现的闪烁 —— 有参照物才好瞄准。
-//    但**壁纸在场时例外**：常显线由 `main.css` 的壁纸门收成透明，只在 hover 浮现
-//    （T-621 老大：「接缝我希望直接没有，只有在hover时才能看到效果」）。
-// 3. hover / active 只加粗不加宽（用背景色和内侧高光），避免命中区随状态跳动。
+// 2. 静止时接缝**不存在** —— 线 `opacity-0`，只有 hover（或拖动按下）才淡入。
+//    这一条是 T-621 定案 4 推翻 T-309「常显才好瞄准」的结果：老大原话「接缝我希望
+//    直接没有，只有在 hover 时才看得到」「没有背景图时 接缝线还是很显眼」。命中区已经
+//    宽到 16px，瞄准不靠那根线；线反而成了白底上最重的一笔。
+//    同款模型可参照 ZCode：抓手本身 `bg-transparent`，线挂在 `after:` 伪元素上默认
+//    `opacity-0`，`hover / active / 拖动中` 才 `opacity-100`
+//    （`D:\claw\ZCode\packages\ui\src\app-shell\WorkspaceShellLayout.tsx:1626-1631`、
+//    通用抓手 `packages/ui/src/components/ui/resizable.tsx:70-88`）。
+// 3. hover / active 只加色不加宽 —— 线两端各留 8px（`inset-y-2`）、命中区铺一层
+//    `--primary` 7% 的淡色带。ZCode 那边是靠 `my-6` + 两端 mask 渐隐做到「不通头」；
+//    我们的接缝是满高分隔线，用上下留白就够了，不必上 mask。
 //
 // 尺寸口径：`orientation` 指分隔条自身的走向，不是拖拽方向的直觉。
 // 竖向分隔（col-resize）用 `orientation="vertical"`。
@@ -49,18 +56,24 @@ export function PaneResizeHandle({
       )
 
   return (
-    // `pane-resize-handle` / `pane-resize-line` 这两个钩子是给 `main.css` 的壁纸门用的
-    // （T-621）：壁纸在场时常显线透明、hover 才浮现。拆开挂是因为 CSS 里要能分别命中
-    // 命中区和那根线，不用把壁纸状态往组件里传（HTML 上的 `body[data-wc-wallpaper]` 就够）。
+    // `pane-resize-handle` / `pane-resize-line` 两个钩子留着给 `main.css` 或测试命中
+    // （T-621 起「静止不可见」已经全部在组件层做掉，CSS 那边不再分壁纸档）。
     <div
       onMouseDown={onMouseDown}
-      className={cn(hitArea, zIndex, 'group pane-resize-handle', className)}
+      className={cn(
+        hitArea,
+        zIndex,
+        'group pane-resize-handle transition-colors hover:bg-primary/[0.07] active:bg-primary/[0.07]',
+        className
+      )}
     >
-      {/* 常显 1px 线，hover 时染成主题色并加 2px 内侧光晕 */}
+      {/* 1px 线：静止全透明，hover / 按下才淡入；两端各留 8px，不做通头硬线 */}
       <div
         className={cn(
-          'pane-resize-line absolute bg-border transition-colors group-hover:bg-primary/40',
-          isVertical ? 'inset-y-0 left-1/2 w-px -translate-x-1/2' : 'inset-x-0 top-1/2 h-px -translate-y-1/2'
+          'pane-resize-line pointer-events-none absolute bg-primary/45 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-active:opacity-100',
+          isVertical
+            ? 'inset-y-2 left-1/2 w-px -translate-x-1/2'
+            : 'inset-x-2 top-1/2 h-px -translate-y-1/2'
         )}
       />
     </div>

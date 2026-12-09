@@ -368,118 +368,125 @@ export function RightPanel(): React.JSX.Element {
   return (
     <div
       data-tour="right-panel"
-      className="relative z-40 h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out"
+      className="relative z-40 h-full shrink-0 transition-[width] duration-300 ease-out"
       style={{ width: rightPanelOpen ? targetPanelWidth : 0 }}
     >
-      <aside
-        className={cn(
-          'relative flex h-full w-full flex-col border-l border-border/60 bg-background right-panel-surface shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
-          rightPanelOpen
-            ? 'translate-x-0 opacity-100'
-            : 'pointer-events-none translate-x-full opacity-0'
-        )}
-      >
-        {rightPanelOpen ? (
-          <>
-            <RightPanelHeader
-              tabs={tabs}
-              activeTabId={activePluginSpec !== null ? `plugin:${activePluginSpec.kind}` : activeTab?.id ?? ''}
-              browserEnabled={browserPluginEnabled}
-              onSelectTab={selectTab}
-              onCloseTab={closeTab}
-              onCloseOtherTabs={closeOtherRightPanelTabs}
-              onCloseAllTabs={() => {
-                setPluginTabKind(null)
-                closeAllRightPanelTabs()
-              }}
-              onAddActivity={ensureActivityTab}
-              onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
-              onOpenFile={() => ensureFilesTab(panelSessionId)}
-              onClosePanel={() => setRightPanelOpen(false)}
-              t={t}
-            />
+      {/* T-621 定案 5：裁剪层从外层挪到这里 —— 外层不裁剪，抓手（-translate-x-1/2，
+          一半要伸进聊天区）才不会被裁成 8px；aside 的滑出动画仍然被这层夹住。 */}
+      <div className="h-full w-full overflow-hidden">
+        <aside
+          className={cn(
+            'relative flex h-full w-full flex-col border-l border-border/60 bg-background right-panel-surface shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
+            rightPanelOpen
+              ? 'translate-x-0 opacity-100'
+              : 'pointer-events-none translate-x-full opacity-0'
+          )}
+        >
+          {rightPanelOpen ? (
+            <>
+              <RightPanelHeader
+                tabs={tabs}
+                activeTabId={activePluginSpec !== null ? `plugin:${activePluginSpec.kind}` : activeTab?.id ?? ''}
+                browserEnabled={browserPluginEnabled}
+                onSelectTab={selectTab}
+                onCloseTab={closeTab}
+                onCloseOtherTabs={closeOtherRightPanelTabs}
+                onCloseAllTabs={() => {
+                  setPluginTabKind(null)
+                  closeAllRightPanelTabs()
+                }}
+                onAddActivity={ensureActivityTab}
+                onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
+                onOpenFile={() => ensureFilesTab(panelSessionId)}
+                onClosePanel={() => setRightPanelOpen(false)}
+                t={t}
+              />
 
-            <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-flat">
-              <AnimatePresence mode="wait">
-                {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
-                  <motion.div
-                    key={activeTab?.id ?? 'empty'}
-                    className="absolute inset-0 min-h-0"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -6 }}
-                    transition={{ duration: 0.16, ease: 'easeOut' }}
-                  >
-                    {renderActivePanel(activeTab)}
-                  </motion.div>
-                ) : null}
-              </AnimatePresence>
+              <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-flat">
+                <AnimatePresence mode="wait">
+                  {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
+                    <motion.div
+                      key={activeTab?.id ?? 'empty'}
+                      className="absolute inset-0 min-h-0"
+                      initial={{ opacity: 0, x: 10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -6 }}
+                      transition={{ duration: 0.16, ease: 'easeOut' }}
+                    >
+                      {renderActivePanel(activeTab)}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+
+            </>
+          ) : null}
+
+          {/* Persistent browser layer: only pool members are mounted (S-260, cap 2).
+              A hidden member stays in the DOM (webview connected) but non-interactive
+              and transparent, so agent tools keep working after the panel closes. */}
+          {keepAliveScopeIds.map((scopeId) => {
+            const entry = browserKeepAliveBySession?.[scopeId]
+            const sessionId = scopeId === GLOBAL_TAB_SCOPE_ID ? null : scopeId
+            const visible = browserVisible && scopeId === panelScopeId
+            return (
+              <div
+                key={scopeId}
+                className={cn(
+                  'absolute inset-x-0 bottom-0 top-10',
+                  visible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
+                )}
+              >
+                <BrowserPanel sessionId={sessionId} projectId={entry?.projectId ?? null} />
+              </div>
+            )
+          })}
+
+          {/* 名额没拿到时不许留一片空白 —— 用户看不出来是「满了」还是「坏了」。 */}
+          {browserScopeBlocked ? (
+            <div className="absolute inset-x-0 bottom-0 top-10 z-10 flex items-center justify-center p-6">
+              <div className="max-w-sm space-y-3 rounded-lg border border-border bg-card p-4 text-center">
+                <p className="text-sm font-medium">{t('rightPanel.browserPoolFull.title')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('rightPanel.browserPoolFull.description')}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    ensureBrowserKeepAlive(panelSessionId, {
+                      explicit: true,
+                      projectId: activeProjectId
+                    })
+                  }
+                >
+                  {t('rightPanel.browserPoolFull.action')}
+                </Button>
+              </div>
             </div>
+          ) : null}
 
-            <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />
-          </>
-        ) : null}
-
-        {/* Persistent browser layer: only pool members are mounted (S-260, cap 2).
-            A hidden member stays in the DOM (webview connected) but non-interactive
-            and transparent, so agent tools keep working after the panel closes. */}
-        {keepAliveScopeIds.map((scopeId) => {
-          const entry = browserKeepAliveBySession?.[scopeId]
-          const sessionId = scopeId === GLOBAL_TAB_SCOPE_ID ? null : scopeId
-          const visible = browserVisible && scopeId === panelScopeId
-          return (
+          {/* Persistent files layer: mounted whenever a files tab exists so the
+              file tree state (expanded folders, scroll position) survives tab
+              switches. When hidden it stays in the DOM but non-interactive. */}
+          {hasFilesTab ? (
             <div
-              key={scopeId}
               className={cn(
                 'absolute inset-x-0 bottom-0 top-10',
-                visible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
+                filesVisible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
               )}
             >
-              <BrowserPanel sessionId={sessionId} projectId={entry?.projectId ?? null} />
+              <AgentFilesPanel sessionId={panelSessionId} />
             </div>
-          )
-        })}
-
-        {/* 名额没拿到时不许留一片空白 —— 用户看不出来是「满了」还是「坏了」。 */}
-        {browserScopeBlocked ? (
-          <div className="absolute inset-x-0 bottom-0 top-10 z-10 flex items-center justify-center p-6">
-            <div className="max-w-sm space-y-3 rounded-lg border border-border bg-card p-4 text-center">
-              <p className="text-sm font-medium">{t('rightPanel.browserPoolFull.title')}</p>
-              <p className="text-xs text-muted-foreground">
-                {t('rightPanel.browserPoolFull.description')}
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  ensureBrowserKeepAlive(panelSessionId, {
-                    explicit: true,
-                    projectId: activeProjectId
-                  })
-                }
-              >
-                {t('rightPanel.browserPoolFull.action')}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Persistent files layer: mounted whenever a files tab exists so the
-            file tree state (expanded folders, scroll position) survives tab
-            switches. When hidden it stays in the DOM but non-interactive. */}
-        {hasFilesTab ? (
-          <div
-            className={cn(
-              'absolute inset-x-0 bottom-0 top-10',
-              filesVisible ? 'z-10 opacity-100' : 'pointer-events-none -z-10 opacity-0'
-            )}
-          >
-            <AgentFilesPanel sessionId={panelSessionId} />
-          </div>
-        ) : null}
-      </aside>
+          ) : null}
+        </aside>
+      </div>
 
       {isDragging && <div className="fixed inset-0 z-[100] cursor-col-resize" />}
+
+      {rightPanelOpen ? (
+        <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />
+      ) : null}
     </div>
   )
 }

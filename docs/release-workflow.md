@@ -13,7 +13,8 @@
 > | 安装器签名 | Authenticode（安装包本身），与更新清单无关 |
 > | 版本序列 | `2.0.{N}` / tag `v2.0.{N}` / 迭代代际 `v4` |
 >
-> 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
+> 发布链六件套齐备：`build-tauri.mjs`、`deploy.mjs`、`deploy/installer.mjs`、`lib/latest-manifest.mjs`、
+> `updater/manifest.rs`、`lib/blockmap.mjs`。本机 `--bundle` 出包已经验过，`deploy` 已于 2026-12-08 重建并入仓（见下）。
 >
 > **2026-12-01 补记**：`scripts/deploy.mjs` 当时**不在仓库里**（全盘搜不到，git 历史里也从无提交记录）。
 > 2.0.11 首次上线是手工 `scp` 到 `/tmp` 再 `sudo mv` 进 `/data/downloads/wishfulclaw/` 完成的，
@@ -43,7 +44,7 @@
 
 - Agent **不得自行判定**迭代完成，也**不得提前催**收尾
 - 收尾时把本迭代各需求 / 各 Plan 的 VERDICT 汇总给用户，由他裁定
-- **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开新迭代，不需要关心旧分支
+- **收尾完成后当前会话结束**：下个会话继续在 `sync` 上同步上游最新版本（见第八节）
 
 ## 二、版本规则
 

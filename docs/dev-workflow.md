@@ -9,13 +9,20 @@
 
 ### 分支策略
 
+**本仓不产功能，所以没有迭代开发分支。**
+
 | 分支 | 用途 | 规则 |
 |------|------|------|
-| `main` | 稳定主线 | 只接受 merge，禁止直接 push commit |
-| `dev/iter-{N}` | 迭代开发分支 | 每个迭代开一条，从 main 切出 |
-| `dev/iter-{N}/plan-{NNN}` | 计划分支（可选） | 复杂计划单独开分支，从 dev/iter-{N} 切出 |
+| `sync` | 同步合并与冲突解决 | 带上游全部历史，**绝不推送** |
+| `main` | 公开仓，用户看到的那份 | 由 `sync:publish` 整棵生成，父提交只有 `main` 自己 |
 
-> 单人项目分支不需要太重。简单迭代直接在 `dev/iter-{N}` 上提交；迭代内拆了多个 plan 且怕互相干扰时才开 plan 分支。
+> 功能、架构、插件化全在上游长；本仓只做「同步下来 → 合规裁剪 → 品牌归一 → 发版」。
+> 曾经的 `dev/iter-{N}`（中文迭代时代）与 `dev/v4-iter-{M}` 都是壳换代前的模型，
+> 2.0 起作废 —— 往 `main` 上手工 merge 会把上游历史拖进公开仓。
+> 完整链路见 [upstream-sync.md](upstream-sync.md)，发版见 [release-workflow.md](release-workflow.md)。
+
+**本仓的提交该落在哪**：`sync`。落到 `main` 上的提交会在下一次 `sync:publish` 时被
+`sync` 的树整体覆盖（2026-12-07 踩过：五个提交落在 `main`，事后手工补回）。
 
 ### 提交节奏
 
@@ -42,7 +49,7 @@
     ↓
 审查态 + 验证态 → 问题攒齐 → commit: "fix(迭代N): 审查与验证修复调整"
     ↓
-用户确认 PASS → 打 tag → 合并 dev/iter-{N} → main → push main + tags
+用户确认 PASS → 打 tag → sync:publish 搬树到 main → push main + 点名推该 tag
 ```
 
 > 一个需求的提交要能独立编译通过、能看出这个需求做了什么。提交简述按需求写（`feat(usage): 模型请求日志与统计面板`），不按步骤写。
@@ -85,9 +92,9 @@
 ```
 
 - **迭代内一律不 push**：提交是纯本地动作，整个迭代从开工到收尾之间**可以一次都不推送**（老大 2026-09-20 口径：提交和推送是两回事）
-- **只在迭代收尾 push**：老大确认收尾、合并 `main` + 打 tag 时，一次性 `push main + tags`
-- 规划/审查/验证文档：并入所属需求的提交，随迭代收尾一起 push，不单独提交不单独 push
-- dev 迭代分支**不必推**（内容已随 merge 进 main）；`main` 只接受 merge，禁止直接 push commit
+- **只在收尾 push**：老大确认收尾、`sync:publish` 搬树到 `main` + 打 tag 时，一次性推 `main` 并**点名推当次那个 tag**
+- 规划/审查/验证文档：并入所属需求的提交，随收尾一起 push，不单独提交不单独 push
+- `sync` 分支**绝不推**（它带上游全部历史，推上去等于公开私有仓）
 - push 失败（网络超时、连接重置等）：记录"待推送"，继续干活，不阻塞、不提问
 - **直连优先，一次不通立即转代理**：直连失败会硬等 20s+，不要反复重试直连
 
@@ -459,9 +466,10 @@ tests/WishfulClaw.GoalRegressionTests/bin/Debug/net11.0/WishfulClaw.GoalRegressi
 
 **Git 操作**：
 ```bash
-# 新迭代：从 main 切开发分支
-git checkout main
-git checkout -b dev/iter-{N}
+# 本仓不产功能，没有「新迭代开分支」这回事。
+# 日常就是：在 sync 上同步 → 裁剪 → 发布（见 upstream-sync.md）
+git switch sync
+git status --short          # 必须干净
 ```
 
 规划文档**不单独提交**，留在工作区，随本迭代第一个需求的提交一起入库（`git add` 时把 `docs/plans/...` 一并加上）。

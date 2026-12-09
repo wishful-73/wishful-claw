@@ -23,7 +23,7 @@ import { SessionChangeReviewPanel } from '@renderer/components/layout/SessionCha
 import { SessionSummaryPanel } from '@renderer/components/layout/SessionSummaryPanel'
 import { GoalHistoryPanel } from '@renderer/components/goal/GoalHistoryPanel'
 import { TimelinePanel } from '@renderer/components/timeline/TimelinePanel'
-import { RIGHT_PANEL_DEFAULT_WIDTH, clampRightPanelWidth } from './right-panel-defs'
+import { resolveRightPanelDefaultWidth, clampRightPanelWidth } from './right-panel-defs'
 import {
   GLOBAL_TAB_SCOPE_ID,
   readActiveRightPanelTabId,
@@ -272,7 +272,8 @@ export function RightPanel(): React.JSX.Element {
   const targetPanelWidth = clampRightPanelWidth(rightPanelWidth)
 
   useEffect(() => {
-    if (rightPanelWidth === 0) setRightPanelWidth(RIGHT_PANEL_DEFAULT_WIDTH)
+    // T-618：宽度为 0 是「从没量过」的哨兵值，补算默认宽（不再是写死的 384）。
+    if (rightPanelWidth === 0) setRightPanelWidth(resolveRightPanelDefaultWidth())
   }, [rightPanelWidth, setRightPanelWidth])
 
   useEffect(() => {

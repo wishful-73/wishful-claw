@@ -64,6 +64,11 @@ use crate::worker::log_line;
 
 pub use slot::{install_idle_reclaimer, Slot};
 
+/// `entry` 自己仍是私有模块；这里只把「实际用哪份 node」这一件事**公开给壳里的兄弟模块**
+/// （T-625：`runtime_node::status()` 必须与 sidecar 用同一份判据，否则就回到
+/// 「说没装、实际能用」那条老病根）。
+pub(crate) use entry::{node_version_label, resolve_node_with_source};
+
 // ───────────────────────── 壳句柄 ─────────────────────────
 
 /// 壳的 `AppHandle`。

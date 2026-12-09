@@ -51,6 +51,8 @@ export function RuntimePwshSection(): React.JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const installed = runtime?.installed === true
+  /** 数据目录里也有我们自己那份 —— 只有它才能「重新安装 / 卸载」（T-625）。 */
+  const managed = runtime?.managed === true
   // T-532：进度与「忙」看的是**壳侧的 job**，不是这次点击的往返。`ensureRuntimePwsh`
   // 一返回就结束了，而下载在后面继续跑 —— 只信 `busy` 的话，按钮会立刻恢复成
   // 「安装」、用户再点一下，看起来就是「点了没反应」。
@@ -131,8 +133,20 @@ export function RuntimePwshSection(): React.JSX.Element {
     })
   }
 
+  /** T-625：「已就绲」不够，得说清是哪一份 —— 系统装的、设置里选的、还是我们下的。 */
+  const sourceText =
+    runtime?.source === 'system'
+      ? t('runtimePage.pwsh.sourceSystem', { defaultValue: '系统已装' })
+      : runtime?.source === 'settings'
+        ? t('runtimePage.pwsh.sourceSettings', { defaultValue: '设置里选的那份' })
+        : runtime?.source === 'data'
+          ? t('runtimePage.pwsh.sourceData', { defaultValue: '数据目录里那份' })
+          : ''
+
   const versionText = installed
-    ? runtime?.version || t('runtimePage.pwsh.missing', { defaultValue: '未准备' })
+    ? [runtime?.version || t('runtimePage.pwsh.missing', { defaultValue: '未准备' }), sourceText]
+        .filter(Boolean)
+        .join(' · ')
     : t('runtimePage.pwsh.missing', { defaultValue: '未准备' })
 
   return (
@@ -207,7 +221,7 @@ export function RuntimePwshSection(): React.JSX.Element {
           >
             {jobActive
               ? t('runtimePage.pwsh.installing', { defaultValue: '安装中…' })
-              : installed
+              : managed
                 ? t('runtimePage.pwsh.reinstall', { defaultValue: '重新安装' })
                 : t('runtimePage.pwsh.install', { defaultValue: '安装' })}
           </Button>
@@ -219,7 +233,7 @@ export function RuntimePwshSection(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || !installed}
+            disabled={busy || !managed}
             onClick={() => setRemoveOpen(true)}
           >
             {t('runtimePage.pwsh.remove', { defaultValue: '卸载' })}

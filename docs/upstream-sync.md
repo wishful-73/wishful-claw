@@ -386,4 +386,17 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 | 日期 | 目标 | 冲突 | 版本号 | 备注 |
 |---|---|---|---|---|
 | 2026-12-09 | — | — | 2.0.18 | 建立本工作流；验证 `merge=brand` 生效；预演 2.0.20 时 21 处冲突中 16 处在 `docs/` |
-| 2026-12-09 | `v2.0.20` | 21（16 在 `docs/`，5 处手工） | 2.0.18（不动） | 首次实跑。手工 5 处：`boot_services.rs`（留 `media_retention` 启动清理、剔 `workbuddy_checkin`）、`clipboard_history/policy.rs`、`clipboard_image.rs`、两个锁文件（依赖取上游、name/version 留本仓）。**碰到脚本提前退出，见 3.3** |
+| 2026-12-09 | `v2.0.20` | 21（16 在 `docs/`，5 处手工） | 2.0.18（不动） | 首次实跑。手工 5 处：`boot_services.rs`（留 `media_retention` 启动清理、剔 `workbuddy_checkin`）、`clipboard_history/policy.rs`、`clipboard_image.rs`、两个锁文件（依赖取上游、name/version 留本仓）。**碰到脚本提前退出，见 3.6** |
+
+### 7.1 待办（下次同步前处理）
+
+| # | 事项 | 状态 |
+|---|---|---|
+| 1 | 官网截图泄露内部信息：13 张里 5 张有问题，清单与重截要求见 [upstream-sync-inventory.md](upstream-sync-inventory.md) 的 A 节注 | **未修**，需重截 |
+| 2 | `release-notes/2.0.17.md` L19「卸载能真正清干净」是假承诺（自动卸载并未实现） | **未修**，改为交代 agent 卸载路径 |
+| 3 | 2.0.17 Release 是坏包（装出 `WishfulClaw{{this}}` 畸形目录），是否标记为有问题 | 待定 |
+| 4 | 加门禁：校验 `brand-2x.bmp` 里的字与 `branding-text.json` 的 `headerTitle` 一致 | 待定 |
+| 5 | 历史泄露（早期提交里的 IP / 密钥名） | 未处置 |
+
+> 本地已清理项（2026-12-09）：删除 18 个指向上游历史的 tag（`v2.0.13`~`v2.0.16`、`v2.0.19`、`v2.0.20`、
+> 11 个 `work-*`、`sync-before-2.0.20`），现在 61 个 tag 全部在 `main` 祖先链上。

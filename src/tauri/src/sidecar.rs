@@ -54,6 +54,7 @@
 
 mod entry;
 mod frame;
+mod node_probe;
 mod slot;
 mod spawn;
 mod stderr_level;

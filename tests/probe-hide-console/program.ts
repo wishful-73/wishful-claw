@@ -9,7 +9,7 @@
 // `src/tauri/src/proc.rs::hide_console`。worker / sidecar 正式启动 / es.exe / UWP 扫描
 // 全都接上了 —— **只有两个「试跑探测」漏了**：
 //
-//   • `sidecar/entry.rs::probe_node`        → 每个 node 候选跑一次 `node -v`
+//   • `sidecar/node_probe.rs::probe_node_version`  → 每个 node 候选跑一次 `node -v`
 //   • `pwsh_shell.rs::probe_pwsh_version`   → 每个 pwsh 候选跑一次取版本号
 //
 // 候选是「PATH 每个目录 + 常见安装位置」，所以冷启动时是**一连串**黑窗一闪而过
@@ -62,10 +62,13 @@ function functionBody(source: string, signature: string): string {
 }
 
 // ── 1. 两个探测函数都必须隐藏控制台 ───────────────────────────────
-const entryRs = read('src', 'tauri', 'src', 'sidecar', 'entry.rs')
+// T-625 把 `probe_node` 改名成 `probe_node_version`（顺便把版本号带出来），
+// 又从 `entry.rs` 搬到了 `node_probe.rs`（entry.rs 跌过 500 行）——
+// 判据不变：**谁试跑谁藏窗**，所以这里跟着换路径与签名。
+const nodeProbeRs = read('src', 'tauri', 'src', 'sidecar', 'node_probe.rs')
 const pwshRs = read('src', 'tauri', 'src', 'pwsh_shell.rs')
 
-const probeNodeBody = functionBody(entryRs, 'fn probe_node(')
+const probeNodeBody = functionBody(nodeProbeRs, 'fn probe_node_version(')
 check(
   /hide_console/.test(probeNodeBody),
   'T-606：probe_node 必须调 proc::hide_console —— node.exe 是 console 程序，' +

@@ -1447,7 +1447,13 @@
       "installing": "Installing…",
       "cancelInstall": "Cancel install",
       "notInstalled": "No Node runtime yet. The version appears here once it is installed.",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "sourceLocal": "Installed on this machine",
+      "sourceExplicit": "Set manually (WISHFUL_CLAW_NODE)",
+      "sourceBundled": "The one next to the executable",
+      "sourceData": "The one in the data folder",
+      "inUse": "Interpreter in use",
+      "inUseHint": "Of these runtimes, this is the one plugins and channels actually launch — the version above comes from it."
     },
     "pwsh": {
       "title": "PowerShell 7 runtime",
@@ -1474,7 +1480,18 @@
       "installing": "Installing…",
       "cancelInstall": "Cancel install",
       "notInstalled": "No PowerShell 7 runtime yet. The version appears here once it is installed.",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "sourceSystem": "Installed on this machine",
+      "sourceSettings": "The one picked in settings",
+      "sourceData": "The one in the data folder"
+    },
+    "git": {
+      "title": "Git",
+      "desc": "Used by the agent's git tools. Leave empty to auto-detect: PATH, the Git for Windows install folder, scoop and chocolatey.",
+      "path": "Executable",
+      "pathHint": "Usually not needed. If Git is installed but the agent keeps reporting \"no git found\", put the full path to git.exe here; a path that cannot run falls back to auto-detection.",
+      "placeholder": "Empty = auto-detect, e.g. C:\\Program Files\\Git\\cmd\\git.exe",
+      "hint": "Takes effect on the next tool call, no restart. The one actually used is written to the log ([git] 用这一份)."
     },
     "auxiliaryModels": {
       "title": "Auxiliary Request Models",

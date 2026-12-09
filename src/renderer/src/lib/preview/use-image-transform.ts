@@ -29,13 +29,16 @@ export interface ImageTransform {
   isReady: boolean
   imageRef: React.RefObject<HTMLImageElement | null>
   containerRef: React.RefObject<HTMLDivElement | null>
+  /** 挂容器用的 ref 回调：负责量尺寸 + 订阅 ResizeObserver（宿主子组件比本 hook 晚挂 ref） */
+  attachContainer: (node: HTMLDivElement | null) => void
   zoomIn(): void
   zoomOut(): void
   rotate(): void
   reset(): void
   handleWheel(event: React.WheelEvent<HTMLDivElement>): void
   handleMouseDown(event: React.MouseEvent<HTMLDivElement>): void
-  handleImageLoad(): void
+  /** 图加载完。可显式传尺寸 —— 子组件在缓存图（无 load 事件）情况下直接报数，不依赖 ref 时序 */
+  handleImageLoad(width?: number, height?: number): void
   handleImageError(): void
 }
 
@@ -51,41 +54,66 @@ export function useImageTransform(resetKey: string | null): ImageTransform {
   const [box, setBox] = React.useState<Size | null>(null)
   // 用户自己缩放过之后，容器再怎么变都不许把他的视图顶掉 —— 那是「我放的，你别动」。
   const [manual, setManual] = React.useState(false)
-
   const imageRef = React.useRef<HTMLImageElement | null>(null)
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const panStartRef = React.useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(
     null
   )
 
-  // 容器尺寸：窗口缩放、侧栏开合、浮层进出全屏都要跟；ResizeObserver 一次挂上就一直准。
+  // 容器尺寸：窗口缩放、侧栏开合、弹窗进出都要跟；ResizeObserver 一次挂上就一直准。
   //
-  // 依赖 `resetKey` 而不是空数组，是因为宿主可能「后挂载」—— 聊天窗浮层在 open 为
-  // false 时根本不渲染 `ImageSurface`，只跑一次 effect 就会永远量到一个不存在的节点，
-  // 于是 scale 永远是 1。换图与挂载在调用方是同一个信号，就跟着它重测。
-  React.useEffect(() => {
-    const node = containerRef.current
+  // 这里不再直接读 `containerRef.current`：宿主是**子组件**，它的 ref 在父组件 effect
+  // 之后才挂上，父组件读到的永远是 null（这就是「测量一次没打印」那个坑）。改为提供
+  // `attachContainer`，由 `ImageSurface` 在 ref 回调里把节点送进来。
+  const observerRef = React.useRef<ResizeObserver | null>(null)
+
+  const attachContainer = React.useCallback((node: HTMLDivElement | null): void => {
+    containerRef.current = node
+    observerRef.current?.disconnect()
+    observerRef.current = null
     if (!node) return
 
     const measure = (): void => {
-      setBox({ width: node.clientWidth, height: node.clientHeight })
+      const width = node.clientWidth
+      const height = node.clientHeight
+      if (width > 0 && height > 0) setBox({ width, height })
     }
     measure()
 
     const observer = new ResizeObserver(measure)
     observer.observe(node)
-    return () => observer.disconnect()
-  }, [resetKey])
+    observerRef.current = observer
+  }, [])
 
-  // 换图 = 一切归零。src 变了但沿用旧的角度/偏移，用户会以为「图被裁了」。
-  React.useEffect(() => {
+  React.useEffect(() => () => observerRef.current?.disconnect(), [])
+
+  // 换图 = 一切归零 + 补取缓存图尺寸。**两件事必须在同一个 layoutEffect 里做完**。
+  //
+  // 为什么不能拆成「useEffect reset + useLayoutEffect 补尺寸」：React 挂载时所有 layoutEffect
+  // 都先于所有 passive 的 useEffect 执行，于是 layoutEffect 刚把 `natural` 补上，紧接着的
+  // useEffect 就把它 `setNatural(null)` 清掉 —— 结果是 `isReady` 永远 false、图 `visibility:hidden`、
+  // scale 卡 100%。这个坑当場踩了一次，记在这里。
+  //
+  // 为什么必须补尺寸：`<img>` 的 src 已在缓存里时，节点插进 DOM 就是 `complete === true`，
+  // `load` 不会再发生 —— `onLoad` 永远不触发，`natural` 一直 null，`fitScale` 不跑，scale 停在 1。
+  // 后果就是「点开还是被裁」：同一张图先当缩略图看过，再点开必然命中。
+  //
+  // 为什么用 layoutEffect 而不是 ref 回调：ref 回调只在 commit 那一刻跑一次，那时图还没开始
+  // 加载，`complete` 还是 false，等真正加载完也没人再叫它。
+  React.useLayoutEffect(() => {
     setManual(false)
     setScale(1)
     setRotation(0)
     setOffset({ x: 0, y: 0 })
     setIsPanning(false)
-    setNatural(null)
     panStartRef.current = null
+
+    const image = imageRef.current
+    if (image && image.complete && image.naturalWidth > 0) {
+      setNatural({ width: image.naturalWidth, height: image.naturalHeight })
+    } else {
+      setNatural(null)
+    }
   }, [resetKey])
 
   // 没被手动改过时，尺寸/角度一变就重新 fit。手动改过就原地不动。
@@ -160,11 +188,14 @@ export function useImageTransform(resetKey: string | null): ImageTransform {
     [offset.x, offset.y]
   )
 
-  const handleImageLoad = React.useCallback((): void => {
+  const handleImageLoad = React.useCallback((width?: number, height?: number): void => {
     const image = imageRef.current
-    if (!image) return
-    setNatural({ width: image.naturalWidth, height: image.naturalHeight })
+    const w = width ?? image?.naturalWidth ?? 0
+    const h = height ?? image?.naturalHeight ?? 0
+    if (w <= 0 || h <= 0) return
+    setNatural({ width: w, height: h })
   }, [])
+
 
   const handleImageError = React.useCallback((): void => {
     setNatural(null)
@@ -178,6 +209,7 @@ export function useImageTransform(resetKey: string | null): ImageTransform {
     isReady: Boolean(natural && box),
     imageRef,
     containerRef,
+    attachContainer,
     zoomIn,
     zoomOut,
     rotate,

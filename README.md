@@ -16,10 +16,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.7-orange" alt="Version">
   <img src="https://img.shields.io/badge/Platform-Windows-blue" alt="Windows">
   <img src="https://img.shields.io/badge/Tauri-2-24C8DB" alt="Tauri">
-  <img src="https://img.shields.io/badge/Rust-1.8+-orange" alt="Rust">
+  <img src="https://img.shields.io/badge/Rust-stable-orange" alt="Rust">
   <img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License">
 </p>
 
@@ -27,7 +26,7 @@
 
 ## 🚀 快速上手
 
-1. 到 **[官网下载页](https://wishful-claw.work/download)** 或 [GitHub Releases](https://github.com/wishful-73/wishful-claw/releases/latest) 下载 `wishful-claw-x.y.z-setup.exe`，双击安装（无需另装运行时）。
+1. 到 **[官网下载页](https://wishful-claw.work/download)** 或 [GitHub Releases](https://github.com/wishful-73/wishful-claw/releases/latest) 下载安装包，双击安装（无需另装运行时）。
 2. 打开后进入 **设置 → AI 服务商**，选一家模型服务商，填入你自己的 API Key，点测试连通性并设为当前使用。还没决定用哪家？可以先跳过 —— [一分钱不花，先白嫖起来](#-一分钱不花先白嫖起来) 里那几项不用 Key 就能跑。
 3. 回到主界面，新建一个项目指向你的代码目录，把任务说出来。第一次建议打开**计划模式**，先看它的方案再放它动手。
 
@@ -116,7 +115,6 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 | 操作系统 | Windows 10 / 11（x64） |
 | 界面语言 | 简体中文、English |
 | 模型 | 自备任一兼容服务商的 API Key（Anthropic、OpenAI、Gemini、OpenRouter、智谱、Kimi、DeepSeek 等） |
-| 磁盘 | 安装包与安装后占用随版本变化，以[下载页](https://wishful-claw.work/download)标注为准；数据随使用增长 |
 
 ## ❓ 常见问题
 
@@ -130,7 +128,7 @@ Agent 干活时你可以随时插话：消息进队列，等当前这轮结束�
 
 架构（Tauri 2 + Rust 壳、React/TS 前端、.NET Worker、Node Sidecar）、构建命令、编译验证口径、参考来源等，见 **[开发说明](docs/development.md)**；打包细节见 **[构建与打包](docs/build-guide.md)**，发版见 **[发布流程](docs/release-workflow.md)**，协作流程见 **[docs/dev-workflow.md](docs/dev-workflow.md)**。
 
-> 2.0 把桌面壳从 Electron 换成了 Tauri（Rust），安装器也重画了，包体积从 480 MB 降到 37 MB。
+> 2.0 把桌面壳从 Electron 换成了 Tauri（Rust），安装器也重画了。
 > 功能与架构的演进发生在内部主线上，本仓按版本同步并做公开面改造 —— 规则见 **[基线同步](docs/upstream-sync.md)**。
 
 ## 📜 License

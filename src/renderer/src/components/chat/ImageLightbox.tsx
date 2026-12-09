@@ -1,16 +1,18 @@
 /*
- * 聊天窗图片的全屏查看浮层（S-288 从 `ImagePreview.tsx` 拆出）。
+ * 聊天窗图片的查看器（S-288 从 `ImagePreview.tsx` 拆出）。
  *
- * 有 `filePath` 时复用右侧预览面板的 `ImageViewer` —— 缩放 0.25~5 / 旋转 / 最大化 /
- * 复制 / 拖拽，与右侧面板、`LocalImagePreviewDialog` 是同一套口径，不再手搓第三种。
- * 没有 `filePath`（`data:` / `blob:` / `http:` 来源的图）时走 `ImageSurface` +
- * `useImageTransform`：能力与 `ImageViewer` 同源（初始 scale 由 `fitScale` 算，不再按
- * 原图裸像素铺开被容器裁掉 —— T-592 的「裁剪遮挡」根因）。
+ * 两条分支，都是**弹窗**（`Dialog`）：
+ * - 有 `filePath`：复用右侧预览面板的 `ImageViewer` —— 缩放 0.25~5 / 旋转 / 最大化 /
+ *   复制 / 拖拽，与右侧面板、`LocalImagePreviewDialog` 是同一套口径。
+ * - 无 `filePath`（`data:` / `blob:` / `http:` 来源）：走 `ImageSurface` + `useImageTransform`，
+ *   能力与 `ImageViewer` 同源（初始 scale 由 `fitScale` 算，不再按原图裸像素铺开被容器裁掉
+ *   —— T-592 的「裁剪遮挡」根因）。
+ *
+ * 两款弹窗的尺寸口径一致：宽 `min(96vw, 1100px)`，高 90vh。
  */
 
 import * as React from 'react'
-import { X, Download, Copy, Check, ZoomIn, ZoomOut, RotateCw, Maximize2 } from 'lucide-react'
-import { motion, AnimatePresence } from 'motion/react'
+import { Download, Copy, Check, ZoomIn, ZoomOut, RotateCw, Maximize2 } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -32,7 +34,7 @@ export interface ImageLightboxProps {
   open: boolean
   src: string
   alt?: string
-  /** 盘上路径。有它就走 `ImageViewer`（可缩放），没有就退回等比塞满窗口。 */
+  /** 盘上路径。有它就走 `ImageViewer`（可缩放），没有就退回等比塞进弹窗。 */
   filePath?: string
   actions?: ImagePreviewAction[]
   copied?: boolean
@@ -41,9 +43,6 @@ export interface ImageLightboxProps {
   onCopy: () => void
   onImageLoad?: (event: React.SyntheticEvent<HTMLImageElement>) => void
 }
-
-const FLOATING_BUTTON =
-  'rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors p-2'
 
 export function ImageLightbox({
   open,
@@ -90,137 +89,105 @@ export function ImageLightbox({
     )
   }
 
+  // 无路径分支：**保持弹窗形态**（老大 2026-12-08 09:10：「我记得是弹窗出来的，现在怎么直接
+  // 渲染到聊天窗了，而且大小也不对，不是单纯加元素么？」）。
+  //
+  // T-592 首版曾把这里改成铺满全窗口的遮罩浮层，把「加缩放旋转」做成了「换一种呈现方式」——
+  // 那是超范围的改动。现在恢复为 `Dialog` 弹窗：宽度封在 `min(96vw, 1100px)`、高度 90vh，
+  // 与改动前的弹窗尺寸一致；缩放 / 旋转 / 复位只是**额外加**的控件。
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 px-4 pb-12 pt-16"
-          onClick={onClose}
-        >
-          {/* Toolbar */}
-          <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
-            {actions.map((action) => (
-              <button
-                key={action.key}
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  action.onClick()
-                }}
-                className={FLOATING_BUTTON}
-                title={action.label}
-                aria-label={action.label}
-              >
-                {action.icon}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onCopy()
-              }}
-              className={FLOATING_BUTTON}
-              title="Copy to clipboard"
-              aria-label="Copy to clipboard"
-            >
-              {copied ? <Check className="size-5" /> : <Copy className="size-5" />}
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onDownload()
-              }}
-              className={FLOATING_BUTTON}
-              title="Download"
-              aria-label="Download"
-            >
-              <Download className="size-5" />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                onClose()
-              }}
-              className={FLOATING_BUTTON}
-              title="Close"
-              aria-label="Close"
-            >
-              <X className="size-5" />
-            </button>
-          </div>
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      {/* `sm:max-w-[..]` 不能省：`DialogContent` 自带 `sm:max-w-lg`，变体优先级更高。 */}
+      <DialogContent className="flex h-[90vh] w-[min(96vw,1100px)] max-w-[96vw] flex-col gap-2 p-2 sm:max-w-[min(96vw,1100px)]">
+        <DialogHeader className="sr-only">
+          <DialogTitle>{alt}</DialogTitle>
+        </DialogHeader>
 
-          {/* Image —— T-592：没有盘上路径也给同一套缩放 / 旋转 / 拖拽。
-              旧版这里是 `object-contain` 静态图，点开只能看不能动。 */}
-          <div className="size-full" onClick={(event) => event.stopPropagation()}>
+        {/* 工具条：复制 / 下载（关闭按钮是 `DialogContent` 自带的，在 right-4） */}
+        <div className="absolute top-3 right-14 z-20 flex items-center gap-2">
+          {actions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              onClick={action.onClick}
+              className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              title={action.label}
+              aria-label={action.label}
+            >
+              {action.icon}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onCopy}
+            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            title="Copy to clipboard"
+            aria-label="Copy to clipboard"
+          >
+            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onDownload}
+            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            title="Download"
+            aria-label="Download"
+          >
+            <Download className="size-4" />
+          </button>
+        </div>
+
+        {/* 画布 —— T-592：没有盘上路径也给同一套缩放 / 旋转 / 拖拽。
+            旧版这里是 `object-contain` 静态图，点开只能看不能动。 */}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-muted/20">
+          {open ? (
             <ImageSurface src={src} alt={alt} transform={transform} onLoad={onImageLoad} />
-          </div>
+          ) : null}
+        </div>
 
-          {/* 缩放条 —— 左下角，避开居中的「点外面关闭」提示 */}
-          <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-white">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                transform.zoomOut()
-              }}
-              className="rounded p-1 transition-colors hover:bg-white/20"
-              title="Zoom out"
-              aria-label="Zoom out"
-            >
-              <ZoomOut className="size-5" />
-            </button>
-            <span className="min-w-10 text-center text-xs tabular-nums">
-              {Math.round(transform.scale * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                transform.zoomIn()
-              }}
-              className="rounded p-1 transition-colors hover:bg-white/20"
-              title="Zoom in"
-              aria-label="Zoom in"
-            >
-              <ZoomIn className="size-5" />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                transform.rotate()
-              }}
-              className="rounded p-1 transition-colors hover:bg-white/20"
-              title="Rotate"
-              aria-label="Rotate"
-            >
-              <RotateCw className="size-5" />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation()
-                transform.reset()
-              }}
-              className="rounded p-1 transition-colors hover:bg-white/20"
-              title="Reset"
-              aria-label="Reset"
-            >
-              <Maximize2 className="size-5" />
-            </button>
-          </div>
-
-          <div className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 text-sm text-white/60">
-            Click outside to close
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        {/* 缩放条 —— 左下角 */}
+        <div className="absolute bottom-4 left-4 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-background/95 px-2 py-1 shadow-sm">
+          <button
+            type="button"
+            onClick={transform.zoomOut}
+            className="rounded p-1 transition-colors hover:bg-accent"
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            <ZoomOut className="size-4" />
+          </button>
+          <span className="min-w-10 text-center text-xs tabular-nums">
+            {Math.round(transform.scale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={transform.zoomIn}
+            className="rounded p-1 transition-colors hover:bg-accent"
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            <ZoomIn className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={transform.rotate}
+            className="rounded p-1 transition-colors hover:bg-accent"
+            title="Rotate"
+            aria-label="Rotate"
+          >
+            <RotateCw className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={transform.reset}
+            className="rounded p-1 transition-colors hover:bg-accent"
+            title="Reset"
+            aria-label="Reset"
+          >
+            <Maximize2 className="size-4" />
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -283,7 +283,7 @@ export function RightPanelHeader({
   )
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/55 bg-background/95 px-2">
+    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/55 bg-background/95 right-panel-flat px-2">
       <div className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto pt-1">
         {animationsEnabled ? (
           <AnimatePresence initial={false}>

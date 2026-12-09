@@ -26,6 +26,7 @@ use crate::cron_scheduler;
 use crate::follow_up;
 use crate::login_item;
 use crate::log;
+use crate::media_retention;
 use crate::memory;
 use crate::memory_organization;
 use crate::migrate_1x;
@@ -70,6 +71,10 @@ if let Some(state) = app.try_state::<AppState>() {
         Arc::clone(&state.worker),
         Arc::clone(&state.cron),
     );
+
+    // T-597：媒体文件老化清理。延迟几分钟在后台线程里跑一次，
+    // 保留期读「设置 → 系统 → 日志」里那份 `mediaRetentionDays`（默认 30 天）。
+    media_retention::spawn_startup_cleanup(state.data_dir.clone());
 
     // T-191：sidecar 空闲回收。槽里那个 Node 进程实测 60–100 MB，
     // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为

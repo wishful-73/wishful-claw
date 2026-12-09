@@ -2,7 +2,11 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { toast } from 'sonner'
-import { Dialog, DialogClose, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
+import { Dialog, DialogClose, DialogTitle } from '@renderer/components/ui/dialog'
+import {
+  ResizableDialogContent,
+  ResizableDialogFullscreenToggle
+} from '@renderer/components/ui/resizable-dialog-content'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshExtensionTools } from '@renderer/lib/extensions/extension-tools'
 import { useExtensionStore } from '@renderer/stores/extension-store'
@@ -98,17 +102,26 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          className="flex h-[780px] max-h-[calc(100vh-2rem)] w-[1120px] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-2rem)]"
+        {/* T-614：默认 1100×800（= 免费对话窗体，2026-12-09 08:54 定），可拖宽高、可全屏。
+            尺寸不再写在 class 里 —— `resizable-dialog-content` 用一处 inline style
+            统一管「默认 / 拖过 / 全屏」三种形态，这里只管内部布局。 */}
+        <ResizableDialogContent
+          className="gap-0 p-0"
           showCloseButton={false}
+          showFullscreenToggle={false}
         >
           <DialogTitle className="sr-only">{t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}</DialogTitle>
 
-          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
+          <div
+            data-dialog-drag-region=""
+            className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5"
+          >
             <span className="text-xs font-medium">
               {t('pluginCenter.title', { defaultValue: '插件市场(DSH)' })}
             </span>
             <div className="flex-1" />
+            {/* T-614：全屏按钮摆进这条窄工具条，不浮到内容区上（那条只有 ~30px 高，浮着会压住边框）。 */}
+            <ResizableDialogFullscreenToggle />
             <DialogClose
               className="rounded-xs bg-transparent p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-hidden"
               aria-label={t('pluginCenter.close', { defaultValue: '关闭' })}
@@ -133,7 +146,7 @@ export function PluginCenterDialog({ open, onOpenChange }: PluginCenterDialogPro
               <PluginCenterMarketHost onInstallSpec={startSpecInstall} />
             </RuntimeNodeGate>
           </div>
-        </DialogContent>
+        </ResizableDialogContent>
       </Dialog>
 
       <PluginInstallProgress

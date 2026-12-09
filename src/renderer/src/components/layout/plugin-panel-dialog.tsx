@@ -24,7 +24,12 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { X } from 'lucide-react'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
+import {
+  ResizableDialogContent,
+  ResizableDialogFullscreenToggle
+} from '@renderer/components/ui/resizable-dialog-content'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { isOfficialMarketId } from '@renderer/lib/extensions/official-market'
 import { useMainPanelStore } from '@renderer/stores/main-panel-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 
@@ -64,6 +69,43 @@ export function PluginPanelDialog(): React.JSX.Element | null {
 
   if (entry === undefined) return null
 
+  /**
+   * T-614（2026-12-09 验收不通过补的）：市场有**两扇门**。
+   *
+   * | 时刻 | 走哪 | 尺寸（实测） |
+   * |---|---|---|
+   * | 市场还没装 | 侧栏内置「DSH市场」→ `PluginCenterDialog` | 1100×800（T-614 已改） |
+   * | 装完之后 | 市场插件自己的 `sidebar.item` → **这里** | `w-screen` **1440×908** |
+   *
+   * 老大原话：「插件市场有两条路 1.是还没安装 2.安装插件市场以后 现在的效果是把默认大小的
+   * 窗体本身遮掩的 就差了一点高度」—— 量出来的 908 正是 `100vh - 0.75rem`，整窗只剩上下各 16px。
+   *
+   * 所以**市场这一扇门也用 T-614 那个共用件**：同一个默认 1100×800、同样能拖、同样能全屏，
+   * 两扇门看起来才是同一个东西。其余插件继续铺满 —— 它们是真·整页（image-workbench 一类），
+   * 要不要也改成卡片是另一张单的事，不在这里顺手定。
+   */
+  const isMarket =
+    isOfficialMarketId(entry.pluginId) ||
+    isOfficialMarketId(entry.pluginName) ||
+    isOfficialMarketId(entry.key) ||
+    isOfficialMarketId(entry.panelId)
+
+  // 内容区自己给底色：插件整块是它自己画的，透出底下的会话会很难看（与 T-458 同一个理由）。
+  const body = (
+    <div className="min-h-0 flex-1 overflow-hidden bg-background">
+      <SlotOutlet name="layout.main" only={entry.id} />
+    </div>
+  )
+
+  const closeButton = (
+    <DialogClose
+      className="rounded-xs bg-transparent p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-hidden"
+      aria-label="关闭"
+    >
+      <X className="size-4" />
+    </DialogClose>
+  )
+
   return (
     <Dialog
       open
@@ -72,32 +114,44 @@ export function PluginPanelDialog(): React.JSX.Element | null {
         if (!open) setActiveKey(null)
       }}
     >
-      <DialogContent
-        showOverlay={false}
-        showCloseButton={false}
-        // 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它（T-375 §2.1 踩过），
-        // 所以宽度上限必须写成同变体。
-        // 2026-11-26 老大：左右间隙太大 —— 插件自己画整页，hello 留白，所以直接铺满。
-        className="flex h-[calc(100vh-0.75rem)] w-screen flex-col gap-0 overflow-hidden p-0 sm:max-w-screen"
-      >
-        <DialogTitle className="sr-only">{label}</DialogTitle>
-
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
-          <span className="truncate text-xs font-medium">{label}</span>
-          <div className="flex-1" />
-          <DialogClose
-            className="rounded-xs bg-transparent p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-hidden"
-            aria-label="关闭"
+      {isMarket ? (
+        // 非模态 + 无遮罩：T-494 的结论不变，开着市场也能点会话切走。
+        <ResizableDialogContent
+          showOverlay={false}
+          showCloseButton={false}
+          showFullscreenToggle={false}
+          className="gap-0 p-0"
+        >
+          <DialogTitle className="sr-only">{label}</DialogTitle>
+          <div
+            data-dialog-drag-region=""
+            className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5"
           >
-            <X className="size-4" />
-          </DialogClose>
-        </div>
-
-        {/* 内容区自己给底色：插件整块是它自己画的，透出底下的会话会很难看（与 T-458 同一个理由）。 */}
-        <div className="min-h-0 flex-1 overflow-hidden bg-background">
-          <SlotOutlet name="layout.main" only={entry.id} />
-        </div>
-      </DialogContent>
+            <span className="truncate text-xs font-medium">{label}</span>
+            <div className="flex-1" />
+            <ResizableDialogFullscreenToggle />
+            {closeButton}
+          </div>
+          {body}
+        </ResizableDialogContent>
+      ) : (
+        <DialogContent
+          showOverlay={false}
+          showCloseButton={false}
+          // 基础样式带 `sm:max-w-lg`（512px），无变体的 `max-w-*` 压不住它（T-375 §2.1 踩过），
+          // 所以宽度上限必须写成同变体。
+          // 2026-11-26 老大：左右间隙太大 —— 插件自己画整页，hello 留白，所以直接铺满。
+          className="flex h-[calc(100vh-0.75rem)] w-screen flex-col gap-0 overflow-hidden p-0 sm:max-w-screen"
+        >
+          <DialogTitle className="sr-only">{label}</DialogTitle>
+          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
+            <span className="truncate text-xs font-medium">{label}</span>
+            <div className="flex-1" />
+            {closeButton}
+          </div>
+          {body}
+        </DialogContent>
+      )}
     </Dialog>
   )
 }

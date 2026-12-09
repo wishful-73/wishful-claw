@@ -44,21 +44,48 @@ console.log('[publish] main ← sync 的改动：')
 console.log(lines.slice(0, 20).map((l) => '  ' + l).join('\n'))
 if (lines.length > 20) console.log(`  …另有 ${lines.length - 20} 行`)
 
-// 版本号与上游提交主题，拼一条能人读的提交信息
+// 版本号与上游末端，拼一条能人读的提交信息
 const pkg = JSON.parse(git('show', 'sync:package.json'))
-const upstreamSubject = (() => {
+// 「上游末端」取**合并提交的第二父** —— 那才是这次真正同步进来的上游提交。
+// 不能取 `sync` 自身的末端：合并之后它是我们自己补的提交（剔除内部台账、
+// 修文档），标题里往往带着内部迭代代号，写进公开 main 的提交信息就等于发布出去。
+// 所以这里只用两种不含内部信息的写法：上游 tag，退而求其次用上游版本号。
+const upstream = (() => {
   try {
-    return git('log', '-1', '--format=%s', 'sync')
+    const parents = git('log', '-1', '--merges', '--format=%P', 'sync')
+      .split(/\s+/)
+      .filter(Boolean)
+    if (parents.length < 2) return null
+    const sha = parents[1]
+    let version = ''
+    try {
+      version = JSON.parse(git('show', `${sha}:package.json`)).version ?? ''
+    } catch {
+      // 上游那个提交没有 package.json，版本留空
+    }
+    let tag = ''
+    try {
+      tag = git('describe', '--tags', '--exact-match', sha)
+    } catch {
+      // 没打 tag 就退回版本号
+    }
+    return { version, label: tag || (version ? `${version}（未打 tag）` : '') }
   } catch {
-    return ''
+    return null
   }
 })()
 
-const message = `chore(sync): 同步上游至 ${pkg.version}
+// 标题里的版本号取上游的：这句话说的是「上游同步到了哪」，不是本仓的版本。
+// 两仓版本号各自独立，本仓的值在正文里单独交代，免得看起来像给自己升了版。
+const body = [
+  '上游此次改动已由 sync 分支合并完成，本提交只带内容，不带上游历史。',
+  upstream?.version && upstream.version !== pkg.version
+    ? `本仓版本仍为 ${pkg.version}，与上游版本号各自独立。`
+    : '',
+  upstream?.label ? `上游末端：${upstream.label}` : ''
+].filter(Boolean)
 
-上游此次改动已由 sync 分支合并完成，本提交只带内容，不带上游历史。
-
-${upstreamSubject ? '上游末端：' + upstreamSubject : ''}`
+const message = `chore(sync): 同步上游至 ${upstream?.version || pkg.version}\n\n${body.join('\n\n')}`
 
 if (dryRun) {
   console.log('\n[publish] --dry-run：将生成的提交信息 ——')

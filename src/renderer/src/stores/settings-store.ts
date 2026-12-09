@@ -33,6 +33,10 @@ import { type ChatRenderDensity, type ModelBinding, type CodexConfig, type FreeC
 import type { ProviderFallbackConfig } from '../../../shared/types/provider'
 import { DEFAULT_BROWSER_SEARCH_SETTINGS } from '@renderer/lib/tools/browser-search/engines'
 import { DEFAULT_LOG_LEVEL, normalizeLogLevel, type LogLevel } from '../../../shared/logging'
+import {
+  DEFAULT_MEDIA_RETENTION_DAYS,
+  clampMediaRetentionDays
+} from '../../../shared/media-retention'
 
 /** 出厂日志等级。
  *
@@ -251,6 +255,8 @@ interface SettingsStore {
   /** 聊天窗时间轴渲染详细度（S-225）：只控过程层（工具 / 思考 / 子 Agent），正文消息恒显示。 */
   chatRenderDensity: ChatRenderDensity
   toolbarCollapsedByDefault: boolean
+  /** 文件树「显示隐藏文件」勾选（T-610）：用户偏好，全局一个值，跨会话记住。默认 false（T-362 定的口径）。 */
+  fileTreeShowHidden: boolean
   leftSidebarWidth: number
   /** Chat column fills the whole conversation panel instead of the 820px cap. */
   conversationPanelFullWidth: boolean
@@ -286,6 +292,11 @@ interface SettingsStore {
   // Logging Settings (persisted by main into settings/general.json; error
   // entries are always written regardless of this level)
   logLevel: LogLevel
+
+  // 媒体文件保留期（T-597）：壳侧启动后延迟跑一次清理，删掉
+  // `images/` `screenshots/` `media/` `clipboard-images/` 下 mtime 早于
+  // 「N 天前」的文件。默认 30 天，设置页可改。
+  mediaRetentionDays: number
 
   // 终端后端（T-539 刀 4）：worker = C# ConPTY（双轨期默认），sidecar = 旧 node-pty。
   // 壳侧在启动时读一次，改动后需重启应用生效。
@@ -407,6 +418,7 @@ export const useSettingsStore = create<SettingsStore>()(
       liveOutputAnimationStyle: 'agile',
       chatRenderDensity: 'compact',
       toolbarCollapsedByDefault: false,
+      fileTreeShowHidden: false,
       leftSidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
       conversationPanelFullWidth: false,
 
@@ -433,6 +445,9 @@ export const useSettingsStore = create<SettingsStore>()(
 
       // Logging Settings（dev 全开，打包版仅错误；壳侧见 T-381）
       logLevel: INITIAL_LOG_LEVEL,
+
+      // 媒体文件保留期（T-597，壳侧 `media_retention.rs` 读同一个键）
+      mediaRetentionDays: DEFAULT_MEDIA_RETENTION_DAYS,
 
       // 终端后端（T-539 刀 4）
       terminalBackend: DEFAULT_TERMINAL_BACKEND,
@@ -469,7 +484,10 @@ export const useSettingsStore = create<SettingsStore>()(
               : { maxResidentTurns: clampMaxResidentTurns(patch.maxResidentTurns) }),
             ...(patch.contextCapTokens === undefined
               ? {}
-              : { contextCapTokens: clampGlobalContextCapTokens(patch.contextCapTokens) })
+              : { contextCapTokens: clampGlobalContextCapTokens(patch.contextCapTokens) }),
+            ...(patch.mediaRetentionDays === undefined
+              ? {}
+              : { mediaRetentionDays: clampMediaRetentionDays(patch.mediaRetentionDays) })
           }
 
           const hasChanges = (Object.keys(nextPatch) as Array<keyof SettingsStoreData>).some(
@@ -492,7 +510,8 @@ export const useSettingsStore = create<SettingsStore>()(
     }),
     {
       name: 'wishfulclaw-settings',
-      version: 41,
+      // 42：T-597 新增 `mediaRetentionDays`（缺失 ⇒ 30 天，见 migrate）
+      version: 42,
       storage: createJSONStorage(() => ipcStorage),
       migrate: (persisted: unknown, version: number) => {
         return migrateSettings(persisted, version) as unknown as SettingsStore
@@ -574,6 +593,7 @@ export const useSettingsStore = create<SettingsStore>()(
         liveOutputAnimationStyle: state.liveOutputAnimationStyle,
         chatRenderDensity: state.chatRenderDensity,
         toolbarCollapsedByDefault: state.toolbarCollapsedByDefault,
+        fileTreeShowHidden: state.fileTreeShowHidden,
         leftSidebarWidth: clampLeftSidebarWidth(state.leftSidebarWidth),
         conversationPanelFullWidth: state.conversationPanelFullWidth,
         // Speech (TTS) Settings (S-138)
@@ -592,6 +612,8 @@ export const useSettingsStore = create<SettingsStore>()(
         systemProxyUrl: state.systemProxyUrl,
         // Logging Settings
         logLevel: normalizeLogLevel(state.logLevel),
+        // 媒体文件保留期（T-597）
+        mediaRetentionDays: clampMediaRetentionDays(state.mediaRetentionDays),
         // 终端后端（T-539 刀 4）
         terminalBackend: normalizeTerminalBackend(state.terminalBackend),
         // Session model selection

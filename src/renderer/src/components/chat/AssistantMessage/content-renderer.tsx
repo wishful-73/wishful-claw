@@ -21,7 +21,6 @@ import {
 } from '../execution-outline'
 import {
   deriveCapMaxHeight,
-  deriveMessageCap,
   deriveProcessBlockCap,
   deriveProcessBlockExpanded,
   deriveProcessBlockShowsChrome,
@@ -32,6 +31,7 @@ import {
 import { PROCESS_LINE_CARD_ONLY_TOOL_NAMES } from './tool-block-renderer'
 import { ThinkingBlock } from '../ThinkingBlock'
 import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
+import { useStickToBottom } from './use-stick-to-bottom'
 import { WebSearchBlock } from '../WebSearchBlock'
 import { ImageGeneratingLoader } from '../ImageGeneratingLoader'
 import { ImagePreview } from '../ImagePreview'
@@ -125,95 +125,25 @@ function ToolRunContentPanel({
   className: string
   children: React.ReactNode
 }): React.JSX.Element {
-  const contentRef = React.useRef<HTMLDivElement>(null)
-  const stickRef = React.useRef(true)
-
-  React.useEffect(() => {
-    if (stickToBottom) stickRef.current = true
-  }, [stickToBottom])
-
-  React.useEffect(() => {
-    if (!stickToBottom || !capped) return
-    const el = contentRef.current
-    if (!el || !stickRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [children, stickToBottom, capped])
-
-  const handleScroll = React.useCallback(() => {
-    const el = contentRef.current
-    if (!el) return
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-  }, [])
+  // T-611：跟底交给 `useStickToBottom`（`ResizeObserver` 盯内容层），
+  // 不再靠 `children` 引用变化触发、也不再用「距离 < 24」当判据（长高时必假）。
+  const follow = stickToBottom && capped
+  const { ref: contentRef, onScroll: handleScroll } = useStickToBottom<HTMLDivElement>({
+    enabled: follow,
+    restart: follow
+  })
 
   return (
     <CollapsibleHeightPanel open={open} className="overflow-hidden">
       <div
         ref={contentRef}
-        onScroll={handleScroll}
+        onScroll={follow ? handleScroll : undefined}
         style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
         className={capped ? `${className} overflow-y-auto` : className}
       >
         {children}
       </div>
     </CollapsibleHeightPanel>
-  )
-}
-
-/**
- * 执行中「整条 assistant 消息」的外壳（T-579）。
- *
- * 它同时干三件事，三件都不能少：
- * 1. 执行中封顶（`maxHeight`），这是进程流水**唯一**的滚动条；
- * 2. 盒内跟底 —— 不跟的话滚动条永远停在顶部，用户看到的是开头那几条历史内容，
- *    看起来就像「不出新内容」（老大 2026-12-07 09:19）；
- * 3. 给内部折叠块 header 提供 sticky 参照（header 必须留在这个滚动容器里才能 sticky）。
- *
- * 判据跟 `ToolRunContentPanel` / `ExecutionProcessBlock` 一致：用户自己上翻就让位，
- * 滚回底部（或新一轮执行开始）重新跟随。
- */
-function CappedMessageShell({
-  capped,
-  maxVh,
-  follow,
-  className,
-  children
-}: {
-  capped: boolean
-  maxVh: number
-  /** 是否开启跟底（只在执行中开）。 */
-  follow: boolean
-  className: string
-  children: React.ReactNode
-}): React.JSX.Element {
-  const shellRef = React.useRef<HTMLDivElement>(null)
-  const stickRef = React.useRef(true)
-
-  React.useEffect(() => {
-    if (follow) stickRef.current = true
-  }, [follow])
-
-  React.useEffect(() => {
-    if (!capped || !follow) return
-    const el = shellRef.current
-    if (!el || !stickRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [children, capped, follow])
-
-  const handleScroll = React.useCallback(() => {
-    const el = shellRef.current
-    if (!el) return
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-  }, [])
-
-  return (
-    <div
-      ref={shellRef}
-      onScroll={capped ? handleScroll : undefined}
-      className={capped ? `${className} overflow-y-auto` : className}
-      style={capped ? { maxHeight: deriveCapMaxHeight(maxVh) } : undefined}
-    >
-      {children}
-    </div>
   )
 }
 
@@ -675,21 +605,20 @@ export function ContentRenderer({
     return renderToolRun(item.runId)
   }
 
-  // T-579 ③：执行态整条消息（过程 + 正文 + 结束语）统一封顶，盒内单一滚动条；执行结束即解除。
-  // T-579 返工（12-07）：40vh + 盒内跟底 + header 常驻 —— 见 `deriveMessageCap` 的注释。
-  const messageCap = deriveMessageCap({
-    isStreaming: !!isStreaming,
-    transcript: renderMode === 'transcript'
-  })
+  // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进过程块内容盒，
+  // 闸门也随之搬进盒内 —— 外面的整条消息不重复封。
+  // T-622（2026-12-09）：整条消息封顶**全部拆除**（老大 14:40「这个封它做什么？我们一直只是想处理极简模式」）。
+  // 执行中的滚动只有两处：极简档的内容盒、其余情况都交给聊天窗（它本来就是定高滚动容器）。
+  const processBlockCap = deriveProcessBlockCap(renderDensity, !!isStreaming)
+  // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
+  // 正文若被标成"已放进盒里"就会整段消失。
+  const outputInsideProcessBlock =
+    !!isStreaming && renderDensity === 'text' && hasProcessContent && renderMode !== 'transcript'
+
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
   return (
-    <CappedMessageShell
-      capped={messageCap.capped}
-      maxVh={messageCap.maxVh}
-      follow={messageCap.capped && !!isStreaming}
-      className="space-y-2"
-    >
+    <div className="space-y-2">
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
           <div className="space-y-2">
@@ -701,25 +630,29 @@ export function ContentRenderer({
           isStreaming={!!isStreaming}
           // T-579 ②：执行中展开（极简档），结束后三档都收起
           defaultExpanded={deriveProcessBlockExpanded(renderDensity, !!isStreaming)}
-          contentMaxVh={deriveProcessBlockCap(renderDensity).maxVh}
-          capWhileStreaming={deriveProcessBlockCap(renderDensity).capWhileStreaming}
+          contentMaxVh={processBlockCap.maxVh}
+          minContentPx={processBlockCap.minPx}
+          capWhileStreaming={processBlockCap.capWhileStreaming}
           // T-579：执行中只有极简档出折叠块（可收起），紧凑 / 详情结束后才有
           showChromeWhileStreaming={processBlockShowsChrome}
-          // T-579 返工（12-07）：滚动容器在外面，header 必须自己 sticky 才不会被滚走。
-          // 只在「执行中 + 有 header + 真的封了」时挂，结束后盒子解除、header 本身就是静态。
-          stickyHeader={processBlockShowsChrome && messageCap.capped}
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >
           {processItems.map((item) => renderItem(item))}
+          {/* T-605：极简档执行中，正文也是过程 —— 按顺序接在过程后面一起滚。 */}
+          {outputInsideProcessBlock
+            ? finalItems.map((item, index) =>
+                renderItem(item, index === finalItems.length - 1)
+              )
+            : null}
         </ExecutionProcessBlock>
         )
       ) : (
         processItems.map((item) => renderItem(item))
       )}
-      {finalItems.length > 0 ? (
+      {!outputInsideProcessBlock && finalItems.length > 0 ? (
         finalItems.map((item, index) => renderItem(item, index === finalItems.length - 1))
-      ) : hasProcessContent && !isStreaming && renderMode !== 'transcript' && !runEndText ? (
+      ) : !outputInsideProcessBlock && hasProcessContent && !isStreaming && renderMode !== 'transcript' && !runEndText ? (
         // 折叠块外面没正文时补一句，说明「为什么这儿没正文」：
         // - `before` 分片 = 压缩卡片把这一轮劈成两半，前半截本来就没有收尾正文，任务没结束；
         // - 其余 = 老消息没有 runEnd（那会儿还没落库这个数据），只能沿用旧文案，不编原因。
@@ -747,6 +680,6 @@ export function ContentRenderer({
           />
         </div>
       )}
-    </CappedMessageShell>
+    </div>
   )
 }

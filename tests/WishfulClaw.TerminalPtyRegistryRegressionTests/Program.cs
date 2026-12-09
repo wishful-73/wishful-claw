@@ -53,6 +53,8 @@ internal static partial class Program
             TerminalTitleChecks.Run();
             TerminalDiagnosticsChecks.Run();
             TerminalReuseChecks.Run();
+            LaunchArgsChecks.Run();
+            AssertAgentTabDoesNotCarryThePreviousCommand();
 
             Console.WriteLine($"Terminal PTY registry checks passed ({_checks} assertions).");
             return 0;

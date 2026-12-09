@@ -50,6 +50,13 @@ interface CreateTerminalSessionArgs {
   sessionId?: string
   /** Project the session belongs to — carried so the dock can match tabs to the right pane. */
   projectId?: string
+  /**
+   * Who asked for this tab. `terminal:start` (the agent's Terminal tool) sets `'agent'`;
+   * the renderer dock leaves it out and it becomes `'user'`.
+   *
+   * Only used to decide launch flags (T-607: turn off PSReadLine inline prediction for agent tabs).
+   */
+  owner?: 'agent' | 'user'
 }
 
 interface CreateTerminalSessionResult {
@@ -121,6 +128,25 @@ interface TerminalShellLaunch {
   shell: string
   args: string[]
 }
+
+/**
+ * 谁要的这个 tab（T-607，与 C# 侧 `TerminalOwners` 同口径）。
+ *
+ * 只有 `agent` 会影响启动参数；`unknown` 不存在 —— 这里只有两条入口，判据是已知事实，
+ * 不靠标题/命令反推（与 `TerminalOwners` 的注释同一个理由）。
+ */
+type TerminalSessionOwner = 'agent' | 'user'
+
+/**
+ * 关掉 PSReadLine 行内预测的那一句（T-607）。
+ *
+ * 实测见 `.wishful-work/notes/t607-prediction-probe.mjs`：现状下 agent 的 `read` 会带上
+ * 上一个 tab 敲的命令（预测被 ConPTY 重绘进读缓冲）；带这句之后夹带消失，
+ * 且上箭头翻历史仍然可用。`try/catch` 是给「没装 PSReadLine」留的兜底 ——
+ * 裸调用会让 agent 的 tab 在首屏吐一条红色异常，而那条异常本身又会进读缓冲。
+ * C# 侧同一条常量在 `PtyLaunchArgs.DisablePredictionCommand`，两处必须逐字一致。
+ */
+const DISABLE_INLINE_PREDICTION = 'try { Set-PSReadLineOption -PredictionSource None } catch { }'
 
 interface TerminalSession {
   id: string
@@ -330,10 +356,18 @@ function getShellLaunchCandidates(
  * kills the whole shell instead of cancelling the line. Typing the command into an interactive shell
  * instead (see `createTerminalSession`) gives back all four, and makes an agent-started tab the same
  * object as one the user opened.
+ *
+ * T-607 追加的那一句是**唯一**的例外，而且它与上面那段不矛盾：`-NoExit` 让 shell 照常进交互，
+ * `-Command` 里只有一条“把行内预测关掉”的设置 —— 不执行用户命令、不改首屏输出、不跳 profile。
+ * 关掉的理由是那条预测会被 ConPTY 重绘进读缓冲，于是 agent 的 `read` 会带上**上一个 tab 敲的命令**。
+ * 只加在 agent 起的 tab 上（`owner === 'agent'`），用户自己开的 tab 一个字不动。
+ * C# 侧同一条规则在 `PtyLaunchArgs.ForAgentStarted`，两处必须逐字一致。
  */
-function getLaunchArgs(launch: TerminalShellLaunch): string[] {
+function getLaunchArgs(launch: TerminalShellLaunch, owner: TerminalSessionOwner): string[] {
   if (process.platform === 'win32') {
-    return isPowerShell(launch.shell) ? ['-NoLogo'] : []
+    const base = isPowerShell(launch.shell) ? ['-NoLogo'] : []
+    if (owner !== 'agent' || !isPowerShell(launch.shell)) return base
+    return [...base, '-NoExit', '-Command', DISABLE_INLINE_PREDICTION]
   }
   return launch.args
 }
@@ -478,13 +512,16 @@ export async function createTerminalSession(
   const cols = Math.max(MIN_COLS, Math.floor(args.cols ?? DEFAULT_COLS))
   const rows = Math.max(MIN_ROWS, Math.floor(args.rows ?? DEFAULT_ROWS))
   const command = args.command?.trim() || undefined
+  // T-607：是谁要的这一个 tab。只有 agent 起的 PowerShell tab 才关行内预测 ——
+  // 用户自己开的 tab（dock 的「＋」）必须与他自己在系统里开的一模一样。
+  const owner: TerminalSessionOwner = args.owner === 'agent' ? 'agent' : 'user'
   let lastError = 'Unknown error'
 
   for (const launch of getShellLaunchCandidates(args.shell, env)) {
     try {
       const pty = await resolveTerminalBackend().spawn({
         file: launch.shell,
-        args: getLaunchArgs(launch),
+        args: getLaunchArgs(launch, owner),
         name: 'xterm-256color',
         cols,
         rows,

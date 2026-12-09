@@ -34,17 +34,42 @@ const preview = read('ImagePreview.tsx')
 const localDialog = read('LocalImagePreviewDialog.tsx')
 
 // —— 1. DialogContent 必须显式压掉内置的 `sm:max-w-lg` ——
+//
+// 老大 2026-12-08 09:10：「我记得是弹窗出来的，现在怎么直接渲染到聊天窗了，而且大小也不对，
+// 不是单纯加元素么？」—— T-592 首版把无路径分支改成了全屏 `fixed inset-0` 黑底浮层，
+// 那是超范围的「换一种呈现方式」。现在两条分支同口径：`Dialog` 弹窗，宽 `min(96vw,1100px)`，
+// 高 90vh。这里将两处 DialogContent 一起钉住。
 for (const [name, source] of [
   ['ImageLightbox.tsx', lightbox],
   ['LocalImagePreviewDialog.tsx', localDialog]
 ] as const) {
   const contents = source.match(/<DialogContent[\s\S]*?>/g) ?? []
-  check(contents.length === 1, `${name} 里应当只有一个 DialogContent（实得 ${contents.length}）`)
-  check(
-    contents[0]?.includes('sm:max-w-[95vw]') === true,
-    `${name} 的 DialogContent 必须写 sm:max-w-[95vw] —— 否则内置 sm:max-w-lg 会在 ≥640px 视口把浮层压回 512px`
-  )
+  check(contents.length >= 1, `${name} 里必须至少一个 DialogContent（实得 ${contents.length}）`)
+  for (const tag of contents) {
+    check(
+      tag.includes('sm:max-w-'),
+      `${name} 的每个 DialogContent 必须写 sm:max-w-* —— 否则内置 sm:max-w-lg 会在 ≥640px 视口把弹窗压回 512px`
+    )
+  }
 }
+
+// —— 1.1 无 filePath 分支必须是弹窗，不许退回全屏黑底浮层 ——
+check(
+  !/fixed inset-0/.test(lightbox),
+  'ImageLightbox 不能用全屏 `fixed inset-0` 浮层 —— 预览必须是弹窗形态'
+)
+check(
+  !/bg-black\/9/.test(lightbox),
+  '无路径分支不能是黑底全屏遮罩 —— 那是 T-592 首版被否掉的呈现方式'
+)
+check(
+  (lightbox.match(/<DialogContent/g) ?? []).length >= 2,
+  '有路径 / 无路径两条分支都必须是 DialogContent 弹窗'
+)
+check(
+  lightbox.includes('useImageTransform'),
+  '无路径分支必须有缩放 / 旋转状态 —— 不能只是「换成弹窗」就丢能力'
+)
 
 // —— 2. 有 filePath 就走 ImageViewer（缩放 0.25~5 / 旋转 / 拖拽），这是本条的全部意义 ——
 check(lightbox.includes("from '@renderer/lib/preview/viewers/image-viewer'"), '浮层必须复用 ImageViewer')
@@ -83,6 +108,61 @@ check(
 check(
   !preview.includes('AnimatePresence'),
   'ImagePreview 里不该再有浮层动画 —— 已拆进 ImageLightbox.tsx'
+)
+
+// —— 6. 所有「点图预览」入口必须经过 ImageLightbox ——
+//
+// 老大 2026-12-08 08:44：「任何图点击后弹窗预览都应该有缩小放大旋转这些」——
+// 上轮只改了 ImagePreview / ImageViewer，而聊天里最常走的两条路各手搓了一个
+// `Dialog` + 裸 `<img>`，根本没有缩放/旋转、大图直接被裁。这里钉住它们回归 ImageLightbox。
+const ENTRY_FILES = [
+  ['UserMessage.tsx', read('UserMessage.tsx')],
+  ['InputArea/image-preview-strip.tsx',
+    readFileSync(join(CHAT, 'InputArea', 'image-preview-strip.tsx'), 'utf8')]
+] as const
+
+for (const [name, source] of ENTRY_FILES) {
+  check(
+    source.includes("from './ImageLightbox'") || source.includes("from '../ImageLightbox'"),
+    `${name} 必须复用 ImageLightbox —— 不许再手搓预览浮层`
+  )
+  check(/<ImageLightbox\b/.test(source), `${name} 必须渲染 ImageLightbox`)
+  // 手搓特征：自带一个 Dialog 包着裸 img 做预览。允许 Dialog 出现在别处（如确认框），
+  // 但不允许 `object-contain` 裸预览图回潮 —— 那就是「裁剪遮挡 + 不能缩放」的配方。
+  check(
+    !/max-h-\[calc\(90vh-3rem\)\][\s\S]{0,80}object-contain/.test(source),
+    `${name} 里不许再出现裸 <img object-contain> 预览 —— 大图会被裁且不能缩放`
+  )
+}
+
+// —— 7. 缓存图也要能量到尺寸（T-592，2026-12-08）——
+//
+// `<img>` 的 src 已在缓存里时，节点插进 DOM 就是 `complete === true`，`load` 不会再发。
+// 只等 `onLoad` 的实现下，`natural` 永远是 null、`fitScale` 不跑，scale 停在 1，
+// 于是「点开一张看过的图」仍然被裁 —— 这正是老大第二次打回的那张截图。
+const surface = readFileSync(join(ROOT, 'src', 'renderer', 'src', 'lib', 'preview', 'image-surface.tsx'), 'utf8')
+const transformHook = readFileSync(
+  join(ROOT, 'src', 'renderer', 'src', 'lib', 'preview', 'use-image-transform.ts'),
+  'utf8'
+)
+
+check(
+  /image\.complete\s*&&\s*image\.naturalWidth\s*>\s*0/.test(surface),
+  'ImageSurface 必须补查 `complete && naturalWidth > 0` —— 缓存图不会发 load，只等 onLoad 就永远量不到尺寸'
+)
+check(
+  /handleImageLoad\(image\.naturalWidth,\s*image\.naturalHeight\)/.test(surface),
+  'ImageSurface 补查时必须显式把尺寸报给 handleImageLoad —— 父 hook 的 imageRef 在子组件 effect 跑时可能是空的'
+)
+
+// 容器测量不能依赖「父组件 effect 里读 containerRef」：宿主的 ref 晚于父 effect 挂上。
+check(
+  /attachContainer/.test(transformHook) && /ref=\{transform\.attachContainer\}/.test(surface),
+  '容器尺寸必须走 ref 回调（attachContainer）而不是父组件 effect 里读 containerRef —— 否则永远量不到 box'
+)
+check(
+  !/console\.warn\(\s*'\[T592/.test(transformHook) && !/console\.warn\(\s*'\[T592/.test(surface),
+  '调试日志不能留在源码里'
 )
 
 console.log(`image lightbox regression checks passed (${checks} assertions).`)

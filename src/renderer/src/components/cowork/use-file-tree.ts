@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useSettingsStore } from '@renderer/stores/settings-store'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { createSelectFileTag } from '@renderer/lib/select-file-tags'
@@ -55,7 +56,11 @@ export function useFileTree(options: UseFileTreeOptions) {
   const [searchLoading, setSearchLoading] = useState(false)
   const [agentRootExpanded, setAgentRootExpanded] = useState(true)
   // T-362：默认不列隐藏条目（以 . 开头）；勾上后连 .git / .vscode 也能展开、右键。
-  const [showHidden, setShowHidden] = useState(false)
+  // T-610：改为持久化的用户偏好 —— 以前是组件内 useState(false)，关面板/重启就丢。
+  const showHidden = useSettingsStore((s) => s.fileTreeShowHidden)
+  const setShowHidden = useCallback((next: boolean) => {
+    useSettingsStore.getState().updateSettings({ fileTreeShowHidden: next })
+  }, [])
 
   // --- Edit state for context menu actions ---
   const [renamingPath, setRenamingPath] = useState<string | null>(null)

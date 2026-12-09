@@ -272,7 +272,7 @@ export function PreviewPanel({
 
   return (
     <div
-      className="relative flex h-full min-h-0 min-w-0 flex-col bg-background"
+      className="relative flex h-full min-h-0 min-w-0 flex-col bg-background right-panel-flat"
       style={embedded ? undefined : { width: panelWidth }}
     >
       {!embedded && (

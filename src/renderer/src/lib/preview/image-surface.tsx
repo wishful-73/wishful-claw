@@ -38,10 +38,25 @@ export function ImageSurface({
   const [failed, setFailed] = React.useState(false)
   const visible = isReady || failed
 
+  // 缓存图补取尺寸（T-592，2026-12-08）。
+  //
+  // src 已在缓存里时，节点插进 DOM 就是 `complete === true`，`load` 不会再发生，
+  // 只追 `onLoad` 就永远量不到尺寸 —— 结果是 scale 停在 1、`visibility:hidden`。
+  // 必须把 node 自己的 natural 尺寸显式报上去：这个 effect 跑的时候父 hook 的
+  // `imageRef` 还可能没拿到节点（两个组件各自挂 ref 的时序不保证）。
+  React.useEffect(() => {
+    const image = transform.imageRef.current
+    if (image && image.complete && image.naturalWidth > 0) {
+      transform.handleImageLoad(image.naturalWidth, image.naturalHeight)
+    }
+    // transform 每次 render 都是新对象，只跟 src 走
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src])
+
   return (
     <div className={`size-full p-4 ${className ?? ''}`}>
       <div
-        ref={transform.containerRef}
+        ref={transform.attachContainer}
         className="relative flex size-full select-none items-center justify-center overflow-hidden"
         onWheel={transform.handleWheel}
         onMouseDown={transform.handleMouseDown}

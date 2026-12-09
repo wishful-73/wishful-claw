@@ -342,7 +342,7 @@ export function SubAgentsPanel({
       <FadeIn
         key={contentKey}
         duration={0.15}
-        className="h-full min-h-0 bg-background"
+        className="h-full min-h-0 bg-background right-panel-flat"
       >
         <div className="flex h-full min-h-0 flex-col">
           <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5">
@@ -389,7 +389,7 @@ export function SubAgentsPanel({
       <FadeIn
         key={contentKey}
         duration={0.15}
-        className="h-full min-h-0 bg-background"
+        className="h-full min-h-0 bg-background right-panel-flat"
       >
         <SubAgentExecutionDetail
           embedded
@@ -424,7 +424,7 @@ export function SubAgentsPanel({
       <FadeIn
         key={contentKey}
         duration={0.15}
-        className="h-full min-h-0 overflow-y-auto bg-background px-2 py-4"
+        className="h-full min-h-0 overflow-y-auto bg-background right-panel-flat px-2 py-4"
       >
         <section>
           <div className="mb-2 px-1 text-xs font-medium text-muted-foreground/65">

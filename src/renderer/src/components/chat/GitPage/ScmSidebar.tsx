@@ -168,7 +168,7 @@ export function ScmSidebar(props: ScmSidebarProps): React.JSX.Element {
 
   return (
         <>
-          <aside className="flex min-w-0 flex-1 flex-col border-r border-border/60 bg-muted/10">
+          <aside className="flex min-w-0 flex-1 flex-col border-r border-border/60 bg-muted/10 right-panel-flat">
             <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                 {t('title')}

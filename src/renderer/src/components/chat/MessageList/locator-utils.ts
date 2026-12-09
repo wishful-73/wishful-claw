@@ -17,6 +17,26 @@ export function normalizeLocatorPreview(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * T-612（2026-12-08）：rail 的顺序比较器 —— **时间第一，`sortOrder` 只当同毫秒的 tie-break**。
+ *
+ * 为什么不能反过来：`messages.sort_order` 是渲染层数组下标快照
+ * （`chat-store/index.ts` 的 `session.messages.indexOf`），压缩插边界时会整体错位，
+ * 部分路径还写死 0（`use-chat-actions.ts:853`）。一条 0 号行会排到所有有时间戳的行前面。
+ * 这正是 T-612 的成因，改回去就等于把那个 bug 请回来。
+ *
+ * 为什么还留着 `sortOrder`：压缩工件对可能在毫秒不够时共用同一个 `createdAt`
+ * （`chat-store/index.ts` 的 `adjustCompactArtifactTimestamps`），删了 tie-break
+ * 排序就不稳定（同键会被引擎重排）。
+ */
+export function compareLocatorChronology(
+  first: Pick<MessageLocatorSource, 'createdAt' | 'sortOrder'>,
+  second: Pick<MessageLocatorSource, 'createdAt' | 'sortOrder'>
+): number {
+  if (first.createdAt !== second.createdAt) return first.createdAt - second.createdAt
+  return first.sortOrder - second.sortOrder
+}
+
 export function truncateAssistantRailPreview(text: string): string {
   if (text.length <= ASSISTANT_RAIL_PREVIEW_LIMIT) return text
   return `${text.slice(0, ASSISTANT_RAIL_PREVIEW_LIMIT - 1).trimEnd()}...`
@@ -184,10 +204,14 @@ export function buildAssistantRailLayout(args: {
 }): AssistantRailLayout {
   if (args.sources.length === 0) return EMPTY_ASSISTANT_RAIL_LAYOUT
 
+  // T-612：不信任调用方的顺序。下面按顺序累加 `estimatedTop` 算 `position`，
+  // 收到乱序输入就会把圆点摆错位置 —— 这一层是导航条的地基，自己再排一遍。
+  const orderedSources = [...args.sources].sort(compareLocatorChronology)
+
   const rows: AssistantRailLayoutRow[] = []
   let estimatedTop = 0
 
-  for (const source of args.sources) {
+  for (const source of orderedSources) {
     const estimatedHeight = Math.max(
       1,
       args.measuredHeights.get(source.id) ?? estimateLocatorRowHeight(source)

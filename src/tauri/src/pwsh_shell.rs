@@ -96,11 +96,19 @@ fn parse_version(text: &str) -> Option<(u64, u64)> {
 ///
 /// 为什么不只是 `is_file()`：路径可能是卸载残留，或被安全软件挂起 ——
 /// 「文件在」不等于「能用」（与 `sidecar/entry.rs::probe_node` 同一判据）。
+///
+/// T-606（2026-12-08）：判据同一套，**漏也是同一处** —— pwsh 也是 console 子系统程序，
+/// `system_pwsh_candidates()` 给好几个候选，每个都真跑一次取版本号，
+/// 冷启动时就是一连串黑窗。接上 `proc::hide_console`。
 fn probe_pwsh_version(path: &Path) -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
-    let mut child = Command::new(path)
+    let mut cmd = Command::new(path);
+    // T-606：隐藏控制台。stdout 仍是 piped，读版本号不受影响。
+    crate::proc::hide_console(&mut cmd);
+
+    let mut child = cmd
         .args([
             "-NoLogo",
             "-NoProfile",

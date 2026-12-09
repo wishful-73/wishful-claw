@@ -443,7 +443,38 @@ pub fn handle_reverse_request(
         return;
     }
 
-    if method == "terminal:start" || method == "terminal:read" || method == "terminal:stop" {
+    // T-587（老大 2026-12-08 13:45 打回）：`terminal:show` 原先漏在这一组之外。
+    //
+    // 症状不是报错而是「静默失效」：worker 确实发了请求（`AgentRuntimeTerminalExecutor.cs:516`），
+    // `terminal-runtime.ts:42` 也把 reverse 表挂好了，但壳这边没认领 ——
+    // 落到文件末尾那句「Tauri 壳尚未实现该反向请求：terminal:show」。
+    // agent 只能当成工具坏了；用户说「我想看看」而面板永远不抬头。
+    //
+    // 归这一组的依据是**参数形状与实现位置都相同**，不是「名字都是 terminal」：
+    //   • 摊平参数（`terminalId` / `sessionId` 写在顶层，见 executor `:504-510`），
+    //     而 `list` / `get` 那组走 `unwrap_tool_input`，形状不同，不能混；
+    //   • 真正实现在 sidecar 的 `terminal-reverse-handler.ts:206 handleTerminalShow`，
+    //     不是 worker（`list` / `get` 那条要过 `terminal::handle` + `adapt`）。
+    // 所以它就该跟 start / read / stop 走同一条「冒号换斜杠、交给 sidecar」的路。
+    //
+    // 它不碰进程（只广播 `terminal:show` 事件），但**仍需要 sidecar 在跑** ——
+    // 广播由 TS 侧的 `safeSendMessagePackToAllWindows` 发出，壳自己不发。
+    // 它也不跟 `terminal:start` / `read` / `stop` 走同一道**后端分流**：
+    // 显示面板是纯 UI 广播（TS 侧 `safeSendMessagePackToAllWindows('terminal:show')`），
+    // 不碰进程、不读写 pty 会话。
+    //
+    // 而终端后端的**默认值是 Worker**（`terminal.rs:85`），worker 注册表里没有
+    // `terminal/show`（`TerminalModule.cs:45-60` 只有 create/input/resize/kill/get/read/list
+    // + start/stop）。若跟着分流走，默认配置下就是「壳回了成功、面板不抬头」——
+    // 比没接还难查：光看回执它是对的。
+    //
+    // 更根本的是，worker 根本发不出窗口事件。给它补一个 `terminal/show` 空实现
+    // 只会把静默失效藏得更深（回执正常、什么也没发生）。所以这里显式绕开分流。
+    if method == "terminal:start"
+        || method == "terminal:read"
+        || method == "terminal:stop"
+        || method == "terminal:show"
+    {
         let Some(state) = app.try_state::<AppState>() else {
             respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
             return;
@@ -459,6 +490,25 @@ pub fn handle_reverse_request(
         tauri::async_runtime::spawn(async move {
             // 冒号换斜杠，与 `plugin:*` / `mcp:*` 同一规则。
             let target = channel.replace(':', "/");
+
+            // T-587：`terminal:show` 不参与后端分流（理由见本分支开头）。
+            // 它是唯一一条「只广播、不碰进程」的终端反向请求。
+            if method == "terminal:show" {
+                let live = match sidecar.ensure(worker).await {
+                    Ok(live) => live,
+                    Err(error) => {
+                        respond_error(&slot, worker_id, &format!("终端运行时进程起不来：{error}"));
+                        return;
+                    }
+                };
+                match live.invoke(&target, args).await {
+                    Ok(value) => {
+                        respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))
+                    }
+                    Err(error) => respond_error(&slot, worker_id, &error),
+                }
+                return;
+            }
 
             if crate::terminal::backend(&data_dir) == crate::terminal::Backend::Worker {
                 match crate::bridge::call_worker_public(&worker_handle, &target, args).await {

@@ -63,9 +63,9 @@ public sealed class PtyBackend : IAsyncDisposable
                 var session = Pty.Start(new PtyStartInfo
                 {
                     FileName = candidate,
-                    // TS 侧 `resolveShell` 给的也是空 args（`{ shell, args: [] }`）。
-                    // 别顺手加 `-NoLogo`：那会让 cobra 之后两条轨道的首屏输出不一致。
-                    Arguments = [],
+                    // T-607：agent 起的 PowerShell 多带一句「关掉行内预测」（见 PtyLaunchArgs 的说明）。
+                    // `-NoLogo` 仍然不许加 —— 那会改首屏输出，让两条轨道的 `tail` 不一致。
+                    Arguments = [.. ResolveLaunchArgs(spec.Owner, candidate)],
                     WorkingDirectory = string.IsNullOrWhiteSpace(spec.Cwd) ? null : spec.Cwd,
                     Size = new PtySize(spec.Cols, spec.Rows),
                 });
@@ -174,6 +174,19 @@ public sealed class PtyBackend : IAsyncDisposable
 
         await onExit(exitCode).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 起这一条候选时要带的参数（T-607）。
+    /// </summary>
+    /// <remarks>
+    /// 归属（`Owner`）在建会话那一刻就是已知事实（见 <see cref="TerminalOwners"/>），
+    /// 所以这里不猜 —— 只有 agent 起的 PowerShell tab 才多带「关掉行内预测」那一句。
+    /// 候选链上某个候选不是 PowerShell（例如兜底到 `cmd.exe`）时自动退回空参数。
+    /// </remarks>
+    private static IReadOnlyList<string> ResolveLaunchArgs(string? owner, string candidate)
+        => TerminalOwners.Normalize(owner) == TerminalOwners.Agent
+            ? PtyLaunchArgs.ForAgentStarted(candidate)
+            : PtyLaunchArgs.ForUserStarted();
 
     /// <summary>
     /// 启动候选链，逐项对齐 TS 侧 `getShellLaunchCandidates` 的 Windows 分支：

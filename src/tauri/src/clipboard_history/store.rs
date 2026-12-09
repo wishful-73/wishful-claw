@@ -2,7 +2,7 @@
 //!
 //! `Mutex` + `dirty` 标记的理由见 `Store` 的文档注释（拆分时刻搬过来的原文）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value as JsonValue;
 
@@ -10,8 +10,8 @@ use super::disk::{
     apply_config_patch, load_config, load_history, migrate_default_accelerator, save_config,
     save_history, to_json,
 };
-use super::model::{Config, Entry};
-use super::policy::{prune, push_image, push_text, toggle_pin, touch, delete};
+use super::model::{Config, Entry, IMAGES_DIR_NAME};
+use super::policy::{delete, prune_collect, push_image, push_text, toggle_pin, touch};
 
 // ─────────────────────────── 运行时状态 ───────────────────────────
 
@@ -29,6 +29,9 @@ use super::policy::{prune, push_image, push_text, toggle_pin, touch, delete};
 /// 定时刷盘：写内存时置 `true`，后台任务看到再落盘并清掉。
 pub struct Store {
     inner: std::sync::Mutex<Inner>,
+    /// `{dataRoot}/clipboard-images`。条目被淘汰时按它删盘上的 png（T-597）。
+    /// `Store::empty()`（测试）没有数据目录，此时所有文件删除都跳过。
+    images_dir: Option<PathBuf>,
 }
 
 struct Inner {
@@ -61,6 +64,7 @@ impl Store {
                 config,
                 dirty: false,
             }),
+            images_dir: Some(dir.join(IMAGES_DIR_NAME)),
         }
     }
 
@@ -73,6 +77,7 @@ impl Store {
                 config: Config::default(),
                 dirty: false,
             }),
+            images_dir: None,
         }
     }
 
@@ -108,30 +113,43 @@ impl Store {
         if text.is_empty() {
             return false;
         }
-        let mut inner = self.lock();
-        // 已经是最新那条，直接跳过。
-        if let Some(first) = inner.entries.first() {
-            if !first.is_image() && first.text == text {
-                return false;
+        let removed = {
+            let mut inner = self.lock();
+            // 已经是最新那条，直接跳过。
+            if let Some(first) = inner.entries.first() {
+                if !first.is_image() && first.text == text {
+                    return false;
+                }
             }
-        }
-        push_text(&mut inner.entries, text, now, id);
-        inner.entries = prune(std::mem::take(&mut inner.entries), &inner.config, now);
-        inner.dirty = true;
+            push_text(&mut inner.entries, text, now, id);
+            let entries = std::mem::take(&mut inner.entries);
+            let (kept, removed) = prune_collect(entries, &inner.config, now);
+            inner.entries = kept;
+            inner.dirty = true;
+            removed
+        };
+        // 删盘在锁外做：IO 不该占着历史列表的锁。
+        self.discard_files(&removed);
         true
     }
 
     /// 加入一条图片。
     pub fn push_image(&self, file: &str, width: u32, height: u32, id: String, now: i64) -> bool {
-        let mut inner = self.lock();
-        if let Some(first) = inner.entries.first() {
-            if first.is_image() && first.image_file.as_deref() == Some(file) {
-                return false;
+        let removed = {
+            let mut inner = self.lock();
+            if let Some(first) = inner.entries.first() {
+                if first.is_image() && first.image_file.as_deref() == Some(file) {
+                    return false;
+                }
             }
-        }
-        push_image(&mut inner.entries, file, width, height, now, id);
-        inner.entries = prune(std::mem::take(&mut inner.entries), &inner.config, now);
-        inner.dirty = true;
+            push_image(&mut inner.entries, file, width, height, now, id);
+            let entries = std::mem::take(&mut inner.entries);
+            let (kept, removed) = prune_collect(entries, &inner.config, now);
+            inner.entries = kept;
+            inner.dirty = true;
+            removed
+        };
+        self.discard_files(&removed);
         true
     }
 
@@ -147,11 +165,18 @@ impl Store {
 
     /// `clipboard:delete`：删单条，返回删除后的列表。
     pub fn delete(&self, id: &str) -> Vec<Entry> {
-        let mut inner = self.lock();
-        if delete(&mut inner.entries, id) {
-            inner.dirty = true;
+        let (entries, removed) = {
+            let mut inner = self.lock();
+            let before = inner.entries.iter().find(|e| e.id == id).cloned();
+            if delete(&mut inner.entries, id) {
+                inner.dirty = true;
+            }
+            (inner.entries.clone(), before)
+        };
+        if let Some(entry) = removed {
+            self.discard_files(std::slice::from_ref(&entry));
         }
-        inner.entries.clone()
+        entries
     }
 
     /// `clipboard:toggle-pin`。
@@ -170,21 +195,62 @@ impl Store {
     /// 而渲染层的按钮文案是「清空历史」——用户点了就该真的清空。
     /// 两套壳行为不一样的话，同一个按钮在两个版本里结果不同，排查起来更费劲。
     pub fn clear(&self) -> Vec<Entry> {
-        let mut inner = self.lock();
-        inner.entries.clear();
-        inner.dirty = true;
-        inner.entries.clone()
+        let removed = {
+            let mut inner = self.lock();
+            let removed = inner.entries.clone();
+            inner.entries.clear();
+            inner.dirty = true;
+            removed
+        };
+        self.discard_files(&removed);
+        Vec::new()
     }
 
     /// `clipboard:update-config`：合并 patch，并按新规则重新淘汰一次。
     ///
     /// 必须重算：用户把 `maxItems` 从 100 改成 20，得立刻见效，不能等他重启。
     pub fn update_config(&self, patch: &JsonValue, now: i64) -> Config {
-        let mut inner = self.lock();
-        inner.config = apply_config_patch(&inner.config, patch);
-        inner.entries = prune(std::mem::take(&mut inner.entries), &inner.config, now);
-        inner.dirty = true;
-        inner.config.clone()
+        let (config, removed) = {
+            let mut inner = self.lock();
+            inner.config = apply_config_patch(&inner.config, patch);
+            let entries = std::mem::take(&mut inner.entries);
+            let (kept, removed) = prune_collect(entries, &inner.config, now);
+            inner.entries = kept;
+            inner.dirty = true;
+            (inner.config.clone(), removed)
+        };
+        self.discard_files(&removed);
+        config
+    }
+
+    /// 把被淘汰条目的图片文件从盘上删掉（T-597）。
+    ///
+    /// 只删图片条目；删不掉的**只计数不中断** —— 一张图被别的进程占着，
+    /// 不该让一次复制或一次「删一条」整个失败。没有数据目录（单测）时直接跳过。
+    fn discard_files(&self, removed: &[Entry]) {
+        let Some(images_dir) = self.images_dir.as_deref() else {
+            return;
+        };
+        let mut attempted = 0usize;
+        let mut failed = 0usize;
+        for entry in removed {
+            if !entry.is_image() {
+                continue;
+            }
+            let Some(file) = entry.image_file.as_deref() else {
+                continue;
+            };
+            attempted += 1;
+            if !crate::clipboard_image::remove_image_file(images_dir, file) {
+                failed += 1;
+            }
+        }
+        if failed > 0 {
+            crate::log::log_from(
+                "clipboard",
+                &format!("图片条目已淘汰，但有 {failed}/{attempted} 个文件删不掉（T-597，已跳过）"),
+            );
+        }
     }
 
     /// 有待落盘的改动就写盘并清标记。返回是否真写了。

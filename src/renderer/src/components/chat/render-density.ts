@@ -144,15 +144,25 @@ export function deriveToolRunCollapsed(
  * 只管默认值 —— 用户手动点过之后由组件自己的 `userToggled / userExpanded` 接管，
  * 这条纯函数不参与判定。
  *
- * - 执行中：三档都展开（过程就在眼前）。
- * - 结束后：三档一律收起成折叠块 —— 老大 2026-12-05 20:36「所有的档位都是结束后
- *   出现折叠块 收起」。极简档也不例外，它只是执行中多一个可收起的壳。
+ * `isActive` = **这一块**还在跑吗（不是「这一轮还在跑吗」）。
+ *
+ * - 这一块在跑（末段）：展开（过程就在眼前）。
+ * - 这一块不在跑：按档位的结束策略 —— 三档一律收起
+ *   （老大 2026-12-05 20:36「所有的档位都是结束后 出现折叠块 收起」）。
+ *
+ * T-623 二轮（2026-12-10 08:39）：老大「任何档位在压缩组件上方的 都应该按已结束形态渲染」。
+ *
+ * 所以前序段的判据**不是**「哪一档 / 第几段」，而是「这一块是否还在跑」。
+ * 一轮把 `isStreaming`（整轮）+ `isRoundTail`（第几段）两个维度一起用是错的 ——
+ * 它让紧凑 / 详情的前序段也收起了，而这两档执行中本来不出 header，
+ * 于是那段过程既没有折叠块也没有摊开的正文，直接人间蒸发。
  */
 export function deriveProcessBlockExpanded(
   density: ChatRenderDensity,
-  isStreaming: boolean
+  isActive: boolean
 ): boolean {
-  return isStreaming ? true : getDensityPolicy(density).processBlockOpenWhenDone
+  if (!isActive) return getDensityPolicy(density).processBlockOpenWhenDone
+  return true
 }
 
 /**

@@ -215,6 +215,37 @@ fn translate_pwsh_shell_with(
     shell.to_string()
 }
 
+/// 系统里那份 PowerShell 7 —— 用户自己装的、没进 PATH 的那种（T-625）。
+///
+/// 与 `probe_pwsh_version` 同一判据：真跑一次、版本认得出来、主版本 7 以上才算。
+/// 进程内只探一遍：一次冷启动就把候选逐个试跑完了，状态页别再重复拉一串子进程。
+pub(crate) fn detect_system_pwsh() -> Option<(String, String)> {
+    static CACHE: std::sync::OnceLock<Option<(String, String)>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            for candidate in system_pwsh_candidates() {
+                if let Some(version) = probe_pwsh_version(&candidate) {
+                    if parse_version(&version).map_or(false, |(major, _)| major >= 7) {
+                        return Some((candidate.to_string_lossy().to_string(), version));
+                    }
+                }
+            }
+            None
+        })
+        .clone()
+}
+
+/// 设置里指定的那份 pwsh（可能落在自定义目录，既不在数据目录也不在系统固定位置）。
+///
+/// 走的就是「worker 会拿到的那条路」（`resolve_shell_from_settings`）：
+/// 判据与使用层同一份，这正是 T-544 / T-625 的那条规矩。
+pub(crate) fn detect_configured_pwsh(data_dir: &Path) -> Option<(String, String)> {
+    let shell = resolve_shell_from_settings(data_dir)?;
+    let version = probe_pwsh_version(Path::new(&shell))?;
+    parse_version(&version).filter(|(major, _)| *major >= 7)?;
+    Some((shell, version))
+}
+
 /// 从设置里读出该注入给 worker 的 `WISHFUL_SHELL`；没配就 `None`（不注入）。
 ///
 /// 没配 / 没装运行时都**不注入**，交给 C# 候选链回落平台默认。

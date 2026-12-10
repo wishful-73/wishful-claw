@@ -45,18 +45,22 @@ check('displayText 取值链里不再出现 activeDetail', () => {
 })
 
 // ── 2. 起步占位：统计还没有时标题不能秃 ──
-check('isStreaming 时用固定占位兜住空标题', () => {
+// T-623（2026-12-10）把块级 `isStreaming` 拆成了 `active`，判据没变：
+// 只有执行中的那块才给占位，结束态不硬塞。
+check('执行中的块用固定占位兜住空标题', () => {
   assert.ok(
-    /runningPlaceholder\s*=\s*isStreaming\s*\n?\s*\?\s*t\('assistantMessage\.processRunning'/.test(
+    /runningPlaceholder\s*=\s*active\s*\n?\s*\?\s*t\('assistantMessage\.processRunning'/.test(
       chain
     ),
-    '起步占位只应在执行中出现，文案键是 assistantMessage.processRunning'
+    '起步占位只应在执行中出现（active 为真），文案键是 assistantMessage.processRunning'
   )
 })
 
 // ── 3. 执行中标题最左有转圈图标，且它不是按钮 ──
+// T-623（2026-12-10）后挂载条件是块级 `active`（只有最后一块在跑），
+// 语义没变：仍然是「执行中」，结束态不出图标。
 check('执行中标题带 animate-spin 状态图标且不挂 onClick', () => {
-  const iconStart = block.indexOf('{isStreaming && (')
+  const iconStart = block.indexOf('{active && (')
   assert.ok(iconStart >= 0, '找不到执行中的转圈图标')
   const iconEnd = block.indexOf(')}', iconStart)
   assert.ok(iconEnd > iconStart, '转圈图标那段 JSX 没有闭合')

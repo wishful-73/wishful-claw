@@ -112,6 +112,17 @@ export function normalizeTerminalBackend(value: unknown): TerminalBackend {
   return value === 'sidecar' || value === 'worker' ? value : DEFAULT_TERMINAL_BACKEND
 }
 
+/**
+ * git 可执行文件（T-617）：只做去空白，**不校验存在性**。
+ *
+ * 校验发生在真正用它的地方（worker 的 `GitLocator.IsUsable` 会真跑 `git --version`）：
+ * 前端拿到了路径也判不出「这份跑不跑得起来」，替它拍板只会把「填对了却判错」变成新问题。
+ * 填错时 worker 会在日志里说一句再回落到自动探测。
+ */
+export function normalizeGitExecutable(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 // Re-export constants and functions for consumers
 export {
   DEFAULT_MAX_CONCURRENT_SUB_AGENTS,
@@ -305,6 +316,10 @@ interface SettingsStore {
   // 壳侧在启动时读一次，改动后需重启应用生效。
   terminalBackend: TerminalBackend
 
+  // git 可执行文件（T-617）：留空 = 自动探测（PATH → Git for Windows 安装位 → scoop/choco）。
+  // **不经过壳**：worker 的 GitLocator 每次调用都读这个键，改完下一次工具调用就认。
+  gitExecutable: string
+
   // Session model selection
   mainModelSelectionMode: MainModelSelectionMode
   projectSessionDefaultCollaborationMode: ProjectSessionDefaultCollaborationMode
@@ -455,6 +470,9 @@ export const useSettingsStore = create<SettingsStore>()(
 
       // 终端后端（T-539 刀 4）
       terminalBackend: DEFAULT_TERMINAL_BACKEND,
+
+      // git 可执行文件（T-617）：空 = 自动探测
+      gitExecutable: '',
 
       // Session model selection
       mainModelSelectionMode: 'auto',
@@ -621,6 +639,8 @@ export const useSettingsStore = create<SettingsStore>()(
         mediaRetentionDays: clampMediaRetentionDays(state.mediaRetentionDays),
         // 终端后端（T-539 刀 4）
         terminalBackend: normalizeTerminalBackend(state.terminalBackend),
+        // git 可执行文件（T-617）
+        gitExecutable: normalizeGitExecutable(state.gitExecutable),
         // Session model selection
         mainModelSelectionMode: state.mainModelSelectionMode,
         projectSessionDefaultCollaborationMode: state.projectSessionDefaultCollaborationMode,

@@ -219,6 +219,9 @@ function cell(text, max = 60) {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
+/** 展示用的单号：带后缀的连后缀一起出（`T-626-1`），否则会出现两行同名不同单的 `T-626`。 */
+const label = (d) => (d.suffix ? `${d.id}-${d.suffix}` : d.id)
+
 function render(docs) {
   const byIter = new Map()
   for (const d of docs) {
@@ -316,7 +319,7 @@ function render(docs) {
     out.push('|---|---|---|---|')
     for (const d of list) {
       out.push(
-        `| [${d.id}](${d.rel}) | ${d.iteration} | ${cell(d.title)} | ${cell(d.status || '（没写状态行）', 70)} |`
+        `| [${label(d)}](${d.rel}) | ${d.iteration} | ${cell(d.title)} | ${cell(d.status || '（没写状态行）', 70)} |`
       )
     }
     out.push('')
@@ -371,7 +374,7 @@ function render(docs) {
     out.push('| 单号 | 标题 | 状态 |')
     out.push('|---|---|---|')
     for (const d of poolLive) {
-      out.push(`| [${d.id}](${d.rel}) | ${cell(d.title)} | ${cell(d.status || '（没写状态行）', 70)} |`)
+      out.push(`| [${label(d)}](${d.rel}) | ${cell(d.title)} | ${cell(d.status || '（没写状态行）', 70)} |`)
     }
     out.push('')
   }

@@ -23,6 +23,17 @@ export interface ExecutionProcessBlockProps {
   collapsible: boolean
   /** Whether the Agent is currently streaming (executing). */
   isStreaming: boolean
+  /**
+   * **这一块**是否还在跑（T-623 二轮，2026-12-10 08:39）。
+   *
+   * 与 `isStreaming` 不是一回事：一轮被上下文压缩卡片切成多段时，
+   * 前序段（`fragment.position === 'before'`）属于「这一轮在跑、但这一块已经跑完」。
+   * 老大原话：「任何档位在压缩组件上方的 都应该按已结束形态渲染」。
+   *
+   * 外观全部认它：转圈、「执行中」占位、hover 动作文案、结束态的左侧竖线。
+   * 缺省等于 `isStreaming`（不传就是旧行为）。
+   */
+  isActive?: boolean
   /** Summary text shown when collapsed (e.g., "运行了3个命令，查看了2个文件"). */
   summary?: string | null
   /** Optional active detail text shown while streaming (e.g., "Running Bash...").
@@ -56,6 +67,7 @@ export interface ExecutionProcessBlockProps {
 export function ExecutionProcessBlock({
   collapsible,
   isStreaming,
+  isActive,
   summary,
   activeDetail,
   defaultExpanded,
@@ -66,6 +78,10 @@ export function ExecutionProcessBlock({
   children
 }: ExecutionProcessBlockProps): React.JSX.Element | null {
   const { t } = useTranslation('chat')
+  // 「这一块在跑」与「这一轮在跑」是两件事：压缩卡片切出来的前序段属于前者 false。
+  // 外观（转圈 / 占位 / 竖线 / hover 文案）全认 `active`；
+  // 生命周期（重置、自动折叠通知、贴底跟随）仍认 `isStreaming` —— 那一轮确实还在跑。
+  const active = isActive ?? isStreaming
   const [userToggled, setUserToggled] = useState(false)
   const [userExpanded, setUserExpanded] = useState(false)
 
@@ -110,13 +126,13 @@ export function ExecutionProcessBlock({
     setUserToggled(true)
   }, [expanded, userToggled])
 
-  // 流式态默认不出 header（过程就摊在眼前，多一行是噪声）—— 但极简档例外：
-  // 它执行中就是那个可收起的折叠块（`showChromeWhileStreaming`）。定格后三档都要 header。
-  const showHeader = !isStreaming || showChromeWhileStreaming
+  // 非活跃块（前序段）按**已结束形态**出 header（T-623 二轮）：
+  // 否则紧凑 / 详情的前序段收起后既没 header、内容又高度归零，整段过程人间蒸发。
+  const showHeader = !active || showChromeWhileStreaming
 
   // T-579：内容区是否封顶。R-10.3 老口径是「只有定格 + 展开才封」，极简档把这个盒子
   // 当屏幕占位来用，所以执行中也封（`capWhileStreaming`），否则流式一久就又漫出一屏。
-  const capContent = expanded && (capWhileStreaming || !isStreaming)
+  const capContent = expanded && (capWhileStreaming || !active)
 
   // 盒子封顶后整页不再跟着长，真正在动的是盒子自己的滚动条 —— 不跟底的话
   // 用户永远停在盒子开头那几行（看起来和「流式卡死」一模一样）。
@@ -144,7 +160,7 @@ export function ExecutionProcessBlock({
   // 所以给一个固定占位「执行中」：占位 → 统计是同一语义的延展，切过去不跳。
   //
   // 结束态本来就是统计，这里一个字都不改（结束无统计时也不硬塞占位）。
-  const runningPlaceholder = isStreaming
+  const runningPlaceholder = active
     ? t('assistantMessage.processRunning', { defaultValue: '执行中' })
     : undefined
   const displayText = summary?.trim() ? summary : runningPlaceholder
@@ -170,7 +186,8 @@ export function ExecutionProcessBlock({
         onClick={handleToggle}
         aria-expanded={expanded}
         // T-619：标题只放统计；完整动作文案退到原生 title（hover 才看得到），不占那一行。
-        title={activeDetail ?? undefined}
+        // T-623 二轮：非活跃块（前序段）不挂动作文案 —— 那是当前正在跑的那一段的事。
+        title={active ? activeDetail ?? undefined : undefined}
         className={cn(
           // 标题只是「这一堆过程叫什么」，不该比下面那些思考/工具条目更抢眼 ——
           // 字号比条目小一档（text-xs vs text-sm），颜色再压一层（-foreground/80）。
@@ -184,7 +201,7 @@ export function ExecutionProcessBlock({
         {/* T-619：执行中的转圈标记。复用左栏项目行运行态同款 `Loader2` + `animate-spin`
             （`workspace-sidebar-items.tsx:439-441`）—— 它只是个**状态指示**，不是「点一下重跑」的按钮，
             所以不挂 onClick（点它跟点标题一样只是收/展）。 */}
-        {isStreaming && (
+        {active && (
           <Loader2
             className="size-3 shrink-0 animate-spin text-muted-foreground/60 pointer-events-none"
             aria-hidden="true"
@@ -213,8 +230,9 @@ export function ExecutionProcessBlock({
           style={capContent ? { maxHeight: deriveCapMaxHeight(contentMaxVh, minContentPx) } : undefined}
           className={cn(
             'space-y-2',
-            // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线
-            !isStreaming && 'border-l border-border/40 ml-2 pl-3',
+            // 流式态没有边框（旧分支就是这样），只有定格后的过程块才带左侧竖线。
+            // T-623 二轮：判据换成「这一块在跑吗」—— 前序段已经是结束形态，带竖线。
+            !active && 'border-l border-border/40 ml-2 pl-3',
             capContent && 'overflow-y-auto'
           )}
         >

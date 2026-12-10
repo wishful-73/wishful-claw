@@ -75,21 +75,42 @@ pub(crate) use crate::node_fetch::runtime_node_root;
 
 use crate::node_fetch::read_record;
 
+/// 现在能不能用 node（T-526 建，T-625 改判据）。
+///
+/// **判据只有一个**：`sidecar::resolve_node_with_source()` —— 也就是侧车真正会 spawn 的那一份。
+/// 以前这里只看自己数据目录里的 `runtime/node/<记录>/node.exe`，于是「本机装着 node、
+/// 侧车本来就能跑」的机器仍被市场弹窗拦下来要求再下一遍（T-625）。
+///
+/// 返回的 `exe` 是**实际会用**的那份（可能不在我们目录里），`managed` 才是「数据目录里也有
+/// 我们自己那份」—— 设置页的「重新安装 / 卸载」按它显形，不能把别人装的当成自己能删的。
 fn status(data_dir: &Path) -> JsonValue {
     let root = runtime_node_root(data_dir);
     let record = read_record(&root);
-    let version = record.as_ref().map(|r| r.version.clone()).unwrap_or_default();
-    let exe = record
+    let data_exe = record
         .as_ref()
-        .map(|r| root.join(&r.version).join(NODE_EXE_NAME));
-    // 「装了」的判据是**解释器在位**，不是记录在。记录在而 exe 被删掉
-    // （用户手工清了目录、杀毒软件吞了文件）时，要能重新装，不能被记录骗住。
-    let installed = exe.as_ref().map(|p| p.is_file()).unwrap_or(false);
+        .map(|r| root.join(&r.version).join(NODE_EXE_NAME))
+        // 「装了」的判据是**解释器在位**，不是记录在。记录在而 exe 被删掉
+        // （用户手工清了目录、杀毒软件吞了文件）时要能重新装，不能被记录骗住。
+        .filter(|path| path.is_file());
+
+    let resolved = crate::sidecar::resolve_node_with_source();
+    let source = resolved.as_ref().map(|(_, source)| source.key());
+    let exe = resolved.map(|(path, _)| path);
+    let installed = exe.is_some();
+
+    // 数据目录里那份的版本就是目录名（下载时定的）；别处的只能试跑问一句。
+    let version = match source {
+        Some("data") => record.as_ref().map(|r| r.version.clone()),
+        Some(_) => exe.as_deref().and_then(crate::sidecar::node_version_label),
+        None => None,
+    };
 
     json!({
         "installed": installed,
-        "version": if installed { version } else { String::new() },
-        "exe": exe.filter(|_| installed).map(|p| p.to_string_lossy().into_owned()),
+        "version": version.unwrap_or_default(),
+        "exe": exe,
+        "source": source,
+        "managed": data_exe.is_some(),
         "root": root.to_string_lossy(),
         "job": NODE.job_json(),
     })

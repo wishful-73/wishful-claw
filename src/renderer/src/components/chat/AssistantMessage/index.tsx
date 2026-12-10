@@ -399,6 +399,11 @@ export function AssistantMessage({
   // 「你中止了这一轮」（S-210 验证期，2026-10-21）。折叠块提示与底部操作栏共用这一份。
   const runEnd = resolveFragmentRunEnd(meta?.runEnd, fragmentPosition)
 
+  // T-623 三轮（2026-12-10 09:05）：这一块还在不在跑。与 `isStreaming`（整轮）拆开 ——
+  // 压缩卡片上方的前序段属于「这一轮在跑、这一块已跑完」，尾部统计（上下文已压缩 /
+  // 时刻 / 耗时）认它，与折叠块本身同一个判据。
+  const blockActive = !!isStreaming && fragmentPosition !== 'before'
+
   const renderContent = (): React.JSX.Element => {
     return (
       <ContentRenderer
@@ -430,6 +435,7 @@ export function AssistantMessage({
         canEditGeneratedImages={canEditGeneratedImages}
         runEnd={runEnd}
         fragmentPosition={fragmentPosition}
+        blockActive={blockActive}
         t={t}
       />
     )
@@ -474,6 +480,7 @@ export function AssistantMessage({
       updatedAt={updatedAt}
       runEnd={runEnd}
       totalElapsedMs={totalElapsedMs}
+      blockActive={blockActive}
       t={t}
       memoryRecall={memoryRecall}
     />

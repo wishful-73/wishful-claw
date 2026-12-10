@@ -95,6 +95,14 @@ export interface ContentRendererProps {
    * `before` = 压缩卡片之前那半截，这一轮并没有结束，尾部提示不能说「任务暂告一段落」。
    */
   fragmentPosition?: MessageFragmentPosition
+  /**
+   * **这一块**是否还在跑（T-623 三轮，2026-12-10 09:05）。缺省按
+   * `isStreaming && fragmentPosition !== 'before'` 自算，与 `AssistantMessage` 同口径。
+   *
+   * 与 `isStreaming` 不是一回事：压缩卡片上方的前序段属于「这一轮在跑、这一块已跑完」，
+   * 它该跟结束态一样把尾部统计亮出来。
+   */
+  blockActive?: boolean
   t: TFunction
 }
 
@@ -176,6 +184,7 @@ export function ContentRenderer({
   canEditGeneratedImages,
   runEnd,
   fragmentPosition,
+  blockActive,
   t
 }: ContentRendererProps): React.JSX.Element {
   const openImageEditor = useImageEditStore((s) => s.openEditor)
@@ -613,7 +622,7 @@ export function ContentRenderer({
   // 把「这一块在跑吗」从整轮里拆出来。
   // 压缩卡片切出来的前序段（`fragment.position === 'before'`）属于「这一轮在跑、但这一块已跑完」，
   // 外观与开合全走结束形态：出 header、收起、不转圈、不显示「执行中」。
-  const isBlockActive = !!isStreaming && fragmentPosition !== 'before'
+  const isBlockActive = blockActive ?? (!!isStreaming && fragmentPosition !== 'before')
   const processBlockCap = deriveProcessBlockCap(renderDensity, isBlockActive)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
@@ -660,10 +669,14 @@ export function ContentRenderer({
       )}
       {!outputInsideProcessBlock && finalItems.length > 0 ? (
         finalItems.map((item, index) => renderItem(item, index === finalItems.length - 1))
-      ) : !outputInsideProcessBlock && hasProcessContent && !isStreaming && renderMode !== 'transcript' && !runEndText ? (
+      ) : !outputInsideProcessBlock && hasProcessContent && !isBlockActive && renderMode !== 'transcript' && !runEndText ? (
         // 折叠块外面没正文时补一句，说明「为什么这儿没正文」：
         // - `before` 分片 = 压缩卡片把这一轮劈成两半，前半截本来就没有收尾正文，任务没结束；
         // - 其余 = 老消息没有 runEnd（那会儿还没落库这个数据），只能沿用旧文案，不编原因。
+        //
+        // T-623 三轮（2026-12-10 09:05 老大：「缺少的是下方的 上下文已压缩，耗时 这些统计」）：
+        // 判据从「整轮在跑吗」换成「这一块在跑吗」—— 压缩卡片上方的前序段一跑完，
+        // 这句和下面的耗时行就该立刻出现，否则那块只剩一个空标题。
         <div className={MD_CLASS}>
           <p className="text-muted-foreground">
             {fragmentPosition === 'before'

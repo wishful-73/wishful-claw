@@ -309,7 +309,7 @@ test('过程折叠块 T-623 二轮：调用点用「这一块是否活跃」判�
   )
   assert.match(
     source,
-    /const isBlockActive = !!isStreaming && fragmentPosition !== 'before'/,
+    /const isBlockActive = blockActive \?\? \(!!isStreaming && fragmentPosition !== 'before'\)/,
     '必须把「这一块是否活跃」单独算出来'
   )
   assert.match(
@@ -334,6 +334,61 @@ test('过程折叠块 T-623 二轮：块组件的外观判据是 isActive，不�
     source,
     /const showHeader = !active \|\| showChromeWhileStreaming/,
     'header 判据认 active'
+  )
+})
+
+// ── T-623 三轮：前序段的尾部统计 ──
+//
+// 三轮（2026-12-10 09:05 老大）：「缺少的是下方的 上下文已压缩，耗时 这些统计」
+// ⇒ 「这一块跑完了」不只管 header 外观，还管块下面那几行：
+//   ① 折叠块外面的「上下文已压缩，执行继续」提示（content-renderer）；
+//   ② 时刻 + 耗时行（action-bar）。
+//   两者以前认 `!isStreaming`（整轮），执行中永远不亮 —— 前序段就只剩一个空标题。
+//   悬停动作按钮与 token 完成统计条仍认整轮：执行中不出复制 / fork，也不重复报用量。
+test('过程折叠块 T-623 三轮：尾部统计（提示 / 耗时）认「这一块」而不是整轮', () => {
+  const renderer = readFileSync(
+    join(
+      __dirname,
+      '../../../src/renderer/src/components/chat/AssistantMessage/content-renderer.tsx'
+    ),
+    'utf8'
+  )
+  assert.match(
+    renderer,
+    /hasProcessContent && !isBlockActive && renderMode !== 'transcript' && !runEndText/,
+    '「上下文已压缩」提示必须按块级活跃判'
+  )
+
+  const bar = readFileSync(
+    join(__dirname, '../../../src/renderer/src/components/chat/AssistantMessage/action-bar.tsx'),
+    'utf8'
+  )
+  assert.match(bar, /const blockDone = !\(blockActive \?\? isStreaming\)/, '耗时行需要块级判据')
+  assert.match(bar, /\{blockDone && timeLine && \(/, '时刻 / 耗时行必须按 blockDone 判')
+  assert.doesNotMatch(
+    bar,
+    /\{!isStreaming && timeLine/,
+    '不许退回整轮判据（那样执行中前序段永远不亮耗时）'
+  )
+  // 悬停动作按钮仍认整轮：这一轮还在跑就不出复制 / fork。
+  assert.match(bar, /\{!isStreaming &&\s*\n\s*\(plainText/, '动作按钮仍认整轮 isStreaming')
+})
+
+test('过程折叠块 T-623 三轮：调用点只有一处「这一块是否活跃」，且两处都传下去', () => {
+  const source = readFileSync(
+    join(__dirname, '../../../src/renderer/src/components/chat/AssistantMessage/index.tsx'),
+    'utf8'
+  )
+  assert.match(
+    source,
+    /const blockActive = !!isStreaming && fragmentPosition !== 'before'/,
+    '块级活跃必须在 AssistantMessage 算一次'
+  )
+  assert.match(source, /blockActive=\{blockActive\}/, 'ContentRenderer 与 ActionBar 都要收到这一份')
+  assert.equal(
+    (source.match(/blockActive=\{blockActive\}/g) ?? []).length,
+    2,
+    '两处调用点（ContentRenderer / AssistantActionBar）都要传'
   )
 })
 

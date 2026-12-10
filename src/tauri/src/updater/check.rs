@@ -121,12 +121,22 @@ async fn fetch_release_notes(endpoint: &str, release: &ReleaseManifest) -> Strin
 }
 
 /// 把当前状态打成「发现新版本」并广播。
+///
+/// `silent` 决定这轮发现要不要打扰用户：
+///
+/// - `false` = 用户主动点的「检查更新」。要立刻弹窗，用户就等着看结果。
+/// - `true` = 后台巡检。只点亮顶栏图标（`use-app-updater.ts` 把 `payload.silent`
+///   写进 `silentAnnounce`，`App.tsx` L241 靠它拦住自动弹窗）。巡检时用户多半
+///   正在干别的事，抢焦点比不提示更烦。
+///
+/// 状态写入两条路完全一致 —— 差别只在事件 payload 的那一个布尔值。
 fn announce(
     app: &AppHandle,
     current_version: &str,
     release: ReleaseManifest,
     notes: String,
     page: String,
+    silent: bool,
 ) -> JsonValue {
     let new_version = release.version.clone();
     let page = if page.is_empty() {
@@ -153,8 +163,6 @@ fn announce(
         inner.pending_release = Some(release);
     }
 
-    // 主动检查（非后台巡检）要立刻点亮界面，所以不带 `silent`。
-    // 本仓没有小时级巡检 —— 那是 Electron 版 `updater-state.ts` 的职责，见 T-190 §5。
     emit(
         app,
         "update:available",
@@ -165,6 +173,7 @@ fn announce(
             "distribution": DISTRIBUTION_INSTALLER,
             "supportsAutoInstall": true,
             "releaseUrl": page,
+            "silent": silent,
         }),
     );
 
@@ -194,6 +203,51 @@ fn no_update_result(current_version: &str, release_url: &str) -> JsonValue {
 }
 
 pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
+    run(app, current_version, release_url, false).await
+}
+
+/// 后台巡检用的一次检查。
+///
+/// 与 [`check`] 的**唯一区别**是发现新版时 `silent: true`：只点亮顶栏图标，
+/// 不弹窗抢焦点。其余行为（拉清单、比版本、写状态）完全一致 ——
+/// 写状态不能少，否则用户点顶栏图标时看到的是旧快照。
+///
+/// 本仓独有：上游不发布、不检查更新，这条路径只为本仓服务。
+pub(super) async fn patrol(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
+    run(app, current_version, release_url, true).await
+}
+
+/// 一次检查失败。
+///
+/// 两条路的区别**只在要不要把界面推入 `error`**：
+///
+/// - `silent = false`（用户点了「检查更新」）：必须广播。用户正盯着按钮等结果，
+///   不给反馈就是需求 #13 那个「点了没反应」的病。
+/// - `silent = true`（后台巡检）：**绝不能广播**。渲染层 `App.tsx` L251-256
+///   对 `error` 相位不查 `silent`，收到就 `toast.error` + 弹窗 —— 巡检每 6 小时
+///   碰上一次网络抖动，就是每 6 小时抢一次用户的焦点。后台任务不该有存在感。
+///
+/// 巡检失败也**不往 `UpdaterState` 里写 `phase = "error"`**：那个 state 是用户点
+/// 顶栏图标时看到的东西，写进去就变成一个凭空出现的红叉，而用户根本没发起这次检查。
+/// 真要汇报失败，等用户下次自己点——那时 `silent = false`，话自然会说清。
+fn fail(app: &AppHandle, message: String, silent: bool) -> JsonValue {
+    if silent {
+        crate::worker::log_line(&format!("巡检失败（不打扰用户）：{message}"));
+        return failure_result(message);
+    }
+
+    emit_error(app, &message);
+    {
+        let state = shared(app);
+        let mut inner = lock_arc(&state);
+        inner.phase = "error";
+        inner.error = Some(message.clone());
+    }
+    failure_result(message)
+}
+
+/// `silent` = 是不是后台巡检发起的。
+async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: bool) -> JsonValue {
     if is_dev_build() {
         return skipped_result(current_version, release_url);
     }
@@ -206,16 +260,7 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
 
     let text = match fetch_text(&endpoint, "发布清单（latest.yml）").await {
         Ok(text) => text,
-        Err(message) => {
-            emit_error(app, &message);
-            {
-                let state = shared(app);
-                let mut inner = lock_arc(&state);
-                inner.phase = "error";
-                inner.error = Some(message.clone());
-            }
-            return failure_result(message);
-        }
+        Err(message) => return fail(app, message, silent),
     };
 
     let release = match manifest::parse(&text) {
@@ -223,15 +268,7 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
         Err(message) => {
             // 清单是发布侧产的，解析失败是**发版流程**的 bug，不是用户操作失误。
             // 所以文案要说清「清单有问题」，别让用户以为是自己网络坏了。
-            let message = format!("更新清单有问题：{message}");
-            emit_error(app, &message);
-            {
-                let state = shared(app);
-                let mut inner = lock_arc(&state);
-                inner.phase = "error";
-                inner.error = Some(message.clone());
-            }
-            return failure_result(message);
+            return fail(app, format!("更新清单有问题：{message}"), silent);
         }
     };
 
@@ -249,5 +286,12 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
     // 清单到手才拉说明：版本号已经确定，不必为一个可能用不上的请求先跑一趟。
     let notes = fetch_release_notes(&endpoint, &release).await;
 
-    announce(app, current_version, release, notes, release_url.to_string())
+    announce(
+        app,
+        current_version,
+        release,
+        notes,
+        release_url.to_string(),
+        silent,
+    )
 }

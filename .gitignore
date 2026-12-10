@@ -100,6 +100,9 @@ scripts/*
 # S-375：改造锚点检查。清单在 scripts/lib/sync-anchors.mjs —— 两份都得入库，
 # 否则换一台机器 clone 下来就跑不了，而它正是“同步后本仓改造还在不在”的唯一判据。
 !scripts/check-sync-anchors.mjs
+# 需求 #14：巡检失败静默的源码级门禁。它住在 ci-checks.mjs 里，脚本不入库
+# 就是一个每次 push 都「找不到文件」的红 —— 或者更糟，被当成可以绕过的东西。
+!scripts/check-patrol-silent.mjs
 # 合规闸门。接进 ci-checks.mjs 的**第一步**，脚本不在仓库里等于门禁不存在。
 !scripts/check-compliance.mjs
 # 发布脚本（2026-12-08）：跑官网发布的三个动作。能入库的前提是**它自己不含任何服务器信息** ——

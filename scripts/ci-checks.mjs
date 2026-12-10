@@ -62,6 +62,10 @@ const STEPS = [
   // 那次丢的是卸载删数据，直到写更新日志时读卸载代码才发现。0.02 s。
   // `always: true`：被吃的往往是一两行，改动面看起来很小，不该因此被豁免跳过。
   { name: '改造锚点', cmd: 'node scripts/check-sync-anchors.mjs', always: true },
+  // 需求 #14：后台巡检失败必须保持静默。渲染层对 error 相位**不查 silent**，收到就
+  // toast + 弹窗；巡检每 6 小时碰上一回网络抖动，就是每 6 小时抢一次焦点。
+  // 0.1 s，纯静态扫描 —— 这个决定很容易被「图省事再调一次 emit_error」改回去。
+  { name: '巡检静默', cmd: 'node scripts/check-patrol-silent.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

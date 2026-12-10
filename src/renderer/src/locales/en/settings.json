@@ -920,7 +920,8 @@
       "autoCheck": "Check for updates at startup",
       "autoCheckDesc": "Checks once at startup, then every 6 hours in the background; downloading and installing always require your confirmation.",
       "check": "Check for updates",
-      "latest": "You are using the latest version."
+      "latest": "You are using the latest version.",
+      "available": "Version {{version}} is available — open the update icon in the title bar to install it."
     }
   },
   "plugin": {

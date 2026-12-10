@@ -152,9 +152,42 @@ foreach ($t in (git tag -l)) { $s = git rev-list -n1 $t; git merge-base --is-anc
 git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin main
 ```
 
-代理是 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，端口 `7897`），**平时关着**，直连完全不通时可以自行启动。
+代理是 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，端口 `7897`），**平时关着**，直连完全不通时可以自行启用。
 
-- ⚠️ **端口在监听 ≠ 代理可用**。启动后先实测：`curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 15 https://github.com/` → `200` 才算就绪
+**启用分两步，顺序不能颠倒**（2026-12-10 踩过）：
+
+1. **先拉起 GUI**（最小化启动，避免抢焦点）
+2. **再打开首页「网络设置 → 系统代理」那个开关**
+
+```powershell
+# 第 1 步：拉起 GUI（它会按 verge.yaml 里存的状态盖一次注册表）
+Start-Process "C:\Program Files\Clash Verge\clash-verge.exe" -ArgumentList "-m","minimize"
+Start-Sleep -Seconds 12
+# 第 2 步：在 GUI 里把「系统代理」开关拨到开
+```
+
+**省事做法（2026-12-10 实测可行）**：GUI 启动时会按存盘状态自己把系统代理设好 ——
+若 `verge.yaml` 里 `enable_system_proxy` 已经是 `true`，则启动 GUI **就等于**完成了第 2 步：
+实测把注册表先归 0、再拉起 GUI，18 秒后 `ProxyEnable` 自己变成 `1`、直连也跟到 `200`。
+所以想少按一次鼠标，就先确认 yaml 是 `true` 再启动；**顺序反过来不行**
+（先开开关再启动 GUI，GUI 会按当时 yaml 的状态盖掉它）。
+
+> ⚠️ **只改注册表充数是个会随时断的假开启**。GUI 的开关状态存在
+> `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\verge.yaml` 的 `enable_system_proxy`，
+> 注册表只是它写出来的结果。只把 `ProxyEnable` 改 1，当前确实能出网，但 GUI 仍显示关，
+> GUI 下次启动或任意一次切换都会按 yaml 改回去。
+
+**验收看两处**（不要用 `curl -x`，那是强制走代理，永远是假阳性）：
+
+```powershell
+# 1) GUI 的存盘状态才是真相
+Select-String -Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\verge.yaml" -Pattern "^enable_system_proxy"   # 要 true
+# 2) 不带 -x 也要能出网
+curl.exe -s -o NUL -w "%{http_code}\n" -m 15 https://github.com/   # 要 200
+```
+
+- ⚠️ **端口在监听 ≠ 代理生效**。开关没开时 7897 照样在听（内核挂着），必须看 `enable_system_proxy` 与**不带 `-x`** 的实际出网
+- ⚠️ **git 命令本身可用** `-c http.proxy=...` 显式指定；但**验证代理有没有生效必须不带 `-x`/`-c`**，否则永远是假阳性
 - ⚠️ **`fetch` / `ls-remote` 类命令也必须带代理**：`push` 直连失败会快速返回（`Recv failure: Connection was reset`），`fetch` 会**硬等 300s 超时**
 - ⚠️ PowerShell 里 git 写 stderr 的正常进度会渲染成红字 `NativeCommandError`，**判断成败只看 `$LASTEXITCODE`**，别信红字
 
@@ -595,18 +628,22 @@ curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 20 https://gith
 正确做法：关 GUI 首页「网络设置 → 系统代理」那个开关（**不是**退出 GUI，也不是关「代理模式」）。
 
 **判据（2026-12-10 踩过）：`curl -x` 是强制指定代理，压根不看系统开关，拿它验收是假验证。**
-要看的是系统级代理有没有摘掉、以及**不带 `-x`** 时走不走代理：
+真正要确认的是 GUI 的存盘状态已改、且**不带 `-x`** 时行为已变：
 
 ```powershell
-# 1) 系统代理已摘：ProxyEnable 必须为 0
-(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable
+# 1) GUI 的存盘状态才是真相：必须为 false
+Select-String -Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\verge.yaml" -Pattern "^enable_system_proxy"
 
-# 2) 不带 -x 时不再经代理：能直连就是关成功了；连不上也正常（说明绕开了代理）
-curl.exe -s -o NUL -w "%{http_code}" -m 8 https://github.com/
+# 2) 注册表应已跟着摘掉（可能略有延迟）
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable   # 要 0
+
+# 3) 不带 -x 时的真实行为：能直连就是已绕开代理
+curl.exe -s -o NUL -w "%{http_code}\n" -m 8 https://github.com/
 ```
 
 ⚠️ **端口 True 不能当作代理仍生效的证据** —— 开关关掉后 7897 照样在听，内核还挂着。
-只看 `ProxyEnable` 与「不带 `-x` 的实际行为」。
+⚠️ **只改注册表不算关** —— GUI 下次启动会按 `verge.yaml` 把它写回来。
+判定一律以 `enable_system_proxy` + 不带 `-x` 的实际行为为准。
 
 ### 打 tag 的时位陷阱
 

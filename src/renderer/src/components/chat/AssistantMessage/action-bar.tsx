@@ -8,6 +8,7 @@ import type { MessageRunEndMeta, RequestDebugInfo } from '@renderer/lib/api/type
 import type { MemoryRecallInfo } from '@renderer/stores/chat-store/types'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
+import { cn } from '@renderer/lib/utils'
 import type { CompletionSummaryData } from './types'
 import { CompletionSummaryBar } from './token-summary'
 import { ActionIconButton, DebugToggleButton } from './ui-buttons'
@@ -180,7 +181,18 @@ export function AssistantActionBar({
         )}
         {/* 结束时间和耗时都只在跑完后才亮；被压缩切分过的消息，末段再多报一个整轮总耗时 */}
         {blockDone && timeLine && (
-          <p className="mt-1.5 text-[10px] text-muted-foreground/50 tabular-nums">{timeLine}</p>
+          <p
+            className={cn(
+              'text-[10px] text-muted-foreground/50 tabular-nums',
+              // T-623 四轮（2026-12-10 09:15 老大：「正常结束 我们的时间 和耗时是跟文字有间距的，
+              // 但是执行过程中上面的时间和耗时的上间距没有」）：
+              // 整轮结束时这行上方是正文 / 用量条，自带底边留白；前序段上方只有「上下文已压缩」
+              // 那句裸段落（无底边距），6px 看着就是贴死。只补前序段，结束不一定的地方一个字不动。
+              isStreaming ? 'mt-3' : 'mt-1.5'
+            )}
+          >
+            {timeLine}
+          </p>
         )}
         {!isStreaming &&
           (plainText || (isLiveMode && sessionId && msgId) || (devMode && debugInfo)) && (

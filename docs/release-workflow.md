@@ -584,6 +584,30 @@ curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 20 https://gith
 
 端口 False / True 只说明有没有人听，**000 说明能连上代理但代理出不去**，这两种失败看起来一样但处置不同。
 
+### 关代理：只关 GUI 里的「系统代理」开关，别动进程
+
+发版结束后要让代理失效，**不要去杀 `clash-verge.exe` 或 `clash_verge_service`**：
+
+- GUI 退了，`clash-verge-service` 仍在跑，7897 **仍在听**（2026-12-10 实测）
+- 它是 `Automatic` 系统服务，普通权限 `Stop-Process` 静默失败，`sc stop` 要提权弹 UAC
+- 网络已经不用它了，杀进程对「代理是否生效」零影响 —— 纯代价
+
+正确做法：关 GUI 首页「网络设置 → 系统代理」那个开关（**不是**退出 GUI，也不是关「代理模式」）。
+
+**判据（2026-12-10 踩过）：`curl -x` 是强制指定代理，压根不看系统开关，拿它验收是假验证。**
+要看的是系统级代理有没有摘掉、以及**不带 `-x`** 时走不走代理：
+
+```powershell
+# 1) 系统代理已摘：ProxyEnable 必须为 0
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable
+
+# 2) 不带 -x 时不再经代理：能直连就是关成功了；连不上也正常（说明绕开了代理）
+curl.exe -s -o NUL -w "%{http_code}" -m 8 https://github.com/
+```
+
+⚠️ **端口 True 不能当作代理仍生效的证据** —— 开关关掉后 7897 照样在听，内核还挂着。
+只看 `ProxyEnable` 与「不带 `-x` 的实际行为」。
+
 ### 打 tag 的时位陷阱
 
 `sync:publish` 把树搬到 `main` 后，**当前分支仍是 `sync`**。此时裸跑 `git tag -a v<版本>`，

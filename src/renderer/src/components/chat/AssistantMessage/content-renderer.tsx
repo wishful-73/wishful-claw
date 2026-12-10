@@ -609,11 +609,16 @@ export function ContentRenderer({
   // 闸门也随之搬进盒内 —— 外面的整条消息不重复封。
   // T-622（2026-12-09）：整条消息封顶**全部拆除**（老大 14:40「这个封它做什么？我们一直只是想处理极简模式」）。
   // 执行中的滚动只有两处：极简档的内容盒、其余情况都交给聊天窗（它本来就是定高滚动容器）。
-  const processBlockCap = deriveProcessBlockCap(renderDensity, !!isStreaming)
+  // T-623 二轮（2026-12-10 08:39 老大：「任何档位在压缩组件上方的 都应该按已结束形态渲染」）：
+  // 把「这一块在跑吗」从整轮里拆出来。
+  // 压缩卡片切出来的前序段（`fragment.position === 'before'`）属于「这一轮在跑、但这一块已跑完」，
+  // 外观与开合全走结束形态：出 header、收起、不转圈、不显示「执行中」。
+  const isBlockActive = !!isStreaming && fragmentPosition !== 'before'
+  const processBlockCap = deriveProcessBlockCap(renderDensity, isBlockActive)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
   const outputInsideProcessBlock =
-    !!isStreaming && renderDensity === 'text' && hasProcessContent && renderMode !== 'transcript'
+    isBlockActive && renderDensity === 'text' && hasProcessContent && renderMode !== 'transcript'
 
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
@@ -628,14 +633,11 @@ export function ContentRenderer({
         <ExecutionProcessBlock
           collapsible={true}
           isStreaming={!!isStreaming}
-          // T-579 ②：执行中展开（极简档），结束后三档都收起
-          // T-623：只有这一轮的**末段**（`fragmentPosition` 不是 `before`）执行中展开，
-          // 前面被压缩卡片切出来的段默认收起。
-          defaultExpanded={deriveProcessBlockExpanded(
-            renderDensity,
-            !!isStreaming,
-            fragmentPosition !== 'before'
-          )}
+          // T-579 ②：这一块在跑就展开，跑完三档都收起
+          // T-623 二轮（2026-12-10）：判据是「这一块是否活跃」，不是「第几段」——
+          // 压缩卡片切出来的前序段三档都按已结束形态（收起 + 出 header + 不转圈）。
+          defaultExpanded={deriveProcessBlockExpanded(renderDensity, isBlockActive)}
+          isActive={isBlockActive}
           contentMaxVh={processBlockCap.maxVh}
           minContentPx={processBlockCap.minPx}
           capWhileStreaming={processBlockCap.capWhileStreaming}

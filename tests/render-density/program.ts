@@ -268,35 +268,38 @@ test('过程折叠块：结束后三档一律收起（极简档也不例外）',
   }
 })
 
-// ── T-623：一轮被压缩卡片切成多段时，只有末段执行中展开 ──
+// ── T-623：一轮被压缩卡片切成多段 ──
 //
-// 老大 2026-12-09 16:06：「极简模式下 我们本身会被压缩上下文渲染的组件分隔 折叠块，
+// 一轮（2026-12-09 16:06 老大）：「极简模式下 我们本身会被压缩上下文渲染的组件分隔 折叠块，
 //   导致会有多个折叠块，这个本身没有问题，只是分隔前的折叠块这时候能收起来最好」
-// 且同日确认：三档都给，不只极简档。
-test('过程折叠块 T-623：执行中非末段默认收起、末段展开（三档同判据）', () => {
+// 二轮（2026-12-10 08:39 老大）：「任何档位在压缩组件上方的 都应该按已结束形态渲染」
+//
+// ⇒ 判据不是「第几段」，而是「这一块是否还在跑」（`isActive`）：
+//   前序段在三档里都等于「已结束」——收起、出 header、不转圈、不显示「执行中」。
+test('过程折叠块 T-623：前序段三档都按结束形态收起，末段展开', () => {
   for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveProcessBlockExpanded(density, true, false), false, `${density} 前序块`)
-    assert.equal(deriveProcessBlockExpanded(density, true, true), true, `${density} 末段`)
-    // 结束后与「第几段」无关：一律收起（T-579 的口径没被动）
-    assert.equal(deriveProcessBlockExpanded(density, false, false), false, `${density} 结束后前序块`)
-    assert.equal(deriveProcessBlockExpanded(density, false, true), false, `${density} 结束后末段`)
+    assert.equal(deriveProcessBlockExpanded(density, false), false, `${density} 前序段`)
+    assert.equal(deriveProcessBlockExpanded(density, true), true, `${density} 末段`)
   }
 })
 
-test('过程折叠块 T-623：缺省就是末段（既有调用点不被改口径）', () => {
+test('过程折叠块 T-623 二轮：前序段三档都要出 header（否则收起的盒子点不开，过程直接消失）', () => {
+  // 一轮就漏在这里：紧凑 / 详情执行中本来不出 header，前序段一旦收起，
+  // 既没有折叠块、也没有摊开的过程 —— 老大原话「既没有折叠块，也没有还没折叠的过程」。
   for (const density of CHAT_RENDER_DENSITIES) {
     assert.equal(
-      deriveProcessBlockExpanded(density, true),
-      deriveProcessBlockExpanded(density, true, true),
-      density
+      deriveProcessBlockShowsChrome(density, false),
+      true,
+      `${density} 前序段必须有 header`
     )
   }
 })
 
-test('过程折叠块 T-623：调用点按 fragmentPosition 判末段', () => {
+test('过程折叠块 T-623 二轮：调用点用「这一块是否活跃」判开合与外观', () => {
   // 片段信息是渲染层挂在 item.fragment 上的（renderable-chat-items.ts）：
   // `before` = 压缩卡片前面那几段，`after` / 无片段 = 末段。
-  // 这里锁住调用点在，且不许用「第几个块 / 下标」之类不稳定的东西代替它。
+  // 锁住调用点：判据必须是 `isBlockActive`，不许退回「第几段 / 下标」，
+  // 也不许只改开合而漏掉块级执行中状态（那正是二轮返工的两个病根）。
   const source = readFileSync(
     join(
       __dirname,
@@ -306,8 +309,31 @@ test('过程折叠块 T-623：调用点按 fragmentPosition 判末段', () => {
   )
   assert.match(
     source,
-    /deriveProcessBlockExpanded\(\s*renderDensity,\s*!!isStreaming,\s*fragmentPosition !== 'before'\s*\)/,
-    'defaultExpanded 必须把 fragmentPosition 传进去'
+    /const isBlockActive = !!isStreaming && fragmentPosition !== 'before'/,
+    '必须把「这一块是否活跃」单独算出来'
+  )
+  assert.match(
+    source,
+    /defaultExpanded=\{deriveProcessBlockExpanded\(renderDensity, isBlockActive\)\}/,
+    'defaultExpanded 必须按块级活跃判'
+  )
+  assert.match(source, /isActive=\{isBlockActive\}/, '块级执行中状态必须传给 ExecutionProcessBlock')
+})
+
+test('过程折叠块 T-623 二轮：块组件的外观判据是 isActive，不是 isStreaming', () => {
+  const source = readFileSync(
+    join(
+      __dirname,
+      '../../../src/renderer/src/components/chat/AssistantMessage/execution-process-block.tsx'
+    ),
+    'utf8'
+  )
+  assert.match(source, /const active = isActive \?\? isStreaming/, '必须有块级 active')
+  assert.match(source, /\{active && \(\s*<Loader2/, '转圈只认 active')
+  assert.match(
+    source,
+    /const showHeader = !active \|\| showChromeWhileStreaming/,
+    'header 判据认 active'
   )
 })
 

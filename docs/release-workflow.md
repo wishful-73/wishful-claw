@@ -154,28 +154,24 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 代理是 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，端口 `7897`），**平时关着**，直连完全不通时可以自行启用。
 
-**启用分两步，顺序不能颠倒**（2026-12-10 踩过）：
+**启用就一条路：开 GUI，然后拨开关**（2026-12-10 定调）。
 
-1. **先拉起 GUI**（最小化启动，避免抢焦点）
-2. **再打开首页「网络设置 → 系统代理」那个开关**
+1. **拉起 GUI**（最小化启动，避免抢焦点）
+2. **在首页「网络设置 → 系统代理」把开关拨到开**
 
 ```powershell
-# 第 1 步：拉起 GUI（它会按 verge.yaml 里存的状态盖一次注册表）
 Start-Process "C:\Program Files\Clash Verge\clash-verge.exe" -ArgumentList "-m","minimize"
 Start-Sleep -Seconds 12
-# 第 2 步：在 GUI 里把「系统代理」开关拨到开
+# 然后在 GUI 里把「系统代理」开关拨到开
 ```
 
-**省事做法（2026-12-10 实测可行）**：GUI 启动时会按存盘状态自己把系统代理设好 ——
-若 `verge.yaml` 里 `enable_system_proxy` 已经是 `true`，则启动 GUI **就等于**完成了第 2 步：
-实测把注册表先归 0、再拉起 GUI，18 秒后 `ProxyEnable` 自己变成 `1`、直连也跟到 `200`。
-所以想少按一次鼠标，就先确认 yaml 是 `true` 再启动；**顺序反过来不行**
-（先开开关再启动 GUI，GUI 会按当时 yaml 的状态盖掉它）。
+为什么不能绕过 GUI：**开关状态存在 GUI 自己的 `verge.yaml`，注册表只是它写出来的结果**。
+只有 GUI 这个进程会把 `enable_system_proxy` 落实到注册表；绕过它直接改注册表，只能得到
+「当前能用、GUI 显示关闭、下次启动就被改回去」的假开启（2026-12-10 实测踩到）。
 
-> ⚠️ **只改注册表充数是个会随时断的假开启**。GUI 的开关状态存在
-> `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\verge.yaml` 的 `enable_system_proxy`，
-> 注册表只是它写出来的结果。只把 `ProxyEnable` 改 1，当前确实能出网，但 GUI 仍显示关，
-> GUI 下次启动或任意一次切换都会按 yaml 改回去。
+> ⚠️ **只改注册表 = 假开启**。GUI 的状态存在
+> `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\verge.yaml` 的 `enable_system_proxy`。
+> 直接写 `ProxyEnable=1` 后实测：能出网，但 yaml 仍为 `false`、GUI 开关仍显示关 —— 不可持续。
 
 **验收看两处**（不要用 `curl -x`，那是强制走代理，永远是假阳性）：
 
@@ -187,6 +183,9 @@ curl.exe -s -o NUL -w "%{http_code}\n" -m 15 https://github.com/   # 要 200
 ```
 
 - ⚠️ **端口在监听 ≠ 代理生效**。开关没开时 7897 照样在听（内核挂着），必须看 `enable_system_proxy` 与**不带 `-x`** 的实际出网
+- ⚠️ **节点会抽风，单次成功不算数**：2026-12-10 开关确实为 `true` 时连测 5 次 `https://github.com/`，
+  仍有 2 次 `000`（节点侧不稳，不是开关问题）。推送前连测 3 次、失败就先去 GUI 换节点，
+  别把「时好时坏」当成没开成功
 - ⚠️ **git 命令本身可用** `-c http.proxy=...` 显式指定；但**验证代理有没有生效必须不带 `-x`/`-c`**，否则永远是假阳性
 - ⚠️ **`fetch` / `ls-remote` 类命令也必须带代理**：`push` 直连失败会快速返回（`Recv failure: Connection was reset`），`fetch` 会**硬等 300s 超时**
 - ⚠️ PowerShell 里 git 写 stderr 的正常进度会渲染成红字 `NativeCommandError`，**判断成败只看 `$LASTEXITCODE`**，别信红字

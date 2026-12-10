@@ -31,6 +31,7 @@ import {
   type ManifestWriteDeps
 } from '../../src/host/extensions/extension-manifest-writer'
 import { parseInstallSpec } from '../../src/host/extensions/install-spec'
+import { resolveSiblingRuntimeNodeExe } from '../../src/host/lib/node-runtime'
 import { registerClientBundleTests } from './client-bundle'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
@@ -178,6 +179,46 @@ test('npm 探测：posix 上 npm 本身就是可执行文件，不改道', () =>
   const found = resolveNpmCommand('linux', (p) => p === join(dir, 'npm'), undefined, dir)
   assert.equal(found?.command, join(dir, 'npm'))
   assert.deepEqual(found?.prefixArgs, [])
+})
+
+// T-625：同族应用（work ↔ claw）装过 node，就不该再逼用户下一遍；
+// npm 必须从**同一个目录**推，而不是拿宿主进程的解释器去跑别人的 npm。
+test('npm 探测：同族 runtime 里的 npm 用那份 node 自己跑', () => {
+  const nodeExe = join('C:', 'Users', 'x', '.wishful-work', 'runtime', 'node', 'v24.15.0', 'node.exe')
+  const cli = join('C:', 'Users', 'x', '.wishful-work', 'runtime', 'node', 'v24.15.0', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  const found = resolveNpmCommand(
+    'win32',
+    (p) => p === cli,
+    undefined,
+    '',
+    () => null,
+    () => nodeExe
+  )
+  assert.ok(found !== null)
+  assert.equal(found?.command, nodeExe)
+  assert.deepEqual(found?.prefixArgs, [cli])
+})
+
+test('npm 探测：同族 node 旁边没有 npm 时不硬给', () => {
+  const nodeExe = join('C:', 'nodejs', 'node.exe')
+  const found = resolveNpmCommand('win32', () => false, undefined, '', () => null, () => nodeExe)
+  assert.equal(found, null)
+})
+
+// T-625：同族数据目录的识别规则 —— 认别家的，不认自家那份（自家走 DataRuntime 顺位）。
+test('同族 runtime：认别家的、跳过自家的', () => {
+  const home = join('C:', 'Users', 'x')
+  const own = join(home, '.wishful-claw', 'runtime', 'node')
+  const siblingExe = join(home, '.wishful-work', 'runtime', 'node', 'v24.15.0', 'node.exe')
+  const record = JSON.stringify({ version: 'v24.15.0' })
+  const exists = (p: string): boolean => p === siblingExe
+  const read = (p: string): string => {
+    if (p === join(home, '.wishful-work', 'runtime', 'node', 'current.json')) return record
+    throw new Error(`unexpected read: ${p}`)
+  }
+  assert.equal(resolveSiblingRuntimeNodeExe(home, own, exists, read), siblingExe)
+  // 自家目录就是 ownRoot 时跳过，不能把自己当成「本机已装」。
+  assert.equal(resolveSiblingRuntimeNodeExe(home, join(home, '.wishful-work', 'runtime', 'node'), exists, read), null)
 })
 
 // T-555：现场日志是 `cmd.exe /d /s /c node ./cnoke.cjs` → `'node' 不是内部或外部命令`。

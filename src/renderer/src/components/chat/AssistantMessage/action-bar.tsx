@@ -35,6 +35,13 @@ export interface ActionBarProps {
   runEnd?: MessageRunEndMeta | null
   /** 整轮总耗时（ms）。只有被压缩切分过的消息才有：分段后每段只报自己那一截。 */
   totalElapsedMs?: number
+  /**
+   * **这一块**是否还在跑（T-623 三轮，2026-12-10 09:05）。缺省 = `isStreaming`（整轮）。
+   *
+   * 时刻 / 耗时行与 token 完成统计条认它：压缩卡片上方的前序段跑完就亮，不等整轮结束。
+   * 悬停动作按钮仍认 `isStreaming` —— 执行中不出复制 / fork。
+   */
+  blockActive?: boolean
   devMode: boolean
   debugInfo?: RequestDebugInfo
   collapsed: boolean
@@ -63,6 +70,7 @@ export function AssistantActionBar({
   updatedAt,
   runEnd,
   totalElapsedMs,
+  blockActive,
   t
 }: ActionBarProps): React.JSX.Element {
   // 时间戳只在这一轮跑完后才亮：流式期间显示的是「开始时间」，看着像已经完成。
@@ -76,6 +84,8 @@ export function AssistantActionBar({
 
   // 结束行只在真有东西可显示时才渲染。判据用「拼出来非空」而不是「finishedAt 非 null」——
   // 时刻无效且两段耗时都缺时，前者不留 6px 空段落，后者会。
+  // T-623 三轮：这一行只问「这一块跑完了吗」—— 压缩切出来的前序段跑完就出时刻与耗时。
+  const blockDone = !(blockActive ?? isStreaming)
   const timeLine = [
     formatChatTime(finishedAt),
     elapsedMs != null ? formatDurationMs(elapsedMs) : '',
@@ -161,14 +171,19 @@ export function AssistantActionBar({
           <>
             <div>
               {renderContent()}
-              {!isStreaming && renderMode !== 'transcript' && completionSummary && (
+              {/* T-623 五轮（2026-12-10 09:25 老大：「跟正常结束一个样，不需要你做特殊处理，
+                  以前是整轮结束，现在是这一板块结束」）：用量条也认块级 —— 这一块跑完就亮，
+                  与结束态完全同一套结构（用量条在上、时刻 / 耗时行在下）。 */}
+              {blockDone && renderMode !== 'transcript' && completionSummary && (
                 <CompletionSummaryBar summary={completionSummary} />
               )}
             </div>
           </>
         )}
-        {/* 结束时间和耗时都只在跑完后才亮；被压缩切分过的消息，末段再多报一个整轮总耗时 */}
-        {!isStreaming && timeLine && (
+        {/* 结束时间和耗时都只在跑完后才亮；被压缩切分过的消息，末段再多报一个整轮总耗时。
+            T-623 四轮（2026-12-10 09:19 老大：「我不需要特殊处理，正常结束后是什么样就行」）：
+            这一行的样式就是结束态那一行，不按整轮状态分档。 */}
+        {blockDone && timeLine && (
           <p className="mt-1.5 text-[10px] text-muted-foreground/50 tabular-nums">{timeLine}</p>
         )}
         {!isStreaming &&

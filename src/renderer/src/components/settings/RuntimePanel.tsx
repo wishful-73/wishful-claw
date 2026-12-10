@@ -22,6 +22,7 @@ import { SettingsSection, SettingRow, SettingHint } from './settings-primitives'
 import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection'
 import { RuntimeNodeSection } from './runtime-node-section'
 import { RuntimePwshSection } from './runtime-pwsh-section'
+import { RuntimeGitSection } from './runtime-git-section'
 import { TerminalBackendSection } from './terminal-backend-section'
 
 function RuntimePanel(): React.JSX.Element {
@@ -473,6 +474,9 @@ function RuntimePanel(): React.JSX.Element {
 
       {/* PowerShell 7 运行时（T-527）：官方 7.7 起不发 MSI，壳托管官方 zip。 */}
       <RuntimePwshSection />
+
+      {/* Git（T-617）：留空自动探测，填了就用填的 —— worker 的 GitLocator 每次调用重读。 */}
+      <RuntimeGitSection />
     </div>
   )
 }

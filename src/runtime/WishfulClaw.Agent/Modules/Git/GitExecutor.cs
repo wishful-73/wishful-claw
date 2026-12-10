@@ -27,10 +27,18 @@ public static class GitExecutor
         var fullArgs = new List<string>(args.Count + 2) { "-C", cwd };
         fullArgs.AddRange(args);
 
+        // T-617：不再把字面量 `"git"` 扔给操作系统 PATH 去猜。
+        // 没找到就给**人话**，不把 `The system cannot find the file specified` 回给 agent。
+        var gitPath = GitLocator.Resolve();
+        if (gitPath is null)
+        {
+            return new GitExecResult(false, string.Empty, GitLocator.NotFoundHint, 127, "GIT_NOT_FOUND", false, false);
+        }
+
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
         {
-            FileName = "git",
+            FileName = gitPath,
             WorkingDirectory = cwd,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -50,7 +58,15 @@ public static class GitExecutor
         }
         catch (Exception ex)
         {
-            return new GitExecResult(false, string.Empty, ex.Message, 1, "UNKNOWN", false, false);
+            // 解析出来了但起不来（被杀软删了、权限被拿掉）：仍然说人话并给出可做的事。
+            return new GitExecResult(
+                false,
+                string.Empty,
+                $"{GitLocator.NotFoundHint}（{ex.Message}）",
+                127,
+                "GIT_NOT_FOUND",
+                false,
+                false);
         }
 
         using var cts = new CancellationTokenSource(Math.Max(1_000, timeoutMs));

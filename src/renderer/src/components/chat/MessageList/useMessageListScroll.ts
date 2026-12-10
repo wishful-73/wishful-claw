@@ -26,6 +26,8 @@ import { AssistantReplyRailItem } from './utils'
 // 2026-10-29 崩溃修复的 clampScrollTop 也搬过去了（它原本在 scroll-watermark 里）。
 import { isLayoutClamp, resolveFollowTarget, shouldStayPinned, BOTTOM_RESERVE_PX } from './scroll-follow'
 import { AUTO_COLLAPSE_SETTLE_MS, subscribeAutoCollapse } from './auto-collapse-signal'
+// T-624：吸顶副本的两条判据（到顶时机 / 行身份）抽成纯函数，理由见该文件头。
+import { findPinnedRowIndex, shouldShowPinnedTurnOverlay } from './pinned-turn-overlay'
 
 export interface MessageListScrollInput {
   activeSessionId: string | null
@@ -415,7 +417,7 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   virtualizerRef.current = rowVirtualizer
 
   // ── Pinned current-turn overlay visibility ──────────────────────
-  // 当前轮 user message 滚出可视区顶部时显示顶部吸附卡；仍在可视区时不重复展示。
+  // 当前轮 user message **刚开始**被容器上沿裁掉时显示顶部吸附卡（T-624：旧判据等它整条消失，太晚）。
   const setPinnedOverlay = React.useCallback((visible: boolean) => {
     setIsPinnedTurnOverlayVisible((prev) => (prev === visible ? prev : visible))
   }, [])
@@ -427,16 +429,24 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
     }
     const ref = listRef.current
     if (!ref) return
-    const element = ref.querySelector<HTMLElement>(
-      `[data-message-id="${CSS.escape(pinnedMessageId)}"]`
-    )
+    // 先按 `data-origin-message-id` 找：压缩切出来的片段，`data-message-id` 是片段 id，
+    // 只有 origin 那个属性才是原消息 id（`MessageRow.tsx:42-43`）。
+    const element =
+      ref.querySelector<HTMLElement>(
+        `[data-origin-message-id="${CSS.escape(pinnedMessageId)}"]`
+      ) ??
+      ref.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pinnedMessageId)}"]`)
     if (element) {
-      const containerTop = ref.getBoundingClientRect().top
-      setPinnedOverlay(element.getBoundingClientRect().bottom <= containerTop + 1)
+      setPinnedOverlay(
+        shouldShowPinnedTurnOverlay({
+          rowTop: element.getBoundingClientRect().top,
+          containerTop: ref.getBoundingClientRect().top
+        })
+      )
       return
     }
     // 未渲染（超出 overscan）时按虚拟行索引判断在可视区上方还是下方。
-    const rowIndex = rows.findIndex((row) => row.key === pinnedMessageId)
+    const rowIndex = findPinnedRowIndex(rows, pinnedMessageId)
     if (rowIndex < 0) {
       setPinnedOverlay(false)
       return
@@ -464,9 +474,10 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
     }
     const ref = listRef.current
     if (!ref) return
-    const target = ref.querySelector<HTMLElement>(
-      `[data-message-id="${CSS.escape(pinnedMessageId)}"]`
-    )
+    const target =
+      ref.querySelector<HTMLElement>(
+        `[data-origin-message-id="${CSS.escape(pinnedMessageId)}"]`
+      ) ?? ref.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pinnedMessageId)}"]`)
     if (target) {
       markProgrammaticScroll()
       highlightTarget()
@@ -475,7 +486,7 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
       ref.scrollTo({ top: Math.max(0, targetTop - 8), behavior: 'smooth' })
       return
     }
-    const rowIndex = rows.findIndex((row) => row.key === pinnedMessageId)
+    const rowIndex = findPinnedRowIndex(rows, pinnedMessageId)
     if (rowIndex < 0) return
     markProgrammaticScroll()
     highlightTarget()

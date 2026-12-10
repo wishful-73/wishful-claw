@@ -22,7 +22,7 @@ import { delimiter, dirname, join } from 'node:path'
 
 import { resolveDataPath } from '../lib/data-dir'
 import { logInfo } from '../lib/logger'
-import { resolveRuntimeNpmCli } from '../lib/node-runtime'
+import { resolveRuntimeNpmCli, resolveSiblingRuntimeNodeExe } from '../lib/node-runtime'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 // 收尾（写清单 + profile 投影）在 T-482 拆到单独文件，边界是「装完之后」这件事本身。
 import { writeExtensionManifest } from './extension-manifest-writer'
@@ -106,23 +106,35 @@ export function installTargetDir(id: string, deps: InstallDeps = defaultDeps): s
 /**
  * npm 可执行文件。
  *
- * 顺序（T-526 改）：**数据目录运行时里的 npm**（下载下来的 node zip 自带 npm）
+ * 顺序（T-526 建，T-625 补一条）：**数据目录运行时里的 npm**（下载下来的 node zip 自带 npm）
+ * → **同族应用 runtime 里的 npm**（work 装的那份，claw 直接用）
  * → 随包 npm（`resources/npm/bin/npm-cli.js`，历史布局，已不存在但保留兼容）
  * → 系统 `npm.cmd`（Windows）/ `npm`。
  * 都没有时**不静默失败**：返回 null，由调用方给出「需要准备运行时」的明确错误。
+ *
+ * 同族那条必须用**那份 node 自己**跑 npm-cli.js：`process.execPath` 是宿主进程的解释器，
+ * 拿它去跑另一个安装目录里的 npm 虽然平时能跑，但版本一旦错位就是一团难查的错。
  */
 export function resolveNpmCommand(
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
   resourcesDir?: string,
   pathEnv: string = process.env.PATH ?? process.env.Path ?? '',
-  runtimeNpmCli: () => string | null = () => resolveRuntimeNpmCli()
+  runtimeNpmCli: () => string | null = () => resolveRuntimeNpmCli(),
+  siblingNodeExe: () => string | null = () => resolveSiblingRuntimeNodeExe()
 ): { command: string; prefixArgs: string[] } | null {
   // 按需下载的运行时优先：它与 sidecar 用的 node 是同一份，版本不会错位。
-  // `process.execPath` 就是当前宿主进程的 node —— 与下面两条用同一个解释器跑 js 入口。
+  // `process.execPath` 就是当前宿主进程的 node —— 与下面几条用同一个解释器跑 js 入口。
   const runtimeCli = runtimeNpmCli()
   if (runtimeCli !== null && exists(runtimeCli)) {
     return { command: process.execPath, prefixArgs: [runtimeCli] }
+  }
+  // T-625：同族应用（work ↔ claw）装过 node 就不该再逼用户下一遍。npm 从**同一个目录**推，
+  // 不用 PATH 里随便撞一个 —— 那正是「解释器与 npm 不是一对」的根源。
+  const sibling = siblingNodeExe()
+  if (sibling !== null) {
+    const cli = join(dirname(sibling), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    if (exists(cli)) return { command: sibling, prefixArgs: [cli] }
   }
   const bundled = resourcesDir === undefined ? undefined : join(resourcesDir, 'npm', 'bin', 'npm-cli.js')
   if (bundled !== undefined && exists(bundled)) {

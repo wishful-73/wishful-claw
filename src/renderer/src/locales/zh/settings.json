@@ -1570,7 +1570,13 @@
       "installing": "安装中…",
       "cancelInstall": "取消安装",
       "notInstalled": "还没有可用的 Node 运行时。装好后这里会显示版本号。",
-      "cancel": "取消"
+      "cancel": "取消",
+      "sourceLocal": "本机已装",
+      "sourceExplicit": "手动指定（WISHFUL_CLAW_NODE）",
+      "sourceBundled": "安装目录里那份",
+      "sourceData": "数据目录里那份",
+      "inUse": "使用中的解释器",
+      "inUseHint": "下面这几份运行时里，插件与渠道**实际会拉起**的是这一份；上一行「当前版本」就来自它。"
     },
     "pwsh": {
       "title": "PowerShell 7 运行时",
@@ -1597,7 +1603,18 @@
       "installing": "安装中…",
       "cancelInstall": "取消安装",
       "notInstalled": "还没有可用的 PowerShell 7 运行时。装好后这里会显示版本号。",
-      "cancel": "取消"
+      "cancel": "取消",
+      "sourceSystem": "系统已装",
+      "sourceSettings": "设置里选的那份",
+      "sourceData": "数据目录里那份"
+    },
+    "git": {
+      "title": "Git",
+      "desc": "Agent 的 git 工具要用它。留空时自动探测：PATH、Git for Windows 的安装目录、scoop 与 chocolatey。",
+      "path": "可执行文件",
+      "pathHint": "一般不用填。装了 Git 却一直报「找不到 git」时，把 git.exe 的完整路径填在这里；填了但跑不起来会自动回落到探测。",
+      "placeholder": "留空 = 自动探测，例如 C:\\Program Files\\Git\\cmd\\git.exe",
+      "hint": "改完对下一次工具调用生效，不需要重启。实际用上哪一份会写进日志（[git] 用这一份）。"
     },
     "auxiliaryModels": {
       "title": "辅助请求模型",

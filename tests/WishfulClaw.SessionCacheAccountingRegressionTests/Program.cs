@@ -92,9 +92,13 @@ var mixedPayload = mixed.CountImagePayloadChars();
 Check(mixedPayload > 0 && mixedPayload < 5_000 * 3, $"mixed session counts only the image message ({mixedPayload})");
 Check(mixed.MessageCount == 3, "mixed session keeps all messages");
 
-// ── 六、Append 累加、Clear 归零 ──
+// ── 六、Append 开始新一轮、Clear 归零 ──
+// T-627：Append 就是「新一轮」的入口 —— 上一轮的图会被占位，只剩这条新进的。
+// 所以这里不再断言「累加」，而是断言「旧账清空、新账刚好一张」。
 mixed.Append([ImageWireMessage(5_000)], []);
-Check(mixed.CountImagePayloadChars() > mixedPayload, "append grows the payload count");
+Check(mixed.CountImagePayloadChars() == 5_000,
+    $"append starts a new turn: the previous image is placeholded ({mixedPayload} -> {mixed.CountImagePayloadChars()})");
+Check(mixed.MessageCount == 4, "append keeps the old messages and adds the new one");
 
 mixed.Clear();
 Check(mixed.CountImagePayloadChars() == 0, "clear resets payload count");

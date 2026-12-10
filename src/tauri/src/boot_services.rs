@@ -86,7 +86,7 @@ if let Some(state) = app.try_state::<AppState>() {
     //
     // 它要读 `state.data_dir` 里的设置（那个「启动时自动检查更新」开关），
     // 所以跟其它后台循环摆在一起 —— 放在 `AppState` 建好之前会读不到设置。
-    // 函数内部只是 `spawn` + 先睡两小时，立刻返回，不拖慢启动。
+    // 函数内部只是 `spawn` + 先睡三分钟，立刻返回，不拖慢启动。
     updater::install_patrol(app.handle().clone(), state.data_dir.clone());
 
     // S-376：1.x → 2.0 升级的旧版清算。

@@ -217,6 +217,35 @@ pub(super) async fn patrol(app: &AppHandle, current_version: &str, release_url: 
     run(app, current_version, release_url, true).await
 }
 
+/// 一次检查失败。
+///
+/// 两条路的区别**只在要不要把界面推入 `error`**：
+///
+/// - `silent = false`（用户点了「检查更新」）：必须广播。用户正盯着按钮等结果，
+///   不给反馈就是需求 #13 那个「点了没反应」的病。
+/// - `silent = true`（后台巡检）：**绝不能广播**。渲染层 `App.tsx` L251-256
+///   对 `error` 相位不查 `silent`，收到就 `toast.error` + 弹窗 —— 巡检每 6 小时
+///   碰上一次网络抖动，就是每 6 小时抢一次用户的焦点。后台任务不该有存在感。
+///
+/// 巡检失败也**不往 `UpdaterState` 里写 `phase = "error"`**：那个 state 是用户点
+/// 顶栏图标时看到的东西，写进去就变成一个凭空出现的红叉，而用户根本没发起这次检查。
+/// 真要汇报失败，等用户下次自己点——那时 `silent = false`，话自然会说清。
+fn fail(app: &AppHandle, message: String, silent: bool) -> JsonValue {
+    if silent {
+        crate::worker::log_line(&format!("巡检失败（不打扰用户）：{message}"));
+        return failure_result(message);
+    }
+
+    emit_error(app, &message);
+    {
+        let state = shared(app);
+        let mut inner = lock_arc(&state);
+        inner.phase = "error";
+        inner.error = Some(message.clone());
+    }
+    failure_result(message)
+}
+
 /// `silent` = 是不是后台巡检发起的。
 async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: bool) -> JsonValue {
     if is_dev_build() {
@@ -231,16 +260,7 @@ async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: 
 
     let text = match fetch_text(&endpoint, "发布清单（latest.yml）").await {
         Ok(text) => text,
-        Err(message) => {
-            emit_error(app, &message);
-            {
-                let state = shared(app);
-                let mut inner = lock_arc(&state);
-                inner.phase = "error";
-                inner.error = Some(message.clone());
-            }
-            return failure_result(message);
-        }
+        Err(message) => return fail(app, message, silent),
     };
 
     let release = match manifest::parse(&text) {
@@ -248,15 +268,7 @@ async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: 
         Err(message) => {
             // 清单是发布侧产的，解析失败是**发版流程**的 bug，不是用户操作失误。
             // 所以文案要说清「清单有问题」，别让用户以为是自己网络坏了。
-            let message = format!("更新清单有问题：{message}");
-            emit_error(app, &message);
-            {
-                let state = shared(app);
-                let mut inner = lock_arc(&state);
-                inner.phase = "error";
-                inner.error = Some(message.clone());
-            }
-            return failure_result(message);
+            return fail(app, format!("更新清单有问题：{message}"), silent);
         }
     };
 

@@ -20,6 +20,9 @@
 //! 所以这里**不能**复用 `update:check` 那条通道（它 `silent: false`），
 //! 走的是 [`super::check::patrol`]。
 //!
+//! 注意 `silent` 不只影响「发现新版」，也影响**失败**：巡检拉不到清单时不广播
+//! `update:error`（渲染层对 error 相位不查 silent，会直接弹窗），只记日志。
+//!
 //! ## 开关
 //!
 //! 设置页那个「启动时自动检查更新」开关写的是 `wishfulclaw-settings` 里的
@@ -62,7 +65,7 @@ const AUTO_UPDATE_KEY: &str = "autoUpdateEnabled";
 
 /// 从设置表里判断要不要巡检。
 ///
-/// 抽成纯函数是为了能测：调度循环本身要等 2 小时，而这里只需要一个 `JsonValue`。
+/// 抽成纯函数是为了能测：调度循环本身要等 6 小时，而这里只需要一个 `JsonValue`。
 ///
 /// 规则：
 ///
@@ -120,12 +123,16 @@ pub fn install(app: tauri::AppHandle, data_dir: PathBuf) {
 
             match patrol_once(&app, &data_dir).await {
                 PatrolOutcome::Found => {
-                    // 发现新版就停巡检，沿用 1.x 策略：用户手上已经有「待处理」
-                    // 的信号了，反复查只会每 6 小时再拉一次清单和更新说明。
-                    // 他点开更新窗口时 `recheckLatest()` 会再问一次远端，
-                    // 不会因为停了巡检而停在旧版本上。
-                    crate::log::log_from("updater", "巡检发现新版本，本轮巡检到此为止");
-                    return;
+                    // 发现新版后**只跳过本轮**，不能 `return`。
+                    //
+                    // 曾经写的是 `return`（停掉整个循环），错在：用户点「稍后」关掉
+                    // 更新窗口后，这个安装就永远不再检查了 —— 不重启就再也收不到任何
+                    // 新版信号，正好是需求 #14 要治的病。而且 `recheckLatest()`
+                    // 只在用户主动点顶栏图标时触发，他不点就没人替他查。
+                    //
+                    // 停本轮的意义只是「刚广播完，别再为同一个版本拉一次清单和说明」；
+                    // 下一个周期照常跑 —— 那时若用户已经装上，自然变 UpToDate。
+                    crate::log::log_from("updater", "巡检发现新版本，已静默通告，本轮到此为止");
                 }
                 PatrolOutcome::UpToDate => {}
                 PatrolOutcome::Skipped(reason) => {
@@ -243,6 +250,23 @@ mod tests {
         assert!(auto_update_enabled(Some(
             &json!({ "state": { "autoUpdateEnabled": null } })
         )));
+    }
+
+    /// legacy 包装（`settings_store.rs::read_settings` L106-109）：早期 Electron
+    /// 版的 `general.json` 顶层直接就是 `{ state, version }`，读的时候会被塞进
+    /// `__legacy__` 键下。真实用户升级上来就是这个形状。
+    ///
+    /// 那时设置**能读到但读错位置**，症状是「设置里关了自动检查，巡检照跑」。
+    /// 这里钉住「只认 `wishfulclaw-settings` 下的 state」是**有意为之**：
+    /// legacy 桶里的值是 1.x 的表结构，不与 2.x 共用语义，宁可重默认也不误关。
+    #[test]
+    fn legacy_wrapper_is_not_mistaken_for_settings() {
+        let persisted = json!({
+            "__legacy__": { "state": { "autoUpdateEnabled": false } }
+        });
+        // 没有顶层 `state` ⇒ 按默认开。这个断言记录的是「当前行为」，
+        // 不是「理想行为」——若将来决定兼容 legacy，改这条测试并写明原因。
+        assert!(auto_update_enabled(Some(&persisted)));
     }
 
     /// `USER_AGENT` 必须带产品名 —— 官网 nginx 按它把「应用内更新」和

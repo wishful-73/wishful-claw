@@ -518,7 +518,7 @@ else if (!result.available) toast.success('当前已是最新版本。')
 
 - [x] **壳侧挂后台任务**：新建 `src/tauri/src/updater/patrol.rs`，周期 6h，启动后首轮延迟 3 分钟；在 `boot_services.rs` 挂载。
 - [x] **巡检命中时带 `silent: true`** —— `update:available` 多了一个 `silent` 字段，渲染层 `use-app-updater.ts` L79 本来就在读它。
-- [x] **发现更新即停止本轮巡检**（`PatrolOutcome::Found` ⇒ `return`）。
+- [x] **发现更新后只跳过本轮，不终止循环**。写成 `return` 会让用户点了「稍后」之后再也收不到通知。
 - [x] **接上 `settings.autoUpdateEnabled`**：每轮开跑前重读一次，关掉就不巡检；设置页那行假文案已改成实话。
 - [x] **结果落入 `UpdaterState`**（`announce()` 统一写状态，两条路都走它）。
 
@@ -544,7 +544,7 @@ else if (!result.available) toast.success('当前已是最新版本。')
 - 点顶栏图标才打开更新窗口，且版本号是最新的（不能显示旧快照）。
 - 关掉 `autoUpdateEnabled` 后，下一轮不再巡检；重新打开不需重启应用。
 - 无更新时不产生任何可见提示，也不反复空转。
-- 发现新版后本轮巡检停止（日志会写「巡检发现新版本，本轮巡检到此为止」）。
+- 发现新版后本轮结束、**下一个周期照常继续**（日志写「已静默通告，本轮到此为止」）；用户点「稍后」不会让巡检永久停摆。
 
 > **真机验收状态**：待 `2.1.2` 发包后，用 `2.1.1` 的存量安装验。代码路径已通、单测已锁，但「开机三分钟顶栏亮起来」这一步必须在真机上看到才算数。
 

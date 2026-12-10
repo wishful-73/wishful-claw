@@ -533,9 +533,10 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 **实现要点**（待实施时按此走）：
 
 - [ ] 壳侧（`src/tauri/src/updater/`）挂一个后台任务，周期 6h，首次在启动后延迟一小段再跑，避免和启动抢资源
-- [ ] 巡检命中时 `update:available` 必须带 `silent: true` —— 渲染层 `App.tsx` L241 靠它判断「别抢焦点，只点亮顶栏图标」，这个机制**已经存在且可用**（`use-app-updater.ts` L79 已经在读 `payload.silent`）
-- [ ] 发现更新即停止本轮巡检（沿用 1.x 策略：无更新时不空转、有更新时不自作主张反复查）
-- [ ] 接上 `settings.autoUpdateEnabled`：关掉就不巡检。顺手修掉设置页那行虚假文案
+- [x] 巡检命中时 `update:available` 必须带 `silent: true` —— 渲染层 `App.tsx` L241 靠它判断「别抢焦点，只点亮顶栏图标」，这个机制**已经存在且可用**（`use-app-updater.ts` L79 已经在读 `payload.silent`）
+- [x] 发现更新后只跳过本轮，**不终止循环**。写成 `return` 会让用户点一次「稍后」就再也收不到通知——那是 1.x 没有的毛病，是本次实现差点带进来的
+- [x] 接上 `settings.autoUpdateEnabled`：关掉就不巡检。顺手修掉设置页那行虚假文案
+- [x] 巡检失败**不广播 `update:error`**：渲染层对 error 相位不查 `silent`，收到就弹窗抢焦点。失败只记日志（门禁 `check-patrol-silent.mjs` 钉住）
 - [ ] 巡检结果要落入 `UpdaterState`，否则用户点顶栏图标时会先看到旧快照
 
 **注意**：`check.rs` 的 `announce()` 现在**明确不带 `silent`**（注释写着「主动检查要立刻点亮界面」）。巡检必须走另一条带 `silent: true` 的路径，别直接复用 `announce()`，否则每次巡检都会弹窗抢焦点。
@@ -544,7 +545,7 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 
 **与 #13 的关系**：#13 修的是「点了按钮不该沉默」，#14 修的是「没点按钮也该知道」。两条合起来，本仓的更新链才算闭合。
 
-**实施记录（2026-12-10，并入 2.1.2）**：新增 `src/tauri/src/updater/patrol.rs`（设置开关 / 6h 周期 / 启动 3 分钟首轮 / 发现即停 / 6 条单测），`announce()` 加 `silent` 参数，`check()` 与 `patrol()` 共用 `run()`，在 `boot_services.rs` 挂载。门禁 146/146。**真机验收待发包后做**。详见 [in-app-update-plan.md](in-app-update-plan.md) §13。
+**实施记录（2026-12-10，并入 2.1.2）**：新增 `src/tauri/src/updater/patrol.rs`（设置开关 / 6h 周期 / 启动 3 分钟首轮 / 发现后只跳本轮 / 6 条单测），`announce()` 加 `silent` 参数，`check()` 与 `patrol()` 共用 `run()`，失败统一走 `fail()`（巡检静默、主动检查照旧广播），在 `boot_services.rs` 挂载。门禁 147/147（新增 `test:patrol-silent`）。**真机验收待发包后做**。详见 [in-app-update-plan.md](in-app-update-plan.md) §13。
 
 ### 7.2 已发布记录
 

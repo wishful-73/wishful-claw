@@ -38,9 +38,8 @@ export interface ActionBarProps {
   /**
    * **这一块**是否还在跑（T-623 三轮，2026-12-10 09:05）。缺省 = `isStreaming`（整轮）。
    *
-   * 时刻 / 耗时行认它：压缩卡片上方的前序段跑完就亮，不等整轮结束。
-   * 悬停动作按钮与完成统计条仍认 `isStreaming` —— 执行中不出复制 / fork，
-   * 也不拿整条的 token 用量在前序段重复报一遍。
+   * 时刻 / 耗时行与 token 完成统计条认它：压缩卡片上方的前序段跑完就亮，不等整轮结束。
+   * 悬停动作按钮仍认 `isStreaming` —— 执行中不出复制 / fork。
    */
   blockActive?: boolean
   devMode: boolean
@@ -172,7 +171,10 @@ export function AssistantActionBar({
           <>
             <div>
               {renderContent()}
-              {!isStreaming && renderMode !== 'transcript' && completionSummary && (
+              {/* T-623 五轮（2026-12-10 09:25 老大：「跟正常结束一个样，不需要你做特殊处理，
+                  以前是整轮结束，现在是这一板块结束」）：用量条也认块级 —— 这一块跑完就亮，
+                  与结束态完全同一套结构（用量条在上、时刻 / 耗时行在下）。 */}
+              {blockDone && renderMode !== 'transcript' && completionSummary && (
                 <CompletionSummaryBar summary={completionSummary} />
               )}
             </div>

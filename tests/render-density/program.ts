@@ -344,7 +344,8 @@ test('过程折叠块 T-623 二轮：块组件的外观判据是 isActive，不�
 //   ① 折叠块外面的「上下文已压缩，执行继续」提示（content-renderer）；
 //   ② 时刻 + 耗时行（action-bar）。
 //   两者以前认 `!isStreaming`（整轮），执行中永远不亮 —— 前序段就只剩一个空标题。
-//   悬停动作按钮与 token 完成统计条仍认整轮：执行中不出复制 / fork，也不重复报用量。
+//   五轮（12-10 09:25「跟正常结束一个样」）把 token 用量条也并进块级，
+//   前序段与结束态字面同一套结构。悬停动作按钮仍认整轮：执行中不出复制 / fork。
 test('过程折叠块 T-623 三轮：尾部统计（提示 / 耗时）认「这一块」而不是整轮', () => {
   const renderer = readFileSync(
     join(
@@ -365,6 +366,16 @@ test('过程折叠块 T-623 三轮：尾部统计（提示 / 耗时）认「这�
   )
   assert.match(bar, /const blockDone = !\(blockActive \?\? isStreaming\)/, '耗时行需要块级判据')
   assert.match(bar, /\{blockDone && timeLine && \(/, '时刻 / 耗时行必须按 blockDone 判')
+  assert.match(
+    bar,
+    /\{blockDone && renderMode !== 'transcript' && completionSummary && \(/,
+    'token 用量条也认 blockDone —— 与结束态同一套结构，否则前序段上方差一截空白'
+  )
+  assert.doesNotMatch(
+    bar,
+    /\{!isStreaming && renderMode !== 'transcript'/,
+    '用量条不许退回整轮判据（那样执行中前序段不上用量条，与结束态不一致）'
+  )
   assert.doesNotMatch(
     bar,
     /\{!isStreaming && timeLine/,

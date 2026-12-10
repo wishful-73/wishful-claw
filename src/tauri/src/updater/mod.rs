@@ -31,13 +31,15 @@
 //! |---|---|
 //! | [`state`] | `UpdaterState` / `Inner` 状态机、进度记账、快照、锁工具 |
 //! | [`manifest`] | `latest.yml` 解析、版本比较、地址组装（纯函数，带单测） |
-//! | [`check`] | `update:check`、事件出口、endpoint 反推、清单错误翻译 |
+//! | [`check`] | `update:check`、巡检入口、事件出口、endpoint 反推、清单错误翻译 |
+//! | [`patrol`] | 小时级后台巡检（**本仓独有**，需求 #14）：设置开关、周期、静默通告 |
 //! | [`transfer`] | `update:download` / `update:install` 两段生命周期 |
 
 mod blockmap;
 mod check;
 mod diff;
 mod manifest;
+mod patrol;
 mod state;
 mod transfer;
 
@@ -53,6 +55,12 @@ pub use state::UpdaterState;
 /// 取值固定为 `<产品名>-Updater/<版本>`，服务器侧判据从 `electron-updater` 改到
 /// `WishfulClaw-Updater`（nginx snippet 不在本仓，发版时同步一次）。
 pub(super) const USER_AGENT: &str = concat!("WishfulClaw-Updater/", env!("CARGO_PKG_VERSION"));
+
+/// 对外暴露「装巡检」—— 只是个转发，存在的意义是让 `boot_services` 不必
+/// 知道巡检长在哪个子模块里。
+pub fn install_patrol(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
+    patrol::install(app, data_dir);
+}
 
 use serde_json::Value as JsonValue;
 use tauri::AppHandle;

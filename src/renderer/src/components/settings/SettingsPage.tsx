@@ -512,7 +512,9 @@ function AboutPanel(): React.JSX.Element {
               {t('about.updater.autoCheck', { defaultValue: '启动时自动检查更新' })}
             </div>
             <p className="text-xs text-muted-foreground">
-              {t('about.updater.autoCheckDesc', { defaultValue: '只在启动时检查，下载和安装始终需要你确认。' })}
+              {t('about.updater.autoCheckDesc', {
+                defaultValue: '启动时检查一次，之后每 6 小时在后台巡检；下载和安装始终需要你确认。'
+              })}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => void handleCheckForUpdates()} disabled={checkingUpdate}>

@@ -24,8 +24,8 @@ use crate::bridge::AppState;
 use crate::clipboard_window;
 use crate::cron_scheduler;
 use crate::follow_up;
-use crate::login_item;
 use crate::log;
+use crate::login_item;
 use crate::media_retention;
 use crate::memory;
 use crate::memory_organization;
@@ -33,6 +33,7 @@ use crate::migrate_1x;
 use crate::notify;
 use crate::shortcuts;
 use crate::sidecar;
+use crate::updater;
 
 pub fn start(app: &tauri::App, is_dev: bool, hidden_start: bool) {
 // sidecar 推的事件要靠它转给渲染层（`sidecar.rs::dispatch_incoming`）。
@@ -80,6 +81,13 @@ if let Some(state) = app.try_state::<AppState>() {
     // 渠道不跑的时候没理由常驻 ——「懒启动」省下的内存不能因为
     // 一次失败的 `plugin:start` 就永久还回去。
     sidecar::install_idle_reclaimer(Arc::clone(&state.sidecar));
+
+    // 需求 #14（本仓独有）：小时级后台巡检。
+    //
+    // 它要读 `state.data_dir` 里的设置（那个「启动时自动检查更新」开关），
+    // 所以跟其它后台循环摆在一起 —— 放在 `AppState` 建好之前会读不到设置。
+    // 函数内部只是 `spawn` + 先睡两小时，立刻返回，不拖慢启动。
+    updater::install_patrol(app.handle().clone(), state.data_dir.clone());
 
     // S-376：1.x → 2.0 升级的旧版清算。
     //

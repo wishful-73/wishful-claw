@@ -48,6 +48,7 @@
 | `scripts/`（同步工具、合规闸门、块表/清单生成器、发版脚本） | 本仓工具链 | `OWN_FILES` + `.gitignore` 白名单 |
 | `src/tauri/src/updater/`（`manifest.rs` / `diff.rs` / `blockmap.rs`） | **自写更新链**：清单解析、差分、块表 | `merge=ours` 之外仍需逐次核（上游也在改这一带） |
 | 设置页「检查更新」入口 + 弹窗自弹链路（`SettingsPage.tsx` 的 `handleCheckForUpdates`、`components/settings/check-update-outcome.ts`、`App.tsx` 的 `updatePhase` 效应、`use-app-updater.ts` 的 `silentAnnounce`） | **本仓独有**：上游不检查更新，这条链只为本仓服务。已于需求 #13 打通（`dbaede59`），回归在 `tests/settings-check-update/` | `merge=ours` 之外必须逐次核 —— 上游没有这条需求，改动不会冲突，但**归一规则会把它当成普通功能代码** |
+| 小时级后台巡检（需求 #14，已实施）：`src/tauri/src/updater/patrol.rs` + `announce()` 的 `silent` 参数 + `boot_services.rs` 的挂载 | **本仓独有**：上游不发布、不检查更新，巡检对它是纯负担。**实施前 Rust 壳一个定时器都没有**（1.x Electron 的 6h 巡检没跟过来） | **同步时最容易被覆盖的一处** —— 上游改 `check.rs` / `mod.rs` / `boot_services.rs` 都会碰到它，每次同步后必核 |
 | `patches/` | 归一规则、下架清单（仅两张表，`.patch` 机制已废） | 不入库，本机持有 |
 | `release-notes/` | 各版本发布说明 | `merge=ours` |
 | `site/website/public/screenshots/` | 官网截图 13 张 | `merge=ours`；**且需人工审画面**（见下） |

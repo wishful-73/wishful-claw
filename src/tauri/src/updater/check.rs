@@ -121,12 +121,22 @@ async fn fetch_release_notes(endpoint: &str, release: &ReleaseManifest) -> Strin
 }
 
 /// 把当前状态打成「发现新版本」并广播。
+///
+/// `silent` 决定这轮发现要不要打扰用户：
+///
+/// - `false` = 用户主动点的「检查更新」。要立刻弹窗，用户就等着看结果。
+/// - `true` = 后台巡检。只点亮顶栏图标（`use-app-updater.ts` 把 `payload.silent`
+///   写进 `silentAnnounce`，`App.tsx` L241 靠它拦住自动弹窗）。巡检时用户多半
+///   正在干别的事，抢焦点比不提示更烦。
+///
+/// 状态写入两条路完全一致 —— 差别只在事件 payload 的那一个布尔值。
 fn announce(
     app: &AppHandle,
     current_version: &str,
     release: ReleaseManifest,
     notes: String,
     page: String,
+    silent: bool,
 ) -> JsonValue {
     let new_version = release.version.clone();
     let page = if page.is_empty() {
@@ -153,8 +163,6 @@ fn announce(
         inner.pending_release = Some(release);
     }
 
-    // 主动检查（非后台巡检）要立刻点亮界面，所以不带 `silent`。
-    // 本仓没有小时级巡检 —— 那是 Electron 版 `updater-state.ts` 的职责，见 T-190 §5。
     emit(
         app,
         "update:available",
@@ -165,6 +173,7 @@ fn announce(
             "distribution": DISTRIBUTION_INSTALLER,
             "supportsAutoInstall": true,
             "releaseUrl": page,
+            "silent": silent,
         }),
     );
 
@@ -194,6 +203,22 @@ fn no_update_result(current_version: &str, release_url: &str) -> JsonValue {
 }
 
 pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
+    run(app, current_version, release_url, false).await
+}
+
+/// 后台巡检用的一次检查。
+///
+/// 与 [`check`] 的**唯一区别**是发现新版时 `silent: true`：只点亮顶栏图标，
+/// 不弹窗抢焦点。其余行为（拉清单、比版本、写状态）完全一致 ——
+/// 写状态不能少，否则用户点顶栏图标时看到的是旧快照。
+///
+/// 本仓独有：上游不发布、不检查更新，这条路径只为本仓服务。
+pub(super) async fn patrol(app: &AppHandle, current_version: &str, release_url: &str) -> JsonValue {
+    run(app, current_version, release_url, true).await
+}
+
+/// `silent` = 是不是后台巡检发起的。
+async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: bool) -> JsonValue {
     if is_dev_build() {
         return skipped_result(current_version, release_url);
     }
@@ -249,5 +274,12 @@ pub(super) async fn check(app: &AppHandle, current_version: &str, release_url: &
     // 清单到手才拉说明：版本号已经确定，不必为一个可能用不上的请求先跑一趟。
     let notes = fetch_release_notes(&endpoint, &release).await;
 
-    announce(app, current_version, release, notes, release_url.to_string())
+    announce(
+        app,
+        current_version,
+        release,
+        notes,
+        release_url.to_string(),
+        silent,
+    )
 }

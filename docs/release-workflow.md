@@ -404,26 +404,30 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 ```bash
 # 这是 GitHub 存档那份（带编号、带校验）。应用内弹窗那份是另一个文件：
 # release-notes/<版本>.md，规范见 release-notes/README.md，别拷来拷去（S-374）。
-# 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v2.0.{N}.md（按下面模板写）
-/d/claw/tools/gh/bin/gh.exe release create v2.0.{N} \
+# 先把 notes 写到固定路径：.wishful-claw/notes/release-notes-v<版本>.md（按下面模板写）
+/d/claw/tools/gh/bin/gh.exe release create v<版本> \
   --repo wishful-73/wishful-claw \
-  --title "v2.0.{N}" \
-  --notes-file ".wishful-claw/notes/release-notes-v2.0.{N}.md"
+  --title "v<版本>" \
+  --notes-file ".wishful-claw/notes/release-notes-v<版本>.md" \
+  release/WishfulClaw-<版本>-x64-setup.exe \
+  release/WishfulClaw-<版本>-x64-setup.exe.blockmap \
+  release/latest.yml \
+  release/release-notes-<版本>.md
 ```
 
-- 直连失败加代理前缀：`HTTPS_PROXY=http://127.0.0.1:7897 /d/claw/tools/gh/bin/gh.exe ...`
-- gh 不可用时用浏览器手建：Releases → Draft a new release → 选 tag → 填 notes → Publish
+> **资产必须同一条命令随 `release create` 一起传**（上面那四行），不要先建空 Release 再单独 `upload` ——
+> 两步之间建出来的 Release 是空的，谁在那时点进下载页就是 404。
 
-#### Release notes 模板（固定）
+### Release notes 模板（固定）
 
-**基准 = v0.2.29 的写法，后续版本一律照此，不要每版换格式。**
+**基准 = v2.1.1 的写法，后续版本一律照此，不要每版换格式。**
 
-写 notes 前先用 `git log v2.0.{N-1}..v2.0.{N} --oneline` 拉一遍本迭代的提交（提交粒度已是一个需求一刀，提交标题可直接当素材）。
+写 notes 前先用 `git log v<上一版>..v<本版> --oneline` 拉一遍本轮的提交（提交粒度已是一个需求一刀，提交标题可直接当素材）。
 
 ```markdown
-## 迭代 {N}
+## <版本>（跟随上游 <上游版本>）
 
-{一句话范围概括，本迭代的几块内容用「+」连接}。
+{一句话范围概括，本轮的几块内容用「+」连接}。
 
 ### 新增能力
 
@@ -433,20 +437,28 @@ gh CLI 在固定路径 `D:\claw\tools\gh\bin\gh.exe`（**不在 PATH，必须绝
 
 - {问题现象}（{可选：修复要点}）
 
+### 本仓与上游的差异处理
+
+- {哪几处冲突取本仓、哪几处取上游、为什么}
+
 ### 校验
 
-- TypeScript 三配置 0 错误；前端回归全过
-- C# 0 警告 0 错误；回归工程全过
-- Native AOT 编译无 IL2026 / IL3050 / IL3051
+- `npm run ci:checks` N/N 通过
+- `node scripts/check-version.mjs` 九处一致：<版本>
+- {出包与线上核验结果}
+
+### 已知限制
+
+- {必须让用户知道的限制或不兼容，以及他该做什么}
 ```
 
 **硬规则**：
 
-- 标题固定 `## 迭代 {M}` —— **不写** `v2.0.{N}` 前缀，**不加** `— v4-iter-{M}` 之类的后缀
+- 标题固定 `## <版本>` —— **不写** `v3-iter-{M}` 之类的迭代编号（本仓已无迭代概念），**不加**作者/日期后缀
 - 正文第一段是**范围概括**，不是标题的重复
-- 小节名固定这三个：`### 新增能力` / `### 修复` / `### 校验`。不要写「新增」「优化」「其它修复」「验证」这类同义变体
+- 小节名固定这四个：`### 新增能力` / `### 修复` / `### 本仓与上游的差异处理` / `### 校验`。不要写「新增」「优化」「其它修复」「验证」这类同义变体
 - 条目固定 `- **{名字}（{编号}）** — {说明}`：**编号在括号内跟在名字后面**，不要写成 `- **S-26 名字** —`
-- 条目一律写**用户视角**：说清「解决什么问题 / 怎么用」。**不写 commit hash、不写文件路径、不写实现细节**（那些在 `docs/progress/` 里）
+- 条目一律写**用户视角**：说清「解决什么问题 / 怎么用」。**不写 commit hash、不写文件路径、不写实现细节**
 - 确实需要用户知晓的限制或不兼容，在 `### 校验` **之后**加 `### 已知限制` —— 这是**唯一**允许的可选小节
 
 #### 两个发布面各有各的文案（S-374 起）
@@ -538,6 +550,58 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 再测下载（进度条 + `sha512` 校验通过）与安装（`/S /UPDATE /R` 静默装完、重启后版本号变了）全流程。
 
 > 核验 gh 输出时注意：`gh release view --json` 直接接 `ConvertFrom-Json` 会被流混入搞坏，**先重定向到临时文件再解析**。
+
+---
+
+## 6.1 推送与发布时踩过的坑（2026-12-10 发 2.1.1 实录）
+
+### push 被中断后的判别
+
+直连 GitHub 会以几种不同面貌失败，**不要看红字，只看 `$LASTEXITCODE` 和远端 SHA**：
+
+| 报错 | 含义 | 转向 |
+|---|---|---|
+| `RPC failed; curl 55 Send failure: Connection was aborted` | 传了一半被掐 | 先查远端 SHA，确认没成功，再重试 |
+| `curl 28 Failed to connect ... after 21087 ms` | 根本连不上 | 上代理 |
+| `curl 28 ... Recv failure: Connection was reset` | 被重置 | 上代理 |
+
+**最阴的一种：** 失败后 git 会补一句 `Everything up-to-date` —— 那是它拿**旧**的远程记录比对得出的，
+**不代表推成功了**。每次都要用 `git ls-remote origin refs/heads/main` 封条。
+
+### 代理不是开了就行
+
+```powershell
+# 1) 看进程：clash-verge-service 在跑不代表端口在听
+(Test-NetConnection -ComputerName 127.0.0.1 -Port 7897 -WarningAction SilentlyContinue).TcpTestSucceeded
+
+# 2) 不在听就拉 GUI（-m minimize 最小化启动）
+Start-Process "C:\Program Files\Clash Verge\clash-verge.exe" -ArgumentList "-m","minimize"
+Start-Sleep -Seconds 12
+
+# 3) 端口通了还不够，必须实测出网
+curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 20 https://github.com/   # 要 200
+```
+
+端口 False / True 只说明有没有人听，**000 说明能连上代理但代理出不去**，这两种失败看起来一样但处置不同。
+
+### 打 tag 的时位陷阱
+
+`sync:publish` 把树搬到 `main` 后，**当前分支仍是 `sync`**。此时裸跑 `git tag -a v<版本>`，
+tag 会指向 **sync 的 HEAD**，而不是 main 顶部 —— 推上去的 Release 就挂错了提交。
+
+```powershell
+# 正确：显式绑到 main 顶部
+git tag -a v2.1.1 (git rev-parse main) -m "..."
+# 验证：两个 SHA 必须相等
+git rev-list -n 1 v2.1.1; git rev-parse main
+```
+
+### “危险 tag”自检的误报
+
+第 3b 步那个 `foreach` 会把**所有不在 main 祖先链上的 tag** 列出来。
+同步时 `git fetch --tags` 从上游拿下来的 tag（`v2.0.13`~`v2.0.20`、`v2.1.0`、`work-*` 共 18 个）全部命中 ——
+**这是正常的，它们只存在本地，只要不用 `--tags` 就永远不会被推**。
+判别方法：`git ls-remote --tags origin` 确认远端没有同名 tag，然后点名推 `git push origin v2.1.1`。
 
 ## 七、清理本地产物
 

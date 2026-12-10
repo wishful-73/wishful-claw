@@ -52,7 +52,11 @@ JsonElement ToolResultContent(string text, string data) => Json(WithData("""
 AgentRuntimeChatMessage ToolResultMessage(string toolUseId, JsonElement content) =>
     AgentRuntimeChatMessage.UserToolResults([new AgentRuntimeToolResult(toolUseId, content, null)]);
 
-var budget = 16_384;
+// T-627 §4.3：图像块改成按尺寸档计（封顶 1600），不再随 base64 字符数膨胀——
+// 「一张 20k 字符的图就顶破 16384」这个现场从此不会再出现。
+// 所以「超预算就占位」这条得用小于一图成本的预算来造，而不是拿 base64 长度硬顶。
+var budget = 1_500;          // < ImageTokensLarge：带一张图就超
+var relaxedBudget = 4_000;   // > ImageTokensLarge：带一张图也不超
 
 // ── 一、该占的必须占 ──
 
@@ -60,7 +64,7 @@ var bigContent = ToolResultContent("Saved to C:\\Users\\me\\.wishful-claw\\scree
 var bigMessage = ToolResultMessage("toolu_big", bigContent);
 
 Check(ContextCompression.EstimateMessageTokens(bigMessage) > budget,
-    "S-275 setup: a 20k-char screenshot is over the tail budget");
+    "S-275 setup: one screenshot already costs more than a tight tail budget");
 
 var placed = ContextCompression.PlaceholdOversizedImageResults(bigMessage, budget);
 
@@ -96,8 +100,8 @@ Check(!placedBlocks.GetRawText().Contains(bigData.Substring(0, 256), StringCompa
 // ── 二、不该占的不许动 ──
 
 var smallMessage = ToolResultMessage("toolu_small", ToolResultContent("Saved to C:\\small.png.", smallData));
-Check(ReferenceEquals(ContextCompression.PlaceholdOversizedImageResults(smallMessage, budget), smallMessage),
-    "S-275: an under-budget screenshot is left alone");
+Check(ReferenceEquals(ContextCompression.PlaceholdOversizedImageResults(smallMessage, relaxedBudget), smallMessage),
+    "S-275: under a budget that fits one image, the result is left alone");
 
 var textOnly = AgentRuntimeChatMessage.User("just talking");
 Check(ReferenceEquals(ContextCompression.PlaceholdOversizedImageResults(textOnly, budget), textOnly),

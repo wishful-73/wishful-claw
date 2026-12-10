@@ -41,6 +41,14 @@ public static partial class ContextCompression
     internal const string ImagePlaceholderPrefix = "[图片已省略";
 
     /// <summary>
+    /// 顶层用户贴图的占位文案（T-627 §4.1.2）。
+    ///
+    /// 这种块旁边没有「Saved to …」文本，路径无从指起，所以文案不能承诺「重新 Read」——
+    /// 只告诉模型这张图只在发来的那一轮可见，需要就请用户重发。
+    /// </summary>
+    internal const string UserImagePlaceholderPrefix = "[图片已省略：这张图只在发送的那一轮可见";
+
+    /// <summary>
     /// 压缩尾部的 token 预算：取 <c>DefaultTailTokens</c> 与窗口一半的较小者。
     ///
     /// 抽成函数是因为两个调用点必须用**同一个数**：<c>PlanCompaction</c> 拿它算边界，
@@ -133,12 +141,13 @@ public static partial class ContextCompression
     /// 手写字段清单会在上游加字段（<c>usage</c> / <c>meta</c> / <c>providerResponseId</c>）
     /// 时静默丢数据。
     /// </summary>
-    internal static JsonElement PlaceholdWireMessageImages(JsonElement wireMessage)
+    internal static JsonElement PlaceholdWireMessageImages(JsonElement wireMessage, bool includeTopLevelImages = false)
     {
         if (wireMessage.ValueKind != JsonValueKind.Object ||
             !wireMessage.TryGetProperty("content", out var content) ||
             content.ValueKind != JsonValueKind.Array ||
-            !HasImageInToolResults(content))
+            (!HasImageInToolResults(content) &&
+             !(includeTopLevelImages && HasTopLevelImage(content))))
         {
             return wireMessage;
         }
@@ -156,7 +165,7 @@ public static partial class ContextCompression
                 }
 
                 writer.WritePropertyName("content");
-                WriteContentWithPlaceholders(writer, content);
+                WriteContentWithPlaceholders(writer, content, includeTopLevelImages);
             }
 
             writer.WriteEndObject();
@@ -189,11 +198,31 @@ public static partial class ContextCompression
         return false;
     }
 
-    private static void WriteContentWithPlaceholders(Utf8JsonWriter writer, JsonElement content)
+    private static bool HasTopLevelImage(JsonElement content)
+    {
+        foreach (var block in content.EnumerateArray())
+        {
+            if (JsonHelpers.GetString(block, "type") == "image") return true;
+        }
+
+        return false;
+    }
+
+    private static void WriteContentWithPlaceholders(
+        Utf8JsonWriter writer,
+        JsonElement content,
+        bool includeTopLevelImages)
     {
         writer.WriteStartArray();
         foreach (var block in content.EnumerateArray())
         {
+            // T-627 §4.1.2：顶层用户贴图也能跨轮占位，只是它旁边没有路径文本。
+            if (includeTopLevelImages && JsonHelpers.GetString(block, "type") == "image")
+            {
+                CreatePlaceholderBlock(block, topLevel: true).WriteTo(writer);
+                continue;
+            }
+
             if (JsonHelpers.GetString(block, "type") != "tool_result" ||
                 !block.TryGetProperty("content", out var inner) ||
                 inner.ValueKind != JsonValueKind.Array)
@@ -227,7 +256,7 @@ public static partial class ContextCompression
     /// （S-283 的 <c>Saved to …</c>、Read 工具的文件头），抄一遍等于把路径解析逻辑
     /// 绑死在压缩层，各工具一改格式就失效。文案只负责指路。
     /// </summary>
-    private static JsonElement CreatePlaceholderBlock(JsonElement image)
+    private static JsonElement CreatePlaceholderBlock(JsonElement image, bool topLevel = false)
     {
         var chars = 0;
         if (image.TryGetProperty("source", out var source) &&
@@ -237,9 +266,13 @@ public static partial class ContextCompression
             chars = data.Length;
         }
 
-        var text = chars > 0
-            ? $"{ImagePlaceholderPrefix}：原图 base64 约 {chars / 1024} KB 已移除，路径见本条结果的文字说明；需要看图请重新 Read 该路径]"
-            : $"{ImagePlaceholderPrefix}：路径见本条结果的文字说明；需要看图请重新 Read 该路径]";
+        var text = topLevel
+            ? (chars > 0
+                ? $"{UserImagePlaceholderPrefix}（原图 base64 约 {chars / 1024} KB 已移除）；需要再看请用户重新发送]"
+                : $"{UserImagePlaceholderPrefix}；需要再看请用户重新发送]")
+            : (chars > 0
+                ? $"{ImagePlaceholderPrefix}：原图 base64 约 {chars / 1024} KB 已移除，路径见本条结果的文字说明；需要看图请重新 Read 该路径]"
+                : $"{ImagePlaceholderPrefix}：路径见本条结果的文字说明；需要看图请重新 Read 该路径]");
 
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))

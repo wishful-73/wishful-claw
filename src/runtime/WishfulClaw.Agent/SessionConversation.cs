@@ -188,6 +188,10 @@ public sealed partial class SessionConversation
             _version++;
             // T-046：从 DB 恢复的老会话也可能带一堆内联图（S-224 之前落库的），
             // 进门先按预算收一次，别等压缩。
+            // T-627 刻意**不**在这里跨轮清账：Initialize 是「装载」，不是「新一轮」。
+            // 真正的新一轮一定会走 Append（AgentLoop 的两个入口都是先装载后 Append），
+            // 那里清也一样。装载阶段交给 ImageUploadBudget 兵底，免得把「诊断量」
+            // （CountImagePayloadChars）按还没发生的轮次先改小。
             InlineImageBudget.Trim(_wireConversation);
             // T-7.2: validate once on first load (including DB restore) — historical
             // data may contain unpaired tool_use (e.g. an interruption from before the
@@ -238,6 +242,9 @@ public sealed partial class SessionConversation
             // allow the next oversized request to compact the newly grown context.
             _compactionWatermark = 0;
             _version++;
+            // T-627：新一轮开始，上一轮的图一律占位，只留这一轮用户刚发的。
+            // 先清历史再算预算：清完账之后 Trim 基本无事可做，预算只当兵底。
+            InlineImageBudget.PlaceholdHistoryImages(_wireConversation);
             // T-046：用户又发了一条 —— 贴图 / 重发历史都从这里进来，是图片预算最容易失守的入口。
             InlineImageBudget.Trim(_wireConversation);
         }

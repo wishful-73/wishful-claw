@@ -7,11 +7,13 @@
  *
  * 其中「compact 必须与 1.0.1 旧行为等价」那一组是硬约束：老用户升级后不该察觉
  * 任何变化，所以把旧公式逐条抄进来对拍。
+ *
+ * 执行过程折叠块（开合 / header / 限高 / 封顶）已拆到 `process-block.ts`，
+ * 形态轴（card / line）已拆到 `shape-axis.ts` —— 两刀都是为了 500 行门禁，
+ * 每次只搬「与前半没有共享状态」的一族。
  */
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   CHAT_RENDER_DENSITIES,
   DEFAULT_CHAT_RENDER_DENSITY,
@@ -20,18 +22,13 @@ import {
   deriveThinkingCollapsed,
   deriveToolOutputOpen,
   deriveToolRunCollapsed,
-  deriveProcessRenderForm,
-  deriveProcessBlockExpanded,
-  deriveProcessBlockShowsChrome,
-  deriveProcessBlockCap,
-  deriveCapMaxHeight,
-  deriveToolRunCap,
   getDensityPolicy,
   isChatRenderDensity,
   normalizeChatRenderDensity,
-  shouldPinOutsideCollapsedRun,
-  shouldRenderToolAsLine
+  shouldPinOutsideCollapsedRun
 } from '../../src/renderer/src/components/chat/render-density'
+import { registerProcessBlockTests } from './process-block'
+import { registerShapeAxisTests } from './shape-axis'
 
 const tests: Array<[string, () => void]> = []
 
@@ -249,243 +246,18 @@ test('compact 档：thinking / subAgent 仍与 1.0.1 旧行为等价', () => {
   }
 })
 
-// ── T-579 ②：过程折叠块的默认开合与内容区限高 ──
-//
-// 老大 2026-12-05 12:31：「极简模式下 1.应该默认是展开 2.执行中也应该超过 50vh 就出滚动条」
-// 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
-// ⇒ 执行中：三档过程都是展开的（极简档多一个可收起的折叠块壳）；
-//   结束后：三档一律收起成折叠块（极简档不例外）。
+// ── T-579 / T-623 / T-622 / T-605 的执行过程折叠块拆在 `process-block.ts` ──
+// 2026-12-10 第二次撞 500 行门禁：这一刀的口子是「开合 / header 外观 / 限高 / 封顶」，
+// 与前半的「工具 run / 思考 / 子 Agent / 文件变更」判据没有共享状态。
+registerProcessBlockTests(test)
+// ── S-248 形态轴（card / line）拆在 `shape-axis.ts` ──
+// 本文件 2026-12-09 撞过 500 行门禁：判据表一路加，加到读不动。
+// 拆的口子是「形态轴」——它只碰 deriveProcessRenderForm / shouldRenderToolAsLine 两个函数，
+// 与前面那些「开合 / 限高」的判据没有共享状态。
+registerShapeAxisTests(test)
 
-test('过程折叠块：三档执行中都展开（极简档也不例外）', () => {
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveProcessBlockExpanded(density, true), true, density)
-  }
-})
-
-test('过程折叠块：结束后三档一律收起（极简档也不例外）', () => {
-  // 老大 2026-12-05 20:36：「所有的档位都是结束后 出现折叠块 收起」
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveProcessBlockExpanded(density, false), false, density)
-  }
-})
-
-test('过程折叠块外观：只有极简档执行中就出现折叠块，其余两档执行中不出现', () => {
-  // 老大 2026-12-05 17:35：「只有极简模式才会出现执行中折叠块，然后可以收起，
-  // 其它档只有执行结束后才有折叠块」
-  assert.equal(deriveProcessBlockShowsChrome('text', true), true)
-  assert.equal(deriveProcessBlockShowsChrome('compact', true), false)
-  assert.equal(deriveProcessBlockShowsChrome('detail', true), false)
-  // 结束后三档都得有折叠块 —— 收起的盒子没 header 就点不开
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.equal(deriveProcessBlockShowsChrome(density, false), true, density)
-  }
-})
-
-test('过程折叠块限高：极简档执行中 28vh/封/150 底线，其余档只结束后封 60vh', () => {
-  // T-605（2026-12-08）：极简档执行中的所有输出（过程 + 正文）都进这个盒子，
-  // 所以闸门就在盒子上，且带最低高度 —— 窗体缩小时跟着缩，但不被压成一条。
-  //
-  // 11:2x 老大「高度太高了，砍半都行，因为我们输入框上方还有空白区域加上
-  // 我们输入框本身也有高度，所以现在直接被顶上去了」：55 → 28（≈190），
-  // 底线 240 → 150（否则窗体一小，盒子卡在 240 下不去，“砍半”就失效）。
-  assert.deepEqual(deriveProcessBlockCap('text', true), {
-    maxVh: 28,
-    capWhileStreaming: true,
-    minPx: 150
-  })
-  // 执行结束后点开折叠块是要读全文的 —— 三档一律 60vh，不能被 28vh 的
-  // 「执行中窥视窗」误伤（T-605 §六：不改极简档结束后的渲染方式）。
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(
-      deriveProcessBlockCap(density, false),
-      { maxVh: 60, capWhileStreaming: false, minPx: 0 },
-      `${density} 结束后`
-    )
-  }
-  for (const density of ['compact', 'detail'] as const) {
-    assert.deepEqual(deriveProcessBlockCap(density, true), { maxVh: 60, capWhileStreaming: false, minPx: 0 }, density)
-  }
-})
-
-test('执行中消息层不允许再有任何盒子（T-622，老大 12-09 14:40）', () => {
-  // 老大：「这个封它做什么？？？ 说白了 我们一直只是想处理极简模式 独特处理一下」。
-  // 执行中的滚动只有两处：极简档的内容盒、聊天窗自己。消息这一层不允许再加网罩。
-  //
-  // 这条是源码级断言：那块壳（`CappedMessageShell`）与派生函数（`deriveMessageCap`）
-  // 已整份删除，谁再加回来就必须同时改掉这个测试 —— 逼他先想清楚为什么。
-  // 不能用 `import.meta.url`：esbuild 打成 CJS 后它是空的（T-587 踩过）。
-  // 产物落在 tests/render-density/out/program.cjs，从 out 往上三层是仓库根。
-  const repoRoot = join(__dirname, '..', '..', '..')
-  const read = (rel: string): string => readFileSync(join(repoRoot, rel), 'utf8')
-
-  const renderer = read('src/renderer/src/components/chat/AssistantMessage/content-renderer.tsx')
-  assert.equal(
-    /CappedMessageShell|deriveMessageCap/.test(renderer),
-    false,
-    'content-renderer 不得再引用消息层封顶壳 / 派生函数'
-  )
-
-  const density = read('src/renderer/src/components/chat/render-density.ts')
-  assert.equal(
-    /export function deriveMessageCap/.test(density),
-    false,
-    'render-density 不得再导出 deriveMessageCap'
-  )
-})
-
-test('封顶高度同时受聊天区实测高度约束（窗体非最大化）', () => {
-  // 老大 2026-12-06 17:54：「我们是窗体 窗体并没有放到最大，这种情况下60vh是不是不行」
-  // vh 只认窗口，聊天区还要被输入框、固定层吃掉一截：非最大化时 60vh 会越过可视区。
-  // 取两者小的那个；--chat-viewport-h 没挂上时退化成纯 vh。
-  assert.equal(
-    deriveCapMaxHeight(60),
-    'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))'
-  )
-  // T-605：极简档执行中的盒子带底线 —— 窗体再小也不被压成一条。
-  assert.equal(
-    deriveCapMaxHeight(55, 240),
-    'max(240px, min(55vh, calc(var(--chat-viewport-h, 100vh) * 0.55)))'
-  )
-  assert.equal(
-    deriveCapMaxHeight(28, 150),
-    'max(150px, min(28vh, calc(var(--chat-viewport-h, 100vh) * 0.28)))'
-  )
-  // 不传底线时表达式与旧版一字不差 —— 紧凑 / 详情 / 结束后的三档不受影响。
-  assert.equal(deriveCapMaxHeight(60, 0), 'min(60vh, calc(var(--chat-viewport-h, 100vh) * 0.6))')
-})
-
-// ── 工具 run 内容区：谁负责封顶 ──
-// 老大 2026-12-06 17:35：「紧凑模式行为不对」—— 第一版给紧凑档封了 70vh；
-// 老大 2026-12-06 17:46：「极简才是最低档 执行中需要封高度 其它不封 70vh 改成 60vh」
-//
-// 所以责任这么分：
-// - 过程外壳（ExecutionProcessBlock）：三档执行中 + 结束后都封 60vh（见 deriveProcessBlockCap）——
-//   一个外壳一个滚动条，紧凑 / 详情内层就不再封，避免嵌套双滚动条。
-// - 这里的内层 run 内容区：执行中只有极简档封（它那档 run 本身是折叠的，不构成嵌套）；
-// 结束后三档都封 60vh。
-
-test('工具 run 内容区：执行中一律不封（外层已封），结束后三档都封 60vh', () => {
-  // 执行中再封就是盒里套盒：内层 60vh 比外层 40vh 还高，滚轮先被内层吃掉，
-  // 外层永远不动 —— 2026-12-07 09:19「内容不会往下出新内容」的成因之一。
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(deriveToolRunCap(density, true), { maxVh: 60, capped: false }, density)
-  }
-  for (const density of CHAT_RENDER_DENSITIES) {
-    assert.deepEqual(deriveToolRunCap(density, false), { maxVh: 60, capped: true }, density)
-  }
-})
-
-// ── S-248：形态轴（card / line） ──
-
-test('只有 text 档换形态，compact / detail 一个像素不动', () => {
-  assert.equal(deriveProcessRenderForm('text'), 'line')
-  assert.equal(deriveProcessRenderForm('compact'), 'card')
-  assert.equal(deriveProcessRenderForm('detail'), 'card')
-})
-
-test('text 档：普通工具降级成行', () => {
-  for (const name of ['Read', 'Edit', 'Write', 'Bash', 'PowerShell', 'Grep', 'Glob', 'mcp__x__y']) {
-    assert.equal(
-      shouldRenderToolAsLine({
-        density: 'text',
-        toolName: name,
-        status: 'completed',
-        requiresApproval: false,
-        hasVisualResult: false,
-        keepAsCardToolNames: new Set<string>()
-      }),
-      true,
-      name
-    )
-  }
-})
-
-test('compact / detail 档一律不降级', () => {
-  for (const density of ['compact', 'detail'] as const) {
-    assert.equal(
-      shouldRenderToolAsLine({
-        density,
-        toolName: 'Read',
-        status: 'completed',
-        requiresApproval: false,
-        hasVisualResult: false,
-        keepAsCardToolNames: new Set<string>()
-      }),
-      false,
-      density
-    )
-  }
-})
-
-test('text 档也不降级：交互类 / 输出即结果 / 待审批', () => {
-  const keep = new Set(['AskUserQuestion', 'SubmitPlanReview', 'create_goal'])
-  // 交互类 —— 一行字点不了
-  for (const name of keep) {
-    assert.equal(
-      shouldRenderToolAsLine({
-        density: 'text',
-        toolName: name,
-        status: 'completed',
-        requiresApproval: false,
-        hasVisualResult: false,
-        keepAsCardToolNames: keep
-      }),
-      false,
-      name
-    )
-  }
-  // 输出即结果 —— 藏起来等于没做
-  assert.equal(
-    shouldRenderToolAsLine({
-      density: 'text',
-      toolName: 'Read',
-      status: 'completed',
-      requiresApproval: false,
-      hasVisualResult: true,
-      keepAsCardToolNames: keep
-    }),
-    false
-  )
-  // 待审批 —— 安全底线，不能只剩一行字
-  assert.equal(
-    shouldRenderToolAsLine({
-      density: 'text',
-      toolName: 'Bash',
-      status: 'pending_approval',
-      requiresApproval: true,
-      hasVisualResult: false,
-      keepAsCardToolNames: keep
-    }),
-    false
-  )
-  assert.equal(
-    shouldRenderToolAsLine({
-      density: 'text',
-      toolName: 'Bash',
-      status: 'running',
-      requiresApproval: true,
-      hasVisualResult: false,
-      keepAsCardToolNames: keep
-    }),
-    false
-  )
-})
-
-test('text 档错误照样降级（错误靠红字表达，不靠浮出卡片）', () => {
-  assert.equal(
-    shouldRenderToolAsLine({
-      density: 'text',
-      toolName: 'Edit',
-      status: 'error',
-      requiresApproval: false,
-      hasVisualResult: false,
-      keepAsCardToolNames: new Set<string>()
-    }),
-    true
-  )
-})
-
-function main(): void {  for (const [name, run] of tests) {
+function main(): void {
+  for (const [name, run] of tests) {
     run()
     console.log(`PASS: ${name}`)
   }

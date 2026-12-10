@@ -14,6 +14,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { resolveDataPath } from './data-dir'
@@ -80,6 +81,39 @@ export function resolveRuntimeNodeExe(
   if (record === null) return null
   const exe = join(root, record.version, NODE_EXE_NAME)
   return exists(exe) ? exe : null
+}
+
+/**
+ * 同族应用装好的那份 node（`<家目录>/<应用>/runtime/node/<版本>/node.exe`）。
+ *
+ * T-625：`work` 与 `claw` 各自的数据目录互不可见，但两边下的 node 是同一份东西 ——
+ * 在 work 里装过一次，claw 不该再下一个几十 MB。与 Rust `sidecar/entry.rs`
+ * 的 `SIBLING_DATA_DIR_NAMES` **同一份清单**（那边只多认几个不给它加新名字）。
+ */
+export const SIBLING_DATA_DIR_NAMES = [
+  // ⚠️ 前两个是「同族另一个实现」的数据目录，**不能改成 .wishful-claw**：
+  // T-625 靠「名字不同」才能区分「别家装的」与「自家装的」，改重了互认直接失效。
+  // 同步归一规则会命中这几行，每次同步后都要核一遍。
+  '.wishful-work',
+  '.wishful-work-dev',
+  '.wishful-claw',
+  '.wishful-claw-dev'
+] as const
+
+export function resolveSiblingRuntimeNodeExe(
+  home: string = homedir(),
+  ownRoot: string = runtimeNodeRoot(),
+  exists: (path: string) => boolean = existsSync,
+  read?: (path: string) => string
+): string | null {
+  for (const name of SIBLING_DATA_DIR_NAMES) {
+    const root = join(home, name, 'runtime', 'node')
+    // 自己那份走自家那条顺位：混进来会让日志里分不清「我们下的」和「别人给的」。
+    if (root === ownRoot) continue
+    const exe = resolveRuntimeNodeExe(root, exists, read)
+    if (exe !== null) return exe
+  }
+  return null
 }
 
 /**

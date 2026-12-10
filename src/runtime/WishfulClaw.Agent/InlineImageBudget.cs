@@ -45,6 +45,48 @@ internal static class InlineImageBudget
     internal const int KeepRecentWires = 2;
 
     /// <summary>
+    /// T-627：图像只活一轮。
+    ///
+    /// 上一轮读过的图（不管用户贴的还是 agent 自己 Read 出来的）在新一轮开始时一律占位，
+    /// 只留**最后一条 user 消息**里的图 —— 那是用户这一轮刚贴的，当轮必须看得见。
+    /// 下一轮开始时它也就成了历史，同样清掉；路径仍在占位文本里，模型需要就重新 Read。
+    ///
+    /// 为什么不用预算阈值判：3M 的请求账和 8M 的内存账口径不同（T-627 §2.8），
+    /// 一张 150K 字符的截图就足以把请求账顶满，而阈值只在「已经撞线」时才动手。
+    /// 按轮清账与预算无关，开局就是干净的。
+    ///
+    /// 查不到 user 消息（结构异常）时一条都不动：宁可多带一张图，也不能把模型
+    /// 正在用的图抽走。
+    /// </summary>
+    internal static void PlaceholdHistoryImages(List<JsonElement> wire)
+    {
+        if (wire.Count == 0) return;
+
+        var keepFrom = -1;
+        for (var i = wire.Count - 1; i >= 0; i--)
+        {
+            if (JsonHelpers.GetString(wire[i], "role") == "user")
+            {
+                keepFrom = i;
+                break;
+            }
+        }
+
+        // `<= 0`：没有 user 消息，或它就在开头（前面没历史可清）。
+        if (keepFrom <= 0) return;
+
+        for (var i = 0; i < keepFrom; i++)
+        {
+            if (Chars(wire[i]) == 0) continue;
+
+            var placed = ContextCompression.PlaceholdWireMessageImages(wire[i], includeTopLevelImages: true);
+            if (placed.Equals(wire[i])) continue;   // 没图可占（只有非 base64 图）
+
+            wire[i] = placed;
+        }
+    }
+
+    /// <summary>
     /// 就地裁剪 <paramref name="wire"/>，返回裁剪后的内联 base64 总量。
     ///
     /// 先整体计量再决定要不要动 —— 绝大多数轮次都是「没超预算」，代价只是把每条消息的

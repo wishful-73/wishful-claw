@@ -30,6 +30,20 @@ export interface EditableUserMessageDraft {
 
 export const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export const MAX_IMAGE_SIZE = 20 * 1024 * 1024 // 20 MB
+
+/**
+ * T-627：贴图入口的内联 base64 上限，与运行时 `ImageUploadBudget.MaxImageBase64Chars` 对齐。
+ *
+ * 以前这条路不降采样：一张 2 MB 的截图直接读成 2.7 M 字符 base64，
+ * 单张就把「一轮请求 3 M 字符」的账顶满 —— 同一轮里 agent 再读任何图都会被静默丢掉。
+ */
+const MAX_ATTACHMENT_BASE64_CHARS = 1_000_000
+
+/** 与 Rust 侧 `encode_for_upload` 一致：视觉模型能消化的长边。 */
+const MAX_ATTACHMENT_EDGE = 1568
+
+/** 降尺度递减档位：先保尺寸，再降解析度。 */
+const DOWNSCALE_STEPS = [1, 0.75, 0.56, 0.42]
 export const QUEUED_IMAGE_ONLY_TEXT = '[User attached images without additional text.]'
 
 const SYSTEM_REMINDER_PATTERN = /<system-remind(?:er)?>[\s\S]*?<\/system-remind(?:er)?>\s*/gi
@@ -290,27 +304,78 @@ export function areEditableUserMessageDraftsEqual(
   )
 }
 
-export function fileToImageAttachment(file: File): Promise<ImageAttachment | null> {
+function readAsDataUrl(blob: Blob): Promise<string | null> {
   return new Promise((resolve) => {
-    if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
-      resolve(null)
-      return
-    }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      resolve(null)
-      return
-    }
-
     const reader = new FileReader()
-    reader.onload = () => {
-      resolve({
-        id: nanoid(),
-        dataUrl: reader.result as string,
-        mediaType: file.type
-      })
-    }
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
     reader.onerror = () => resolve(null)
-    reader.readAsDataURL(file)
+    reader.readAsDataURL(blob)
   })
+}
+
+/** 把已解码的位图画进画布并编码成 dataUrl。编不出来（上下文丢失）返回 null。 */
+function encodeOnCanvas(source: ImageBitmap, scale: number, mediaType: string): string | null {
+  const width = Math.max(1, Math.round(source.width * scale))
+  const height = Math.max(1, Math.round(source.height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (!context) return null
+
+  // JPEG 没有 alpha：透明截图直接编码会变成黑块，必须先铺白底。PNG 保留透明。
+  if (mediaType === 'image/jpeg') {
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+  }
+
+  context.drawImage(source, 0, 0, width, height)
+  return canvas.toDataURL(mediaType, 0.9)
+}
+
+/**
+ * T-627（§4.2）：贴图入口降采样，把 base64 压到一轮请求装得下的量级。
+ *
+ * `imageOrientation: 'from-image'` 让手机拍的 JPEG 按 EXIF 摆正 —— 否则降尺度会把图转倒。
+ * 解不出来或缩到最小仍超预算时返回 null，由调用方回落到原图（宁可让运行时那层去判，
+ * 也不要因为压缩失败把用户的图直接吃掉）。
+ */
+async function fileToDownsampledAttachment(file: File): Promise<ImageAttachment | null> {
+  let bitmap: ImageBitmap
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+  } catch {
+    return null
+  }
+
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height)
+    for (const step of DOWNSCALE_STEPS) {
+      const scale = Math.min(1, (MAX_ATTACHMENT_EDGE * step) / longest)
+      const dataUrl = encodeOnCanvas(bitmap, scale, file.type)
+      if (!dataUrl) return null
+      // dataUrl 比纯 base64 多一个几十字符的 `data:image/…;base64,` 头部，忽略即可。
+      if (dataUrl.length <= MAX_ATTACHMENT_BASE64_CHARS) {
+        return { id: nanoid(), dataUrl, mediaType: file.type }
+      }
+    }
+    return null
+  } finally {
+    bitmap.close()
+  }
+}
+
+export async function fileToImageAttachment(file: File): Promise<ImageAttachment | null> {
+  if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) return null
+
+  if (file.size > MAX_IMAGE_SIZE) return null
+
+  // GIF 不降采样：画布编码会把动画压成静态帧，动图本来就少见，保持原样。
+  if (file.type !== 'image/gif') {
+    const downsampled = await fileToDownsampledAttachment(file)
+    if (downsampled) return downsampled
+  }
+
+  const dataUrl = await readAsDataUrl(file)
+  return dataUrl ? { id: nanoid(), dataUrl, mediaType: file.type } : null
 }

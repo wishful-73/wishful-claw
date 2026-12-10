@@ -60,8 +60,8 @@ ${StrLoc}
 
 !define MANUFACTURER "wishfulclaw"
 !define PRODUCTNAME "WishfulClaw"
-!define VERSION "2.0.18"
-!define VERSIONWITHBUILD "2.0.18.0"
+!define VERSION "2.1.1"
+!define VERSIONWITHBUILD "2.1.1.0"
 !define HOMEPAGE ""
 !define INSTALLMODE "currentUser"
 !define LICENSE ""

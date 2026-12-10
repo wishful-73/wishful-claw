@@ -25,10 +25,14 @@ export interface RuntimePwshJob {
 }
 
 export interface RuntimePwshStatus {
-  /** 判据是**解释器在位**，不是记录在 —— 与壳侧 `status` 同一口径。 */
+  /** 判据是**能不能用**（与 worker 拿到的那条路同一口径，T-625），不是「我们装没装」。 */
   installed: boolean
   version: string
   exe: string | null
+  /** 实际用的是哪一份：`data`（我们下的）/ `settings`（设置里选的）/ `system`（系统装的）。 */
+  source: 'data' | 'settings' | 'system' | null
+  /** 数据目录里也有我们自己那份（只有它为真时「重新安装 / 卸载」才有意义）。 */
+  managed: boolean
   root: string
   job: RuntimePwshJob | null
 }
@@ -59,6 +63,11 @@ function asStatus(raw: unknown): RuntimePwshStatus | null {
     installed: value.installed,
     version: typeof value.version === 'string' ? value.version : '',
     exe: typeof value.exe === 'string' ? value.exe : null,
+    source:
+      value.source === 'data' || value.source === 'settings' || value.source === 'system'
+        ? value.source
+        : null,
+    managed: value.managed === true,
     root: typeof value.root === 'string' ? value.root : '',
     job:
       typeof job === 'object' && job !== null

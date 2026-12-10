@@ -13,7 +13,8 @@
 > | 安装器签名 | Authenticode（安装包本身），与更新清单无关 |
 > | 版本序列 | `2.0.{N}` / tag `v2.0.{N}` / 迭代代际 `v4` |
 >
-> 仍待办一件（需服务器）：`deploy.mjs` 跟着 2.0 改（见 4.2 后的告示）。本机 `--bundle` 出包已经验过。
+> 发布链六件套齐备：`build-tauri.mjs`、`deploy.mjs`、`deploy/installer.mjs`、`lib/latest-manifest.mjs`、
+> `updater/manifest.rs`、`lib/blockmap.mjs`。本机 `--bundle` 出包已经验过，`deploy` 已于 2026-12-08 重建并入仓（见下）。
 >
 > **2026-12-01 补记**：`scripts/deploy.mjs` 当时**不在仓库里**（全盘搜不到，git 历史里也从无提交记录）。
 > 2.0.11 首次上线是手工 `scp` 到 `/tmp` 再 `sudo mv` 进 `/data/downloads/wishfulclaw/` 完成的，
@@ -29,6 +30,11 @@
 > 「老大确认迭代完结」→「GitHub Release 上线」的完整流程。
 > **本文件是收尾流程的唯一权威**；`AGENTS.md` 只保留触发条件与指向，不再维护副本。
 > 迭代内的开发流程（六阶段、提交节奏、分支策略）见 `docs/dev-workflow.md`。
+>
+> ⚠️ **本文只覆盖「发版」这一段**。代码从上游进本仓走的是同步链路，
+> 见 [upstream-sync.md](upstream-sync.md)。两者关系：**同步负责把内容弄进 `main`，
+> 本文负责把 `main` 变成一次线上发布。**
+> 本仓不产功能，正常情况下收尾前 `git rev-parse main^{tree}` 应已等于 `sync^{tree}`。
 
 ---
 
@@ -38,7 +44,7 @@
 
 - Agent **不得自行判定**迭代完成，也**不得提前催**收尾
 - 收尾时把本迭代各需求 / 各 Plan 的 VERDICT 汇总给用户，由他裁定
-- **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开新迭代，不需要关心旧分支
+- **收尾完成后当前会话结束**：下个会话继续在 `sync` 上同步上游最新版本（见第八节）
 
 ## 二、版本规则
 
@@ -46,13 +52,29 @@
 
 **迭代代际与产品主版本对齐**（2026-10-21 定）：`v1` = MVP 迭代 1~15，`v2` = MVP v2 迭代 1~40（止于 `v1.0.0` 转正），`v3` = 正式版 `1.x`。**换代际的判据是产品主版本进位** —— 产品进 `2.x` 即开 `v4`（`dev/v4-iter-1`、`dev/v4-iter-2`…）。序号格式**不补零**（`v4-iter-1`，不写 `v4-iter-01`），与历史保持同一格式。
 
-**产品版本从 2.0.0 起走 `2.0.{N}`，Git tag 为 `v2.0.{N}`**。**2.0.0 是断代全量升级**（壳从 Electron 换成 Tauri 2，安装布局、AUMID、数据目录全面变），从 1.x 升上来的用户一律走「卸了重装」—— 不为 1.x 做增量升级路径。
+**产品版本跟随上游**：同步到上游 `vX.Y.Z`，本仓就是 `X.Y.Z`，Git tag 为 `vX.Y.Z`。
 
-**收尾第一步就是把版本号升到 `2.0.{N}`。一条命令改齐**：
+本仓**不再自己决定版本号**。上游连开几轮而本仓只同步一次时，发的是**这次同步到的号**，
+中间跳过的号不补发 —— 例如本仓从 `2.0.16` 直接跳到 `2.0.20` 是正常的。
+
+写号这一步由同步链路完成（见 `docs/version-follow-upstream.md`），**不是收尾时手工升**。
+收尾时只需用 `node scripts/check-version.mjs` 确认九处已是上游号。
+
+**2.0.0 是断代全量升级**（壳从 Electron 换成 Tauri 2，安装布局、AUMID、数据目录全面变），1.x → 2.0 不做增量升级路径，装 2.0 是全量包。
+
+> ⚠️ **「全量」指安装包形式，不是「让用户先卸了再装」。** 2.0.18 起用户数据目录沿用 `.wishful-claw`，
+> 卸载重装会连数据一起清掉 —— 这条路径**不要**再推荐给用户。
+> 正确做法：**直接装新版**，装完让应用内的 agent 去卸载旧版，卸载器只清程序、不动数据目录。
+> 相关约束写在安装器卸载段（`check-sync-anchors.mjs` 的锚点会守住它）。
+
+**版本号已由同步链路写成上游号，这里只做校验**：
 
 ```bash
-npm run version:set -- 2.0.{N}
+node scripts/check-version.mjs   # 九处一致，且等于上游 tag
 ```
+
+> 仍需要手工改号的情形（本仓单独修复）尚未定案 —— 四段号被 Cargo 拒绝、
+> 预发布标签被更新器判为降级，两条路都堵。见 `docs/version-follow-upstream.md` 第五节。
 
 它按锚点改这六份文件：
 
@@ -84,13 +106,15 @@ npm run version:set -- 2.0.{N}
 
 ## 三、收尾步骤（git）
 
-```bash
-# 0. 更新产品版本（见上节）+ 写好进度文档（见第五节）
-#    {M} = 迭代序号（v4 起从 1 计）　{N} = 产品版本序号 —— 两条序列，别混用
+```powershell
+# 0. 校验版本号已是上游号（由同步链路写入，不手工升）+ 写好进度文档（见第五节）
+#    {M} = 迭代序号（v4 起从 1 计）　版本号 = 本次同步到的上游号 —— 两条序列，别混用
+node scripts/check-version.mjs
 
-# 1. 合并到 main（--no-ff 保留迭代合并点）
-git checkout main
-git merge dev/v4-iter-{M} --no-ff -m "merge: v4-iter-{M} - {迭代名称}"
+# 1. 把内容弄进 main —— 走同步链路，不要手工 merge
+git switch sync
+npm run sync:upstream -- <上游 tag>     # 已同步过则跳过这步
+npm run sync:publish                    # 树搬到 main，父提交只有 main 自己
 
 # 2. 打 tag（annotated；message 格式见 4.3「tag message 口径」）
 git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通过"
@@ -101,23 +125,24 @@ git push origin main
 git push origin v2.0.{N}
 
 # 3b. 【推送前必查】本地哪些 tag 会跟上游历史一起被推出去
-#     预期：只输出当前版本那一个；若出现 v2.0.13~v2.0.16 就是危险的
-git tag --merged HEAD | Select-String 'v2\.0\.1[3-6]'
-
-# 4. 删除本地迭代分支
-git branch -d dev/v4-iter-{M}
-
-# 5. 删除远程迭代分支（如果之前 push 过）
-git push origin --delete dev/v4-iter-{M}
+#     预期：空；一旦出现 tag 名就说明有个指向上游历史的 tag 混进来了
+foreach ($t in (git tag -l)) { $s = git rev-list -n1 $t; git merge-base --is-ancestor $s main; if ($LASTEXITCODE -ne 0) { "危险: $t" } }
 ```
 
-> ⛔ **禁止 `git push --tags`。** 本地存在一批**指向上游历史、不在 `main` 祖先链上**的 tag：
-> `v2.0.13` / `v2.0.14` / `v2.0.15` / `v2.0.16`（2026-12-08 核实：四个都不在 main 里，`v2.0.16` 指向
-> 上游提交 `a6da930a`）。`--tags` 会把它们和它们带的上游提交一起推上 GitHub，等于把私仓历史
-> 泄露到公开仓。**只能点名推当次版本那一个 tag**，推完用 `git ls-remote --tags origin` 核对。
+> **1.x 时代的收尾是 `git checkout main` + `git merge dev/v4-iter-{M} --no-ff`。2.0 起不行了。**
+> `main` 由 `sync:publish` 用 `git commit-tree` 整棵生成，父提交只有 `main` 自己 ——
+> 目的是**一个字节的上游历史都不带上去**。手工往 `main` 上 merge 迭代分支会把上游提交
+> 一起拖进去，等于公开私有仓。同理，**开发提交一律落在 `sync` 上，不要落在 `main`** ——
+> 下一次 `sync:publish` 会用 `sync` 的树整体覆盖它。
+
+> ⛔ **禁止 `git push --tags`。** 本地可能残留**指向上游历史、不在 `main` 祖先链上**的 tag。
+> `--tags` 会把它们和它们带的上游提交一起推上 GitHub，等于把私仓历史泄露到公开仓。
+> **只能点名推当次版本那一个 tag**，推完用 `git ls-remote --tags origin` 核对。
+> 2026-12-09 已清理过一批（`v2.0.13`~`v2.0.16`、`v2.0.19`、`v2.0.20` 与 11 个 `work-*`），
+> 现在本地 61 个 tag 全部指向公开历史。用上面 3b 的自检保持这个状态。
 >
 > 本仓 `v2.1.0`~`v2.11.0` 是**本项目 v2 时期（2026-07~08）的历史 tag**，都在 main 祖先链上，与本条无关 ——
-> 别把「本地 tag 里有 2.1.0 但当前是 2.0.17」当成异常，那是壳换代前的老序列。
+> 别把「本地 tag 里有 2.1.0 但当前是 2.0.18」当成异常，那是壳换代前的老序列。
 
 > 起点映射：`v3-iter-1` ↔ `v1.0.1`；**改壳那一次（`2.0.0`）开了 `v4`**。产品版本断了代，迭代序号也跟着重起 —— 两条序列各走各的，不要拿一个推另一个。
 
@@ -136,12 +161,16 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 **验证收尾结果**：
 
 ```bash
-git log --oneline -3        # main 顶部应是 merge commit
-git rev-list -n 1 v2.0.{N}  # tag 应指向那个 merge commit
+git log --oneline -3        # main 顶部应是一条 chore(sync) 提交，不是 merge commit
+git rev-list -n 1 v2.0.{N}  # tag 应指向 main 顶部那条提交
 git remote -v               # 确认 remote 是 wishful-73/wishful-claw
+git rev-parse 'main^{tree}' 'sync^{tree}'   # 两者应相等：内容全部来自 sync
 ```
 
 > `git rev-parse v2.0.{N}^{commit}` 在 PowerShell 里会炸（`^` 是转义符），用 `git rev-list -n 1`。
+>
+> `main` 顶部若出现 merge commit，说明有人手工 merge 了 —— 那条历史里可能带着上游提交，
+> 用 `git log main --oneline | Select-String 't3-iter|上游分支名'` 确认，有命中就停下查来源。
 
 ## 四、发布（官网是更新源，GitHub 是存档）
 
@@ -564,12 +593,15 @@ cargo clean --manifest-path src/tauri/Cargo.toml
 
 ## 八、收尾之后
 
-当前会话结束。下个会话从 main 拉最新代码开新迭代：
+当前会话结束。下个会话继续在 **`sync` 分支**上同步上游：
 
-```bash
-git checkout main
-git pull origin main
-git checkout -b dev/v4-iter-{M+1}
+```powershell
+git switch sync
+git fetch --tags upstream
+git tag --list "v2.0.*" --sort=-v:refname | Select-Object -First 5   # 看上游有什么新版本
+npm run sync:upstream -- <上游 tag>
 ```
 
-> 新分支**必须从最新 main 拆出**，禁止从旧迭代分支拆 —— 否则会缺前序迭代的变更，导致编译错误或功能缺失。
+> **不要再从 `main` 拆迭代分支。** 本仓不产功能，`main` 只是 `sync` 树的公开发布快照；
+> 新功能在上游长，本仓的动作只有「同步下来 → 裁剪 → 发版」三步。
+> 完整链路见 [upstream-sync.md](upstream-sync.md)。

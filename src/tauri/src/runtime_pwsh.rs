@@ -58,24 +58,47 @@ pub async fn handle(
 
 // ─────────────────────────── 查询 ───────────────────────────
 
+/// 现在能不能用 pwsh（T-527 建，T-625 改判据）。
+///
+/// 三级，与 node 侧同一套口径：
+///   ① 数据目录 `runtime/pwsh/<记录>` 在位 → `source: data`（我们自己下的那份）
+///   ② 设置里选中的那份能用 → `source: settings`（可能是自定义目录）
+///   ③ 系统固定位置装的 7.x → `source: system`
+///
+/// 以前只看自己数据目录，于是「本机早装着 7.7、终端也在用」的机器仍被要求下载一遍
+/// （T-625 §五 判据 5）。
 fn status(data_dir: &Path) -> JsonValue {
     let root = pwsh_fetch::runtime_pwsh_root(data_dir);
     let record = dist_fetch::read_record(&root);
-    let version = record
+    let data_exe = record
         .as_ref()
-        .map(|r| r.version.clone())
-        .unwrap_or_default();
-    let exe = record
-        .as_ref()
-        .map(|r| root.join(&r.version).join(PWSH_EXE_NAME));
-    // 「装了」的判据是**解释器在位**，不是记录在。记录在而 exe 被删掉
-    // （用户手工清了目录、杀毒软件吞了文件）时要能重新装，不能被记录骗住。
-    let installed = exe.as_ref().map(|p| p.is_file()).unwrap_or(false);
+        .map(|r| root.join(&r.version).join(PWSH_EXE_NAME))
+        // 「装了」的判据是**解释器在位**，不是记录在。记录在而 exe 被删掉
+        // （用户手工清了目录、杀毒软件吞了文件）时要能重新装，不能被记录骗住。
+        .filter(|path| path.is_file());
+
+    let (exe, source, version) = if let Some(path) = data_exe.clone() {
+        (
+            Some(path.to_string_lossy().into_owned()),
+            "data",
+            record.as_ref().map(|r| r.version.clone()),
+        )
+    } else if let Some((path, version)) = crate::pwsh_shell::detect_configured_pwsh(data_dir) {
+        (Some(path), "settings", Some(version))
+    } else if let Some((path, version)) = crate::pwsh_shell::detect_system_pwsh() {
+        (Some(path), "system", Some(version))
+    } else {
+        (None, "", None)
+    };
+    let installed = exe.is_some();
 
     json!({
         "installed": installed,
-        "version": if installed { version } else { String::new() },
-        "exe": exe.filter(|_| installed).map(|p| p.to_string_lossy().into_owned()),
+        "version": version.unwrap_or_default(),
+        "exe": exe,
+        "source": source,
+        // 「数据目录里也有」→ 设置页才该显示「重新安装 / 卸载」（不能删别人装的那份）。
+        "managed": data_exe.is_some(),
         "root": root.to_string_lossy(),
         "job": PWSH.job_json(),
     })

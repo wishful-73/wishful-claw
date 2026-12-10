@@ -30,12 +30,22 @@ export interface RuntimeNodeJob {
 }
 
 export interface RuntimeNodeStatus {
-  /** 判据是**解释器在位**，不是记录在 —— 与壳侧 `status` 同一口径。 */
+  /** 判据是**能不能用**（与 sidecar 同一顺位链，T-625），不是「我们装没装」。 */
   installed: boolean
   version: string
   exe: string | null
+  /** 实际用的是哪一份：`explicit` / `local` / `data` / `bundled`。 */
+  source: RuntimeNodeSource
+  /** 数据目录里也有我们自己那份（只有它为真时「卸载 / 重新安装」才有意义）。 */
+  managed: boolean
   root: string
   job: RuntimeNodeJob | null
+}
+
+export type RuntimeNodeSource = 'explicit' | 'local' | 'data' | 'bundled' | null
+
+function asSource(raw: unknown): RuntimeNodeSource {
+  return raw === 'explicit' || raw === 'local' || raw === 'data' || raw === 'bundled' ? raw : null
 }
 
 let snapshot: RuntimeNodeStatus | null = null
@@ -65,6 +75,8 @@ function asStatus(raw: unknown): RuntimeNodeStatus | null {
     installed: value.installed,
     version: typeof value.version === 'string' ? value.version : '',
     exe: typeof value.exe === 'string' ? value.exe : null,
+    source: asSource(value.source),
+    managed: value.managed === true,
     root: typeof value.root === 'string' ? value.root : '',
     job:
       typeof job === 'object' && job !== null

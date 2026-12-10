@@ -56,6 +56,20 @@ export function RuntimeNodeSection(): React.JSX.Element {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const installed = runtime?.installed === true
+  /** 数据目录里也有我们自己那份 —— 只有它才能「重新安装 / 卸载」。T-625：判据放宽后，
+   * 「能用」可能用的是本机装的，删别人的东西不是我们能干的。 */
+  const managed = runtime?.managed === true
+  /** 「正在用哪一份」的人话。没有这一行，用户只会看到「已就绪」但不知道用的是谁。 */
+  const sourceText =
+    runtime?.source === 'local'
+      ? t('runtimePage.node.sourceLocal', { defaultValue: '本机已装' })
+      : runtime?.source === 'explicit'
+        ? t('runtimePage.node.sourceExplicit', { defaultValue: '手动指定（WISHFUL_CLAW_NODE）' })
+        : runtime?.source === 'bundled'
+          ? t('runtimePage.node.sourceBundled', { defaultValue: '安装目录里那份' })
+          : runtime?.source === 'data'
+            ? t('runtimePage.node.sourceData', { defaultValue: '数据目录里那份' })
+            : ''
   // T-532：与 pwsh 段同一口径 —— 「忙」看壳侧的 job，不看本次往返的 busy。
   const jobActive = isRuntimeJobActive(runtime?.job)
   const job = runtime?.job ?? null
@@ -140,7 +154,9 @@ export function RuntimeNodeSection(): React.JSX.Element {
   }
 
   const versionText = installed
-    ? runtime?.version || t('runtimePage.node.missing', { defaultValue: '未准备' })
+    ? [runtime?.version || t('runtimePage.node.missing', { defaultValue: '未准备' }), sourceText]
+        .filter(Boolean)
+        .join(' · ')
     : t('runtimePage.node.missing', { defaultValue: '未准备' })
 
   return (
@@ -196,6 +212,20 @@ export function RuntimeNodeSection(): React.JSX.Element {
         </SettingRow>
       ) : null}
 
+      {installed && !managed && runtime?.exe ? (
+        <SettingRow
+          label={t('runtimePage.node.inUse', { defaultValue: '使用中的解释器' })}
+          description={t('runtimePage.node.inUseHint', {
+            defaultValue:
+              '这一份不是我们装的，所以这里只能「改用自带运行时」，不会去删它；想用自带那份点下面的「安装」。'
+          })}
+        >
+          <code className="max-w-[26rem] truncate text-xs text-muted-foreground" title={runtime.exe}>
+            {runtime.exe}
+          </code>
+        </SettingRow>
+      ) : null}
+
       <SettingRow
         label={t('runtimePage.node.maintenance', { defaultValue: '维护' })}
         description={t('runtimePage.node.maintenanceHint', {
@@ -212,7 +242,7 @@ export function RuntimeNodeSection(): React.JSX.Element {
           >
             {jobActive
               ? t('runtimePage.node.installing', { defaultValue: '安装中…' })
-              : installed
+              : managed
                 ? t('runtimePage.node.reinstall', { defaultValue: '重新安装' })
                 : t('runtimePage.node.install', { defaultValue: '安装' })}
           </Button>
@@ -224,7 +254,7 @@ export function RuntimeNodeSection(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || !installed}
+            disabled={busy || !managed}
             onClick={() => setRemoveOpen(true)}
           >
             {t('runtimePage.node.remove', { defaultValue: '卸载' })}

@@ -14,6 +14,7 @@ import {
 } from './utils'
 import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { RequestRetryState } from '@renderer/lib/agent/types'
+import { isPinnedRow, shouldHidePinnedOriginal } from './pinned-turn-overlay'
 
 interface VirtualListContentProps {
   containerRef: React.RefObject<HTMLDivElement | null>
@@ -171,6 +172,17 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
             // 有「加载更早」行时它自带 pt-3，不叠加。
             const isFirstVisualRow = rowIndex === 0 && !hasLoadOlderRow
 
+            // T-624：副本出现后，原文那一行藏起来（保留高度）。
+            // 卡片只显示两行截断，长消息的原文会从卡片下摆露出来变成两份。
+            const pinnedRow =
+              !isLoadOlderRow && pinnedTurnMessageId ? rows[rowIndex] : undefined
+            const hidePinnedOriginal = shouldHidePinnedOriginal({
+              overlayVisible: isPinnedTurnOverlayVisible,
+              rowIsPinnedMessage: pinnedRow
+                ? isPinnedRow(pinnedRow, pinnedTurnMessageId as string)
+                : false
+            })
+
             return (
               <div
                 key={virtualRow.key}
@@ -186,7 +198,9 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
                   // T-9: 吸附卡可见时首行让位（inline style 覆盖 pt-3）
                   ...(isFirstVisualRow && isPinnedTurnOverlayVisible && pinnedCardHeight > 0
                     ? { paddingTop: `${Math.ceil(pinnedCardHeight)}px` }
-                    : {})
+                    : {}),
+                  // T-624：`visibility` 不动布局（高度仍参与测量），不会把下面的内容顶上去
+                  ...(hidePinnedOriginal ? { visibility: 'hidden' as const } : {})
                 }}
               >
                 {isLoadOlderRow ? (
@@ -273,7 +287,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
           <motion.div
             key="pinned-turn"
             ref={pinnedCardRef}
-            className="pinned-turn-surface absolute left-0 right-0 top-0 z-20 bg-background pb-2 pl-7 pr-14 md:pl-9"
+            className="pinned-turn-surface absolute left-0 right-0 top-0 z-20 bg-background pb-2 pl-7 pr-14 pt-1 md:pl-9"
             initial={animationsEnabled ? { opacity: 0, y: -6 } : false}
             animate={{ opacity: 1, y: 0 }}
             exit={animationsEnabled ? { opacity: 0, y: -6 } : undefined}

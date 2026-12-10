@@ -11,6 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
+// node 的**候选表与试跑**拆在 `node_probe.rs`（T-625 后本文件涨过 500 行）；
+// 顺位本身仍在本文件 —— 那是约定的行为，得能一眼看全。
+use super::node_probe::{local_node_candidates, probe_node_version, NODE_EXE_NAME};
+
 // ───────────────────────────── 入口解析 ─────────────────────────────
 
 /// 解析 sidecar 入口脚本。
@@ -76,8 +80,7 @@ pub fn resolve_entry() -> Option<PathBuf> {
     None
 }
 
-/// 打包后 node 可执行文件的名字。
-const NODE_EXE_NAME: &str = if cfg!(windows) { "node.exe" } else { "node" };
+/// 打包后 node 可执行文件的名字由 `node_probe` 定义，见顶部 `use`。
 
 /// 数据目录。`main` 的 startup 已经把它写进环境变量，这里优先读它，
 /// 读不到才走 `data_dir::resolve_data_dir`（它带着「不许解析到正式库」的守卫，
@@ -96,8 +99,15 @@ fn data_dir() -> PathBuf {
 /// 唯一容忍：目录下恰好只有**一个**版本子目录且有 `node.exe`（手工放进去的情形），
 /// 认它；多于一个就视为不确定，继续走后面的老路径。
 fn resolve_data_runtime_node() -> Option<PathBuf> {
-    let base = data_dir().join("runtime").join("node");
+    runtime_node_exe_at(&data_dir().join("runtime").join("node"))
+}
 
+/// **任意**数据目录下 `runtime/node` 那份解释器（T-526 布局）。
+///
+/// 抽出来是为了 T-625：同族应用装的那份对我们是
+/// `~/.wishful-claw/runtime/node/<版本>/node.exe`，判据与自家目录里那份**一模一样**，
+/// 不该写第二套猜测。
+pub(super) fn runtime_node_exe_at(base: &Path) -> Option<PathBuf> {
     if let Ok(raw) = std::fs::read_to_string(base.join("current.json")) {
         match serde_json::from_str::<serde_json::Value>(&raw) {
             Ok(json) => {
@@ -119,7 +129,7 @@ fn resolve_data_runtime_node() -> Option<PathBuf> {
     }
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&base) {
+    if let Ok(entries) = std::fs::read_dir(base) {
         for entry in entries.flatten() {
             if !entry.path().is_dir() {
                 continue;
@@ -169,6 +179,18 @@ impl NodeSource {
             NodeSource::Bundled => "安装目录 sidecar",
         }
     }
+
+    /// 给前端 / 日志用的稳定标识（T-625 §四）：`explicit` / `local` / `data` / `bundled`。
+    ///
+    /// 不用 `label()` 当地面：那是给人看的中文句子，前端要靠它分支（就绪与否）。
+    pub fn key(self) -> &'static str {
+        match self {
+            NodeSource::Explicit => "explicit",
+            NodeSource::LocalInstalled => "local",
+            NodeSource::DataRuntime => "data",
+            NodeSource::Bundled => "bundled",
+        }
+    }
 }
 
 /// 本机 node 的最低主版本（T-564 §5.3）。
@@ -177,9 +199,7 @@ impl NodeSource {
 /// 用老解释器跑出来的故障看着像我们的 bug，其实不是。
 pub(super) const MIN_NODE_MAJOR: u64 = 20;
 
-/// 试跑一份 node 的上限（§5.3）：正常 `node -v` 几十毫秒，
-/// 超过 3 s 说明那份解释器本身有问题（杀软挂起 / 残余进程），宁可判失败也不要卡启动。
-const NODE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// 试跑一份 node 的实现与超时都在 `node_probe.rs`；这里只用试跑结果。
 
 /// `node -v` 的输出（`v26.13.1`）→ 主版本号。认不出返回 `None`。
 pub(super) fn parse_major(version_output: &str) -> Option<u64> {
@@ -192,120 +212,19 @@ pub(super) fn parse_major(version_output: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// 试跑一份 node：能启动、退出码 0、主版本不低于下限。
-///
-/// 为什么非要真跑一次（T-564 §5）：「文件在」不等于「能用」——
-/// 路径可能指向已卸载版本的残骸、或被杀软挂起的进程。
-///
-/// T-606（2026-12-08）：`node.exe` 是 console 子系统程序，壳是无控制台的 GUI 进程 ——
-/// 不设 `CREATE_NO_WINDOW` 时 Windows 会**为每一次试跑新建一个控制台窗口**。
-/// `local_node_candidates()` 会给出好几个候选（PATH 每个目录 + 常见安装位置），
-/// 于是冷启动时屏幕上「一大堆黑窗一闪而过」。`proc::hide_console` 就是为这件事建的，
-/// 本函数以前漏了它。
-fn probe_node(path: &Path) -> bool {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-
-    let mut cmd = Command::new(path);
-    // T-606：隐藏控制台。只影响「分不分配窗口」，不影响标准流（全部走管道）。
-    crate::proc::hide_console(&mut cmd);
-    let mut child = match cmd
-        .arg("-v")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(_) => return false,
-    };
-
-    let deadline = std::time::Instant::now() + NODE_PROBE_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return false;
-                }
-                let mut output = String::new();
-                if let Some(mut stdout) = child.stdout.take() {
-                    if stdout.read_to_string(&mut output).is_err() {
-                        return false;
-                    }
-                }
-                return parse_major(&output).map_or(false, |major| major >= MIN_NODE_MAJOR);
-            }
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return false;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(_) => return false,
-        }
-    }
-}
-
-fn push_if_file(out: &mut Vec<PathBuf>, candidate: PathBuf) {
-    if candidate.is_file() && !out.iter().any(|existing| existing == &candidate) {
-        out.push(candidate);
-    }
-}
-
-/// 本机 node 的候选**绝对路径**（T-564 §5.2）。
-///
-/// 这不是「依赖操作系统 PATH」，而是**把 PATH 当成一份候选清单，自己解出绝对路径**：
-/// 旧的第 4 顺位是 spawn 字面量 `node`，我们不知道 OS 选了谁、也解释不了失败；
-/// 这里每一条都是可打印、可试跑、可报错的。
-///
-/// 顺序：PATH 里出现的先后 → 常见安装位置（刚装完还没重开终端时 PATH 里没有它）。
-fn local_node_candidates() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-
-    if let Some(raw) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&raw) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            push_if_file(&mut out, dir.join(NODE_EXE_NAME));
-        }
-    }
-
-    if cfg!(windows) {
-        for base in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(root) = std::env::var_os(base) {
-                push_if_file(
-                    &mut out,
-                    PathBuf::from(root).join("nodejs").join(NODE_EXE_NAME),
-                );
-            }
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            push_if_file(
-                &mut out,
-                PathBuf::from(local)
-                    .join("Programs")
-                    .join("nodejs")
-                    .join(NODE_EXE_NAME),
-            );
-        }
-    } else {
-        for dir in ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"] {
-            push_if_file(&mut out, Path::new(dir).join(NODE_EXE_NAME));
-        }
-    }
-
-    out
-}
-
-/// 逐个试跑本机候选，第一个跑通的用（§5.1 第 2 顺位）。
-fn resolve_local_node() -> Option<String> {
-    for candidate in local_node_candidates() {
-        if probe_node(&candidate) {
-            crate::log::log_line(&format!("本机 node 试跑通过：{}", candidate.display()));
-            return Some(candidate.to_string_lossy().to_string());
+/// 逐个试跑本机候选，第一个跑通的用（§5.1 第 2 顺位）。返回 `(路径, 版本号)`。
+fn resolve_local_node() -> Option<(String, String)> {
+    let own = data_dir().join("runtime").join("node");
+    for candidate in local_node_candidates(&own) {
+        let usable = probe_node_version(&candidate).filter(|version| {
+            parse_major(version).map_or(false, |major| major >= MIN_NODE_MAJOR)
+        });
+        if let Some(version) = usable {
+            crate::log::log_line(&format!(
+                "本机 node 试跑通过：{}（{version}）",
+                candidate.display()
+            ));
+            return Some((candidate.to_string_lossy().to_string(), version));
         }
         crate::log::log_line(&format!(
             "本机 node 试跑未通过（版本低于 {MIN_NODE_MAJOR} / 跑不起来 / 超过 3s）：{}，看下一个候选",
@@ -316,8 +235,8 @@ fn resolve_local_node() -> Option<String> {
 }
 
 /// 进程内缓存（§5.3）：一次进程只探一遍，不要每建一个 sidecar 都拉一串子进程。
-fn cached_local_node() -> Option<String> {
-    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+fn cached_local_node() -> Option<(String, String)> {
+    static CACHE: std::sync::OnceLock<Option<(String, String)>> = std::sync::OnceLock::new();
     CACHE.get_or_init(resolve_local_node).clone()
 }
 
@@ -366,12 +285,16 @@ pub(super) fn pick_node(
 /// 迟早会漂 —— 而这里漂的后果是「日志说是 A，实际用 B」。所以只留一个入口。
 ///
 /// 全落空返回 `None`：**不给字面量 `node` 兜底**（见 `pick_node`）。
-pub(super) fn resolve_node_with_source() -> Option<(String, NodeSource)> {
+pub(crate) fn resolve_node_with_source() -> Option<(String, NodeSource)> {
     let explicit = std::env::var("WISHFUL_CLAW_NODE").ok();
     let explicit_is_set = explicit.as_deref().map_or(false, |raw| !raw.trim().is_empty());
 
     // 显式指定就直接用，不去探本机 —— 探一轮要起若干子进程，没必要。
-    let local = if explicit_is_set { None } else { cached_local_node() };
+    let local = if explicit_is_set {
+        None
+    } else {
+        cached_local_node().map(|(path, _)| path)
+    };
     let data_runtime = resolve_data_runtime_node().map(|p| p.to_string_lossy().to_string());
     let bundled = std::env::current_exe().ok().and_then(|exe| {
         let dir = exe.parent()?;
@@ -380,4 +303,25 @@ pub(super) fn resolve_node_with_source() -> Option<(String, NodeSource)> {
     });
 
     pick_node(explicit.as_deref(), local, data_runtime, bundled)
+}
+
+/// 一份 node 的版本标签（`v22.11.0`）；跑不起来 / 认不出 / 低于下限返回 `None`。
+///
+/// 给状态页用（T-625 §四）：`exe` 是「实际会用的那一份」，前端要能显示它的版本。
+/// 结果只记住**上一个**问过的路径：状态页就问同一个，不必每次开市场都多起一个子进程。
+pub(crate) fn node_version_label(exe: &str) -> Option<String> {
+    static LAST: std::sync::Mutex<Option<(String, Option<String>)>> = std::sync::Mutex::new(None);
+    if let Ok(cache) = LAST.lock() {
+        if let Some((path, version)) = cache.as_ref() {
+            if path == exe {
+                return version.clone();
+            }
+        }
+    }
+    let version = probe_node_version(Path::new(exe))
+        .filter(|raw| parse_major(raw).map_or(false, |major| major >= MIN_NODE_MAJOR));
+    if let Ok(mut cache) = LAST.lock() {
+        *cache = Some((exe.to_string(), version.clone()));
+    }
+    version
 }

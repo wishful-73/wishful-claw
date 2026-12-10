@@ -91,8 +91,8 @@ export function resolveRuntimeNodeExe(
  * 的 `SIBLING_DATA_DIR_NAMES` **同一份清单**（那边只多认几个不给它加新名字）。
  */
 export const SIBLING_DATA_DIR_NAMES = [
-  '.wishful-work',
-  '.wishful-work-dev',
+  '.wishful-claw',
+  '.wishful-claw-dev',
   '.wishful-claw',
   '.wishful-claw-dev'
 ] as const

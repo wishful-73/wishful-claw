@@ -105,7 +105,7 @@ fn resolve_data_runtime_node() -> Option<PathBuf> {
 /// **任意**数据目录下 `runtime/node` 那份解释器（T-526 布局）。
 ///
 /// 抽出来是为了 T-625：同族应用装的那份对我们是
-/// `~/.wishful-work/runtime/node/<版本>/node.exe`，判据与自家目录里那份**一模一样**，
+/// `~/.wishful-claw/runtime/node/<版本>/node.exe`，判据与自家目录里那份**一模一样**，
 /// 不该写第二套猜测。
 pub(super) fn runtime_node_exe_at(base: &Path) -> Option<PathBuf> {
     if let Ok(raw) = std::fs::read_to_string(base.join("current.json")) {

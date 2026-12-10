@@ -15,6 +15,8 @@ import { Switch } from '@renderer/components/ui/switch'
 import { toast } from 'sonner'
 import { ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useUpdateContext } from '@renderer/components/updater/update-context'
+import { decideCheckOutcome } from '@renderer/components/settings/check-update-outcome'
 import type { UpdateCheckResult } from '@shared/updater/types'
 import { Server as ServerIcon } from 'lucide-react'
 import { Suspense, lazy, useRef, useState } from 'react'
@@ -408,6 +410,11 @@ const ABOUT_FEATURE_KEYS = [
 function AboutPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
+  /**
+   * 发现新版本时必须把弹窗打开 —— 这个面板只负责「问」，弹窗归 `App` 持有。
+   * 拿不到 context（理论上不会：`SettingsPage` 总在 `UpdateProvider` 里）时下面有兜底。
+   */
+  const updateContext = useUpdateContext()
   const [checkingUpdate, setCheckingUpdate] = useState(false)
 
   const handleCheckForUpdates = async (): Promise<void> => {
@@ -415,10 +422,28 @@ function AboutPanel(): React.JSX.Element {
     setCheckingUpdate(true)
     try {
       const result = await window.api.invoke<UpdateCheckResult>('update:check', {})
-      if (!result.success) {
-        toast.error(result.error)
-      } else if (!result.available) {
-        toast.success(t('about.updater.latest', { defaultValue: '当前已是最新版本。' }))
+      // 分支归纯函数管（需求 #13）：旧实现漏了「有更新」这一种，于是发现新版时一声不响。
+      const outcome = decideCheckOutcome(result, updateContext !== null)
+      switch (outcome.kind) {
+        case 'error':
+          toast.error(outcome.message)
+          break
+        case 'up-to-date':
+          toast.success(t('about.updater.latest', { defaultValue: '当前已是最新版本。' }))
+          break
+        case 'open-dialog':
+          // `showDetails` 自己会刷新快照、开窗，并经 `recheckLatest` 复位 `silentAnnounce`，
+          // 所以这里不必再发一次 `update:check`。
+          updateContext?.showDetails()
+          break
+        case 'announce':
+          toast.success(
+            t('about.updater.available', {
+              version: outcome.version,
+              defaultValue: '发现新版本 {{version}}，可在顶栏更新图标中查看。'
+            })
+          )
+          break
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error))

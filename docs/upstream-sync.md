@@ -205,7 +205,14 @@ npm run build:tauri:bundle
 
 **本仓需要单独修复时**，四段号（Cargo 拒绝）和预发布标签（更新器判为降级）都不可用，
 改用**末位递增**：上游 `2.1.0` → 本仓 `2.1.1`。代价是上游必须只出两位号（末位恒 0），
-详见 `docs/version-follow-upstream.md` 第五节。
+详见 `docs/version-follow-upstream.md` 第五节。四类场景取号：
+
+| 场景 | 上游 | 本仓 |
+|---|---|---|
+| 纯同步 | `2.1.0` | `2.1.0` |
+| 本仓单独修复 | `2.1.0` | `2.1.1` |
+| 上游占用了本仓的末位号 | `2.1.1` | `2.1.2`（否则 `is_newer()` 判为不更新） |
+| 上游大版本推进 | `2.2.0` | `2.2.0`（末位归 0） |
 
 发布前跑 `node scripts/check-version.mjs` —— 它校验的是**本仓内部九处一致**
 （`package.json` / `package-lock.json` 两处 / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` /
@@ -295,9 +302,76 @@ git -c core.quotepath=false checkout $pre -- docs/
 **自检（每次同步后必看）**：
 
 ```powershell
-(git ls-files -- docs/ | Measure-Object -Line).Lines      # 应为 137
+(git ls-files -- docs/ | Measure-Object -Line).Lines      # v2.1.0 后为 138
 git ls-files -- "docs/plans/t3-iter-*" "docs/progress/t3-iter-*"   # 应为空
 ```
+
+---
+
+## 3.7 `--resume` 是个假参数（2.1.0 实测）
+
+脚本在冲突时会提示「修完重跑：`npm run sync:upstream -- --resume`」，
+**但 `--resume` 从没被实现**：`argv` 只在第 1 步之后才被读到，
+而第 0 步的「工作区必须干净」检查（`git status --porcelain` 非空就 `die`）
+排在它前面 —— 冲突修完正好工作区是脏的，于是必被拦下。
+
+实测输出：
+
+```
+[sync] 工作区有未提交改动。同步会覆盖文件，先提交或 stash。
+```
+
+**绕法**：手工把脚本剩下的三步做完。以 HEAD 是本次 merge 为前提：
+
+```powershell
+# 1) 先把冲突提交掉
+git add -A; git commit --no-edit
+
+# 2) 3/6 还原三块本仓独有目录（注意：PowerShell 把 HEAD^1 的 ^ 吃掉，用 HEAD~1）
+$pre = git rev-parse HEAD~1
+foreach ($dir in @('docs','scripts/probes','release-notes')) {
+  $inTree = git -c core.quotepath=false ls-tree -r --name-only HEAD -- "$dir/"
+  foreach ($rel in $inTree) { git -c core.quotepath=false rm -q -f --ignore-unmatch -- $rel }
+  git -c core.quotepath=false checkout $pre -- $dir
+}
+
+# 3) 4/6 品牌归一 + 5/6 合规裁剪 + 6/6 锚点检查
+node scripts/check-sync-anchors.mjs
+```
+
+品牌归一那段脚本自己拿的是 `git diff --name-only HEAD`（工作区 vs HEAD），
+刚提交完时那是**空的** —— 所以它会报「改到 0 个文件」，看着像通过、实际什么都没做。
+真要扫合并引入的改动，基线应是 `git diff --name-only HEAD~1 HEAD`。
+
+---
+
+## 3.8 归一规则会误伤「同族互认清单」（**必查**）
+
+`patches/0001-identity-normalize.json` 里有一条 `wishful-work` → `wishful-claw`，
+它是为了把上游品牌洗成公共品牌。但 T-625 的**同族互认清单**里，
+`.wishful-work` 是**必须保留**的 —— 它的存在不是为了展示品牌，
+而是为了让两边能区分「别家装的 node」与「自家装的」。
+
+被无差别替换后变成四个重复值：
+
+```rust
+// 错：互认直接失效，等于把「别家」当成了「自己」
+".wishful-claw", ".wishful-claw-dev", ".wishful-claw", ".wishful-claw-dev"
+```
+
+**每次同步后必须核这三个文件的三处清单**（Rust 与 TS 各一份，语义必须一致）：
+
+| 文件 | 位置 |
+|---|---|
+| `src/tauri/src/sidecar/node_probe.rs` | `SIBLING_DATA_DIR_NAMES: [&str; 4]` |
+| `src/host/lib/node-runtime.ts` | `SIBLING_DATA_DIR_NAMES = [...]` |
+| `tests/extension-install/program.ts` | 「同族 runtime：认别家的、跳过自家的」这条用例 |
+
+正确形态是 **前两个 `.wishful-work*`、后两个 `.wishful-claw*`**。
+`test:extension-install` 就是这条的守卫：它一红，八成是这里被替换了。
+
+> 同类风险：`com.wishfulwork.desktop`（旧 UDF 路径，`legacy_webview_profile.rs` 里要拿它去抄登录态）
+> 也不能被替换，否则老用户升级后免费对话要重新登录。
 
 ---
 
@@ -387,6 +461,7 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 |---|---|---|---|---|
 | 2026-12-09 | — | — | 2.0.18 | 建立本工作流；验证 `merge=brand` 生效；预演 2.0.20 时 21 处冲突中 16 处在 `docs/` |
 | 2026-12-09 | `v2.0.20` | 21（16 在 `docs/`，5 处手工） | 2.0.18（不动） | 首次实跑。手工 5 处：`boot_services.rs`（留 `media_retention` 启动清理、剔 `workbuddy_checkin`）、`clipboard_history/policy.rs`、`clipboard_image.rs`、两个锁文件（依赖取上游、name/version 留本仓）。**碰到脚本提前退出，见 3.6** |
+| 2026-12-10 | `v2.1.0` | 11（7 处 docs 自动删，4 处手工） | **2.1.1** | 首次按新规矩发号：上游 2.1.0 末位 0，本仓占末位。手工 4 处：`AGENTS.md` 两处（上游那段是私仓内部口径，取本仓）、`package-lock.json` 两处、`Cargo.lock` 一处。**两个坑见 3.7 / 3.8** |
 
 ### 7.1 待办（下次同步前处理）
 
@@ -400,7 +475,10 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 | 6 | `docs/PROGRESS.md` 停在 `v3-iter-12`（2.0.17），2.0.18 之后无记录，且表内是 `S-xxx` / `v3-iter-*` 内部编号口径 | **未修**，本仓无迭代概念，考虑改写为「同步记录」或直接精简 |
 | 7 | **版本号改为跟随上游**（2026-12-09 定）。文档已改完，**机制未动**：九处仍停在 2.0.18，`merge=brand` 仍会把本仓旧号钉死 | 见 `docs/version-follow-upstream.md`，第 1~2 步待实施 |
 | 8 | 本仓需单独修复时的版本号退路 —— **已定**：上游改用两位号（`2.1.0`），末位留给本仓（`2.1.1`） | 上游已落到 `2.1.0` 并遵守末位为 0；同步脚本的末位非 0 报错仍未加 |
-| 9 | 本仓旧 `v2.1.0`~`v2.11.0` 十个 tag 与上游撞名（已推到 origin） | 待老大点头删本地+远端；详 `docs/version-follow-upstream.md` 5.4 |
+| 9 | 本仓旧 `v2.1.0`~`v2.11.0` 十个 tag 与上游撞名（已推到 origin） | 本地 `v2.1.0` 已删重取；**远端 9 个仍待清理**（`v2.1.0` 之外的 v2.2.0~v2.11.0），详 `docs/version-follow-upstream.md` 5.4 |
+| 10 | `--resume` 参数**根本没实现**：脚本在任何参数解析前就先卡「工作区干净」，所以冲突修完后跑 `--resume` 必被拦下（见 3.7） | **未修**，每次都靠手工补 3/6~6/6 |
+| 11 | 归一规则会误伤「同族互认清单」（`SIBLING_DATA_DIR_NAMES` 里两组的 `.wishful-work` 被替成 `.wishful-claw`，导致互认失效、`test:extension-install` 红），见 3.8 | 已手工修回并加注释；**每次同步后必须核这 3 个文件** |
+| 12 | 若干注释里的 `.wishful-work/notes/*.mjs` 是本仓历史遗留（非本轮带入），指向对外的仓名 | 未处置，不影响功能，下次清理时一并改 |
 
 > 本地已清理项（2026-12-09）：删除 18 个指向上游历史的 tag（`v2.0.13`~`v2.0.16`、`v2.0.19`、`v2.0.20`、
 > 11 个 `work-*`、`sync-before-2.0.20`），现在 61 个 tag 全部在 `main` 祖先链上。

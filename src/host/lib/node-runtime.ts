@@ -91,8 +91,11 @@ export function resolveRuntimeNodeExe(
  * 的 `SIBLING_DATA_DIR_NAMES` **同一份清单**（那边只多认几个不给它加新名字）。
  */
 export const SIBLING_DATA_DIR_NAMES = [
-  '.wishful-claw',
-  '.wishful-claw-dev',
+  // ⚠️ 前两个是「同族另一个实现」的数据目录，**不能改成 .wishful-claw**：
+  // T-625 靠「名字不同」才能区分「别家装的」与「自家装的」，改重了互认直接失效。
+  // 同步归一规则会命中这几行，每次同步后都要核一遍。
+  '.wishful-work',
+  '.wishful-work-dev',
   '.wishful-claw',
   '.wishful-claw-dev'
 ] as const

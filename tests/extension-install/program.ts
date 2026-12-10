@@ -209,16 +209,20 @@ test('npm 探测：同族 node 旁边没有 npm 时不硬给', () => {
 test('同族 runtime：认别家的、跳过自家的', () => {
   const home = join('C:', 'Users', 'x')
   const own = join(home, '.wishful-claw', 'runtime', 'node')
-  const siblingExe = join(home, '.wishful-claw', 'runtime', 'node', 'v24.15.0', 'node.exe')
+  // 「别家」必须是真别家：T-625 的互认清单里 .wishful-work 与 .wishful-claw 各算一份，
+  // 两边不能写成同一个目录，否则这条用例验不出「跳过自家」。
+  const siblingExe = join(home, '.wishful-work', 'runtime', 'node', 'v24.15.0', 'node.exe')
   const record = JSON.stringify({ version: 'v24.15.0' })
   const exists = (p: string): boolean => p === siblingExe
   const read = (p: string): string => {
-    if (p === join(home, '.wishful-claw', 'runtime', 'node', 'current.json')) return record
+    if (p === join(home, '.wishful-work', 'runtime', 'node', 'current.json')) return record
     throw new Error(`unexpected read: ${p}`)
   }
   assert.equal(resolveSiblingRuntimeNodeExe(home, own, exists, read), siblingExe)
   // 自家目录就是 ownRoot 时跳过，不能把自己当成「本机已装」。
-  assert.equal(resolveSiblingRuntimeNodeExe(home, join(home, '.wishful-claw', 'runtime', 'node'), exists, read), null)
+  // 这里把 ownRoot 指成**别家那份**所在目录，才验得到「跳过」：
+  // 指回 .wishful-claw 的话它本就不在命中路径上，跳不跳都返回 null，等于没测。
+  assert.equal(resolveSiblingRuntimeNodeExe(home, join(home, '.wishful-work', 'runtime', 'node'), exists, read), null)
 })
 
 // T-555：现场日志是 `cmd.exe /d /s /c node ./cnoke.cjs` → `'node' 不是内部或外部命令`。

@@ -21,6 +21,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const dryRun = argv.includes('--dry-run')
 const skipChecks = argv.includes('--skip-checks')
+const resume = argv.includes('--resume')
 
 const run = (cmd, args, opt = {}) =>
   spawnSync(cmd, args, {
@@ -49,7 +50,32 @@ const branch = git('branch', '--show-current')
 if (branch !== 'sync') {
   die(`当前在 ${branch || '(游离 HEAD)'}，同步必须在 sync 分支上跑。\n  切换：git switch sync`)
 }
-if (git('status', '--porcelain')) {
+
+// 断点续跑：上一次跑到「有冲突要人裁决」就停了（exit 2），此刻冲突文件正躺在工作区。
+//
+// 所以「工作区必须干净」这条**对续跑不成立** —— 它必须在这里先分叉出去，而不是在参数解析里
+// 顺手加个开关。这也是以前 --resume 一直是个假参数的原因：脚本压根没解析它，任何人照着
+// 提示跑都会先撞上下面这条干净检查直接 die（docs/upstream-sync.md 3.7 记着这次踩坑）。
+if (resume) {
+  const mergeHead = gitRaw('rev-parse', '--verify', '-q', 'MERGE_HEAD')
+  if (mergeHead.status !== 0) {
+    die(
+      '--resume 只在「合并进行到一半」时有意义，但当前没有未完成的合并。\n' +
+        '  已经跑完就直接看：git log -1\n  想重新开始：直接跑 npm run sync:upstream'
+    )
+  }
+  const leftovers = git('diff', '--name-only', '--diff-filter=U')
+    .split('\n')
+    .filter(Boolean)
+  if (leftovers.length > 0) {
+    console.error(`\n[sync] 还有 ${leftovers.length} 处冲突没标为已解决：`)
+    for (const f of leftovers.slice(0, 20)) console.error('  ! ' + f)
+    if (leftovers.length > 20) console.error(`  …另有 ${leftovers.length - 20} 个`)
+    die('先逐个 git add 标记为已解决，再重跑 --resume。')
+  }
+}
+
+if (!resume && git('status', '--porcelain')) {
   die('工作区有未提交改动。同步会覆盖文件，先提交或 stash。')
 }
 if (!gitRaw('remote', 'get-url', 'upstream').stdout) {
@@ -60,46 +86,82 @@ console.log('[sync] 1/6 拉取上游…')
 const fetch = gitRaw('fetch', '--prune', 'upstream')
 if (fetch.status !== 0) die(`fetch 失败：${fetch.stderr}`)
 
-const target = argv.find((a) => !a.startsWith('--')) ?? 'upstream/main'
-const targetSha = git('rev-parse', '--short', target)
-const baseSha = git('merge-base', 'sync', target).slice(0, 8)
-console.log(`  目标 ${target} (${targetSha})｜共同祖先 ${baseSha || '（无！血缘断了）'}`)
-if (!baseSha) {
-  die(
-    'sync 与上游没有共同祖先 —— 血缘锚点丢了。\n' +
-      '  换机后需要重建，见 docs/upstream-sync.md「血缘锚点」一节。'
-  )
-}
+const target = resume ? null : (argv.find((a) => !a.startsWith('--')) ?? 'upstream/main')
+const targetSha = git('rev-parse', '--short', resume ? 'MERGE_HEAD' : target)
+const targetLabel = resume ? `MERGE_HEAD(${targetSha})` : target
+if (!resume) {
+  const baseSha = git('merge-base', 'sync', target).slice(0, 8)
+  console.log(`  目标 ${target} (${targetSha})｜共同祖先 ${baseSha || '（无！血缘断了）'}`)
+  if (!baseSha) {
+    die(
+      'sync 与上游没有共同祖先 —— 血缘锚点丢了。\n' +
+        '  换机后需要重建，见 docs/upstream-sync.md「血缘锚点」一节。'
+    )
+  }
 
-// 已有多少提交待同步
-const incoming = git('rev-list', '--count', `sync..${target}`)
-console.log(`  上游领先 ${incoming} 个提交`)
-if (incoming === '0') {
-  console.log('\n[sync] 已是最新，无需同步。')
-  process.exit(0)
-}
+  // 已有多少提交待同步
+  const incoming = git('rev-list', '--count', `sync..${target}`)
+  console.log(`  上游领先 ${incoming} 个提交`)
+  if (incoming === '0') {
+    console.log('\n[sync] 已是最新，无需同步。')
+    process.exit(0)
+  }
 
-// 先看冲突面：docs/ 等 merge=ours 的路径不算
-const preview = run('git', ['merge-tree', '--write-tree', '--name-only', 'sync', target])
-const previewLines = (preview.stdout ?? '').split('\n')
-const conflicts = previewLines
-  .slice(1)
-  .filter((l) => l.trim() && !/^(Auto-merging|CONFLICT)/.test(l))
+  // 上游版本号守规：上游占本位号，末位必须留给本仓。
+  //
+  // 定这套规矩的原因是旧账：以前末位两边各推一格，导致本仓的号跟上游撞名
+  // （v2.1.0~v2.11.0 十个 tag 就是这么来的，详见 docs/version-follow-upstream.md 5.4）。
+  // 上游一旦用掉末位（发了 2.1.1），本仓就没有号可发 —— 那时需要人决定，
+  // 而不是脚本默默把本仓抬成 2.1.1 或 2.1.2、把规矩再弄乱一次。
+  const upstreamVersion = git('show', `${target}:src/tauri/tauri.conf.json`)
+  try {
+    const v = JSON.parse(upstreamVersion).version ?? ''
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v)
+    if (!m) {
+      die(`上游 src/tauri/tauri.conf.json 的 version 不是 x.y.z：“${v}”`)
+    }
+    if (m[3] !== '0') {
+      die(
+        `上游本轮已用到末位：${v}。\n` +
+          '  规矩是末位留给本仓（上游 2.1.0 → 本仓 2.1.1），末位非 0 时本仓没有号可发。\n' +
+          '  请先与上游对齐取号，再回来同步。取号表见 docs/upstream-sync.md 二节。'
+      )
+    }
+    console.log(`  上游版本 ${v}（末位为 0，符契约）`)
+  } catch (e) {
+    if (e instanceof SyntaxError) die(`上游 tauri.conf.json 解析失败：${e.message}`)
+    throw e
+  }
 
-if (conflicts.length > 0) {
-  console.log(`\n[sync] 预演：${conflicts.length} 处需要合并（下列路径将进入真实 merge）`)
-  for (const c of conflicts.slice(0, 30)) console.log('  ~ ' + c.trim())
-  if (conflicts.length > 30) console.log(`  …另有 ${conflicts.length - 30} 个`)
+  // 先看冲突面：docs/ 等 merge=ours 的路径不算
+  const preview = run('git', ['merge-tree', '--write-tree', '--name-only', 'sync', target])
+  const previewLines = (preview.stdout ?? '').split('\n')
+  const conflicts = previewLines
+    .slice(1)
+    .filter((l) => l.trim() && !/^(Auto-merging|CONFLICT)/.test(l))
+
+  if (conflicts.length > 0) {
+    console.log(`\n[sync] 预演：${conflicts.length} 处需要合并（下列路径将进入真实 merge）`)
+    for (const c of conflicts.slice(0, 30)) console.log('  ~ ' + c.trim())
+    if (conflicts.length > 30) console.log(`  …另有 ${conflicts.length - 30} 个`)
+  } else {
+    console.log('  预演：无冲突')
+  }
+
+  if (dryRun) {
+    console.log('\n[sync] --dry-run：到此为止。')
+    process.exit(0)
+  }
 } else {
-  console.log('  预演：无冲突')
-}
-
-if (dryRun) {
-  console.log('\n[sync] --dry-run：到此为止。')
-  process.exit(0)
+  console.log(`  续跑上次未完成的合并：${targetLabel}`)
 }
 
 // ── 2. merge ───────────────────────────────────────────────────────────────────
+if (resume) {
+  console.log('\n[sync] 2/6 合并 —— 续跑，跳过（上次已合到一半）')
+  git('commit', '-q', '--no-edit')
+  console.log('  合并完成（冲突已由人裁决）')
+} else {
 console.log('\n[sync] 2/6 合并…')
 const merge = gitRaw('merge', '--no-edit', target)
 if (merge.status !== 0) {
@@ -146,6 +208,7 @@ if (merge.status !== 0) {
   console.log('  合并完成（含自动解决）')
 } else {
   console.log('  合并完成')
+}
 }
 
 // ── 3. 把「本仓独有、与上游同名但无关」的目录恢复到 merge 前 ────────────────────
@@ -229,7 +292,7 @@ if (existsSync(delFile)) {
 const dirty = git('status', '--porcelain')
 if (dirty) {
   git('add', '-A')
-  git('commit', '-q', '-m', `chore(sync): 品牌归一与合规裁剪 —— 同步 ${target} (${targetSha})`)
+  git('commit', '-q', '-m', `chore(sync): 品牌归一与合规裁剪 —— 同步 ${targetLabel} (${targetSha})`)
   console.log('  已提交本仓口径修正')
 }
 

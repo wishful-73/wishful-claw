@@ -20,7 +20,7 @@ internal static partial class Program
         new CronToolProvider().RegisterTools(registry);
         var definitions = registry.GetToolDefinitions().ToDictionary(item => item.Name, StringComparer.Ordinal);
 
-        foreach (var name in new[] { "CronAdd", "CronCreate", "CronUpdate", "CronRemove", "CronDelete", "CronList" })
+        foreach (var name in new[] { "CronCreate", "CronUpdate", "CronDelete", "CronList" })
             Assert(definitions.ContainsKey(name), $"Native schema registers {name}");
 
         var create = definitions["CronCreate"].InputSchema;
@@ -61,7 +61,6 @@ internal static partial class Program
         var patch = update.GetProperty("properties").GetProperty("patch");
         AssertEqual("object", patch.GetProperty("type").GetString(), "CronUpdate patch is an object");
         Assert(patch.GetProperty("properties").TryGetProperty("enabled", out _), "CronUpdate patch exposes enabled");
-        AssertRequired(definitions["CronRemove"].InputSchema, "jobId");
         AssertRequired(definitions["CronDelete"].InputSchema, "jobId");
     }
 

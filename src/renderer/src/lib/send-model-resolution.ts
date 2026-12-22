@@ -16,6 +16,7 @@ import { useProviderStore } from '@renderer/stores/provider-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
+import { isPluginLlmProviderId } from '@renderer/stores/provider-plugin-directory'
 import { resolveSessionModelSelection } from '@renderer/lib/session-model-resolution'
 
 // Shared provider type used by the send paths (buildProviderPayload's input).
@@ -43,6 +44,31 @@ export type SendProvider = NonNullable<
 //      (`resolveProviderDefaultModelId`, :91) — the global active model may not
 //      even exist in the channel provider's model list.
 export function resolveSendModel(sessionId: string): { provider: SendProvider; modelId: string } | null {
+  const resolution = resolveSendModelDetailed(sessionId)
+  if (resolution.status !== 'ok') return null
+  return { provider: resolution.provider, modelId: resolution.modelId }
+}
+
+export interface SendModelUnavailableInfo {
+  providerId: string
+  modelId: string
+}
+
+/**
+ * T-702：会话绑定的插件 provider 目录里暂缺时，"没选模型"与"模型暂不可用"必须分开。
+ * 复用 `resolveSendModel` 同一套解析逻辑，供 UI 在发送失败时提示用户。
+ */
+export function getSendModelUnavailableInfo(sessionId: string): SendModelUnavailableInfo | null {
+  const resolution = resolveSendModelDetailed(sessionId)
+  return resolution.status === 'plugin-unavailable' ? resolution.info : null
+}
+
+type SendModelResolution =
+  | { status: 'ok'; provider: SendProvider; modelId: string }
+  | { status: 'plugin-unavailable'; info: SendModelUnavailableInfo }
+  | { status: 'none' }
+
+function resolveSendModelDetailed(sessionId: string): SendModelResolution {
   const providerStore = useProviderStore.getState()
   const chatStore = useChatStore.getState()
   const settings = useSettingsStore.getState()
@@ -65,15 +91,24 @@ export function resolveSendModel(sessionId: string): { provider: SendProvider; m
     ? (providerStore.providers.find((p) => p.id === resolvedProviderId) ?? null)
     : null
   if (!provider) {
+    // T-702：会话绑定的是 `plugin-llm:` provider 而目录里暂缺时，绝不能静默换成
+    // 全局激活 provider（那会让请求按另一家模型发出去）。直接判失败，由发送入口提示
+    // 「模型暂不可用」；目录补刷后下一次解析自然恢复。其它 provider 保持原有回落。
+    if (isPluginLlmProviderId(resolvedProviderId)) {
+      return {
+        status: 'plugin-unavailable',
+        info: { providerId: resolvedProviderId, modelId: resolvedModelId ?? '' }
+      }
+    }
     provider = providerStore.getActiveProvider() ?? null
     // Fell back to the global provider — realign the model with it too
     resolvedModelId = null
   }
-  if (!provider) return null
+  if (!provider) return { status: 'none' }
   const modelId = resolvedModelId
     || providerStore.activeModelId
     || provider.defaultModel
     || provider.models.find((m) => m.enabled)?.id
-  if (!modelId) return null
-  return { provider, modelId }
+  if (!modelId) return { status: 'none' }
+  return { status: 'ok', provider, modelId }
 }

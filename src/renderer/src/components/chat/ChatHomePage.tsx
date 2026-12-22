@@ -8,12 +8,15 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { InputArea } from '@renderer/components/chat/InputArea'
+import { ComposerBarSeat } from '@renderer/components/chat/InputArea/composer-bar-seat'
 import { WorkingFolderSelectorDialog } from './WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore, type Project } from '@renderer/stores/chat-store'
 import { useChatActions, type SendMessageOptions } from '@renderer/hooks/use-chat-actions'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { useDirectoryFlowOwner } from '@renderer/lib/slots/directory-flow-owner'
+import { OnboardingStepHost } from './OnboardingStepHost'
 import {
   NewSessionProjectSelector,
   type NewSessionProjectOption
@@ -126,6 +129,25 @@ export function ChatHomePage(): React.JSX.Element {
   const { sendMessage } = useChatActions()
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false)
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = React.useState(false)
+  // T-626-46：提升首页工作区选择器弹层开关，供 `conversation.hero.workspace` 与回落重复使用；
+  // 无插件时经 `NewSessionProjectSelector` 受控 `open` 传回，界面/行为与改动前一致。
+  const [workspacePickerOpen, setWorkspacePickerOpen] = React.useState(false)
+  // T-626-43：dsh 的 `conversation.hero.frame`（首页 hero 外框，hoc 座）。
+  // 空座直接渲染原滚动体（界面一字不变）；有条目时由层链包住滚动体。
+  const heroFrameEntries = useSlotEntries('conversation.hero.frame')
+  // T-626-44：dsh 的 `conversation.hero.headline`（首页 hero 标题，hoc 座）。
+  // 空座回落原 `<p>`（界面一字不变）；有条目时把默认标题作为 children 传进层链。
+  const headlineEntries = useSlotEntries('conversation.hero.headline')
+  // T-626-45：dsh 的 `conversation.hero.brand.mark`（首页 hero 品牌标，single 座）。
+  // 仅 entries 非空时渲染（空座不画任何东西，不造内置占位）。
+  const brandMarkEntries = useSlotEntries('conversation.hero.brand.mark')
+  // T-626-46：dsh 的 `conversation.hero.workspace`（首页工作区选择器，single 座）。
+  // 空座回落内置 `NewSessionProjectSelector`（界面/行为一字不变）；有条目时整块替换。
+  const heroWorkspaceEntries = useSlotEntries('conversation.hero.workspace')
+  // T-626-84：dsh 目录拾取流程两座（hero 工作区 / workspace picker，均 single）。
+  // 空座回落内置 `WorkingFolderSelectorDialog`（界面/行为与改动前一致）；有条目时由占位者接管。
+  const heroDirectoryFlowEntries = useSlotEntries('conversation.hero.workspace.directoryFlow')
+  const pickerDirectoryFlowEntries = useSlotEntries('workspace.picker.directoryFlow')
 
   React.useEffect(() => {
     setSelectedProjectId(defaultSelectedProjectId)
@@ -156,6 +178,10 @@ export function ChatHomePage(): React.JSX.Element {
     } else if (!projectId) {
       uiStore.setMode('chat')
     }
+  }, [])
+
+  const closeWorkspacePicker = React.useCallback((): void => {
+    setWorkspacePickerOpen(false)
   }, [])
 
   const handleCreateProjectWithDirectory = React.useCallback(
@@ -228,6 +254,16 @@ export function ChatHomePage(): React.JSX.Element {
     [activeProject?.id, activeProjectId, selectedProject?.id]
   )
 
+  // T-626-84：目录拾取流程 owner 会话（`open` = 原来的内置弹窗开关，`onPicked` 走原来的接纳动作）。
+  const heroDirectoryFlow = useDirectoryFlowOwner(folderDialogOpen, setFolderDialogOpen, (path) =>
+    updateHomeProjectDirectory({ workingFolder: path, sshConnectionId: null })
+  )
+  const pickerDirectoryFlow = useDirectoryFlowOwner(
+    createProjectDialogOpen,
+    setCreateProjectDialogOpen,
+    (path) => handleCreateProjectWithDirectory(path, null)
+  )
+
   const quickPrompts =
     mode === 'chat'
       ? [t('messageList.explainAsync'), t('messageList.compareRest'), t('messageList.writeRegex')]
@@ -259,15 +295,25 @@ export function ChatHomePage(): React.JSX.Element {
         ? t('messageList.startCodingDesc')
         : t('input.noWorkingFolder', { mode })
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex flex-1 flex-col overflow-auto px-6 pb-14 pt-8 sm:pt-10">
+  const defaultHeadline = (
+    <p className="max-w-[760px] text-[30px] font-semibold tracking-tight text-foreground/92 sm:text-[42px]">
+      {title}
+    </p>
+  )
+
+  const scrollBody = (
+    <div className="flex flex-1 flex-col overflow-auto px-6 pb-14 pt-8 sm:pt-10">
         <div className="flex flex-1 items-start justify-center pt-8 lg:items-center lg:pt-0">
           <div className="w-full max-w-[760px]">
             <div className="mb-6 flex flex-col items-center gap-3 text-center sm:mb-7">
-              <p className="max-w-[760px] text-[30px] font-semibold tracking-tight text-foreground/92 sm:text-[42px]">
-                {title}
-              </p>
+              {brandMarkEntries.length > 0 && (
+                <SlotOutlet name="conversation.hero.brand.mark" props={{ size: 48 }} />
+              )}
+              {headlineEntries.length > 0 ? (
+                <SlotOutlet name="conversation.hero.headline">{defaultHeadline}</SlotOutlet>
+              ) : (
+                defaultHeadline
+              )}
               <p className="max-w-[560px] text-sm leading-6 text-muted-foreground/72">
                 {description}
               </p>
@@ -289,7 +335,9 @@ export function ChatHomePage(): React.JSX.Element {
               ) : null}
             </div>
 
-            <InputArea
+            <ComposerBarSeat
+              composerVariant="hero"
+              ownerSessionId={undefined}
               sessionId={null}
               onSend={handleSend}
               onSelectFolder={mode !== 'chat' ? () => setFolderDialogOpen(true) : undefined}
@@ -300,14 +348,25 @@ export function ChatHomePage(): React.JSX.Element {
               attachedFooter
             />
 
-            <NewSessionProjectSelector
-              projects={selectableProjects}
-              selectedProjectId={selectedProjectId}
-              allowNoProject={mode === 'chat'}
-              locked={mode !== 'chat' && !!activeProjectId}
-              onSelectProject={handleSelectHomeProject}
-              onCreateProject={() => setCreateProjectDialogOpen(true)}
-            />
+            {heroWorkspaceEntries.length > 0 ? (
+              <SlotOutlet name="conversation.hero.workspace" props={{
+                open: workspacePickerOpen,
+                selectedId: selectedProjectId ?? undefined,
+                onPick: handleSelectHomeProject,
+                onClose: closeWorkspacePicker
+              }} />
+            ) : (
+              <NewSessionProjectSelector
+                projects={selectableProjects}
+                selectedProjectId={selectedProjectId}
+                allowNoProject={mode === 'chat'}
+                locked={mode !== 'chat' && !!activeProjectId}
+                onSelectProject={handleSelectHomeProject}
+                onCreateProject={() => setCreateProjectDialogOpen(true)}
+                open={workspacePickerOpen}
+                onOpenChange={setWorkspacePickerOpen}
+              />
+            )}
 
             <div className="mt-4 flex flex-wrap gap-2 sm:mt-5">
               {quickPrompts.map((prompt) => (
@@ -323,39 +382,60 @@ export function ChatHomePage(): React.JSX.Element {
             </div>
           </div>
         </div>
-      </div>
+    </div>
+  )
 
-      {mode !== 'chat' && (
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {heroFrameEntries.length > 0 ? (
+        <SlotOutlet name="conversation.hero.frame" props={{ hero: true }}>
+          {scrollBody}
+        </SlotOutlet>
+      ) : (
+        scrollBody
+      )}
+
+      {mode !== 'chat' &&
+        (heroDirectoryFlowEntries.length > 0 ? (
+          <SlotOutlet name="conversation.hero.workspace.directoryFlow" props={heroDirectoryFlow} />
+        ) : (
+          <WorkingFolderSelectorDialog
+            open={folderDialogOpen}
+            onOpenChange={setFolderDialogOpen}
+            workingFolder={homeWorkingFolder}
+            sshConnectionId={homeSshConnectionId}
+            onSelectLocalFolder={(folderPath) =>
+              updateHomeProjectDirectory({
+                workingFolder: folderPath,
+                sshConnectionId: null
+              })
+            }
+            onSelectSshFolder={(folderPath, connectionId) =>
+              updateHomeProjectDirectory({
+                workingFolder: folderPath,
+                sshConnectionId: connectionId
+              })
+            }
+          />
+        ))}
+
+      {pickerDirectoryFlowEntries.length > 0 ? (
+        <SlotOutlet name="workspace.picker.directoryFlow" props={pickerDirectoryFlow} />
+      ) : (
         <WorkingFolderSelectorDialog
-          open={folderDialogOpen}
-          onOpenChange={setFolderDialogOpen}
-          workingFolder={homeWorkingFolder}
-          sshConnectionId={homeSshConnectionId}
-          onSelectLocalFolder={(folderPath) =>
-            updateHomeProjectDirectory({
-              workingFolder: folderPath,
-              sshConnectionId: null
-            })
-          }
-          onSelectSshFolder={(folderPath, connectionId) =>
-            updateHomeProjectDirectory({
-              workingFolder: folderPath,
-              sshConnectionId: connectionId
-            })
+          open={createProjectDialogOpen}
+          onOpenChange={setCreateProjectDialogOpen}
+          createMode
+          projectName={t('input.newProject', { defaultValue: 'New project' })}
+          onSelectLocalFolder={(folderPath, projectName) => handleCreateProjectWithDirectory(folderPath, null, projectName)}
+          onSelectSshFolder={(folderPath, connectionId, projectName) =>
+            handleCreateProjectWithDirectory(folderPath, connectionId, projectName)
           }
         />
       )}
 
-      <WorkingFolderSelectorDialog
-        open={createProjectDialogOpen}
-        onOpenChange={setCreateProjectDialogOpen}
-        createMode
-        projectName={t('input.newProject', { defaultValue: 'New project' })}
-        onSelectLocalFolder={(folderPath, projectName) => handleCreateProjectWithDirectory(folderPath, null, projectName)}
-        onSelectSshFolder={(folderPath, connectionId, projectName) =>
-          handleCreateProjectWithDirectory(folderPath, connectionId, projectName)
-        }
-      />
+      {/* T-626-83：dsh `settings.onboarding` 座位宿主（首页 = 主会话空白时），空座不渲染。 */}
+      <OnboardingStepHost />
     </div>
   )
 }

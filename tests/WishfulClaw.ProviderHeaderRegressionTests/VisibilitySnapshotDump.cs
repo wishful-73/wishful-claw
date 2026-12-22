@@ -39,7 +39,6 @@ internal static class VisibilitySnapshotDump
             new SandboxElevationToolProvider(),
             new BrowserToolProvider(),
             new ChannelPluginToolProvider(),
-            new CodeCompatibleToolProvider(),
             new CronToolProvider(),
             new DesktopToolProvider(),
             // T-481：装插件的工具（与生产 ToolModule.cs 同步）。

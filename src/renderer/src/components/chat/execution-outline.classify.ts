@@ -25,7 +25,8 @@ import {
 import { isBrowserToolName } from '@renderer/lib/app-plugin/browser-tool-names'
 import { isDesktopControlToolName } from '@renderer/lib/app-plugin/desktop-routing'
 import { isMcpTool } from '@renderer/lib/mcp/mcp-tools'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { decodeStructuredToolResult, outputAsString } from '@renderer/lib/tools/tool-result-format'
+import { isRecord } from './extension-tool-helpers'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
 import type {
   ToolExecutionCategory,
@@ -92,15 +93,6 @@ export function isCommandToolName(name: string): boolean {
   return COMMAND_TOOL_NAMES.has(name)
 }
 
-export function outputAsString(output: ToolResultContent | undefined): string | undefined {
-  if (output === undefined) return undefined
-  if (typeof output === 'string') return output
-  const texts = output
-    .filter((block) => block.type === 'text')
-    .map((block) => (block.type === 'text' ? block.text : ''))
-  return texts.join('\n') || undefined
-}
-
 /**
  * S-286：喂给 `inputSummary` 的 output 文本（**只给摘要用**，别拿它去解析错误）。
  *
@@ -141,10 +133,6 @@ export function outputTextForSummary(
   if (name === DESKTOP_SCREENSHOT_TOOL_NAME) return text
   if (COMMAND_TOOL_NAMES.has(name)) return text
   return isOversizedStructuredPayload(text) ? undefined : text
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function hasStructuredOutputError(

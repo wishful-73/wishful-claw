@@ -347,12 +347,6 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'agents:manage-list',
   'agents:manage-read',
   'agents:manage-save',
-  'commands:list',
-  'commands:load',
-  'commands:manage-list',
-  'commands:manage-read',
-  'commands:manage-create',
-  'commands:manage-save',
   ...Object.values(HOOK_IPC_CHANNELS),
   'update:check',
   'update:download',
@@ -366,7 +360,6 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
 
 const MESSAGEPACK_SEND_CHANNELS = new Set<string>([
   'agent:session-visibility',
-  'session-runtime:sync',
   'session-control:sync',
   'agent-runtime:sync',
   'ssh:data',
@@ -375,7 +368,6 @@ const MESSAGEPACK_SEND_CHANNELS = new Set<string>([
 ])
 
 const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
-  'session-runtime:sync',
   'session-control:sync',
   'agent-runtime:sync',
   'window:maximized',
@@ -398,6 +390,8 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   'terminal:exit',
   // T-587：漏登记的话，agent 调了 `terminal/show` 而面板毫无反应 —— 而回执一切正常。
   'terminal:show',
+  // T-656：终端长任务结束回执；漏登记就会被当成用户消息，不是唤醒卡。
+  'terminal:task-end',
   'ssh:output',
   'ssh:exec-output',
   'cron:run-started',

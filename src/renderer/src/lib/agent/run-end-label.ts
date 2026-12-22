@@ -178,8 +178,8 @@ export function resolveRunEndLabel(
  */
 export function resolveFragmentRunEnd(
   runEnd: MessageRunEndMeta | null | undefined,
-  fragmentPosition: 'before' | 'after' | undefined
+  fragmentPosition: 'before' | 'after' | 'insert-before' | 'insert-after' | undefined
 ): MessageRunEndMeta | null {
-  if (fragmentPosition === 'before') return null
+  if (fragmentPosition === 'before' || fragmentPosition === 'insert-before') return null
   return runEnd ?? null
 }

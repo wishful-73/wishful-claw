@@ -35,7 +35,7 @@
 //! 窗口销毁时子 WebView 跟着没，但注册表里的句柄还在 —— 不摘掉的话下次开窗
 //! 同 id 会走「复用」分支去 `set_position` 一个死句柄。见 `on_window_event` 那段。
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 /// 窗口 label。前端探针、`open()`、pane id 前缀都按它找，改名要全改。
 pub const WINDOW_LABEL: &str = "free-chat";
@@ -100,7 +100,7 @@ fn create(app: &AppHandle) -> Result<(), String> {
     // ⚠️ `initialization_script` 不能省：缺了它页面里没有 `window.api`，
     // 前端一调 `window.api.invoke` 就整棵树挂掉，日志里什么都没有（剪贴板那边实测过）。
     let mut builder =
-        WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("free-chat.html".into()))
+        WebviewWindowBuilder::new(app, WINDOW_LABEL, crate::app_protocol::page_url("free-chat.html"))
             .title("免费对话")
             .inner_size(WIDTH, HEIGHT)
             .min_inner_size(720.0, 520.0)

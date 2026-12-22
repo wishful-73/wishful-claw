@@ -319,7 +319,6 @@ export function BottomTerminalDock({
                 size="icon"
                 className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 onClick={handleCreate}
-                title={t('terminal.newTerminal', { defaultValue: 'New terminal' })}
               >
                 <Plus className="size-3.5" />
               </Button>

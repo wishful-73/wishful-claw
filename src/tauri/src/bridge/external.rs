@@ -1,7 +1,8 @@
 //! 把活交给系统（T-239 从 `bridge.rs` 拆出）。
 //!
-//! 外链、本地路径、资源管理器定位，全部走 `spawn_detached`：不接管标准流、
-//! 不等退出、不留管道。
+//! 外链、本地路径全部走 `spawn_detached`：不接管标准流、
+//! 不等退出、不留管道。（资源管理器定位 T-701 起改走 Shell API，
+//! 见 `launcher::launch::reveal_in_explorer`。）
 //!
 //! ## 白名单是安全边界
 //!
@@ -111,11 +112,14 @@ pub(super) fn open_path(args: &MpValue) -> Result<JsonValue, String> {
 }
 
 /// 在资源管理器里定位到某个文件。
+///
+/// T-701：与快捷搜索的「打开所在位置」（`launcher:open-hit`）共用同一实现
+/// [`crate::launcher::launch::reveal_in_explorer`]（Shell API `SHOpenFolderAndSelectItems`），
+/// 不再自己拼一份 `explorer /select,` —— 那份在默认不显示隐藏项目的机器上对 `.xx`
+/// 隐藏目录里的条目会落到「文档」页。
 pub(super) fn show_item_in_folder(args: &MpValue) -> Result<JsonValue, String> {
     let path = map_str(args, "path").ok_or_else(|| "缺少 path 参数".to_string())?;
-    // explorer 的 /select 只认反斜杠
-    let select_arg = format!("/select,{}", path.replace('/', "\\"));
-    spawn_detached("explorer", &[select_arg.as_str()])?;
+    crate::launcher::launch::reveal_in_explorer(&path)?;
     Ok(json!(null))
 }
 

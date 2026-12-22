@@ -24,7 +24,7 @@ internal static class Program
 {
     private const string ConfigFileName = "config.json";
 
-    private static readonly string[] ShellToolNames = ["Bash", "Shell", "ShellExec", "PowerShell"];
+    private static readonly string[] ShellToolNames = ["Bash", "Terminal"];
     private static readonly string[] NonShellApprovalTools =
         ["Write", "Edit", "NotebookEdit", "DesktopClick", "DesktopType", "DesktopScroll"];
 

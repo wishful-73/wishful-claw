@@ -88,7 +88,8 @@ export function GoalConfirmCard({ sessionId, className }: GoalConfirmCardProps):
       thinkingConfig: selectedModel.thinkingConfig as Record<string, unknown> | undefined,
       reasoningEffort: settings.reasoningEffort ?? undefined,
       requestTimeoutSeconds: settings.apiRequestTimeoutSeconds ?? 100,
-      requestMaxRetries: settings.requestMaxRetries ?? 10
+      requestMaxRetries: settings.requestMaxRetries ?? 10,
+      requestRetryableStatusCodes: settings.requestRetryableStatusCodes ?? undefined
     }
   }, [selectedModel, selectedProvider])
 

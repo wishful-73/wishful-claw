@@ -26,6 +26,8 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
     private readonly PtySession _session;
     private readonly IWorkerRequestContext _context;
     private readonly Action<TerminalSessionRuntime> _onExited;
+    private readonly Action<string> _onOutput;
+    private readonly Func<int, Task> _onExit;
     private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
     private readonly TaskCompletionSource _firstOutput = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -38,12 +40,16 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         PtySessionRegistry registry,
         PtySession session,
         IWorkerRequestContext context,
-        Action<TerminalSessionRuntime> onExited)
+        Action<TerminalSessionRuntime> onExited,
+        Action<string> onOutput,
+        Func<int, Task> onExit)
     {
         _registry = registry;
         _session = session;
         _context = context;
         _onExited = onExited;
+        _onOutput = onOutput;
+        _onExit = onExit;
     }
 
     public void Attach(PtyBackend backend) => _backend = backend;
@@ -80,6 +86,15 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
         var chunk = _registry.AppendOutput(_session.Id, span);
         if (chunk is null) return;
 
+        try
+        {
+            _onOutput(_session.Id);
+        }
+        catch (Exception ex)
+        {
+            WorkerLog.Debug($"terminal watch output hook failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
+        }
+
         if (!_firstOutput.Task.IsCompleted) _firstOutput.TrySetResult();
 
         var text = Decode(span);
@@ -109,6 +124,15 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
                 "terminal:exit",
                 new TerminalExitEvent(_session.Id, exitCode),
                 WishfulClawJsonContext.Default.TerminalExitEvent).ConfigureAwait(false);
+
+            try
+            {
+                await _onExit(exitCode).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                WorkerLog.Debug($"terminal watch exit hook failed id={_session.Id} error={ex.GetType().Name}: {ex.Message}");
+            }
         }
 
         _onExited(this);
@@ -275,6 +299,4 @@ internal sealed class TerminalSessionRuntime : IAsyncDisposable
             }
         }
     }
-
-    // 注册表是共享可变状态，而这里是泵线程 —— 走注册表的加锁版本。
 }

@@ -17,9 +17,6 @@ export const RIGHT_PANEL_DEFAULT_WIDTH_RATIO = 0.45
 export const RIGHT_PANEL_MIN_WIDTH = 280
 export const RIGHT_PANEL_MAX_WIDTH = Number.POSITIVE_INFINITY
 export const RIGHT_PANEL_MAX_WIDTH_RATIO = 0.8
-export const RIGHT_PANEL_RAIL_WIDTH = 48
-export const RIGHT_PANEL_RAIL_SLIM_WIDTH = 12
-export const BOTTOM_TERMINAL_DOCK_DEFAULT_HEIGHT = 220
 export const BOTTOM_TERMINAL_DOCK_MIN_HEIGHT = 160
 export const BOTTOM_TERMINAL_DOCK_MAX_HEIGHT = 560
 
@@ -124,11 +121,4 @@ export function resolveViewportYield(params: {
   if (params.rightOpen) return 'right'
   if (params.leftOpen) return 'left'
   return null
-}
-
-export function clampBottomTerminalDockHeight(
-  height: number,
-  maxHeight = BOTTOM_TERMINAL_DOCK_MAX_HEIGHT
-): number {
-  return Math.min(maxHeight, Math.max(BOTTOM_TERMINAL_DOCK_MIN_HEIGHT, height))
 }

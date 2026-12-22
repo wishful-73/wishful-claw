@@ -69,7 +69,14 @@ mod pending;
 mod stream;
 
 use locate::{create_endpoint, resolve_worker_path};
-use pending::{notify_disconnected, PendingMap};
+use pending::{notify_disconnected, notify_reconnected, PendingMap};
+
+/// T-639：本进程是否已经成功连接过一次 worker。
+///
+/// 与 sidecar 侧的 `EVER_READY`（`sidecar/spawn.rs:46`）同一个意思：
+/// 只有**换了一条命**才该补发 `reconnected`；首启发出去只会让渲染端
+/// 对着一个还没建过 tab 的 store 做一次空对账。
+static EVER_CONNECTED: AtomicBool = AtomicBool::new(false);
 use stream::peek_event_name;
 
 /// 事件回调：worker 主动推上来的帧（`agent/stream` 等）走这里。
@@ -294,6 +301,14 @@ impl Worker {
             }
         }
 
+        // 日志等级（T-381 / T-683）：WorkerLog 只认环境变量，不读壳的构建形态与设置页；
+        // 不注入就会落到 C# 默认 WARN。把壳结算好的当前等级原样带过去：
+        // 跟随设置值（dev 未改设置时为 debug，安装版未改设置时为 error）。
+        cmd.env(
+            "WISHFUL_CLAW_LOG_LEVEL",
+            crate::log::min_level().as_config_str(),
+        );
+
         // T-529：Agent 侧「用哪个 shell」。**必须在这里注入** ——
         // TS 侧 `native-worker.ts` 的 `WISHFUL_SHELL` 在打包时被
         // `native-worker-shim.mjs` 整段替换掉，真壳的 worker 只由本函数拉起，
@@ -364,6 +379,17 @@ impl Worker {
             *name = endpoint;
         }
         log_line("worker pipe 已连接");
+
+        // T-639：曾经连上过 ⇒ 这是 worker 换的一条新命（崩了被 `ensure_alive` 拉起）。
+        // 断连时渲染端已经把 tab 标红（`markAllDead`），但没有任何人会再来对账；
+        // 补这一条 `reconnected`，`App.tsx:379-385` 才会调 `reconcileWithHost()`，
+        // 把 host 已经不认识的 tab 收敛掉（T-378 刀 2 的设计至此才真正跑起来）。
+        //
+        // 放置点选在「pipe 已连上」之后而不是进程 spawn 成功时：连不上 pipe 的
+        // worker 既发不了请求也不认识任何终端，那时广播会让渲染端对一次假账。
+        if EVER_CONNECTED.swap(true, Ordering::SeqCst) {
+            notify_reconnected(&self.sink);
+        }
 
         Ok(Conn {
             writer,

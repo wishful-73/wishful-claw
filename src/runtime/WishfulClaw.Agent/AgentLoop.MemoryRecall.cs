@@ -30,10 +30,9 @@ internal static partial class AgentLoop
             if (memorySearch is null)
                 return;
 
-            var userMessage = conversation
-                .Where(m => m.Role == "user")
-                .Select(m => m.Text)
-                .LastOrDefault();
+            // T-708：回执（后台子 agent / 终端任务）不是用户的话，不能当召回查询词 ——
+            // 回执堆在尾部时，查询词会变成「[Background Sub-Agent Completed] ID: ... Report: ...」。
+            var userMessage = FindLatestRealUserMessageText(conversation);
 
             if (string.IsNullOrWhiteSpace(userMessage))
                 return;
@@ -106,12 +105,12 @@ internal static partial class AgentLoop
                 var recallBlock = $"<memory-recall>\n{injected}\n</memory-recall>\n\n";
                 state.PendingMemoryRecall = recallBlock;
                 
-                // Append to the conversation's last user message, AFTER the <current_time>
-                // block that InjectTransientPrefix already added (S-231: blocks go last).
+                // Append to the conversation's last real user message (T-708 后续：回执与压缩摘要都不算),
+                // AFTER the <current_time> block that InjectTransientPrefix already added (S-231: blocks go last).
                 var injectedIntoConversation = false;
                 for (var i = conversation.Count - 1; i >= 0; i--)
                 {
-                    if (conversation[i].Role == "user" && conversation[i].ToolResults.Count == 0)
+                    if (ContextCompression.IsRealUserTurn(conversation[i]))
                     {
                         conversation[i] = conversation[i] with { Text = AppendTransientBlock(conversation[i].Text, recallBlock) };
                         injectedIntoConversation = true;
@@ -152,6 +151,18 @@ internal static partial class AgentLoop
         {
             WorkerLog.Warn($"memory recall injection failed runId={state.RunId} error={ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// T-708：记忆召回的查询词取「最后一条真实用户消息」—— 跳过回执（后台子 agent /
+    /// 终端任务）、工具结果轮与压缩摘要。抽成 internal 供回归测试直接钉住。
+    /// </summary>
+    internal static string? FindLatestRealUserMessageText(List<AgentRuntimeChatMessage> conversation)
+    {
+        return conversation
+            .Where(ContextCompression.IsRealUserTurn)
+            .Select(m => m.Text)
+            .LastOrDefault();
     }
 
     private static string CreateMemoryFingerprint(MemorySearchResult hit)

@@ -16,12 +16,6 @@ function cacheKey(filePath: string, sshConnectionId?: string): string {
   return `${sshConnectionId ?? ''}\u0000${filePath}`
 }
 
-/** 文件被外部删除后缓存会过期；会话/项目切换或测试里可主动清。 */
-export function resetLocalTargetAvailabilityCache(): void {
-  availabilityCache.clear()
-  inflightProbes.clear()
-}
-
 export function useLocalTargetAvailable(
   filePath: string | null | undefined,
   sshConnectionId?: string

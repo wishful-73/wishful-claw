@@ -143,15 +143,6 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([decodeURIComponent(data)], { type: mimeType })
 }
 
-export function filePathToFileUrl(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const withLeadingSlash =
-    /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('/')
-      ? `/${normalized.replace(/^\/+/, '')}`
-      : `/${normalized}`
-  return encodeURI(`file://${withLeadingSlash}`)
-}
-
 export function getCachedImageDimensions(
   src: string,
   filePath?: string,

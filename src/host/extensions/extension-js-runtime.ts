@@ -48,11 +48,13 @@ import type { FiberLike } from './extension-cordis-loader'
 import { manifestTools, readManifest, resolveModule, toInputSchema } from './extension-manifest-loader'
 import { createExtensionEntry, removeExtensionEntry } from './extension-loader-entries'
 import { installHostBridge } from './extension-entry-host'
+import { normalizeEntryId, onToolRegistered, toolsRegisteredByEntries } from './host-tools-attribution'
 import type { PatchRowLoadState } from './extension-patch-rows'
 import {
   connectionRouteCount,
   mountSharedVendorServices,
   sharedToolsService,
+  sharedVendorContext,
   webServerRouteCount
 } from './extension-vendor-services'
 import type { LlmDirectoryRuntime } from './extension-llm-directory'
@@ -242,6 +244,36 @@ function syncTools(state: RuntimeState, harvested: readonly HarvestedTool[]): vo
   }
 }
 
+/** 把一条官方工具定义归一成 HarvestedTool（没有 name 返回 null）。 */
+function toHarvestedTool(definition: Record<string, unknown>): HarvestedTool | null {
+  const name = typeof definition.name === 'string' ? definition.name.trim() : ''
+  if (!name) return null
+  return {
+    name,
+    description: typeof definition.description === 'string' ? definition.description : name,
+    inputSchema: toInputSchema(definition),
+    execute:
+      typeof definition.execute === 'function'
+        ? (definition.execute as HarvestedTool['execute'])
+        : undefined
+  }
+}
+
+/**
+ * T-626-76：按 Loader 条目归属认领工具。
+ *
+ * 市场插件清单里没有 `tools` 声明（D-003 的声明侧收割收不到）；`tools.register` 的
+ * 调用者条目 id 由 `host-tools-attribution` 先记下，这里按 `state.entryIds` 取回。
+ */
+function harvestOwnedTools(state: RuntimeState): HarvestedTool[] {
+  const ids = [...(state.entryIds ?? []), ...(state.entryId ? [state.entryId] : [])]
+  const harvested = toolsRegisteredByEntries(ids)
+    .map(toHarvestedTool)
+    .filter((tool): tool is HarvestedTool => tool !== null)
+  if (harvested.length > 0) syncTools(state, harvested)
+  return harvested
+}
+
 /**
  * T-385：「等依赖」是可恢复的，就不能把首次快照当终身判。
  *
@@ -260,6 +292,7 @@ function reevaluate(state: RuntimeState): void {
   }
   syncTools(state, state.harvested)
   harvestDeclaredTools(state, state.declaredTools)
+  harvestOwnedTools(state)
   const classified = resolveRuntimeStatus({
     failure: null,
     waitingFor: [],
@@ -339,7 +372,26 @@ async function disabledRuntime(id: string): Promise<RuntimeState> {
  * 起容器并收割。已加载的直接复用 —— `use_capability` 的 list 是高频调用，
  * 每次都重新 import 一遍插件会让「发现能力」变贵。
  */
+/**
+ * T-702：同一扩展的并发 `ensureRuntime` 共用同一趟装载。
+ *
+ * 容器装载期间 `state` 已经先登记进 `runtimeStates`（后面的 `await` 才挂 `llm` 等服务），
+ * 后到的调用若直接读到这份中间态，就会把它当「已加载且没有 llm」返回 —— `llm-directory`
+ * 据此漏掉插件 provider。这里按 id 合并进行中的那一趟，后到的等同一份结果。
+ */
+const pendingRuntimes = new Map<string, Promise<RuntimeState>>()
+
 export async function ensureRuntime(id: string): Promise<RuntimeState> {
+  const pending = pendingRuntimes.get(id)
+  if (pending) return pending
+  const task: Promise<RuntimeState> = ensureRuntimeInner(id).finally(() => {
+    if (pendingRuntimes.get(id) === task) pendingRuntimes.delete(id)
+  })
+  pendingRuntimes.set(id, task)
+  return task
+}
+
+async function ensureRuntimeInner(id: string): Promise<RuntimeState> {
   // T-448：启用状态是第一道门，且每次问都重新判（写者是 C# 进程，随时可能在改）。
   // 放在缓存之前：用户刚关掉一个插件时，缓存里可能还挂着它的活容器。
   //
@@ -442,6 +494,9 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     installRuntimeHostBridge()
     // 共享容器（Loader 树 + 官方服务组）必须先立起来：条目的 ctx 从它派生。
     await mountSharedVendorServices()
+    // T-702 刀三：插件取到实时模型目录后会 `ctx.emit('llm/models-updated')`，
+    // 不转发渲染层就永远停在首屏那份兜底目录（与上游 remote 事件同口径）。
+    watchPluginLlmEvents()
     // T-511 刀三：这里不再按插件差分算 webServer 路由 —— 树在 `ensureRuntime` 之前就把
     // 插件 apply 完了（实测树立好后官方实例已有 121 条路由，之后差值恒为 0）。
     // 所以 `webServerRoutes` 不再作为「本插件注册了几条」的证据，保留字段只为读侧不炸。
@@ -461,6 +516,13 @@ export async function ensureRuntime(id: string): Promise<RuntimeState> {
     )
     // T-499 刀 3a：工具归属回到声明侧 —— 官方 `tools` 全局一份，按清单声明的工具名认领。
     harvestDeclaredTools(state, state.declaredTools)
+    // T-626-76：市场插件无清单声明，按 tools.register 的调用者条目归属认领。
+    const ownedTools = harvestOwnedTools(state)
+    if (ownedTools.length > 0) {
+      process.stderr.write(
+        `[extension] ${id} 归属工具 ${ownedTools.length} 个：${ownedTools.map((tool) => tool.name).join(', ')}\n`
+      )
+    }
     const classified = resolveRuntimeStatus({
       failure: null,
       waitingFor: state.waitingFor,
@@ -495,10 +557,50 @@ const FIBER_ACTIVE = 2
 /** 桥只需要装一次（`globalThis` 上的工厂是进程级的）。 */
 let bridgeInstalled = false
 
+/** T-702 刀三：根 ctx 上的模型目录变更监听（一次）。 */
+let llmEventsWatching = false
+
+function watchPluginLlmEvents(): void {
+  if (llmEventsWatching) return
+  const root = sharedVendorContext() as
+    | { on?: (name: string, listener: (provider?: unknown) => void) => void }
+    | null
+  if (!root || typeof root.on !== 'function') return
+  llmEventsWatching = true
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const notify = (event: string, provider?: unknown): void => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      process.stderr.write(
+        `[extension] 模型目录变更（${event}${typeof provider === 'string' ? ` ${provider}` : ''}），通知渲染层刷新\n`
+      )
+      safeSendMessagePackToAllWindows('extension:llm-directory-changed', {
+        event,
+        provider: typeof provider === 'string' ? provider : undefined
+      })
+    }, 150)
+    timer.unref?.()
+  }
+  root.on('llm/models-updated', (provider) => notify('llm/models-updated', provider))
+  root.on('llm/adapters-updated', (provider) => notify('llm/adapters-updated', provider))
+}
+
 /** 把 runtime 这边的依赖交给桥：状态表、工具收割、启停动作、共享服务实例（T-508）。 */
 function installRuntimeHostBridge(): void {
   if (bridgeInstalled) return
   bridgeInstalled = true
+  // T-626-76：晚到的注册（插件重载 / 嵌套 inject 回调）按条目 id 落进对应扩展账。
+  onToolRegistered(({ entryId, definition }) => {
+    const tool = toHarvestedTool(definition)
+    if (!tool) return
+    for (const state of runtimeStates.values()) {
+      const ids = [...(state.entryIds ?? []), ...(state.entryId ? [state.entryId] : [])]
+        .map(normalizeEntryId)
+        .filter((value): value is string => value !== null)
+      if (ids.includes(entryId)) syncTools(state, [tool])
+    }
+  })
   installHostBridge({
     stateOf: (extensionId) => runtimeStates.get(extensionId),
     // 树上的条目可能比 `ensureRuntime` 先跑（Loader 重载自己 / 启动顺序）。

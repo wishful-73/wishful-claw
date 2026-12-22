@@ -12,9 +12,12 @@
  * //                                     ^ 第二个参可选，多数调用点不传
  * ```
  *
- * 四个文件用到：`auto-reply.ts`、`channel-config-store.ts`、
- * `plugin-command-handlers.ts`、`plugin-command-stats.ts`、
- * `providers/qq/session-store.ts`。
+ * 9 个 import 点：`channels/auto-reply.ts`、`channels/channel-config-store.ts`、
+ * `channels/plugin-command-handlers.ts`、`channels/plugin-command-stats.ts`、
+ * `channels/providers/qq/session-store.ts`、`db/ssh-dao.ts`、`extensions/host-llm-service.ts`、
+ * `ipc/channel-handlers/channel-handler-utils.ts`、`extensions/desktop-pnpm.ts`（动态 import）。
+ * T-635 起原版 `native-worker.ts` 已从仓库删除，别名规则仍在 `build-sidecar.mjs` 里
+ * （它同时硬校验本文件必须被命中）。
  *
  * ## 为什么不能直接用原版
  *

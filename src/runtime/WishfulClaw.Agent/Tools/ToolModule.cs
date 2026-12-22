@@ -39,7 +39,6 @@ public sealed class ToolModule : IWorkerModule
             new Providers.SandboxElevationToolProvider(),
             new Providers.BrowserToolProvider(),
             new Providers.ChannelPluginToolProvider(),
-            new Providers.CodeCompatibleToolProvider(),
             new Providers.CronToolProvider(),
             new Providers.DesktopToolProvider(),
             // T-481：装插件的工具。漏了这一行，provider 写完也只是个没挂上的类。

@@ -22,12 +22,12 @@
  *
  * ## T-442：从「每扩展一份」改成「进程一份」
  *
- * 超标待拆分（2026-11-26，行数以实际为准）：本文件只剩「写共享容器」这一件事；「只读它」的那一面
- * （`sharedConnectionFetch` / `sharedVendorState` / `sharedWebServerOrigin` / `sharedSettingsService` /
- * `resetSharedVendorServices` 与 `SettingsServiceFace` / `SettingsPathOpFace` 类型）连同 `shared` 单例
- * 拆成 `extension-vendor-queries.ts`，由本文件在 `ensureShared` 结算处注入。边界就是「写 vs 读」，
- * 不按调用方拆 —— 调用方十几处，按调用方拆会把共享状态撕成几份。本轮未拆：T-507 正在验
- * `settings` 面，先保住一个能回归的基线。
+ * 超标待拆分（2026-11-26，行数以实际为准）：原计划把「写共享容器」与「只读它」拆成两个文件
+ * （读侧搬到 `extension-vendor-queries.ts`）。**T-635（2026-12-14）核对：那个文件从未落地** ——
+ * 读侧六个函数（`sharedConnectionFetch` / `sharedVendorState` / `sharedWebServerOrigin` /
+ * `sharedSettingsService` / `sharedToolsService` / `sharedVendorLoader`）就在本文件里，
+ * `shared` 单例也在一起，不存在「由本文件在 `ensureShared` 结算处注入」这回事。
+ * 边界仍旧是「写 vs 读」，不按调用方拆 —— 调用方十几处，按调用方拆会把共享状态撕成几份。
  *
  * 原来的做法是每个扩展容器里各 `plugin()` 一次，于是：
  *
@@ -57,17 +57,18 @@
 
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { ContextLike } from './extension-cordis-loader'
 import { dshHostDir, ensureProfileManifest, loadVendorModule, resolveVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
 import { syncProfileBundles } from './install-projection'
-import type { CoreServiceState } from './extension-core-services'
 import { ensureWishfulHostBundle } from './wishful-host-bundle'
 import { createProfileContext } from './extension-profile-context'
 import { mountLoaderIncludes, mountVendorLoader } from './extension-loader-tree'
 import { provideGlobalHostServices, provideSkillsService } from './extension-service-stubs'
 import { provideHostLlm } from './host-llm-mount'
 import { trustHostRequests } from './host-request-trust'
+import { instrumentToolsRegistry } from './host-tools-attribution'
+import { registerIndexInjectionsRoute } from './extension-index-injections'
+import { startPluginEventsWatch } from './plugin-events'
 
 const CREDENTIALS_PACKAGE = '@deepseek-ai/dsh-credentials-local'
 const CONNECTION_PACKAGE = '@deepseek-ai/dsh-client-connection'
@@ -103,6 +104,16 @@ type RawSharedFetchHandler = (request: Request, peer: unknown) => Promise<Respon
  * 我们的调用方是本机渲染层，不是远端 peer。
  */
 const OWNER_PEER = { principal: { kind: 'owner' } }
+
+/**
+ * T-635：原 `extension-core-services.ts` 的装配器整份退役（T-510 之后核心服务组由树上的行提供），
+ * 只剩这个形状还被 `SharedServices.core` 与 `mountSharedVendorServices` 引用 —— 搬到此处。
+ */
+export interface CoreServiceState {
+  /** 现在这份容器上真的拿得到的服务名。 */
+  provided: string[]
+  failures: { pkg: string; reason: string }[]
+}
 
 /** 进程级唯一的一份 vendor 服务。拿不到的项为 `undefined`（包没装 / 版本不匹配）。 */
 interface SharedServices {
@@ -151,7 +162,7 @@ let mounting: Promise<SharedServices> | null = null
 /**
  * T-499 刀 3b：共享容器的**唯一**创建入口。
  *
- * 以前它是在「第一个扩展加载时」由 `provideVendorHostServices` 顺手造的。扩展搬进
+ * 以前它是在「第一个扩展加载时」由已退役的逐扩展挂载那条路顺手造的。扩展搬进
  * Loader 树之后，这件事必须发生在建条目前 —— 否则条目无处可挂（`官方 Loader 未就绪`）。
  */
 let sharedContext: PluginHost | null = null
@@ -282,112 +293,6 @@ export function connectionRoutePaths(extensionId: string): string[] {
   return [...(connectionRoutes.get(extensionId) ?? [])]
 }
 
-/** T-444：把 `register` 的实参记下来。`path` 可能是数组，也可能换成 `paths`。 */
-function recordConnectionRoutes(extensionId: string, route: unknown): void {
-  const list = connectionRoutes.get(extensionId) ?? []
-  const record = route as { path?: unknown; paths?: unknown } | null
-  const candidates = [record?.path, record?.paths]
-  for (const candidate of candidates) {
-    const values = Array.isArray(candidate) ? candidate : [candidate]
-    for (const value of values) {
-      if (typeof value !== 'string' || !value.trim()) continue
-      if (!list.includes(value)) list.push(value)
-    }
-  }
-  connectionRoutes.set(extensionId, list)
-}
-
-/**
- * T-444：给 connection 套一层只读账本。
- *
- * ## 为什么要在宿主侧记账
- *
- * 插件 host 半哪怕只注册一条 `/api/...` 路由、一个工具也不出，也是**有东西的**。
- * 而 `resolveRuntimeStatus` 只能看见两类证据（工具数、我们自己的 http 路由数），
- * 于是 `dsh-plugin-image-workbench` 这种「只注册 connection 路由」的插件会被判成
- * 「加载成功但没注册任何工具」—— 真机日志里就是这一行，面板跟着标红。
- *
- * ## 为什么用 Proxy 而不是复制一份
- *
- * `connection` 是 dsh 的 Service 实例，属性里有 getter / 依赖追踪。复制会脱层，
- * 直接改实例又会影响别的扩展（T-442 之后它进程就一份）。Proxy 只是转发，
- * 只在 `fetch.register` 这一个口子上记账，其余逐字透传。
- */
-function trackConnectionRoutes(service: unknown, extensionId: string): unknown {
-  if (typeof service !== 'object' || service === null) return service
-  const face = (service as { fetch?: unknown }).fetch
-  if (typeof face !== 'object' || face === null) return service
-  const register = (face as { register?: unknown }).register
-  if (typeof register !== 'function') return service
-
-  const wrappedFace = new Proxy(face as object, {
-    get(target, property, receiver) {
-      if (property === 'register') {
-        return (...args: unknown[]): unknown => {
-          recordConnectionRoutes(extensionId, args[0])
-          return (register as (...inner: unknown[]) => unknown).apply(target, args)
-        }
-      }
-      const value = Reflect.get(target, property, receiver)
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
-    }
-  })
-
-  return new Proxy(service as object, {
-    get(target, property, receiver) {
-      if (property === 'fetch') return wrappedFace
-      const value = Reflect.get(target, property, receiver)
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
-    }
-  })
-}
-
-/**
- * 把 vendor 的 credentials / connection / subprocess 挂到宿主容器上，并把实例借给调用方。
- *
- * @param ctx 当前扩展的容器（只用来 `provide` 引用，不乱挂插件）。
- * @param options.sharedContext 进程级容器；不给就用 `ctx`（单扩展 / 单测场景）。
- * @returns 这个扩展现在**真的拿得到**的服务名。
- */
-export async function provideVendorHostServices(
-  ctx: ContextLike,
-  options: { sharedContext?: ContextLike; extensionId?: string } = {}
-): Promise<string[]> {
-  const self = ctx as unknown as PluginHost
-  const owner = (options.sharedContext ?? ctx) as unknown as PluginHost
-
-  // `get` 是 cordis 的容器查询面；没有它就没法确认「挂上了没有」，退回老路最安全。
-  if (typeof owner.get !== 'function') return mountPerExtension(owner)
-
-  const services = await ensureShared(owner)
-  const connection =
-    options.extensionId === undefined
-      ? services.connection
-      : trackConnectionRoutes(services.connection, options.extensionId)
-  const pairs: [string, unknown][] = [
-    ['credentials', services.credentials],
-    ['connection', connection],
-    ['subprocess', services.subprocess],
-    // T-491：直接给共享实例 —— 记账已装在实例的 `register` 上（`instrumentWebServer`），
-    // 不用再包代理（实测 `ctx.get('webServer')` 根本不走我们 provide 的那个代理）。
-    ['webServer', services.webServer],
-    // T-499 刀 3a：官方核心服务组里、我们**从来没有过**的两个名字（走甲）。
-    // qoder 的 host 半就是死在这上面：`settings` 一问三没有，路由一条不注册，面板全是 404。
-    // `tools` / `systemPrompt` 暂不在这里换 —— 它们的桩还担着工具收割（C# 侧读的是那份账），
-    // 换成官方实例要连着改收割侧，属于刀 4 的活，混进这一刀只会让两边都不好验。
-    ['settings', owner.get?.('settings')],
-    ['configEditor', owner.get?.('configEditor')]
-  ]
-
-  const provided: string[] = []
-  for (const [name, value] of pairs) {
-    if (value === undefined) continue
-    if (owner !== self && typeof self.provide === 'function') self.provide(name, value)
-    provided.push(name)
-  }
-  return provided
-}
-
 /**
  * 共享的 Fetch 分发器：`/api/xxx` 命中某个插件注册的 exact 路由就交给它。
  *
@@ -465,16 +370,18 @@ export function sharedWebServerOrigin(): string | null {
  *
  * 扩展条目从它身上建/删 —— 不另建一棵树，否则 `configEditor` 与插件看到的不是同一份账。
  */
-export function sharedVendorLoader(): unknown {
-  return shared?.loader ?? null
+/**
+ * T-702 刀三：共享容器（根 ctx）。
+ *
+ * 插件的 `ctx.emit('llm/models-updated')` 走的是 vendor `EventsService`（子 ctx 原型继承同一份
+ * `_hooks`），在根 ctx 上 `on` 就能听到 —— 与上游宿主 remote 服务的做法一致。
+ */
+export function sharedVendorContext(): unknown {
+  return sharedContext
 }
 
-/** 测试与「重置数据目录」用：把共享实例丢掉，下次重新挂。 */
-export function resetSharedVendorServices(): void {
-  shared = null
-  mounting = null
-  sharedContext = null
-  webServerRoutes.length = 0
+export function sharedVendorLoader(): unknown {
+  return shared?.loader ?? null
 }
 
 async function ensureSharedContext(): Promise<PluginHost> {
@@ -561,6 +468,13 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
     )
     process.stderr.write(`[extension] 宿主服务全局一份：${globalHost.join(', ')}\n`)
 
+    // T-626-76：官方 tools 注册表的调用者归属必须在树上条目 apply 之前包好 ——
+    // 否则 cheso 等市场插件在立树那一刻注册的工具无人认领（state.tools 为空）。
+    const toolsAttributed = await instrumentToolsRegistry()
+    if (!toolsAttributed) {
+      process.stderr.write('[extension] tools 归属登记未挂上（vendor @deepseek-ai/dsh-tools 不可用）\n')
+    }
+
     // T-509 刀一（最终约束）：服务全齐之后才立 include —— 条目在这一刻 apply，
     // `inject` 里的 webServer / connection / skills / llm 全都已经在了。
     //
@@ -573,6 +487,15 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
     } else {
       process.stderr.write(`[extension] Loader 树未立起：${tree.error ?? '未知原因'}\n`)
     }
+
+    // T-689：树的监听器都挂好之后再注册注入表路由（每次请求现 emit，晚挂的插件也能进表）。
+    if (!registerIndexInjectionsRoute(webServer, trusted)) {
+      process.stderr.write('[extension] index 注入表路由未注册（官方 webServer 缺 collectIndexInjections？）\n')
+    }
+
+    // T-694：插件事件流宿主侧（上游 pluginEvents.follow 同形）：每 500ms 取图快照，
+    // 条目变化发 graph、产物重建发 rebuilt；渲染层启动后取基线并按帧 sync / reload。
+    startPluginEventsWatch()
 
     // T-510 刀二：宿主自有服务（`loader` / `commands` / `desktopProfiles` / `desktopPnpm` /
     // `sessionProjections`）全局一份 —— 之前它们是桥条目 ctx 上的 per-extension 复本，
@@ -656,17 +579,8 @@ async function ensureShared(owner: PluginHost): Promise<SharedServices> {
   }
 }
 
-/** 老路：每个扩展容器各挂一份（`get` 不可用时的兜底，行为与 T-439/T-440 相同）。 */
-async function mountPerExtension(owner: PluginHost): Promise<string[]> {
-  const provided: string[] = []
-  if (await mount(owner, CREDENTIALS_PACKAGE, { path: join(dshHostDir(), '.credentials.yaml') })) {
-    provided.push('credentials')
-  }
-  if (await mount(owner, CONNECTION_PACKAGE, {})) provided.push('connection')
-  if (await mount(owner, SUBPROCESS_PACKAGE, {})) provided.push('subprocess')
-  return provided
-}
-
+/**
+ * 加载并 plugin 一个 vendor 包，返回它 provide 出来的服务实例。
 /**
  * 加载并 plugin 一个 vendor 包，返回它 provide 出来的服务实例。
  *

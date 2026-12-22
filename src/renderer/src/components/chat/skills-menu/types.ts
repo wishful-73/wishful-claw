@@ -2,7 +2,6 @@ import type { AppPluginId } from '@renderer/lib/app-plugin/types'
 
 export interface SkillsMenuProps {
   onSelectSkill: (skillName: string) => void
-  onSelectCommand?: (commandName: string) => void
   onSelectPlugin?: (pluginId: AppPluginId) => void
   onAttachMedia?: () => void
   disabled?: boolean

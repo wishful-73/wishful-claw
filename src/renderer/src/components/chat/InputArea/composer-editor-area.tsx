@@ -35,8 +35,8 @@ export interface ComposerEditorAreaProps {
   attachedImages: ImageAttachment[]
   supportsVision: boolean
 
-  // Placeholder (pre-computed by parent)
-  placeholder: string
+  // Placeholder (pre-computed by parent；T-626-18 起可为 chain 座输出的节点)
+  placeholder: React.ReactNode
 
   // Suggestion / recommendation
   suggestionText: string | null | undefined

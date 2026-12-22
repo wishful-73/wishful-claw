@@ -23,12 +23,21 @@ internal static partial class Program
         {
             // iter-29 T-13: pure string checks, no DB — run before the child-mode dispatch.
             PastedBlockRestoreChecks.Run();
+            // T-708: wake receipts (role user, not the user's own words) in compression/recall.
+            WakeMessageChecks.Run();
+            // T-709: summary prompt must not carry forward an earlier summary's constraints list.
+            SummaryPromptChecks.Run();
             // iter-33 S-95: rolling-summary partition checks (also no DB).
             SummaryRollingChecks.Run();
             // iter-37 S-161: a compaction product must not carry pre-compaction usage.
             UsageStripChecks.Run();
+            // T-659: plugin-llm usage must carry ContextTokens so auto-compaction can trigger.
+            PluginLlmUsageChecks.Run();
+            // T-659: plugin-llm must also be accepted by the summarizer dispatch.
+            PluginLlmSummaryChecks.Run();
             // v3-iter-4 S-269: summarizer backoff honours Retry-After, failures classify.
             SummarizerRetryChecks.Run();
+
 
             if (args.Length == 2)
                 return RunChildMode(args[0], args[1]);

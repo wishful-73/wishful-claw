@@ -17,6 +17,7 @@ import {
   SelectValue
 } from '@renderer/components/ui/select'
 import { useProviderStore } from '@renderer/stores/provider-store'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import type { AIProvider, ProviderType } from '../../../../../shared/types/provider'
 import { PROVIDER_TYPE_OPTIONS_EDIT } from './constants'
 import { ProviderIcon } from '../provider-icons'
@@ -53,6 +54,20 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
 
   // 折叠后看不到编辑器内容，用条数告诉用户「这里面有东西」
   const headerCount = Object.keys(provider.requestOverrides?.headers ?? {}).length
+
+  // T-626-71：dsh 的 `settings.models.provider-card`（keyed 座）。
+  // 派发键 = serving adapter namespace（本仓：pluginProvider ?? builtinId ?? id）；
+  // owner props 的 configured / keyConfigured 本仓无 profile 解析，用 apiKey / requiresApiKey 近似。
+  const providerCardEntries = useSlotEntries('settings.models.provider-card')
+  const providerCardKey = provider.pluginProvider ?? provider.builtinId ?? provider.id
+  const hasApiKey = provider.apiKey.trim().length > 0
+  const providerCardProps = {
+    provider,
+    configured: provider.requiresApiKey === false || hasApiKey,
+    keyConfigured: hasApiKey
+  }
+  // T-626-66：dsh 的 `settings.models.sign-in`（single 座；凭证编辑器前的可选账户登录入口）。
+  const signInEntries = useSlotEntries('settings.models.sign-in')
 
   // 首次填入 API Key 后自动启用该服务商并拉一次模型列表：
   // 先填 Key、再去拨开关、再点「获取模型」本是三步，可以合成一步。
@@ -167,6 +182,13 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
           </section>
         ) : null}
 
+        {/* T-626-66：dsh 的 `settings.models.sign-in`（single 座；API Key 段之前，空座不渲染）。 */}
+        {signInEntries.length > 0 && (
+          <section className="mb-4 shrink-0">
+            <SlotOutlet name="settings.models.sign-in" props={{ provider }} />
+          </section>
+        )}
+
         {/* API Key */}
         <section className="shrink-0 space-y-2">
           <div className="flex items-center justify-between">
@@ -208,6 +230,16 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
             className="text-xs"
           />
         </section>
+
+        {/* T-626-71：dsh 的 `settings.models.provider-card`（keyed 座；无匹配条目不渲染）。 */}
+        {providerCardEntries.length > 0 && (
+          <SlotOutlet
+            name="settings.models.provider-card"
+            entryKey={providerCardKey}
+            props={providerCardProps}
+          />
+        )}
+
 
         {/* Protocol type — collapsed: almost nobody changes it. The current value
             stays readable in the header above, so no badge is needed here. */}

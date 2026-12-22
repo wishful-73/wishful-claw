@@ -215,16 +215,12 @@ export function ComposerFlyovers({
                   >
                     {item.kind === 'skill' ? (
                       <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
-                    ) : item.kind === 'plugin' || item.kind === 'trigger' ? (
-                      <Puzzle className="size-3.5 shrink-0 text-muted-foreground" />
                     ) : (
-                      <Command className="size-3.5 shrink-0 text-muted-foreground" />
+                      <Puzzle className="size-3.5 shrink-0 text-muted-foreground" />
                     )}
                     <div className="min-w-0 flex flex-1 items-center gap-2 overflow-hidden">
                       <div className="max-w-[45%] shrink-0 truncate text-sm font-medium">
-                        {item.kind === 'command'
-                          ? `/${item.name}`
-                          : (item.label ?? item.name)}
+                        {item.label ?? item.name}
                       </div>
                       {item.summary && (
                         <div className="truncate text-[11px] text-muted-foreground">
@@ -238,13 +234,11 @@ export function ComposerFlyovers({
                       )}
                     </div>
                     <span className="composer-status-pill shrink-0 rounded-full px-1.5 py-0.5 text-[10px]">
-                      {item.kind === 'command'
-                        ? t('skills.commandsLabel')
-                        : item.kind === 'trigger'
-                          ? (item.sourceName ?? 'plugin')
-                          : item.kind === 'plugin'
-                            ? t('skills.pluginsLabel')
-                            : t('skills.skillsLabel')}
+                      {item.kind === 'trigger'
+                        ? (item.sourceName ?? 'plugin')
+                        : item.kind === 'plugin'
+                          ? t('skills.pluginsLabel')
+                          : t('skills.skillsLabel')}
                     </span>
                   </button>
                 )

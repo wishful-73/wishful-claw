@@ -3,7 +3,7 @@ import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { dbLoadAll } from '@renderer/stores/chat-store/db-helpers'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 // 内置界面走座位注册（T-386）：导入即注册，sidebar / chat.frame 的最低优先项。
 import '@renderer/lib/slots/builtin-slots'
 import { TitleBar } from './TitleBar'
@@ -20,6 +20,11 @@ import { LocalImagePreviewDialog } from '@renderer/components/chat/LocalImagePre
 export function MainLayout(): React.JSX.Element {
 
   const ensureDefaultProject = useChatStore((s) => s.ensureDefaultProject)
+  // T-626-26：dsh 的 `shell.bottom`（应用底部栏，single 座）—— 无条目时不渲染包裹层。
+  const shellBottomEntries = useSlotEntries('shell.bottom')
+  // T-626-79：dsh 的 `shell.leading`（壳层左侧，single 座）—— 左侧栏收起时才挂载（上游语义）。
+  const shellLeadingEntries = useSlotEntries('shell.leading')
+  const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
 
   // 视口自己变窄时也要收侧（S-131 路径二）。
   //
@@ -126,7 +131,7 @@ export function MainLayout(): React.JSX.Element {
   }, [ensureDefaultProject])
 
   return (
-    <TooltipProvider delayDuration={0}>
+    <TooltipProvider>
       {/*
         T-494：底色读 dsh 的皮肤 token，不写死 `bg-background`。
         `tokens.css:16` 把这套 token 单向映射过来（`:root { --dsw-alias-bg-base: var(--background) }`），
@@ -136,24 +141,44 @@ export function MainLayout(): React.JSX.Element {
         实测（T-494 §二.2）：`:root` = `#f4f7fb`、`body` = `transparent` —— 变量链本来是通的，
         只是这里没读它。
       */}
-      <div className="flex h-screen overflow-hidden bg-[var(--dsw-alias-bg-base)]">
-        {/* Left: NavRail + Sidebar（内置项 priority=0，插件可顶替） */}
-        <SlotOutlet name="sidebar" />
+      <div className="relative flex h-screen flex-col overflow-hidden bg-[var(--dsw-alias-bg-base)]">
+        {/* T-626-26：上方三栏一行（min-h-0 flex-1），底栏 `shell.bottom` 在根 flex-col 下独立成行 */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Left: NavRail + Sidebar（内置项 priority=0，插件可顶替） */}
+          <SlotOutlet name="sidebar" />
 
-        {/* Center: Title bar + Content */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <TitleBar />
+          {/* Center: Title bar + Content */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <TitleBar />
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Main content */}
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              <SlotOutlet name="chat.frame" />
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {/* Main content */}
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                <SlotOutlet name="chat.frame" />
+              </div>
+
+              {/* Right panel — always mounted so browser webview stays alive */}
+              <RightPanel />
             </div>
-
-            {/* Right panel — always mounted so browser webview stays alive */}
-            <RightPanel />
           </div>
         </div>
+
+        {/* T-626-26：dsh 的 `shell.bottom`（应用底部栏，single 座）—— 横跨全宽。
+            无条目时不渲染包裹层（不留占位，界面/布局与改动前完全一致）；有条目时由上方
+            `min-h-0 flex-1` 行让出高度，自身高度由插件内容决定。 */}
+        {shellBottomEntries.length > 0 && (
+          <div className="shrink-0">
+            <SlotOutlet name="shell.bottom" props={{}} />
+          </div>
+        )}
+
+        {/* T-626-79：dsh 的 `shell.leading`（壳层左侧，single 座）—— 左侧栏收起时挂到标题栏侧栏开关右侧；
+            空座不渲染（不留占位、界面与改动前完全一致）。 */}
+        {!leftSidebarOpen && shellLeadingEntries.length > 0 && (
+          <div className="absolute left-11 top-1.5 z-[15] flex items-center">
+            <SlotOutlet name="shell.leading" props={{}} />
+          </div>
+        )}
 
         {/* Command palette overlay */}
         <CommandPalette />

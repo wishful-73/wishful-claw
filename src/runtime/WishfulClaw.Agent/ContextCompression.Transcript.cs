@@ -15,6 +15,10 @@ public static partial class ContextCompression
 
     private const int SerializedToolUseInputLimit = 500;
     private const int SerializedToolResultLimit = 800;
+    // T-708：回执（Report + 工具调用清单）可能几万字，原样进 transcript 会吃掉整个 fold 的
+    // 摘要预算；截到与 SubAgentStatus 同一档（2000 字符）。完整报告模型仍可从主上下文 /
+    // SubAgentDetail 拿到。
+    private const int SerializedWakeMessageLimit = 2000;
 
     /// <summary>
     /// Flattens messages into a readable transcript and enforces the independent
@@ -75,7 +79,9 @@ public static partial class ContextCompression
 
             case "user":
                 sb.AppendLine("[user]");
-                sb.AppendLine(message.Text);
+                sb.AppendLine(IsWakeMessage(message)
+                    ? Truncate(message.Text, SerializedWakeMessageLimit)
+                    : message.Text);
                 sb.AppendLine();
                 break;
 

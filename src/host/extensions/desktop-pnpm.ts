@@ -49,15 +49,6 @@ import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { cancelInstall, startInstall, type InstallDeps } from './install-runner'
 import { extensionIdForSpec, parseInstallSpec } from './install-spec'
 
-/** 内部用（流水线自己的结果形状）。市场拿到的是下面的句柄。 */
-export interface DesktopPnpmRunResult {
-  exitCode: number
-  timedOut: boolean
-  stdout: string
-  stderr: string
-  cancelled: boolean
-}
-
 /** 市场只要这两个字段（`DesktopPnpmHandleLike.done`），多给也算，但不编。 */
 export interface DesktopPnpmDone {
   exitCode: number | null

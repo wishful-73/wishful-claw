@@ -15,7 +15,8 @@ import {
   FALLBACK_SIZE,
   TimeAxisLabels,
   axisUpperBound,
-  getHoveredBucketIndex,
+  barTooltipLeft,
+  getHoveredBarBucketIndex,
   modelColor,
   modelSeriesLabel,
   useMeasuredSize
@@ -47,7 +48,9 @@ export function UsageBarChart({
   const [hoveredBucket, setHoveredBucket] = useState<number | null>(null)
   const hoveredBucketData = hoveredBucket == null ? null : buckets[hoveredBucket]
   const tooltipLeft =
-    hoveredBucket == null ? 50 : ((hoveredBucket + 0.5) / Math.max(buckets.length, 1)) * 100
+    hoveredBucket == null
+      ? 50
+      : barTooltipLeft(hoveredBucket, width, padding, buckets.length)
 
   return (
     <div className="flex min-h-64 flex-1 flex-col">
@@ -88,7 +91,9 @@ export function UsageBarChart({
           width={width}
           height={height}
           fill="transparent"
-          onMouseMove={(event) => setHoveredBucket(getHoveredBucketIndex(event, buckets.length))}
+          onMouseMove={(event) =>
+            setHoveredBucket(getHoveredBarBucketIndex(event, width, padding, buckets.length))
+          }
           onMouseLeave={() => setHoveredBucket(null)}
         />
         </svg>

@@ -1,10 +1,15 @@
+// 500 行豁免（2026-12-18，行数以实际为准）：通用设置页是单一表单组件 —— 主题 / 字体 / 渲染密度 / 朗读共用同一份 settings store 与 i18n，拆开需透传整包 settings 与一组分组挂点（T-626-49..54）。
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Monitor, MoonStar, Play, Square, SunMedium } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import {
+  APP_THEME_ACCENTS,
   APP_THEME_PRESETS,
+  DEFAULT_APP_THEME_ACCENT,
+  getAccentPalette,
   resolveAppThemeMode,
+  type AppThemeAccent,
   type AppThemePreset
 } from '@renderer/lib/theme-presets'
 import { cn } from '@renderer/lib/utils'
@@ -27,6 +32,7 @@ import { SettingsSection } from './settings-primitives'
 import { Slider } from '@renderer/components/ui/slider'
 import { isSpeechSupported, speakMessage, stopSpeaking } from '@renderer/lib/speech'
 import { CHAT_RENDER_DENSITIES } from '@renderer/components/chat/render-density'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 const FONT_OPTIONS = [
   { label: '__default__', value: '__default__' },
@@ -44,6 +50,7 @@ function GeneralPanel(): React.JSX.Element {
   const resolvedMode = resolveAppThemeMode(
     settings.theme === 'system' ? resolvedTheme : settings.theme
   )
+  const themeAccent = settings.themeAccent ?? DEFAULT_APP_THEME_ACCENT
 
   const MODE_OPTIONS: Array<{ value: ThemeMode; icon: typeof SunMedium; label: string }> = [
     { value: 'light', icon: SunMedium, label: t('general.theme.light') },
@@ -77,6 +84,14 @@ function GeneralPanel(): React.JSX.Element {
   // S-139：试听。念的是当前这一屏的值，改完立刻就能听效果，不必先存。
   const speechReady = isSpeechSupported()
   const [previewing, setPreviewing] = useState(false)
+  // T-626-49：dsh 的 `settings.general.group`（通用设置分组，list 座）—— 每条各包一张带标题卡片。
+  const generalGroupEntries = useSlotEntries('settings.general.group')
+  // T-626-50：dsh 的 `settings.general.group.data.item`（通用设置数据子项，list 座）。
+  const dataGroupItemEntries = useSlotEntries('settings.general.group.data.item')
+  // T-626-51：dsh 的 `settings.general.group.display.item`（通用设置显示子项，list 座）。
+  const displayGroupItemEntries = useSlotEntries('settings.general.group.display.item')
+  // T-626-53：dsh 的 `settings.general.group.notifications.item`（通用设置通知子项，list 座）—— 空座不渲染分组卡片。
+  const notificationsGroupItemEntries = useSlotEntries('settings.general.group.notifications.item')
 
   const handlePreview = (): void => {
     if (previewing) {
@@ -161,6 +176,7 @@ function GeneralPanel(): React.JSX.Element {
             <PresetCard
               key={preset.id}
               preset={preset}
+              accent={themeAccent}
               active={settings.themePreset === preset.id}
               mode={resolvedMode}
               onClick={() => settings.updateSettings({ themePreset: preset.id as AppThemePreset })}
@@ -170,6 +186,44 @@ function GeneralPanel(): React.JSX.Element {
               globalLabel={t('general.preset.global')}
             />
           ))}
+        </div>
+
+        {/* T-673：强调色独立维度，只影响主色 / 焦点环 / 图表 / 侧栏主色 */}
+        <div className="mt-4 space-y-3 border-t border-border/60 pt-4">
+          <div>
+            <label className="text-xs font-medium">{t('general.accent.label')}</label>
+            <p className="text-xs text-muted-foreground">{t('general.accent.desc')}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {APP_THEME_ACCENTS.map((accent) => {
+              const active = themeAccent === accent.id
+              const primary = getAccentPalette(accent.id, resolvedMode).primary
+              return (
+                <button
+                  key={accent.id}
+                  type="button"
+                  title={t(accent.labelKey)}
+                  aria-label={t(accent.labelKey)}
+                  aria-pressed={active}
+                  onClick={() =>
+                    settings.updateSettings({ themeAccent: accent.id as AppThemeAccent })
+                  }
+                  className={cn(
+                    'flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-all',
+                    active
+                      ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-foreground/15 hover:bg-accent/40 hover:text-foreground'
+                  )}
+                >
+                  <span
+                    className="size-3.5 rounded-full border border-black/10 shadow-sm dark:border-white/15"
+                    style={{ background: primary }}
+                  />
+                  <span>{t(accent.labelKey)}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       </SettingsSection>
 
@@ -310,6 +364,18 @@ function GeneralPanel(): React.JSX.Element {
         </div>
       </SettingsSection>
 
+      {/* T-626-51：dsh 的 `settings.general.group.display.item`（通用 · 显示子项，list）—— 独立显示卡片与相邻设置项一致，
+          空座不渲染；不改现有外观/渲染密度控件。 */}
+      {displayGroupItemEntries.length > 0 && (
+        <SettingsSection
+          id="sec-general-display-group"
+          title={t('general.group.display.label')}
+          description={t('general.group.display.desc')}
+        >
+          <SlotOutlet name="settings.general.group.display.item" props={{}} />
+        </SettingsSection>
+      )}
+
       {/* Speech (iter-34 S-138) */}
       <SettingsSection id="sec-general-speech" title={t('general.speech.label')} description={t('general.speech.desc')}>
         {/* Voice */}
@@ -398,6 +464,42 @@ function GeneralPanel(): React.JSX.Element {
           </button>
         </div>
       </SettingsSection>
+
+      {/* T-626-50：dsh 的 `settings.general.group.data.item`（通用 · 数据子项，list）—— 沿用 49 的分组卡片形态，
+          空座不渲染（无插件时界面不变）；不造假会话日志数据/服务，不改 LogsPanel 既有设置项。 */}
+      {dataGroupItemEntries.length > 0 && (
+        <SettingsSection
+          id="sec-general-data-group"
+          title={t('general.group.data.label')}
+          description={t('general.group.data.desc')}
+        >
+          <SlotOutlet name="settings.general.group.data.item" props={{}} />
+        </SettingsSection>
+      )}
+
+      {/* T-626-53：dsh 的 `settings.general.group.notifications.item`（通用 · 通知子项，list）——
+          空座不渲染（无插件时界面一字不变）；本仓无通知偏好语义，不造假通知配置开关。 */}
+      {notificationsGroupItemEntries.length > 0 && (
+        <SettingsSection
+          id="sec-general-notifications-group"
+          title={t('general.group.notifications.label')}
+          description={t('general.group.notifications.desc')}
+        >
+          <SlotOutlet name="settings.general.group.notifications.item" props={{}} />
+        </SettingsSection>
+      )}
+
+      {/* T-626-49：dsh 的 `settings.general.group`（通用设置分组，list）—— 按 entry 逐条包一张带标题卡片，
+          卡内用 only 选中该条；空座不渲染，没插件时界面与改动前一致。 */}
+      {generalGroupEntries.map((entry) => (
+        <SettingsSection
+          key={entry.id}
+          id={`sec-general-group-${entry.panelId ?? entry.seq}`}
+          title={entry.title ?? entry.pluginName ?? entry.pluginId}
+        >
+          <SlotOutlet name="settings.general.group" only={entry.id} props={{}} />
+        </SettingsSection>
+      ))}
 
     </div>
   )

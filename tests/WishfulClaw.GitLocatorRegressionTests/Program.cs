@@ -35,6 +35,8 @@ internal static class Program
             SettingsProvideConfiguredPath();
             ResolveReturnsConfiguredPath();
             RealGitIsUsableWhenPresent();
+            InvalidCwdIsNotReportedAsMissingGit();
+            NormalCwdKeepsWorking();
             HintTellsUserWhatToDo();
 
             Console.WriteLine($"Git locator regression checks passed ({_checks} assertions).");
@@ -194,8 +196,35 @@ internal static class Program
         }
     }
 
-    /// <summary>
-    /// 提示必须是「人话 + 怎么改」：至少要说清去哪装、去哪填。
+    /// <summary>T-646：cwd 无效 ≠ git 没装。两者都招 Win32Exception，旧代码一把套上安装提示。</summary>
+    private static void InvalidCwdIsNotReportedAsMissingGit()
+    {
+        var gone = Path.Combine(Path.GetTempPath(), $"no-such-cwd-{Guid.NewGuid():N}");
+        var result = GitExecutor.ExecAsync(new[] { "--version" }, gone).GetAwaiter().GetResult();
+
+        Check(!result.Success, "cwd 不存在 → 失败");
+        Check(result.ErrorType == "GIT_CWD_INVALID", "cwd 不存在 → errorType = GIT_CWD_INVALID");
+        Check(!result.Stderr.Contains("安装 Git for Windows", StringComparison.Ordinal),
+            "cwd 不存在 → 文案不得让人去装 git");
+        Check(result.Stderr.Contains("工作目录", StringComparison.Ordinal),
+            "cwd 不存在 → 文案要点明工作目录");
+    }
+
+    /// <summary>正常 cwd 下行为不变：真 git 在时 `--version` 必须成功（不能为了修归因把主路径弄坏）。</summary>
+    private static void NormalCwdKeepsWorking()
+    {
+        if (GitLocator.Resolve() is null)
+        {
+            Console.WriteLine("  (normal-cwd check skipped: no usable git on this machine)");
+            return;
+        }
+
+        var result = GitExecutor.ExecAsync(new[] { "--version" }, Path.GetTempPath()).GetAwaiter().GetResult();
+        Check(result.Success, "正常 cwd → git --version 成功");
+        Check(result.ExitCode == 0, "正常 cwd → exitCode 0");
+    }
+
+    /// <summary>提示必须是「人话 + 怎么改」：至少要说清去哪装、去哪填。
     ///
     /// 这条钉的是以前那个反面：`The system cannot find the file specified` ——
     /// 用户读不出该装东西，agent 读不出该换做法。

@@ -29,6 +29,7 @@ import { useTerminalStore } from '@renderer/stores/terminal-store'
 import { registerAllViewers } from '@renderer/lib/preview/register-viewers'
 import { useChannelAutoReply } from '@renderer/hooks/use-channel-auto-reply'
 import { useBackgroundSubAgentWakeup } from '@renderer/hooks/use-background-subagent-wakeup'
+import { useTerminalTaskWakeup } from '@renderer/hooks/use-terminal-task-wakeup'
 import { useAppUpdater } from '@renderer/hooks/use-app-updater'
 import { UpdateDialog } from '@renderer/components/updater/UpdateDialog'
 import { UpdateProvider } from '@renderer/components/updater/update-context'
@@ -44,9 +45,7 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { getAgentStreamReceiver } from '@renderer/lib/ipc/agent-stream-receiver'
 import { useActivityStore } from '@renderer/stores/activity-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useChatStore, type ChatMessage } from '@renderer/stores/chat-store'
-import { installDshRemoteHandlers, provideDshSessions } from '@renderer/lib/plugins/dsh-client-runtime'
-import { provideDshProjections } from '@renderer/lib/plugins/dsh-projections'
+import { installDshHostWiring } from '@renderer/lib/plugins/dsh-host-wiring'
 import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
 
 // Initialize provider store — ensures builtin presets exist
@@ -54,125 +53,7 @@ initProviderStore()
 // T-498 刀 2c：插件模型目录是异步的（要叫醒扩展容器），不阻塞首屏 —— 读到就并进去。
 void refreshPluginProviders()
 
-/**
- * T-393 刀 3：把「会话列表从哪读」交给 dsh 插件服务层。
- *
- * 放在模块顶层而不是某个 effect 里：插件的座位会在**首屏**就挂上来，
- * 晚一步注入就是「插件判自己缺服务」再也不会重判。
- * 注入的是 thin bridge —— 服务层自己去防抖（按签名去重），不把 store 引进来。
- */
-provideDshSessions({
-  read: () => {
-    const state = useChatStore.getState()
-    return { sessions: state.sessions, activeSessionId: state.activeSessionId }
-  },
-  subscribe: (listener) => useChatStore.subscribe(listener)
-})
-
-/**
- * 当前会话的消息（聊天 store 把消息挂在 session 上，不是 store 顶层）。
- *
- * 投影和 resume 都要用它，所以抽一个局部函数 —— 两处各写一遍就会有一天不一样。
- */
-function activeSessionMessages(): readonly ChatMessage[] {
-  const state = useChatStore.getState()
-  const session = state.sessions.find((item) => item.id === state.activeSessionId)
-  return session?.messages ?? []
-}
-
-/**
- * T-394 刀 B：`resumeButton` 会话投影 —— dsh 里「上一轮被中断」在我们这的真身。
- *
- * dsh 的 host 半把「这一轮怎么结束的」折成 `{ pending: { kind } }` 给插件看；
- * 我们同样有这个事实（worker 的 `loop_end`），只是名字不同，所以这里只做一层如实映射：
- *
- * - `user_cancelled` → `aborted`（用户按了停止）
- * - `aborted` → `interrupted`（链路自己断的）
- * - `error` → `error`
- *
- * 其他结束原因（`completed` / `max_iterations`）**不给投影**：那一轮没有可续的东西，
- * 编一个出来就是骗插件把按钮亮着。
- *
- * ## 为什么读 `lastRunEnds` 而不是 `message.meta.runEnd`
- *
- * `loop_end` 那一侧写的是 `session.messages.find(m => m.id === envelope.runId)`；真机上
- * 常常碰不到那条消息（runId 与落进 store 的 id 对不上），runEnd 就静默丢了，于是投影
- * 永远空、按钮永远 `data-visible="false"`。`lastRunEnds` 按会话盖一笔，与消息命中无关。
- */
-provideDshProjections({
-  read: () => {
-    const state = useChatStore.getState()
-    const sessionId = state.activeSessionId
-    if (!sessionId) return {}
-    // 这一轮还在跑就没有「可续的东西」—— 也遮住上一次的旧戳。
-    if (state.streamingMessages[sessionId]) return {}
-    const reason = state.lastRunEnds[sessionId]?.reason
-    if (reason === 'user_cancelled') return { resumeButton: { pending: { kind: 'aborted' } } }
-    if (reason === 'aborted') return { resumeButton: { pending: { kind: 'interrupted' } } }
-    if (reason === 'error') return { resumeButton: { pending: { kind: 'error' } } }
-    return {}
-  },
-  subscribe: (listener) => useChatStore.subscribe(listener)
-})
-
-/**
- * T-394 刀 C：第一个真实宿主能力 `resumeButton/resume` —— 成对插件靠它验完整链路。
- *
- * ## 语义差异（写下来，别当一样）
- *
- * dsh 的 resume 是「让被中止的**同一轮**继续跑」（host 半说话）。我们做不到 ——
- * 那一轮的 agent loop 已经结束了，壳里也没有可续的 loop 句柄。我们能做到的是
- * **把上一句再发一遍**（新建一轮），聊天里会多一条「继续」。它看得见，不是静静续上的。
- *
- * 所以这个 handler 只保证一件事：点了真会有东西发生，不行就报错。
- *
- * ## 刀 F：为什么点了没反应（而不是没报错）
- *
- * 以前这里调 `dispatchNextQueuedMessageForSession`：它返回 `true` 只是「已受理排期」，
- * 真正的出队发生在 50ms 定时器里。而「停止一轮」会连着送来两个收尾事件，把刚解冻的队列
- * 又冻回去 —— 于是排期落空、handler 已经返回成功、界面上什么也没有。
- *
- * `dispatchQueuedMessageWithReplay` 就是 S-202 为这个竞态写的（重放几次盖过收尾事件），
- * 这里改用它，并把结果翻成**看得见的回执**：成了就 toast，没成就抛，插件/用户都能看见。
- */
-installDshRemoteHandlers({
-  'resumeButton/resume': async ([sessionId]) => {
-    const target =
-      typeof sessionId === 'string' && sessionId.trim()
-        ? sessionId.trim()
-        : useChatStore.getState().activeSessionId
-    if (!target) throw new Error('resume 需要一个会话 id，插件没给、当前也没选中会话')
-
-    // 动态 import：这层跑在应用模块顶层，静态引 use-chat-actions 会把聊天图的初始化提前。
-    const { enqueuePendingSessionMessage, dispatchQueuedMessageWithReplay } = await import(
-      '@renderer/hooks/use-chat-actions'
-    )
-    enqueuePendingSessionMessage({ text: '继续', sessionId: target }, target)
-    const outcome = await dispatchQueuedMessageWithReplay(target)
-    if (outcome !== 'dispatched') {
-      toast.error(
-        outcome === 'paused'
-          ? '继续没发出去：这一轮的收尾把队列冻住了（再点一次通常就好了）'
-          : '继续没发出去：这一轮还在跑，或者还没有可用的模型'
-      )
-      throw new Error(
-        outcome === 'paused'
-          ? '待派发的「继续」被收尾事件冻住了，重放额度用完'
-          : '这一轮还在跑，或者还没有可用的模型'
-      )
-    }
-    // 回执：dsh 的 resume 是静静续上，我们是真的多一轮，那就说清楚。
-    toast.success('继续：已把上一句接着往下发')
-
-    const messages = activeSessionMessages()
-    const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant')
-    return {
-      // 插件把 `resumedTurn` 当「继续到了第几轮」展示；我们给上一轮的实际轮数（不知道就是 1）。
-      resumedTurn: lastAssistant?.meta?.runEnd?.iterations ?? 1,
-      kind: 'continue'
-    }
-  }
-})
+installDshHostWiring()
 
 /**
  * 设置页崩掉时的兜底（T-167）。
@@ -310,7 +191,12 @@ function App(): React.JSX.Element | null {
       .catch((err) => {
         console.warn('[Extensions] client plugin loading failed:', err)
       })
-      .finally(() => setPluginsSettled(true))
+      .finally(() => {
+        setPluginsSettled(true)
+        // T-702：UI 插件装载结束 / 扩展容器就绪后再补拉一次模型目录；
+        // 首屏那次读取可能早于容器就绪，目录缺插件模型时界面 / 发送侧会报暂不可用。
+        void refreshPluginProviders()
+      })
 
     // Register preview viewers (image, markdown, code, etc.)
     registerAllViewers()
@@ -331,6 +217,11 @@ function App(): React.JSX.Element | null {
     // Initialize terminal store early — registers SSH exec output listener
     // so Agent SSH commands show in terminal even before user opens the panel
     useTerminalStore.getState().init()
+
+    // T-702：插件取到实时模型目录后由宿主转发的事件，补刷一次（不等手点选择器）。
+    const unsubscribePluginLlmDirectory = ipcClient.on('extension:llm-directory-changed', () => {
+      void refreshPluginProviders()
+    })
 
     const receiver = getAgentStreamReceiver()
     receiver.start((envelope) => {
@@ -371,20 +262,27 @@ function App(): React.JSX.Element | null {
       }
     )
     const unsubscribeRuntimeLifecycle = ipcClient.on('sidecar:lifecycle', (payload) => {
-      const state = (payload as { state?: string } | undefined)?.state
+      const { state, source } = (payload as { state?: string; source?: string } | undefined) ?? {}
+      // `sidecar:lifecycle` 同时承载 sidecar 与 worker 两种断连（T-632）。
+      // pty 是 worker 的子进程，sidecar 死不死与它无关；子 agent 也跑在 worker 里。
+      // `source` 缺失按旧发出方处理（当时只有 worker 发），保守保留原行为。
+      const fromWorker = source === undefined || source === 'worker'
       if (state === 'reconnected') {
         syncHydratedRuntimeSettings()
-        // T-378 刀 2：sidecar 换了一条命，它认识哪些终端只有对一次账才知道。
-        // 不对账的话，旧 tab 会永远停在 running（幽灵选项卡），直到用户去敲一个键。
-        void useTerminalStore.getState().reconcileWithHost()
+        // T-702：sidecar 重连后插件目录可能变了，补拉一次（refreshPluginProviders 自带 in-flight 去重）。
+        void refreshPluginProviders()
+        if (fromWorker) {
+          // T-378 刀 2：worker 换了一条命，它认识哪些终端只有对一次账才知道。
+          // 不对账的话，旧 tab 会永远停在 running（幽灵选项卡），直到用户去敲一个键。
+          void useTerminalStore.getState().reconcileWithHost()
+        }
       }
       // S-191: Worker 进程断了 ⇒ 它名下的子 agent 必然全停。把它们从「工作中」收敛为
       // aborted，否则不会有任何事件再来收敛，卡片（以及右侧面板计数）会一直挂着。
-      if (state === 'disconnected') {
+      if (state === 'disconnected' && fromWorker) {
         useAgentStore.getState().abortOrphanedSubAgents()
-        // T-378 刀 1：sidecar 名下的 pty 是它的子进程，进程没了 pty 全没，
-        // 而 `terminal:exit` 是 sidecar 自己发的 —— 没人补发。这里直接标死，
-        // 不等用户去敲一个键才变红。
+        // T-378 刀 1：pty 是 worker 的子进程，进程没了 pty 全没，而 `terminal:exit`
+        // 是 worker 自己发的 —— 没人补发。这里直接标死，不等用户去敲一个键才变红。
         useTerminalStore.getState().markAllDead()
       }
     })
@@ -399,6 +297,7 @@ function App(): React.JSX.Element | null {
       unsubscribeRuntimeSettings()
       unsubscribeOrganizationSettings()
       unsubscribeRuntimeLifecycle()
+      unsubscribePluginLlmDirectory()
       disposeCronRuntime()
       disposeSessionFollowUpRuntime()
       disposeMemoryOrganizationRuntime()
@@ -411,6 +310,8 @@ function App(): React.JSX.Element | null {
   // Wake an idle main session when a background sub-agent completes, so its
   // report is processed instead of being dropped after the run finalized.
   useBackgroundSubAgentWakeup()
+  // T-656：终端长任务结束回执唤醒空闲主会话。
+  useTerminalTaskWakeup()
 
   // T-505：主界面就绪后趁空闲把设置页外壳 + 默认面板先拉下来。
   // 只是预热（requestIdleCallback，不抢首屏）；真出错时点开设置依旧走正常加载。
@@ -445,7 +346,7 @@ function App(): React.JSX.Element | null {
       {/* T-399：插件装载完之前先拿底色挡住像素 —— 片头（插件自带的 overlay，z 远高于此）才能先于主页出现。 */}
       <BootCurtain settled={pluginsSettled} />
       <ErrorBoundary>
-        <TooltipProvider delayDuration={0}>
+        <TooltipProvider>
           <UpdateProvider value={updateContextValue}>
             {view === 'splash' && <SplashPage />}
             {view === 'main' && <MainLayout />}

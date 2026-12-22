@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@renderer/components/ui/dropdown-menu'
-import { Pencil, Check, Copy, Ellipsis, Volume2, Share2, ChevronsUpDown, ChevronsDownUp, CornerDownRight } from 'lucide-react'
+import { Clock3, Pencil, Check, Copy, Ellipsis, Volume2, Share2, ChevronsUpDown, ChevronsDownUp, CornerDownRight } from 'lucide-react'
 import { formatTokens } from '@renderer/lib/format-tokens'
 import { formatChatTime } from '@renderer/lib/utils/chat-time'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -14,6 +14,7 @@ import {
   type EditableUserMessageDraft
 } from '@renderer/lib/image-attachments'
 import { expandPastedBlocks, selectFileTextToPlainText } from '@renderer/lib/select-file-tags'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { SystemCommandCard } from './SystemCommandCard'
 import { SelectFileInlineText } from './SelectFileInlineText'
 
@@ -53,6 +54,10 @@ export function UserMessage({
   // every consumer that needs what the user actually wrote (copy, edit, read
   // aloud, token estimate) works on the expanded text instead.
   const expandedText = useMemo(() => expandPastedBlocks(displayText), [displayText])
+  // T-681：执行中「立即插入」的落定切点在下一个 iteration_start（或本轮结束兑底）才算；
+  // 在那之前这条消息按普通时间顺序贴在聊天窗最底，给一个轻提示说明还没生效。
+  const insertedPending =
+    Boolean(meta?.insertedIntoRun) && meta?.insertedIntoRun?.afterContentBlockCount === undefined
   const copyBodyText = selectFileTextToPlainText(expandedText)
   const copyText = command
     ? `/${command.name}${copyBodyText ? ` ${copyBodyText}` : ''}`
@@ -61,6 +66,13 @@ export function UserMessage({
       : copyBodyText
 
   const memoizedTokens = useMemoizedTokens(expandedText)
+
+  // T-626-11：durable user 消息的动作条座位（list）。空座 / 没有 messageId 时不渲染。
+  const userActionEntries = useSlotEntries('conversation.chat.user-actions')
+  // T-626-64：用户消息图片组座位（single）。空座时回落内置图片列表。
+  const userImageEntries = useSlotEntries('conversation.chat.user.images')
+  // T-626-69：用户消息气泡上方的消息来源装饰（chain 座；按 source / kind 选路）。
+  const userBeforeEntries = useSlotEntries('conversation.chat.user.before')
 
   const [collapsed, setCollapsed] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -143,6 +155,14 @@ export function UserMessage({
       tabIndex={onClick ? 0 : undefined}
     >
       <div className={USER_MESSAGE_WIDTH_CLASS}>
+        {insertedPending && (
+          <div className="mb-1 flex justify-end pr-1">
+            <span className="inline-flex items-center gap-1 text-[11px] leading-none text-muted-foreground/70">
+              <Clock3 className="size-3" />
+              {t('userMessage.insertedPending', { defaultValue: 'Inserted' })}
+            </span>
+          </div>
+        )}
         {source === 'quoted' && (
           <div className="mb-1 flex justify-end pr-1">
             <span className="inline-flex items-center gap-1 text-[11px] leading-none text-muted-foreground/70">
@@ -150,6 +170,10 @@ export function UserMessage({
               {t('userMessage.quotedLabel', { defaultValue: 'Quoted' })}
             </span>
           </div>
+        )}
+        {/* T-626-69：dsh 的 `conversation.chat.user.before`（chain 座；气泡上方，空座/全 null 不渲染）。 */}
+        {userBeforeEntries.length > 0 && (
+          <SlotOutlet name="conversation.chat.user.before" props={{ source, kind: 'user' }} />
         )}
         {collapsed ? (
           <div
@@ -178,18 +202,25 @@ export function UserMessage({
               </div>
             )}
             <UserSelectedFileReadsView reads={meta?.selectedFileReads} />
-            {allImages.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {allImages.map((img) => (
-                  <UserImageAttachmentView
-                    key={img.id}
-                    image={img}
-                    variant="display"
-                    onPreview={setPreviewImageSrc}
-                  />
-                ))}
-              </div>
-            )}
+            {allImages.length > 0 &&
+              (userImageEntries.length > 0 ? (
+                // T-626-64：dsh 的 `conversation.chat.user.images`（single 座，取代内置图片列表）。
+                <SlotOutlet
+                  name="conversation.chat.user.images"
+                  props={{ images: allImages, align: 'end' }}
+                />
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {allImages.map((img) => (
+                    <UserImageAttachmentView
+                      key={img.id}
+                      image={img}
+                      variant="display"
+                      onPreview={setPreviewImageSrc}
+                    />
+                  ))}
+                </div>
+              ))}
 
               {/* T-592 续（老大 2026-12-08 08:44「任何图点击后弹窗预览都应该有缩小放大旋转」）：
                   这里原来自手搓一个 `Dialog` + 裸 `<img>`，既没有缩放/旋转，也没有等比适配，
@@ -274,6 +305,9 @@ export function UserMessage({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            {messageId && userActionEntries.length > 0 && (
+              <SlotOutlet name="conversation.chat.user-actions" props={{ messageId }} />
+            )}
           </div>
         )}
       </div>

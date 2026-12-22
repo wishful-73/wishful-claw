@@ -17,9 +17,7 @@ export interface RequestTraceInfo {
 }
 
 const MAX_DEBUG_STORE_ENTRIES = 80
-const MAX_DEBUG_BODY_CHARS = 2_000
 const MAX_RESIDENT_DEBUG_BODY_CHARS = 4_000
-const MAX_PERSISTED_DEBUG_BODY_CHARS = 8_000
 
 /**
  * Lightweight in-memory store for per-message request metadata.
@@ -66,46 +64,6 @@ function truncateRequestDebugPayload(info: RequestDebugInfo, max: number): Reque
  */
 export function createResidentRequestDebugInfo(info: RequestDebugInfo): RequestDebugInfo {
   return truncateRequestDebugPayload(info, MAX_RESIDENT_DEBUG_BODY_CHARS)
-}
-
-/** Shrink request payloads before persisting to usage DB — full bodies are UI-only in dev mode. */
-export function truncateRequestDebugForPersistence(info: RequestDebugInfo): RequestDebugInfo {
-  return stripBodyFields(truncateRequestDebugPayload(info, MAX_PERSISTED_DEBUG_BODY_CHARS))
-}
-
-export function getRequestDebugStoreStats(): {
-  entries: number
-  debugEntries: number
-  bodyChars: number
-  contextWindowChars: number
-} {
-  let debugEntries = 0
-  let bodyChars = 0
-  let contextWindowChars = 0
-
-  for (const trace of _store.values()) {
-    if (!trace.debugInfo) continue
-    debugEntries += 1
-    bodyChars += trace.debugInfo.body?.length ?? 0
-    contextWindowChars += trace.debugInfo.contextWindowBody?.length ?? 0
-  }
-
-  return {
-    entries: _store.size,
-    debugEntries,
-    bodyChars,
-    contextWindowChars
-  }
-}
-
-export function compactRequestDebugStore(maxChars = MAX_DEBUG_BODY_CHARS): void {
-  for (const [id, trace] of _store.entries()) {
-    if (!trace.debugInfo) continue
-    _store.set(id, {
-      ...trace,
-      debugInfo: truncateRequestDebugPayload(trace.debugInfo, maxChars)
-    })
-  }
 }
 
 function mergeTraceIntoDebugInfo(msgId: string, info: RequestDebugInfo): RequestDebugInfo {
@@ -182,13 +140,3 @@ export function getLastDebugInfo(msgId: string): RequestDebugInfo | undefined {
   return _store.get(msgId)?.debugInfo
 }
 
-export function clearDebugStoreForSession(messageIds: string[]): void {
-  for (const id of messageIds) {
-    _store.delete(id)
-  }
-  const idSet = new Set(messageIds)
-  const len = _insertionOrder.length
-  for (let i = len - 1; i >= 0; i--) {
-    if (idSet.has(_insertionOrder[i])) _insertionOrder.splice(i, 1)
-  }
-}

@@ -50,16 +50,6 @@ public static class DbCompactionSnapshotStore
         DetachForSession(db, conn, tx, sessionId);
     }
 
-    /// <summary>Delete all snapshots for a set of sessions and detach their current pointers.</summary>
-    public static void DeleteForSessions(DbService db, SqliteConnection conn, SqliteTransaction tx, IReadOnlyList<string> sessionIds)
-    {
-        if (sessionIds.Count == 0) return;
-        var placeholders = string.Join(",", sessionIds.Select((_, i) => $"@cs{i}"));
-        var sqlParams = sessionIds.Select((sid, i) => new SqliteParameter($"@cs{i}", sid)).ToArray();
-        db.Execute(conn, tx, $"DELETE FROM session_compaction_snapshots WHERE session_id IN ({placeholders})", sqlParams);
-        DetachForSessions(db, conn, tx, sessionIds);
-    }
-
     public const string CommitConflictError = "snapshot_commit_conflict";
     public const string SessionNotFoundError = "session_not_found";
     public const string InvalidPayloadError = "invalid_snapshot_payload";

@@ -40,6 +40,8 @@ export type RightPanelTabKind =
 
 export interface RightPanelTabInstance {
   id: string
+  /** T-626-73：插件 tab 对应的 tab 类型定义 id（标题座 `key`）。 */
+  pluginTabId?: string
   kind: RightPanelTabKind
   title: string
   closable: boolean

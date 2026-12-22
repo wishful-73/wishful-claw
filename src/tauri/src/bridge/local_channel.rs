@@ -70,7 +70,7 @@ pub(super) fn local_channel(
         "settings:set" | "config:set" => {
             let written = write_settings(&state.data_dir, args);
             // 保存即生效：设置→日志 里改了等级，下一次写盘就要按新等级过滤（T-381）。
-            // dev 构建下 apply_level_for_build 会直接钉在 debug，所以这条改动等于不生效。
+            // T-683：dev 也按设置生效，不再钉在 debug。
             if written.is_ok() {
                 crate::log::apply_level_for_build(&state.data_dir, state.is_dev);
             }
@@ -105,7 +105,7 @@ pub(super) fn local_channel(
 
         // ── 登录 / 更新 / 通知这类「有界面消费，但壳侧暂时没有等价实现」的 ──
         // 返回结构性占位而不是报错：报错会在界面上弹一堆 toast，掩盖真正的问题。
-        "agents:list" | "commands:list" | "prompts:list" => Ok(json!([])),
+        "agents:list" | "prompts:list" => Ok(json!([])),
 
         // ── 渲染层日志（T-381）──
         //
@@ -222,6 +222,11 @@ pub(super) fn local_channel(
                 object.insert("shortcutRegistered".into(), json!(shortcut_registered));
             }
             Ok(crate::shortcuts::with_blocked(value, &next.accelerators))
+        }
+        // 设置 → 快捷键 → 「唤起预览」：复用主窗口显隐切换，不经过全局钩子。
+        "main-window:toggle" => {
+            crate::tray::toggle_main_window(app);
+            Ok(JsonValue::Null)
         }
         // `diagnostics:memory` 不在这里 —— 它要 await worker 且读缓存，
         // 放在 dispatch 的异步段（见 `crate::memory`）。返回全 0 的占位

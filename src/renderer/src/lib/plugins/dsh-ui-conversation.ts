@@ -27,6 +27,11 @@
 /** 这些属性是 JS/React 自己来探的（`then` 判 thenable、`Symbol.iterator` 判可迭代），不该抛。 */
 const PROBES = new Set(['then', 'toJSON', 'constructor', 'valueOf', 'toString', 'inspect'])
 
+import {
+  registerDshConversationDefinition,
+  type DshConversationNodeDefinitionInput
+} from './dsh-conversation-events'
+
 /**
  * 桩的内部标记（T-453）。
  *
@@ -41,7 +46,28 @@ const PROBES = new Set(['then', 'toJSON', 'constructor', 'valueOf', 'toString', 
  */
 export const DSH_STUB_MARK = Symbol.for('wishful.dsh-stub')
 
+/** 上游 `uiConversation.events.register(definition)` 的最小契约。 */
+export interface DshUiConversationEventsStub {
+  register(definition: unknown): () => void
+}
+
+/**
+ * `uiConversation.events`：真登记簿（T-626-72 立桩、T-626-77 换真）。
+ *
+ * dsh-cheso-design 在 `apply` 里直接调 `events.register(definition)`。这里把定义交给
+ * `dsh-conversation-events` 的登记簿（校验 kind / target 成对 / 重名，并广播变化），
+ * 折叠由 `dsh-conversation-assembler` 按登记的定义跑。
+ */
+function createEventsStub(): DshUiConversationEventsStub {
+  return {
+    register(definition: unknown): () => void {
+      return registerDshConversationDefinition(definition as DshConversationNodeDefinitionInput)
+    }
+  }
+}
+
 export function createDshUiConversation(): Record<string, unknown> {
+  const events = createEventsStub()
   return new Proxy({} as Record<string, unknown>, {
     get(_target, property) {
       // 必须排在 symbol 早退**之前** —— 标记本身就是 symbol，放后面会被当成普通 symbol 返回 undefined。
@@ -49,6 +75,7 @@ export function createDshUiConversation(): Record<string, unknown> {
       if (typeof property === 'symbol') return undefined
       const name = property
       if (PROBES.has(name)) return undefined
+      if (name === 'events') return events
       return (): never => {
         throw new Error(
           `uiConversation.${name} 这个壳没有实现：dsh 的 uiConversation 是整块会话界面装配服务` +

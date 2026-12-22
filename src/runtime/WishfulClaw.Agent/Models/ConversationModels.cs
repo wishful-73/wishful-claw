@@ -36,7 +36,12 @@ public sealed record AgentRuntimeChatMessage(
     string? OriginalText = null,
     // 消息落入对话的时刻。Text 里的 <current_time> 是展示层的字符串，
     // 读它属于解析而非取数；需要时间的下游（压缩快照）读这个字段。
-    DateTimeOffset? SentAt = null)
+    DateTimeOffset? SentAt = null,
+    // T-708：消息种类（`background-subagent-wake` / `terminal-task-wake`）。
+    // 回执的 role 也是 "user"（模型要当陈述读），但宿主判据（压缩分区 / 用户快照 / 记忆召回 /
+    // 瞬态注入挂载点）必须把它和用户自己发的话分开。wire 上读的是 `meta.messageKind`；
+    // provider 请求构造只写 role/content/tool_*，这个字段永远不发给模型。
+    string? MessageKind = null)
 {
     public static AgentRuntimeChatMessage UserToolResults(List<AgentRuntimeToolResult> toolResults)
     {

@@ -284,6 +284,8 @@ export interface AIModelConfig {
   cacheHitPrice?: number
   /** GitHub Copilot premium request multiplier */
   premiumRequestMultiplier?: number
+  /** Credits multiplier from upstream config (e.g. 'x0.03'); display metadata only */
+  creditsMultiplier?: string
   /** Plans that commonly expose this model in Copilot */
   availablePlans?: string[]
   /** Whether the model supports image/vision input */
@@ -369,6 +371,10 @@ export interface AIProvider {
   virtual?: boolean
   /** Built-in preset version most recently applied to this persisted provider. */
   presetVersion?: number
+  /** T-663: source of the current model list — builtin preset (default) or live /v3/config */
+  modelsSource?: 'preset' | 'live'
+  /** T-663: epoch ms of the last successful live model refresh */
+  modelsUpdatedAt?: number
   createdAt: number
   /** Whether this provider requires an API key. Defaults to true when omitted. */
   requiresApiKey?: boolean

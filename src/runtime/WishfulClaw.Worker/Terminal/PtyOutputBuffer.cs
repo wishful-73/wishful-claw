@@ -7,8 +7,8 @@ namespace WishfulClaw.Worker.Terminal;
 /// 为什么存字节而不是字符串：pty 的一次 read 完全可以在一个 UTF-8 多字节序列中间断开
 /// （中文一个字三字节，`\u4e2d` 被拆成 `e4` / `b8` / `ad` 两次读回来是常态）。
 /// 如果这里先 `Encoding.UTF8.GetString` 再存，被劈开的半个序列会变成 U+FFFD，
-/// 回放时就是乱码，而且**永远修不回来** —— 原始字节已经丢了。解码留给消费方（和现在的 TS 侧一致：
-/// 那边 `Buffer.byteLength(data,'utf8')` 记账、`renderTerminalBuffer` 才做显示转换）。
+/// 回放时就是乱码，而且**永远修不回来** —— 原始字节已经丢了。解码留给消费方
+/// （`terminal/read` 把原始字节交给渲染层，显示转换不在这一层做）。
 /// </remarks>
 public sealed class PtyOutputChunk
 {

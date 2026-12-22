@@ -24,6 +24,8 @@
 //   6. 幂等：已有序输入结果不变。
 
 import assert from 'node:assert/strict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { MessageLocatorSource } from '../../src/renderer/src/components/chat/MessageList/utils'
 
 let checks = 0
@@ -60,7 +62,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const { buildAssistantRailLayout, compareLocatorChronology } = await import(
+  const { buildAssistantRailLayout, compareLocatorChronology, shouldShowAssistantRailMarker } = await import(
     '../../src/renderer/src/components/chat/MessageList/locator-utils'
   )
 
@@ -174,6 +176,83 @@ async function main(): Promise<void> {
     const twice = layoutOf(ordered).items.map((item) => item.id).join(',')
     check(once === twice, '同一输入两次布局结果必须一致')
     check(once === 'a,b', `已有序输入不应被改动，实际 ${once}`)
+  }
+
+  // ── 7. T-660：后台子 agent 回执不进用户消息导航条 ──────────────
+  {
+    const wake: MessageLocatorSource = {
+      id: 'wake',
+      role: 'user',
+      content: '[Background sub-agent research]:\n报告正文',
+      meta: undefined,
+      createdAt: 1_500,
+      sortOrder: 1
+    }
+    const normal = userSource('normal', 1_000, 0)
+    check(
+      shouldShowAssistantRailMarker(wake, new Set()) === false,
+      '后台子 agent 唤醒消息不应出 rail 标记'
+    )
+    check(
+      shouldShowAssistantRailMarker(normal, new Set()) === true,
+      '普通用户消息仍应出 rail 标记'
+    )
+
+    const { items } = layoutOf([normal, wake, userSource('after', 2_000, 2)])
+    check(
+      items.map((item) => item.id).join(',') === 'normal,after',
+      `唤醒消息不应出现在 rail 中，实际 ${items.map((item) => item.id).join(',')}`
+    )
+
+    // T-685：三条旁路（<system 前缀 / compressionStatus / 大写完成回执）也不出 rail 标记
+    const sysPrefix: MessageLocatorSource = {
+      id: 'sys-prefix',
+      role: 'user',
+      content: '<system-reminder>ignore me</system-reminder>',
+      meta: undefined,
+      createdAt: 1_600,
+      sortOrder: 2
+    }
+    const compStatus: MessageLocatorSource = {
+      id: 'comp-status',
+      role: 'user',
+      content: '',
+      meta: { compressionStatus: {} } as unknown as MessageLocatorSource['meta'],
+      createdAt: 1_700,
+      sortOrder: 3
+    }
+    const completedUpper: MessageLocatorSource = {
+      id: 'completed-upper',
+      role: 'user',
+      content: '[Background Sub-Agent Completed]\n  ID: wc_1',
+      meta: undefined,
+      createdAt: 1_800,
+      sortOrder: 4
+    }
+    check(shouldShowAssistantRailMarker(sysPrefix, new Set()) === false, '<system 前缀不算 rail 标记')
+    check(shouldShowAssistantRailMarker(compStatus, new Set()) === false, 'compressionStatus 不算 rail 标记')
+    check(shouldShowAssistantRailMarker(completedUpper, new Set()) === false, '大写后台完成回执不算 rail 标记')
+    check(
+      layoutOf([normal, sysPrefix, compStatus, completedUpper]).items.map((item) => item.id).join(',') === 'normal',
+      '三条旁路都应被 rail layout 过滤掉'
+    )
+  }
+
+  // ── 8. T-685：单条用户消息也要出导航条，不能被 items.length < 2 吞掉 ──
+  {
+    const solo = layoutOf([userSource('solo', 1_000, 0)]).items
+    check(solo.length === 1, `单条用户消息应产出一个 rail 项，实际 ${solo.length}`)
+    const { AssistantReplyRail } = await import(
+      '../../src/renderer/src/components/chat/MessageList/AssistantReplyRail'
+    )
+    const markup = renderToStaticMarkup(
+      createElement(AssistantReplyRail, {
+        items: solo,
+        activeMessageIds: new Set<string>(),
+        onJump: () => undefined
+      })
+    )
+    check(markup.length > 0, 'T-685：只有 1 个 rail 项时导航条也必须渲染，不能直接返回 null')
   }
 
   console.log(`T-612 rail-order: ${checks} 条断言全绿`)

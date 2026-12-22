@@ -1,7 +1,13 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, Loader2, RotateCcw } from 'lucide-react'
+import { ChevronDown, Loader2, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { cn } from '@renderer/lib/utils'
 import type { AggregatedFileChange } from '@renderer/components/chat/file-change-utils'
 import { statusLabelKey, statusTone, actionLabel } from './session-change-utils'
@@ -9,26 +15,37 @@ import {  AnimatePresence, motion } from 'motion/react'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { MONO_FONT } from '../../lib/constants'
-import { fileName } from '../chat/FileChangeCard/utils'
+import { fileName } from '../chat/file-change-utils'
 import { ChangeDetail } from '../chat/change-review-helpers'
 import { DiffSummaryStats } from '../chat/change-summary-utils'
 import { actionableSourceChanges } from '../chat/file-change-utils'
 import { X } from 'lucide-react'
 
+export interface ChangeRowForgeTarget {
+  sessionId: string
+  source: { kind: 'local' }
+}
+
 export function ChangeRow({
   change,
   summary,
   expanded,
-  onToggle
+  onToggle,
+  forgeTarget = null
 }: {
   change: AggregatedFileChange
   summary: DiffSummaryStats
   expanded: boolean
   onToggle: () => void
+  forgeTarget?: ChangeRowForgeTarget | null
 }): React.JSX.Element {
   const { t } = useTranslation(['chat', 'common'])
   const animationsEnabled = useSettingsStore((s) => s.animationsEnabled)
   const undoFileChange = useAgentStore((state) => state.undoFileChange)
+  // T-626-96：dsh 的 `forge.changes.file.menu`（变更文件菜单插件行，list 座）。
+  // 仅在有条目且拿到 target 时出菜单入口；空座不显示。
+  const fileMenuEntries = useSlotEntries('forge.changes.file.menu')
+  const [fileMenuOpen, setFileMenuOpen] = React.useState(false)
   const [isUndoing, setIsUndoing] = React.useState(false)
   const actionableChanges = React.useMemo(() => actionableSourceChanges(change), [change])
   const actionable = actionableChanges.length > 0
@@ -122,6 +139,33 @@ export function ChangeRow({
           </Button>
         ) : (
           <RotateCcw className="mt-1 size-4 shrink-0 text-muted-foreground" />
+        )}
+
+        {fileMenuEntries.length > 0 && forgeTarget !== null && (
+          <DropdownMenu open={fileMenuOpen} onOpenChange={setFileMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                className="rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                title={t('action.more', { ns: 'common', defaultValue: 'More' })}
+                aria-label={t('action.more', { ns: 'common', defaultValue: 'More' })}
+              >
+                <MoreHorizontal className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <SlotOutlet
+                name="forge.changes.file.menu"
+                props={{
+                  target: forgeTarget,
+                  file: { path: change.filePath },
+                  dismiss: () => setFileMenuOpen(false)
+                }}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
 

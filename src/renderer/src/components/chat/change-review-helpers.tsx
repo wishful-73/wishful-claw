@@ -1,57 +1,14 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, ChevronDown, Copy, FileCode, Loader2, RotateCcw, X } from 'lucide-react'
+import { Check, Copy, Loader2 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
-import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { MONO_FONT } from '@renderer/lib/constants'
-import { cn } from '@renderer/lib/utils'
-import type { AgentRunChangeSet } from '@renderer/stores/agent-store'
-import { useAgentStore } from '@renderer/stores/agent-store'
 import { CodeDiffViewer } from './CodeDiffViewer'
-import type { AggregatedFileChange } from './file-change-utils'
-import { buildDiffCopyText, canRenderInlineSnapshot, computeDiff, detectLang, fileName, foldContext, lineCount, snapshotText } from './FileChangeCard/utils'
-import { DiffSummaryStats, LoadedChangeContent, isLoadedChangeContent, loadAggregatedChangeContent } from './change-summary-utils'
-import { actionableSourceChanges } from './file-change-utils'
+import { type AggregatedFileChange, buildDiffCopyText, canRenderInlineSnapshot, computeDiff, detectLang, foldContext, lineCount, snapshotText } from './file-change-utils'
+import { LoadedChangeContent, isLoadedChangeContent, loadAggregatedChangeContent } from './change-summary-utils'
 
 function isErrorResult(value: unknown): value is { error: string } {
   return !!value && typeof value === 'object' && 'error' in value && typeof value.error === 'string'
-}
-
-function actionLabelKey(change: AggregatedFileChange): 'fileChange.new' | 'fileChange.edited' {
-  return change.op === 'create' ? 'fileChange.new' : 'fileChange.edited'
-}
-
-function statusLabelKey(
-  change: AggregatedFileChange
-): 'fileChange.status.reverted' | 'fileChange.status.pending' {
-  if (change.status === 'reverted') return 'fileChange.status.reverted'
-  return 'fileChange.status.pending'
-}
-
-function statusTone(change: AggregatedFileChange): string {
-  if (change.status === 'reverted') {
-    return 'text-muted-foreground dark:text-zinc-300'
-  }
-  return 'text-sky-600 dark:text-sky-300'
-}
-
-function actionTone(): string {
-  return 'text-muted-foreground dark:text-zinc-400'
-}
-
-function transportTone(change: AggregatedFileChange): string {
-  return change.transport === 'ssh'
-    ? 'text-sky-600 dark:text-sky-300'
-    : 'text-muted-foreground dark:text-zinc-400'
-}
-
-export function ActionLabel({ change }: { change: AggregatedFileChange }): React.JSX.Element {
-  const { t } = useTranslation('chat')
-  return (
-    <span className={cn('inline-flex items-center text-[10px] font-medium', actionTone())}>
-      {t(actionLabelKey(change))}
-    </span>
-  )
 }
 
 export function CopyIconButton({ text }: { text: string }): React.JSX.Element {
@@ -104,25 +61,6 @@ export function CodeFrame({
           </span>
         </div>
       ))}
-    </div>
-  )
-}
-
-export function EmptyState(): React.JSX.Element {
-  const { t } = useTranslation('chat')
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-      <FileCode className="size-8 text-zinc-500" />
-      <div>
-        <p className="text-sm font-medium text-zinc-100">
-          {t('fileChange.reviewEmpty', { defaultValue: 'No file changes to review' })}
-        </p>
-        <p className="mt-1 text-xs text-zinc-500">
-          {t('fileChange.reviewEmptyHint', {
-            defaultValue: 'Changed files and diffs will appear here for this run.'
-          })}
-        </p>
-      </div>
     </div>
   )
 }
@@ -241,129 +179,4 @@ export function ChangeDetail({ change }: { change: AggregatedFileChange }): Reac
   )
 }
 
-export function ChangeRow({
-  change,
-  summary,
-  expanded,
-  onToggle
-}: {
-  change: AggregatedFileChange
-  summary: DiffSummaryStats
-  expanded: boolean
-  onToggle: () => void
-}): React.JSX.Element {
-  const { t } = useTranslation(['chat', 'common'])
-  const undoFileChange = useAgentStore((state) => state.undoFileChange)
-  const [isUndoing, setIsUndoing] = React.useState(false)
-  const actionableChanges = React.useMemo(() => actionableSourceChanges(change), [change])
-  const actionable = actionableChanges.length > 0
-
-  const handleUndo = async (): Promise<void> => {
-    if (!actionable) return
-    const confirmed = await confirm({
-      title: t('fileChange.undoFileConfirmTitle'),
-      description: t('fileChange.undoFileConfirmDesc', { path: change.filePath }),
-      confirmLabel: t('fileChange.undoConfirmAction'),
-      variant: 'destructive'
-    })
-    if (!confirmed) return
-    setIsUndoing(true)
-    try {
-      for (const entry of [...actionableChanges].reverse()) {
-        await undoFileChange(entry.runId, entry.id)
-      }
-    } finally {
-      setIsUndoing(false)
-    }
-  }
-
-  return (
-    <div
-      className={cn(
-        'overflow-hidden rounded-lg border transition-colors',
-        expanded
-          ? 'border-border bg-muted/40 dark:border-white/[0.12] dark:bg-white/[0.03]'
-          : 'border-border bg-card hover:border-muted-foreground/30 dark:border-white/[0.06] dark:bg-[#0f1012] dark:hover:border-white/[0.1]'
-      )}
-    >
-      <div className="flex items-start gap-1.5 px-2.5 py-2">
-        <button
-          type="button"
-          className="min-w-0 flex flex-1 items-start gap-2.5 text-left"
-          onClick={onToggle}
-          title={change.filePath}
-          aria-expanded={expanded}
-        >
-          <ChevronDown
-            className={cn(
-              'mt-0.5 size-3.5 shrink-0 transition-transform duration-200',
-              expanded ? 'rotate-180 text-foreground dark:text-zinc-300' : 'text-muted-foreground'
-            )}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <ActionLabel change={change} />
-              <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-sky-600 dark:text-sky-300">
-                {fileName(change.filePath)}
-              </span>
-              <span className="shrink-0 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
-                +{summary.added}
-              </span>
-              <span className="shrink-0 text-[10px] font-medium text-red-600 dark:text-red-300">
-                -{summary.deleted}
-              </span>
-            </div>
-            <div
-              className="mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-muted-foreground"
-              style={{ fontFamily: MONO_FONT }}
-            >
-              {change.filePath}
-            </div>
-          </div>
-        </button>
-
-        {actionable ? (
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            className="rounded-full text-muted-foreground hover:bg-muted hover:text-foreground dark:text-zinc-500 dark:hover:bg-white/[0.03] dark:hover:text-white"
-            onClick={() => void handleUndo()}
-            disabled={isUndoing}
-            title={t('action.undo', { ns: 'common' })}
-            aria-label={t('action.undo', { ns: 'common' })}
-          >
-            {isUndoing ? <Loader2 className="size-3 animate-spin" /> : <X className="size-3" />}
-          </Button>
-        ) : (
-          <RotateCcw className="mt-1 size-4 shrink-0 text-muted-foreground" />
-        )}
-      </div>
-
-      {expanded ? (
-        <div className="border-t border-border px-3 pb-3 pt-2.5 dark:border-white/[0.06]">
-          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
-            <span className={cn(statusTone(change))}>{t(statusLabelKey(change))}</span>
-            <span className={cn(transportTone(change))}>
-              {t(`fileChange.transport.${change.transport}`)}
-            </span>
-          </div>
-          <div
-            className="mb-2 break-all text-[10px] text-muted-foreground"
-            style={{ fontFamily: MONO_FONT }}
-          >
-            {change.filePath}
-          </div>
-          <ChangeDetail change={change} />
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-export interface ChangeReviewPanelContentProps {
-  runId: string
-  initialChangeId?: string | null
-  changeSetOverride?: AgentRunChangeSet | null
-}
 

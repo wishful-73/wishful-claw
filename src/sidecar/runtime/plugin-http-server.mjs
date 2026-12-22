@@ -1,14 +1,20 @@
 /**
  * 插件资源的本机 HTTP 出口（T-472）。
  *
- * ## 为什么非要有这一层
+ * **T-655 起页面不再使用，仅测试 / 历史参考**：页面两模式都在
+ * `http://wishful.localhost`，`<img>` / CSS `url()` 与其他路由一样由壳的 `wishful`
+ * 协议按路径分流（非资产转发 worker 的 `extension-js/http`）。sidecar 不再随启动监听
+ * 本出口，渲染层也不再设 `<base>`。模块保留给 `tests/extension-http-timeout` 直接调用，
+ * 不要把它挂回启动路径。
+ *
+ * ## 为什么曾经需要这一层（历史）
  *
  * 插件路由只挂在「注入给插件脚本闭包的那个 fetch」上（`lib/plugins/dsh-host-routes.ts`），
  * 而 `<img src>` / `<video src>` / CSS `url()` 是 **WebView 自己发**的请求，永远不进那层。
- * 于是它落到页面同源的静态服务上：dev 是 Vite（回 `index.html`，200 假成功），
- * 正式包是 `tauri.localhost` 的内嵌资产（404）。表现就是看板封面全破。
+ * 于是它落到页面同源的静态服务上：没有路由时要么被回退成 `index.html`（200 假成功），
+ * 要么 404。表现就是看板封面全破。
  *
- * 所以宿主必须真的**听得见 HTTP**，页面才能把相对资源指过来。
+ * 所以当时宿主必须真的**听得见 HTTP**，页面才能把相对资源指过来。
  *
  * ## 为什么路径上不带口令
  *
@@ -70,8 +76,9 @@ function readBody(req) {
 /**
  * T-515：CORS 预检的答复头。
  *
- * 页面 origin（dev `127.0.0.1:5273` / 正式包 `tauri.localhost`）与本端口跨源，
- * 而插件的写操作是 `POST + application/json` —— 浏览器**一定**先发 `OPTIONS`。
+ * 历史说明：页面 origin 曾与本端口跨源（现在两模式都是 `http://wishful.localhost`，
+ * 且页面请求走壳侧同源协议，不再打到本端口），而插件的写操作是
+ * `POST + application/json` —— 浏览器**一定**先发 `OPTIONS`。
  * 预检不过，`POST` 根本不会发出来，插件只看到 `ERR_FAILED`。
  */
 function preflightHeaders(req) {
@@ -114,8 +121,8 @@ function logEgress(method, path, status) {
 /**
  * 纯文本答复。
  *
- * CORS 头在这里也必须给：页面 origin（dev `127.0.0.1:5273` / 正式包 `tauri.localhost`）
- * 与本端口跨源，缺了这个头的 **404 / 405 / 500 会被 WebView 直接报成 `Failed to fetch`**，
+ * CORS 头在这里也必须给：页面 origin 曾与本端口跨源（现在两模式都是
+ * `http://wishful.localhost`），缺了这个头的 **404 / 405 / 500 会被 WebView 直接报成 `Failed to fetch`**，
  * 插件拿到的 `status` 是 0 ⇒ 面板只能显示「宿主不可达（请求未完成）」，而真实答案是
  * 「没有插件认领 /wallpaper-engine/inventory」这类可读结论（2026-11-24 现场即是如此）。
  */
@@ -193,7 +200,7 @@ async function handle(req, res) {
 
   const headers = {
     ...result.headers,
-    // 正式包的页面 origin 是 `tauri.localhost`，与本端口跨源：
+    // 页面 origin 两模式都是 `http://wishful.localhost`；本出口只在测试里被直接使用（跨源）：
     // `<img>` 不受限，但插件若用 `fetch` + canvas 读像素需要这个头。
     'access-control-allow-origin': '*',
     // 资源会随插件更新变化，别让 WebView 缓存住旧的那张。
@@ -227,8 +234,8 @@ export function startPluginHttpServer() {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address()
       const port = typeof address === 'object' && address !== null ? address.port : 0
-      // 尾斜杠必须留：`client-plugin-boot.ts` 直接拿它当 `<base href>`，
-      // 而市场的 `api()` 靠这个 base 的 pathname 为 `/` 才拼得对。
+      // 尾斜杠必须留：市场的 `api()` 靠 base 的 pathname 为 `/` 才拼得对
+      //（历史上 `client-plugin-boot.ts` 拿它当 `<base href>`，T-655 已删）。
       origin = `http://127.0.0.1:${port}/`
       listening = server
       // 走 stderr 的理由与 `extension-http.ts` 的注册日志一致：
@@ -238,11 +245,6 @@ export function startPluginHttpServer() {
     })
   })
   return starting
-}
-
-/** 当前的相对资源基准；没起来时为 `null`。 */
-export function pluginAssetOrigin() {
-  return origin
 }
 
 /**

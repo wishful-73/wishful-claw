@@ -51,6 +51,29 @@ import { createHostSettingsBridge } from './dsh-config-forms-bridge'
 import { sharedDshTheme } from '@renderer/lib/theme/dsh-theme-settings-port'
 import { sharedDshSidebarRight, type DshSidebarRightTabSpec } from './dsh-sidebar-right'
 import { sharedDshShortcuts } from './dsh-shortcuts'
+import { createDshResources, type DshResourcesService } from './dsh-resources'
+import {
+  createDshContextMenus,
+  type DshContextMenusOptions,
+  type DshContextMenusService
+} from './dsh-context-menus'
+import { createDshUiSession, type DshUiSessionInput, type DshUiSessionService } from './dsh-ui-session'
+import {
+  createDshUiWorkspace,
+  type DshUiWorkspaceInput,
+  type DshUiWorkspaceService
+} from './dsh-ui-workspace'
+import { createDshUiLayout, type DshUiLayoutInput, type DshUiLayoutService } from './dsh-ui-layout'
+import {
+  createDshUiResponsive,
+  type DshUiResponsiveInput,
+  type DshUiResponsiveService
+} from './dsh-ui-responsive'
+import {
+  createDshUiConversationService,
+  type DshUiConversationInput,
+  type DshUiConversationService
+} from './dsh-ui-conversation-service'
 
 let sharedHost: ModuleLoaderHost | null = null
 let sharedTable: PlatformModuleTable | null = null
@@ -83,6 +106,44 @@ let sharedInputTriggers: DshInputTriggersService | null = null
  * `locale` 那条表单背后是同一份 `sharedDshLocale()`，各拿一份等于各写各的。
  */
 let sharedConfigForms: DshConfigFormsService | null = null
+
+/**
+ * T-626-101..107：服务面的宿主输入（
+ * 与 `sessionsSource` 同一条规矩 —— 插件层不 import 渲染层 store，数据由应用注入）。
+ *
+ * 没注入的服务就不出现在 `sharedDshServices()` 里（插件门控会说缺哪个），不编假对象。
+ * `resources` / `uiResponsive` / `contextMenus` 不需要宿主输入，永远在。
+ */
+export type DshUiSessionHostInput = Omit<DshUiSessionInput, 'list'>
+export interface DshHostServiceInputs {
+  uiSession?: DshUiSessionHostInput
+  uiWorkspace?: DshUiWorkspaceInput
+  layout?: DshUiLayoutInput
+  contextMenus?: DshContextMenusOptions
+  uiResponsive?: DshUiResponsiveInput
+  conversation?: DshUiConversationInput
+}
+let hostServiceInputs: DshHostServiceInputs = {}
+let sharedResources: DshResourcesService | null = null
+let sharedContextMenus: DshContextMenusService | null = null
+let sharedUiSession: DshUiSessionService | null = null
+let sharedUiWorkspace: DshUiWorkspaceService | null = null
+let sharedUiLayout: DshUiLayoutService | null = null
+let sharedUiResponsive: DshUiResponsiveService | null = null
+let sharedConversation: DshUiConversationService | null = null
+
+/** 由 `dsh-host-wiring`（App.tsx 顶层）调用一次：把服务面的宿主输入交进来。 */
+export function provideDshHostServiceInputs(inputs: DshHostServiceInputs): void {
+  hostServiceInputs = { ...hostServiceInputs, ...inputs }
+  sharedUiSession = null
+  sharedUiWorkspace = null
+  sharedUiLayout = null
+  sharedUiResponsive = null
+  sharedConversation = null
+  // contextMenus / resources 的选项在首次创建时定下来（它们是单例，跨插件共享）。
+  sharedContextMenus = null
+  sharedResources = null
+}
 
 /** 宿主能力卖给 remote 层：`{ 'resumeButton/resume': async ([sessionId]) => … }`。 */
 export function installDshRemoteHandlers(table: DshRemoteHandlerTable): void {
@@ -183,6 +244,14 @@ export function resetDshClientRuntime(): void {
   sharedUiConversation = null
   sharedInputTriggers = null
   sharedConfigForms = null
+  sharedResources = null
+  sharedContextMenus = null
+  sharedUiSession = null
+  sharedUiWorkspace = null
+  sharedUiLayout = null
+  sharedUiResponsive = null
+  sharedConversation = null
+  hostServiceInputs = {}
   remoteHandlers = {}
 }
 
@@ -258,7 +327,11 @@ export function sharedDshSidebarRightTabsFace(): Record<string, unknown> {
     const service = sharedDshSidebarRight()
     sidebarRightTabsFace = {
       register: (spec: DshSidebarRightTabSpec) => service.register(spec),
-      listTabs: () => service.listTabs()
+      listTabs: () => service.listTabs(),
+      // T-626-85：上游 rc4 插件实际调用这三个成员（get 5 / candidates 1 / subscribe 1）。
+      get: (kind: string) => service.get(kind),
+      candidates: (address: string) => service.candidates(address),
+      subscribe: (listener: () => void) => service.subscribe(listener)
     }
   }
   return sidebarRightTabsFace
@@ -270,10 +343,34 @@ export function sharedDshSidebarRightFace(): Record<string, unknown> {
     sidebarRightFace = {
       isExpanded: () => service.isExpanded(),
       active: () => service.active(),
-      openTab: (kind: string) => service.openTab(kind),
+      openTab: (kind: string, options?: Parameters<typeof service.openTab>[1]) => service.openTab(kind, options),
+      openResource: (address: string, options?: Parameters<typeof service.openResource>[1]) =>
+        service.openResource(address, options),
+      activeResource: () => service.activeResource(),
+      resourceForKind: (kind: string) => service.resourceForKind(kind),
       closeTab: (kind: string) => service.closeTab(kind),
       toggleExpanded: () => service.toggleExpanded(),
-      subscribe: (listener: () => void) => service.subscribe(listener)
+      subscribe: (listener: () => void) => service.subscribe(listener),
+      // T-626-86：会话作用域成员（形状对齐上游 `SidebarRightService`，账在 dsh-sidebar-right-session-api.ts）。
+      mounted: service.mounted,
+      openTabs: service.openTabs,
+      tabDomain: service.tabDomain,
+      tabsIn: (sessionId: string) => service.tabsIn(sessionId),
+      openTabIn: (sessionId: string, kind: string, options?: Parameters<typeof service.openTabIn>[2]) =>
+        service.openTabIn(sessionId, kind, options),
+      openResourceIn: (
+        sessionId: string,
+        address: string,
+        options?: Parameters<typeof service.openResourceIn>[2]
+      ) => service.openResourceIn(sessionId, address, options),
+      openContent: (kind: string, content: Record<string, unknown>, options?: Parameters<typeof service.openContent>[2]) =>
+        service.openContent(kind, content, options),
+      closeIn: (sessionId: string, tabId: string) => service.closeIn(sessionId, tabId),
+      commandTarget: (element?: Element | null) => service.commandTarget(element),
+      openTabFromTarget: (kind: string, target: Parameters<typeof service.openTabFromTarget>[1]) =>
+        service.openTabFromTarget(kind, target),
+      registerCloseHandler: (kind: string, handler: Parameters<typeof service.registerCloseHandler>[1]) =>
+        service.registerCloseHandler(kind, handler)
     }
   }
   return sidebarRightFace
@@ -322,7 +419,38 @@ export function sharedDshServices(): Record<string, unknown> {
     sidebarRight: sharedDshSidebarRightFace(),
     // T-478：全局键位注册表（真监听在 `installDshShortcutListener`）。
     shortcuts: sharedDshShortcuts(),
-    ...(sessions === null ? {} : { sessions })
+    ...(sessions === null ? {} : { sessions }),
+    // T-626-103：资源协议注册表（不需要宿主输入，永远在）。
+    resources: (sharedResources ??= createDshResources()),
+    // T-626-106：`useMediaQuery` / `useMobile`（不需要宿主输入）。
+    uiResponsive: (sharedUiResponsive ??= createDshUiResponsive(hostServiceInputs.uiResponsive)),
+    // T-626-105：菜单贡献注册表（需要宿主 notify 才有反馈；没有就 console）。
+    contextMenus: (sharedContextMenus ??= createDshContextMenus(hostServiceInputs.contextMenus)),
+    // T-626-101：`useSessions` / `useSession`（跑在 `sessions` 同一份快照上）。
+    ...(sessions !== null && hostServiceInputs.uiSession !== undefined
+      ? {
+          uiSession: (sharedUiSession ??= createDshUiSession({
+            ...hostServiceInputs.uiSession,
+            list: sessions.list
+          }))
+        }
+      : {}),
+    // T-626-102：会话导航。
+    ...(hostServiceInputs.uiWorkspace !== undefined
+      ? { uiWorkspace: (sharedUiWorkspace ??= createDshUiWorkspace(hostServiceInputs.uiWorkspace)) }
+      : {}),
+    // T-626-104：面板/侧栏/右栏。
+    ...(hostServiceInputs.layout !== undefined
+      ? { layout: (sharedUiLayout ??= createDshUiLayout(hostServiceInputs.layout)) }
+      : {}),
+    // T-626-107：发送 / 取消 / 加载更早（不是上面的 `uiConversation` 会说话 stub）。
+    ...(hostServiceInputs.conversation !== undefined
+      ? {
+          conversation: (sharedConversation ??= createDshUiConversationService(
+            hostServiceInputs.conversation
+          ))
+        }
+      : {})
   }
 }
 

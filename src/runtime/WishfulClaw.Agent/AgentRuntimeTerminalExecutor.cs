@@ -19,9 +19,10 @@ namespace WishfulClaw.Agent;
 /// Terminal tool executor: start / read / stop a long-lived process in the user's bottom terminal dock.
 ///
 /// Routed through the Main process as a reverse-request (terminal:start / read / stop) rather than
-/// spawned here, because the point of the tool is a process the user can see and touch: Main owns the
-/// node-pty sessions behind the dock, so the agent's process lands in the same list as the user's own
-/// terminals — same buffer, same tab, same kill path.
+/// spawned here, because the point of the tool is a process the user can see and touch: the shell
+/// forwards it to the worker's C# ConPTY sessions behind the dock (T-632 removed the old Node
+/// backend), so the agent's process lands in the same list as the user's own terminals — same buffer,
+/// same tab, same kill path.
 ///
 /// Unlike <see cref="AgentRuntimeSshToolExecutor"/> this is always local. A remote PTY would be a
 /// second, invisible session type; SSH projects keep their own terminal story untouched.
@@ -74,7 +75,9 @@ public static class AgentRuntimeTerminalExecutor
             "get" => await GetAsync(call, context, cancellationToken),
             // T-587：把底部面板抬起来（用户说「我想看看」时）。不碰进程、不新建 tab。
             "show" => await ShowAsync(call, runParameters, context, cancellationToken),
-            _ => (EncodeError("Missing or invalid 'action'. Use 'write', 'read', 'stop', 'list', 'get', or 'show'."), true)
+            // T-656：一次性登记终端结束回执，立即返回，不阻塞本轮。
+            "watch" => await WatchAsync(call, runParameters, context, cancellationToken),
+            _ => (EncodeError("Missing or invalid 'action'. Use 'write', 'read', 'stop', 'list', 'get', 'show', or 'watch'."), true)
         };
     }
 
@@ -485,6 +488,96 @@ public static class AgentRuntimeTerminalExecutor
     }
 
     /// <summary>
+    /// `watch`：给一个终端登记一次性结束回执（T-656）。立即返回，不等待任务结束。
+    /// </summary>
+    private static async Task<(string Output, bool IsError)> WatchAsync(
+        AgentRuntimeNativeToolCall call,
+        JsonElement runParameters,
+        IWorkerRequestContext context,
+        CancellationToken cancellationToken)
+    {
+        var input = call.Input;
+        var terminalId = JsonHelpers.GetString(input, "terminalId")?.Trim();
+        if (string.IsNullOrWhiteSpace(terminalId))
+        {
+            return (EncodeError("Missing 'terminalId' field — it is required when action is 'watch'."), true);
+        }
+
+        var until = JsonHelpers.GetString(input, "until")?.Trim().ToLowerInvariant();
+        if (until is not ("exit" or "idle"))
+        {
+            return (EncodeError("Missing or invalid 'until' field — use 'exit' or 'idle' when action is 'watch'."), true);
+        }
+
+        int? idleMs = null;
+        if (input.ValueKind == JsonValueKind.Object
+            && input.TryGetProperty("idleMs", out var idleElement)
+            && idleElement.ValueKind != JsonValueKind.Null)
+        {
+            if (idleElement.ValueKind != JsonValueKind.Number || !idleElement.TryGetInt32(out var parsed))
+            {
+                return (EncodeError("'idleMs' must be an integer."), true);
+            }
+
+            if (until == "idle"
+                && parsed is < TerminalWatchLimits.MinIdleMs or > TerminalWatchLimits.MaxIdleMs)
+            {
+                return (EncodeError(
+                    $"'idleMs' must be between {TerminalWatchLimits.MinIdleMs} and {TerminalWatchLimits.MaxIdleMs}."), true);
+            }
+
+            idleMs = parsed;
+        }
+
+        var sessionId = JsonHelpers.GetString(runParameters, "sessionId")?.Trim();
+        var request = CreateJsonObject(writer =>
+        {
+            writer.WriteString("terminalId", terminalId);
+            if (!string.IsNullOrWhiteSpace(sessionId))
+                writer.WriteString("sessionId", sessionId);
+            writer.WriteString("until", until);
+            if (idleMs.HasValue)
+                writer.WriteNumber("idleMs", idleMs.Value);
+        });
+
+        JsonElement response;
+        try
+        {
+            response = await AgentRuntimeReverseRequests.RequestAsync(
+                context, "terminal:watch", request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            WorkerLog.Warn($"agent terminal watch failed: {ex.GetType().Name}: {ex.Message}");
+            return (EncodeError($"Failed to watch terminal: {ex.Message}"), true);
+        }
+
+        if (!JsonHelpers.GetBool(response, "success", false))
+        {
+            return (EncodeError(JsonHelpers.GetString(response, "error") ?? "Failed to watch terminal."), true);
+        }
+
+        var replaced = JsonHelpers.GetBool(response, "replaced", false);
+        var effectiveIdleMs = JsonHelpers.GetIntNullable(response, "idleMs");
+        WorkerLog.Debug($"agent terminal watch registered terminal={MaskId(terminalId)} until={until} replaced={replaced}");
+
+        var output = EncodeJsonObject(writer =>
+        {
+            writer.WriteBoolean("watching", true);
+            writer.WriteString("terminalId", terminalId);
+            writer.WriteString("until", until);
+            if (effectiveIdleMs.HasValue)
+                writer.WriteNumber("idleMs", effectiveIdleMs.Value);
+            writer.WriteBoolean("replaced", replaced);
+            writer.WriteString(
+                "note",
+                "Watching in the background. End this turn normally; a terminal task receipt will wake this session when the watch condition fires.");
+        });
+
+        return (output, false);
+    }
+
+    /// <summary>
     /// `show`：把底部终端面板显示出来（T-587）。**只显示，不新建、不改状态**。
     /// </summary>
     /// <remarks>
@@ -572,30 +665,6 @@ public static class AgentRuntimeTerminalExecutor
                 writer.WriteString("note", note);
             }
         });
-    }
-
-    /// <summary>
-    /// Reads a tri-state boolean. JsonHelpers.GetBool needs a fallback and therefore cannot express
-    /// "the field was absent".
-    /// </summary>
-    /// <remarks>
-    /// T-584（2026-12-04）：唯一的使用者（`commandRunning`）已退役，这个方法暂时没有调用点。
-    /// 留着是因为 `commandExitCode` 这类「可选数值」将来还会需要同形状的读取器
-    /// —— 到那时再重写一遍才是浪费。若下一个迭代仍无人用，直接删。
-    /// </remarks>
-    private static bool? ReadNullableBool(JsonElement element, string name)
-    {
-        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out var value))
-        {
-            return null;
-        }
-
-        return value.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => null
-        };
     }
 
     private static async Task<(string Output, bool IsError)> StopAsync(

@@ -47,7 +47,7 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
 }
 
 /** Tools whose `command` input is subject to the bash allow/deny rules. */
-export const COMMAND_RULE_TOOL_NAMES = ['Bash', 'Shell', 'Monitor', 'PowerShell'] as const
+export const COMMAND_RULE_TOOL_NAMES = ['Bash'] as const
 
 const MAX_PATTERN_LENGTH = 1000
 

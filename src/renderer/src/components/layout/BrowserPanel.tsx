@@ -32,6 +32,8 @@ import {
 import { resolveBrowserDeviceViewport } from '@shared/browser-device-presets'
 import { BrowserToolbar } from './browser-toolbar'
 import { useBrowserDeviceEmulation } from './use-browser-device-emulation'
+import { useBrowserDeviceBackdrop } from './use-browser-device-backdrop'
+import { BrowserDeviceBackdropSkeleton } from './browser-device-backdrop-skeleton'
 
 export function BrowserPanel({
   sessionId = null,
@@ -73,9 +75,11 @@ export function BrowserPanel({
   )
   const webviewRef = useRef<WebviewElement | null>(null)
   const initialBrowserUserDataReuseEnabledRef = useRef(browserUserDataReuseEnabled)
+  // T-666：设备下拉面板打开期间给原生子 WebView 让位（骨架占位遮罩，见 hook 头注释）。
+  const deviceBackdrop = useBrowserDeviceBackdrop()
 
   // 设备仿真：切换设备时改 UA → 补视口 → 重载；dom-ready 时只补视口（不重载）。
-  const { syncOnReady, reapply } = useBrowserDeviceEmulation({
+  const { syncOnReady, reapply, switching } = useBrowserDeviceEmulation({
     webviewRef,
     mode: deviceMode,
     customViewport,
@@ -481,6 +485,8 @@ export function BrowserPanel({
         onClearCache={() => void handleClearCache()}
         deviceMode={deviceMode}
         customViewport={customViewport}
+        devicePanelOpen={deviceBackdrop.open}
+        onDevicePanelOpenChange={deviceBackdrop.setOpen}
         onDeviceChange={(next) => {
           setBrowserDevice(next, sessionId, projectId)
           // 重复点同一设备：store 值没变 ⇒ hook 的 effect 不会触发，必须显式重放，
@@ -504,6 +510,12 @@ export function BrowserPanel({
 
       {/* Content */}
       <div className="relative min-h-0 flex-1">
+        {/* T-666：设备下拉面板打开时铺骨架占位遮罩 —— 盖住 pane 中心点，
+            shim 的 `elementFromPoint` 判据就会把原生子 WebView 藏起来（见 hook 头注释）。
+            切换设备重载期间也铺同一张遮罩：旧页面不等慢慢换完，直接让位给骨架。 */}
+        {(deviceBackdrop.open || switching) && (
+          <BrowserDeviceBackdropSkeleton />
+        )}
         {committedUrl && (
           /* 必须常开：Chromium 的 PDF 查看器是插件式实现，plugins 关掉时 file:// 的 .pdf
              会被导航成一张空白页（无 embed、无标题），预览 PDF 就等于失败。

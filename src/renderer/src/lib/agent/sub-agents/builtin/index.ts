@@ -55,6 +55,3 @@ export async function refreshSubAgentTools(): Promise<void> {
   toolRegistry.register(createTaskTool(getProviderConfig))
 }
 
-export async function registerSubAgents(): Promise<void> {
-  await refreshSubAgentTools()
-}

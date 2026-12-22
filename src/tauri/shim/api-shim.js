@@ -29,8 +29,20 @@
     return
   }
 
+  /**
+   * T-687：带上一份本帧 origin 作为 IPC 请求头。
+   *
+   * Tauri 的 custom protocol 路径由浏览器强制带 Origin；但一次 fetch 失败会永久切到
+   * postMessage 回退，而回退只把 `options.headers` 交给 Rust、没有浏览器 Origin。
+   * T-670 的来源校验会因此拒掉整窗所有 IPC（插件市场报 rejected IPC）。这里显式补头，
+   * 让回退路径也能通过校验；沙箱 iframe 的 origin 是 `null`，不带，仍由 T-670 拒掉。
+   */
+  const ipcOptions = () => {
+    const origin = window.location.origin
+    return origin && origin !== 'null' ? { headers: { origin } } : undefined
+  }
   const core = {
-    invoke: (cmd, args) => internals.invoke(cmd, args)
+    invoke: (cmd, args) => internals.invoke(cmd, args, ipcOptions())
   }
 
   /** 复刻 `@tauri-apps/api/event` 的 listen —— 走 event 插件协议。 */
@@ -250,7 +262,6 @@
    * 这里只收渲染端真的会订阅的那批，其余不列也能工作（只是不加后缀）。
    */
   const MESSAGEPACK_EVENT_NAMES = new Set([
-    'session-runtime:sync',
     'session-control:sync',
     'agent-runtime:sync',
     'window:maximized',
@@ -268,6 +279,8 @@
     'terminal:exit',
     // T-587
     'terminal:show',
+    // T-656
+    'terminal:task-end',
     'ssh:output',
     'ssh:exec-output',
     'cron:run-started',
@@ -361,6 +374,8 @@
   const api = {
     // 渲染层 lib/project-data-dir.ts 同步读这个值决定项目目录（S-223）
     projectDirName: PROJECT_DIR_NAME,
+    // T-683：渲染层判 dev 用（settings-store 出厂日志等级），替代恒 false 的 import.meta.env.DEV
+    isDev: IS_DEV,
 
     ping: () => call('worker/ping', {}),
 

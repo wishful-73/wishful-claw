@@ -20,7 +20,6 @@ export interface TailToolExecutionState {
   trailingToolResultMessageCount: number
 }
 
-const messageLookupCache = new WeakMap<UnifiedMessage[], Map<string, UnifiedMessage>>()
 const transcriptStaticAnalysisCache = new WeakMap<UnifiedMessage[], TranscriptStaticAnalysis>()
 export const HIDDEN_MESSAGE_LIST_TOOL_NAMES = new Set([
   'TodoTaskCreate',
@@ -283,57 +282,6 @@ export function buildRenderableMessageMetaFromAnalysis(
     isLastAssistantMessage:
       messageId === analysis.lastAssistantMessageId || messageId === streamingMessageId
   }))
-}
-
-export function getToolResultsLookup(
-  messages: UnifiedMessage[]
-): Map<string, Map<string, { content: ToolResultContent; isError?: boolean }>> {
-  const next = new Map<string, Map<string, { content: ToolResultContent; isError?: boolean }>>()
-  let currentAssistantMessageId: string | null = null
-
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      currentAssistantMessageId = message.id
-      continue
-    }
-
-    if (isToolResultOnlyUserMessage(message) && currentAssistantMessageId) {
-      let results = next.get(currentAssistantMessageId)
-      if (!results) {
-        results = new Map()
-        next.set(currentAssistantMessageId, results)
-      }
-      collectToolResults(message.content as ContentBlock[], results)
-      continue
-    }
-
-    if (isTransparentSystemMessage(message)) {
-      continue
-    }
-
-    currentAssistantMessageId = null
-  }
-
-  return next
-}
-
-export function getMessageLookup(messages: UnifiedMessage[]): Map<string, UnifiedMessage> {
-  const cached = messageLookupCache.get(messages)
-  if (cached) return cached
-
-  const next = new Map<string, UnifiedMessage>()
-  for (const message of messages) {
-    next.set(message.id, message)
-  }
-
-  messageLookupCache.set(messages, next)
-  return next
-}
-
-export function getTailToolExecutionState(
-  messages: UnifiedMessage[]
-): TailToolExecutionState | null {
-  return buildTailToolExecutionState(messages)
 }
 
 export function buildRenderableMessageMeta(

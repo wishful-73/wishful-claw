@@ -88,9 +88,11 @@ export function registerProcessBlockTests(test: Register): void {
       ),
       'utf8'
     )
+    // T-681 起「切分前片段」不止 `before`：立即插入切出来的 `insert-before` 同属已跑完段，
+    // 判据收口到 `isPrecedingFragmentPosition()`；两种写法都认，只锁「不是按字面量单判 before 之外」的语义。
     assert.match(
       source,
-      /const isBlockActive = blockActive \?\? \(!!isStreaming && fragmentPosition !== 'before'\)/,
+      /const isBlockActive = blockActive \?\? \(!!isStreaming && (?:fragmentPosition !== 'before'|!isPrecedingFragmentPosition\(fragmentPosition\))\)/,
       '必须把「这一块是否活跃」单独算出来'
     )
     assert.match(
@@ -173,7 +175,7 @@ export function registerProcessBlockTests(test: Register): void {
     )
     assert.match(
       source,
-      /const blockActive = !!isStreaming && fragmentPosition !== 'before'/,
+      /const blockActive = !!isStreaming && (?:fragmentPosition !== 'before'|!isPrecedingFragmentPosition\(fragmentPosition\))/,
       '块级活跃必须在 AssistantMessage 算一次'
     )
     assert.match(source, /blockActive=\{blockActive\}/, 'ContentRenderer 与 ActionBar 都要收到这一份')

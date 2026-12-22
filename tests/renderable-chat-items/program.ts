@@ -17,15 +17,31 @@ import {
   testNoLiveState,
   testLiveStateWithDraft,
   testLiveStateAppendedAfterArtifact,
-  testLiveStateInlinesAfterAssistant,
+  testLiveStateWithAnchorKeepsAssistantWhole,
+  testManualCompressionCompletionStaysAtTail,
+  testFailedCompressionLeavesPlainMessages,
+  testCompletedArtifactPlusLiveStateFallsBackToTail,
   testLiveDraftAppendsCoalesce,
   testInvertedTimestampPairStillRenders
 } from './live-state-tests'
 import {
   testAnchorSplitKeepsToolResultPair,
   testAnchorFallsBackWhenToolUseGone,
-  testLiveAnchorInlinesLikeCompletedDivider
+  testLiveAnchorKeepsMessageWholeUntilComplete,
+  testCompletedAnchorSplitsAfterLiveStops
 } from './anchor-tests'
+import {
+  testPendingInsertStaysPlainUntilSettled,
+  testInsertedRunCutContract,
+  testSettledInsertSplitsAssistantAtCut,
+  testSettledInsertBeforePendingToolUseKeepsToolPair,
+  testSettledInsertAtBlockZeroProducesNoEmptyFragment,
+  testMultipleInsertsSplitInOrder,
+  testInsertDuringStringStreamKeepsLaterCharsBelow,
+  testSettledInsertMissingTargetStaysPlain,
+  testInsertCutCoexistsWithCompressionCut,
+  testTwoInsertsAtSameCutPointStayInOrder
+} from './insert-tests'
 
 const tests: Array<[string, () => void | Promise<void>]> = [
   ['no artifacts', testNoArtifacts],
@@ -39,13 +55,27 @@ const tests: Array<[string, () => void | Promise<void>]> = [
   ['multiple artifacts and reload stability', testMultipleArtifactsAndReloadStability],
   ['no live state renders no live item', testNoLiveState],
   ['live state with draft produces live item', testLiveStateWithDraft],
-  ['live state appends after artifact pair', testLiveStateInlinesAfterAssistant],
-  ['live state coexists with completed artifact pair', testLiveStateAppendedAfterArtifact],
+  ['live state with display anchor keeps assistant whole', testLiveStateWithAnchorKeepsAssistantWhole],
+  ['live state appends after artifact pair', testLiveStateAppendedAfterArtifact],
+  ['manual compression live and completion stay at tail', testManualCompressionCompletionStaysAtTail],
+  ['failed compression leaves plain messages', testFailedCompressionLeavesPlainMessages],
+  ['completed artifact plus live state only appends tail card', testCompletedArtifactPlusLiveStateFallsBackToTail],
   ['anchor split keeps tool_use with its inline result', testAnchorSplitKeepsToolResultPair],
   ['anchor falls back to block count when tool use is gone', testAnchorFallsBackWhenToolUseGone],
-  ['live anchor inlines like completed divider', testLiveAnchorInlinesLikeCompletedDivider],
+  ['live anchor keeps message whole until compression completes', testLiveAnchorKeepsMessageWholeUntilComplete],
+  ['completed anchor splits after live stops', testCompletedAnchorSplitsAfterLiveStops],
   ['live draft chunks coalesce into one notification', testLiveDraftAppendsCoalesce],
-  ['inverted timestamp pair still renders', testInvertedTimestampPairStillRenders]
+  ['inverted timestamp pair still renders', testInvertedTimestampPairStillRenders],
+  ['pending inserted message stays plain until settled', testPendingInsertStaysPlainUntilSettled],
+  ['inserted run cut contract', testInsertedRunCutContract],
+  ['settled insert splits assistant at cut', testSettledInsertSplitsAssistantAtCut],
+  ['settled insert before pending tool keeps tool pair', testSettledInsertBeforePendingToolUseKeepsToolPair],
+  ['insert at block zero avoids empty fragment', testSettledInsertAtBlockZeroProducesNoEmptyFragment],
+  ['multiple inserts split assistant in order', testMultipleInsertsSplitInOrder],
+  ['insert during string stream keeps later chars below', testInsertDuringStringStreamKeepsLaterCharsBelow],
+  ['settled insert missing target stays plain', testSettledInsertMissingTargetStaysPlain],
+  ['insert cut coexists with compression cut', testInsertCutCoexistsWithCompressionCut],
+  ['two inserts at same cut point stay in order', testTwoInsertsAtSameCutPointStayInOrder]
 ]
 
 async function main(): Promise<void> {

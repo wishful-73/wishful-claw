@@ -17,8 +17,11 @@
  * 没变，只是「开着」现在指的是弹窗开着。
  */
 
+import { useState } from 'react'
+import { MoreHorizontal } from 'lucide-react'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@renderer/components/ui/dropdown-menu'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { resolveList } from '@renderer/lib/slots/registry'
 import { crashedSeats } from '@renderer/lib/slots/dsh-slot-names'
 import { orderPluginSidebarEntries } from '@renderer/lib/extensions/sidebar-order'
@@ -27,8 +30,13 @@ import { cn } from '@renderer/lib/utils'
 
 export function SidebarPluginItems(): React.JSX.Element | null {
   const entries = useSlotEntries('sidebar.item')
+  // T-626-58：面板列表 More 菜单里的行动项（仅列表有注册时显示 More）。
+  const actionEntries = useSlotEntries('sidebar.panellist.actions')
+  // T-626-59：面板行尾部内联内容（按 `entry.panelId === 面板 key` 过滤）。
+  const trailingEntries = useSlotEntries('sidebar.panellist.trailing')
   const activeKey = useMainPanelStore((s) => s.activeKey)
   const toggle = useMainPanelStore((s) => s.toggle)
+  const [actionsOpen, setActionsOpen] = useState(false)
   if (entries.length === 0) return null
 
   return (
@@ -43,6 +51,8 @@ export function SidebarPluginItems(): React.JSX.Element | null {
         const active = activeKey === key
         // 标题由插件给（`label` / `title`），没给就用 id —— 不猜它的界面语言。
         const label = entry.title ?? entry.pluginId
+        // T-626-59：尾部内联内容按面板 id 配对（`slot-seat.ts` 把 dsh 注册的 `id` 存进 `panelId`）。
+        const trailing = trailingEntries.filter((item) => item.panelId === key)
         return (
           <ErrorBoundary
             key={entry.id}
@@ -56,9 +66,7 @@ export function SidebarPluginItems(): React.JSX.Element | null {
                 reason: `[sidebar.item icon] ${error.message}`
               })
             }}
-            fallback={() => (
-              <div className="truncate px-2 py-1 text-xs text-destructive">插件 {entry.pluginId} 崩了</div>
-            )}
+            fallback={() => null}
           >
             <button
               type="button"
@@ -75,10 +83,42 @@ export function SidebarPluginItems(): React.JSX.Element | null {
                 <Icon />
               </span>
               <span className="truncate">{label}</span>
+              {trailing.length > 0 && (
+                <span className="ml-auto flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground/70">
+                  {trailing.map((item) => (
+                    <SlotOutlet
+                      key={item.id}
+                      name="sidebar.panellist.trailing"
+                      only={item.id}
+                      props={{ panelId: key }}
+                    />
+                  ))}
+                </span>
+              )}
             </button>
           </ErrorBoundary>
         )
       })}
+      {/* T-626-58：`sidebar.panellist.actions` —— 空列表不渲染 More 触发器，不改现有面板按钮。 */}
+      {actionEntries.length > 0 && (
+        <DropdownMenu modal={false} open={actionsOpen} onOpenChange={setActionsOpen}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              title="More"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              <span className="flex size-4 shrink-0 items-center justify-center">
+                <MoreHorizontal className="size-4" />
+              </span>
+              <span className="truncate">More</span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" align="start" className="w-44">
+            <SlotOutlet name="sidebar.panellist.actions" />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </>
   )
 }

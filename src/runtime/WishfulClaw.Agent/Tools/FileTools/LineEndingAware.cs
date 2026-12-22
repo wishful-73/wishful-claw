@@ -63,39 +63,6 @@ public static class LineEndingAware
     }
 
     /// <summary>
-    /// 全文行尾是否一致。混合行尾文件用折叠映射照样安全，这个只用于日志 / 报错说明 ——
-    /// **不参与任何替换决策**（参与决策会让「混合」变成了第三种行为，更难推理）。
-    /// </summary>
-    public static bool IsUniform(string text)
-    {
-        var seenCrLf = false;
-        var seenLoneLf = false;
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (text[i] != '\n')
-            {
-                continue;
-            }
-
-            if (i > 0 && text[i - 1] == '\r')
-            {
-                seenCrLf = true;
-            }
-            else
-            {
-                seenLoneLf = true;
-            }
-
-            if (seenCrLf && seenLoneLf)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>
     /// 折叠视图：把 `\r\n` 与独行 `\r` 都变成单个 `\n`。
     ///
     /// 返回的 <paramref name="foldToRaw"/> 长度是 <c>折叠后长度 + 1</c>，

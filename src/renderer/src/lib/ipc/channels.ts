@@ -43,10 +43,8 @@ export const IPC = {
   FS_DIR_CHANGED: 'fs:dir-changed',
   FS_READ_FILE_BINARY: 'fs:read-file-binary',
   FS_WRITE_FILE_BINARY: 'fs:write-file-binary',
-  FS_IMPORT_PROFILE_AVATAR: 'fs:import-profile-avatar',
 
   // Shell
-  SHELL_EXEC: 'shell:exec',
   SHELL_ABORT: 'shell:abort',
   SHELL_STARTED: 'shell:started',
   SHELL_OUTPUT: 'shell:output',
@@ -83,10 +81,8 @@ export const IPC = {
   SANDBOX_CLEAR_ELEVATION: 'sandbox:clear-elevation',
 
   // Process Management
-  PROCESS_SPAWN: 'process:spawn',
   PROCESS_KILL: 'process:kill',
   PROCESS_WRITE: 'process:write',
-  PROCESS_STATUS: 'process:status',
   PROCESS_LIST: 'process:list',
   PROCESS_OUTPUT: 'process:output',
 
@@ -134,26 +130,9 @@ export const IPC = {
   PLUGIN_ASSET_PROGRESS: 'plugin-asset:progress',
   DIAGNOSTICS_MEMORY: 'diagnostics:memory',
 
-  // SOUL Market
-  SOULS_BUILTIN_LIST: 'souls:builtin-list',
-  SOULS_MARKET_LIST: 'souls:market-list',
-  SOULS_CATEGORIES: 'souls:categories',
-  SOULS_DOWNLOAD_REMOTE: 'souls:download-remote',
-  SOULS_GET_TARGET_PATHS: 'souls:get-target-paths',
-  SOULS_INSTALL: 'souls:install',
-
-  // Migration
-  MIGRATION_PREVIEW: 'migration:preview',
-  MIGRATION_APPLY: 'migration:apply',
-
   // Sync
-  SYNC_CONFIG_GET: 'sync:config:get',
-  SYNC_CONFIG_SET: 'sync:config:set',
-  SYNC_PROVIDERS_LIST: 'sync:providers:list',
-  SYNC_CONNECTION_TEST: 'sync:connection:test',
   SYNC_STATUS: 'sync:status',
   SYNC_RUN: 'sync:run',
-  SYNC_CONFLICTS_RESOLVE: 'sync:conflicts:resolve',
   SYNC_STATUS_CHANGED: 'sync:status-changed',
   SYNC_RUN_PROGRESS: 'sync:run-progress',
   SYNC_CONFLICT_FOUND: 'sync:conflict-found',
@@ -326,34 +305,16 @@ export const IPC = {
 
   // Prompts
   PROMPTS_LIST: 'prompts:list',
-  PROMPTS_LOAD: 'prompts:load',
-
-  // Agents
-  AGENTS_MANAGE_LIST: 'agents:manage-list',
-  AGENTS_MANAGE_READ: 'agents:manage-read',
-  AGENTS_MANAGE_SAVE: 'agents:manage-save',
-
-  // Commands
-  COMMANDS_LIST: 'commands:list',
-  COMMANDS_LOAD: 'commands:load',
-  COMMANDS_MANAGE_LIST: 'commands:manage-list',
-  COMMANDS_MANAGE_READ: 'commands:manage-read',
-  COMMANDS_MANAGE_CREATE: 'commands:manage-create',
-  COMMANDS_MANAGE_SAVE: 'commands:manage-save',
 
   // Clipboard
   CLIPBOARD_WRITE_IMAGE: 'clipboard:write-image',
-  WINDOW_CAPTURE_REGION: 'window:capture-region',
   SSH_WINDOW_OPEN: 'ssh-window:open',
   SESSION_WINDOW_OPEN: 'session-window:open',
-  SESSION_WINDOW_FOCUS_IF_OPEN: 'session-window:focus-if-open',
-  SESSION_RUNTIME_SYNC: 'session-runtime:sync',
   SESSION_CONTROL_SYNC: 'session-control:sync',
   AGENT_RUNTIME_SYNC: 'agent-runtime:sync',
 
   // Images
   IMAGE_PERSIST_GENERATED: 'image:persist-generated',
-  IMAGE_CREATE_GIF_FROM_GRID: 'image:create-gif-from-grid',
 
   // Video
   SEEDANCE_VIDEO_START: 'seedance-video:start',

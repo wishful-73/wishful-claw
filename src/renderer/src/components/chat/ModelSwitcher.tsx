@@ -7,7 +7,8 @@ import {
   Check,
   Search,
   Globe2,
-  ChevronDown
+  ChevronDown,
+  ChevronLeft
 } from 'lucide-react'
 import { isProviderAvailableForModelSelection, useProviderStore } from '@renderer/stores/provider-store'
 import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
@@ -19,6 +20,7 @@ import { useChannelStore } from '@renderer/stores/channel-store'
 import { useQuotaStore } from '@renderer/stores/quota-store'
 
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
 
@@ -34,6 +36,8 @@ import { AutoFallbackChain } from './ModelSwitcher/AutoFallbackChain'
 import { ModelCapabilityTags, ModelHoverDetails } from './ModelSwitcher/model-info'
 import { ModelSettingsPopover } from './ModelSwitcher/ModelSettingsPopover'
 import { CodexQuotaIndicator, CopilotQuotaIndicator } from './ModelSwitcher/QuotaIndicators'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { resolveKeyed } from '@renderer/lib/slots/registry'
 
 /**
  * Sentinel used in `selectedProviderId` for the `auto` row. Its right-hand panel holds
@@ -41,6 +45,9 @@ import { CodexQuotaIndicator, CopilotQuotaIndicator } from './ModelSwitcher/Quot
  * the same piece of state, the two can never be open at once.
  */
 const AUTO_CHAIN_KEY = '__auto_fallback_chain__'
+
+/** T-626-80：`openPane({ key, title })` 的目标（keyed 座 `conversation.input.model.pane`）。 */
+type ModelMenuPaneRef = { key: string; title: string }
 
 export function ModelSwitcher({
   modelRoute = 'main',
@@ -61,7 +68,10 @@ export function ModelSwitcher({
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null)
+  // T-626-80：插件二级面板（keyed 座 `conversation.input.model.pane`）；null = 根菜单。
+  const [modelPane, setModelPane] = useState<ModelMenuPaneRef | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const autoModelRef = useRef<HTMLButtonElement>(null)
   const activeModelRef = useRef<HTMLButtonElement>(null)
@@ -216,8 +226,38 @@ export function ModelSwitcher({
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen)
     setSelectedProviderId(null)
+    setModelPane(null)
     // T-498 刀 2c：插件可能刚装完/刚停用，打开选择器时重读一次目录。
     if (nextOpen) void refreshPluginProviders()
+  }, [])
+
+  // T-626-17：输入框模型菜单选项区（list）。无条目时不渲染。
+  const modelOptionEntries = useSlotEntries('conversation.input.model.options')
+  // T-626-80：输入框模型菜单的插件二级面板（keyed）。按 openPane 的 key 派发。
+  const modelPaneEntries = useSlotEntries('conversation.input.model.pane')
+  // T-626-78：输入框模型触发器前的 Team 图标（single）。无条目时回落内置图标。
+  const teamIconEntries = useSlotEntries('conversation.input.model.teamIcon')
+  const openModelPane = useCallback(
+    (pane: ModelMenuPaneRef) => {
+      if (!pane || typeof pane.key !== 'string' || pane.key.length === 0) return
+      // 空座（无插件注册该 key）不切到空白面板，保持根菜单。
+      if (resolveKeyed(modelPaneEntries, pane.key) === null) return
+      setModelPane({
+        key: pane.key,
+        title: typeof pane.title === 'string' && pane.title.length > 0 ? pane.title : pane.key
+      })
+    },
+    [modelPaneEntries]
+  )
+
+  const dismissModelMenu = useCallback(() => {
+    setOpen(false)
+    setModelPane(null)
+    triggerRef.current?.focus()
+  }, [])
+
+  const reportModelFailure = useCallback((message: string) => {
+    toast.error(message)
   }, [])
 
   useEffect(() => {
@@ -273,11 +313,14 @@ export function ModelSwitcher({
           <HoverCardTrigger asChild>
             <PopoverTrigger asChild>
               <button
+                ref={triggerRef}
                 className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-l-lg px-2 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
                 aria-label={triggerAriaLabel}
                 title={triggerAriaLabel}
               >
-                {isAutoModeActive ? (
+                {teamIconEntries.length > 0 ? (
+                  <SlotOutlet name="conversation.input.model.teamIcon" props={{ size: 16 }} />
+                ) : isAutoModeActive ? (
                   <AutoModelIcon size={17} className="shrink-0" />
                 ) : (
                   <ModelIcon
@@ -338,6 +381,37 @@ export function ModelSwitcher({
           align="start"
           sideOffset={8}
         >
+          {/* T-626-80：插件二级面板（keyed 座 `conversation.input.model.pane`）；
+              空座保持根菜单（openModelPane 已按 key 判断，这里兑底不渲染空白）。 */}
+          {modelPane && resolveKeyed(modelPaneEntries, modelPane.key) !== null ? (
+            <div className="p-1">
+              <div className="flex items-center gap-1 border-b px-2 py-1.5">
+                <button
+                  type="button"
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                  aria-label={t('topbar.back', { defaultValue: 'Back' })}
+                  onClick={() => setModelPane(null)}
+                >
+                  <ChevronLeft className="size-3.5" />
+                </button>
+                <span className="min-w-0 flex-1 truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60">
+                  {modelPane.title}
+                </span>
+              </div>
+              <div className="max-h-[328px] overflow-y-auto">
+                <SlotOutlet
+                  name="conversation.input.model.pane"
+                  entryKey={modelPane.key}
+                  props={{
+                    locked: false,
+                    dismiss: dismissModelMenu,
+                    reportFailure: reportModelFailure
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="flex items-center gap-2 border-b px-3 py-2">
             <Search className="size-3.5 text-muted-foreground/60 shrink-0" />
             <input
@@ -583,6 +657,20 @@ export function ModelSwitcher({
               )}
             </div>
           </div>
+          {activeSessionId && modelOptionEntries.length > 0 && (
+            <SlotOutlet
+              name="conversation.input.model.options"
+              props={{
+                sessionId: activeSessionId,
+                locked: false,
+                dismiss: dismissModelMenu,
+                reportFailure: reportModelFailure,
+                openPane: openModelPane
+              }}
+            />
+          )}
+            </>
+          )}
         </PopoverContent>
       </Popover>
 

@@ -10,11 +10,15 @@
  */
 
 import { useTranslation } from 'react-i18next'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import type { AIProvider } from '../../../../../shared/types/provider'
 
 export function ProviderPluginNotice({ provider }: { provider: AIProvider }): React.JSX.Element {
   const { t } = useTranslation(['settings', 'common'])
   const owner = provider.pluginOwner
+  // T-626-71：插件只读投影卡片同样按 serving adapter namespace 派发 keyed 座（无条目不渲染）。
+  const providerCardEntries = useSlotEntries('settings.models.provider-card')
+  const hasApiKey = provider.apiKey.trim().length > 0
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
       <div>
@@ -59,6 +63,17 @@ export function ProviderPluginNotice({ provider }: { provider: AIProvider }): Re
           </dd>
         </div>
       </dl>
+      {providerCardEntries.length > 0 && (
+        <SlotOutlet
+          name="settings.models.provider-card"
+          entryKey={provider.pluginProvider ?? provider.builtinId ?? provider.id}
+          props={{
+            provider,
+            configured: provider.requiresApiKey === false || hasApiKey,
+            keyConfigured: hasApiKey
+          }}
+        />
+      )}
     </div>
   )
 }

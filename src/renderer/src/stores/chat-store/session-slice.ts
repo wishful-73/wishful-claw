@@ -9,6 +9,7 @@ import type { TokenUsage } from '@renderer/lib/api/types'
 import { dbCreateSession, dbDeleteSession, dbUpdateSession, dbGetMessageCount, dbUpdateProject, dbListMessagesByTurns, dbGetSessionUsageStats, dbResetSessionUsageStats, dbUpsertMessage, dbClearMessages, dbLoadMessages } from './db-helpers'
 import type { SessionUsageStatsRow } from './db-helpers'
 import { removeSessionInputDraft } from '@renderer/lib/input-drafts'
+import { emitDshAgentDisposed } from '@renderer/lib/extensions/agent-events'
 import { normalizeSessionContext, resolveSessionProjectId } from '@renderer/lib/session-context'
 import { clampSessionCompressionThreshold } from '@renderer/lib/agent/context-compression-config'
 // S-276：轮次窗口收缩的纯函数实现（轮次只数真实用户消息，压缩摘要卡不吃名额）。
@@ -140,7 +141,6 @@ export interface SessionSlice {
    * messages.usage），然后重拉一次 baseline，因此重启后依然有效。
    */
   resetSessionUsageStats: (sessionId: string) => Promise<void>
-  applyBackgroundSnapshot?: (sessionId: string, snapshot: { patchedMessagesById: Record<string, unknown>; addedMessagesById: Record<string, unknown>; addedMessageIds: string[] }) => void
   togglePinSession: (sessionId: string) => void
   /** T-103：缺消息窗口时要先从库里取全量，因此改成异步。 */
   duplicateSession: (sessionId: string) => Promise<string | null>
@@ -339,6 +339,8 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
     })
     void dbDeleteSession(id)
     void window.api.workerRequest('agent/clear-session', { sessionId: id })
+    // T-496：会话没了 ⇒ dsh 的 agent 也 disposed（插件靠它收掉卡片 / 任务板行）。
+    emitDshAgentDisposed({ id })
     // Cascade: drop the deleted session's agent Todo rows (DB + memory cache).
     // Dynamic import avoids a chat-store → task-store → chat-store cycle.
     void import('@renderer/stores/task-store')
@@ -785,13 +787,10 @@ export const createSessionSlice: StateCreator<SessionSlice, [['zustand/immer', n
     set((state) => {
       const session = state.sessions.find((s) => s.id === sessionId)
       if (!session) return
-      // 插在正在流式输出的那条 assistant 之前：用户是在 agent 输出到一半时插的话，
-      // 追加到末尾会变成两条 user 连在一起。找不到流式消息（例如已 loop_end）就退回落末尾。
-      const streamingId = (state as unknown as { streamingMessages?: Record<string, string> })
-        .streamingMessages?.[sessionId]
-      const at = streamingId ? session.messages.findIndex((m) => m.id === streamingId) : -1
-      if (at >= 0) session.messages.splice(at, 0, msg)
-      else session.messages.push(msg)
+      // T-681：插入消息永远落数组末尾，与 DB 的 created_at 排序一致；显示位置由
+      // meta.insertedIntoRun 的切点在渲染层决定。旧版整条 splice 到流式 assistant
+      // 之前，刷新后会因为时间戳更晚而跳到整条之后，与线上位置对不上。
+      session.messages.push(msg)
       session.messageCount = session.messages.length
       session.messagesLoaded = true
       session.isRuntimeResident = true

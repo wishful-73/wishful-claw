@@ -114,3 +114,27 @@ export function getRenderedBlockPosition(content: ContentBlock[] | string): {
       : {})
   }
 }
+
+/**
+ * T-681：执行中「立即插入」落定时的切点 —— Worker 在下一个 iteration 起点（`iteration_start`）
+ * 才把注入的消息读进对话（`DrainQueuedMessages`），所以切点取「那一刻 assistant 已有的全部
+ * 内容」，天然落在完整块边界，不再按点击瞬间的字符位置劈开正在流式输出的正文。
+ *
+ * 末块若还是尚未内联结果的 `tool_use`（结果事件稍后才落进内容），往回让一格，避免把工具对拆开。
+ */
+export function getInsertedRunCut(content: ContentBlock[] | string): {
+  afterContentBlockCount: number
+  afterTextLength?: number
+} {
+  if (typeof content === 'string') {
+    return content.length > 0
+      ? { afterContentBlockCount: 1, afterTextLength: content.length }
+      : { afterContentBlockCount: 0 }
+  }
+  if (!Array.isArray(content) || content.length === 0) {
+    return { afterContentBlockCount: 0 }
+  }
+  const last = content[content.length - 1]
+  const afterContentBlockCount = last.type === 'tool_use' ? content.length - 1 : content.length
+  return { afterContentBlockCount }
+}

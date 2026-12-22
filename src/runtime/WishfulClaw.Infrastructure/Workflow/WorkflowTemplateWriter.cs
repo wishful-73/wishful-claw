@@ -6,12 +6,16 @@ using WishfulClaw.Infrastructure.Storage;
 namespace WishfulClaw.Infrastructure.Workflow;
 
 /// <summary>
-/// S-313：新建项目时把「开发工作流」规范与三套模板落到 <c>&lt;项目&gt;/{ProjectDirName}/workflow/</c>。
+/// S-313 / T-706：新建项目时把「开发工作流」规范、默认 <c>AGENTS.md</c> 与三套模板落到
+/// <c>&lt;项目&gt;/{ProjectDirName}/</c>。
+///
+/// T-706 起布局：<c>AGENTS.md</c> / <c>dev-workflow.md</c> 在项目数据目录顶层，<c>workflow/</c>
+/// 只放记录类（迭代计划、需求单）与 <c>templates/</c>。模板正文里的目录名一律写占位符
+/// <c>{{PROJECT_DIR}}</c>，写入时替换成 <see cref="WishfulClawDataDir.ProjectDirName"/> ——
+/// 本仓正式 <c>.wishful-claw</c> / dev <c>.wishful-claw-dev</c> / 公开仓 <c>.wishful-claw</c>，
+/// 写死一份就会指错。
 ///
 /// 落点选在项目工作目录下的隐藏目录，不进用户源码树 —— 换项目天然隔离，也不会被当成内部流程外泄。
-/// 目录名一律取 <see cref="WishfulClawDataDir.ProjectDirName"/>，不写死 <c>.wishful-claw</c>：
-/// dev 实例下它是 <c>.wishful-claw-dev</c>，写死会让落盘位置和提示里的指针指向两个不同的目录，
-/// 而两边的失败都是静默的 —— 文件照写，指针照空。
 /// 两个建项目入口（agent 的 <c>create_project</c> 与渲染端的 <c>db/projects-create</c>）都收敛到
 /// <see cref="Db.DbProjectTools.CreateEntity"/>，所以只挂那一处就覆盖全部入口。
 ///
@@ -19,20 +23,22 @@ namespace WishfulClaw.Infrastructure.Workflow;
 /// <list type="number">
 /// <item>幂等 —— 已存在的文件一律不覆盖。用户改过的模板不能被下一次建项目冲掉；</item>
 /// <item>不阻塞 —— 写失败只记日志。「建项目」是本分，写模板是附赠，附赠失败不能连累本分；</item>
-/// <item>不碰别的文件 —— 只写这四份，不替用户改 .gitignore。要不要忽略是他们自己决定的事。</item>
+/// <item>不碰别的文件 —— 只写这几份，不替用户改 .gitignore。要不要忽略是他们自己决定的事。</item>
 /// </list>
 /// </summary>
 public static class WorkflowTemplateWriter
 {
+    private const string PlaceholderProjectDir = "{{PROJECT_DIR}}";
     private const string WorkflowDirectory = "workflow";
 
-    /// <summary>资源逻辑名 → 相对 <c>.wishful-claw/workflow/</c> 的落盘路径。</summary>
+    /// <summary>资源逻辑名 → 相对 <c>&lt;项目&gt;/{ProjectDirName}/</c> 的落盘路径。</summary>
     private static readonly (string Resource, string Relative)[] Files =
     [
+        ("Workflow.AGENTS.md", "AGENTS.md"),
         ("Workflow.dev-workflow.md", "dev-workflow.md"),
-        ("Workflow.plan.md", Path.Combine("templates", "plan.md")),
-        ("Workflow.changelog.md", Path.Combine("templates", "changelog.md")),
-        ("Workflow.requirement.md", Path.Combine("templates", "requirement.md"))
+        ("Workflow.plan.md", Path.Combine(WorkflowDirectory, "templates", "plan.md")),
+        ("Workflow.changelog.md", Path.Combine(WorkflowDirectory, "templates", "changelog.md")),
+        ("Workflow.requirement.md", Path.Combine(WorkflowDirectory, "templates", "requirement.md"))
     ];
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -51,7 +57,8 @@ public static class WorkflowTemplateWriter
 
         try
         {
-            var root = Path.Combine(workingFolder, WishfulClawDataDir.ProjectDirName, WorkflowDirectory);
+            var dirName = WishfulClawDataDir.ProjectDirName;
+            var root = Path.Combine(workingFolder, dirName);
             foreach (var (resource, relative) in Files)
             {
                 var target = Path.Combine(root, relative);
@@ -65,6 +72,8 @@ public static class WorkflowTemplateWriter
                 {
                     continue;
                 }
+
+                content = content.Replace(PlaceholderProjectDir, dirName, StringComparison.Ordinal);
 
                 var directory = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(directory))

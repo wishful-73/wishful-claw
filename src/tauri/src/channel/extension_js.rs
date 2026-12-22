@@ -47,22 +47,42 @@ pub(crate) fn is_extension_js_channel(channel: &str) -> bool {
 /// 参数原样透传，不重排 —— 三条 handler 读的都是顶层字段
 /// （`extensionId` / `toolName` / `arguments`），壳多包一层反而会让它们全变 undefined。
 ///
-/// 失败回 `{ error }` 而不是 `Err`：调用方（bridge 与面板）拿到的应该是
-/// 「这个扩展出问题了」，不是「壳坏了」。`Err` 只留给帧层故障。
+/// 启动 `Slot::ensure` 放进独立 tokio 任务：调用方（页面协议）有外层超时，drop 本
+/// future 时启动仍继续完成并回填槽，避免取消共享启动导致孤儿 sidecar / 并起第二个进程。
+///
+/// 失败回 `{ error, unavailable: true }` 而不是 `Err`：调用方（bridge 与面板）拿到的
+/// 应该是「这个扩展/运行时暂时不可用」，不是「壳坏了」。`Err` 只留给帧层故障。
 pub(crate) async fn runtime_extension_js_tool(
-    sidecar: &crate::sidecar::Slot,
+    sidecar: &Arc<crate::sidecar::Slot>,
     worker: &Arc<Worker>,
     channel: &str,
     args: &MpValue,
 ) -> Result<JsonValue, String> {
-    let live = match sidecar.ensure(Arc::clone(worker)).await {
-        Ok(live) => live,
-        Err(error) => return Ok(json!({ "error": format!("扩展运行时进程起不来：{error}") })),
+    let starter = Arc::clone(sidecar);
+    let worker_for_start = Arc::clone(worker);
+    let started = tokio::spawn(async move { starter.ensure(worker_for_start).await }).await;
+    let live = match started {
+        Ok(Ok(live)) => live,
+        Ok(Err(error)) => {
+            return Ok(json!({
+                "error": format!("扩展运行时进程起不来：{error}"),
+                "unavailable": true
+            }))
+        }
+        Err(error) => {
+            return Ok(json!({
+                "error": format!("扩展运行时启动任务失败：{error}"),
+                "unavailable": true
+            }))
+        }
     };
 
     let method = channel.replace(':', "/");
     match live.invoke(&method, args.clone()).await {
         Ok(result) => Ok(mp_to_json(&result)),
-        Err(error) => Ok(json!({ "error": format!("{channel} 失败（sidecar）：{error}") })),
+        Err(error) => Ok(json!({
+            "error": format!("{channel} 失败（sidecar）：{error}"),
+            "unavailable": true
+        })),
     }
 }

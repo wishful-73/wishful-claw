@@ -47,12 +47,14 @@
   --dsw-alias-interactive-bg-active: color-mix(in oklab, var(--accent) 80%, var(--foreground));
   --dsw-alias-interactive-bg-hover-danger: color-mix(in oklab, var(--destructive) 14%, transparent);
 
-  /* 状态色：与聊天区卡片（成功/警告/失败）保持一致 */
-  --dsw-alias-state-success-primary: #22c55e;
-  --dsw-alias-state-success-tertiary: color-mix(in oklab, #22c55e 18%, transparent);
-  --dsw-alias-state-warn-primary: #f59e0b;
-  --dsw-alias-state-warn-label: #b45309;
-  --dsw-alias-state-warn-tertiary: color-mix(in oklab, #f59e0b 18%, transparent);
+  /* 状态色：与聊天区卡片（成功/警告/失败）保持一致。
+   * T-673：改指语义 token（`--success` / `--warning`），不再写死 hex；
+   * 不加 `!important`，插件 overrideTokens 仍盖得住。 */
+  --dsw-alias-state-success-primary: var(--success);
+  --dsw-alias-state-success-tertiary: color-mix(in oklab, var(--success) 18%, transparent);
+  --dsw-alias-state-warn-primary: var(--warning);
+  --dsw-alias-state-warn-label: color-mix(in oklab, var(--warning) 85%, var(--foreground));
+  --dsw-alias-state-warn-tertiary: color-mix(in oklab, var(--warning) 18%, transparent);
   --dsw-alias-state-error-primary: var(--destructive);
   --dsw-alias-state-idle-primary: var(--muted-foreground);
   --dsw-alias-state-business-primary: var(--primary);

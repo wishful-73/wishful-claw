@@ -271,6 +271,42 @@ test('成功：installing → applying → done，写完 extension.json', async 
   }
 })
 
+test('T-691：装完广播 extension:state-changed（渲染层据此重拉清单，不用重启）', async () => {
+  const h = harness({ lines: ['added 1 package in 1s'], code: 0 })
+  const pkg = { name: 'dsh-todo', version: '0.2.0', main: 'index.js' }
+  try {
+    fakeInstalledPackage(h.root, 'dsh-todo', pkg)
+    const result = await startInstall('req-691', 'dsh-todo@0.2.0', h.deps)
+    assert.equal(result.phase, 'done')
+    const changed = h.events
+      .filter((e) => e.channel === 'extension:state-changed')
+      .map((e) => e.payload as { extensionId?: string; enabled?: boolean })
+    assert.deepEqual(changed, [{ extensionId: 'dsh-todo', enabled: true }])
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('T-691：失败/取消不广播 extension:state-changed', async () => {
+  const failed = harness({ lines: ['npm error 404'], code: 1 })
+  const cancelled = harness({ lines: [], code: 0, delayMs: 50 })
+  try {
+    const failedResult = await startInstall('req-691-fail', 'dsh-nope', failed.deps)
+    assert.equal(failedResult.phase, 'failed')
+    assert.equal(failed.events.some((e) => e.channel === 'extension:state-changed'), false)
+
+    const running = startInstall('req-691-cancel', 'dsh-slow', cancelled.deps)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    cancelInstall('req-691-cancel')
+    const cancelledResult = await running
+    assert.equal(cancelledResult.phase, 'cancelled')
+    assert.equal(cancelled.events.some((e) => e.channel === 'extension:state-changed'), false)
+  } finally {
+    rmSync(failed.root, { recursive: true, force: true })
+    rmSync(cancelled.root, { recursive: true, force: true })
+  }
+})
+
 test('失败：npm 退出码非 0 → failed、原始日志带回、新建目录被清掉', async () => {
   const h = harness({ lines: ['npm error code E404', 'npm error 404 Not Found - GET registry/dsh-nope'], code: 1 })
   try {

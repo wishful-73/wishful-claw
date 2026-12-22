@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { AppWindow, Clipboard, Search, AlertTriangle } from 'lucide-react'
 import { Switch } from '@renderer/components/ui/switch'
 import { MultiShortcutEditor } from './multi-shortcut-editor'
 import { PluginShortcutsSection } from './plugin-shortcuts-section'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 interface ShortcutConfig {
   enabled: boolean
@@ -15,6 +17,11 @@ interface ShortcutConfig {
    * 那是壳才知道的事。空数组/缺失表示没有。
    */
   shortcutBlocked?: string[]
+  /**
+   * T-678：更新配置后壳侧回传的注册结果。`false` 表示本次键位没注册上
+   * （解析失败或已被其它程序占用），设置页要明确提示用户换一个组合。
+   */
+  shortcutRegistered?: boolean
 }
 
 /** The main-window tab shares the shortcut shape and adds the start-hidden switch. */
@@ -61,6 +68,8 @@ function ShortcutsPanel(): React.JSX.Element {
   const [clipboardConfig, setClipboardConfig] = useState<ShortcutConfig | null>(null)
   const [launcherConfig, setLauncherConfig] = useState<ShortcutConfig | null>(null)
   const [mainWindowConfig, setMainWindowConfig] = useState<MainWindowConfig | null>(null)
+  // T-626-52：dsh 的 `settings.general.group.interaction.item`（通用设置交互子项，list 座）。
+  const interactionItemEntries = useSlotEntries('settings.general.group.interaction.item')
 
   useEffect(() => {
     let cancelled = false
@@ -76,20 +85,35 @@ function ShortcutsPanel(): React.JSX.Element {
     return () => { cancelled = true }
   }, [])
 
+  const warnIfShortcutNotRegistered = useCallback((config: ShortcutConfig): void => {
+    if (config.shortcutRegistered !== false) return
+    toast.error(
+      t('shortcuts.notRegisteredTitle', { defaultValue: "This shortcut didn't take effect" }),
+      {
+        description: t('shortcuts.notRegisteredBody', {
+          defaultValue: 'Another app or the system is probably using this combination — try a different one.'
+        })
+      }
+    )
+  }, [t])
+
   const updateClipboardConfig = useCallback(async (patch: Partial<ShortcutConfig>): Promise<void> => {
     const config = await window.api.invoke<ShortcutConfig>('clipboard:update-config', patch)
     setClipboardConfig(config)
-  }, [])
+    warnIfShortcutNotRegistered(config)
+  }, [warnIfShortcutNotRegistered])
 
   const updateLauncherConfig = useCallback(async (patch: Partial<ShortcutConfig>): Promise<void> => {
     const config = await window.api.invoke<ShortcutConfig>('launcher:update-config', patch)
     setLauncherConfig(config)
-  }, [])
+    warnIfShortcutNotRegistered(config)
+  }, [warnIfShortcutNotRegistered])
 
   const updateMainWindowConfig = useCallback(async (patch: Partial<MainWindowConfig>): Promise<void> => {
     const config = await window.api.invoke<MainWindowConfig>('main-window:update-config', patch)
     setMainWindowConfig(config)
-  }, [])
+    warnIfShortcutNotRegistered(config)
+  }, [warnIfShortcutNotRegistered])
 
   const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
     { id: 'main-window', label: t('shortcuts.mainWindow', { defaultValue: 'Main Window' }), icon: <AppWindow className="size-4" /> },
@@ -104,7 +128,8 @@ function ShortcutsPanel(): React.JSX.Element {
     saveLabel: t('shortcuts.save', { defaultValue: 'Save' }),
     cancelLabel: t('shortcuts.cancel', { defaultValue: 'Cancel' }),
     modifyLabel: t('shortcuts.modify', { defaultValue: 'Modify' }),
-    addLabel: t('shortcuts.add', { defaultValue: 'Add shortcut' })
+    addLabel: t('shortcuts.add', { defaultValue: 'Add shortcut' }),
+    previewLabel: t('shortcuts.preview', { defaultValue: 'Preview' })
   }
 
   const hint = t('shortcuts.hint', { defaultValue: 'Enable a feature before configuring or using its shortcuts. Click "Modify" and press the desired key combination; press ESC to cancel. Changes take effect immediately.' })
@@ -165,6 +190,7 @@ function ShortcutsPanel(): React.JSX.Element {
             <MultiShortcutEditor
               accelerators={mainWindowConfig.accelerators}
               onChange={(accelerators) => updateMainWindowConfig({ accelerators })}
+              onPreview={() => void window.api.invoke('main-window:toggle', null)}
               disabled={!mainWindowConfig.enabled}
               {...shortcutEditorProps}
             />
@@ -230,6 +256,7 @@ function ShortcutsPanel(): React.JSX.Element {
             <MultiShortcutEditor
               accelerators={clipboardConfig.accelerators}
               onChange={(accelerators) => updateClipboardConfig({ accelerators })}
+              onPreview={() => void window.api.invoke('clipboard:show', null)}
               disabled={!clipboardConfig.enabled}
               {...shortcutEditorProps}
             />
@@ -280,6 +307,7 @@ function ShortcutsPanel(): React.JSX.Element {
             <MultiShortcutEditor
               accelerators={launcherConfig.accelerators}
               onChange={(accelerators) => updateLauncherConfig({ accelerators })}
+              onPreview={() => void window.api.invoke('launcher:toggle', null)}
               disabled={!launcherConfig.enabled}
               {...shortcutEditorProps}
             />
@@ -308,6 +336,12 @@ function ShortcutsPanel(): React.JSX.Element {
 
         {/* T-483：插件自己注册的键位（有才出现；与上面三组主进程快捷键是两套机制） */}
         <PluginShortcutsSection />
+
+        {/* T-626-52：dsh 的 `settings.general.group.interaction.item`（通用 · 交互子项，list）—— 本仓只有快捷键页能挂，
+            空座不渲染；不改现有快捷键录制。 */}
+        {interactionItemEntries.length > 0 && (
+          <SlotOutlet name="settings.general.group.interaction.item" props={{}} />
+        )}
       </div>
     </div>
   )

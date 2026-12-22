@@ -11,9 +11,12 @@
  */
 
 import {
+  composePresetVars,
+  DEFAULT_APP_THEME_ACCENT,
   DEFAULT_APP_THEME_PRESET,
-  getThemePresetDefinition,
+  isAppThemeAccent,
   isAppThemePreset,
+  type AppThemeAccent,
   type AppThemeMode,
   type AppThemePreset
 } from './theme-presets'
@@ -24,6 +27,7 @@ import { hydrateOverrides, watchOverrides } from './theme/override-bridge'
 interface PersistedSettings {
   theme?: string
   themePreset?: string
+  themeAccent?: string
   backgroundColor?: string
   fontFamily?: string
   fontSize?: number
@@ -57,6 +61,7 @@ async function readThemeSettings(): Promise<PersistedSettings> {
     return {
       theme: typeof state.theme === 'string' ? state.theme : undefined,
       themePreset: typeof state.themePreset === 'string' ? state.themePreset : undefined,
+      themeAccent: typeof state.themeAccent === 'string' ? state.themeAccent : undefined,
       backgroundColor: typeof state.backgroundColor === 'string' ? state.backgroundColor : undefined,
       fontFamily: typeof state.fontFamily === 'string' ? state.fontFamily : undefined,
       fontSize: typeof state.fontSize === 'number' ? state.fontSize : undefined
@@ -80,18 +85,20 @@ function resolveMode(theme: string | undefined): AppThemeMode {
 // 否则每次新建都会忘掉上一轮写过哪些 key，旧变量就撤不掉。
 let presenter: ThemePresenter | null = null
 let lastPreset: AppThemePreset = DEFAULT_APP_THEME_PRESET
+let lastAccent: AppThemeAccent = DEFAULT_APP_THEME_ACCENT
 let lastMode: AppThemeMode = 'dark'
 let watching = false
 
 function applyResolvedTheme(): void {
   const root = document.documentElement
-  const base = getThemePresetDefinition(lastPreset).cssVars[lastMode]
+  const base = composePresetVars(lastPreset, lastAccent, lastMode)
 
   if (!presenter) {
     presenter = createThemePresenter(root, { ownerDocument: document })
   }
   presenter.apply(resolveThemeVars(base, lastMode), lastMode)
   root.dataset.themePreset = lastPreset
+  root.dataset.themeAccent = lastAccent
 }
 
 /**
@@ -105,6 +112,9 @@ export async function syncThemeFromSettings(): Promise<void> {
   lastPreset = isAppThemePreset(settings.themePreset)
     ? settings.themePreset
     : DEFAULT_APP_THEME_PRESET
+  lastAccent = isAppThemeAccent(settings.themeAccent)
+    ? settings.themeAccent
+    : DEFAULT_APP_THEME_ACCENT
 
   // Apply dark/light class (same as next-themes attribute="class")
   const root = document.documentElement

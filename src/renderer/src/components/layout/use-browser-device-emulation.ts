@@ -1,5 +1,5 @@
 import type { WebviewElement } from '@renderer/types/webview'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   resolveBrowserDeviceViewport,
   type BrowserDeviceMode
@@ -21,12 +21,28 @@ export interface BrowserDeviceEmulationApi {
   syncOnReady: (webview: WebviewElement) => void
   /** 用户重复点同一设备时手动重放 */
   reapply: () => void
+  /**
+   * T-666：设备切换（改 UA → 补仿真 → 重载落定）进行中。
+   * 期间 `BrowserPanel` 用骨架占位遮住旧页面 —— 不等截图、不等旧页面慢慢换完。
+   */
+  switching: boolean
 }
 
 export function useBrowserDeviceEmulation(
   options: UseBrowserDeviceEmulationOptions
 ): BrowserDeviceEmulationApi {
   const { webviewRef, mode, customViewport, desktopUserAgent } = options
+
+  const [switching, setSwitching] = useState(false)
+  /** 每次切换递增；只有最新一次落定才清 switching（连续点几个设备不会提前收骨架） */
+  const switchSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // 每次渲染同步刷新，供 dom-ready 回调读最新值（回调本身引用稳定）
   const latestRef = useRef({ mode, customViewport, desktopUserAgent })
@@ -80,12 +96,23 @@ export function useBrowserDeviceEmulation(
     const webview = webviewRef.current
     if (!webview) return
     const latest = latestRef.current
+    const seq = ++switchSeqRef.current
+    setSwitching(true)
     void applyBrowserDevice({
       webview,
       mode: latest.mode,
       customViewport: latest.customViewport,
       desktopUserAgent: latest.desktopUserAgent
     })
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .then(() => {
+        if (!mountedRef.current) return
+        if (switchSeqRef.current !== seq) return
+        setSwitching(false)
+      })
   }, [webviewRef])
 
   useEffect(() => {
@@ -107,5 +134,5 @@ export function useBrowserDeviceEmulation(
     reapply()
   }, [mode, customViewport, reapply])
 
-  return { syncOnReady, reapply }
+  return { syncOnReady, reapply, switching }
 }

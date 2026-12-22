@@ -39,16 +39,6 @@ function readSettingsMap(): Record<string, unknown> {
   }
 }
 
-function writeSettingsMap(data: Record<string, unknown>): void {
-  const filePath = getSettingsFilePath()
-  const directory = path.dirname(filePath)
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600
-  })
-}
-
 /**
  * Read a specific store's persisted state by key name.
  * Returns null if the key doesn't exist.
@@ -60,46 +50,4 @@ export function readPersistedSettings(key?: string): unknown | null {
     return Object.keys(map).length > 0 ? map : null
   }
   return map[key] ?? null
-}
-
-/**
- * Write a specific store's persisted state under its key name.
- * Other stores' data is preserved.
- */
-export function writePersistedSettings(value: unknown, key?: string): void {
-  if (key === undefined) {
-    // Legacy callers: write the whole map
-    writeSettingsMap(value as Record<string, unknown>)
-    return
-  }
-  const map = readSettingsMap()
-  map[key] = value
-  writeSettingsMap(map)
-}
-
-/**
- * Clear a specific store's entry (or the entire file if no key).
- */
-export function clearPersistedSettings(key?: string): void {
-  if (key === undefined) {
-    const filePath = getSettingsFilePath()
-    try {
-      fs.rmSync(filePath, { force: true })
-    } catch {
-      // ignore
-    }
-    return
-  }
-  const map = readSettingsMap()
-  delete map[key]
-  if (Object.keys(map).length === 0) {
-    const filePath = getSettingsFilePath()
-    try {
-      fs.rmSync(filePath, { force: true })
-    } catch {
-      // ignore
-    }
-  } else {
-    writeSettingsMap(map)
-  }
 }

@@ -149,6 +149,9 @@ export function mapSidecarProvider(provider: SidecarProviderInput): SidecarProvi
     ...(provider.requestMaxRetries !== undefined
       ? { requestMaxRetries: provider.requestMaxRetries }
       : {}),
+    ...(provider.requestRetryableStatusCodes !== undefined
+      ? { requestRetryableStatusCodes: provider.requestRetryableStatusCodes }
+      : {}),
     ...(provider.providerId ? { providerId: provider.providerId } : {}),
     ...(provider.providerBuiltinId ? { providerBuiltinId: provider.providerBuiltinId } : {}),
     userAgent: resolveProviderUserAgent(provider.userAgent),

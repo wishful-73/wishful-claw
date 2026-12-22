@@ -52,14 +52,13 @@ PLANNING PHASE (you are here):
 4. SUBMIT: Call SubmitPlanReview to submit the plan for user review. Wait for the user to approve or request adjustments.
 
 EXECUTION PHASE (after user approves):
-5. EXECUTE: Use Task tool (background=false) to dispatch foreground sub-agents for each step. Each sub-agent implements, runs mini-verification, and commits. One commit per step. Do NOT push.
+5. EXECUTE: For each step, use the Task tool to dispatch a background sub-agent (the call returns immediately; do NOT wait, sleep, or poll for it). Each sub-agent implements, runs mini-verification, and commits. One commit per step. Do NOT push. After dispatching, tell the user what is running and end your turn — when the sub-agent's report arrives automatically, continue with the next step.
 6. REVIEW: Dispatch a review sub-agent to check code quality, layer conventions, and error handling.
 7. VERIFY: Run final verification. Report results and STOP for user to confirm PASS/FAIL/PARTIAL.
 
 Do NOT write implementation code during planning. You can read files, write/edit documents, and run read-only commands only.
 """;
 
-    private static readonly ConcurrentDictionary<string, PlanRunState> RunStates = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string> SessionPlans = new(StringComparer.Ordinal);
 
     public static bool IsPlanTool(string toolName)
@@ -82,20 +81,6 @@ Do NOT write implementation code during planning. You can read files, write/edit
             "UpdatePlanStep" => await UpdatePlanStepAsync(call.Input, parameters, runId, context, cancellationToken),
             _ => EncodeError($"Native plan tool not registered: {call.Name}")
         };
-    }
-
-    public static void ClearRun(string runId)
-    {
-        RunStates.TryRemove(runId, out _);
-    }
-
-    public static bool IsPlanModeActiveForRun(string runId, JsonElement parameters)
-    {
-        if (RunStates.TryGetValue(runId, out var state) && state.Active)
-        {
-            return true;
-        }
-        return JsonHelpers.GetBool(parameters, "planMode", false);
     }
 
     // ── EnterPlanMode ──
@@ -175,8 +160,6 @@ Do NOT write implementation code during planning. You can read files, write/edit
             }
             return EncodeError(ex.Message);
         }
-
-        RunStates[runId] = new PlanRunState(true, planFilePath);
 
         // Notify frontend
         var planRow = LoadPlanById(parameters, planId);
@@ -262,8 +245,6 @@ Do NOT write implementation code during planning. You can read files, write/edit
         // Write state file with "awaiting_review" status, preserving existing steps
         await WriteStateFileAsync(plan.FilePath!, plan.Id, title, "awaiting_review", existingSteps, cancellationToken);
 
-        RunStates[runId] = new PlanRunState(false, plan.FilePath);
-
         // Notify frontend — plan is under review, do NOT exit plan mode yet
         var updatedPlan = LoadPlanById(parameters, plan.Id);
         if (updatedPlan != null)
@@ -347,7 +328,7 @@ Do NOT write implementation code during planning. You can read files, write/edit
                 writer.WriteString("plan_file_path", plan.FilePath);
                 writer.WriteString("title", title);
                 writer.WriteString("content", content);
-                writer.WriteString("message", "Plan approved. The plan file is at: " + plan.FilePath + ". Execute the development workflow:\n\n1. EXECUTE: For each step in the plan:\n  (a) Call UpdatePlanStep to mark it in_progress.\n  (b) Use the Task tool with subagent_type \"custom\" and background=false to dispatch a foreground sub-agent with a self-contained prompt for that step. The sub-agent should: implement the step, run mini-verification appropriate for the task (e.g. compile, lint, or test), and commit if it passes.\n  (c) When the sub-agent returns, call UpdatePlanStep to mark completed or failed.\n  (d) If a step fails, git reset to the last good commit, fix, and retry (max 3 retries before asking the user).\n\n2. REVIEW: After all steps complete, dispatch a review sub-agent to check: code matches plan target, layer conventions (AGENTS.md), no hardcoded paths/keys, error handling is sufficient.\n\n3. VERIFY: Run final compilation — dotnet build + npx tsc --noEmit for all tsconfig configs. Report results and STOP for user to confirm PASS/FAIL/PARTIAL.\n\nRules: One commit per step. Do NOT push until user confirms PASS. Only commit, never push during execution." );
+                writer.WriteString("message", "Plan approved. The plan file is at: " + plan.FilePath + ". Execute the development workflow:\n\n1. EXECUTE: For each step in the plan:\n  (a) Call UpdatePlanStep to mark it in_progress.\n  (b) Use the Task tool with subagent_type \"custom\" to dispatch a background sub-agent with a self-contained prompt for that step — the call returns immediately; do NOT wait, sleep, or poll for it. The sub-agent should: implement the step, run mini-verification appropriate for the task (e.g. compile, lint, or test), and commit if it passes.\n  (c) After dispatching, tell the user what is running and end your turn — when the sub-agent's completion report arrives automatically, call UpdatePlanStep to mark completed or failed, then continue.\n  (d) If a step fails, git reset to the last good commit, fix, and retry (max 3 retries before asking the user).\n\n2. REVIEW: After all steps complete, dispatch a review sub-agent to check: code matches plan target, layer conventions (AGENTS.md), no hardcoded paths/keys, error handling is sufficient.\n\n3. VERIFY: Run final compilation — dotnet build + npx tsc --noEmit for all tsconfig configs. Report results and STOP for user to confirm PASS/FAIL/PARTIAL.\n\nRules: One commit per step. Do NOT push until user confirms PASS. Only commit, never push during execution." );
             });
         }
         else
@@ -400,8 +381,6 @@ Do NOT write implementation code during planning. You can read files, write/edit
         var existingState = await ReadStateFileAsync(plan.FilePath!, cancellationToken);
         var existingSteps = existingState?.Steps ?? [];
         await WriteStateFileAsync(plan.FilePath!, plan.Id, plan.Title, exitStatus, existingSteps, cancellationToken);
-
-        RunStates[runId] = new PlanRunState(false, plan.FilePath);
 
         // Notify frontend to exit plan mode
         var updatedPlan = LoadPlanById(parameters, plan.Id);
@@ -557,6 +536,4 @@ Do NOT write implementation code during planning. You can read files, write/edit
             WorkerLog.Warn($"plan ui update failed action={action} planId={plan.Id} error={ex.GetType().Name}: {ex.Message}");
         }
     }
-
-    private sealed record PlanRunState(bool Active, string? FilePath);
 }

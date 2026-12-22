@@ -1,10 +1,16 @@
-import type { AppThemeMode, ThemePresetDefinition } from '@renderer/lib/theme-presets'
+import {
+  getAccentSwatches,
+  getPresetPreview,
+  type AppThemeAccent,
+  type AppThemeMode,
+  type ThemePresetDefinition
+} from '@renderer/lib/theme-presets'
 import { cn } from '@renderer/lib/utils'
 
-function PresetSwatches({ preset }: { preset: ThemePresetDefinition }): React.JSX.Element {
+function PresetSwatches({ swatches }: { swatches: [string, string, string] }): React.JSX.Element {
   return (
     <div className="flex items-center gap-1.5">
-      {preset.swatches.map((color) => (
+      {swatches.map((color) => (
         <span
           key={color}
           className="size-4 rounded-full border border-black/10 shadow-sm dark:border-white/10"
@@ -17,12 +23,14 @@ function PresetSwatches({ preset }: { preset: ThemePresetDefinition }): React.JS
 
 function PresetPreview({
   preset,
+  accent,
   mode
 }: {
   preset: ThemePresetDefinition
+  accent: AppThemeAccent
   mode: AppThemeMode
 }): React.JSX.Element {
-  const preview = preset.preview[mode]
+  const preview = getPresetPreview(preset.id, accent, mode)
   return (
     <div
       className="mt-3 flex h-14 overflow-hidden rounded-xl border border-black/10 shadow-inner dark:border-white/10"
@@ -42,6 +50,7 @@ function PresetPreview({
 
 export function PresetCard({
   preset,
+  accent,
   active,
   mode,
   onClick,
@@ -51,6 +60,7 @@ export function PresetCard({
   globalLabel
 }: {
   preset: ThemePresetDefinition
+  accent: AppThemeAccent
   active: boolean
   mode: AppThemeMode
   onClick: () => void
@@ -82,10 +92,10 @@ export function PresetCard({
         )}
       </div>
 
-      <PresetPreview preset={preset} mode={mode} />
+      <PresetPreview preset={preset} accent={accent} mode={mode} />
 
       <div className="mt-3 flex items-center justify-between gap-3">
-        <PresetSwatches preset={preset} />
+        <PresetSwatches swatches={getAccentSwatches(accent)} />
         <span className="text-[0.66rem] font-medium uppercase tracking-[0.16em] text-muted-foreground">
           {globalLabel}
         </span>

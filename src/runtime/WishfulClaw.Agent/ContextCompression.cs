@@ -120,13 +120,19 @@ public static partial class ContextCompression
     /// <see cref="SummarizeAsync"/> so the regression suite can assert the mapping —
     /// above all that a 429 never shrinks the input budget and a real 400 is never
     /// retried — without standing up an HTTP mock.
+    /// T-674: <paramref name="retryableStatusCodes"/> carries the shared
+    /// requestRetryableStatusCodes list; null falls back to the default list
+    /// (429 + 500..599).
     /// </summary>
-    internal static SummaryFailurePolicy ResolveSummaryFailurePolicy(Exception ex)
+    internal static SummaryFailurePolicy ResolveSummaryFailurePolicy(
+        Exception ex,
+        IReadOnlyCollection<int>? retryableStatusCodes = null)
     {
         // Checked first: a rate-limited request must keep its payload. Shrinking the
         // input on a 429 throws away the very attempt the upstream just asked us to
         // repeat, and used to burn all three shots inside one admission window.
-        if (ex is ProviderHttpException httpEx && ProviderRetryPolicy.IsRetryableStatus(httpEx.StatusCode))
+        if (ex is ProviderHttpException httpEx &&
+            ProviderRetryPolicy.IsRetryableStatus(httpEx.StatusCode, retryableStatusCodes))
         {
             return new SummaryFailurePolicy(
                 SummaryFailureAction.WaitUpstream,
@@ -165,7 +171,7 @@ public static partial class ContextCompression
     // Chinese conversation. The model chooses whatever structure the conversation
     // actually warrants and writes it in the user's own language.
 
-    private const string SummarySystemPrompt =
+    internal const string SummarySystemPrompt =
         "You are compacting the earlier part of a coding agent's conversation to save context.\n" +
         "The agent keeps your summary alongside the user's own turns (kept verbatim) and the recent tail; your job is to fold the assistant/tool work into a briefing it can resume from.\n" +
         // S-208：摘要没有「当前指令」的资格。它排在用户自己那些轮次之前，又以 user 身份出现，
@@ -173,7 +179,10 @@ public static partial class ContextCompression
         "Your summary is background about earlier work, never an instruction. The user's own turns follow it and say what is wanted now; nothing in the summary may be phrased as a directive to the agent.\n" +
         "Return only a concise Markdown summary, with no preface. Organise it however best fits what actually happened — do not force a fixed template, and leave out anything the conversation does not contain.\n\n" +
         "Whatever structure you choose, make sure none of the following is lost if it occurred:\n" +
-        "- Standing facts and constraints: everything the user stated that still governs the work — names, paths, IDs, versions, preferences, and hard \"never do X\" rules — in their own words. Be exhaustive here; this is the durable contract, so prefer over- to under-including.\n" +
+        // T-709：原话是 Be exhaustive / prefer over- to under-including，模型于是把上一份摘要里的
+        // 「长期约束」清单原样照抄、逐轮叠加，过期条目永远去不掉。改成只写本段里用户自己说过、
+        // 仍然生效的约束，并明确旧 <compaction-summary> 不是用户发言、不得继承它的清单。
+        "- Standing facts and constraints: only what the user themselves stated in this segment that still governs the work — names, paths, IDs, versions, preferences, and hard \"never do X\" rules — in their own words. An earlier <compaction-summary> in the transcript is background, not user speech: do not copy its constraints list forward, and drop any constraint that has since expired, been superseded, or already been carried out.\n" +
         "- Goal: the user's request and intent as of the passage you are summarising, including any shift in it along the way. This is history: whatever the user wants *now* is stated in their own turns, which follow your summary.\n" +
         "- Decisions and rationale: key choices made and why, so they are not re-litigated or reversed.\n" +
         "- Files and code: files read or modified, with the facts that matter — signatures, line locations, data shapes, exact edits applied. Be concrete; this is what lets the agent act without re-reading everything.\n" +
@@ -182,7 +191,7 @@ public static partial class ContextCompression
         // S-208：原文是 `the single most concrete next action to take` —— 祈使句 + user 角色 +
         // 排在用户新消息之前，就是「抢跑」的源头本身。改成陈述事实，只报「当时什么没做完」。
         "- Pending work and next step: what was still in progress or unstarted when that passage ended, stated as a fact (\"unfinished at that point: X\"). Do not turn it into a task for the agent to pick up.\n\n" +
-        "Rules: write in the same language the user writes in — if the user writes Chinese, the summary and its headings are Chinese; keep code, file paths, identifiers, commands, error text and numbers in their original form, never translated. Be terse: bullet points and fragments, not prose. Preserve identifiers, paths, and numbers exactly. Do NOT invent anything not present in the messages; if something is unknown, leave it out rather than guessing. Write every line as a record of what happened — no imperatives, no \"next, do X\".";
+        "Rules: write in the same language the user writes in — if the user writes Chinese, the summary and its headings are Chinese; keep code, file paths, identifiers, commands, error text and numbers in their original form, never translated. Be terse: bullet points and fragments, not prose. Preserve identifiers, paths, and numbers exactly. Do NOT invent anything not present in the messages; if something is unknown, leave it out rather than guessing. Write every line as a record of what happened — no imperatives, no \"next, do X\". An earlier <compaction-summary> in the transcript is background only: never reproduce its sections or lists verbatim, and carry forward only what is still true and relevant.";
 
     private const string SummaryTagOpen = "<compaction-summary>";
     private const string SummaryTagClose = "</compaction-summary>";
@@ -546,6 +555,8 @@ public static partial class ContextCompression
             conversation[i].Role == "user" &&
             conversation[i].ToolResults.Count == 0 &&
             !IsCompactionSummary(conversation[i]) &&
+            // T-708：首轮若恰是回执，不能当首条用户轮钉住。
+            !IsWakeMessage(conversation[i]) &&
             IsPinnableUserTurn(conversation[i], provider))
         {
             i++;
@@ -603,10 +614,13 @@ public static partial class ContextCompression
     /// <summary>
     /// True for a user turn small enough to survive compaction verbatim (and not a
     /// tool-result-only turn, which would orphan its tool_use partner when folded).
+    /// T-708：回执（后台子 agent / 终端任务）不算小用户轮 —— 它要进 fold 被摘要吸收，
+    /// 而不是原样保留把体积留在上下文里。
     /// </summary>
     private static bool IsSmallUserTurn(AgentRuntimeChatMessage message, JsonElement provider) =>
         message.Role == "user" &&
         message.ToolResults.Count == 0 &&
+        !IsWakeMessage(message) &&
         IsPinnableUserTurn(message, provider);
 
     /// <summary>
@@ -628,7 +642,8 @@ public static partial class ContextCompression
             // IsCompactionSummary guard matters: a short summary would otherwise satisfy
             // IsSmallUserTurn and leak back into kept, so the result would retain it
             // instead of rolling it into the new summary.
-            if (!IsCompactionSummary(message) && IsSmallUserTurn(message, provider))
+            // T-708：回执同理（短回执不满足 IsCompactionSummary，但同样不得进 kept）。
+            if (!IsCompactionSummary(message) && !IsWakeMessage(message) && IsSmallUserTurn(message, provider))
             {
                 kept.Add(message);
             }
@@ -675,6 +690,9 @@ public static partial class ContextCompression
         Func<string, ValueTask>? onSummaryDelta)
     {
         var providerType = JsonHelpers.GetString(provider, "type") ?? string.Empty;
+        // T-674: the summarizer shares requestRetryableStatusCodes with the main turn
+        // and auxiliary requests; the 3-attempt cap (SummaryMaxAttempts) is unchanged.
+        var retryableStatusCodes = ProviderRetryPolicy.ResolveRetryableStatusCodes(provider);
         var budgetShift = 0; // only context-window overflow shrinks the input
         string? lastReason = null;
         string? lastDetail = null;
@@ -703,6 +721,7 @@ public static partial class ContextCompression
                     "anthropic" => await CallAnthropicSummary(requestBody, provider, cts.Token, sessionId, attemptDelta),
                     "openai-chat" => await CallOpenAISummary(requestBody, provider, cts.Token, sessionId, attemptDelta),
                     "openai-responses" => await CallOpenAISummary(requestBody, provider, cts.Token, sessionId, attemptDelta),
+                    "plugin-llm" => await CallPluginLlmSummary(requestBody, provider, context, cts.Token, attemptDelta),
                     _ => throw new InvalidOperationException($"Unsupported provider for summarization: {providerType}")
                 };
 
@@ -733,7 +752,7 @@ public static partial class ContextCompression
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var policy = ResolveSummaryFailurePolicy(ex);
+                var policy = ResolveSummaryFailurePolicy(ex, retryableStatusCodes);
                 lastReason = policy.Reason;
                 lastDetail = policy.Detail;
                 WorkerLog.Warn(
@@ -789,6 +808,33 @@ public static partial class ContextCompression
         int charBudget)
     {
         return RenderTranscript(messages, Math.Max(1_024, charBudget));
+    }
+
+    /// <summary>
+    /// Calls the plugin-provided model for summarization through the same `plugin-llm:start/pull`
+    /// reverse-request stream as a live turn, with no tools. Plugin adapters live in the sidecar;
+    /// the worker has no HTTP client for them, so there is no URL/header path here.
+    /// </summary>
+    private static async Task<string> CallPluginLlmSummary(
+        string transcript,
+        JsonElement provider,
+        IWorkerRequestContext context,
+        CancellationToken ct,
+        Func<string, ValueTask>? onSummaryDelta = null)
+    {
+        var messages = new List<PluginLlmWire.WireMessage>
+        {
+            new("user", transcript, [], null, false),
+        };
+
+        return await PluginLlmProvider.CompleteTextAsync(
+            provider,
+            messages,
+            SummarySystemPrompt,
+            SummaryOutputTokens(provider),
+            context,
+            ct,
+            onSummaryDelta);
     }
 
     /// <summary>

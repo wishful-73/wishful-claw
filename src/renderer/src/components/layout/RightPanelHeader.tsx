@@ -5,7 +5,7 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import {
   Activity,
   Bot,
@@ -42,6 +42,8 @@ import { spring } from '@renderer/components/animate-ui/transitions'
 import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import type { RightPanelTabInstance } from '@renderer/stores/ui-store'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { resolveKeyed } from '@renderer/lib/slots/registry'
 
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 
@@ -159,6 +161,12 @@ function TabButton({
     'group relative inline-flex h-7 max-w-44 shrink-0 items-center rounded-md px-2 text-[11px] font-medium transition-colors',
     active ? 'text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
   )
+  // T-626-73：插件 tab 标题可被 keyed 座 `sidebar.right.pane.tab.title` 接管。
+  const titleEntries = useSlotEntries('sidebar.right.pane.tab.title')
+  const pluginTitleEntry =
+    tab.kind === 'plugin' && tab.pluginTabId
+      ? resolveKeyed(titleEntries, tab.pluginTabId)
+      : null
 
   const content = (
     <>
@@ -175,7 +183,13 @@ function TabButton({
       ) : null}
       <span className="relative z-10 flex min-w-0 items-center gap-1.5">
         <TabIcon tab={tab} />
-        <span className="min-w-0 truncate">{tab.title}</span>
+        <span className="min-w-0 truncate">
+          {pluginTitleEntry ? (
+            <SlotOutlet name="sidebar.right.pane.tab.title" entryKey={tab.pluginTabId} />
+          ) : (
+            tab.title
+          )}
+        </span>
         {tab.modified ? <span className="size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
         {tab.closable ? (
           <span
@@ -256,6 +270,10 @@ export function RightPanelHeader({
   t
 }: RightPanelHeaderProps): React.JSX.Element {
   const animationsEnabled = useSettingsStore((s) => s.animationsEnabled)
+  // T-626-68：dsh 的 `sidebar.right.tab.menu.item`（list 座；动作菜单末尾的附加项）。
+  const tabMenuItemEntries = useSlotEntries('sidebar.right.tab.menu.item')
+  // 受控 open：给插件条目的 `dismiss` 一个真正关菜单的句柄（上游要求做事的条目必须调用它）。
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
 
   const closeHandlers: TabCloseHandlers = {
     onCloseTab,
@@ -338,7 +356,7 @@ export function RightPanelHeader({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DropdownMenu>
+      <DropdownMenu open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
@@ -359,6 +377,14 @@ export function RightPanelHeader({
               </DropdownMenuItem>
             </Fragment>
           ))}
+          {/* T-626-68：dsh 的 `sidebar.right.tab.menu.item`（list 座；动作菜单末尾，空座不渲染）。
+              只在面板「更多」动作菜单这一份追加；共用同一组动作的 tab 右键菜单不重复挂。 */}
+          {tabMenuItemEntries.length > 0 && activeTab !== null && (
+            <SlotOutlet
+              name="sidebar.right.tab.menu.item"
+              props={{ tab: activeTab, dismiss: () => setMoreMenuOpen(false) }}
+            />
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

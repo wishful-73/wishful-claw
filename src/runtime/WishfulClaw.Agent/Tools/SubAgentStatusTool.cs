@@ -4,7 +4,7 @@ using WishfulClaw.Core.Tools;
 namespace WishfulClaw.Agent.Tools;
 
 /// <summary>
-/// Query the status of any sub-agent (foreground or background).
+/// Query the status of any sub-agent.
 /// Returns: ID, name, description, mode, status, tool call count, iterations, elapsed.
 /// For finished sub-agents the final report is included (truncated at 2000 chars).
 /// </summary>
@@ -81,7 +81,7 @@ public sealed class SubAgentStatusTool : IToolExecutor
 }
 
 /// <summary>
-/// Query the full execution detail of any sub-agent (foreground or background).
+/// Query the full execution detail of any sub-agent.
 /// Returns: status info + complete output report + step-by-step tool call log.
 /// </summary>
 public sealed class SubAgentDetailTool : IToolExecutor

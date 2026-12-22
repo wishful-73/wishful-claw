@@ -104,3 +104,33 @@ public sealed record TerminalStartResult(
 
 /// <summary>`terminal/stop` 的返回 —— TS 侧是 `{ success, terminalId, status: 'stopped' }`。</summary>
 public sealed record TerminalStopResult(bool Success, string? TerminalId, string? Status, string? Error);
+
+/// <summary>终端长任务订阅（T-656）的一次性回执。</summary>
+public sealed record TerminalWatchResult(
+    bool Success,
+    string? TerminalId,
+    string? Until,
+    int? IdleMs,
+    bool Replaced,
+    string? Error);
+
+/// <summary>`terminal:task-end` 的载荷：订阅的一次性结束回执（T-656）。</summary>
+public sealed record TerminalTaskEndEvent(
+    string TerminalId,
+    string? SessionId,
+    string Title,
+    string Reason,
+    int? ExitCode,
+    string Tail,
+    string Until,
+    long At);
+
+/// <summary>`terminal:task-end.reason` 的取值，跨 C# / TS / 测试同口径。</summary>
+public static class TerminalTaskEndReasons
+{
+    public const string Exited = "exited";
+    public const string Idle = "idle";
+    public const string Stopped = "stopped";
+    public const string Closed = "closed";
+}
+

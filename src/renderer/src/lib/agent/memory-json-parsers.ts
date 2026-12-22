@@ -2,8 +2,7 @@
 
 import { Allow, parse as parsePartialJSON } from 'partial-json'
 import { INVALID_MEMORY_JSON_ERROR } from './memory-automation-utils'
-import type { ConsolidationOutput, OrganizationOutput, PipelineScopeOutput } from './memory-automation-utils'
-import { rolloutSlugFromSession } from './memory-automation-utils'
+import type { ConsolidationOutput, OrganizationOutput } from './memory-automation-utils'
 
 export function normalizeJsonTextCandidate(raw: string): string {
   return raw
@@ -114,35 +113,6 @@ export function parseJsonPayload(raw: string): unknown {
   throw new Error(INVALID_MEMORY_JSON_ERROR)
 }
 
-export function parseStage1Json(raw: string, sessionId: string): PipelineScopeOutput[] {
-  const parsed = parseJsonPayload(raw)
-  if (!parsed || typeof parsed !== 'object') return []
-  const scopeOutputs = (parsed as { scope_outputs?: unknown }).scope_outputs
-  if (!Array.isArray(scopeOutputs)) return []
-  const outputs: PipelineScopeOutput[] = []
-  for (const item of scopeOutputs) {
-    if (!item || typeof item !== 'object') continue
-    const record = item as Record<string, unknown>
-    const scope = record.scope === 'project' ? 'project' : record.scope === 'global' ? 'global' : null
-    if (!scope) continue
-    const rawMemory = typeof record.raw_memory === 'string' ? record.raw_memory.trim() : ''
-    const rolloutSummary =
-      typeof record.rollout_summary === 'string' ? record.rollout_summary.trim() : ''
-    const rolloutSlug =
-      typeof record.rollout_slug === 'string' && record.rollout_slug.trim()
-        ? record.rollout_slug.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 80)
-        : rolloutSlugFromSession(sessionId, scope)
-    if (!rawMemory && !rolloutSummary) continue
-    outputs.push({
-      scope,
-      rawMemory,
-      rolloutSummary: rolloutSummary || rawMemory.slice(0, 500),
-      rolloutSlug
-    })
-  }
-  return outputs
-}
-
 export function parseConsolidationJson(raw: string): ConsolidationOutput | null {
   const parsed = parseJsonPayload(raw)
   if (!parsed || typeof parsed !== 'object') return null
@@ -172,6 +142,29 @@ export function parseOrganizationJson(raw: string): OrganizationOutput | null {
     output.organizationSummary = record.organization_summary
   }
   return output
+}
+
+export interface ExtractedMemoryItem {
+  title: string
+  content: string
+}
+
+/** T-706：会话结束自动抽取的返回形状 `{ memories: [{ title, content }] }`。 */
+export function parseMemoryExtractionJson(raw: string): ExtractedMemoryItem[] {
+  const parsed = parseJsonPayload(raw)
+  if (!parsed || typeof parsed !== 'object') return []
+  const record = parsed as Record<string, unknown>
+  const list = Array.isArray(record.memories) ? record.memories : []
+  const items: ExtractedMemoryItem[] = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const item = entry as Record<string, unknown>
+    const content = typeof item.content === 'string' ? item.content.trim() : ''
+    if (!content) continue
+    const title = typeof item.title === 'string' ? item.title.trim() : ''
+    items.push({ title: title || content.slice(0, 80), content })
+  }
+  return items
 }
 
 export function getErrorMessage(error: unknown): string {

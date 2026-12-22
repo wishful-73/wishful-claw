@@ -109,12 +109,6 @@ export function collectDuplicatePlanReviewToolUseIds(
   return hidden
 }
 
-export function mergeHiddenToolUseIds(first?: Set<string>, second?: Set<string>): Set<string> | undefined {
-  if (!first || first.size === 0) return second && second.size > 0 ? second : undefined
-  if (!second || second.size === 0) return first
-  return new Set([...first, ...second])
-}
-
 export function hasEmptyAssistantContent(message: UnifiedMessage): boolean {
   if (message.role !== 'assistant') return false
   if (typeof message.content === 'string') return message.content.length === 0
@@ -194,39 +188,9 @@ export const EMPTY_MESSAGES: UnifiedMessage[] = []
 export const EMPTY_MESSAGES_RAW: readonly unknown[] = []
 export const AUTO_SCROLL_BOTTOM_THRESHOLD = 24
 export const STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD = 80
-export const STREAMING_AUTO_SCROLL_STOP_THRESHOLD = 240
 export const TAIL_STATIC_MESSAGE_COUNT = 4
 export const TAIL_LIVE_MESSAGE_COUNT = 6
-export const FOLLOW_BOTTOM_SETTLE_FRAMES = 3
-export const BOTTOM_SCROLL_CORRECTION_EPSILON = 2
-export const AUTO_SCROLL_MIN_DELTA = 24
 export const PROGRAMMATIC_SCROLL_GUARD_MS = 160
-export const STREAMING_AUTO_SCROLL_POLL_MS = 500
-/**
- * iter-30 S-31/S-32 余量基准：视口底边停在内容底下方多远（px），**同时就是可见留白的上限**。
- *
- * 管的是**可见留白**。S-176 起两端都在 `scrollToBottomImmediate` 里做：
- * 余量小于 `STREAMING_BOTTOM_FOLLOW_REFILL_AT` 就补到本值，大于 `gapTarget + ε` 就回收到本值
- * （`shouldReclaim`，`gapTarget = resolveGapTarget(CHUNK, 视口高, WATERMARK_CONFIG.maxGap)`）。
- * 补方向只移 `scrollTop`；**回收方向先对齐 `scrollTop`、再压水位线** —— 落位之后
- * `maxScrollTop == scrollTop`，浏览器没有可 clamp 的余量，压水位线不产生回跳。
- * 「绝不压 min-height」是 iter-30 的结论，那条结论的前提是**不对齐就压**，现已被 S-176 取代。
- *
- * 语义改过三轮，前两轮都错，记在这儿免得再走回去：
- * - 旧值 `STREAMING_BOTTOM_FOLLOW_GAP = 80`：目标写成「当前内容底 + GAP」，每帧跟着内容走
- *   ⇒ 滚动条每帧推 1px，余量恒等于 GAP、**从未被真正消耗过**，等于没有缓冲。
- * - 「阶梯式」：补满一整块后不再动，等余量见底再补。解决了每帧推，但**只补不收** ——
- *   视口会漂进收缩后的留白深处（老大报的「正常消息被顶上去、聊天窗只有空白」）。
- * - 「超半屏就收 min-height」+ 节流：**跳得更凶**。收 min-height 本身就是制造
- *   `scrollHeight` 骤减 ⇒ 必然 clamp ⇒ 必然跳；节流只是把攒下的位移合并成一次更大的跳。
- *   （S-176 把它救回来的唯一改动是**顺序**：先对齐 scrollTop，再压水位线。）
- *
- * 取值权衡：太小撑不住工具卡片展开那类阶跃；太大就是 T-9 那次「全是留白」。
- * 实际生效值会被夹到半屏和 `WATERMARK_CONFIG.maxGap` 以内。
- */
-export const STREAMING_BOTTOM_FOLLOW_CHUNK = 240
-
-/** 余量低于这个值就补回基准（px）。留点提前量，别等内容底都越过视口底了才补。 */
 export const STREAMING_BOTTOM_FOLLOW_REFILL_AT = 24
 export const USER_LOCATOR_HIGHLIGHT_MS = 1400
 export const ASSISTANT_RAIL_PREVIEW_LIMIT = 120

@@ -38,6 +38,8 @@ declare global {
     api: {
       /** 项目级数据目录名（S-223）；辅助窗口不带该参数时为 undefined。 */
       projectDirName?: string
+      /** T-683：当前壳是不是 dev 构建（由 Rust 侧注入）。 */
+      isDev?: boolean
       ping: () => Promise<{ ok: boolean; pid: number }>
       invoke: <T = unknown>(channel: string, payload: unknown) => Promise<T>
       workerRequest: <T = unknown>(method: string, params?: unknown) => Promise<T>

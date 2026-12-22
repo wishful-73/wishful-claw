@@ -281,22 +281,6 @@ public static class ToolDispatchRouter
                 isToolError = true;
             }
         }
-        // CodeCompatible: PowerShell / Monitor
-        else if (AgentRuntimeCodeCompatibleExecutor.IsCodeCompatibleTool(toolCall.Name))
-        {
-            try
-            {
-                toolOutput = await AgentRuntimeCodeCompatibleExecutor.ExecuteAsync(
-                toolCall, state.Parameters, state.CancellationToken);
-                isToolError = IsJsonError(toolOutput);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                toolOutput = $"Code compatible tool execution failed: {ex.Message}";
-                isToolError = true;
-            }
-        }
         // MCP: reverse-request to Main/renderer
         else if (AgentRuntimeMcpExecutor.IsMcpTool(toolCall.Name))
         {

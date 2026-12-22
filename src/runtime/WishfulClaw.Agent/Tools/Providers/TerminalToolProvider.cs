@@ -8,8 +8,9 @@ namespace WishfulClaw.Agent.Tools.Providers;
 /// accumulated output, and stop it.
 ///
 /// Execution: ToolDispatchRouter → AgentRuntimeTerminalExecutor (reverse-request to main process),
-/// which drives the very same node-pty session manager the user's own terminals use — so the agent's
-/// process is a real, visible PTY in the dock, not a hidden pipe.
+/// which drives the very same C# ConPTY session manager the user's own terminals use (T-632 removed
+/// the old Node backend) — so the agent's process is a real, visible PTY in the dock, not a
+/// hidden pipe.
 /// </summary>
 public sealed class TerminalToolProvider : IToolProvider
 {
@@ -27,6 +28,7 @@ public sealed class TerminalToolProvider : IToolProvider
         + "- get: read one session's current state by terminalId (title, owner, status, cwd, exitCode). Read-only, sends no input. Use it to confirm a terminal still exists before acting on it.\n"
         + "- show: reveal the bottom terminal panel so the user can watch. Use this when the user asks to see what a terminal is doing (\"let me see\", \"open it for me\") — or the first time they seem not to know the panel exists. It opens the panel and selects `terminalId` if given; it starts nothing and changes no process state. Do NOT call it on every write: the panel is deliberately not auto-opened, and calling this per command reproduces exactly the attention-stealing that was removed.\n"
         + "- stop: kill a terminal's process and close its tab. The result reports `owner`, so you can see whether you just closed your own tab or one the user was working in — check with `list` first when you are not sure.\n"
+        + "- watch: register a ONE-SHOT completion receipt for a terminalId and return immediately — this turn can end normally. When the watched task ends you will be woken with a terminal task receipt (terminalId, title, reason, exitCode, tail). `until` is required: `exit` fires when the shell process exits, `idle` fires after `idleMs` (default 3000) of no output while the process is still alive. Do NOT sleep and poll with read/get while waiting; use watch when you want to wait for a long-running task.\n"
         + "\n"
         + "Always LOCAL, even in an SSH project: this tool never runs on the remote host. It also does not inherit Bash's environment setup — it starts from the app's own environment plus the shell configured in Settings → Terminal & SSH, so a command that works under Bash may need its environment spelled out here.";
 
@@ -41,12 +43,17 @@ public sealed class TerminalToolProvider : IToolProvider
                 new Dictionary<string, JsonElement>
                 {
                     ["action"] = ToolSchemaBuilder.String(
-                        "Required. 'write' types a command into a terminal (pass terminalId to reuse a tab, omit it for a new one), 'read' fetches a terminal's output since your last read, 'list' enumerates sessions, 'get' reads one session's state, 'stop' kills it, 'show' opens the bottom terminal panel for the user.",
-                        ["write", "read", "list", "get", "stop", "show", "start"]),
+                        "Required. 'write' types a command into a terminal (pass terminalId to reuse a tab, omit it for a new one), 'read' fetches a terminal's output since your last read, 'list' enumerates sessions, 'get' reads one session's state, 'stop' kills it, 'show' opens the bottom terminal panel for the user, 'watch' registers a one-shot completion receipt for a terminal and returns immediately.",
+                        ["write", "read", "list", "get", "stop", "show", "watch", "start"]),
                     ["command"] = ToolSchemaBuilder.String(
                         "For 'write'. The command line to run, e.g. 'npm run dev'. Required when action is 'write'."),
                     ["terminalId"] = ToolSchemaBuilder.String(
-                        "For 'read', 'get', 'stop' and 'show'; for 'write' it is optional and means 'type into this tab instead of opening a new one'. The terminalId from an earlier 'write' or from a 'list' entry."),
+                        "For 'read', 'get', 'stop', 'show' and 'watch'; for 'write' it is optional and means 'type into this tab instead of opening a new one'. The terminalId from an earlier 'write' or from a 'list' entry."),
+                    ["until"] = ToolSchemaBuilder.String(
+                        "For 'watch', required. 'exit' fires when the shell process exits; 'idle' fires after idleMs of no output while the process is still alive.",
+                        ["exit", "idle"]),
+                    ["idleMs"] = ToolSchemaBuilder.Integer(
+                        "For 'watch' with until 'idle'. Quiet window in milliseconds before firing (200-600000, default 3000)."),
                     ["all"] = ToolSchemaBuilder.Boolean(
                         "For 'list'. True lists sessions from every session id; default lists only this conversation's tabs."),
                     ["cwd"] = ToolSchemaBuilder.String(

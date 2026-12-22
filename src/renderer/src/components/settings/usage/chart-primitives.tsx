@@ -7,7 +7,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@renderer/lib/utils'
 import type { UsageBucket } from '../usage-panel-types'
+import {
+  barBucketIndexAt,
+  lineBucketIndexAt,
+  type ChartPadding
+} from './chart-hover'
 import { formatAxisLabel, formatBucketLabel, type UsageModelSeries } from './format'
+
+export { barTooltipLeft, type ChartPadding } from './chart-hover'
 
 export const chartColors = [
   'var(--chart-1)',
@@ -97,13 +104,32 @@ export function ChartYAxis({
   )
 }
 
-export function getHoveredBucketIndex(
+/**
+ * T-661：柱状图按「格子」取桶号（绘图区外返回 null）；线图按「最近点」取桶号。
+ * 事件里的 clientX 先按 SVG 渲染宽度换算回 viewBox 横坐标。
+ */
+export function getHoveredBarBucketIndex(
   event: React.MouseEvent<SVGRectElement>,
+  width: number,
+  padding: ChartPadding,
+  bucketCount: number
+): number | null {
+  const bounds = event.currentTarget.getBoundingClientRect()
+  if (bounds.width <= 0) return null
+  const x = ((event.clientX - bounds.left) / bounds.width) * width
+  return barBucketIndexAt(x, width, padding, bucketCount)
+}
+
+export function getHoveredLineBucketIndex(
+  event: React.MouseEvent<SVGRectElement>,
+  width: number,
+  padding: ChartPadding,
   bucketCount: number
 ): number {
   const bounds = event.currentTarget.getBoundingClientRect()
-  const ratio = Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width))
-  return Math.min(bucketCount - 1, Math.max(0, Math.round(ratio * Math.max(bucketCount - 1, 1))))
+  if (bounds.width <= 0) return 0
+  const x = ((event.clientX - bounds.left) / bounds.width) * width
+  return lineBucketIndexAt(x, width, padding, bucketCount)
 }
 
 export function ChartTooltip({
@@ -220,10 +246,16 @@ export function TimeAxisLabels({
   buckets: UsageBucket[]
   interval: 'hour' | 'day'
 }): React.JSX.Element {
+  // T-661：标签网格必须与柱子共用同一绘图区（减掉左右 padding），
+  // 否则标签整体向左偏约 0.65 格，鼠标指着「15:00」下的柱子实际命中的是 14:00 的格子。
   return (
     <div
       className="grid text-center text-[9px] text-muted-foreground/60"
-      style={{ gridTemplateColumns: `repeat(${Math.max(buckets.length, 1)}, minmax(0, 1fr))` }}
+      style={{
+        gridTemplateColumns: `repeat(${Math.max(buckets.length, 1)}, minmax(0, 1fr))`,
+        paddingLeft: CHART_PADDING.left,
+        paddingRight: CHART_PADDING.right
+      }}
     >
       {buckets.map((bucket) => (
         <span

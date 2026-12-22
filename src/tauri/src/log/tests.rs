@@ -1,7 +1,4 @@
-    use super::level::{
-        apply_level_from_settings, level_from_settings, min_level, set_min_level, LEVEL_PINNED,
-        MIN_LEVEL,
-    };
+    use super::level::{apply_level_for_build, level_from_settings, min_level, MIN_LEVEL};
     use super::*;
     use std::sync::atomic::Ordering;
 
@@ -205,7 +202,6 @@
     #[test]
     fn log_at_filters_below_min_level() {
         let _guard = lock_level();
-        let was_pinned = LEVEL_PINNED.swap(false, Ordering::Relaxed);
 
         MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
         assert!(!log_at("debug", "renderer", "被过滤"));
@@ -220,7 +216,6 @@
         assert!(log_at("error", "renderer", "写"));
 
         MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
-        LEVEL_PINNED.store(was_pinned, Ordering::Relaxed);
     }
 
     /// 设置里那个值就是 Zustand persist 的 `wishfulclaw-settings.state.logLevel`。
@@ -252,62 +247,34 @@
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 环境变量钉住后，设置页的改动不能把它顶掉（与 Electron
-    /// `hasEnvLogLevelOverride` 同语义）；解除钉住后设置才生效。
-    #[test]
-    fn pinned_level_survives_settings() {
-        let _guard = lock_level();
-        let dir = temp_dir("pin");
-        let settings = dir.join("settings");
-        std::fs::create_dir_all(&settings).unwrap();
-        std::fs::write(
-            settings.join("general.json"),
-            r#"{"wishfulclaw-settings":{"state":{"logLevel":"debug"}}}"#,
-        )
-        .unwrap();
-
-        let was_pinned = LEVEL_PINNED.swap(true, Ordering::Relaxed);
-        MIN_LEVEL.store(Level::Warn as u8, Ordering::Relaxed);
-        assert_eq!(apply_level_from_settings(&dir), Level::Warn);
-        assert_eq!(set_min_level("debug"), Level::Warn);
-        assert_eq!(min_level(), Level::Warn);
-
-        LEVEL_PINNED.store(false, Ordering::Relaxed);
-        assert_eq!(apply_level_from_settings(&dir), Level::Debug);
-        assert_eq!(min_level(), Level::Debug);
-
-        MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
-        LEVEL_PINNED.store(was_pinned, Ordering::Relaxed);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// T-552：设置文件还没写出来时，默认必须是 `error`。
+    /// T-552 / T-683：设置文件还没写出来时，安装版默认必须是 `error`。
     ///
     /// 现场：新电脑、设置页显示「仅错误」，日志里仍是成片 `[INFO]` ——
     /// 因为老代码在这里回落 `min_level()`（进程初值 `Info`），
     /// 而 UI 侧的 `DEFAULT_LOG_LEVEL` 是 `error`。两处默认必须一致。
     #[test]
-    fn missing_settings_falls_back_to_error() {
+    fn missing_settings_falls_back_to_build_default() {
         let _guard = lock_level();
         let dir = temp_dir("nosettings");
-        LEVEL_PINNED.store(false, Ordering::Relaxed);
         // 故意先弄成 Info，证明回落不依赖当前进程值
         MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
 
-        assert_eq!(apply_level_from_settings(&dir), Level::Error);
+        // 安装版：回落 error
+        assert_eq!(apply_level_for_build(&dir, false), Level::Error);
         assert_eq!(min_level(), Level::Error);
 
+        // dev 构建：无设置时回落 debug（T-683）
+        assert_eq!(apply_level_for_build(&dir, true), Level::Debug);
+        assert_eq!(min_level(), Level::Debug);
+
         MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
-        LEVEL_PINNED.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// T-381 追加（2026-11-18）：dev 构建全开，打包版听设置。
-    ///
-    /// 用户口径：「不是应该 dev 模式就是调试么」—— 是。开发环境不该先去设置页
-    /// 调一趟才能拿到证据，尤其抖这种撞运气的问题。
+    /// T-683（2026-12-18）：dev 也按设置值生效，不再无条件钉在 debug；
+    /// 打包版照旧听设置。
     #[test]
-    fn dev_build_ignores_quiet_settings() {
+    fn build_reads_settings_including_dev() {
         let _guard = lock_level();
         let dir = temp_dir("devbuild");
         let settings = dir.join("settings");
@@ -318,18 +285,19 @@
         )
         .unwrap();
 
-        LEVEL_PINNED.store(false, Ordering::Relaxed);
-        // dev：设置里写着「仅错误」也不采纳
-        assert_eq!(apply_level_for_build(&dir, true), Level::Debug);
+        // dev：设置里写着「仅错误」就按 error
+        assert_eq!(apply_level_for_build(&dir, true), Level::Error);
         // 打包版：照设置走
         assert_eq!(apply_level_for_build(&dir, false), Level::Error);
 
-        // dev 下被 env 钉住时，env 仍然最大
-        LEVEL_PINNED.store(true, Ordering::Relaxed);
-        MIN_LEVEL.store(Level::Warn as u8, Ordering::Relaxed);
-        assert_eq!(apply_level_for_build(&dir, true), Level::Warn);
+        // dev 设置 debug 也生效
+        std::fs::write(
+            settings.join("general.json"),
+            r#"{"wishfulclaw-settings":{"state":{"logLevel":"debug"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(apply_level_for_build(&dir, true), Level::Debug);
 
-        LEVEL_PINNED.store(false, Ordering::Relaxed);
         MIN_LEVEL.store(Level::Info as u8, Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import type { AgentRunFileChange } from '@renderer/stores/agent-store'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
-import { type FilePreviewTone, type CompactActionOp, detectLang, shortPath, fileName, normalizeLineEndings } from './FileChangeCard/utils'
+import { type CompactActionOp, type FilePreviewTone } from './FileChangeCard/utils'
+import { detectLang, fileName, normalizeLineEndings, shortPath } from './file-change-utils'
 import { CompactDiffCopyButton } from './file-change-diff'
 
 // ── Types ────────────────────────────────────────────────────────

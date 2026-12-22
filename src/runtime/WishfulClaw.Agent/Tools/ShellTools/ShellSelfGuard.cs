@@ -32,7 +32,7 @@ namespace WishfulClaw.Agent.Tools.ShellTools;
 public static partial class ShellSelfGuard
 {
     /// <summary>会执行命令字符串的工具。非这几个工具上的 `command` 字段不归这道 gate 管。</summary>
-    private static readonly string[] ShellToolNames = { "Bash", "Shell", "ShellExec", "PowerShell", "Terminal" };
+    private static readonly string[] ShellToolNames = { "Bash", "Terminal" };
 
     private static readonly Lazy<SelfFacts> Current = new(BuildCurrentFacts, isThreadSafe: true);
 

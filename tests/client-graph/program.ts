@@ -25,6 +25,7 @@ import {
   clientAssetPath,
   clientAssetUrl
 } from '../../src/host/extensions/client-graph'
+import { diffPluginEvents } from '../../src/host/extensions/plugin-events'
 
 const tests: Array<[string, () => void]> = []
 
@@ -187,6 +188,61 @@ test('产物路径只认图里的 id（不拼外部传入的路径）', () => {
   assert.ok(clientAssetPath('dsh-plug', root)?.endsWith(join('client', 'client.js')))
   assert.equal(clientAssetPath('../../etc/passwd', root), null)
   assert.equal(clientAssetPath('not-installed', root), null)
+})
+
+// ── T-694：插件事件流差异计算（graph / rebuilt） ─────────────────────────
+test('T-694：图条目带扩展目录 id（渲染层 loader 候选 id 是它，不是包名）', () => {
+  const root = reset()
+  place(root, { id: 'plug', pkg: 'dsh-plug', inject: [] })
+
+  const entry = buildWebBootGraph(root).entries[0]
+  assert.equal(entry.id, 'dsh-plug')
+  assert.equal(entry.extensionId, 'plug')
+})
+
+test('T-694：两张一样的图不出帧', () => {
+  const root = reset()
+  place(root, { id: 'a', pkg: 'dsh-a', inject: [] })
+
+  assert.deepEqual(diffPluginEvents(buildWebBootGraph(root), buildWebBootGraph(root)), [])
+})
+
+test('T-694：新增 / 移除条目 → 一条 graph 整图', () => {
+  const root = reset()
+  place(root, { id: 'a', pkg: 'dsh-a', inject: [] })
+  const before = buildWebBootGraph(root)
+
+  place(root, { id: 'b', pkg: 'dsh-b', inject: [] })
+  const added = buildWebBootGraph(root)
+  const frames = diffPluginEvents(before, added)
+  assert.equal(frames.length, 1)
+  assert.equal(frames[0].type, 'graph')
+  if (frames[0].type === 'graph') assert.deepEqual(frames[0].graph.entries.map((e) => e.id).sort(), ['dsh-a', 'dsh-b'])
+
+  rmSync(join(root, 'b'), { recursive: true, force: true })
+  const removed = buildWebBootGraph(root)
+  const afterRemove = diffPluginEvents(added, removed)
+  assert.equal(afterRemove.length, 1)
+  assert.equal(afterRemove[0].type, 'graph')
+})
+
+test('T-694：同一条目产物 rev 变 → 一条 rebuilt（带 extensionId）', () => {
+  const root = reset()
+  place(root, { id: 'a', pkg: 'dsh-a', inject: [] })
+  const before = buildWebBootGraph(root)
+
+  const artifact = join(root, 'a', 'node_modules', 'dsh-a', 'client', 'client.js')
+  const later = new Date(statSync(artifact).mtimeMs + 5000)
+  utimesSync(artifact, later, later)
+  const after = buildWebBootGraph(root)
+
+  const frames = diffPluginEvents(before, after)
+  assert.equal(frames.length, 1)
+  assert.equal(frames[0].type, 'rebuilt')
+  if (frames[0].type === 'rebuilt') {
+    assert.equal(frames[0].extensionId, 'a')
+    assert.equal(frames[0].rev, after.entries[0].rev)
+  }
 })
 
 let failed = 0

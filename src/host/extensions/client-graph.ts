@@ -45,6 +45,8 @@ export function clientAssetUrl(id: string): string {
 export interface WebBootEntry {
   /** 条目名 == 包名（`require` 按它解析）。 */
   id: string
+  /** T-694：扩展目录 id（渲染层 loader 的候选 id 是它；包名不一定等于目录名）。 */
+  extensionId: string
   /** 相对文档的产物地址。 */
   url: string
   /** 产物修订号：内容变则变，用于判断「要不要重新引导」。 */
@@ -259,6 +261,7 @@ export function buildWebBootGraph(root: string = resolveDataPath('extensions')):
 
   const entries: WebBootEntry[] = ordered.map((candidate) => ({
     id: candidate.id,
+    extensionId: candidate.extensionId,
     url: clientAssetUrl(candidate.id),
     rev: revisions.get(candidate.id) ?? '',
     inject: [...candidate.inject],

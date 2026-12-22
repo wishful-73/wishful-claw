@@ -1,5 +1,5 @@
 /*
- * 停掉 dev 壳（T-405）。
+ * 停掉 dev 壳（T-405 / T-695）。
  *
  * ## 为什么要有这个脚本
  *
@@ -24,15 +24,21 @@
  * 万一 agent 正好跑在 dev 壳里，脚本会发现自己处在目标的祖先链上 —— 这时候
  * 拒绝执行（退出码 2），而不是先把宿主杀了再报错。
  *
+ * ## T-695：不再 `/T` 整棵树连坐
+ *
+ * 旧做法对壳 `taskkill /PID <shell> /T /F`：dev 壳下面除了 worker / sidecar /
+ * WebView2，还可能挂着用户自己开的微信 / Chrome（现场 `Weixin.exe` 就是壳直属
+ * 子进程），`/T` 会一起退掉。现在由 `lib/dev-process-tree.mjs` 只选 dev 自有进程，
+ * 按子先父后逐个 `/PID <pid> /F`，**绝不带 `/T`**。
+ *
  * ## 为什么直接 `/F`，没有「优雅关闭」这一步
  *
  * T-054 之后壳点 X 只是**藏托盘**，`WM_CLOSE` 不会让它退出（`taskkill` 不带 `/F`
- * 正是发 `WM_CLOSE`）。也就是说对壳而言「优雅」这条路是堵死的，能停就是 `/F /T`。
- * `/T` 必须带 —— worker 是壳的子进程，漏掉就留孤儿。
+ * 正是发 `WM_CLOSE`）。也就是说对壳而言「优雅」这条路是堵死的，能停就是 `/F`。
  *
  * ## 收尾谁做
  *
- * 正常流程（`npm run dev:full` → `cargo run`）下，壳一死 `dev-tauri.mjs:411` 的
+ * 正常流程（`npm run dev:full` → `cargo run`）下，壳一死 `dev-tauri.mjs` 的
  * `shell.on('exit')` 就会跑它自己的 `shutdown()`：关 vite、按 pid 探活清
  * `shell.lock`。所以本脚本**不去碰 vite**，只做兜底：清那次来不及清掉的孤儿锁。
  *
@@ -43,22 +49,27 @@
  * node scripts/stop-dev.mjs --dry-run  # 只看谁在跑，不动手
  * ```
  *
- * 退出码：0 = 停干净了 / 本来就没跑；1 = 有 dev 壳没停掉；2 = 拒绝执行（会杀到自己）。
+ * 退出码：0 = 停干净了 / 本来就没跑；1 = 有 dev 没有停掉；2 = 拒绝执行（会杀到自己）。
  */
-import { execFileSync, spawnSync } from 'node:child_process'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { homedir } from 'node:os'
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { isPidAlive } from './lib/pid.mjs'
+import {
+  DEV_SHELL_EXE,
+  REPO_ROOT,
+  collectAncestorPids,
+  findDevShellProcesses,
+  killDevProcesses,
+  planDevProcessCleanup,
+  readProcessSnapshot
+} from './lib/dev-process-tree.mjs'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-const REPO = resolve(HERE, '..')
+/** 唯一被认作 dev 壳的可执行文件。改构建目录要连着 lib/dev-process-tree.mjs 一起改。 */
+const DEV_EXE = DEV_SHELL_EXE
 
-/** 唯一被认作 dev 壳的可执行文件。改构建目录要连着这里一起改。 */
-const DEV_EXE = resolve(REPO, 'src', 'tauri', 'target', 'debug', 'wishful-claw.exe')
-
-/** dev 数据目录：`shell.lock` 在这里（见 `dev-tauri.mjs:158`）。 */
-const DEV_DATA_DIR = join(homedir(), '.wishful-claw-dev')
+/** dev 数据目录：`shell.lock` 在这里（见 `dev-tauri.mjs`）。 */
+const DEV_DATA_DIR = process.env.WISHFUL_CLAW_DEV_DATA_DIR ?? join(homedir(), '.wishful-claw-dev')
 
 const DRY_RUN = process.argv.includes('--dry-run')
 
@@ -66,81 +77,9 @@ function log(line) {
   process.stdout.write(`[stop-dev] ${line}\n`)
 }
 
-/**
- * 跑一段 PowerShell，返回 stdout。
- *
- * 目标路径一律走**环境变量**传，绝不拼进脚本 —— `check-exe-lock.mjs` 头注释里
- * 记着第一次踩这个坑：内联加二次转义之后，进程明明在也查不到。
- */
-function ps(script) {
-  return execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    {
-      encoding: 'utf8',
-      windowsHide: true,
-      env: { ...process.env, STOP_DEV_TARGET: DEV_EXE },
-      maxBuffer: 16 * 1024 * 1024
-    }
-  )
-}
-
-/** `pid ppid` 全量快照，用来算祖先链。 */
-function processTree() {
-  const out = ps(
-    `Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }`
-  )
-  const parent = new Map()
-  for (const line of out.split(/\r?\n/)) {
-    // 空行不能直接 Number('') —— 那正好是 0，会凭空造出一个 pid=0 的进程。
-    if (!line.trim()) continue
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number)
-    if (Number.isFinite(pid)) parent.set(pid, ppid)
-  }
-  return parent
-}
-
-/** 正在跑的 dev 壳：`[{ pid, ppid, path }]`。 */
-function findDevShells() {
-  const out = ps(
-    `$want = $env:STOP_DEV_TARGET
-$ErrorActionPreference = 'SilentlyContinue'
-Get-CimInstance Win32_Process |
-  Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $want) } |
-  ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }`
-  )
-  const found = []
-  for (const line of out.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number)
-    if (Number.isFinite(pid)) found.push({ pid, ppid, path: DEV_EXE })
-  }
-  return found
-}
-
 /** 同步 sleep。停壳是短流程，用不上事件循环。 */
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    // EPERM = 进程在但没权限探它；那也是活着。
-    return error?.code === 'EPERM'
-  }
-}
-
-/** 从当前进程往上爬，看 `pid` 是不是自己的祖辈。 */
-function isAncestorOfSelf(pid, parent) {
-  let cursor = process.pid
-  for (let hops = 0; cursor && hops < 64; hops += 1) {
-    if (cursor === pid) return true
-    cursor = parent.get(cursor)
-  }
-  return false
 }
 
 /**
@@ -148,7 +87,7 @@ function isAncestorOfSelf(pid, parent) {
  *
  * 只在**确认没有任何 dev 壳存活**之后调用，且锁里记的 pid 也必须探活为假。
  * 无脑删会把真正在跑的实例的锁拆掉 —— 两个壳共写一个 `index.db`，正是这把锁防的事
- * （理由同 `dev-tauri.mjs:181-185`）。
+ * （理由同 `dev-tauri.mjs`）。
  */
 function clearOrphanLock() {
   const lockPath = join(DEV_DATA_DIR, 'shell.lock')
@@ -178,16 +117,17 @@ function main() {
     process.exit(0)
   }
 
-  const shells = findDevShells()
+  const snapshot = readProcessSnapshot()
+  const shells = findDevShellProcesses(snapshot, { devExePath: DEV_EXE })
   if (!shells.length) {
     log('没有正在跑的 dev 壳')
     clearOrphanLock()
     process.exit(0)
   }
 
-  const parent = processTree()
+  const ancestors = collectAncestorPids(snapshot, process.pid)
   for (const shell of shells) {
-    if (shell.pid === process.pid || isAncestorOfSelf(shell.pid, parent)) {
+    if (shell.pid === process.pid || ancestors.has(shell.pid)) {
       log(
         `拒绝执行：dev 壳 pid=${shell.pid} 是当前进程的祖先 —— 停它等于把自己带走。\n` +
           '请先在终端面板里 Ctrl+C 结束 dev，或换一个不跑在 dev 壳里的 agent 再执行。'
@@ -197,39 +137,51 @@ function main() {
   }
 
   log(`找到 ${shells.length} 个 dev 壳：${shells.map((s) => s.pid).join(', ')}`)
+  const plan = planDevProcessCleanup(snapshot, {
+    repoRoot: REPO_ROOT,
+    devExePath: DEV_EXE,
+    devDataDir: DEV_DATA_DIR,
+    protectedPids: [process.pid, ...ancestors]
+  })
+
   if (DRY_RUN) {
+    log(`--dry-run：命中 ${plan.length} 个 dev 自有进程（只选白名单，不用 /T）`)
+    for (const item of plan) {
+      log(`  - pid=${item.pid} ${item.name}（${item.kind}）`)
+    }
     log('--dry-run：只看不动手')
     process.exit(0)
   }
 
-  let failed = 0
+  if (!plan.length) {
+    log('没有可清理的 dev 自有进程（未用 /T 连坐）')
+    process.exit(1)
+  }
+
+  log(`清理 dev 自有进程（子先父后，不用 /T）：`)
+  for (const item of plan) {
+    log(`  - pid=${item.pid} ${item.name}（${item.kind}）`)
+  }
+  const { terminated, failures } = killDevProcesses(plan)
+  for (const failure of failures) {
+    log(`停 pid=${failure.pid}（${failure.kind}）失败：${failure.reason}`)
+  }
+
+  let failed = failures.length > 0
+  // 给壳一点时间真的消失，别在它还没退干净时就去动锁。
   for (const shell of shells) {
-    // `/T` 连 worker 一起；`/F` 是唯一能停壳的方式（见文件头）。
-    const killed = spawnSync(
-      'taskkill',
-      ['/PID', String(shell.pid), '/T', '/F'],
-      { stdio: 'ignore', windowsHide: true }
-    )
-    if (killed.status !== 0) {
-      log(`停 pid=${shell.pid} 失败（taskkill 退出码 ${killed.status}），可能权限不足`)
-      failed += 1
-      continue
-    }
-    // 给壳一点时间真的消失，别在它还没退干净时就去动锁。
     for (let i = 0; i < 25 && isPidAlive(shell.pid); i += 1) {
       sleepSync(120)
     }
     if (isPidAlive(shell.pid)) {
       log(`pid=${shell.pid} 仍在运行，未按预期退出`)
-      failed += 1
-    } else {
-      log(`已停 pid=${shell.pid}`)
+      failed = true
     }
   }
 
   if (failed) process.exit(1)
   clearOrphanLock()
-  log('dev 壳已全部停止')
+  log(`dev 已停止（清理 ${terminated.length} 个 dev 自有进程，含 ${shells.length} 个 dev 壳）`)
   process.exit(0)
 }
 

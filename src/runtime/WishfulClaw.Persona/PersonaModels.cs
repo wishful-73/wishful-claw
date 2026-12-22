@@ -49,10 +49,6 @@ public sealed record PersonaConfig(
     string OntologyMarkdown,
     string AgentsMarkdown)
 {
-    /// <summary>
-    /// Returns a summary view of this config.
-    /// </summary>
-    public PersonaSummary ToSummary() => new(Id, Name, Tagline, Description, IsBuiltin);
 }
 
 /// <summary>

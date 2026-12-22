@@ -5,6 +5,7 @@
  * Modified by the Wishful 心相 team for Wishful Claw.
  */
 
+using System.Collections.Frozen;
 using System.Net;
 using System.Text.Json;
 using WishfulClaw.Contracts;
@@ -57,6 +58,38 @@ public sealed class ProviderHttpException : InvalidOperationException
 public static partial class ProviderRetryPolicy
 {
     private const int DefaultMaxRetryAttempts = 10;
+
+    /// <summary>T-674: 合法 HTTP 状态码范围（含端点）。</summary>
+    internal const int MinRetryableStatusCode = 100;
+    internal const int MaxRetryableStatusCode = 599;
+
+    /// <summary>
+    /// T-674: 500..599 固定始终重试（含端点），用户不可关闭；配置只编辑 500 以下的额外码。
+    /// </summary>
+    internal static readonly FrozenSet<int> FixedRetryableStatusCodes = CreateFixedRetryableStatusCodes();
+
+    /// <summary>
+    /// T-674: 默认可重试状态码清单 —— 429 与 500..599（含端点）。
+    /// 单参 <see cref="IsRetryableStatus(int)"/> 与缺省/无效配置都回落这一份。
+    /// </summary>
+    internal static readonly FrozenSet<int> DefaultRetryableStatusCodes = CreateDefaultRetryableStatusCodes();
+
+    private static FrozenSet<int> CreateFixedRetryableStatusCodes()
+    {
+        var codes = new HashSet<int>();
+        for (var code = 500; code <= 599; code++)
+        {
+            codes.Add(code);
+        }
+        return codes.ToFrozenSet();
+    }
+
+    private static FrozenSet<int> CreateDefaultRetryableStatusCodes()
+    {
+        var codes = new HashSet<int>(FixedRetryableStatusCodes) { 429 };
+        return codes.ToFrozenSet();
+    }
+
     /// <summary>
     /// Retries beyond this attempt use a fixed 60s interval — by then the provider
     /// is rate-limiting at its own pace (per-minute quota), so exponential backoff
@@ -72,10 +105,12 @@ public static partial class ProviderRetryPolicy
     private static readonly Random JitterRng = new();
 
     /// <summary>
-    /// Wraps a provider turn execution with automatic retry on 429/5xx.
+    /// Wraps a provider turn execution with automatic retry on retryable HTTP statuses
+    /// (default 429/5xx) plus timeout/empty-response/transport failures.
     /// Emits request_retry stream events so the UI can show retry status.
     /// The optional provider payload carries the user-configured
-    /// requestMaxRetries: null/missing → 10 (default); 0 → unlimited; &gt;0 → that count.
+    /// requestMaxRetries: null/missing → 10 (default); 0 → unlimited; &gt;0 → that count,
+    /// and requestRetryableStatusCodes (T-674): the HTTP statuses that trigger a retry.
     /// </summary>
     public static async Task<AgentRuntimeProviderTurnResult> ExecuteAsync(
         Func<Task<AgentRuntimeProviderTurnResult>> execute,
@@ -85,6 +120,7 @@ public static partial class ProviderRetryPolicy
     {
         var maxAttempts = ResolveMaxRetryAttempts(provider);
         var isUnlimited = maxAttempts == 0;
+        var retryableStatusCodes = ResolveRetryableStatusCodes(provider);
 
         for (var retryAttempt = 0; ; retryAttempt++)
         {
@@ -129,7 +165,7 @@ public static partial class ProviderRetryPolicy
                 await Task.Delay(delayMs, state.CancellationToken);
             }
             catch (ProviderHttpException ex) when (
-                IsRetryableStatus(ex.StatusCode) &&
+                IsRetryableStatus(ex.StatusCode, retryableStatusCodes) &&
                 !ContextCompression.IsContextWindowExceededError(ex) &&
                 // 配对错不走这里：会话数据一个字没变，重试只会拿到同一个 400，
                 // 白白烧掉几次往返。它交给 AgentLoop 的错误驱动分支 —— 先修配对，
@@ -239,26 +275,86 @@ public static partial class ProviderRetryPolicy
     internal static bool IsRetryableTransportError(Exception ex) =>
         ex is HttpRequestException or HttpIOException;
 
-    internal static bool IsRetryableStatus(int statusCode)
+    /// <summary>
+    /// T-674: 从 provider payload 读取 requestRetryableStatusCodes。
+    /// 合法元素为 100..599 的 JSON 整数；重复项去重。
+    /// 缺字段 / 非数组 / 非空但没有任何合法元素 → 回落默认清单；
+    /// 其余情况始终并入固定的 500..599（用户不可关闭 5xx 重试）；空数组 = 仅保留固定的 500..599。
+    /// 超时、空响应、传输层异常的重试不受影响。
+    /// </summary>
+    internal static IReadOnlySet<int> ResolveRetryableStatusCodes(JsonElement? provider)
     {
-        // 400 曾经是可重试的（audit M30，2026-08-28 撤销收紧）：当时有服务商把「过载 /
-        // 隐式限流」报成 400，靠盲目重试救回来过几次。
-        //
-        // 2026-10-27 老大推翻了这个决定 —— 两个事实把它否掉了：
-        //   1. 现在的渠道限流一律回 429。商汤 token plan 实测（body code:"8" /
-        //      "429003"，HTTP 429），并发 10 个撞出来的 13 次限流全是 429，一次 400 都没有。
-        //   2. 日志里 74 条 400 全是真错误，且一直在白烧：MissingSessionID 从
-        //      attempt=1/20 一路烧到 20/20、后段每次间隔 60 秒；`unknown field "thinking"`
-        //      重试 6 次、请求体一个字没变；reasoning_content 缺回传也是同样的错重发。
-        //      每次都是十几分钟 + 十几次请求费，最后还是同样的失败。
-        //
-        // 400 里真正值得「修完再发一次」的几种情形，本来就不走这条盲目重试路径，
-        // 各有专项处置，由 AgentLoop 的错误驱动分支接：
-        //   · 上下文超限       → ContextCompression（压缩后重发）
-        //   · 工具配对错       → ToolPairingErrors（先修配对，再重发）
-        //   · 不吃图像输入     → ImageInputErrors（剥掉图，再重发）
-        // 所以收紧到这里不会误伤它们。要加回 400，先看这三条是不是又长出了第四种。
-        return statusCode == 429 || statusCode >= 500;
+        if (provider is not { } p || p.ValueKind != JsonValueKind.Object ||
+            !p.TryGetProperty("requestRetryableStatusCodes", out var raw) ||
+            raw.ValueKind != JsonValueKind.Array)
+        {
+            return DefaultRetryableStatusCodes;
+        }
+
+        var codes = new HashSet<int>();
+        foreach (var item in raw.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Number &&
+                item.TryGetInt32(out var code) &&
+                code is >= MinRetryableStatusCode and <= MaxRetryableStatusCode)
+            {
+                codes.Add(code);
+            }
+        }
+
+        // 非空但全是无效项 = 配置写坏了，回落默认，避免一个畸形字段静默把 HTTP 重试全关掉。
+        if (codes.Count == 0 && raw.GetArrayLength() > 0)
+        {
+            return DefaultRetryableStatusCodes;
+        }
+
+        codes.UnionWith(FixedRetryableStatusCodes);
+        return codes.ToFrozenSet();
+    }
+
+    /// <summary>
+    /// 单参形式 = 默认清单（429 与 500..599），保留给既有调用与测试。
+    /// </summary>
+    internal static bool IsRetryableStatus(int statusCode) =>
+        IsRetryableStatus(statusCode, DefaultRetryableStatusCodes);
+
+    /// <summary>
+    /// T-674: 按给定清单判定 HTTP 状态码是否可重试；清单为 null 时回落默认。
+    /// 默认清单不收 400 的理由见下（S-237）：
+    /// 400 曾经是可重试的（audit M30，2026-08-28 撤销收紧）：当时有服务商把「过载 /
+    /// 隐式限流」报成 400，靠盲目重试救回来过几次。
+    ///
+    /// 2026-10-27 老大推翻了这个决定 —— 两个事实把它否掉了：
+    ///   1. 现在的渠道限流一律回 429。商汤 token plan 实测（body code:"8" /
+    ///      "429003"，HTTP 429），并发 10 个撞出来的 13 次限流全是 429，一次 400 都没有。
+    ///   2. 日志里 74 条 400 全是真错误，且一直在白烧：MissingSessionID 从
+    ///      attempt=1/20 一路烧到 20/20、后段每次间隔 60 秒；`unknown field "thinking"`
+    ///      重试 6 次、请求体一个字没变；reasoning_content 缺回传也是同样的错重发。
+    ///      每次都是十几分钟 + 十几次请求费，最后还是同样的失败。
+    ///
+    /// 400 里真正值得「修完再发一次」的几种情形，本来就不走这条盲目重试路径，
+    /// 各有专项处置，由 AgentLoop 的错误驱动分支接：
+    ///   · 上下文超限       → ContextCompression（压缩后重发）
+    ///   · 工具配对错       → ToolPairingErrors（先修配对，再重发）
+    ///   · 不吃图像输入     → ImageInputErrors（剥掉图，再重发）
+    /// 所以收紧到这里不会误伤它们。要加回 400，先看这三条是不是又长出了第四种。
+    /// </summary>
+    internal static bool IsRetryableStatus(int statusCode, IReadOnlyCollection<int>? retryableStatusCodes)
+    {
+        IReadOnlyCollection<int> codes = retryableStatusCodes ?? DefaultRetryableStatusCodes;
+        if (codes is IReadOnlySet<int> set)
+        {
+            return set.Contains(statusCode);
+        }
+
+        foreach (var code in codes)
+        {
+            if (code == statusCode)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

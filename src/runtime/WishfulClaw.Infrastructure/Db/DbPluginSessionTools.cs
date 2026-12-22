@@ -16,9 +16,6 @@ namespace WishfulClaw.Infrastructure.Db;
 
 public static class DbPluginSessionTools
 {
-    internal const string PlaceholderNewConversation = "New Conversation";
-    internal const string PlaceholderNewChat = "New Chat";
-
     public static WorkerResponse ListNormalProjects(JsonElement parameters)
     {
         try
@@ -324,18 +321,6 @@ public static class DbPluginSessionTools
             .Replace("%28", "(", StringComparison.OrdinalIgnoreCase)
             .Replace("%29", ")", StringComparison.OrdinalIgnoreCase)
             .Replace("%2A", "*", StringComparison.OrdinalIgnoreCase);
-
-    public static bool ShouldReplaceSessionTitle(string? currentTitle, string? nextTitle)
-    {
-        var current = NormalizeOptional(currentTitle);
-        var next = NormalizeOptional(nextTitle);
-        if (next is null || string.Equals(current, next, StringComparison.Ordinal)) return false;
-        return current is null ||
-            current == PlaceholderNewConversation || current == PlaceholderNewChat ||
-            current.StartsWith("wc_", StringComparison.OrdinalIgnoreCase) ||
-            current.StartsWith("oc_", StringComparison.OrdinalIgnoreCase) ||
-            current.StartsWith("Plugin ", StringComparison.OrdinalIgnoreCase);
-    }
 
     public static string? FirstNonEmpty(params string?[] values)
     {

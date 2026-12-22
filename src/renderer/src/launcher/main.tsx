@@ -16,6 +16,9 @@ import {
   AlertCircle
 } from 'lucide-react'
 import { syncThemeFromSettings } from '../lib/theme-sync'
+import { installTitleTooltipBridge } from '../lib/title-tooltip-bridge'
+
+installTitleTooltipBridge()
 
 interface AppShortcut {
   name: string
@@ -168,6 +171,8 @@ function QuickLauncher(): React.JSX.Element {
   useEffect(() => {
     focusInputUntilActive()
     void loadRecent()
+    // T-680：页面显示后若索引还没建，就开始预热；用户输入时直接命中缓存。
+    void window.api.invoke('launcher:warm-index', null)
   }, [focusInputUntilActive, loadRecent])
 
   useEffect(() => {
@@ -208,6 +213,8 @@ function QuickLauncher(): React.JSX.Element {
       setSelectedIndex(0)
       setView('list')
       void loadRecent()
+      // T-680：每次重新唤起窗口同样检查索引（缓存过期时后台预热，新鲜时立即返回）。
+      void window.api.invoke('launcher:warm-index', null)
       // Retry focus until it lands — covers the settings→list view transition
       // and the window-not-yet-activated race
       focusInputUntilActive()

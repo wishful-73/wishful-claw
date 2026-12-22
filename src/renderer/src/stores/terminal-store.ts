@@ -228,7 +228,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   closeTab: async (id) => {
     const tab = get().tabs.find((t) => t.id === id)
 
-    // Only kill node-pty sessions for local tabs
+    // Only kill pty sessions for local tabs
     if (tab?.kind !== 'ssh-agent') {
       try {
         await ipcClient.invoke(IPC.TERMINAL_KILL, { id })

@@ -31,6 +31,7 @@ import { useStreamingRenderPool } from '@renderer/hooks/use-typewriter'
 import { CollapsibleHeightPanel } from './CollapsibleHeightPanel'
 import { deriveThinkingCollapsed } from './render-density'
 import { useDensityOverride, useDensityPolicy } from './use-density-override'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 /**
  * 思考区滚动提前量（px）：滚动条先一步拉到底，在内容底之下垫出这么一段空白。
@@ -72,6 +73,9 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   )
   const [liveElapsed, setLiveElapsed] = useState(0)
   const contentRef = useRef<HTMLDivElement>(null)
+  // T-626-41：dsh 的 `conversation.chat.reasoning.body`（思考过程正文，single 座）。
+  // 不注册内置条目：空座直接回落下面的流式裸文本 / Markdown 分支，界面一字不变。
+  const reasoningBodyEntries = useSlotEntries('conversation.chat.reasoning.body')
 
   // 思考从进行中转为结束时，撤掉本档内的手动覆盖，回落到该档的「结束态」默认值
   const prevIsThinkingRef = useRef(isThinking)
@@ -185,7 +189,12 @@ export const ThinkingBlock = memo(function ThinkingBlock({
               // 从头再来」，滚动条永远在追赶一个够不着的目标，观感就是持续蠕动。
               style={{ overflowAnchor: 'none', scrollBehavior: 'auto' }}
             >
-              {isThinking ? (
+              {reasoningBodyEntries.length > 0 ? (
+                <SlotOutlet
+                  name="conversation.chat.reasoning.body"
+                  props={{ rawText: thinking, text: thinking, running: isThinking }}
+                />
+              ) : isThinking ? (
                 <div
                   className={`${getLiveOutputSurfaceClass(liveOutputAnimationStyle)} whitespace-pre-wrap break-words pb-32 leading-relaxed`}
                   data-render-pool-size={renderPool.poolSize}

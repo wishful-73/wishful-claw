@@ -57,6 +57,21 @@
 //!
 //! ⚠️ 值名从 `Wishful Claw` 改成 `WishfulClaw` 之前写过的项会成孤儿（不会自己
 //! 消失，但也不再被读取）。本机实测改名前没写过，没有历史遗留。
+//!
+//! ## dev 壳一律不碰系统自启（T-640 §3.4，2026-12-13）
+//!
+//! dev 壳是 **debug 构建**：`main.rs:14` 只在 release 加 `windows_subsystem = "windows"`，
+//! 所以 debug 进程自带 console —— 被开机自启拉起就多一个 cmd 黑窗；同时 `cfg(dev)`
+//! 让它连 `devUrl`，开机时没有 vite server ⇒ 资源全 404 ⇒ 白屏。
+//!
+//! 而 `reconcile` 过去**不看 dev/prod**，只要 Run 项已存在就用 `current_exe()`
+//! 重写 —— dev 壳跑一次，用户的开机启动就从安装版变成
+//! `...\target\debug\wishful-claw.exe`。2026-12-11 本机「开机弹黑窗 + 白屏」
+//! 两次现场就是这么来的。
+//!
+//! 现在的口径：**`set` 不写、`reconcile` 不重写**，只把历史上写脏的 debug 项
+//! 清掉（[`platform::cleanup_debug_entry`]）；`get` 仍读真实值，让设置页的开关
+//! 镜像 OS 事实，只是渲染层置灰不可操作。
 
 use serde_json::{json, Value as JsonValue};
 use tauri::AppHandle;
@@ -119,6 +134,29 @@ fn current_exe_string() -> Result<String, String> {
         .map_err(|e| format!("取当前 exe 路径失败：{e}"))
 }
 
+/// 当前壳是不是 dev（T-640）。
+///
+/// `is_dev` 是 `startup::prepare` 算出来的，与 `main.rs:10-12` 的口径一致：
+/// debug 构建 **或** 显式 `WISHFUL_CLAW_SHELL_DEV=1` 都算 dev。
+/// 拿不到 AppState（极早期）时按生产处理 —— 宁可不动，也不要因为状态未就绪去写别人。
+fn shell_is_dev(app: &AppHandle) -> bool {
+    use tauri::Manager;
+
+    app.try_state::<crate::bridge::AppState>()
+        .map(|state| state.is_dev)
+        .unwrap_or(false)
+}
+
+/// 命令行是否指向 cargo 的 debug 产物目录（T-640）。
+///
+/// 只有我们自己会把 debug 路径写进 Run 项（`reconcile` 用的是 `current_exe()`），
+/// 用户手工填不会特意指向 `target\debug\`。Windows 路径大小写不敏感，
+/// 统一转小写再比；反斜杠与正斜杠都认。
+fn is_debug_build_command(command: &str) -> bool {
+    let lowered = command.to_ascii_lowercase();
+    lowered.contains(r"\target\debug\") || lowered.contains("/target/debug/")
+}
+
 /// 注册表值名 —— 与 `tauri.conf.json` 的 `productName` 一致。
 fn value_name() -> &'static str {
     crate::brand::PRODUCT_NAME
@@ -171,6 +209,36 @@ mod platform {
         let key = CURRENT_USER.open(RUN_KEY).ok()?;
         key.get_string(value_name()).ok()
     }
+
+    /// 清掉指向 debug 构建的自启项（T-640 §3.4）。
+    ///
+    /// 只在 dev 壳启动时调：历史上 `reconcile` 不看 dev/prod，已把用户的
+    /// 开机启动写成了 `target\debug\wishful-claw.exe`。那一项必须删掉 ——
+    /// 留着就等下一次开机弹黑窗 + 白屏。
+    ///
+    /// 指向正式版的项一律不碰：用户可能在 dev 壳里也开了自启开关，
+    /// 那是安装版自己的事。
+    pub fn cleanup_debug_entry() {
+        use windows_registry::CURRENT_USER;
+
+        let Some(command) = current_command() else {
+            return;
+        };
+        if !is_debug_build_command(&command) {
+            return;
+        }
+        let Ok(key) = CURRENT_USER.create(RUN_KEY) else {
+            return;
+        };
+        let _ = key.remove_value(value_name());
+        if let Ok(approved) = CURRENT_USER.options().write().open(APPROVED_KEY) {
+            let _ = approved.remove_value(value_name());
+        }
+        crate::log::log_from(
+            "login-item",
+            &format!("已清掉指向 debug 构建的开机自启项：{command}"),
+        );
+    }
 }
 
 // ─────────────────────────── 非 Windows 占位 ───────────────────────────
@@ -186,6 +254,9 @@ mod platform {
     pub fn current_command() -> Option<String> {
         None
     }
+
+    /// 非 Windows 没有 Run 项可清。
+    pub fn cleanup_debug_entry() {}
 }
 
 /// 读当前 OS 状态。
@@ -201,6 +272,16 @@ pub fn get(_app: &AppHandle) -> Result<JsonValue, String> {
 /// `hide_window` 由调用方给（T-177）：`app:set-login-item-settings` 只关心开关，
 /// 传当前配置里的 `hideWindowOnLaunch`；`main-window:update-config` 传新值。
 pub fn set(app: &AppHandle, enabled: bool, hide_window: bool) -> Result<JsonValue, String> {
+    // T-640 §3.4：dev 壳不写系统自启。debug 构建带 console（黑窗）+ 连 devUrl
+    // （白屏），写进去就是把用户的开机启动换成开发版。仍然回读真实值，
+    // 让渲染层的开关镜像 OS 事实而不是请求值。
+    if shell_is_dev(app) {
+        crate::log::log_from(
+            "login-item",
+            &format!("开发版不写开机自启：忽略 set(enabled={enabled}, hide_window={hide_window})"),
+        );
+        return get(app);
+    }
     if let Err(error) = platform::apply(enabled, hide_window) {
         // 不回 Err：渲染端 `catch` 会自己把开关翻回去，但界面上没有任何错误可查。
         // 这里返回回读到的真实状态（通常仍是原值），让开关落到实际状态上，
@@ -219,7 +300,13 @@ pub fn set(app: &AppHandle, enabled: bool, hide_window: bool) -> Result<JsonValu
 /// 重写的意义在于注册表那条是**快照** —— exe 路径变了（T-053 改过名）、
 /// 条目建于 `--hidden` 之前（连参数都没有）、或用户刚把 `hideWindowOnLaunch`
 /// 改过，都只能靠重写纠正，否则用户开机会得到「什么都没启动」而开关显示为开。
-pub fn reconcile(_app: &AppHandle, hide_window: bool) {
+pub fn reconcile(app: &AppHandle, hide_window: bool) {
+    // T-640 §3.4：dev 壳不重写自启项。它只能写成 debug 路径，而下一次开机会
+    // 拉起 debug 壳（黑窗 + 白屏）。改为清理历史上已写脏的那一条。
+    if shell_is_dev(app) {
+        platform::cleanup_debug_entry();
+        return;
+    }
     if platform::current_command().is_none() {
         return;
     }
@@ -335,6 +422,23 @@ mod tests {
         let line = build_command_line(r"C:\app\a.exe", false);
         assert!(!line.contains(HIDDEN_FLAG));
         assert!(!line.ends_with(' '), "不能留残留空格");
+    }
+
+    /// T-640：只有 `target\debug\` 算脏值，正式安装版与 `target\release\` 都不能误伤。
+    #[test]
+    fn debug_build_command_is_recognized() {
+        assert!(is_debug_build_command(
+            r#""D:\claw\wishful-claw\src\tauri\target\debug\wishful-claw.exe" --hidden"#
+        ));
+        assert!(is_debug_build_command(
+            r#""D:/claw/wishful-claw/src/tauri/target/debug/wishful-claw.exe""#
+        ));
+        assert!(!is_debug_build_command(
+            r#""D:\tools\WishfulClaw\wishful-claw.exe" --hidden"#
+        ));
+        assert!(!is_debug_build_command(
+            r#""D:\claw\wishful-claw\src\tauri\target\release\wishful-claw.exe""#
+        ));
     }
 
     /// 整参数精确匹配：`--hidden-not-really` 不算静默启动。

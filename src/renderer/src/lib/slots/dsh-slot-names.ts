@@ -120,8 +120,7 @@ export const DELIBERATELY_UNPROVIDED_SLOTS: ReadonlySet<string> = new Set([
   'plugins.detail.section',
   'conversation.chat.commandview',
   'conversation.user.text.node',
-  'conversation.hero.options',
-  'sidebar.right.pane.tab.title'
+  'conversation.hero.options'
 ])
 
 export function isDeliberatelyUnprovided(dshName: string): boolean {

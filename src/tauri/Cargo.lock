@@ -5560,7 +5560,7 @@ dependencies = [
 
 [[package]]
 name = "wishful-claw"
-version = "2.1.2"
+version = "2.14.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -5570,6 +5570,7 @@ dependencies = [
  "flate2",
  "image",
  "notify",
+ "percent-encoding",
  "pinyin",
  "regex-lite",
  "reqwest 0.12.28",

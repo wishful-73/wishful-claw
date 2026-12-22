@@ -10,6 +10,7 @@ import {
   isCompactSummaryLikeMessage
 } from '@renderer/lib/agent/context-compression'
 import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
+import { isTerminalTaskWakeMessage } from '@renderer/lib/agent/terminal-wake-message'
 import { THINK_OPEN_TAG_RE } from './AssistantMessage/types'
 import { TailToolExecutionState } from './transcript-utils'
 import { HIDDEN_MESSAGE_LIST_TOOL_NAMES } from './transcript-utils'
@@ -26,7 +27,8 @@ export function isRealUserMessage(message: UnifiedMessage): boolean {
   return (
     isEditableUserMessage(message) &&
     !isCompactSummaryLikeMessage(message) &&
-    !isBackgroundWakeMessage(message)
+    !isBackgroundWakeMessage(message) &&
+    !isTerminalTaskWakeMessage(message)
   )
 }
 

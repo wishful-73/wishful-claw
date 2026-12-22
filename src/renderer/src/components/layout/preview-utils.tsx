@@ -3,10 +3,9 @@
 import type React from 'react'
 import { Bot, File, FileDiff, Globe } from 'lucide-react'
 import type { PreviewPanelTab } from '@renderer/stores/preview-panel-helpers'
+import { fileName } from '../chat/file-change-utils'
 
-export function fileName(filePath: string): string {
-  return filePath.split(/[\\/]/).pop() || filePath
-}
+export { fileName }
 
 export function relativePath(filePath: string, workingFolder?: string | null): string {
   if (!workingFolder) return filePath

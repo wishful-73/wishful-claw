@@ -19,9 +19,12 @@
     "cancel": "取消",
     "modify": "修改",
     "add": "添加快捷键",
+    "preview": "唤起预览",
     "hint": "功能启用后才能设置和使用快捷键。点击“修改”后按下目标快捷键组合，按 ESC 取消录制。修改即时生效。",
     "blockedTitle": "这几个组合在你机器上不会生效",
     "blockedBody": "Windows 自己占着这些键（Alt+Space 是系统菜单），这里抢不到 —— 换一个组合试试。",
+    "notRegisteredTitle": "这个快捷键没有生效",
+    "notRegisteredBody": "组合可能已被其它程序或系统占用 —— 请换一个组合再试。",
     "clipboardIntroTitle": "关于剪贴板增强",
     "clipboardIntro": {
       "p1": "剪贴板增强是一个 ditto 风格的剪贴板历史管理器。它会自动捕获你复制的每一段文本，构建一个可搜索、跨重启不丢失的历史记录。",
@@ -80,8 +83,7 @@
       "general": "基础",
       "aiService": "AI 服务",
       "about": "系统",
-      "channels": "渠道",
-      "extensions": "插件"
+      "extensions": "扩展"
     },
     "persona": {
       "label": "人格管理",
@@ -164,6 +166,20 @@
         }
       }
     },
+    "accent": {
+      "label": "强调色",
+      "desc": "独立选择主色、焦点环和图表强调色，不影响背景、边框和文字。",
+      "seeds": {
+        "neutral": "中性",
+        "violet": "紫罗兰",
+        "blue": "湖蓝",
+        "green": "翠绿",
+        "amber": "琥珀",
+        "orange": "暖橙",
+        "coral": "珊瑚",
+        "rose": "玫瑰"
+      }
+    },
     "appearance": {
       "label": "外观",
       "desc": "字体和界面尺寸",
@@ -226,6 +242,20 @@
         "sample": "你好，这是 WishfulClaw 的朗读试听，用来调整音色、语速和音调。"
       }
     },
+    "group": {
+      "data": {
+        "label": "数据管理",
+        "desc": "数据与会话日志偏好"
+      },
+      "display": {
+        "label": "显示",
+        "desc": "会话与过程展示偏好"
+      },
+      "notifications": {
+        "label": "通知",
+        "desc": "由已装插件提供的通知偏好"
+      }
+    },
     "language": {
       "label": "语言 / Language",
       "desc": "界面显示语言"
@@ -285,13 +315,19 @@
       "label": "开机启动",
       "desc": "登录电脑时自动启动 WishfulClaw",
       "enabled": "已启用",
-      "disabled": "已禁用"
+      "disabled": "已禁用",
+      "devUnavailable": "开发版不写开机自启（会拉起 debug 构建：多一个黑窗 + 白屏），请在安装版里设置"
     },
     "requestMaxRetries": "服务商重试次数",
-    "requestMaxRetriesDesc": "遇到限流（429）或服务端错误（5xx）时的自动重试次数。设为 0 表示无限重试；超过 10 次后每次重试间隔 1 分钟。",
+    "requestMaxRetriesDesc": "遇到可重试的 HTTP 错误时的自动重试次数。设为 0 表示无限重试；超过 10 次后每次重试间隔 1 分钟。",
     "requestMaxRetriesNoLimit": "无限",
     "requestMaxRetriesCount": "{{count}} 次",
-    "requestMaxRetriesHint": "默认：10 次，适用于所有服务商。"
+    "requestMaxRetriesHint": "默认：10 次，适用于所有服务商。",
+    "requestRetryableStatusCodes": "可重试 HTTP 状态码",
+    "requestRetryableStatusCodesFixedLabel": "500-599 始终重试",
+    "requestRetryableStatusCodesDesc": "500 及以上默认始终重试（无需配置）；可在此追加 500 以下的额外状态码，用英文逗号分隔，支持区间（如 429、408-430）。留空表示不追加。",
+    "requestRetryableStatusCodesPlaceholder": "例如 429（留空 = 不追加）",
+    "requestRetryableStatusCodesInvalid": "格式无效：请填写 100-499 的整数或区间，用逗号分隔，如 429"
   },
   "provider": {
     "list": {
@@ -1539,13 +1575,6 @@
       "cancelled": "已取消",
       "error": "安装失败"
     },
-    "terminalBackend": {
-      "title": "终端后端",
-      "desc": "常驻终端与 agent 的终端命令由谁托管。两条实现并存：换成旧的一条，行为完全不变。",
-      "worker": "C#（ConPTY）",
-      "sidecar": "Node（node-pty，旧）",
-      "hint": "改动后需要重启应用才生效。若某条后端出问题，换成另一条即可回退，不需要装旧版本。"
-    },
     "node": {
       "title": "Node 运行时",
       "desc": "插件市场与沟通渠道用的 Node，装在数据目录里，不动系统环境。安装包不再自带它（省 87 MB）。",
@@ -1667,6 +1696,18 @@
       "desc": "会话常驻内存时只保留最近若干轮，控制长时间运行下的前端内存占用",
       "label": "内存保留轮数",
       "hint": "轮 = 一条用户消息及其回复；更早的消息仍留在数据库，可经「加载更早」拉回。发送新消息时生效。"
+    },
+    "chatView": {
+      "title": "聊天窗观感",
+      "desc": "执行流式时的底部留白与极简档过程盒高度；只影响观感，不改变滚动跟随",
+      "bottomReserve": {
+        "label": "底部预留高度（px）",
+        "hint": "执行流式时内容底部留出的空白；0 = 贴真底。执行结束后自动归零。"
+      },
+      "processBlockCap": {
+        "label": "极简档过程盒限高（vh）",
+        "hint": "极简档执行中过程盒的最高高度，超出在盒内滚动；窗体越小按比例越小，最低 150px。"
+      }
     }
   },
   "updater": {
@@ -1722,6 +1763,7 @@
     "retries": "重试策略",
     "compression": "上下文压缩",
     "residentTurns": "内存窗口",
+    "chatView": "聊天窗观感",
     "toolExecution": "工具执行",
     "developer": "开发者模式",
     "startup": "开机启动",
@@ -1733,7 +1775,8 @@
     "webSearchIntents": "意图路由",
     "webSearchCustom": "自定义引擎",
     "node": "Node 运行时",
-    "pwsh": "PowerShell 7"
+    "pwsh": "PowerShell 7",
+    "git": "Git"
   },
   "memoryPage": {
     "title": "记忆",

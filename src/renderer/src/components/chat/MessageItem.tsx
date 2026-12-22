@@ -6,10 +6,9 @@
  */
 
 import * as React from 'react'
-import Markdown from 'react-markdown'
-import { Users, CircleUserRound, ChevronDown } from 'lucide-react'
 import { SlideIn } from '@renderer/components/animate-ui'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { resolveKeyed } from '@renderer/lib/slots/registry'
 import { UserMessage } from './UserMessage'
 import { AssistantMessage } from './AssistantMessage'
 import { ContextCompressionMessage } from './ContextCompressionMessage'
@@ -18,16 +17,16 @@ import type { RenderableChatItem } from './renderable-chat-items'
 import type { RequestRetryState, ToolCallState } from '@renderer/lib/agent/types'
 import type { EditableUserMessageDraft } from '@renderer/lib/image-attachments'
 import { extractUnifiedMessageText, isCompactSummaryLikeMessage } from '@renderer/lib/agent/context-compression'
+import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
+import { isTerminalTaskWakeMessage } from '@renderer/lib/agent/terminal-wake-message'
 import {
-  isBackgroundWakeMessage,
-  resolveBackgroundWakeTitle,
-  stripBackgroundWakeTrailer
-} from '@renderer/lib/agent/sub-agents/background-wake-message'
-import {
-  MARKDOWN_REHYPE_PLUGINS,
-  MARKDOWN_REMARK_PLUGINS,
-  SAFE_LINK_COMPONENTS
-} from '@renderer/lib/preview/viewers/markdown-components'
+  AgentWakeNotification,
+  TerminalTaskWakeNotification
+} from './MessageWakeNotifications'
+import { isRealUserTurn } from '@renderer/lib/agent/context-compression-display'
+import { dshTurnLocationFor, useDshChatNodesForMessage, type DshTurnLocation } from '@renderer/lib/plugins/dsh-chat-snapshot'
+import { useChatStore } from '@renderer/stores/chat-store'
+import { useUIStore } from '@renderer/stores/ui-store'
 
 type MessageRenderMode = 'default' | 'transcript' | 'static'
 
@@ -63,69 +62,55 @@ function getContentFallbackSignal(content: UnifiedMessage['content']): string {
 }
 
 
-function AgentWakeNotification({ content }: { content: string }): React.JSX.Element {
-  const [expanded, setExpanded] = React.useState(false)
-  const subAgentMatch = content.match(/^\[Background sub-agent (.+?)\]:\n?/)
-  const match = subAgentMatch
-  const from = match?.[1] ?? 'agent'
-  const isStandaloneSubAgent = Boolean(subAgentMatch)
-  // 尾部那句「请继续处理」是写给模型的指令，卡片里显示出来是噪音。
-  const rawBody = match ? content.slice(match[0].length) : content
-  const body = isStandaloneSubAgent ? stripBackgroundWakeTrailer(rawBody) : rawBody
-  const Icon = isStandaloneSubAgent ? CircleUserRound : Users
+/**
+ * T-626-40：本仓渲染项种类 → 上游 `ChatNodeKind` key 的近似映射（本仓无上游 ChatNode 模型，
+ * 只映射可判定的本地种类；其余返回 null，不派发、回落内置分派）。
+ */
+function resolveChatNodeKindKey(
+  item: RenderableChatItem | undefined,
+  message: UnifiedMessage | undefined
+): string | null {
+  if (item?.kind === 'context-compression') return 'context-compression'
+  if (item?.kind === 'live-compression') return 'live-compression'
+  const role = item?.kind === 'message' ? item.message.role : message?.role
+  return role === 'user' || role === 'assistant' ? role : null
+}
 
-  return (
-    <div
-      className={`my-4 rounded-lg border ${
-        isStandaloneSubAgent
-          ? 'border-violet-500/25 bg-violet-500/5'
-          : 'border-cyan-500/30 bg-cyan-500/5'
-      }`}
-    >
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left cursor-pointer"
-      >
-        <Icon
-          className={`size-3.5 shrink-0 ${isStandaloneSubAgent ? 'text-violet-500' : 'text-cyan-500'}`}
-        />
-        <span
-          className={`text-[11px] font-medium ${
-            isStandaloneSubAgent
-              ? 'text-violet-600 dark:text-violet-400'
-              : 'text-cyan-600 dark:text-cyan-400'
-          }`}
-        >
-          {isStandaloneSubAgent ? resolveBackgroundWakeTitle(content, from) : from}
-        </span>
-        <span className="flex-1" />
-        <ChevronDown
-          className={`size-3.5 text-muted-foreground/50 shrink-0 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
-        />
-      </button>
-      <div
-        className="grid transition-[grid-template-rows] duration-200 ease-in-out"
-        style={{ gridTemplateRows: expanded ? '1fr' : '0fr' }}
-      >
-        <div className="overflow-hidden">
-          <div
-            className={`border-t px-3 py-2 text-xs text-muted-foreground prose prose-sm dark:prose-invert max-w-none [&_h2]:text-sm [&_h2]:mt-3 [&_h2]:mb-1 [&_p]:my-1 [&_ul]:my-1 [&_li]:my-0 ${
-              isStandaloneSubAgent ? 'border-violet-500/20' : 'border-cyan-500/20'
-            }`}
-          >
-            <Markdown
-              remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-              rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-              components={SAFE_LINK_COMPONENTS}
-            >
-              {body}
-            </Markdown>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+/**
+ * T-626：`conversation.chat.turnTail`（我们映射在 `message.bubble.tail`）的 owner props。
+ *
+ * 上游 `TurnTailOwnerProps = { turn: TurnLocation, seq, openFile }`，插件（dsh-cheso-design）
+ * 直接读 `turn.data.get(key)` —— 不传 `turn` 就是 `Cannot read properties of undefined (reading 'data')`。
+ * 回合号按「真实用户轮」（`isRealUserTurn`）数到这条消息为止；回合业务数据见 `dsh-chat-snapshot`。
+ */
+function resolveDshTailOwnerProps(
+  sessionId: string | null | undefined,
+  messageId: string,
+  fallbackSeq: number
+): { turn: DshTurnLocation; seq: number; openFile: (path: string) => void } {
+  let turnNumber = 0
+  let seq = fallbackSeq
+  if (sessionId) {
+    const state = useChatStore.getState()
+    const index = state.sessionsById[sessionId]
+    const messages = typeof index === 'number' ? state.sessions[index]?.messages : undefined
+    if (messages) {
+      for (let i = 0; i < messages.length; i += 1) {
+        if (isRealUserTurn(messages[i])) turnNumber += 1
+        if (messages[i].id === messageId) {
+          seq = i
+          break
+        }
+      }
+    }
+  }
+  return {
+    turn: dshTurnLocationFor(Math.max(turnNumber - 1, 0)),
+    seq,
+    openFile: (path: string): void => {
+      useUIStore.getState().openFilePreview(path, undefined, undefined, sessionId ?? undefined, undefined, undefined)
+    }
+  }
 }
 
 function MessageItemInner({
@@ -146,7 +131,48 @@ function MessageItemInner({
   hiddenToolUseIds,
   requestRetryState
 }: MessageItemProps): React.JSX.Element | null {
+  // T-626-40：dsh 的 `conversation.chat.node`（聊天节点渲染器，keyed 座，key = ChatNodeKind）。
+  // Hook 必须在下方提前返回之前无条件调用。
+  const chatNodeEntries = useSlotEntries('conversation.chat.node')
+  // T-626-77：折叠器挂到这条消息上的插件 chat 节点（如 dsh-cheso-design 的提问时间线）。
+  const dshChatNodes = useDshChatNodesForMessage(messageId)
+  const dshChatNodeElements =
+    dshChatNodes.length === 0 ? null : (
+      <>
+        {dshChatNodes.map((node) => (
+          <SlotOutlet
+            key={node.key}
+            name="conversation.chat.node"
+            entryKey={node.kind}
+            props={{ node }}
+          />
+        ))}
+      </>
+    )
   const effectiveMessage = item?.kind === 'message' ? item.message : message
+  // T-626-40：按本地渲染项种类映射上游 key 派发；命中时由插件节点渲染器接管，
+  // 未命中 / 无插件回落既有内置分派（owner props 传本仓可得子集）。
+  const chatNodeKind = resolveChatNodeKindKey(item, effectiveMessage)
+  if (chatNodeKind !== null && resolveKeyed(chatNodeEntries, chatNodeKind) !== null) {
+    if (item?.kind === 'message' && (!effectiveMessage || effectiveMessage.id !== messageId)) {
+      return null
+    }
+    return (
+      <SlotOutlet
+        name="conversation.chat.node"
+        entryKey={chatNodeKind}
+        props={{
+          kind: chatNodeKind,
+          item,
+          message: effectiveMessage,
+          messageId,
+          sessionId,
+          isStreaming,
+          renderMode
+        }}
+      />
+    )
+  }
   if (item?.kind === 'context-compression') {
     return <ContextCompressionMessage message={item.summary} boundary={item.boundary} trigger={item.trigger} />
   }
@@ -155,10 +181,23 @@ function MessageItemInner({
   }
   if (!effectiveMessage || effectiveMessage.id !== messageId) return null
 
+  // T-626：气泡尾部座位（`conversation.chat.turnTail`）的 owner props（turn / seq / openFile）。
+  // 无插件注册时 SlotOutlet 直接返回 null，成本只是一次 O(消息数) 的回合号计算。
+  const tailOwner = resolveDshTailOwnerProps(sessionId, effectiveMessage.id, 0)
+  const tailSlotProps = {
+    messageId: effectiveMessage.id,
+    role: effectiveMessage.role,
+    ...tailOwner
+  }
+
   const inner = (() => {
     switch (effectiveMessage.role) {
       case 'user': {
         if (isCompactSummaryLikeMessage(effectiveMessage)) return null
+        // T-656：终端长任务回执也不是用户发的气泡。
+        if (isTerminalTaskWakeMessage(effectiveMessage)) {
+          return <TerminalTaskWakeNotification content={extractUnifiedMessageText(effectiveMessage)} />
+        }
         // 后台子 agent 的报告是系统交回来的，用户没发过这条 —— 渲染成通知卡而不是气泡。
         if (isBackgroundWakeMessage(effectiveMessage)) {
           return <AgentWakeNotification content={extractUnifiedMessageText(effectiveMessage)} />
@@ -220,7 +259,8 @@ function MessageItemInner({
     return (
       <div className="group/ts relative animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
         {inner}
-        <SlotOutlet name="message.bubble.tail" props={{ messageId: effectiveMessage.id, role: effectiveMessage.role }} />
+        {dshChatNodeElements}
+        <SlotOutlet name="message.bubble.tail" props={tailSlotProps} />
       </div>
     )
   }
@@ -228,7 +268,8 @@ function MessageItemInner({
   return (
     <SlideIn className="group/ts relative" direction="up" offset={10} duration={0.3}>
       {inner}
-      <SlotOutlet name="message.bubble.tail" props={{ messageId: effectiveMessage.id, role: effectiveMessage.role }} />
+      {dshChatNodeElements}
+      <SlotOutlet name="message.bubble.tail" props={tailSlotProps} />
     </SlideIn>
   )
 }

@@ -31,7 +31,7 @@ public static partial class GoalOrchestrator
             GoalPromptTemplates.DecompositionSystemPrompt);
         var toolCallId = $"goal-decompose-{Guid.NewGuid():N}";
 
-        var result = await SubAgentExecutor.ExecuteAsync(
+        var result = await SubAgentExecutor.ExecuteInlineAsync(
             input, parameters, parentState, context, toolCallId);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -98,7 +98,7 @@ public static partial class GoalOrchestrator
 
         try
         {
-            var result = await SubAgentExecutor.ExecuteAsync(
+            var result = await SubAgentExecutor.ExecuteInlineAsync(
                 input, parameters, parentState, context, toolCallId);
             ct.ThrowIfCancellationRequested();
 
@@ -228,7 +228,6 @@ public static partial class GoalOrchestrator
             w.WriteString("description", description);
             w.WriteString("prompt", prompt);
             w.WriteString("systemPrompt", systemPrompt);
-            w.WriteBoolean("background", false);
             w.WriteEndObject();
         }
         var json = System.Text.Encoding.UTF8.GetString(stream.ToArray());

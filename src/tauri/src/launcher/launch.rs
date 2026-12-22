@@ -174,19 +174,83 @@ pub fn launch_system_command(command: &str) -> Result<(), String> {
     }
 }
 
-/// 在资源管理器里定位一个文件（T-176 `launcher:open-hit` 的 `reveal=true`）。
+/// 在资源管理器里定位一个文件（T-176 `launcher:open-hit` 的 `reveal=true`；T-701 改实现）。
 ///
-/// 对应旧实现 `file-search.ts:250` 的 `shell.showItemInFolder(fullPath)`。
+/// 对应旧实现 `file-search.ts:250` 的 `shell.showItemInFolder(fullPath)`。Electron 的
+/// `showItemInFolder` 内部就是 Shell API `SHOpenFolderAndSelectItems`，这里走同一条，
+/// 换壳前后行为一致（T-701 起 `bridge::external::show_item_in_folder` 也复用本函数，
+/// 全仓只留这一份实现）。
 ///
-/// **`explorer /select,` 只认反斜杠**，所以先替换分隔符；同一个坑在
-/// `bridge.rs::show_item_in_folder` 里已经踩过（那边也是先 `replace('/', "\\")`）。
+/// ## 为什么不再用 `explorer.exe /select,<路径>`（T-176 的旧实现，T-701 换掉）
+///
+/// - `/select,` 只是 `spawn_detached` 一个 explorer 进程，本进程拿不到成败，出问题
+///   只能静默；
+/// - 默认「不显示隐藏的项目」的机器上，对 `.xx` 隐藏目录（如 `.git`）里的条目，
+///   explorer 会落到自己的默认落点「文档」页，既不进目录也不选中（T-701 的 bug）。
+///   `SHOpenFolderAndSelectItems` 由 shell 直接吃 PIDL，不经过「路径字符串 → explorer
+///   命令行」这一跳。
+///
+/// 历史注记：旧实现 `explorer /select,` 只认反斜杠，所以那时要先 `replace('/', "\\")`。
 ///
 /// 不用 `ShellExecuteW(path, "open")` —— 那是「打开」不是「定位」，
 /// 用户会看到文件被默认程序吃掉，而他要的是「这东西在哪个目录里」。
-pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
-    let normalized = path.replace('/', "\\");
-    let select_arg = format!("/select,{normalized}");
-    spawn_detached("explorer.exe", &[select_arg.as_str()])
+pub(crate) fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+
+    // COM 是**线程级**初始化（`icons.rs:144` 的 OnceLock 只适合那一次图标解析）：
+    // 本函数跑在 Tauri 的 IPC 线程池上，每条线程都得自己初始化，且 STA 的引用计数
+    // 要与 `CoUninitialize` 配对 —— 所以每次调用各来一次。
+    //
+    // - `S_OK` / `S_FALSE`（`is_ok()`）：本线程拿到初始化计数，末了必须 `CoUninitialize`；
+    // - `RPC_E_CHANGED_MODE`（线程已是 MTA，见 `icons.rs:147`）：COM 已可用，继续往下走，
+    //   但**不**反初始化（那次初始化不归我们）；
+    // - 其它：初始化失败，返回 Err。
+    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    if !initialized.is_ok() && initialized != RPC_E_CHANGED_MODE {
+        return Err(format!(
+            "定位文件失败（CoInitializeEx 0x{:08X}）: {path}",
+            initialized.0
+        ));
+    }
+
+    let outcome = reveal_with_com(path);
+    if initialized.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+    outcome
+}
+
+/// [`reveal_in_explorer`] 的本体：路径 → PIDL → `SHOpenFolderAndSelectItems` → 释放 PIDL。
+///
+/// 抽出来只为了让 COM 初始化/反初始化在一个出口配对，不管成功失败都走那一段。
+fn reveal_with_com(path: &str) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
+
+    // 转 UTF-16 并以 0 结尾（与 `icons.rs:153` 同写法）。
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+
+    // SAFETY：`wide` 以 0 结尾且在本函数内保持存活；`SHParseDisplayName` 成功时
+    // `pidl` 指向 shell 分配的 PIDL，下面无论成功失败都 `ILFree`。
+    unsafe {
+        if let Err(error) = SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None) {
+            if !pidl.is_null() {
+                ILFree(Some(pidl));
+            }
+            return Err(format!("定位文件失败（无法解析路径 {error}）: {path}"));
+        }
+        if pidl.is_null() {
+            return Err(format!("定位文件失败（空 PIDL）: {path}"));
+        }
+        let opened = SHOpenFolderAndSelectItems(pidl, None, 0);
+        ILFree(Some(pidl));
+        opened.map_err(|error| {
+            format!("定位文件失败（SHOpenFolderAndSelectItems: {error}）: {path}")
+        })
+    }
 }
 
 /// 起一个不等的子进程，三个标准流全部不接。

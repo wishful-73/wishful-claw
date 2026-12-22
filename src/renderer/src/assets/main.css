@@ -21,6 +21,10 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  /* T-673：语义色（成功 / 警告 / 提示）——结构层兑底，不逐套预设填。 */
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -82,6 +86,10 @@
   --accent-foreground: oklch(0.22 0.012 260);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.577 0.245 27.325);
+  /* T-673：语义色（明档）。与 `--agent-files-*` 同口径：绿 / 琥珀 / 蓝。 */
+  --success: #16a34a;
+  --warning: #d97706;
+  --info: #2563eb;
   --border: #dedee3;
   --input: #dedee3;
   --ring: oklch(0.648 0.03 260);
@@ -188,6 +196,10 @@
   --accent-foreground: oklch(0.985 0.004 260);
   --destructive: oklch(0.396 0.141 25.723);
   --destructive-foreground: oklch(0.637 0.237 25.331);
+  /* T-673：语义色（暗档）——提亮以保证暗底可读。 */
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --info: #60a5fa;
   --border: #3a3a3a;
   --input: #3a3a3a;
   --ring: oklch(0.62 0.09 255);
@@ -947,6 +959,23 @@ body[data-we-wallpaper] .right-panel-surface {
    `--sheet`（内嵌 sheet，本来 transparent）两档不碰。 */
 body[data-wc-wallpaper] .workspace-filetree-surface--agent,
 body[data-we-wallpaper] .workspace-filetree-surface--agent {
+  background-color: transparent !important;
+}
+
+/* T-703：壁纸插件（dsh-chat-wallpaper）找侧栏有兜底扫描 —— 「左缘 ≤40、宽 160~620、高过半屏」
+   就当侧栏，打 `.dsh-cw-panel-dark`（93% 白底 !important）并写进 `sideRootCache`，元素还连着就
+   一直认它。右栏拖宽把聊天区挤到 CHAT_MIN_WIDTH(600) 附近时，聊天内容容器（VirtualListContent
+   的 `relative w-full`，左栏收起后左缘正好 ≤40、高是全量虚拟高度）整条命中；缓存粘住，拖回去
+   白底也不撤 —— 壁纸还在，聊天窗却变不透明。
+
+   这里给内容容器挂宿主自己的 `.chat-content-surface`，把面板底压回透明：这个 wrapper 本来就只
+   管布局（`height` 由虚拟列表写），底色归聊天面板。宿主对自己的外壳有最终解释权（D-012）。
+   无壁纸 / 没被误判时它本来就是 `rgba(0,0,0,0)`，这条规则不改变外观。
+
+   为什么带 `body`：插件把样式表 append 到 head 末尾，`.dsh-cw-panel-dark` 与裸的
+   `.chat-content-surface` 同为 (0,1,0)、同为 `!important`，同权重内后写者胜 —— 实测裸类名
+   压不住（仍是 93% 白）。`body .chat-content-surface` 是 (0,1,1)，高一级才盖得住。 */
+body .chat-content-surface {
   background-color: transparent !important;
 }
 

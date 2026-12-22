@@ -116,8 +116,21 @@ public sealed class GrepTool : IToolExecutor
                     var content = await File.ReadAllTextAsync(file, context.CancellationToken);
                     lines = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
                 }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
                 catch
                 {
+                    // T-643：目标文件正被别的进程写着（子 agent 的 Edit 就是「读全文 → 替换 → 写回」），
+                    // File.ReadAllTextAsync 撞上共享冲突会抛 IOException。旧代码空 catch 吞掉，
+                    // 这个文件的匹配凭空消失，输出仍是干净的 "No matches found."。
+                    stats.ReadFailed++;
+                    if (stats.Unreadable.Count < 5)
+                    {
+                        stats.Unreadable.Add(Path.GetRelativePath(searchBase, file).Replace('\\', '/'));
+                    }
+
                     continue;
                 }
 
@@ -166,11 +179,22 @@ public sealed class GrepTool : IToolExecutor
 
             if (results.Count == 0)
             {
+                var gaps = DescribeGaps(stats);
                 if (ShouldReportPatternRejected(stats.Candidates, stats.PatternRejected))
                 {
-                    return new ToolResult(
+                    var rejected =
                         $"No matches found. file_pattern \"{filePattern}\" matched none of the {stats.Candidates} candidate file(s) under {root}. " +
-                        "Globs support \"*\" and \"?\" — check the extension you meant, e.g. \"*.ts\" or \"*.tsx\".");
+                        "Globs support \"*\" and \"?\" — check the extension you meant, e.g. \"*.ts\" or \"*.tsx\".";
+                    return new ToolResult(gaps.Length == 0
+                        ? rejected
+                        : $"{rejected} Also: {gaps} — this empty result is not conclusive.");
+                }
+
+                if (gaps.Length > 0)
+                {
+                    // T-643：有可读文件没命中，但有文件没读到 —— 不许裸报 "No matches found."。
+                    return new ToolResult(
+                        $"No readable file matched — {gaps}. This empty result is not conclusive; retry after the writer finishes.");
                 }
 
                 return new ToolResult("No matches found.");
@@ -205,6 +229,12 @@ public sealed class GrepTool : IToolExecutor
                     "narrow path or file_pattern, or add a more specific pattern)");
             }
 
+            var gapSummary = DescribeGaps(stats);
+            if (gapSummary.Length > 0)
+            {
+                builder.Append($"\n... ({gapSummary})");
+            }
+
             return new ToolResult(builder.ToString());
         }
         catch (OperationCanceledException)
@@ -221,7 +251,7 @@ public sealed class GrepTool : IToolExecutor
     {
         var matchesFileName = CreateFileNameMatcher(filePattern);
 
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        foreach (var file in EnumerateFilesRecursive(root, stats))
         {
             // TL-1: skip default dependency/build dirs and caller excludes
             if (SearchFilter.IsExcluded(file, root, excludeDirs))
@@ -323,6 +353,69 @@ public sealed class GrepTool : IToolExecutor
         return candidates > 0 && rejected == candidates;
     }
 
+    /// <summary>
+    /// T-643：递归枚举，把「读不了」的目录记进 stats 而不是让整个枚举中断。
+    /// `SearchOption.AllDirectories` 遇到无权限目录会抛 UnauthorizedAccessException，
+    /// 外层 catch 会把整次搜索变红；而遍历中途丢掉的文件同样回不来，且没人知道。
+    /// </summary>
+    private static IEnumerable<string> EnumerateFilesRecursive(string dir, FileEnumerationStats? stats)
+    {
+        List<string>? files = null;
+        List<string>? subdirs = null;
+        try
+        {
+            files = new List<string>(Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly));
+            subdirs = new List<string>(Directory.EnumerateDirectories(dir, "*", SearchOption.TopDirectoryOnly));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or DirectoryNotFoundException or IOException)
+        {
+            if (stats is not null)
+            {
+                stats.SkippedDirs++;
+            }
+        }
+
+        if (files is null || subdirs is null)
+        {
+            yield break;
+        }
+
+        foreach (var file in files)
+        {
+            yield return file;
+        }
+
+        foreach (var subdir in subdirs)
+        {
+            foreach (var nested in EnumerateFilesRecursive(subdir, stats))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    /// <summary>
+    /// T-643：空结果必须自带解释（原则同 T-350）。读失败 / 目录枚举失败都要明写，
+    /// 不许让模型把「没读到」当成「不存在」。
+    /// </summary>
+    private static string DescribeGaps(FileEnumerationStats stats)
+    {
+        var parts = new List<string>();
+        if (stats.ReadFailed > 0)
+        {
+            var names = stats.Unreadable.Count > 0 ? $": {string.Join(", ", stats.Unreadable)}" : string.Empty;
+            parts.Add($"{stats.ReadFailed} file(s) could not be read — busy or locked, skipped{names}");
+        }
+
+        if (stats.SkippedDirs > 0)
+        {
+            parts.Add(
+                $"{stats.SkippedDirs} director{(stats.SkippedDirs == 1 ? "y" : "ies")} could not be enumerated — permission denied, skipped");
+        }
+
+        return string.Join("; ", parts);
+    }
+
     private static readonly char[] WildcardChars = { '*', '?' };
 
     private static readonly string[] BinaryExtensions =
@@ -344,6 +437,15 @@ public sealed class GrepTool : IToolExecutor
 
         /// <summary>Files rejected by file_pattern.</summary>
         public int PatternRejected { get; set; }
+
+        /// <summary>T-643: files that matched the pattern but could not be read (busy or locked).</summary>
+        public int ReadFailed { get; set; }
+
+        /// <summary>T-643: directories skipped because they could not be enumerated.</summary>
+        public int SkippedDirs { get; set; }
+
+        /// <summary>T-643: first few unreadable file names, for the explanation line.</summary>
+        public List<string> Unreadable { get; } = new();
     }
 
     private sealed record GrepMatch(string File, int Line, string Content, string Context);

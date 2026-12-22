@@ -85,37 +85,6 @@ export function ensureHostBridgeModule(): string {
   return pathToFileURL(path).href
 }
 
-/**
- * 条目里**必须由我们覆盖**的服务名（`isolate` 名单）。
- *
- * 判据不是「我们提供了什么」，而是「共享容器上已经有同名官方实现、但插件必须看到我们的桩」：
- * - `tools`：插件注册的工具要归到发起注册的扩展名下（T-444），不能进官方全局表；
- * - `systemPrompt`：`section()` / `append()` 的片段要进我们的 `state.sections`（T-367）；
- * - `loader`：市场靠它遍历已装插件、并调 `entry.update` 启停（T-423 / T-461），
- *   官方那棵树里只有 `include` / `webServer` / 桥条目，给它等于让市场看见半副牌；
- * - `skills` / `llm` / `agentDefaultModel`：由我们桥到宿主自己的实现（T-413 / T-468）。
- *
- * `fs` / `credentials` / `connection` / `subprocess` / `webServer` / `settings` / `configEditor`
- * **不在**名单里 —— 官方已在共享容器上装好，插件直接继承（D-011）。
- *
- * ## 名单必须覆盖「我们自己 provide 的每一个名字」
- *
- * 2026-11-26 实机：名单只列了 6 个，`sessionProjections` / `commands` /
- * `desktopProfiles` / `desktopPnpm` 漏在外面，于是它们被写进**共享容器**；
- * 第二条扩展的桥再 `provide` 同名就是
- * `service "sessionProjections" has been registered at <wishful-host-bridge>` ——
- * 后加载的插件（含市场自己）整条失败。漏一个名字，就废一个插件。
- */
-export const HOST_BRIDGE_ISOLATE: readonly string[] = [
-  // T-510 刀二：只剩这两个真的需要「按扩展分账」—— 插件 `ctx.tools.register()` 的工具要归到
-  // 发起注册的扩展名下（T-444），`systemPrompt` 片段要进我们的 `state.sections`（T-367）。
-  // 其余名字（`loader` / `commands` / `desktopProfiles` / `desktopPnpm` / `sessionProjections` /
-  // `skills` / `llm` / `agentDefaultModel`）已改成共享容器上的全局一份，隔离它们只会让
-  // 插件看不到本该继承的服务。
-  'tools',
-  'systemPrompt'
-]
-
 /** 桥从 sidecar 拿到的工厂：与 cordis 插件 `apply(ctx, config)` 同签名。 */
 export type HostBridgeFactory = (ctx: unknown, config: unknown) => unknown
 
@@ -143,9 +112,4 @@ export interface HostBridgeConfig {
  */
 export function registerHostBridgeFactory(factory: HostBridgeFactory): void {
   ;(globalThis as { __wishfulHostBridge?: HostBridgeFactory }).__wishfulHostBridge = factory
-}
-
-/** 测试与重置用。 */
-export function clearHostBridgeFactory(): void {
-  delete (globalThis as { __wishfulHostBridge?: HostBridgeFactory }).__wishfulHostBridge
 }

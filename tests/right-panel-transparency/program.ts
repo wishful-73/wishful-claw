@@ -140,22 +140,26 @@ const SCM_SIDEBAR = 'src/renderer/src/components/chat/GitPage/ScmSidebar.tsx'
     // 穿过就说明命中在注释里，继续往后找下一处。
     let from = 0
     let bodyStart = -1
+    let percent: RegExpExecArray | null = null
     while (from < css.length) {
       const at = css.indexOf(selector, from)
       if (at === -1) break
       const brace = css.indexOf('{', at)
       const commentEnd = css.indexOf('*/', at)
       if (brace !== -1 && (commentEnd === -1 || commentEnd > brace)) {
-        bodyStart = brace
-        break
+        const body = css.slice(brace, css.indexOf('}', brace))
+        const match = /var\(--card\) (\d+)%/.exec(body)
+        if (match) {
+          bodyStart = brace
+          percent = match
+          break
+        }
       }
       from = at + selector.length
     }
     assert.notStrictEqual(bodyStart, -1, `${CSS}：找不到 ${selector} 的规则声明`)
-    const body = css.slice(bodyStart, css.indexOf('}', bodyStart))
-    const percent = /var\(--card\) (\d+)%/.exec(body)
-    assert.ok(percent, `${CSS}：${selector} 里没读到 --card 百分比，实得：${body.trim()}`)
-    return Number(percent[1])
+    assert.ok(percent, `${CSS}：${selector} 里没读到 --card 百分比`)
+    return Number(percent![1])
   }
   const left = percentOf('aside.sidebar-surface')
   const right = percentOf('body[data-wc-wallpaper] .right-panel-surface')

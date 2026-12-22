@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useTheme } from 'next-themes'
-import { getThemePresetDefinition, resolveAppThemeMode } from '@renderer/lib/theme-presets'
+import {
+  composePresetVars,
+  DEFAULT_APP_THEME_ACCENT,
+  isAppThemeAccent,
+  resolveAppThemeMode
+} from '@renderer/lib/theme-presets'
 import { createThemePresenter } from '@renderer/lib/theme/presenter'
 import { resolveThemeVars, subscribe } from '@renderer/lib/theme/runtime'
 import { publishOverrides } from '@renderer/lib/theme/override-bridge'
@@ -20,6 +25,8 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 export function ThemeRuntimeSync(): null {
   const theme = useSettingsStore((s) => s.theme)
   const themePreset = useSettingsStore((s) => s.themePreset)
+  const storedAccent = useSettingsStore((s) => s.themeAccent)
+  const themeAccent = isAppThemeAccent(storedAccent) ? storedAccent : DEFAULT_APP_THEME_ACCENT
   const backgroundColor = useSettingsStore((s) => s.backgroundColor)
   const fontFamily = useSettingsStore((s) => s.fontFamily)
   const fontSize = useSettingsStore((s) => s.fontSize)
@@ -54,10 +61,11 @@ export function ThemeRuntimeSync(): null {
   useEffect(() => {
     const root = document.documentElement
     const mode = resolveAppThemeMode(resolvedTheme)
-    const base = getThemePresetDefinition(themePreset).cssVars[mode]
+    const base = composePresetVars(themePreset, themeAccent, mode)
 
     presenter.apply(resolveThemeVars(base, mode), mode)
     root.dataset.themePreset = themePreset
+    root.dataset.themeAccent = themeAccent
 
     if (backgroundColor && backgroundColor.trim()) {
       root.style.setProperty('--app-background', backgroundColor.trim())
@@ -76,7 +84,7 @@ export function ThemeRuntimeSync(): null {
     } else {
       root.style.removeProperty('--app-font-size')
     }
-  }, [backgroundColor, fontFamily, fontSize, overrideVersion, presenter, resolvedTheme, themePreset])
+  }, [backgroundColor, fontFamily, fontSize, overrideVersion, presenter, resolvedTheme, themeAccent, themePreset])
 
   return null
 }

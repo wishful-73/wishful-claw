@@ -185,40 +185,19 @@ if let Some(path) = crash_guard::last_crash_archive() {
     );
 }
 
-// 日志等级（T-381）：环境变量 > 设置页 > 构建默认。
+// 日志等级（T-381 / T-683）：设置页 > 构建默认。
 //
 // 之前这两行只是 `set_var` 一个**没人读**的变量，于是设置→系统→日志 里那个
 // 下拉成了装饰品：存得下、界面上看得见，就是不影响写盘。
-match log::init_level_from_env() {
-    Some(level) => log::log_from(
-        "main",
-        &format!(
-            "日志等级被 WISHFUL_CLAW_LOG_LEVEL 钉死：{:?}（本次运行内设置页的改动不生效）",
-            level
-        ),
-    ),
-    None => {
-        // 构建默认：dev 全开（debug），打包版 info。
-        //
-        // 不用 Electron 那档 `error` 默认值：降到 error 会让启动、worker、崩溃提示
-        // 这一整段直接消失，排查能力倒退（旧实现 S-247 吃过一次）。
-        log::set_build_default_level(log::Level::Info);
-        // dev 构建始终 debug（不采纳设置页）；打包版读设置，缺省 info。
-        let applied = log::apply_level_for_build(&data_dir, is_dev);
-        log::log_from(
-            "main",
-            &format!(
-                "日志等级：{:?}（{}）",
-                applied,
-                if is_dev {
-                    "dev 构建全开，设置页不参与"
-                } else {
-                    "读自设置或默认值"
-                }
-            ),
-        );
-    }
-}
+//
+// T-683（2026-12-18）：去掉「环境变量钉住」与「dev 构建强制 debug」两条特判 ——
+// 壳统一按设置值结算，读不到设置才按构建形态回落（dev=debug，安装版=error）。
+// 老大口径：「不要环境变量路线」「不做特殊处理」「就按照正常的获取设置的日志等级就行」。
+let applied = log::apply_level_for_build(&data_dir, is_dev);
+log::log_from(
+    "main",
+    &format!("日志等级：{:?}（读自设置或默认值）", applied),
+);
 
 log::log_line(&format!(
     "{} {} 启动｜模式: {}（tauri::is_dev={}，custom-protocol={}），项目数据目录: {}，全局数据目录: {}",

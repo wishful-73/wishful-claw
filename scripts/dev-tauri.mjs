@@ -1,16 +1,14 @@
 /*
- * Tauri 壳的一键启动：一条命令把「C# worker + 前端 dev server + Rust 壳」全拉起来。
+ * Tauri 壳的一键启动：把「C# worker + sidecar 运行时 + 前端产物 + Rust 壳」全拉起来。
  *
- * 端口：**5273**（T-057，2026-11-05）。曾经与 electron-vite 共用 5173——
- * 「5173 有服务就复用」的本意是省一份 vite，但实际复用到的可能是**旧实现 /
- * 正式版**的前端服务：同一个 app，别的实例、别的数据目录，加载了它就等于
- * 渲染层连到了别人的 worker。端口分开后，本仓只复用自己 5273 上的服务。
- *   - 5273 上已经有东西在服务 → 直接复用（上次 dev:tauri 的 vite 还在）
- *   - 5273 空着 → 用 src/tauri/vite.renderer.config.mts 起一个
+ * dev = debug 壳 + `src/tauri/dist-renderer`（dev 与正式包加载同一套页面形态：
+ * `wishful://localhost/<entry>.html`，页面 origin 两模式都是 `http://wishful.localhost`）。
+ * **没有 HMR**：改了前端要重建产物（本脚本默认每次启动都重建）再刷新/重启窗口；
+ * 不再另起前端服务。
  *
  * 用法：
- *   node scripts/dev-tauri.mjs              构建 worker 后启动
- *   node scripts/dev-tauri.mjs --no-build   跳过 dotnet build（worker 没改时省 20 秒）
+ *   node scripts/dev-tauri.mjs              构建 worker / sidecar / 前端后启动
+ *   node scripts/dev-tauri.mjs --no-build   跳过构建（worker / sidecar / 前端产物沿用现有）
  *   node scripts/dev-tauri.mjs -- --hidden  把 --hidden 透传给壳（T-177 静默启动验证）
  *
  * 透传是**白名单**制：只放行 `SHELL_PASSTHROUGH_FLAGS` 里的开关。不开放任意参数，
@@ -23,13 +21,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPidAlive } from './lib/pid.mjs'
+import {
+  DEV_SHELL_EXE,
+  collectAncestorPids,
+  killDevProcesses,
+  planDevProcessCleanup,
+  readProcessSnapshot
+} from './lib/dev-process-tree.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const SHELL_DIR = join(REPO, 'src', 'tauri')
-// T-057：与旧实现 5173 物理区分。覆盖口 WISHFUL_CLAW_DEV_PORT 保留，但默认不再是 5173。
-const PORT = Number(process.env.WISHFUL_CLAW_DEV_PORT ?? 5273)
-const DEV_URL = `http://127.0.0.1:${PORT}`
 
 /**
  * T-091：worker 构建配置，**必须和壳实际加载的那一份一致**。
@@ -108,7 +111,6 @@ function warnInheritedProductionEnv() {
   )
 }
 
-let viteProc = null
 let shellProc = null
 /** 启动前控制台的代码页（`useUtf8Console` 的返回值），退出时还原。null = 无需还原。 */
 let restoreCodepage = null
@@ -159,16 +161,6 @@ function shellLockPath() {
   return join(DEV_DATA_DIR, 'shell.lock')
 }
 
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    // EPERM = 进程存在但没权限探它；那也是「活着」。
-    return error?.code === 'EPERM'
-  }
-}
-
 /**
  * T-379：清掉上一条命留下的孤儿 `shell.lock`。
  *
@@ -206,30 +198,38 @@ function clearStaleShellLock(why) {
   }
 }
 
-async function isAlive(url) {
+/**
+ * T-695：只清 dev 自有进程（壳 / worker / sidecar / dev WebView2 + 启动链），不带 `/T`。
+ * `/T` 会把 dev 壳下面用户开的微信 / Chrome 等一并带走。
+ */
+function cleanupDevProcesses(launchRootPid) {
+  let snapshot
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 1200)
-    const res = await fetch(url, { signal: controller.signal })
-    clearTimeout(timer)
-    return res.ok
-  } catch {
-    return false
+    snapshot = readProcessSnapshot()
+  } catch (error) {
+    log(`读取进程快照失败（本次不清理进程）：${error.message}`)
+    return
   }
-}
-
-async function waitFor(url, timeoutMs, label) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await isAlive(url)) return true
-    await new Promise((r) => setTimeout(r, 400))
+  const ancestors = collectAncestorPids(snapshot, process.pid)
+  const plan = planDevProcessCleanup(snapshot, {
+    repoRoot: REPO,
+    devExePath: DEV_SHELL_EXE,
+    devDataDir: DEV_DATA_DIR,
+    launchRootPids: [launchRootPid],
+    protectedPids: [process.pid, ...ancestors]
+  })
+  if (!plan.length) {
+    log('没有命中 dev 自有进程，跳过清理（不用 /T 连坐）')
+    return
   }
-  throw new Error(`${label} 在 ${timeoutMs / 1000}s 内没起来：${url}`)
-}
-
-function killTree(pid) {
-  // Windows 上 vite 会再派生子进程，只 kill 父进程会留孤儿
-  spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
+  log(
+    `清理 dev 自有进程（子先父后，不用 /T）：` +
+      plan.map((item) => `${item.pid}:${item.kind}`).join(', ')
+  )
+  const { failures } = killDevProcesses(plan)
+  for (const failure of failures) {
+    log(`清理 pid=${failure.pid}（${failure.kind}）失败：${failure.reason}`)
+  }
 }
 
 /**
@@ -277,15 +277,11 @@ function shutdown(code) {
   // T-058：壳也要跟着终端一起走。cargo 经 `shell: true` 启动，Ctrl+C / 终端关闭
   // 只能打断 node 与 shell 包装层，壳（wishful-claw.exe）和它派生的 worker 会成为
   // 孤儿 —— 而 T-054 之后壳永不自行退出（点 X 藏托盘、退出只在托盘菜单），孤儿
-  // 就永远活着。这里对壳做与 vite 相同的进程树清理。
-  if (viteProc && viteProc.pid) {
-    log('关闭本次启动的前端服务')
-    killTree(viteProc.pid)
-    viteProc = null
-  }
+  // 就永远活着。
+  // T-695：只按 dev 自有白名单清，子先父后逐个 /F；不再用 /T 把用户程序连坐带走。
   if (shellProc && shellProc.pid) {
-    log('关闭本次启动的 Tauri 壳（进程树，含 worker）')
-    killTree(shellProc.pid)
+    log('关闭本次启动的 Tauri 壳及其 dev 自有进程（白名单，不用 /T）')
+    cleanupDevProcesses(shellProc.pid)
     shellProc = null
   }
   // T-379：壳被杀之后锁会留下（它是壳写、壳删的；被 /F 掉的来不及删）。
@@ -359,35 +355,26 @@ async function main() {
     }
   }
 
-  // ── 2. 前端服务：有就复用，没有才起 ──
-  if (await isAlive(DEV_URL)) {
-    log(`复用 ${DEV_URL} 上已有的前端服务`)
+  // ── 2. 前端产物：src/tauri/dist-renderer（无 HMR；改了前端要重建 + 刷新/重启窗口）──
+  if (noBuild) {
+    log('跳过前端构建（--no-build）—— dist 可能不是最新（改了前端请重跑 scripts/build-frontend-tauri.mjs）')
   } else {
-    log(`启动前端服务 ${DEV_URL}`)
-    viteProc = spawn(
-      process.platform === 'win32' ? 'npx.cmd' : 'npx',
-      ['vite', '--config', join(SHELL_DIR, 'vite.renderer.config.mts')],
-      {
-        cwd: REPO,
-        stdio: 'inherit',
-        env: sanitizeChildEnv({ WISHFUL_CLAW_DEV_PORT: String(PORT) }),
-        shell: process.platform === 'win32'
-      }
+    log('构建前端产物（scripts/build-frontend-tauri.mjs → src/tauri/dist-renderer）')
+    const frontendBuild = spawnSync(
+      process.execPath,
+      [join(REPO, 'scripts', 'build-frontend-tauri.mjs')],
+      { cwd: REPO, stdio: 'inherit', env: sanitizeChildEnv() }
     )
-    viteProc.on('exit', (code) => {
-      if (viteProc) {
-        shutdownReason = `前端服务自己退出了（退出码 ${code}）`
-        log(`前端服务退出（${code}），一并收尾`)
-        viteProc = null
-        shutdown(code ?? 1)
-      }
-    })
-    await waitFor(DEV_URL, 90_000, '前端服务')
-    log('前端服务就绪')
+    if (frontendBuild.status !== 0) {
+      throw new Error(
+        `前端构建失败（exit ${frontendBuild.status}）。看上面的构建输出定位；` +
+          `脚本：scripts/build-frontend-tauri.mjs`
+      )
+    }
   }
 
   // ── 3. Rust 壳 ──
-  // WISHFUL_CLAW_DEV_URL 让 main.rs 用这个地址，而不依赖 tauri.conf.json 的 devUrl
+  // T-655：页面 URL 由壳的 `wishful` 协议决定，不再传 WISHFUL_CLAW_DEV_URL。
   // T-060v4：固定开 CDP（9334，与旧实现 9333 区分），验证脚本（curve-scroll.cjs 等）
   // 依赖它。想关掉显式设 WISHFUL_CLAW_CDP_PORT 为空串。
   const cdpPort = process.env.WISHFUL_CLAW_CDP_PORT !== undefined
@@ -399,7 +386,6 @@ async function main() {
     cwd: SHELL_DIR,
     stdio: 'inherit',
     env: sanitizeChildEnv({
-      WISHFUL_CLAW_DEV_URL: DEV_URL,
       WISHFUL_CLAW_CDP_PORT: cdpPort,
       // T-091：显式钉死 worker 路径，不再依赖 worker.rs 的 Release/Debug 探测顺序。
       WISHFUL_CLAW_WORKER_PATH: workerExe

@@ -33,6 +33,8 @@ internal static class SummarizerRetryChecks
         ServerErrorStaysRetryable();
         RealBadRequestGivesUp();
         OverflowShrinksTheInput();
+        NullStatusListKeepsDefaultRateLimitRetry();
+        CustomStatusListCanDisableRateLimitRetry();
 
         Console.WriteLine($"Compaction summarizer retry checks passed: {_passed}");
     }
@@ -174,6 +176,46 @@ internal static class SummarizerRetryChecks
             "a context-window overflow shrinks the input budget");
         AssertEqual(ContextCompression.SummarizerFailureContextOverflow, policy.Reason,
             "a context-window overflow reports the context_overflow reason");
+    }
+
+    /// <summary>T-674: omitting / nulling the status list keeps the default 429 + 500..599 behaviour.</summary>
+    private static void NullStatusListKeepsDefaultRateLimitRetry()
+    {
+        var policy = ContextCompression.ResolveSummaryFailurePolicy(
+            HttpError(HttpStatusCode.TooManyRequests, "{\"error\":\"too many requests\"}", TimeSpan.FromSeconds(29)),
+            null);
+
+        AssertEqual(ContextCompression.SummaryFailureAction.WaitUpstream, policy.Action,
+            "a 429 still waits when the status list argument is null");
+        AssertEqual(ContextCompression.SummarizerFailureRateLimited, policy.Reason,
+            "a 429 still reports rate_limited with a null status list");
+    }
+
+    /// <summary>
+    /// T-674: the summarizer shares requestRetryableStatusCodes with the main turn.
+    /// Removing 429 from the list turns a 429 into GiveUp instead of WaitUpstream,
+    /// while statuses still in the list keep waiting.
+    /// </summary>
+    private static void CustomStatusListCanDisableRateLimitRetry()
+    {
+        var codes = new HashSet<int> { 500, 502, 503, 504 };
+        var rateLimit = ContextCompression.ResolveSummaryFailurePolicy(
+            HttpError(HttpStatusCode.TooManyRequests, "{\"error\":\"too many requests\"}", TimeSpan.FromSeconds(29)),
+            codes);
+
+        AssertEqual(ContextCompression.SummaryFailureAction.GiveUp, rateLimit.Action,
+            "a 429 gives up when the shared status list excludes 429");
+        AssertEqual(ContextCompression.SummarizerFailureOther, rateLimit.Reason,
+            "an excluded 429 reports the other reason");
+
+        var serverError = ContextCompression.ResolveSummaryFailurePolicy(
+            HttpError(HttpStatusCode.ServiceUnavailable, "{\"error\":\"upstream down\"}", TimeSpan.FromSeconds(5)),
+            codes);
+
+        AssertEqual(ContextCompression.SummaryFailureAction.WaitUpstream, serverError.Action,
+            "a 503 still waits when the shared status list includes 503");
+        AssertEqual(ContextCompression.SummarizerFailureServerError, serverError.Reason,
+            "a 503 still reports server_error with a custom status list");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────

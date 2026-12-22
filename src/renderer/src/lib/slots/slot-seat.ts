@@ -6,15 +6,23 @@
  * 并且把 dispose 交回宿主的账本 —— 插件常忘记保存返回值，卸载时得有人替它撤。
  */
 
+import { useSyncExternalStore } from 'react'
 import type { SlotSeat } from '../extensions/guard'
 import { sharedDshLocale } from '../plugins/dsh-client-runtime'
+import {
+  dshSidebarRightTabInfo,
+  sharedDshSidebarRight,
+  type DshSidebarRightService,
+  type DshSidebarRightTabInfo
+} from '../plugins/dsh-sidebar-right'
 import { dshSlotToOurSlot } from './dsh-slot-names'
 import {
   isSlotName,
   slotRegistry,
   SLOTS,
   type SlotComponent,
-  type SlotRegistry
+  type SlotRegistry,
+  type SlotSelect
 } from './registry'
 
 /** 插件项缺省优先级：0 是内置档，插件从 1 起，保证「装了就盖过内置」。 */
@@ -65,6 +73,28 @@ function readSlotPanelId(options: unknown): string | null {
   return typeof id === 'string' && id.trim() ? id.trim() : null
 }
 
+/** T-626-72/73：给 `sidebar.right.pane.tab` 与其标题座注入 `useTabInfo()` 钩子。 */
+function createDshTabInfoHook(service: DshSidebarRightService, tabId: string): () => DshSidebarRightTabInfo {
+  const subscribe = (listener: () => void): (() => void) => service.subscribe(listener)
+  const getSnapshot = (): number => service.version()
+  return function useTabInfo(): DshSidebarRightTabInfo {
+    useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+    return (
+      dshSidebarRightTabInfo(service, tabId) ?? {
+        sidebar: { expanded: service.isExpanded(), fullscreen: false },
+        panel: { id: 'sidebar-right', isFloating: false },
+        tab: {
+          id: tabId,
+          kind: tabId,
+          title: tabId,
+          visible: false,
+          navigation: { address: '', revision: 0 }
+        }
+      }
+    )
+  }
+}
+
 /**
  * 把 `slots.register({ inject, locale })` 那两项变成渲染期的 props（T-393 刀 3）。
  *
@@ -75,14 +105,23 @@ function readSlotPanelId(options: unknown): string | null {
  *
  * 两样都不声明时返回 `undefined`（不给 `composeProps`），座位行为跟以前一模一样。
  */
-function composeSlotProps(options: unknown): { composeProps: () => Record<string, unknown> } | null {
+function composeSlotProps(
+  options: unknown,
+  slotName: string,
+  slotKey: string | null
+): { composeProps: () => Record<string, unknown> } | null {
   const source =
     options !== null && typeof options === 'object' ? (options as { inject?: unknown; locale?: unknown }) : {}
   const inject = source.inject
   const localeNs = source.locale
   const readInject = typeof inject === 'function' ? (inject as () => unknown) : null
   const ns = typeof localeNs === 'string' && localeNs ? localeNs : null
-  if (readInject === null && ns === null) return null
+  const isTabInfoSlot =
+    slotName === 'sidebar.right.pane.tab' || slotName === 'sidebar.right.pane.tab.title'
+  const needsTabInfo = isTabInfoSlot && slotKey !== null && slotKey.length > 0
+  if (readInject === null && ns === null && !needsTabInfo) return null
+  const tabInfoHook =
+    needsTabInfo && slotKey !== null ? createDshTabInfoHook(sharedDshSidebarRight(), slotKey) : null
 
   return {
     composeProps: () => {
@@ -90,7 +129,8 @@ function composeSlotProps(options: unknown): { composeProps: () => Record<string
       return {
         ...(injected && typeof injected === 'object' ? (injected as Record<string, unknown>) : {}),
         // `bind` 同一命名空间返回同一个函数，所以它不会把插件的 memo 依赖弄脏。
-        ...(ns === null ? {} : { t: sharedDshLocale().bind(ns) })
+        ...(ns === null ? {} : { t: sharedDshLocale().bind(ns) }),
+        ...(tabInfoHook === null ? {} : { useTabInfo: tabInfoHook })
       }
     }
   }
@@ -156,6 +196,8 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
       const title = readSlotTitle(rawOptions)
       const slotKey = readSlotKey(rawOptions)
       const panelId = readSlotPanelId(rawOptions)
+      // T-626-18/42：chain 座的选路器原样透传给注册表（缺 select 由 registry.register 当场报）。
+      const rawSelect = (rawOptions as { select?: unknown }).select
       // T-429：子座位声明原样收下（父组件自己 `renderSlot` 取用），我们不解释里面的 kind/scope。
       const rawChildren = (rawOptions as { children?: unknown }).children
       const children =
@@ -171,9 +213,10 @@ export function createSlotSeat(options: SlotSeatOptions): SlotSeat {
         component: component as SlotComponent,
         ...(slotKey === null ? {} : { key: slotKey }),
         ...(panelId === null ? {} : { panelId }),
-        ...(composeSlotProps(rawOptions) ?? {}),
+        ...(composeSlotProps(rawOptions, name, slotKey) ?? {}),
         ...(title === null ? {} : { title }),
-        ...(children === undefined ? {} : { children })
+        ...(children === undefined ? {} : { children }),
+        ...(typeof rawSelect === 'function' ? { select: rawSelect as SlotSelect } : {})
       })
       options.trackDisposable?.(dispose)
       return dispose

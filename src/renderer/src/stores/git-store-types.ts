@@ -1,4 +1,5 @@
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
+import { writeLog } from '@renderer/lib/error-logger'
 import { toMessagePackChannel } from '../../../shared/messagepack/binary-ipc'
 import { useChatStore } from './chat-store'
 
@@ -181,8 +182,93 @@ export function getErrorMessage(result: unknown, fallback: string): string {
   return fallback
 }
 
+/**
+ * 同一个「通道 + 仓库 + 错误文案」在这段时间内只落一条。
+ *
+ * GitPage 挂着轮询（`startPolling`），一个坏仓库每轮都能产出同一条失败，
+ * 不去重会把日志淹掉 —— 结果还是「查不到有用的那条」。
+ */
+const GIT_FAILURE_LOG_DEDUPE_MS = 30_000
+
+const gitFailureLoggedAt = new Map<string, number>()
+
+function truncateForLog(text: string, max = 800): string {
+  return text.length > max ? `${text.slice(0, max)}…（共 ${text.length} 字）` : text
+}
+
+/**
+ * 从 git 返回值里认出失败。
+ *
+ * 壳侧把 `git/exec-local` 的原始结果拼成 `{success:false, error, errorType, exitCode, stdout, stderr}`
+ * 给渲染层，查询类则是 worker 的结果直透 —— 两类的共同点是失败时 `success === false`。
+ */
+function readGitFailure(
+  result: unknown
+): { error: string; errorType?: unknown; exitCode?: unknown; stderr?: unknown } | null {
+  if (!result || typeof result !== 'object') return null
+  const r = result as {
+    success?: unknown
+    error?: unknown
+    errorType?: unknown
+    exitCode?: unknown
+    stderr?: unknown
+  }
+  if (r.success !== false) return null
+  return {
+    error: typeof r.error === 'string' && r.error.trim() ? r.error : '（无错误信息）',
+    errorType: r.errorType,
+    exitCode: r.exitCode,
+    stderr: r.stderr
+  }
+}
+
+/**
+ * 把一次 git 失败写进日志文件。
+ *
+ * 界面上所有 git 失败都只 `toast.error` 弹一下就没了，日志一条不留 —— 事后想查
+ * 「点了什么、git 到底说了什么」无从下手（2026-12-14 排查时踩到）。
+ * 所以在这里（唯一入口）兜住：**失败必落盘，成功不记**。
+ */
+function logGitFailure(
+  channel: string,
+  payload: Record<string, unknown>,
+  detail: { error: string; errorType?: unknown; exitCode?: unknown; stderr?: unknown }
+): void {
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : ''
+  const key = `${channel}|${cwd}|${detail.error}`
+  const now = Date.now()
+  const lastAt = gitFailureLoggedAt.get(key) ?? 0
+  if (now - lastAt < GIT_FAILURE_LOG_DEDUPE_MS) return
+  gitFailureLoggedAt.set(key, now)
+  if (gitFailureLoggedAt.size > 200) {
+    for (const [k, at] of gitFailureLoggedAt) {
+      if (now - at >= GIT_FAILURE_LOG_DEDUPE_MS) gitFailureLoggedAt.delete(k)
+    }
+  }
+
+  void writeLog('error', `[git] ${channel} 失败：${detail.error}`, undefined, {
+    channel,
+    cwd,
+    errorType: detail.errorType ?? null,
+    exitCode: detail.exitCode ?? null,
+    stderr: typeof detail.stderr === 'string' ? truncateForLog(detail.stderr) : null,
+    args: Array.isArray(payload.args) ? payload.args.slice(0, 20) : null,
+    paths: Array.isArray(payload.paths) ? payload.paths.slice(0, 20) : null,
+    operation: typeof payload.operation === 'string' ? payload.operation : null
+  })
+}
+
 export async function invokeGit<T>(channel: string, payload: Record<string, unknown>): Promise<T> {
-  return await invokeMessagePackBinary<T>(toMessagePackChannel(channel), payload)
+  try {
+    const result = await invokeMessagePackBinary<T>(toMessagePackChannel(channel), payload)
+    const failure = readGitFailure(result)
+    if (failure) logGitFailure(channel, payload, failure)
+    return result
+  } catch (err) {
+    // 调用本身抛错（通道未注册 / worker 断开 / 反序列化失败）同样要留证
+    logGitFailure(channel, payload, { error: err instanceof Error ? err.message : String(err) })
+    throw err
+  }
 }
 
 function createEmptyRepoDetails(): GitRepositoryDetails {

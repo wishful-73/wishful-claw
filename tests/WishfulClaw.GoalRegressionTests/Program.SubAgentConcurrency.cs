@@ -1,4 +1,6 @@
+using System.Text.Json;
 using WishfulClaw.Agent;
+using WishfulClaw.Contracts;
 
 namespace WishfulClaw.GoalRegressionTests;
 
@@ -65,6 +67,138 @@ internal static partial class Program
         AssertEqual(3, queuedOrder.Count, "sub-agent limiter releases every queued waiter");
 
         await AssertQueuedPrecedesLeaseAsync();
+        await AssertBackgroundCancellationOutcomeAsync(parentQueueClosed: false);
+        await AssertBackgroundCancellationOutcomeAsync(parentQueueClosed: true);
+        await AssertBackgroundFailureOutcomeAsync();
+    }
+
+    // T-654：失败路径同样先写通知缓冲再发 sub_agent_end。这里用不支持的 provider 类型，
+    // 让子 agent 在进入模型请求前立即抛异常（不用真的等网络重试），验证父 run 已收尾时
+    // Failed 回执确实进了缓冲。
+    private static async Task AssertBackgroundFailureOutcomeAsync()
+    {
+        var sessionId = $"background-failure-session-{Guid.NewGuid():N}";
+        using var parentState = new AgentRuntimeRunState(
+            $"background-failure-parent-{Guid.NewGuid():N}",
+            sessionId);
+        var parameters = WorkerJsonHelper.BuildJsonElement(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("provider");
+            writer.WriteStartObject();
+            writer.WriteString("type", "unsupported-provider");
+            writer.WriteString("apiKey", "test-key");
+            writer.WriteString("model", "test-model");
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        });
+        parentState.ReplaceParameters(parameters);
+        var input = WorkerJsonHelper.BuildJsonElement(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("description", "failure regression");
+            writer.WriteString("prompt", "this request should fail");
+            writer.WriteEndObject();
+        });
+        var toolCallId = $"background-failure-{Guid.NewGuid():N}";
+
+        var placeholder = await SubAgentExecutor.ExecuteAsync(
+            input, parameters, parentState, SilentRequestContext.Instance, toolCallId);
+        Assert(!placeholder.IsError, "background failure regression dispatches a background sub-agent");
+        Assert(parentState.TryCloseMessageQueueIfEmpty(),
+            "background failure regression closes the parent queue before the child ends");
+
+        BackgroundSubAgentRegistry.SubAgentRecord? record = null;
+        for (var attempt = 0; attempt < 2000; attempt++)
+        {
+            record = BackgroundSubAgentRegistry.Get(toolCallId);
+            if (record is not null && record.Status != BackgroundSubAgentRegistry.SubAgentRunStatus.Running)
+                break;
+            await Task.Delay(10);
+        }
+
+        AssertEqual(BackgroundSubAgentRegistry.SubAgentRunStatus.Failed, record?.Status,
+            "unsupported provider lands the background sub-agent in Failed");
+        // T-662：终态登记先于回执投递，不能拿「状态变了」当「回执到了」的信号。
+        var notifications = await WaitForBackgroundNotificationAsync(
+            () => BackgroundSubAgentNotifications.Drain(sessionId),
+            "[Background Sub-Agent Failed]");
+        Assert(notifications.Any(message =>
+                message.GetRawText().Contains("[Background Sub-Agent Failed]", StringComparison.Ordinal)),
+            "failed background sub-agent delivers a Failed receipt to the ended-parent buffer");
+        Assert(notifications.Any(message =>
+                message.GetRawText().Contains($"ID: {toolCallId}", StringComparison.Ordinal)),
+            "failed background sub-agent receipt in the ended-parent buffer carries the toolUseId");
+    }
+
+    // T-654：后台子 agent 被停止时 AgentLoop 是正常 return（只发 loop_end，不抛异常），
+    // 以前只靠 catch (OperationCanceledException) 会把它误判成成功并回一条 Completed 回执。
+    // 父 run 收尾后报告走 BackgroundSubAgentNotifications 缓冲，同样必须有回执 —— 这正是
+    // 「先 emit 后写缓冲」竞态暴露出来的那条路径（dev 实测 count=0，2ms 后缓冲才写）。
+    private static async Task AssertBackgroundCancellationOutcomeAsync(bool parentQueueClosed)
+    {
+        var sessionId = $"background-cancel-session-{Guid.NewGuid():N}";
+        using var parentState = new AgentRuntimeRunState(
+            $"background-cancel-parent-{Guid.NewGuid():N}",
+            sessionId);
+        var parameters = WorkerJsonHelper.BuildJsonElement(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("provider");
+            writer.WriteStartObject();
+            writer.WriteString("type", "openai-chat");
+            writer.WriteString("apiKey", "test-key");
+            writer.WriteString("model", "test-model");
+            writer.WriteString("baseUrl", "http://127.0.0.1:1");
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        });
+        parentState.ReplaceParameters(parameters);
+        var input = WorkerJsonHelper.BuildJsonElement(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("description", "cancel regression");
+            writer.WriteString("prompt", "wait until stopped");
+            writer.WriteEndObject();
+        });
+        var toolCallId = $"background-cancel-{Guid.NewGuid():N}";
+
+        var placeholder = await SubAgentExecutor.ExecuteAsync(
+            input, parameters, parentState, SilentRequestContext.Instance, toolCallId);
+        Assert(!placeholder.IsError, "background cancel regression dispatches a background sub-agent");
+        if (parentQueueClosed)
+        {
+            Assert(parentState.TryCloseMessageQueueIfEmpty(),
+                "background cancel regression closes the parent queue before the child ends");
+        }
+
+        Assert(SubAgentRunControl.TryStop(toolCallId, "user"),
+            "background cancel regression stops the registered child state");
+
+        BackgroundSubAgentRegistry.SubAgentRecord? record = null;
+        for (var attempt = 0; attempt < 400; attempt++)
+        {
+            record = BackgroundSubAgentRegistry.Get(toolCallId);
+            if (record is not null && record.Status != BackgroundSubAgentRegistry.SubAgentRunStatus.Running)
+                break;
+            await Task.Delay(10);
+        }
+
+        AssertEqual(BackgroundSubAgentRegistry.SubAgentRunStatus.Cancelled, record?.Status,
+            "stopped background sub-agent lands in Cancelled, not Completed");
+        // T-662：状态先落终态、回执后投递，等回执出现再断言，不靠定时 sleep。
+        var notifications = await WaitForBackgroundNotificationAsync(
+            () => parentQueueClosed
+                ? BackgroundSubAgentNotifications.Drain(sessionId)
+                : parentState.DrainQueuedMessages(),
+            "[Background Sub-Agent Cancelled]");
+        var pathLabel = parentQueueClosed ? "ended-parent buffer" : "live parent queue";
+        Assert(notifications.Any(message =>
+                message.GetRawText().Contains("[Background Sub-Agent Cancelled]", StringComparison.Ordinal)),
+            $"stopped background sub-agent delivers a Cancelled receipt to the {pathLabel}");
+        Assert(notifications.Any(message =>
+                message.GetRawText().Contains(AgentLoopEndReasons.UserCancelled, StringComparison.Ordinal)),
+            $"stopped background sub-agent receipt in the {pathLabel} carries the user_cancelled reason");
     }
 
     // S-178 ordering contract: the queued notification must complete BEFORE the lease is
@@ -161,6 +295,31 @@ internal static partial class Program
             await Task.Delay(5);
         }
         throw new InvalidOperationException($"timed out waiting for {count} limiter waiter(s)");
+    }
+
+    private static async Task<List<JsonElement>> WaitForBackgroundNotificationAsync(
+        Func<List<JsonElement>> drain,
+        string marker,
+        int timeoutMs = 5000)
+    {
+        var received = new List<JsonElement>();
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            received.AddRange(drain());
+            if (received.Any(message =>
+                    message.GetRawText().Contains(marker, StringComparison.Ordinal)))
+            {
+                return received;
+            }
+
+            if (Environment.TickCount64 >= deadline)
+            {
+                return received;
+            }
+
+            await Task.Delay(10);
+        }
     }
 
     private static async Task AssertCanceledAsync(Task<IDisposable> task)

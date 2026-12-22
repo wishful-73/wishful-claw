@@ -6,6 +6,8 @@ import {
   RefreshCw, Rows2, Save, Send
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { dshDocumentContentOf, isOfficeDocumentPath } from '@renderer/lib/preview/document-content'
 import type { PreviewPanelTab } from '@renderer/stores/preview-panel-helpers'
 import { cn } from '@renderer/lib/utils'
 
@@ -15,6 +17,7 @@ interface PreviewToolbarProps {
   breadcrumbs: string[]
   isMarkdown: boolean
   isDiff: boolean
+  content: string
   canToggleViewMode: boolean
   canOpenInSystem: boolean
   diffViewMode: string
@@ -29,11 +32,14 @@ interface PreviewToolbarProps {
 }
 
 export function PreviewToolbar({
-  activeTab, fileDisplayName, breadcrumbs, isMarkdown, isDiff,
+  activeTab, fileDisplayName, breadcrumbs, isMarkdown, isDiff, content,
   canToggleViewMode, canOpenInSystem, diffViewMode, copied,
   onSetViewMode, onCopyMarkdown, onSetDiffViewMode, onSave, onReload, onOpenInSystem, onSendPathToChat
 }: PreviewToolbarProps): React.JSX.Element {
   const { t } = useTranslation('layout')
+  // T-626-98：dsh 的 `sidebar.right.tab.document.office.native.action`（Office 文档工具栏原生控件位）。
+  const officeDocument = isOfficeDocumentPath(activeTab.filePath)
+  const officeNativeActionEntries = useSlotEntries('sidebar.right.tab.document.office.native.action')
   return (
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 bg-muted/20 px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-muted-foreground">
@@ -144,6 +150,13 @@ export function PreviewToolbar({
             >
               <Save className="size-3.5" />
             </Button>
+            <SlotOutlet name="sidebar.right.tab.document.action" entryKey={activeTab.viewerType} />
+            {officeDocument && officeNativeActionEntries.length > 0 && (
+              <SlotOutlet
+                name="sidebar.right.tab.document.office.native.action"
+                props={{ content: dshDocumentContentOf(content) }}
+              />
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -175,6 +188,10 @@ export function PreviewToolbar({
           >
             <ExternalLink className="size-3.5" />
           </Button>
+        )}
+
+        {activeTab.filePath.length > 0 && (
+          <SlotOutlet name="sidebar.right.tab.document.actions" />
         )}
       </div>
   )

@@ -15,7 +15,7 @@ import {
   FALLBACK_SIZE,
   TimeAxisLabels,
   axisUpperBound,
-  getHoveredBucketIndex,
+  getHoveredLineBucketIndex,
   modelColor,
   modelSeriesLabel,
   smoothPath,
@@ -103,7 +103,9 @@ export function UsageLineChart({
           width={width}
           height={height}
           fill="transparent"
-          onMouseMove={(event) => setHoveredBucket(getHoveredBucketIndex(event, buckets.length))}
+          onMouseMove={(event) =>
+            setHoveredBucket(getHoveredLineBucketIndex(event, width, padding, buckets.length))
+          }
           onMouseLeave={() => setHoveredBucket(null)}
         />
         </svg>

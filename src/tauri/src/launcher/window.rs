@@ -27,7 +27,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 /// 窗口 label。`launcher:hide` 与建窗都按它找，改名要全改。
 ///
@@ -193,7 +193,8 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
         ),
     );
 
-    let mut builder = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("launcher.html".into()))
+    let mut builder =
+        WebviewWindowBuilder::new(app, WINDOW_LABEL, crate::app_protocol::page_url("launcher.html"))
         .title("快速搜索")
         .inner_size(WIDTH, HEIGHT)
         // 固定版式：结果列表按行高排，能拉大只会留白。旧实现同样全 false。

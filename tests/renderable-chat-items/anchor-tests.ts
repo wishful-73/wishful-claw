@@ -59,8 +59,9 @@ export function testAnchorFallsBackWhenToolUseGone(): void {
   assert.deepEqual(before.message.content, blocks.slice(0, 2))
 }
 
-export function testLiveAnchorInlinesLikeCompletedDivider(): void {
-  const assistant = message('a1', 'assistant', [text('before'), text('after')], 2)
+export function testLiveAnchorKeepsMessageWholeUntilComplete(): void {
+  const blocks = [text('before'), text('after')]
+  const assistant = message('a1', 'assistant', blocks, 2)
   const liveState = {
     sessionId: 's1',
     draft: 'summarizing…',
@@ -76,19 +77,72 @@ export function testLiveAnchorInlinesLikeCompletedDivider(): void {
     liveState
   )
 
-  // The live card sits between the split fragments of the anchored assistant
-  // message — the exact position the completed divider takes over — so
-  // completion swaps it in place instead of relocating it.
-  assert.deepEqual(itemKinds(items), ['message', 'message', 'live-compression', 'message'])
-  assert.deepEqual(itemIds(items), [
-    'u1',
-    'a1:compression-before:live',
-    's1:live-compression:3',
-    'a1:compression-after:live'
-  ])
-  const before = items[1]
+  // 压缩还没完成时，实时锚点不参与切段：当前 assistant 保持整条，live 卡在尾部，
+  // 不产生 before 片段，过程块因此保持活跃。
+  assert.deepEqual(itemKinds(items), ['message', 'message', 'live-compression'])
+  assert.deepEqual(itemIds(items), ['u1', 'a1', 's1:live-compression:3'])
+  const whole = items[1]
+  assert.ok(whole.kind === 'message')
+  assert.equal(whole.displayId, 'a1')
+  assert.equal(whole.fragment, undefined)
+  assert.deepEqual(whole.message.content, blocks)
+  assert.ok(items.every((item) => item.kind !== 'context-compression'))
   const live = items[2]
-  assert.ok(before.kind === 'message' && before.fragment?.position === 'before')
   assert.ok(live.kind === 'live-compression')
   assert.equal(live.draft, 'summarizing…')
+}
+
+export function testCompletedAnchorSplitsAfterLiveStops(): void {
+  const blocks = [text('before'), text('after')]
+  const assistant = message('a1', 'assistant', blocks, 2)
+  const liveState = {
+    sessionId: 's1',
+    draft: 'summarizing…',
+    attempt: 1,
+    maxAttempts: 1,
+    startedAt: 3,
+    trigger: 'auto' as const,
+    displayAnchor: { assistantMessageId: 'a1', afterContentBlockCount: 1 }
+  }
+
+  const whileLive = buildRenderableChatItems(
+    [message('u1', 'user', 'hello', 1), assistant],
+    undefined,
+    liveState
+  )
+  assert.deepEqual(itemKinds(whileLive), ['message', 'message', 'live-compression'])
+  const whole = whileLive[1]
+  assert.ok(whole.kind === 'message')
+  assert.equal(whole.fragment, undefined)
+
+  // 完成工件对到达且 liveState 清空：仍按持久化 boundary+summary 的锚点切段，
+  // 与压缩进行中记录的锚点切点一致。
+  const completed = buildRenderableChatItems([
+    message('u1', 'user', 'hello', 1),
+    assistant,
+    boundary('b1', 3),
+    summary('s1', 4, {
+      operationId: 'op-complete',
+      displayAnchor: { assistantMessageId: 'a1', afterContentBlockCount: 1 }
+    })
+  ])
+  assert.deepEqual(itemKinds(completed), [
+    'message',
+    'message',
+    'context-compression',
+    'message'
+  ])
+  assert.deepEqual(itemIds(completed), [
+    'u1',
+    'a1:compression-before:op-complete',
+    's1:context-compression:op-complete',
+    'a1:compression-after:op-complete'
+  ])
+  const before = completed[1]
+  const after = completed[3]
+  assert.ok(before.kind === 'message' && after.kind === 'message')
+  assert.equal(before.fragment?.position, 'before')
+  assert.equal(after.fragment?.position, 'after')
+  assert.deepEqual(before.message.content, [text('before')])
+  assert.deepEqual(after.message.content, [text('after')])
 }

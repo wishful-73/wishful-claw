@@ -11,6 +11,8 @@ import {
 } from '../execution-outline'
 import { shouldRenderToolAsLine } from '../render-density'
 import { useDensityPolicy } from '../use-density-override'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { resolveKeyed } from '@renderer/lib/slots/registry'
 import { ProcessTextLine } from './process-text-line'
 import { AskUserQuestionCard } from '../AskUserQuestionCard'
 import { PlanReviewCard } from '../PlanReviewCard'
@@ -82,6 +84,8 @@ export function ToolBlockRenderer({
 }: ToolBlockRendererProps): React.JSX.Element | null {
   // S-248：档位要读在最前面 —— 下面有多个早退，hook 不能藏在条件分支里。
   const { density } = useDensityPolicy()
+  // T-626-63：dsh 的 `tool.call.toolview`（keyed 座，key = wire 工具名），hook 必须在下方早退之前。
+  const toolViewEntries = useSlotEntries('tool.call.toolview')
   const executionItem = toolExecutionOutline.itemByToolUseId.get(block.id)
   if (
     executionItem?.visibility === 'hidden' ||
@@ -98,6 +102,42 @@ export function ToolBlockRenderer({
   const toolResult = toolResults?.get(block.id)
   const toolOutput = toolResult?.content ?? liveToolCall?.output
   const lineStatus: string = executionItem?.status ?? (isStreaming ? 'streaming' : 'completed')
+
+  // T-626-63：命中插件工具视图时先于内置行渲染 / 各工具分支接管整块视图；未命中或无插件回落。
+  // phase 是上游 `preparing | start | result` 的本仓近似：有终态（结果 / 错误 / 取消）→ result；
+  // 已有 live 工具调用在跑 → start；否则（流式占位、尚无调用态）→ preparing。
+  if (resolveKeyed(toolViewEntries, block.name) !== null) {
+    const toolViewPhase: 'preparing' | 'start' | 'result' =
+      toolResult ||
+      liveToolCall?.status === 'completed' ||
+      liveToolCall?.status === 'error' ||
+      liveToolCall?.status === 'canceled'
+        ? 'result'
+        : liveToolCall
+          ? 'start'
+          : 'preparing'
+    return (
+      <ScaleIn className={liveScaleInClassName}>
+        <SlotOutlet
+          name="tool.call.toolview"
+          entryKey={block.name}
+          props={{
+            toolUseId: block.id,
+            name: block.name,
+            input: liveToolCall?.input ?? block.input,
+            output: toolOutput,
+            status: lineStatus,
+            phase: toolViewPhase,
+            error: liveToolCall?.error,
+            startedAt: liveToolCall?.startedAt,
+            completedAt: liveToolCall?.completedAt,
+            isLive: !!isStreaming,
+            sessionId
+          }}
+        />
+      </ScaleIn>
+    )
+  }
   if (
     shouldRenderToolAsLine({
       density,
@@ -193,7 +233,9 @@ export function ToolBlockRenderer({
           output={result?.content}
           isLive={!!isStreaming}
           sessionId={sessionId}
-          isBackground={block.input.background === true || block.input.run_in_background === true}
+          // T-654：Task 统一后台，不再要求入参带 background。保留旧数据兼容：
+          // 历史上显式 background: false 的内联调用仍按内联呈现；无该字段的新调用一律后台。
+          isBackground={block.input.background !== false}
         />
       </ScaleIn>
     )

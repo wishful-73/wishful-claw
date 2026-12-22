@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\runtime\WishfulClaw.Infrastructure\WishfulClaw.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\runtime\WishfulClaw.Persona\WishfulClaw.Persona.csproj" />
   </ItemGroup>
 
 </Project>

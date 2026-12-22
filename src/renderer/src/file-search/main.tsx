@@ -19,6 +19,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Loader2, Search } from 'lucide-react'
 import { syncThemeFromSettings } from '../lib/theme-sync'
+import { installTitleTooltipBridge } from '../lib/title-tooltip-bridge'
+
+installTitleTooltipBridge()
 import {
   DEFAULT_ES_SORT,
   ES_CATEGORIES,

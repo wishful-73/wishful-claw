@@ -13,12 +13,53 @@ interface MultiShortcutEditorProps {
   cancelLabel?: string
   modifyLabel?: string
   addLabel?: string
+  previewLabel?: string
+  onPreview?: () => void
   disabled?: boolean
 }
 
 interface ShortcutDraft {
   index: number
   accelerator: string
+}
+
+// 标点 / 符号主键：与 Rust 侧 `shortcut_keys::PUNCTUATION` 词表保持一致。
+// 含 Shift 后的符号写法（如 `~`、`_`、`+`）；`+` 必须落到 `Equal`，不能作为名字。
+const PUNCTUATION_KEY_NAMES: Record<string, string> = {
+  '`': 'Backquote', '~': 'Backquote',
+  '-': 'Minus', '_': 'Minus',
+  '=': 'Equal', '+': 'Equal',
+  '[': 'BracketLeft', '{': 'BracketLeft',
+  ']': 'BracketRight', '}': 'BracketRight',
+  '\\': 'Backslash', '|': 'Backslash',
+  ';': 'Semicolon', ':': 'Semicolon',
+  "'": 'Quote', '"': 'Quote',
+  ',': 'Comma', '<': 'Comma',
+  '.': 'Period', '>': 'Period',
+  '/': 'Slash', '?': 'Slash'
+}
+
+// 展示用：存盘是 `Backquote` 这类规范名（给壳侧解析），界面上要换回老百姓看得懂的符号，
+// 否则设置页出现 `Ctrl+Backquote` 会让人懵（T-678）。
+const DISPLAY_KEY_SYMBOLS: Record<string, string> = {
+  backquote: '`',
+  minus: '-',
+  equal: '=',
+  bracketleft: '[',
+  bracketright: ']',
+  backslash: '\\',
+  semicolon: ';',
+  quote: "'",
+  comma: ',',
+  period: '.',
+  slash: '/'
+}
+
+function formatAcceleratorForDisplay(accelerator: string): string {
+  return accelerator
+    .split('+')
+    .map((part) => DISPLAY_KEY_SYMBOLS[part.trim().toLowerCase()] ?? part)
+    .join('+')
 }
 
 function toAccelerator(event: KeyboardEvent): string {
@@ -41,7 +82,10 @@ function toAccelerator(event: KeyboardEvent): string {
     case 'Escape': keyName = 'Escape'; break
     case 'Backspace': keyName = 'Backspace'; break
     case 'Tab': keyName = 'Tab'; break
-    default: keyName = event.key.length === 1 ? event.key.toUpperCase() : event.key
+    default: {
+      const mapped = PUNCTUATION_KEY_NAMES[event.key]
+      keyName = mapped ?? (event.key.length === 1 ? event.key.toUpperCase() : event.key)
+    }
   }
   parts.push(keyName)
   return parts.join('+')
@@ -57,6 +101,8 @@ function MultiShortcutEditor({
   cancelLabel = '取消',
   modifyLabel = '修改',
   addLabel = '添加快捷键',
+  previewLabel = '唤起预览',
+  onPreview,
   disabled = false
 }: MultiShortcutEditorProps): React.JSX.Element {
   const [recordingIndex, setRecordingIndex] = useState<number | null>(null)
@@ -170,7 +216,9 @@ function MultiShortcutEditor({
               <div className="flex flex-1 items-center gap-2 rounded-md border border-input bg-muted px-3 py-1.5">
                 <Keyboard className="size-3.5 text-muted-foreground" />
                 <span className={`flex-1 text-sm ${recordingIndex === index ? 'text-primary' : rowDraft ? 'text-amber-400' : 'text-foreground'}`}>
-                  {recordingIndex === index ? recordingLabel : rowDraft?.accelerator ?? accelerator}
+                  {recordingIndex === index
+                    ? recordingLabel
+                    : formatAcceleratorForDisplay(rowDraft?.accelerator ?? accelerator)}
                 </span>
               </div>
               {rowDraft ? (
@@ -214,7 +262,7 @@ function MultiShortcutEditor({
           <div className="flex items-center gap-2">
             <div className="flex flex-1 items-center gap-2 rounded-md border border-input bg-muted px-3 py-1.5">
               <Keyboard className="size-3.5 text-muted-foreground" />
-              <span className="flex-1 text-sm text-amber-400">{draft.accelerator}</span>
+              <span className="flex-1 text-sm text-amber-400">{formatAcceleratorForDisplay(draft.accelerator)}</span>
             </div>
             <button onClick={() => void saveDraft()} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90">
               {saveLabel}
@@ -226,10 +274,17 @@ function MultiShortcutEditor({
         )}
 
         {recordingIndex === null && !draft && (
-          <button onClick={() => startCapture(accelerators.length)} className="flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
-            <Plus className="size-3" />
-            {addLabel}
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => startCapture(accelerators.length)} className="flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+              <Plus className="size-3" />
+              {addLabel}
+            </button>
+            {onPreview && (
+              <button onClick={onPreview} className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+                {previewLabel}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </fieldset>

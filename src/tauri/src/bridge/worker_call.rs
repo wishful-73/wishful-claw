@@ -10,6 +10,7 @@
 //! 判断，抛异常会让它整条搜索挂掉。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rmpv::Value as MpValue;
 use serde_json::{json, Value as JsonValue};
@@ -152,10 +153,21 @@ pub(crate) async fn call_worker_public(
 }
 
 pub(super) async fn call_worker_mp(worker: &Worker, method: &str, params: MpValue) -> Result<MpValue, String> {
+    call_worker_mp_with_timeout(worker, method, params, None).await
+}
+
+/// `call_worker_mp` 的带超时版本（`None` = worker 的 `DEFAULT_TIMEOUT`）。
+/// `dispatch.rs` 等既有调用点保持 3 参不变，走上面的薄包装。
+pub(super) async fn call_worker_mp_with_timeout(
+    worker: &Worker,
+    method: &str,
+    params: MpValue,
+    timeout: Option<Duration>,
+) -> Result<MpValue, String> {
     let params = match params {
         MpValue::Map(_) => params,
         // worker 侧按对象取参数，标量统一兜一层
         other => MpValue::Map(vec![(MpValue::from("value"), other)]),
     };
-    worker.request(method, params, None).await
+    worker.request(method, params, timeout).await
 }

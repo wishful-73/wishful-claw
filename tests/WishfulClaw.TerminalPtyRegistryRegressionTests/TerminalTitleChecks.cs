@@ -5,11 +5,11 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 /// <summary>
 /// T-574 回归（C# 侧）：同一会话（同一个 <c>sessionId</c>）里标题撞名，后来的加 ` (2)`、` (3)`。
 ///
-/// 这条改动两边都有（`terminal-handlers.ts` / `PtySessionRegistry.cs`），所以判据也必须两边都有 ——
-/// 双轨期最贵的错就是「同一件事两个后端给出不同答案」，而这里连名字都要让用户看见。
+/// 这条改动原本两边都有（`terminal-handlers.ts` / `PtySessionRegistry.cs`）；TS 侧已随 T-632 下架，
+/// 现在只钉 C# 这一侧。
 ///
 /// 钉的是 <see cref="PtySessionRegistry"/> 里的真正赋名处，不是那个纯函数：
-/// 纯函数（<c>TerminalTitle</c>）由 TS 侧 <c>tests/terminal-title</c> 同口径钉住，
+/// 纯函数（<c>TerminalTitle</c>）的 TS 对照套件 <c>tests/terminal-title</c> 已随 T-632 删除，
 /// 而「作用域取哪个字段」「空 sessionId 参不参与去重」这些只有注册表知道。
 /// </summary>
 internal static class TerminalTitleChecks

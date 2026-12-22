@@ -10,8 +10,8 @@
          【桥】dsh-boot-suite 靠「宿主往页面里注入 window.__DSH_STARTUP__ /
          __DSH_STARTUP_TEMPLATE__」拿到播放配置与模板。那条注入是 DSH 官方
          webServer 的 index 注入（host-startup.js 里拼 HTML 那段），只有在
-         页面由插件 webServer 提供时才会执行。我们页面走自己的 origin（dev 是
-         127.0.0.1:5273、打包是 tauri.localhost），注入永不生效，插件只好退回
+         页面由插件 webServer 提供时才会执行。我们页面走自己的 origin（dev 与正式包
+         都是 http://wishful.localhost），注入永不生效，插件只好退回
          自己那一半自举：它拉 /dsh-startup/config，却只把 config 灌进 window，
          **模板那两个全局漏了**。结果 splash.js 里 TEMPLATE 为 null，一读
          TEMPLATE.gates 就抛 TypeError，运行时判定「动画异常 → 直接揭幕」，

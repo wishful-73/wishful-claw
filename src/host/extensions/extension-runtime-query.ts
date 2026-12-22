@@ -124,10 +124,6 @@ export async function reload(id: string): Promise<ExtensionRuntimeTool[]> {
   return listTools(id)
 }
 
-export function runtimeError(id: string): string | null {
-  return runtimeStates.get(id)?.error ?? null
-}
-
 /**
  * T-380：已经跑起来的 Cordis 扩展数。
  *
@@ -171,11 +167,4 @@ export function isExtensionDirectoryName(name: string): boolean {
  */
 export function installedExtensionIds(root: string = extensionsRoot()): string[] {
   return scanExtensionIds(root)
-}
-
-/** sidecar 退出时统一收尾。 */
-export async function disposeAllExtensions(): Promise<void> {
-  for (const id of [...runtimeStates.keys()]) {
-    await releaseRuntime(id)
-  }
 }

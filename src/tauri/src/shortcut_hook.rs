@@ -65,6 +65,17 @@ use crate::shortcut_keys::{
     normalize_modifier, preheld_modifiers, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
+/// T-677：这次快捷键命中需要补发的修饰键 KEYUP。
+///
+/// 钩子回调里不再直接调 `SendInput`（那是可能阻塞系统输入链的 OS 调用），
+/// 只把要补发的修饰键记在命中消息里，由 `shortcut-dispatch` 线程真正发出去。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModifierRelease {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
 /// 钩子全局状态。只有一个线程读写，用 `Mutex` 足够，不必上原子。
 struct State {
     hotkeys: Vec<HotkeySpec>,
@@ -76,7 +87,8 @@ struct State {
     ///
     /// T-549：第二个元素是**按下时刻**（[`now_ms`] 基准）。主线程执行时拿它判断
     /// 「这次按键是不是在窗口出现之前按的」—— 排队积压的那几次靠它认出来。
-    sink: Option<Sender<(&'static str, u64)>>,
+    /// T-677：第三个元素是待补发的修饰键 KEYUP，钩子线程不直接调 SendInput。
+    sink: Option<Sender<(&'static str, u64, ModifierRelease)>>,
     /// T-330：设置页录入快捷键时置 `true`。此模式下**不匹配热键表**，
     /// 而是把按下的组合拼成加速键串，经 `capture_sink` 送回渲染层，并吞掉按键。
     ///
@@ -142,7 +154,7 @@ pub fn diag_enabled() -> bool {
 /// 装钩子。返回 `true` 表示装上、可以接管键位。
 ///
 /// `sink` 收到的是动作 id，**在主线程被调用**（见模块头最后一段）。
-pub fn install(sink: Sender<(&'static str, u64)>) -> bool {
+pub fn install(sink: Sender<(&'static str, u64, ModifierRelease)>) -> bool {
     let diag = std::env::var("WISHFUL_WORK_SHORTCUT_DIAG").as_deref() == Ok("1");
     DIAG.store(diag, Ordering::Relaxed);
     if diag {
@@ -248,8 +260,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
     if is_up {
         // 坑 2 的后半段：我们合成过 KEYUP 的修饰键，真实 UP 到来时吞掉。
-        if let Some(pos) = state.released_mods.iter().position(|&k| k == vk) {
-            state.released_mods.remove(pos);
+        // T-677：`released_mods` 里存的是通用码（`VK_CONTROL` 等），而这里的 `vk`
+        // 是左右分键码（`0xA0~0xA5`），直接比永远对不上 —— 交给纯函数折一下再比。
+        if take_released_mod(&mut state.released_mods, vk) {
             return LRESULT(1);
         }
         if let Some(pos) = state.suppressed.iter().position(|&k| k == vk) {
@@ -359,19 +372,25 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
     state.suppressed.push(vk);
 
-    // 坑 2：修饰键的 DOWN 早已漏给应用，这里补一个合成的 UP，并记下来等真实 UP 吞掉。
+    // 坑 2：修饰键的 DOWN 早已漏给应用，需要补一个合成的 UP，并记下来等真实 UP 吞掉。
     // 不补的话，Alt+Space 会把前台应用留在「菜单模式」（Chrome 焦点跑菜单按钮上）。
+    //
+    // T-677：`SendInput` 不在这里（钩子回调）调，避免持着 STATE 锁做可能阻塞的 OS 调用；
+    // 只记下要补发哪些修饰键，交给 `shortcut-dispatch` 线程在投递动作时发送。
+    // 注意必须按这里的 `is_pressed` 结果无条件补发，不能在派发线程再判一次——
+    // 用户可能已经松开真实键，真实 UP 会被 `released_mods` 吞掉，再判一次就漏发合成 UP。
     state.released_mods.clear();
+    let mut release = ModifierRelease::default();
     if ctrl && is_pressed(VK_CONTROL) {
-        send_key(VK_CONTROL as u16, KEYEVENTF_KEYUP);
+        release.ctrl = true;
         state.released_mods.push(VK_CONTROL as u32);
     }
     if shift && is_pressed(VK_SHIFT) {
-        send_key(VK_SHIFT as u16, KEYEVENTF_KEYUP);
+        release.shift = true;
         state.released_mods.push(VK_SHIFT as u32);
     }
     if alt && is_pressed(VK_MENU) {
-        send_key(VK_MENU as u16, KEYEVENTF_KEYUP);
+        release.alt = true;
         state.released_mods.push(VK_MENU as u32);
     }
 
@@ -380,11 +399,27 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         crate::log::log_from("shortcut", &format!("钩子命中 {id}，投递给主线程"));
     }
     if let Some(sink) = state.sink.as_ref() {
-        let _ = sink.send((id, now_ms()));
+        let _ = sink.send((id, now_ms(), release));
     }
 
     // 吃掉：系统永远看不到这个按键，`SC_KEYMENU` 也就无从产生。
     LRESULT(1)
+}
+
+/// T-677：在钩子线程之外补发命中时记下的修饰键 KEYUP。
+///
+/// 这里**不再检查** `is_pressed`：是否要补发已在钩子回调里按当时状态决定，
+/// 此刻真实键可能已松开，再查一次会漏发，导致修饰键卡在按下状态。
+pub fn release_hit_modifiers(release: ModifierRelease) {
+    if release.ctrl {
+        send_key(VK_CONTROL as u16, KEYEVENTF_KEYUP);
+    }
+    if release.shift {
+        send_key(VK_SHIFT as u16, KEYEVENTF_KEYUP);
+    }
+    if release.alt {
+        send_key(VK_MENU as u16, KEYEVENTF_KEYUP);
+    }
 }
 
 /// T-330：进入捕获模式。
@@ -470,6 +505,21 @@ pub fn uninstall() {
     }
 }
 
+/// T-677：真实修饰键 UP 到来时，从已合成过 KEYUP 的集合里匹配并移除。
+///
+/// 命中组合时存进去的是通用码（`VK_CONTROL` / `VK_SHIFT` / `VK_MENU`），
+/// 而 `WH_KEYBOARD_LL` 的 `vkCode` 报的是左右分键码 `0xA0~0xA5`，
+/// 必须先 `normalize_modifier` 再比，否则永远对不上。
+fn take_released_mod(released_mods: &mut Vec<u32>, up_vk: u32) -> bool {
+    let key = normalize_modifier(up_vk);
+    if let Some(pos) = released_mods.iter().position(|&k| k == key) {
+        released_mods.remove(pos);
+        true
+    } else {
+        false
+    }
+}
+
 fn is_pressed(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) & 0x8000u16 as i16) != 0 }
 }
@@ -506,5 +556,33 @@ fn send_key(vk: u16, flags: KEYBD_EVENT_FLAGS) {
     };
     unsafe {
         SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_released_mod;
+
+    #[test]
+    fn take_released_mod_matches_side_specific_up_vk() {
+        // 命中组合时存的是通用码（0x11 Ctrl / 0x10 Shift / 0x12 Alt），
+        // 真实 UP 来的是左右分键码（0xA0~0xA5）。
+        let mut released = vec![0x11, 0x10, 0x12];
+        assert!(take_released_mod(&mut released, 0xA2)); // 左 Ctrl
+        assert_eq!(released, vec![0x10, 0x12]);
+        assert!(take_released_mod(&mut released, 0xA1)); // 右 Shift
+        assert_eq!(released, vec![0x12]);
+        assert!(take_released_mod(&mut released, 0xA5)); // 右 Alt
+        assert!(released.is_empty());
+
+        // 没记录过的键不吞，集合保持不变。
+        let mut released = vec![0x12];
+        assert!(!take_released_mod(&mut released, 0x20)); // 空格
+        assert!(!take_released_mod(&mut released, 0xA3)); // 右 Ctrl，未释放过
+        assert_eq!(released, vec![0x12]);
+
+        // 通用码本身到来也能匹配（直接合成分支等场景）。
+        assert!(take_released_mod(&mut released, 0x12));
+        assert!(released.is_empty());
     }
 }

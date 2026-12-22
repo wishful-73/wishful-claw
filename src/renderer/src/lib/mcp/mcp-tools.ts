@@ -47,12 +47,3 @@ export function unregisterMcpTools(): void {
   _registeredMcpNames = []
 }
 
-/** Check if any MCP tools or resources are currently registered */
-export function isMcpToolsRegistered(): boolean {
-  return _registeredMcpNames.length > 0
-}
-
-/** Get count of currently registered MCP tools and resources */
-export function getMcpToolCount(): number {
-  return _registeredMcpNames.length
-}

@@ -1,7 +1,10 @@
     use super::*;
     use super::entry::{parse_major, pick_node, resolve_entry, NodeSource, MIN_NODE_MAJOR};
     use super::frame::*;
-    use super::slot::{activity_is_busy, channels_have_running};
+    use super::slot::{
+        activity_is_busy, channels_have_running, decide_reclaim, Liveness, Reclaim,
+        UNKNOWN_STREAK_LIMIT,
+    };
     use std::path::Path;
 
     #[test]
@@ -251,7 +254,7 @@
         assert!(!channels_have_running(&MpValue::Map(vec![])));
     }
 
-    // ── T-380 活跃度判据：五域任意一项有活物就不许回收 ──
+    // ── T-380 活跃度判据：四域任意一项有活物就不许回收 ──
 
     /// 造一条 `sidecar/activity` 回包。
     fn activity(counts: &[(&str, i64)]) -> MpValue {
@@ -264,10 +267,11 @@
     }
 
     #[test]
-    fn live_terminal_blocks_reclaim() {
-        // 用户原话：「终端还挂着呢，它怎么就死了」—— 这条测试就是那个 bug 的哨兵。
+    fn terminal_key_no_longer_blocks_reclaim() {
+        // T-632：pty 已搬到 worker，sidecar 不再持有终端。
+        // 就算回包里还带着 `terminals`，也不能再拿它挡住空闲回收（否则老 sidecar 永远不回收）。
         let result = activity(&[("channels", 0), ("terminals", 1)]);
-        assert!(activity_is_busy(&result), "pty 还活着时不能回收 sidecar");
+        assert!(!activity_is_busy(&result), "terminals 已不在活跃度名单里");
     }
 
     #[test]
@@ -280,10 +284,9 @@
 
     #[test]
     fn all_zero_lets_reclaim() {
-        // 五样全没了 = 真空闲，T-191 的回收必须照旧生效（不能为了修 T-380 把它废掉）。
+        // 四域全零 = 真空闲，T-191 的回收必须照旧生效（不能为了修 T-380 把它废掉）。
         let result = activity(&[
             ("channels", 0),
-            ("terminals", 0),
             ("sshSessions", 0),
             ("mcpServers", 0),
             ("extensions", 0),
@@ -297,10 +300,10 @@
         assert!(!activity_is_busy(&MpValue::Nil));
         assert!(!activity_is_busy(&MpValue::Map(vec![])));
         assert!(!activity_is_busy(&MpValue::Map(vec![(
-            MpValue::from("terminals"),
+            MpValue::from("sshSessions"),
             MpValue::from("两"),
         )])));
-        assert!(!activity_is_busy(&activity(&[("terminals", -1)])));
+        assert!(!activity_is_busy(&activity(&[("sshSessions", -1)])));
         // 不认识的键不参与判断 —— 否则将来加个字段就把判据弄成永真。
         assert!(!activity_is_busy(&activity(&[("somethingElse", 5)])));
     }
@@ -318,4 +321,59 @@
         slot.touch();
         // 刚记过 ⇒ 接近 0，远小于任何有意义的阈值。
         assert!(slot.idle_millis() < 5_000, "touch 之后空闲时长应归零");
+    }
+
+    // ── 「问不到 ≠ 没在用」（2026-12-11，老大裁定）──
+    //
+    // 以前的写法是 `None => false`，即两条路都问不到就按空闲回收。
+    // 代价是一条静默断掉的渠道线（running 活在 sidecar 内存里，重起不会自动重连），
+    // 所以改成「连续 UNKNOWN_STREAK_LIMIT 轮问不到才回收」。
+
+    #[test]
+    fn unknown_liveness_keeps_within_limit() {
+        assert!(matches!(
+            decide_reclaim(&Liveness::Unknown, 1),
+            Reclaim::Keep
+        ));
+        assert!(matches!(
+            decide_reclaim(&Liveness::Unknown, UNKNOWN_STREAK_LIMIT - 1),
+            Reclaim::Keep
+        ));
+    }
+
+    #[test]
+    fn unknown_liveness_reclaims_at_limit() {
+        assert!(matches!(
+            decide_reclaim(&Liveness::Unknown, UNKNOWN_STREAK_LIMIT),
+            Reclaim::Yes
+        ));
+        // 超过上限也不该变回 Keep —— 真卡死的进程不能靠多等一轮复活。
+        assert!(matches!(
+            decide_reclaim(&Liveness::Unknown, UNKNOWN_STREAK_LIMIT + 5),
+            Reclaim::Yes
+        ));
+    }
+
+    #[test]
+    fn busy_and_idle_are_not_affected_by_streak() {
+        // 只要问出了结论，不管刚才不明了几轮：活着就留，真空闲就收。
+        assert!(matches!(
+            decide_reclaim(&Liveness::Busy, 0),
+            Reclaim::Keep
+        ));
+        assert!(matches!(
+            decide_reclaim(&Liveness::Busy, UNKNOWN_STREAK_LIMIT + 1),
+            Reclaim::Keep
+        ));
+        assert!(matches!(decide_reclaim(&Liveness::Idle, 0), Reclaim::Yes));
+        assert!(matches!(
+            decide_reclaim(&Liveness::Idle, UNKNOWN_STREAK_LIMIT + 1),
+            Reclaim::Yes
+        ));
+    }
+
+    #[test]
+    fn streak_limit_is_three_rounds() {
+        // 一次 lint：上限改了要同步重看上面三条断言与 UNKNOWN_STREAK_LIMIT 的注释。
+        assert_eq!(UNKNOWN_STREAK_LIMIT, 3);
     }

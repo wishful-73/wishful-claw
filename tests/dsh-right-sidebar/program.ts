@@ -16,14 +16,23 @@
 
 import assert from 'node:assert/strict'
 
-import { createDshSidebarRight } from '../../src/renderer/src/lib/plugins/dsh-sidebar-right'
+import {
+  createDshSidebarRight,
+  dshSidebarRightTabInfo,
+  resolveDshSidebarRightTitle
+} from '../../src/renderer/src/lib/plugins/dsh-sidebar-right'
+import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+import { createSlotRegistry, resolveKeyed } from '../../src/renderer/src/lib/slots/registry'
 import { createDshShortcuts, scopedDshShortcuts, shortcutMatches } from '../../src/renderer/src/lib/plugins/dsh-shortcuts'
+import { registerSidebarRightSessionApiTests } from './session-api'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
 
 function test(name: string, run: () => Promise<void> | void): void {
   tests.push([name, run])
 }
+
+registerSidebarRightSessionApiTests(test)
 
 function fakeAdapter(): {
   adapter: Parameters<ReturnType<typeof createDshSidebarRight>['bindAdapter']>[0]
@@ -319,6 +328,151 @@ test('T-483：scoped 面形状与契约一致，且同一 owner 复用同一个�
   assert.equal(base.list()[0]?.owner, 'dsh-plugin-wallpaper-engine', '包装面注册的条目也要带归属')
   dispose()
   assert.equal(base.list().length, 0)
+})
+
+// ── T-626-85：sidebarRightTabs 补 get / candidates / subscribe ────────────────
+
+test('T-626-85：get(kind) 取在用的注册，撤销后 undefined', () => {
+  const service = createDshSidebarRight()
+  const dispose = service.register({ id: 'a/terminal', kind: 'terminal', priority: 'builtin', title: () => '终端' })
+  assert.equal(service.get('terminal')?.id, 'a/terminal')
+  assert.equal(service.get('nope'), undefined)
+  dispose()
+  assert.equal(service.get('terminal'), undefined)
+})
+
+test('T-626-85：candidates 按优先级带 → 最长命中 → 注册顺序排，canOpen 否决的不出现', () => {
+  const service = createDshSidebarRight()
+  service.register({ id: 'a/loose', kind: 'loose', patterns: ['dsh-resource://cheso/**'], priority: 'fallback' })
+  service.register({ id: 'a/exact', kind: 'exact', patterns: ['dsh-resource://cheso/file.md'], priority: 'builtin' })
+  service.register({ id: 'a/veto', kind: 'veto', patterns: ['dsh-resource://cheso/**'], canOpen: () => false })
+  service.register({ id: 'a/ext', kind: 'ext', patterns: ['dsh-resource://cheso/**'] })
+  const kinds = service.candidates('dsh-resource://cheso/file.md').map((spec) => spec.kind)
+  assert.deepEqual(kinds, ['ext', 'exact', 'loose'], '缺省优先级带是 extension，最高的排最前')
+})
+
+test('T-626-85：无斜杠的模式按 basename 在任意深度命中（上游 matcherFor 口径）', () => {
+  const service = createDshSidebarRight()
+  service.register({ id: 'a/md', kind: 'md', patterns: ['*.md'] })
+  assert.deepEqual(
+    service.candidates('dsh-resource://file/session/s1/home/me/notes.md').map((spec) => spec.kind),
+    ['md']
+  )
+  assert.equal(service.candidates('dsh-resource://file/session/s1/notes.txt').length, 0)
+})
+
+test('T-626-85：subscribe 在注册 / 撤销时通知，退订后不再通知', () => {
+  const service = createDshSidebarRight()
+  let hits = 0
+  const off = service.subscribe(() => {
+    hits += 1
+  })
+  const dispose = service.register({ id: 'a/x', kind: 'x' })
+  assert.ok(hits > 0, '注册后要通知订阅者')
+  off()
+  const before = hits
+  dispose()
+  assert.equal(hits, before, '退订之后不该再被叫')
+})
+
+// ── T-626-72：openResource / patterns / title 两态 / useTabInfo 数据 ────────────
+
+test('T-626-72：title 支持字符串和地址函数，空串或抛错退 id', () => {
+  const service = createDshSidebarRight()
+  service.register({ id: 'dsh-cheso-design-preview', kind: 'cheso-preview', title: '设计预览' })
+  assert.equal(resolveDshSidebarRightTitle(service.listTabs()[0]!, 'dsh-resource://cheso/a'), '设计预览')
+  const dispose = service.listTabs()[0]
+  assert.ok(dispose)
+  service.register({
+    id: 'dsh-fn/preview',
+    kind: 'fn-preview',
+    title: (address) => `预览 ${address}`
+  })
+  const fnSpec = service.listTabs().find((tab) => tab.kind === 'fn-preview')!
+  assert.equal(resolveDshSidebarRightTitle(fnSpec, 'dsh-resource://cheso/a'), '预览 dsh-resource://cheso/a')
+  assert.equal(resolveDshSidebarRightTitle({ id: 'x', title: () => '   ' }, 'a'), 'x')
+  assert.equal(
+    resolveDshSidebarRightTitle(
+      {
+        id: 'x',
+        title: () => {
+          throw new Error('boom')
+        }
+      },
+      'a'
+    ),
+    'x'
+  )
+})
+
+test('T-626-72：openResource 按 patterns 认领并生成 useTabInfo 快照', () => {
+  const service = createDshSidebarRight()
+  service.register({
+    id: 'dsh-cheso-design-preview',
+    kind: 'cheso-preview',
+    title: (address) => `预览:${address}`,
+    patterns: ['dsh-resource://cheso/**']
+  })
+  const { adapter, calls } = fakeAdapter()
+  service.bindAdapter(adapter)
+  assert.equal(service.openResource('dsh-resource://cheso/file.md', { params: { line: 3 } }), true)
+  assert.deepEqual(calls.openTab, ['cheso-preview'])
+  const info = dshSidebarRightTabInfo(service, 'dsh-cheso-design-preview')
+  assert.ok(info)
+  assert.equal(info.sidebar.expanded, true)
+  assert.equal(info.tab.visible, true)
+  assert.equal(info.tab.title, '预览:dsh-resource://cheso/file.md')
+  assert.equal(info.tab.navigation.address, 'dsh-resource://cheso/file.md')
+  assert.deepEqual(info.tab.navigation.params, { line: 3 })
+  assert.equal(info.tab.navigation.revision, 1)
+  assert.throws(
+    () => service.openResource('dsh-resource://other/file.md'),
+    /no registered tab type claims/
+  )
+  assert.throws(() => service.openResource('https://example.com'), /dsh-resource:\/\//)
+  assert.equal(dshSidebarRightTabInfo(service, 'not-a-tab'), null)
+})
+
+test('T-626-72：slot 注册向 tab 内容座注入 useTabInfo，其它座位不注', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'cheso-slot-test' })
+  const Box = (): null => null
+  seat.register({ name: 'sidebar.right.pane.tab', key: 'dsh-cheso-design-preview' }, Box)
+  seat.register({ name: 'sidebar' }, Box)
+  assert.equal(
+    typeof registry.entries('sidebar.right.pane.tab')[0]?.composeProps?.().useTabInfo,
+    'function',
+    'tab 内容座缺 useTabInfo，预览正文会崩'
+  )
+  assert.equal(registry.entries('sidebar')[0]?.composeProps, undefined, '普通座位不该多出 props')
+})
+
+// ── T-626-73：sidebar.right.pane.tab.title 标题座（keyed）──────────────────────
+
+test('T-626-73：标题座按 tab id 派发，并同样注入 useTabInfo', () => {
+  const registry = createSlotRegistry()
+  const seat = createSlotSeat({ registry, pluginId: 'cheso-slot-test' })
+  const Title = (): null => null
+  seat.register({ name: 'sidebar.right.pane.tab.title', key: 'dsh-cheso-design-preview' }, Title)
+  seat.register({ name: 'sidebar.right.pane.tab.title', key: 'other-preview' }, Title)
+  const Later = (): null => null
+  seat.register({ name: 'sidebar.right.pane.tab.title', key: 'dsh-cheso-design-preview' }, Later)
+  const entries = registry.entries('sidebar.right.pane.tab.title')
+  assert.equal(resolveKeyed(entries, 'dsh-cheso-design-preview')?.component, Later, '同 key 后注册者替换')
+  assert.equal(resolveKeyed(entries, 'other-preview')?.component, Title)
+  assert.equal(resolveKeyed(entries, 'missing-preview'), null)
+  assert.equal(resolveKeyed(entries, undefined), null)
+  for (const entry of entries) {
+    assert.equal(
+      typeof entry.composeProps?.().useTabInfo,
+      'function',
+      '标题组件依赖 useTabInfo 取 tab.navigation，缺了会崩'
+    )
+  }
+  assert.throws(
+    () => seat.register({ name: 'sidebar.right.pane.tab.title' }, Title),
+    /keyed 座/
+  )
 })
 
 async function main(): Promise<void> {

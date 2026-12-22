@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { AnimatePresence } from 'motion/react'
 import { Loader2, RefreshCw, RotateCcw } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
+import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
 import { cn } from '@renderer/lib/utils'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
@@ -21,6 +22,7 @@ interface SessionChangeReviewPanelProps {
 }
 
 const EMPTY_SESSION_MESSAGES: UnifiedMessage[] = []
+const NOOP = (): void => {}
 
 export function SessionChangeReviewPanel({
   initialChangeId = null,
@@ -86,6 +88,15 @@ export function SessionChangeReviewPanel({
   const latestChangeSet = React.useMemo(
     () => latestDisplayableRunChangeSet(sessionChangeSets),
     [sessionChangeSets]
+  )
+  // T-626-88：dsh 的 `forge.changes.toolbar`（变更视图工具栏扩展，list 座）。
+  // `ChangesTarget` 照抄上游形状：本面板只展示当前会话的本地改动 → `source: { kind: 'local' }`。
+  const forgeToolbarTarget = React.useMemo(
+    () =>
+      activeSessionId
+        ? { sessionId: activeSessionId, source: { kind: 'local' as const } }
+        : null,
+    [activeSessionId]
   )
   const aggregatedChanges = React.useMemo(
     () =>
@@ -236,6 +247,12 @@ export function SessionChangeReviewPanel({
               )}
               {t('action.undo', { ns: 'common' })}
             </Button>
+            {forgeToolbarTarget !== null && (
+              <SlotOutlet
+                name="forge.changes.toolbar"
+                props={{ target: forgeToolbarTarget, form: 'bar', close: NOOP }}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -248,6 +265,7 @@ export function SessionChangeReviewPanel({
               change={change}
               summary={summariesByChangeId[change.id] ?? { added: 0, deleted: 0 }}
               expanded={change.id === selectedChangeId}
+              forgeTarget={forgeToolbarTarget}
               onToggle={() =>
                 setSelectedChangeId((current) => (current === change.id ? null : change.id))
               }

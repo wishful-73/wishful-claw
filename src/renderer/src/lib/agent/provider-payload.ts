@@ -83,6 +83,9 @@ export function buildProviderPayload(
     )
   }
 
+  const requestOverrides = modelConfig?.requestOverrides ?? provider.requestOverrides
+  const userAgent = resolveProviderUserAgent(provider.userAgent)
+
   return {
     id: provider.id,
     name: provider.name,
@@ -105,12 +108,13 @@ export function buildProviderPayload(
     reasoningEffort,
     requestTimeoutSeconds: settings.apiRequestTimeoutSeconds ?? undefined,
     requestMaxRetries: settings.requestMaxRetries ?? undefined,
+    requestRetryableStatusCodes: settings.requestRetryableStatusCodes ?? undefined,
 
     // ── Fields the Worker reads straight off `parameters.provider` that used to
     //    be dropped on this path. Keys are the ones read under
     //    src/runtime/WishfulClaw.Agent (grep `provider, "`).
-    userAgent: resolveProviderUserAgent(provider.userAgent),
-    requestOverrides: modelConfig?.requestOverrides ?? provider.requestOverrides,
+    userAgent,
+    requestOverrides,
     cacheTtl: modelConfig?.cacheTtl ?? provider.cacheTtl,
     responseSummary: modelConfig?.responseSummary,
 

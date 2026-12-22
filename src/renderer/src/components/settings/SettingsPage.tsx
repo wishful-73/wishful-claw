@@ -1,6 +1,6 @@
 // 超标待拆分（2026-11-27，行数以实际为准）：17 个面板的「页签定义 + 懒加载映射 + 外壳」同在一文件，每加一个面板都要动这里。按边界拆成 `settings-panels.tsx`（页签表 + lazy 映射）与 `SettingsPage.tsx`（外壳 + 导航 + 窗口拖拽），两边通过类型接口对接。
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Server, Info, Settings, User, MessageCircle, Puzzle, Cable, Keyboard, Gauge, Brain, ScrollText, BarChart3, Bot, Globe, Activity } from 'lucide-react'
+import { ArrowLeft, Server, Info, Settings, User, MessageCircle, Puzzle, Cable, Keyboard, Gauge, Brain, ScrollText, BarChart3, Bot, Globe, Activity, ChevronDown } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { WindowControls } from '@renderer/components/layout/WindowControls'
@@ -107,11 +107,15 @@ const RUNTIME_ANCHORS: SectionAnchor[] = [
   { id: 'sec-runtime-retries', label: 'anchorNav.retries' },
   { id: 'sec-runtime-compression', label: 'anchorNav.compression' },
   { id: 'sec-runtime-resident-turns', label: 'anchorNav.residentTurns' },
+  // T-648：聊天窗观感（预留高度 + 极简档过程盒限高）
+  { id: 'sec-runtime-chat-view', label: 'anchorNav.chatView' },
   { id: 'sec-runtime-tools', label: 'anchorNav.toolExecution' },
   // T-532：运行时维护两段。顺序必须与页面实际渲染顺序一致（`RuntimePanel` 末尾）——
   // 锚点顺序靠前、页面却在最下面的话，高亮会上下来回跳。
   { id: 'sec-runtime-node', label: 'anchorNav.node' },
-  { id: 'sec-runtime-pwsh', label: 'anchorNav.pwsh' }
+  { id: 'sec-runtime-pwsh', label: 'anchorNav.pwsh' },
+  // T-650：Git 段在 T-617 就加进页面了，锚点表当时漏补。
+  { id: 'sec-runtime-git', label: 'anchorNav.git' }
 ]
 
 const MEMORY_ANCHORS: SectionAnchor[] = [
@@ -146,39 +150,44 @@ function SettingsPage(): React.JSX.Element {
    * 设置页这边一个都看不到（550c 的「550C」页就是这么消失的）。
    */
   const pluginSectionEntries = useSlotEntries('settings.section')
-  /** T-497 #7：插件页签图标位。有插件提供图标时用它的，没有时继续用 Puzzle 占位（不出空洞）。 */
-  const sectionIconEntries = useSlotEntries('settings.section.icon')
+  // T-626-8：dsh 的 `settings.header`（设置页标题文本位，single）。有插件条目时画座位，否则回落内置标题。
+  const headerEntries = useSlotEntries('settings.header')
 
   const menuGroups: Array<{
+    /* T-649：分组要有稳定 id —— 折叠状态按 id 记，不能拿翻译文案当 key（切语言会丢状态）。 */
+    id: string
     label: string
+    /* T-675：基础组常驻展开，不渲染折叠按钮、不可收起。 */
+    alwaysOpen?: boolean
     items: { id: SettingsTab; icon: React.ReactNode; label: string }[]
   }> = [
     {
+      id: 'general',
       label: t('tabs.groups.general'),
+      alwaysOpen: true,
       items: [
         { id: 'general', icon: <Settings className="size-4" />, label: t('tabs.general.label') },
         { id: 'shortcuts', icon: <Keyboard className="size-4" />, label: t('tabs.shortcuts.label', { defaultValue: '快捷键' }) },
-        { id: 'persona', icon: <User className="size-4" />, label: t('tabs.persona.label', { defaultValue: '人格管理' }) },
         { id: 'ssh', icon: <ServerIcon className="size-4" />, label: t('tabs.ssh.label', { defaultValue: '终端与SSH' }) }
       ]
     },
     {
+      id: 'aiService',
       label: t('tabs.groups.aiService'),
       items: [
         { id: 'provider', icon: <Server className="size-4" />, label: t('tabs.provider.label') },
         { id: 'modelManagement', icon: <Bot className="size-4" />, label: t('tabs.modelManagement.label') },
         { id: 'runtime', icon: <Gauge className="size-4" />, label: t('tabs.runtime.label') },
         { id: 'memory', icon: <Brain className="size-4" />, label: t('tabs.memory.label', { defaultValue: '记忆' }) },
-        { id: 'usage', icon: <BarChart3 className="size-4" />, label: t('tabs.usage.label', { defaultValue: '用量统计' }) }
-      ]
-    },
-    {
-      label: t('tabs.groups.channels', { defaultValue: '渠道' }),
-      items: [
+        // T-675：「人格管理」从「基础」挪到「AI 服务」，放在记忆之后、渠道配置之前。
+        { id: 'persona', icon: <User className="size-4" />, label: t('tabs.persona.label', { defaultValue: '人格管理' }) },
+        { id: 'usage', icon: <BarChart3 className="size-4" />, label: t('tabs.usage.label', { defaultValue: '用量统计' }) },
+        // T-649：「渠道配置」原来自己占一个分组（组内就这一项），白多一层级；挪进本组末尾。
         { id: 'channel', icon: <MessageCircle className="size-4" />, label: t('tabs.channel.label', { defaultValue: '渠道配置' }) }
       ]
     },
     {
+      id: 'extensions',
       label: t('tabs.groups.extensions', { defaultValue: '插件' }),
       items: [
         { id: 'plugin', icon: <Puzzle className="size-4" />, label: t('tabs.appPlugins.label', { defaultValue: '插件' }) },
@@ -189,19 +198,22 @@ function SettingsPage(): React.JSX.Element {
         // T-429：插件声明的设置页接在后面。没有条目时这一段是空的（不出空页签）。
         ...pluginSectionEntries.map((entry) => ({
           id: `slot:${entry.id}` as SettingsTab,
-          // T-497 #7：dsh 的 settings.section.icon —— 插件换掉自己的页签图标。
-          // 传入 sectionId 由插件自己认领；没人给图标就回到原来的 Puzzle，不会出现空白位。
-          icon:
-            sectionIconEntries.length > 0 ? (
-              <SlotOutlet name="settings.section.icon" props={{ sectionId: entry.id }} />
-            ) : (
-              <Puzzle className="size-4" />
-            ),
+          // T-497 #7 + T-696：dsh 的 settings.section.icon 按注册 id（entry.panelId）精确取一条；
+          // 没有同 id 图标时回落设置齿轮（与上游 dsh 一致），不能把整座图标列表都画到每一行上。
+          icon: (
+            <SlotOutlet
+              name="settings.section.icon"
+              onlyId={entry.panelId}
+              props={{ size: 16 }}
+              fallback={<Settings className="size-4" />}
+            />
+          ),
           label: entry.title ?? entry.pluginName ?? entry.pluginId
         }))
       ]
     },
     {
+      id: 'about',
       label: t('tabs.groups.about'),
       items: [
         { id: 'logs', icon: <ScrollText className="size-4" />, label: t('tabs.logs.label', { defaultValue: '日志' }) },
@@ -211,11 +223,23 @@ function SettingsPage(): React.JSX.Element {
     }
   ]
 
+  /* T-649：分组折叠状态只存内存（`useUIStore` 无 persist，本组件也不落盘）——
+     默认**不全展开**：初始只展开当前活动页签所在的那一组，其余收起；
+     此后完全听用户的，不随页签变化、不搞「活动组禁止收起」这类特例。
+     2026-12-14 16:05 老大原话：「不用落盘，默认不用全展开，这个收起展开不搞特殊 就是正常的展开收起」。 */
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const active = menuGroups.find((group) => group.items.some((item) => item.id === settingsTab))
+    return active ? { [active.id]: true } : {}
+  })
+
   return (
-    <TooltipProvider delayDuration={0}>
+    <TooltipProvider>
       <div className="flex h-full min-h-0 w-full flex-col bg-muted/10">
-        {/* Header with back button + window controls */}
-        <header className="titlebar-drag relative flex h-10 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur">
+        {/* Header with back button + window controls。
+            T-651：与主界面顶栏（`TitleBar.tsx:69`）同款——挂 `titlebar-surface`、不再自己挂
+            `bg-background/90`。后者在壁纸下只降成 76%（`main.css:880`），且 `backdrop-blur`
+            会把身后壁纸糊成一条均匀白带（T-500 刀 3 实测），观感就是「一点都不透」。 */}
+        <header className="titlebar-drag titlebar-surface relative flex h-10 shrink-0 items-center gap-3 border-b px-3 backdrop-blur">
           <Button
             variant="ghost"
             size="icon"
@@ -226,56 +250,86 @@ function SettingsPage(): React.JSX.Element {
             <ArrowLeft className="size-4" />
           </Button>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold text-foreground/92">{t('title')}</div>
+            {headerEntries.length > 0 ? (
+              <SlotOutlet name="settings.header" props={{}} />
+            ) : (
+              <div className="truncate text-sm font-semibold text-foreground/92">{t('title')}</div>
+            )}
           </div>
+          {/* T-626-7：dsh 的 `settings.action`（设置页头部动作，list）—— 窗口控制按钮之前。空座不渲染。 */}
+          <SlotOutlet name="settings.action" props={{}} />
           <WindowControls />
         </header>
 
         {/* Body: sidebar + content */}
         <div className="flex min-h-0 flex-1">
-          {/* Sidebar nav */}
-          <div className="flex w-[236px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+          {/* Sidebar nav。T-651：与聊天窗左栏（`WorkspaceSidebar` 的 `aside.sidebar-surface`）
+              同一块面、同一个固定透明度（`main.css` 的 `aside.sidebar-surface` = `--card` 30%），
+              不跟着壁纸门与懒加载状态跳。 */}
+          <aside className="sidebar-surface flex w-[236px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
             <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 pb-2 pt-4">
-              {menuGroups.map((group) => (
-                <div key={group.label} className="space-y-0.5">
-                  <p className="mb-1 px-3 text-[11px] font-medium text-muted-foreground/70">
-                    {group.label}
-                  </p>
-                  {group.items.map((item) => {
-                    const active = settingsTab === item.id
-                    return (
+              {menuGroups.map((group) => {
+                const open = group.alwaysOpen === true || openGroups[group.id] === true
+                return (
+                  <div key={group.id} className="space-y-0.5">
+                    {group.alwaysOpen === true ? (
+                      <div className="mb-1 flex w-full items-center px-3 py-1 text-left text-[11px] font-medium text-muted-foreground/70">
+                        <span className="min-w-0 truncate">{group.label}</span>
+                      </div>
+                    ) : (
                       <button
-                        key={item.id}
-                        onClick={() => setSettingsTab(item.id)}
-                        className={cn(
-                          'group relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors duration-150',
-                          active
-                            ? 'font-medium text-sidebar-accent-foreground bg-sidebar-accent'
-                            : 'text-muted-foreground hover:bg-sidebar-accent/55 hover:text-foreground'
-                        )}
+                        type="button"
+                        aria-expanded={open}
+                        onClick={() => setOpenGroups((prev) => ({ ...prev, [group.id]: !open }))}
+                        className="mb-1 flex w-full items-center justify-between rounded-md px-3 py-1 text-left text-[11px] font-medium text-muted-foreground/70 transition-colors hover:text-foreground"
                       >
-                        <span
+                        <span className="min-w-0 truncate">{group.label}</span>
+                        <ChevronDown
                           className={cn(
-                            'flex shrink-0 items-center justify-center transition-colors',
-                            active
-                              ? 'text-foreground'
-                              : 'text-muted-foreground group-hover:text-foreground'
+                            'size-3 shrink-0 transition-transform',
+                            open ? 'rotate-0' : '-rotate-90'
                           )}
-                        >
-                          {item.icon}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        />
                       </button>
-                    )
-                  })}
-                </div>
-              ))}
+                    )}
+                    {open
+                      ? group.items.map((item) => {
+                          const active = settingsTab === item.id
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => setSettingsTab(item.id)}
+                              className={cn(
+                                'group relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors duration-150',
+                                active
+                                  ? 'font-medium text-sidebar-accent-foreground bg-sidebar-accent'
+                                  : 'text-muted-foreground hover:bg-sidebar-accent/55 hover:text-foreground'
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'flex shrink-0 items-center justify-center transition-colors',
+                                  active
+                                    ? 'text-foreground'
+                                    : 'text-muted-foreground group-hover:text-foreground'
+                                )}
+                              >
+                                {item.icon}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            </button>
+                          )
+                        })
+                      : null}
+                  </div>
+                )
+              })}
             </nav>
 
             <div className="border-t border-sidebar-border/60 px-4 py-3 text-[11px] text-muted-foreground/55">
               Wishful Claw {APP_VERSION_LABEL}
             </div>
-          </div>
+          </aside>
 
           {/* Content area */}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -370,8 +424,14 @@ function SettingsPage(): React.JSX.Element {
                 </div>
               ) : settingsTab.startsWith('slot:') ? (
                 /* T-429：插件自己画整页（550C 就是一页），宿主管容器与留白，内容全是它的。 */
-                <div className="flex-1 overflow-y-auto">
-                  <div className="mx-auto max-w-4xl px-8 py-8">
+                /* T-697：上游设置面板本身就是滚动列，插件整页坐在上面、自己的 sticky 页签/保存栏
+                   也按「滚动容器上下留白」算偏移（top -28px / bottom -48px）。
+                   之前外挂一层 p-4 卡片，它既不是滚动容器、横向又只有 16px，插件的 -20px 负外边距
+                   直接怼出卡片外（底部保存栏凸出来）。这里让滚动容器**就是**宿主承载面：
+                   28/24/48 留白对齐插件假设，壁纸下 bg-card/40 走 main.css 既有 68% 规则，
+                   与内置 SettingsSection 同源；不再套第二层卡片。 */
+                <div className="flex min-h-0 flex-1 justify-center overflow-hidden p-4">
+                  <div className="h-full w-full max-w-4xl overflow-y-auto rounded-xl border border-border/60 bg-card/40 px-6 pb-12 pt-7">
                     <SlotOutlet
                       name="settings.section"
                       only={settingsTab.slice('slot:'.length)}
@@ -416,6 +476,8 @@ function AboutPanel(): React.JSX.Element {
    */
   const updateContext = useUpdateContext()
   const [checkingUpdate, setCheckingUpdate] = useState(false)
+  // T-626-54：dsh 的 `settings.general.group.updates.item`（通用设置更新子项，list 座）。
+  const updatesItemEntries = useSlotEntries('settings.general.group.updates.item')
 
   const handleCheckForUpdates = async (): Promise<void> => {
     if (checkingUpdate) return
@@ -523,6 +585,12 @@ function AboutPanel(): React.JSX.Element {
           </Button>
         </div>
       </SettingsSection>
+
+      {/* T-626-54：dsh 的 `settings.general.group.updates.item`（通用 · 更新子项，list）—— 映射本仓 About 页「应用更新」卡片之后，
+          空座不渲染；不改现有检查更新 / 版本号逻辑。 */}
+      {updatesItemEntries.length > 0 && (
+        <SlotOutlet name="settings.general.group.updates.item" props={{}} />
+      )}
     </div>
   )
 }

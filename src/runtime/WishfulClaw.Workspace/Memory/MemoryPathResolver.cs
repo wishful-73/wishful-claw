@@ -105,10 +105,4 @@ public static class MemoryPathResolver
     /// </summary>
     public static string GetMemoryFilePath(string? scope) =>
         Path.Combine(ResolveRoot(scope), "MEMORY.md");
-
-    /// <summary>
-    /// Get the memory directory path for a scope.
-    /// </summary>
-    public static string GetMemoryDir(string? scope) =>
-        Path.Combine(ResolveRoot(scope), "memory");
 }

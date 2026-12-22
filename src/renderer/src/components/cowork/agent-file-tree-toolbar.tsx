@@ -11,6 +11,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import type { TFunction } from 'i18next'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 interface AgentFileTreeToolbarProps {
   searchQuery: string
@@ -44,6 +45,8 @@ export function AgentFileTreeToolbar({
   handleCopyPath,
   handleOpenTerminal, handleOpenDefault, handleOpenWithCode, handleReveal
 }: AgentFileTreeToolbarProps): React.JSX.Element {
+  // T-626-67：dsh 的 `sidebar.right.tab.files.actions`（右栏文件页·目录动作，list 座）。
+  const fileActionEntries = useSlotEntries('sidebar.right.tab.files.actions')
   return (
     <div className="flex h-[34px] shrink-0 items-center gap-1 border-b border-border/60 bg-background/50 px-2">
       {/* Search input */}
@@ -92,6 +95,11 @@ export function AgentFileTreeToolbar({
       >
         <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
       </Button>
+
+      {/* T-626-67：dsh 的 `sidebar.right.tab.files.actions`（list 座；刷新控件之后，空座不渲染）。 */}
+      {fileActionEntries.length > 0 && (
+        <SlotOutlet name="sidebar.right.tab.files.actions" props={{ refreshTree }} />
+      )}
 
       {/* More dropdown — reuses root context menu actions */}
       <DropdownMenu>

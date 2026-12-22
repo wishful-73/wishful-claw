@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using WishfulClaw.Agent;
+using WishfulClaw.Agent.Tools;
 
 namespace WishfulClaw.ToolTimeoutRegressionTests;
 
@@ -22,7 +23,8 @@ internal static class Program
         TiersArePinned();
         DeclaredTimeoutWins();
         HumanWaitHasItsOwnSemantics();
-        BackgroundSubAgentIsExempt();
+        SubAgentTaskIsExempt();
+        TaskToolSchemaHasNoBackgroundFlag();
         MessagesAreDistinct();
         await RaceAbandonsAtLimitAsync();
         await RaceReturnsValueWhenFastAsync();
@@ -89,13 +91,32 @@ internal static class Program
         Same("UpdatePlanStep 不归等人档", 600d, step.Limit!.Value.TotalSeconds);
     }
 
-    private static void BackgroundSubAgentIsExempt()
+    private static void SubAgentTaskIsExempt()
     {
-        var background = ToolCallTimeout.Resolve(Call("Task", """{"background":true}"""));
-        Check("background 子 agent 豁免（活得比父 run 长）", background.IsExempt);
+        // T-654：Task 只剩后台派单，所有 Task 调用都豁免 —— 不再按入参区分。
+        var legacyBackgroundTrue = ToolCallTimeout.Resolve(Call("Task", """{"background":true}"""));
+        Check("Task 子 agent 豁免（活得比父 run 长）", legacyBackgroundTrue.IsExempt);
 
-        var foreground = ToolCallTimeout.Resolve(Call("Task", """{"prompt":"x"}"""));
-        Check("前台子 agent 不豁免", !foreground.IsExempt);
+        var legacyBackgroundFalse = ToolCallTimeout.Resolve(Call("Task", """{"background":false,"prompt":"x"}"""));
+        Check("旧调用带 background=false 也豁免（统一后台，不再阻塞）", legacyBackgroundFalse.IsExempt);
+
+        var noFlag = ToolCallTimeout.Resolve(Call("Task", """{"prompt":"x"}"""));
+        Check("Task 新调用（无 background 字段）豁免", noFlag.IsExempt);
+    }
+
+    private static void TaskToolSchemaHasNoBackgroundFlag()
+    {
+        // T-654：Task 统一后台，入参不再暴露 background / run_in_background ——
+        // 否则模型会继续传旧字段，渲染端也会继续依赖入参去猜是否后台。
+        var schema = new TaskTool().InputSchema;
+        var properties = schema.GetProperty("properties");
+        var names = properties.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        Check("Task schema 不含 background 入参（T-654 统一后台）", !names.Contains("background"));
+        Check("Task schema 不含 run_in_background 入参", !names.Contains("run_in_background"));
+        Check("Task schema 仍保留 description / prompt / subagent_type",
+            names.Contains("description") && names.Contains("prompt") && names.Contains("subagent_type"));
+        Check("Task schema 拒绝额外入参（additionalProperties=false）",
+            schema.TryGetProperty("additionalProperties", out var extra) && extra.ValueKind == JsonValueKind.False);
     }
 
     // ── 文案 ───────────────────────────────────────────────────────────────

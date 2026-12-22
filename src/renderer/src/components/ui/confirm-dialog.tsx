@@ -11,6 +11,7 @@ import {
   AlertDialogTitle
 } from '@renderer/components/ui/alert-dialog'
 import { cn } from '@renderer/lib/utils'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 // ── Types ──
 
@@ -38,6 +39,8 @@ interface ConfirmOptions {
    * 别的确认（删会话、切换档位自身的确认、沙箱提权）一概不动。
    */
   kind?: 'tool-approval'
+  /** T-626-38：工具审批关联的调用 id（`conversation.approval.detail` owner props `callId`）。 */
+  callId?: string
   [key: string]: unknown
 }
 
@@ -67,6 +70,8 @@ interface DialogState {
   confirmLabel?: string
   cancelLabel?: string
   variant: 'default' | 'destructive'
+  /** T-626-38：透传自 `ConfirmOptions.callId`（审批详情座位用）。 */
+  callId?: string
   resolve: ResolveCallback
 }
 
@@ -141,6 +146,7 @@ function pumpDialogQueue(): void {
     // warning is rendered like the default variant — it is a caution, not
     // a destructive action.
     variant: next.options.variant === 'destructive' ? 'destructive' : 'default',
+    callId: next.options.callId,
     resolve: (confirmed: boolean) => _activeResolve?.(confirmed)
   })
 }
@@ -178,6 +184,8 @@ export function approvePendingToolApprovals(): number {
 export function ConfirmDialogProvider(): React.JSX.Element {
   const { t } = useTranslation('common')
   const [dialog, setDialog] = React.useState<DialogState | null>(null)
+  // T-626-38：审批卡片·工具调用详情（single 座）。空座时界面与改动前一致。
+  const approvalDetailEntries = useSlotEntries('conversation.approval.detail')
 
   React.useEffect(() => {
     _setDialog = setDialog
@@ -212,15 +220,19 @@ export function ConfirmDialogProvider(): React.JSX.Element {
         {/* 标题与按钮钉住，只让正文滚动 —— 正文可能是整段命令，长起来会撑出视口 */}
         <AlertDialogHeader className="min-h-0">
           <AlertDialogTitle className="shrink-0">{dialog?.title}</AlertDialogTitle>
-          {dialog?.description && (
-            <AlertDialogDescription
-              className={cn(
-                'min-h-0 overflow-y-auto whitespace-pre-wrap break-words',
-                dialog.descriptionVariant === 'code' && 'font-mono text-xs'
-              )}
-            >
-              {dialog.description}
-            </AlertDialogDescription>
+          {dialog?.callId && approvalDetailEntries.length > 0 ? (
+            <SlotOutlet name="conversation.approval.detail" props={{ callId: dialog.callId }} />
+          ) : (
+            dialog?.description && (
+              <AlertDialogDescription
+                className={cn(
+                  'min-h-0 overflow-y-auto whitespace-pre-wrap break-words',
+                  dialog.descriptionVariant === 'code' && 'font-mono text-xs'
+                )}
+              >
+                {dialog.description}
+              </AlertDialogDescription>
+            )
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>

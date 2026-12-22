@@ -39,63 +39,18 @@ import {
 } from './client-plugin-loader'
 import type { DshHostSuiteRef, DshHostWriteResult } from '@renderer/lib/plugins/dsh-host-api'
 import { createConnectionRouteHandler, createPluginRouteHandler } from './client-plugin-routes'
+import { refreshIndexInjections } from './index-injections'
 import { capabilitySnapshot } from './plugin-capability'
+import {
+  dispatchPluginEventsFrame,
+  PLUGIN_EVENTS_BASELINE,
+  PLUGIN_EVENTS_CHANNEL,
+  type PluginEventsFrame,
+  type PluginGraphShape
+} from './plugin-events'
 
 /** 安装终态 —— 与 `plugin-install-progress` 的 `InstallResult['phase']` 同一口径。 */
 const TERMINAL_INSTALL_PHASES = ['done', 'failed', 'cancelled']
-
-/**
- * T-472：把页面的相对资源基准指向宿主的本机 HTTP 出口。
- *
- * ## 为什么是 `<base>` 而不是逐张改写 `img.src`
- *
- * 插件用相对路径引资源（`media-desk/assets/hills.jpg`），这些请求由 **WebView 自己发**，
- * 不经过我们注入给插件闭包的那个 `fetch`（见 `dsh-host-routes.ts:20-24`）。
- * 逐张改写只能盖住 `<img>`，`<video>` / CSS `url()` / 插件后插的节点全漏；
- * `<base>` 是浏览器解析相对 URL 的**唯一权威**，一次设定全类型生效。
- *
- * ## 为什么不掏其他两条看起来更直的路
- *
- * - 改窗口 URL 指向本机端口：Tauri IPC / HMR / 我们的 fetch shim 全都要重新配额，且正式包要重新报权限；
- * - Rust `on_web_resource_request`：同步回调，宿主在另一个进程，一张看板 19 张图就是 19 次堵事件线程。
- *
- * ## 铁律：这个 base 的 pathname 必须是 `/`
- *
- * 市场客户端（`dshmarket/client/client.js` 的 `api()`）是
- *
- * ```js
- * new URL(path.replace(/^\/+/, ''), document.baseURI).pathname
- * ```
- *
- * 它**故意**锚 `document.baseURI`（上游修复 #345），并且只取 pathname。
- * 曾经在这个 origin 后面缀过一段随机 token（`/<token>/`），结果市场的每个请求
- * 都变成 `/<token>/dsh-market/…`，而宿主路由判据只认 `/dsh-market/…` ——
- * 市场全瘫：状态读不到、插件装不上（表现为「安装失败」）。
- * 护栏放在服务端：那个出口只放行 `GET` / `HEAD`，写操作仍走 IPC。
- *
- * ## 风险与边界
- *
- * `<base>` 是文档级的，影响**所有**相对 URL。本仓渲染层写的是绝对路径（`/api/…`、`/src/…`），
- * 市场的 `fetch` 也是以 `/` 开头的绝对路径（不受 base 影响），所以影响面实际只有
- * 插件那些相对资源 —— 这也正是要解决的。
- * 拿不到出口就静默降级：图不显示，其余功能不受影响。
- */
-async function installPluginAssetBase(): Promise<void> {
-  try {
-    const answer = (await ipcClient.invoke('extension-js/asset-origin', {})) as
-      | { success?: boolean; origin?: string; error?: string }
-      | undefined
-    const origin = answer?.origin
-    if (typeof origin !== 'string' || origin === '' || typeof document === 'undefined') return
-    const existing = document.querySelector<HTMLBaseElement>('base[data-dsh-plugin-assets]')
-    const base = existing ?? document.createElement('base')
-    base.setAttribute('data-dsh-plugin-assets', '')
-    if (base.getAttribute('href') !== origin) base.setAttribute('href', origin)
-    if (!base.isConnected) document.head.prepend(base)
-  } catch {
-    // 出口没起来（端口冲突 / sidecar 未就绪）就当没有：图不显示，别连坐整个启动。
-  }
-}
 
 function newRequestId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -212,9 +167,9 @@ export function startClientPluginLoading(options: ClientPluginBootOptions = {}):
 async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promise<void> {
   if (loader !== null) return
 
-  // T-472：先给插件资源定一个「相对路径基准」。
-  // 必须早于插件首次渲染 —— 已经解析失败的 `<img>` 不会自己重试。
-  await installPluginAssetBase()
+  // T-655：两模式同源（都是 http://wishful.localhost），壳侧 wishful 协议按路径分流：
+  // 资产由壳出，其余转发 sidecar（extension-js/http）。不再注入 `<base>`；
+  // sidecar 未就绪的窗口由壳侧 GET/HEAD 重试（3×200ms）与 20s 等待兜住。
 
   // T-478：插件键位（`shortcuts` 服务）的全局监听。幂等，装一次。
   // 放在插件装载前：壁纸引擎在 `apply` 里就注册键位，监听晚到的话第一次按键会漏。
@@ -350,8 +305,50 @@ async function runClientPluginBoot(options: ClientPluginBootOptions = {}): Promi
   // 重拉后落回上面的 subscribe ⇒ `sync()` ⇒ 浏览器半卸载/装载，一次通知两步都到位。
   ipcClient.on('extension:state-changed', () => {
     void useExtensionStore.getState().loadExtensions()
+    // T-692：注入表只在首屏拉一次，装/启/卸带 index-inject 的插件后要补拉并只应用新增行。
+    void refreshIndexInjections().catch((error: unknown) => {
+      console.warn(
+        '[index-injections] 刷新注入表失败：',
+        error instanceof Error ? error.message : String(error)
+      )
+    })
+  })
+
+  // T-694：宿主插件事件流（上游 `pluginEvents.follow` 同形）。
+  // `graph` 帧交 loader.sync（增删条目），`rebuilt` 帧只重载那一条（产物重建）。
+  const enabledOf = (extensionId: string): boolean =>
+    useExtensionStore
+      .getState()
+      .extensions.some((extension) => extension.id === extensionId && extension.enabled)
+  const applyFrame = (frame: PluginEventsFrame): void => {
+    void dispatchPluginEventsFrame(frame, created, enabledOf).catch((error: unknown) => {
+      console.warn(
+        '[dsh-client] 处理插件事件失败：',
+        error instanceof Error ? error.message : String(error)
+      )
+    })
+  }
+  ipcClient.on(PLUGIN_EVENTS_CHANNEL, (payload: unknown) => {
+    applyFrame(payload as PluginEventsFrame)
   })
 
   await initExtensionStore()
   await sync()
+
+  // 基线图：补齐「启动完到监听注册之间」的窗口（宿主事件是增量，不保证重放）。
+  try {
+    const baseline = (await ipcClient.invoke(PLUGIN_EVENTS_BASELINE)) as
+      | { ok?: boolean; graph?: PluginGraphShape; error?: string }
+      | null
+    if (baseline?.ok === false) {
+      console.warn(`[dsh-client] 拉插件事件基线失败：${baseline.error ?? '未知原因'}`)
+    } else if (baseline?.graph !== undefined) {
+      applyFrame({ type: 'graph', graph: baseline.graph })
+    }
+  } catch (error) {
+    console.warn(
+      '[dsh-client] 拉插件事件基线失败：',
+      error instanceof Error ? error.message : String(error)
+    )
+  }
 }

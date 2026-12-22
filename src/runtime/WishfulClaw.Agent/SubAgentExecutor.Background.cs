@@ -57,8 +57,17 @@ public static partial class SubAgentExecutor
             {
                 using var concurrencyLease = await AcquireSubAgentSlotAsync(
                     definition, toolCallId, input, parentState, context,
-                    childState.CancellationToken);
+                    childState.CancellationToken, isBackground: true);
                 await AgentLoop.ExecuteLoopAsync(childParameters, childState, context);
+
+                // AgentLoop 的取消出口是正常 return（内部已经发过 loop_end），不会抛
+                // OperationCanceledException —— 只靠 catch 会把用户停止误判成成功。
+                if (childState.IsCancellationRequested)
+                {
+                    await CompleteBackgroundCancellationAsync(
+                        parentState, childState, context, definition, toolCallId, description, collector);
+                    return;
+                }
 
                 // Update progress before completing
                 BackgroundSubAgentRegistry.UpdateProgress(
@@ -83,56 +92,32 @@ public static partial class SubAgentExecutor
                     toolCallId, output, collector.ToolCallCount, collector.Iterations,
                     BuildToolCallEntries(collector.ToolCallSummaries));
 
+                // T-629：成功 / 取消 / 失败三条路径共用 DeliverBackgroundNotification ——
+                // 父 run 还活着就进它的消息队列，队列已关（父 run 收尾）就缓冲到会话上，
+                // 由渲染端带着报告唤醒主 agent。以前只有这里写了投递，另外两条路径
+                // 只 emit 事件 + 一行日志，主 agent 那头什么都收不到。
+                //
+                // T-654：必须先投递再 emit sub_agent_end。渲染端收到事件就会挂起唤醒并
+                // 立即（store 订阅）触发一次 drain；反过来做会撞上「drain 读时缓冲还没写」
+                // 的竞态 —— dev 实测 count=0，2ms 后缓冲才写入，报告就永远躺着。
+                DeliverBackgroundNotification(
+                    parentState, toolCallId,
+                    BuildSubAgentCompletionMessage(
+                        toolCallId, definition.Name, description, output, collector),
+                    "completion");
+
                 // Emit sub_agent_end so the frontend updates the card
                 var resultJson = BuildResultJson(
                     definition.Name, toolCallId, output, true, childState.StopReason,
                     collector.ToolCallCount, collector.Iterations, reportProduced);
 
-                await AgentRuntimeTools.EmitAsync(
-                    parentState, context,
+                await TryEmitBackgroundSubAgentEndAsync(
+                    parentState, context, toolCallId,
                     new AgentRuntimeStreamEvent(
                         "sub_agent_end",
                         SubAgentName: definition.Name,
                         ToolUseId: toolCallId,
                         Result: resultJson));
-
-                // Inject completion notification into parent's message queue
-                // so the main agent gets informed in its next iteration. When
-                // the parent run already finalized, its queue is closed and
-                // the injection would be silently dropped — buffer it on the
-                // session instead so the renderer can wake the main agent
-                // with the report attached.
-                var notificationMsg = BuildSubAgentCompletionMessage(
-                    toolCallId, definition.Name, description, output, collector);
-
-                var injected = false;
-                try
-                {
-                    injected = parentState.EnqueueMessages(
-                        WorkerJsonHelper.BuildJsonElement(w =>
-                        {
-                            w.WriteStartObject();
-                            w.WritePropertyName("messages");
-                            w.WriteStartArray();
-                            notificationMsg.WriteTo(w);
-                            w.WriteEndArray();
-                            w.WriteEndObject();
-                        })) > 0;
-                }
-                catch
-                {
-                    // Parameters may already be disposed after run finalization.
-                }
-
-                if (!injected)
-                {
-                    // Parent queue closed (run finalized) — keep the report for
-                    // the session so nothing is lost.
-                    BackgroundSubAgentNotifications.Add(parentState.SessionId, notificationMsg);
-                    WorkerLog.Info(
-                        $"background sub-agent completion buffered session={parentState.SessionId} " +
-                        $"toolUseId={toolCallId} (parent run already finalized)");
-                }
 
                 WorkerLog.Info(
                     $"background sub-agent completed parentRunId={parentState.RunId} " +
@@ -142,22 +127,8 @@ public static partial class SubAgentExecutor
             }
             catch (OperationCanceledException) when (childState.IsCancellationRequested)
             {
-                BackgroundSubAgentRegistry.MarkCancelled(toolCallId);
-
-                await AgentRuntimeTools.EmitAsync(
-                    parentState, context,
-                    new AgentRuntimeStreamEvent(
-                        "sub_agent_end",
-                        SubAgentName: definition.Name,
-                        ToolUseId: toolCallId,
-                        Result: BuildResultJson(
-                            definition.Name, toolCallId, "Sub-agent was cancelled.",
-                            false, "cancelled", collector.ToolCallCount, collector.Iterations,
-                            reportSubmitted: false)));
-
-                WorkerLog.Info(
-                    $"background sub-agent cancelled parentRunId={parentState.RunId} " +
-                    $"toolUseId={toolCallId}");
+                await CompleteBackgroundCancellationAsync(
+                    parentState, childState, context, definition, toolCallId, description, collector);
             }
             catch (Exception ex)
             {
@@ -165,32 +136,29 @@ public static partial class SubAgentExecutor
                     toolCallId, ex.Message, collector.ToolCallCount, collector.Iterations,
                     BuildToolCallEntries(collector.ToolCallSummaries));
 
-                try
-                {
-                    await AgentRuntimeTools.EmitAsync(
-                        parentState, context,
-                        new AgentRuntimeStreamEvent(
-                            "sub_agent_end",
-                            SubAgentName: definition.Name,
-                            ToolUseId: toolCallId,
-                            Result: BuildResultJson(
-                                definition.Name, toolCallId, $"Sub-agent failed: {ex.Message}",
-                                false, "error", collector.ToolCallCount, collector.Iterations,
-                                reportSubmitted: false)));
-                }
-                catch (Exception emitEx)
-                {
-                    // SA-6: if the failure was a dead transport, EmitAsync would
-                    // throw again inside this catch and escape as an unobserved
-                    // task exception. Swallow and log instead.
-                    WorkerLog.Warn(
-                        $"background sub-agent failure emit also failed parentRunId={parentState.RunId} " +
-                        $"toolUseId={toolCallId} emitError={emitEx.GetType().Name}: {emitEx.Message}");
-                }
+                // T-629：失败同样要叫醒主会话 —— 摘要里带异常类型与消息（网络类带
+                // statusCode），让它知道是「基础设施挂了」还是「工具本身失败」。
+                // T-654：先写通知缓冲再发 sub_agent_end（原因见成功路径）。
+                DeliverSubAgentOutcome(
+                    parentState, childState, toolCallId, definition.Name, description, collector,
+                    AgentLoopEndReasons.Error,
+                    $"子 agent 执行失败：{DescribeExceptionForNotification(ex)}", "failure");
 
+                await TryEmitBackgroundSubAgentEndAsync(
+                    parentState, context, toolCallId,
+                    new AgentRuntimeStreamEvent(
+                        "sub_agent_end",
+                        SubAgentName: definition.Name,
+                        ToolUseId: toolCallId,
+                        Result: BuildResultJson(
+                            definition.Name, toolCallId, $"子 agent 执行失败：{ex.Message}",
+                            false, "error", collector.ToolCallCount, collector.Iterations,
+                            reportSubmitted: false)));
+
+                // T-629：以前这里只打 ex.Message，堆栈全丢，拿到通知也判不出死在哪。
                 WorkerLog.Warn(
                     $"background sub-agent failed parentRunId={parentState.RunId} " +
-                    $"toolUseId={toolCallId} error={ex.GetType().Name}: {ex.Message}");
+                    $"toolUseId={toolCallId} error={ex}");
             }
             finally
             {
@@ -222,6 +190,63 @@ public static partial class SubAgentExecutor
     }
 
     // ── Shared helpers ──
+
+    private static async Task CompleteBackgroundCancellationAsync(
+        AgentRuntimeRunState parentState,
+        AgentRuntimeRunState childState,
+        IWorkerRequestContext context,
+        SubAgentDefinition definition,
+        string toolCallId,
+        string description,
+        SubAgentRunCollector collector)
+    {
+        BackgroundSubAgentRegistry.MarkCancelled(toolCallId);
+
+        // T-629：取消也算「没成功」，一样要叫醒主会话并带上原因
+        // （用户按了停止 / 父 run 收尾 / 撞轮次上限），否则主 agent 只能干等。
+        // T-654：先写通知缓冲再发 sub_agent_end（原因见成功路径）。
+        DeliverSubAgentOutcome(
+            parentState, childState, toolCallId, definition.Name, description, collector,
+            AgentLoopEndReasons.Aborted, "子 agent 已取消。", "cancellation");
+
+        await TryEmitBackgroundSubAgentEndAsync(
+            parentState, context, toolCallId,
+            new AgentRuntimeStreamEvent(
+                "sub_agent_end",
+                SubAgentName: definition.Name,
+                ToolUseId: toolCallId,
+                Result: BuildResultJson(
+                    definition.Name, toolCallId, "子 agent 已取消。",
+                    false, "cancelled", collector.ToolCallCount, collector.Iterations,
+                    reportSubmitted: false)));
+
+        WorkerLog.Info(
+            $"background sub-agent cancelled parentRunId={parentState.RunId} " +
+            $"toolUseId={toolCallId} reason={childState.StopReason ?? childState.CancelReason ?? "unknown"}");
+    }
+
+    /// <summary>
+    /// 后台终态事件的界面侧发射：父 run 已收尾时 transport 可能已失效，发射失败只能记日志，
+    /// 不能让外层 catch 把已经成功的子 agent 改写成失败、或吞掉给主会话的回执。
+    /// </summary>
+    private static async Task TryEmitBackgroundSubAgentEndAsync(
+        AgentRuntimeRunState parentState,
+        IWorkerRequestContext context,
+        string toolCallId,
+        AgentRuntimeStreamEvent streamEvent)
+    {
+        try
+        {
+            await AgentRuntimeTools.EmitAsync(parentState, context, streamEvent);
+        }
+        catch (Exception ex)
+        {
+            WorkerLog.Warn(
+                $"background sub-agent end event emit failed parentRunId={parentState.RunId} " +
+                $"toolUseId={toolCallId} error={ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
 
     private static JsonElement BuildSubAgentCompletionMessage(
         string toolUseId,
@@ -258,6 +283,8 @@ public static partial class SubAgentExecutor
             writer.WriteEndObject();
             writer.WriteEndArray();
             writer.WriteNumber("createdAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            // T-708：回执消息种类（压缩/召回判据的主判据）。
+            WriteWakeMessageMeta(writer, ContextCompression.MessageKindBackgroundWake);
             writer.WriteEndObject();
         }
         using var doc = JsonDocument.Parse(buffer.WrittenMemory);

@@ -33,8 +33,10 @@
 //! 所以现在只「写进剪贴板 + 隐藏面板」，用户自己按 Ctrl+V。
 //! 见 `clipboard.rs::copy_entry` 的注释。
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
 use serde_json::Value as JsonValue;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 /// 窗口 label。`hide` / 显示切换都按它找窗口，改名要全改。
 pub const WINDOW_LABEL: &str = "clipboard";
@@ -42,6 +44,33 @@ pub const WINDOW_LABEL: &str = "clipboard";
 /// 面板尺寸。旧实现 `clipboard-enhancer.ts:566-567` 同值。
 const WIDTH: f64 = 420.0;
 const HEIGHT: f64 = 560.0;
+
+/// T-677：首次建窗是否正在进行。
+///
+/// 与 launcher/window.rs 的 CREATING 同一套语义：建窗是主线程同步走完的，
+/// 期间用户再按快捷键会堆在 run_on_main_thread 队列里，建完立刻把刚显示的
+/// 面板 toggle 藏掉。创建期间直接忽略重复按键，避免这种「按几次才出来」。
+static CREATING: AtomicBool = AtomicBool::new(false);
+
+/// T-677：面板最近一次显示完成的时刻（[`shortcut_hook::now_ms`] 基准，0 = 从未显示）。
+///
+/// 配合 [`toggle_from_shortcut_at`] 丢弃「建窗期间积压」的按键。
+static SHOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+struct CreatingGuard;
+
+impl CreatingGuard {
+    fn enter() -> Self {
+        CREATING.store(true, Ordering::SeqCst);
+        CreatingGuard
+    }
+}
+
+impl Drop for CreatingGuard {
+    fn drop(&mut self) {
+        CREATING.store(false, Ordering::SeqCst);
+    }
+}
 
 /// 隐藏面板（如果开着）。
 ///
@@ -60,6 +89,10 @@ pub fn hide(app: &AppHandle) {
 ///
 /// 返回 `Ok(true)` 表示「现在可见」，`Ok(false)` 表示「刚被隐藏」。
 pub fn toggle(app: &AppHandle) -> Result<bool, String> {
+    if CREATING.load(Ordering::SeqCst) {
+        crate::log::log_from("clipboard", "切换：上一次建窗还没完成，忽略本次按键");
+        return Ok(true);
+    }
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let visible = window.is_visible().unwrap_or(false);
         if visible {
@@ -70,12 +103,34 @@ pub fn toggle(app: &AppHandle) -> Result<bool, String> {
         // 我们自己了，那时再问「刚才用户在哪」只能得到 Wishful Claw。
         remember_previous_window(app);
         show_existing(app, &window)?;
+        SHOWN_AT_MS.store(crate::shortcut_hook::now_ms(), Ordering::SeqCst);
         return Ok(true);
     }
     // 建窗路径同理，且要放在 `create_and_show` 之前：建窗本身也会抢焦点。
     remember_previous_window(app);
     create_and_show(app)?;
+    SHOWN_AT_MS.store(crate::shortcut_hook::now_ms(), Ordering::SeqCst);
     Ok(true)
+}
+
+/// 快捷键专用入口，多一个「这次按键是什么时候按的」（T-677，与 launcher 同款）。
+///
+/// 建窗抢主线程时，后续按键会堆在 `run_on_main_thread` 队列里；等 `create_and_show`
+/// 返回、窗口已经显示出来后再逐条执行，把刚出现的面板又 toggle 藏掉。
+/// 判据不是阈值/去抖：按键时刻早于窗口最近一次显示完成的时刻，就说明按下去时
+/// 用户还没看到面板，这次意图已经由那次显示满足，直接丢弃。
+pub fn toggle_from_shortcut_at(app: &AppHandle, hit_ms: u64) {
+    let shown_at = SHOWN_AT_MS.load(Ordering::SeqCst);
+    if shown_at != 0 && hit_ms < shown_at {
+        crate::log::log_from(
+            "clipboard",
+            &format!("丢弃按键：按下于 {hit_ms}ms，面板已在 {shown_at}ms 显示（建窗期间积压）"),
+        );
+        return;
+    }
+    if let Err(error) = toggle(app) {
+        crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
+    }
 }
 
 /// 把当前前台窗口存进 `AppState.clipboard_prev_window`（T-333）。
@@ -109,6 +164,7 @@ fn show_existing(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<(), S
 
 /// 第一次显示：建窗口并显示。
 fn create_and_show(app: &AppHandle) -> Result<(), String> {
+    let _creating = CreatingGuard::enter();
     // ── WebView2 环境：与主窗口**参数完全一致**，共享同一个目录 ──
     //
     // 2026-11-09 实测踩到两次，两个坑叠在一起：
@@ -149,7 +205,7 @@ fn create_and_show(app: &AppHandle) -> Result<(), String> {
     };
 
     let mut builder =
-        WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("clipboard.html".into()))
+        WebviewWindowBuilder::new(app, WINDOW_LABEL, crate::app_protocol::page_url("clipboard.html"))
             .title("剪贴板历史")
             .inner_size(WIDTH, HEIGHT)
             // 不允许缩放 —— 面板是固定版式的列表，拉大只会留白。

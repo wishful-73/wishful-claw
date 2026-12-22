@@ -14,6 +14,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_changes;
+mod app_protocol;
 mod boot_services;
 mod boot_window;
 mod boot_worker;
@@ -35,6 +36,8 @@ mod draft;
 mod drag_drop;
 mod events;
 mod extension;
+// T-640 刀 3：主窗口等渲染层首帧就绪再显示。
+mod first_paint;
 mod follow_up;
 mod free_chat_window;
 mod fs;
@@ -160,13 +163,24 @@ fn main() {
                 .and_then(|value| value.to_str().ok());
             media::serve(&request.uri().to_string(), origin)
         })
+        // ── T-655：共享应用协议（`wishful://`，与 media 同在 builder 阶段注册）──
+        //
+        // 主窗口与其它窗口统一加载 `wishful://localhost/<entry>.html`。handler 里
+        // 按 path 分流：前端资产壳自己出（`app_protocol` 内按 `tauri::is_dev()` 选
+        // 磁盘读 / 内嵌键集合），其余转发 sidecar `extension-js/http`（8s 超时）。
+        // 必须在 builder 阶段注册：WebView2 拦截器在建 webview 时装配，setup 里注册不生效。
+        .register_asynchronous_uri_scheme_protocol(app_protocol::SCHEME, app_protocol::handle)
         .invoke_handler(tauri::generate_handler![
             bridge::bridge_invoke,
             shortcuts::shortcut_capture_start,
-            shortcuts::shortcut_capture_stop
+            shortcuts::shortcut_capture_stop,
+            first_paint::renderer_ready
         ])
         .setup(move |app| {
-            // ── 0. 单实例锁：必须在起 worker 之前（T-011）──
+            // ── 0. T-655：前端资产自检（缺产物时记 error，不静默白屏）──
+            app_protocol::check_startup_assets(app.handle());
+
+            // ── 0.1 单实例锁：必须在起 worker 之前（T-011）──
             boot_worker::claim_instance(app, &data_dir);
 
             // ── 1. 起 worker，把事件转成 Tauri event 推给前端 ──
@@ -224,6 +238,11 @@ fn main() {
                 webview_data_dir,
             )?;
             log::log_line("主窗口已创建");
+
+            // ── 2.2 首帧门（T-640 刀 3）──
+            // 紧跟着窗口建好就装上：渲染层的 `renderer_ready` 可能来得很快，
+            // 迟到一步就会落进「状态不存在」的分支，窗口只能等超时兜底。
+            first_paint::install(app.handle(), hidden_start);
 
             // ── 2.5 崩溃观测（T-247）──
             // 09:32 那次主窗体黑屏是 WebView2 的 browser 进程 `0xc0000005`，

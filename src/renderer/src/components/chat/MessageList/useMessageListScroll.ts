@@ -24,7 +24,9 @@ import { AssistantReplyRailItem } from './utils'
 // T-566：旧的 scroll-watermark / scroll-collapse-gate 已整份删除（自动回收系统）。
 // 现在跟随只有一个纯函数模块，判据与理由见 scroll-follow.ts 文件头。
 // 2026-10-29 崩溃修复的 clampScrollTop 也搬过去了（它原本在 scroll-watermark 里）。
-import { isLayoutClamp, resolveFollowTarget, shouldStayPinned, BOTTOM_RESERVE_PX } from './scroll-follow'
+import { isLayoutClamp, resolveFollowTarget, shouldStayPinned } from './scroll-follow'
+// T-648：底部预留高度改成可设置（默认值在 `scroll-follow.ts`，0 = 贴真底）。
+import { useSettingsStore } from '@renderer/stores/settings-store'
 import { AUTO_COLLAPSE_SETTLE_MS, subscribeAutoCollapse } from './auto-collapse-signal'
 // T-624：吸顶副本的两条判据（到顶时机 / 行身份）抽成纯函数，理由见该文件头。
 import { findPinnedRowIndex, shouldShowPinnedTurnOverlay } from './pinned-turn-overlay'
@@ -116,15 +118,18 @@ export function useMessageListScroll(input: MessageListScrollInput): MessageList
   // 归零时机跟自动折叠同拍（240ms）：老大 10:29「执行结束后可以没有这种空白区域」，
   // 让「折叠」与「留白消失」一次动作到位，而不是流一停就先把内容往下抽 240px。
   const [bottomReserve, setBottomReserve] = React.useState(0)
+  // T-648：流式中用多少留白由设置项决定；改完对**正在输出**的那一轮即时生效
+  // （设置一变 effect 重跑，`setBottomReserve` 直接换成新值，不用等下一轮）。
+  const configuredBottomReservePx = useSettingsStore((s) => s.chatBottomReservePx)
   React.useEffect(() => {
     if (isSessionOutputting) {
-      setBottomReserve(BOTTOM_RESERVE_PX)
+      setBottomReserve(configuredBottomReservePx)
       return
     }
     if (bottomReserve === 0) return
     const timer = window.setTimeout(() => setBottomReserve(0), AUTO_COLLAPSE_SETTLE_MS)
     return () => window.clearTimeout(timer)
-  }, [bottomReserve, isSessionOutputting])
+  }, [bottomReserve, configuredBottomReservePx, isSessionOutputting])
 
   // ── State ───────────────────────────────────────────────────────
   const [isAtBottom, setIsAtBottom] = React.useState(true)

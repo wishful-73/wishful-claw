@@ -100,19 +100,29 @@ internal static class Program
         var actions = properties.GetProperty("action").GetProperty("enum")
             .EnumerateArray().Select(e => e.GetString()).ToArray();
         // T-569 新增 list / get，T-573 刀 6 对外主名改叫 write（start 仍是别名），
-        // T-587 新增 show（把底部面板抬起来给用户看）。
+        // T-587 新增 show（把底部面板抬起来给用户看），T-656 新增 watch（一次性结束回执）。
         // 这条断言钉的是「模型能选到的动作」而不是它们的排列顺序 —— 顺序无意义，
         // 写成 SequenceEqual 只会让以后每一个加动作的人都要回来改一次排序。
         Assert(
-            "the schema offers write / read / list / get / stop / show, plus start as the legacy alias",
+            "the schema offers write / read / list / get / stop / show / watch, plus start as the legacy alias",
             actions.OrderBy(a => a, StringComparer.Ordinal)
-                .SequenceEqual(new[] { "get", "list", "read", "show", "start", "stop", "write" }));
+                .SequenceEqual(new[] { "get", "list", "read", "show", "start", "stop", "watch", "write" }));
 
         // A missing property here is a parameter the executor reads but the model cannot fill in.
-        foreach (var name in new[] { "command", "terminalId", "cwd", "shell", "env", "title" })
+        foreach (var name in new[] { "command", "terminalId", "cwd", "shell", "env", "title", "until", "idleMs" })
         {
             Assert($"'{name}' is documented in the schema", properties.TryGetProperty(name, out _));
         }
+
+        var untilValues = properties.GetProperty("until").GetProperty("enum")
+            .EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert(
+            "watch's until accepts exit / idle",
+            untilValues.OrderBy(v => v, StringComparer.Ordinal).SequenceEqual(new[] { "exit", "idle" }));
+        Assert(
+            "the description tells the model not to poll with read/get while waiting",
+            definition.Description.Contains("watch", StringComparison.Ordinal)
+                && definition.Description.Contains("Do NOT sleep and poll", StringComparison.Ordinal));
     }
 
     private static void AssertOnlyTheExactNameIsRoutedToTheTerminalExecutor()

@@ -26,9 +26,12 @@
 
 import {
   APP_THEME_PRESETS,
+  composePresetVars,
+  DEFAULT_APP_THEME_ACCENT,
   DEFAULT_APP_THEME_PRESET,
-  getThemePresetDefinition,
+  isAppThemeAccent,
   isAppThemePreset,
+  type AppThemeAccent,
   type AppThemeMode,
   type AppThemePreset
 } from '@renderer/lib/theme-presets'
@@ -72,6 +75,7 @@ export interface DshThemeService {
 export interface DshThemePort {
   readPreference(): unknown
   readPreset(): unknown
+  readAccent(): unknown
   write(patch: { theme?: DshThemePreference; themePreset?: AppThemePreset }): void
   /** 订阅偏好/预设变化，返回取消订阅函数。 */
   subscribe(listener: () => void): () => void
@@ -95,9 +99,13 @@ export function isThemePreference(value: unknown): value is DshThemePreference {
   return typeof value === 'string' && (THEME_PREFERENCES as readonly string[]).includes(value)
 }
 
-/** 一个预设在某配色下的完整 token 表（含覆盖层折叠）。 */
-function tokensOf(preset: AppThemePreset, mode: AppThemeMode): Record<string, string> {
-  return resolveThemeVars(getThemePresetDefinition(preset).cssVars[mode] ?? {}, mode)
+/** 预设中性层 + accent 层在某配色下的完整 token 表（含覆盖层折叠）。 */
+function tokensOf(
+  preset: AppThemePreset,
+  accent: AppThemeAccent,
+  mode: AppThemeMode
+): Record<string, string> {
+  return resolveThemeVars(composePresetVars(preset, accent, mode), mode)
 }
 
 export function createDshThemeService(port: DshThemePort): DshThemeService {
@@ -127,6 +135,11 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
     return isAppThemePreset(value) ? value : DEFAULT_APP_THEME_PRESET
   }
 
+  const readAccent = (): AppThemeAccent => {
+    const value = port.readAccent()
+    return isAppThemeAccent(value) ? value : DEFAULT_APP_THEME_ACCENT
+  }
+
   /** `system` 走系统配色；其余原样。 */
   const resolveMode = (preference: DshThemePreference): AppThemeMode =>
     preference === 'system' ? (port.prefersDark() ? 'dark' : 'light') : preference
@@ -135,7 +148,8 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
     const preference = readPreference()
     const mode = resolveMode(preference)
     const preset = readPreset()
-    const cacheKey = `${revision}|${mode}|${preset}|${overrideEpoch}`
+    const accent = readAccent()
+    const cacheKey = `${revision}|${mode}|${preset}|${accent}|${overrideEpoch}`
     if (snapshotCache !== null && snapshotCache.key === cacheKey) return snapshotCache.value
     if (themesCache === null || themesCache.key !== cacheKey) {
       themesCache = {
@@ -145,7 +159,7 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
           ...APP_THEME_PRESETS.map((definition) => ({
             id: definition.id,
             colorScheme: mode,
-            tokens: tokensOf(definition.id, mode)
+            tokens: tokensOf(definition.id, accent, mode)
           }))
         ]
       }
@@ -153,7 +167,7 @@ export function createDshThemeService(port: DshThemePort): DshThemeService {
     const value: DshThemeSnapshot = {
       preference,
       fontSize: DEFAULT_CONTENT_FONT_SIZE,
-      active: { id: preset, colorScheme: mode, tokens: tokensOf(preset, mode) },
+      active: { id: preset, colorScheme: mode, tokens: tokensOf(preset, accent, mode) },
       themes: themesCache.themes,
       revision
     }

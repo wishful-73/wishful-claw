@@ -31,7 +31,7 @@ public static partial class ToolCallProcessor
         var pending = ToolDispatchRouter.DispatchAsync(
             toolCall, state, context, registry, workingFolder, projectId, sshConnectionId, sandbox);
 
-        // 豁免（background 子 agent）：它的设计目标就是活得比父 run 长，原样等。
+        // 豁免（Task 子 agent，T-654 后统一后台）：它的设计目标就是活得比父 run 长，原样等。
         if (decision.IsExempt)
         {
             return await pending.ConfigureAwait(false);

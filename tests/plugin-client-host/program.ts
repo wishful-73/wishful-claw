@@ -12,6 +12,7 @@ import { loadClientPlugin } from '../../src/renderer/src/lib/extensions/client-h
 import { createPluginStyleRegistry, type PluginStyleDocument } from '../../src/renderer/src/lib/plugins/style-registry'
 import { sharedModuleHost } from '../../src/renderer/src/lib/plugins/dsh-client-runtime'
 import { createSlotSeat } from '../../src/renderer/src/lib/slots/slot-seat'
+import { createDshUiConversation } from '../../src/renderer/src/lib/plugins/dsh-ui-conversation'
 import { createSlotRegistry } from '../../src/renderer/src/lib/slots/registry'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
@@ -351,6 +352,35 @@ test('dsh slots.inject：座位能映射就当场跑，返回的 dispose 可撤'
   // 真实现的 inject 会把自己记进账本 —— 由 client-host 在卸载时统一撤。
   for (const dispose of tracked) dispose()
   assert.deepEqual(ran, ['ran', 'disposed'], 'inject 的 effect 没被跑，或卸载时没撤')
+})
+
+test('T-626-72：uiConversation.events.register 走门面，卸载时宿主代撤', async () => {
+  const raw = createDshUiConversation()
+  const out = await loadClientPlugin({
+    pluginId: 'cheso-events',
+    source: `
+      return {
+        name: 'cheso',
+        inject: ['uiConversation'],
+        apply(ctx) {
+          ctx.uiConversation.events.register({ kind: 'cheso:preview', match: () => null })
+        }
+      }
+    `,
+    styles: createPluginStyleRegistry(fakeDocument()),
+    services: { uiConversation: raw }
+  })
+  assert.equal(out.ok, true, out.ok ? '' : out.reason)
+  if (!out.ok) return
+  const events = (raw as Record<string, unknown>).events as { register: (d: unknown) => () => void }
+  assert.throws(
+    () => events.register({ kind: 'cheso:preview', match: () => null }),
+    /already registered/
+  )
+  out.dispose()
+  const dispose = events.register({ kind: 'cheso:preview', match: () => null })
+  assert.equal(typeof dispose, 'function', '卸载时没代撤 events 注册，重装就被自己卡死')
+  dispose()
 })
 
 async function main(): Promise<void> {

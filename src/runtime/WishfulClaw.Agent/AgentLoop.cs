@@ -17,6 +17,7 @@ using WishfulClaw.Core.Tools;
 using WishfulClaw.Infrastructure.Db;
 using WishfulClaw.Infrastructure.Storage;
 using WishfulClaw.Persona;
+using static WishfulClaw.Agent.Tools.ToolHelpers;
 
 namespace WishfulClaw.Agent;
 
@@ -807,11 +808,6 @@ internal static partial class AgentLoop
         var json = $"{{\"title\":\"{EscapeJson(title)}\",\"body\":\"{EscapeJson(body)}\",\"type\":\"{type}\"}}";
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
-    }
-
-    private static string EscapeJson(string value)
-    {
-        return value.Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 
     /// <summary>

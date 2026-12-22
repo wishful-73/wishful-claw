@@ -53,10 +53,12 @@ internal sealed partial class TerminalModule : IWorkerModule
         context.Register("terminal/list", TerminalList);
         // 反向三条里的两条（`read` 上面那条复用）：agent 的 Terminal 工具在 worker 里发的是
         // `terminal:start` / `terminal:read` / `terminal:stop`（`AgentRuntimeTerminalExecutor`），
-        // 以前它们只会打到 sidecar 的 node-pty。刀 2c 把壳侧按开关分流后，这两条必须也落在
-        // worker 上 —— 否则「dock 里看到 agent 开的 tab」这一条就断了。
+        // 以前它们只会打到 sidecar 的 Node 后端；T-632 下架旧后端后，这两条必须落在 worker 上
+        // —— 否则「dock 里看到 agent 开的 tab」这一条就断了。
         context.Register("terminal/start", TerminalStart);
         context.Register("terminal/stop", TerminalStop);
+        // T-656：终端长任务结束回执（一次性订阅，事件走 terminal:task-end）。
+        context.Register("terminal/watch", TerminalWatch);
     }
 
     // ── Handlers ──
@@ -132,7 +134,7 @@ internal sealed partial class TerminalModule : IWorkerModule
             return Fail("id is required");
         }
 
-        var existed = await Manager.KillAsync(id).ConfigureAwait(false);
+        var existed = await Manager.KillAsync(id, TerminalTaskEndReasons.Closed).ConfigureAwait(false);
         return existed ? Ok() : Fail("Terminal not found");
     }
 
@@ -382,7 +384,7 @@ internal sealed partial class TerminalModule : IWorkerModule
                 WishfulClawJsonContext.Default.TerminalStopResult);
         }
 
-        var existed = await Manager.KillAsync(id).ConfigureAwait(false);
+        var existed = await Manager.KillAsync(id, TerminalTaskEndReasons.Stopped).ConfigureAwait(false);
         return existed
             ? WorkerResponse.Json(
                 new TerminalStopResult(true, id, "stopped", null),

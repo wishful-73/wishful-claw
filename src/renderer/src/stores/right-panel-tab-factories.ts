@@ -16,10 +16,6 @@ export function getDefaultRightPanelTabs(): RightPanelTabInstance[] {
   return []
 }
 
-export function closeRightSidePanels(): { rightPanelOpen: false } {
-  return { rightPanelOpen: false }
-}
-
 export const CHAT_SURFACE_NAV_RESET = {
   settingsPageOpen: false,
   tasksPageOpen: false,

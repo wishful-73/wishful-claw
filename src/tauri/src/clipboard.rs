@@ -81,11 +81,19 @@ pub async fn handle(
             // T-177：走 `shortcuts::apply` 而不是本模块自己注册。那个函数是全局
             // 唯一入口 —— 它内部先 `unregister_all()`，两个模块各注册各的会互相抹掉。
             let re_register = patch.get("accelerators").is_some() || patch.get("enabled").is_some();
+            let mut shortcut_registered = true;
             if re_register {
-                crate::shortcuts::apply(app);
+                shortcut_registered = crate::shortcuts::apply(app).clipboard_ok;
+            }
+            // T-678：与 main-window / launcher 两条 update-config 保持同一形状。
+            // 渲染层靠 `shortcutRegistered === false` 提示「未生效」；不改键位/开关的
+            // 更新（如 maxDays）沿用同一语义回 true，不触发提示。
+            let mut value = history::config_to_json(&next);
+            if let Some(object) = value.as_object_mut() {
+                object.insert("shortcutRegistered".into(), json!(shortcut_registered));
             }
             Some(Ok(crate::shortcuts::with_blocked(
-                history::config_to_json(&next),
+                value,
                 &next.accelerators,
             )))
         }

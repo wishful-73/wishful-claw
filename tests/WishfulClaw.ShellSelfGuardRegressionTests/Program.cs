@@ -134,9 +134,6 @@ internal static class Program
         AssertTrue(
             ShellSelfGuard.RejectionForToolCall("Terminal", terminalLike, remote: false, Facts) is not null,
             "local Terminal start must be refused");
-        AssertTrue(
-            ShellSelfGuard.RejectionForToolCall("PowerShell", terminalLike, remote: false, Facts) is not null,
-            "local PowerShell must be refused");
     }
 
     private static void AllowsTerminalWithoutACommand()

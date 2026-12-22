@@ -48,17 +48,6 @@ export function setActiveChannelManager(mgr: ChannelManager): void {
 
 // ── Shared types ──
 
-export interface NativeProjectRow {
-  id: string
-  name: string
-  working_folder: string | null
-  ssh_connection_id: string | null
-  plugin_id?: string | null
-  pinned: number
-  created_at: number
-  updated_at: number
-}
-
 export interface NativePluginSessionRow {
   id: string
   title: string

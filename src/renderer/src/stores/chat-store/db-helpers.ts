@@ -730,10 +730,3 @@ export async function dbListProjects(): Promise<Project[] | null> {
   }
 }
 
-// ─── Ensure Default Project ───
-
-export async function dbEnsureDefaultProject(): Promise<Project | null> {
-  await ensureDbInitialized()
-  const row = await window.api.workerRequest<ProjectRow>('db/projects-ensure-default', {})
-  return row ? rowToProject(row) : null
-}

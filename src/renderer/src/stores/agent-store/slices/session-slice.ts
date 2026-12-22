@@ -9,6 +9,7 @@ import {
   clearLoadedAgentHistorySessionIds
 } from '../sub-agent-persistence'
 import { approvalResolvers } from '../approval-resolvers'
+import { emitDshAgentCreated, emitDshAgentStatus } from '../../../lib/extensions/agent-events'
 
 type Slice = StateCreator<
   AgentStore,
@@ -36,6 +37,15 @@ export const createSessionSlice: Slice = (set, get) => ({
         })
         if (!isAgentRuntimeSyncSuppressed()) {
           emitAgentRuntimeSync({ kind: 'set_session_status', sessionId, status })
+        }
+        // T-496：把会话的 run 状态投影成 dsh 的 agent 生命周期。running / retrying 都是
+        // 「在跑」，completed / null 都是「闲下来」；created 只在第一次 running 时发一次
+        // （dsh 的 agent 也是随回合创建，不是会话一建就有）。
+        if (status === 'running' || status === 'retrying') {
+          emitDshAgentCreated({ id: sessionId })
+          emitDshAgentStatus({ id: sessionId, status: 'running' })
+        } else {
+          emitDshAgentStatus({ id: sessionId, status: 'idle' })
         }
         if (status === 'completed') {
           setTimeout(() => {

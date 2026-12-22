@@ -15,6 +15,7 @@ import {
 import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { RequestRetryState } from '@renderer/lib/agent/types'
 import { isPinnedRow, shouldHidePinnedOriginal } from './pinned-turn-overlay'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 interface VirtualListContentProps {
   containerRef: React.RefObject<HTMLDivElement | null>
@@ -97,6 +98,11 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
     onEditUserMessage
   } = props
 
+  // T-626-21：dsh 的 conversation.chat.flow（single 座）—— 聊天行列表。有注册条目时接管虚拟行
+  // 渲染（滚动容器 / onScroll / 置顶条 / 回复轨 / 滚到底仍由本组件保留）；空座时不渲染任何节点，
+  // 走现有虚拟列表，界面与改动前一致。
+  const chatFlowEntries = useSlotEntries('conversation.chat.flow')
+
   // T-579（2026-12-06 17:54）：把聊天滚动区的**实测**高度写给子树。
   //
   // 过程块的封顶原来只写 `60vh` —— vh 只看窗口，可聊天区还要被输入框、固定层吃掉一截，
@@ -151,7 +157,7 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
       >
         <div
           ref={virtualContentRef}
-          className="relative w-full"
+          className="relative w-full chat-content-surface"
           style={{
             // T-583：预留高度直接加在内容区高度上 —— “贴的底是有预留高度的底”。
             // 不能写成 padding-bottom：Tailwind preflight 是 border-box，
@@ -163,7 +169,13 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
             // 每抬一次水位线就整树 re-render 一趟。
           }}
         >
-          {rowVirtualizer.getVirtualItems().map((virtualRow: any) => {
+          {/* T-626-21：dsh 的 conversation.chat.flow（single 座）—— 有注册条目时用 SlotOutlet 接管
+              行列表，取代虚拟行渲染；否则走现有虚拟列表。只传本仓真实存在的字段：entries（行数据）
+              与 pendingInputs（本仓无待发队列模型，传 []）；上游 cwd/openFile/... 本仓无数据，省略。 */}
+          {chatFlowEntries.length > 0 ? (
+            <SlotOutlet name="conversation.chat.flow" props={{ entries: rows, pendingInputs: [] }} />
+          ) : (
+            rowVirtualizer.getVirtualItems().map((virtualRow: any) => {
             const isLoadOlderRow = hasLoadOlderRow && virtualRow.index === 0
             const rowIndex = virtualRow.index - (hasLoadOlderRow ? 1 : 0)
             // 顶部间距加在行上而不是滚动容器上：容器 padding-top 会让虚拟列表的
@@ -278,7 +290,8 @@ export function VirtualListContent(props: VirtualListContentProps): React.JSX.El
                 )}
               </div>
             )
-          })}
+            })
+          )}
         </div>
       </div>
 

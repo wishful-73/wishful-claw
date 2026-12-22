@@ -22,7 +22,7 @@ export interface FileAwareEditorProps {
   document: EditorDocumentNode[]
   files: SelectedFileItem[]
   disabled?: boolean
-  placeholder?: string
+  placeholder?: React.ReactNode
   suggestionText?: string
   showSuggestion?: boolean
   highlightedFileId?: string | null

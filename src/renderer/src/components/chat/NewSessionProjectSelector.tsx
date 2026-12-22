@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { Input } from '@renderer/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { cn } from '@renderer/lib/utils'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import type { Project } from '@renderer/stores/chat-store'
 
 export type NewSessionProjectOption = Pick<
@@ -30,6 +31,9 @@ interface NewSessionProjectSelectorProps {
   locked?: boolean
   onSelectProject: (projectId: string | null) => void
   onCreateProject: () => void
+  /** T-626-46：受控弹层开关（不传则沿用内部状态；ChatHomePage 提升 `open` 后传入）。 */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   className?: string
 }
 
@@ -40,10 +44,22 @@ export function NewSessionProjectSelector({
   locked = false,
   onSelectProject,
   onCreateProject,
+  open: controlledOpen,
+  onOpenChange,
   className
 }: NewSessionProjectSelectorProps): React.JSX.Element {
   const { t } = useTranslation('chat')
-  const [open, setOpen] = React.useState(false)
+  // T-626-92：dsh 的 `conversation.hero.workspace.mark`（工作区控件内标记，list 座）。
+  const workspaceMarkEntries = useSlotEntries('conversation.hero.workspace.mark')
+  const [internalOpen, setInternalOpen] = React.useState(false)
+  const open = controlledOpen ?? internalOpen
+  const setOpen = React.useCallback(
+    (next: boolean): void => {
+      if (controlledOpen === undefined) setInternalOpen(next)
+      onOpenChange?.(next)
+    },
+    [controlledOpen, onOpenChange]
+  )
   const [query, setQuery] = React.useState('')
   const visibleProjects = React.useMemo(
     () => projects.filter((project) => !project.pluginId),
@@ -69,14 +85,14 @@ export function NewSessionProjectSelector({
       setOpen(false)
       setQuery('')
     },
-    [onSelectProject]
+    [onSelectProject, setOpen]
   )
 
   const handleCreateProject = React.useCallback((): void => {
     setOpen(false)
     setQuery('')
     onCreateProject()
-  }, [onCreateProject])
+  }, [onCreateProject, setOpen])
 
   if (locked) {
     return (
@@ -117,6 +133,9 @@ export function NewSessionProjectSelector({
             className="inline-flex h-7 max-w-[220px] min-w-0 items-center gap-1.5 rounded-full bg-background/55 px-2.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
             aria-label={t('input.selectProject', { defaultValue: 'Select project' })}
           >
+            {workspaceMarkEntries.length > 0 && (
+              <SlotOutlet name="conversation.hero.workspace.mark" props={{}} />
+            )}
             <SelectedProjectIcon className="size-3.5 shrink-0" />
             <span className="min-w-0 truncate">{projectLabel}</span>
             <ChevronDown className="size-3 shrink-0 opacity-70" />

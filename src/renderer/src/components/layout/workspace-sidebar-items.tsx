@@ -20,13 +20,14 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore, type Session, type Project } from '@renderer/stores/chat-store'
+import { useAgentStore, countActiveSubAgentsForSession } from '@renderer/stores/agent-store'
 import { cn } from '@renderer/lib/utils'
 import { toast } from 'sonner'
 import { MoreHorizontal } from 'lucide-react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import * as React from 'react'
 
 // ─── Helpers ───
@@ -137,6 +138,20 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
   const togglePinSession = useChatStore((s) => s.togglePinSession)
   const navigateToSession = useUIStore((s) => s.navigateToSession)
   const isStreaming = useChatStore((s) => Boolean(s.streamingMessages[session.id]))
+  // T-642：子 agent 还在跑（含排队）时这一行也算忙 —— 父 run 结束但子 agent 未收尾时，
+  // 只看 streamingMessages 会让转圈提前掉。
+  const hasRunningSubAgent = useAgentStore(
+    (s) => countActiveSubAgentsForSession(s, session.id) > 0
+  )
+  const isBusy = isStreaming || hasRunningSubAgent
+  // T-626-24：dsh 的 `sidebar.session.row.leading`（会话行前置，list 座）。空座不渲染。
+  const leadingEntries = useSlotEntries('sidebar.session.row.leading')
+  // T-626-25：dsh 的 `sidebar.session.row.trailing`（会话行后置，list 座）。空座不渲染。
+  const trailingEntries = useSlotEntries('sidebar.session.row.trailing')
+  // T-626-60：dsh 的 `sidebar.session.row.hover`（会话行 hover 卡片区段，list 座）。
+  const hoverEntries = useSlotEntries('sidebar.session.row.hover')
+  // T-626-60：本仓无 hover 卡片宿主，以行 hover 作为「卡片打开」的最小近似。
+  const [rowHovered, setRowHovered] = useState(false)
 
   const [isEditing, setIsEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(session.title)
@@ -229,7 +244,11 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
       <ContextMenuTrigger asChild>
         {/* T-497 #5：行内动作按钮单独包一层 relative —— 插件组件可能是 <button>，
             不能嵌进上面那个 <button> 里（button 套 button 是非法 DOM，浏览器会拆树）。 */}
-        <div className="group relative">
+        <div
+          className="group relative"
+          onMouseEnter={() => setRowHovered(true)}
+          onMouseLeave={() => setRowHovered(false)}
+        >
           <button
             onClick={onClick}
             className={cn(
@@ -240,13 +259,31 @@ export function SessionItem({ session, isActive, onClick }: SessionItemProps): R
             )}
           >
             {session.pinned && <Pin className="size-3 shrink-0 text-primary/60" />}
-            {isStreaming && (
+            {isBusy && (
               <Loader2 className="size-3 shrink-0 animate-spin text-primary" />
             )}
-            <span className="flex-1 truncate">{session.title}</span>
+            {/* T-626-24：会话行前置座位（空座不渲染，无插件时行内不变）。 */}
+            {leadingEntries.length > 0 && (
+              <SlotOutlet name="sidebar.session.row.leading" props={{ sessionId: session.id }} />
+            )}
+            <span className="flex-1 truncate" title={session.title}>
+              {session.title}
+            </span>
             <span className="shrink-0 text-[10px] text-muted-foreground/40 transition-opacity group-hover:opacity-0">
               {formatRelativeTime(session.updatedAt)}
             </span>
+            {/* T-626-60：hover 卡片区段（相对时间之后、尾部状态行之前；仅 hover 且有条目时挂载，空列表不占位）。 */}
+            {rowHovered && hoverEntries.length > 0 && (
+              <span className="flex shrink-0 items-center gap-1">
+                <SlotOutlet name="sidebar.session.row.hover" props={{ sessionId: session.id }} />
+              </span>
+            )}
+            {/* T-626-25：会话行后置座位（空座不渲染；hover 时同相对时间一样淡出，让位给悬停动作浮层）。 */}
+            {trailingEntries.length > 0 && (
+              <span className="flex shrink-0 items-center gap-0.5 transition-opacity group-hover:opacity-0">
+                <SlotOutlet name="sidebar.session.row.trailing" props={{ sessionId: session.id }} />
+              </span>
+            )}
           </button>
           {/* 空座不占位：外层只是零尺寸锚点，没插件时 hover 也不会多出东西。 */}
           <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -324,6 +361,11 @@ export function ProjectItem({ project, sessions, isExpanded, onToggleExpand }: P
   const hasStreamingSession = useChatStore(
     (s) => sessions.some((session) => Boolean(s.streamingMessages[session.id]))
   )
+  // T-642：项目行同理 —— 任一子会话还有子 agent 在跑 / 排队，项目行就继续转圈。
+  const hasRunningSubAgent = useAgentStore((s) =>
+    sessions.some((session) => countActiveSubAgentsForSession(s, session.id) > 0)
+  )
+  const isProjectBusy = hasStreamingSession || hasRunningSubAgent
 
   // Show the first N sessions by default; "load more" reveals the rest.
   // Expand state is user-controlled only — it must NOT reset when the sessions
@@ -436,7 +478,7 @@ export function ProjectItem({ project, sessions, isExpanded, onToggleExpand }: P
           >
             {project.pinned && <Pin className="size-3 shrink-0 text-primary/60" />}
             {/* Running state replaces the folder icon itself instead of sitting next to the title */}
-            {hasStreamingSession ? (
+            {isProjectBusy ? (
               <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
             ) : isExpanded ? (
               <FolderOpen className="size-3.5 shrink-0 text-sky-500 dark:text-sky-400" />

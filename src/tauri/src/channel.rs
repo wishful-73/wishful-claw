@@ -74,7 +74,7 @@ pub(super) fn normalize_mutation(result: &MpValue) -> JsonValue {
 pub async fn handle(
     _app: &tauri::AppHandle,
     worker: &Arc<Worker>,
-    sidecar: &crate::sidecar::Slot,
+    sidecar: &Arc<crate::sidecar::Slot>,
     channel: &str,
     args: &MpValue,
 ) -> Option<Result<JsonValue, String>> {

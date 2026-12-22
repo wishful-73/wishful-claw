@@ -387,18 +387,14 @@ pub fn handle_reverse_request(
     // `sessionId` 这类外层字段弄丢，`handleTerminalStart` 会以
     // 「sessionId is required」失败，看着像 agent 没传参。
     //
-    // ## 为什么和正向共用一张 sidecar 表
+    // ## 为什么和正向共用同一批 worker 会话
     //
-    // 三条反向通道和正向六条**没有一个同名**，合并进同一张表后壳侧只需要
+    // 三条反向通道和正向六条**没有一个同名**，合并进同一张路由表后壳侧只需要
     // 一条 `terminal:` 前缀规则。语义上也该合并：agent 起的终端和用户开的终端
-    // 是**同一批** node-pty 会话，否则 dock 里看不到 agent 开的那一个 tab。
+    // 是**同一批** worker 会话，否则 dock 里看不到 agent 开的那一个 tab。
     //
-    // ## 刀 2c：三条反向也按开关分流
-    //
-    // 正向六条在 `terminal.rs` 按 `WISHFUL_TERMINAL_BACKEND` 分流，这里**必须读同一个判定**。
-    // 分叉的后果不是报错而是「看不见」：dock 的 tab 只列它那一批会话，
-    // agent 起的终端落在另一批里，用户永远见不到那条正在跑的命令。
-    // 所以这里先问 `terminal::backend()`，再决定发给谁。
+    // T-632：旧的 Node（sidecar）后端已下架，这里不再问「后端是谁」，三条一律直发 worker。
+    // T-656：`terminal:watch` 同组直发 worker（一次性订阅，事件走 `terminal:task-end`）。
     // ── 终端查询（反向 `terminal:list` / `terminal:get`，T-569）──
     //
     // agent 的 `Terminal` 工具补了 `list` / `get` 两个只读动作，但这两条**和上面三条不一样**：
@@ -409,11 +405,11 @@ pub fn handle_reverse_request(
     //
     // 上面那三条走 `call_worker_public` 直连，**不过 `adapt`** —— 因为 start/read/stop
     // 的响应形状本来就是 worker 自己的（TS 那边同名 handler 是反向专用）。
-    // 而 `list` / `get` 的消费者**跨后端**：worker 回 `{sessions}` / `{session, error}`，
-    // sidecar（TS）回的是渲染层口径，`terminal.rs::adapt` 干的就是把这个差异拌平。
-    // 直连 worker 就会让 agent 在切后端时拿到两种形状 —— 同一个工具两种解读，必然出二次 bug。
+    // 而 `list` / `get` 的消费者要的是**渲染层口径**：worker 回 `{sessions}` /
+    // `{session, error}`，`terminal.rs::adapt` 干的就是把这个差异拌平。
+    // 直连 worker 会让 agent 拿到与渲染层不同的形状 —— 同一个工具两种解读，必然出二次 bug。
     //
-    // 所以这两条直接交给 `terminal::handle`：它自己读完设置选后端，再统一过 `adapt`。
+    // 所以这两条直接交给 `terminal::handle`：它转发 worker 后统一过 `adapt`。
     if method == "terminal:list" || method == "terminal:get" {
         // 不在外部先取 state：`AppState` 的守卫不能跨进 spawn（'static）。只在这里确认一下
         // 「壳已就绪」这个前提，真正要用的那份状态在闭包内取（`terminal::handle` 要 `&AppState`）。
@@ -443,98 +439,67 @@ pub fn handle_reverse_request(
         return;
     }
 
-    // T-587（老大 2026-12-08 13:45 打回）：`terminal:show` 原先漏在这一组之外。
+    // ── 终端面板唤起（反向 `terminal:show`，T-628）──
     //
-    // 症状不是报错而是「静默失效」：worker 确实发了请求（`AgentRuntimeTerminalExecutor.cs:516`），
-    // `terminal-runtime.ts:42` 也把 reverse 表挂好了，但壳这边没认领 ——
-    // 落到文件末尾那句「Tauri 壳尚未实现该反向请求：terminal:show」。
-    // agent 只能当成工具坏了；用户说「我想看看」而面板永远不抬头。
+    // 唯一一条**纯 UI 广播**的反向请求：不碰进程，也就不该问「后端是 worker 还是 sidecar」。
+    // 以前它跟 `terminal:start/read/stop` 挤在下面同一组，还显式绕开后端分流，
+    // 于是「用户说我想看看」这条链要先 `sidecar.ensure()` 拉起一个用不上的 Node 进程，
+    // 再由 TS 侧 `safeSendMessagePackToAllWindows` 广播 —— 而真正做事的只有渲染端
+    // `terminal-store.ts:124`，前面两跳纯属过路（T-628 根因）。
     //
-    // 归这一组的依据是**参数形状与实现位置都相同**，不是「名字都是 terminal」：
-    //   • 摊平参数（`terminalId` / `sessionId` 写在顶层，见 executor `:504-510`），
-    //     而 `list` / `get` 那组走 `unwrap_tool_input`，形状不同，不能混；
-    //   • 真正实现在 sidecar 的 `terminal-reverse-handler.ts:206 handleTerminalShow`，
-    //     不是 worker（`list` / `get` 那条要过 `terminal::handle` + `adapt`）。
-    // 所以它就该跟 start / read / stop 走同一条「冒号换斜杠、交给 sidecar」的路。
+    // 现在壳自己发：事件名 `terminal:show:msgpack`、payload `{terminalId?, sessionId?}`
+    // 与 sidecar 版逐字一致，渲染端一行都不用改。参数是摊平的
+    // （`AgentRuntimeTerminalExecutor.cs:504-510`），这里仍过一道 `unwrap_tool_input`
+    // 兜住将来被塞进 `input` 的形状。
+    if method == "terminal:show" {
+        let input = unwrap_tool_input(&request_params);
+        let mut fields = serde_json::Map::new();
+        if let Some(entries) = input.as_map() {
+            for (key, value) in entries {
+                let Some(key) = key.as_str() else { continue };
+                if key != "terminalId" && key != "sessionId" {
+                    continue;
+                }
+                let Some(text) = value.as_str() else { continue };
+                fields.insert(key.to_string(), JsonValue::String(text.to_string()));
+            }
+        }
+        crate::events::emit_to_renderer(
+            app,
+            "terminal:show",
+            JsonValue::Object(fields.clone()),
+        );
+        fields.insert("success".into(), JsonValue::Bool(true));
+        fields.insert("shown".into(), JsonValue::Bool(true));
+        respond_result(worker_slot, worker_id, JsonValue::Object(fields));
+        return;
+    }
+
+    // ── 终端：真起会话 / 读写 / 停会话 ──
     //
-    // 它不碰进程（只广播 `terminal:show` 事件），但**仍需要 sidecar 在跑** ——
-    // 广播由 TS 侧的 `safeSendMessagePackToAllWindows` 发出，壳自己不发。
-    // 它也不跟 `terminal:start` / `read` / `stop` 走同一道**后端分流**：
-    // 显示面板是纯 UI 广播（TS 侧 `safeSendMessagePackToAllWindows('terminal:show')`），
-    // 不碰进程、不读写 pty 会话。
-    //
-    // 而终端后端的**默认值是 Worker**（`terminal.rs:85`），worker 注册表里没有
-    // `terminal/show`（`TerminalModule.cs:45-60` 只有 create/input/resize/kill/get/read/list
-    // + start/stop）。若跟着分流走，默认配置下就是「壳回了成功、面板不抬头」——
-    // 比没接还难查：光看回执它是对的。
-    //
-    // 更根本的是，worker 根本发不出窗口事件。给它补一个 `terminal/show` 空实现
-    // 只会把静默失效藏得更深（回执正常、什么也没发生）。所以这里显式绕开分流。
+    // T-632：旧 Node 后端已下架，这三条只走 worker。
+    // `terminal:show` 已单列在上面，它不参与路由。
     if method == "terminal:start"
         || method == "terminal:read"
         || method == "terminal:stop"
-        || method == "terminal:show"
+        || method == "terminal:watch"
     {
         let Some(state) = app.try_state::<AppState>() else {
             respond_error(worker_slot, worker_id, "壳尚未就绪：AppState 未初始化");
             return;
         };
-        let sidecar = Arc::clone(&state.sidecar);
-        let worker = Arc::clone(&state.worker);
         let worker_handle = Arc::clone(&state.worker);
-        // 刀 4：后端选择现在还要读设置文件，所以把 data_dir 一起带进 spawn。
-        let data_dir = state.data_dir.clone();
         let slot = Arc::clone(worker_slot);
         let channel = method.clone();
         let args = request_params.clone();
         tauri::async_runtime::spawn(async move {
             // 冒号换斜杠，与 `plugin:*` / `mcp:*` 同一规则。
             let target = channel.replace(':', "/");
-
-            // T-587：`terminal:show` 不参与后端分流（理由见本分支开头）。
-            // 它是唯一一条「只广播、不碰进程」的终端反向请求。
-            if method == "terminal:show" {
-                let live = match sidecar.ensure(worker).await {
-                    Ok(live) => live,
-                    Err(error) => {
-                        respond_error(&slot, worker_id, &format!("终端运行时进程起不来：{error}"));
-                        return;
-                    }
-                };
-                match live.invoke(&target, args).await {
-                    Ok(value) => {
-                        respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))
-                    }
-                    Err(error) => respond_error(&slot, worker_id, &error),
-                }
-                return;
-            }
-
-            if crate::terminal::backend(&data_dir) == crate::terminal::Backend::Worker {
-                match crate::bridge::call_worker_public(&worker_handle, &target, args).await {
-                    Ok(value) => {
-                        respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value))
-                    }
-                    // worker 侧的业务失败（`command is required`、`Terminal not found`）
-                    // 是**成功回执里的 success:false**，走上面那条；这里的 `Err`
-                    // 只可能是帧层故障（管道断了/超时）。
-                    Err(error) => respond_error(&slot, worker_id, &error),
-                }
-                return;
-            }
-
-            let live = match sidecar.ensure(worker).await {
-                Ok(live) => live,
-                Err(error) => {
-                    respond_error(&slot, worker_id, &format!("终端运行时进程起不来：{error}"));
-                    return;
-                }
-            };
-            match live.invoke(&target, args).await {
+            match crate::bridge::call_worker_public(&worker_handle, &target, args).await {
                 Ok(value) => respond_result(&slot, worker_id, crate::bridge::mp_to_json(&value)),
-                // `terminal-reverse-handler.ts` 的业务失败都回成
-                // `{ success: false, error }`，走上面那条成功回执；
-                // 这里的 `Err` 只可能是帧层故障。
+                // worker 侧的业务失败（`command is required`、`Terminal not found`）
+                // 是**成功回执里的 success:false**，走上面那条；这里的 `Err`
+                // 只可能是帧层故障（管道断了/超时）。
                 Err(error) => respond_error(&slot, worker_id, &error),
             }
         });

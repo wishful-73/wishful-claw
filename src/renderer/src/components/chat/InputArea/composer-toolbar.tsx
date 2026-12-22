@@ -14,7 +14,11 @@ import { PermissionControl } from './permission-control'
 import { ClearConversationDialog } from './clear-conversation-dialog'
 import { useStopRequestState } from './use-stop-request'
 import type { MessageRequestModelMeta } from '@renderer/lib/api/types'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+
+// T-626-3：conversation.input.activity 的 owner 回调 —— 模块级常量（不要内联箭头），
+// 每次 render 新引用会让插件 effect 反复重跑。本壳不实现「展开时收起附件控件」。
+const noopActiveChange = (_active: boolean): void => {}
 
 interface ComposerToolbarProps {
   // Model
@@ -33,7 +37,6 @@ interface ComposerToolbarProps {
 
   // Skills menu
   setSelectedSkill: (name: string | null) => void
-  insertSlashCommand: (name: string) => void
   insertPluginPrompt: (pluginId: string, focus?: boolean) => void
   handleAttachMedia: () => void
   activeProjectId: string | null
@@ -91,7 +94,7 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
     readOnlyModel, modelRoute, draftSessionId,
     draftSessionIdCollab, collabModeDisabled, onCollabModeChange, collabModeOverride,
     disabled, isStreaming,
-    setSelectedSkill, insertSlashCommand, insertPluginPrompt, handleAttachMedia,
+    setSelectedSkill, insertPluginPrompt, handleAttachMedia,
     activeProjectId, mode, hideModeSwitch, planMode, goalModeEnabled,
     planModeDisabled, goalModeDisabled, onPlanModeChange, onGoalModeChange,
     onSelectFolder, hideWorkingFolderPicker,
@@ -104,14 +107,23 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
   } = props
 
   const composerVariant = 'session'
+  // T-626-1：conversation.input.model 是 single 座 —— 有插件条目就画座位（取代内置），
+  // 否则回落 ModelSwitcher；只读态（readOnlyModel !== undefined）永远优先于本座。
+  const modelSlotEntries = useSlotEntries('conversation.input.model')
+  // T-626-2：conversation.input.permission 是 single 座 —— 有插件条目就画座位（取代内置），
+  // 否则回落 PermissionControl；宿主开关 showPermissionControl 仍然把关。
+  const permissionSlotEntries = useSlotEntries('conversation.input.permission')
+  // T-626-9：conversation.input.plan 是 single 座 —— 有插件条目就在工具条左组画座位；
+  // 内置计划开关仍在 `+` 菜单里，不注册进座位（空座不渲染，没插件时工具条不变）。
+  const planSlotEntries = useSlotEntries('conversation.input.plan')
+  // T-626-47：conversation.hero.agentPreset 是 single 座 —— 仅无 session 草稿态（draftSessionId == null）
+  // 且有条目时替换 PersonaSwitcher；普通会话工具栏与无插件时保持不变。
+  const heroAgentPresetEntries = useSlotEntries('conversation.hero.agentPreset')
 
   const skillsMenuControl = (
     <SkillsMenu
       onSelectSkill={(name) => {
         setSelectedSkill(name)
-      }}
-      onSelectCommand={(name) => {
-        insertSlashCommand(name)
       }}
       onSelectPlugin={(pluginId) => {
         insertPluginPrompt(pluginId)
@@ -243,6 +255,11 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
           <div className="shrink-0">
             {readOnlyModel !== undefined ? (
               <ReadOnlyModelBadge model={readOnlyModel} />
+            ) : modelSlotEntries.length > 0 ? (
+              <SlotOutlet
+                name="conversation.input.model"
+                props={{ sessionId: draftSessionId, locked: isOptimizingLocked || isStreaming }}
+              />
             ) : (
               <ModelSwitcher modelRoute={modelRoute} sessionId={draftSessionId} />
             )}
@@ -250,9 +267,31 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
           {/* T-511 §八：dsh 的 conversation.input.model.label —— 插件在模型按钮旁显示自己的标识
               （如倍率/来源）。空座返回 null，没插件时这一排与以前一字不差。 */}
           <SlotOutlet name="conversation.input.model.label" props={{ sessionId: draftSessionId }} />
+          {/* T-626-3：dsh 的 conversation.input.activity —— 模型选择器后的紧凑活动位。空座返回 null，
+              onActiveChange 传稳定 no-op（不实现展开时收起附件控件的让位）。 */}
+          <SlotOutlet
+            name="conversation.input.activity"
+            props={{
+              sessionId: draftSessionId,
+              locked: isOptimizingLocked || isStreaming,
+              onActiveChange: noopActiveChange
+            }}
+          />
           <div className="shrink-0">
-            <PersonaSwitcher sessionId={draftSessionId} />
+            {draftSessionId == null && heroAgentPresetEntries.length > 0 ? (
+              <SlotOutlet name="conversation.hero.agentPreset" />
+            ) : (
+              <PersonaSwitcher sessionId={draftSessionId} />
+            )}
           </div>
+          {/* T-626-9：dsh 的 `conversation.input.plan` —— 工具条左组（`+` 菜单之前）。
+              空座不渲染，没插件时这一排与以前一字不差。 */}
+          {planSlotEntries.length > 0 && (
+            <SlotOutlet
+              name="conversation.input.plan"
+              props={{ sessionId: draftSessionId, locked: isOptimizingLocked || isStreaming }}
+            />
+          )}
           {skillsMenuControl}
           {folderControl}
           {/* T-391 刀 2：市场插件把入口图标 inject 到 conversation.input.left —— 就落在这里。 */}
@@ -277,7 +316,16 @@ export function ComposerToolbar(props: ComposerToolbarProps) {
             onCompressContext={onCompressContext}
             isCompressing={isContextCompressing}
           />
-          {showPermissionControl ? permissionControl : null}
+          {showPermissionControl
+            ? permissionSlotEntries.length > 0
+              ? (
+                <SlotOutlet
+                  name="conversation.input.permission"
+                  props={{ sessionId: draftSessionId, locked: isOptimizingLocked || isStreaming }}
+                />
+              )
+              : permissionControl
+            : null}
           {sendControl}
         </div>
       </div>

@@ -35,6 +35,7 @@ import { useStickToBottom } from './use-stick-to-bottom'
 import { WebSearchBlock } from '../WebSearchBlock'
 import { ImageGeneratingLoader } from '../ImageGeneratingLoader'
 import { ImagePreview } from '../ImagePreview'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { ImageGenerationErrorCard } from '../ImageGenerationErrorCard'
 import { AgentErrorCard } from '../AgentErrorCard'
 import { imageBlockToAttachment } from '@renderer/lib/image-attachments'
@@ -44,7 +45,7 @@ import { getLiveOutputCursorClass } from '@renderer/lib/live-output-animation'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useImageEditStore } from '@renderer/stores/image-edit-store'
 import type { AssistantRenderItem, ThinkSegment } from './types'
-import type { MessageFragmentPosition } from '../renderable-chat-items'
+import { isPrecedingFragmentPosition, type MessageFragmentPosition } from '../renderable-chat-items'
 import { MARKDOWN_WRAPPER_CLASS as MD_CLASS } from './types'
 import { parseThinkTags } from './think-parser'
 import { shouldShowTrailingCursor } from './live-cursor'
@@ -189,6 +190,11 @@ export function ContentRenderer({
 }: ContentRendererProps): React.JSX.Element {
   const openImageEditor = useImageEditStore((s) => s.openEditor)
   const liveOutputAnimationStyle = useSettingsStore((s) => s.liveOutputAnimationStyle)
+  // T-648：极简档执行中过程盒的限高（vh）改成可设置，默认 28。
+  const chatProcessBlockMaxVh = useSettingsStore((s) => s.chatProcessBlockMaxVh)
+  // T-626-95：dsh 的 `conversation.chat.message.images`（assistant 消息图片组渲染器，single 座）。
+  // 空座时沿用内置 ImagePreview；有条目时把相邻 image block 归成一组交给占座者。
+  const messageImageEntries = useSlotEntries('conversation.chat.message.images')
 
   /**
    * The trailing cursor (T-4 口径修正，2026-09-15）。
@@ -622,8 +628,8 @@ export function ContentRenderer({
   // 把「这一块在跑吗」从整轮里拆出来。
   // 压缩卡片切出来的前序段（`fragment.position === 'before'`）属于「这一轮在跑、但这一块已跑完」，
   // 外观与开合全走结束形态：出 header、收起、不转圈、不显示「执行中」。
-  const isBlockActive = blockActive ?? (!!isStreaming && fragmentPosition !== 'before')
-  const processBlockCap = deriveProcessBlockCap(renderDensity, isBlockActive)
+  const isBlockActive = blockActive ?? (!!isStreaming && !isPrecedingFragmentPosition(fragmentPosition))
+  const processBlockCap = deriveProcessBlockCap(renderDensity, isBlockActive, chatProcessBlockMaxVh)
   // 必须排除 transcript：那一档不渲染 `ExecutionProcessBlock`（过程直接摊开），
   // 正文若被标成"已放进盒里"就会整段消失。
   const outputInsideProcessBlock =
@@ -631,12 +637,49 @@ export function ContentRenderer({
 
   const processBlockShowsChrome = deriveProcessBlockShowsChrome(renderDensity, !!isStreaming)
 
+  const renderItemSequence = (
+    items: AssistantRenderItem[],
+    markTrailing = false
+  ): React.ReactNode[] => {
+    const nodes: React.ReactNode[] = []
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]
+      if (messageImageEntries.length > 0 && item.kind === 'block' && normalizedContent) {
+        const firstBlock = normalizedContent[item.index]
+        if (firstBlock?.type === 'image') {
+          const group: Array<Extract<ContentBlock, { type: 'image' }>> = []
+          let j = i
+          while (j < items.length) {
+            const next = items[j]
+            if (next.kind !== 'block') break
+            const block = normalizedContent[next.index]
+            if (!block || block.type !== 'image') break
+            group.push(block)
+            j += 1
+          }
+          nodes.push(
+            <ScaleIn key={`images-${item.index}`} className={liveScaleInClassName}>
+              <SlotOutlet
+                name="conversation.chat.message.images"
+                props={{ images: group, align: 'start' }}
+              />
+            </ScaleIn>
+          )
+          i = j - 1
+          continue
+        }
+      }
+      nodes.push(renderItem(item, markTrailing && i === items.length - 1))
+    }
+    return nodes
+  }
+
   return (
     <div className="space-y-2">
       {hasProcessContent ? (
         renderMode === 'transcript' ? (
           <div className="space-y-2">
-            {processItems.map((item) => renderItem(item))}
+            {renderItemSequence(processItems)}
           </div>
         ) : (
         <ExecutionProcessBlock
@@ -655,21 +698,17 @@ export function ContentRenderer({
           summary={processSummary}
           activeDetail={toolExecutionOutline.activeSummary}
         >
-          {processItems.map((item) => renderItem(item))}
+          {renderItemSequence(processItems)}
           {/* T-605：极简档执行中，正文也是过程 —— 按顺序接在过程后面一起滚。 */}
-          {outputInsideProcessBlock
-            ? finalItems.map((item, index) =>
-                renderItem(item, index === finalItems.length - 1)
-              )
-            : null}
+          {outputInsideProcessBlock ? renderItemSequence(finalItems, true) : null}
         </ExecutionProcessBlock>
         )
       ) : (
-        processItems.map((item) => renderItem(item))
+        renderItemSequence(processItems)
       )}
       {!outputInsideProcessBlock && finalItems.length > 0 ? (
-        finalItems.map((item, index) => renderItem(item, index === finalItems.length - 1))
-      ) : !outputInsideProcessBlock && hasProcessContent && !isBlockActive && renderMode !== 'transcript' && !runEndText ? (
+        renderItemSequence(finalItems, true)
+      ) : !outputInsideProcessBlock && hasProcessContent && !isBlockActive && renderMode !== 'transcript' && !runEndText && fragmentPosition !== 'insert-before' ? (
         // 折叠块外面没正文时补一句，说明「为什么这儿没正文」：
         // - `before` 分片 = 压缩卡片把这一轮劈成两半，前半截本来就没有收尾正文，任务没结束；
         // - 其余 = 老消息没有 runEnd（那会儿还没落库这个数据），只能沿用旧文案，不编原因。

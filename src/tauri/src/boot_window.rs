@@ -29,9 +29,15 @@ pub fn create(
 ) -> Result<(tauri::WebviewWindow, bool), Box<dyn std::error::Error>> {
 // ── 2. 主窗口：无系统边框，标题栏由前端 TitleBar 自己画 ──
 //
-// T-067：dev 地址解析成 `Url` 后**两个地方要用** —— 建窗口的 WebviewUrl，
-// 以及导航守卫判断「这算不算自家页面」。解析失败直接报错，不要静默降级
-// 成生产模式：那会让 dev 壳去加载内嵌产物，排查时误导性极强。
+// T-067 / T-655：dev 地址解析成 `Url` 现在**只**给导航守卫的白名单用。
+// 主窗口 URL 两模式统一是 `wishful://localhost/`（`app_protocol::page_url("")`，协议层把 `/`
+// 归一化到 index.html）—— dev 也走壳自己的协议读 `dist-renderer`，不再直连 dev server。
+// 解析失败仍直接报错，不要静默降级：白名单缺了会把 dev 外链误判。
+//
+// T-690：主页面必须落在根路径 `/`，不能是 `/index.html`。插件普遍把 `location.pathname`
+// 当挂载前缀（上游 dsh web 宿主页面就是 `/`）；写成 `/index.html` 时 dsh-boot-suite 的
+// `withBase` 会拼出 `/index.html/dsh-startup/...`、`/index.html/chat-wallpaper/...` → 404，
+// 启动动画自举失败、聊天背景读配置报 `not found` 不是合法 JSON。
 let dev_origin: Option<tauri::Url> = match dev_url.as_deref() {
     Some(u) => Some(
         u.parse::<tauri::Url>()
@@ -40,10 +46,7 @@ let dev_origin: Option<tauri::Url> = match dev_url.as_deref() {
     None => None,
 };
 
-let url = match dev_origin.as_ref() {
-    Some(parsed) => tauri::WebviewUrl::External(parsed.clone()),
-    None => tauri::WebviewUrl::App("index.html".into()),
-};
+let url = crate::app_protocol::page_url("");
 
 // 导航守卫是 `'static` 闭包，拿不到上面的借用，必须自己持有一份。
 let dev_origin_for_nav = dev_origin.clone();
@@ -68,11 +71,15 @@ let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
     .title(brand::display_name(is_dev))
     .inner_size(1440.0, 940.0)
     .min_inner_size(960.0, 640.0)
-    // T-177：`--hidden` 启动时窗口建出来就是藏着的。
+    // T-177 / T-640：**一律**建出来是藏着的，显示交给 `first_paint` 门。
     //
     // 用 `visible(false)` 而不是「建完再 hide()」：后者会让窗口先闪一下
     // 再消失，用户看到的是「打开了又关了」，比不显示更让人困惑。
-    .visible(!hidden_start)
+    //
+    // T-640 刀 3 之前这里写的是 `!hidden_start`（正常启动直接可见），
+    // 代价是 WebView2 冷启动那几秒用户对着一块白板。现在是两条路都藏：
+    // `--hidden` 由 `first_paint::Gate` 保持隐藏，正常启动等渲染层首帧就绪再 `show()`。
+    .visible(false)
     // WebView2 的用户数据目录（Cache / Local Storage / IndexedDB / Cookies）。
     //
     // 不显式给的话，Tauri 会回落到 `app_local_data_dir()`，也就是
@@ -98,8 +105,8 @@ let mut window_builder = tauri::WebviewWindowBuilder::new(app, "main", url)
     .initialization_script(&shim)
     // ── T-067：顶层导航守卫（旧实现 `index.ts:189` 的 will-navigate 对应物）──
     //
-    // ⚠️ 这个回调**初始加载也会触发**。`decide()` 里必须放行 dev origin 与
-    // `tauri.localhost`，否则壳直接白屏 —— 这是最容易写错的一处。
+    // ⚠️ 这个回调**初始加载也会触发**。`decide()` 里必须放行 wishful.localhost
+    // （T-655）、dev origin 与 `tauri.localhost`，否则壳直接白屏 —— 这是最容易写错的一处。
     //
     // 为什么返回 false 而不是「先放行再跳转」：`on_navigation` 的语义是
     // 「允许/取消」，取消之后页面停在原处，正好是要的效果。

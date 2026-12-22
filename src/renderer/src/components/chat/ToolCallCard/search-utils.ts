@@ -7,7 +7,7 @@ import type {
   SearchVisualState
 } from './types'
 import { WIDGET_BRIDGE_SOURCE } from './types'
-import { isRecord } from './utils'
+import { isRecord } from '../extension-tool-helpers'
 
 // ── Record / equality helpers ──
 

@@ -23,7 +23,6 @@
  * 除此之外所有处理函数体原样保留。
  */
 
-import { closeAllSshConnections } from './connection-pool'
 import { registerSshFsHandlers } from './ssh-fs-handlers'
 import { registerSshHandlers } from './ssh-handlers'
 
@@ -54,9 +53,4 @@ function toSlashKeys(table: Record<string, Handler>): Record<string, Handler> {
 export const sshHandlers: Record<string, Handler> = {
   ...toSlashKeys(registerSshHandlers()),
   ...toSlashKeys(registerSshFsHandlers())
-}
-
-/** sidecar 退出时收尾：把所有 SSH 连接断开，别留半开连接。 */
-export function shutdownSsh(): void {
-  closeAllSshConnections()
 }

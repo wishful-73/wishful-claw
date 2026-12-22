@@ -8,8 +8,8 @@
  * 本组件按 `key === tabId` 从座位里取那一条渲染 —— 找不到就画一句人话，
  * 不画空白：空白会让人以为「插件装坏了」，而这通常是插件只注册了类型、没注册身体。
  *
- * 崩溃兜底走 T-456 的老机制（`ErrorBoundary` + 红条），不新造一套：侧栏里炸一个插件
- * 不该把整个右侧栏打成白屏。
+ * 崩溃兜底走 T-456 的老机制（`ErrorBoundary` + `crashedSeats`），不新造一套：侧栏里炸一个插件
+ * 不该把整个右侧栏打成白屏。失败时不画任何界面（2026-12-19 老大口径：渲染有问题就不显示），只在日志里留一条。
  */
 
 import { useCallback, useMemo } from 'react'
@@ -52,11 +52,7 @@ export function PluginRightPaneTab({ tabId }: { tabId: string }): React.JSX.Elem
     <ErrorBoundary
       resetKey={`${entry.pluginId}:${entry.id}:${entries.length}`}
       onError={onError}
-      fallback={(error) => (
-        <div className="m-3 rounded border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-          插件 {entry.pluginId} 的右侧栏面板崩了：{error?.message ?? '未知错误'}
-        </div>
-      )}
+      fallback={() => null}
     >
       <Item {...(entry.composeProps?.() ?? {})} />
     </ErrorBoundary>

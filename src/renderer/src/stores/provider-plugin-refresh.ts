@@ -14,7 +14,29 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { useProviderStore } from '@renderer/stores/provider-store'
 import type { PluginLlmDirectoryView } from '@renderer/stores/provider-plugin-directory'
 
-export async function refreshPluginProviders(): Promise<void> {
+// T-702：同一时间只跑一趟目录读取。App 启动、插件就绪、sidecar 重连、打开选择器 /
+// 设置页都会叫它；并发时后到调用排队再跑一趟（在途那趟读到的可能是变化前的快照）。
+let inFlightRefresh: Promise<void> | null = null
+let refreshAgain = false
+
+export function refreshPluginProviders(): Promise<void> {
+  if (inFlightRefresh) {
+    refreshAgain = true
+    return inFlightRefresh
+  }
+  const task = (async () => {
+    do {
+      refreshAgain = false
+      await refreshPluginProvidersOnce()
+    } while (refreshAgain)
+  })().finally(() => {
+    if (inFlightRefresh === task) inFlightRefresh = null
+  })
+  inFlightRefresh = task
+  return task
+}
+
+async function refreshPluginProvidersOnce(): Promise<void> {
   try {
     const answer = (await ipcClient.invoke('extension-js/llm-directory', {})) as
       | (Partial<PluginLlmDirectoryView> & { success?: boolean; error?: string })

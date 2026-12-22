@@ -64,6 +64,20 @@ function lookup(key: string): string | null {
 const zhLabels = (zhChat as any).permission.toolLabels as Record<string, string>
 const enLabels = (enChat as any).permission.toolLabels as Record<string, string>
 
+/**
+ * T-704（iter-36 工具减法 A 组）：这几个工具名已从直连工具表退役，`permission.toolLabels`
+ * 里的显示名也一并删了。渲染层的工具名常量仍保留旧名，是为了让**历史会话**里已落库的
+ * 旧工具调用卡片不裸回退到「工具 · 原名」（同 `tool-name-aliases.ts` 的考虑），它们不再需要标签。
+ */
+const RETIRED_TOOL_NAMES = new Set([
+  'Shell',
+  'ShellExec',
+  'PowerShell',
+  'Monitor',
+  'CronAdd',
+  'CronRemove'
+])
+
 function walkFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
@@ -170,6 +184,7 @@ test('代码里声明的每个工具名都有中文标签', () => {
   assert.ok(declared.size > 0, '一个工具名常量都没扫到 —— 扫描正则失效了')
   const missing: string[] = []
   for (const [name, file] of declared) {
+    if (RETIRED_TOOL_NAMES.has(name)) continue
     const normalized = normalizeToolName(name)
     if (!(normalized in zhLabels)) missing.push(`${name} (${file})`)
   }
@@ -190,6 +205,7 @@ test('C# 侧声明的每个第一方工具名都有中文标签', () => {
   const missing: string[] = []
   const missingEn: string[] = []
   for (const [name, file] of declared) {
+    if (RETIRED_TOOL_NAMES.has(name)) continue
     const normalized = normalizeToolName(name)
     if (!(normalized in zhLabels)) missing.push(`${name} (${file})`)
     if (!(normalized in enLabels)) missingEn.push(`${name} (${file})`)

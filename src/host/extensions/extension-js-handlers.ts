@@ -29,6 +29,7 @@ import {
   runtimeName
 } from './extension-runtime-query'
 import { dispatchPluginHttp, listPluginHttpRoutes } from './extension-http'
+import { buildForwardHeaders, HOP_BY_HOP } from './extension-forward-headers'
 import { stampHostRequest } from './host-request-trust'
 import {
   mountSharedVendorServices,
@@ -40,15 +41,12 @@ import {
   type SettingsPathOpFace
 } from './extension-vendor-services'
 
-/** 官方 server 自己回的响应头里这些不该原样转给渲染层（逐跳 / 已过期）。 */
-const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
-
 /**
  * T-491 刀 2：合成表没命中时，把请求转投官方 webServer（真 HTTP）。
  *
  * ## 为什么不把端口下发给渲染层、让前端直连
  *
- * 渲染层跑在 `tauri.localhost`，直连 `http://127.0.0.1:<port>` 就是跳 origin，
+ * 渲染层页面 origin 两模式都是 `http://wishful.localhost`，直连 `http://127.0.0.1:<port>` 就是跳 origin，
  * 官方 server 不发 `Access-Control-Allow-Origin`，请求会被浏览器直接拦。
  * 走宿主侧 IPC 转投：没有 CORS、端口不用下发、也不存在「两边记的端口不一样」。
  *
@@ -64,13 +62,10 @@ export async function forwardToOfficialWebServer(input: {
 }): Promise<{ status: number; headers: Record<string, string>; body: string; bodyBase64?: string } | null> {
   const origin = sharedWebServerOrigin()
   if (!origin) return null
-  const forwarded: Record<string, string> = {}
-  for (const [key, value] of Object.entries(input.headers)) {
-    const name = key.toLowerCase()
-    // `host` 由 fetch 按目标 URL 重建；逐跳头会误导服务端连接处理。
-    if (name === 'host' || HOP_BY_HOP.has(name) || name.startsWith('sec-fetch-')) continue
-    forwarded[key] = value
-  }
+  // T-669：对齐上游 dsh shell —— 删浏览器头（`host` / `origin` / `cookie` / `sec-fetch-site` /
+  // `sec-fetch-*` / 逐跳头），再盖宿主凭证。插件看到的 `origin` 恒为空，它自己的同源守卫
+  // 第一行就放行。整形规则在 `buildForwardHeaders`（与另外两条代发路径共用）。
+  const forwarded = buildForwardHeaders(input.headers)
   // T-491 刀 3：**必须**盖宿主标记，否则官方 server 上的路由一条都进不去。
   //
   // 插件的 host 半普遍照 dsh 的写法先过 `connection.requestRejection`，那道门的后半截
@@ -102,15 +97,12 @@ export async function forwardToOfficialWebServer(input: {
  *
  * ## 为什么必须只有这一份
  *
- * 入口有两个，而且它们是**两个不同的东西**：
+ * T-655 起入口只有一个：页面两模式都在 `http://wishful.localhost`，`<img src>` / CSS `url()`
+ * 与插件 fetch 一样由壳的 `wishful` 协议按路径分流，非资产请求统一进 IPC `extension-js/http`。
+ * 历史上还有第 2 个入口 —— sidecar 的本机 HTTP 出口（`plugin-http-server.mjs`，页面曾用
+ * `<base href>` 指向它）—— 已退出启动路径（模块仅测试 / 历史参考）。
  *
- * 1. IPC `extension-js/http`：插件那边拿到的是我们注入的 `fetch` shim，走 IPC；
- * 2. sidecar 的本机 HTTP 出口（`plugin-http-server.mjs`）：`<img src>` / CSS `url()`
- *    是 WebView 自己发的，根本不经过 shim，只能靠真监听端口（`<base href>` 指向它）。
- *
- * 刀 2 只给第 1 个补了转投，第 2 个没补 —— 于是「JS fetch 能拿到图、`<img>` 拿不到」：
- * 背景图 / 封面全部 404（老大 2026-11-25 报的首个现场）。两个入口各写一份判据就是事故源，
- * 所以判据只能在这里。
+ * 两个入口各写一份判据就是事故源，所以判据只能在这里。
  *
  * 只转插件**真声明过**的路径（`webServerHasRoute`）；静态资源保持「没路由」的旧语义。
  * 返回 `null` = 不属于官方 server（或它没挂上），调用方按旧语义处理。
@@ -477,9 +469,16 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
    * provider 照旧算存在 —— 与上游同口径，不把「列不出模型」冒充成「没有这个 provider」。
    */
   'extension-js/llm-directory': async () => {
-    const sources = [...runtimeStates.values()]
-      .filter((state) => state.llm !== null && state.status !== 'disabled')
-      .map((state) => ({ extensionId: state.id, name: state.name, llm: state.llm! }))
+    // T-702：读侧自己把容器叫起来（与 list-tools / promptSections 同口径），不能只读 runtimeStates ——
+    // 首屏拉目录时容器往往还没立，空表会回「成功但空」，回显就一直缺到下次打开选择器。
+    const ids = new Set<string>([...installedExtensionIds(), ...runtimeStates.keys()])
+    const sources: Parameters<typeof collectPluginLlmDirectory>[0] = []
+    for (const id of ids) {
+      const state = await ensureRuntime(id)
+      if (state.llm !== null && state.status !== 'disabled') {
+        sources.push({ extensionId: state.id, name: state.name, llm: state.llm })
+      }
+    }
     const directory = await collectPluginLlmDirectory(
       sources,
       readHostProviders().map((provider) => provider.id)
@@ -513,7 +512,9 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
     }
 
     try {
-      const init: RequestInit = { method, headers }
+      // T-669：与 `forwardToOfficialWebServer` 同一份整形 + 宿主凭证（之前这条路 headers 原样
+      // 透传，是三条代发里唯一没整形的）。
+      const init: RequestInit = { method, headers: stampHostRequest(buildForwardHeaders(headers)) }
       // GET / HEAD 带 body 会被 undici 直接抛，插件自己也不会这么调。
       if (body !== undefined && method !== 'GET' && method !== 'HEAD') init.body = body
       const response = await handler(new Request(new URL(url, 'http://127.0.0.1'), init))
@@ -523,6 +524,23 @@ export const extensionJsHandlers: Record<string, (params: unknown) => Promise<un
       const textual =
         contentType === '' ||
         /^(?:text\/|application\/(?:json|javascript|xml|x-www-form-urlencoded)|[\w.+-]+\/[\w.+-]*\+json)/i.test(contentType)
+      // `/api/*` 同样可能注册在官方 webServer 上（dsh-ds-whale 的
+      // `/api/dsh-ds-whale/*` 就是 `ctx.webServer.register` 的）。connection 的
+      // 分发器没认领时回 404「not found」—— 与 `extension-js/http` 同口径，
+      // 只有该路径真由官方 webServer 声明过才转投；否则维持原 404。
+      if (response.status === 404 && textual && bytes.toString('utf8').trim() === 'not found') {
+        const forwarded = await forwardWebServerRoute({ url, method, headers, body })
+        if (forwarded) {
+          return {
+            success: forwarded.status < 400,
+            status: forwarded.status,
+            headers: forwarded.headers,
+            body: forwarded.body,
+            ...(forwarded.bodyBase64 === undefined ? {} : { bodyBase64: forwarded.bodyBase64 }),
+            via: 'webServer'
+          }
+        }
+      }
       return {
         success: response.ok,
         status: response.status,

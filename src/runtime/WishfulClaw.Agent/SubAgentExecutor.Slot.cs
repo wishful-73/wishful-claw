@@ -36,7 +36,8 @@ public static partial class SubAgentExecutor
         JsonElement input,
         AgentRuntimeRunState parentState,
         IWorkerRequestContext context,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isBackground)
     {
         var queued = false;
         IDisposable lease;
@@ -50,7 +51,7 @@ public static partial class SubAgentExecutor
                     await TryEmitSubAgentEventAsync(
                         "queued", toolCallId,
                         () => EmitSubAgentQueuedAsync(
-                            definition, toolCallId, input, parentState, context));
+                            definition, toolCallId, input, parentState, context, isBackground));
                 });
         }
         catch (OperationCanceledException)
@@ -71,7 +72,8 @@ public static partial class SubAgentExecutor
         // card's "on" state mean "running" (see the ordering contract above).
         await TryEmitSubAgentEventAsync(
             "start", toolCallId,
-            () => EmitSubAgentStartedAsync(definition, toolCallId, input, parentState, context));
+            () => EmitSubAgentStartedAsync(
+                definition, toolCallId, input, parentState, context, isBackground));
 
         return lease;
     }

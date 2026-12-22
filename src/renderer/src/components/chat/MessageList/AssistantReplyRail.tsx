@@ -69,7 +69,7 @@ export function AssistantReplyRail({
     }
   }, [])
 
-  if (items.length < 2) return null
+  if (items.length === 0) return null
 
   const previewItem = previewMessageId
     ? (items.find((item) => item.id === previewMessageId) ?? null)

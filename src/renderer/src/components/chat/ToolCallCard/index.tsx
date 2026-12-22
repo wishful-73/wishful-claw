@@ -9,7 +9,7 @@ import { ChevronDown, CheckCircle2, XCircle } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { formatDurationMs } from '@renderer/lib/format-duration'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { decodeStructuredToolResult, outputAsString } from '@renderer/lib/tools/tool-result-format'
 import { isMcpTool } from '@renderer/lib/mcp/mcp-tools'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
 import { parseExtensionToolResult } from '@renderer/lib/extensions/extension-result'
@@ -21,10 +21,11 @@ import { CollapsibleHeightPanel } from '../CollapsibleHeightPanel'
 import { ExtensionToolResultCard } from '../ExtensionToolResultCard'
 import { CompactToolCallHeader } from '../CompactToolCallHeader'
 import { LazySyntaxHighlighter } from '../LazySyntaxHighlighter'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 import type { ToolCallCardProps } from './types'
 import { COMMAND_TOOL_NAMES, COMPACT_BUILTIN_TOOL_NAMES } from './types'
-import { areToolCallCardPropsEqual, outputAsString, hasImageBlocks, deriveOutputError, isErrorOnlyOutput, isStructuredBashResult, getBashInputTerminalId, getShellInputCommand, detectLang } from './utils'
+import { areToolCallCardPropsEqual, hasImageBlocks, deriveOutputError, isErrorOnlyOutput, isStructuredBashResult, getBashInputTerminalId, getShellInputCommand, detectLang } from './utils'
 import {
   CopyBtn,
   McpToolIcon,
@@ -70,6 +71,8 @@ function ToolCallCardInner({
         ? 'tool-name-live-pulse tool-name-live-pulse--streaming'
         : null
   const hasVisualOutput = hasImageBlocks(output)
+  // T-626-82：工具调用结果图片组座位（single）。空座时回落内置 `ImageOutputBlock`。
+  const toolImageEntries = useSlotEntries('tool.call.images')
   const isReadTextTool = name === 'Read' && !hasVisualOutput
   const { density, policy } = useDensityPolicy()
   // S-225：默认展开态由全局档位派生；手动开合写在 override 里，切档自动失效。
@@ -470,7 +473,11 @@ function ToolCallCardInner({
             )}
             {shouldShowResultHeader && <ToolDetailSectionHeader label={t('toolCall.result')} />}
             {output && name === 'Read' && hasImageBlocks(output) && (
-              <ImageOutputBlock output={output} />
+              toolImageEntries.length > 0 ? (
+                <SlotOutlet name="tool.call.images" props={{ images: output, align: 'start' }} />
+              ) : (
+                <ImageOutputBlock output={output} />
+              )
             )}
             {shouldRenderOutputPanels &&
               output &&
@@ -571,7 +578,11 @@ function ToolCallCardInner({
                 'visualize_show_widget'
               ].includes(name) &&
               (hasImageBlocks(output) ? (
-                <ImageOutputBlock output={output} />
+                toolImageEntries.length > 0 ? (
+                  <SlotOutlet name="tool.call.images" props={{ images: output, align: 'start' }} />
+                ) : (
+                  <ImageOutputBlock output={output} />
+                )
               ) : outputText ? (
                 <OutputBlock output={outputText} />
               ) : null)}

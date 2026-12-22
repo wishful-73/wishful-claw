@@ -33,6 +33,11 @@ function assistant(text: string): TurnCountableMessage {
   return { role: 'assistant', content: text }
 }
 
+/** 后台子 agent 唤醒消息：role 也是 'user'，但语义上不是用户发的话。 */
+function backgroundWake(name = 'research'): TurnCountableMessage {
+  return { role: 'user', content: `[Background sub-agent ${name}]:\n报告正文` }
+}
+
 /** 压缩边界：role 是 'system'、内容为空 —— 本来就不该被当成用户轮。 */
 function boundary(): TurnCountableMessage {
   // `TurnCountableMessage['meta']` 只声明了 compactSummary，这里要构造的是另一种边界卡；
@@ -71,6 +76,123 @@ const cases: Array<[string, () => void]> = [
     () => {
       assert.equal(isRealUserTurn({ role: 'user' }), true)
       assert.equal(isRealUserTurn({ role: 'user', content: '' }), true)
+    }
+  ],
+  [
+    'isRealUserTurn：后台子 agent 唤醒消息不算真实轮（T-660）',
+    () => {
+      assert.equal(isRealUserTurn(backgroundWake()), false)
+      assert.equal(
+        isRealUserTurn({
+          role: 'user',
+          content: [{ type: 'text', text: '[Background sub-agent x]:\n来自后台的回执' }]
+        }),
+        false
+      )
+      assert.equal(isRealUserTurn(backgroundWake()).toString(), 'false')
+    }
+  ],
+  [
+    'T-685：ChatMessage 形态（正文在 text、content 缺省）也按同一判据过滤回执与摘要',
+    () => {
+      assert.equal(isRealUserTurn({ role: 'user', text: '真实用户消息' }), true)
+      assert.equal(
+        isRealUserTurn({ role: 'user', text: '[Background sub-agent x]:\n报告正文' }),
+        false
+      )
+      assert.equal(
+        isRealUserTurn({ role: 'user', text: '[Terminal task ended]: 任务\n输出正文' }),
+        false
+      )
+      assert.equal(isRealUserTurn({ role: 'user', text: `${LEGACY_PREFIX}\n旧摘要` }), false)
+    }
+  ],
+  [
+    'T-685：回执密集会话发送新消息裁窗口时，回执不吃「最近 N 轮」名额',
+    () => {
+      const history: TurnCountableMessage[] = []
+      for (let turn = 1; turn <= 6; turn += 1) {
+        history.push({ role: 'user', text: `第 ${turn} 轮用户消息` })
+        history.push({ role: 'assistant', text: `第 ${turn} 轮回复` })
+        history.push({ role: 'user', text: `[Background sub-agent a]:\n回执 ${turn}` })
+        history.push({ role: 'user', text: `[Terminal task ended]: t${turn}\n输出` })
+      }
+      const trimmed = trimMessagesToRecentTurns(history, 4)
+      const realUsers = trimmed.messages.filter((m) => isRealUserTurn(m))
+      assert.equal(realUsers.length, 4, '窗口里应保留设置值 4 个真实用户轮')
+      assert.equal(realUsers[0]?.text, '第 3 轮用户消息')
+      assert.equal(
+        trimmed.removed,
+        history.findIndex((m) => m.text === '第 3 轮用户消息'),
+        '起点应落在倒数第 4 条真实用户消息上'
+      )
+    }
+  ],
+  [
+    'T-660：唤醒消息不吃「最近 N 轮」名额',
+    () => {
+      const history: TurnCountableMessage[] = [
+        user('第 1 轮'),
+        backgroundWake('a'),
+        user('第 2 轮'),
+        backgroundWake('b'),
+        user('第 3 轮')
+      ]
+      const trimmed = trimMessagesToRecentTurns(history, 2)
+      assert.equal(trimmed.removed, 2, '窗口起点应落在第 2 轮真实用户消息')
+      assert.equal((trimmed.messages[0] as { content?: unknown }).content, '第 2 轮')
+      assert.equal(trimmed.messages.filter((m) => isRealUserTurn(m)).length, 2)
+    }
+  ],
+  [
+    'T-681：执行中插入的回显不单独占一轮，也不吃掉宿主 assistant',
+    () => {
+      const inserted: TurnCountableMessage = {
+        role: 'user',
+        content: '立即插入的消息',
+        meta: { insertedIntoRun: { assistantMessageId: 'a-live' } }
+      }
+      assert.equal(isRealUserTurn(inserted), false)
+      const history: TurnCountableMessage[] = [
+        user('第 1 轮'),
+        assistant('回复 1'),
+        user('第 2 轮'),
+        assistant('执行过程'),
+        inserted,
+        assistant('继续执行')
+      ]
+      const trimmed = trimMessagesToRecentTurns(history, 1)
+      assert.equal(trimmed.removed, 2, '窗口起点应落在第 2 轮真实用户消息')
+      assert.equal((trimmed.messages[0] as { content?: unknown }).content, '第 2 轮')
+      assert.ok(trimmed.messages.includes(inserted), '插入回显本身仍留在窗口里')
+      assert.ok(
+        trimmed.messages.some((m) => m.content === '执行过程'),
+        '宿主 assistant 过程不能被插入回显挤出窗口'
+      )
+    }
+  ],
+  [
+    'T-708：meta.messageKind 是回执主判据（正文无信封前缀也认）',
+    () => {
+      assert.equal(
+        isRealUserTurn({ role: 'user', content: '纯文本回执正文', meta: { messageKind: 'background-subagent-wake' } }),
+        false
+      )
+      assert.equal(
+        isRealUserTurn({ role: 'user', text: '终端回执正文', meta: { messageKind: 'terminal-task-wake' } }),
+        false
+      )
+      assert.equal(isRealUserTurn({ role: 'user', content: '普通消息', meta: { messageKind: 'something-else' } }), true)
+      assert.equal(isRealUserTurn({ role: 'user', content: '普通消息', meta: null }), true)
+      // 回执带 messageKind 时不吃轮次名额
+      const history: TurnCountableMessage[] = [
+        user('第 1 轮'),
+        { role: 'user', content: '回执正文', meta: { messageKind: 'terminal-task-wake' } },
+        user('第 2 轮')
+      ]
+      const trimmed = trimMessagesToRecentTurns(history, 1)
+      assert.equal(trimmed.removed, 2, '窗口起点应落在第 2 轮真实用户消息')
+      assert.equal(trimmed.messages.filter((m) => isRealUserTurn(m)).length, 1)
     }
   ],
   [

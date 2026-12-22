@@ -14,13 +14,9 @@
 import * as React from 'react'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useSettingsStore } from '@renderer/stores/settings-store'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import {
-  buildProviderPayload,
-  hasActiveSessionRunForSession,
-  resolveSendModel
-} from '@renderer/hooks/use-chat-actions'
+import { hasActiveSessionRunForSession } from '@renderer/hooks/use-chat-actions'
+import { prepareSessionWake } from '@renderer/hooks/session-wake'
 import { backgroundSubAgentCompletions } from '@renderer/lib/agent/sub-agents/background-events'
 import {
   buildBackgroundWakeMessage,
@@ -28,24 +24,40 @@ import {
 } from '@renderer/lib/agent/sub-agents/background-wake-message'
 
 /**
- * 事件到达时 Worker 可能还没把报告写进通知区 —— 它先 emit 事件、后写缓冲。
- * 所以第一次尝试要等一等；缓冲写入就在 emit 之后几行，这个延迟远远够用。
+ * Worker 在 emit sub_agent_end 之前就把报告写进通知区（T-654 修复了原来的
+ * 「先 emit 后写缓冲」竞态）；保留这段延迟作为跨进程传输的兜底。
  */
 const DRAIN_DELAY_MS = 400
 
+/** 发送失败 / 暂无 provider 时重排的延迟与次数上限（防止永远发不出去的报告空转）。 */
+const RETRY_DELAY_MS = 1500
+const MAX_WAKE_ATTEMPTS = 3
+const LOG_PREFIX = '[subagent-wakeup]'
+
 /** 有报告待处理、但还没成功送达的会话。主 run 活跃期间就挂在这里等着。 */
 const pendingSessions = new Set<string>()
+
+/**
+ * 已经从通知区摘出来、但还没成功发出去的报告正文。
+ * 通知区的 drain 是破坏性的：发失败后不能再 drain 一次把它拿回来，所以正文留在这里重试。
+ */
+const pendingContents = new Map<string, string>()
+
+/** 每个会话连续失败的次数（active 等待不算）。 */
+const retryCounts = new Map<string, number>()
 
 /** 防重入：store 订阅会被密集触发，同一时刻只跑一轮。 */
 let draining = false
 
 let drainTimer: number | null = null
 
-async function drainBufferedReports(sessionId: string): Promise<string[]> {
+type DrainResult = { ok: true; reports: string[] } | { ok: false }
+
+async function drainBufferedReports(sessionId: string): Promise<DrainResult> {
   try {
     const result = await ipcClient.invoke('agent:drain-sub-agent-notifications', { sessionId })
     const payload = result as { ok?: boolean; messages?: Array<{ content?: unknown }> }
-    if (!payload?.ok || !Array.isArray(payload.messages)) return []
+    if (!payload?.ok || !Array.isArray(payload.messages)) return { ok: false }
 
     const reports: string[] = []
     for (const message of payload.messages) {
@@ -60,93 +72,101 @@ async function drainBufferedReports(sessionId: string): Promise<string[]> {
         if (text) reports.push(text)
       }
     }
-    return reports
+    return { ok: true, reports }
   } catch (err) {
-    // Best effort: a failed drain looks identical to "nothing buffered", so without
-    // this the report is dropped and no trace survives.
-    console.error('[subagent-wakeup] Failed to drain buffered reports:', sessionId, err)
-    return []
+    // 失败和「通知区本来就是空」必须区分开：前者要留着重试，后者才是真的没东西可发。
+    console.error(`${LOG_PREFIX} Failed to drain buffered reports:`, sessionId, err)
+    return { ok: false }
   }
 }
 
-async function wakeSession(sessionId: string): Promise<void> {
-  const chatStore = useChatStore.getState()
+/**
+ * 单个会话一轮唤醒的结论：
+ *   sent / nothing / drop —— 这轮有了结论，外层把会话移出 pending；
+ *   wait —— 主 run 还活着，留着挂号等它空闲；
+ *   retry —— 这次没送出去（无 provider / drain 失败 / 发送失败），留着 pending 重排。
+ */
+type WakeOutcome = 'sent' | 'nothing' | 'drop' | 'wait' | 'retry'
 
-  // Session gone (deleted while we waited) — drop the wake.
-  const session = chatStore.sessions.find((candidate) => candidate.id === sessionId)
-  if (!session) return
-
-  // 调用方已判过一次，这里是防御性重复。判据要与发送路径一致：只看 streamingMessages
-  // 会漏掉「正在起跑」和「agent 已登记但还没推出流式消息」两种状态。
-  if (hasActiveSessionRunForSession(sessionId)) return
-
+async function wakeSession(sessionId: string): Promise<WakeOutcome> {
   // 先把前置条件全部探明再动缓冲：drain 是破坏性的，中途任何 return 都会让报告蒸发。
-  // S-167：唤醒也属于「外部投递」，必须用目标会话自己的模型与思考设置 —— 读全局
-  // providerStore 会让被唤醒的这一轮跑在别的模型上。resolveSendModel 与 UI 同源
-  // （会话绑定 > channel 绑定 > 全局激活 > provider 默认）。
-  const resolved = resolveSendModel(sessionId)
-  if (!resolved) {
-    // 没有可用服务商就没法唤醒。留个痕，否则报告会静默消失。
-    console.error('[subagent-wakeup] No provider/model for session — cannot wake session:', sessionId)
-    return
+  // 唤醒也属于「外部投递」，必须用目标会话自己的模型与思考设置（S-167）。
+  const preparation = prepareSessionWake(sessionId, LOG_PREFIX)
+  if (!preparation.ok) {
+    if (preparation.reason === 'active') return 'wait'
+    if (preparation.reason === 'session-missing') {
+      console.error(`${LOG_PREFIX} Session no longer exists — dropping buffered reports:`, sessionId)
+      return 'drop'
+    }
+    return 'retry'
   }
 
-  const reports = await drainBufferedReports(sessionId)
-  if (reports.length === 0) return
+  let content = pendingContents.get(sessionId)
+  if (!content) {
+    const drained = await drainBufferedReports(sessionId)
+    if (!drained.ok) return 'retry'
+    if (drained.reports.length === 0) return 'nothing'
 
-  const settings = useSettingsStore.getState()
-  const reportText = reports.join('\n\n---\n\n')
-  // 这条消息会作为一轮新输入发给模型，同时进聊天窗。走统一构造：前缀让渲染端认出
-  // 它是后台子 agent 通知卡而不是用户气泡。
-  const content = buildBackgroundWakeMessage(extractWorkerReportAgentName(reports[0]), reportText)
+    const reportText = drained.reports.join('\n\n---\n\n')
+    // 这条消息会作为一轮新输入发给模型，同时进聊天窗。走统一构造：前缀让渲染端认出
+    // 它是后台子 agent 通知卡而不是用户气泡。
+    content = buildBackgroundWakeMessage(extractWorkerReportAgentName(drained.reports[0]), reportText)
+    pendingContents.set(sessionId, content)
+  }
 
-  void chatStore.sendMessage({
-    provider: buildProviderPayload(resolved.provider, resolved.modelId, settings) as unknown as Record<string, unknown>,
-    messages: [{ role: 'user', content }],
-    sessionId,
-    workingFolder: session.scope === 'project' ? session.workingFolder : undefined,
-    sshConnectionId: session.scope === 'project' ? session.sshConnectionId : undefined,
-    projectId: session.scope === 'project' ? session.projectId : undefined,
-    scope: session.scope,
-    collaborationMode: session.collaborationMode,
-    runtimeRole: 'sessionAgent',
-    permissionMode: session.permissionMode,
-    maxIterations: 0,
-    maxParallelTools: settings.maxParallelToolCalls,
-    maxConcurrentSubAgents: settings.maxConcurrentSubAgents,
-    personaId: settings.defaultPersonaId ?? undefined,
-    language: settings.language,
-    userRules: settings.systemPrompt || undefined,
-    contextCompressionEnabled: settings.contextCompressionEnabled,
-    contextCompressionThreshold: settings.contextCompressionThreshold,
-    sandboxEnabled: settings.sandboxEnabled
-  })
+  const sent = await preparation.send(content, { messageKind: 'background-subagent-wake' })
+  if (sent === 'sent') {
+    pendingContents.delete(sessionId)
+    return 'sent'
+  }
+  return 'retry'
 }
 
 async function drainPendingSessions(): Promise<void> {
   if (draining || pendingSessions.size === 0) return
   draining = true
+  let progressed = false
   try {
     for (const sessionId of [...pendingSessions]) {
       // 主 run 还活着 —— 报告会随正常队列进入它的下一轮，这里不该 drain
-      //（drain 是破坏性的，拿走就没人接力了）。但不能就这么算了：挂着号，
+      //（drain 是破坏性的，拿走就没人接力了）。不能就这么算了：挂着号，
       // 等它空闲时再来看。这正是 S-53 修掉的那个洞。
       if (hasActiveSessionRunForSession(sessionId)) continue
 
+      const outcome = await wakeSession(sessionId)
+      if (outcome === 'wait') continue
+      if (outcome === 'retry') {
+        // 没送出去：会话留在 pending 里（不再在结果未知前就 delete），按次数上限重排。
+        const attempts = (retryCounts.get(sessionId) ?? 0) + 1
+        if (attempts < MAX_WAKE_ATTEMPTS) {
+          retryCounts.set(sessionId, attempts)
+          scheduleDrain(RETRY_DELAY_MS)
+        } else {
+          retryCounts.delete(sessionId)
+          pendingSessions.delete(sessionId)
+          pendingContents.delete(sessionId)
+          console.error(`${LOG_PREFIX} Giving up after ${attempts} attempts:`, sessionId)
+        }
+        continue
+      }
       pendingSessions.delete(sessionId)
-      await wakeSession(sessionId)
+      retryCounts.delete(sessionId)
+      if (outcome === 'drop') pendingContents.delete(sessionId)
+      progressed = true
     }
   } finally {
     draining = false
+    // 本轮有结论、且还有别的会话挂着：排下一轮（例如紧跟着又来了 completion）。
+    if (progressed && pendingSessions.size > 0) scheduleDrain()
   }
 }
 
-function scheduleDrain(): void {
+function scheduleDrain(delay = DRAIN_DELAY_MS): void {
   if (drainTimer !== null) return
   drainTimer = window.setTimeout(() => {
     drainTimer = null
     void drainPendingSessions()
-  }, DRAIN_DELAY_MS)
+  }, delay)
 }
 
 /**
@@ -171,10 +191,17 @@ export function useBackgroundSubAgentWakeup(): void {
       void drainPendingSessions()
     })
 
+    // 卸载时把未触发的定时器清掉（HMR / StrictMode 重挂载时由新的订阅接手）。
+    if (pendingSessions.size > 0) scheduleDrain()
+
     return () => {
       unsubscribeCompletions()
       unsubscribeChat()
       unsubscribeAgent()
+      if (drainTimer !== null) {
+        window.clearTimeout(drainTimer)
+        drainTimer = null
+      }
     }
   }, [])
 }

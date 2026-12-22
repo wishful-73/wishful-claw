@@ -76,15 +76,6 @@ export function areToolCallCardPropsEqual(prev: ToolCallCardProps, next: ToolCal
 
 // ── Output helpers ──
 
-export function outputAsString(output: ToolResultContent | undefined): string | undefined {
-  if (output === undefined) return undefined
-  if (typeof output === 'string') return output
-  const texts = output
-    .filter((b) => b.type === 'text')
-    .map((b) => (b.type === 'text' ? b.text : ''))
-  return texts.join('\n') || undefined
-}
-
 export function hasImageBlocks(output: ToolResultContent | undefined): boolean {
   return Array.isArray(output) && output.some((b) => b.type === 'image')
 }
@@ -428,11 +419,6 @@ export function bashOutputStats(outputText: string | undefined): {
 }
 
 // ── Search helpers ──
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-
 
 // Search/grep/glob/widget parsing extracted to search-utils.ts
 export {

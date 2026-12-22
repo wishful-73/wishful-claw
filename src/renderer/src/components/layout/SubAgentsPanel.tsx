@@ -1,18 +1,27 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft, Bot, Loader2, Square } from 'lucide-react'
+import { ArrowLeft, Bot, Square } from 'lucide-react'
 import { FadeIn, spring } from '@renderer/components/animate-ui/transitions'
 import { agentBridge } from '@renderer/lib/ipc/agent-bridge'
+import { formatTokens, getBillableTotalTokens } from '@renderer/lib/format-tokens'
 import { useAgentStore, type SubAgentState } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { readActiveRightPanelTabId } from '@renderer/stores/right-panel-scope'
-import { cn } from '@renderer/lib/utils'
-import { EMPTY_SESSION_MESSAGES, mergeSessionSubAgents } from './sub-agent-run-data'
+import {
+  EMPTY_SESSION_MESSAGES,
+  mergeSessionSubAgents,
+  selectVisibleSubAgents
+} from './sub-agent-run-data'
 import { SubAgentExecutionDetail } from './SubAgentExecutionDetail'
-import { getAgentIcon, getAgentIconTone } from './sub-agent-visuals'
+import {
+  resolveSubAgentStatusText,
+  resolveSubAgentSummaryText,
+  SubAgentCardView
+} from '@renderer/components/chat/sub-agent-card-view'
+import { resolveSubAgentIsError, resolveSubAgentTitle } from '@renderer/lib/agent/sub-agents/card-model'
 
 function isActiveAgent(agent: SubAgentState): boolean {
   return agent.isRunning || Boolean(agent.isQueued)
@@ -39,45 +48,7 @@ function getAgentSummary(agent: SubAgentState): string {
   return source.replace(/\s+/g, ' ').trim()
 }
 
-function formatElapsed(
-  milliseconds: number,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  const seconds = Math.max(1, Math.floor(milliseconds / 1000))
-  if (seconds < 60) {
-    return t('subAgentsPanel.durationSeconds', { defaultValue: '{{count}}s', count: seconds })
-  }
-
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) {
-    return t('subAgentsPanel.durationMinutes', { defaultValue: '{{count}}m', count: minutes })
-  }
-
-  return t('subAgentsPanel.durationHours', {
-    defaultValue: '{{count}}h',
-    count: Math.floor(minutes / 60)
-  })
-}
-
-function getStatusLabel(
-  agent: SubAgentState,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  if (agent.isQueued) return t('subAgentsPanel.queued', { defaultValue: 'Queued' })
-  if (agent.isRunning) return t('subAgentsPanel.running', { defaultValue: 'Running' })
-  if (agent.endReason === 'max_iterations') {
-    return t('subAgentsPanel.maxIterations', { defaultValue: 'Iteration limit reached' })
-  }
-  if (agent.endReason === 'aborted') {
-    return t('subAgentsPanel.aborted', { defaultValue: 'Aborted' })
-  }
-  if (agent.success === false || agent.errorMessage) {
-    return t('detailPanel.error', { defaultValue: 'Failed' })
-  }
-  return t('subAgentsPanel.completed', { defaultValue: 'Completed' })
-}
-
-function SubAgentListItem({
+function SubAgentCardItem({
   agent,
   now,
   onOpen,
@@ -88,82 +59,67 @@ function SubAgentListItem({
   onOpen: () => void
   onStop: (agent: SubAgentState) => void
 }): React.JSX.Element {
-  const { t } = useTranslation('layout')
+  const { t } = useTranslation('chat')
+  const [isExpanded, setIsExpanded] = React.useState(false)
   const displayName = agent.displayName ?? agent.name
-  const summary = getAgentSummary(agent)
-  const isFailed = agent.success === false || Boolean(agent.errorMessage)
-  const statusLabel = getStatusLabel(agent, t)
-  const isActive = isActiveAgent(agent)
-  const stopLabel = t('subAgentsPanel.stop', { defaultValue: 'Stop this SubAgent' })
+  const isQueued = Boolean(agent.isQueued)
+  const isRunning = agent.isRunning && !isQueued
+  const endReason = agent.endReason
+  const isError = resolveSubAgentIsError({
+    success: agent.success,
+    errorMessage: agent.errorMessage,
+    endReason
+  })
+  const statusText = resolveSubAgentStatusText(
+    { isQueued, isRunning, isError, reportStatus: agent.reportStatus, endReason },
+    t
+  )
+  const elapsed = (agent.completedAt ?? (agent.isRunning ? now : agent.startedAt)) - agent.startedAt
+  const iterationCount = agent.iteration ?? 0
+  const callCount = agent.toolCalls.length
+  const totalTokens = agent.usage ? formatTokens(getBillableTotalTokens(agent.usage)) : null
+  const descriptionText = agent.description?.trim() ?? ''
+  const promptText = agent.prompt?.trim() ?? ''
+  const summaryText = resolveSubAgentSummaryText({
+    isRunning,
+    callCount,
+    descriptionText,
+    promptText,
+    statusText,
+    fallbackText: getAgentSummary(agent)
+  })
+  const cardTitle = resolveSubAgentTitle({
+    descriptionText,
+    promptText,
+    displayName,
+    name: agent.name
+  })
+  const hasSteps = agent.toolCalls.length > 0
 
   return (
-    <div className="group/item relative">
-      <button
-        type="button"
-        data-subagent-card={agent.toolUseId}
-        onClick={onOpen}
-        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <span
-          className={cn(
-            'mt-0.5 flex size-5 shrink-0 items-center justify-center',
-            getAgentIconTone(displayName),
-            isFailed && 'text-destructive'
-          )}
-        >
-          {getAgentIcon(displayName)}
-        </span>
-
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground/90">
-              {displayName}
-            </span>
-            <span
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground/65',
-                isFailed && 'text-destructive/80',
-                isActive && 'transition-opacity group-hover/item:opacity-0'
-              )}
-            >
-              {agent.isRunning ? <Loader2 className="size-3 animate-spin" /> : null}
-              {isActive
-                ? statusLabel
-                : formatElapsed((agent.completedAt ?? now) - agent.startedAt, t)}
-            </span>
-          </span>
-
-          <span
-            className={cn(
-              'mt-0.5 block max-h-9 overflow-hidden break-words text-xs leading-[18px] text-muted-foreground/72',
-              isFailed && 'text-destructive/70'
-            )}
-            style={{
-              display: '-webkit-box',
-              WebkitBoxOrient: 'vertical',
-              WebkitLineClamp: 2
-            }}
-          >
-            {summary || statusLabel}
-          </span>
-        </span>
-      </button>
-
-      {isActive ? (
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            onStop(agent)
-          }}
-          className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover/item:opacity-100"
-          title={stopLabel}
-          aria-label={stopLabel}
-        >
-          <Square className="size-3 fill-current" />
-        </button>
-      ) : null}
-    </div>
+    <SubAgentCardView
+      dataSubagentCard={agent.toolUseId}
+      displayName={displayName}
+      title={cardTitle}
+      summaryText={summaryText}
+      statusText={statusText}
+      elapsed={elapsed}
+      iterationCount={iterationCount}
+      callCount={callCount}
+      totalTokens={totalTokens}
+      isRunning={isRunning}
+      isQueued={isQueued}
+      isError={isError}
+      isBackground={Boolean(agent.isBackground)}
+      toolCalls={agent.toolCalls}
+      hasSteps={hasSteps}
+      isExpanded={isExpanded}
+      onToggleExpanded={() => setIsExpanded((value) => !value)}
+      onStop={() => onStop(agent)}
+      onOpenDetail={onOpen}
+      activationMode="open-detail"
+      showOpenDetailEntry={false}
+    />
   )
 }
 
@@ -184,7 +140,7 @@ function SubAgentList({
     return (
       <div className="space-y-0.5">
         {agents.map((agent) => (
-          <SubAgentListItem
+          <SubAgentCardItem
             key={agent.toolUseId}
             agent={agent}
             now={now}
@@ -209,7 +165,7 @@ function SubAgentList({
             exit={{ opacity: 0 }}
             transition={{ ...spring.stiff, opacity: { duration: 0.15 } }}
           >
-            <SubAgentListItem
+            <SubAgentCardItem
               agent={agent}
               now={now}
               onOpen={() => onOpen(agent)}
@@ -265,13 +221,8 @@ export function SubAgentsPanel({
       subAgentHistory
     })
 
-    return agents.sort((left, right) => {
-      const activeDelta = Number(isActiveAgent(right)) - Number(isActiveAgent(left))
-      if (activeDelta !== 0) return activeDelta
-      const leftTime = left.completedAt ?? left.startedAt
-      const rightTime = right.completedAt ?? right.startedAt
-      return rightTime - leftTime
-    })
+    // T-686：活跃/排队全保留 + 已完成只留最近 3 条（数据层收敛，不再全量喂给列表）。
+    return selectVisibleSubAgents(agents, 3)
   }, [activeSessionId, activeSubAgents, completedSubAgents, sessionMessages, subAgentHistory])
 
   const selectedAgent = React.useMemo(
@@ -296,11 +247,13 @@ export function SubAgentsPanel({
 
   const openAgent = React.useCallback(
     (agent: SubAgentState) => {
-      // Use task description as tab title (same as SubAgentCard)
-      const title = agent.description?.trim()
-        || agent.prompt?.trim().split('\\n')[0]?.slice(0, 50)
-        || agent.displayName
-        || agent.name
+      // 与聊天窗同源（card-model.ts）：描述 → prompt 首行 → displayName → name
+      const title = resolveSubAgentTitle({
+        descriptionText: agent.description,
+        promptText: agent.prompt,
+        displayName: agent.displayName,
+        name: agent.name
+      })
       openSubAgentExecutionDetail(
         agent.toolUseId,
         null,
@@ -442,8 +395,7 @@ export function SubAgentsPanel({
         {completedAgents.length > 0 ? (
           <section className="mt-6">
             <div className="mb-2 px-1 text-xs font-medium text-muted-foreground/65">
-              {t('subAgentsPanel.completedGroup', { defaultValue: 'Completed' })} ·{' '}
-              {completedAgents.length}
+              {t('subAgentsPanel.completedGroup', { defaultValue: 'Completed' })}
             </div>
             <SubAgentList
               agents={completedAgents}

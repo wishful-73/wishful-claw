@@ -19,9 +19,12 @@
     "cancel": "Cancel",
     "modify": "Modify",
     "add": "Add shortcut",
+    "preview": "Preview",
     "hint": "Enable a feature before configuring or using its shortcuts. Click \"Modify\" and press the desired key combination; press ESC to cancel. Changes take effect immediately.",
     "blockedTitle": "These won't work on this machine",
     "blockedBody": "Windows keeps these for itself (Alt+Space opens the window menu), and we can't take them over here — try another combination.",
+    "notRegisteredTitle": "This shortcut didn't take effect",
+    "notRegisteredBody": "Another app or the system is probably using this combination — try a different one.",
     "clipboardIntroTitle": "About Clipboard Enhancer",
     "clipboardIntro": {
       "p1": "Clipboard Enhancer is a ditto-style clipboard history manager. It automatically captures every text you copy, building a searchable history that survives reboots.",
@@ -80,8 +83,7 @@
       "general": "General",
       "aiService": "AI Service",
       "about": "System",
-      "extensions": "Plugins",
-      "channels": "Channels"
+      "extensions": "Extensions"
     },
     "persona": {
       "label": "Persona",
@@ -105,7 +107,7 @@
       "label": "Plugins"
     },
     "extensions": {
-      "label": "Extensions"
+      "label": "Custom Extensions"
     },
     "channel": {
       "label": "Channels",
@@ -162,6 +164,20 @@
           "label": "Warm Dawn",
           "desc": "A warm copper-orange palette with more temperature in light mode and a grounded dark mode."
         }
+      }
+    },
+    "accent": {
+      "label": "Accent Color",
+      "desc": "Pick primary, focus ring, and chart accents independently without changing backgrounds, borders, or text.",
+      "seeds": {
+        "neutral": "Neutral",
+        "violet": "Violet",
+        "blue": "Lake Blue",
+        "green": "Emerald",
+        "amber": "Amber",
+        "orange": "Orange",
+        "coral": "Coral",
+        "rose": "Rose"
       }
     },
     "appearance": {
@@ -226,6 +242,20 @@
         "sample": "Hi, this is the WishfulClaw voice preview, for tuning voice, speed, and pitch."
       }
     },
+    "group": {
+      "data": {
+        "label": "Data management",
+        "desc": "Data and session-log preferences"
+      },
+      "display": {
+        "label": "Display",
+        "desc": "Session and work-step display preferences"
+      },
+      "notifications": {
+        "label": "Notifications",
+        "desc": "Notification preferences contributed by installed plugins"
+      }
+    },
     "language": {
       "label": "Language",
       "desc": "Interface display language"
@@ -285,13 +315,19 @@
       "label": "Launch at Startup",
       "desc": "Automatically start WishfulClaw when you log in to your computer",
       "enabled": "Enabled",
-      "disabled": "Disabled"
+      "disabled": "Disabled",
+      "devUnavailable": "Not available in the dev build (it would launch the debug build: extra console window + blank page). Set this in the installed release."
     },
     "requestMaxRetries": "Provider Max Retries",
-    "requestMaxRetriesDesc": "Automatic retries on rate limits (429) and server errors (5xx). Set 0 to retry indefinitely; retries beyond 10 wait 1 minute each.",
+    "requestMaxRetriesDesc": "Automatic retries when a request fails with a retryable HTTP status. Set 0 to retry indefinitely; retries beyond 10 wait 1 minute each.",
     "requestMaxRetriesNoLimit": "Unlimited",
     "requestMaxRetriesCount": "{{count}} attempts",
-    "requestMaxRetriesHint": "Default: 10 attempts. Applies to all providers."
+    "requestMaxRetriesHint": "Default: 10 attempts. Applies to all providers.",
+    "requestRetryableStatusCodes": "Retryable HTTP Status Codes",
+    "requestRetryableStatusCodesFixedLabel": "500-599 always retried",
+    "requestRetryableStatusCodesDesc": "500 and above are always retried (no configuration needed). Add extra status codes below 500 here, separated by commas and supporting ranges (e.g. 429, 408-430). Leave empty to add none.",
+    "requestRetryableStatusCodesPlaceholder": "e.g. 429 (empty = add none)",
+    "requestRetryableStatusCodesInvalid": "Invalid format: use integers or ranges from 100 to 499, separated by commas, e.g. 429"
   },
   "provider": {
     "list": {
@@ -1384,13 +1420,6 @@
       "cancelled": "Cancelled",
       "error": "Install failed"
     },
-    "terminalBackend": {
-      "title": "Terminal backend",
-      "desc": "Who owns the dock terminal and the agent's terminal commands. Both implementations ship together: switching back changes nothing else.",
-      "worker": "C# (ConPTY)",
-      "sidecar": "Node (node-pty, legacy)",
-      "hint": "Takes effect after restarting the app. If one backend misbehaves, switch to the other instead of reinstalling."
-    },
     "node": {
       "title": "Node runtime",
       "desc": "Node used by the plugin market and channels. It lives in the data folder, never in the system environment; the installer no longer bundles it (saves 87 MB).",
@@ -1512,6 +1541,18 @@
       "desc": "Keep only the most recent turns in memory for resident sessions, bounding front-end memory during long runs",
       "label": "Turns kept in memory",
       "hint": "A turn = one user message plus its reply. Older messages stay in the database and can be pulled back via “Load older”. Takes effect on the next message send."
+    },
+    "chatView": {
+      "title": "Chat View",
+      "desc": "Bottom breathing room while streaming and the process box height in minimal density; appearance only, scroll follow is unchanged",
+      "bottomReserve": {
+        "label": "Bottom reserve (px)",
+        "hint": "Blank space kept below the content while streaming; 0 = pinned to the very bottom. Resets to 0 when the run ends."
+      },
+      "processBlockCap": {
+        "label": "Minimal process box cap (vh)",
+        "hint": "Max height of the in-progress process box in minimal density; scrolls inside the box. Scales with the window, floor 150px."
+      }
     }
   },
   "updater": {
@@ -1567,6 +1608,7 @@
     "retries": "Retries",
     "compression": "Compression",
     "residentTurns": "Memory Window",
+    "chatView": "Chat View",
     "toolExecution": "Tool Execution",
     "developer": "Developer",
     "startup": "Startup",
@@ -1578,7 +1620,8 @@
     "webSearchIntents": "Intent routing",
     "webSearchCustom": "Custom engines",
     "node": "Node runtime",
-    "pwsh": "PowerShell 7"
+    "pwsh": "PowerShell 7",
+    "git": "Git"
   },
   "memoryPage": {
     "title": "Memory",

@@ -105,6 +105,8 @@ export interface ClientPluginSyncResult {
 export interface ClientPluginLoader {
   /** 按清单算差集并落地。可反复调用。 */
   sync(candidates: ClientPluginCandidate[]): Promise<ClientPluginSyncResult>
+  /** T-694：产物重建后单条重载（先卸旧实例、清失败记忆，再装一次；不碰其它插件）。 */
+  reload(extensionId: string, name?: string): Promise<void>
   /** 已装上的 id。 */
   loadedIds(): string[]
   /** 让某个 id 可以重新尝试（重装插件后用它，否则失败记忆会挡住）。 */
@@ -313,15 +315,49 @@ export function createClientPluginLoader(options: ClientPluginLoaderOptions): Cl
     return result
   }
 
+  /** 统一排队入口：`sync` 与 `reload` 共用一条链，避免争同一个座位。 */
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(task)
+    queue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
+  }
+
+  /**
+   * T-694：单条重载（上游 `rebuilt` 帧的消费）。
+   *
+   * 不能指望 `sync` 处理：不变式 1「同 id 只装一次」会直接跳过 —— 那正是为反复同步写的。
+   * 也不能全量重来：其它插件会闪。所以只卸这一条（含其兄弟半与共享导出登记）再装一次；
+   * 失败记忆同时清掉，重装后的新产物应该有干净的一次机会。
+   */
+  const reloadOnce = async (extensionId: string, name?: string): Promise<void> => {
+    disposeOne(extensionId)
+    failed.delete(extensionId)
+    installing.add(extensionId)
+    try {
+      const outcome = await installOne({ id: extensionId, enabled: true, name })
+      if (outcome === 'loaded' || outcome === 'skipped') return
+      failed.set(extensionId, outcome.reason)
+      options.onFailure?.({ extensionId, reason: outcome.reason })
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      failed.set(extensionId, reason)
+      options.onFailure?.({ extensionId, reason })
+    } finally {
+      installing.delete(extensionId)
+    }
+  }
+
   return {
     sync(candidates) {
       // 排队：前一趟没跑完就进来，看到的是半成品表，会把同一个插件再装一遍。
-      const run = queue.then(() => syncOnce(candidates))
-      queue = run.then(
-        () => undefined,
-        () => undefined
-      )
-      return run
+      return enqueue(() => syncOnce(candidates))
+    },
+
+    reload(extensionId, name) {
+      return enqueue(() => reloadOnce(extensionId, name))
     },
 
     loadedIds() {

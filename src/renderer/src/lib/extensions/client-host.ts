@@ -146,11 +146,14 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
    * 否则它会一直留在全局源表里，下一个插件注册同名源就会被「已存在」挡住。
    */
   const inputTriggerDisposers: Array<() => void> = []
+  /** T-626-72：uiConversation.events 注册回收账（插件不包 effect，卸载时由宿主替它撤）。 */
+  const uiConversationDisposers: Array<() => void> = []
 
   const fail = (reason: string): ClientPluginLoadOutcome => {
     // 失败路径也收：求值阶段可能已经通过 styles 座位注过 CSS、盖过主题层，也可能已经占过座。
     for (const dispose of [...ownDisposers, ...themeDisposers, ...timerDisposers]) dispose()
     for (const dispose of inputTriggerDisposers.splice(0)) dispose()
+    for (const dispose of uiConversationDisposers.splice(0)) dispose()
     for (const dispose of bundleDisposers.splice(0)) dispose()
     input.styles.disposeAll(pluginId)
     disposePluginSlots(pluginId, slots)
@@ -316,9 +319,66 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
     return wrappedInputTriggers
   }
 
+  /**
+   * T-626-72：`uiConversation` 按插件包一层，只包 `events.register`。
+   *
+   * 插件（dsh-cheso-design）直接调 `ctx.uiConversation.events.register(definition)`，
+   * 没有 `ctx.effect`。注册进的是全局单例，所以卸载时只能由这里记账代撤。
+   * 其余成员继续走原桩的「调用就抛人话」；包成 Proxy 保证 `DSH_STUB_MARK` 与
+   * 其他探针原样透传，也不被门面误判成 Cordis Context。
+   */
+  let wrappedUiConversation: Record<string, unknown> | undefined
+  const uiConversationFace = (): Record<string, unknown> | undefined => {
+    if (wrappedUiConversation !== undefined) return wrappedUiConversation
+    const raw = liveServices()['uiConversation']
+    if (raw === null || raw === undefined || typeof raw !== 'object') return undefined
+    const rawEvents = (raw as Record<string, unknown>).events
+    if (rawEvents === null || rawEvents === undefined || typeof rawEvents !== 'object') {
+      wrappedUiConversation = raw as Record<string, unknown>
+      return wrappedUiConversation
+    }
+    const eventsTarget = rawEvents as Record<string, unknown>
+    const eventsFace = new Proxy(eventsTarget, {
+      get(target, property) {
+        if (property === 'register') {
+          return (definition: unknown): (() => void) => {
+            const register = Reflect.get(target, 'register', target)
+            if (typeof register !== 'function') {
+              throw new Error('uiConversation.events.register 不可用')
+            }
+            const dispose = (register as (d: unknown) => unknown).call(target, definition)
+            if (typeof dispose === 'function') uiConversationDisposers.push(dispose as () => void)
+            return typeof dispose === 'function' ? (dispose as () => void) : (): void => undefined
+          }
+        }
+        const value = Reflect.get(target, property, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
+    wrappedUiConversation = new Proxy(raw as Record<string, unknown>, {
+      get(target, property) {
+        if (property === 'events') return eventsFace
+        return Reflect.get(target, property, target)
+      }
+    })
+    return wrappedUiConversation
+  }
+
   const resolveHostService = (name: string): unknown => {
     // `slots` 只走座位（不带服务面）；`theme` 两者都有，T-430 起照服务表查。
     if (name === 'slots') return undefined
+    if (name === 'uiConversation' || name.startsWith('uiConversation.')) {
+      const face = uiConversationFace()
+      if (face === undefined) return undefined
+      if (name === 'uiConversation') return face
+      let current: unknown = face
+      for (const part of name.slice('uiConversation.'.length).split('.')) {
+        if (current === null || current === undefined) return undefined
+        if (typeof current !== 'object' && typeof current !== 'function') return undefined
+        current = (current as Record<string, unknown>)[part]
+      }
+      return current
+    }
     if (name === 'inputTriggers' || name.startsWith('inputTriggers.')) {
       const face = inputTriggersFace()
       if (face === undefined) return undefined
@@ -414,6 +474,8 @@ export async function loadClientPlugin(input: ClientPluginLoadInput): Promise<Cl
       ownDisposers.length = 0
       // T-395：插件忘调 registerSource 的 disposer 也不留账 —— 全局源表按插件撤回。
       for (const dispose of inputTriggerDisposers.splice(0)) dispose()
+      // T-626-72：events.register 的 disposer 同理。
+      for (const dispose of uiConversationDisposers.splice(0)) dispose()
       for (const dispose of bundleDisposers.splice(0)) dispose()
       themeDisposers.length = 0
       // T-435：插件忘保存 `provide` 的 disposer 也不留账 —— 服务表按插件整张撤。

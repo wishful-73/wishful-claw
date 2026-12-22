@@ -302,10 +302,11 @@ internal static partial class AgentLoop
     /// </summary>
     internal static void InjectTransientPrefix(List<AgentRuntimeChatMessage> conversation, AgentRuntimeRunState state)
     {
-        // Find the last user message (the current turn's input)
+        // Find the last real user message (the current turn's input). T-708：回执
+        // （后台子 agent / 终端任务）与压缩摘要都不是用户发的话，不往它们尾部挂瞬态块。
         for (var i = conversation.Count - 1; i >= 0; i--)
         {
-            if (conversation[i].Role == "user" && conversation[i].ToolResults.Count == 0)
+            if (ContextCompression.IsRealUserTurn(conversation[i]))
             {
                 var msg = conversation[i];
                 

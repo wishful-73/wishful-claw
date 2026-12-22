@@ -18,6 +18,16 @@ import {
   type ProviderPayloadSettings
 } from '../../src/renderer/src/lib/agent/provider-payload'
 import { getDefaultApiUserAgent } from '../../src/renderer/src/lib/api/api-user-agent'
+import {
+  formatEditableRetryableStatusCodes,
+  parseEditableRetryableStatusCodesText
+} from '../../src/renderer/src/lib/retryable-status-codes'
+import {
+  DEFAULT_REQUEST_RETRYABLE_STATUS_CODES,
+  FIXED_REQUEST_RETRYABLE_STATUS_CODES,
+  normalizeRequestRetryableStatusCodes,
+  withFixedRequestRetryableStatusCodes
+} from '../../src/renderer/src/stores/settings-store-types'
 import { openaiPreset } from '../../src/renderer/src/stores/providers/openai'
 import type { AIModelConfig, AIProvider } from '../../src/shared/types/provider'
 
@@ -47,6 +57,7 @@ function makeSettings(overrides: Record<string, unknown> = {}): ProviderPayloadS
     reasoningEffortByModel: {},
     apiRequestTimeoutSeconds: 100,
     requestMaxRetries: 10,
+    requestRetryableStatusCodes: [429, 500, 502],
     ...overrides
   } as unknown as ProviderPayloadSettings
 }
@@ -305,7 +316,7 @@ const WORKER_READ_KEYS = [
   const sendSites = [
     'src/renderer/src/hooks/use-chat-actions.ts',
     'src/renderer/src/hooks/use-channel-auto-reply.ts',
-    'src/renderer/src/hooks/use-background-subagent-wakeup.ts',
+    'src/renderer/src/hooks/session-wake.ts',
     'src/renderer/src/components/goal/goal-session-views.tsx',
     'src/renderer/src/lib/tools/project-send-message.ts',
     'src/renderer/src/lib/agent/provider-auto-fallback.ts'
@@ -316,6 +327,23 @@ const WORKER_READ_KEYS = [
     check(
       source.includes('buildProviderPayload('),
       `${relative} builds the agent/run payload through the shared builder`
+    )
+    check(
+      !source.includes('apiKey:'),
+      `${relative} does not hand-write a provider payload literal`
+    )
+  }
+
+  // Wake hooks delegate to the shared `prepareSessionWake` (T-656) instead of building
+  // their own payload; the builder check jumps one hop to `session-wake.ts` above.
+  for (const relative of [
+    'src/renderer/src/hooks/use-background-subagent-wakeup.ts',
+    'src/renderer/src/hooks/use-terminal-task-wakeup.ts'
+  ]) {
+    const source = fs.readFileSync(path.join(repoRoot, relative), 'utf8')
+    check(
+      source.includes('prepareSessionWake('),
+      `${relative} wakes the session through the shared wake helper`
     )
     check(
       !source.includes('apiKey:'),
@@ -380,6 +408,66 @@ const WORKER_READ_KEYS = [
   eq(warnings.length, 0, 'contextLength 齐全时不产生噪音告警')
 
   console.warn = (): void => {}
+}
+
+// ── T-674: retryable HTTP status codes reach the provider payload ─────────────
+{
+  const codes = [429, 500, 502]
+  const payload = buildProviderPayload(
+    makeProvider({ models: [makeModel()] }),
+    'model-1',
+    makeSettings({ requestRetryableStatusCodes: codes })
+  )
+  eq(payload.requestRetryableStatusCodes, codes, 'retryable HTTP status codes are passed through')
+
+  // 空数组原样透传（不能被当成假值丢掉）。
+  const empty = buildProviderPayload(
+    makeProvider({ models: [makeModel()] }),
+    'model-1',
+    makeSettings({ requestRetryableStatusCodes: [] })
+  )
+  eq(empty.requestRetryableStatusCodes, [], 'an empty retryable status list is forwarded as []')
+
+  const absent = buildProviderPayload(
+    makeProvider({ models: [makeModel()] }),
+    'model-1',
+    makeSettings({ requestRetryableStatusCodes: undefined })
+  )
+  eq(absent.requestRetryableStatusCodes, undefined, 'a missing retryable status list stays undefined')
+}
+
+// ── T-674: 5xx 固定保留 + 额外码（100-499）normalize / text ⇄ list ───────────
+{
+  const defaults = [...DEFAULT_REQUEST_RETRYABLE_STATUS_CODES]
+  const fixed = [...FIXED_REQUEST_RETRYABLE_STATUS_CODES]
+  eq(defaults.length, 101, 'default retryable list is 429 + 500-599 (101 codes)')
+  eq(fixed.length, 100, 'fixed 5xx range is exactly 500-599 (100 codes)')
+  eq(normalizeRequestRetryableStatusCodes(undefined), defaults, 'missing value falls back to default')
+  eq(normalizeRequestRetryableStatusCodes([503, 429, 429, 500]), defaults, 'array is normalized to fixed 5xx + extras')
+  eq(normalizeRequestRetryableStatusCodes([408, 429]), withFixedRequestRetryableStatusCodes([408, 429]), 'extra codes are deduped and sorted before merging fixed 5xx')
+  eq(normalizeRequestRetryableStatusCodes([]), fixed, 'empty array still keeps fixed 500-599')
+  eq(
+    normalizeRequestRetryableStatusCodes([99, 600, '429', 429.5]),
+    defaults,
+    'non-empty all-invalid array falls back to default (same as worker)'
+  )
+  eq(normalizeRequestRetryableStatusCodes([99, 429]), defaults, 'mixed invalid + valid keeps valid + fixed 5xx')
+  eq(withFixedRequestRetryableStatusCodes([429]), defaults, 'merging extra codes adds fixed 5xx')
+  eq(withFixedRequestRetryableStatusCodes([]), fixed, 'no extra codes keeps fixed 5xx')
+  eq(
+    formatEditableRetryableStatusCodes([429, 500, 501, 502, 599]),
+    '429',
+    'editable format hides fixed 5xx codes'
+  )
+  eq(formatEditableRetryableStatusCodes([408, 409, 410, 429, 430]), '408-410,429-430', 'editable format compresses runs')
+  eq(formatEditableRetryableStatusCodes([]), '', 'empty extra list formats to empty text')
+  eq(parseEditableRetryableStatusCodesText('429,408-409'), [408, 409, 429], 'text parses extra codes')
+  eq(parseEditableRetryableStatusCodesText(''), [], 'empty text parses to no extra codes')
+  eq(parseEditableRetryableStatusCodesText('429， 408 - 409'), [408, 409, 429], 'Chinese comma and spaces are tolerated')
+  eq(parseEditableRetryableStatusCodesText('429,abc'), null, 'an invalid segment rejects the whole input')
+  eq(parseEditableRetryableStatusCodesText('409-408'), null, 'a reversed range is rejected')
+  eq(parseEditableRetryableStatusCodesText('500'), null, 'a fixed 5xx code is rejected in the editable input')
+  eq(parseEditableRetryableStatusCodesText('99'), null, 'out-of-range code is rejected')
 }
 
 console.log(`provider payload checks passed: ${checks}`)

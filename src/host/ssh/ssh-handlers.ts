@@ -12,7 +12,7 @@ import {
 } from './repository'
 import { execSshCommand, type SshExecResult } from './ssh-exec'
 import { testSshConnection } from './ssh-test'
-import { closeConnection, closeAllSshConnections } from './connection-pool'
+import { closeConnection } from './connection-pool'
 import { errorMessage } from './auth'
 import { logInfo } from '../lib/logger'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
@@ -328,8 +328,4 @@ export function registerSshHandlers(): Record<string, (params: unknown) => Promi
   })
 
   return handlers
-}
-
-export function cleanupSshHandlers(): void {
-  closeAllSshConnections()
 }

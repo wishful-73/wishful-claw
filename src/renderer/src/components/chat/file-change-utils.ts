@@ -245,7 +245,7 @@ export function actionableSourceChanges(change: AggregatedFileChange): AgentRunF
 export type DiffLine = DiffViewerLine
 export type DiffChunk = DiffViewerChunk
 
-function computeLargeDiff(a: string[], b: string[]): DiffLine[] {
+export function computeLargeDiff(a: string[], b: string[]): DiffLine[] {
   const result: DiffLine[] = []
   const m = a.length
   const n = b.length

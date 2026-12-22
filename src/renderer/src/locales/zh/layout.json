@@ -97,6 +97,7 @@
     "toggleSidebar": "切换侧边栏",
     "toggleRightPanel": "切换右侧面板",
     "togglePanel": "切换面板",
+    "back": "返回",
     "about": "关于",
     "clarifyAutoAcceptShort": "推荐答",
     "clarifyAutoAcceptOn": "澄清模式已开启自动接受推荐项 — 遇到 AskUserQuestion 会自动选择并提交推荐答案",
@@ -198,6 +199,7 @@
     "sessionDuplicated": "会话已复制",
     "projectDeleted": "项目已删除",
     "projectCreated": "项目已创建",
+    "projectCreateFailed": "项目创建失败",
     "folderUpdated": "工作文件夹已更新",
     "folderUpdateFailed": "选择文件夹失败",
     "selectFolderLater": "右键菜单可选择工作文件夹",
@@ -266,7 +268,7 @@
     "newTask": "新建任务",
     "formComingSoon": "任务创建表单将在下一步提供，当前可通过对话让 Agent 创建",
     "loading": "加载中…",
-    "empty": "暂无定时任务。可在对话中让 Agent 创建（CronAdd）。",
+    "empty": "暂无定时任务。可在对话中让 Agent 创建。",
     "noMatch": "当前筛选条件下没有任务",
     "filter": {
       "all": "全部",
@@ -439,7 +441,9 @@
     "viewSessionSummary": "查看会话摘要",
     "viewContextProgress": "查看上下文与进度",
     "widenChat": "加宽聊天区域",
-    "standardChatWidth": "恢复标准宽度"
+    "standardChatWidth": "恢复标准宽度",
+    "showTerminal": "显示终端",
+    "hideTerminal": "隐藏终端"
   },
   "input": {
     "compressingContext": "正在压缩上下文...",

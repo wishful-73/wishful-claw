@@ -5,7 +5,8 @@
 // （摘要卡把真实消息挤出窗口）恰恰只能在「切片结果」上验证 —— 只测 isRealUserTurn
 // 等于只测了一半。
 //
-// 口径与 worker 侧 DbMessageToolsQueries.cs 的 RealUserTurnPredicate 必须一致。
+// 口径与 worker 侧 DbMessageToolsQueries.cs 的 TurnWindowUserPredicate 必须一致
+// （轮次口径 = RealUserTurnPredicate + 排除 T-681 执行中插入回显）。
 
 import { isRealUserTurn } from './context-compression-display'
 
@@ -13,7 +14,9 @@ import { isRealUserTurn } from './context-compression-display'
 export interface TurnCountableMessage {
   role: string
   content?: unknown
-  meta?: { compactSummary?: unknown } | null
+  /** ChatMessage 形态的正文（内存窗口里的历史消息没有 content）。 */
+  text?: unknown
+  meta?: { compactSummary?: unknown; insertedIntoRun?: unknown; messageKind?: unknown } | null
 }
 
 /**

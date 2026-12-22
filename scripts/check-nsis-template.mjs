@@ -1,5 +1,5 @@
 /*
- * NSIS 模板门禁（T-301 / T-310 / T-313 / T-547）。
+ * NSIS 模板门禁（T-301 / T-310 / T-313 / T-547 / T-676）。
  *
  * ## 为什么要有这个
  *
@@ -27,6 +27,9 @@
  * 4. **渲染清单同源**（T-547）：把模板渲染一遍，逐项核对 File / CreateDirectory / Delete /
  *    RMDir 与 `bundle.resources` 是否对得上。手抄清单会与配置脱节 —— 新加的资源
  *    装不进去、卸载时又留在盘上，两种都只在用户机器上暴露。
+ * 5. **渲染产物不许留模板变量**（T-676）：`CreateDirectory "$INSTDIR{{this}}"` 这种
+ *    畸形路径一律硬失败。哪怕工作目录里那份是 `--nsis-only` 自己渲染的，也不能跳过。
+ *    2.0.17 / 2.0.18 的「装完双击没反应」就是这么漏出去的。
  *
  * ## 官方模板 / resources 不存在时
  *
@@ -174,7 +177,7 @@ function extractLists(text) {
       continue
     }
     // 模板变量没渲染的畸形目录：`CreateDirectory "$INSTDIR{{this}}"`（反斜杠被
-    // Handlebars 当作转义吃掉）。正则要求 `$INSTDIR\` 后面有反斜杠，这种行**配不上**,
+    // Handlebars 当作转义吃掉）。正则要求 `$INSTDIR\` 后面有反斜杠，这种行**配不上**，
     // 于是被静默忽略 —— 而 createDirs 是拿自己的渲染结果比的，拿自己比自己永远是绿的。
     // 2.0.17 / 2.0.18 的「装了起不来」就是这么漏出去的。
     if (/^\s*CreateDirectory\s+"\$INSTDIR[^"]*\{\{/.test(line)) {
@@ -310,9 +313,9 @@ function checkTauriRenderParity() {
   const officialText = readFileSync(OFFICIAL, 'utf8')
   const official = extractLists(officialText)
 
-  // ── 不管产物是谁渲染的，「有未渲染变量」一律硬失败（2026-12-08 加）──
+  // ── 不管产物是谁渲染的，「有未渲染变量」一律硬失败（T-676）──
   //
-  // 这条必须放在「跳过跨实现对账」之前。自 2026-12-08 起 --bundle 也用本仓
+  // 这条必须放在「跳过跨实现对账」之前。自 T-676 起 --bundle 也用本仓
   // 渲染器重打，所以工作目录里通常带 RENDER_MARKER、下面两条跳过都会命中 ——
   // 检查不能跟着一起被跳过去，这正是 2.0.17 / 2.0.18 漏出去的那个坑。
   //
@@ -327,7 +330,7 @@ function checkTauriRenderParity() {
     }
     console.error(
       '\n后果：资源被装进 $INSTDIR{{this}}\\ 这种畸形目录，安装根目录下只剩 exe，\n' +
-        '  用户双击后毫无反应（2.0.17 / 2.0.18 就是这个）。\n' +
+        '  用户双击后毫无反应。\n' +
         '  成因：tauri-cli 用真 Handlebars，把 \\{{this}} 当成「转义一个 mustache」，\n' +
         '  反斜杠被吃掉、变量留成字面量；本仓渲染器不认这个转义。\n' +
         '  处理：确认 build-tauri.mjs 的「步骤 4b」还在（--bundle 后重打安装器）。'

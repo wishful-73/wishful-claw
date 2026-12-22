@@ -1,3 +1,4 @@
+// 超标待拆分（2026-12-14，行数以实际为准）：按原来的分组边界拆成几个子面板——超时与重试、并行度、驻留与聊天观感、工具执行——每个子面板一个 `runtime-*.tsx`，本文件只留 `SettingsSection` 骨架与顺序。暂不拆是因为 T-648 只往里加了两行 `SettingRow`，为它动拆分会把观感项的 diff 淹在搬文件里。
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
@@ -11,8 +12,16 @@ import {
   clampMaxResidentTurns,
   MIN_MAX_RESIDENT_TURNS,
   MAX_MAX_RESIDENT_TURNS,
+  // T-648：聊天窗两项观感数值
+  clampChatBottomReservePx,
+  clampChatProcessBlockMaxVh,
+  MIN_CHAT_BOTTOM_RESERVE_PX,
+  MAX_CHAT_BOTTOM_RESERVE_PX,
+  MIN_CHAT_PROCESS_BLOCK_MAX_VH,
+  MAX_CHAT_PROCESS_BLOCK_MAX_VH,
   globalContextCapStageIndex,
-  GLOBAL_CONTEXT_CAP_STAGES
+  GLOBAL_CONTEXT_CAP_STAGES,
+  withFixedRequestRetryableStatusCodes
 } from '@renderer/stores/settings-store'
 import { formatTokens } from '@renderer/lib/format-tokens'
 import { Input } from '@renderer/components/ui/input'
@@ -23,7 +32,10 @@ import { ProjectsParentDirectorySection } from './ProjectsParentDirectorySection
 import { RuntimeNodeSection } from './runtime-node-section'
 import { RuntimePwshSection } from './runtime-pwsh-section'
 import { RuntimeGitSection } from './runtime-git-section'
-import { TerminalBackendSection } from './terminal-backend-section'
+import {
+  formatEditableRetryableStatusCodes,
+  parseEditableRetryableStatusCodesText
+} from '@renderer/lib/retryable-status-codes'
 
 function RuntimePanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -31,6 +43,50 @@ function RuntimePanel(): React.JSX.Element {
 
   // -- Launch at Login --
   const [launchAtLoginChecked, setLaunchAtLoginChecked] = useState(false)
+  // T-640：dev 壳是 debug 构建（console 子系统 ⇒ 开机多一个黑窗；cfg(dev) ⇒ 连 devUrl，
+  // 没 vite server 就白屏）。壳侧已经拒写自启项，这里把开关置灰并说清楚原因，
+  // 不让用户以为「点了没反应」。
+  const [launchAtLoginReadOnly, setLaunchAtLoginReadOnly] = useState(false)
+
+  // T-674：额外可重试 HTTP 状态码草稿（500-599 固定只读；失焦/回车才提交，非法输入不落盘）
+  const retryableStatusCodesText = formatEditableRetryableStatusCodes(
+    settings.requestRetryableStatusCodes
+  )
+  const [retryableStatusCodesDraft, setRetryableStatusCodesDraft] = useState(
+    retryableStatusCodesText
+  )
+  const [retryableStatusCodesInvalid, setRetryableStatusCodesInvalid] = useState(false)
+  useEffect(() => {
+    setRetryableStatusCodesDraft(retryableStatusCodesText)
+    setRetryableStatusCodesInvalid(false)
+  }, [retryableStatusCodesText])
+
+  const commitRetryableStatusCodes = (): void => {
+    const parsed = parseEditableRetryableStatusCodesText(retryableStatusCodesDraft)
+    if (parsed === null) {
+      setRetryableStatusCodesInvalid(true)
+      return
+    }
+    setRetryableStatusCodesInvalid(false)
+    const nextCodes = withFixedRequestRetryableStatusCodes(parsed)
+    const canonical = formatEditableRetryableStatusCodes(nextCodes)
+    setRetryableStatusCodesDraft(canonical)
+    const current = settings.requestRetryableStatusCodes
+    if (
+      nextCodes.length !== current.length ||
+      nextCodes.some((code, index) => code !== current[index])
+    ) {
+      settings.updateSettings({ requestRetryableStatusCodes: nextCodes })
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    void window.api.invoke<boolean>('app:is-development', null).then((isDev) => {
+      if (!cancelled) setLaunchAtLoginReadOnly(isDev === true)
+    })
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -81,14 +137,17 @@ function RuntimePanel(): React.JSX.Element {
         actions={
           <Switch
             checked={launchAtLoginChecked}
+            disabled={launchAtLoginReadOnly}
             onCheckedChange={handleLaunchAtLoginChange}
           />
         }
       >
         <SettingHint>
-          {launchAtLoginChecked
-            ? t('general.launchAtLogin.enabled')
-            : t('general.launchAtLogin.disabled')}
+          {launchAtLoginReadOnly
+            ? t('general.launchAtLogin.devUnavailable')
+            : launchAtLoginChecked
+              ? t('general.launchAtLogin.enabled')
+              : t('general.launchAtLogin.disabled')}
         </SettingHint>
       </SettingsSection>
 
@@ -275,6 +334,38 @@ function RuntimePanel(): React.JSX.Element {
             </button>
           ))}
         </div>
+        <SettingRow
+          label={t('general.requestRetryableStatusCodes')}
+          description={t('general.requestRetryableStatusCodesDesc')}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex h-9 items-center rounded-md border border-border/60 bg-muted/40 px-3 text-xs text-muted-foreground">
+              {t('general.requestRetryableStatusCodesFixedLabel')}
+            </span>
+            <Input
+              value={retryableStatusCodesDraft}
+              onChange={(event) => {
+                setRetryableStatusCodesDraft(event.target.value)
+                if (retryableStatusCodesInvalid) setRetryableStatusCodesInvalid(false)
+              }}
+              onBlur={commitRetryableStatusCodes}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.currentTarget.blur()
+                }
+              }}
+              placeholder={t('general.requestRetryableStatusCodesPlaceholder')}
+              className="w-[18rem] text-xs"
+              spellCheck={false}
+              aria-invalid={retryableStatusCodesInvalid || undefined}
+            />
+          </div>
+          {retryableStatusCodesInvalid ? (
+            <p className="text-xs text-destructive">
+              {t('general.requestRetryableStatusCodesInvalid')}
+            </p>
+          ) : null}
+        </SettingRow>
         <SettingHint>{t('general.requestMaxRetriesHint')}</SettingHint>
       </SettingsSection>
 
@@ -402,6 +493,68 @@ function RuntimePanel(): React.JSX.Element {
         </SettingRow>
       </SettingsSection>
 
+      {/* T-648：聊天窗两项观感数值（老大 2026-12-14 15:06） */}
+      <SettingsSection
+        id="sec-runtime-chat-view"
+        title={t('runtimePage.chatView.title')}
+        description={t('runtimePage.chatView.desc')}
+      >
+        <SettingRow
+          label={t('runtimePage.chatView.bottomReserve.label')}
+          description={t('runtimePage.chatView.bottomReserve.hint')}
+          control={
+            <Input
+              type="number"
+              min={MIN_CHAT_BOTTOM_RESERVE_PX}
+              max={MAX_CHAT_BOTTOM_RESERVE_PX}
+              step={10}
+              value={settings.chatBottomReservePx}
+              onChange={(event) =>
+                settings.updateSettings({
+                  chatBottomReservePx: clampChatBottomReservePx(Number(event.target.value))
+                })
+              }
+              className="w-20 text-xs"
+            />
+          }
+        >
+          <Slider
+            min={MIN_CHAT_BOTTOM_RESERVE_PX}
+            max={MAX_CHAT_BOTTOM_RESERVE_PX}
+            step={10}
+            value={[settings.chatBottomReservePx]}
+            onValueChange={([v]) => settings.updateSettings({ chatBottomReservePx: v })}
+          />
+        </SettingRow>
+        <SettingRow
+          label={t('runtimePage.chatView.processBlockCap.label')}
+          description={t('runtimePage.chatView.processBlockCap.hint')}
+          control={
+            <Input
+              type="number"
+              min={MIN_CHAT_PROCESS_BLOCK_MAX_VH}
+              max={MAX_CHAT_PROCESS_BLOCK_MAX_VH}
+              step={1}
+              value={settings.chatProcessBlockMaxVh}
+              onChange={(event) =>
+                settings.updateSettings({
+                  chatProcessBlockMaxVh: clampChatProcessBlockMaxVh(Number(event.target.value))
+                })
+              }
+              className="w-20 text-xs"
+            />
+          }
+        >
+          <Slider
+            min={MIN_CHAT_PROCESS_BLOCK_MAX_VH}
+            max={MAX_CHAT_PROCESS_BLOCK_MAX_VH}
+            step={1}
+            value={[settings.chatProcessBlockMaxVh]}
+            onValueChange={([v]) => settings.updateSettings({ chatProcessBlockMaxVh: v })}
+          />
+        </SettingRow>
+      </SettingsSection>
+
       {/* Tool Execution */}
       <SettingsSection
         id="sec-runtime-tools"
@@ -462,10 +615,6 @@ function RuntimePanel(): React.JSX.Element {
           />
         </SettingRow>
       </SettingsSection>
-
-      {/* 终端后端（T-539 刀 4）：两条实现并存，切回去只换一个字段。壳侧启动时读，
-          所以这里只负责写设置 —— 不给「立即生效」的假象。 */}
-      <TerminalBackendSection />
 
       {/* 运行时维护（T-526 / T-527，位置见 T-532）：装一次就不动的两段，放在页尾。
           排在前面会把每天都要调的开关挤下去；也正因为「极少动」，当年才被漏在锚点表外。 */}

@@ -158,37 +158,4 @@ public static class DbPluginSessionRouting
             return WorkerResponse.Json(new PluginRouteSessionResult(false, null, null, null, null, null, ex.Message), InfrastructureJsonContext.Default.PluginRouteSessionResult);
         }
     }
-
-    public static PluginSessionFindResult FindPluginSessionRecordByChat(string externalChatId)
-    {
-        try
-        {
-            DbClient.EnsureInitialized();
-            var db = DbClient.GetClient();
-            var entity = db.QueryFirstOrDefault(
-                "SELECT * FROM sessions WHERE external_chat_id = @key", EntityMappers.MapSession,
-                new SqliteParameter("@key", externalChatId));
-            var row = entity is null ? null : DbPluginSessionTools.SessionToPluginRow(entity);
-            return new PluginSessionFindResult(true, row, null);
-        }
-        catch (Exception ex)
-        {
-            return new PluginSessionFindResult(false, null, ex.Message);
-        }
-    }
-
-    public static List<PluginSessionMessageRow> ListPluginSessionMessageRecords(string sessionId, int limit, int offset = 0)
-    {
-        DbClient.EnsureInitialized();
-        var db = DbClient.GetClient();
-        var entities = db.Query(
-            "SELECT * FROM messages WHERE session_id = @sid ORDER BY sort_order ASC LIMIT @limit OFFSET @offset",
-            EntityMappers.MapMessage,
-            new SqliteParameter("@sid", sessionId),
-            new SqliteParameter("@limit", Math.Clamp(limit, 1, 500)),
-            new SqliteParameter("@offset", Math.Max(0, offset)));
-
-        return entities.Select(m => new PluginSessionMessageRow
-        { Id = m.Id, Role = m.Role, Content = m.Content, CreatedAt = m.CreatedAt }).ToList();
-    }
 }

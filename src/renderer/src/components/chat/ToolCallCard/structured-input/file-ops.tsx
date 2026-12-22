@@ -7,7 +7,7 @@
 import { useTranslation } from 'react-i18next'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { FileCode, Folder } from 'lucide-react'
-import { detectLang, lineCount } from '../../FileChangeCard/utils'
+import { detectLang, lineCount } from '../../file-change-utils'
 import { EditPayloadPane } from '../input-renderers'
 
 export function ReadPane({ input }: { input: Record<string, unknown> }): React.JSX.Element {

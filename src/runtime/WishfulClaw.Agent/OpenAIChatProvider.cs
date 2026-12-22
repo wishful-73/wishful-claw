@@ -44,7 +44,14 @@ internal static partial class OpenAIChatProvider
         // 「UTF-8 → UTF-16 → UTF-8」白来回一趟，会话里带十几张截图时是 12 MB 量级/轮。
         var bodyBuffer = BuildRequestBodyBuffer(parameters, provider, conversation, toolDefs, state);
 
-        var debugHeaders = BuildDebugHeaders(provider, state.SessionId);
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        // T-045：`ByteArrayContent` 直接吃 writer 里那段已写满的字节，零复制 ——
+        // `StringContent` 内部要 `Encoding.GetBytes(string)`，又是一份全量新数组。
+        request.Content = new ByteArrayContent(bodyBuffer.WrittenMemory.ToArray());
+        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        ApplyHeaders(request, provider, JsonHelpers.GetString(provider, "apiKey") ?? string.Empty, state.SessionId);
+
+        var debugHeaders = BuildDebugHeaders(provider, state.SessionId, request);
 
         // Emit request_debug event
         //
@@ -67,13 +74,6 @@ internal static partial class OpenAIChatProvider
                     JsonHelpers.GetString(provider, "providerId"),
                     JsonHelpers.GetString(provider, "providerBuiltinId"),
                     model)));
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        // T-045：`ByteArrayContent` 直接吃 writer 里那段已写满的字节，零复制 ——
-        // `StringContent` 内部要 `Encoding.GetBytes(string)`，又是一份全量新数组。
-        request.Content = new ByteArrayContent(bodyBuffer.WrittenMemory.ToArray());
-        request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        ApplyHeaders(request, provider, JsonHelpers.GetString(provider, "apiKey") ?? string.Empty, state.SessionId);
 
         var startedAt = Stopwatch.GetTimestamp();
         long? firstTokenMs = null;

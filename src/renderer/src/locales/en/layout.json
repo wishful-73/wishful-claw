@@ -97,6 +97,7 @@
     "toggleSidebar": "Toggle sidebar",
     "toggleRightPanel": "Toggle right panel",
     "togglePanel": "Toggle Panel",
+    "back": "Back",
     "about": "About",
     "clarifyAutoAcceptShort": "Auto Q",
     "clarifyAutoAcceptOn": "Clarify auto-accept is enabled — AskUserQuestion recommended answers are selected and submitted automatically",
@@ -198,6 +199,7 @@
     "sessionDuplicated": "Session duplicated",
     "projectDeleted": "Project deleted",
     "projectCreated": "Project created",
+    "projectCreateFailed": "Project creation failed",
     "folderUpdated": "Working folder updated",
     "folderUpdateFailed": "Failed to select folder",
     "selectFolderLater": "Select working folder from right-click menu",
@@ -266,7 +268,7 @@
     "newTask": "New Task",
     "formComingSoon": "Task creation form arrives in the next step; for now ask the Agent in chat",
     "loading": "Loading…",
-    "empty": "No scheduled tasks yet. Ask the Agent in chat to create one (CronAdd).",
+    "empty": "No scheduled tasks yet. Ask the Agent in chat to create one.",
     "noMatch": "No tasks match the current filter",
     "filter": {
       "all": "All",
@@ -439,7 +441,9 @@
     "viewSessionSummary": "View session summary",
     "viewContextProgress": "View context & progress",
     "widenChat": "Widen chat area",
-    "standardChatWidth": "Restore standard width"
+    "standardChatWidth": "Restore standard width",
+    "showTerminal": "Show terminal",
+    "hideTerminal": "Hide terminal"
   },
   "input": {
     "compressingContext": "Compressing context...",

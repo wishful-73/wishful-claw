@@ -6,7 +6,7 @@ import { builtinProviderPresets } from './providers'
  * object with the shared preset module. `structuredClone` is deliberately avoided —
  * presets are imported by plain-node tests and may carry non-cloneable values.
  */
-function clonePlain<T>(value: T): T {
+export function clonePlain<T>(value: T): T {
   if (Array.isArray(value)) return value.map((item) => clonePlain(item)) as unknown as T
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {}

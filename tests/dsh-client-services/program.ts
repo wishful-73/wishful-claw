@@ -27,7 +27,7 @@ import { createDshRemote } from '../../src/renderer/src/lib/plugins/dsh-remote-s
 import { DSH_PRIMITIVE_CONTROLS } from '../../src/renderer/src/lib/plugins/dsh-primitives-controls'
 import { createDshPrimitives } from '../../src/renderer/src/lib/plugins/dsh-primitives-min'
 import * as DSH_VENDOR_PRIMITIVES from '../../src/renderer/src/vendor/dsh-primitives'
-import { createDshHostFetch } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
+import { createDshHostFetch, installDshPluginRouteHandlers } from '../../src/renderer/src/lib/plugins/dsh-host-routes'
 import { createDshHostHandlers, resolveTabLayout } from '../../src/renderer/src/lib/plugins/dsh-host-api'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
@@ -326,6 +326,47 @@ test('host-fetch：绝对 URL 与非 /api 相对路径一律透传', async () =>
   await shim('https://example.com/api/agent-plugins/extension-presets')
   await shim('/assets/logo.svg')
   assert.deepEqual(seen, ['https://example.com/api/agent-plugins/extension-presets', '/assets/logo.svg'])
+})
+
+test('host-fetch：不再剥 /dsh-assets 前缀（T-641 撤掉 T-640 的剥前缀层）', async () => {
+  const seen: string[] = []
+  const shim = createDshHostFetch({
+    base: 'http://localhost',
+    fallthrough: async (input) => {
+      seen.push(typeof input === 'string' ? input : String(input))
+      return new Response('{}', { status: 200 })
+    },
+    handlers: [
+      ({ url }) =>
+        url.pathname === '/api/zzz-plain'
+          ? new Response(JSON.stringify({ path: url.pathname }), { status: 200 })
+          : undefined
+    ]
+  })
+
+  // base 钉根之后，市场按 `document.baseURI` 拼出来的是裸路径，直接命中宿主路由
+  const hit = await shim('/api/zzz-plain?x=1')
+  assert.equal(hit.status, 200)
+  assert.equal(((await hit.json()) as { path?: string }).path, '/api/zzz-plain')
+
+  // 插件私有路由（`/<包名>/…`）同理，不再需要剥前缀
+  installDshPluginRouteHandlers([
+    ({ url }) =>
+      url.pathname === '/dsh-market/state'
+        ? new Response(JSON.stringify({ path: url.pathname }), { status: 200 })
+        : undefined
+  ])
+  try {
+    const pluginHit = await shim('/dsh-market/state?x=1')
+    assert.equal(pluginHit.status, 200)
+    assert.equal(((await pluginHit.json()) as { path?: string }).path, '/dsh-market/state')
+  } finally {
+    installDshPluginRouteHandlers([])
+  }
+
+  // 旧前缀不再被剥：它属于「资源」，交给 Service Worker（原样透传）
+  await shim('/dsh-assets/api/zzz-plain')
+  assert.deepEqual(seen, ['/dsh-assets/api/zzz-plain'])
 })
 
 test('host-fetch：自定处理器优先，能真的把数据接回去', async () => {

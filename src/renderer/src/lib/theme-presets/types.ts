@@ -3,6 +3,15 @@ export interface ITheme { [key: string]: unknown }
 
 export type AppThemeMode = 'light' | 'dark'
 export type AppThemePreset = 'mulberry' | 'studio' | 'graphite' | 'ocean' | 'forest' | 'dawn'
+export type AppThemeAccent =
+  | 'neutral'
+  | 'violet'
+  | 'blue'
+  | 'green'
+  | 'amber'
+  | 'orange'
+  | 'coral'
+  | 'rose'
 export type SshTerminalThemePreset = AppThemePreset
 
 export type ThemeCssVars = Record<`--${string}`, string>
@@ -15,6 +24,9 @@ export type ThemePreviewPalette = {
   accentSoft: string
   text: string
 }
+
+/** 预设自身负责的中性层预览；accent / accentSoft 由强调色 seed 合成。 */
+export type ThemePresetPreview = Omit<ThemePreviewPalette, 'accent' | 'accentSoft'>
 
 export type SshChromePalette = {
   libraryFrameStart: string
@@ -61,16 +73,15 @@ export type SshChromePalette = {
   terminalPillActiveText: string
 }
 
+/** 预设 ssh 调色板里不再写死强调色三项，改由 accent 合成。 */
+export type ThemePresetSshPalette = Omit<SshChromePalette, 'accent' | 'accentSoft' | 'accentContrast'>
+
 export type ThemePresetDefinition = {
   id: AppThemePreset
   labelKey: string
   descriptionKey: string
-  swatches: [string, string, string]
-  preview: Record<AppThemeMode, ThemePreviewPalette>
+  preview: Record<AppThemeMode, ThemePresetPreview>
   cssVars: Record<AppThemeMode, ThemeCssVars>
   terminal: Record<AppThemeMode, ITheme>
-  ssh: Record<AppThemeMode, SshChromePalette>
+  ssh: Record<AppThemeMode, ThemePresetSshPalette>
 }
-
-export const DEFAULT_APP_THEME_PRESET: AppThemePreset = 'studio'
-export const DEFAULT_SSH_TERMINAL_THEME_PRESET: SshTerminalThemePreset = DEFAULT_APP_THEME_PRESET

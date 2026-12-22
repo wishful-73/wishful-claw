@@ -15,7 +15,8 @@ import { MONO_FONT } from '@renderer/lib/constants'
 import { formatDurationMs } from '@renderer/lib/format-duration'
 import { Button } from '@renderer/components/ui/button'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
-import { type FileChangeCardProps, type CompactActionOp, shortPath, fileName, snapshotText, canRenderInlineSnapshot, resolveEditPayload, resolveWritePayload, hasPendingEditPreviewContent, resolveEditSummaryDiff, trackedStatusLabelKey, trackedTransportLabelKey, trackedStatusTone, trackedStatusDotTone } from './FileChangeCard/utils'
+import { type CompactActionOp, type FileChangeCardProps, hasPendingEditPreviewContent, resolveEditPayload, resolveEditSummaryDiff, resolveWritePayload, trackedStatusDotTone, trackedStatusLabelKey, trackedStatusTone, trackedTransportLabelKey } from './FileChangeCard/utils'
+import { canRenderInlineSnapshot, fileName, shortPath, snapshotText } from './file-change-utils'
 
 // ── Types ────────────────────────────────────────────────────────
 import { NewFileContent, SnapshotSummaryNotice, PendingEditPreview, PendingWritePreview } from './file-change-previews'

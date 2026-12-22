@@ -7,13 +7,16 @@
 //!
 //! 2026-11-18 实测：当天日志 577 行全是 `[INFO]`，来源里压根没有 `renderer`。
 //!
+//! 2026-12-18（T-683）：去掉「dev 构建强制 debug」与「`WISHFUL_CLAW_LOG_LEVEL` 钉住」两条特判 ——
+//! 壳统一按设置值结算，读不到设置才按构建形态回落（dev=debug，安装版=error）。
+//!
 //! 单独成文件是因为 `log.rs` 本来就在 450 行上下，加完这套分级直接顶穿 500 行门禁
 //! （T-330 那条「超标就当场拆」的规矩）。边界很干净：**判等级 + 读设置** 在这里，
 //! **怎么落盘、落到哪个文件** 仍在 `log.rs`。
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::append;
 
@@ -48,7 +51,7 @@ impl Level {
     }
 
     /// 设置里存的那种小写名（与 `src/shared/logging.ts` 的 `LogLevel` 一致）。
-    fn as_config_str(self) -> &'static str {
+    pub(crate) fn as_config_str(self) -> &'static str {
         match self {
             Level::Error => "error",
             Level::Warn => "warn",
@@ -64,7 +67,7 @@ impl Level {
 ///
 /// `src/shared/logging.ts:10` 的 `DEFAULT_LOG_LEVEL` 是 `'error'` ——
 /// 那是设置页显示、也是持久化契约。本模块原先把初始值写成 `Info`，并且
-/// `apply_level_from_settings` 读不到设置时回落 `min_level()`（即 `Info`），
+/// 读不到设置时回落 `min_level()`（即 `Info`），
 /// 于是新机器上「设置页写着仅错误」而壳侧实际按 `Info` 落盘：**显示与实际不一致**。
 /// 2026-12-02 新电脑实测正是如此（设置仅错误，日志里仍是成片 `[INFO]`）。
 ///
@@ -72,27 +75,6 @@ impl Level {
 /// 壳自身日志走 `log_from` / `append`，本来不受这里管。
 /// T-557 之后壳自身也经这里过滤了，这个默认值才真正管住整个日志文件。
 pub(super) static MIN_LEVEL: AtomicU8 = AtomicU8::new(Level::Error as u8);
-
-/// 环境变量钉住的等级。钉住之后设置页的改动不生效（与 Electron
-/// `hasEnvLogLevelOverride` 同语义：手动设了环境变量的人，就是要那段原始噪音）。
-pub(super) static LEVEL_PINNED: AtomicBool = AtomicBool::new(false);
-
-/// 读 `WISHFUL_CLAW_LOG_LEVEL`。有效则钉住并返回，否则返回 `None`。
-pub fn init_level_from_env() -> Option<Level> {
-    let raw = std::env::var("WISHFUL_CLAW_LOG_LEVEL").ok()?;
-    let level = Level::parse(&raw)?;
-    MIN_LEVEL.store(level as u8, Ordering::Relaxed);
-    LEVEL_PINNED.store(true, Ordering::Relaxed);
-    Some(level)
-}
-
-/// 构建默认等级。已被环境变量钉住时不覆盖。
-pub fn set_build_default_level(level: Level) {
-    if LEVEL_PINNED.load(Ordering::Relaxed) {
-        return;
-    }
-    MIN_LEVEL.store(level as u8, Ordering::Relaxed);
-}
 
 pub fn min_level() -> Level {
     match MIN_LEVEL.load(Ordering::Relaxed) {
@@ -103,12 +85,12 @@ pub fn min_level() -> Level {
     }
 }
 
-/// 设置页保存后调用：返回**实际生效**的等级（被钉住时就是钉住那个值）。
+/// 设置页保存后调用：写入并返回**实际生效**的等级。
+///
+/// T-683（2026-12-18）：不再有「环境变量钉住」—— 老大口径「不要环境变量路线」
+/// 「就按照正常的获取设置的日志等级就行」。
 pub fn set_min_level(name: &str) -> Level {
     let wanted = Level::parse(name).unwrap_or(Level::Info);
-    if LEVEL_PINNED.load(Ordering::Relaxed) {
-        return min_level();
-    }
     MIN_LEVEL.store(wanted as u8, Ordering::Relaxed);
     wanted
 }
@@ -128,34 +110,17 @@ pub(super) fn level_from_settings(data_dir: &Path) -> Option<&'static str> {
     Level::parse(raw).map(Level::as_config_str)
 }
 
-/// 启动时 seed + 设置页保存后重读。被环境变量钉住时不动。
+/// 按构建形态决定回落值：**设置值优先**，读不到设置时才按构建形态回落
+/// —— dev 构建回落 `debug`，安装版回落 `error`（与 `DEFAULT_LOG_LEVEL` 对齐）。
 ///
-/// 读不到设置（新机器、文件还没写出来）时**必须回落 `error`**，与
-/// `DEFAULT_LOG_LEVEL` 对齐；回落 `min_level()` 会让「出厂默认」这件事
-/// 随进程初始值漂移，正是 T-552 那条不一致的来源。
-pub fn apply_level_from_settings(data_dir: &Path) -> Level {
+/// T-683（2026-12-18）：去掉「dev 无条件钉在 debug」与「环境变量钉住」两条特判。
+/// 老大口径：不要环境变量路线、不做 dev 特殊处理、按设置值读；dev 不改设置时默认调试
+/// 由设置默认值承担（渲染层 `INITIAL_LOG_LEVEL` 按 `window.api.isDev` 取 debug）。
+pub fn apply_level_for_build(data_dir: &Path, is_dev: bool) -> Level {
     match level_from_settings(data_dir) {
         Some(name) => set_min_level(name),
-        None => set_min_level("error"),
+        None => set_min_level(if is_dev { "debug" } else { "error" }),
     }
-}
-
-/// 按构建形态决定等级：**dev 构建全开，打包版听设置**。
-///
-/// 用户口径（2026-11-18 10:50）：「不是应该 dev 模式就是调试么」。
-/// 确实 —— 开发环境不该先把人推到设置页调一趟再去复现问题，
-/// 尤其是取证类问题（[T-376](../.../T-376.md) 的抖动）本来就难撞上。
-///
-/// 代价说清楚：dev 下设置页的等级不生效（下拉仍是可改的，只是壳侧不采纳）；
-/// 想降噪就 `WISHFUL_CLAW_LOG_LEVEL=warn` 启动，那条路径优先级最高。
-pub fn apply_level_for_build(data_dir: &Path, dev_all: bool) -> Level {
-    if dev_all {
-        if LEVEL_PINNED.load(Ordering::Relaxed) {
-            return min_level();
-        }
-        return set_min_level("debug");
-    }
-    apply_level_from_settings(data_dir)
 }
 
 /// 带等级的写入：低于 `min_level` 的直接丢。返回是否真的写盘（给测试用）。

@@ -17,7 +17,11 @@ import { IPC } from '@renderer/lib/ipc/channels'
 
 import { isChatStreamEvent } from '@renderer/lib/agent/stream-event-adapter'
 import { tryTakeOverQuotaFailure } from '@renderer/lib/agent/provider-auto-fallback'
-import { buildChatMessageContent, getRenderedBlockPosition } from '@renderer/lib/agent/chat-message-blocks'
+import {
+  buildChatMessageContent,
+  getInsertedRunCut,
+  getRenderedBlockPosition
+} from '@renderer/lib/agent/chat-message-blocks'
 import { accumulateUsageSnapshot } from '@renderer/lib/agent/usage-merge'
 import { expandPastedBlocks } from '@renderer/lib/select-file-tags'
 // T-223：入队时从发给模型的 content 里把图片块还原成附件，队列面板与「取回」都靠它。
@@ -65,6 +69,7 @@ import { adaptSubAgentEvent } from './adapt-sub-agent-event'
 import { backgroundSubAgentCompletions } from '@renderer/lib/agent/sub-agents/background-events'
 
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { emitDshAgentInboxInserted } from '@renderer/lib/extensions/agent-events'
 
 
 
@@ -104,7 +109,15 @@ export interface AgentActions {
 
     provider: Record<string, unknown>
 
-    messages: Array<{ role: string; content: string | ContentBlock[] | Record<string, unknown> }>
+    /**
+     * 发给 Worker 的 wire 消息。`meta` 可选：T-708 用它把 `messageKind` 随 wire 消息带给 C#
+     * （只给宿主判据读，provider 请求构造不写它）。
+     */
+    messages: Array<{
+      role: string
+      content: string | ContentBlock[] | Record<string, unknown>
+      meta?: MessageMeta
+    }>
 
     /**
      * 落库与气泡展示用的干净文本。`messages` 里发给模型的内容可能追加了
@@ -355,6 +368,8 @@ export const useChatStore = create<ChatStore>()(
       // Add messages to session
 
       state.beginUserTurn(sessionId, userMessage, assistantMessage, assistantMessage.id)
+      // T-496：用户消息 = dsh 的 inbox 插入（composer-plus 的「队列 / 未读」靠它）。
+      emitDshAgentInboxInserted({ id: sessionId, messageId: userMessage.id })
       const _afterTurn = get().sessions.find((s) => s.id === sessionId)
       writeLog('info', '[sendMessage] after beginUserTurn: sessionExists=' + (!!_afterTurn) + ' msgCount=' + (_afterTurn?.messages?.length ?? -1) + ' lastMsgId=' + (_afterTurn?.messages?.[_afterTurn.messages.length - 1]?.id ?? 'none'))
 
@@ -574,9 +589,21 @@ export const useChatStore = create<ChatStore>()(
       const sessionId = targetSessionId ?? state.activeSessionId
       const runId = sessionId ? state.streamingMessages[sessionId] : null
 
-      if (!runId) return
+      // T-684：streamingMessages 已空但 runningSessions / retry 状态还残留时不能静默
+      // 早退 —— 那条路径只会让 hasActiveSessionRunForSession 恒为 true（发消息被入队
+      // 挡住、「立即插入」也卡死），唯一恢复手段只剩强关重启。真正空闲才保持早退。
+      if (!runId) {
+        const agentState = useAgentStore.getState()
+        const hasResidualRunState = Boolean(
+          sessionId &&
+            (agentState.runningSessions[sessionId] === 'running' ||
+              agentState.runningSessions[sessionId] === 'retrying' ||
+              agentState.sessionRequestRetryState[sessionId])
+        )
+        if (!hasResidualRunState) return
+      }
 
-      if (sessionId) {
+      if (runId && sessionId) {
         try {
           const { pausePendingSessionDispatch } = await import('@renderer/hooks/use-chat-actions')
           pausePendingSessionDispatch(sessionId)
@@ -585,20 +612,22 @@ export const useChatStore = create<ChatStore>()(
         }
       }
 
-      try {
+      if (runId) {
+        try {
 
-        // S-309 §4.3：带软超时，worker 卡死时不把「解冻队列」这一步一起拖死。
-        await Promise.race([
-          window.api.workerRequest('agent/cancel', { runId }),
-          new Promise<void>((resolve) => {
-            window.setTimeout(resolve, CANCEL_REQUEST_TIMEOUT_MS)
-          })
-        ])
+          // S-309 §4.3：带软超时，worker 卡死时不把「解冻队列」这一步一起拖死。
+          await Promise.race([
+            window.api.workerRequest('agent/cancel', { runId }),
+            new Promise<void>((resolve) => {
+              window.setTimeout(resolve, CANCEL_REQUEST_TIMEOUT_MS)
+            })
+          ])
 
-      } catch {
+        } catch {
 
-        // ignore
+          // ignore
 
+        }
       }
 
 
@@ -613,6 +642,17 @@ export const useChatStore = create<ChatStore>()(
         // Clear agentStore tool calls for this session
 
         useAgentStore.getState().resetLiveSessionExecution(sessionId)
+
+        if (!runId) {
+          // T-684：无 runId 的残留态清理后解冻队列 —— 与有 runId 时「停止完自动续」
+          // 对齐，否则清理完状态也还冻在 pause，队列照旧不动。
+          try {
+            const { resumePendingSessionDispatch } = await import('@renderer/hooks/use-chat-actions')
+            resumePendingSessionDispatch(sessionId)
+          } catch (err) {
+            console.warn('[chat-store] Failed to resume queued messages after stale-run cancel:', err)
+          }
+        }
 
       }
 
@@ -745,6 +785,26 @@ export const useChatStore = create<ChatStore>()(
         // per-tool-call live feed no longer has a consumer.
 
       if (!targetSessionId) return
+
+        // T-684：事件归属校验 —— 被停止 / 已结束的旧 run 迟到的 request_retry /
+        // loop_end / error / delta 不得改到当前 run 的 streamingMessages /
+        // runningSessions / sessionRequestRetryState。
+        //  - 当前跟踪的 run 与 envelope.runId 不一致：丢该 envelope 的全部事件；
+        //  - 当前没有跟踪的 run（streamingMessages 为空）：不设通用守卫，loop_end /
+        //    error 仍按原逻辑自愈清理残留状态；
+        //  - envelope.runId 缺失（旧式调用 / 测试）：按原逻辑走；
+        //  - sub_agent_* 是会话级卡片事件（S-180 / T-654 允许活得比父 run 长），
+        //    由 agent-store 按 toolUseId 自行收敛，不按父 run 的 runId 归属丢弃。
+        const envelopeRunId = typeof envelope.runId === 'string' ? envelope.runId.trim() : ''
+        const currentRunId = state.streamingMessages[targetSessionId] ?? null
+        if (
+          currentRunId &&
+          envelopeRunId &&
+          envelopeRunId !== currentRunId &&
+          !eventType.startsWith('sub_agent_')
+        ) {
+          continue
+        }
 
         if (
           eventType === 'context_compression_started' ||
@@ -890,7 +950,7 @@ export const useChatStore = create<ChatStore>()(
             // 后台子 agent 的父 run 可能在它跑完之前就 finalize 了。那种情况下报告只进
             // Worker 侧的通知区，没有任何东西会主动去取 —— 事件本身却照常送到渲染端。
             // 所以在这里挂号：唤醒 hook 会在会话空闲时把报告取回来，让主会话继续跑。
-            // 前台子 agent 不走这条：它的报告是父 run 的 tool result，父 run 自己在等。
+            // 内联子 agent（Goal 编排器内部同步调用）不走这条：它的报告是调用方自己的返回值，不需要唤醒。
             if (subEvent.type === 'sub_agent_end') {
               const sa = useAgentStore.getState().activeSubAgents[subEvent.toolUseId]
               const wakeSessionId = targetSessionId ?? sa?.sessionId ?? null
@@ -973,29 +1033,48 @@ export const useChatStore = create<ChatStore>()(
 
 
 
-          case 'iteration_start':
-
+          case 'iteration_start': {
+            // T-681：Worker 在 iteration 起点先 DrainQueuedMessages 把注入消息读进对话，
+            // 随后才发这个事件——这一刻才是「立即插入」真正生效的时刻，在这里落定切点。
+            // 切点取那一刻宿主 assistant 已有的全部内容（完整块边界），之后的新输出落在下方。
+            // T-681：先把上一轮还没冲出去的增量落进内容，再取切点，否则切点会落后一帧。
+            flushPendingStreamDeltas()
+            const settledAt = Date.now()
+            const settled: string[] = []
             set((state) => {
-
               const session = state.sessions.find((s) => s.id === targetSessionId)
-
-              if (session) {
-
-                const msg = session.messages.find((m) => m.id === envelope.runId)
-
-                if (msg) {
-
-                  msg.currentIteration = event.iteration
-
-                  if (!msg.segments) msg.segments = []
-
-                }
-
+              if (!session) return
+              const msg = session.messages.find((m) => m.id === envelope.runId)
+              if (msg) {
+                msg.currentIteration = event.iteration
+                if (!msg.segments) msg.segments = []
               }
-
+              if (!msg || msg.role !== 'assistant') return
+              const pending = session.messages.filter(
+                (m) =>
+                  m.id !== msg.id &&
+                  m.meta?.insertedIntoRun?.assistantMessageId === envelope.runId &&
+                  m.meta.insertedIntoRun.afterContentBlockCount === undefined
+              )
+              if (pending.length === 0) return
+              const cut = getInsertedRunCut(
+                buildChatMessageContent(msg as unknown as Record<string, unknown>)
+              )
+              for (const inserted of pending) {
+                inserted.meta = {
+                  ...inserted.meta,
+                  insertedIntoRun: { ...inserted.meta!.insertedIntoRun!, ...cut, cutAt: settledAt }
+                }
+                settled.push(inserted.id)
+              }
             })
-
+            for (const id of settled) {
+              const session = get().sessions.find((s) => s.id === targetSessionId)
+              const inserted = session?.messages.find((m) => m.id === id)
+              if (inserted) void dbUpsertMessage(targetSessionId, inserted, 0)
+            }
             break
+          }
 
 
 
@@ -1700,6 +1779,9 @@ export const useChatStore = create<ChatStore>()(
 
             }
 
+            // T-681：本轮结束时仍在 pending 的插入回显（没等到下一个 iteration 起点）
+            const settledInsertedIds: string[] = []
+
             set((state) => {
 
               delete state.streamingMessages[targetSessionId]
@@ -1733,7 +1815,25 @@ export const useChatStore = create<ChatStore>()(
                 const targetMessage = session.messages.find((m) => m.id === envelope.runId)
 
                 if (targetMessage && targetMessage.role === 'assistant') {
+
                   targetMessage.meta = { ...(targetMessage.meta ?? {}), runEnd }
+
+                  // T-681：这一轮结束了（停止 / 到上限 / 正常完）还没等到 iteration_start 的
+                  // 插入回显就按「宿主内容末尾」落定，退化为整条 assistant 之后的普通时间顺序。
+                  const endCut = getInsertedRunCut(
+                    buildChatMessageContent(targetMessage as unknown as Record<string, unknown>)
+                  )
+                  for (const inserted of session.messages) {
+                    const anchor = inserted.meta?.insertedIntoRun
+                    if (!anchor || anchor.assistantMessageId !== envelope.runId) continue
+                    if (anchor.afterContentBlockCount !== undefined) continue
+                    inserted.meta = {
+                      ...inserted.meta,
+                      insertedIntoRun: { ...anchor, ...endCut, cutAt: finishedAt }
+                    }
+                    settledInsertedIds.push(inserted.id)
+                  }
+
                 }
 
                 // T-394 刀 F：不管上面有没有命中那条消息，都要给会话盖一笔 —— 插件读它是
@@ -1769,6 +1869,14 @@ export const useChatStore = create<ChatStore>()(
                 const sortOrder = sess ? sess.messages.indexOf(msg) : 0
 
                 void dbUpsertMessage(targetSessionId, msg, sortOrder)
+
+              }
+
+              for (const id of settledInsertedIds) {
+
+                const inserted = sess?.messages.find((m) => m.id === id)
+
+                if (inserted) void dbUpsertMessage(targetSessionId, inserted, 0)
 
               }
 
@@ -1858,11 +1966,27 @@ export const useChatStore = create<ChatStore>()(
                 })
             }
 
+            // T-706：一轮真正跑完后触发普通记忆自动抽取（写 memory_entries，不写 MEMORY.md）。
+            // 被中止 / 出错的轮次不抽；异步执行，不阻塞 loop_end 收尾。
+            if ((event.reason ?? 'completed') === 'completed' || event.reason === 'max_iterations') {
+              void import('@renderer/lib/agent/memory-auto-extract')
+                .then(({ scheduleMemoryAutoExtraction }) => scheduleMemoryAutoExtraction(targetSessionId))
+                .catch((err) => {
+                  console.warn('[chat-store] Failed to schedule memory auto extraction:', err)
+                })
+            }
+
             break
 
 
 
           case 'request_retry': {
+
+            // T-684：只有当前跟踪的 run 才接受重试状态。没有跟踪中的 run
+            //（streamingMessages 已清）或不属于它的 request_retry 丢弃 ——
+            //旧 run 不会再送来配对的 loop_end / error，置上 'retrying' 就把
+            //会话永久钉成「有活跃 run」。envelope.runId 缺失的旧式调用按原逻辑走。
+            if (envelopeRunId && currentRunId !== envelopeRunId) break
 
             useAgentStore.getState().setSessionRequestRetryState(targetSessionId, {
 

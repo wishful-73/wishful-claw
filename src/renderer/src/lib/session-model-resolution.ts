@@ -8,6 +8,7 @@
 import type { AIModelConfig, AIProvider } from '@renderer/lib/api/types'
 import type { Session, SessionModelSelectionMode } from '@renderer/stores/chat-store'
 import type { MainModelSelectionMode } from '@renderer/stores/settings-store'
+import { isPluginLlmProviderId } from '@renderer/stores/provider-plugin-directory'
 
 export type ResolvedSessionModelSource = 'plugin' | 'session' | 'global'
 
@@ -125,6 +126,23 @@ export function resolveSessionModelSelection({
         isSessionBound: true
       }
     }
+    // T-702：会话绑定的是插件 provider（`plugin-llm:`）时，插件目录是异步拉的 ——
+    // 首屏目录未到不等于绑定失效。照原样返回会话绑定（provider/model 暂缺），
+    // 让界面继续显示会话选中的模型 id，而不是回落全局激活模型（串台）。
+    // 非插件 provider 保持 T-145 的回落全局行为。
+    if (isPluginLlmProviderId(session.providerId)) {
+      return {
+        mode,
+        effectiveMode: 'manual',
+        source: 'session',
+        providerId: session.providerId,
+        modelId: session.modelId,
+        provider: null,
+        model: null,
+        isAutoModeActive: false,
+        isSessionBound: true
+      }
+    }
     const fallback = resolveProviderAndModel(providers, activeProviderId, activeModelId)
     return {
       mode,
@@ -163,6 +181,20 @@ export function resolveSessionModelSelection({
           modelId: boundModelId,
           provider: bound.provider,
           model: bound.model,
+          isAutoModeActive: true,
+          isSessionBound: true
+        }
+      }
+      // T-702：同 manual 分支 —— 插件 provider 目录暂缺时保留会话绑定回显，不回落全局。
+      if (isPluginLlmProviderId(boundProviderId)) {
+        return {
+          mode,
+          effectiveMode: 'auto',
+          source: 'session',
+          providerId: boundProviderId,
+          modelId: boundModelId,
+          provider: null,
+          model: null,
           isAutoModeActive: true,
           isSessionBound: true
         }

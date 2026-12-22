@@ -32,6 +32,7 @@ import {
   isStructuredToolErrorText
 } from '@renderer/lib/tools/tool-result-format'
 import { resolvePlanReview } from '@renderer/lib/tools/plan-native-ui'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { cn } from '@renderer/lib/utils'
 import {
   MARKDOWN_REHYPE_PLUGINS,
@@ -188,6 +189,8 @@ export function PlanReviewCard({
   const executionSession = useChatStore((s) =>
     payload?.planId ? s.getLatestSessionByPlanId?.(payload.planId) ?? null : undefined
   )
+  // T-626-65：dsh 的 `conversation.plan-review.actions`（list 座，动作条末尾追加）。
+  const planReviewActionEntries = useSlotEntries('conversation.plan-review.actions')
 
   const [copied, setCopied] = React.useState(false)
   const [showFeedbackInput, setShowFeedbackInput] = React.useState(false)
@@ -387,6 +390,12 @@ export function PlanReviewCard({
               {t('planReview.requestRevisions', { defaultValue: 'Adjust plan' })}
             </Button>
           </>
+        )}
+        {planReviewActionEntries.length > 0 && (
+          <SlotOutlet
+            name="conversation.plan-review.actions"
+            props={{ planId: payload.planId, status: displayStatus }}
+          />
         )}
       </div>
       {displayStatus === 'awaiting_review' && showFeedbackInput && (

@@ -279,11 +279,6 @@ export const mcpHandlers: Record<string, (params: unknown) => Promise<unknown>> 
   }
 }
 
-/** 应用退出时由 sidecar 自己调（stdin 关闭前）。 */
-export async function shutdownMcp(): Promise<void> {
-  await manager.disconnectAll().catch(() => undefined)
-}
-
 /**
  * T-380：仍然活着的 MCP 连接数（口径见 `McpManager.countActive`）。
  *

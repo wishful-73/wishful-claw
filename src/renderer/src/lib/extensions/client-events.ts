@@ -13,7 +13,16 @@
  */
 
 /** 我们会主动发出的事件名（有变化就发，不是空头承诺）。 */
-export const EMITTED_CLIENT_EVENTS = ['theme/change'] as const
+export const EMITTED_CLIENT_EVENTS = [
+  'theme/change',
+  // T-496：dsh 的 agent 生命周期四条。契约按 dsh-composer-plus@1.36.0 的 handler
+  // 解构取证（{agent,status} / {agent} / {agent} / {agent,message}），发射点收在
+  // lib/extensions/agent-events.ts；四条的 payload 都不许在别处另造。
+  'agent/created',
+  'agent/status',
+  'agent/disposed',
+  'agent/inbox/inserted'
+] as const
 
 export type EmittedClientEvent = (typeof EMITTED_CLIENT_EVENTS)[number]
 

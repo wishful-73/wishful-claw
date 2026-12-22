@@ -66,18 +66,6 @@ Workflow:
 5. Report the final result: what was done, whether verification passed, and any remaining issues.";
 
     /// <summary>
-    /// Build the execution user prompt for a specific plan.
-    /// Sends the development task directly. Orchestrator handles plan file archive. — no plan mode ceremony.
-    /// </summary>
-    public static string BuildExecutionUserPrompt(string title, string description)
-    {
-        return $"Task: {title}\n\n" +
-               $"Description:\n{description}\n\n" +
-               "Work on this task autonomously. Explore the codebase, implement the changes, verify, and report the result. " +
-               "Do not use plan mode tools — work directly with available tools.";
-    }
-
-    /// <summary>
     /// System prompt for self-check evaluation sub-agent.
     /// </summary>
     public const string EvaluationSystemPrompt = @"You are a Goal Evaluation Agent. Your task is to evaluate whether a plan's execution result satisfies the plan's requirements.

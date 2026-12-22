@@ -6,7 +6,7 @@
  * 所以不算豁免，属「拆得动、这轮没排上」：
  *   scripts/build/lib.mjs      log / fail / run / dirSize / collect / cpSyncSize
  *   scripts/build/worker.mjs   步骤 1（AOT worker）+ resources 映射硬校验
- *   scripts/build/sidecar.mjs  步骤 2 / 2b（sidecar + node-pty 原生载荷）+ bare import 黑名单校验
+ *   scripts/build/sidecar.mjs  步骤 2（sidecar）+ bare import 黑名单校验
  *   scripts/build/bundle.mjs   步骤 3 / 4（tauri build + NSIS + 归集到 release/）
  *   本文件只剩参数解析（--bundle / --skip-worker）与按序调用。
  *
@@ -26,7 +26,8 @@
  *
  *   3. `tauri build` **必须显式带 `--features custom-protocol`**。
  *      ⚠️ 本仓实测：tauri-cli 2.12 不会自动传这个 feature。缺了它 `tauri::is_dev()`
- *      恒为 true，release 二进制照样去连 `devUrl`（127.0.0.1:5273），不开 dev server 就白屏。
+ *      恒为 true；T-655 前 release 二进制照样去连 `devUrl`（127.0.0.1:5273），不开 dev server 就白屏
+ *      （T-655 起页面统一走 `wishful://`，但缺 feature 仍会把 release 当 dev 跑，必须保留此约束）。
  *      Cargo.toml 里 `main.rs:175` 有 compile_error! 兜底，会直接编译失败 ——
  *      这是好事，宁可不编也不能编出一个假生产包。
  *
@@ -346,68 +347,6 @@ if (missingRes.length) {
 }
 log(`bundle.resources 映射目标全部就位（${resourceMap.length} 条）`)
 
-// ── 步骤 2b：node-pty 的原生载荷（T-221）────────────────────────────
-//
-// sidecar bundle 里唯一的 external 依赖是 `node-pty` —— 它带 `.node`，打不进单文件。
-// 装到真机上 `import 'node-pty'` 解析不到就是**整条终端链废掉**：
-//
-//   Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'node-pty'
-//
-// 只拷运行时真正需要的子集。`node-pty/lib/utils.js:17` 的 `loadNativeModule`
-// 按 `['build/Release', 'build/Debug', 'prebuilds/<platform>-<arch>']`
-// 相对 `lib/` 的 `..` 和 `.` 找 .node，所以 **lib/ 和 prebuilds/<plat>-<arch>/ 必须同构**。
-//
-// `prebuilds/win32-x64/` 里 27 MB 是 pdb 调试符号，装给用户的包里不需要 —— 剔掉，
-// 剩下 1.3 MB（.node ×3 + winpty.dll + winpty-agent.exe）。
-const PTY_SRC = join(REPO, 'node_modules', 'node-pty')
-const PTY_DST = join(SIDECAR_RES, 'node_modules', 'node-pty')
-const PTY_PLATFORM = `prebuilds/${process.platform === 'win32' ? 'win32' : process.platform}-${process.arch}`
-
-function copyNodePty() {
-  if (!existsSync(PTY_SRC)) {
-    fail(
-      `找不到 node-pty：${PTY_SRC}\n` +
-        '  装机版终端要它，缺了装出来一开终端就 ERR_MODULE_NOT_FOUND。先 npm ci。'
-    )
-  }
-  // 每次重建，避免上一次构建残留的旧 .node 混进去
-  rmSync(PTY_DST, { recursive: true, force: true })
-  mkdirSync(join(PTY_DST, 'lib'), { recursive: true })
-
-  copyFileSync(join(PTY_SRC, 'package.json'), join(PTY_DST, 'package.json'))
-  cpSync(join(PTY_SRC, 'lib'), join(PTY_DST, 'lib'), { recursive: true })
-
-  const platDir = join(PTY_SRC, PTY_PLATFORM)
-  if (!existsSync(platDir)) {
-    fail(`node-pty 没有 ${PTY_PLATFORM} 的预编译产物：${platDir}\n  跑 npm rebuild node-pty 或检查安装平台。`)
-  }
-  const dstPlat = join(PTY_DST, PTY_PLATFORM)
-  mkdirSync(dstPlat, { recursive: true })
-  let copied = 0
-  for (const entry of readdirSync(platDir, { withFileTypes: true })) {
-    if (entry.isFile() && /\.pdb$/i.test(entry.name)) continue // 调试符号，不进包
-    cpSync(join(platDir, entry.name), join(dstPlat, entry.name), { recursive: true })
-    copied += 1
-  }
-  // 只留 pty / conpty 两套原生模块，别的平台的 prebuilds 一个字节都不带
-  const natives = readdirSync(dstPlat).filter((n) => n.endsWith('.node'))
-  if (natives.length === 0) fail(`${dstPlat} 里一个 .node 都没有 —— node-pty 装坏了`)
-  const ptyMB = (cpSyncSize(PTY_DST) / 1024 / 1024).toFixed(2)
-  log(`node-pty 就绪：${copied} 个文件 / ${ptyMB} MB（${natives.join(', ')}）`)
-}
-
-/** 目录递归字节数 —— 只用于打日志，不追求性能。 */
-function cpSyncSize(dir) {
-  let total = 0
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, entry.name)
-    total += entry.isDirectory() ? cpSyncSize(p) : statSync(p).size
-  }
-  return total
-}
-
-copyNodePty()
-
 // 反证：bundle 里残留 `from "electron"` 的话，纯 Node 一跑就崩，
 // 而且崩在渠道启动那一刻 —— 装机后才发现，最贵。
 const bundleText = await (await import('node:fs/promises')).readFile(
@@ -418,12 +357,12 @@ if (bundleText.includes('from "electron"')) {
   fail('sidecar bundle 里残留 `from "electron"` —— electron-shim 没生效，装到没 electron 的机器上必崩')
 }
 
-// 反证 2（T-221）：bundle 里除 node-pty 外不许有裸模块 import。
+// 反证 2（T-221）：bundle 里一个裸模块 import 都不许有。
 //
 // 2026-11-10 实测的教训：`build-sidecar.mjs` 原先把**所有**第三方包标 external，
 // 装机包只带 runtime.mjs + node.exe ⇒ 真机上第一行 import 就 ERR_MODULE_NOT_FOUND，
 // 渠道/终端/MCP 全废。开发机测不出来，因为 cwd 在仓库根能解析 node_modules。
-// 所以这条检查必须放在**打包时**，且只放行 node-pty。
+// 所以这条检查必须放在**打包时**；装机版没有 node_modules，也就没有任何放行名单。
 const BUILTINS = new Set(builtinModules)
 const bareImports = [
   ...new Set(
@@ -432,15 +371,14 @@ const bareImports = [
     )
   )
 ].filter((spec) => !spec.startsWith('node:') && !BUILTINS.has(spec))
-const illegal = bareImports.filter((spec) => spec !== 'node-pty' && !spec.startsWith('node-pty/'))
-if (illegal.length) {
+if (bareImports.length) {
   fail(
-    `sidecar bundle 里还有未随包发布的裸模块依赖：${illegal.join(', ')}\n` +
+    `sidecar bundle 里还有未随包发布的裸模块依赖：${bareImports.join(', ')}\n` +
       '  装机版没有 node_modules，这些 import 会 ERR_MODULE_NOT_FOUND。\n' +
       `  要么在 build-sidecar.mjs 里把它们打进 bundle，要么在 build-tauri.mjs 里补拷贝。`
   )
 }
-log(`sidecar 裸模块自检通过（外部依赖只有：${bareImports.join(', ') || '无'}）`)
+log('sidecar 裸模块自检通过（裸模块 import 为零）')
 
 // 换壳前这段是 `tauri-plugin-updater` 的 minisign 私钥逻辑：找私钥 → tauri CLI
 // 产 `.sig` + `latest.json`。刀 4 之后整条链改读 `latest.yml`
@@ -570,16 +508,16 @@ if (wantNsisOnly) {
   run('npx', tauriArgs, { cwd: TAURI_DIR })
 }
 
-// ── 步骤 4b：安装器一律用**本仓渲染器**重打（2026-12-08）────────────────
+// ── 步骤 4b：安装器一律用**本仓渲染器**重打（T-676）──────────────────
 //
 // 为什么 --bundle 也要重打一次：tauri-cli 用**真 Handlebars** 渲染 installer.nsi，
 // 而 Handlebars 把 `\{{` 当作「转义一个 mustache」。模板里那句
 //     CreateDirectory "$INSTDIR\{{this}}"
 // 于是被渲染成
 //     CreateDirectory "$INSTDIR{{this}}"
-// —— 反斜杠被吃掉、`{{this}}` 留成字面量。**51 个资源全被装进 `$INSTDIR{{this}}\`**，
-// 安装根目录下只剩 exe 和 uninstall.exe。用户看到的是：装好了、有桌面图标、
-// 双击毫无反应。（2.0.17 / 2.0.18 都是这个包，2.0.18 线上已下架重发。）
+// —— 反斜杠被吃掉、`{{this}}` 留成字面量。资源会被装进 `$INSTDIR{{this}}\`，
+// 安装根目录下只剩 exe 和 uninstall.exe，用户看到的是：装好了、有桌面图标、
+// 双击毫无反应。
 //
 // 本仓的 render-nsis-template.mjs 是**朴素扫描**，不认反斜杠转义，输出是对的。
 // 所以正确做法不是改编排去迎合 Handlebars，而是让两条构建路径共用同一个渲染器：
@@ -615,15 +553,7 @@ for (const name of ['runtime.mjs']) {
     )
   }
 }
-// T-221：node-pty 的原生载荷也必须随包落位，否则装机版一开终端就崩
-const ptyShipped = join(exeDir, 'sidecar', 'node_modules', 'node-pty', PTY_PLATFORM)
-if (!existsSync(join(ptyShipped, 'pty.node')) && !existsSync(join(ptyShipped, 'conpty.node'))) {
-  fail(
-    `exe 旁边没有 sidecar/node_modules/node-pty/${PTY_PLATFORM}/*.node（期望 ${ptyShipped}）。\n` +
-      '  检查 src/tauri/tauri.conf.json 的 bundle.resources 是否含 node-pty 目录映射。'
-  )
-}
-log('sidecar 已随 exe 落位（含 node-pty 原生载荷）')
+log('sidecar 已随 exe 落位')
 
 // ── 归集成品到 release/ ───────────────────────────────────────────────
 //

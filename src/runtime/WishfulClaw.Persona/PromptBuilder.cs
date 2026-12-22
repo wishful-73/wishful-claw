@@ -63,6 +63,12 @@ public static partial class PromptBuilder
             {
                 parts.Add(workflowPointer);
             }
+            // T-706：项目 AGENTS.md 同样只给一行指针，文件不在不提。
+            var agentsPointer = BuildProjectAgentsPointer(workingFolder);
+            if (agentsPointer is not null)
+            {
+                parts.Add(agentsPointer);
+            }
         }
 
         // ── Sandbox (iter-32 S-79) — same priority tier as the folder rules above ──

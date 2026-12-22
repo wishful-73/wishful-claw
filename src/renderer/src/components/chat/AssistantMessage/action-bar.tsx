@@ -19,6 +19,7 @@ import { formatDurationMs } from '@renderer/lib/format-duration'
 import { formatChatTime } from '@renderer/lib/utils/chat-time'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { isSpeechSupported, speakMessage } from '@renderer/lib/speech'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 export interface ActionBarProps {
   isStreaming: boolean
@@ -99,6 +100,9 @@ export function AssistantActionBar({
   const navigateToSession = useUIStore((s) => s.navigateToSession)
   const forkSessionFromMessage = useChatStore((s) => s.forkSessionFromMessage)
   const [forking, setForking] = useState(false)
+  // T-626-10：已落定 assistant 消息的动作条座位（list）。空座 / 没有 durable msgId 时不渲染。
+  const assistantActionEntries = useSlotEntries('conversation.chat.assistant-actions')
+  const assistantActionsReady = assistantActionEntries.length > 0 && !!msgId
 
   const handleCopy = useCallback((): void => {
     if (!plainText) return
@@ -187,7 +191,7 @@ export function AssistantActionBar({
           <p className="mt-1.5 text-[10px] text-muted-foreground/50 tabular-nums">{timeLine}</p>
         )}
         {!isStreaming &&
-          (plainText || (isLiveMode && sessionId && msgId) || (devMode && debugInfo)) && (
+          (plainText || (isLiveMode && sessionId && msgId) || (devMode && debugInfo) || assistantActionsReady) && (
             <div
               className="mt-2 flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100"
             >
@@ -249,6 +253,12 @@ export function AssistantActionBar({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {msgId && assistantActionEntries.length > 0 && (
+                <SlotOutlet
+                  name="conversation.chat.assistant-actions"
+                  props={{ messageId: msgId }}
+                />
+              )}
               {devMode && debugInfo && (
                 <DebugToggleButton debugInfo={debugInfo} sessionId={sessionId} />
               )}

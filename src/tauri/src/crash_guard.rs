@@ -136,6 +136,14 @@ pub fn note_channel(channel: &str) {
     let _ = file.set_len(used as u64);
 }
 
+/// 本次启动刚归档出来的那一份现场（T-640）。
+///
+/// 为什么不用「扫目录找最新」：那样每启动一次就把同一份旧现场再报一遍 ——
+/// 同一份 `crash-2026-12-10T13-37-17-259.txt` 被 12-10 13:37、12-11 11:37、
+/// 12-11 18:30 报了三次，用户看到的是「又崩了」，实际是同一具老尸体。
+/// 归档这件事只在 `rotate_previous` 里发生一次，所以「本次归档了什么」才是准确的信号。
+static LATEST_ARCHIVE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// 一次崩溃现场。
 pub struct Report {
     /// 崩溃类型，进文件名和正文首行（`panic` / `seh` / `failfast` / `abort`）。
@@ -276,6 +284,10 @@ fn rotate_previous() {
             if let Ok(file) = OpenOptions::new().create(true).append(true).open(&live) {
                 let _ = SINK.lock().map(|mut slot| *slot = Some(file));
             }
+            // T-640：只有本次启动亲手归档的这一份才算「上次异常退出」。
+            if let Ok(mut slot) = LATEST_ARCHIVE.lock() {
+                *slot = Some(archive);
+            }
         }
         Err(e) => {
             crate::log::log_from("crash", &format!("崩溃现场归档失败: {e}"));
@@ -285,27 +297,11 @@ fn rotate_previous() {
 
 /// 判断「上一次运行是否异常退出」，给启动日志用。
 ///
-/// 返回 `Some(路径)` 表示找到上次的崩溃现场。**必须在 `rotate_previous` 之后调**，
-/// 否则看到的是本次刚建的目录。
+/// 返回 `Some(路径)` 表示**本次启动**刚从 `crash-live.txt` 归档出一份现场。
+/// 历史归档（以前的启动留下的）一律不返回 —— 它们早就报过了，再报就是误报（T-640）。
+/// **必须在 `rotate_previous` 之后调**。
 pub fn last_crash_archive() -> Option<PathBuf> {
-    let dir = CRASH_DIR.get()?;
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in fs::read_dir(dir).ok()?.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.starts_with("crash-") || name == "crash-live.txt" {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.len() == 0 {
-            continue;
-        }
-        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-        if best.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
-            best = Some((modified, entry.path()));
-        }
-    }
-    best.map(|(_, p)| p)
+    LATEST_ARCHIVE.lock().ok().and_then(|slot| slot.clone())
 }
 
 /// 把一次崩溃写进现场文件。**这是唯一落盘入口**，panic hook 和 SEH filter 都走它。

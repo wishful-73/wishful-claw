@@ -38,6 +38,9 @@ public static partial class AgentRuntimeGoalExecutor
             CopyString(w, modelConfig, "reasoningEffort");
             CopyNumberOrNull(w, modelConfig, "requestTimeoutSeconds");
             CopyNumberOrNull(w, modelConfig, "requestMaxRetries");
+            // T-674: copied verbatim (no filtering) so an invalid/empty array keeps its
+            // meaning downstream: empty = no status-code retry, all-invalid = fall back.
+            CopyNumberArray(w, modelConfig, "requestRetryableStatusCodes");
             w.WriteEndObject();
         });
     }
@@ -66,6 +69,16 @@ public static partial class AgentRuntimeGoalExecutor
     {
         if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty(name, out var value)
             && value.ValueKind == JsonValueKind.Object)
+        {
+            writer.WritePropertyName(name);
+            value.WriteTo(writer);
+        }
+    }
+
+    private static void CopyNumberArray(Utf8JsonWriter writer, JsonElement source, string name)
+    {
+        if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.Array)
         {
             writer.WritePropertyName(name);
             value.WriteTo(writer);

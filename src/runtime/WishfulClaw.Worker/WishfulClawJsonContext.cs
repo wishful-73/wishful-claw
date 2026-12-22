@@ -77,7 +77,6 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(SubAgentSimpleResult))]
 [JsonSerializable(typeof(MemorySearchResult))]
 [JsonSerializable(typeof(MemoryStats))]
-[JsonSerializable(typeof(MemoryFrontmatter))]
 [JsonSerializable(typeof(MemoryReadResult))]
 [JsonSerializable(typeof(MemorySearchResponse))]
 [JsonSerializable(typeof(MemoryMutationResult))]
@@ -169,6 +168,8 @@ namespace WishfulClaw.Worker;
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalListResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalStartResult))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalStopResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalWatchResult))]
+[JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalTaskEndEvent))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalOutputEvent))]
 [JsonSerializable(typeof(WishfulClaw.Worker.Terminal.TerminalExitEvent))]
 public sealed partial class WishfulClawJsonContext : JsonSerializerContext

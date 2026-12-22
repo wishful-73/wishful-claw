@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
-import { GitCompare, Maximize2, Minimize2, FolderOpen, MoreHorizontal, RotateCcw, Pencil, Eraser, SquareTerminal } from 'lucide-react'
+import { GitCompare, Maximize2, Minimize2, FolderOpen, MoreHorizontal, ChevronLeft, RotateCcw, Pencil, Eraser, SquareTerminal } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import {
   DropdownMenu,
@@ -10,11 +10,12 @@ import {
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { MessageList } from '@renderer/components/chat/MessageList'
-import { InputArea } from '@renderer/components/chat/InputArea'
+import { ComposerBarSeat } from '@renderer/components/chat/InputArea/composer-bar-seat'
 // S-207：沙箱临时关闭的倒计时 chip —— 挂在消息区左上角，无豁免时不渲染。
 import { SandboxElevationChip } from '@renderer/components/chat/InputArea/sandbox-elevation-chip'
 import { RenderDensityToggle } from '@renderer/components/chat/MessageList/RenderDensityToggle'
-import { SlotOutlet } from '@renderer/lib/slots/slot-outlet'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { resolveSingle } from '@renderer/lib/slots/registry'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -28,6 +29,18 @@ interface SessionConversationPaneProps {
   sessionId?: string | null
 }
 
+/** T-626-29 / T-626-20：本仓无 View 体系，上游 owner 里暂无可落实现的句柄先给稳定空操作。 */
+function noop(): void {}
+
+/**
+ * T-626-19：上游 `conversation.chat.aside` 的零高度层会发布 `--dsh-chat-aside-gutter`
+ * （上游 `ChatView.module.css` 的 `.asideSlot`，让插件按通道宽度给消息列让位）。
+ * 本仓消息列宽在 `MessageList/utils.ts`（`MESSAGE_COLUMN_CLASS`），§七 不改列宽逻辑 ⇒
+ * 先发布 `0px` 占位并留变量；接入列宽联动时改为实算并删掉这条占位说明。
+ */
+const CHAT_ASIDE_LAYER_STYLE = { '--dsh-chat-aside-gutter': '0px' } as CSSProperties &
+  Record<'--dsh-chat-aside-gutter', string>
+
 export function SessionConversationPane({
   sessionId
 }: SessionConversationPaneProps): React.JSX.Element {
@@ -37,6 +50,23 @@ export function SessionConversationPane({
   const session = useChatStore((s) =>
     s.sessions.find((sess) => sess.id === resolvedSessionId)
   )
+  // T-626-42：dsh 的 conversation.composer（chain）—— 只在会话页接；全 null / 空座回落内置输入框。
+  const composerEntries = useSlotEntries('conversation.composer')
+  // T-626-14：dsh 的 conversation.session.header.corner（single 座）—— 头部浮层最右角控件。
+  const headerCornerEntries = useSlotEntries('conversation.session.header.corner')
+  // T-626-29：dsh 的 conversation.session.header.views.actions（list 座）—— 会话视图切换动作。
+  const headerViewActionsEntries = useSlotEntries('conversation.session.header.views.actions')
+  // T-626-19：dsh 的 conversation.chat.aside（single 座）—— 会话级聊天旁栏（零高度绝对定位层）。
+  const chatAsideEntries = useSlotEntries('conversation.chat.aside')
+  // T-626-20：dsh 的 conversation.view（list 座）—— 会话视图（一次一个）；本地默认视图 id = 'chat'。
+  const conversationViewEntries = useSlotEntries('conversation.view')
+  const [activeViewId, setActiveViewId] = useState('chat')
+  // T-626-22：dsh 的 conversation.session（single 座）—— 会话正文视图区；有注册条目时接管视图区。
+  const conversationSessionEntries = useSlotEntries('conversation.session')
+  // T-626-23：dsh 的 `conversation.session.header`（会话头部整体，single 座）—— 有注册时在会话页顶部渲染头部行。
+  const sessionHeaderEntries = useSlotEntries('conversation.session.header')
+  // 受控 open：给插件条目的 onDismiss 一个真正关菜单的句柄（不影响既有菜单项开关）。
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const resetSessionUsageStats = useChatStore((s) => s.resetSessionUsageStats)
   const clearSessionMessages = useChatStore((s) => s.clearSessionMessages)
   const renameSession = useChatStore((s) => s.renameSession)
@@ -186,148 +216,251 @@ export function SessionConversationPane({
 
   const hasWorkingFolder = Boolean(session.workingFolder ?? projectWorkingFolder)
 
+  // T-626-20：上游视图 id 在注册选项（本仓 `panelId`）；本仓 `SlotOutlet only` 按条目内部 id 过滤，
+  // 故先按视图 id 选中条目，再把它的内部 id 交给 only（直接传 'chat' 匹配不到）；无条目回落内置 MessageList。
+  const activeViewEntry = resolveSingle(
+    conversationViewEntries.filter((entry) => entry.panelId === activeViewId)
+  )
+  const openConversationView = (view: string): void => {
+    if (conversationViewEntries.some((entry) => entry.panelId === view)) setActiveViewId(view)
+  }
+
+  const defaultComposer = (
+    <ComposerBarSeat
+      composerVariant="composer"
+      ownerSessionId={resolvedSessionId ?? undefined}
+      onSend={handleSend}
+      isStreaming={isStreaming}
+      onStop={stopStreaming}
+      sessionId={resolvedSessionId ?? undefined}
+      workingFolder={session?.workingFolder ?? projectWorkingFolder}
+      onCompressContext={handleCompressContext}
+      hideWorkingFolderIndicator
+      fullWidth={conversationFullWidth}
+    />
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Left: Chat area */}
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* T-626-23：dsh 的 `conversation.session.header`（会话头部整体，single 座）。本仓标题在全局
+            TitleBar、动作在右上浮层，无独立会话头部容器；有注册时在会话页顶部渲染插件头部行，
+            无条目时不渲染任何节点，现有布局一字不变。 */}
+        {sessionHeaderEntries.length > 0 && (
+          <SlotOutlet name="conversation.session.header" props={{ sessionId: session.id }} />
+        )}
         {/* Messages — the session action block floats over the top-right corner */}
         <div className="relative flex flex-1 min-h-0">
-          <MessageList
-            fullWidth={conversationFullWidth}
-            onEditUserMessage={handleEditUserMessage}
-          />
+          {/* T-626-22 / T-626-20：dsh 视图区。`conversation.session`（single 座，会话正文视图区）
+              有注册条目时由它接管整个视图区（此时不再由本仓挂 `conversation.view`）；否则走 T-626-20 的
+              `conversation.view`（list 座，一次一个，默认激活 `chat`）；再无则原样保留内置 `MessageList`。 */}
+          {conversationSessionEntries.length > 0 ? (
+            <SlotOutlet name="conversation.session" props={{ sessionId: session.id }} />
+          ) : activeViewEntry ? (
+            <SlotOutlet name="conversation.view" only={activeViewEntry.id}
+              props={{
+                inspectCall: undefined,
+                inspectRequest: undefined,
+                viewRequest: null,
+                openView: openConversationView,
+                completeViewRequest: noop
+              }}
+            />
+          ) : (
+            <MessageList
+              fullWidth={conversationFullWidth}
+              onEditUserMessage={handleEditUserMessage}
+            />
+          )}
+
+          {/* T-626-19：dsh 的 `conversation.chat.aside`（聊天旁栏，single 座）——不占高的绝对定位
+              兄弟层：`z-20` 低于 `z-30` 的 SandboxElevationChip / 右上动作块，整层 `pointer-events-none`
+              （插件自己在子元素上开 `pointer-events-auto`）。空会话（无 session 上游早退）/ 无消息时
+              不挂载；无条目时不渲染任何节点，现有布局一字不变。 */}
+          {chatAsideEntries.length > 0 && session.messages.length > 0 && (
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 z-20"
+              style={CHAT_ASIDE_LAYER_STYLE}
+            >
+              <SlotOutlet name="conversation.chat.aside" props={{ sessionId: session.id }} />
+            </div>
+          )}
 
           {/* Sandbox elevation chip — top-left, mirroring the action block on the right.
               放在这里而不是输入框上方：输入框那一列已经排了 API Key 提醒 / 排队面板 /
               goal 条 / todo 条，再加一条就把 composer 顶上塞满了。 */}
           <SandboxElevationChip className="absolute left-3 top-3 z-30" />
 
-          {/* Floating vertical session action block */}
-          <div className="absolute right-3 top-3 z-30 flex flex-col items-center gap-0.5 rounded-lg border border-border/60 bg-background/70 p-0.5 shadow-sm backdrop-blur-sm">
-            {/* Terminal toggle */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={handleToggleTerminal}
-                  className={`
-                    flex size-7 items-center justify-center rounded-md transition-colors
-                    ${bottomTerminalDockOpen
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground/80 hover:bg-accent hover:text-foreground'}
-                  `}
-                >
-                  <SquareTerminal className="size-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="left">
-                {bottomTerminalDockOpen ? 'Hide terminal' : 'Show terminal'}
-              </TooltipContent>
-            </Tooltip>
-
-            {/* Open right panel on the Files tab — hidden for sessions
-                without a working folder (global conversations) */}
-            {hasWorkingFolder && (
+          {/* Floating vertical session action block — T-667：默认收起，鼠标移入右上角热区才显形。
+              热区 = 外层右上角一小块（h-16 w-16 + p-3，贴右、上边缘），不再铺满整条动作块高度；
+              块体自身是热区的子元素，鼠标移入块内（即使超出热区）hover 仍成立，
+              所以显形后可正常往下移。收起态留一个半透明的「‹」（chevron-left）图标提示这里有待展开的块（T-699），
+              鼠标移入后图标让位给动作块；键盘 Tab 聚焦时由 group-focus-within 显形。 */}
+          <div className="group/hdr absolute right-0 top-0 z-30 h-16 w-16 p-3">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-3 top-3 flex size-7 items-center justify-center rounded-md border border-border/60 bg-background/70 text-muted-foreground/80 opacity-60 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover/hdr:opacity-0 group-focus-within/hdr:opacity-0"
+            >
+              <ChevronLeft className="size-4" />
+            </div>
+            <div className="flex w-fit flex-col items-center gap-0.5 rounded-lg border border-border/60 bg-background/70 p-0.5 opacity-0 pointer-events-none shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover/hdr:pointer-events-auto group-hover/hdr:opacity-100 group-focus-within/hdr:pointer-events-auto group-focus-within/hdr:opacity-100">
+              {/* Terminal toggle */}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
-                    onClick={handleOpenFilesPanel}
-                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+                    onClick={handleToggleTerminal}
+                    className={`
+                      flex size-7 items-center justify-center rounded-md transition-colors
+                      ${bottomTerminalDockOpen
+                        ? 'bg-accent text-foreground'
+                        : 'text-muted-foreground/80 hover:bg-accent hover:text-foreground'}
+                    `}
                   >
-                    <FolderOpen className="size-4" />
+                    <SquareTerminal className="size-4" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="left">
-                  {t('layout.openFolderPanel', { defaultValue: 'Open files panel' })}
+                  {bottomTerminalDockOpen
+                    ? t('layout.hideTerminal', { defaultValue: 'Hide terminal' })
+                    : t('layout.showTerminal', { defaultValue: 'Show terminal' })}
                 </TooltipContent>
               </Tooltip>
-            )}
 
-            {/* View context and progress in the right panel */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={handleOpenSummaryPanel}
-                  aria-label={t('layout.viewContextProgress', {
-                    defaultValue: 'View context & progress'
-                  })}
-                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  <GitCompare className="size-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="left">
-                {t('layout.viewContextProgress', { defaultValue: 'View context & progress' })}
-              </TooltipContent>
-            </Tooltip>
+              {/* Open right panel on the Files tab — hidden for sessions
+                  without a working folder (global conversations) */}
+              {hasWorkingFolder && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={handleOpenFilesPanel}
+                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      <FolderOpen className="size-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="left">
+                    {t('layout.openFolderPanel', { defaultValue: 'Open files panel' })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
 
-            {/* Chat column width toggle */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={handleToggleChatWidth}
-                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
-                >
-                  {conversationFullWidth ? (
-                    <Minimize2 className="size-4" />
-                  ) : (
-                    <Maximize2 className="size-4" />
+              {/* View context and progress in the right panel */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={handleOpenSummaryPanel}
+                    aria-label={t('layout.viewContextProgress', {
+                      defaultValue: 'View context & progress'
+                    })}
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <GitCompare className="size-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  {t('layout.viewContextProgress', { defaultValue: 'View context & progress' })}
+                </TooltipContent>
+              </Tooltip>
+
+              {/* Chat column width toggle */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={handleToggleChatWidth}
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    {conversationFullWidth ? (
+                      <Minimize2 className="size-4" />
+                    ) : (
+                      <Maximize2 className="size-4" />
+                    )}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  {conversationFullWidth
+                    ? t('layout.standardChatWidth', { defaultValue: 'Restore standard width' })
+                    : t('layout.widenChat', { defaultValue: 'Widen chat area' })}
+                </TooltipContent>
+              </Tooltip>
+
+              {/* 渲染详细度快捷入口（S-225）—— 并进本块而不是另挂浮层：
+                  单独 absolute 定位会被本块的 z-30 盖住，见 RenderDensityToggle 文件头。 */}
+              <RenderDensityToggle />
+
+              {/* T-626-4：dsh 的 conversation.session.header.actions —— 会话标题旁动作（按钮级，
+                  list 座）。空座自动不占位（SlotOutlet 返回 null）。 */}
+              <SlotOutlet
+                name="conversation.session.header.actions"
+                props={{ sessionId: session.id }}
+              />
+
+              {/* T-497 #3：dsh 的 conversation.session.header.utilities ——
+                  插件往这个竖向动作块里追加自己的按钮。空座自动不占位（SlotOutlet 返回 null），
+                  没装插件时这一块与以前一字不差。 */}
+              <SlotOutlet name="conversation.session.header.utilities" props={{ sessionId: session.id }} />
+
+              <div className="my-0.5 h-px w-4 bg-border/60" />
+
+              <DropdownMenu open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <button className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground">
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={handleRename}>
+                    <Pencil className="mr-2 size-4" />
+                    {t('sidebar.rename', { defaultValue: 'Rename' })}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={handleResetUsageStats} className="text-destructive">
+                    <RotateCcw className="mr-2 size-4" />
+                    {t('sidebar.resetUsageStats', { defaultValue: 'Reset token usage' })}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleClearSession} className="text-destructive">
+                    <Eraser className="mr-2 size-4" />
+                    {t('sidebar.clearSession', { defaultValue: 'Clear session' })}
+                  </DropdownMenuItem>
+                  {/* T-626-29：dsh 的 `conversation.session.header.views.actions`（list 座；现有「更多」
+                      菜单项之后追加，空座不渲染）。本仓无 View 体系，按 §六/§八 空 entries 最小挂载。 */}
+                  {headerViewActionsEntries.length > 0 && (
+                    <SlotOutlet
+                      name="conversation.session.header.views.actions"
+                      props={{
+                        entries: [],
+                        onOpen: noop,
+                        onPinnedChange: noop,
+                        onDismiss: () => setMoreMenuOpen(false)
+                      }}
+                    />
                   )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="left">
-                {conversationFullWidth
-                  ? t('layout.standardChatWidth', { defaultValue: 'Restore standard width' })
-                  : t('layout.widenChat', { defaultValue: 'Widen chat area' })}
-              </TooltipContent>
-            </Tooltip>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
-            {/* 渲染详细度快捷入口（S-225）—— 并进本块而不是另挂浮层：
-                单独 absolute 定位会被本块的 z-30 盖住，见 RenderDensityToggle 文件头。 */}
-            <RenderDensityToggle />
-
-            {/* T-497 #3：dsh 的 conversation.session.header.utilities ——
-                插件往这个竖向动作块里追加自己的按钮。空座自动不占位（SlotOutlet 返回 null），
-                没装插件时这一块与以前一字不差。 */}
-            <SlotOutlet name="conversation.session.header.utilities" props={{ sessionId: session.id }} />
-
-            <div className="my-0.5 h-px w-4 bg-border/60" />
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="flex size-7 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground">
-                  <MoreHorizontal className="size-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={handleRename}>
-                  <Pencil className="mr-2 size-4" />
-                  {t('sidebar.rename', { defaultValue: 'Rename' })}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleResetUsageStats} className="text-destructive">
-                  <RotateCcw className="mr-2 size-4" />
-                  {t('sidebar.resetUsageStats', { defaultValue: 'Reset token usage' })}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={handleClearSession} className="text-destructive">
-                  <Eraser className="mr-2 size-4" />
-                  {t('sidebar.clearSession', { defaultValue: 'Clear session' })}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              {/* T-626-14：dsh 的 conversation.session.header.corner（头部浮层最右端，single 座；
+                  无条目时不渲染任何节点，现有按钮布局不变）。 */}
+              {headerCornerEntries.length > 0 && (
+                <SlotOutlet name="conversation.session.header.corner" props={{ sessionId: session.id }} />
+              )}
+            </div>
           </div>
         </div>
 
         {/* Input */}
-        <InputArea
-          onSend={handleSend}
-          isStreaming={isStreaming}
-          onStop={stopStreaming}
-          sessionId={resolvedSessionId ?? undefined}
-          workingFolder={session?.workingFolder ?? projectWorkingFolder}
-          onCompressContext={handleCompressContext}
-          hideWorkingFolderIndicator
-          fullWidth={conversationFullWidth}
-        />
+        {composerEntries.length > 0 ? (
+          <SlotOutlet
+            name="conversation.composer"
+            props={{
+              sessionId: resolvedSessionId ?? undefined,
+              session,
+              pendingInteraction: undefined
+            }}
+            fallback={defaultComposer}
+          />
+        ) : (
+          defaultComposer
+        )}
 
         {/* Bottom terminal dock - keep mounted, hide via CSS to preserve state.
             Global conversations (no project) still get a dock: the terminal

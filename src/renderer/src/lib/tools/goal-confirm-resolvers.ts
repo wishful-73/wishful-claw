@@ -10,6 +10,7 @@ export interface GoalConfirmModelConfig {
   reasoningEffort?: string
   requestTimeoutSeconds?: number
   requestMaxRetries?: number
+  requestRetryableStatusCodes?: number[]
 }
 
 export interface GoalConfirmResponse {

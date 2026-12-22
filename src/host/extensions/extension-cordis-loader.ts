@@ -17,12 +17,6 @@
  * 偏好问题：只要 vendor 在，插件 import 到的就是它，ctx 必须用同一份才谈得上「同一个类」。
  */
 
-import { pathToFileURL } from 'node:url'
-import * as hostCordis from '@deepseek-ai/cordis'
-import { resolveVendorModule } from './dsh-platform'
-
-const CORDIS_PACKAGE = '@deepseek-ai/cordis'
-
 /** Cordis 的 fiber 只需要「能关」；state / inject 用于 T-368 的 pending 识别。 */
 export interface FiberLike {
   dispose: () => Promise<void> | void
@@ -35,53 +29,6 @@ export interface FiberLike {
 export interface ContextLike {
   provide: (name: string, value: unknown) => void
   plugin: (mod: unknown, config?: unknown) => Promise<FiberLike>
-}
-
-/** 扩展目录里解析模块（`resolveModule` 的同签名子集，便于单测注入）。 */
-export type ResolveFromDir = (dir: string, specifier: string) => string
-
-/**
- * 取 Cordis 的 `Context` 类：扩展自己的 → 宿主 vendor 的 → bundle 内那份。
- *
- * T-297 的裁定是「谁的插件谁装 cordis」—— 那对手写扩展成立，对**从市场装的 dsh 插件
- * 不成立**：它根本不认识我们，凭什么替它装宿主运行时？实测 `dsh-composer-ease` 就这样，
- * 目录里没有 `@deepseek-ai/cordis`，于是所有路由一条都起不来（T-407 §一）。
- */
-export async function loadContextClass(
-  dir: string,
-  resolveFromDir: ResolveFromDir
-): Promise<new () => ContextLike> {
-  const candidates: string[] = []
-  try {
-    candidates.push(resolveFromDir(dir, CORDIS_PACKAGE))
-  } catch {
-    // 扩展没装：正常路径，看下一档。
-  }
-  const vendorEntry = resolveVendorModule(CORDIS_PACKAGE)
-  if (vendorEntry) candidates.push(vendorEntry)
-
-  for (const entry of candidates) {
-    try {
-      const mod = await import(pathToFileURL(entry).href)
-      const Context = (mod as { Context?: unknown }).Context
-      if (typeof Context === 'function') {
-        // 判据可读：vendor = 与插件 `import '@deepseek-ai/cordis'` 同一模块实例。
-        process.stderr.write(
-          `[extension] cordis 来源：${entry === vendorEntry ? '宿主 vendor' : '扩展自带'}（${entry}）\n`
-        )
-        return Context as new () => ContextLike
-      }
-    } catch {
-      // 这份坏了就换下一份
-    }
-  }
-
-  process.stderr.write('[extension] cordis 来源：bundle 内联（vendor 不可用）\n')
-  const Context = (hostCordis as { Context?: unknown }).Context
-  if (typeof Context !== 'function') {
-    throw new Error(`${CORDIS_PACKAGE} 没有导出 Context`)
-  }
-  return Context as new () => ContextLike
 }
 
 /**

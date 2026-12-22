@@ -148,6 +148,22 @@ scripts/lib/*
 # T-405：停 dev 壳的唯一出口（`npm run dev:stop`）。与 check-exe-lock 同理，
 # 只在本地存在等于没固化 —— 换一台机器/换一次 clone 就又得手写 taskkill。
 !scripts/stop-dev.mjs
+# T-635：stop-dev.mjs 与 dev-tauri.mjs 共用的进程探活。这里是白名单制 ——
+# 不写这一行，clone 下来两个脚本 import 的是个不存在的文件。
+!scripts/lib/
+!scripts/lib/pid.mjs
+# T-635：tests/ 里裸 esbuild 用例的打包入口（带上 native-worker / window-ipc 两个替身规则）。
+!scripts/esbuild-test-bundle.mjs
+# 2026-12-22：开/关 Clash Verge 代理的唯一出口（AGENTS.md「推送与远程」）。
+# 收尾推送要开代理、推完要关；托盘 UIA 的坑（展开动画、#32768 菜单）都封在脚本里，
+# 不入库等于换个会话又得手搓一遍。
+!scripts/clash-proxy.ps1
+# 需求总览生成器（Package.json 里的 docs:index）。它产出的 docs/REQUIREMENTS.md 是
+# 跨迭代的「还欠哪些」唯一入口，脚本不入库 = 换了机器就没人能把总览重算出来。
+!scripts/requirements-index.mjs
+# T-582：生成器的手写声明（只给 tests/ 用）。tsconfig.test 没开 allowJs，
+# 少了它 clone 下来 `npm run typecheck:test` 直接 TS7016 —— 跟上面同一个坑。
+!scripts/requirements-index.d.mts
 # 诊断/探针脚本目录：**只入库仍被门禁/测试调用的量具**。
 # 其余是当年针对 Electron 壳调出来的一次性探针（多数靠 CDP 9334 连 Electron，
 # 换 Tauri 壳后已经没有对端可连），留在开发机磁盘上，不进公开仓。

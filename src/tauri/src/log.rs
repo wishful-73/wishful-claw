@@ -91,9 +91,7 @@ pub(crate) mod classify;
 
 // 等级相关整体在 `log/level.rs`（T-381）。在这里 re-export，调用方路径保持
 // `crate::log::log_at` / `crate::log::Level`，不用知道拆分细节。
-pub use level::{
-    apply_level_for_build, init_level_from_env, log_at, set_build_default_level, Level,
-};
+pub use level::{apply_level_for_build, log_at, min_level, Level};
 
 /// `log:read`：今天那份日志的末尾 `max_lines` 行。没有文件就给空串。
 pub fn read_recent(data_dir: &Path, max_lines: usize) -> String {

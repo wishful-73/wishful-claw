@@ -12,6 +12,20 @@ namespace WishfulClaw.Agent;
 /// </summary>
 public sealed class SubAgentRunCollector
 {
+    /// <summary>
+    /// T-630：本收集器的写者不止一个。子 agent 的工具是**并行执行**的
+    /// （`ToolCallProcessor.cs:120-123` 起任务 + `:131` `Task.WhenAll`，默认并行度 3，
+    /// 子 agent 原样继承），每个工具任务各自 emit `tool_call_start` / `tool_call_result`，
+    /// 于是 `ObserveAsync` 会被多个线程同时进入；而 `ProgressChanged` 的订阅者
+    /// （`SubAgentExecutor.cs:307-309` → `BuildToolCallEntries` 的 `foreach`）恰好在这时
+    /// 枚举同一份摘要 —— 一边 Add、一边枚举，抛 `InvalidOperation_EnumFailedVersion`，
+    /// 整轮结论归零（2026-12-11 两次现场，15 次 / 45 次调用）。
+    ///
+    /// 口径：**写一律进锁，读一律拿锁内快照**，参照 `Goal/GoalTaskEvidence.cs:12-35`
+    /// 的既有写法。`ProgressChanged` 留在锁外触发 —— 回调里会做 IO，不能抱着锁。
+    /// </summary>
+    private readonly object _sync = new();
+
     private readonly List<string> _textParts = [];
     private readonly List<string> _thinkingParts = [];
     private int _toolCallCount;
@@ -45,7 +59,10 @@ public sealed class SubAgentRunCollector
             case "text_delta":
                 if (!string.IsNullOrEmpty(evt.Text))
                 {
-                    _textParts.Add(evt.Text);
+                    lock (_sync)
+                    {
+                        _textParts.Add(evt.Text);
+                    }
                 }
                 await ForwardAsync(new AgentRuntimeStreamEvent(
                     "sub_agent_text_delta",
@@ -55,7 +72,10 @@ public sealed class SubAgentRunCollector
             case "thinking_delta":
                 if (!string.IsNullOrEmpty(evt.Thinking))
                 {
-                    _thinkingParts.Add(evt.Thinking);
+                    lock (_sync)
+                    {
+                        _thinkingParts.Add(evt.Thinking);
+                    }
                 }
                 await ForwardAsync(new AgentRuntimeStreamEvent(
                     "sub_agent_thinking_delta",
@@ -63,14 +83,17 @@ public sealed class SubAgentRunCollector
                 break;
 
             case "tool_call_start":
-                _toolCallCount++;
-                if (evt.ToolCall is not null)
+                lock (_sync)
                 {
-                    _toolCallSummaries.Add(new ToolCallSummary(
-                        evt.ToolCall.Id,
-                        evt.ToolCall.Name,
-                        evt.ToolCall.Input,
-                        "running"));
+                    _toolCallCount++;
+                    if (evt.ToolCall is not null)
+                    {
+                        _toolCallSummaries.Add(new ToolCallSummary(
+                            evt.ToolCall.Id,
+                            evt.ToolCall.Name,
+                            evt.ToolCall.Input,
+                            "running"));
+                    }
                 }
                 await ForwardAsync(new AgentRuntimeStreamEvent(
                     "sub_agent_tool_call",
@@ -81,13 +104,16 @@ public sealed class SubAgentRunCollector
             case "tool_call_result":
                 if (evt.ToolCall is not null)
                 {
-                    var idx = _toolCallSummaries.FindIndex(t => t.Id == evt.ToolCall.Id);
-                    if (idx >= 0)
+                    lock (_sync)
                     {
-                        _toolCallSummaries[idx] = _toolCallSummaries[idx] with
+                        var idx = _toolCallSummaries.FindIndex(t => t.Id == evt.ToolCall.Id);
+                        if (idx >= 0)
                         {
-                            Status = evt.ToolCall.Status
-                        };
+                            _toolCallSummaries[idx] = _toolCallSummaries[idx] with
+                            {
+                                Status = evt.ToolCall.Status
+                            };
+                        }
                     }
                 }
                 await ForwardAsync(new AgentRuntimeStreamEvent(
@@ -99,7 +125,10 @@ public sealed class SubAgentRunCollector
             case "iteration_start":
                 if (evt.Iteration.HasValue)
                 {
-                    _iterations = evt.Iteration.Value;
+                    lock (_sync)
+                    {
+                        _iterations = evt.Iteration.Value;
+                    }
                 }
                 await ForwardAsync(new AgentRuntimeStreamEvent(
                     "sub_agent_iteration",
@@ -154,9 +183,18 @@ public sealed class SubAgentRunCollector
     /// </summary>
     public string GetFinalOutput()
     {
-        if (_textParts.Count > 0)
+        // T-630：取快照再拼接 —— 不抱着锁做 concat，也不在别人可能 Append 的时候枚举。
+        string[] textParts;
+        string[] thinkingParts;
+        lock (_sync)
         {
-            var text = string.Concat(_textParts);
+            textParts = [.. _textParts];
+            thinkingParts = [.. _thinkingParts];
+        }
+
+        if (textParts.Length > 0)
+        {
+            var text = string.Concat(textParts);
             if (text.Length > MaxFinalOutputChars)
             {
                 return "[final report truncated — showing last " + MaxFinalOutputChars + " characters]\n…" +
@@ -164,9 +202,9 @@ public sealed class SubAgentRunCollector
             }
             return text;
         }
-        if (_thinkingParts.Count > 0)
+        if (thinkingParts.Length > 0)
         {
-            var thinking = string.Concat(_thinkingParts);
+            var thinking = string.Concat(thinkingParts);
             // Cap: thinking can be very long; the tail holds the conclusion.
             return thinking.Length > 8000
                 ? "[reasoning-only output]\n…" + thinking[^8000..]
@@ -178,11 +216,43 @@ public sealed class SubAgentRunCollector
     /// <summary>
     /// Tool call summaries collected during the sub-agent run.
     /// Used by SubAgentExecutor to build the context summary for Phase 2.
+    ///
+    /// T-630：给的是**锁内快照**，不是 `_toolCallSummaries` 的引用。以前返回活列表，
+    /// `IReadOnlyList` 只是编译期承诺 —— 拿到引用的调用方一 `foreach`，就与并行工具
+    /// 任务的 `Add` 撞成 `InvalidOperation_EnumFailedVersion`。
     /// </summary>
-    public IReadOnlyList<ToolCallSummary> ToolCallSummaries => _toolCallSummaries;
+    public IReadOnlyList<ToolCallSummary> ToolCallSummaries
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return [.. _toolCallSummaries];
+            }
+        }
+    }
 
-    public int Iterations => _iterations;
-    public int ToolCallCount => _toolCallCount;
+    public int Iterations
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _iterations;
+            }
+        }
+    }
+
+    public int ToolCallCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _toolCallCount;
+            }
+        }
+    }
 
     private async ValueTask ForwardAsync(AgentRuntimeStreamEvent evt)
     {

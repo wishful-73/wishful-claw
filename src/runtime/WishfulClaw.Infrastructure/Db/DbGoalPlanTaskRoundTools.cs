@@ -222,24 +222,6 @@ public static partial class DbGoalPlanTaskRoundTools
         return ListPlanTasksByPlanInternal(db, goalId, planId, sessionId);
     }
 
-    /// <summary>
-    /// 查询某 Plan 的最近一轮。
-    /// </summary>
-    public static GoalPlanTaskRow? GetLatestPlanTask(string goalId, string planId, string sessionId)
-    {
-        DbClient.EnsureInitialized();
-        var db = DbClient.GetClient();
-
-        var entity = db.QueryFirstOrDefault(
-            "SELECT * FROM goal_plan_tasks WHERE goal_id = @gid AND plan_id = @pid AND session_id = @sid ORDER BY round DESC, id DESC LIMIT 1",
-            EntityMappers.MapGoalPlanTask,
-            new SqliteParameter("@gid", goalId),
-            new SqliteParameter("@pid", planId),
-            new SqliteParameter("@sid", sessionId));
-
-        return entity == null ? null : GoalPlanTaskRow.FromEntity(entity);
-    }
-
     private static List<GoalPlanTaskRow> ListPlanTasksInternal(DbService db, string goalId, string sessionId)
     {
         var entities = db.Query(

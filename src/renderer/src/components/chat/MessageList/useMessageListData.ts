@@ -8,6 +8,7 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
 import { isCompactSummaryLikeMessage, isRealUserTurn } from '@renderer/lib/agent/context-compression'
 import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
+import { isTerminalTaskWakeMessage } from '@renderer/lib/agent/terminal-wake-message'
 import {
   buildRenderableChatItems,
   type RenderableChatItem
@@ -107,7 +108,7 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
   // T-234d：只数**真实用户轮**，压缩摘要卡不算。原来这里直接比 `role === 'user'`，
   // 而摘要卡写库时 role 也是 'user'（worker `CreateSummaryWireMessage` 刻意如此），
   // 于是窗口里每有一张卡分子就多半轮 —— 实测设置 15 轮、按钮显示「已加载 17/100」。
-  // 分母 `totalTurns` 走 SQL 的 `RealUserTurnPredicate`（已排除卡），
+  // 分母 `totalTurns` 走 SQL 的 `TurnWindowUserPredicate`（已排除卡与执行中插入回显），
   // 两边口径必须一致，否则数字永远对不上。判据统一走 `isRealUserTurn`。
   const loadedTurns = React.useMemo(
     () => messages.reduce((count, message) => (isRealUserTurn(message) ? count + 1 : count), 0),
@@ -360,6 +361,7 @@ export function useMessageListData(input: MessageListDataInput): MessageListData
       if (message.role !== 'user') continue
       if (isCompactSummaryLikeMessage(message)) continue
       if (isBackgroundWakeMessage(message)) continue
+      if (isTerminalTaskWakeMessage(message)) continue
       return message
     }
     return null

@@ -7,8 +7,10 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import type { ProviderType, ReasoningEffortLevel } from '../lib/api/types'
 import { ipcStorage } from '../lib/ipc/ipc-storage'
 import {
+  DEFAULT_APP_THEME_ACCENT,
   DEFAULT_APP_THEME_PRESET,
   DEFAULT_SSH_TERMINAL_THEME_PRESET,
+  type AppThemeAccent,
   type AppThemePreset,
   type SshTerminalThemePreset
 } from '../lib/theme-presets'
@@ -29,7 +31,7 @@ import {
   DEFAULT_PERMISSION_POLICY,
   type PermissionPolicy
 } from '../../../shared/permission-policy'
-import { type ChatRenderDensity, type ModelBinding, type CodexConfig, type FreeChatSite, type MemoryOrganizationThinkingMode, type ClarifyPlanModeAutoSwitchTarget, type RecentWorkingTarget, type FileDiffViewMode, type LiveOutputAnimationStyle, type ShellExecutionEndpoint, type MainModelSelectionMode, type ProjectSessionDefaultCollaborationMode, type CoworkDefaultPermissionMode, type MemoryScopeMode, type MemoryOrganizationSchedule, type ProjectDefaultDirectoryMode, type BrowserSearchSettings, type LegacyWebSearchSettings, DEFAULT_THEME_MODE, DEFAULT_MAX_PARALLEL_TOOL_CALLS, DEFAULT_MAX_CONCURRENT_SUB_AGENTS, DEFAULT_MAX_TOOL_CALLS_PER_TURN, DEFAULT_MAX_RESIDENT_TURNS, DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS, DEFAULT_SHELL_EXECUTION_ENDPOINT, createDefaultProviderFallback, createDefaultCodexConfig, normalizeShellExecutionEndpoint, sanitizeRecentWorkingTargets, clampMaxConcurrentSubAgents, clampMaxParallelToolCalls, clampMaxToolCallsPerTurn, clampMaxResidentTurns, clampGlobalContextCapTokens, clampRequestMaxRetries, normalizeProviderFallback } from './settings-store-types'
+import { type ChatRenderDensity, type ModelBinding, type CodexConfig, type FreeChatSite, type MemoryOrganizationThinkingMode, type ClarifyPlanModeAutoSwitchTarget, type RecentWorkingTarget, type FileDiffViewMode, type LiveOutputAnimationStyle, type ShellExecutionEndpoint, type MainModelSelectionMode, type ProjectSessionDefaultCollaborationMode, type CoworkDefaultPermissionMode, type MemoryScopeMode, type MemoryOrganizationSchedule, type ProjectDefaultDirectoryMode, type BrowserSearchSettings, type LegacyWebSearchSettings, DEFAULT_THEME_MODE, DEFAULT_MAX_PARALLEL_TOOL_CALLS, DEFAULT_MAX_CONCURRENT_SUB_AGENTS, DEFAULT_MAX_TOOL_CALLS_PER_TURN, DEFAULT_MAX_RESIDENT_TURNS, DEFAULT_CHAT_BOTTOM_RESERVE_PX, DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH, clampChatBottomReservePx, clampChatProcessBlockMaxVh, DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS, DEFAULT_SHELL_EXECUTION_ENDPOINT, createDefaultProviderFallback, createDefaultCodexConfig, normalizeShellExecutionEndpoint, sanitizeRecentWorkingTargets, clampMaxConcurrentSubAgents, clampMaxParallelToolCalls, clampMaxToolCallsPerTurn, clampMaxResidentTurns, clampGlobalContextCapTokens, clampRequestMaxRetries, normalizeProviderFallback, createDefaultRequestRetryableStatusCodes, normalizeRequestRetryableStatusCodes } from './settings-store-types'
 import type { ProviderFallbackConfig } from '../../../shared/types/provider'
 import { DEFAULT_BROWSER_SEARCH_SETTINGS } from '@renderer/lib/tools/browser-search/engines'
 import { DEFAULT_LOG_LEVEL, normalizeLogLevel, type LogLevel } from '../../../shared/logging'
@@ -40,12 +42,13 @@ import {
 
 /** 出厂日志等级。
  *
- * dev 构建默认「全部（调试）」：壳侧在 dev 下也是 debug（T-381），两边对齐 ——
+ * dev 构建默认「全部（调试）」：壳侧 dev 无设置时也回落 debug（T-683），两边对齐 ——
  * 否则界面显示「仅错误」而实际一直在写 DEBUG，又要怀疑一回到底哪个在骗人。
- * 注意用 `import.meta.env?.DEV`：ts 侧的测试用 esbuild 打成 cjs 跑，
- * `import.meta` 在 cjs 下是空对象，直接取 `.env.DEV` 会抛 TypeError。
- * 与 `lib/streaming-perf.ts:45` 同一写法。 */
-const INITIAL_LOG_LEVEL: LogLevel = import.meta.env?.DEV ? 'debug' : DEFAULT_LOG_LEVEL
+ * 判定用壳注入的 `window.api.isDev`（T-683）：Tauri 前端是 `vite build`，
+ * `import.meta.env?.DEV` 恒 false，不能再靠它判 dev。
+ * 注意用 `typeof window !== 'undefined'`：ts 侧的测试用 esbuild 打成 cjs 跑，没有 window。 */
+const INITIAL_LOG_LEVEL: LogLevel =
+  typeof window !== 'undefined' && window.api?.isDev ? 'debug' : DEFAULT_LOG_LEVEL
 
 /** Default free web-chat sites offered on the Free Chat page (iter-30 / S-27).
  *  Users can add/remove entries in 设置 → AI 服务 → 免费对话. */
@@ -95,24 +98,6 @@ export function clampApiRequestTimeoutSeconds(value: number): number {
 }
 
 /**
- * T-539 刀 4：终端由谁托管。
- *
- * - `worker`  → worker 里的 C# ConPTY（MiniPty，新路，双轨期默认）
- * - `sidecar` → sidecar 里的 node-pty（旧路，一行没删）
- *
- * 壳侧读的是 `settings/general.json` 的 `wishfulclaw-settings.state.terminalBackend`，
- * 环境变量 `WISHFUL_TERMINAL_BACKEND` 优先于它（诊断/临时回退用）。
- */
-export type TerminalBackend = 'worker' | 'sidecar'
-
-/** 默认值 = `worker`：与 2026-12-03 老大指定的「暂时切到 C# 终端」一致。 */
-export const DEFAULT_TERMINAL_BACKEND: TerminalBackend = 'worker'
-
-export function normalizeTerminalBackend(value: unknown): TerminalBackend {
-  return value === 'sidecar' || value === 'worker' ? value : DEFAULT_TERMINAL_BACKEND
-}
-
-/**
  * git 可执行文件（T-617）：只做去空白，**不校验存在性**。
  *
  * 校验发生在真正用它的地方（worker 的 `GitLocator.IsUsable` 会真跑 `git --version`）：
@@ -129,10 +114,24 @@ export {
   DEFAULT_REQUEST_MAX_RETRIES,
   MAX_REQUEST_MAX_RETRIES,
   clampRequestMaxRetries,
+  DEFAULT_REQUEST_RETRYABLE_STATUS_CODES,
+  MIN_REQUEST_RETRYABLE_STATUS_CODE,
+  MAX_REQUEST_RETRYABLE_STATUS_CODE,
+  createDefaultRequestRetryableStatusCodes,
+  normalizeRequestRetryableStatusCodes,
+  withFixedRequestRetryableStatusCodes,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS,
   DEFAULT_MAX_TOOL_CALLS_PER_TURN,
   DEFAULT_MAX_RESIDENT_TURNS,
+  DEFAULT_CHAT_BOTTOM_RESERVE_PX,
+  DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH,
+  MAX_CHAT_BOTTOM_RESERVE_PX,
+  MAX_CHAT_PROCESS_BLOCK_MAX_VH,
+  MIN_CHAT_BOTTOM_RESERVE_PX,
+  MIN_CHAT_PROCESS_BLOCK_MAX_VH,
+  clampChatBottomReservePx,
+  clampChatProcessBlockMaxVh,
   DEFAULT_SHELL_EXECUTION_ENDPOINT,
   DEFAULT_THEME_MODE,
   MAX_MAX_CONCURRENT_SUB_AGENTS,
@@ -169,6 +168,8 @@ interface SettingsStore {
   systemPrompt: string
   theme: 'light' | 'dark' | 'system'
   themePreset: AppThemePreset
+  /** T-673：强调色 seed，独立于六套中性预设。 */
+  themeAccent: AppThemeAccent
   sshTerminalThemePreset: SshTerminalThemePreset
   language: AppLanguage
   autoApprove: boolean
@@ -217,6 +218,10 @@ interface SettingsStore {
   maxConcurrentSubAgents: number
   /** T-3: 运行时驻留会话在内存里保留的最近轮数（轮 = 一条 user 消息及其后的回复）。 */
   maxResidentTurns: number
+  /** T-648：流式期间聊天窗底部预留高度（px）。0 = 贴真底。 */
+  chatBottomReservePx: number
+  /** T-648：极简档「执行中」过程盒的限高（vh）。 */
+  chatProcessBlockMaxVh: number
   toolResultFormat: 'toon' | 'json'
   fileDiffViewMode: FileDiffViewMode
   shellExecutionEndpoint: ShellExecutionEndpoint
@@ -293,6 +298,9 @@ interface SettingsStore {
   // Provider max retry attempts on 429/5xx (0 = unlimited, default 10)
   requestMaxRetries: number
 
+  // T-674: retryable HTTP status codes (100-599, deduped ascending; 500-599 fixed always included)
+  requestRetryableStatusCodes: number[]
+
   // Provider fallback (iter-29 / S-21): ordered failover candidates used when the
   // provider in use hits a quota / rate limit. Off unless the user opts in.
   providerFallback: ProviderFallbackConfig
@@ -308,10 +316,6 @@ interface SettingsStore {
   // `images/` `screenshots/` `media/` `clipboard-images/` 下 mtime 早于
   // 「N 天前」的文件。默认 30 天，设置页可改。
   mediaRetentionDays: number
-
-  // 终端后端（T-539 刀 4）：worker = C# ConPTY（双轨期默认），sidecar = 旧 node-pty。
-  // 壳侧在启动时读一次，改动后需重启应用生效。
-  terminalBackend: TerminalBackend
 
   // git 可执行文件（T-617）：留空 = 自动探测（PATH → Git for Windows 安装位 → scoop/choco）。
   // **不经过壳**：worker 的 GitLocator 每次调用都读这个键，改完下一次工具调用就认。
@@ -355,6 +359,7 @@ export const useSettingsStore = create<SettingsStore>()(
       systemPrompt: '',
       theme: DEFAULT_THEME_MODE,
       themePreset: DEFAULT_APP_THEME_PRESET,
+      themeAccent: DEFAULT_APP_THEME_ACCENT,
       sshTerminalThemePreset: DEFAULT_SSH_TERMINAL_THEME_PRESET,
       language: detectSystemLanguage(),
       autoApprove: false,
@@ -385,6 +390,8 @@ export const useSettingsStore = create<SettingsStore>()(
       maxToolCallsPerTurn: DEFAULT_MAX_TOOL_CALLS_PER_TURN,
       maxConcurrentSubAgents: DEFAULT_MAX_CONCURRENT_SUB_AGENTS,
       maxResidentTurns: DEFAULT_MAX_RESIDENT_TURNS,
+      chatBottomReservePx: DEFAULT_CHAT_BOTTOM_RESERVE_PX,
+      chatProcessBlockMaxVh: DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH,
       toolResultFormat: 'toon',
       fileDiffViewMode: 'split',
       shellExecutionEndpoint: DEFAULT_SHELL_EXECUTION_ENDPOINT,
@@ -452,6 +459,9 @@ export const useSettingsStore = create<SettingsStore>()(
       // Provider max retry attempts on 429/5xx (0 = unlimited, default 10)
       requestMaxRetries: 10,
 
+      // T-674: retryable HTTP status codes (default 429 + 500-599)
+      requestRetryableStatusCodes: createDefaultRequestRetryableStatusCodes(),
+
       // Provider fallback (iter-29 / S-21)
       providerFallback: createDefaultProviderFallback(),
 
@@ -463,9 +473,6 @@ export const useSettingsStore = create<SettingsStore>()(
 
       // 媒体文件保留期（T-597，壳侧 `media_retention.rs` 读同一个键）
       mediaRetentionDays: DEFAULT_MEDIA_RETENTION_DAYS,
-
-      // 终端后端（T-539 刀 4）
-      terminalBackend: DEFAULT_TERMINAL_BACKEND,
 
       // git 可执行文件（T-617）：空 = 自动探测
       gitExecutable: '',
@@ -500,12 +507,25 @@ export const useSettingsStore = create<SettingsStore>()(
             ...(patch.maxResidentTurns === undefined
               ? {}
               : { maxResidentTurns: clampMaxResidentTurns(patch.maxResidentTurns) }),
+            ...(patch.chatBottomReservePx === undefined
+              ? {}
+              : { chatBottomReservePx: clampChatBottomReservePx(patch.chatBottomReservePx) }),
+            ...(patch.chatProcessBlockMaxVh === undefined
+              ? {}
+              : { chatProcessBlockMaxVh: clampChatProcessBlockMaxVh(patch.chatProcessBlockMaxVh) }),
             ...(patch.contextCapTokens === undefined
               ? {}
               : { contextCapTokens: clampGlobalContextCapTokens(patch.contextCapTokens) }),
             ...(patch.mediaRetentionDays === undefined
               ? {}
-              : { mediaRetentionDays: clampMediaRetentionDays(patch.mediaRetentionDays) })
+              : { mediaRetentionDays: clampMediaRetentionDays(patch.mediaRetentionDays) }),
+            ...(patch.requestRetryableStatusCodes === undefined
+              ? {}
+              : {
+                  requestRetryableStatusCodes: normalizeRequestRetryableStatusCodes(
+                    patch.requestRetryableStatusCodes
+                  )
+                })
           }
 
           const hasChanges = (Object.keys(nextPatch) as Array<keyof SettingsStoreData>).some(
@@ -529,7 +549,11 @@ export const useSettingsStore = create<SettingsStore>()(
     {
       name: 'wishfulclaw-settings',
       // 42：T-597 新增 `mediaRetentionDays`（缺失 ⇒ 30 天，见 migrate）
-      version: 42,
+      // 43：T-648 新增 `chatBottomReservePx`(100) / `chatProcessBlockMaxVh`(28vh)，缺失 ⇒ 默认值
+      // 44：T-673 新增 `themeAccent`（默认 blue），缺失 / 非法 ⇒ 默认值
+      // 45：T-674 新增 `requestRetryableStatusCodes`（默认 429 + 500-599）
+      // 46：T-674 口径调整：500-599 固定始终保留，设置页只编辑 500 以下额外码
+      version: 46,
       storage: createJSONStorage(() => ipcStorage),
       migrate: (persisted: unknown, version: number) => {
         return migrateSettings(persisted, version) as unknown as SettingsStore
@@ -544,6 +568,7 @@ export const useSettingsStore = create<SettingsStore>()(
         systemPrompt: state.systemPrompt,
         theme: state.theme,
         themePreset: state.themePreset,
+        themeAccent: state.themeAccent,
         sshTerminalThemePreset: state.sshTerminalThemePreset,
         language: state.language,
         autoApprove: state.autoApprove,
@@ -566,6 +591,8 @@ export const useSettingsStore = create<SettingsStore>()(
         maxToolCallsPerTurn: clampMaxToolCallsPerTurn(state.maxToolCallsPerTurn),
         maxConcurrentSubAgents: clampMaxConcurrentSubAgents(state.maxConcurrentSubAgents),
         maxResidentTurns: clampMaxResidentTurns(state.maxResidentTurns),
+        chatBottomReservePx: clampChatBottomReservePx(state.chatBottomReservePx),
+        chatProcessBlockMaxVh: clampChatProcessBlockMaxVh(state.chatProcessBlockMaxVh),
         toolResultFormat: state.toolResultFormat,
         fileDiffViewMode: state.fileDiffViewMode,
         shellExecutionEndpoint: normalizeShellExecutionEndpoint(state.shellExecutionEndpoint),
@@ -625,6 +652,9 @@ export const useSettingsStore = create<SettingsStore>()(
           state.apiRequestTimeoutSeconds
         ),
         requestMaxRetries: clampRequestMaxRetries(state.requestMaxRetries),
+        requestRetryableStatusCodes: normalizeRequestRetryableStatusCodes(
+          state.requestRetryableStatusCodes
+        ),
         providerFallback: normalizeProviderFallback(state.providerFallback),
         // Network Settings
         systemProxyUrl: state.systemProxyUrl,
@@ -632,8 +662,6 @@ export const useSettingsStore = create<SettingsStore>()(
         logLevel: normalizeLogLevel(state.logLevel),
         // 媒体文件保留期（T-597）
         mediaRetentionDays: clampMediaRetentionDays(state.mediaRetentionDays),
-        // 终端后端（T-539 刀 4）
-        terminalBackend: normalizeTerminalBackend(state.terminalBackend),
         // git 可执行文件（T-617）
         gitExecutable: normalizeGitExecutable(state.gitExecutable),
         // Session model selection

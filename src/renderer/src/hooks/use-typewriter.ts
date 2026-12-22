@@ -212,6 +212,3 @@ export function useStreamingRenderPool(
   }
 }
 
-export function useTypewriter(fullText: string, isStreaming: boolean): string {
-  return useStreamingRenderPool(fullText, isStreaming).text
-}

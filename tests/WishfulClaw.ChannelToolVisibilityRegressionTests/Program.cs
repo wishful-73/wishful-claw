@@ -58,7 +58,7 @@ internal static partial class Program
     /// </summary>
     private static readonly string[] CronTools =
     [
-        "CronAdd", "CronCreate", "CronUpdate", "CronRemove", "CronDelete", "CronList", "CronRuns"
+        "CronCreate", "CronUpdate", "CronDelete", "CronList", "CronRuns"
     ];
 
     /// <summary>
@@ -184,7 +184,7 @@ internal static partial class Program
         // Cron tools carry no IsCore flag, so widening their visibleScopes (S-87) reaches the
         // use_capability proxy rather than the direct definitions — the same shape as the
         // global-task batch above. Asserting both halves keeps a future IsCore flip from silently
-        // pushing seven tools into every channel prompt.
+        // pushing five tools into every channel prompt.
         AssertContainsNone(direct, CronTools, "cron tools stay out of the direct injection set");
 
         foreach (var name in CronTools)
@@ -301,7 +301,6 @@ internal static partial class Program
             new SandboxElevationToolProvider(),
             new BrowserToolProvider(),
             new ChannelPluginToolProvider(),
-            new CodeCompatibleToolProvider(),
             new CronToolProvider(),
             new DesktopToolProvider(),
             // T-481：装插件的工具（与生产 ToolModule.cs 同步）。

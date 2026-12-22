@@ -24,6 +24,13 @@ import {
   type DshThemePreference
 } from '../../src/renderer/src/lib/theme/dsh-theme-service'
 import { getOverrides, resetThemeRuntimeForTests } from '../../src/renderer/src/lib/theme/runtime'
+import {
+  APP_THEME_PRESETS,
+  composePresetVars,
+  getTerminalTheme,
+  getThemePresetDefinition
+} from '../../src/renderer/src/lib/theme-presets'
+import { migrateSettings } from '../../src/renderer/src/stores/settings-store-migrate'
 
 let checks = 0
 
@@ -43,14 +50,22 @@ function throws(fn: () => unknown, message: string): string {
 }
 
 /** 假端口：把 settings-store 换成一张可控的状态表。 */
-function fakePort(init: { preference?: string; preset?: string; dark?: boolean } = {}): {
+function fakePort(
+  init: { preference?: string; preset?: string; accent?: string; dark?: boolean } = {}
+): {
   port: DshThemePort
   writes: Array<{ theme?: DshThemePreference; themePreset?: string }>
   setPreference: (value: string) => void
   setPreset: (value: string) => void
+  setAccent: (value: string) => void
   flipSystem: (dark: boolean) => void
 } {
-  const state = { preference: init.preference ?? 'system', preset: init.preset ?? 'studio', dark: init.dark ?? false }
+  const state = {
+    preference: init.preference ?? 'system',
+    preset: init.preset ?? 'studio',
+    accent: init.accent ?? 'blue',
+    dark: init.dark ?? false
+  }
   const writes: Array<{ theme?: DshThemePreference; themePreset?: string }> = []
   const preferenceListeners = new Set<() => void>()
   const systemListeners = new Set<() => void>()
@@ -72,6 +87,11 @@ function fakePort(init: { preference?: string; preset?: string; dark?: boolean }
       state.preset = value
       notify()
     },
+    setAccent: (value: string): void => {
+      if (state.accent === value) return
+      state.accent = value
+      notify()
+    },
     flipSystem: (dark: boolean): void => {
       state.dark = dark
       for (const listener of Array.from(systemListeners)) listener()
@@ -79,6 +99,7 @@ function fakePort(init: { preference?: string; preset?: string; dark?: boolean }
     port: {
       readPreference: () => state.preference,
       readPreset: () => state.preset,
+      readAccent: () => state.accent,
       write: (patch) => {
         writes.push(patch)
         if (patch.theme !== undefined) state.preference = patch.theme
@@ -146,6 +167,37 @@ function fresh(): void {
   eq(changed === first, false, '真变了就给新引用')
   eq(changed.preference, 'dark', '新快照带新值')
   eq(theme.getTheme() === changed, true, '新状态再调仍是同一个引用')
+}
+
+// ── 1c. 强调色（T-673）：accent 变化改变 --primary 且涨 revision ──────
+{
+  fresh()
+  const fake = fakePort({ preference: 'light', preset: 'studio', accent: 'blue' })
+  const theme = createDshThemeService(fake.port)
+
+  const before = theme.getTheme()
+  eq(before.revision, 0, '初始 revision 为 0')
+  eq(before.active.tokens['--primary'], '#3558e8', 'blue seed 的 light --primary')
+
+  const seen: number[] = []
+  const off = onDshClientEvent('theme/change', (payload) => {
+    seen.push((payload as { revision: number }).revision)
+  })
+  fake.setAccent('violet')
+  const after = theme.getTheme()
+  eq(after.active.tokens['--primary'], '#6d3fd1', 'accent 变化后 --primary 跟着变')
+  eq(after.active.tokens['--ring'], '#a78bfa', 'accent 变化后 --ring 跟着变')
+  eq(after.revision, 1, 'accent 变化涨 revision')
+  eq(seen.length, 1, 'accent 变化发一次 theme/change')
+  eq(after === before, false, 'accent 变化后给新快照引用')
+
+  const studioBlue = after.themes.find((item) => item.id === 'studio')
+  eq(studioBlue?.tokens['--primary'], '#6d3fd1', 'themes 里的预设也按当前 accent 合成')
+
+  // 覆盖层仍优先于 accent 层。
+  theme.overrideTokens('plugin:skin', { '--primary': '#123456' })
+  eq(theme.getTheme().active.tokens['--primary'], '#123456', '插件覆盖层盖在 accent 层之上')
+  off()
 }
 
 // ── 2. 覆盖层变化 → revision 涨 + theme/change ───────────────────────
@@ -297,6 +349,87 @@ function fresh(): void {
     'listener 不是函数应当抛'
   )
   eq(message.includes('listener 必须是函数'), true, '报错说清是 listener 的问题')
+}
+
+// ── 7. 设置迁移（T-673）：升版本不重置已选预设，themeAccent 缺省 / 非法回落 blue ──
+{
+  const kept = migrateSettings({ themePreset: 'forest', themeAccent: 'rose' }, 43)
+  eq(kept.themePreset, 'forest', '升版本迁移保留已选预设')
+  eq(kept.themeAccent, 'rose', '合法 themeAccent 原样保留')
+
+  const missing = migrateSettings({ themePreset: 'forest' }, 43)
+  eq(missing.themePreset, 'forest', '老档案缺 themeAccent 时不重置预设')
+  eq(missing.themeAccent, 'blue', '缺 themeAccent 默认 blue')
+
+  const invalid = migrateSettings({ themePreset: 'nope', themeAccent: 'nope' }, 43)
+  eq(invalid.themePreset, 'studio', '非法 themePreset 回落默认 studio')
+  eq(invalid.themeAccent, 'blue', '非法 themeAccent 回落默认 blue')
+}
+
+// ── 8. 合成层（T-673）：预设不含 accent 键、accent 在后、非 studio 不串味、终端 16 色不跟 accent ──
+{
+  const accentKeys = [
+    '--primary',
+    '--primary-foreground',
+    '--ring',
+    '--accent',
+    '--accent-foreground',
+    '--chart-1',
+    '--chart-2',
+    '--chart-3',
+    '--chart-4',
+    '--chart-5',
+    '--sidebar-primary',
+    '--sidebar-primary-foreground',
+    '--sidebar-ring'
+  ]
+  const collisions: string[] = []
+  for (const preset of APP_THEME_PRESETS) {
+    for (const mode of ['light', 'dark'] as const) {
+      for (const key of accentKeys) {
+        if (Object.prototype.hasOwnProperty.call(preset.cssVars[mode], key)) {
+          collisions.push(`${preset.id}.${mode}.${key}`)
+        }
+      }
+    }
+  }
+  eq(collisions.join(','), '', '六套预设中性层不含 accent 层 token')
+
+  const forestRose = composePresetVars('forest', 'rose', 'dark')
+  const studioRose = composePresetVars('studio', 'rose', 'dark')
+  eq(forestRose['--primary'], studioRose['--primary'], '非 studio 预设也走 accent 层')
+  eq(
+    forestRose['--background'],
+    getThemePresetDefinition('forest').cssVars.dark['--background'],
+    '换 accent 不动中性层背景'
+  )
+  eq(
+    composePresetVars('studio', 'not-an-accent' as never, 'light')['--primary'],
+    '#3558e8',
+    '非法 accent 合成回落 blue'
+  )
+
+  for (const mode of ['light', 'dark'] as const) {
+    for (const preset of APP_THEME_PRESETS) {
+      const base = getThemePresetDefinition(preset.id).terminal[mode]
+      const blue = getTerminalTheme(preset.id, mode, 'blue')
+      const rose = getTerminalTheme(preset.id, mode, 'rose')
+      eq(rose.black, base.black, `${preset.id}.${mode} 终端 ANSI 黑不跟 accent`)
+      eq(rose.background, base.background, `${preset.id}.${mode} 终端背景不跟 accent`)
+      eq(
+        blue.cursor,
+        composePresetVars('studio', 'blue', mode)['--primary'],
+        `${preset.id}.${mode} 终端 cursor 跟 accent`
+      )
+      eq(rose.cursor === blue.cursor, false, `${preset.id}.${mode} 换 accent 终端 cursor 变`)
+      eq(
+        rose.selectionBackground === blue.selectionBackground,
+        false,
+        `${preset.id}.${mode} 换 accent 终端选区变`
+      )
+      eq(getTerminalTheme(preset.id, mode, 'blue') === blue, true, `${preset.id}.${mode} 终端主题按 key 缓存`)
+    }
+  }
 }
 
 console.log(`dsh-theme: ${checks} 项断言通过`)

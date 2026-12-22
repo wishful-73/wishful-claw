@@ -129,59 +129,6 @@ export function getCompactSummaryDisplayText(message: UnifiedMessage): string {
   return getCompactSummaryDisplayTextWith(message, (key, options) => i18n.t(key, options))
 }
 
-export function mergeCompressedMessagesIntoConversation(
-  currentMessages: UnifiedMessage[],
-  compressedMessages?: UnifiedMessage[] | null
-): UnifiedMessage[] | null {
-  if (!compressedMessages || compressedMessages.length === 0) {
-    return null
-  }
-
-  const summaryIndex = compressedMessages.findIndex((message) =>
-    isCompactSummaryLikeMessage(message)
-  )
-  if (summaryIndex < 0) {
-    return null
-  }
-
-  const boundaryMessage = compressedMessages.find((message) => isCompactBoundaryMessage(message))
-  const preservedHeadId =
-    boundaryMessage?.meta?.compactBoundary?.preservedSegment?.headId ??
-    compressedMessages[summaryIndex + 1]?.id ??
-    null
-
-  const compressedIndexById = new Map(
-    compressedMessages.map((message, index) => [message.id, index])
-  )
-  const currentIndexById = new Map(currentMessages.map((message, index) => [message.id, index]))
-
-  const anchorId =
-    (preservedHeadId &&
-    compressedIndexById.has(preservedHeadId) &&
-    currentIndexById.has(preservedHeadId)
-      ? preservedHeadId
-      : null) ??
-    [...currentMessages].reverse().find((message) => compressedIndexById.has(message.id))?.id ??
-    null
-
-  if (!anchorId) {
-    return null
-  }
-
-  const compressedTailIndex = compressedIndexById.get(anchorId) ?? -1
-  const currentTailIndex = currentIndexById.get(anchorId) ?? -1
-
-  if (compressedTailIndex < 0 || currentTailIndex < 0) {
-    return null
-  }
-
-  const currentTail = currentMessages
-    .slice(currentTailIndex)
-    .filter((message) => !isCompactArtifactMessage(message))
-
-  return [...compressedMessages.slice(0, compressedTailIndex), ...currentTail]
-}
-
 /**
  * Insert the compression artifacts into the existing transcript without dropping
  * the older messages. The agent loop continues to send the compressed history to
@@ -299,68 +246,6 @@ export function mergeCompressedMessagesKeepHistory(
     boundaryMessage,
     summaryMessage,
     ...currentMessagesWithoutCompactArtifacts.slice(insertIndex)
-  ]
-}
-
-/**
- * After loop_end, splice the agent loop's post-compression message array into
- * the renderer's kept-history transcript without dropping the older messages.
- *
- * The agent loop only carries the post-compression view ([boundary, summary,
- * ...newTurns]). The renderer transcript carries the full history
- * with the boundary inserted in the middle ([...oldHistory, boundary, summary,
- * ...newTurns, ...trailingMarkers]). To keep the older messages
- * we splice agentMessages[boundaryIdx..] over currentMessages[boundaryIdx..]
- * while preserving any trailing items the agent never had (e.g. the persistent
- * compression status marker).
- *
- * During a live renderer run, the loop-local assistant/tool-result messages use
- * internal IDs while the UI streams into the stable `runId` assistant message.
- * Once the compression event has already inserted the boundary + summary, the
- * renderer tail is authoritative and replacing it here would duplicate or hide
- * the content that streamed after compression.
- */
-export function mergeLoopEndMessagesKeepHistory(
-  currentMessages: UnifiedMessage[],
-  agentMessages: UnifiedMessage[]
-): UnifiedMessage[] | null {
-  const boundaryInAgent = agentMessages.find(isCompactBoundaryMessage)
-  if (!boundaryInAgent) return null
-
-  const summaryInAgent = agentMessages.find((message) => isCompactSummaryMessage(message))
-  const currentIds = new Set(currentMessages.map((message) => message.id))
-  if (summaryInAgent && currentIds.has(boundaryInAgent.id) && currentIds.has(summaryInAgent.id)) {
-    return null
-  }
-
-  const boundaryIdxAgent = agentMessages.indexOf(boundaryInAgent)
-  const boundaryIdxCurrent = currentMessages.findIndex(
-    (message) => message.id === boundaryInAgent.id
-  )
-  if (boundaryIdxCurrent < 0 || boundaryIdxAgent < 0) return null
-
-  const agentMessageIds = new Set(agentMessages.map((message) => message.id))
-  // Trailing renderer-only markers (e.g. the compression status placeholder) sit
-  // after the last message the agent still knows about. Walk back from the end
-  // of currentMessages looking for the most recent overlap with agentMessages.
-  // Bound is `> boundaryIdxCurrent` (not `>=`) — a boundary-only overlap means
-  // the renderer view past the boundary diverged completely, so treat it as no
-  // tail overlap rather than slicing in the renderer's existing summary
-  // tail and duplicating it.
-  let agentLastIdxInCurrent = -1
-  for (let i = currentMessages.length - 1; i > boundaryIdxCurrent; i -= 1) {
-    if (agentMessageIds.has(currentMessages[i].id)) {
-      agentLastIdxInCurrent = i
-      break
-    }
-  }
-  const trailingItems =
-    agentLastIdxInCurrent >= 0 ? currentMessages.slice(agentLastIdxInCurrent + 1) : []
-
-  return [
-    ...currentMessages.slice(0, boundaryIdxCurrent),
-    ...agentMessages.slice(boundaryIdxAgent),
-    ...trailingItems
   ]
 }
 

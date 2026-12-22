@@ -34,7 +34,7 @@ public static partial class ContextCompression
     /// 光给时间戳分不开这两种：差 5 分钟可能是刚交卷，差 10 分钟可能是任务还在跑。
     /// 真正的判据是这条消息后面有没有交卷的 assistant 轮，所以状态由代码算、直接写进快照。
     /// </summary>
-    private sealed record LatestUserSnapshot(
+    internal sealed record LatestUserSnapshot(
         string Text,
         DateTimeOffset? SentAt,
         string State);
@@ -46,7 +46,7 @@ public static partial class ContextCompression
     /// （<c>UserToolResults</c>，Role 同样是 "user" 但正文为空），也可能是上一轮的压缩摘要
     /// —— 两者都不是「用户现在说的话」，拿它们当快照等于把抢跑的毛病换个姿势再犯一遍。
     /// </summary>
-    private static LatestUserSnapshot? FindLatestUserSnapshot(List<AgentRuntimeChatMessage> conversation)
+    internal static LatestUserSnapshot? FindLatestUserSnapshot(List<AgentRuntimeChatMessage> conversation)
     {
         for (var i = conversation.Count - 1; i >= 0; i--)
         {
@@ -54,6 +54,8 @@ public static partial class ContextCompression
             if (message.Role != "user") continue;
             if (message.ToolResults.Count > 0) continue;
             if (IsCompactionSummary(message)) continue;
+            // T-708：回执（后台子 agent / 终端任务）不是用户原话，不能当【用户消息】快照。
+            if (IsWakeMessage(message)) continue;
 
             // 有这个字段就读它：OriginalText 是 InjectTransientPrefix 盖戳时留下的干净原文。
             // 恢复链路 / 旧版本内存里的消息可能没有它（注入块本就不落库，见 S-231 §4.4；

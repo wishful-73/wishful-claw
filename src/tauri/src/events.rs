@@ -33,7 +33,6 @@ use serde_json::{json, Value as JsonValue};
 ///
 /// ⚠️ 改这张表时必须同步改 TS 那边，否则又是一轮「静默失效」。
 pub const MESSAGEPACK_EVENTS: &[&str] = &[
-    "session-runtime:sync",
     "session-control:sync",
     "agent-runtime:sync",
     "window:maximized",
@@ -51,6 +50,8 @@ pub const MESSAGEPACK_EVENTS: &[&str] = &[
     "terminal:exit",
     // T-587：agent 主动要求把底部面板抬起来（用户说「我想看看」时）。
     "terminal:show",
+    // T-656：终端长任务结束回执（一次性订阅，唤醒空闲主会话）。
+    "terminal:task-end",
     "ssh:output",
     "ssh:exec-output",
     "cron:run-started",

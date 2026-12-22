@@ -39,7 +39,7 @@ public static partial class ToolCallProcessor
     /// </summary>
     private static readonly HashSet<string> ShellApprovalTools = new(StringComparer.Ordinal)
     {
-        "Bash", "Shell", "ShellExec", "PowerShell", "Terminal"
+        "Bash", "Terminal"
     };
 
     /// <summary>

@@ -35,7 +35,7 @@ public static partial class SubAgentExecutor
     }
 
     /// <summary>
-    /// Executes a Task tool call by spawning a child agent loop.
+    /// Executes a Task tool call by spawning a child agent loop. T-654: always background.
     /// </summary>
     public static async Task<ToolResult> ExecuteAsync(
         JsonElement input,
@@ -44,17 +44,52 @@ public static partial class SubAgentExecutor
         IWorkerRequestContext context,
         string toolCallId)
     {
+        var error = ResolveTaskCall(input, parameters, out var definition, out var prompt, out var currentDepth);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        // T-654：Task 派单只剩后台一种。旧调用 / 旧提示词即便还带 background: false，
+        // 这里也不再读取 —— 一律按后台立即返回，绝不能阻塞主会话。
+        //
+        // S-178: sub_agent_start is deliberately NOT emitted here any more. Emitting it
+        // before the concurrency gate lit up every card as "working" even while the
+        // sub-agent was still queued. AcquireSubAgentSlotAsync emits queued/start
+        // instead, so "card turned on" means "actually running".
+        return await ExecuteBackgroundAsync(
+            input, parameters, definition, prompt,
+            currentDepth, parentState, context, toolCallId);
+    }
+
+    /// <summary>
+    /// Shared validation / resolution for a Task call (used by the Task path and the
+    /// Goal inline path). Returns null on success; otherwise the error ToolResult.
+    /// </summary>
+    private static ToolResult? ResolveTaskCall(
+        JsonElement input,
+        JsonElement parameters,
+        out SubAgentDefinition definition,
+        out string prompt,
+        out int currentDepth)
+    {
         // Sub-agent type is optional — defaults to "custom" (general-purpose).
         // The .md file preset mechanism is available but not required.
         var subAgentType = JsonHelpers.GetString(input, "subagent_type")?.Trim() ?? CustomSubAgentType;
-        var definition = ResolveDefinition(subAgentType, parameters, input);
-        if (definition is null)
+        var resolved = ResolveDefinition(subAgentType, parameters, input);
+        if (resolved is null)
         {
+            definition = null!;
+            prompt = string.Empty;
+            currentDepth = 0;
             return ErrorResult($"Unknown subagent_type \"{subAgentType}\".");
         }
 
+        definition = resolved;
+        currentDepth = GetSubAgentDepth(parameters);
+        prompt = BuildPromptText(input);
+
         // Depth check — prevent infinite recursion
-        var currentDepth = GetSubAgentDepth(parameters);
         if (currentDepth >= MaxSubAgentDepth)
         {
             return ErrorResult(
@@ -62,36 +97,40 @@ public static partial class SubAgentExecutor
                 "Cannot spawn another sub-agent.");
         }
 
-        var prompt = BuildPromptText(input);
         if (string.IsNullOrWhiteSpace(prompt))
         {
             return ErrorResult("Task requires a non-empty prompt.");
         }
 
-        // Background mode: fire-and-forget, return immediately
-        var isBackground = JsonHelpers.GetBool(input, "background", false);
+        return null;
+    }
 
-        // S-178: sub_agent_start is deliberately NOT emitted here any more. Emitting it
-        // before the concurrency gate lit up every card as "working" even while the
-        // sub-agent was still queued. Both execution paths now emit
-        // queued/start around AcquireSubAgentSlotAsync instead, so "card turned on"
-        // means "actually running".
+    // ── Inline execution (synchronous; Goal orchestrator helpers only) ──
 
-        if (isBackground)
+    /// <summary>
+    /// T-654：同步跑完一次子 agent 并返回最终结果。仅限 Goal 编排器内部 await 的辅助调用
+    /// （拆解 / 评估 / 决策 / 429 探测 / 任务执行）—— 它们本身就运行在后台编排循环里，需要
+    /// 拿到返回值才能推进。Task 工具派单不走这里（ExecuteAsync 恒走 ExecuteBackgroundAsync）。
+    /// </summary>
+    internal static async Task<ToolResult> ExecuteInlineAsync(
+        JsonElement input,
+        JsonElement parameters,
+        AgentRuntimeRunState parentState,
+        IWorkerRequestContext context,
+        string toolCallId)
+    {
+        var error = ResolveTaskCall(input, parameters, out var definition, out var prompt, out var currentDepth);
+        if (error is not null)
         {
-            return await ExecuteBackgroundAsync(
-                input, parameters, definition, prompt,
-                currentDepth, parentState, context, toolCallId);
+            return error;
         }
 
-        return await ExecuteForegroundAsync(
+        return await ExecuteInlineCoreAsync(
             input, parameters, definition, prompt,
             currentDepth, parentState, context, toolCallId);
     }
 
-    // ── Foreground execution (main conversation waits) ──
-
-    private static async Task<ToolResult> ExecuteForegroundAsync(
+    private static async Task<ToolResult> ExecuteInlineCoreAsync(
         JsonElement input,
         JsonElement parameters,
         SubAgentDefinition definition,
@@ -120,7 +159,7 @@ public static partial class SubAgentExecutor
         childState.EventObserver = collector.ObserveAsync;
         childState.ReplaceParameters(childParameters);
 
-        // S-308：前台子 agent 本来被父 run 的 CancellationToken 覆盖，但那只解决「连坐」，
+        // S-308：内联子 agent 本来被父 run 的 CancellationToken 覆盖，但那只解决「连坐」，
         // 解决不了「单独停这一个」。登记一条自己的停止句柄，两条通路并存。
         SubAgentRunControl.Register(toolCallId, childState);
 
@@ -139,7 +178,7 @@ public static partial class SubAgentExecutor
         {
             using var concurrencyLease = await AcquireSubAgentSlotAsync(
                 definition, toolCallId, input, parentState, context,
-                childState.CancellationToken);
+                childState.CancellationToken, isBackground: false);
             await AgentLoop.ExecuteLoopAsync(childParameters, childState, context);
             subAgentOutput = collector.GetFinalOutput();
             reportProduced = !string.IsNullOrWhiteSpace(subAgentOutput);
@@ -152,15 +191,17 @@ public static partial class SubAgentExecutor
         }
         catch (OperationCanceledException) when (childState.IsCancellationRequested)
         {
-            subAgentOutput = "Sub-agent was cancelled.";
+            subAgentOutput = "子 agent 已取消。";
             subAgentError = true;
         }
         catch (Exception ex)
         {
+            // T-630：以前只打 ex.Message，2026-12-11 两次崩溃（15 次 / 45 次调用）都因此
+            // 拿不到堆栈，只能猜「大概是谁在枚举」。内联路径同样要打完整 ex。
             WorkerLog.Warn(
                 $"sub-agent failed parentRunId={parentState.RunId} toolUseId={toolCallId} " +
-                $"error={ex.GetType().Name}: {ex.Message}");
-            subAgentOutput = $"Sub-agent failed: {ex.Message}";
+                $"error={ex}");
+            subAgentOutput = $"子 agent 执行失败：{ex.Message}";
             subAgentError = true;
         }
         finally
@@ -235,7 +276,7 @@ public static partial class SubAgentExecutor
             $"sub-agent end parentRunId={parentState.RunId} toolUseId={toolCallId} " +
             $"agent={definition.Name} success={!subAgentError} " +
             $"outputLen={subAgentOutput.Length} toolCalls={collector.ToolCallCount} " +
-            $"iterations={collector.Iterations} background=false");
+            $"iterations={collector.Iterations} mode=inline");
 
         return new ToolResult(toolResultText, subAgentError);
     }

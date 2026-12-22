@@ -4,18 +4,12 @@ import type { ContentBlock, ToolResultContent } from '@renderer/lib/api/types'
 import type { ToolCallState, ToolCallStatus } from '@renderer/lib/agent/types'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import { reviveImageBlocks } from '@renderer/lib/tools/tool-output-revive'
-import { formatDurationMs } from '@renderer/lib/format-duration'
 import { isMcpTool } from '@renderer/lib/mcp/mcp-tools'
 import {
   isHiddenExecutionToolName,
   isOrdinaryContextToolName
 } from '../execution-outline'
 import type { ToolCallRenderState, BashArtifactEntry } from './types'
-
-export function formatRetryDelay(delayMs: number): string {
-  // S-245：秒档不带小数 —— 统一走 formatDurationMs（ms 档保精度，1s 以上取整）。
-  return formatDurationMs(delayMs)
-}
 
 export function resolveToolCallStatus(
   isStreaming: boolean | undefined,
@@ -318,10 +312,6 @@ export function summarizeWorkspaceTools(
 // S-247：实现搬到纯模块 `lib/agent/think-tags.ts` —— 本文件的值 import 链会拖进
 // store，那份实现因此没法被 node 单测。对外 API 不变。
 export { stripThinkTagMarkers } from '@renderer/lib/agent/think-tags'
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
 
 export function toFiniteNumber(value: unknown): number | null {
   if (typeof value === 'number') {

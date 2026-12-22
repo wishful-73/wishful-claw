@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { X, MessageSquare, Sparkles } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { MessageList } from '@renderer/components/chat/MessageList'
-import { InputArea } from '@renderer/components/chat/InputArea'
+import { ComposerBarSeat } from '@renderer/components/chat/InputArea/composer-bar-seat'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useChatActions } from '@renderer/hooks/use-chat-actions'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -133,7 +133,9 @@ export function FloatingChatWindow({
 
       {/* Input area — always available, creates session on first send */}
       <div className="shrink-0 border-t">
-        <InputArea
+        <ComposerBarSeat
+          composerVariant="composer"
+          ownerSessionId={sessionId ?? undefined}
           sessionId={sessionId ?? 'floating-pending'}
           onSend={handleSend}
           onStop={handleStop}

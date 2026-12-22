@@ -17,9 +17,6 @@ export interface TaskItem {
   updatedAt: number
 }
 
-/** @deprecated Use TaskItem instead */
-export type TodoItem = TaskItem
-
 // --- DB persistence helpers (fire-and-forget) ---
 
 export function dbCreateTask(task: TaskItem, sortOrder: number): void {
@@ -146,11 +143,5 @@ export interface TaskStore {
   // --- Backward-compatible aliases ---
   /** @deprecated Use tasks */
   todos: TaskItem[]
-  /** @deprecated Use addTask / getTasks */
-  setTodos: (todos: TaskItem[]) => void
-  /** @deprecated Use getTasks */
-  getTodos: () => TaskItem[]
-  /** @deprecated Use getActiveTask */
-  getActiveTodo: () => TaskItem | undefined
 }
 

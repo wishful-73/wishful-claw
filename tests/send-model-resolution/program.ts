@@ -14,7 +14,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { resolveSendModel } from '../../src/renderer/src/lib/send-model-resolution'
+import { getSendModelUnavailableInfo, resolveSendModel } from '../../src/renderer/src/lib/send-model-resolution'
 import type { AIProvider } from '../../src/shared/types/provider'
 import { __setProviderState } from './stubs/provider-store'
 import { __setChatState } from './stubs/chat-store'
@@ -139,6 +139,45 @@ function ids(result: ReturnType<typeof resolveSendModel>): { providerId: string;
     { providerId: 'b', modelId: 'b1' },
     'an unresolvable bound provider falls back and re-aligns the model'
   )
+  eq(getSendModelUnavailableInfo('s1'), null, 'a non-plugin fallback is not reported as plugin-unavailable')
+}
+
+// ── ⑤b T-702: a missing plugin provider fails instead of silently switching ─
+// The plugin directory is async after restart. Falling back to the global
+// provider here would send with a different model than the session displays.
+{
+  const pluginId = 'plugin-llm:ext-trae:trae'
+  setup({ sessions: [{ id: 's1', providerId: pluginId, modelId: 'glm-5.3-flash' }] })
+  eq(resolveSendModel('s1'), null, 'a missing plugin provider does not fall back to the global provider')
+  eq(
+    getSendModelUnavailableInfo('s1'),
+    { providerId: pluginId, modelId: 'glm-5.3-flash' },
+    'the unavailable info reports the bound plugin provider/model'
+  )
+}
+
+// ── ⑤c T-702: once the plugin directory arrives the binding resolves again ─
+{
+  const pluginId = 'plugin-llm:ext-trae:trae'
+  const withPlugin = [...providers, provider(pluginId, ['glm-5.3-flash'])]
+  setup({
+    providers: withPlugin,
+    sessions: [{ id: 's1', providerId: pluginId, modelId: 'glm-5.3-flash' }]
+  })
+  eq(
+    ids(resolveSendModel('s1')),
+    { providerId: pluginId, modelId: 'glm-5.3-flash' },
+    'a plugin provider present in the directory resolves to the session binding'
+  )
+  eq(getSendModelUnavailableInfo('s1'), null, 'a resolved plugin binding is not reported unavailable')
+}
+
+// ── ⑤d T-702: a fresh session still follows the global selection ────────────
+{
+  setup({ sessions: [{ id: 's1' }] })
+  eq(getSendModelUnavailableInfo('s1'), null, 'a fresh session is not reported plugin-unavailable')
+  eq(resolveSendModel('nope') !== null, true, 'an unknown session still resolves globally')
+  eq(getSendModelUnavailableInfo('nope'), null, 'an unknown session is not reported plugin-unavailable')
 }
 
 // ── ⑥ No usable provider anywhere → null ─────────────────────────────────────

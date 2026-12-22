@@ -14,23 +14,11 @@ internal static class MemoryToolHelpers
     /// Resolves the memory scope from execution context only.
     /// The Agent cannot choose scope — it is determined by the project binding.
     /// SSH project → project:ssh:{projectId}, local project → project:{workingFolder}, otherwise global.
+    /// T-634 §4.C：三段判定与 <see cref="MemoryPathResolver.ResolveScope(string?,string?,string?)"/> 逐字等价，收敛到那处。
     /// </summary>
     public static string ResolveScope(ToolExecutionContext context)
     {
-        // SSH project: has sshConnectionId
-        if (!string.IsNullOrWhiteSpace(context.SshConnectionId))
-        {
-            var scopeId = !string.IsNullOrWhiteSpace(context.ProjectId) ? context.ProjectId : context.SshConnectionId;
-            return $"project:ssh:{scopeId}";
-        }
-
-        // Local project: workingFolder exists on local filesystem
-        if (!string.IsNullOrWhiteSpace(context.WorkingFolder))
-        {
-            return $"project:{context.WorkingFolder}";
-        }
-
-        return "global";
+        return MemoryPathResolver.ResolveScope(context.SshConnectionId, context.ProjectId, context.WorkingFolder);
     }
 
     /// <summary>

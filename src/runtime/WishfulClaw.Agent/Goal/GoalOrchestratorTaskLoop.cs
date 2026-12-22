@@ -50,7 +50,7 @@ public static partial class GoalOrchestrator
             GoalPromptTemplates.TaskDecompositionSystemPrompt);
         var toolCallId = $"task-decompose-{plan.PlanId}-{Guid.NewGuid():N}";
 
-        var result = await SubAgentExecutor.ExecuteAsync(
+        var result = await SubAgentExecutor.ExecuteInlineAsync(
             input, parameters, parentState, context, toolCallId);
         ct.ThrowIfCancellationRequested();
 
@@ -126,7 +126,7 @@ public static partial class GoalOrchestrator
 
         try
         {
-            var result = await SubAgentExecutor.ExecuteAsync(
+            var result = await SubAgentExecutor.ExecuteInlineAsync(
                 input, parameters, parentState, context, toolCallId);
             ct.ThrowIfCancellationRequested();
 

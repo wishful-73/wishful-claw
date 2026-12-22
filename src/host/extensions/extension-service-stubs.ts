@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { loadVendorModule } from './dsh-platform'
 import { resolveDataPath } from '../lib/data-dir'
 import { createDesktopPnpm, createDesktopProfiles } from './desktop-pnpm'
+import { createHostWorkingDirectory } from './host-working-directory'
 
 /** 宿主实际提供的服务名。`inject` 缺服务时 cordis 只停在 pending，靠这张表算差集。 */
 export const HOST_PROVIDED_SERVICES: string[] = [
@@ -40,7 +41,10 @@ export const HOST_PROVIDED_SERVICES: string[] = [
   // T-468：`llm` / `agentDefaultModel` 由 `host-llm-service.ts` 挂（vendor `LlmRuntime`
   // + 宿主 adapter）。名单在这里是因为报「缺服务」时算的是这张表。
   'llm',
-  'agentDefaultModel'
+  'agentDefaultModel',
+  // T-626-75：cheso 服务端 `inject = ['tools', 'workingDirectory', 'credentials']`，
+  // 缺它 fiber 永远 pending（日志 `条目 include:cheso 状态=0`）。
+  'workingDirectory'
 ]
 
 // `skills`（T-413）不在上表：它要 await 加载 vendor 的 `SkillRegistry`，
@@ -162,6 +166,8 @@ export function provideGlobalHostServices(
   // T-426：第三方壳契约。
   put('desktopProfiles', createDesktopProfiles())
   put('desktopPnpm', createDesktopPnpm())
+  // T-626-75：官方 `workingDirectory` 的宿主镜像（get/set/ensure），默认目录 = 宿主进程 cwd。
+  put('workingDirectory', createHostWorkingDirectory())
   return provided
 }
 
@@ -328,44 +334,6 @@ export function provideHostServices(ctx: ContextProvideLike, hooks: HostServiceH
   // 插件条目的 `entry.update` 会打到两个不同的 `setEnabled` 上。
 
   return provided
-}
-
-/**
- * 挂上 `fs` 服务（T-414）。
- *
- * 不手写 11 个方法：`@deepseek-ai/dsh-fs-local` 的 `LocalFileSystem` 就是官方本地后端
- * （`FileSystem extends Service`，构造里 `super(ctx, 'fs')`），`ctx.plugin()` 一挂就有，
- * 行为与 dsh 自己跑时逐字节一致（版本号语义、原子写、`FS_STALE_VERSION`、errno 分类）。
- *
- * 没有桩：造一个假的 `ctx.fs` 只会让 `dsh-fs` 转 green 然后一读就炸，
- * 比一直显示「等 fs」更坏（同 T-368 的裁定）。
- */
-/**
- * T-509 刀二：不再有进程级门闩。
- *
- * `fs` 只在**共享容器**挂一次（`ensureShared` → `mountVendorCoreServices` 的 CORE_PLAN），
- * 条目 ctx 是它的子 ctx，`ctx.get('fs')` 天然继承。门闩与「条目自己 provide 复本」都是为了
- * 迁就「条目先行」的顺序；顺序摆正之后它们只剩副作用 —— 把真正的撞名盖成「复用」。
- */
-export async function provideFsService(ctx: ContextPluginLike): Promise<'vendor' | 'none'> {
-  // 幂等：容器上已有就沿用（同一容器只会走到一次，这不是门闩）。
-  if (ctx.get?.('fs') !== undefined) return 'vendor'
-  try {
-    const mod = await loadVendorModule('@deepseek-ai/dsh-fs-local')
-    const backend = mod?.LocalFileSystem ?? mod?.default
-    if (typeof backend === 'function' && typeof ctx.plugin === 'function') {
-      await ctx.plugin(backend, {})
-      return 'vendor'
-    }
-  } catch (error) {
-    // 服务已由别人 provide 时 cordis 自己会报：**先到的赢，后来的复用**。
-    // 2026-11-26 实机：第一个桥挂上 `LocalFileSystem` 后，后面三个桥全撞在这里，
-    // 被记成 `fs 服务：不可用`，于是市场/插件「起来了但一条路由也没注册」。
-    if (ctx.get?.('fs') !== undefined) return 'vendor'
-    // 真挂不上（不是撞名）才留痕 —— 别让「复用」把真故障也盖成一行红字。
-    process.stderr.write(`[extension] fs 服务挂载失败：${String(error)}\n`)
-  }
-  return 'none'
 }
 
 /** 插件拿到的 provider 控制柄（dsh 的形状：`{ signal, invalidate }`）。 */

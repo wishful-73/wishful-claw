@@ -44,6 +44,16 @@ export interface PluginLlmDirectoryView {
 /** 插件 provider 记录的 id 前缀 —— 退出/卸载时按它整批摘掉，不必记住每一条。 */
 export const PLUGIN_PROVIDER_ID_PREFIX = 'plugin-llm:'
 
+/**
+ * 按 id 判断某条引用是不是插件模型 provider。
+ *
+ * T-702：只看前缀、不要求当前 provider 目录里还有它 —— 插件投影是异步拉的，
+ * 首屏暂缺不等于绑定失效，调用方据此选择「回显冗余 / 报暂不可用」而不是回落全局。
+ */
+export function isPluginLlmProviderId(providerId: string | null | undefined): providerId is string {
+  return typeof providerId === 'string' && providerId.startsWith(PLUGIN_PROVIDER_ID_PREFIX)
+}
+
 /** 稳定 id：同一扩展的同一路由重建后仍是同一条记录，会话里选过的引用不会漂。 */
 export function pluginProviderId(extensionId: string, provider: string): string {
   return `${PLUGIN_PROVIDER_ID_PREFIX}${extensionId}:${provider}`

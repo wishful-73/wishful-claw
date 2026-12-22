@@ -11,8 +11,9 @@
 //!
 //! ## 三个「必须一起改」的约定
 //!
-//! 1. `key_code`（名字→码）与 `key_name`（码→名字）互为逆向，增删键名要成对改，
-//!    否则录制出来的串解析不回去 —— 表现是「录上了，按了没反应」。
+//! 1. `key_code`（名字→码）与 `key_name`（码→名字）互为逆向，增删键名要成对改
+//!    （标点键共用 `PUNCTUATION` 一张表），否则录制出来的串解析不回去 —— 表现是
+//!    「录上了，按了没反应」。
 //! 2. `build_accelerator` 的拼接顺序必须与 `parse` 的消费顺序一致。同一组合换个
 //!    顺序就是另一个串，配置比对会认为没变。
 //! 3. `is_modifier` 只认纯修饰键。录制时单独按下它不算完成，与渲染层 `toAccelerator`
@@ -94,7 +95,47 @@ pub fn parse(id: &'static str, accelerator: &str) -> Option<HotkeySpec> {
     Some(spec)
 }
 
+/// 标点 / 符号主键词表（VK ↔ 加速键串里的名字）。
+///
+/// 名字取 `keyboard-types` 的 `Code`、`global-hotkey` 的 `parse_key` 与钩子车道
+/// `parse` 都认的写法，保证钩子与 `Shortcut::from_str` 回退车道吃同一串都能解析。
+/// 刻意不收录 `+` 作为名字 —— `parse` 按 `+` 拆串，名字里带 `+` 会被拆坏。
+const PUNCTUATION: &[(u32, &str)] = &[
+    (0xC0, "Backquote"),    // ` ~
+    (0xBD, "Minus"),        // - _
+    (0xBB, "Equal"),        // = +
+    (0xDB, "BracketLeft"),  // [ {
+    (0xDD, "BracketRight"), // ] }
+    (0xDC, "Backslash"),    // \ |
+    (0xBA, "Semicolon"),    // ; :
+    (0xDE, "Quote"),        // ' "
+    (0xBC, "Comma"),        // , <
+    (0xBE, "Period"),       // . >
+    (0xBF, "Slash"),        // / ?
+];
+
+/// 旧版本渲染层兜底录制把符号主键存成了裸字符（如 `Ctrl+\``、`Ctrl+-`）。
+/// T-678 起存盘改成规范名，这里仍认裸符号，历史配置升级后无需重录即可生效。
+fn symbol_key_code(ch: char) -> Option<u32> {
+    Some(match ch {
+        '`' | '~' => 0xC0,
+        '-' | '_' => 0xBD,
+        '=' | '+' => 0xBB,
+        '[' | '{' => 0xDB,
+        ']' | '}' => 0xDD,
+        '\\' | '|' => 0xDC,
+        ';' | ':' => 0xBA,
+        '\'' | '"' => 0xDE,
+        ',' | '<' => 0xBC,
+        '.' | '>' => 0xBE,
+        '/' | '?' => 0xBF,
+        _ => return None,
+    })
+}
+
 /// 键名 → 虚拟键码。只覆盖加速键串里会出现的写法，不做通用键码表。
+///
+/// 另外认 `key_name` 对未收录键（小键盘等）兜底产出的 `vkNNN`，保证两者严格互逆。
 fn key_code(key: &str) -> Option<u32> {
     if key.len() == 1 {
         let ch = key.chars().next()?;
@@ -102,8 +143,18 @@ fn key_code(key: &str) -> Option<u32> {
         if ch.is_ascii_alphanumeric() {
             return Some(ch.to_ascii_uppercase() as u32);
         }
+        if let Some(vk) = symbol_key_code(ch) {
+            return Some(vk);
+        }
+    }
+    if let Some((code, _)) = PUNCTUATION.iter().find(|(_, name)| name.eq_ignore_ascii_case(key)) {
+        return Some(*code);
     }
     let upper = key.to_ascii_uppercase();
+    if let Some(rest) = upper.strip_prefix("VK") {
+        let vk = rest.parse::<u32>().ok()?;
+        return (1..=0xFE).contains(&vk).then_some(vk);
+    }
     let code = match upper.as_str() {
         "SPACE" => 0x20,
         "RETURN" | "ENTER" => 0x0D,
@@ -158,6 +209,11 @@ pub fn key_name(vk: u32) -> String {
             return (*name).to_string();
         }
     }
+    for (code, name) in PUNCTUATION {
+        if *code == vk {
+            return (*name).to_string();
+        }
+    }
     // F1..F24 = 0x70..0x87
     if (0x70..=0x87).contains(&vk) {
         return format!("F{}", vk - 0x6F);
@@ -168,7 +224,8 @@ pub fn key_name(vk: u32) -> String {
     if (0x41..=0x5A).contains(&vk) {
         return ((vk as u8) as char).to_string();
     }
-    // 其它键（小键盘、标点等）不收录：录回去会拼出 `key_code` 解不了的串。
+    // 其它键（小键盘等）不收录：拼成 `vkNNN`，`key_code` 能反向兜底；
+    // 渲染层录制时按 `+vk\d+$` 过滤，不会把这类键当主键存下来。
     format!("vk{vk}")
 }
 
@@ -277,6 +334,61 @@ mod tests {
         assert_eq!(held, vec![VK_MENU as u32], "折好的通用码，不是 0xA4");
         let held = preheld_modifiers(|vk| vk == VK_RCONTROL || vk == VK_RSHIFT);
         assert_eq!(held, vec![VK_CONTROL as u32, VK_SHIFT as u32]);
+    }
+
+    #[test]
+    fn punctuation_names_round_trip() {
+        // 每个收录的标点键：名字 ↔ 码双向互逆，且都能被钩子车道 `parse` 解出。
+        for &(vk, name) in PUNCTUATION {
+            assert_eq!(key_code(name), Some(vk), "{name} 应解出 {vk:#x}");
+            assert_eq!(key_name(vk), name, "{vk:#x} 应产出 {name}");
+            assert_eq!(key_code(&key_name(vk)), Some(vk), "{name} 互逆失败");
+            let spec = parse("clipboard", &format!("Ctrl+{name}")).expect("钩子车道应能解析");
+            assert_eq!(spec.vk, vk, "{name}");
+            assert!(spec.ctrl && !spec.alt && !spec.shift && !spec.win, "{name}");
+        }
+    }
+
+    #[test]
+    fn parses_backquote_shortcut() {
+        let spec = parse("clipboard", "Ctrl+Backquote").expect("Ctrl+Backquote 应能解析");
+        assert!(spec.ctrl);
+        assert!(!spec.alt && !spec.shift && !spec.win);
+        assert_eq!(spec.vk, 0xC0);
+    }
+
+    #[test]
+    fn legacy_bare_symbol_accelerators_parse() {
+        // 旧版本存盘的裸符号（`Ctrl+\``）升级后不重录也要能解析。
+        assert_eq!(parse("clipboard", r"Ctrl+`").map(|s| s.vk), Some(0xC0));
+        assert_eq!(parse("clipboard", "Ctrl+-").map(|s| s.vk), Some(0xBD));
+        assert_eq!(parse("clipboard", "Ctrl+/").map(|s| s.vk), Some(0xBF));
+        let shifted = parse("clipboard", "Ctrl+Shift+~").expect("Ctrl+Shift+~ 应能解析");
+        assert!(shifted.ctrl && shifted.shift);
+        assert_eq!(shifted.vk, 0xC0);
+        assert_eq!(key_code("?"), Some(0xBF));
+    }
+
+    #[test]
+    fn unknown_keys_round_trip_through_vk_name() {
+        // 小键盘 * 不在词表里，key_name 仍产出 vkNNN，key_code 必须能反向解出。
+        assert_eq!(key_name(0x6A), "vk106");
+        assert_eq!(key_code("vk106"), Some(0x6A));
+        assert_eq!(key_code("VK106"), Some(0x6A));
+        assert_eq!(parse("clipboard", "Ctrl+vk106").map(|s| s.vk), Some(0x6A));
+        assert_eq!(key_code("vk0"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fallback_lane_accepts_punctuation_names() {
+        // 回退车道 `Shortcut::from_str` 必须也认同一串名字，否则钩子没装上时标点键失效。
+        use tauri_plugin_global_shortcut::Shortcut;
+        for &(_, name) in PUNCTUATION {
+            let raw = format!("Ctrl+{name}");
+            assert!(raw.parse::<Shortcut>().is_ok(), "回退车道不认识 {raw}");
+        }
+        assert!("Ctrl+Backquote".parse::<Shortcut>().is_ok());
     }
 
     #[test]

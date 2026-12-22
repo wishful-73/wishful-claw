@@ -37,6 +37,18 @@ import {
   pendingAgentHistoryUpsertIds,
   inFlightAgentHistoryUpsertIds
 } from '../sub-agent-persistence'
+import { emitDshAgentCreated, emitDshAgentDisposed, emitDshAgentStatus } from '../../../lib/extensions/agent-events'
+
+// T-654：Task 统一后台，后台 / 内联由 Worker 事件显式声明。优先读 isBackground；
+// 只有旧 Worker 没带该字段时才回退到旧入参（input.background / run_in_background）。
+function resolveSubAgentBackground(event: {
+  isBackground?: boolean
+  input?: Record<string, unknown>
+}): boolean {
+  if (typeof event.isBackground === 'boolean') return event.isBackground
+  const input = event.input
+  return input?.background === true || input?.run_in_background === true
+}
 
 type Slice = StateCreator<
   AgentStore,
@@ -69,6 +81,7 @@ export const createSubAgentSlice: Slice = (set, _get) => ({
                 ),
                 isRunning: false,
                 isQueued: true,
+                ...(resolveSubAgentBackground(event) ? { isBackground: true } : {}),
                 success: null,
                 endReason: null,
                 errorMessage: null,
@@ -115,7 +128,7 @@ export const createSubAgentSlice: Slice = (set, _get) => ({
               if (existing?.isQueued) {
                 existing.isRunning = true
                 existing.isQueued = false
-                ;existing.isBackground = Boolean(event.input?.background)
+                ;existing.isBackground = resolveSubAgentBackground(event)
                 existing.mcpServerIds = event.mcpServerIds ?? []
                 existing.permissionMode = event.permissionMode ?? 'default'
                 existing.reportStatus = 'pending'
@@ -149,7 +162,7 @@ export const createSubAgentSlice: Slice = (set, _get) => ({
                 ),
                 isRunning: true,
                 isQueued: false,
-                ...(Boolean(event.input?.background) ? { isBackground: true } : {}),
+                ...(resolveSubAgentBackground(event) ? { isBackground: true } : {}),
                 success: null,
                 endReason: null,
                 errorMessage: null,
@@ -427,6 +440,26 @@ export const createSubAgentSlice: Slice = (set, _get) => ({
             }
           }
         })
+        // T-496：子代理也是 dsh 的 agent（header.origin='subagent'，父会话写在
+        // header.parentSession）。queued 先 created，start 补 running，end 收 idle+disposed。
+        if (event.type === 'sub_agent_queued' || event.type === 'sub_agent_start') {
+          emitDshAgentCreated({ id: event.toolUseId, parentSession: sessionId || undefined })
+        }
+        if (event.type === 'sub_agent_start') {
+          emitDshAgentStatus({
+            id: event.toolUseId,
+            parentSession: sessionId || undefined,
+            status: 'running'
+          })
+        }
+        if (event.type === 'sub_agent_end') {
+          emitDshAgentStatus({
+            id: event.toolUseId,
+            parentSession: sessionId || undefined,
+            status: 'idle'
+          })
+          emitDshAgentDisposed({ id: event.toolUseId, parentSession: sessionId || undefined })
+        }
         if (shouldPersistSubAgentHistory) {
           queueAgentHistoryPersistence({ upsertIds: [event.toolUseId] })
         }

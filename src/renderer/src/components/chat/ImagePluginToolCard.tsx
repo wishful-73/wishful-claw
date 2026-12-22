@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import type { ToolCallStatus } from '@renderer/lib/agent/types'
 import type { ImageBlock, TextBlock, ToolResultContent } from '@renderer/lib/api/types'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { parseErrorMessage } from '@renderer/lib/tools/tool-result-format'
 import { IMAGE_GENERATE_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { resolveToolDisplayName } from '@renderer/lib/tools/tool-display-name'
 import { resolveImageBlockSourceMemoized } from '@renderer/lib/tools/image-block-source'
@@ -42,18 +42,6 @@ const CONTENT_TRANSITION = {
 const ITEM_TRANSITION = {
   duration: 0.2,
   ease: 'easeOut' as const
-}
-
-function parseErrorMessage(output: ToolResultContent | undefined): string | null {
-  if (typeof output !== 'string') return null
-  const parsed = decodeStructuredToolResult(output)
-  if (parsed && !Array.isArray(parsed) && typeof parsed.error === 'string' && parsed.error.trim()) {
-    return parsed.error
-  }
-  // Only an explicit `error` field counts as a failure. The raw output is a
-  // successful payload (structured JSON object) most of the time — treating it
-  // as an error message marked every successful call as failed.
-  return null
 }
 
 

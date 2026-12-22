@@ -15,10 +15,7 @@ const FRAME_HEADER_BYTES = 4
 const MAX_FRAME_BYTES = 64 * 1024 * 1024
 
 // ── MessagePack 编解码 ──────────────────────────────────────
-//
-// 手写最小实现而不是引 @msgpack/msgpack：sidecar 将来要打进单文件 bundle，
-// 少一个依赖就少一处动态 require 风险。这里只支持桥用到的类型
-// （nil / bool / 整数 / 字符串 / 数组 / map / 二进制），够用且完全可控。
+// 「为什么手写」的理由只写在文件头，这里不再重复（T-635 §4.C）。
 
 function encode(value) {
   const chunks = []

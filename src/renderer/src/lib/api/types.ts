@@ -478,6 +478,37 @@ export interface GlobalDispatchReplyMeta {
   status: string
 }
 
+/**
+ * T-681：执行中「立即插入」回显在聊天窗的位置信息。
+ *
+ * 点击时只挂宿主 assistant 的 id（pending：不切分，消息按时间顺序贴在聊天窗最底）；
+ * Worker 在下一个 iteration 起点读到这条消息时（`iteration_start`）才落定切点：那一刻
+ * 宿主 assistant 已产出的全部内容归到插入消息上方（按已结束形态折叠），后续输出落在下方。
+ * 切点落定在完整块边界，不再按点击瞬间的字符位置劈开流式正文。
+ */
+export interface InsertedIntoRunMeta {
+  /** 正在流式输出的那条 assistant 消息 id。 */
+  assistantMessageId: string
+  /** 落定时该 assistant 已有的内容块数；缺省 = 还没生效（不切分，按普通时间顺序落位）。 */
+  afterContentBlockCount?: number
+  /** 宿主内容为纯字符串时，落定那一刻的字符数（钉住切点，之后追加的不再归入上方）。 */
+  afterTextLength?: number
+  /** 落定（生效）时刻（epoch ms）。 */
+  cutAt?: number
+}
+
+/**
+ * T-708：消息种类。
+ *
+ * 回执（后台子 agent / 终端长任务）写库与发给 Worker 时 role 也是 `'user'`（模型要把回执当
+ * 用户陈述读），单看 role 分不清它们和用户发的话。这个字段是**主判据**；正文前缀只作老数据兜底。
+ *
+ * C# 侧同名判据：`ContextCompression.IsWakeMessage`（wire 上写在 `meta.messageKind`，读进
+ * `AgentRuntimeChatMessage.MessageKind`，发给 provider 前不写出）。
+ * **改一处必须同步三处**：这里 / `context-compression-display.ts` / C#。
+ */
+export type MessageKind = 'background-subagent-wake' | 'terminal-task-wake'
+
 export interface MessageMeta {
   compactBoundary?: CompactBoundaryMeta
   compactSummary?: CompactSummaryMeta
@@ -489,6 +520,10 @@ export interface MessageMeta {
   cronRunId?: string
   globalDispatch?: GlobalDispatchMeta
   globalDispatchReply?: GlobalDispatchReplyMeta
+  /** T-681：执行中立即插入的用户消息在此记录流式 assistant 的切点。 */
+  insertedIntoRun?: InsertedIntoRunMeta
+  /** T-708：消息种类（回执不是用户发的话）。 */
+  messageKind?: MessageKind
 }
 
 export interface UnifiedMessage {
@@ -591,6 +626,8 @@ export interface ProviderConfig {
   requestTimeoutSeconds?: number
   /** Max retry attempts on 429/5xx (0 = unlimited). Passed through to the sidecar. */
   requestMaxRetries?: number
+  /** HTTP status codes that trigger a retry (100-599, deduped ascending; [] = retry no HTTP status). */
+  requestRetryableStatusCodes?: number[]
   maxTokens?: number
   temperature?: number
   systemPrompt?: string

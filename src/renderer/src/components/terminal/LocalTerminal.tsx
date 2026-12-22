@@ -16,7 +16,11 @@ import { useTheme } from 'next-themes'
 import { useTranslation } from 'react-i18next'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
-import { getTerminalTheme, resolveAppThemeMode } from '@renderer/lib/theme-presets'
+import {
+  DEFAULT_APP_THEME_ACCENT,
+  getTerminalTheme,
+  resolveAppThemeMode
+} from '@renderer/lib/theme-presets'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -55,13 +59,16 @@ export function LocalTerminal({
   const { t } = useTranslation('layout')
   const { resolvedTheme } = useTheme()
   const themePreset = useSettingsStore((state) => state.themePreset)
+  const themeAccent = useSettingsStore((state) => state.themeAccent ?? DEFAULT_APP_THEME_ACCENT)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
   const lastSeqRef = useRef(0)
-  const initialThemeRef = useRef(getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme)))
+  const initialThemeRef = useRef(
+    getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme), themeAccent)
+  )
   const [hasSelection, setHasSelection] = useState(false)
-  const terminalTheme = getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme))
+  const terminalTheme = getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme), themeAccent)
 
   useEffect(() => {
     if (!containerRef.current) return

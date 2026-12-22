@@ -34,7 +34,7 @@ public static class AgentRuntimeSshToolExecutor
 
     private static readonly HashSet<string> SshToolNames = new(StringComparer.Ordinal)
     {
-        "Bash", "Shell", "ShellExec"
+        "Bash"
     };
 
     private static readonly HashSet<string> SshInfoToolNames = new(StringComparer.Ordinal)

@@ -14,8 +14,9 @@ import { BROWSER_PLUGIN_ID } from '@renderer/lib/app-plugin/types'
 import { cn } from '@renderer/lib/utils'
 import { RightPanelHeader } from './RightPanelHeader'
 import { PluginRightPaneTab } from './PluginRightPaneTab'
-import { sharedDshSidebarRight } from '@renderer/lib/plugins/dsh-sidebar-right'
+import { resolveDshSidebarRightTitle, sharedDshSidebarRight } from '@renderer/lib/plugins/dsh-sidebar-right'
 import { PaneResizeHandle } from './PaneResizeHandle'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { ActivityPanel } from '@renderer/components/activity/ActivityPanel'
 import { MemoryPanel } from '@renderer/components/memory/MemoryPanel'
 import { SubAgentsPanel } from '@renderer/components/layout/SubAgentsPanel'
@@ -65,6 +66,11 @@ export function RightPanel(): React.JSX.Element {
   })
   const activeSessionId = useChatStore((state) => state.activeSessionId)
   const panelSessionId = activeScopedSessionId ?? activeSessionId ?? null
+  // T-626-48：dsh 的 `rightbar.session`（single 座 / session）—— 右侧栏·会话内容；
+  // 有插件条目时整个内容区由它接管，内置 tab 分发仅在空座时回退。
+  const rightbarSessionEntries = useSlotEntries('rightbar.session')
+  // T-626-81：dsh 的 `rightbar`（single 座 / root）—— 右侧栏整列；有插件条目时整列由它接管。
+  const rightbarEntries = useSlotEntries('rightbar')
   const activeTabId = useUIStore((state) => readActiveRightPanelTabId(state, panelSessionId))
   // tab 条与激活项只认当前作用域的 tab；常驻层（browser / files）的挂载判据
   // 继续读未过滤的 rightPanelTabs，见下方 hasBrowserTab / hasFilesTab。
@@ -121,7 +127,9 @@ export function RightPanel(): React.JSX.Element {
         const state = useUIStore.getState()
         state.setRightPanelOpen(!state.rightPanelOpen)
       },
-      subscribe: (listener: () => void) => useUIStore.subscribe(listener)
+      subscribe: (listener: () => void) => useUIStore.subscribe(listener),
+      // T-626-86：会话账的「当前会话」（屏幕上的那个会话）从 UI store 现读。
+      currentSessionId: () => useUIStore.getState().activeScopedSessionId ?? null
     })
   }, [sidebarRight])
   const memoryProject = useChatStore((state) => {
@@ -145,8 +153,12 @@ export function RightPanel(): React.JSX.Element {
       (spec) =>
         ({
           id: `plugin:${spec.kind}`,
+          pluginTabId: spec.id,
           kind: 'plugin',
-          title: spec.title?.() ?? spec.id,
+          title: resolveDshSidebarRightTitle(
+            spec,
+            sidebarRight.resourceForKind(spec.kind)?.address ?? ''
+          ),
           closable: true,
           createdAt: 0
         }) as unknown as RightPanelTabInstance
@@ -174,11 +186,17 @@ export function RightPanel(): React.JSX.Element {
           title: t('rightPanel.contextProgress', { defaultValue: 'Context & progress' })
         }
       }
-      // subagent tabs keep their own title (set from task description)
+      if (tab.kind === 'subagent' && !tab.toolUseId) {
+        return {
+          ...tab,
+          title: t('subAgentsPanel.title', { defaultValue: '子Agent' })
+        }
+      }
+      // per-agent subagent tabs keep their own title (set from task description)
       return tab
     })
     return [...builtin, ...pluginTabs]
-  }, [rightPanelOpen, scopedTabs, pluginTabSpecs, t])
+  }, [rightPanelOpen, scopedTabs, pluginTabSpecs, sidebarRight, t])
 
   /** T-478：插件 tab 的选中/关闭走服务，不写 store（它们不在那本账里）。 */
   const selectTab = useCallback(
@@ -395,8 +413,14 @@ export function RightPanel(): React.JSX.Element {
       )}
       style={{ width: rightPanelOpen ? targetPanelWidth : 0 }}
     >
-      {/* T-621 定案 5：裁剪层从外层挪到这里 —— 外层不裁剪，抓手（-translate-x-1/2，
-          一半要伸进聊天区）才不会被裁成 8px；aside 的滑出动画仍然被这层夹住。 */}
+      {/* T-626-81：dsh 的 `rightbar`（single 座 / root）—— 右侧栏整列；有插件条目时整列由它接管，
+          内置右栏（裁剪层 + aside）仅在空座时渲染；空座不渲染任何节点，行为与改动前一致。
+          拖拽柄留在外层（不在接管区域内），保活层仍在内置 aside 里。 */}
+      {rightbarEntries.length > 0 ? (
+        <div className="h-full w-full overflow-hidden">
+          <SlotOutlet name="rightbar" />
+        </div>
+      ) : (
       <div className="h-full w-full overflow-hidden">
         <aside
           className={cn(
@@ -427,20 +451,26 @@ export function RightPanel(): React.JSX.Element {
               />
 
               <div className="relative min-h-0 flex-1 overflow-hidden bg-background right-panel-flat">
-                <AnimatePresence mode="wait">
-                  {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
-                    <motion.div
-                      key={activeTab?.id ?? 'empty'}
-                      className="absolute inset-0 min-h-0"
-                      initial={{ opacity: 0, x: 10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -6 }}
-                      transition={{ duration: 0.16, ease: 'easeOut' }}
-                    >
-                      {renderActivePanel(activeTab)}
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
+                {/* T-626-48：dsh 的 `rightbar.session`（single 座）—— 有注册条目时整个内容区由它取代；
+                    内置 tab 分发（AnimatePresence + renderActivePanel）仅在空座时回退。 */}
+                {rightbarSessionEntries.length > 0 ? (
+                  <SlotOutlet name="rightbar.session" props={{ width: targetPanelWidth }} />
+                ) : (
+                  <AnimatePresence mode="wait">
+                    {activeTab?.kind !== 'browser' && activeTab?.kind !== 'files' ? (
+                      <motion.div
+                        key={activeTab?.id ?? 'empty'}
+                        className="absolute inset-0 min-h-0"
+                        initial={{ opacity: 0, x: 10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: -6 }}
+                        transition={{ duration: 0.16, ease: 'easeOut' }}
+                      >
+                        {renderActivePanel(activeTab)}
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
+                )}
               </div>
 
             </>
@@ -505,6 +535,7 @@ export function RightPanel(): React.JSX.Element {
           ) : null}
         </aside>
       </div>
+      )}
 
       {rightPanelOpen ? (
         <PaneResizeHandle orientation="vertical" anchor="left" zIndex="z-[60]" onMouseDown={startResize} />

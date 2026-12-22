@@ -17,12 +17,24 @@
 //! 而「有没有活跃渠道」只有 sidecar 自己知道。**只保护 `running`，不保护 `error`** ——
 //! `error` 表示启动失败，不持有连接；把它算活跃会让一个配错凭证的渠道永久占着 60 MB。
 //!
-//! T-380 把这条判据扩到了**全部长连接**：终端 pty、SSH 连接、MCP 子进程、
-//! Cordis 插件容器。它们和渠道一样「进程一杀就全没」，却因为不在名单里而被当成空闲，
-//! 导致一个正挂着终端的 sidecar 被回收 —— 用户看到的就是「终端还挂着呢，它怎么死了」。
-//! 回包口径见 [`activity_is_busy`]。
+//! T-380 把这条判据扩到了 sidecar 名下的**全部长连接**：SSH 连接、MCP 子进程、
+//! Cordis 插件容器（加上渠道共四域）。它们和渠道一样「进程一杀就全没」，却因为
+//! 不在名单里而被当成空闲。回包口径见 [`activity_is_busy`]。
+//!
+//! T-632：终端已搬到 worker 的 C# ConPTY，sidecar 不再持有 pty，`terminals`
+//! 也从活跃度判据里去掉 —— 只看剩下的四域。
+//!
+//! ## 问不到 ≠ 没在用（2026-12-11）
+//!
+//! 原来「两条路都问不到 ⇒ 按空闲回收」，理由是「卡死的进程不该永远占 60 MB」。
+//! 但回收的代价被低估了：渠道的 `running` 是 sidecar **内存里的状态**，进程一死
+//! 重起后读回来是 `stopped`，**不会自动重连** —— 用户不手动点一次「启用」，
+//! 微信/飞书那条线就一直静默地收不到消息。一次帧层抖动就换这个下场，不划算。
+//!
+//! 所以改成「连续 [`UNKNOWN_STREAK_LIMIT`] 轮问不到才认定卡死」。落盘时间戳不动，
+//! 中间轮次只是不回收：真卡死最多多占 3 分钟内存，抖一下则一次都不误杀。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,24 +78,20 @@ pub(super) fn channels_have_running(result: &MpValue) -> bool {
 
 /// `sidecar/activity` 的回包里有没有任何一项长连接还活着（T-380）。
 ///
-/// 回包形状：`{ channels, terminals, sshSessions, mcpServers, extensions }`，值都是数字。
+/// 回包形状：`{ channels, sshSessions, mcpServers, extensions }`，值都是数字。
 /// **任意一项 > 0 就算「在用」**：
 ///
-/// - `terminals`  —— 未退出的 pty；进程一杀就没了，而且新 sidecar 不会补发 `terminal:exit`；
 /// - `sshSessions` —— 已认证的 ssh2 连接或正在重连的会话，掉了要重连；
 /// - `mcpServers` —— stdio 子进程，杀了成孤儿；
 /// - `extensions` —— Cordis 容器，杀了等于把插件卸了；
 /// - `channels`   —— T-191 原有那一条，语义不变。
 ///
 /// 缺的键、非数字、负数一律按 0 —— 回包是跨进程来的，不能假定形状。
+///
+/// `terminals` 已不在名单里（T-632）：pty 现在活在 worker 里，sidecar 的计数
+/// 恒为 0；即便老 sidecar 回包里带着这个键，也不该再拿它保活。
 pub(super) fn activity_is_busy(result: &MpValue) -> bool {
-    const KEYS: [&str; 5] = [
-        "channels",
-        "terminals",
-        "sshSessions",
-        "mcpServers",
-        "extensions",
-    ];
+    const KEYS: [&str; 4] = ["channels", "sshSessions", "mcpServers", "extensions"];
     let Some(fields) = result.as_map() else {
         return false;
     };
@@ -93,13 +101,53 @@ pub(super) fn activity_is_busy(result: &MpValue) -> bool {
         };
         if !KEYS.contains(&name) {
             return false;
-        }
+        };
         let count = value
             .as_u64()
             .or_else(|| value.as_i64().and_then(|n| u64::try_from(n).ok()))
             .unwrap_or(0);
         count > 0
     })
+}
+
+/// 一次「活跃度问询」的三种结局。
+///
+/// 以前只有两态（busy / 不 busy），于是「问不到」被默默当成「不 busy」。
+/// 把第三种结局显式写出来，是为了让「问不到时怎么处理」成为一个**能单独读、
+/// 能单独测**的决定，而不是藏在 `match` 的一个 `None => false` 里。
+pub(super) enum Liveness {
+    /// 有长连接活着（渠道 / 终端 / SSH / MCP / 插件容器任一）。
+    Busy,
+    /// 问到了，且确确实实什么都没在跑。
+    Idle,
+    /// 两条路都没问出结论（帧层故障、进程半死）。**不等于空闲**。
+    Unknown,
+}
+
+/// 连续多少轮「问不到」才认定卡死。
+///
+/// 一轮是 [`IDLE_CHECK_INTERVAL`]（60 秒）⇒ 3 轮 = 3 分钟。取 3 而不是 1：
+/// 单次 IPC 抖动很常见，而误杀的代价是一条断掉的渠道线；取 3 而不是 10：
+/// 真卡死的进程多占 3 分钟 60 MB 可以接受，久了就是白占。
+pub(super) const UNKNOWN_STREAK_LIMIT: u32 = 3;
+
+/// 这次该不该回收。纯函数 —— 单测直接打这里，不用起真 sidecar。
+///
+/// `unknown_streak` 是**含本次在内**的连续不明次数。
+pub(super) enum Reclaim {
+    /// 保留（活着，或不明但还没到上限）。
+    Keep,
+    /// 回收。
+    Yes,
+}
+
+pub(super) fn decide_reclaim(verdict: &Liveness, unknown_streak: u32) -> Reclaim {
+    match verdict {
+        Liveness::Busy => Reclaim::Keep,
+        Liveness::Idle => Reclaim::Yes,
+        Liveness::Unknown if unknown_streak >= UNKNOWN_STREAK_LIMIT => Reclaim::Yes,
+        Liveness::Unknown => Reclaim::Keep,
+    }
 }
 
 // ───────────────────────────── 懒启动槽 ─────────────────────────────
@@ -124,6 +172,10 @@ pub struct Slot {
     current: tokio::sync::Mutex<Option<Arc<Sidecar>>>,
     /// 最近一次「真正干活」的时刻（毫秒 from UNIX_EPOCH）。`0` = 从没用过。
     last_used: AtomicU64,
+    /// 连续多少轮「活跃度问不到」。判定卡死用，问到结论就归零。
+    ///
+    /// 不落盘、不跨进程：它只服务一次回收决策，壳重启后从 0 开始是对的。
+    unknown_streak: AtomicU32,
 }
 
 impl Default for Slot {
@@ -137,6 +189,7 @@ impl Slot {
         Self {
             current: tokio::sync::Mutex::new(None),
             last_used: AtomicU64::new(0),
+            unknown_streak: AtomicU32::new(0),
         }
     }
 
@@ -226,6 +279,7 @@ impl Slot {
         // 这里顺手收掉。它的 `invoke` 必然失败，不能拿去问渠道状态。
         if !existing.is_ready() {
             log_line("sidecar 已退出（未就绪），回收槽位");
+            self.unknown_streak.store(0, Ordering::SeqCst);
             *guard = None;
             drop(guard);
             existing.shutdown().await;
@@ -238,11 +292,13 @@ impl Slot {
         // Cordis 插件容器同样是长连接，进程一杀就全没 —— 于是一个**正挂着终端**
         // 的 sidecar 会被当空闲回收，用户看到的就是「终端还挂着呢，它怎么死了」。
         //
-        // `Some(..)` = 问到了结论（true 保留 / false 真空闲），
-        // `None` = 两条路都问不出来，按空闲处理但日志要单独说 —— 不能与「真空闲」
-        // 混成同一句话，否则下一次排查还会被误导。
+        // `Liveness::Busy` = 有长连接；`Idle` = 问到了，真没人用；
+        // `Unknown` = 两条路都问不出来。**不再把 Unknown 当成 Idle** ——
+        // 渠道的 running 活在 sidecar 内存里，误杀一次就是一条静默断掉的线。
+        // 具体几轮才认定卡死，见 [`decide_reclaim`]。
         let verdict = match existing.invoke("sidecar/activity", MpValue::Map(vec![])).await {
-            Ok(result) => Some(activity_is_busy(&result)),
+            Ok(result) if activity_is_busy(&result) => Liveness::Busy,
+            Ok(_) => Liveness::Idle,
             // 兼容回退：壳更新了、sidecar 的 dist 还是旧的，这时 `sidecar/activity` 不存在。
             // 退回旧判据，行为不会比改之前更糟。
             Err(error) => {
@@ -250,32 +306,50 @@ impl Slot {
                     "sidecar/activity 不可用（{error}），回退到渠道判据"
                 ));
                 match existing.invoke("sidecar/channels", MpValue::Map(vec![])).await {
-                    Ok(result) => Some(channels_have_running(&result)),
-                    // 进程可能正处在半死状态。别用「保留」来掩盖 ——
-                    // 那样一个卡死的进程会永远占着 60 MB。回收，让下次 ensure 重起。
+                    Ok(result) if channels_have_running(&result) => Liveness::Busy,
+                    Ok(_) => Liveness::Idle,
                     Err(error) => {
-                        log_line(&format!("空闲回收前查询活跌度失败：{error}"));
-                        None
+                        log_line(&format!("空闲回收前查询活跃度失败：{error}"));
+                        Liveness::Unknown
                     }
                 }
             }
         };
 
-        let busy = match verdict {
-            Some(busy) => busy,
-            None => {
-                log_line("活跌度不明，按空闭处理回收进程");
-                false
-            }
+        // 连续不明次数：只有 Unknown 累加，一旦问出结论就归零。
+        let streak = if matches!(verdict, Liveness::Unknown) {
+            self.unknown_streak.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            self.unknown_streak.store(0, Ordering::SeqCst);
+            0
         };
 
-        if busy {
-            // 活物本身就是「在用」，把倒计时推后。
-            self.touch();
-            return false;
+        match decide_reclaim(&verdict, streak) {
+            Reclaim::Keep => {
+                if matches!(verdict, Liveness::Busy) {
+                    // 活物本身就是「在用」，把倒计时推后。
+                    self.touch();
+                } else {
+                    // Unknown 但还没到上限：**刻意不 touch**，让下一轮继续判。
+                    // 真卡死的进程就该在这条路上被数到第 3 轮然后收掉。
+                    log_line(&format!(
+                        "活跃度不明（连续 {streak}/{UNKNOWN_STREAK_LIMIT} 轮），本轮不回收"
+                    ));
+                }
+                return false;
+            }
+            Reclaim::Yes => {
+                if matches!(verdict, Liveness::Unknown) {
+                    log_line(&format!(
+                        "活跃度连续 {streak} 轮不明，判定卡死，回收进程"
+                    ));
+                } else {
+                    log_line("sidecar 空闲超时，回收进程");
+                }
+            }
         }
 
-        log_line("sidecar 空闲超时，回收进程");
+        self.unknown_streak.store(0, Ordering::SeqCst);
         *guard = None;
         drop(guard);
         existing.shutdown().await;

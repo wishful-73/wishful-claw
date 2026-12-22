@@ -25,7 +25,8 @@ export function adaptSubAgentEvent(
         type: 'sub_agent_queued',
         subAgentName,
         toolUseId,
-        input: (event.input as Record<string, unknown>) ?? {}
+        input: (event.input as Record<string, unknown>) ?? {},
+        ...(typeof event.isBackground === 'boolean' ? { isBackground: event.isBackground } : {})
       }
     }
     case 'sub_agent_dequeued': {
@@ -44,6 +45,7 @@ export function adaptSubAgentEvent(
         subAgentName,
         toolUseId,
         input,
+        ...(typeof event.isBackground === 'boolean' ? { isBackground: event.isBackground } : {}),
         promptMessage: {
           id: `subagent_prompt_${toolUseId}`,
           role: 'user',

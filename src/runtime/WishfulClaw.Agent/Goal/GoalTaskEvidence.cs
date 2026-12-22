@@ -63,7 +63,7 @@ public sealed class GoalTaskEvidence
     /// <summary>Tools that change state on disk or run arbitrary commands.</summary>
     private static bool IsMutationTool(string toolName) => toolName is
         "Write" or "WriteFile" or "CreateFile" or "Edit" or "MultiEdit" or "NotebookEdit"
-        or "Bash" or "ShellExec" or "PowerShell";
+        or "Bash";
 
     public bool HasAnyEntry()
     {

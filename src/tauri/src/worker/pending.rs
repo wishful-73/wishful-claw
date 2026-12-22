@@ -42,6 +42,10 @@ pub(super) type PendingMap = HashMap<u64, tokio::sync::oneshot::Sender<Result<Va
 /// 走 `sink` 而不是直接 `app.emit`：命名规则（`:msgpack` 后缀）和
 /// `{__mpBin}` 包装都在 `boot_worker` 的 sink 里，绕过去等于再实现一遍，
 /// 迟早会漏掉一处。
+///
+/// payload 带 `source:"worker"`：`sidecar:lifecycle` 这条通道同时承载 sidecar
+/// 与 worker 两种断连（T-632）。渲染层据此把「pty / 子 agent 随 worker 死」与
+/// 「sidecar 死」区分开 —— 后者与 worker 里的 pty 无关。
 pub(super) fn notify_disconnected(pending: &Arc<Mutex<PendingMap>>, sink: &EventSink) {
     let waiting: Vec<_> = match pending.lock() {
         Ok(mut p) => p.drain().map(|(_, tx)| tx).collect(),
@@ -57,45 +61,77 @@ pub(super) fn notify_disconnected(pending: &Arc<Mutex<PendingMap>>, sink: &Event
         let _ = tx.send(Err("worker 通道断开".to_string()));
     }
 
-    let payload = Value::Map(vec![(
-        Value::from("params"),
-        Value::Map(vec![(Value::from("state"), Value::from("disconnected"))]),
-    )]);
-    sink("sidecar/lifecycle".to_string(), payload, &[]);
+    broadcast_lifecycle("disconnected", sink);
 
     log_line(&format!(
-        "worker 断连：在途请求 {count} 条已失败，已广播 sidecar:lifecycle=disconnected"
+        "worker 断连：在途请求 {count} 条已失败，已广播 sidecar:lifecycle=disconnected(source=worker)"
     ));
+}
+
+/// worker 重新连上后的对账广播（T-639）。
+///
+/// ## 为什么断连发了、重连也必须发
+///
+/// 渲染端把两件事挂在 `sidecar:lifecycle` 上（`App.tsx:379-394`）：
+/// `disconnected(source=worker)` → `markAllDead()` 把 tab 标红；
+/// `reconnected(source=worker)` → `reconcileWithHost()` 与 host 对一次账。
+///
+/// T-378 刀 2 写好了对账，但**只有 sidecar 会发 `reconnected`**
+/// （`sidecar/spawn.rs:393`），worker 侧从来没发过。结果是：worker 换了一条命，
+/// 上一轮标红的 tab 永远没人来收敛，`reconcileWithHost()` 一次都没跑过。
+///
+/// 与 `notify_disconnected` 同一套 payload 形状（`state` + `source:"worker"`），
+/// 渲染端 `fromWorker` 判据才能认出来。
+pub(super) fn notify_reconnected(sink: &EventSink) {
+    broadcast_lifecycle("reconnected", sink);
+    log_line("worker 重连：已广播 sidecar:lifecycle=reconnected(source=worker)，渲染端将发起终端对账");
+}
+
+/// `sidecar:lifecycle` 的唯一 payload 构造点。
+///
+/// 两个状态共用一份形状是刻意的：渲染端按 `state` 分流、按 `source` 判断是谁的命，
+/// 两处各写一遍迟早会漂成两种字段名（T-253 那次就是「名单里有、没人发」）。
+fn broadcast_lifecycle(state: &str, sink: &EventSink) {
+    let payload = Value::Map(vec![(
+        Value::from("params"),
+        Value::Map(vec![
+            (Value::from("state"), Value::from(state)),
+            (Value::from("source"), Value::from("worker")),
+        ]),
+    )]);
+    sink("sidecar/lifecycle".to_string(), payload, &[]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 收下来的事件：(事件名, params.state)。
-    type Seen = Arc<Mutex<Vec<(String, String)>>>;
+    /// 收下来的事件：(事件名, params.state, params.source)。
+    type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
 
     fn recording_sink() -> (EventSink, Seen) {
         let seen: Seen = Arc::new(Mutex::new(Vec::new()));
         let seen_for_sink = Arc::clone(&seen);
         let sink: EventSink = Arc::new(move |event: String, frame: Value, _raw: &[u8]| {
-            // 只关心 `params.state`，其它事件不参与断言。
-            let state = match &frame {
+            // 只关心 `params.state` / `params.source`，其它事件不参与断言。
+            let field = |name: &str| match &frame {
                 Value::Map(entries) => entries
                     .iter()
                     .find(|(k, _)| k.as_str() == Some("params"))
                     .and_then(|(_, params)| match params {
                         Value::Map(p) => p
                             .iter()
-                            .find(|(k, _)| k.as_str() == Some("state"))
+                            .find(|(k, _)| k.as_str() == Some(name))
                             .and_then(|(_, v)| v.as_str().map(|s| s.to_string())),
                         _ => None,
                     })
                     .unwrap_or_default(),
                 _ => String::new(),
             };
+            let state = field("state");
+            let source = field("source");
             if let Ok(mut list) = seen_for_sink.lock() {
-                list.push((event, state));
+                list.push((event, state, source));
             }
         });
         (sink, seen)
@@ -124,6 +160,10 @@ mod tests {
         assert_eq!(
             list[0].1, "disconnected",
             "state 必须是 disconnected —— 渲染端只认这个字面量"
+        );
+        assert_eq!(
+            list[0].2, "worker",
+            "source 必须是 worker —— 渲染层靠它把 sidecar 断连排除在 pty / 子 agent 收尾之外"
         );
     }
 
@@ -178,6 +218,33 @@ mod tests {
             seen.lock().expect("seen 不该被毒化").len(),
             1,
             "没有在途请求不代表界面不需要知道 worker 断了"
+        );
+    }
+
+    /// **重连必须广播 `sidecar:lifecycle=reconnected(source=worker)`（T-639）。**
+    ///
+    /// T-378 刀 2 写好了对账，但只有 sidecar 侧会发 `reconnected`，worker 侧
+    /// 从来不发 —— 于是 `reconcileWithHost()` 一次都没跑过，被标红的 tab 永远不收敛。
+    /// `state` 写错（比如写成 `ready`）会「成功返回但没人认」，必须逐字断言 literal。
+    #[test]
+    fn reconnect_broadcasts_lifecycle_event() {
+        let (sink, seen) = recording_sink();
+
+        notify_reconnected(&sink);
+
+        let list = seen.lock().expect("seen 不该被毒化").clone();
+        assert_eq!(list.len(), 1, "重连只该广播一条事件，实际 {list:?}");
+        assert_eq!(
+            list[0].0, "sidecar/lifecycle",
+            "事件名必须是 worker 侧的 `/` 形式，交给 sink 后才会变成 `sidecar:lifecycle:msgpack`"
+        );
+        assert_eq!(
+            list[0].1, "reconnected",
+            "state 必须是 reconnected —— App.tsx:379 只认这个字面量"
+        );
+        assert_eq!(
+            list[0].2, "worker",
+            "source 必须是 worker —— 渲染端拿它区分「pty 随谁死」，sidecar 重启不该对账"
         );
     }
 }

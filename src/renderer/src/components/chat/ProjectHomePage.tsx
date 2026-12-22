@@ -2,7 +2,7 @@ import * as React from 'react'
 import { BookOpen, GitBranch, User } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
-import { InputArea } from '@renderer/components/chat/InputArea'
+import { ComposerBarSeat } from '@renderer/components/chat/InputArea/composer-bar-seat'
 import { WorkingFolderSelectorDialog } from '@renderer/components/chat/WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
@@ -103,7 +103,9 @@ export function ProjectHomePage(): React.JSX.Element {
               ) : null}
             </div>
 
-            <InputArea
+            <ComposerBarSeat
+              composerVariant="hero"
+              ownerSessionId={undefined}
               sessionId={null}
               onSend={handleSend}
               onSelectFolder={() => setFolderDialogOpen(true)}

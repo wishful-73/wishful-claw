@@ -75,7 +75,8 @@ internal static class ProviderHttpHeaders
     internal static void ApplyOpenAiChatDebug(
         Dictionary<string, string> headers,
         JsonElement provider,
-        string? sessionId)
+        string? sessionId,
+        HttpRequestMessage? liveRequest = null)
     {
         ApiUserAgent.ApplyDebug(headers, provider);
 

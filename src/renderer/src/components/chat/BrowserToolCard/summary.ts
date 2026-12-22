@@ -15,7 +15,7 @@ import {
   BROWSER_SNAPSHOT_TOOL_NAME,
   BROWSER_TYPE_TOOL_NAME
 } from '@renderer/lib/app-plugin/types'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { decodeStructuredToolResult, parseErrorMessage } from '@renderer/lib/tools/tool-result-format'
 import type { ToolCallStatus } from '@renderer/lib/agent/types'
 
 export const PREVIEW_LIMIT = 12000
@@ -28,17 +28,7 @@ export function parseStructuredOutput(
   return parsed && !Array.isArray(parsed) ? parsed : null
 }
 
-export function parseErrorMessage(output: ToolResultContent | undefined): string | null {
-  if (typeof output !== 'string') return null
-  const parsed = decodeStructuredToolResult(output)
-  if (parsed && !Array.isArray(parsed) && typeof parsed.error === 'string' && parsed.error.trim()) {
-    return parsed.error
-  }
-  // Only an explicit `error` field counts as a failure. The raw output is a
-  // successful payload (structured JSON object) most of the time — treating it
-  // as an error message marked every successful call as failed.
-  return null
-}
+export { parseErrorMessage }
 
 export function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''

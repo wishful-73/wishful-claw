@@ -54,6 +54,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value as JsonValue;
+use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::State;
 
 use crate::worker::Worker;
@@ -187,12 +188,34 @@ use rmpv::Value as MpValue;
 #[cfg(test)]
 use std::path::Path;
 
+/// T-670：`bridge_invoke` 的隐藏入参 —— 发起这次 IPC 的那一帧带来的 `Origin` 头。
+///
+/// 为什么不直接收 `tauri::ipc::Request<'_>`：Tauri 2.12 的 `Request` 只有 `body()` /
+/// `headers()`（读不到发件页 URL）；而且 async command 的 future 必须 `'static`，
+/// 借来的 `Request` 进不了 `respond_async_serialized`。在 `CommandArg` 的同步阶段
+/// 把头拷成自有字节，就能交给 async 主体按 [`crate::app_protocol::sender_allowed`] 判定。
+pub struct InvokeOrigin(Option<Vec<u8>>);
+
+impl<'de, R: tauri::Runtime> CommandArg<'de, R> for InvokeOrigin {
+    fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
+        let origin = command
+            .message
+            .headers()
+            .get(tauri::http::header::ORIGIN)
+            .map(|value| value.as_bytes().to_vec());
+        Ok(Self(origin))
+    }
+}
+
 /// 前端 → Rust 的唯一入口。
 ///
 /// `webview` 是 Tauri 注入的**调用者**（T-576）。不接它也能跑，但窗口控制那组通道
 /// （`window:minimize` / `maximize` / `close` / `isMaximized` / `start-drag`）就只能
 /// 一律打在 `main` 上 —— 免费对话独立窗口一旦去掉系统标题栏、改自绘按钮，点最小化
 /// 会去缩主窗，那扇窗自己纹丝不动。
+///
+/// `sender` 是 T-670 的来源边界：只认我方页面 origin（`wishful.localhost`），
+/// 缺 `Origin` 也拒；非我方页面的 invoke 在进 `dispatch` 之前就停下。
 #[tauri::command]
 pub async fn bridge_invoke(
     webview: tauri::Webview,
@@ -200,6 +223,7 @@ pub async fn bridge_invoke(
     channel: String,
     payload: Option<JsonValue>,
     state: State<'_, AppState>,
+    sender: InvokeOrigin,
 ) -> Result<JsonValue, String> {
     // 调用者窗口 label。主窗是 `main`，免费对话是 `free-chat`。
     //
@@ -215,6 +239,24 @@ pub async fn bridge_invoke(
         .strip_suffix(":msgpack")
         .unwrap_or(&channel)
         .to_string();
+
+    // T-670：来源边界（对齐上游 `assertDesktopSender`）。
+    if !crate::app_protocol::sender_allowed(sender.0.as_deref()) {
+        let origin_text = sender
+            .0
+            .as_deref()
+            .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+            .unwrap_or_else(|| "<missing>".to_string());
+        crate::log::log_from(
+            "bridge",
+            &format!(
+                "错误：拒绝来源不明的 IPC 调用（channel={base}, window={caller_window}, origin={origin_text}）"
+            ),
+        );
+        return Err(format!(
+            "rejected IPC from an unowned renderer (window={caller_window}, channel={base})"
+        ));
+    }
 
     let args = decode_args(payload.unwrap_or(JsonValue::Null))?;
     // T-264：崩溃前最后一条 channel 打点。

@@ -97,11 +97,6 @@ export function resolveImageMediaType(declared: string | undefined, buffer: Uint
   return sniffImageMediaType(buffer) ?? 'image/png'
 }
 
-export interface DownloadedImage {
-  image: InboundImage
-  fileName?: string
-}
-
 export interface DownloadImageResult {
   images: InboundImage[]
   /** 下载失败的张数与原因，调用方据此改写 content 文案 */

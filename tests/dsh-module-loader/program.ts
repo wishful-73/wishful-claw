@@ -6,6 +6,10 @@
  *   - require 未命中返回 `undefined` → 插件里炸出 `undefined is not a function`，位置指向插件源码；
  *   - 未实现的座位被静默丢弃 → 插件装对了，界面什么都没出现，面板还说一切正常。
  * 所以这里守的不是「能不能跑」，是「坏的时候说不说得清」。
+ *
+ * 超标待拆分（2026-12-18，行数以实际为准）：T-626-70 补座位名单后越过 500 行门禁。
+ * 拆分方向：按用例组分文件（模块加载 / 座位名单与反查 / 未实现账本），
+ * 共享 harness 与入口后各自单独跑；拆分另开一刀，不在补座单据里顺手做。
  */
 
 import assert from 'node:assert/strict'
@@ -224,33 +228,352 @@ test('座位名：dsh 名能反查到我们的座位，双向一致', () => {
   // T-394 刀 A：`conversation.input.right` 已经开出来了，插件（resumeButton）真能落到座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.right'), 'composer.input.right')
   assert.equal(ourSlotToDshSlot('composer.input.right'), 'conversation.input.right')
-  assert.equal(ourSlotToDshSlot('chat.frame'), 'conversation')
-  // T-471：`conversation` 是自造名（上游 131 个 key 里没有它），反查仍在，但不计入「已实现座位」。
-  assert.equal(dshSlotToOurSlot('conversation'), 'chat.frame')
+  assert.equal(ourSlotToDshSlot('chat.frame'), 'main.conversation')
+  // T-626-5：`chat.frame` 的 dsh 名改成上游真名 `main.conversation`，旧的自造名 `conversation` 不再映射。
+  assert.equal(dshSlotToOurSlot('main.conversation'), 'chat.frame')
+  assert.equal(dshSlotToOurSlot('conversation'), null)
+  assert.equal(implementedDshSlots().includes('main.conversation'), true)
   assert.equal(implementedDshSlots().includes('conversation'), false)
   assert.deepEqual(implementedDshSlots(), [
+    // T-626-38：审批卡片·工具调用详情（single）。
+    'conversation.approval.detail',
+    // T-626-19：聊天旁栏（会话级 aside 层，single）。
+    'conversation.chat.aside',
+    // T-626-10：已落定 assistant 消息的动作条。
+    'conversation.chat.assistant-actions',
+    // T-626-21：聊天消息流容器（行列表，single）。
+    'conversation.chat.flow',
+    // T-626-39：Markdown 代码块外层（hoc）。
+    'conversation.chat.markdown.fence',
+    // T-626-95：assistant 消息图片组渲染器。
+    'conversation.chat.message.images',
+    // T-626-40：聊天节点渲染器（keyed）。
+    'conversation.chat.node',
+    // T-626-41：思考过程正文（single）。
+    'conversation.chat.reasoning.body',
     'conversation.chat.turnTail',
+    // T-626-11：durable user 消息的动作条。
+    'conversation.chat.user-actions',
+    // T-626-69：用户消息气泡上方的消息来源装饰（chain）。
+    'conversation.chat.user.before',
+    // T-626-64：用户消息图片组。
+    'conversation.chat.user.images',
+    // T-626-42：输入框整体（chain）。
+    'conversation.composer',
+    // T-626-16：输入框工具条整体容器。
+    'conversation.composer.bar',
     // T-497 刀 1：新补的 8 个座位（dsh 名与座位 key 同名，故直接出现在这里）。
     'conversation.composer.dock',
+    // T-626-27：会话视图顶部整条（single）。
+    'conversation.header',
+    // T-626-15：会话头部左侧全局导航位（single）。
+    'conversation.header.leading',
+    // T-626-47：首页 Agent 预设（single）。
+    'conversation.hero.agentPreset',
+    // T-626-45：首页 hero 品牌标（single）。
+    'conversation.hero.brand.mark',
+    // T-626-43：首页 hero 外框（hoc）。
+    'conversation.hero.frame',
+    // T-626-44：首页 hero 标题（hoc）。
+    'conversation.hero.headline',
+    // T-626-46：首页工作区选择器（single）。
+    'conversation.hero.workspace',
+    // T-626-84：目录拾取流程 · hero 工作区（single）。
+    'conversation.hero.workspace.directoryFlow',
+    // T-626-92：新会话工作区控件内标记（list）。
+    'conversation.hero.workspace.mark',
+    // T-626-1..4：新补的 4 个 dsh 座位（dsh 名与座位 key 同名）。
+    'conversation.input.activity',
+    // T-626-13：草稿附件栏 / 拖放目标。
+    'conversation.input.attachments',
     'conversation.input.dock',
     'conversation.input.left',
+    'conversation.input.model',
     'conversation.input.model.label',
+    // T-626-17：模型选择菜单选项区。
+    'conversation.input.model.options',
+    // T-626-80：输入框模型菜单的插件二级面板（keyed）。
+    'conversation.input.model.pane',
+    // T-626-78：输入框模型触发器前的 Team 图标（single）。
+    'conversation.input.model.teamIcon',
+    // T-626-12：输入框浮层。
+    'conversation.input.overlay',
+    'conversation.input.permission',
+    // T-626-18：输入框占位符（chain）。
+    'conversation.input.placeholder',
+    // T-626-9：输入框计划模式控件。
+    'conversation.input.plan',
     'conversation.input.right',
+    // T-626-65：计划评审动作条。
+    'conversation.plan-review.actions',
+    // T-626-22：会话正文视图区（single）。
+    'conversation.session',
+    // T-626-23：会话头部整体（single）。
+    'conversation.session.header',
+    'conversation.session.header.actions',
+    // T-626-14：会话头部最右角控件（single）。
+    'conversation.session.header.corner',
+    // T-626-28：会话血缘 / 分支指示（single）。
+    'conversation.session.header.lineage',
     'conversation.session.header.utilities',
+    // T-626-29：会话视图切换动作（list）。
+    'conversation.session.header.views.actions',
+    // T-626-33：会话侧面板·活动图标（keyed）。
+    'conversation.session.panel.activity.icon',
+    // T-626-34：会话侧面板·活动条目动作（keyed）。
+    'conversation.session.panel.activity.item.actions',
+    // T-626-35：会话侧面板·活动条目展开正文（keyed）。
+    'conversation.session.panel.activity.item.content',
+    // T-626-36：会话侧面板·活动条目 HoverCard 详情（keyed）。
+    'conversation.session.panel.activity.item.details',
+    // T-626-37：会话侧面板·活动条目状态图标（keyed）。
+    'conversation.session.panel.activity.item.status',
+    // T-626-31：会话侧面板·环境行（list）。
+    'conversation.session.panel.environment.row',
+    // T-626-30：会话侧面板·分段（list）。
+    'conversation.session.panel.section',
+    // T-626-32：会话侧面板·段落标题尾部（keyed）。
+    'conversation.session.panel.section.actions',
+    // T-626-20：会话视图（一次一个，list）。
+    'conversation.view',
+    // T-626-96：变更文件菜单插件行（list）。
+    'forge.changes.file.menu',
+    // T-626-88：变更视图工具栏扩展（list）。
+    'forge.changes.toolbar',
     'main',
+    // T-626-5：主区会话外壳（`chat.frame` 的 dsh 名）。
+    'main.conversation',
     'plugins.bundle.config',
+    // T-626-81：右侧栏整列（single）。
+    'rightbar',
+    // T-626-48：右侧栏·会话内容（single）。
+    'rightbar.session',
+    // T-626-7 / T-626-8：设置页头部动作与标题文本位。
+    'settings.action',
+    // T-626-49：通用设置分组（list）。
+    'settings.general.group',
+    // T-626-50：通用设置·数据子项（list）。
+    'settings.general.group.data.item',
+    // T-626-51：通用设置·显示子项（list）。
+    'settings.general.group.display.item',
+    // T-626-52：通用设置·交互子项（list）。
+    'settings.general.group.interaction.item',
+    // T-626-53：通用设置·通知子项（list）。
+    'settings.general.group.notifications.item',
+    // T-626-54：通用设置·更新子项（list）。
+    'settings.general.group.updates.item',
+    'settings.header',
+    // T-626-55：设置 · 模型页脚（list）。
+    'settings.models.footer',
+    // T-626-71：模型服务商卡片适配器扩展区（keyed）。
+    'settings.models.provider-card',
+    // T-626-66：模型设置·凭证编辑器前的账户登录入口（single）。
+    'settings.models.sign-in',
+    // T-626-93：侧栏设置启动行上方内容（single）。
+    'settings.notice',
+    // T-626-83：设置 · 新手引导条目（list）。
+    'settings.onboarding',
     'settings.plugin.item',
     'settings.section',
     'settings.section.icon',
+    // T-626-87：侧栏底部设置触发行内容（single）。
+    'settings.trigger',
+    // T-626-26：应用底部栏（single）。
+    'shell.bottom',
+    // T-626-79：壳层左侧（single）。
+    'shell.leading',
     'shell.overlay',
     'sidebar',
+    // T-626-56：侧栏品牌标。
+    'sidebar.brand.mark',
+    // T-626-57：侧栏品牌名。
+    'sidebar.brand.name',
     'sidebar.footer.action',
     'sidebar.panellist',
+    // T-626-58：侧栏面板列表 More 行动项。
+    'sidebar.panellist.actions',
+    // T-626-59：侧栏面板行尾部内联内容。
+    'sidebar.panellist.trailing',
     // T-478：壁纸引擎的右侧栏 tab 座位（座位给身体，服务给 tab 类型）。
     'sidebar.right.pane.tab',
+    // T-626-73：右侧栏插件 tab 的标题组件。
+    'sidebar.right.pane.tab.title',
+    // T-626-94：文档正文渲染器（keyed）。
+    'sidebar.right.tab.document',
+    // T-626-90：预览工具栏·渲染器专属控件（keyed）。
+    'sidebar.right.tab.document.action',
+    // T-626-89：预览工具栏尾部动作（list）。
+    'sidebar.right.tab.document.actions',
+    // T-626-97：Office 文档原生渲染位（single）。
+    'sidebar.right.tab.document.office.native',
+    // T-626-98：Office 文档工具栏原生控件位（single）。
+    'sidebar.right.tab.document.office.native.action',
+    // T-626-99：Office 文档保底呈现·文档类（keyed）。
+    'sidebar.right.tab.document.office.pdf',
+    // T-626-100：Office 文档保底呈现·表格类（keyed）。
+    'sidebar.right.tab.document.office.spreadsheet',
+    // T-626-91：不可预览空态贡献（list）。
+    'sidebar.right.tab.document.unpreviewable',
+    // T-626-67：右栏文件页·目录动作（刷新控件之后）。
+    'sidebar.right.tab.files.actions',
+    // T-626-68：右栏 tab 动作菜单·尾部附加项。
+    'sidebar.right.tab.menu.item',
+    // T-626-70：新会话行 HOC 层。
+    'sidebar.session.action',
+    // T-626-60：会话行 hover 卡片区段。
+    'sidebar.session.row.hover',
+    // T-626-24：会话行前置。
+    'sidebar.session.row.leading',
+    // T-626-25：会话行后置。
+    'sidebar.session.row.trailing',
+    // T-626-61：侧栏设置入口。
+    'sidebar.settings',
+    // T-626-62：工作区/会话浏览区（single）。
+    'sidebar.workspaces',
+    // T-626-84：目录拾取流程 · 侧栏工作区（single）。
+    'sidebar.workspaces.directoryFlow',
+    // T-626-6：工作区标题栏动作。
+    'sidebar.workspaces.header.action',
     'sidebar.workspaces.session.menu.item',
-    'sidebar.workspaces.session.row.action'
+    'sidebar.workspaces.session.row.action',
+    // T-626-82：工具调用结果图片组（single）。
+    'tool.call.images',
+    // T-626-63：工具调用行视图（keyed）。
+    'tool.call.toolview',
+    // T-626-84：目录拾取流程 · workspace picker（single）。
+    'workspace.picker.directoryFlow'
   ])
+  // T-626-18：输入框占位符（chain）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.input.placeholder'), 'conversation.input.placeholder')
+  // T-626-70：新会话行 HOC 层（hoc）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.session.action'), 'sidebar.session.action')
+  // T-626-71：模型服务商卡片适配器扩展区（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.models.provider-card'), 'settings.models.provider-card')
+  // T-626-58：侧栏面板列表 More 行动项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.panellist.actions'), 'sidebar.panellist.actions')
+  // T-626-59：侧栏面板行尾部内联内容（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.panellist.trailing'), 'sidebar.panellist.trailing')
+  // T-626-60：会话行 hover 卡片区段（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.session.row.hover'), 'sidebar.session.row.hover')
+  // T-626-62：工作区/会话浏览区（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.workspaces'), 'sidebar.workspaces')
+  // T-626-84：directoryFlow 三座（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.workspace.directoryFlow'), 'conversation.hero.workspace.directoryFlow')
+  assert.equal(dshSlotToOurSlot('workspace.picker.directoryFlow'), 'workspace.picker.directoryFlow')
+  assert.equal(dshSlotToOurSlot('sidebar.workspaces.directoryFlow'), 'sidebar.workspaces.directoryFlow')
+  // T-626-63：工具调用行视图（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('tool.call.toolview'), 'tool.call.toolview')
+  // T-626-82：工具调用结果图片组（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('tool.call.images'), 'tool.call.images')
+  // T-626-30：会话侧面板·分段（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.section'), 'conversation.session.panel.section')
+  // T-626-31：会话侧面板·环境行（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.environment.row'), 'conversation.session.panel.environment.row')
+  // T-626-32：会话侧面板·段落标题尾部（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.section.actions'), 'conversation.session.panel.section.actions')
+  // T-626-33：会话侧面板·活动图标（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.activity.icon'), 'conversation.session.panel.activity.icon')
+  // T-626-34：会话侧面板·活动条目动作（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.activity.item.actions'), 'conversation.session.panel.activity.item.actions')
+  // T-626-35：会话侧面板·活动条目展开正文（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.activity.item.content'), 'conversation.session.panel.activity.item.content')
+  // T-626-36：会话侧面板·活动条目 HoverCard 详情（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.activity.item.details'), 'conversation.session.panel.activity.item.details')
+  // T-626-37：会话侧面板·活动条目状态图标（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.panel.activity.item.status'), 'conversation.session.panel.activity.item.status')
+  // T-626-23：会话头部整体（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.header'), 'conversation.session.header')
+  // T-626-64：用户消息图片组（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.user.images'), 'conversation.chat.user.images')
+  // T-626-39：Markdown 代码块外层（hoc）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.markdown.fence'), 'conversation.chat.markdown.fence')
+  // T-626-40：聊天节点渲染器（keyed）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.node'), 'conversation.chat.node')
+  // T-626-41：思考过程正文（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.reasoning.body'), 'conversation.chat.reasoning.body')
+  // T-626-65：计划评审动作条（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.plan-review.actions'), 'conversation.plan-review.actions')
+  // T-626-49：通用设置分组（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group'), 'settings.general.group')
+  // T-626-50：通用设置·数据子项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group.data.item'), 'settings.general.group.data.item')
+  // T-626-51：通用设置·显示子项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group.display.item'), 'settings.general.group.display.item')
+  // T-626-52：通用设置·交互子项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group.interaction.item'), 'settings.general.group.interaction.item')
+  // T-626-53：通用设置·通知子项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group.notifications.item'), 'settings.general.group.notifications.item')
+  // T-626-54：通用设置·更新子项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.general.group.updates.item'), 'settings.general.group.updates.item')
+  // T-626-55：设置 · 模型页脚（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.models.footer'), 'settings.models.footer')
+  // T-626-66：模型设置·凭证编辑器前的账户登录入口（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.models.sign-in'), 'settings.models.sign-in')
+  // T-626-83：设置 · 新手引导条目（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.onboarding'), 'settings.onboarding')
+  // T-626-67：右栏文件页·目录动作（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.files.actions'), 'sidebar.right.tab.files.actions')
+  // T-626-68：右栏 tab 动作菜单·尾部附加项（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.menu.item'), 'sidebar.right.tab.menu.item')
+  // T-626-69：用户消息气泡上方的消息来源装饰（chain）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.user.before'), 'conversation.chat.user.before')
+  // T-626-27：会话视图顶部整条（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.header'), 'conversation.header')
+  // T-626-15：会话头部左侧全局导航位（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.header.leading'), 'conversation.header.leading')
+  // T-626-47：首页 Agent 预设（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.agentPreset'), 'conversation.hero.agentPreset')
+  // T-626-45：首页 hero 品牌标（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.brand.mark'), 'conversation.hero.brand.mark')
+  // T-626-43：首页 hero 外框（hoc）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.frame'), 'conversation.hero.frame')
+  // T-626-44：首页 hero 标题（hoc）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.headline'), 'conversation.hero.headline')
+  // T-626-46：首页工作区选择器（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.hero.workspace'), 'conversation.hero.workspace')
+  // T-626-28：会话血缘 / 分支指示（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.header.lineage'), 'conversation.session.header.lineage')
+  // T-626-14：会话头部最右角控件（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.header.corner'), 'conversation.session.header.corner')
+  // T-626-38：审批卡片·工具调用详情（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.approval.detail'), 'conversation.approval.detail')
+  // T-626-19：聊天旁栏（会话级 aside 层，single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.aside'), 'conversation.chat.aside')
+  // T-626-21：聊天消息流容器（行列表，single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.chat.flow'), 'conversation.chat.flow')
+  // T-626-29：会话视图切换动作（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session.header.views.actions'), 'conversation.session.header.views.actions')
+  // T-626-20：会话视图（一次一个，list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.view'), 'conversation.view')
+  // T-626-22：会话正文视图区（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('conversation.session'), 'conversation.session')
+  // T-626-26：应用底部栏（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('shell.bottom'), 'shell.bottom')
+  // T-626-79：壳层左侧（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('shell.leading'), 'shell.leading')
+  // T-626-48：右侧栏·会话内容（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('rightbar.session'), 'rightbar.session')
+  // T-626-81：右侧栏整列（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('rightbar'), 'rightbar')
+  // T-626-87：侧栏底部设置触发行内容（single）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('settings.trigger'), 'settings.trigger')
+  // T-626-88：变更视图工具栏扩展（list）可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('forge.changes.toolbar'), 'forge.changes.toolbar')
+  // T-626-92..96：新补五座（hero 标记 / settings.notice / document body / assistant 图片组 / 变更文件菜单）可映射。
+  assert.equal(dshSlotToOurSlot('conversation.hero.workspace.mark'), 'conversation.hero.workspace.mark')
+  assert.equal(dshSlotToOurSlot('settings.notice'), 'settings.notice')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document'), 'sidebar.right.tab.document')
+  assert.equal(dshSlotToOurSlot('conversation.chat.message.images'), 'conversation.chat.message.images')
+  assert.equal(dshSlotToOurSlot('forge.changes.file.menu'), 'forge.changes.file.menu')
+  // T-626-89 / 90 / 91：预览文档三座可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.actions'), 'sidebar.right.tab.document.actions')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.action'), 'sidebar.right.tab.document.action')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.unpreviewable'), 'sidebar.right.tab.document.unpreviewable')
+  // T-626-97..100：Office 文档预览族四座可映射且 dsh 名与座位 key 同名。
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.office.native'), 'sidebar.right.tab.document.office.native')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.office.native.action'), 'sidebar.right.tab.document.office.native.action')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.office.pdf'), 'sidebar.right.tab.document.office.pdf')
+  assert.equal(dshSlotToOurSlot('sidebar.right.tab.document.office.spreadsheet'), 'sidebar.right.tab.document.office.spreadsheet')
   // T-391 刀 2：市场插件真写的三个座位名都能落到我们的座位上。
   assert.equal(dshSlotToOurSlot('conversation.input.left'), 'composer.input.left')
   assert.equal(dshSlotToOurSlot('settings.section'), 'settings.section')

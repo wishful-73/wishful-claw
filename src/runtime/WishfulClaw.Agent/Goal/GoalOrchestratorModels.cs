@@ -23,15 +23,6 @@ public sealed class PlanExecutionResult
     public string? EvidenceDigest { get; set; }
     public int RetryCount { get; set; }
     public long ElapsedMs { get; set; }
-
-    public static PlanExecutionResult FromPlanItem(GoalPlanItem plan) => new()
-    {
-        PlanId = plan.PlanId,
-        Title = plan.Title,
-        Status = plan.Status,
-        RetryCount = plan.RetryCount,
-        Summary = plan.ResultSummary
-    };
 }
 
 /// <summary>

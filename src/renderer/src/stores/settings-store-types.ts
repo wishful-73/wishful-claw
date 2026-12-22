@@ -1,3 +1,4 @@
+// 超标待拆分（2026-12-18，行数以实际为准）：本文件是设置项「类型 + 默认值常量 + 归一化函数」的堆放处，T-674 新增可重试 HTTP 状态码后越过 500 行。按设置分组拆成 `settings-store-defaults.ts`（默认值/常量）与 `settings-store-normalizers.ts`（归一化/校验函数），本文件只留类型，出口保持再导出。
 import type { ReasoningEffortLevel, ThinkingConfig } from '../lib/api/types'
 import type { ProviderFallbackCandidate, ProviderFallbackConfig } from '../../../shared/types/provider'
 import type { CollaborationMode, PermissionMode } from './chat-store/types'
@@ -81,6 +82,34 @@ export function clampRequestMaxRetries(value: number): number {
   return Math.min(MAX_REQUEST_MAX_RETRIES, Math.max(0, Math.floor(value)))
 }
 
+// T-674：可重试 HTTP 状态码（100-599 整数，去重升序）。
+// 500-599 固定始终重试、设置页只读展示；设置页只编辑 500 以下的额外码（100-499）。
+export const MIN_REQUEST_RETRYABLE_STATUS_CODE = 100
+export const MAX_REQUEST_RETRYABLE_STATUS_CODE = 599
+export const MAX_EDITABLE_REQUEST_RETRYABLE_STATUS_CODE = 499
+export const FIXED_REQUEST_RETRYABLE_STATUS_CODES: readonly number[] = Object.freeze(Array.from({ length: 100 }, (_, i) => 500 + i))
+export const DEFAULT_REQUEST_RETRYABLE_STATUS_CODES: readonly number[] = Object.freeze([429, ...FIXED_REQUEST_RETRYABLE_STATUS_CODES])
+export function createDefaultRequestRetryableStatusCodes(): number[] {
+  return [...DEFAULT_REQUEST_RETRYABLE_STATUS_CODES]
+}
+export function withFixedRequestRetryableStatusCodes(codes: readonly number[]): number[] {
+  const merged = new Set<number>(FIXED_REQUEST_RETRYABLE_STATUS_CODES)
+  for (const item of codes) {
+    if (typeof item === 'number' && Number.isInteger(item) && item >= MIN_REQUEST_RETRYABLE_STATUS_CODE && item <= MAX_REQUEST_RETRYABLE_STATUS_CODE) merged.add(item)
+  }
+  return Array.from(merged).sort((a, b) => a - b)
+}
+export function normalizeRequestRetryableStatusCodes(value: unknown): number[] {
+  if (!Array.isArray(value)) return createDefaultRequestRetryableStatusCodes()
+  const codes = new Set<number>()
+  for (const item of value) {
+    if (typeof item === 'number' && Number.isInteger(item) && item >= MIN_REQUEST_RETRYABLE_STATUS_CODE && item <= MAX_REQUEST_RETRYABLE_STATUS_CODE) codes.add(item)
+  }
+  // 非空但全是无效元素视为配置写坏，回落默认；空数组 = 不追加额外码（500-599 仍固定保留）。
+  if (codes.size === 0 && value.length > 0) return createDefaultRequestRetryableStatusCodes()
+  return withFixedRequestRetryableStatusCodes(Array.from(codes))
+}
+
 // Provider fallback (iter-29 / S-21): ordered failover candidates, used when the
 // provider in use hits a quota / rate limit. Off by default — opt-in per install.
 export const DEFAULT_PROVIDER_FALLBACK: ProviderFallbackConfig = {
@@ -154,6 +183,17 @@ export const MAX_MAX_TOOL_CALLS_PER_TURN = 50
 export const DEFAULT_MAX_RESIDENT_TURNS = 15
 export const MIN_MAX_RESIDENT_TURNS = 5
 export const MAX_MAX_RESIDENT_TURNS = 50
+// T-648：聊天窗两项观感数值（老大 2026-12-14 15:06：「把聊天窗中执行者预留的视觉压力高度值
+// 搞成可以设置的，在设置-》ai服务-》运行与性能 下自定义高度，默认值100px 之类的」）。
+//
+// 贴底预留高度：流式期间内容区底部那块空白。**0 是合法值**（= 贴真底），不是「禁用」。
+export const DEFAULT_CHAT_BOTTOM_RESERVE_PX = 100
+export const MIN_CHAT_BOTTOM_RESERVE_PX = 0
+export const MAX_CHAT_BOTTOM_RESERVE_PX = 400
+// 极简档「执行中」过程盒的限高（vh）。默认 28 = T-605 落地时的现行值，改这个数只改观感。
+export const DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH = 28
+export const MIN_CHAT_PROCESS_BLOCK_MAX_VH = 10
+export const MAX_CHAT_PROCESS_BLOCK_MAX_VH = 60
 // S-107: 全局「请求上下文上限」，绝对 token 数。
 //
 // 没有「不限制」这一档 —— 全局上限永远是个具体数字（老大 2026-09-22：档位里不要 0）。
@@ -294,6 +334,23 @@ export function clampMaxResidentTurns(value: number): number {
   return Math.min(
     MAX_MAX_RESIDENT_TURNS,
     Math.max(MIN_MAX_RESIDENT_TURNS, Math.floor(value))
+  )
+}
+/** T-648：贴底预留高度（px）。越界夹到 0–400；0 合法，不回落默认值。 */
+export function clampChatBottomReservePx(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CHAT_BOTTOM_RESERVE_PX
+  return Math.min(
+    MAX_CHAT_BOTTOM_RESERVE_PX,
+    Math.max(MIN_CHAT_BOTTOM_RESERVE_PX, Math.round(value))
+  )
+}
+/** T-648：极简档过程盒限高（vh）。越界夹到 10–60 的整数，不回落到默认值 ——
+ *  用户把 5 填进去，想要的是「尽量小」，而不是「忽然变成 28」。 */
+export function clampChatProcessBlockMaxVh(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH
+  return Math.min(
+    MAX_CHAT_PROCESS_BLOCK_MAX_VH,
+    Math.max(MIN_CHAT_PROCESS_BLOCK_MAX_VH, Math.round(value))
   )
 }
 /**

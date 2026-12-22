@@ -66,7 +66,8 @@ internal static partial class AgentLoop
                     [],
                     [],
                     JsonHelpers.GetString(message, "providerResponseId"),
-                    ReasoningDetails: ReadReasoningDetails(message)));
+                    ReasoningDetails: ReadReasoningDetails(message),
+                    MessageKind: ContextCompression.ReadMessageKind(message)));
                 continue;
             }
 
@@ -130,7 +131,8 @@ internal static partial class AgentLoop
                 toolResults,
                 JsonHelpers.GetString(message, "providerResponseId"),
                 contentBlocks,
-                ReasoningDetails: ReadReasoningDetails(message)));
+                ReasoningDetails: ReadReasoningDetails(message),
+                MessageKind: ContextCompression.ReadMessageKind(message)));
         }
 
         return result;

@@ -22,8 +22,8 @@ use crate::bridge::AppState;
 /// 本次注册的结果。
 ///
 /// 拆成三块而不是一个 bool：每个面板都要回自己的 `shortcutRegistered` 给渲染层
-/// （旧实现 `MainWindowConfigUpdateResult` / `launcher:update-config`），
-/// 而剪贴板那边只需要日志。
+/// （旧实现 `MainWindowConfigUpdateResult` / `launcher:update-config` / 剪贴板
+/// `clipboard:update-config`，T-678 起三条通道同形状）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ApplyResult {
     /// 剪贴板面板的键位全部注册成功（空列表算成功）。
@@ -120,7 +120,11 @@ fn hook_ready(app: &AppHandle) -> bool {
         // 不带它的话，「建窗期间按下的那几次」没法被认出来：它们在 `run_on_main_thread`
         // 里排队，等 build 结束、`CREATING` 早就复位了才执行，照样把刚 show 出来的
         // 窗口 toggle 掉。带上时刻，收端才能判断「这次按键发生在窗口出现之前」。
-        let (tx, rx) = std::sync::mpsc::channel::<(&'static str, u64)>();
+        let (tx, rx) = std::sync::mpsc::channel::<(
+            &'static str,
+            u64,
+            crate::shortcut_hook::ModifierRelease,
+        )>();
         if !crate::shortcut_hook::install(tx) {
             return false;
         }
@@ -130,11 +134,14 @@ fn hook_ready(app: &AppHandle) -> bool {
         std::thread::Builder::new()
             .name("shortcut-dispatch".into())
             .spawn(move || {
-                for (id, hit_ms) in rx {
+                for (id, hit_ms, release) in rx {
                     let handle = handle.clone();
                     let inner = handle.clone();
                     // 主线程执行动作。投递失败（窗口已销毁）就忽略。
                     let _ = handle.run_on_main_thread(move || dispatch(&inner, id, hit_ms));
+                    // T-677：修饰键的合成 KEYUP 在钩子线程之外发，先排好动作再补发，
+                    // 不让 SendInput 的可能阻塞拖慢窗口显示。
+                    crate::shortcut_hook::release_hit_modifiers(release);
                 }
             })
             .ok();
@@ -153,11 +160,7 @@ fn dispatch(app: &AppHandle, id: &'static str, hit_ms: u64) {
         crate::log::log_from("shortcut", &format!("主线程开始执行 {id}"));
     }
     match id {
-        "clipboard" => {
-            if let Err(error) = crate::clipboard_window::toggle(app) {
-                crate::log::log_from("clipboard", &format!("切换剪贴板面板失败: {error}"));
-            }
-        }
+        "clipboard" => crate::clipboard_window::toggle_from_shortcut_at(app, hit_ms),
         "main-window" => crate::tray::toggle_main_window(app),
         "launcher" => crate::launcher::toggle_from_shortcut_at(app, hit_ms),
         other => crate::log::log_from("shortcut", &format!("未知快捷键动作: {other}")),

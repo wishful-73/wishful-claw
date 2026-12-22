@@ -33,7 +33,7 @@ export function HtmlViewer({
       <iframe
         ref={iframeRef}
         className="size-full border-0 bg-white"
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts"
         title={viewerText('titleHtml')}
       />
     )

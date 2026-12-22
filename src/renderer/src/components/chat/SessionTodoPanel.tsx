@@ -144,7 +144,7 @@ export function SessionTodoPanel({
     <div className={cn('mb-2', className)}>
       <motion.div
         transition={transition}
-        className="overflow-hidden rounded-xl border border-border/60 bg-background/80 shadow-xs backdrop-blur-sm"
+        className="overflow-hidden rounded-xl border border-border/60 bg-muted/20 shadow-xs backdrop-blur-sm"
       >
         <div className="flex items-center px-3 py-1.5">
           <button

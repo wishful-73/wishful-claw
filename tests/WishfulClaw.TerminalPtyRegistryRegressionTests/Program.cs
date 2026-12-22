@@ -53,6 +53,7 @@ internal static partial class Program
             TerminalTitleChecks.Run();
             TerminalDiagnosticsChecks.Run();
             TerminalReuseChecks.Run();
+            TerminalWatchChecks.Run();
             LaunchArgsChecks.Run();
             AssertAgentTabDoesNotCarryThePreviousCommand();
 

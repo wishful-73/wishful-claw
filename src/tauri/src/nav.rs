@@ -58,6 +58,16 @@ fn is_own_origin(url: &Url, dev_url: Option<&Url>) -> bool {
         return true;
     }
 
+    // ── T-655：wishful 应用协议（主/其它窗口统一 origin）──
+    // handler 侧原形 `wishful://localhost/<path>`；Windows WebView2 浏览器侧 origin
+    // 为 `http://wishful.localhost`。两种都只认确定的 host，后缀域不放行。
+    if url.scheme() == crate::app_protocol::SCHEME && url.host_str() == Some("localhost") {
+        return true;
+    }
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("wishful.localhost") {
+        return true;
+    }
+
     // ── dev 态 ──
     // 按 **origin** 比（scheme + host + port），不是按字符串前缀比。
     //
@@ -173,5 +183,25 @@ mod tests {
     #[test]
     fn about_blank_is_allowed() {
         assert_eq!(decide(&u("about:blank"), None), Decision::Allow);
+    }
+
+    /// T-655：`wishful://` 应用协议两种形态都要放行（初始加载也走这个回调）。
+    #[test]
+    fn wishful_origin_is_allowed() {
+        assert_eq!(decide(&u("http://wishful.localhost/index.html"), None), Decision::Allow);
+        assert_eq!(decide(&u("https://wishful.localhost/x"), None), Decision::Allow);
+        assert_eq!(decide(&u("wishful://localhost/x"), None), Decision::Allow);
+        assert_eq!(decide(&u("wishful://localhost/clipboard.html"), None), Decision::Allow);
+    }
+
+    /// T-655 反例：仿冒域 / 非 localhost 的 wishful URL 都不算自家。
+    #[test]
+    fn wishful_lookalike_is_not_allowed() {
+        assert_eq!(
+            decide(&u("http://wishful.localhost.evil.com/"), None),
+            Decision::External
+        );
+        assert_eq!(decide(&u("wishful://evil/x"), None), Decision::Drop);
+        assert_eq!(decide(&u("wishful://localhost.evil.com/x"), None), Decision::Drop);
     }
 }

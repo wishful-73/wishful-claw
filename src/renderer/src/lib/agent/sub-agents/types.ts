@@ -101,6 +101,8 @@ export type SubAgentEvent =
       subAgentName: string
       toolUseId: string
       input: Record<string, unknown>
+      /** T-654：Worker 显式声明的后台 / 内联标记（旧 Worker 事件可能缺失） */
+      isBackground?: boolean
     }
   | {
       type: 'sub_agent_dequeued'
@@ -114,6 +116,8 @@ export type SubAgentEvent =
       mcpServerIds?: string[]
       permissionMode?: 'default' | 'whitelist' | 'fullAccess'
       input: Record<string, unknown>
+      /** T-654：Worker 显式声明的后台 / 内联标记（旧 Worker 事件可能缺失） */
+      isBackground?: boolean
       promptMessage: UnifiedMessage
     }
   | {

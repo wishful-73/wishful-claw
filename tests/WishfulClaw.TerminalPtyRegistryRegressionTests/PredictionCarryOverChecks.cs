@@ -9,8 +9,8 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 与 <c>.wishful-work/notes/t607-prediction-probe.mjs</c> 的分工：那个探针验原理
-/// （node-pty 起，做 A/B 对照）；这里验**产品自己的代码路径**——
+/// 与 <c>.wishful-claw/notes/t607-prediction-probe.mjs</c> 的分工：那个探针验原理
+/// （Node 侧 pty 探针起，做 A/B 对照；该探针已随 T-632 删除）；这里验**产品自己的代码路径**——
 /// <c>TerminalManager.Create</c> → <c>PtyBackend.Start</c> → <c>PtyLaunchArgs</c>。
 /// </para>
 /// <para>

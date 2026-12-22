@@ -8,6 +8,7 @@
 //      用户原话里一有空行就会漏字（见 stripLatestUserSnapshot 注释）。
 import type { SummarizerFailureReason, UnifiedMessage } from '../api/types'
 import { LEGACY_SUMMARY_PREFIXES } from './context-compression-config'
+import { isTerminalTaskWakeContent } from './terminal-wake-message'
 
 // ── 摘要消息识别 ──
 
@@ -41,6 +42,65 @@ export function isCompactSummaryLikeMessage(message: UnifiedMessage): boolean {
 }
 
 /**
+ * T-708：消息种类字段上的回执判据（主判据）。值与 `types.ts` 的 `MessageKind`、
+ * C# `ContextCompression.MessageKindBackgroundWake` / `MessageKindTerminalWake` 同源。
+ */
+export function isWakeMessageKind(kind: unknown): boolean {
+  return kind === 'background-subagent-wake' || kind === 'terminal-task-wake'
+}
+
+// 与 worker SQL `content NOT LIKE '[Background sub-agent %'` 同口径（SQLite LIKE 对 ASCII 大小写不敏感）：
+// 既覆盖 `[Background sub-agent <name>]:`，也覆盖 `[Background Sub-Agent Completed]` 信封。
+const BACKGROUND_WAKE_PREFIX_PATTERN = /^\[background sub-agent /i
+
+/**
+ * 后台子 agent 唤醒消息的前缀判据（T-660）。
+ *
+ * 唤醒消息写库时 role 也是 `'user'`（模型要把它当用户陈述读），但它不是用户发的：
+ * 既不该进右侧用户消息导航条，也不该算一轮。生产端见
+ * `sub-agents/background-wake-message.ts`，这里集中判据避免两侧漂移。
+ */
+export function matchesBackgroundWakePrefix(role: string, content: unknown): boolean {
+  if (role !== 'user') return false
+  let text = ''
+  if (typeof content === 'string') {
+    text = content.trim()
+  } else if (Array.isArray(content)) {
+    text = content
+      .filter(
+        (block): block is { type: 'text'; text: string } =>
+          !!block &&
+          typeof block === 'object' &&
+          (block as { type?: unknown }).type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string'
+      )
+      .map((block) => block.text)
+      .join('\n')
+      .trim()
+  }
+  return BACKGROUND_WAKE_PREFIX_PATTERN.test(text)
+}
+
+/**
+ * 终端长任务结束回执（T-656）的前缀判据。与后台子 agent 回执同理：
+ * 写库 role 也是 `'user'`，但不是用户发的话。
+ */
+export function matchesTerminalWakePrefix(role: string, content: unknown): boolean {
+  return role === 'user' && isTerminalTaskWakeContent(content)
+}
+
+/**
+ * 取消息正文：聊天窗内存侧历史是 `ChatMessage`（正文在 `text`，`content` 通常缺省），
+ * 转成 `UnifiedMessage` 后正文在 `content`。轮次判据两种形态都会收到 —— 只看 `content`
+ * 会让 `ChatMessage` 里的回执/摘要漏判，裁剪时回执吃掉「最近 N 轮」名额（T-685）。
+ */
+function resolveTurnBody(content: unknown, text: unknown): unknown {
+  if (typeof content === 'string') return content.trim() ? content : (text ?? content)
+  if (Array.isArray(content)) return content.length > 0 ? content : (text ?? content)
+  return text ?? content
+}
+
+/**
  * 「真实用户轮」的唯一判据 —— 数轮次的地方一律走它，不要直接比 `role === 'user'`。
  *
  * 压缩摘要卡写库时 `role` 也是 `'user'`（worker `CreateSummaryWireMessage` 刻意如此，
@@ -48,17 +108,28 @@ export function isCompactSummaryLikeMessage(message: UnifiedMessage): boolean {
  * 会让摘要卡吃掉名额：一个压缩过 20 次的会话，「最近 5 轮」的 5 个名额全给卡，
  * 真实消息一条都进不了窗口（S-276 实测症状）。
  *
- * worker 侧同口径见 `DbMessageToolsQueries.cs` 的 `RealUserTurnPredicate`（SQL 常量，
+ * T-681：执行中「立即插入」的回显（`meta.insertedIntoRun`）虽然也是用户发的，但它属于
+ * 宿主 assistant 所在的那一轮，不另起一轮；否则窗口边界会落到该回显的时间上，把宿主
+ * assistant 挤出窗口。注意它仍要出现在「用户发言列表」里，所以那边不排除。
+ *
+ * worker 侧轮次口径见 `DbMessageToolsQueries.cs` 的 `TurnWindowUserPredicate`（SQL 常量，
  * 跨语言共用不了函数）。**改一处必须同步另一处**，两侧各有单测钉住。
  */
 export function isRealUserTurn(message: {
   role: string
   content?: unknown
-  meta?: { compactSummary?: unknown } | null
+  text?: unknown
+  meta?: { compactSummary?: unknown; insertedIntoRun?: unknown; messageKind?: unknown } | null
 }): boolean {
   if (message.role !== 'user') return false
   if (message.meta?.compactSummary) return false
-  return !matchesLegacySummaryPrefix(message.role, message.content)
+  if (message.meta?.insertedIntoRun) return false
+  // T-708：meta.messageKind 是主判据；下面两行前缀判据只作老数据兜底。
+  if (isWakeMessageKind(message.meta?.messageKind)) return false
+  const body = resolveTurnBody(message.content, message.text)
+  if (matchesBackgroundWakePrefix(message.role, body)) return false
+  if (matchesTerminalWakePrefix(message.role, body)) return false
+  return !matchesLegacySummaryPrefix(message.role, body)
 }
 
 export function isCompactArtifactMessage(message: UnifiedMessage): boolean {

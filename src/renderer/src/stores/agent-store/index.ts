@@ -22,6 +22,8 @@ export type {
   AgentStore
 } from './types'
 
+export { countActiveSubAgentsForSession } from './utils/sub-agent-utils'
+
 export const useAgentStore = create<AgentStore>()(
   persist(
     immer((...args) => ({

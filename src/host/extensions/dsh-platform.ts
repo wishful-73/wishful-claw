@@ -471,10 +471,3 @@ export async function prepareDshHostFor(dir: string): Promise<void> {
   }
   prepared.add(dir)
 }
-
-/** 测试用：清掉「已注册」与去重表，让下个用例能重新来。 */
-export function resetDshResolverForTest(): void {
-  resolverRegistered = false
-  installing.clear()
-  prepared.clear()
-}

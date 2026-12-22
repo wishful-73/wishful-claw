@@ -18,6 +18,7 @@ namespace WishfulClaw.TerminalPtyRegistryRegressionTests;
 internal sealed class RecordingContext : IWorkerRequestContext
 {
     private readonly List<CapturedEvent> _events = [];
+    private readonly List<TerminalTaskEndEvent> _taskEndEvents = [];
     private readonly object _gate = new();
 
     public sealed record CapturedEvent(string Name, string? SessionId, long Seq, string Data);
@@ -27,6 +28,14 @@ internal sealed class RecordingContext : IWorkerRequestContext
         get
         {
             lock (_gate) return [.. _events];
+        }
+    }
+
+    public IReadOnlyList<TerminalTaskEndEvent> TaskEndEvents
+    {
+        get
+        {
+            lock (_gate) return [.. _taskEndEvents];
         }
     }
 
@@ -90,6 +99,14 @@ internal sealed class RecordingContext : IWorkerRequestContext
                 {
                     LastExitCode = exit.ExitCode;
                     _events.Add(new CapturedEvent(eventName, exit.Id, 0, string.Empty));
+                }
+
+                break;
+            case TerminalTaskEndEvent taskEnd:
+                lock (_gate)
+                {
+                    _taskEndEvents.Add(taskEnd);
+                    _events.Add(new CapturedEvent(eventName, taskEnd.TerminalId, 0, taskEnd.Tail));
                 }
 
                 break;

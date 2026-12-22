@@ -55,11 +55,6 @@ export function parseUserSkillDirective(text: string): UserSkillDirective | null
   }
 }
 
-export function serializeUserSkillDirective(name: string, body: string): string {
-  const trimmedBody = body.trim()
-  return trimmedBody ? `[Skill: ${name}]\n${trimmedBody}` : `[Skill: ${name}]`
-}
-
 export function UserSkillBadge({ name }: { name: string }): React.JSX.Element {
   const { t } = useTranslation('chat')
   return (

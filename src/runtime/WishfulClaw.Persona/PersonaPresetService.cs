@@ -45,14 +45,6 @@ public sealed class PersonaPresetService
         return _cache.TryGetValue(personaId, out var pair) ? pair.Config : null;
     }
 
-    /// <summary>
-    /// Returns all built-in preset configs.
-    /// </summary>
-    public IEnumerable<PersonaConfig> GetAllBuiltin()
-    {
-        return _cache.Values.Select(pair => pair.Config);
-    }
-
     // ── Loading ──
 
     private void LoadBuiltinPresets()

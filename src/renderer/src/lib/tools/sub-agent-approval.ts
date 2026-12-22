@@ -146,6 +146,8 @@ export async function handleSubAgentApprovalRequest(
       variant: 'warning',
       // T-595：切 YOLO 时这一类弹窗要能被自动关掉（其它确认不行）
       kind: 'tool-approval',
+      // T-626-38：关联的工具调用 id，供审批卡片·工具调用详情座位使用
+      callId: toolCallId,
       sequence: typeof record.startedAt === 'number' ? record.startedAt : undefined
     })
     return { approved }

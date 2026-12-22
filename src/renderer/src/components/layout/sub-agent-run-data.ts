@@ -21,15 +21,31 @@ export type SubAgentPanelFilter = 'all' | 'running' | 'completed' | 'today'
 // `EMPTY_SESSION_MESSAGES` / `mergeSessionSubAgents`，耗时读的是它自己那份 i18n 版），却又是一份带小数的
 // 重复实现。留着它就是等着被复制第三份。耗时的唯一口径是 `@renderer/lib/format-duration`。
 
-export function formatDateTime(ts: number | null | undefined): string {
-  if (!ts) return '-'
-  return new Date(ts).toLocaleString()
-}
-
 export function getAgentSortTime(
   agent: Pick<SubAgentState, 'isRunning' | 'startedAt' | 'completedAt'>
 ): number {
   return agent.isRunning ? agent.startedAt : (agent.completedAt ?? agent.startedAt)
+}
+
+/** T-686：右侧面板只展示未结束的全部 + 最近 `limit` 条已完成的（数据层收敛，不做渲染层切片）。 */
+export function selectVisibleSubAgents(agents: SubAgentState[], limit = 3): SubAgentState[] {
+  const active: SubAgentState[] = []
+  const completed: SubAgentState[] = []
+  for (const agent of agents) {
+    if (agent.isRunning || agent.isQueued) active.push(agent)
+    else completed.push(agent)
+  }
+  const sortedActive = [...active].sort((left, right) => {
+    const leftTime = left.completedAt ?? left.startedAt
+    const rightTime = right.completedAt ?? right.startedAt
+    return rightTime - leftTime
+  })
+  const sortedCompleted = [...completed].sort((left, right) => {
+    const leftTime = left.completedAt ?? left.startedAt
+    const rightTime = right.completedAt ?? right.startedAt
+    return rightTime - leftTime
+  })
+  return [...sortedActive, ...sortedCompleted.slice(0, Math.max(0, limit))]
 }
 
 export function getHistoryGroupLabel(

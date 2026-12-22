@@ -9,13 +9,12 @@ import { executeChannelSpecificPluginTool } from '../../host/ipc/channel-handler
 import { extensionJsHandlers } from '../../host/extensions/extension-js-handlers'
 import { extensionInstallHandlers } from '../../host/extensions/extension-install-handlers'
 import { extensionClientBundleHandlers } from '../../host/extensions/extension-client-bundle'
+import { pluginEventsHandlers } from '../../host/extensions/plugin-events'
 import { pluginLlmHandlers } from '../../host/extensions/plugin-llm-handlers'
 import { mcpHandlers } from '../../host/mcp/mcp-runtime'
 import { sshHandlers } from '../../host/ssh/ssh-runtime'
-import { terminalHandlers } from '../../host/terminal/terminal-runtime'
 import { activityHandlers } from './activity.mjs'
 import { runtimeHandlers } from './handlers.mjs'
-import { pluginAssetOrigin, startPluginHttpServer } from './plugin-http-server.mjs'
 
 /**
  * 渠道特定工具（T-160）。
@@ -116,24 +115,6 @@ Object.assign(runtimeHandlers, mcpHandlers)
  */
 Object.assign(runtimeHandlers, sshHandlers)
 
-// ── 终端域（T-182）─────────────────────────────────────────
-
-/**
- * 9 条 `terminal/*`：正向 6 条（create / input / resize / kill / get / list）
- * + 反向 3 条（start / read / stop，agent 的 `Terminal` 工具用）。
- *
- * 与 MCP / SSH 同一形态：`src/host/terminal/terminal-runtime.ts` 已经把冒号
- * 换成斜杠，这里只合并。
- *
- * ## 事件不走这张表
- *
- * `terminal:output` / `terminal:exit` / `terminal:created` 是**事件**，不是调用 ——
- * `terminal-handlers.ts` 里走 `safeSendMessagePackToWindow`，打包时被
- * `window-ipc-alias` 换成 `window-ipc-shim.mjs` 的 `emitEvent`，变成
- * `{kind:"event"}` 帧推给壳。所以这张表里**看不到**这三条，别以为没接上。
- */
-Object.assign(runtimeHandlers, terminalHandlers)
-
 // ── dsh（Cordis）插件运行时（T-297）────────────────────
 
 /**
@@ -165,6 +146,14 @@ Object.assign(runtimeHandlers, extensionInstallHandlers)
  */
 Object.assign(runtimeHandlers, extensionClientBundleHandlers)
 
+// ── 插件事件流基线（T-694）────────────────────────────
+
+/**
+ * 1 条 `extension-js/plugin-events-baseline`：返回当前整张客户端引导图。
+ * 宿主推的 `plugin-events:frame` 只是增量；渲染层启动后拿它补齐基线。
+ */
+Object.assign(runtimeHandlers, pluginEventsHandlers)
+
 // ── 插件提供的模型（T-498 刀 2）──────────────────────
 
 /**
@@ -178,38 +167,15 @@ Object.assign(runtimeHandlers, pluginLlmHandlers)
 // ── 空闲回收的活跌度自述（T-380）────────────────
 
 /**
- * 1 条 `sidecar/activity`：五个域（channels / terminals / sshSessions /
- * mcpServers / extensions）的活跃计数。
+ * 1 条 `sidecar/activity`：四个域（channels / sshSessions / mcpServers /
+ * extensions）的活跃计数。
  *
  * 壳的空闲回收（`slot.rs::reclaim_if_idle`）就靠它判定「是不是真在用」。
- * 没有它，壳只能看渠道一项，于是**挂着终端的 sidecar 也会被当空闭回收**，
- * pty / SSH / MCP / 插件全部陪葬 —— 用户原话：「终端还挂着呢，它怎么就死了？」
+ * 没有它，壳只能看渠道一项，于是**挂着 SSH / MCP / 插件的 sidecar 也会被当空闭回收**，
+ * 长连接全部陪葬 —— 用户原话：「还连着东西呢，它怎么就死了？」
  *
- * 合并必须放在各域之后：它本质上是对前面四张表的**汇总**。
+ * 合并必须放在各域之后：它本质上是对前面几张表的**汇总**。
  */
 Object.assign(runtimeHandlers, activityHandlers)
-
-// ── 插件资源的本机 HTTP 出口（T-472）────────────────────
-
-/**
- * 1 条 `extension-js/asset-origin`：告诉渲染层「相对资源该指向哪」。
- *
- * 插件用相对路径引图（`media-desk/assets/hills.jpg`），而那几个包是 WebView 自己发的，
- * 不经过我们给插件注入的 fetch —— 所以宿主得真的听得见 HTTP。
- * 渲染层拿到这个 origin 后把它当 `<base href>` 用（见 `client-plugin-boot.ts`）。
- *
- * 启动放在合并时立即发起：图可能比任何一次 fetch 都早。
- */
-Object.assign(runtimeHandlers, {
-  'extension-js/asset-origin': async () => {
-    // 「没起来」与「还没起来完」分开：前者降级（图不显示），后者等它一下。
-    const origin = pluginAssetOrigin() ?? (await startPluginHttpServer())
-    return origin
-      ? { success: true, origin }
-      : { success: false, error: '插件 HTTP 出口没起来（端口绑不上）' }
-  }
-})
-
-void startPluginHttpServer()
 
 export { runtimeHandlers }

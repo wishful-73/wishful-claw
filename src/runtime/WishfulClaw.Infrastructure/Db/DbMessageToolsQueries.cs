@@ -43,7 +43,20 @@ public static partial class DbMessageTools
     /// <c>isRealUserTurn</c>：跨语言共用不了函数，改一处必须同步另一处，两侧都有单测钉住。
     /// </summary>
     private const string RealUserTurnPredicate =
-        "role = 'user' AND (meta IS NULL OR meta NOT LIKE '%compactSummary%')";
+        "role = 'user' AND (meta IS NULL OR meta NOT LIKE '%compactSummary%') " +
+        "AND content NOT LIKE '[Background sub-agent %' " +
+        "AND content NOT LIKE '[Terminal task ended]:%'";
+
+    /// <summary>
+    /// T-681：轮次窗口口径在 <see cref="RealUserTurnPredicate"/> 基础上再排除「执行中立即插入」的回显
+    /// （<c>meta.insertedIntoRun</c>）。那条消息属于宿主 assistant 所在轮次，不额外占一轮；否则窗口边界
+    /// 会落到回显时间上，把创建时间更早的宿主 assistant 挤出窗口。
+    ///
+    /// 「用户发言列表」查询仍用 <see cref="RealUserTurnPredicate"/>，插入回显是真实用户发言，不能排除。
+    /// 渲染层轮次口径 <c>isRealUserTurn</c> 与本常量同步。
+    /// </summary>
+    private const string TurnWindowUserPredicate =
+        "(" + RealUserTurnPredicate + ") AND (meta IS NULL OR meta NOT LIKE '%insertedIntoRun%')";
 
     /// <summary>
     /// T-036：压缩摘要卡的 SQL 判据，与渲染层 <c>isCompactSummaryLikeMessage</c> 同口径。
@@ -120,9 +133,11 @@ public static partial class DbMessageTools
             var rows = ToRowsWithParts(db, entities);
             return WorkerResponse.Json(rows, InfrastructureJsonContext.Default.ListMessageRow);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // 与 List/ReadRows 同口径：读不到就当没有摘要，面板显示「无摘要」而不是报错。
+            // 与 List/ReadRows 同口径：读不到就当没有摘要，面板显示「无摘要」而不是报错；
+            // 但也要留一条日志，否则 DB 坏了会被当成「没摘要」静默。
+            WorkerLog.Warn($"DbMessageTools.LatestSummary failed: {ex.GetType().Name}: {ex.Message}");
             return WorkerResponse.Json(new List<MessageRow>(), InfrastructureJsonContext.Default.ListMessageRow);
         }
     }
@@ -244,7 +259,7 @@ public static partial class DbMessageTools
             // loaded/total range without an extra round trip.
             // S-276: 压缩摘要卡不算轮次，否则分母虚高（实测 71 对 51）。
             var totalTurns = db.QueryScalar<int>(
-                $"SELECT COUNT(*) FROM messages WHERE session_id = @sid AND {RealUserTurnPredicate}",
+                $"SELECT COUNT(*) FROM messages WHERE session_id = @sid AND {TurnWindowUserPredicate}",
                 new SqliteParameter("@sid", sessionId));
 
             // Step 1: Find the created_at of the N most recent user messages before beforeCreatedAt
@@ -252,7 +267,7 @@ public static partial class DbMessageTools
             if (beforeCreatedAt.HasValue)
             {
                 userTimestamps = db.Query(
-                    $"SELECT created_at FROM messages WHERE session_id = @sid AND {RealUserTurnPredicate} AND created_at < @before ORDER BY created_at DESC LIMIT @turns",
+                    $"SELECT created_at FROM messages WHERE session_id = @sid AND {TurnWindowUserPredicate} AND created_at < @before ORDER BY created_at DESC LIMIT @turns",
                     (r) => r.GetInt64(0),
                     new SqliteParameter("@sid", sessionId),
                     new SqliteParameter("@before", beforeCreatedAt.Value),
@@ -261,7 +276,7 @@ public static partial class DbMessageTools
             else
             {
                 userTimestamps = db.Query(
-                    $"SELECT created_at FROM messages WHERE session_id = @sid AND {RealUserTurnPredicate} ORDER BY created_at DESC LIMIT @turns",
+                    $"SELECT created_at FROM messages WHERE session_id = @sid AND {TurnWindowUserPredicate} ORDER BY created_at DESC LIMIT @turns",
                     (r) => r.GetInt64(0),
                     new SqliteParameter("@sid", sessionId),
                     new SqliteParameter("@turns", turns));
@@ -293,7 +308,7 @@ public static partial class DbMessageTools
 
             // Step 4: Check if there are more real user messages before rangeStart
             var hasMore = db.QueryScalar<int>(
-                $"SELECT COUNT(*) FROM messages WHERE session_id = @sid AND {RealUserTurnPredicate} AND created_at < @rangeStart",
+                $"SELECT COUNT(*) FROM messages WHERE session_id = @sid AND {TurnWindowUserPredicate} AND created_at < @rangeStart",
                 new SqliteParameter("@sid", sessionId),
                 new SqliteParameter("@rangeStart", rangeStart)) > 0;
 

@@ -21,7 +21,7 @@
 //! 与启动器相反，理由：文件搜索结果是一次性的，用户下次打开必然要重搜；
 //! 留着一个常驻 WebView2（几十 MB）只为省一次 200 ms 建窗，不划算。
 
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder};
 
 /// 窗口 label。`file-search:close` 与建窗都按它找。
 ///
@@ -96,7 +96,7 @@ fn create(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
     };
 
     let mut builder =
-        WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("file-search.html".into()))
+        WebviewWindowBuilder::new(app, WINDOW_LABEL, crate::app_protocol::page_url("file-search.html"))
             .title("文件搜索")
             .inner_size(width, height)
             // 可缩放、记住尺寸 —— 用户会把窗拉大看长路径（T-182）。

@@ -196,7 +196,7 @@ export function InputArea({
   const {
     slashQuery, slashMenuOpen, slashSuggestionsLoading,
     filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
-    insertSlashCommand, insertPluginPrompt, applySlashSuggestion,
+    insertPluginPrompt, applySlashSuggestion,
     dismissSlashMenu, slashTriggerTimedOut
   } = useSlashCommands({
     text, workingFolder, activeProjectId,
@@ -311,6 +311,12 @@ export function InputArea({
 
   const composerIconControlClass = 'composer-control rounded-xl'
   const debouncedTokens = useDebouncedTokens(finalSerializedText)
+  // T-626-12：输入框浮层座位（list）。空座不渲染。
+  const overlayEntries = useSlotEntries('conversation.input.overlay')
+  // T-626-18：dsh 的 conversation.input.placeholder（chain，按 sessionId 选路）。
+  const placeholderEntries = useSlotEntries('conversation.input.placeholder')
+  // T-626-13：草稿附件栏 / 拖放目标座位（single）。有插件条目时由插件接管附件展示。
+  const attachmentEntries = useSlotEntries('conversation.input.attachments')
   const composerRunStatus = { isStreaming, draftInputTokens: debouncedTokens, isOptimizing, pendingImageReads, contextCompressionStatus, contextCompressionStatusLabel }
 
   return (
@@ -364,14 +370,30 @@ export function InputArea({
             </div>
           ) : null}
           {draftSessionId && <ComposerStatusIndicator sessionId={draftSessionId} {...composerRunStatus} />}
-          <ImagePreviewStrip
-            attachedImages={attachedImages}
-            animationsEnabled={animationsEnabled}
-            imagePreviewRef={imagePreviewRef}
-            setPreviewImage={setPreviewImage}
-            removeImage={removeImage}
-            previewImage={previewImage}
-          />
+          {attachmentEntries.length > 0 ? (
+            /* T-626-13：dsh 的 conversation.input.attachments（单座，插件接管附件栏） */
+            <SlotOutlet
+              name="conversation.input.attachments"
+              props={{
+                sessionId: draftSessionId,
+                attachments: attachedImages,
+                canAcceptDrop: !disabled,
+                onAddFiles: addFilesToEditor,
+                onRemoveAttachment: removeImage,
+                uploads: {},
+                onRetryFile: () => {}
+              }}
+            />
+          ) : (
+            <ImagePreviewStrip
+              attachedImages={attachedImages}
+              animationsEnabled={animationsEnabled}
+              imagePreviewRef={imagePreviewRef}
+              setPreviewImage={setPreviewImage}
+              removeImage={removeImage}
+              previewImage={previewImage}
+            />
+          )}
           <ComposerEditorArea
             dragging={dragging}
             handleDragOver={handleDragOver}
@@ -387,7 +409,17 @@ export function InputArea({
             onClearSelectedSkill={() => setSelectedSkill(null)}
             attachedImages={attachedImages}
             supportsVision={supportsVision}
-            placeholder={editorPlaceholder}
+            placeholder={
+              placeholderEntries.length > 0 && draftSessionId && !pendingReviewPlanId ? (
+                <SlotOutlet
+                  name="conversation.input.placeholder"
+                  props={{ sessionId: draftSessionId }}
+                  fallback={editorPlaceholder}
+                />
+              ) : (
+                editorPlaceholder
+              )
+            }
             suggestionText={suggestionText}
             showSuggestion={Boolean(suggestionText && text.length > 0 && !hasFileReferences && !activeFileMention && !slashMenuOpen)}
             shouldAutoAcceptRecommendation={shouldAutoAcceptRecommendation}
@@ -443,7 +475,6 @@ export function InputArea({
             disabled={disabled}
             isStreaming={isStreaming}
             setSelectedSkill={setSelectedSkill}
-            insertSlashCommand={insertSlashCommand}
             insertPluginPrompt={(id, _focus) => insertPluginPrompt(id as AppPluginId)}
             handleAttachMedia={handleAttachMedia}
             activeProjectId={activeProjectId}
@@ -482,6 +513,10 @@ export function InputArea({
             composerIconControlClass={composerIconControlClass}
             toolbarRef={bottomToolbarRef}
           />
+          {/* T-626-12：dsh 的 conversation.input.overlay（输入框浮层位） */}
+          {overlayEntries.length > 0 && (
+            <SlotOutlet name="conversation.input.overlay" props={{ sessionId: draftSessionId }} />
+          )}
           {/* T-497：dsh 的 composer dock 条（composer-plus 的工具排就落在这里） */}
           <ComposerDockRow sessionId={draftSessionId} />
         </div>

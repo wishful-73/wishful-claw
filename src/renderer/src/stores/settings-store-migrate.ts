@@ -1,3 +1,5 @@
+// 500 行豁免（2026-12-14，行数以实际为准）：单一迁移函数 `migrateSettings(persisted, version)`，按 version 递增逐版本补默认值/夹取。它的价值全在**顺序**：某个字段在哪个版本补齐、后一个版本又要不要重夹，写成两个文件就得靠导出顺序与注释自证，改错一处是静默丢用户配置（数据损失），不是编译错误。拆开换不来可读性，只换来「链在哪断」的隐形成本。
+// 豁免依据：AGENTS.md 大文件拆分 第 5 条第 2 类（高度内聚的 store）。
 import type { PermissionPolicy } from '../../../shared/permission-policy'
 import { sanitizePermissionPolicy } from '../../../shared/permission-policy'
 import {
@@ -9,8 +11,10 @@ import {
   clampMediaRetentionDays
 } from '../../../shared/media-retention'
 import {
+  DEFAULT_APP_THEME_ACCENT,
   DEFAULT_APP_THEME_PRESET,
   DEFAULT_SSH_TERMINAL_THEME_PRESET,
+  isAppThemeAccent,
   isAppThemePreset
 } from '../lib/theme-presets'
 import {
@@ -29,9 +33,14 @@ import { DEFAULT_BROWSER_SEARCH_SETTINGS } from '@renderer/lib/tools/browser-sea
 import {
   DEFAULT_MAX_CONCURRENT_SUB_AGENTS,
   DEFAULT_REQUEST_MAX_RETRIES,
+  normalizeRequestRetryableStatusCodes,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MAX_TOOL_CALLS_PER_TURN,
   DEFAULT_MAX_RESIDENT_TURNS,
+  DEFAULT_CHAT_BOTTOM_RESERVE_PX,
+  DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH,
+  clampChatBottomReservePx,
+  clampChatProcessBlockMaxVh,
   DEFAULT_THEME_MODE,
   DEFAULT_GLOBAL_CONTEXT_CAP_TOKENS,
   clampGlobalContextCapTokens,
@@ -57,9 +66,7 @@ import {
 } from './settings-store-types'
 import {
   DEFAULT_API_REQUEST_TIMEOUT_SECONDS,
-  DEFAULT_TERMINAL_BACKEND,
-  clampApiRequestTimeoutSeconds,
-  normalizeTerminalBackend
+  clampApiRequestTimeoutSeconds
 } from './settings-store'
 import { LEFT_SIDEBAR_DEFAULT_WIDTH } from '@renderer/components/layout/right-panel-defs'
 
@@ -140,6 +147,10 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
       state.requestMaxRetries as number
     )
   }
+  // T-674：可重试 HTTP 状态码清单。缺字段 / 非法 ⇒ 默认（429 + 500-599）；空数组 ⇒ 保留 500-599（5xx 固定始终重试）。
+  state.requestRetryableStatusCodes = normalizeRequestRetryableStatusCodes(
+    state.requestRetryableStatusCodes
+  )
   // v36: log level moved into the unified settings store (default: error only)
   if (state.logLevel === undefined) {
     state.logLevel = DEFAULT_LOG_LEVEL
@@ -152,13 +163,6 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
     state.mediaRetentionDays = DEFAULT_MEDIA_RETENTION_DAYS
   } else {
     state.mediaRetentionDays = clampMediaRetentionDays(state.mediaRetentionDays as number)
-  }
-  // 终端后端（T-539 刀 4）：老配置里没这个字段 → 落到默认值。
-  // 不做“猜”的迁移：旧版本从来没有这个键，凭空猜成 sidecar 会让壳侧的分支没人踩过。
-  if (state.terminalBackend === undefined) {
-    state.terminalBackend = DEFAULT_TERMINAL_BACKEND
-  } else {
-    state.terminalBackend = normalizeTerminalBackend(state.terminalBackend)
   }
   if (
     typeof state.contextCompressionThreshold !== 'number' ||
@@ -223,8 +227,14 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
   if (state.backgroundColor === undefined) {
     state.backgroundColor = ''
   }
-  // 统一迁移为默认配色（远航蓝 ocean），覆盖任何历史默认值（如旧版 graphite）
-  state.themePreset = DEFAULT_APP_THEME_PRESET
+  // T-673：强调色独立维度；缺失 / 非法值 ⇒ 默认蓝（与旧远航蓝主色一致）
+  if (!isAppThemeAccent(state.themeAccent)) {
+    state.themeAccent = DEFAULT_APP_THEME_ACCENT
+  }
+  // 预设：老档案缺失 / 非法才回落默认；合法已选预设保留（升版本迁移不能重置用户选择）
+  if (!isAppThemePreset(state.themePreset as string)) {
+    state.themePreset = DEFAULT_APP_THEME_PRESET
+  }
   if (!isAppThemePreset(state.sshTerminalThemePreset as string)) {
     state.sshTerminalThemePreset = DEFAULT_SSH_TERMINAL_THEME_PRESET
   } else if (
@@ -323,6 +333,24 @@ export function migrateSettings(persisted: unknown, version: number): Record<str
     state.maxResidentTurns = DEFAULT_MAX_RESIDENT_TURNS
   } else {
     state.maxResidentTurns = clampMaxResidentTurns(state.maxResidentTurns as number)
+  }
+  // T-648：聊天窗两项观感数值。缺失 ⇒ 默认（老配置里没有这两个字段，
+  // 读到 undefined 会变成 `height: NaNpx` / `min(NaNvh…)`，所以必须在这里补齐）。
+  if (
+    state.chatBottomReservePx === undefined ||
+    typeof state.chatBottomReservePx !== 'number'
+  ) {
+    state.chatBottomReservePx = DEFAULT_CHAT_BOTTOM_RESERVE_PX
+  } else {
+    state.chatBottomReservePx = clampChatBottomReservePx(state.chatBottomReservePx as number)
+  }
+  if (
+    state.chatProcessBlockMaxVh === undefined ||
+    typeof state.chatProcessBlockMaxVh !== 'number'
+  ) {
+    state.chatProcessBlockMaxVh = DEFAULT_CHAT_PROCESS_BLOCK_MAX_VH
+  } else {
+    state.chatProcessBlockMaxVh = clampChatProcessBlockMaxVh(state.chatProcessBlockMaxVh as number)
   }
   if (state.reasoningEffortByModel === undefined) {
     state.reasoningEffortByModel = {}

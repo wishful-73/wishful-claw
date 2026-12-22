@@ -421,7 +421,11 @@ export async function startInstall(
   }
 
   logInfo('ipc', `extension-install done ${requestId} → ${extensionId}`)
-  return publish(run, 'done', '已安装，可以用了', undefined, deps)
+  const done = publish(run, 'done', '已安装，可以用了', undefined, deps)
+  // T-691：装完要把渲染层的插件图叫醒。只发 install-progress 的话，渲染层只结束进度、
+  // 不重拉扩展清单，新插件的浏览器半/插槽要重启才出现；形状与 T-461 启停广播一致。
+  deps.emit('extension:state-changed', { extensionId, enabled: true })
+  return done
 }
 
 /** 取消：杀进程 → 回滚（由 `startInstall` 的收尾统一做）→ 回报三种结果。 */

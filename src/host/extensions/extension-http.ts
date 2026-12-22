@@ -31,6 +31,7 @@
 
 import { Readable, Writable } from 'node:stream'
 import { logError, logInfo } from '../lib/logger'
+import { buildForwardHeaders } from './extension-forward-headers'
 import { stampHostRequest } from './host-request-trust'
 
 /** dsh 的 `webServer.register` 入参（只认这两类 kind，与上游一致）。 */
@@ -322,7 +323,9 @@ function createRequest(
   const req = Object.assign(stream, {
     method: method.toUpperCase(),
     url,
-    headers: stampHostRequest({ ...headers, host: '127.0.0.1' }),
+    // T-669：与另外两条代发路径同一份整形（删 host/origin/cookie/sec-fetch-*），再盖宿主凭证；
+    // `host` 必须仍是环回名（插件的 `isTrusted()` 拒非本机来源），由合成 req 自己写 127.0.0.1。
+    headers: stampHostRequest({ ...buildForwardHeaders(headers), host: '127.0.0.1' }),
     socket: { remoteAddress: '127.0.0.1', remotePort: 0 },
     body: body === undefined ? undefined : payload,
     complete: true

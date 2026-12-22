@@ -17,6 +17,7 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 import { CopyButton } from './ui-buttons'
 import { MermaidCodeBlock } from './mermaid-code-block'
 import { softenProtocolLeak } from './protocol-leak-render'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 
 function PlainCodeBlock({
   language,
@@ -50,20 +51,24 @@ function PlainCodeBlock({
 function CodeBlock({
   language,
   children,
-  isStreaming = false
+  isStreaming = false,
+  meta
 }: {
   language?: string
   children: string
   isStreaming?: boolean
+  /** T-626-39：info string 里 language 之后的 meta 原文（供 `conversation.chat.markdown.fence`）。 */
+  meta?: string
 }): React.JSX.Element {
   const code = String(children).replace(/\n$/, '')
-  if (isStreaming) {
-    return <PlainCodeBlock language={language} code={code} />
-  }
-  if (language?.toLowerCase() === 'mermaid') {
-    return <MermaidCodeBlock code={code} />
-  }
-  return (
+  // T-626-39：dsh 的 `conversation.chat.markdown.fence`（Markdown 代码块外层，hoc 座）。
+  // 空座直接渲染原代码块（界面一字不变）；有条目时把默认代码块作为 children 走层链。
+  const fenceEntries = useSlotEntries('conversation.chat.markdown.fence')
+  const defaultBlock = isStreaming ? (
+    <PlainCodeBlock language={language} code={code} />
+  ) : language?.toLowerCase() === 'mermaid' ? (
+    <MermaidCodeBlock code={code} />
+  ) : (
     <div className="group relative rounded-lg border border-border/60 overflow-hidden my-3 shadow-sm">
       <div className="flex items-center justify-between bg-muted/40 px-3 py-1.5 border-b border-border/60">
         <span className="text-[10px] font-mono text-muted-foreground/70 uppercase tracking-wider">
@@ -94,6 +99,21 @@ function CodeBlock({
         {code}
       </LazySyntaxHighlighter>
     </div>
+  )
+  if (fenceEntries.length === 0) return defaultBlock
+  return (
+    <SlotOutlet
+      name="conversation.chat.markdown.fence"
+      props={{
+        // 上游 `lang`：info string 的语言词，截到首个字母/数字/`_`/`-` 以外字符并转小写。
+        lang: (language ?? '').toLowerCase(),
+        code,
+        streaming: isStreaming,
+        ...(meta === undefined ? {} : { meta })
+      }}
+    >
+      {defaultBlock}
+    </SlotOutlet>
   )
 }
 
@@ -157,8 +177,12 @@ const MarkdownCode: NonNullable<Components['code']> = ({ children, className, no
       </code>
     )
   }
+  // T-626-39：info string 里 language 之后的 meta 原文由 mdast-util-to-hast 放在 `node.data.meta`；
+  // 本仓以前丢弃，现原样传给 `conversation.chat.markdown.fence` 的 owner props。
+  const nodeMeta = (node?.data as { meta?: unknown } | undefined)?.meta
+  const meta = typeof nodeMeta === 'string' && nodeMeta.length > 0 ? nodeMeta : undefined
   return (
-    <CodeBlock language={match?.[1]} isStreaming={isStreaming}>
+    <CodeBlock language={match?.[1]} isStreaming={isStreaming} meta={meta}>
       {rawCode}
     </CodeBlock>
   )

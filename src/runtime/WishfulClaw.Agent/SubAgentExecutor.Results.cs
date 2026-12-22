@@ -90,7 +90,7 @@ public static partial class SubAgentExecutor
         var key = toolName switch
         {
             "Read" or "Edit" or "Write" or "WriteFile" or "CreateFile" => "file_path",
-            "Bash" or "ShellExec" => "command",
+            "Bash" => "command",
             "Glob" => "pattern",
             "Grep" => "pattern",
             "Task" => "description",
@@ -120,7 +120,7 @@ public static partial class SubAgentExecutor
     private static string TruncateForSummary(string value, string toolName)
     {
         // For Bash commands, truncate at first && or |
-        if (toolName is "Bash" or "ShellExec")
+        if (toolName is "Bash")
         {
             var cutIdx = value.IndexOfAny(['&', '|']);
             if (cutIdx > 0) value = value[..cutIdx].Trim();

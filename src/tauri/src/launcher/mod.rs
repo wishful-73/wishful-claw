@@ -29,7 +29,7 @@ mod es;
 pub mod file_search;
 mod icons;
 mod index;
-mod launch;
+pub(crate) mod launch;
 mod window;
 
 use rmpv::Value as MpValue;
@@ -96,6 +96,20 @@ pub fn handle(
 
         // ── 搜索 / 最近 ──
         //
+        // 预热索引（T-680）：页面显示后由渲染层先调一次，把冷索引（UWP 枚举 + 快捷方式扫描）
+        // 提前建好，用户输入关键词时 `launcher:search` 直接命中 5 分钟缓存。
+        // 只碰索引，不搜索、不取图标；缓存还新鲜时立即返回。
+        "launcher:warm-index" => {
+            let started = std::time::Instant::now();
+            let config = state.launcher.config();
+            let _ = state.launcher_index.entries(&config, &state.data_dir);
+            crate::log::log_from(
+                "launcher",
+                &format!("索引预热完成 {}ms", started.elapsed().as_millis()),
+            );
+            Ok(JsonValue::Null)
+        }
+
         // 入参是**裸字符串**（`main.tsx:129` `invoke('launcher:search', q)`），
         // 不是 `{ query }`。`bridge_invoke` 不解包参数，所以这里要同时接受裸串和对象：
         // 旧实现的 `registerMessagePackHandler<string, ...>` 也是只认裸串。
@@ -115,22 +129,21 @@ pub fn handle(
         // ── 启动 ──
         //
         // 入参同样是裸字符串（`main.tsx:163` `invoke('launcher:launch', app.path)`）。
-        // 返回布尔：`false` 时渲染层**保持面板打开**让用户重试（`main.tsx:163`
-        // 没消费返回值，但旧实现 `ipc.ts:84` 的注释写明了这个约定）。
+        // 选中即收（T-682）：先收起面板再触发启动，不等 ShellExecuteW 返回；
+        // 返回布尔仅保留失败标记（`false`），渲染层当前未消费。
         "launcher:launch" => {
             let target = scalar_string(args).unwrap_or_default();
             if target.is_empty() {
                 return Some(Ok(json!(false)));
             }
+            let _ = window::hide(app);
             match launch::launch(&target) {
                 Ok(()) => {
                     record_launch_history(state, &target);
-                    // 启动成功就收起面板 —— 用户已经拿到结果了。
-                    let _ = window::hide(app);
                     Ok(json!(true))
                 }
                 Err(error) => {
-                    // **不记历史、不隐藏**：失败还收起面板，用户会以为启动成功了。
+                    // 面板已收起，只写日志，不回弹。
                     crate::log::log_from("launcher", &format!("启动失败 {target}: {error}"));
                     Ok(json!(false))
                 }
@@ -152,6 +165,8 @@ pub fn handle(
         // 注意这里**不能用 `?`**：外层返回 `Option<Result<..>>`，`?` 会按 `Option` 解析。
         // 每个 match 臂的类型必须是 `Result<JsonValue, String>`（下面统一被 `Some(...)` 包住）。
         "launcher:hide" => window::hide(app).map(|()| JsonValue::Null),
+        // 设置 → 快捷键 → 「唤起预览」：直接触发启动器切换动作，不经过全局钩子。
+        "launcher:toggle" => window::toggle(app).map(JsonValue::Bool),
         // `launcher:reset` 在壳侧是**出站事件**（窗口被唤起时推给渲染层清空输入），
         // 不是入站 invoke。渲染层确实不发它（`main.tsx:205` 是 `on(...)`），
         // 这里登记成空操作而不是漏掉：旧实现 `ipc.ts` 也没有它的 handler。

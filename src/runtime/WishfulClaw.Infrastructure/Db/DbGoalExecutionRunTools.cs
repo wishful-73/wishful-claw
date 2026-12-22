@@ -199,16 +199,6 @@ public static partial class DbGoalExecutionRunTools
     }
 
     /// <summary>
-    /// 查询某 Task 的所有执行尝试（按 attempt_no 升序）。
-    /// </summary>
-    public static List<ExecutionRunRow> ListRunsByTask(string goalId, string? planId, string? taskId, int limit = 100)
-    {
-        DbClient.EnsureInitialized();
-        var db = DbClient.GetClient();
-        return ListRunsInternal(db, goalId, planId, taskId, limit);
-    }
-
-    /// <summary>
     /// 查询某 Task 的最近一次执行尝试。
     /// </summary>
     public static ExecutionRunRow? GetLatestRun(string goalId, string? planId, string? taskId)

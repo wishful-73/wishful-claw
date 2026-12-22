@@ -21,7 +21,7 @@
  * ## 什么打进 bundle，什么留在外面
  *
  * - **打进**：我们自己的 TS 源码（`channels/`、`lib/`、`shared/`）**和所有纯 JS 第三方包**
- * - **留在外面**：只有真带原生二进制的（`node-pty`）和上游用 `try/catch` 兜住的
+ * - **留在外面**：Node 内置模块，和上游用 `try/catch` 兜住的
  *   可选加速包（`cpu-features` / `bufferutil` / `utf-8-validate`）
  *
  * ## 2026-11-10 修正（T-221）：原来是「第三方全部外置」
@@ -31,8 +31,8 @@
  * `ERR_MODULE_NOT_FOUND`，**渠道 / 终端 / MCP 全废**。开发机测不出来，因为探针 cwd
  * 在仓库根能解析到 `node_modules/`。
  *
- * 现在产品是**真正的单文件**（7.8 MB / 609 模块）+ `node.exe` + `node-pty` 原生载荷。
- * `scripts/build-tauri.mjs` 里有白名单反证兜底：除 `node-pty` 外不许有悬空裸模块。
+ * 现在产品是**真正的单文件**（7.8 MB / 609 模块），已无外置原生模块（T-632 下架了最后一个）。
+ * `scripts/build-tauri.mjs` 里有反证兜底：一个悬空裸模块都不许有。
  *
  * ## 用法
  *
@@ -47,6 +47,7 @@ import { fileURLToPath } from 'node:url'
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import { builtinModules } from 'node:module'
+import { nativeWorkerAlias as createNativeWorkerAlias, windowIpcAlias as createWindowIpcAlias } from './lib/esbuild-shims.mjs'
 
 /** Node 内置模块全集（`node:` 前缀的裸名部分也在这里）。 */
 const BUILTINS = new Set(builtinModules)
@@ -58,17 +59,10 @@ const OUT_FILE = path.join(OUT_DIR, 'runtime.mjs')
 const checkOnly = process.argv.includes('--check')
 
 /**
- * `native-worker` 在源码里被三种相对路径引用（`../lib/`、`../../lib/`、`../../../lib/`），
- * esbuild 的 `alias` 只匹配裸模块名，所以要用插件按「解析结果」拦截。
+ * 两个替身（`native-worker` / `window-ipc`）的解析规则与 `tests/` 共用一份，
+ * 见 `scripts/lib/esbuild-shims.mjs`（T-635：各写一份曾漏掉 6 个测试）。
  */
-const nativeWorkerAlias = {
-  name: 'native-worker-alias',
-  setup(build) {
-    build.onResolve({ filter: /(^|\/)lib\/native-worker$/ }, (args) => ({
-      path: path.join(ROOT, 'src', 'sidecar', 'native-worker-shim.mjs')
-    }))
-  }
-}
+const nativeWorkerAlias = createNativeWorkerAlias(ROOT)
 
 /**
  * `window-ipc` 同样是相对路径引用（`auto-reply.ts` 的 `../window-ipc`），
@@ -80,14 +74,7 @@ const nativeWorkerAlias = {
  * 它的**输入虚线**：只要 `auto-reply.ts` 进了依赖图，这个文件就必须命中。
  * 所以下面有硬检查 —— 没命中说明自动回复链没接上，那是缺陷不是预期状态。
  */
-const windowIpcAlias = {
-  name: 'window-ipc-alias',
-  setup(build) {
-    build.onResolve({ filter: /(^|\/)window-ipc$/ }, (args) => ({
-      path: path.join(ROOT, 'src', 'sidecar', 'window-ipc-shim.mjs')
-    }))
-  }
-}
+const windowIpcAlias = createWindowIpcAlias(ROOT)
 
 /**
  * 哪些裸模块留在 bundle 外面。
@@ -101,12 +88,11 @@ const windowIpcAlias = {
  * 开发机测不出来，因为探针的 cwd 在仓库根，能解析到 `node_modules/`。
  *
  * 现在的判据只有一条：**能不能被打进单文件**。
- *   - 含原生 `.node` 的（`node-pty`）必须外置，且二进制要单独拷
+ *   - 已无必须外置的原生模块（T-632 下架了最后一个）
  *   - 可选原生加速包（`cpu-features` / `bufferutil` / `utf-8-validate`）
  *     由上游 `try { require(...) } catch {}` 兜住，外置即可，缺失只是降速
  *   - 其余纯 JS 全部打包进来
  */
-const NATIVE_EXTERNAL = new Set(['node-pty'])
 const OPTIONAL_NATIVE_EXTERNAL = new Set([
   'cpu-features',
   'bufferutil',
@@ -157,8 +143,6 @@ const externalPlugin = {
 export function isExternalBare(spec) {
   if (spec.startsWith('node:')) return true
   if (BUILTINS.has(spec)) return true
-  if (NATIVE_EXTERNAL.has(spec)) return true
-  if ([...NATIVE_EXTERNAL].some((n) => spec.startsWith(`${n}/`))) return true
   if (OPTIONAL_NATIVE_EXTERNAL.has(spec)) return true
   return false
 }

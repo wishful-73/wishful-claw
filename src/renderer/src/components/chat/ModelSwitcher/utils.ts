@@ -7,6 +7,7 @@ import type { ThinkingConfig, AIProvider } from '@shared/types/provider'
 import type { SessionModelSelectionMode } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { isRecord } from '../extension-tool-helpers'
 
 export function formatContextLength(length?: number): string | null {
   if (!length) return null
@@ -18,10 +19,6 @@ export function formatContextLength(length?: number): string | null {
 
 export const MIN_ANTHROPIC_THINKING_BUDGET = 1024
 export const DEFAULT_ANTHROPIC_THINKING_BUDGET = 10000
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 export function formatTokenCount(value?: number): string {
   const formatted = formatContextLength(value)

@@ -44,6 +44,10 @@ impl Index {
 
     /// 取合并后的应用列表（必要时重扫）。
     ///
+    /// T-680：页面显示后会先调 `launcher:warm-index` 预热；用户输入触发搜索时若预热还没
+    /// 跑完，不能让两次调用各扫一遍（UWP 的 PowerShell 枚举还会争同一个临时文件）。
+    /// 整段构建串行在同一个缓存锁里，后来者等锁释放后直接命中刚写好的缓存。
+    ///
     /// 合并顺序照旧实现 `app-list.ts:37-108`：**历史 → 自定义 → 开始菜单 → 系统设置**。
     /// 历史在前不只是排序好看 —— 后面的 `push` 按名字和路径去重，先来的占住位置，
     /// 于是「刚用过的应用」在搜索里天然排前面。
@@ -52,18 +56,15 @@ impl Index {
     /// 它**不跟着 5 分钟缓存失效**：枚举一次 PowerShell 要 1~2 秒，而应用装/卸
     /// 不需要秒级可见。
     pub fn entries(&self, config: &Config, data_dir: &Path) -> Vec<AppEntry> {
-        {
-            let guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((stamp, cached)) = guard.as_ref() {
-                if stamp.elapsed() < CACHE_TTL {
-                    return cached.clone();
-                }
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((stamp, cached)) = guard.as_ref() {
+            if stamp.elapsed() < CACHE_TTL {
+                return cached.clone();
             }
         }
 
         let uwp_apps = uwp::apps(data_dir);
         let merged = build_entries(config, &uwp_apps);
-        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some((Instant::now(), merged.clone()));
         merged
     }

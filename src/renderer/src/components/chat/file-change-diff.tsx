@@ -7,7 +7,8 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
 import { toMessagePackChannel } from '../../../../shared/messagepack/binary-ipc'
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
-import { type DiffLine, type TrackedDiffContent, detectLang, snapshotText, canRenderInlineSnapshot, computeDiff, summarizeDiff, foldContext, diffDisplayLineNumber, buildDiffCopyText, diffLineStyle } from './FileChangeCard/utils'
+import { type TrackedDiffContent, diffLineStyle } from './FileChangeCard/utils'
+import { type DiffLine, buildDiffCopyText, canRenderInlineSnapshot, computeDiff, detectLang, diffDisplayLineNumber, foldContext, snapshotText, summarizeDiff } from './file-change-utils'
 import { FilePreviewShell, SnapshotSummaryNotice } from './file-change-previews'
 
 // ── Types ────────────────────────────────────────────────────────

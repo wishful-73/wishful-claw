@@ -68,7 +68,7 @@ internal static class ToolCallTimeout
 
     private static readonly HashSet<string> ShellTools = new(StringComparer.Ordinal)
     {
-        "Bash", "Shell", "ShellExec", "PowerShell", "Terminal"
+        "Bash", "Terminal"
     };
 
     internal enum Kind
@@ -88,7 +88,7 @@ internal static class ToolCallTimeout
 
     internal readonly record struct Decision(TimeSpan? Limit, Kind Kind)
     {
-        /// <summary>null = 豁免（目前只有 background 子 agent）。</summary>
+        /// <summary>null = 豁免（Task 子 agent）。</summary>
         public bool IsExempt => Limit is null;
     }
 
@@ -99,9 +99,9 @@ internal static class ToolCallTimeout
     {
         var name = toolCall.Name;
 
-        // background 子 agent 的设计目标就是活得比父 run 长，给它套上限等于废掉它。
-        if (SubAgentExecutor.IsTaskTool(name) &&
-            JsonHelpers.GetBool(toolCall.Input, "background", false))
+        // T-654：Task 统一后台派单，不再读取 background 入参；旧调用即便带 background: false
+        // 也已按后台处理。子 agent 的设计目标就是活得比父 run 长，给它套上限等于废掉它。
+        if (SubAgentExecutor.IsTaskTool(name))
         {
             return new Decision(null, Kind.Failure);
         }
@@ -231,15 +231,6 @@ internal static class ToolCallTimeout
             $"[TOOL TIMEOUT] {toolName} did not return within {Seconds(limit)}. The call was abandoned; " +
             "its result, if it arrives later, is discarded. Do not assume it had any effect. Continue " +
             "with other work, or retry with a smaller scope."
-    };
-
-    /// <summary>UI 上那句「超时，已等 N s」用的简短说明。</summary>
-    internal static string ShortReason(Kind kind, TimeSpan limit) => kind switch
-    {
-        Kind.UserAway => $"用户暂离，已等 {Seconds(limit)}",
-        Kind.NotApproved => $"未获批准，已等 {Seconds(limit)}",
-        Kind.PendingConfirmation => $"待确认，已等 {Seconds(limit)}",
-        _ => $"超时，已等 {Seconds(limit)}"
     };
 
     private static string Seconds(TimeSpan limit) =>

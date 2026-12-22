@@ -81,4 +81,7 @@ public sealed record AgentRuntimeStreamEvent(
     string[]? RecallHits = null,
     // S-299: how long this run took, carried on loop_end so the renderer can say
     // 「已跑 15 轮（42 分钟）」instead of a bare 「到了迭代上限」.
-    int? ElapsedMs = null);
+    int? ElapsedMs = null,
+    // T-654：sub_agent_queued / sub_agent_start 显式声明后台 / 内联（Task 统一后台，
+    // Goal 内部同步调用为内联）。渲染端不再猜入参；MessagePack 跳过 null，不破坏旧协议。
+    bool? IsBackground = null);

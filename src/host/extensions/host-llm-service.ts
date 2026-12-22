@@ -132,11 +132,6 @@ export function readHostProviders(): HostLlmProviderView[] {
   return providers
 }
 
-/** 测试与「换数据目录」用：把缓存丢掉。 */
-export function resetHostProviderSnapshot(): void {
-  snapshot = null
-}
-
 function loadProviders(directory: string): HostLlmProviderView[] {
   const ids = readProviderIds(join(directory, INDEX_FILE))
   const views: HostLlmProviderView[] = []

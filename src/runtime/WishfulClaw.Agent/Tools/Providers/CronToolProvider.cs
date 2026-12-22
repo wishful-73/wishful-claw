@@ -29,13 +29,6 @@ public sealed class CronToolProvider : IToolProvider
         var createProperties = CreateProperties(cronSchedule, cronPrompt, cronName);
 
         registry.Register(new ToolDefinitionPlaceholder(
-            "CronAdd",
-            "Schedule a background Agent task (legacy alias for CronCreate).",
-            ToolSchemaBuilder.Object(createProperties, ["name", "schedule", "prompt"]),
-            availableModes: ["normal", "goal", "global"],
-            visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
-
-        registry.Register(new ToolDefinitionPlaceholder(
             "CronCreate",
             "Create a scheduled task that runs automatically at the specified time.",
             ToolSchemaBuilder.Object(createProperties, ["name", "schedule", "prompt"]),
@@ -52,13 +45,6 @@ public sealed class CronToolProvider : IToolProvider
                     ["patch"] = ToolSchemaBuilder.Object(UpdateProperties(cronSchedule, cronPrompt, cronName))
                 },
                 ["jobId", "patch"]),
-            availableModes: ["normal", "goal", "global"],
-            visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
-
-        registry.Register(new ToolDefinitionPlaceholder(
-            "CronRemove",
-            "Remove and soft-delete a scheduled task (legacy alias for CronDelete).",
-            DeleteSchema(),
             availableModes: ["normal", "goal", "global"],
             visibleScopes: ToolVisibilityScopes.GlobalSideAndWorkRuns));
 

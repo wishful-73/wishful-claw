@@ -3,18 +3,23 @@
 
 import type {
   CompactBoundaryMeta,
+  ContentBlock,
   UnifiedMessage
 } from '@renderer/lib/api/types'
 import {
   isCompactArtifactMessage,
   isCompactBoundaryMessage,
   isCompactSummaryLikeMessage,
-  isCompactSummaryMessage,
-  resolveActiveCompactArtifacts
+  isCompactSummaryMessage
 } from '@renderer/lib/agent/context-compression'
 import type { LiveCompressionState } from '@renderer/stores/live-compression-store'
 
-export type MessageFragmentPosition = 'before' | 'after'
+export type MessageFragmentPosition = 'before' | 'after' | 'insert-before' | 'insert-after'
+
+/** 切分前的片段（压缩上方的 before / 插入消息上方的 insert-before）：这一块已跑完，不按活跃段渲染。 */
+export function isPrecedingFragmentPosition(position: MessageFragmentPosition | undefined): boolean {
+  return position === 'before' || position === 'insert-before'
+}
 
 export interface RenderableMessageItem {
   kind: 'message'
@@ -73,6 +78,28 @@ interface CompactArtifactPair {
   boundaryIndex: number
   summaryIndex: number
 }
+
+interface InsertedRunEntry {
+  message: UnifiedMessage
+  anchor: NonNullable<NonNullable<UnifiedMessage['meta']>['insertedIntoRun']>
+  displayIndex: number
+}
+
+interface ContentCutPoint {
+  blockIndex: number
+  offset: number
+}
+
+const CONTENT_START: ContentCutPoint = { blockIndex: 0, offset: 0 }
+
+function compareCutPoints(a: ContentCutPoint, b: ContentCutPoint): number {
+  if (a.blockIndex !== b.blockIndex) return a.blockIndex - b.blockIndex
+  return a.offset - b.offset
+}
+
+type AssistantCut =
+  | { kind: 'compression'; point: ContentCutPoint; order: number; pair: CompactArtifactPair }
+  | { kind: 'insert'; point: ContentCutPoint; order: number; entry: InsertedRunEntry }
 
 function findSummaryAfterBoundary(
   messages: readonly UnifiedMessage[],
@@ -170,26 +197,24 @@ function getOperationId(boundary: UnifiedMessage, summary: UnifiedMessage): stri
   )
 }
 
-function getContentBlockCount(message: UnifiedMessage): number {
-  if (typeof message.content === 'string') return message.content.length > 0 ? 1 : 0
-  return Array.isArray(message.content) ? message.content.length : 0
+function getContentEndPoint(message: UnifiedMessage): ContentCutPoint {
+  if (typeof message.content === 'string') return { blockIndex: 1, offset: 0 }
+  return {
+    blockIndex: Array.isArray(message.content) ? message.content.length : 0,
+    offset: 0
+  }
 }
 
 /**
  * 一刀（压缩工件对）落下的时刻。取边界与摘要里更晚的那个 —— 与 context-compression.ts
  * 判定「哪个压缩是活的」用的是同一口径。
- * 压缩进行中（live）没有工件对，用它的开始时刻当这一刀的时间。
  *
  * 优先读 meta 里另存的 `cutAt`（真实落刀时刻）：工件的 `createdAt` 写进转写时已被
  * `adjustCompactArtifactTimestamps` 重定位到「归属位置」，拿它当段起点会把区间拽回
  * 几十天前（`481h56m` 就是这么来的）。老数据没有 `cutAt`，回落 `createdAt`，
  * 再由 `clampCutTime` 兜底。
  */
-function resolveCutTime(
-  pair: CompactArtifactPair | null,
-  liveState?: LiveCompressionState
-): number | null {
-  if (!pair) return liveState?.startedAt ?? null
+function resolveCutTime(pair: CompactArtifactPair): number | null {
   const cutAt =
     pair.summary.meta?.compactSummary?.cutAt ?? pair.boundary.meta?.compactBoundary?.cutAt
   if (typeof cutAt === 'number' && cutAt > 0) return cutAt
@@ -211,23 +236,60 @@ function clampCutTime(cutTime: number | null, message: UnifiedMessage): number |
   return cutTime > upper ? upper : cutTime
 }
 
+function sliceContentBlock(block: ContentBlock, lower: number, upper: number): ContentBlock | null {
+  if (block.type === 'text') {
+    const text = block.text.slice(lower, upper)
+    return text.length > 0 ? { ...block, text } : null
+  }
+  if (block.type === 'thinking') {
+    const thinking = block.thinking.slice(lower, upper)
+    return thinking.length > 0 ? { ...block, thinking } : null
+  }
+  // 字符切点只落在 text/thinking 末块；其他块只在完整边界上切。
+  return lower === 0 && (upper === Infinity || upper > 0) ? block : null
+}
+
+function extractContentBetween(
+  content: UnifiedMessage['content'],
+  start: ContentCutPoint,
+  end: ContentCutPoint
+): ContentBlock[] | string | null {
+  if (compareCutPoints(start, end) >= 0) return null
+  if (typeof content === 'string') {
+    if (start.blockIndex > 0) return null
+    const endOffset = end.blockIndex === 0 ? end.offset : content.length
+    const value = content.slice(start.offset, endOffset)
+    return value.length > 0 ? value : null
+  }
+  if (!Array.isArray(content)) return null
+
+  const result: ContentBlock[] = []
+  for (let index = start.blockIndex; index <= end.blockIndex; index += 1) {
+    if (index === end.blockIndex && end.offset === 0) break
+    const block = content[index]
+    if (!block) continue
+    const lower = index === start.blockIndex ? start.offset : 0
+    const upper = index === end.blockIndex ? end.offset : Infinity
+    if (upper <= lower) continue
+    const piece = sliceContentBlock(block, lower, upper)
+    if (piece) result.push(piece)
+  }
+  return result.length > 0 ? result : null
+}
+
 function createAssistantFragment(
   message: UnifiedMessage,
-  start: number,
-  end: number,
+  start: ContentCutPoint,
+  end: ContentCutPoint,
   id: string,
   position: MessageFragmentPosition,
   operationId: string,
   createdAt: number | undefined,
   updatedAt: number | undefined
 ): RenderableMessageItem | null {
-  if (message.role !== 'assistant' || end <= start) return null
-  const content = typeof message.content === 'string'
-    ? (start === 0 && end === 1 ? message.content : null)
-    : Array.isArray(message.content)
-      ? message.content.slice(start, end)
-      : null
-  if (content === null || (Array.isArray(content) && content.length === 0)) return null
+  if (message.role !== 'assistant') return null
+  const content = extractContentBetween(message.content, start, end)
+  if (content === null) return null
 
   return {
     kind: 'message',
@@ -247,9 +309,24 @@ function getAnchor(summary: UnifiedMessage, boundary: UnifiedMessage) {
   return summary.meta?.compactSummary?.displayAnchor ?? boundary.meta?.compressionStatus?.displayAnchor
 }
 
-function resolveSplitAt(message: UnifiedMessage, anchor: ReturnType<typeof getAnchor>): number {
-  if (typeof message.content === 'string') return (anchor?.afterContentBlockCount ?? 0) > 0 ? 1 : 0
-  if (!Array.isArray(message.content)) return 0
+function resolveSplitPoint(
+  message: UnifiedMessage,
+  anchor:
+    | {
+        afterContentBlockCount?: number
+        afterToolUseId?: string
+        afterTextLength?: number
+      }
+    | undefined
+): ContentCutPoint {
+  if (typeof message.content === 'string') {
+    if ((anchor?.afterContentBlockCount ?? 0) <= 0) return CONTENT_START
+    if (typeof anchor?.afterTextLength === 'number' && Number.isFinite(anchor.afterTextLength)) {
+      return { blockIndex: 0, offset: Math.max(0, Math.floor(anchor.afterTextLength)) }
+    }
+    return { blockIndex: 1, offset: 0 }
+  }
+  if (!Array.isArray(message.content)) return CONTENT_START
 
   if (anchor?.afterToolUseId) {
     const toolIndex = message.content.findIndex(
@@ -260,14 +337,23 @@ function resolveSplitAt(message: UnifiedMessage, anchor: ReturnType<typeof getAn
       const following = message.content[toolIndex + 1]
       const includesResult =
         following?.type === 'tool_result' && following.toolUseId === anchor.afterToolUseId
-      return toolIndex + 1 + (includesResult ? 1 : 0)
+      return { blockIndex: toolIndex + 1 + (includesResult ? 1 : 0), offset: 0 }
     }
   }
 
-  const count = anchor?.afterContentBlockCount
-  return Number.isFinite(count)
-    ? Math.max(0, Math.min(message.content.length, Math.floor(count ?? 0)))
+  const rawCount = anchor?.afterContentBlockCount
+  const count = Number.isFinite(rawCount)
+    ? Math.max(0, Math.min(message.content.length, Math.floor(rawCount ?? 0)))
     : 0
+  if (count <= 0) return CONTENT_START
+  if (typeof anchor?.afterTextLength === 'number' && Number.isFinite(anchor.afterTextLength)) {
+    const lastIndex = count - 1
+    const lastBlock = message.content[lastIndex]
+    if (lastBlock && (lastBlock.type === 'text' || lastBlock.type === 'thinking')) {
+      return { blockIndex: lastIndex, offset: Math.max(0, Math.floor(anchor.afterTextLength)) }
+    }
+  }
+  return { blockIndex: count, offset: 0 }
 }
 
 function getBetweenMessageInsertionIndex(
@@ -312,15 +398,8 @@ export function buildRenderableChatItems(
   const insertedPairIds = new Set<string>()
   const insertedAt = new Map<number, CompactArtifactPair[]>()
   const anchoredPairsByAssistantId = new Map<string, CompactArtifactPair[]>()
-
-  // While compressing, the live draft card takes the same anchor position the
-  // completed divider will occupy, so completion swaps it in place instead of
-  // the card sitting at the transcript tail and the divider appearing mid-list.
-  const liveAnchor = liveState?.displayAnchor
-  const liveAnchorResolvable = Boolean(
-    liveAnchor?.assistantMessageId &&
-      displayMessages.some((message) => message.id === liveAnchor.assistantMessageId)
-  )
+  const insertedAnchorsByAssistantId = new Map<string, InsertedRunEntry[]>()
+  const insertedMessageIds = new Set<string>()
 
   for (const pair of pairs) {
     const anchor = getAnchor(pair.summary, pair.boundary)
@@ -334,6 +413,24 @@ export function buildRenderableChatItems(
     const list = insertedAt.get(insertionIndex) ?? []
     list.push(pair)
     insertedAt.set(insertionIndex, list)
+  }
+
+  // T-681：执行中插入的用户消息带着流式 assistant 的锚点；落定（下一个 iteration 起点读到，
+  // 或本轮结束兑底）后才记下切点，渲染时插到被锚定 assistant 的对应片段之后。
+  // 还没落定的（没有 afterContentBlockCount）或找不到目标 assistant 的不建锚，按普通顺序落位。
+  for (let index = 0; index < displayMessages.length; index += 1) {
+    const candidate = displayMessages[index]
+    const anchor = candidate.meta?.insertedIntoRun
+    if (candidate.role !== 'user' || !anchor?.assistantMessageId) continue
+    if (anchor.afterContentBlockCount === undefined) continue
+    const hasTarget = displayMessages.some(
+      (message) => message.id === anchor.assistantMessageId && message.role === 'assistant'
+    )
+    if (!hasTarget) continue
+    const list = insertedAnchorsByAssistantId.get(anchor.assistantMessageId) ?? []
+    list.push({ message: candidate, anchor, displayIndex: index })
+    insertedAnchorsByAssistantId.set(anchor.assistantMessageId, list)
+    insertedMessageIds.add(candidate.id)
   }
 
   const appendCompression = (pair: CompactArtifactPair): void => {
@@ -386,42 +483,55 @@ export function buildRenderableChatItems(
     for (const pair of insertedAt.get(index) ?? []) appendCompression(pair)
     const message = displayMessages[index]
     if (!message) continue
+    if (insertedMessageIds.has(message.id)) continue
 
     const anchoredPairs = anchoredPairsByAssistantId.get(message.id)
-    if ((anchoredPairs?.length || message.id === liveAnchor?.assistantMessageId) && message.role === 'assistant') {
-      // Unified split plan: completed artifact pairs and the live anchor become
-      // sorted cut points over the assistant's content blocks, so the live card
-      // occupies exactly where the completed divider will appear.
-      const liveSplitsHere = message.id === liveAnchor?.assistantMessageId
-      const splits: { pair: CompactArtifactPair | null; splitAt: number }[] = (
-        anchoredPairs ?? []
-      ).map((pair) => ({
-        pair,
-        splitAt: resolveSplitAt(message, getAnchor(pair.summary, pair.boundary))
-      }))
-      if (liveSplitsHere && liveAnchor) {
-        splits.push({ pair: null, splitAt: resolveSplitAt(message, liveAnchor) })
+    const insertedEntries = insertedAnchorsByAssistantId.get(message.id)
+    if (message.role === 'assistant' && (anchoredPairs?.length || insertedEntries?.length)) {
+      // Only completed artifact pairs cut the assistant. While compression is
+      // still running the live card stays at the transcript tail, so the
+      // message renders whole and its process block stays active. T-681 的插入
+      // 切点复用同一套片段机制：刀可以是压缩卡，也可以是插到这里的用户消息。
+      const cuts: AssistantCut[] = []
+      for (const pair of anchoredPairs ?? []) {
+        cuts.push({
+          kind: 'compression',
+          point: resolveSplitPoint(message, getAnchor(pair.summary, pair.boundary)),
+          order: pair.summaryIndex,
+          pair
+        })
       }
-      splits.sort((a, b) =>
-        a.splitAt - b.splitAt ||
-        (a.pair && b.pair ? a.pair.summaryIndex - b.pair.summaryIndex : a.pair ? 1 : b.pair ? -1 : 0)
-      )
+      for (const entry of insertedEntries ?? []) {
+        cuts.push({
+          kind: 'insert',
+          point: resolveSplitPoint(message, entry.anchor),
+          order: entry.displayIndex,
+          entry
+        })
+      }
+      cuts.sort((a, b) => {
+        const pointOrder = compareCutPoints(a.point, b.point)
+        if (pointOrder !== 0) return pointOrder
+        if (a.kind !== b.kind) return a.kind === 'compression' ? -1 : 1
+        return a.order - b.order
+      })
 
       const assistantItemIndexes: number[] = []
-      let cursor = 0
+      let cursor: ContentCutPoint = CONTENT_START
       // 首尾相接：每段的起点时间是上一刀的时间（第一段是消息创建时间），
       // 终点时间就是这一刀的时间，相邻段不重不漏。
       let cursorTime = message.createdAt
       let previousOperationId: string | null = null
+      let lastCut: AssistantCut | null = null
 
-      for (const { pair, splitAt } of splits) {
-        const cutTime = clampCutTime(resolveCutTime(pair, liveState), message)
-        if (pair) {
-          const operationId = getOperationId(pair.boundary, pair.summary)
+      for (const cut of cuts) {
+        if (cut.kind === 'compression') {
+          const cutTime = clampCutTime(resolveCutTime(cut.pair), message)
+          const operationId = getOperationId(cut.pair.boundary, cut.pair.summary)
           const fragment = createAssistantFragment(
             message,
             cursor,
-            splitAt,
+            cut.point,
             `${message.id}:compression-before:${operationId}`,
             'before',
             operationId,
@@ -432,32 +542,36 @@ export function buildRenderableChatItems(
             assistantItemIndexes.push(items.length)
             items.push(fragment)
           }
-          appendCompression(pair)
-          cursor = splitAt
+          appendCompression(cut.pair)
+          cursor = cut.point
           if (cutTime !== null) cursorTime = cutTime
           previousOperationId = operationId
-        } else {
-          // Live anchor cut: keep the blocks before the cut visible, then the
-          // live card, then fall through so the remaining tail renders below.
-          const fragment = createAssistantFragment(
-            message,
-            cursor,
-            splitAt,
-            `${message.id}:compression-before:live`,
-            'before',
-            'live',
-            cursorTime,
-            cutTime ?? undefined
-          )
-          if (fragment) {
-            assistantItemIndexes.push(items.length)
-            items.push(fragment)
-          }
-          items.push(makeLiveItem())
-          cursor = splitAt
-          if (cutTime !== null) cursorTime = cutTime
-          if (previousOperationId === null) previousOperationId = 'live'
+          lastCut = cut
+          continue
         }
+
+        const entry = cut.entry
+        const cutTime = clampCutTime(entry.anchor.cutAt ?? entry.message.createdAt, message)
+        const operationId = `insert:${entry.message.id}`
+        const fragment = createAssistantFragment(
+          message,
+          cursor,
+          cut.point,
+          `${message.id}:insert-before:${entry.message.id}`,
+          'insert-before',
+          operationId,
+          cursorTime,
+          cutTime ?? undefined
+        )
+        if (fragment) {
+          assistantItemIndexes.push(items.length)
+          items.push(fragment)
+        }
+        appendMessage(entry.message)
+        cursor = cut.point
+        if (cutTime !== null) cursorTime = cutTime
+        previousOperationId = operationId
+        lastCut = cut
       }
 
       if (previousOperationId) {
@@ -465,12 +579,18 @@ export function buildRenderableChatItems(
         // createAssistantFragment 丢弃（end <= start），只剩一段还报总量就成了重复显示
         // （`15:58 · 7m40s · 共 7m40s`）。
         const wasSplit = assistantItemIndexes.length > 0
+        const afterId =
+          lastCut?.kind === 'insert'
+            ? `${message.id}:insert-after:${lastCut.entry.message.id}`
+            : `${message.id}:compression-after:${previousOperationId}`
+        const afterPosition: MessageFragmentPosition =
+          lastCut?.kind === 'insert' ? 'insert-after' : 'after'
         const fragment = createAssistantFragment(
           message,
           cursor,
-          getContentBlockCount(message),
-          `${message.id}:compression-after:${previousOperationId}`,
-          'after',
+          getContentEndPoint(message),
+          afterId,
+          afterPosition,
           previousOperationId,
           cursorTime,
           message.updatedAt
@@ -504,29 +624,12 @@ export function buildRenderableChatItems(
     appendMessage(message)
   }
 
-  // Fallback: live card at the transcript tail when no stable anchor resolves
-  // (manual compression can't predict the split point up front).
-  if (liveState && !(liveAnchorResolvable && items.some((item) => item.kind === 'live-compression'))) {
+  // While compression is still running, the live card always sits at the
+  // transcript tail. A completed artifact pair (boundary + summary) cuts at its
+  // persisted anchor; only then does the completed divider replace the card.
+  if (liveState) {
     items.push(makeLiveItem())
   }
 
   return items
-}
-
-export function getRenderableItemMessageId(item: RenderableChatItem): string {
-  return item.kind === 'message' ? item.displayId : item.id
-}
-
-export function getRenderableItemOriginMessageId(item: RenderableChatItem): string | null {
-  return item.kind === 'message' ? item.originMessageId : null
-}
-
-export function isRenderableMessageItem(item: RenderableChatItem): item is RenderableMessageItem {
-  return item.kind === 'message'
-}
-
-export function getActiveCompactArtifactIds(messages: readonly UnifiedMessage[]): Set<string> {
-  const active = resolveActiveCompactArtifacts(messages)
-  if (!active) return new Set()
-  return new Set([active.boundaryId, active.summaryId].filter((id): id is string => Boolean(id)))
 }

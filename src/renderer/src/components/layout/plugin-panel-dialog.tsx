@@ -120,6 +120,12 @@ export function PluginPanelDialog(): React.JSX.Element | null {
           showOverlay={false}
           showCloseButton={false}
           showFullscreenToggle={false}
+          // T-633：hover 打开侧栏扩展菜单会把焦点吸进菜单，非模态弹窗收到 focusOutside
+          // 就会误关。Radix 自定义事件的 type 是 `dismissableLayer.focusOutside`，
+          // 用原始事件类型判断最稳：focusin 才拦，pointerdown 放行（T-494）。
+          onInteractOutside={(event) => {
+            if (event.detail.originalEvent.type === 'focusin') event.preventDefault()
+          }}
           className="gap-0 p-0"
         >
           <DialogTitle className="sr-only">{label}</DialogTitle>

@@ -345,18 +345,6 @@ public static class EntityMappers
         UpdatedAt = r.GetInt64("updated_at")
     };
 
-    public static MemoryArchiveEntity MapMemoryArchive(SqliteDataReader r) => new()
-    {
-        Id = r.GetString("id"),
-        Scope = r.GetString("scope"),
-        Key = r.GetString("key"),
-        Title = r.GetNullableString("title"),
-        Content = r.GetString("content"),
-        Priority = r.GetString("priority"),
-        CreatedAt = r.GetInt64("created_at"),
-        ArchivedAt = r.GetInt64("archived_at")
-    };
-
     public static CronRunEntity MapCronRun(SqliteDataReader r) => new()
     {
         RunId = r.GetString("run_id"),

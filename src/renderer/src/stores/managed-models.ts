@@ -10,6 +10,7 @@
 
 import type { AIModelConfig } from '../../../shared/types/provider'
 import { builtinProviderPresets } from '@renderer/stores/providers'
+import { clonePlain } from '@renderer/stores/provider-materialization'
 
 export interface ManagedModelConfig extends AIModelConfig {
   normalizedKey: string
@@ -25,26 +26,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function cloneValue<T>(value: T): T {
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneValue(item)) as T
-  }
-  if (isPlainObject(value)) {
-    const cloned: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value)) {
-      cloned[key] = cloneValue(item)
-    }
-    return cloned as T
-  }
-  return value
-}
-
 function cloneModelConfig(model: AIModelConfig): AIModelConfig {
-  return cloneValue(model)
+  return clonePlain(model)
 }
 
 export function cloneManagedModelConfig(model: ManagedModelConfig): ManagedModelConfig {
-  return cloneValue(model)
+  return clonePlain(model)
 }
 
 // ── Conversion helpers ──
@@ -96,19 +83,19 @@ function isMissingModelValue(value: unknown): boolean {
 
 function mergeMissingValue(target: unknown, source: unknown): { value: unknown; changed: boolean } {
   if (source === undefined) {
-    return { value: cloneValue(target), changed: false }
+    return { value: clonePlain(target), changed: false }
   }
   if (isMissingModelValue(target)) {
     if (isMissingModelValue(source)) {
-      return { value: cloneValue(target), changed: false }
+      return { value: clonePlain(target), changed: false }
     }
-    return { value: cloneValue(source), changed: true }
+    return { value: clonePlain(source), changed: true }
   }
   if (Array.isArray(target) || Array.isArray(source)) {
-    return { value: cloneValue(target), changed: false }
+    return { value: clonePlain(target), changed: false }
   }
   if (isPlainObject(target) && isPlainObject(source)) {
-    const merged = cloneValue(target)
+    const merged = clonePlain(target)
     let changed = false
     for (const [key, sourceValue] of Object.entries(source)) {
       const result = mergeMissingValue(merged[key], sourceValue)
@@ -119,7 +106,7 @@ function mergeMissingValue(target: unknown, source: unknown): { value: unknown; 
     }
     return { value: merged, changed }
   }
-  return { value: cloneValue(target), changed: false }
+  return { value: clonePlain(target), changed: false }
 }
 
 export function mergeManagedModelMissingFields(
@@ -166,34 +153,3 @@ export function collectBuiltinManagedModels(): ManagedModelConfig[] {
   return Array.from(managedByKey.values())
 }
 
-// ── Build provider model snapshot (merge managed + preset + existing) ──
-
-export function buildProviderModelSnapshot(
-  model: AIModelConfig,
-  options: {
-    managedModel?: ManagedModelConfig | null
-    existingModel?: AIModelConfig | null
-  } = {}
-): AIModelConfig {
-  const baseModel = cloneModelConfig(model)
-  const managedModel = options.managedModel ? toManagedModelBase(options.managedModel) : null
-  const existingModel = options.existingModel ? cloneModelConfig(options.existingModel) : null
-
-  if (existingModel) {
-    return {
-      ...baseModel,
-      ...(managedModel ?? {}),
-      ...existingModel,
-      enabled: existingModel.enabled
-    }
-  }
-
-  if (managedModel) {
-    return {
-      ...baseModel,
-      ...managedModel
-    }
-  }
-
-  return baseModel
-}

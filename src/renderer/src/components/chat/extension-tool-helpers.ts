@@ -29,36 +29,6 @@ export function readStringProp(source: Record<string, unknown>, keys: string[]):
   return ''
 }
 
-export function readArrayProp(source: Record<string, unknown>, keys: string[]): Record<string, unknown>[] {
-  for (const key of keys) {
-    const value = source[key]
-    if (Array.isArray(value)) return value.filter(isRecord)
-  }
-  return []
-}
-
-export function readStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.map((item) => readString(item).trim()).filter(Boolean)
-}
-
-export function safeHttpUrl(value: unknown): string {
-  const raw = readString(value).trim()
-  if (!raw) return ''
-  try {
-    const url = new URL(raw)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''
-  } catch {
-    return ''
-  }
-}
-
-export function formatFieldValue(value: unknown): string {
-  const text = readString(value)
-  if (text) return text
-  return stringifyData(value)
-}
-
 export function buildHtmlRendererDocument(html: string): string {
   return `<!DOCTYPE html>
 <html>

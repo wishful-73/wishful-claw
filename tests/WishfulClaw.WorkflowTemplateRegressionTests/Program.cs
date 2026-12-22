@@ -1,4 +1,6 @@
 // T-144（旧实现 S-313a）回归：新建项目必须落一套开发工作流规范与模板。
+// T-706 起布局变更：AGENTS.md / dev-workflow.md 在 <项目>/<ProjectDirName>/ 顶层，
+// workflow/ 只放记录类与 templates/；模板里的 {{PROJECT_DIR}} 写入时替换成实际目录名。
 //
 // 病根：本仓完全没有 `WorkflowTemplateWriter`，也没有那四个模板资源，更没在
 // `DbProjectTools.CreateEntity` 里挂 `Ensure`。旧实现 `ae7c9b8a` 已经把这件事做完了，
@@ -6,13 +8,16 @@
 //
 // 四块缺一不可，所以这里分开钉：
 //   ① 资源真的嵌进程序集了（LogicalName 与 Writer 反查规则对得上）
-//   ② 落盘路径是 `<项目>/<ProjectDirName>/workflow/…`，dev 环境不许写死 `.wishful-claw`
+//   ② 落盘路径是 `<项目>/<ProjectDirName>/…`（AGENTS.md、dev-workflow.md 顶层；templates 在 workflow/templates），
+//      模板占位符已替换、dev 环境不许写死 `.wishful-claw`
 //   ③ 幂等 —— 用户改过的文件第二次不能被冲回模板原文（最易漏的一条）
 //   ④ 不阻塞 —— workingFolder 为空时安静返回空列表，不抛
 
 using System.Text;
+using System.Text.Json;
 using WishfulClaw.Infrastructure.Storage;
 using WishfulClaw.Infrastructure.Workflow;
+using WishfulClaw.Persona;
 
 var failures = 0;
 void Check(string name, bool ok, string? detail = null)
@@ -34,6 +39,7 @@ Console.WriteLine("== ① 模板资源已嵌入程序集 ==");
 
 var expectedResources = new[]
 {
+    "Workflow.AGENTS.md",
     "Workflow.dev-workflow.md",
     "Workflow.plan.md",
     "Workflow.changelog.md",
@@ -74,13 +80,15 @@ try
 
     // ② 路径与目录名
     var created = WorkflowTemplateWriter.Ensure(sandboxRoot);
-    var workflowRoot = Path.Combine(sandboxRoot, WishfulClawDataDir.ProjectDirName, "workflow");
+    var projectRoot = Path.Combine(sandboxRoot, WishfulClawDataDir.ProjectDirName);
+    var workflowRoot = Path.Combine(projectRoot, "workflow");
 
-    Check("首次调用写下了 4 个文件", created.Count == 4, $"实际 {created.Count}：{string.Join(", ", created)}");
+    Check("首次调用写下了 5 个文件", created.Count == 5, $"实际 {created.Count}：{string.Join(", ", created)}");
 
     var expectedFiles = new[]
     {
-        Path.Combine(workflowRoot, "dev-workflow.md"),
+        Path.Combine(projectRoot, "AGENTS.md"),
+        Path.Combine(projectRoot, "dev-workflow.md"),
         Path.Combine(workflowRoot, "templates", "plan.md"),
         Path.Combine(workflowRoot, "templates", "changelog.md"),
         Path.Combine(workflowRoot, "templates", "requirement.md")
@@ -95,10 +103,24 @@ try
     var expectedDirName = WishfulClawDataDir.ProjectDirName;
     Check(
         $"目录名取自 ProjectDirName（{expectedDirName}）",
-        Directory.Exists(Path.Combine(sandboxRoot, expectedDirName, "workflow")));
+        Directory.Exists(projectRoot) && Directory.Exists(workflowRoot));
+
+    // T-706：模板里的 {{PROJECT_DIR}} 已替换为实际目录名，且不再残留占位符
+    var agentsText = File.ReadAllText(Path.Combine(projectRoot, "AGENTS.md"));
+    Check("AGENTS.md 已替换占位符", agentsText.Contains($"{expectedDirName}/dev-workflow.md", StringComparison.Ordinal));
+    Check("AGENTS.md 不残留占位符", !agentsText.Contains("{{PROJECT_DIR}}", StringComparison.Ordinal));
+    Check("AGENTS.md 含开发工作流一节", agentsText.Contains("## 开发工作流", StringComparison.Ordinal));
+    Check("AGENTS.md 含热记忆写入时机一节", agentsText.Contains("## 热记忆写入时机", StringComparison.Ordinal));
+    Check("AGENTS.md 含项目约定一节", agentsText.Contains("## 项目约定", StringComparison.Ordinal));
+    Check("AGENTS.md 不再写死 .wishful-claw", !agentsText.Contains(".wishful-claw", StringComparison.Ordinal));
+
+    var specText = File.ReadAllText(Path.Combine(projectRoot, "dev-workflow.md"));
+    Check("dev-workflow.md 已替换占位符", specText.Contains($"{expectedDirName}/", StringComparison.Ordinal));
+    Check("dev-workflow.md 不残留占位符", !specText.Contains("{{PROJECT_DIR}}", StringComparison.Ordinal));
+    Check("dev-workflow.md 不再写死 .wishful-claw", !specText.Contains(".wishful-claw", StringComparison.Ordinal));
 
     // ③ 幂等：改过的文件不能被冲掉
-    var specPath = Path.Combine(workflowRoot, "dev-workflow.md");
+    var specPath = Path.Combine(projectRoot, "dev-workflow.md");
     var userEdit = "# 我改过的规范\n\n这条不能被模板冲掉。\n";
     File.WriteAllText(specPath, userEdit, new UTF8Encoding(false));
 
@@ -131,11 +153,51 @@ try
     Check(
         "落盘为 UTF-8 无 BOM",
         !(freshBytes.Length >= 3 && freshBytes[0] == 0xEF && freshBytes[1] == 0xBB && freshBytes[2] == 0xBF));
+
+    // ── ⑤ 提示词指针（T-706 刀2）────────────────────────────────────────────
+
+    Console.WriteLine("\n== ⑤ 提示词指针 ==");
+
+    var dirName = WishfulClawDataDir.ProjectDirName;
+    var promptParams = JsonDocument.Parse("{\"workingFolder\":" + JsonSerializer.Serialize(sandboxRoot) + "}").RootElement;
+    string BuildPrompt() => PromptBuilder.Build(
+        PromptProfile.Main,
+        null,
+        promptParams,
+        personaId: null,
+        workingFolder: sandboxRoot,
+        language: "zh",
+        userRules: null);
+
+    // 写入后：两份文件都在 → 两条指针都要在，且指向新路径（不再带 workflow/ 一层）
+    var promptWithFiles = BuildPrompt();
+    Check(
+        "AGENTS.md 指针已注入",
+        promptWithFiles.Contains($"{dirName}/AGENTS.md", StringComparison.Ordinal),
+        "提示词里找不到 AGENTS.md 指针");
+    Check(
+        "dev-workflow 指针指向顶层",
+        promptWithFiles.Contains($"{dirName}/dev-workflow.md", StringComparison.Ordinal),
+        "提示词里找不到顶层 dev-workflow.md 指针");
+    Check(
+        "旧路径 workflow/dev-workflow.md 不再出现",
+        !promptWithFiles.Contains($"{dirName}/workflow/dev-workflow.md", StringComparison.Ordinal));
+
+    // 删掉 AGENTS.md 与 dev-workflow.md → 两条指针都要消失（不给假指针）
+    File.Delete(Path.Combine(projectRoot, "AGENTS.md"));
+    File.Delete(Path.Combine(projectRoot, "dev-workflow.md"));
+    var promptWithoutFiles = BuildPrompt();
+    Check(
+        "删掉 AGENTS.md 后指针消失",
+        !promptWithoutFiles.Contains($"{dirName}/AGENTS.md", StringComparison.Ordinal));
+    Check(
+        "删掉 dev-workflow.md 后指针消失",
+        !promptWithoutFiles.Contains($"{dirName}/dev-workflow.md", StringComparison.Ordinal));
 }
 finally
 {
     try { Directory.Delete(sandboxRoot, recursive: true); } catch { /* 清理失败不影响结论 */ }
 }
 
-Console.WriteLine(failures == 0 ? "\nT-144 全部通过" : $"\nT-144 失败 {failures} 项");
+Console.WriteLine(failures == 0 ? "\nT-144 / T-706 全部通过" : $"\nT-144 / T-706 失败 {failures} 项");
 return failures == 0 ? 0 : 1;

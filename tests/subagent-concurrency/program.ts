@@ -11,10 +11,15 @@
  *
  * 三条里任何一条被改回去，表现都是「同时跑多个子 agent，只有一个能正常收尾」——
  * 从现象回溯到 store 很贵，所以在这里钉死。
+ *
+ * T-654 追加两条回归：Task 统一后台后新事件不再带 input.background，后台 / 内联
+ * 由事件上的 isBackground 显式声明；缺了这个标记，sub_agent_end 不会挂上回收唤醒，
+ * 主会话收轮后就永远叫不醒。
  */
 
 import type { UnifiedMessage } from '../../src/renderer/src/lib/api/types'
 import type { SubAgentEvent } from '../../src/renderer/src/lib/agent/sub-agents/types'
+import { encodeMessagePackPayload } from '../../src/shared/messagepack/binary-ipc'
 
 let passed = 0
 let failed = 0
@@ -86,26 +91,69 @@ function endEvent(toolUseId: string, name = 'code-reviewer'): SubAgentEvent {
 
 async function main(): Promise<void> {
   // store 的静态依赖链会经 ipc-client / agent-runtime-sync 拿 window.electron，
-  // node 下没有；persist 中间件要 localStorage。垫空壳只为让模块图能加载。
+  // node 下没有；persist 中间件要 localStorage；chat-store 的静态链还会拉起 sonner
+  // （注入 CSS 时要 document）。垫空壳只为让模块图能加载。
   const g = globalThis as unknown as {
     window: unknown
     localStorage: unknown
+    document: unknown
   }
+  const headStub = { appendChild: () => undefined }
   g.window = {
     electron: {
       ipcRenderer: {
-        invoke: async () => undefined,
+        invoke: async (channel: string) => {
+          // chat-store 加载后会触发 agent-store 历史 hydration，走 MessagePack 桥读索引；
+          // 给一个空索引，避免 undefined 进 decodeMessagePackPayload 产生告警噪音。
+          if (channel.includes('agent-history:index')) {
+            return encodeMessagePackPayload({ total: 0, sessions: [] })
+          }
+          return undefined
+        },
         send: () => undefined,
         on: () => undefined,
         removeListener: () => undefined
       }
-    }
+    },
+    api: {
+      invoke: async () => undefined,
+      workerRequest: async () => ({ started: false }),
+      dbMessagesUpsert: async () => undefined,
+      dbUpdateSession: async () => undefined,
+      dbDeleteMessage: async () => undefined,
+      dbCreateSession: async () => undefined,
+      listSessions: async () => []
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    matchMedia: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined
+    })
   }
   g.localStorage = {
     getItem: () => null,
     setItem: () => undefined,
     removeItem: () => undefined,
     clear: () => undefined
+  }
+  g.document = {
+    hasFocus: () => true,
+    visibilityState: 'visible',
+    head: headStub,
+    body: { appendChild: () => undefined },
+    createElement: () => ({ setAttribute: () => undefined, appendChild: () => undefined, textContent: '' }),
+    createTextNode: (text: string) => ({ textContent: text }),
+    getElementsByTagName: () => [headStub],
+    querySelector: () => null,
+    getElementById: () => null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
   }
 
   const { useAgentStore } = await import('../../src/renderer/src/stores/agent-store')
@@ -201,6 +249,188 @@ async function main(): Promise<void> {
   assert(!aborted.activeSubAgents['c1'], '收敛后离开 active 表')
   assert(!aborted.activeSubAgents['c3'], '排队项收敛后也离开 active 表')
   assertEqual(aborted.completedSubAgents['c0']?.endReason, 'completed', '已正常结束的卡片不被改写')
+
+  // ── 场景 4：T-654 新 Task 事件没有 input.background，靠 isBackground 声明后台 ──
+  const { adaptSubAgentEvent } = await import(
+    '../../src/renderer/src/stores/chat-store/adapt-sub-agent-event'
+  )
+
+  resetStore('s4')
+  const queuedWire = adaptSubAgentEvent({
+    type: 'sub_agent_queued',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_bg',
+    input: { description: 'task bg', prompt: 'run it' },
+    isBackground: true
+  })
+  assert(
+    queuedWire?.type === 'sub_agent_queued' && queuedWire.isBackground === true,
+    '新 queued 事件：无 input.background，isBackground 透传到 SubAgentEvent'
+  )
+  assert(
+    queuedWire?.type === 'sub_agent_queued' && !('background' in queuedWire.input),
+    '新 Task queued 事件入参不含 background 字段'
+  )
+  if (queuedWire) useAgentStore.getState().handleSubAgentEvent(queuedWire, 's4')
+  assertEqual(
+    useAgentStore.getState().activeSubAgents['toolu_bg']?.isBackground,
+    true,
+    'queued 卡片建立时带上 isBackground'
+  )
+
+  const startWire = adaptSubAgentEvent({
+    type: 'sub_agent_start',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_bg',
+    input: { description: 'task bg', prompt: 'run it' },
+    isBackground: true
+  })
+  assert(
+    startWire?.type === 'sub_agent_start' && startWire.isBackground === true,
+    '新 start 事件：无 input.background，isBackground 透传到 SubAgentEvent'
+  )
+  assert(
+    startWire?.type === 'sub_agent_start' && !('background' in startWire.input),
+    '新 Task start 事件入参不含 background 字段'
+  )
+  if (startWire) useAgentStore.getState().handleSubAgentEvent(startWire, 's4')
+  const bgCard = useAgentStore.getState().activeSubAgents['toolu_bg']
+  assertEqual(bgCard?.isRunning, true, 'sub_agent_start 后卡片转为运行中')
+  assertEqual(bgCard?.isBackground, true, 'sub_agent_start 后卡片 isBackground=true')
+
+  // 排队卡片转运行时要更新 isBackground：旧 queued 事件无标记、start 事件带标记。
+  const queuedUnmarked = adaptSubAgentEvent({
+    type: 'sub_agent_queued',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_upgrade',
+    input: { prompt: 'run it' }
+  })
+  if (queuedUnmarked) useAgentStore.getState().handleSubAgentEvent(queuedUnmarked, 's4')
+  assert(
+    useAgentStore.getState().activeSubAgents['toolu_upgrade']?.isBackground !== true,
+    '无标记的排队卡不预置 isBackground'
+  )
+  const startUpgrade = adaptSubAgentEvent({
+    type: 'sub_agent_start',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_upgrade',
+    input: { prompt: 'run it' },
+    isBackground: true
+  })
+  if (startUpgrade) useAgentStore.getState().handleSubAgentEvent(startUpgrade, 's4')
+  assertEqual(
+    useAgentStore.getState().activeSubAgents['toolu_upgrade']?.isBackground,
+    true,
+    '排队卡片转运行中时更新 isBackground'
+  )
+
+  // 旧 Worker 兼容 + 内联对照。
+  const legacyFallback = adaptSubAgentEvent({
+    type: 'sub_agent_start',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_legacy_bg',
+    input: { prompt: 'run it', background: true }
+  })
+  if (legacyFallback) useAgentStore.getState().handleSubAgentEvent(legacyFallback, 's4')
+  assertEqual(
+    useAgentStore.getState().activeSubAgents['toolu_legacy_bg']?.isBackground,
+    true,
+    '旧事件无 isBackground 时回退读 input.background'
+  )
+  const inlineStart = adaptSubAgentEvent({
+    type: 'sub_agent_start',
+    subAgentName: 'custom',
+    toolUseId: 'toolu_inline',
+    input: { prompt: 'run it' },
+    isBackground: false
+  })
+  if (inlineStart) useAgentStore.getState().handleSubAgentEvent(inlineStart, 's4')
+  assert(
+    useAgentStore.getState().activeSubAgents['toolu_inline']?.isBackground !== true,
+    'isBackground=false（Goal 内部内联）不按后台标记'
+  )
+
+  // ── 场景 5：T-654 唤醒链 —— 无 input.background + isBackground:true 的 start/end 触发回收 ──
+  const { useChatStore } = await import('../../src/renderer/src/stores/chat-store')
+  const { backgroundSubAgentCompletions } = await import(
+    '../../src/renderer/src/lib/agent/sub-agents/background-events'
+  )
+  type ChatEnvelope = Parameters<ReturnType<typeof useChatStore.getState>['handleEnvelope']>[0]
+  const sendEnvelope = (sessionId: string, runId: string, events: Array<Record<string, unknown>>): void => {
+    useChatStore.getState().handleEnvelope({ runId, sessionId, events } as unknown as ChatEnvelope)
+  }
+
+  resetStore('s5')
+  const wakes: Array<{ sessionId: string; toolUseId: string }> = []
+  const unsubscribeWake = backgroundSubAgentCompletions.on((completion) => {
+    wakes.push({ sessionId: completion.sessionId, toolUseId: completion.toolUseId })
+  })
+  try {
+    sendEnvelope('s5', 'run-wake', [
+      {
+        type: 'sub_agent_start',
+        subAgentName: 'custom',
+        toolUseId: 'toolu_wake',
+        input: { description: 'task', prompt: 'run it' },
+        isBackground: true
+      },
+      {
+        type: 'sub_agent_end',
+        subAgentName: 'custom',
+        toolUseId: 'toolu_wake',
+        result: {
+          success: true,
+          output: 'report for toolu_wake',
+          reportSubmitted: true,
+          toolCallCount: 1,
+          iterations: 1,
+          stopReason: 'completed'
+        }
+      }
+    ])
+  } finally {
+    unsubscribeWake()
+  }
+  assertEqual(wakes.length, 1, '后台子 agent 结束触发一次 backgroundSubAgentCompletions 唤醒')
+  assertEqual(wakes[0]?.toolUseId, 'toolu_wake', '唤醒事件关联正确的子 agent')
+  assertEqual(wakes[0]?.sessionId, 's5', '唤醒事件带 sessionId')
+  assertEqual(
+    useAgentStore.getState().completedSubAgents['toolu_wake']?.endReason,
+    'completed',
+    '唤醒事件之后卡片仍正确收敛'
+  )
+
+  const inlineWakes: string[] = []
+  const unsubscribeInline = backgroundSubAgentCompletions.on((completion) => {
+    inlineWakes.push(completion.toolUseId)
+  })
+  try {
+    sendEnvelope('s5', 'run-inline', [
+      {
+        type: 'sub_agent_start',
+        subAgentName: 'custom',
+        toolUseId: 'toolu_inline_wake',
+        input: { prompt: 'run it' },
+        isBackground: false
+      },
+      {
+        type: 'sub_agent_end',
+        subAgentName: 'custom',
+        toolUseId: 'toolu_inline_wake',
+        result: {
+          success: true,
+          output: 'inline report',
+          reportSubmitted: true,
+          toolCallCount: 1,
+          iterations: 1,
+          stopReason: 'completed'
+        }
+      }
+    ])
+  } finally {
+    unsubscribeInline()
+  }
+  assertEqual(inlineWakes.length, 0, '内联子 agent 结束不触发后台唤醒')
 
   console.log(`subagent-concurrency: ${passed} 断言通过, ${failed} 失败`)
   // 依赖图里有常驻定时器（ipc 重连 / runtime-sync 看门狗），不显式退出会吊住事件循环。

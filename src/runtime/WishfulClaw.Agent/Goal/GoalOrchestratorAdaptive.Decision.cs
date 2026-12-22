@@ -51,7 +51,7 @@ public static partial class GoalOrchestrator
             string output;
             try
             {
-                var result = await SubAgentExecutor.ExecuteAsync(
+                var result = await SubAgentExecutor.ExecuteInlineAsync(
                     input, parameters, parentState, context, toolCallId);
                 ct.ThrowIfCancellationRequested();
                 output = StripCodeFence(result.Content?.Trim() ?? string.Empty);

@@ -19,10 +19,17 @@ export function createSettingsThemePort(): DshThemePort {
   return {
     readPreference: () => useSettingsStore.getState().theme,
     readPreset: () => useSettingsStore.getState().themePreset,
+    readAccent: () => useSettingsStore.getState().themeAccent,
     write: (patch) => useSettingsStore.getState().updateSettings(patch),
     subscribe: (listener) =>
       useSettingsStore.subscribe((state, previous) => {
-        if (state.theme === previous.theme && state.themePreset === previous.themePreset) return
+        if (
+          state.theme === previous.theme &&
+          state.themePreset === previous.themePreset &&
+          state.themeAccent === previous.themeAccent
+        ) {
+          return
+        }
         listener()
       }),
     prefersDark: prefersDarkNow,

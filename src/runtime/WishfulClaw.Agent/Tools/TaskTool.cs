@@ -17,6 +17,7 @@ namespace WishfulClaw.Agent.Tools;
 /// - Task is the unified entry point; subagent_type selects which SubAgent to run.
 /// - "custom" is always available as the general-purpose fallback.
 /// - Sub-agent definitions are registered in SubAgentRegistry at startup.
+/// - T-654: background-only dispatch; the call returns immediately and the report arrives later.
 /// </summary>
 public sealed class TaskTool : IToolExecutor
 {
@@ -53,7 +54,7 @@ public sealed class TaskTool : IToolExecutor
         var sb = new StringBuilder();
 
         sb.AppendLine("Launch a sub-agent to handle a complex, multi-step task autonomously.");
-        sb.AppendLine("It runs in its own session, inherits the parent's tools, and only returns its final answer.");
+        sb.AppendLine("It runs in its own session, inherits the parent's tools, and reports only its final answer when it finishes.");
         sb.AppendLine();
         sb.AppendLine("Available agent types:");
 
@@ -74,8 +75,8 @@ public sealed class TaskTool : IToolExecutor
         sb.AppendLine("Usage notes:");
         sb.AppendLine("- Delegate complex tasks immediately; do simple 1-3 step tasks yourself.");
         sb.AppendLine("- Sub-agents are stateless and do not see this conversation — write self-contained prompts with all needed context.");
-        sb.AppendLine("- Set background=true to run without blocking. Do NOT block, sleep, or poll for a background sub-agent — when it finishes, its report is delivered to you automatically.");
-        sb.AppendLine("- Use SubAgentStatus/SubAgentDetail only for a deliberate mid-flight progress check, never as a way to wait for completion.");
+        sb.AppendLine("- The call runs the sub-agent in the background and returns immediately with a sub-agent ID; it does not wait for completion. Do NOT block, sleep, or poll for it — when it finishes, its report is delivered to you automatically as a new message.");
+        sb.AppendLine("- After dispatching, keep working on independent tasks or end your turn — do not idle-wait. Use SubAgentStatus/SubAgentDetail only for a deliberate mid-flight progress check, never as a way to wait for completion.");
 
         return sb.ToString().TrimEnd();
     }
@@ -105,11 +106,6 @@ public sealed class TaskTool : IToolExecutor
               "enum": [{{enumItems}}],
               "default": "custom",
               "description": "The type of sub-agent to use. Defaults to 'custom' for general-purpose tasks."
-            },
-            "background": {
-              "type": "boolean",
-              "default": false,
-              "description": "If true, runs in the background and returns a sub-agent ID immediately. Do NOT block, sleep, or poll for it — its report is delivered to you automatically when it finishes (use SubAgentStatus only for a deliberate mid-flight check). If false (default), waits for completion."
             }
           },
           "required": ["description", "prompt"],

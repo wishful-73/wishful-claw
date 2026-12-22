@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { listCommands, type CommandCatalogItem } from '@renderer/lib/commands/command-loader'
 import { useSkillsStore } from '@renderer/stores/skills-store'
 import { resolvePluginsForProject, useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { APP_PLUGIN_DESCRIPTORS, type AppPluginId } from '@renderer/lib/app-plugin/types'
@@ -11,7 +10,7 @@ import {
 } from '@renderer/lib/select-file-editor'
 import { getAppPluginPromptContent } from './utils'
 import type { SlashSuggestionItem, AppPluginPromptItem } from './types'
-import { BUILTIN_SLASH_COMMANDS, MAX_SLASH_COMMAND_RESULTS } from './types'
+import { MAX_SLASH_COMMAND_RESULTS } from './types'
 import { useDshTriggerCandidates } from './use-dsh-trigger-candidates'
 import { replaceLeadingTriggerToken } from '@renderer/lib/plugins/dsh-trigger-candidates'
 
@@ -34,8 +33,6 @@ interface UseSlashCommandsOptions {
 
 export function useSlashCommands(opts: UseSlashCommandsOptions) {
   const { t } = useTranslation('chat')
-  const [slashCommands, setSlashCommands] = React.useState<CommandCatalogItem[]>([])
-  const [slashCommandsLoading, setSlashCommandsLoading] = React.useState(false)
   const [selectedSlashIndex, setSelectedSlashIndex] = React.useState(0)
   const { installedSkills, skillsLoading, loadSkills } = useSkillsStore(
     useShallow((s) => ({
@@ -65,7 +62,7 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
    */
   const dshTrigger = useDshTriggerCandidates('/', slashMenuOpen ? slashQuery : null)
 
-  const slashSuggestionsLoading = slashCommandsLoading || skillsLoading || dshTrigger.loading
+  const slashSuggestionsLoading = skillsLoading || dshTrigger.loading
 
   const availableAppPlugins = React.useMemo<AppPluginPromptItem[]>(() => {
     const projectPlugins = resolvePluginsForProject(pluginsByProject, opts.activeProjectId)
@@ -102,15 +99,6 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
     const query = slashQuery ?? ''
     const suggestionsByIdentity = new Map<string, SlashSuggestionItem>()
 
-    for (const command of [...BUILTIN_SLASH_COMMANDS, ...slashCommands]) {
-      suggestionsByIdentity.set(`command:${command.name.toLowerCase()}`, {
-        key: `command:${command.name}`,
-        name: command.name,
-        summary: command.summary,
-        kind: 'command'
-      })
-    }
-
     for (const plugin of availableAppPlugins) {
       suggestionsByIdentity.set(`plugin:${plugin.id}`, {
         key: `plugin:${plugin.id}`,
@@ -141,7 +129,7 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
       .sort((left, right) => {
         if (left.score !== right.score) return left.score - right.score
         if (left.item.kind !== right.item.kind) {
-          const order = { command: 0, plugin: 1, skill: 2, trigger: 3 }
+          const order = { plugin: 1, skill: 2, trigger: 3 }
           return order[left.item.kind] - order[right.item.kind]
         }
         return left.item.name.localeCompare(right.item.name, undefined, { sensitivity: 'base' })
@@ -152,20 +140,14 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
     // 插件源给出的候选排在内置项前面：dsh 按 `order` 升序，那里插件常用 0，
     // 内置命令放在最上面会把插件的开关/补全全顶到不可见区。
     return [...triggerSuggestions, ...builtin]
-  }, [availableAppPlugins, installedSkills, slashCommands, slashQuery, triggerSuggestions])
+  }, [availableAppPlugins, installedSkills, slashQuery, triggerSuggestions])
 
   React.useEffect(() => {
     if (!slashMenuOpen) {
       setSelectedSlashIndex(0)
-      setSlashCommandsLoading(false)
       return
     }
-    let cancelled = false
-    setSlashCommandsLoading(true)
-    void Promise.all([listCommands(), loadSkills()])
-      .then(([commands]) => { if (!cancelled) setSlashCommands(commands) })
-      .finally(() => { if (!cancelled) setSlashCommandsLoading(false) })
-    return () => { cancelled = true }
+    void loadSkills()
   }, [loadSkills, slashMenuOpen])
 
   React.useEffect(() => { setSelectedSlashIndex(0) }, [slashQuery])
@@ -175,15 +157,6 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
     const items = opts.slashListRef.current?.querySelectorAll('button')
     items?.[selectedSlashIndex]?.scrollIntoView({ block: 'nearest' })
   }, [selectedSlashIndex, slashMenuOpen])
-
-  const insertSlashCommand = React.useCallback(
-    (commandName: string) => {
-      opts.setSelectedSkill(null)
-      opts.applyEditorStateFromSerializedText(`/${commandName} `, opts.selectedFiles)
-      requestAnimationFrame(() => opts.focusInputAtEnd())
-    },
-    [opts.applyEditorStateFromSerializedText, opts.focusInputAtEnd, opts.selectedFiles, opts.setSelectedSkill]
-  )
 
   const selectSlashSkill = React.useCallback(
     (skillName: string) => {
@@ -258,16 +231,15 @@ export function useSlashCommands(opts: UseSlashCommandsOptions) {
         return
       }
       if (item.kind === 'skill') { selectSlashSkill(item.name); return }
-      if (item.kind === 'plugin' && item.pluginId) { insertPluginPrompt(item.pluginId, true); return }
-      insertSlashCommand(item.name)
+      if (item.kind === 'plugin' && item.pluginId) { insertPluginPrompt(item.pluginId, true) }
     },
-    [insertPluginPrompt, insertSlashCommand, insertTriggerCandidate, selectSlashSkill]
+    [insertPluginPrompt, insertTriggerCandidate, selectSlashSkill]
   )
 
   return {
     slashQuery, slashMenuOpen, slashSuggestionsLoading,
     filteredSlashSuggestions, selectedSlashIndex, setSelectedSlashIndex,
-    availableAppPlugins, insertSlashCommand, selectSlashSkill,
+    availableAppPlugins, selectSlashSkill,
     insertPluginPrompt, applySlashSuggestion,
     /** T-398 判据 3：Esc 关菜单（不动文本）。 */
     dismissSlashMenu,

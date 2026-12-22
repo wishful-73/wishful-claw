@@ -65,7 +65,12 @@ fn notify_lifecycle(state: &str) {
         return;
     };
     log_line(&format!("sidecar 生命周期 → 渲染层: {state}"));
-    crate::events::emit_to_renderer(&app, "sidecar:lifecycle", json!({ "state": state }));
+    // `source` 用来区分两种断连（T-632）：渲染层只对 worker 断连收尾 pty / 子 agent。
+    crate::events::emit_to_renderer(
+        &app,
+        "sidecar:lifecycle",
+        json!({ "state": state, "source": "sidecar" }),
+    );
 }
 
 pub struct Sidecar {

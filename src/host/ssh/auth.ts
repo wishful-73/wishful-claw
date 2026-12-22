@@ -4,10 +4,6 @@ import { type SshConnectionWithSecrets } from './repository'
 
 // Connection/auth building blocks: ssh2 connect config assembly.
 
-export interface SshConnectLogger {
-  (level: string, stage: string, message: string): void
-}
-
 export async function buildConnectConfig(
   connection: SshConnectionWithSecrets,
   onDebug?: (message: string) => void

@@ -15,7 +15,7 @@
  * 它不测行为（行为靠 dev 肉眼验），它防的是**这句话被随手改回去** ——
  * 把 `setBottomTerminalDockOpen` 加回 `_onCreated` 只需要一行，而且看起来非常像「为用户好」。
  * 所以这里直接读源码，断言那一行不在创建路径上，且 `show` 的整条链（工具枚举 → worker 分发 →
- * 反向 handler → 通道常量 → 主进程路由 → 渲染端监听）都还在 —— 任何一环断掉，
+ * 通道常量 → 壳侧路由 → 渲染端监听）都还在 —— 任何一环断掉，
  * agent 调了 `show` 会「回执成功、界面毫无反应」，是最难查的那种。
  */
 
@@ -92,41 +92,7 @@ check(rustEvents.includes('"terminal:show"'), 'T-587：Rust 的 events.rs 要同
 const shim = read('src/tauri/shim/api-shim.js')
 check(shim.includes("'terminal:show'"), 'T-587：壳的 api-shim.js 要同步 terminal:show')
 
-// ── ④ 主进程反向表 ─────────────────────────────────────────────────────────
-
-const runtime = read('src/host/terminal/terminal-runtime.ts')
-check(runtime.includes("'terminal:show':"), "T-587：terminal-runtime.ts 的反向表要挂 terminal:show")
-check(
-  runtime.includes('handleTerminalShow'),
-  'T-587：terminal-runtime.ts 要 import handleTerminalShow'
-)
-
-const handler = read('src/host/terminal/terminal-reverse-handler.ts')
-check(
-  handler.includes('export async function handleTerminalShow'),
-  'T-587：terminal-reverse-handler.ts 要有 handleTerminalShow'
-)
-/* 把 handleTerminalShow 的函数体截出来：从声明处到下一个 `export async function` 为止。
- * 不用固定字符窗口 —— 窗口跨进下一个函数会把它的 `killTerminalSession` 也算进来。 */
-function sliceShowHandler(source: string): string {
-  const start = source.indexOf('export async function handleTerminalShow')
-  assert.notStrictEqual(start, -1, 'terminal-reverse-handler.ts 里找不到 handleTerminalShow')
-  const rest = source.slice(start + 1)
-  const next = rest.indexOf('export async function')
-  return next === -1 ? source.slice(start) : source.slice(start, start + 1 + next)
-}
-
-const showBody = sliceShowHandler(handler)
-check(
-  showBody.includes("'terminal:show'"),
-  'T-587：handleTerminalShow 必须广播 terminal:show'
-)
-check(
-  !/killTerminalSession|\.kill\(|createTerminalSession/.test(showBody),
-  'T-587：show 只显示，不许碰进程（不新建、不杀）'
-)
-
-// ── ⑤ worker 侧：工具枚举 + action 分发 ────────────────────────────────────
+// ── ④ worker 侧：工具枚举 + action 分发 ────────────────────────────────────
 
 const provider = read('src/runtime/WishfulClaw.Agent/Tools/Providers/TerminalToolProvider.cs')
 check(
@@ -152,9 +118,9 @@ check(
   'T-587：ShowAsync 必须反向请求 terminal:show'
 )
 
-// ── ⑥ 壳侧反向路由（T-587 于 2026-12-08 13:45 被打回的缺口）──────────────
+// ── ⑤ 壳侧反向路由（T-587 于 2026-12-08 13:45 被打回的缺口）──────────────
 //
-// 上面①②③④⑤ 查了六处，**唯独漏了 `reverse.rs`** —— 于是出现一种最难看的绿：
+// 上面①②③④ 查了前端、worker 与事件名单，**唯独漏了 `reverse.rs`** —— 于是出现一种最难看的绿：
 // 19 条断言全过、门禁开着，功能不通。
 //
 // 链路本来是这样断的：worker 发 `terminal:show` → 壳 `handle_reverse_request`
@@ -162,54 +128,53 @@ check(
 //
 // 所以这里不能只查「文件里出现过 terminal:show」（那样注释里提一句就能骗过去，
 // 而本次修复的注释里恰好就有）。必须钉住两件具体的事：
-//   a) 它在那个 if 的**条件**里（不是注释里）；
+//   a) 它有自己的派发分支（不是注释里提一句）；
 //   b) 它**不参与后端分流** —— 默认后端是 Worker，而 worker 没注册 terminal/show。
+//
+// **2026-12-11 T-628 改写了这条契约**：以前这里钉的是「show 必须调 `sidecar.ensure()`」，
+// 现在反过来 —— 纯 UI 广播不该为了发一个窗口事件先拉起 Node 进程。壳自己 `emit_to_renderer`
+// 发同一个事件名、同一个 payload，渲染端一行不用改。分成两条断言把新契约钉死：
+//   c) 分支自己发事件；
+//   d) 分支里不许再出现 `sidecar.ensure(`（否则 T-628 的坑又回来了）。
 
 const reverse = read('src/tauri/src/reverse.rs')
 
-/** 把 `handle_reverse_request` 的函数体截出来（到文件末尾那段兜底之前）。 */
-function sliceTerminalBranch(source: string): string {
-  const start = source.indexOf('if method == "terminal:start"')
-  assert.notStrictEqual(
-    start,
-    -1,
-    'reverse.rs 里找不到 `if method == "terminal:start"` —— 终端反向分支被重构了？' +
-      'T-587 的 terminal:show 就是挂在这个条件上，条件写法变了必须同步改这里。'
-  )
-  // 截到 `terminal:list` / `terminal:get` 那一组之前 —— 即本分支结束处
-  const rest = source.slice(start)
-  const end = rest.indexOf('// ── 定时任务')
-  return end === -1 ? rest : rest.slice(0, end)
-}
-
-const terminalBranch = sliceTerminalBranch(reverse)
-
-check(
-  terminalBranch.includes('method == "terminal:show"'),
+const showRouteStart = reverse.indexOf('if method == "terminal:show"')
+assert.notStrictEqual(
+  showRouteStart,
+  -1,
   'T-587：【本轮缺陷】reverse.rs 的终端反向分支必须认领 `terminal:show`。' +
     '漏了不是报错而是静默失效：回执一句「壳尚未实现该反向请求」，' +
     'agent 当工具坏了，用户说「我想看看」面板永远不抬头。'
 )
-
-// 关键：不能跟 start/read/stop 一起被后端分流。
-// 终端后端**默认值是 Worker**（terminal.rs:85），而 worker 注册表里没有 terminal/show
-// （TerminalModule.cs:45-60）。跟着分流走就是「壳回成功、面板不抬头」—— 比没接还难查。
-const showRouteStart = terminalBranch.indexOf('if method == "terminal:show"')
+const backendSplitStart = reverse.indexOf('if method == "terminal:start"')
 assert.notStrictEqual(
-  showRouteStart,
+  backendSplitStart,
   -1,
-  'T-587：terminal:show 需要在 spawn 内有自己的派发分支（不走后端分流），当前找不到'
-)
-const showRoute = terminalBranch.slice(showRouteStart, showRouteStart + 900)
-check(
-  /sidecar\.ensure\(/.test(showRoute),
-  'T-587：terminal:show 必须交给 sidecar —— 广播 `terminal:show` 事件由 TS 侧 ' +
-    '`safeSendMessagePackToAllWindows` 发出，worker 根本发不出窗口事件'
+  'reverse.rs 里找不到 `if method == "terminal:start"` —— 终端反向分支被重构了？'
 )
 check(
-  !/Backend::Worker/.test(showRoute.split('return;')[0] ?? ''),
-  'T-587：terminal:show 在 sidecar 派发前不许先判 Backend::Worker —— ' +
-    '默认后端就是 Worker，一跳进去就会打到未注册的 terminal/show'
+  showRouteStart < backendSplitStart,
+  'T-628：`terminal:show` 必须排在 `terminal:start/read/stop` 的后端分流**前面** —— ' +
+    '默认后端是 Worker 而 worker 没注册 terminal/show，排到后面就是「壳回成功、面板不抬头」'
+)
+
+// 只切 show 分支那一段，切到后端分流那行为止 —— 固定字符窗口会跨进 start 分支，把它的
+// `sidecar.ensure()` 算到自己头上，然后报一个假红。
+const showRoute = reverse.slice(showRouteStart, backendSplitStart)
+check(
+  showRoute.includes('emit_to_renderer('),
+  'T-628：terminal:show 分支要自己 `events::emit_to_renderer` —— 壳直发窗口事件，' +
+    '渲染端 `terminal-store.ts` 一行都不用改'
+)
+check(
+  !showRoute.includes('sidecar.ensure('),
+  'T-628：terminal:show 分支里不许再出现 `sidecar.ensure(` —— 纯 UI 广播不该拉起 sidecar'
+)
+check(
+  !/Backend::Worker/.test(showRoute),
+  'T-587：terminal:show 不许先判 Backend::Worker —— 默认后端就是 Worker，' +
+    '一跳进去就会打到未注册的 terminal/show'
 )
 
 console.log(`terminal panel hidden checks passed: ${checks}`)

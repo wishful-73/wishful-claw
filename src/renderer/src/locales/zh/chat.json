@@ -151,7 +151,11 @@
       "runningTool": "运行 {{tool}}",
       "awaitingApproval": "等待批准：{{tool}}",
       "retrying": "重试中 {{attempt}}",
-      "runningSubAgents": "{{count}} 个 SubAgent 运行中",
+      "runningSubAgents_one": "{{count}} 个子会话",
+      "runningSubAgents_other": "{{count}} 个子会话",
+      "subAgentChipRunning": "运行中 {{count}}",
+      "subAgentChipQueued": "排队 {{count}}",
+      "openSubAgentsPanel": "{{count}} 个子会话，打开子 Agent 列表",
       "elapsed": "耗时 {{duration}}"
     },
     "sendTooltip": "发送 (Enter)",
@@ -643,8 +647,6 @@
       "EnterPlanMode": "进入计划模式",
       "SubmitPlanReview": "提交计划待确认",
       "UpdatePlanStep": "更新计划步骤",
-      "Shell": "Shell 命令",
-      "PowerShell": "PowerShell 命令",
       "WebFetch": "读取网页",
       "WebSearch": "搜索网页",
       "BrowserNavigate": "打开网址",
@@ -682,8 +684,6 @@
       "CronUpdate": "修改定时任务",
       "CronDelete": "删除定时任务",
       "CronList": "定时任务列表",
-      "CronAdd": "新建定时任务（旧名）",
-      "CronRemove": "删除定时任务（旧名）",
       "abort_goal": "中止目标",
       "pause_goal": "暂停目标",
       "resume_goal": "恢复目标",
@@ -742,7 +742,6 @@
       "WeixinSendFile": "微信发送文件",
       "WeixinSendImage": "微信发送图片",
       "ExitPlanMode": "退出计划模式",
-      "Monitor": "监控进程",
       "SshListConnections": "SSH 连接列表",
       "list_installed_skills": "已安装技能",
       "Terminal": "终端命令"
@@ -1247,10 +1246,6 @@
     "addActions": "添加操作",
     "addToChat": "添加到对话",
     "attachMedia": "添加照片和文件",
-    "commandsLabel": "命令",
-    "availableCommands": "可用命令",
-    "loadingCommands": "正在加载命令...",
-    "noCommands": "未找到命令",
     "skillsLabel": "技能",
     "availableSkills": "可用技能",
     "loadingSkills": "加载技能中...",
@@ -1295,6 +1290,7 @@
     "edit": "编辑",
     "skillLabel": "技能",
     "quotedLabel": "引导",
+    "insertedPending": "已插入 · 等当前步骤结束生效",
     "imageCopied": "图片已复制",
     "copyImageFailed": "复制图片失败",
     "imageAttachment": "图片附件",
@@ -1685,6 +1681,15 @@
     "title": "切换人格",
     "none": "无人格",
     "empty": "暂无可用人格"
+  },
+  "terminalWake": {
+    "title": "终端任务结束",
+    "reasonExited": "已退出",
+    "reasonIdle": "已静默",
+    "reasonStopped": "已停止",
+    "reasonClosed": "已关闭",
+    "exitCode": "退出码 {{code}}",
+    "noOutput": "暂无输出"
   },
   "Glob": "Glob"
 }

@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using WishfulClaw.Agent.Tools.AgentChanges;
 using WishfulClaw.Core.Protocol;
+using static WishfulClaw.Agent.Tools.ToolHelpers;
 
 namespace WishfulClaw.Agent.Tools.FileTools;
 
@@ -228,10 +229,5 @@ public sealed partial class FileEditTool
     {
         var index = text.IndexOf(search, StringComparison.Ordinal);
         return index < 0 ? text : text.Remove(index, search.Length).Insert(index, replace);
-    }
-
-    private static string EscapeJson(string s)
-    {
-        return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
     }
 }

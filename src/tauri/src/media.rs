@@ -244,7 +244,8 @@ pub fn serve(uri: &str, origin: Option<&str>) -> Response<Vec<u8>> {
 /// ## 为什么需要
 ///
 /// Tauri 下这个地址是 `http://oc-media.localhost/...`（wry 的 workaround），
-/// 与页面 (`http://127.0.0.1:5273` / `http://tauri.localhost`) **不同源**。
+/// 与页面**不同源**：T-655 起页面 origin 是 `http://wishful.localhost`（两模式同源），
+/// 历史 origin 为 dev `http://127.0.0.1:5273` / 正式包 `http://tauri.localhost`。
 /// `<img src>` 不受同源策略约束所以能显示，但 `fetch` 拿字节（复制/下载/转 base64）
 /// 会因为读不到响应而被判 `TypeError: Failed to fetch` —— 实测确认过：
 /// 同一张图 `<img>` 成功、`fetch` 失败、`mode:'no-cors'` 只拿到 opaque。
@@ -253,7 +254,8 @@ pub fn serve(uri: &str, origin: Option<&str>) -> Response<Vec<u8>> {
 ///
 /// 回 `*` 等于允许**任何**页面（包括内置浏览器里打开的第三方站点）读取本机任意
 /// 媒体文件 —— 只要它猜到路径。白名单只挡扩展名，挡不住路径枚举。
-/// 所以只对自家 origin 放行：dev 的本地回环（任意端口）与打包后的 `tauri.localhost`。
+/// 所以只对自家 origin 放行：dev 的本地回环（任意端口）、打包后的 `tauri.localhost`
+/// 与 T-655 的 `wishful.localhost`。
 fn cors_allow_origin(origin: Option<&str>) -> Option<String> {
     let origin = origin?;
     let trusted = [
@@ -262,6 +264,8 @@ fn cors_allow_origin(origin: Option<&str>) -> Option<String> {
         "http://tauri.localhost",
         "https://tauri.localhost",
         "tauri://localhost",
+        // T-655：主/其它窗口统一走 `wishful://`（Windows 浏览器侧 origin）。
+        "http://wishful.localhost",
     ]
     .iter()
     .any(|prefix| {
@@ -386,7 +390,8 @@ mod tests {
         out
     }
 
-    /// 自家 origin 要放行：dev 的本地回环（任意端口）与打包后的 tauri.localhost。
+    /// 自家 origin 要放行：dev 的本地回环（任意端口）、打包后的 tauri.localhost，
+    /// 以及 T-655 起两模式共用的 `http://wishful.localhost`。
     ///
     /// 缺了这些，`fetch` 拿字节这条路（复制/下载/转 base64）会全部
     /// `TypeError: Failed to fetch` —— 实测过，同一张图 `<img>` 成功、`fetch` 失败。
@@ -408,6 +413,11 @@ mod tests {
             cors_allow_origin(Some("tauri://localhost")).as_deref(),
             Some("tauri://localhost")
         );
+        // T-655：wishful 协议页面（无端口）。
+        assert_eq!(
+            cors_allow_origin(Some("http://wishful.localhost")).as_deref(),
+            Some("http://wishful.localhost")
+        );
     }
 
     /// **这条是安全判据，不能放松。**
@@ -422,6 +432,9 @@ mod tests {
             "http://127.0.0.1.evil.com",
             "http://localhost.evil.com",
             "https://tauri.localhost.evil.com",
+            // T-655：wishful 仿冒域（后缀不是端口，必须拒）。
+            "http://wishful.localhost.evil.com",
+            "https://wishful.localhost.evil.com",
             // 没带 Origin（`<img>` 请求）：不需要 CORS，也就不该回
             "",
         ] {

@@ -1,6 +1,6 @@
 [package]
 name = "wishful-claw"
-version = "2.1.2"
+version = "2.14.0"
 edition = "2021"
 description = "Wishful Claw (experiment) Tauri 2 shell — 真实应用（非样张）"
 
@@ -11,7 +11,7 @@ tauri-build = { version = "2", features = [] }
 # 生产构建的开关，不是可选项 —— 缺了它 `tauri::is_dev()` 恒为 true，
 # release 二进制照样去连 `tauri.conf.json` 的 `devUrl`（127.0.0.1:5173），
 # 而且 `app.rs` 里 `#[cfg(dev)]` 分支不会把前端资产编进 exe。
-# 症状：不开 dev server 就白屏，开了 dev server 才能用；且测出来的内存是
+# 症状（T-655 前）：不开 dev server 就白屏，开了 dev server 才能用；且测出来的内存是
 # dev server 的代码量，不是真实产物。
 # 官方脚手架由 `tauri build` 自动传 `--features custom-protocol`，本仓是直接
 # 调 `cargo build`，所以必须在这里显式声明。
@@ -25,6 +25,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rmpv = "1"
 base64 = "0.22"
+# T-655：`wishful://` 协议路径归一用的 percent-decode（与 tauri `get_asset` 同口径；
+# `Cargo.lock` 已有 2.3.2 传递依赖，离线可编）。
+percent-encoding = "2"
 # 文件监听（fs:watch-dir / fs:watch-file）：对应 Electron 的 fs.watch + chokidar
 notify = "6"
 # T-192：定时任务调度器。`cron` 只负责「5 段表达式 → 下次触发时刻」，
@@ -75,6 +78,11 @@ windows = { version = "0.62", features = [
     # 快捷方式的图标由 shell 自己叠了个箭头小角标，只有拿到目标本身去取图标
     # 才能与旧实现一致。缺这个 feature `CoCreateInstance` 整条不编译。
     "Win32_System_Com",
+    # T-701：资源管理器定位改用 Shell API `SHOpenFolderAndSelectItems` +
+    # `SHParseDisplayName`。它们在 windows crate 里被
+    # `#[cfg(feature = "Win32_UI_Shell_Common")]` 门控（`ITEMIDLIST` 也在这个模块），
+    # 缺它整条函数不编译；该 feature 仅依赖 `Win32_UI_Shell`，不多拉依赖。
+    "Win32_UI_Shell_Common",
 ] }
 # 内存观测：只用来读进程工作集与父子关系，不拉 disk/network/gpu 那些用不到的特性
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

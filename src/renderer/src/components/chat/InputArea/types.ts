@@ -5,7 +5,6 @@ import type { AIModelConfig, MessageRequestModelMeta, RequestTiming, TokenUsage,
 import type { ManualCompressionResult, PendingSessionMessageItem, SendMessageOptions } from '@renderer/hooks/use-chat-actions'
 import type { AppPluginId } from '@renderer/lib/app-plugin/types'
 import type { AppMode } from '@renderer/stores/ui-store'
-import type { CommandCatalogItem } from '@renderer/lib/commands/command-loader'
 import type { DshTriggerCandidateRow } from '@renderer/lib/plugins/dsh-trigger-candidates'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 
@@ -25,7 +24,7 @@ export interface SlashSuggestionItem {
   name: string
   label?: string
   summary: string
-  kind: 'command' | 'skill' | 'plugin' | 'trigger'
+  kind: 'skill' | 'plugin' | 'trigger'
   pluginId?: AppPluginId
   /** `kind === 'trigger'`：这条候选是哪个插件的源给的（源自己起的名字）。 */
   sourceName?: string
@@ -58,7 +57,6 @@ export const MIN_MESSAGE_LIST_HEIGHT = 120
 export const EDITOR_MIN_HEIGHT = 60
 export const FALLBACK_MAX_VIEWPORT_RATIO = 0.6
 export const MAX_SLASH_COMMAND_RESULTS = 8
-export const BUILTIN_SLASH_COMMANDS: CommandCatalogItem[] = []
 
 export type ContextCompressionStatus = 'idle' | 'compressing' | ManualCompressionResult
 

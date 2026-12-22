@@ -115,7 +115,7 @@ public static partial class GoalOrchestrator
                 "custom",
                 "You are a health-check probe. Reply with exactly: ok");
             var toolCallId = $"goal-429-probe-{Guid.NewGuid():N}";
-            var result = await SubAgentExecutor.ExecuteAsync(
+            var result = await SubAgentExecutor.ExecuteInlineAsync(
                 input, parameters, parentState, context, toolCallId);
             return !IsRateLimitText(result.Content?.Trim());
         }

@@ -149,14 +149,6 @@ public static class ChannelConfigStore
         return ToResponse(Mutation(true, null));
     }
 
-    internal static void ReplacePluginsFromSync(JsonArray plugins)
-    {
-        lock (Sync)
-        {
-            WritePlugins(plugins);
-        }
-    }
-
     private static JsonArray ReadPlugins()
     {
         var filePath = GetConfigPath();

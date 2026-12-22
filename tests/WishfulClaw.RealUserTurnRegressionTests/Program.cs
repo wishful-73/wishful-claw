@@ -83,10 +83,40 @@ internal static class Program
                 InsertMessage(db, "cards-only-b1", "session-cards-only", "system",
                     string.Empty, "{\"compactBoundary\":{\"boundaryId\":\"only1\"}}", clock);
 
+                // T-660：后台子 agent 回执也是 role='user'，但不该算一轮。
+                InsertMessage(db, "wake-u1", "session-background-wake", "user",
+                    "只算这一条用户消息", null, clock);
+                clock += 1000;
+                InsertMessage(db, "wake-a1", "session-background-wake", "assistant",
+                    "好的", null, clock);
+                clock += 1000;
+                InsertMessage(db, "wake-b1", "session-background-wake", "user",
+                    "[Background sub-agent research]:\n子 agent 报告", null, clock);
+                clock += 1000;
+                InsertMessage(db, "wake-b2", "session-background-wake", "user",
+                    "[Background sub-agent review]:\n另一份报告", null, clock);
+                clock += 1000;
+
+                // T-681：执行中「立即插入」的回显带 meta.insertedIntoRun，属于宿主 assistant 所在轮。
+                InsertMessage(db, "ins-u1", "session-inserted-run", "user",
+                    "这一轮的唯一用户消息", null, clock);
+                clock += 1000;
+                InsertMessage(db, "ins-a1", "session-inserted-run", "assistant",
+                    "执行过程", null, clock);
+                clock += 1000;
+                InsertMessage(db, "ins-u2", "session-inserted-run", "user",
+                    "立即插入的消息",
+                    "{\"insertedIntoRun\":{\"assistantMessageId\":\"ins-a1\",\"afterContentBlockCount\":1}}", clock);
+                clock += 1000;
+                InsertMessage(db, "ins-a2", "session-inserted-run", "assistant",
+                    "继续执行", null, clock);
+
                 RunTotalTurnsSuite(db, mainSession, turns);
                 RunWindowSuite(db, mainSession, turns);
                 RunPagingSuite(db, mainSession);
                 RunCardsOnlySuite(db);
+                RunBackgroundWakeSuite(db);
+                RunInsertedRunSuite(db);
 
                 Console.WriteLine($"real-user-turn (worker): {_passed} passed");
                 return 0;
@@ -152,6 +182,33 @@ internal static class Program
         AssertEqual(1, olderRealUsers.Count, "更早只剩第 1 轮真实用户消息");
         AssertEqual("第 1 轮用户消息", olderRealUsers[0].Content, "第二页取到的是最早那轮");
         Assert(!older.HasMore, "已经到顶，hasMore 必须为 false（不能因残留卡片虚报）");
+    }
+
+    /// <summary>T-660：后台子 agent 唤醒回执不参与轮次计数。</summary>
+    private static void RunBackgroundWakeSuite(DbService db)
+    {
+        const string sessionId = "session-background-wake";
+        var result = ListByTurns(sessionId, turns: 5, beforeCreatedAt: null);
+        Assert(result.Success, $"background-wake ListByTurns succeeds: {result.Error}");
+        AssertEqual(1, result.TotalTurns,
+            "totalTurns 只数真实用户消息（后台子 agent 回执不计入）");
+        var rawUserRoles = db.QueryScalar<int>(
+            "SELECT COUNT(*) FROM messages WHERE session_id = @sid AND role = 'user'",
+            new SqliteParameter("@sid", sessionId));
+        AssertEqual(3, rawUserRoles,
+            "前提：库里 role='user' 的行数确实多于真实轮次（回执的 role 也是 user）");
+    }
+
+    /// <summary>T-681：执行中插入回显不占轮次，窗口起点落在宿主轮上，回显与宿主过程都仍在窗口里。</summary>
+    private static void RunInsertedRunSuite(DbService db)
+    {
+        var result = ListByTurns("session-inserted-run", turns: 1, beforeCreatedAt: null);
+        Assert(result.Success, $"inserted-run ListByTurns succeeds: {result.Error}");
+        AssertEqual(1, result.TotalTurns, "执行中插入回显不额外占一轮");
+        Assert(result.Messages.Any(m => m.Id == "ins-u1"), "窗口起点落在宿主轮真实用户消息上");
+        Assert(result.Messages.Any(m => m.Id == "ins-a1"), "宿主 assistant 过程不能被插入回显挤出窗口");
+        Assert(result.Messages.Any(m => m.Id == "ins-u2"), "插入回显本身仍随窗口返回");
+        Assert(!result.HasMore, "前面没有更早真实轮");
     }
 
     /// <summary>只有压缩卡的会话：不炸、不返回假轮次。</summary>

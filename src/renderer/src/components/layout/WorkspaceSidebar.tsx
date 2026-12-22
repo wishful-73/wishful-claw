@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { MessageSquare, Settings, Plus, Puzzle, ChevronRight, CalendarDays, ArrowDownAZ, ListFilter, SquareKanban, Plug, Clock3, Globe, RotateCw } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel } from '@renderer/components/ui/dropdown-menu'
-import { useUIStore } from '@renderer/stores/ui-store'
+import { useUIStore, type SettingsTab } from '@renderer/stores/ui-store'
 import { useChatStore, type Session } from '@renderer/stores/chat-store'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { cn } from '@renderer/lib/utils'
@@ -24,6 +24,7 @@ import { buildSidebarSessionsSignature } from './sidebar-sessions-signature'
 import { ResizeHandle, renderNavItem, renderSplitNavItem, NavButtonItem } from './workspace-sidebar-nav'
 import { SidebarPluginItems } from './sidebar-plugin-items'
 import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
+import { useDirectoryFlowOwner } from '@renderer/lib/slots/directory-flow-owner'
 import { crashedSeats } from '@renderer/lib/slots/dsh-slot-names'
 import { isOfficialMarketId } from '@renderer/lib/extensions/official-market'
 import { PluginCenterDialog } from '@renderer/components/extension-center/plugin-center-dialog'
@@ -75,11 +76,46 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   // across collapsed/expanded renders (React error #300 otherwise).
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const extensionsHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // T-633：记录本次展开的来源。hover 展开不该抢焦点 —— 菜单一聚焦，非模态的插件面板
+  // 弹窗会收到 focusOutside 而自行关闭；点击展开则必须维持原本的聚焦行为。
+  const extensionsOpenSource = useRef<'hover' | 'pointer' | null>(null)
   // T-464：市场插件自己会往 `sidebar.item` 注册「插件市场」（还配套 `layout.main` 的
   // `dsh-market` 面板）。它真画出来时，内置的「DSH市场」就是同一个市场的第二扇门。
   // 判据用**运行时座位**而不是清单：插件崩了、没起到、或没装，这一行就是 false，
   // 内置入口自己回来 —— 一键安装引导与兜底都还在。
   const sidebarSlotItems = useSlotEntries('sidebar.item')
+  // T-626-6：dsh 的 `sidebar.workspaces.header.action`（工作区标题栏动作，list 座）。
+  // 空座不渲染（`null`），没插件时项目区标题栏与以前一字不差。
+  const headerActionEntries = useSlotEntries('sidebar.workspaces.header.action')
+  // T-626-56：dsh 的 `sidebar.brand.mark`（侧栏品牌标，single 座）。空座不渲染，不造内置 logo。
+  const brandMarkEntries = useSlotEntries('sidebar.brand.mark')
+  // T-626-57：dsh 的 `sidebar.brand.name`（侧栏品牌名，single 座）。空座回落内置显示名。
+  const brandNameEntries = useSlotEntries('sidebar.brand.name')
+  // T-626-61：dsh 的 `sidebar.settings`（侧栏设置入口，single 座）。空座回落内置设置按钮。
+  const settingsEntries = useSlotEntries('sidebar.settings')
+  // T-626-87：dsh 的 `settings.trigger`（侧栏底部设置触发行的图标与标签，single 座）。
+  // 空座回落内置图标 + 文案；设置按钮本身（点击打开设置）不动。
+  const settingsTriggerEntries = useSlotEntries('settings.trigger')
+  // T-688：dsh 的 `settings.section`（插件设置页条目）追加到侧栏「扩展」下拉菜单。
+  // Hook 必须在 `leftSidebarOpen` 提前返回之前。
+  const pluginSettingsEntries = useSlotEntries('settings.section')
+  // T-626-93：dsh 的 `settings.notice`（设置启动行上方内容，single 座）。
+  // 空座不渲染；owner props.openSettings 透传到壳的设置页打开入口。
+  const settingsNoticeEntries = useSlotEntries('settings.notice')
+  const openSettingsFromNotice = React.useCallback((sectionId?: string): void => {
+    useUIStore.getState().openSettings((sectionId ?? 'provider') as SettingsTab)
+  }, [])
+  // T-626-70：dsh 的 `sidebar.session.action`（新会话行·内层内容 HOC 层，hoc 座）。
+  // 空座直接渲染原新会话行（界面一字不变）；有条目时由占位者包住 children。
+  const sessionActionEntries = useSlotEntries('sidebar.session.action')
+  // T-626-62：dsh 的 `sidebar.workspaces`（工作区/会话浏览区，single 座）。
+  // Hook 必须在 `leftSidebarOpen` 提前返回之前；空座回落内置浏览区。
+  const workspacesEntries = useSlotEntries('sidebar.workspaces')
+  // T-626-84：dsh 的 `sidebar.workspaces.directoryFlow`（目录拾取流程 · 侧栏工作区，single 座）。
+  // Hook 必须在 `leftSidebarOpen` 提前返回之前；空座回落内置 `WorkingFolderSelectorDialog`。
+  const directoryFlowEntries = useSlotEntries('sidebar.workspaces.directoryFlow')
+  const setLeftSidebarOpen = useUIStore((s) => s.setLeftSidebarOpen)
+  const expandSidebar = useCallback(() => setLeftSidebarOpen(true), [setLeftSidebarOpen])
   const marketOwnsSidebarEntry = sidebarSlotItems.some(
     (entry) =>
       (isOfficialMarketId(entry.pluginId) || isOfficialMarketId(entry.pluginName)) &&
@@ -91,8 +127,10 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       clearTimeout(extensionsHoverTimer.current)
       extensionsHoverTimer.current = null
     }
+    // 菜单已展开时，鼠标从 content 移回来也会走到这里；别覆盖点击留下的 'pointer'。
+    if (!extensionsOpen) extensionsOpenSource.current = 'hover'
     setExtensionsOpen(true)
-  }, [])
+  }, [extensionsOpen])
 
   const closeExtensions = useCallback(() => {
     if (extensionsHoverTimer.current) {
@@ -103,6 +141,12 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       extensionsHoverTimer.current = null
     }, 150)
   }, [])
+
+  // T-633：关闭后清掉来源标记。hover 计时器与菜单项选中都直接 setExtensionsOpen(false)、
+  // 绕过 onOpenChange；不清的话残留的 'hover' 会让下一次键盘展开误跳过聚焦。
+  useEffect(() => {
+    if (!extensionsOpen) extensionsOpenSource.current = null
+  }, [extensionsOpen])
 
   const openTasksPage = useUIStore((s) => s.openTasksPage)
   const openTaskBoardPage = useUIStore((s) => s.openTaskBoardPage)
@@ -227,15 +271,36 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
   }, [reloadProjects, t])
 
   const handleCreateProjectWithDirectory = useCallback(
-    async (folderPath: string, connectionId: string | null, projectName?: string) => {
-      const name = projectName?.trim() || folderPath.split(/[\\/]/).pop() || 'New Project'
-      const projectId = await createProject({ name, workingFolder: folderPath, sshConnectionId: connectionId ?? undefined })
-      useChatStore.getState().setActiveProjectHome(projectId)
-      useUIStore.getState().navigateToProject(projectId)
-      toast.success(t('sidebar.projectCreated', { defaultValue: 'Project created' }))
-      setCreateProjectDialogOpen(false)
+    async (folderPath: string, connectionId: string | null, projectName?: string): Promise<boolean> => {
+      try {
+        const name = projectName?.trim() || folderPath.split(/[\\/]/).pop() || 'New Project'
+        const projectId = await createProject({ name, workingFolder: folderPath, sshConnectionId: connectionId ?? undefined })
+        useChatStore.getState().setActiveProjectHome(projectId)
+        useUIStore.getState().navigateToProject(projectId)
+        toast.success(t('sidebar.projectCreated', { defaultValue: 'Project created' }))
+        setCreateProjectDialogOpen(false)
+        return true
+      } catch (err) {
+        toast.error(t('sidebar.projectCreateFailed', { defaultValue: 'Project creation failed' }))
+        console.error('[sidebar] create project failed', err)
+        return false
+      }
     },
     [createProject, t]
+  )
+
+  // T-626-6：owner props `addWorkspace(path)` —— 用稳定引用，减少插件 effect 重跑。
+  // `busy` 目前恒 false（没有目录流状态；等有目录流再换真值）。
+  const addWorkspaceFromSlot = useCallback(
+    (path: string) => handleCreateProjectWithDirectory(path, null),
+    [handleCreateProjectWithDirectory]
+  )
+
+  // T-626-84：目录拾取流程 owner 会话（`open` = 内置弹窗开关，`onPicked` 走同一个建项目接纳）。
+  const directoryFlow = useDirectoryFlowOwner(
+    createProjectDialogOpen,
+    setCreateProjectDialogOpen,
+    addWorkspaceFromSlot
   )
 
   // ─── Nav items (top buttons) ───
@@ -334,6 +399,23 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
       icon: item.icon,
       label: item.label,
       onClick: item.onClick
+    })),
+    // T-688 + T-696：插件声明的设置页（dsh `settings.section`），点击打开设置页并定位到 `slot:<entry.id>`。
+    // 图标与 SettingsPage 一致：按注册 id（entry.panelId）精确取一条，无匹配回落设置齿轮（与上游 dsh 一致）。
+    ...pluginSettingsEntries.map((entry) => ({
+      id: `slot:${entry.id}`,
+      icon: (
+        <SlotOutlet
+          name="settings.section.icon"
+          onlyId={entry.panelId}
+          props={{ size: 16 }}
+          fallback={<Settings className="size-4" />}
+        />
+      ),
+      label: entry.title ?? entry.pluginName ?? entry.pluginId,
+      onClick: () => {
+        useUIStore.getState().openSettings(`slot:${entry.id}`)
+      }
     }))
   ]
 
@@ -357,16 +439,33 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
     >
       {/* Title bar area */}
       <div className="flex h-10 shrink-0 items-center gap-2 px-2">
-        <div className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/90">
-          {isDevelopment ? WISHFUL_CLAW_DEV_DISPLAY_NAME : WISHFUL_CLAW_DISPLAY_NAME}
-        </div>
+        {/* T-626-56：侧栏品牌标（single 座）。空座不渲染，不造内置 logo。 */}
+        {brandMarkEntries.length > 0 && (
+          <SlotOutlet name="sidebar.brand.mark" props={{ size: 24 }} />
+        )}
+        {/* T-626-57：侧栏品牌名（single 座，取代语义）—— 有条目时替换原品牌名 div，无条目回落内置文本。 */}
+        {brandNameEntries.length > 0 ? (
+          <SlotOutlet name="sidebar.brand.name" props={{}} />
+        ) : (
+          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/90">
+            {isDevelopment ? WISHFUL_CLAW_DEV_DISPLAY_NAME : WISHFUL_CLAW_DISPLAY_NAME}
+          </div>
+        )}
       </div>
 
       {/* Nav items + search + extensions */}
       <div className="space-y-1 px-2 py-1.5">
         {navItems.map((item) =>
           item.key === 'new-chat' ? (
-            <React.Fragment key={item.key}>{renderSplitNavItem(item, freeChatNavItem)}</React.Fragment>
+            <React.Fragment key={item.key}>
+              {sessionActionEntries.length > 0 ? (
+                <SlotOutlet name="sidebar.session.action" props={{ wide: true }}>
+                  {renderSplitNavItem(item, freeChatNavItem)}
+                </SlotOutlet>
+              ) : (
+                renderSplitNavItem(item, freeChatNavItem)
+              )}
+            </React.Fragment>
           ) : (
             renderNavItem(item)
           )
@@ -376,13 +475,24 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
         <SidebarPluginItems />
 
         {/* Extensions dropdown (collapsible, hover-to-open) */}
-        <DropdownMenu modal={false} open={extensionsOpen} onOpenChange={setExtensionsOpen}>
+        <DropdownMenu
+          modal={false}
+          open={extensionsOpen}
+          onOpenChange={(open) => {
+            setExtensionsOpen(open)
+            if (!open) extensionsOpenSource.current = null
+          }}
+        >
           {/* Wrapper extends past the sidebar edge to bridge the hover gap
               between trigger and content — prevents close/reopen flicker */}
           <div className="-mr-1.5 pr-1.5" onMouseEnter={openExtensions} onMouseLeave={closeExtensions}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
+                // T-633：点击优先 —— 指针按下即钉为 'pointer'，点击展开保持原有聚焦行为。
+                onPointerDown={() => {
+                  extensionsOpenSource.current = 'pointer'
+                }}
                 className={cn(
                   'flex h-8 w-full items-center gap-2 px-2 text-[13px] font-medium transition-colors rounded-md',
                   extensionsOpen
@@ -405,6 +515,15 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
             onMouseLeave={closeExtensions}
             onPointerDownOutside={(e) => e.preventDefault()}
             onInteractOutside={(e) => e.preventDefault()}
+            // T-633：hover 展开不抢焦点。菜单一聚焦，非模态的插件市场弹窗会收到
+            // focusOutside 而自行关闭（modal={false} 下的 T-494 行为）。
+            // radix 把 onOpenAutoFocus 当内部 prop 从公开类型里 Omit 了（运行时仍支持），
+            // 用展开绕过多余属性检查；共用包装件不在本次改动范围内。
+            {...{
+              onOpenAutoFocus: (event: Event) => {
+                if (extensionsOpenSource.current === 'hover') event.preventDefault()
+              }
+            }}
           >
             {allExtensionItems.map((ext) => (
               <DropdownMenuItem
@@ -487,18 +606,33 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
               <button
                 onClick={(event) => { event.stopPropagation(); handleNewProject() }}
                 className="flex size-5 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-accent hover:text-foreground"
-                title={t('sidebar.newProject', { defaultValue: 'New Project' })}
               >
                 <Plus className="size-3.5" />
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom">{t('sidebar.newProject', { defaultValue: 'New Project' })}</TooltipContent>
           </Tooltip>
+          {/* T-626-6：dsh 的 `sidebar.workspaces.header.action` —— `+` 之后的一排动作按钮。
+              外面包 `stopPropagation`（`contents` 不破坏 flex 排布），防止点插件按钮时把项目列表收起。
+              空座不渲染，没插件时这一排无变化。 */}
+          {headerActionEntries.length > 0 && (
+            <span onClick={(event) => event.stopPropagation()} className="contents">
+              <SlotOutlet
+                name="sidebar.workspaces.header.action"
+                props={{ busy: false, addWorkspace: addWorkspaceFromSlot }}
+              />
+            </span>
+          )}
         </div>
       </div>
 
       {/* Session list */}
       <div className="flex-1 overflow-y-auto px-1.5 pb-2">
+        {workspacesEntries.length > 0 ? (
+          // T-626-62：插件胜者只替换浏览区（侧栏导航 / 面板入口 / 调宽 / 底部在壳外保留）。
+          <SlotOutlet name="sidebar.workspaces" props={{ wide: true, expandSidebar }} />
+        ) : (
+          <>
         {/* Projects（T-620：整区收起时这一段不渲染，不留空白占位） */}
         {projectsExpanded && sortedProjects.map((project) => (
           <ProjectItem
@@ -573,35 +707,64 @@ export function WorkspaceSidebar(): React.JSX.Element | null {
             </p>
           </div>
         )}
+          </>
+        )}
       </div>
+
+      {/* T-626-93：dsh 的 `settings.notice`（设置启动行上方内容，single 座）。空座不渲染。 */}
+      {settingsNoticeEntries.length > 0 && (
+        <div className="px-2 pt-1.5">
+          <SlotOutlet
+            name="settings.notice"
+            props={{ openSettings: openSettingsFromNotice }}
+          />
+        </div>
+      )}
 
       {/* Bottom: Settings + version */}
       <div className="border-t px-2 py-1.5">
         {/* T-393 刀 3：dsh 的 `sidebar.footer.action` 就落在这里（空座渲染 null，不留位移）。
             `wide` 是官方 ui-sidebar 递给这个座位的上下文：宽行还是窄轨道 —— 我们是宽行。 */}
         <SlotOutlet name="sidebar.footer" props={{ wide: true }} />
-        <button
-          onClick={() => useUIStore.getState().openSettings('provider')}
-          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Settings className="size-3.5" />
-          {t('navRail.settings', { defaultValue: 'Settings' })}
-          <span className="ml-auto text-[9px] text-muted-foreground/40 select-none">{APP_VERSION_LABEL}</span>
-        </button>
+        {/* T-626-61：侧栏设置入口（single 座，取代语义；取代时 APP_VERSION_LABEL 随按钮一起被替换）。 */}
+        {settingsEntries.length > 0 ? (
+          <SlotOutlet name="sidebar.settings" props={{ wide: true }} />
+        ) : (
+          <button
+            onClick={() => useUIStore.getState().openSettings('provider')}
+            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            {settingsTriggerEntries.length > 0 ? (
+              <SlotOutlet name="settings.trigger" props={{ wide: true }} />
+            ) : (
+              <>
+                <Settings className="size-3.5" />
+                {t('navRail.settings', { defaultValue: 'Settings' })}
+              </>
+            )}
+            <span className="ml-auto text-[9px] text-muted-foreground/40 select-none">{APP_VERSION_LABEL}</span>
+          </button>
+        )}
       </div>
 
       <ResizeHandle />
 
-      <WorkingFolderSelectorDialog
-        open={createProjectDialogOpen}
-        onOpenChange={setCreateProjectDialogOpen}
-        createMode
-        projectName={t('sidebar.newProject', { defaultValue: 'New Project' })}
-        onSelectLocalFolder={(folderPath, projectName) => handleCreateProjectWithDirectory(folderPath, null, projectName)}
-        onSelectSshFolder={(folderPath, connectionId, projectName) =>
-          handleCreateProjectWithDirectory(folderPath, connectionId, projectName)
-        }
-      />
+      {directoryFlowEntries.length > 0 ? (
+        <SlotOutlet name="sidebar.workspaces.directoryFlow" props={directoryFlow} />
+      ) : (
+        <WorkingFolderSelectorDialog
+          open={createProjectDialogOpen}
+          onOpenChange={setCreateProjectDialogOpen}
+          createMode
+          projectName={t('sidebar.newProject', { defaultValue: 'New Project' })}
+          onSelectLocalFolder={(folderPath, projectName) => {
+            void handleCreateProjectWithDirectory(folderPath, null, projectName)
+          }}
+          onSelectSshFolder={(folderPath, connectionId, projectName) => {
+            void handleCreateProjectWithDirectory(folderPath, connectionId, projectName)
+          }}
+        />
+      )}
 
       <PluginCenterDialog open={pluginCenterOpen} onOpenChange={setPluginCenterOpen} />
     </aside>

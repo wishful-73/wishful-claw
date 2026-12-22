@@ -15,14 +15,12 @@ import { cn } from '@renderer/lib/utils'
 import { useSkillsStore } from '@renderer/stores/skills-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
 import { resolveConfiguredActiveMcpIds, useMcpStore } from '@renderer/stores/mcp-store'
-import { listCommands, type CommandCatalogItem } from '@renderer/lib/commands/command-loader'
 import { resolvePluginsForProject, useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { APP_PLUGIN_DESCRIPTORS, type AppPluginId } from '@renderer/lib/app-plugin/types'
 import {
   resolveEffectiveActiveExtensionIds,
   useExtensionStore
 } from '@renderer/stores/extension-store'
-import { CommandsSubmenu } from './skills-menu/commands-submenu'
 import { SkillsSubmenu } from './skills-menu/skills-submenu'
 import { ChannelsSubmenu } from './skills-menu/channels-submenu'
 import { PluginsSubmenu } from './skills-menu/plugins-submenu'
@@ -33,7 +31,6 @@ import type { SkillItem, SkillsMenuProps } from './skills-menu/types'
 
 export function SkillsMenu({
   onSelectSkill,
-  onSelectCommand,
   onSelectPlugin,
   onAttachMedia,
   disabled = false,
@@ -71,7 +68,6 @@ export function SkillsMenu({
       {open && (
         <SkillsMenuContent
           onSelectSkill={onSelectSkill}
-          onSelectCommand={onSelectCommand}
           onSelectPlugin={onSelectPlugin}
           onAttachMedia={onAttachMedia}
           projectId={projectId}
@@ -93,7 +89,6 @@ export function SkillsMenu({
 
 function SkillsMenuContent({
   onSelectSkill,
-  onSelectCommand,
   onSelectPlugin,
   onAttachMedia,
   projectId,
@@ -109,8 +104,6 @@ function SkillsMenuContent({
   setOpen
 }: SkillsMenuProps & { setOpen: (open: boolean) => void }): React.JSX.Element {
   const { t } = useTranslation('chat')
-  const [commands, setCommands] = React.useState<CommandCatalogItem[]>([])
-  const [commandsLoading, setCommandsLoading] = React.useState(false)
   const skills = useSkillsStore((s) => s.skills)
   const loading = useSkillsStore((s) => s.loading)
   const loadSkills = useSkillsStore((s) => s.loadSkills)
@@ -211,24 +204,6 @@ function SkillsMenuContent({
     loadMcpServers()
     refreshAllMcpServers()
     loadExtensions()
-
-    let cancelled = false
-    setCommandsLoading(true)
-    void listCommands()
-      .then((items) => {
-        if (!cancelled) {
-          setCommands(items)
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setCommandsLoading(false)
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
   }, [
     loadSkills,
     loadProviders,
@@ -270,18 +245,6 @@ function SkillsMenuContent({
           onGoalModeChange={onGoalModeChange}
         />
       )}
-
-      <DropdownMenuGroup>
-        <CommandsSubmenu
-          commands={commands}
-          commandsLoading={commandsLoading}
-          menuClassName={menuClassName}
-          onSelectCommand={onSelectCommand}
-          setOpen={setOpen}
-        />
-      </DropdownMenuGroup>
-
-      <DropdownMenuSeparator />
 
       <DropdownMenuGroup>
         <SkillsSubmenu

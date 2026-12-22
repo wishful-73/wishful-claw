@@ -3,6 +3,8 @@
 import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { TFunction } from 'i18next'
 import { getCompactSummaryDisplayText } from '@renderer/lib/agent/context-compression'
+import { isBackgroundWakeMessage } from '@renderer/lib/agent/sub-agents/background-wake-message'
+import { isTerminalTaskWakeMessage } from '@renderer/lib/agent/terminal-wake-message'
 import { expandPastedBlocks } from '@renderer/lib/select-file-tags'
 
 
@@ -88,6 +90,10 @@ export function shouldShowAssistantRailMarker(
   if (source.meta?.compactSummary) return true
   if (source.meta?.compactBoundary) return false
   if (source.meta?.compressionStatus) return false
+  // T-660：后台子 agent 回执的 role 也是 user，但它不是用户发的消息，不进导航条。
+  if (isBackgroundWakeMessage(source)) return false
+  // T-656：终端任务回执同理。
+  if (isTerminalTaskWakeMessage(source)) return false
   // Only show markers for user messages
   if (source.role !== 'user') return false
   return (

@@ -20,6 +20,9 @@ import { createRoot } from 'react-dom/client'
 import { initializeI18n } from '@renderer/locales'
 import { syncThemeFromSettings } from '@renderer/lib/theme-sync'
 import { FreeChatPage } from '@renderer/components/free-chat/FreeChatPage'
+import { installTitleTooltipBridge } from '@renderer/lib/title-tooltip-bridge'
+
+installTitleTooltipBridge()
 
 // 必须在任何 `<webview>` 创建之前。shim 的 `paneHostLabel()` 只认这个键名。
 ;(window as unknown as { __WISHFUL_PANE_HOST_LABEL__?: string }).__WISHFUL_PANE_HOST_LABEL__ =

@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { FileCode, FilePlus2, FileX2, FileEdit, Loader2, CheckCircle2, XCircle } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 import type { AgentRunFileChange } from '@renderer/stores/agent-store'
-import { type FileChangeCardProps, type CompactActionOp, type ResolvedWritePayload, formatCompactCount, snapshotText, snapshotLineTotal, canRenderInlineSnapshot, computeDiff, summarizeDiff, resolveEditPayload, resolveWritePayload } from './FileChangeCard/utils'
+import { type CompactActionOp, type FileChangeCardProps, type ResolvedWritePayload, formatCompactCount, resolveEditPayload, resolveWritePayload } from './FileChangeCard/utils'
+import { canRenderInlineSnapshot, computeDiff, snapshotLineTotal, snapshotText, summarizeDiff } from './file-change-utils'
 
 // ── Types ────────────────────────────────────────────────────────
 

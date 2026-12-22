@@ -454,3 +454,32 @@ export function findSubAgentState(
   const liveState = ensureSessionSubAgentLiveState(state, sessionId)
   return liveState.active[id] ?? liveState.completed[id] ?? null
 }
+
+/**
+ * T-642：某个会话名下还有几个没跑完的子 agent（运行中 + 排队中）。
+ * 口径与输入框右上角 chip 完全一致，否则会出现「左侧在转圈、右边没数字」。
+ * 非 live 会话必须读 `sessionSubAgentLiveCache`：切走的会话活桶会被搬空，
+ * 只读 `activeSubAgents` 会让左侧转圈在切换会话时凭空消失。
+ * 只读不写：本函数要在 zustand selector 里跑，不能带副作用。
+ */
+export function countActiveSubAgentsForSession(
+  state: {
+    liveSessionId: string | null
+    activeSubAgents: Record<string, SubAgentState>
+    sessionSubAgentLiveCache: Record<string, SessionSubAgentLiveState>
+  },
+  sessionId: string | null | undefined
+): number {
+  if (!sessionId) return 0
+  const bucket =
+    sessionId === state.liveSessionId
+      ? state.activeSubAgents
+      : (state.sessionSubAgentLiveCache[sessionId]?.active ?? {})
+  let count = 0
+  for (const subAgent of Object.values(bucket)) {
+    if ((subAgent.isRunning || subAgent.isQueued) && subAgent.sessionId === sessionId) {
+      count += 1
+    }
+  }
+  return count
+}

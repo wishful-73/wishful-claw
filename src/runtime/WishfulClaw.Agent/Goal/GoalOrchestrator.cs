@@ -35,21 +35,6 @@ public static partial class GoalOrchestrator
     }
 
     /// <summary>
-    /// Get the active goal ID for a session, if one exists.
-    /// Linear scan is fine here: ActiveGoals holds only live goals (a handful
-    /// per process); an index would be over-engineering.
-    /// </summary>
-    public static string? GetActiveGoalId(string sessionId)
-    {
-        foreach (var kvp in ActiveGoals)
-        {
-            if (kvp.Value.SessionId == sessionId && kvp.Value.Status == GoalStatusValues.Active)
-                return kvp.Key;
-        }
-        return null;
-    }
-
-    /// <summary>
     /// Get the current context for a running Goal.
     /// </summary>
     public static GoalContext? GetContext(string goalId)

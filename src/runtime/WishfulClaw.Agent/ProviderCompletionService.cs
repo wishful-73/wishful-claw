@@ -19,7 +19,6 @@ namespace WishfulClaw.Agent;
 /// </summary>
 public static class ProviderCompletionService
 {
-    private const int MaxAttempts = 10;
     private static readonly HttpClient HttpClient = WishfulClaw.Infrastructure.Http.WorkerHttpClientFactory.Create(
         timeout: TimeSpan.FromSeconds(180));
 
@@ -56,11 +55,21 @@ public static class ProviderCompletionService
         var headerProvider = ResolveHeaderProvider(parameters, resolved);
         var (url, baseRequest) = BuildRequest(provider, systemPrompt, userMessage, parameters, headerProvider);
 
+        // T-674: auxiliary requests share the main-turn retry settings carried on the
+        // provider payload. requestMaxRetries: missing/<0 → 10, 0 → unlimited, >0 → that
+        // count. requestRetryableStatusCodes: valid list, empty = no status-code retry,
+        // invalid/missing → default 429 + 500..599. Timeout / transport retries are
+        // unaffected by an empty list.
+        var retryableStatusCodes = ProviderRetryPolicy.ResolveRetryableStatusCodes(headerProvider);
+        var maxAttempts = ProviderRetryPolicy.ResolveMaxRetryAttempts(headerProvider);
+        var isUnlimited = maxAttempts == 0;
+        var maxAttemptsLabel = isUnlimited ? "unlimited" : maxAttempts.ToString();
+
         // Exponential backoff: ~1s → ~2s → ~4s … capped at 30s per wait.
         var delayMs = 1000;
         string? lastError = null;
 
-        for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+        for (var attempt = 1; isUnlimited || attempt <= maxAttempts; attempt++)
         {
             using var request = await CloneRequestAsync(baseRequest);
             try
@@ -81,9 +90,10 @@ public static class ProviderCompletionService
                 var statusCode = (int)response.StatusCode;
                 lastError = $"HTTP {statusCode}: {Truncate(body, 300)}";
 
-                // Retry only rate-limit and transient server errors; client
-                // errors (401/403/400…) are deterministic — fail immediately.
-                var retryable = statusCode is 429 or 408 or >= 500;
+                // Retry statuses come from the shared requestRetryableStatusCodes list
+                // (default 429 + 500..599); client errors (401/403/400…) are deterministic
+                // — fail immediately.
+                var retryable = ProviderRetryPolicy.IsRetryableStatus(statusCode, retryableStatusCodes);
                 if (!retryable)
                 {
                     AuxiliaryUsageLog.Record(resolved, usageSource, false, startedAt, lastError, totalAttempts: attempt);
@@ -117,18 +127,18 @@ public static class ProviderCompletionService
                 lastError = $"{ex.GetType().Name}: {ex.Message}";
             }
 
-            if (attempt < MaxAttempts)
+            if (isUnlimited || attempt < maxAttempts)
             {
                 WorkerLog.Warn(
-                    $"provider complete retryable failure attempt={attempt}/{MaxAttempts} " +
+                    $"provider complete retryable failure attempt={attempt}/{maxAttemptsLabel} " +
                     $"url={url} waiting={delayMs}ms error={lastError}");
                 await Task.Delay(delayMs, cancellationToken);
                 delayMs = Math.Min(delayMs * 2, 30_000);
             }
         }
 
-        AuxiliaryUsageLog.Record(resolved, usageSource, false, startedAt, lastError, totalAttempts: MaxAttempts);
-        return Fail($"Failed after {MaxAttempts} attempts. Last error: {lastError}");
+        AuxiliaryUsageLog.Record(resolved, usageSource, false, startedAt, lastError, totalAttempts: maxAttempts);
+        return Fail($"Failed after {maxAttempts} attempts. Last error: {lastError}");
     }
 
     /// <summary>The base request's content can only be read once — rebuild per attempt.</summary>

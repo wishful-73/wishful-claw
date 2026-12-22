@@ -35,10 +35,6 @@ const agentHistorySessionVersions = new Map<string, number>()
 let agentHistoryLoadEpoch = 0
 let agentHistoryHydrationPromise: Promise<void> | null = null
 
-export function getAgentHistoryHydrationPromise(): Promise<void> | null {
-  return agentHistoryHydrationPromise
-}
-
 export function setAgentHistoryHydrationPromise(p: Promise<void> | null): void {
   agentHistoryHydrationPromise = p
 }

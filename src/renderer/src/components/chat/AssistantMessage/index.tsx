@@ -17,6 +17,7 @@ import {
 } from '@renderer/lib/live-output-animation'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 import { resolveFragmentRunEnd } from '@renderer/lib/agent/run-end-label'
+import { isPrecedingFragmentPosition } from '../renderable-chat-items'
 import {
   buildToolExecutionOutline,
   type ToolExecutionRun
@@ -402,7 +403,7 @@ export function AssistantMessage({
   // T-623 三轮（2026-12-10 09:05）：这一块还在不在跑。与 `isStreaming`（整轮）拆开 ——
   // 压缩卡片上方的前序段属于「这一轮在跑、这一块已跑完」，尾部统计（上下文已压缩 /
   // 时刻 / 耗时）认它，与折叠块本身同一个判据。
-  const blockActive = !!isStreaming && fragmentPosition !== 'before'
+  const blockActive = !!isStreaming && !isPrecedingFragmentPosition(fragmentPosition)
 
   const renderContent = (): React.JSX.Element => {
     return (

@@ -119,4 +119,27 @@ check(
   'src/tauri/src/pane.rs 没有 pane:reload-ignoring-cache 分支 —— shim 发了也没人接'
 )
 
+// ── T-687：IPC 回退路径也必须带 origin ────────────────────────────────────
+//
+// T-670 的来源校验对 `bridge_invoke` 缺 Origin 一律拒。custom protocol 路径由浏览器
+// 强制带头，但一次 fetch 失败会永久回退 postMessage；回退只把 `options.headers` 交给
+// Rust，没有浏览器 Origin ⇒ 整窗 IPC 全被拒（插件市场报 rejected IPC）。
+const ipcOptions = (() => {
+  const start = shimText.indexOf('const ipcOptions =')
+  return start < 0 ? '' : shimText.slice(start, start + 260)
+})()
+
+check(
+  ipcOptions.includes('window.location.origin') && ipcOptions.includes("origin !== 'null'"),
+  'T-687：ipcOptions 必须取本帧 origin，且 null（沙箱 iframe）不带'
+)
+check(
+  ipcOptions.includes('headers: { origin }'),
+  'T-687：ipcOptions 必须把 origin 放进 headers.origin（postMessage 回退不会自带 Origin）'
+)
+check(
+  shimText.includes('internals.invoke(cmd, args, ipcOptions())'),
+  'T-687：core.invoke 必须把 ipcOptions() 作为第三参交给 __TAURI_INTERNALS__.invoke'
+)
+
 console.log(`webview-shim-contract: ${checks} 项断言通过（声明 ${declared.length} 个成员，实现 ${implemented.size} 个）`)

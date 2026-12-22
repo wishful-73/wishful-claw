@@ -138,3 +138,35 @@
 
         assert_eq!(hits.len(), 5, "调用方要 5 条就回 5 条");
     }
+
+    /// T-707：不存在的路径仍然返回 `Ok(null)`（幂等，不算错）。
+    #[test]
+    fn trash_path_missing_returns_null() {
+        let args = MpValue::String("D:/definitely-not-here-98765".into());
+        assert_eq!(trash_path(&args).unwrap(), json!(null));
+    }
+
+    /// T-707：真删一次 —— 文件进回收站（原路径消失）。
+    ///
+    /// 走的是与资源管理器按 Delete 同一条 Shell API（`SHFileOperationW` +
+    /// `FOF_ALLOWUNDO`），所以这里验证的不是「文件没了」而是「真的移进回收站了」
+    /// —— 旧实现会在 `trash_path` 直接报错，这个测试会挂在 `.unwrap()` 上。
+    ///
+    /// 注意：每跑一次会在系统回收站里留一个 `wc-t707-*.txt` 小文件，那是预期行为。
+    #[cfg(windows)]
+    #[test]
+    fn trash_path_moves_file_to_recycle_bin() {
+        let dir = std::env::temp_dir().join(format!("wc-t707-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("wc-t707-trash-me.txt");
+        std::fs::write(&file, b"x").unwrap();
+
+        let args = MpValue::String(file.to_string_lossy().to_string().into());
+        let result = trash_path(&args).expect("移入回收站不应报错");
+        assert_eq!(result, json!(null));
+        assert!(!file.exists(), "文件应已移出原路径（进回收站）");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+

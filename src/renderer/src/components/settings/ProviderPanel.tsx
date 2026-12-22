@@ -15,6 +15,7 @@ import { useProviderStore } from '@renderer/stores/provider-store'
 import { refreshPluginProviders } from '@renderer/stores/provider-plugin-refresh'
 import { pruneUnownedBuiltinProviders, isUnownedBuiltin } from '@renderer/stores/provider-store-helpers'
 import { isPluginProviderRecord } from '@renderer/stores/provider-plugin-directory'
+import { SlotOutlet, useSlotEntries } from '@renderer/lib/slots/slot-outlet'
 import { ProviderPluginNotice } from './provider/ProviderPluginNotice'
 import {
   RECOMMENDED_PROVIDERS,
@@ -139,6 +140,8 @@ function ProviderPanel(): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<AIProvider | null>(null)
+  // T-626-55：dsh 的 `settings.models.footer`（设置 · 模型页脚，list 座）。
+  const modelsFooterEntries = useSlotEntries('settings.models.footer')
 
   const selectedId = userSelectedId ?? activeProviderId ?? providers.find((p: any) => p.enabled)?.id ?? providers[0]?.id ?? null
   const resolvedSelectedId =
@@ -384,6 +387,12 @@ function ProviderPanel(): React.JSX.Element {
                 )}
             </div>
           </div>
+
+          {/* T-626-55：dsh 的 `settings.models.footer`（模型页脚，list）—— configuration 页签左列列表之下
+              （最贴近上游语义，不改布局），空座不渲染；不改服务商列表 / 配置表单布局。 */}
+          {modelsFooterEntries.length > 0 && (
+            <SlotOutlet name="settings.models.footer" props={{}} />
+          )}
         </div>
 
         {/* Right: Config panel */}

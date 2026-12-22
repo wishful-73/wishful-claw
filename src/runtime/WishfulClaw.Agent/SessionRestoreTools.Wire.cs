@@ -248,7 +248,7 @@ internal static partial class SessionRestoreTools
     ///   - With tool calls: { role: "assistant", content: [{type:"text",...},{type:"tool_use",...}] }
     ///   - With tool results: { role: "user", content: [{type:"tool_result",...}] }
     /// </summary>
-    private static JsonElement ConvertToWireMessage(MessageEntity entity)
+    internal static JsonElement ConvertToWireMessage(MessageEntity entity)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions
@@ -377,6 +377,16 @@ internal static partial class SessionRestoreTools
                 writer.WritePropertyName("usage");
                 usageValue.WriteTo(writer);
             }
+            // T-708：回执的消息种类随 wire 消息回传（restore → ReadConversation / ParseWireMessages），
+            // 否则恢复后的对话里只剩正文前缀兜底。
+            if (meta is { ValueKind: JsonValueKind.Object } metaValue &&
+                JsonHelpers.GetString(metaValue, "messageKind") is { Length: > 0 } messageKind)
+            {
+                writer.WritePropertyName("meta");
+                writer.WriteStartObject();
+                writer.WriteString("messageKind", messageKind);
+                writer.WriteEndObject();
+            }
             writer.WriteEndObject();
         }
 
@@ -405,7 +415,8 @@ internal static partial class SessionRestoreTools
                     role,
                     content.GetString() ?? string.Empty,
                     [], [],
-                    JsonHelpers.GetString(message, "providerResponseId")));
+                    JsonHelpers.GetString(message, "providerResponseId"),
+                    MessageKind: ContextCompression.ReadMessageKind(message)));
                 continue;
             }
 
@@ -462,7 +473,8 @@ internal static partial class SessionRestoreTools
             result.Add(new AgentRuntimeChatMessage(
                 role, text.ToString(), toolUses, toolResults,
                 JsonHelpers.GetString(message, "providerResponseId"),
-                contentBlocks));
+                contentBlocks,
+                MessageKind: ContextCompression.ReadMessageKind(message)));
         }
 
         return result;

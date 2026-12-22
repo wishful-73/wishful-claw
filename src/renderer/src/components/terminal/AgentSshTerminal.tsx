@@ -8,7 +8,11 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { useTheme } from 'next-themes'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
-import { getTerminalTheme, resolveAppThemeMode } from '@renderer/lib/theme-presets'
+import {
+  DEFAULT_APP_THEME_ACCENT,
+  getTerminalTheme,
+  resolveAppThemeMode
+} from '@renderer/lib/theme-presets'
 import { useTranslation } from 'react-i18next'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 
@@ -34,8 +38,11 @@ export function AgentSshTerminal({ connectionName }: { connectionName?: string }
   const fitAddonRef = useRef<FitAddon | null>(null)
   const lastExecIdRef = useRef<string>('')
   const themePreset = useSettingsStore((state) => state.themePreset)
-  const initialThemeRef = useRef(getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme)))
-  const terminalTheme = getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme))
+  const themeAccent = useSettingsStore((state) => state.themeAccent ?? DEFAULT_APP_THEME_ACCENT)
+  const initialThemeRef = useRef(
+    getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme), themeAccent)
+  )
+  const terminalTheme = getTerminalTheme(themePreset, resolveAppThemeMode(resolvedTheme), themeAccent)
 
   useEffect(() => {
     if (!containerRef.current) return

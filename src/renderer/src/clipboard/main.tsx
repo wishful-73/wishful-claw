@@ -3,6 +3,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Clipboard, Trash2, X, Settings, ArrowLeft, Pin, ImageIcon } from 'lucide-react'
 import { syncThemeFromSettings } from '../lib/theme-sync'
+import { installTitleTooltipBridge } from '../lib/title-tooltip-bridge'
+
+installTitleTooltipBridge()
 
 interface ClipboardEntry {
   id: string

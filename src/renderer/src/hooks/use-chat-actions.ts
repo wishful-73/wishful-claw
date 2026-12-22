@@ -3,6 +3,7 @@
 // （`_pendingMessages`、`_pausedPendingSessionDispatch`），彼此互相调用；拆开会制造循环依赖并
 // 把上下文割裂到十几个文件。豁免依据：AGENTS.md §大文件拆分 第 5 条第 2 类（高度内聚的 hook）。
 import { useCallback, useEffect } from 'react'
+import { toast } from 'sonner'
 import {
   useChatStore,
   updateCompressionStatus,
@@ -16,12 +17,14 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useTaskStore } from '@renderer/stores/task-store'
 import { registerExternalChannelReply } from '@renderer/hooks/use-channel-auto-reply'
-import { resolveSendModel } from '@renderer/lib/send-model-resolution'
+import { getSendModelUnavailableInfo, resolveSendModel } from '@renderer/lib/send-model-resolution'
 import { getCachedTools, fetchToolDefinitions } from '@renderer/lib/tools/tool-cache'
 import { compressMessages } from '@renderer/lib/agent/context-compression'
-import type { CompressionStatusMeta, ContentBlock, ProviderConfig, UnifiedMessage } from '@renderer/lib/api/types'
+import type { CompressionStatusMeta, ContentBlock, ImageBlock, ProviderConfig, UnifiedMessage } from '@renderer/lib/api/types'
 import { imageAttachmentToContentBlock, hydrateImageAttachmentsFromFilePaths, type ImageAttachment, type ReadBinaryFileFn } from '@renderer/lib/image-attachments'
 import { attachChatImagePaths } from '@renderer/lib/image-persist-chat'
+import { buildQueuedInsertContent, queuedImageAttachmentToBlock } from '@renderer/lib/queued-message-content'
+import { isLocalMediaUrl } from '@renderer/lib/local-media-url'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { getCompactSummaryDisplayText, isCompactSummaryLikeMessage } from '@renderer/lib/agent/context-compression'
@@ -130,7 +133,19 @@ export function useChatActions() {
       const settingsStore = useSettingsStore.getState()
       const resolved = resolveSendModel(targetSessionId)
       if (!resolved) {
-        console.error('[ChatActions] No provider/model selected')
+        const unavailable = getSendModelUnavailableInfo(targetSessionId)
+        if (unavailable) {
+          console.warn(
+            '[ChatActions] 会话绑定的插件模型暂不可用：',
+            unavailable.providerId,
+            unavailable.modelId
+          )
+          toast.error('模型暂不可用', {
+            description: '会话绑定的插件模型目录尚未就绪，请稍后重试'
+          })
+        } else {
+          console.error('[ChatActions] No provider/model selected')
+        }
         pausePendingSessionDispatch(targetSessionId)
         return false
       }
@@ -393,7 +408,7 @@ export async function sendImplementPlan(sessionId: string, planId: string): Prom
   // Send implementation message
   await chatStore.sendMessage({
     provider,
-    messages: [{ role: 'user', content: `The plan has been approved. The plan file is at: ${plan.filePath ?? '(unknown path)'}. Read the plan file, then execute it step by step using the Task tool to dispatch sub-agents -- do NOT implement steps yourself. For each step: (1) call UpdatePlanStep to mark it in_progress, (2) use the Task tool with subagent_type "custom" and background=false to dispatch a foreground work sub-agent with a self-contained prompt containing all context needed for that step, (3) when the sub-agent returns, call UpdatePlanStep to mark it completed or failed based on the result. If a step fails, assess whether the remaining plan needs adjustment before continuing.` }],
+    messages: [{ role: 'user', content: `The plan has been approved. The plan file is at: ${plan.filePath ?? '(unknown path)'}. Read the plan file, then execute it step by step using the Task tool to dispatch sub-agents -- do NOT implement steps yourself. For each step: (1) call UpdatePlanStep to mark it in_progress, (2) use the Task tool with subagent_type "custom" to dispatch a background sub-agent with a self-contained prompt containing all context needed for that step -- the call returns immediately, so do NOT wait, sleep, or poll for it, (3) after dispatching, tell the user what is running and end your turn; when the sub-agent's completion report arrives automatically, call UpdatePlanStep to mark the step completed or failed based on the result and continue. If a step fails, assess whether the remaining plan needs adjustment before continuing.` }],
     sessionId,
     workingFolder,
     sshConnectionId,
@@ -814,15 +829,46 @@ export async function insertPendingSessionMessageNow(
   const item = list.find((message) => message.id === messageId)
   if (!item) return false
 
-  const runId = useChatStore.getState().streamingMessages[sessionId]
+  const chatState = useChatStore.getState()
+  const runId = chatState.streamingMessages[sessionId]
   if (!runId) return false
+
+  // T-681：点击那一刻什么都不切，只挂 pending 锚点——Worker 是在下一个 iteration 起点
+  // （`DrainQueuedMessages`）才把这条消息读进对话的，真正的切分在 `iteration_start` 落定。
+  // 生效前回显按普通时间顺序贴在聊天窗最底，带轻提示说明「已插入，等当前步骤结束生效」。
+  const insertedIntoRun = { assistantMessageId: runId }
 
   // 原文优先：rawParams.messages 才是真正发给模型的那份（含选中文件上下文与
   // 展开后的粘贴块）；requestText 只服务展示和「编辑后再排队」。
   const rawMessages = item.rawParams?.messages
-  const content = rawMessages?.length
-    ? rawMessages[rawMessages.length - 1].content
-    : item.text
+  const rawContent = rawMessages?.length ? rawMessages[rawMessages.length - 1].content : item.text
+  let content: string | ContentBlock[] =
+    typeof rawContent === 'string' || Array.isArray(rawContent) ? rawContent : item.text
+  // T-711：输入框排队（handleSendMessage）不带 rawParams，过去回退成纯文本 item.text，
+  // 图片块整块丢掉（队列面板有缩略图，插入后聊天窗与模型都看不到图）。
+  // 没 rawParams 又有图时，用 item.images（与面板显示同源）补成正常发送同形的数组。
+  if (!rawMessages?.length && item.images?.length) {
+    try {
+      const usable = (await hydrateImageAttachmentsFromFilePaths(item.images, readBinaryFileViaIpc)).filter(
+        (image) => !isLocalMediaUrl(image.dataUrl)
+      )
+      if (usable.length > 0) {
+        const blocks = await attachChatImagePaths(usable.map(queuedImageAttachmentToBlock), (args) =>
+          window.api.persistChatImage(args)
+        )
+        content = buildQueuedInsertContent(
+          item.text,
+          blocks.filter((block): block is ImageBlock => block.type === 'image')
+        )
+      } else if (!item.text.trim()) {
+        // 图片全失效（文件被删/读回失败）且没有文本：与正常发送同口径放弃，留在队列里让用户处理。
+        console.warn('[ChatActions] 排队图片全部失效且无文本，放弃插入')
+        return false
+      }
+    } catch (error) {
+      console.warn('[ChatActions] 排队图片准备失败，退回纯文本插入', error)
+    }
+  }
 
   try {
     const result = await window.api.workerRequest<{ appended: boolean; count: number }>(
@@ -846,7 +892,8 @@ export async function insertPendingSessionMessageNow(
     role: 'user',
     text: item.text,
     ...(Array.isArray(content) ? { content: content as ContentBlock[] } : {}),
-    createdAt: now
+    createdAt: now,
+    meta: { insertedIntoRun }
   }
   try {
     useChatStore.getState().insertUserMessageIntoRunningTurn(sessionId, chatMessage)

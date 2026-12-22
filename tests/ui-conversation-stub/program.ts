@@ -81,6 +81,24 @@ test('门面取真 Context 仍然被拒，且文案指向正确的排查方向',
   assert.equal(failures.length > 0, true)
 })
 
+test('events.register：收定义、kind 必填、重复抛、撤销后可重注册', () => {
+  const stub = createDshUiConversation()
+  const events = (stub as Record<string, unknown>).events as { register: (definition: unknown) => () => void }
+  assert.equal(typeof events.register, 'function')
+  const dispose = events.register({ kind: 'cheso:preview', title: '预览', match: () => null })
+  assert.equal(typeof dispose, 'function')
+  assert.throws(
+    () => events.register({ kind: 'cheso:preview', match: () => null }),
+    /already registered/
+  )
+  dispose()
+  dispose()
+  const again = events.register({ kind: 'cheso:preview', match: () => null })
+  assert.equal(typeof again, 'function')
+  assert.throws(() => events.register({}), /definition\.kind/)
+  again()
+})
+
 let failed = 0
 for (const [name, run] of tests) {
   try {

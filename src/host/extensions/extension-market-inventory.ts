@@ -202,8 +202,3 @@ export function shouldLoadExtension(id: string, profileDir: string = defaultProf
   if (isMarketManaged(id, profileDir)) return isMarketEnabled(id, profileDir)
   return isExtensionEnabled(id)
 }
-
-/** 只给测试用：清掉缓存，别让上一个夹具的账漏到下一个。 */
-export function resetMarketInventoryCache(): void {
-  cache = null
-}

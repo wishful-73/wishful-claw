@@ -280,9 +280,10 @@ pub(super) async fn dispatch(
     if let Some(result) = crate::ssh::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
-    // 终端（T-182）：整域转发给 sidecar —— `node-pty` 是 native 模块，只能在 Node 里跑。
-    // 必须早于兜底 —— 否则会被猜成 `terminal/create` 发给 worker，worker 零注册，
-    // 表现是终端 dock 打不开、或者打开了但输入没有任何回显，而且**不报错**。
+    // 终端（T-182）：整域转发给 worker 的 C# ConPTY（T-632 起旧 Node 后端已下架）。
+    // 必须早于兜底 —— 兜底只会把冒号换成斜杠直发 worker、不拌返回形状；
+    // 而 `terminal.rs::adapt` 要把它摊成渲染层认的 `{id, shell, …}` / 数组，
+    // 否则终端 dock 打不开、或者打开了但输入没有任何回显，而且**不报错**。
     if let Some(result) = crate::terminal::handle(state, channel, &args).await {
         return result.map(|value| json_to_mp(&value));
     }
@@ -347,7 +348,7 @@ pub(super) async fn dispatch(
     if let Some(result) = crate::pane::handle(app, state, channel, &args) {
         return result.map(|value| json_to_mp(&value));
     }
-    // 快捷启动（T-175）：`launcher:*` 共 21 条，壳本地全实现。
+    // 快捷启动（T-175）：`launcher:*` 共 23 条，壳本地全实现。
     // **必须早于兜底** —— 否则会被猜成 `launcher/get-config`，worker 零注册，
     // 渲染层把 `{error}` 当配置对象读，设置页空白且按快捷键无反应，日志无异常。
     // 也早于 `local_channel`：这里要读写 `state.launcher` / `state.launcher_index`，

@@ -106,6 +106,8 @@ public static class AgentStreamMessagePackEmitter
         WriteOptionalStringArray(writer, "recallHits", streamEvent.RecallHits);
         // S-299: run duration on loop_end
         WriteOptionalInt(writer, "elapsedMs", streamEvent.ElapsedMs);
+        // T-654: sub-agent dispatch mode (queued/start events)
+        WriteOptionalBool(writer, "isBackground", streamEvent.IsBackground);
     }
 
     private static int CountEventProperties(AgentRuntimeStreamEvent streamEvent)
@@ -162,6 +164,7 @@ public static class AgentStreamMessagePackEmitter
         if (streamEvent.RecallHits is not null) count++;
         // S-299: run duration, carried on loop_end
         if (streamEvent.ElapsedMs.HasValue) count++;
+        if (streamEvent.IsBackground.HasValue) count++;
         return count;
     }
 

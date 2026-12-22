@@ -112,10 +112,9 @@ public sealed class PtySession
 /// </summary>
 /// <remarks>
 /// <para>
-/// **刀 2a 的阶段边界：这张表还没有接线。** worker 的命令表里没有它，壳也调不到它，
-/// 现网跑的仍是 sidecar 里那份 node-pty 实现。刻意如此 —— 这是双轨里唯一能在本机单测的一段，
-/// 先把口径钉死（`tests/WishfulClaw.TerminalPtyRegistryRegressionTests`），
-/// 再在 2b 里接 `terminal.*` 命令。
+/// 这张表最初是刀 2a 的「先钉口径、再接线」：那时 worker 的命令表里没有它，
+/// 现网还跑 sidecar 里的 Node 后端。刀 2b/2c 接线、T-632 下架旧后端之后，它已是终端
+/// 唯一在用的会话表（`tests/WishfulClaw.TerminalPtyRegistryRegressionTests` 仍钉着这些口径）。
 /// </para>
 /// <para>
 /// 时间与 id 都是注入的（`clock` / `idFactory`）：「退出 120 秒后回收」这条如果不注入时钟，
@@ -138,6 +137,7 @@ public sealed class PtySessionRegistry
     private readonly Dictionary<string, PtySession> _sessions = new(StringComparer.Ordinal);
     private readonly Func<long> _clock;
     private readonly Func<string> _idFactory;
+    private readonly Action<PtySession>? _onSessionRemoved;
 
     /// <summary>
     /// 一把锁护住整张表与每个会话的缓冲。
@@ -149,10 +149,14 @@ public sealed class PtySessionRegistry
     /// </remarks>
     private readonly object _gate = new();
 
-    public PtySessionRegistry(Func<long>? clock = null, Func<string>? idFactory = null)
+    public PtySessionRegistry(
+        Func<long>? clock = null,
+        Func<string>? idFactory = null,
+        Action<PtySession>? onSessionRemoved = null)
     {
         _clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _idFactory = idFactory ?? (() => $"term-{Guid.NewGuid():D}");
+        _onSessionRemoved = onSessionRemoved;
     }
 
     /// <summary>
@@ -288,7 +292,14 @@ public sealed class PtySessionRegistry
 
     public bool Remove(string id)
     {
-        lock (_gate) return _sessions.Remove(id);
+        PtySession? removed;
+        lock (_gate)
+        {
+            if (!_sessions.Remove(id, out removed)) return false;
+        }
+
+        _onSessionRemoved?.Invoke(removed);
+        return true;
     }
 
     /// <summary>
@@ -312,8 +323,14 @@ public sealed class PtySessionRegistry
         }
 
         if (expired is null) return 0;
-        foreach (var id in expired) _sessions.Remove(id);
-        return expired.Count;
+        var removed = new List<PtySession>(expired.Count);
+        foreach (var id in expired)
+        {
+            if (_sessions.Remove(id, out var session)) removed.Add(session);
+        }
+
+        foreach (var session in removed) _onSessionRemoved?.Invoke(session);
+        return removed.Count;
     }
 
     private int ActiveCountLocked()

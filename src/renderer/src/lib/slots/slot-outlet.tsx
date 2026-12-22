@@ -3,17 +3,25 @@
  *
  * 空座渲染 `null`（不是空 div）：判据 2 要求「撤掉后不留占位、布局无位移」，
  * 留一个空 wrapper 就已经位移了。
+ *
+ * 超标待拆分（2026-12-18，行数以实际为准）：T-626-70 补 hoc 分支后越过 500 行门禁。
+ * 拆分方向：把 `SlotOutletImpl` 的 kind 分支与 hoc/keyed 组合抽成独立模块（`renderEntry` 作为回调传入），
+ * 本文件只留入口与订阅；拆分另开一刀，不在补座单据里顺手做。
  */
 
-import { Fragment, useCallback, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   dshProjectionRevision,
   readDshProjection,
   subscribeDshProjections
 } from '@renderer/lib/plugins/dsh-projections'
+import { useDshChat } from '@renderer/lib/plugins/dsh-chat-snapshot'
 import {
   isSlotName,
+  resolveChain,
+  resolveHoc,
+  resolveKeyed,
   resolveList,
   resolveSingle,
   slotRegistry,
@@ -52,29 +60,10 @@ export function useSlotEntries(
  * 没有这层的话，炸的是整棵 React 树 —— 用户看到的就是一张 Renderer Error 白屏，
  * 聊天、终端、设置全没了。实测：装上一个 dsh 市场插件就能把壳打到白屏。
  *
- * 兑底只占一条细横条：它不遮挡它所在的布局（输入框、设置页），也不假装成功。
+ * 兑底是**静默的**（2026-12-19 老大口径：「渲染有问题就不显示」）：插件崩了就不画任何东西，
+ * 不往界面上铺红条 —— 红条会被当成我们自己的报错，而且一条会话里每条气泡各画一次就是一大片。
+ * 崩溃只落 warn 日志并记进 `crashedSeats`（供同座位收敛其余条目 / 复位用）。
  */
-function SlotCrashed({
-  pluginId,
-  slot,
-  error,
-  count
-}: {
-  pluginId: string
-  slot: string
-  error: Error | null
-  /** T-456：这个插件在这个座位一共坏了几个部件（>1 时收进一条横条）。 */
-  count: number
-}): React.JSX.Element {
-  return (
-    <div
-      className="mx-1 inline-flex max-w-full items-center gap-1 truncate rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-xs text-destructive"
-      title={`${pluginId} 在座位 ${slot} 渲染失败：${error?.message ?? '未知错误'}`}
-    >
-      插件 {pluginId} 崩了（座位 {slot}{count > 1 ? ` · 共 ${count} 个部件未加载` : ''}）
-    </div>
-  )
-}
 
 /**
  * T-394 刀 B：dsh 座位组件的标准 props `useProjection(key, select?)`。
@@ -143,6 +132,9 @@ function seatStandardProps(
 
   const props: Record<string, unknown> = {
     useProjection: useDshProjection,
+    // T-626：`conversation.input.dock` 等座位把 `useChat(selector)` 放进标准 props。
+    // 不给就是 `useChat is not a function` → 整条插件条目崩掉（dsh-cheso-design 现场）。
+    useChat: useDshChat,
     renderSlot: (rawName: string, slotProps?: Record<string, unknown>): React.JSX.Element | null => {
       const name = typeof rawName === 'string' ? resolveAnySlotName(rawName, registry) : null
       if (name === null) {
@@ -254,6 +246,12 @@ export function useSlotAnchors(
  */
 const SETTINGS_CARD_CLASS = 'rounded-xl border border-border/60 bg-card/40 p-4'
 
+/**
+ * T-626-70：hoc 转发内容锚点（同上游 `data-slot-children` + `display:contents`）——
+ * 占位者把宿主 children 放回原位时仍可被定位，且锚点本身不参与布局。
+ */
+const HOC_CHILDREN_STYLE = { display: 'contents' } as const
+
 export interface SlotOutletProps {
   props?: Record<string, unknown>
   registry?: SlotRegistry
@@ -286,6 +284,14 @@ export interface SlotOutletProps {
    */
   only?: string
   /**
+   * T-696：按 dsh 注册签名里的 `id`（本仓存于 `SlotEntry.panelId`）精确取**一条**。
+   *
+   * 上游 `renderSlot('settings.section.icon', …, { only: row.id, fallback })` 里的 `row.id`
+   * 是插件注册时写的语义 id，不是我们的内部条目 id；同 id 多条目（如热刷新残留）按既定胜者规则
+   * 只渲染一条。无匹配时渲染 `fallback`。
+   */
+  onlyId?: string
+  /**
    * T-434：只要**这个插件**的条目（按 `pluginId` 过滤）。
    *
    * 市场页用它：`settings.section` 里混着所有插件的设置段落（550C 也注册了），
@@ -293,6 +299,21 @@ export interface SlotOutletProps {
    * 这是座位出口的能力，不是为某个插件写特例：谁在 `onlyPlugin` 里谁生效。
    */
   onlyPlugin?: string
+  /**
+   * T-626-18/42：`chain` 座全 `null`（或无人注册）时的回落内容。
+   * 仅 `chain` 座读取；`single` / `list` 的空座行为不变（返回 `null`）。
+   */
+  fallback?: ReactNode
+  /**
+   * T-626-70：`hoc` 座占位者包住的宿主内容（上游 `children`）。
+   * 无条目时原样返回；有层时每层组件拿到 `children`，转发内容带 `data-slot-children` 锚点。
+   */
+  children?: ReactNode
+  /**
+   * T-626-71：`keyed` 座派发键（上游 `RenderOpts.entryKey`）—— 精确匹配条目的 `key`。
+   * 无匹配或无条目不渲染（返回 `null`）。
+   */
+  entryKey?: string
 }
 
 /** 真正的实现：名字是 `string`（子座位名只能在运行期知道）。 */
@@ -303,18 +324,24 @@ function SlotOutletImpl({
   anchorEntries = false,
   cardEntries = false,
   only,
-  onlyPlugin
+  onlyId,
+  onlyPlugin,
+  fallback,
+  children,
+  entryKey
 }: SlotOutletProps & { name: string }): React.JSX.Element | null {
   const all = useSlotEntries(name, registry)
-  const entries = useMemo(
-    () =>
-      all.filter(
-        (entry) =>
-          (only === undefined || entry.id === only) &&
-          (onlyPlugin === undefined || entry.pluginId === onlyPlugin)
-      ),
-    [all, only, onlyPlugin]
-  )
+  const entries = useMemo(() => {
+    const filtered = all.filter(
+      (entry) =>
+        (only === undefined || entry.id === only) &&
+        (onlyPlugin === undefined || entry.pluginId === onlyPlugin)
+    )
+    if (onlyId === undefined) return filtered
+    // 同语义 id 可能有多条（热刷新残留）：取唯一胜者，不能把重复图标全画出来。
+    const winner = resolveSingle(filtered.filter((entry) => entry.panelId === onlyId))
+    return winner === null ? [] : [winner]
+  }, [all, only, onlyId, onlyPlugin])
   const spec = resolveOutletSpec(name, registry)
   const anchorIds = useMemo(
     () => (anchorEntries ? anchorEntryIds(entries) : new Set<string>()),
@@ -330,7 +357,12 @@ function SlotOutletImpl({
    * `withAnchor`：锚点容器是否由这里负责。按插件合卡时外面已经有一层卡片
    * 拿锚点 id 了，再套一层就是“卡片里又一张卡”。
    */
-  const renderEntry = (entry: SlotEntry, key: string, withAnchor = true): React.JSX.Element => {
+  const renderEntry = (
+    entry: SlotEntry,
+    key: string,
+    withAnchor = true,
+    entryProps?: Record<string, unknown>
+  ): React.JSX.Element => {
     const Item = entry.component
     /**
      * T-456：同一个插件在同一个座位里，坏一个就不再挨个试。
@@ -350,8 +382,9 @@ function SlotOutletImpl({
     }
     // 顺序：宿主 props（座位上下文）→ 插件自己的 `inject()` / `t`。
     // 后者放后面，是因为它们才是插件组件签名里点名要的；同名冲突时插件自己的优先。
+    const resolvedProps = entryProps ?? props
     const element = (
-      <Item {...seatStandardProps(entry, name, registry)} {...(props ?? {})} {...(entry.composeProps?.() ?? {})} />
+      <Item {...seatStandardProps(entry, name, registry)} {...(resolvedProps ?? {})} {...(entry.composeProps?.() ?? {})} />
     )
     if (entry.pluginId === 'builtin') return <Fragment key={key}>{element}</Fragment>
     const bounded = (
@@ -373,14 +406,7 @@ function SlotOutletImpl({
             )
           }
         }}
-        fallback={(error) => (
-          <SlotCrashed
-            pluginId={entry.pluginId}
-            slot={name}
-            error={error}
-            count={crashedSeats.countFor(name, entry.pluginId)}
-          />
-        )}
+        fallback={() => null}
       >
         {element}
       </ErrorBoundary>
@@ -399,14 +425,54 @@ function SlotOutletImpl({
     )
   }
 
+  if (spec.kind === 'chain') {
+    const elected = resolveChain(entries, props ?? {})
+    if (elected === null) return <>{fallback ?? null}</>
+    return renderEntry(elected.entry, `${elected.entry.pluginId}:${elected.entry.id}`, true, {
+      ...(props ?? {}),
+      matched: elected.matched
+    })
+  }
+
+  if (spec.kind === 'keyed') {
+    const winner = resolveKeyed(entries, entryKey)
+    return winner ? renderEntry(winner, `${winner.pluginId}:${winner.id}`) : null
+  }
+
+  if (spec.kind === 'hoc') {
+    const layers = resolveHoc(entries)
+    if (layers.length === 0) return <>{children ?? null}</>
+    let inner: ReactNode = (
+      <div data-slot-children={name} style={HOC_CHILDREN_STYLE}>
+        {children ?? null}
+      </div>
+    )
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      const entry = layers[index]
+      const layer = renderEntry(entry, `${entry.pluginId}:${entry.id}`, true, {
+        ...(props ?? {}),
+        children: inner
+      })
+      inner =
+        index === 0 ? (
+          layer
+        ) : (
+          <div data-slot-children={name} style={HOC_CHILDREN_STYLE}>
+            {layer}
+          </div>
+        )
+    }
+    return <>{inner}</>
+  }
+
   if (spec.kind === 'single') {
     const winner = resolveSingle(entries)
-    if (!winner) return null
+    if (!winner) return onlyId === undefined ? null : <>{fallback ?? null}</>
     return renderEntry(winner, `${winner.pluginId}:${winner.id}`)
   }
 
   const list = resolveList(entries)
-  if (list.length === 0) return null
+  if (list.length === 0) return onlyId === undefined ? null : <>{fallback ?? null}</>
 
   if (!cardEntries) {
     return <>{list.map((entry) => renderEntry(entry, `${entry.pluginId}:${entry.id}`))}</>

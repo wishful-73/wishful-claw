@@ -13,6 +13,10 @@
 import assert from 'node:assert/strict'
 
 import { guardContext, looksLikeContext, type GuardEnvironment } from '../../src/renderer/src/lib/extensions/guard'
+import {
+  countDshClientEventListeners,
+  resetDshClientEventsForTests
+} from '../../src/renderer/src/lib/extensions/client-events'
 
 const tests: Array<[string, () => void]> = []
 
@@ -193,6 +197,25 @@ test('has：只承认声明过的服务与已开放的动词', () => {
   assert.equal('theme' in h.ctx, true)
   assert.equal('slots' in h.ctx, false)
   assert.equal('timeout' in h.ctx, false)
+})
+
+test('T-496：agent/* 订阅走真接线，卸载后监听归零（装两次也不叠加）', () => {
+  resetDshClientEventsForTests()
+  const disposers: Array<() => void> = []
+  const h = harness({ trackDisposable: (dispose) => disposers.push(dispose) })
+  const on = h.ctx.on as (name: string, listener: () => void) => () => void
+  const off = on('agent/status', () => undefined)
+  assert.equal(countDshClientEventListeners('agent/status'), 1)
+  assert.equal(disposers.length, 1, '订阅必须被宿主记账，否则卸载时没人撤')
+  // 插件自己再撤一次：别的订阅方的监听不能被带走
+  off()
+  assert.equal(countDshClientEventListeners('agent/status'), 0)
+  // 重装一次，再用宿主记账的 disposer 卸载 —— 归零
+  on('agent/status', () => undefined)
+  assert.equal(countDshClientEventListeners('agent/status'), 1)
+  for (const dispose of disposers) dispose()
+  assert.equal(countDshClientEventListeners('agent/status'), 0)
+  resetDshClientEventsForTests()
 })
 
 let failed = 0

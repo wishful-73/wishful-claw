@@ -6,7 +6,7 @@ namespace WishfulClaw.Agent;
 /// <summary>
 /// Tracks sub-agent execution state so the main agent can query
 /// their status and execution details via SubAgentStatus / SubAgentDetail tools.
-/// Records both foreground and background sub-agents.
+/// Records both background (Task) and inline (Goal orchestrator) sub-agents.
 /// </summary>
 public static class BackgroundSubAgentRegistry
 {
@@ -238,7 +238,7 @@ public static class BackgroundSubAgentRegistry
             $"Sub-Agent: {r.AgentName}",
             $"  ID: {r.ToolUseId}",
             $"  Description: {r.Description}",
-            $"  Mode: {(r.IsBackground ? "background" : "foreground")}",
+            $"  Mode: {(r.IsBackground ? "background" : "inline")}",
             $"  Status: {statusText}",
             $"  Elapsed: {elapsed}",
             $"  Tool calls: {r.ToolCallCount}",

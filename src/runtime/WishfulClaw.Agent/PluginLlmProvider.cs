@@ -22,14 +22,14 @@ using WishfulClaw.Core.Tools;
 
 namespace WishfulClaw.Agent;
 
-internal static class PluginLlmProvider
+internal static partial class PluginLlmProvider
 {
     private const string Label = "plugin-llm";
     private const string StartMethod = "plugin-llm:start";
     private const string PullMethod = "plugin-llm:pull";
     private const string CancelMethod = "plugin-llm:cancel";
 
-    /// <summary>取消回执的上限：收手通知不值得让中断流程多等一秒以上。</summary>
+    /// <summary>取消回执的上限：给 sidecar 留时间收手，但最多 5 秒 —— 用户中断不该无限等。</summary>
     private static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(5);
 
     internal static async Task<AgentRuntimeProviderTurnResult> ExecuteTurnAsync(
@@ -63,10 +63,10 @@ internal static class PluginLlmProvider
             JsonHelpers.GetIntNullable(provider, "maxTokens"),
             JsonHelpers.GetDoubleNullable(provider, "temperature"));
 
-        var turn = new TurnAccumulator(startedAt);
         var page = await AgentRuntimeReverseRequests.RequestAsync(
             context, StartMethod, startParams, state.CancellationToken);
         var streamId = ReadStreamId(page);
+        var turn = new TurnAccumulator(startedAt, streamId);
         var finished = false;
 
         try
@@ -98,6 +98,7 @@ internal static class PluginLlmProvider
         {
             // 用户中断 / 会话切走。不发这一句，sidecar 的队列要等 TTL 才释放 ——
             // 期间 adapter 还在往队列里写，白烧一轮 token。
+            turn.WarnUsageMissingOnce("cancelled");
             if (!finished)
             {
                 await CancelAsync(context, streamId);
@@ -105,7 +106,14 @@ internal static class PluginLlmProvider
 
             throw;
         }
+        catch (Exception)
+        {
+            // T-659：finish error 等失败路径也不静默 —— 只留一条 usage 缺失告警，异常原样抛出。
+            turn.WarnUsageMissingOnce("failed");
+            throw;
+        }
 
+        turn.WarnUsageMissingOnce("completed");
         await turn.CloseAsync(state, context);
 
         var totalMs = AgentLoop.ElapsedMs(startedAt);
@@ -146,6 +154,43 @@ internal static class PluginLlmProvider
             turn.ToolCalls,
             turn.StopReason,
             turn.Usage);
+    }
+
+    /// <summary>
+    /// T-659：把 usage chunk 折成 <see cref="AgentRuntimeTokenUsage"/>。
+    ///
+    /// usage 只在 `input` / `output` 都给全时才认。缺一半就整个不报 ——
+    /// 「输入 0、输出 12」这种补零数会把用量统计和成本估算一起算错。
+    ///
+    /// 插件协议（dsh）里 `inputTokens` 与 `cacheReadTokens` / `cacheWriteTokens` 是 disjoint 的：
+    /// 上下文压力 `ContextTokens` 取三者之和（缺省按 0 计）；不填 `ContextTokens`，
+    /// AgentLoop 就不会刷新 `lastInputTokens`，自动上下文压缩永远不会触发。
+    /// </summary>
+    internal static AgentRuntimeTokenUsage? ReadUsage(JsonElement chunk)
+    {
+        if (!chunk.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var input = JsonHelpers.GetIntNullable(usage, "inputTokens")
+                    ?? JsonHelpers.GetIntNullable(usage, "promptTokens");
+        var output = JsonHelpers.GetIntNullable(usage, "outputTokens")
+                     ?? JsonHelpers.GetIntNullable(usage, "completionTokens");
+        if (input is null || output is null)
+        {
+            return null;
+        }
+
+        var cacheRead = JsonHelpers.GetIntNullable(usage, "cacheReadTokens");
+        var cacheWrite = JsonHelpers.GetIntNullable(usage, "cacheWriteTokens");
+        return new AgentRuntimeTokenUsage(
+            input.Value,
+            output.Value,
+            ReasoningTokens: JsonHelpers.GetIntNullable(usage, "reasoningTokens"),
+            CacheReadTokens: cacheRead,
+            ContextTokens: input.Value + (cacheRead ?? 0) + (cacheWrite ?? 0),
+            CacheCreationTokens: cacheWrite);
     }
 
     private static string ReadStreamId(JsonElement page)
@@ -195,288 +240,118 @@ internal static class PluginLlmProvider
         }
     }
 
-    /// <summary>一条工具调用的拼装中间态。`arguments` 是逐块到的 JSON 文本。</summary>
-    private sealed class ToolDraft(string id)
-    {
-        public string Id { get; } = id;
-        public string Name { get; set; } = string.Empty;
-        public StringBuilder Arguments { get; } = new();
-    }
-
     /// <summary>
-    /// 把 chunk 折成本轮结果，并顺手把「真流式」送到渲染层。
-    ///
-    /// 事件名与既有 provider 一致（`text_delta` / `thinking_delta` / `tool_use_args_delta` /
-    /// `tool_use_streaming_start` / `tool_use_generated`），渲染层因此不需要为插件模型开新分支。
+    /// T-659：无工具的纯文本单次调用（摘要器用）。走与对话相同的 `plugin-llm:start/pull`
+    /// 反向请求流；只拼 `text-delta`，忽略工具调用与 reasoning，流以 error/aborted 结束时抛错。
+    /// 超时由调用方的 cancellationToken 传入，这里在失败时补发 `plugin-llm:cancel` 释放 sidecar 队列。
     /// </summary>
-    private sealed class TurnAccumulator(long startedAt)
+    internal static async Task<string> CompleteTextAsync(
+        JsonElement provider,
+        IReadOnlyList<PluginLlmWire.WireMessage> messages,
+        string system,
+        int maxTokens,
+        IWorkerRequestContext context,
+        CancellationToken cancellationToken,
+        Func<string, ValueTask>? onDelta = null)
     {
-        private readonly StreamSegmentBoundary _boundary = new();
-        private readonly SortedDictionary<int, ToolDraft> _drafts = new();
-
-        public StringBuilder Text { get; } = new();
-        public StringBuilder Reasoning { get; } = new();
-        public List<AgentRuntimeNativeToolCall> ToolCalls { get; } = [];
-        public AgentRuntimeTokenUsage? Usage { get; private set; }
-        public string StopReason { get; private set; } = "stop";
-        public long? FirstTokenMs { get; private set; }
-
-        public async Task HandleAsync(
-            JsonElement chunk,
-            AgentRuntimeRunState state,
-            IWorkerRequestContext context)
+        var pluginProvider = JsonHelpers.GetString(provider, "pluginProvider") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(pluginProvider))
         {
-            var type = JsonHelpers.GetString(chunk, "type") ?? string.Empty;
-            switch (type)
-            {
-                case "text-delta":
-                    await AppendTextAsync(chunk, state, context);
-                    break;
-                case "reasoning-delta":
-                    await AppendReasoningAsync(chunk, state, context);
-                    break;
-                case "tool-call-delta":
-                    await AppendToolCallDeltaAsync(chunk, state, context);
-                    break;
-                case "block-end":
-                    await CompleteToolBlockAsync(chunk, state, context);
-                    break;
-                case "usage":
-                    Usage = ReadUsage(chunk) ?? Usage;
-                    break;
-                case "finish":
-                    HandleFinish(chunk);
-                    break;
-                default:
-                    // `block-start` 与将来新增的类型：不知道就不动状态。
-                    // 半懂不懂地去猜，比什么都不做更容易把一轮对话拼歪。
-                    break;
-            }
+            throw new InvalidOperationException(
+                "插件模型 provider 缺 pluginProvider（提供模型的那个 dsh provider id）。");
         }
 
-        public Task CloseAsync(AgentRuntimeRunState state, IWorkerRequestContext context)
+        var model = JsonHelpers.GetString(provider, "model") ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(model))
         {
-            return StreamSegmentBoundary.EmitAsync(state, context, _boundary.AtEnd());
+            throw new InvalidOperationException("插件模型 provider 缺 model。");
         }
 
-        private async Task AppendTextAsync(
-            JsonElement chunk,
-            AgentRuntimeRunState state,
-            IWorkerRequestContext context)
+        var startParams = PluginLlmWire.BuildStartParams(
+            pluginProvider,
+            model,
+            messages,
+            system,
+            [],
+            maxTokens,
+            null);
+
+        var page = await AgentRuntimeReverseRequests.RequestAsync(
+            context, StartMethod, startParams, cancellationToken);
+        var streamId = ReadStreamId(page);
+        var text = new StringBuilder();
+        var finished = false;
+
+        try
         {
-            var text = JsonHelpers.GetString(chunk, "text");
-            if (string.IsNullOrEmpty(text))
+            var cursor = 0;
+            while (true)
             {
-                return;
-            }
-
-            MarkFirstToken();
-            await StreamSegmentBoundary.EmitAsync(
-                state, context, _boundary.BeforeDelta(StreamSegmentBoundary.TextKind));
-            Text.Append(text);
-            await AgentRuntimeTools.EmitAsync(
-                state, context, new AgentRuntimeStreamEvent("text_delta", Text: text));
-        }
-
-        private async Task AppendReasoningAsync(
-            JsonElement chunk,
-            AgentRuntimeRunState state,
-            IWorkerRequestContext context)
-        {
-            var thinking = JsonHelpers.GetString(chunk, "text");
-            if (string.IsNullOrEmpty(thinking))
-            {
-                return;
-            }
-
-            MarkFirstToken();
-            await StreamSegmentBoundary.EmitAsync(
-                state, context, _boundary.BeforeDelta(StreamSegmentBoundary.ThinkingKind));
-            Reasoning.Append(thinking);
-            await AgentRuntimeTools.EmitAsync(
-                state, context, new AgentRuntimeStreamEvent("thinking_delta", Thinking: thinking));
-        }
-
-        private async Task AppendToolCallDeltaAsync(
-            JsonElement chunk,
-            AgentRuntimeRunState state,
-            IWorkerRequestContext context)
-        {
-            var index = JsonHelpers.GetInt(chunk, "index", _drafts.Count);
-            var id = JsonHelpers.GetString(chunk, "id") ?? string.Empty;
-            var name = JsonHelpers.GetString(chunk, "name") ?? string.Empty;
-            var argumentsDelta = JsonHelpers.GetString(chunk, "argumentsDelta") ?? string.Empty;
-
-            if (!_drafts.TryGetValue(index, out var draft))
-            {
-                draft = new ToolDraft(id);
-                _drafts[index] = draft;
-                if (id.Length > 0)
+                EnsureSuccess(page, PullMethod);
+                foreach (var chunk in PluginLlmWire.ReadChunks(page))
                 {
-                    // 没有 id 的卡片渲染层无处挂 —— 这种情况等 block-end 里拿到完整块再说。
-                    await AgentRuntimeTools.EmitAsync(
-                        state, context,
-                        new AgentRuntimeStreamEvent(
-                            "tool_use_streaming_start",
-                            ToolCallId: id,
-                            ToolName: name));
+                    var type = JsonHelpers.GetString(chunk, "type") ?? string.Empty;
+                    switch (type)
+                    {
+                        case "text-delta":
+                            var delta = JsonHelpers.GetString(chunk, "text");
+                            if (!string.IsNullOrEmpty(delta))
+                            {
+                                text.Append(delta);
+                                if (onDelta is not null)
+                                {
+                                    await onDelta(delta);
+                                }
+                            }
+                            break;
+                        case "finish":
+                            var kind = JsonHelpers.GetString(chunk, "kind") ?? "stop";
+                            if (kind == "error")
+                            {
+                                throw new InvalidOperationException(
+                                    JsonHelpers.GetString(chunk, "error")
+                                    ?? "插件模型摘要流以 error 结束（没有错误详情）");
+                            }
+                            if (kind == "aborted")
+                            {
+                                throw new InvalidOperationException("插件模型摘要流被中止。");
+                            }
+                            break;
+                    }
                 }
-            }
 
-            if (name.Length > 0)
-            {
-                draft.Name = name;
-            }
+                cursor = JsonHelpers.GetInt(page, "nextCursor", cursor);
+                if (JsonHelpers.GetBool(page, "finished", false))
+                {
+                    finished = true;
+                    break;
+                }
 
-            if (argumentsDelta.Length == 0)
-            {
-                return;
-            }
-
-            draft.Arguments.Append(argumentsDelta);
-            if (draft.Id.Length > 0)
-            {
-                await AgentRuntimeTools.EmitAsync(
-                    state, context,
-                    new AgentRuntimeStreamEvent(
-                        "tool_use_args_delta",
-                        ToolCallId: draft.Id,
-                        PartialInput: JsonSerializer.SerializeToElement(
-                            argumentsDelta, WorkerJsonHelper.GetTypeInfo<string>())));
+                page = await AgentRuntimeReverseRequests.RequestAsync(
+                    context,
+                    PullMethod,
+                    PluginLlmWire.BuildPullParams(streamId, cursor),
+                    cancellationToken);
             }
         }
-
-        /// <summary>
-        /// `block-end` 才是一次工具调用「完整」的时刻：dsh 的 block 里带 `id` / `name` / `arguments`。
-        /// 块信息优先于 delta 累积（块是权威），缺字段才回落到累积值。
-        /// </summary>
-        private async Task CompleteToolBlockAsync(
-            JsonElement chunk,
-            AgentRuntimeRunState state,
-            IWorkerRequestContext context)
+        catch (OperationCanceledException)
         {
-            var index = JsonHelpers.GetInt(chunk, "index", -1);
-            _drafts.TryGetValue(index, out var draft);
-            var block = chunk.ValueKind == JsonValueKind.Object &&
-                        chunk.TryGetProperty("block", out var raw) &&
-                        raw.ValueKind == JsonValueKind.Object
-                ? raw
-                : default;
-
-            var blockType = block.ValueKind == JsonValueKind.Object
-                ? JsonHelpers.GetString(block, "type")
-                : null;
-            if (blockType is not null && blockType != "tool-call")
+            if (!finished)
             {
-                return;
+                await CancelAsync(context, streamId);
             }
-
-            var id = (block.ValueKind == JsonValueKind.Object ? JsonHelpers.GetString(block, "id") : null)
-                     ?? draft?.Id
-                     ?? string.Empty;
-            if (id.Length == 0)
-            {
-                return;
-            }
-
-            var name = (block.ValueKind == JsonValueKind.Object ? JsonHelpers.GetString(block, "name") : null)
-                       ?? draft?.Name
-                       ?? string.Empty;
-            if (name.Length == 0)
-            {
-                throw new InvalidOperationException($"插件模型的工具调用 {id} 没有名字，无法执行。");
-            }
-
-            var arguments = (block.ValueKind == JsonValueKind.Object
-                                ? JsonHelpers.GetString(block, "arguments")
-                                : null)
-                            ?? draft?.Arguments.ToString()
-                            ?? string.Empty;
-            var input = ParseArguments(id, arguments);
-
-            _drafts.Remove(index);
-            ToolCalls.Add(new AgentRuntimeNativeToolCall(id, name, input));
-            await AgentRuntimeTools.EmitAsync(
-                state, context,
-                new AgentRuntimeStreamEvent(
-                    "tool_use_generated",
-                    ToolCallId: id,
-                    ToolName: name,
-                    Input: input));
+            throw;
         }
-
-        private void HandleFinish(JsonElement chunk)
+        catch (Exception)
         {
-            var kind = JsonHelpers.GetString(chunk, "kind") ?? "stop";
-            if (kind == "error")
+            if (!finished)
             {
-                throw new InvalidOperationException(
-                    JsonHelpers.GetString(chunk, "error") ?? "插件模型流以 error 结束（没有错误详情）");
+                await CancelAsync(context, streamId);
             }
-
-            if (kind == "aborted")
-            {
-                throw new OperationCanceledException("插件模型流被中止。");
-            }
-
-            StopReason = kind == "length"
-                ? "length"
-                : ToolCalls.Count > 0
-                    ? "tool_use"
-                    : "stop";
+            throw;
         }
 
-        /// <summary>
-        /// 参数是模型吐的原始 JSON 文本。解析失败要原样报错 ——
-        /// 当空对象继续，等于让模型无参调用一个需要参数的工具，再拿一句莫名其妙的工具错误去猜。
-        /// </summary>
-        private static JsonElement ParseArguments(string callId, string arguments)
-        {
-            var raw = string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments;
-            try
-            {
-                using var document = JsonDocument.Parse(raw);
-                return document.RootElement.Clone();
-            }
-            catch (JsonException ex)
-            {
-                var preview = raw.Length <= 200 ? raw : raw[..200] + "…";
-                throw new InvalidOperationException(
-                    $"插件模型的工具调用 {callId} 参数不是合法 JSON：{preview}（{ex.Message}）",
-                    ex);
-            }
-        }
-
-        /// <summary>
-        /// usage 只在 `input` / `output` 都给全时才认。缺一半就整个不报 ——
-        /// 「输入 0、输出 12」这种补零数会把用量统计和成本估算一起算错。
-        /// </summary>
-        private static AgentRuntimeTokenUsage? ReadUsage(JsonElement chunk)
-        {
-            if (!chunk.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            var input = JsonHelpers.GetIntNullable(usage, "inputTokens")
-                        ?? JsonHelpers.GetIntNullable(usage, "promptTokens");
-            var output = JsonHelpers.GetIntNullable(usage, "outputTokens")
-                         ?? JsonHelpers.GetIntNullable(usage, "completionTokens");
-            if (input is null || output is null)
-            {
-                return null;
-            }
-
-            return new AgentRuntimeTokenUsage(
-                input.Value,
-                output.Value,
-                ReasoningTokens: JsonHelpers.GetIntNullable(usage, "reasoningTokens"),
-                CacheReadTokens: JsonHelpers.GetIntNullable(usage, "cacheReadTokens"));
-        }
-
-        private void MarkFirstToken()
-        {
-            FirstTokenMs ??= AgentLoop.ElapsedMs(startedAt);
-        }
+        return text.ToString();
     }
+
 }

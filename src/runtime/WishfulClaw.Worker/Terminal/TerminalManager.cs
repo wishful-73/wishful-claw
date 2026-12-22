@@ -14,8 +14,8 @@ namespace WishfulClaw.Worker.Terminal;
 /// <see cref="PtyBackend"/> 不该知道 IPC 长什么样。
 /// </para>
 /// <para>
-/// **双轨期它是惰性的**：没有请求进来就一个 shell 都不起，现网仍走 sidecar 的 node-pty。
-/// 刀 2c 才会按开关把壳侧 `terminal:*` 分流到这条路上。
+/// **惰性**：没有请求进来就一个 shell 都不起。T-632 起旧的 Node 后端已整条下架，
+/// 壳侧的 `terminal:*` 全部走这条 worker 路。
 /// </para>
 /// </remarks>
 public sealed class TerminalManager : IAsyncDisposable
@@ -26,10 +26,17 @@ public sealed class TerminalManager : IAsyncDisposable
     /// <summary>与 TS `COMMAND_SUBMIT_DELAY_MS` 同值（250 ms）：等首屏落地再敲命令。</summary>
     private const int CommandSubmitDelayMs = 250;
 
-    private readonly PtySessionRegistry _registry = new();
+    private readonly PtySessionRegistry _registry;
+    private readonly TerminalWatchRegistry _watches;
     private readonly Dictionary<string, TerminalSessionRuntime> _runtimes = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private int _disposed;
+
+    public TerminalManager(TimeProvider? timeProvider = null)
+    {
+        _watches = new TerminalWatchRegistry(ReadWatchSnapshot, timeProvider);
+        _registry = new PtySessionRegistry(onSessionRemoved: OnSessionRemoved);
+    }
 
     /// <summary>
     /// 壳侧注入的「用户选的那个 shell」（T-529 / T-527 §8.4 的唯一注入点）。
@@ -62,7 +69,13 @@ public sealed class TerminalManager : IAsyncDisposable
 
         // 事件要活过这次请求（输出是异步来的），所以取一份背景上下文 ——
         // 它的 CancellationToken 绑的是**连接**，不是请求，连接断了才会取消。
-        var runtime = new TerminalSessionRuntime(_registry, session, context.ForBackgroundOperation(), OnSessionExited);
+        var runtime = new TerminalSessionRuntime(
+            _registry,
+            session,
+            context.ForBackgroundOperation(),
+            OnSessionExited,
+            OnSessionOutput,
+            exitCode => OnSessionExit(session.Id, exitCode));
 
         PtyBackend backend;
         try
@@ -165,6 +178,40 @@ public sealed class TerminalManager : IAsyncDisposable
 
     public List<PtyOutputChunk>? Snapshot(string id) => _registry.Snapshot(id);
 
+    /// <summary>T-656：登记一次性结束通知，登记后立即返回，不阻塞本轮。</summary>
+    public TerminalWatchResult Watch(string id, string until, int? idleMs, IWorkerRequestContext context)
+    {
+        var normalized = until.Trim().ToLowerInvariant();
+        if (normalized is not ("exit" or "idle"))
+        {
+            return new TerminalWatchResult(false, id, normalized, null, false, "until must be 'exit' or 'idle'");
+        }
+
+        if (normalized == "idle"
+            && idleMs is < TerminalWatchLimits.MinIdleMs or > TerminalWatchLimits.MaxIdleMs)
+        {
+            return new TerminalWatchResult(
+                false,
+                id,
+                normalized,
+                null,
+                false,
+                $"idleMs must be between {TerminalWatchLimits.MinIdleMs} and {TerminalWatchLimits.MaxIdleMs}");
+        }
+
+        if (!_registry.TryGet(id, out var session))
+        {
+            return new TerminalWatchResult(false, id, normalized, null, false, "Terminal not found");
+        }
+
+        if (!session.IsRunning)
+        {
+            return new TerminalWatchResult(false, id, normalized, null, false, "Terminal already exited");
+        }
+
+        return _watches.Register(session, normalized, idleMs, context);
+    }
+
     /// <summary>
     /// 整段缓冲的文本形式（`terminal/get` · `terminal/list` 的 `buffer`）。
     /// 会话不在返回 null。
@@ -176,20 +223,7 @@ public sealed class TerminalManager : IAsyncDisposable
     public string? SnapshotText(string id)
     {
         var chunks = _registry.Snapshot(id);
-        if (chunks is null) return null;
-
-        var decoder = Encoding.UTF8.GetDecoder();
-        var text = new StringBuilder();
-        foreach (var chunk in chunks)
-        {
-            var count = decoder.GetCharCount(chunk.Data, flush: false);
-            if (count == 0) continue;
-            var chars = new char[count];
-            decoder.GetChars(chunk.Data, chars, flush: false);
-            text.Append(chars);
-        }
-
-        return text.ToString();
+        return chunks is null ? null : DecodeChunks(chunks);
     }
 
     public List<PtyOutputChunk>? ReadFresh(string id) => _registry.ReadFresh(id);
@@ -256,15 +290,19 @@ public sealed class TerminalManager : IAsyncDisposable
     }
 
     /// <summary>关掉会话：杀进程、摘句柄。会话记录留着供回读（120 秒后由注册表回收）。</summary>
-    public async Task<bool> KillAsync(string id)
+    public async Task<bool> KillAsync(string id, string reason = TerminalTaskEndReasons.Closed)
     {
         TerminalSessionRuntime? runtime;
+        Task watchTask;
         lock (_gate)
         {
             _runtimes.Remove(id, out runtime);
+            var snapshot = _registry.TryGet(id, out var session) ? BuildWatchSnapshot(session) : null;
+            watchTask = _watches.NotifyEndAsync(id, reason, snapshot);
         }
 
         if (runtime is not null) await runtime.DisposeAsync().ConfigureAwait(false);
+        await watchTask.ConfigureAwait(false);
 
         // 没有句柄（已经自然退出并回收）时也算「关掉了」—— 幂等。
         return _registry.TryGet(id, out _);
@@ -273,6 +311,7 @@ public sealed class TerminalManager : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _watches.Dispose();
 
         TerminalSessionRuntime[] runtimes;
         lock (_gate)
@@ -314,6 +353,44 @@ public sealed class TerminalManager : IAsyncDisposable
         }
 
         _ = Task.Run(async () => await runtime.DisposeAsync().ConfigureAwait(false));
+    }
+
+    private void OnSessionOutput(string id) => _watches.NotifyOutput(id);
+
+    private Task OnSessionExit(string id, int exitCode) => _watches.NotifyExitAsync(id, exitCode);
+
+    private void OnSessionRemoved(PtySession session)
+    {
+        _ = _watches.NotifyEndAsync(
+            session.Id,
+            TerminalTaskEndReasons.Closed,
+            BuildWatchSnapshot(session),
+            session.ExitCode);
+    }
+
+    private TerminalWatchSnapshot? ReadWatchSnapshot(string id)
+        => _registry.TryGet(id, out var session) ? BuildWatchSnapshot(session) : null;
+
+    private static TerminalWatchSnapshot BuildWatchSnapshot(PtySession session) => new(
+        session.SessionId,
+        session.Title,
+        session.ExitCode,
+        DecodeChunks(session.Output.Snapshot()));
+
+    private static string DecodeChunks(List<PtyOutputChunk> chunks)
+    {
+        var decoder = Encoding.UTF8.GetDecoder();
+        var text = new StringBuilder();
+        foreach (var chunk in chunks)
+        {
+            var count = decoder.GetCharCount(chunk.Data, flush: false);
+            if (count == 0) continue;
+            var chars = new char[count];
+            decoder.GetChars(chunk.Data, chars, flush: false);
+            text.Append(chars);
+        }
+
+        return text.ToString();
     }
 
 }

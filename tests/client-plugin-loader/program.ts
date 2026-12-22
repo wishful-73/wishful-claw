@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 
 import { createClientPluginLoader, type ClientPluginCandidate } from '../../src/renderer/src/lib/extensions/client-plugin-loader'
+import { dispatchPluginEventsFrame } from '../../src/renderer/src/lib/extensions/plugin-events'
 import type { PluginStyleRegistry } from '../../src/renderer/src/lib/plugins/style-registry'
 
 const tests: Array<[string, () => Promise<void> | void]> = []
@@ -250,6 +251,65 @@ test('T-490：一条插件取源码失败，不连累其余插件，也不重复
   const again = await loader.sync([enabled('bad'), enabled('good')])
   assert.deepEqual(loadCalls, [], '失败只报一次：已在册 / 已判死的都不重试')
   assert.deepEqual(again.failed, [])
+})
+
+test('T-694：graph 帧驱动 sync（baseline 后新增插件只装一次，同一份图重复送不重装）', async () => {
+  const log: string[] = []
+  const loader = makeLoader({ a: bundleFor('a'), b: bundleFor('b') }, log)
+  const sink = {
+    sync: (candidates: ClientPluginCandidate[]) => loader.sync(candidates),
+    reload: (extensionId: string) => loader.reload(extensionId)
+  }
+  const enabledOf = (): boolean => true
+
+  const baseline = { rev: '1', entries: [{ id: 'pkg-a', extensionId: 'a', rev: 'r1' }] }
+  assert.equal(
+    await dispatchPluginEventsFrame({ type: 'graph', graph: baseline }, sink, enabledOf),
+    'sync'
+  )
+  assert.deepEqual(loader.loadedIds(), ['a'])
+
+  const grown = {
+    rev: '2',
+    entries: [
+      { id: 'pkg-a', extensionId: 'a', rev: 'r1' },
+      { id: 'pkg-b', extensionId: 'b', rev: 'r2' }
+    ]
+  }
+  await dispatchPluginEventsFrame({ type: 'graph', graph: grown }, sink, enabledOf)
+  assert.deepEqual(log, ['a', 'b'], '新增的那条才装，已有的不重装')
+
+  await dispatchPluginEventsFrame({ type: 'graph', graph: grown }, sink, enabledOf)
+  assert.deepEqual(log, ['a', 'b'], '同一份图重复送达不得再 apply')
+  assert.deepEqual(loader.loadedIds().sort(), ['a', 'b'])
+})
+
+test('T-694：rebuilt 帧只重载那一条（旧实例 disposed、新实例装一次；停用的不动）', async () => {
+  const log: string[] = []
+  const loader = makeLoader({ a: bundleFor('a'), b: bundleFor('b') }, log)
+  const sink = {
+    sync: (candidates: ClientPluginCandidate[]) => loader.sync(candidates),
+    reload: (extensionId: string) => loader.reload(extensionId)
+  }
+  await loader.sync([enabled('a'), enabled('b')])
+
+  const route = await dispatchPluginEventsFrame(
+    { type: 'rebuilt', extensionId: 'a', rev: 'r2' },
+    sink,
+    () => true
+  )
+  assert.equal(route, 'reload')
+  assert.deepEqual(log, ['a', 'b', 'a:disposed', 'a'], '只动 a：b 不得跟着闪')
+  assert.deepEqual(loader.loadedIds().sort(), ['a', 'b'])
+
+  const before = log.length
+  const ignored = await dispatchPluginEventsFrame(
+    { type: 'rebuilt', extensionId: 'a', rev: 'r3' },
+    sink,
+    (id: string) => id !== 'a'
+  )
+  assert.equal(ignored, 'ignored')
+  assert.equal(log.length, before, '停用中的插件不该被 rebuilt 帧拉起来')
 })
 
 async function main(): Promise<void> {

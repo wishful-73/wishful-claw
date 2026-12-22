@@ -15,7 +15,7 @@ using WishfulClaw.Core.Protocol;
 namespace WishfulClaw.Agent;
 
 /// <summary>
-/// Cron tool executor — CronAdd/Create/Update/Remove/Delete/List.
+/// Cron tool executor — CronCreate/Update/Delete/List.
 /// Routes via reverse-request to Main process for cron schedule management.
 /// Ported from WishfulClaw AgentRuntimeCronExecutor.
 /// </summary>
@@ -23,7 +23,7 @@ public static class AgentRuntimeCronExecutor
 {
     private static readonly HashSet<string> CronToolNames = new(StringComparer.Ordinal)
     {
-        "CronAdd", "CronCreate", "CronUpdate", "CronRemove", "CronDelete", "CronList"
+        "CronCreate", "CronUpdate", "CronDelete", "CronList"
     };
 
     private static readonly JsonWriterOptions WriterOptions = new()
@@ -34,7 +34,7 @@ public static class AgentRuntimeCronExecutor
     public static bool IsCronTool(string toolName) => CronToolNames.Contains(toolName);
 
     public static bool RequiresApproval(string toolName) =>
-        toolName is "CronAdd" or "CronCreate" or "CronUpdate";
+        toolName is "CronCreate" or "CronUpdate";
 
     public static async Task<string> ExecuteAsync(
         AgentRuntimeNativeToolCall call, JsonElement parameters,
@@ -42,9 +42,9 @@ public static class AgentRuntimeCronExecutor
     {
         var method = call.Name switch
         {
-            "CronAdd" or "CronCreate" => "cron:add",
+            "CronCreate" => "cron:add",
             "CronUpdate" => "cron:update",
-            "CronRemove" or "CronDelete" => "cron:delete",
+            "CronDelete" => "cron:delete",
             "CronList" => "cron:list",
             _ => null
         };

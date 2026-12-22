@@ -44,7 +44,8 @@ public static partial class SubAgentExecutor
         string toolCallId,
         JsonElement input,
         AgentRuntimeRunState parentState,
-        IWorkerRequestContext context)
+        IWorkerRequestContext context,
+        bool isBackground)
     {
         return AgentRuntimeTools.EmitAsync(
             parentState, context,
@@ -52,7 +53,8 @@ public static partial class SubAgentExecutor
                 "sub_agent_queued",
                 SubAgentName: definition.Name,
                 ToolUseId: toolCallId,
-                Input: input.Clone()));
+                Input: input.Clone(),
+                IsBackground: isBackground));
     }
 
     private static Task EmitSubAgentDequeuedAsync(
@@ -74,7 +76,8 @@ public static partial class SubAgentExecutor
         string toolCallId,
         JsonElement input,
         AgentRuntimeRunState parentState,
-        IWorkerRequestContext context)
+        IWorkerRequestContext context,
+        bool isBackground)
     {
         return AgentRuntimeTools.EmitAsync(
             parentState, context,
@@ -82,7 +85,8 @@ public static partial class SubAgentExecutor
                 "sub_agent_start",
                 SubAgentName: definition.Name,
                 ToolUseId: toolCallId,
-                Input: input.Clone()));
+                Input: input.Clone(),
+                IsBackground: isBackground));
     }
 
     /// <summary>

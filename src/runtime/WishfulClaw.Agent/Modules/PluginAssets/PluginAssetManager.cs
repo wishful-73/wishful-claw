@@ -201,13 +201,6 @@ public sealed partial class PluginAssetManager
     public IReadOnlyList<PluginAssetStatus> StatusOf(IEnumerable<string>? ids) =>
         (ids ?? []).Select(Status).ToArray();
 
-    /// <summary>就绪则返回绝对路径，否则 null。插件只该用这个拿路径。</summary>
-    public string? PathOf(string? id)
-    {
-        var status = Status(id);
-        return status.State == "ready" ? status.Path : null;
-    }
-
     /// <summary>开始下载；同一资产重复调用返回同一任务。</summary>
     public Task<PluginAssetStatus> Download(string? id)
     {

@@ -108,11 +108,67 @@ public static partial class ContextCompression
 
     // ── Helpers ──
 
-    private static bool IsCompactionSummary(AgentRuntimeChatMessage message)
+    /// <summary>
+    /// 这条 user 消息是压缩摘要（正文以 <c>&lt;compaction-summary&gt;</c> 开头）。
+    /// T-708 后续：从 private 提到 internal —— AgentLoop 的召回/注入链也要排它。
+    /// </summary>
+    internal static bool IsCompactionSummary(AgentRuntimeChatMessage message)
     {
         return message.Role == "user" &&
                !string.IsNullOrEmpty(message.Text) &&
                message.Text.AsSpan().TrimStart().StartsWith(SummaryTagOpen, StringComparison.Ordinal);
+    }
+
+    // ── T-708：回执消息判据 ──
+
+    internal const string MessageKindBackgroundWake = "background-subagent-wake";
+    internal const string MessageKindTerminalWake = "terminal-task-wake";
+
+    /// <summary>
+    /// T-708：这条 user 消息是「回执」（后台子 agent 完成/取消/停止/失败，或终端长任务结束），
+    /// 不是用户自己发的话。回执的 role 刻意仍是 "user"（模型要把它当用户陈述读），所以不能只看 role。
+    ///
+    /// 主判据是 meta 上的消息种类字段（渲染端唤醒写库/发 run 时带，C# 注入的回执自己写）；
+    /// 正文前缀是**老数据兜底**（字段是 T-708 才加的）。与 TS
+    /// <c>context-compression-display.ts</c> 的前缀判据、worker SQL <c>RealUserTurnPredicate</c>
+    /// 同口径 —— <b>改一处必须同步三处</b>。
+    /// </summary>
+    internal static bool IsWakeMessage(AgentRuntimeChatMessage message)
+    {
+        if (message.Role != "user") return false;
+        if (message.MessageKind is MessageKindBackgroundWake or MessageKindTerminalWake) return true;
+        if (string.IsNullOrEmpty(message.Text)) return false;
+        var text = message.Text.AsSpan().TrimStart();
+        return text.StartsWith("[background sub-agent ", StringComparison.OrdinalIgnoreCase) ||
+               text.StartsWith("[Terminal task ended]:", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// T-708 后续：这条 user 消息是「真实用户轮」——用户自己发的话。
+    /// 排除三类「role=user 但不是用户发的话」：工具结果轮、回执（<see cref="IsWakeMessage"/>）、
+    /// 压缩摘要（<see cref="IsCompactionSummary"/>）。
+    /// AgentLoop 的召回查询词 / 瞬态注入挂载点必须走这一份判据 —— 别再各写一份
+    /// （T-708 首版只排了回执，三处漏排摘要，正是各自手写条件的后果）。
+    /// </summary>
+    internal static bool IsRealUserTurn(AgentRuntimeChatMessage message) =>
+        message.Role == "user" &&
+        message.ToolResults.Count == 0 &&
+        !IsWakeMessage(message) &&
+        !IsCompactionSummary(message);
+
+    /// <summary>
+    /// T-708：读 wire 消息上的 <c>meta.messageKind</c>。全量恢复（<c>ParseWireMessages</c>）与
+    /// 运行期（<c>ReadConversation</c>）共用这一份。
+    /// </summary>
+    internal static string? ReadMessageKind(JsonElement message)
+    {
+        if (message.ValueKind != JsonValueKind.Object ||
+            !message.TryGetProperty("meta", out var meta) ||
+            meta.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        return JsonHelpers.GetString(meta, "messageKind") is { Length: > 0 } kind ? kind : null;
     }
 
     private static JsonElement CreateSummaryWireMessage(string content)

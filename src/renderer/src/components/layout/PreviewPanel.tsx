@@ -300,6 +300,7 @@ export function PreviewPanel({
         breadcrumbs={breadcrumbs}
         isMarkdown={isMarkdown}
         isDiff={isDiff}
+        content={content}
         canToggleViewMode={canToggleViewMode}
         canOpenInSystem={canOpenInSystem}
         diffViewMode={diffViewMode}

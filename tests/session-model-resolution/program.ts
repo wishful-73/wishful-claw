@@ -132,6 +132,41 @@ function resolve(session: Record<string, unknown> | null, globalProviderId = 'b'
   eq(healthy.isSessionBound, true, 'a resolvable manual binding stays session-bound')
 }
 
+// ── T-702：插件 provider 目录暂缺时保留绑定回显，不回落全局 ────────────────
+// `plugin-llm:` 投影是异步拉的（应用重启后首屏可能还没回来）。此时 manual / auto
+// 会话的绑定仍然有效 —— 继续回显会话选中的 provider/model id，而不是换成全局模型。
+{
+  const pluginId = 'plugin-llm:ext-trae:trae'
+  const missingManual = resolve({
+    modelSelectionMode: 'manual',
+    providerId: pluginId,
+    modelId: 'glm-5.3-flash'
+  })
+  eq(missingManual.providerId, pluginId, 'manual plugin binding keeps its provider id while the directory is missing')
+  eq(missingManual.modelId, 'glm-5.3-flash', 'manual plugin binding keeps its model id (no global fallback)')
+  eq(missingManual.provider, null, 'manual plugin binding reports no provider until the directory arrives')
+  eq(missingManual.model, null, 'manual plugin binding reports no model until the directory arrives')
+  eq(missingManual.source, 'session', 'manual plugin binding keeps the session source')
+  eq(missingManual.effectiveMode, 'manual', 'manual plugin binding stays effective manual')
+  eq(missingManual.isSessionBound, true, 'manual plugin binding stays session-bound')
+  eq(missingManual.isAutoModeActive, false, 'manual plugin binding is not auto')
+
+  const missingAuto = resolve({
+    modelSelectionMode: 'auto',
+    providerId: pluginId,
+    modelId: 'glm-5.3-flash'
+  })
+  eq(missingAuto.providerId, pluginId, 'auto plugin binding keeps its provider id while the directory is missing')
+  eq(missingAuto.modelId, 'glm-5.3-flash', 'auto plugin binding keeps its model id (no global fallback)')
+  eq(missingAuto.provider, null, 'auto plugin binding reports no provider until the directory arrives')
+  eq(missingAuto.model, null, 'auto plugin binding reports no model until the directory arrives')
+  eq(missingAuto.source, 'session', 'auto plugin binding keeps the session source')
+  eq(missingAuto.mode, 'auto', 'auto plugin binding stays auto mode')
+  eq(missingAuto.effectiveMode, 'auto', 'auto plugin binding stays effective auto')
+  eq(missingAuto.isSessionBound, true, 'auto plugin binding stays session-bound')
+  eq(missingAuto.isAutoModeActive, true, 'auto plugin binding stays auto-active')
+}
+
 // ── The handover property: writing the binding is enough to make it stick ────
 // This is exactly what the old design got wrong — it wrote the session and then
 // resolved against a different table, so the next message used the limited provider.

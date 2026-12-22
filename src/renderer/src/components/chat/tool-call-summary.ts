@@ -15,7 +15,8 @@ import {
   DESKTOP_WAIT_TOOL_NAME
 } from '@renderer/lib/app-plugin/types'
 import { coerceAskUserQuestions } from '@renderer/lib/tools/ask-user-tool'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { decodeStructuredToolResult, outputAsString } from '@renderer/lib/tools/tool-result-format'
+import { isRecord } from './extension-tool-helpers'
 
 const COMMAND_TOOL_NAMES = new Set(['Bash', 'Shell', 'PowerShell'])
 
@@ -35,19 +36,6 @@ export type SearchToolSummary = {
   truncated: boolean
   timedOut: boolean
   error?: string
-}
-
-function outputAsString(output: ToolResultContent | undefined): string | undefined {
-  if (output === undefined) return undefined
-  if (typeof output === 'string') return output
-  const texts = output
-    .filter((block) => block.type === 'text')
-    .map((block) => (block.type === 'text' ? block.text : ''))
-  return texts.join('\n') || undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 function normalizeGlobSummary(decoded: unknown): SearchToolSummary | null {

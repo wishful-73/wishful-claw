@@ -186,6 +186,11 @@ export const HOST_MIRRORED_OFFICIAL_SERVICES: readonly {
     note: '插件追加的提示片段要进壳自己的 system prompt 拼装，官方实现拼的是 dsh 的提示结构。'
   },
   {
+    name: 'workingDirectory',
+    official: 'dsh-working-directory',
+    note: '官方依赖 fs / sessionProjections 与 dsh 会话事件模型，本仓不认；按插件实际读取面实现 get/set/ensure，目录取 session.header.cwd。'
+  },
+  {
     name: 'tools',
     official: 'dsh-tools',
     note: '插件注册的工具必须进壳的工具表（`use_capability` 那个面），official 的那份属于 dsh 的 agent 循环。'

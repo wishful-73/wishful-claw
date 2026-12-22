@@ -381,33 +381,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   },
 
   // --- Backward-compatible aliases ---
-  todos: [],
-
-  setTodos: (todos) => {
-    const now = Date.now()
-    const tasks = todos.map((t) => ({
-      ...t,
-      blocks: t.blocks ?? [],
-      blockedBy: t.blockedBy ?? [],
-      createdAt: t.createdAt ?? now,
-      updatedAt: now
-    }))
-    set((state) => {
-      if (!state.currentSessionId) return { tasks, todos: tasks }
-      return {
-        tasks,
-        todos: tasks,
-        tasksBySession: {
-          ...state.tasksBySession,
-          [state.currentSessionId]: tasks
-        }
-      }
-    })
-  },
-
-  getTodos: () => get().tasks,
-
-  getActiveTodo: () => get().tasks.find((t) => t.status === 'in_progress')
+  todos: []
 }))
 
 export type { TaskItem } from "./task-store-helpers"

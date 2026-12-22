@@ -206,7 +206,10 @@ export function deriveProcessBlockShowsChrome(
  */
 export function deriveProcessBlockCap(
   density: ChatRenderDensity,
-  isStreaming = false
+  isStreaming = false,
+  /** T-648：极简档执行中的限高（vh），由调用方从设置项 `chatProcessBlockMaxVh` 读入。
+   *  默认 28 = T-605 落地时的值；纯函数测试不传第三参时行为不变。 */
+  processBlockMaxVh = 28
 ): {
   maxVh: number
   capWhileStreaming: boolean
@@ -218,7 +221,7 @@ export function deriveProcessBlockCap(
   // 只在**执行中 + 极简档**用 28vh 这套数；执行结束后点开折叠块是要读全文的，
   // 三档一律 60vh（T-605 §六 明确「不改极简档结束后的渲染方式」）。
   if (density === 'text' && isStreaming) {
-    return { maxVh: 28, capWhileStreaming: true, minPx: 150 }
+    return { maxVh: processBlockMaxVh, capWhileStreaming: true, minPx: 150 }
   }
   return { maxVh: 60, capWhileStreaming: false, minPx: 0 }
 }

@@ -9,7 +9,13 @@ import App from './App'
 import { installRendererErrorLogger } from './lib/error-logger'
 import { installCssPreloadGuard } from './lib/css-preload-guard'
 import { installPerformanceTimelineGuard } from './lib/perf-timeline-guard'
+import { notifyShellFirstPaint } from './lib/shell-first-paint'
 import { installWallpaperPresence } from './lib/theme/wallpaper-presence'
+import { installTitleTooltipBridge } from './lib/title-tooltip-bridge'
+import {
+  retryIndexInjectionsInBackground,
+  runIndexInjectionBoot
+} from './lib/extensions/index-injections'
 
 // Install global error logger ASAP to catch early errors
 installRendererErrorLogger()
@@ -23,5 +29,20 @@ installPerformanceTimelineGuard()
 // 壁纸在场时宿主面才让位（T-525）：门由宿主自己判，不认插件私有标记
 installWallpaperPresence()
 
-const root = createRoot(document.getElementById('root')!)
-root.render(<App />)
+// 全局接管原生 title 悬浮框（T-644）：换成主题浮层，不用逐处改组件
+installTitleTooltipBridge()
+
+// T-689：页面正式渲染前先应用官方 index 注入表（限时，侧车没起来也不拖死首屏）。
+// 注入行里的 global 必须先于读取它的插件脚本落地。
+void runIndexInjectionBoot()
+  .then((applied) => {
+    if (!applied) retryIndexInjectionsInBackground()
+  })
+  .finally(() => {
+  const root = createRoot(document.getElementById('root')!)
+  root.render(<App />)
+
+  // T-640：主窗口在壳那边是藏着的，挂载完立刻报一声「可以显示了」
+  // （见 lib/shell-first-paint.ts，壳那侧是 src/tauri/src/first_paint.rs）
+  notifyShellFirstPaint()
+})

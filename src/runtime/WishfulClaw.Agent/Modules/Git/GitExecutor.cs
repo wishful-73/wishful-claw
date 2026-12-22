@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -27,6 +28,20 @@ public static class GitExecutor
         var fullArgs = new List<string>(args.Count + 2) { "-C", cwd };
         fullArgs.AddRange(args);
 
+        // T-646：cwd 不存在时 Process.Start 招 Win32Exception，错误消息跟「git 没装」长得一模一样。
+        // 在入口先判一次，别把用户带去装 git。
+        if (!string.IsNullOrWhiteSpace(cwd) && !Directory.Exists(cwd))
+        {
+            return new GitExecResult(
+                false,
+                string.Empty,
+                $"工作目录不存在：{cwd}",
+                127,
+                "GIT_CWD_INVALID",
+                false,
+                false);
+        }
+
         // T-617：不再把字面量 `"git"` 扔给操作系统 PATH 去猜。
         // 没找到就给**人话**，不把 `The system cannot find the file specified` 回给 agent。
         var gitPath = GitLocator.Resolve();
@@ -55,6 +70,18 @@ public static class GitExecutor
         try
         {
             process.Start();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode is 2 or 3 or 267)
+        {
+            // T-646：exe 明明在，起不来是因为工作目录没了 —— 归因给 cwd，不要套安装提示。
+            return new GitExecResult(
+                false,
+                string.Empty,
+                $"工作目录不存在或不可用：{cwd}（{ex.Message}）",
+                127,
+                "GIT_CWD_INVALID",
+                false,
+                false);
         }
         catch (Exception ex)
         {

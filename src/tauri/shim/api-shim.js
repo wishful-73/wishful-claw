@@ -314,10 +314,8 @@
     'api:quota-update',
     'api:account-rate-limited',
     'sidecar:lifecycle',
-    'update:available',
-    'update:download-progress',
-    'update:downloaded',
-    'update:error',
+    // update:* 故意不在名单内：更新链路由壳侧 updater 直接发裸 JSON，
+    // 渲染层用 window.api.on 裸名接收；加进名单只会把订阅名改成 :msgpack。
     'memory-organization:run',
     'global:task-changed',
     'global:dispatch-changed',

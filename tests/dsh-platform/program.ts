@@ -15,8 +15,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { collectDshPeers, ensureProfileRootConfig, pickDshRange } from '../../src/host/extensions/dsh-platform'
-import { missingVendorDeps } from '../../src/host/extensions/dsh-vendor-tree'
+import {
+  PINNED_DSH_VERSION,
+  chooseDshInstallSpec,
+  collectDshPeers,
+  ensureProfileRootConfig,
+  pickDshRange
+} from '../../src/host/extensions/dsh-platform'
+import {
+  HOST_REQUIRED_VENDOR_PACKAGES,
+  inspectVendorTree,
+  missingVendorDeps
+} from '../../src/host/extensions/dsh-vendor-tree'
 
 const tests: Array<[string, () => void]> = []
 
@@ -124,7 +134,12 @@ test('profile 根配置：目录空时补一份空数组，重复调用不改内
 // 也不再报错 —— 只能手工删目录。这组用例专门钉住「清单在、依赖缺」这个形状。
 
 /** 造一棵 vendor 树：`present` 里的包落地，其余只写聚合包清单。 */
-function makeVendorTree(root: string, deps: string[], present: string[]): string {
+function makeVendorTree(
+  root: string,
+  deps: string[],
+  present: string[],
+  version = '0.2.2-rc.5'
+): string {
   const modules = join(root, 'node_modules')
   const meta = join(modules, '@deepseek-ai', 'dsh')
   mkdirSync(meta, { recursive: true })
@@ -132,7 +147,7 @@ function makeVendorTree(root: string, deps: string[], present: string[]): string
     join(meta, 'package.json'),
     JSON.stringify({
       name: '@deepseek-ai/dsh',
-      version: '0.2.2-rc.5',
+      version,
       dependencies: Object.fromEntries(deps.map((dep) => [dep, '*']))
     }),
     'utf8'
@@ -189,6 +204,78 @@ test('聚合包清单不在 / 没有 dependencies ⇒ 空数组（视为完整�
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+/** 市场 1.88.8 的 peer 原文：多了一支 `^0.3.0-alpha.1`。 */
+const MARKET_RANGE_188 =
+  '^0.1.0-rc.7 || ^0.1.1-rc.2 || ^0.1.2-alpha.2 || ^0.2.0-rc.1 || ^0.2.1-alpha.3 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.1 || ^0.3.0-alpha.1'
+
+// 2026-12-22 现场：旧一代 dsh（0.1.x）自己的依赖清单里没有 dsh-host-webserver，
+// 只看聚合包依赖会判「完整」，于是旧树永不升级，市场启动报缺一堆包。
+test('旧代聚合包缺宿主必用新包 ⇒ 判为代际缺口，安装目标对齐验证代', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wc-dsh-vendor-'))
+  try {
+    const deps = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-llm']
+    const modules = makeVendorTree(root, deps, deps, '0.1.2')
+    const inspected = inspectVendorTree(modules, HOST_REQUIRED_VENDOR_PACKAGES)
+    assert.ok(
+      inspected.missing.includes('@deepseek-ai/dsh-host-webserver'),
+      '宿主必用包不在顶层时应当报缺'
+    )
+    assert.ok(
+      inspected.undeclared.includes('@deepseek-ai/dsh-host-webserver'),
+      '缺的包不在已装清单里 ⇒ 属于代际缺口'
+    )
+
+    const marketRange = '^0.1.0-rc.7 || ^0.2.1-rc.1'
+    const pinned = `@deepseek-ai/dsh@${PINNED_DSH_VERSION}`
+    assert.equal(
+      chooseDshInstallSpec('0.1.2', marketRange, false, inspected.undeclared),
+      pinned,
+      '代际缺口不能钉在 0.1.2 原地重装，要装验证代'
+    )
+    assert.equal(
+      chooseDshInstallSpec('0.2.1-rc.5', marketRange, false, ['@deepseek-ai/dsh-host-webserver']),
+      pinned,
+      '验证代缺包也要原位重装验证代，不能跳去 npm 自动挑的新版'
+    )
+    assert.equal(
+      chooseDshInstallSpec('0.2.1-rc.5', marketRange, false, []),
+      pinned,
+      '仅半棵树（缺的包在清单里）原地重装同一代'
+    )
+    assert.equal(chooseDshInstallSpec('0.2.1-rc.5', marketRange, true, []), null, '完整验证代不动')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// 2026-12-22 新装现场：市场 1.88.8 的 peer 允许到 ^0.3.0-alpha.1，npm 直接装会按 Node engines
+// 挑到 0.2.3-alpha.1（app-boot 导入了 cordis-plugin-loader 没有的 EntryValidationError）或 0.3.0-rc.4。
+test('首次安装 / npm 挑到未验证代 ⇒ 钉回验证代；范围不允许才交给 npm', () => {
+  const pinned = `@deepseek-ai/dsh@${PINNED_DSH_VERSION}`
+  assert.equal(chooseDshInstallSpec(null, MARKET_RANGE_188, false, []), pinned, '首次安装钉验证代')
+  assert.equal(
+    chooseDshInstallSpec('0.2.3-alpha.1', MARKET_RANGE_188, true, []),
+    pinned,
+    '已装坏 alpha 且完整，也要拉回验证代'
+  )
+  assert.equal(
+    chooseDshInstallSpec('0.3.0-rc.4', MARKET_RANGE_188, true, []),
+    pinned,
+    '未验证的新代也拉回验证代'
+  )
+  const narrow = '>=0.2.2-rc.3 <0.3.0-0'
+  assert.equal(
+    chooseDshInstallSpec(null, narrow, false, []),
+    `@deepseek-ai/dsh@${narrow}`,
+    '范围不接受验证代时不能硬装'
+  )
+  assert.equal(
+    chooseDshInstallSpec('0.2.2-rc.5', narrow, true, []),
+    null,
+    '范围不接受验证代时，已装满足且完整的不动'
+  )
 })
 
 let failed = 0

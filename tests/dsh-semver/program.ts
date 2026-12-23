@@ -65,6 +65,23 @@ test('带 build 元数据的版本照常解析', () => {
   assert.deepEqual(parsed.pre, ['rc', 5])
 })
 
+test('多区间 || 按 npm 语义：任一支满足即满足', () => {
+  const range =
+    '^0.1.0-rc.7 || ^0.1.1-rc.2 || ^0.1.2-alpha.2 || ^0.2.0-rc.1 || ^0.2.1-alpha.3 || ^0.2.1-rc.1'
+  assert.equal(satisfies('0.1.2-rc.1', range), true)
+  assert.equal(satisfies('0.2.1-rc.5', range), true)
+  assert.equal(satisfies('0.2.2', range), true)
+  assert.equal(satisfies('0.0.9', range), false)
+  assert.equal(satisfies('0.3.0', range), false)
+})
+
+test('多区间的下限取各支里最低的那个', () => {
+  const floor = floorOf('^0.1.0-rc.7 || ^0.2.1-rc.1')
+  const low = parseVersion('0.1.0-rc.7')
+  assert.ok(floor && low)
+  assert.equal(compareVersions(floor, low), 0)
+})
+
 test('范围解析不了就放行 —— 判给 npm，不在这里说「不满足」', () => {
   assert.equal(satisfies('1.2.3', 'workspace:*'), true)
   assert.equal(satisfies('1.2.3', ''), true)

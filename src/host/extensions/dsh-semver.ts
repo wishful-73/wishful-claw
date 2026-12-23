@@ -1,9 +1,9 @@
 /**
  * T-412：够用的 semver —— 只为「宿主 vendor 里装的那版满不满足插件要的范围」这一问。
  *
- * 不引 `semver` 包：它要打进 sidecar bundle，而我们只需要 `^ ~ >= > <= < =` 和裸版本
- * 这几种写法（实测市场与 dsh 平台包的全部声明形式都在此列，没有 `||`、没有 `x.y`）。
- * 少一个依赖，少一份跟宿主 npm 版本漂移的风险。
+ * 不引 `semver` 包：它要打进 sidecar bundle，而我们只需要 `^ ~ >= > <= < =`、裸版本
+ * 与 `||` 这几种写法（市场与 dsh 平台包已实测有 `^0.1.0-rc.7 || ^0.2.1-rc.1`
+ * 这种多区间声明；没有 `x.y`）。少一个依赖，少一份跟宿主 npm 版本漂移的风险。
  *
  * 预发布按 semver 规则比较（`0.2.2-rc.5 > 0.2.2-rc.3`，`1.0.0-rc.1 < 1.0.0`），
  * 这是必要项：市场要的正是 `>=0.2.2-rc.3 <0.3.0-0` 这种带 rc 的区间。
@@ -94,40 +94,58 @@ function expand(token: string): Comparator[] | null {
   return [{ op: (matched[1] as Comparator['op']) ?? '=', version: plain }]
 }
 
-/** 版本是否落在范围里。解析不了的范围一律当「满足」，交给 npm 自己裁决。 */
+/** 版本是否落在范围里。`||` 按 npm 语义是「任一支满足即可」；解析不了的范围一律当「满足」，交给 npm 自己裁决。 */
 export function satisfies(version: string, range: string): boolean {
   const parsed = parseVersion(version)
   if (!parsed) return false
-  const parts = range.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return true
-  const comparators: Comparator[] = []
-  for (const part of parts) {
-    const expanded = expand(part)
-    if (expanded === null) return true
-    comparators.push(...expanded)
+  let fallback = false
+  for (const clause of range.split('||')) {
+    const parts = clause.trim().split(/\s+/).filter(Boolean)
+    if (parts.length === 0) return true
+    const comparators: Comparator[] = []
+    let unparseable = false
+    for (const part of parts) {
+      const expanded = expand(part)
+      if (expanded === null) {
+        unparseable = true
+        break
+      }
+      comparators.push(...expanded)
+    }
+    // 某支解析不了（如 workspace:*）不能直接说「不满足」，留给 npm 裁决。
+    if (unparseable) {
+      fallback = true
+      continue
+    }
+    const ok = comparators.every(({ op, version: bound }) => {
+      const order = compareVersions(parsed, bound)
+      return (
+        op === '>=' ? order >= 0
+        : op === '>' ? order > 0
+        : op === '<=' ? order <= 0
+        : op === '<' ? order < 0
+        : order === 0
+      )
+    })
+    if (ok) return true
   }
-  for (const { op, version: bound } of comparators) {
-    const order = compareVersions(parsed, bound)
-    const ok =
-      op === '>=' ? order >= 0
-      : op === '>' ? order > 0
-      : op === '<=' ? order <= 0
-      : op === '<' ? order < 0
-      : order === 0
-    if (!ok) return false
-  }
-  return true
+  return fallback
 }
 
 /**
  * 区间里能取到的最低版本，用来在多个插件声明不一致时挑「新的那个」。
  * `>=0.2.2-rc.3` 与 `^0.0.1-rc.5` 相比，前者下限高 → 选前者。
+ * 多区间取各支下限里最小的那个：`^0.1.0 || ^0.2.1` 允许旧版，不能说它「要求 0.2.1」。
  */
 export function floorOf(range: string): SemVer | null {
-  const parts = range.trim().split(/\s+/).filter(Boolean)
-  for (const part of parts) {
-    const plain = parseVersion(part.replace(/^(\^|~|>=|>|<=|<|=)/, ''))
-    if (plain) return plain
+  let lowest: SemVer | null = null
+  for (const clause of range.split('||')) {
+    for (const part of clause.trim().split(/\s+/).filter(Boolean)) {
+      const plain = parseVersion(part.replace(/^(\^|~|>=|>|<=|<|=)/, ''))
+      if (!plain) continue
+      if (!lowest || compareVersions(plain, lowest) < 0) lowest = plain
+      break
+    }
   }
-  return null
+  return lowest
 }

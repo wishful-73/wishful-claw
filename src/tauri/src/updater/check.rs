@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use serde_json::{json, Value as JsonValue};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use super::manifest::{self, ReleaseManifest};
 use super::state::{lock_arc, shared, DISTRIBUTION_INSTALLER};
@@ -21,9 +21,9 @@ use super::state::{lock_arc, shared, DISTRIBUTION_INSTALLER};
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(super) fn emit(app: &AppHandle, event: &str, payload: JsonValue) {
-    if let Err(error) = app.emit(event, payload) {
-        crate::worker::log_line(&format!("emit `{event}` 失败: {error}"));
-    }
+    // 统一走事件出口：update:* 不在 MessagePack 名单内，所以按裸名 + 裸 JSON 发出，
+    // 与渲染层 `window.api.on` 的订阅名正好对上。
+    crate::events::emit_to_renderer(app, event, payload);
 }
 
 pub(super) fn emit_error(app: &AppHandle, message: &str) {
@@ -147,35 +147,31 @@ fn announce(
         page
     };
 
-    {
+    let should_broadcast = {
         let state = shared(app);
         let mut inner = lock_arc(&state);
-        inner.phase = "available";
-        inner.available_version = Some(new_version.clone());
-        inner.release_notes = notes.clone();
-        inner.release_url = page.clone();
-        inner.error = None;
-        // 上一轮下好的包如果版本不同，留着会让「已下载」指向一个过期的包。
-        if inner.downloaded_version.as_deref() != Some(new_version.as_str()) {
-            inner.installer_path = None;
-            inner.downloaded_version = None;
-        }
-        inner.pending_release = Some(release);
-    }
+        inner.apply_available(release, notes.clone(), page.clone())
+    };
 
-    emit(
-        app,
-        "update:available",
-        json!({
-            "currentVersion": current_version,
-            "newVersion": new_version,
-            "releaseNotes": notes,
-            "distribution": DISTRIBUTION_INSTALLER,
-            "supportsAutoInstall": true,
-            "releaseUrl": page,
-            "silent": silent,
-        }),
-    );
+    if should_broadcast {
+        emit(
+            app,
+            "update:available",
+            json!({
+                "currentVersion": current_version,
+                "newVersion": new_version,
+                "releaseNotes": notes,
+                "distribution": DISTRIBUTION_INSTALLER,
+                "supportsAutoInstall": true,
+                "releaseUrl": page,
+                "silent": silent,
+            }),
+        );
+    } else {
+        crate::worker::log_line(
+            "发现新版本，但下载/安装正在进行或已下载同一版本，保持当前更新状态",
+        );
+    }
 
     json!({
         "success": true,
@@ -230,19 +226,36 @@ pub(super) async fn patrol(app: &AppHandle, current_version: &str, release_url: 
 /// 巡检失败也**不往 `UpdaterState` 里写 `phase = "error"`**：那个 state 是用户点
 /// 顶栏图标时看到的东西，写进去就变成一个凭空出现的红叉，而用户根本没发起这次检查。
 /// 真要汇报失败，等用户下次自己点——那时 `silent = false`，话自然会说清。
+/// 主动检查失败时把界面推进 error；下载/安装进行中则不动当前状态，返回 `true` 表示被挡下。
+///
+/// 独立出来是因为 `check-patrol-silent.mjs` 靠「`if silent` 到 `emit_error` 之间没有 phase = error」
+/// 来钉住巡检静默；这个赋值留在 `fail()` 里会被那段切片误判成静默分支也写了。
+fn mark_error(app: &AppHandle, message: &str) -> bool {
+    let state = shared(app);
+    let mut inner = lock_arc(&state);
+    if inner.is_busy() {
+        return true;
+    }
+    inner.phase = "error";
+    inner.error = Some(message.to_string());
+    false
+}
+
 fn fail(app: &AppHandle, message: String, silent: bool) -> JsonValue {
     if silent {
         crate::worker::log_line(&format!("巡检失败（不打扰用户）：{message}"));
         return failure_result(message);
     }
 
-    emit_error(app, &message);
-    {
-        let state = shared(app);
-        let mut inner = lock_arc(&state);
-        inner.phase = "error";
-        inner.error = Some(message.clone());
+    if mark_error(app, &message) {
+        // 用户正在下载/安装时，一次重查失败不该把界面推入 error 并弹窗。
+        crate::worker::log_line(&format!(
+            "检查更新失败（下载/安装进行中，不打断当前状态）：{message}"
+        ));
+        return failure_result(message);
     }
+
+    emit_error(app, &message);
     failure_result(message)
 }
 
@@ -276,9 +289,12 @@ async fn run(app: &AppHandle, current_version: &str, release_url: &str, silent: 
         {
             let state = shared(app);
             let mut inner = lock_arc(&state);
-            inner.phase = "idle";
-            inner.available_version = None;
-            inner.error = None;
+            // 正在下载/安装，或已经下好了包：这次「无更新」不能清掉当前相位。
+            if !inner.is_busy() && inner.phase != "downloaded" {
+                inner.phase = "idle";
+                inner.available_version = None;
+                inner.error = None;
+            }
         }
         return no_update_result(current_version, release_url);
     }

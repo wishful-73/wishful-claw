@@ -114,6 +114,25 @@ for (const f of walk(RUST, ['.rs'])) {
   }
 }
 
+// ── ② 补充：本仓独有更新事件不得回到 MessagePack 名单 ──
+//
+// 更新链由壳侧 updater 直接发裸 JSON，渲染层 use-app-updater 也用 window.api.on
+// 裸名订阅。一旦谁把事件加回名单，shim 就会把订阅名改成 `:msgpack`，
+// 表现是下载进度永远不刷新、下载完成也不弹窗 —— 静默失效。
+for (const name of [
+  'update:available',
+  'update:download-progress',
+  'update:downloaded',
+  'update:error'
+]) {
+  if (eventSet.has(name)) {
+    problems.push(
+      `② \`${name}\` 不允许进入 MessagePack 名单：壳侧 updater 发裸 JSON，` +
+        '渲染层 window.api.on 也按裸名订阅；进名单会让订阅名变成 :msgpack，永远收不到。'
+    )
+  }
+}
+
 // ── ③⑤ 渲染层 ipcClient.on 解析 ──
 const IPC_ON = /\.on(?:String|MessagePack)?\(\s*(IPC\.[A-Z0-9_]+|'([^']+)'|"([^"]+)")/g
 for (const f of walk(SRC, ['.ts', '.tsx'])) {
@@ -150,23 +169,10 @@ const API_ON_ALLOW = new Map([
     'window:maximized',
     '壳侧 main.rs 按裸 JSON 发（bool），shim 的 api.on 裸收 —— 闭环一致。' +
       '⚠️ 不要改用 ipcClient.on：那会去订阅 `window:maximized:msgpack`，永远收不到。'
-  ],
-  [
-    'update:available',
-    'T-190 起壳侧真发这条事件（`updater.rs::emit`，裸 JSON）。渲染层 `api.on` 在 Tauri 下' +
-      '走 shim 的原生 listen（裸名、不解码），与 `app.emit(name, json)` 正好对上 ⇒ 闭环一致。' +
-      '⚠️ 不要改用 ipcClient.on：那会去订阅 `update:available:msgpack`，永远收不到。'
-  ],
-  [
-    'update:download-progress',
-    '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现（120ms 节流）。'
-  ],
-  [
-    'update:downloaded',
-    '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现。'
-  ],
-  ['update:error', '同 `update:available`：壳侧裸 JSON 发，`api.on` 裸名收。T-190 已实现。']
+  ]
 ])
+// update:* 不在这张白名单里，因为它们**不在** MessagePack 名单内：壳侧 updater
+// 发裸 JSON，window.api.on 也订阅裸名 —— 既不需要改名，也不需要解码。
 const API_ON = /\bapi\.(on|once)(?:<[^>]*>)?\(\s*(?:'([^']+)'|"([^"]+)"|IPC\.([A-Z0-9_]+))/g
 const apiOnHits = []
 for (const f of walk(SRC, ['.ts', '.tsx'])) {

@@ -92,6 +92,43 @@ impl Default for Inner {
 }
 
 impl Inner {
+    /// 是否处在由壳侧任务推进的阶段（下载 / 安装）。
+    ///
+    /// 这两段不能被一次普通的重查拉回 `available`：后台下载中用户重新打开更新弹窗，
+    /// 或巡检恰好跑了一轮，都会让界面退回「开始下载」，看起来像进度被重置。
+    pub(super) fn is_busy(&self) -> bool {
+        self.downloading || self.phase == "downloading" || self.phase == "installing"
+    }
+
+    /// 把一次「发现新版本」写入状态。返回 `false` 表示当前正在下载/安装，
+    /// 或已经下载好了同一版本 —— 调用方不得广播 `update:available` 去覆盖界面。
+    pub(super) fn apply_available(
+        &mut self,
+        release: ReleaseManifest,
+        notes: String,
+        page: String,
+    ) -> bool {
+        let new_version = release.version.clone();
+        if self.is_busy()
+            || (self.phase == "downloaded"
+                && self.downloaded_version.as_deref() == Some(new_version.as_str()))
+        {
+            return false;
+        }
+        self.phase = "available";
+        self.available_version = Some(new_version.clone());
+        self.release_notes = notes;
+        self.release_url = page;
+        self.error = None;
+        // 上一轮下好的包如果版本不同，留着会让「已下载」指向一个过期的包。
+        if self.downloaded_version.as_deref() != Some(new_version.as_str()) {
+            self.installer_path = None;
+            self.downloaded_version = None;
+        }
+        self.pending_release = Some(release);
+        true
+    }
+
     /// 下载开始时重置进度，但保留 `available_version` —— 界面上「发现 1.0.7」不该在点下载后消失。
     pub(super) fn begin_download(&mut self) -> u64 {
         self.phase = "downloading";

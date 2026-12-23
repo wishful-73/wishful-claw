@@ -97,6 +97,12 @@
 - `sync` 分支**绝不推**（它带上游全部历史，推上去等于公开私有仓）
 - push 失败（网络超时、连接重置等）：记录"待推送"，继续干活，不阻塞、不提问
 - **直连优先，一次不通立即转代理**：直连失败会硬等 20s+，不要反复重试直连
+  ```powershell
+  pwsh -NoProfile -File scripts/clash-proxy.ps1 on      # 起 GUI + 等 7897 + 开系统代理开关
+  git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin <branch>
+  pwsh -NoProfile -File scripts/clash-proxy.ps1 off     # 推完就关（先关开关 → 托盘退出 GUI）
+  ```
+  开关/退出的具体步骤与实测依据见 `AGENTS.md`「推送与远程」；**不要配 `--global` 的 proxy**。
 
 **绝对不要问用户"要不要先 push"**——这是规则，不是选项。
 

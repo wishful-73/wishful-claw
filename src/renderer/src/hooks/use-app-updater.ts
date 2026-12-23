@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NO_UPDATE_OPERATION_ID } from '@shared/updater/types'
+import {
+  applyUpdateAvailable,
+  applyUpdateCheckResult,
+  isUpdateInProgress
+} from '@renderer/components/updater/update-state'
 import type {
   RendererUpdateState,
   UpdateAvailablePayload,
@@ -77,19 +82,7 @@ export function useAppUpdater(): {
     const unsubscribeAvailable = window.api.on<UpdateAvailablePayload>('update:available', (payload) => {
       if (disposed) return
       setSilentAnnounce(payload.silent === true)
-      setState((previous) => ({
-        ...previous,
-        phase: 'available',
-        currentVersion: payload.currentVersion,
-        availableVersion: payload.newVersion,
-        downloadedVersion: null,
-        expectedVersion: null,
-        releaseNotes: payload.releaseNotes,
-        distribution: payload.distribution,
-        supportsAutoInstall: payload.supportsAutoInstall,
-        releaseUrl: payload.releaseUrl,
-        error: null
-      }))
+      setState((previous) => applyUpdateAvailable(previous, payload))
     })
     const unsubscribeProgress = window.api.on<UpdateDownloadProgressPayload>('update:download-progress', (payload) => {
       if (disposed) return
@@ -143,36 +136,34 @@ export function useAppUpdater(): {
       const preserveOnSkipped = options?.preserveOnSkipped === true
       // 只有在「跳过也不许动状态」时才不预置 checking：预置会把上一相位盖掉，跳过时就再也还不回来。
       // 其余情况保持预置 —— 弹窗里的「重新检查」正是靠它来禁用按钮并转圈的。
+      // 下载 / 安装进行中不预置，也不让后续结果覆盖当前相位。
       if (!preserveOnSkipped) {
-        setState((previous) => ({ ...previous, phase: 'checking', error: null }))
+        setState((previous) =>
+          isUpdateInProgress(previous.phase)
+            ? previous
+            : { ...previous, phase: 'checking', error: null }
+        )
       }
       try {
         const result = await window.api.invoke<UpdateCheckResult>('update:check', {})
         if (isFailure(result)) {
-          setState((previous) => ({ ...previous, phase: 'error', error: result.error, percent: null }))
+          setState((previous) =>
+            isUpdateInProgress(previous.phase)
+              ? previous
+              : { ...previous, phase: 'error', error: result.error, percent: null }
+          )
           return
         }
         // 跳过不是「没有更新」，是「这次没问到」。拿它去清 availableVersion 会让手上那个已经亮起来
         // 的更新信号凭空消失 —— 而调用方（点图标）本就是被那个信号引过来的。
         if (preserveOnSkipped && result.skipped) return
-        setState((previous) => {
-          // 已经下载好的那个包仍然是最新版本 ⇒ 停在「等安装」，别退回「发现新版本」：那会让用户手上
-          // 那个下好的包看起来不存在了，只能重下一遍。
-          const downloadedIsLatest =
-            previous.downloadedVersion !== null && previous.downloadedVersion === result.latestVersion
-          return {
-            ...previous,
-            phase: downloadedIsLatest ? 'downloaded' : result.available ? 'available' : 'idle',
-            currentVersion: result.currentVersion,
-            availableVersion: result.available ? result.latestVersion : null,
-            distribution: result.distribution,
-            supportsAutoInstall: result.supportsAutoInstall,
-            releaseUrl: result.releaseUrl,
-            error: null
-          }
-        })
+        setState((previous) => applyUpdateCheckResult(previous, result))
       } catch (error) {
-        setState((previous) => ({ ...previous, phase: 'error', error: String(error), percent: null }))
+        setState((previous) =>
+          isUpdateInProgress(previous.phase)
+            ? previous
+            : { ...previous, phase: 'error', error: String(error), percent: null }
+        )
       }
     },
     []

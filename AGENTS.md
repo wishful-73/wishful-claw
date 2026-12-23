@@ -318,15 +318,20 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 
 **代理在哪（关键，容易误判）**：
 
-- **启停只认 GUI 软件，服务不碰**（2026-11-25 老大口径：「以后开代理是启动 GUI 软件，而不是启动服务，关也是退出软件，服务不管」）。直连不通时 **agent 自己把 GUI 拉起来，不用等老大批准**（2026-11-20 口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）：
-  ```powershell
-  # 开代理：起 GUI，内核自己监听 7897，不需要管理员权限
-  Start-Process "C:\Program Files\Clash Verge\clash-verge.exe"
-  # 等 5~10s 内核起来，确认 7897 在听再推
-  Get-NetTCPConnection -LocalPort 7897 -State Listen
-  ```
-  - 服务方式 `Start-Service clash_verge_service` **不用了** —— 服务起来会自己拉起内核并接管请求，把它的启动类型改成自动后直接影响了我们自己的请求连通性（2026-11-25 踩的坑）。当前实测：服务 `AUTO_START` + `STOPPED`、GUI `clash-verge` 在跑、内核监听 7897 —— **保持这个形态**，不主动启服务、不主动停服务、不改它的启动类型
-  - 关代理 = **退出 `clash-verge` 软件进程**，不是关窗口、不是最小化到托盘（2026-11-25 前的老做法是「先停服务再杀进程」，已作废，别照抄）
+- **一条命令（2026-12-22 起）**：`pwsh -NoProfile -File scripts/clash-proxy.ps1 on | off | status`（脚本在仓内，跟着 git 走；`-Diag` 打开中间过程输出）
+  - `on`：起 GUI（没起才起）→ 等 7897 在听 → 打开系统代理开关（直写注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable=1` + `ProxyServer=127.0.0.1:7897`，再 `InternetSetOption` 刷新）
+  - `off`：`ProxyEnable=0` → 托盘右键菜单点「退出」→ 等 GUI 与内核退出、7897 释放；**服务不碰**
+  - `status`：打印 `gui / core / 7897 / 系统代理` 四个布尔值；退出码 0 = 目标达成、1 = 前置失败、2 = 动作做了但状态没变
+- 直连不通时 **agent 自己开，不用等老大批准**（2026-11-20 口径："默认直连，如果直连不上可以自行启动代理，而不是等用户启动"）；**推完必须关**（见第 5 条）。
+- **为什么这么干（都是 2026-12-22 实测，别凭直觉改回去）**：
+  - **系统代理开关就是数据**：`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable`（1/0）+ `ProxyServer`（`127.0.0.1:7897`）；直写注册表即可，不用去 GUI 里点。它只管浏览器等走系统代理的程序 —— git 用 `-c http.proxy=…` 不走它。
+  - **只有托盘「退出」能让内核退出**：`Stop-Process -Name clash-verge`、`CloseMainWindow()` 都只是关掉/隐藏 GUI，内核 `verge-mihomo` 仍在听 7897（实测 40s+ 不释放；直接杀内核会被服务立刻拉起）。托盘右键 → 「退出」后约 2.6s：GUI 退、内核退、7897 释放。
+  - **服务 `clash_verge_service` 一直在**（开机自启、给 GUI 提权用的 helper），**当它不存在**：不启动、不停止、不改启动类型、不看它的状态、不杀它的进程。它**不会**把内核变成常驻 —— 托盘退出后内核照样退（服务进程仍在）。
+  - 托盘自动化的两个坑（脚本已处理）：① 溢出面板有展开动画，图标 rect 只有 `60x40` / `60x25` 时右击会点空，要等 ≥`60x50`；② `#32768` 原生菜单 UIA 读不到菜单项，得 `SendMessage(hwnd, MN_GETHMENU)` + `GetMenuString` / `GetMenuItemRect`。
+  - **现场残留**（`gui=False` 但 `core=True` / 7897 还在听，上次被强杀或中断留下的）：直接跑 `off` —— 脚本会先把 GUI 拉起来再走托盘退出（实测 ~9s 清干净）。
+- **手动兜底**（脚本坏了才用）：
+  1. 开：`Start-Process "C:\Program Files\Clash Verge\clash-verge.exe"` → 等 7897 在听（实测 2~3s）→ 需要系统代理时 `Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' ProxyEnable 1 -Type DWord`（`ProxyServer` 设 `127.0.0.1:7897`）
+  2. 关：`ProxyEnable` 置 0 → 托盘图标右键 → 「退出」→ `Get-NetTCPConnection -LocalPort 7897 -State Listen` 应无输出
 - 端口固定 `127.0.0.1:7897`，实测监听进程是 **`verge-mihomo`**（Clash Verge 的内核），服务名是 **`clash_verge_service`**（下划线，不是连字符，`Get-Service clash-verge-service` 查不到）
 - 判断代理是否可用，只看端口有没有人听，不看 GUI：
   ```powershell
@@ -334,7 +339,7 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
       Get-Process -Id $_.OwningProcess | Select-Object ProcessName, Id
   }
   ```
-  没输出 ⇒ 代理真没起，**自己拉起 GUI 再推**（见上，别去催老大）；有输出但 `clash-verge` 已退出 ⇒ 说明有服务在守护内核，**停下报告老大**，别自己去杀
+  没输出 ⇒ 跑 `scripts/clash-proxy.ps1 on`；有输出但 `clash-verge` 已退出 ⇒ 现场残留，跑 `scripts/clash-proxy.ps1 off` 清掉（别去杀进程）
 
 **五条硬规矩**：
 
@@ -342,14 +347,14 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 2. **`schannel: failed to receive handshake, SSL/TLS connection failed` 是抖动，不是配置错** —— 重试即可。实测重试第一次就好。
 3. **推送会触发 pre-push hook 跑 TS 测试（83 条，约 50s）** —— 这是正常门禁，不是卡死。首次全量推送（281 提交 / 22 MiB）跑了 129s，别中途 Ctrl+C。
 4. **定期看 `git branch -vv` 的 `[ahead N]`** —— 攒 281 个提交才发现的代价太大。收尾或每周核一次远程实际状态：`git ls-remote --heads origin`。
-5. **推完就关代理 —— 退出 GUI 软件，服务不管**（2026-11-20 老大口径："推送完毕后需要关闭代理工具"；2026-11-25 修订启停方式）：
+5. **推完就关代理**（2026-11-20 老大口径："推送完毕后需要关闭代理工具"）：
    ```powershell
-   Stop-Process -Name clash-verge -ErrorAction SilentlyContinue   # 退出软件本体（等价于点托盘「退出」），不需要管理员
-   Start-Sleep -Seconds 3
-   Get-NetTCPConnection -LocalPort 7897 -State Listen             # 应无输出
+   pwsh -NoProfile -File scripts/clash-proxy.ps1 off
+   # 期望：[off] gui=False core=False 7897=False 系统代理=False，EXIT=0
    ```
-   - 退出软件后内核 `verge-mihomo` 随之退出、7897 不再监听；**不碰 `clash_verge_service`** —— 不 stop、不改启动类型、不杀 `clash-verge-service.exe`
-   - 若 GUI 已退出但 7897 仍在听 ⇒ 有服务在守护内核，**报告老大**，不自行处置（别再用旧办法「先停服务再杀进程」）
+   - 顺序：先关系统代理开关（直写注册表 `ProxyEnable=0`）→ 再托盘「退出」GUI（这一步才会把内核带走）→ 核对 7897 无监听
+   - **全程不碰 `clash_verge_service`** —— 它本来就在（自动启动），不 stop、不改启动类型、不杀 `clash-verge-service.exe`、也不需要它参与任何一步
+   - 若 `off` 退出码 2 ⇒ 看 `status` 卡在哪一步：`gui=True` 就重跑一次 `off`（托盘 UIA 偶发点空，脚本已带 3 次重试）；仍不行再报告老大
    （"不许 Stop-Process 杀进程"那条只管 WishfulClaw 自己的 exe；第三方代理工具照上面退出，别留着过夜）
 
 **排查顺序（照这个走，别猜权限）**：
@@ -361,7 +366,7 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen # 3. 代理端口有没有人
 git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 ls-remote --heads origin   # 4. 验证
 ```
 
-端口没人听 ⇒ 代理没起，**自己拉起 GUI 再推**（见上）；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
+端口没人听 ⇒ 跑 `pwsh -NoProfile -File scripts/clash-proxy.ps1 on` 再推；端口在听但 git 不通 ⇒ 加上 `-c proxy` 参数。
 
 **推断纪律**：报「网络不通 / 没权限」之前**必须先跑完上面四步**。这次直接下「推不上去」的结论，实际是 git 不走代理 —— 老大一句「仓库是你建的，怎么会推不上」把我点醒了。**权限和网络是两码事，别混着归因；「关窗口」和「退出软件」也是两码事，别混着看。**
 
@@ -475,7 +480,7 @@ docs/progress/v3-iter-12.md    # 进度明细
 - **两份台账要跟着走**（2026-11-17 接线，细则见 `docs/dev-workflow.md`「台账（能力账 / 验收账）」节）：
   - `docs/platform-ledger/` **能力账** —— 需求碰到平台原语（窗口 / 输入 / 剪贴板 / pty / 打包 / 进程）时，先看 `overview.md` 那行还准不准，本轮改了就回填 `detail/NN-*`；新能力**先在 `overview.md` 加行**再建明细。
   - `docs/manual-verification.md` **验收账** —— 判据落在像素 / 焦点 / 输入法 / 权限 / 装机上的，登记或验完就必须写进去；agent 跑过 dev 可标 `✅ dev <日期>` 并附复现步骤，但**「这条算通过」由老大定**，不许自己写「已通过 / 全绿」。
-- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → **关闭代理（技术）** → 删除迭代分支 → 更新进度文档 → **回填两份台账**
+- **收尾主线**：升版本号 → **出安装包 `npm run build:tauri:bundle` 并归档 `release/`（只留当前版本）** → 合并 main（`--no-ff`）→ 打 tag（`work-…`）→ 推送 main + tag → **关闭代理（`pwsh -NoProfile -File scripts/clash-proxy.ps1 off`）** → 删除迭代分支 → 更新进度文档 → **回填两份台账**
   - 出包排在合并之前：包里带的必须是本迭代最终代码；包名与 `tauri.conf.json` / `installer.nsi` 版本号一致才算出成功
   - 门禁跟着出包跑：`npm run ci:checks` 的版本号守卫会核前端产物 `dist-renderer/app-version.ts`，**先出包再跑门禁**才不会假红（别用 `--nsis-only` 绕）
 - **收尾完成后当前会话结束**：下个会话直接从 main 拉最新代码开始新迭代，不需要关心旧分支

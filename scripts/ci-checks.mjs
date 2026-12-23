@@ -66,6 +66,10 @@ const STEPS = [
   // toast + 弹窗；巡检每 6 小时碰上一回网络抖动，就是每 6 小时抢一次焦点。
   // 0.1 s，纯静态扫描 —— 这个决定很容易被「图省事再调一次 emit_error」改回去。
   { name: '巡检静默', cmd: 'node scripts/check-patrol-silent.mjs', always: true },
+  // 需求 #15：update:* 事件误入 MessagePack 名单会让渲染层订阅名变成 `:msgpack`，
+  // 壳侧发的裸 JSON 永远收不到 —— 表现就是下载进度不刷新。这个脚本一直在仓库里，
+  // 但此前没有任何门禁调用它。
+  { name: '事件方向守卫', cmd: 'node scripts/check-event-direction.mjs', always: true },
   { name: 'typecheck', cmd: 'npm run typecheck' },
   { name: 'test（TS 侧）', cmd: 'npm test -- --ts-only' }
 ]

@@ -476,6 +476,7 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 | 2026-12-10 | `v2.1.0` | 11（7 处 docs 自动删，4 处手工） | **2.1.1** | 首次按新规矩发号：上游 2.1.0 末位 0，本仓占末位，因同步后仍需修一处代码。手工 4 处：`AGENTS.md` 两处（上游那段是私仓内部口径，取本仓）、`package-lock.json` 两处、`Cargo.lock` 一处。**两个坑见 3.7 / 3.8** |
 | 2026-12-10 | —（无同步） | — | **2.1.2** | 本仓单独修复：2.1.1 带着 #13 的 bug 发了出去，修好后按「末位递增」取 2.1.2。同一个上游版本 `v2.1.0` 可对应多个本仓号 |
 | 2026-12-22 | `v2.14.0` | 手工处理 | **2.14.0** | 同步上游 2.14.0。合规裁剪掉上游新带入的第三方额度接入（WorkBuddy 登录/签到/模型目录等整批文件与代码路径）；因上次合并已被提前提交，脚本 4/6 品牌归一读到空 diff 未生效，按 `patches/0001-identity-normalize.json` 对本次合并改动重扫一遍（9 个文件）；按 3.8 还原 `tests/extension-install/program.ts` 的 `.wishful-work` 同族互认断言；版本号九处 2.1.2 → 2.14.0；门禁 157/157 |
+| 2026-12-23 | `v2.14.0`（无新同步） | — | **2.14.1** | 本仓单独修复收尾（需求 #15–#19：更新进度/后台下载重置、插件市场 dsh 平台代、同族数据目录抢库、1.x 残留清理、启动闪黑框）。按「末位递增」取 2.14.1（上游仍是 2.14.0）。`migrate_1x.rs` 超 500 行登记待拆分；门禁 158/158；重打包 `WishfulClaw-2.14.1-x64-setup.exe`（16272964 B） |
 
 ### 7.1 待办（下次同步前处理）
 
@@ -495,6 +496,11 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 | 12 | 若干注释里的 `.wishful-work/notes/*.mjs` 是本仓历史遗留（非本轮带入），指向对外的仓名 | 未处置，不影响功能，下次清理时一并改 |
 | **13** | **设置页「检查更新」路线断了**（本仓独有需求，上游根本不需要检查更新）。用户点按钮后：请求成功、真的发现新版，但**界面一片安静** | **已实施**（`dbaede59`），见下方专项 |
 | **14** | **Rust 壳缺小时级后台巡检**（本仓独有需求，上游不需要）。现在**没有任何定时检查**，旧版用户开机后收不到任何新版信号 | **已实施**（并入 2.1.2），见下方专项 |
+| **15** | **更新下载进度不刷新 + 后台下载被重查/巡检重置**（本仓独有需求）。四条 `update:*` 事件误入 MessagePack 名单，渲染层订阅名对不上；`announce()` / 渲染层重查又把下载中相位改回 `available` | **已实施**（2026-12-22），见 [in-app-update-plan.md](in-app-update-plan.md) §14 |
+| **16** | **插件市场启动后报缺一大堆包（如 `dsh-host-webserver`）**（2026-12-22 用户反馈）。老一代 `@deepseek-ai/dsh` 清单里没有宿主必用的新包，完整性检查只看聚合包自身依赖而误判完整；semver 也不认 `||` 多区间，导致旧树永不升级 | **已实施**（2026-12-22），见下方专项 |
+| **17** | **装好的包启动就报「数据目录 `~\.wishful-work` 已被另一个壳实例占用」**（2026-12-23 用户反馈，本仓独有）。同族共用 `WISHFULCLAW_DATA_DIR` 这个变量名，进程链根在 work 里时会继承 `~\.wishful-work`；prod 守卫只认 `~\.wishful-claw`，把它当「显式指定别处」放行了 | **已实施**（2026-12-23），见下方专项 |
+| **18** | **装完新版后旧 1.x 仍在机器上没被清掉**（2026-12-23 用户反馈，本仓独有）。`migrate_1x.rs` 探测面没覆盖 1.0.6 实际形态：GUID 注册表键、InstallLocation 为空、目录名 `WishfulClaw`（无空格）、卸载器 `Uninstall WishfulClaw.exe`、静默命令带 `/allusers` | **已实施**（2026-12-23），待真机复验，见下方专项 |
+| **19** | **启动时连闪几个黑框**（2026-12-23 用户反馈，本仓独有）。`migrate_1x.rs` 里 `reg` / `tasklist` / `wmic` / 旧卸载器都直 `Command::new`，没走 `proc::hide_console` | **已实施**（2026-12-23），待真机复验，见下方专项 |
 
 #### #13 专项：打通设置页检查更新
 
@@ -547,6 +553,63 @@ merge 只保证文件内容合到一起，不会自动把上游的品牌名改�
 **与 #13 的关系**：#13 修的是「点了按钮不该沉默」，#14 修的是「没点按钮也该知道」。两条合起来，本仓的更新链才算闭合。
 
 **实施记录（2026-12-10，并入 2.1.2）**：新增 `src/tauri/src/updater/patrol.rs`（设置开关 / 6h 周期 / 启动 3 分钟首轮 / 发现后只跳本轮 / 6 条单测），`announce()` 加 `silent` 参数，`check()` 与 `patrol()` 共用 `run()`，失败统一走 `fail()`（巡检静默、主动检查照旧广播），在 `boot_services.rs` 挂载。门禁 147/147（新增 `test:patrol-silent`）。**真机验收待发包后做**。详见 [in-app-update-plan.md](in-app-update-plan.md) §13。
+
+#### #16 专项：插件市场缺包（旧一代 dsh 树永不升级）
+
+**现场**（2026-12-22，用户双装 WishfulWork 与 WishfulClaw 的机器）：WishfulClaw 启动插件市场后连接不上，报缺一大堆包，例如 `dsh-host-webserver`。
+
+**根因**（三个叠在一起）：
+
+1. `satisfies()` 只按空格切 AND 条件，不认识 `||`；市场的 peer 原文是 `^0.1.0-rc.7 || … || ^0.2.1-rc.1`，`||` 被当解析失败而「一律放行」，于是旧的 0.1.x 也满足。
+2. `missingVendorDeps()` 只查已装 `@deepseek-ai/dsh` 自己声明的依赖；0.1.x 的清单里压根没有 `dsh-host-webserver`，于是判「完整」。
+3. 半棵树分支会把安装目标钉在 `have` 上原地重装；旧代的 `have` 重装多少次还是旧代。
+
+**修法**：`dsh-semver.ts` 支持 `||`（任一支满足即可）且 `floorOf` 取各支最低下限；`dsh-vendor-tree.ts` 增加 `HOST_REQUIRED_VENDOR_PACKAGES` 与 `inspectVendorTree()`，把宿主自己会直接加载的包纳入完整性检查并标出「不在已装清单里」的代际缺口；`dsh-platform.ts` 的代际缺口改按插件 `range` 升级，只有真·半棵树才原地重装同一代。
+
+**补充（2026-12-22，新机首次安装复现）**：用户澄清是干净机器上**刚点安装插件市场**后连不上，不是旧树遗留。用 npm 实际解析市场 1.88.8 的 peer 原文复现：
+
+- Node `< 24.22.3`：npm 按 engines 跳过 0.3 代，落到 `0.2.3-alpha.1`；该代 `dsh-app-boot` 从 `cordis-plugin-loader@1.1.0` 导入不存在的 `EntryValidationError`，`dsh-app-boot` / `dsh-config-editor` 直接 import 失败，被 `loadVendorModule` 吞成「vendor 缺包」。
+- Node `>= 24.22.3`：npm 会落到 `0.3.0-rc.4`，同样超出宿主验证范围。
+
+**最终修法**：`dsh-platform.ts` 新增 `PINNED_DSH_VERSION = '0.2.1-rc.5'`；只要全部插件 peer 合集仍允许这一代，`chooseDshInstallSpec()` 就钉在验证代（首装、半棵树、npm 挑到的坏 alpha / 新代一律拉回），范围不允许时才交给 `range`。
+
+**回归**：`test:dsh-semver` 12/12、`test:dsh-platform` 11/11、`npm run typecheck` 通过。
+
+#### #17 专项：同族数据目录被继承时抢库
+
+**现场**（2026-12-23，本机双装 work 与 claw）：装好 WishfulClaw 2.14.0 后启动，弹「数据目录 `C:\Users\…\.wishful-work` 已被另一个壳实例占用」，日志也写进了 `.wishful-work/logs`。
+
+**根因**：两个同族产品共用 `WISHFULCLAW_DATA_DIR` 这个变量名。进程链的根在 work 里时（work 的终端 / 由它派生的进程启动 claw），打包版会继承 `WISHFULCLAW_DATA_DIR=~/.wishful-work`；而 `startup.rs` 的 prod 分支只把 `~/.wishful-claw` 当「正式库」拦，`~/.wishful-work` 落到「显式指定到别处是有意行为」被原样尊重 —— 于是 claw 去抢 work 的单实例锁。
+
+**修法**：`data_dir.rs` 新增 `SIBLING_DATA_DIR_NAMES = [".wishful-work", ".wishful-work-dev"]` 与 `is_sibling_library()`，与 `is_prod_library()` 同等待遇：prod 改写回 `~/.wishful-claw` 并留痕，dev 直接退出码 2；`startup.rs` 的 prod 继承分支同步加上这条判据。`WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1` 逃生舱保持不动。
+
+**回归**：`npm run check:rust` 通过、`npm run test:rust` 701 通过。
+
+#### #18 专项：旧 1.x 残留没被清理
+
+**现场**（2026-12-23）：2.14.0 启动后 `~\.wishful-claw/migrated-from-1x.json` 记录 `{"result":"none"}`，`C:\Program Files\WishfulClaw\`（1.0.6）仍在。
+
+**根因**：1.0.6 的实际形态全部不在旧探测面里 —— 注册表键是 GUID
+`HKLM\...\Uninstall\cfc79f30-8748-54f5-ad78-ed9ba15bc986`、`InstallLocation` 为空、
+目录名 `WishfulClaw`（无空格）、卸载器 `Uninstall WishfulClaw.exe`、
+`QuietUninstallString` 带 `/allusers /S`（原逻辑只传 `/S`，机级安装删不掉）。
+
+**修法**：`migrate_1x.rs` 改为扫三处 Uninstall 根键按 `DisplayName` 找，
+优先用 `QuietUninstallString` 里的 exe + 参数（保留 `/allusers`，缺 `/S` 补上，不追加任何删数据开关），
+`InstallLocation` 为空时从卸载器父目录推导；新增 `is_legacy_1x_dir()` 要求目录带 `resources\app.asar`
+或 `WishfulClaw.exe` 才认（防止把 2.x 自己的 `%LOCALAPPDATA%\WishfulClaw` 当成旧版自删）。
+
+**回归**：`npm run check:rust` 通过、`npm run test:rust` 701 通过（新增 5 条）。
+
+#### #19 专项：启动闪黑框
+
+**根因**：`migrate_1x.rs` 里 `reg` / `tasklist` / `wmic` / 旧卸载器都直接 `Command::new`，没走
+`proc::hide_console`（T-284），GUI 壳每 spawn 一个控制台程序就弹一个窗口。
+
+**修法**：全部改经 `proc::hide_console(&mut cmd)`；`legacy_running` 的进程名从旧目录实际 exe 取
+（1.x 是 `WishfulClaw.exe`，原来写死的 `wishful-claw.exe` 对旧版根本不生效）。
+
+**回归**：`npm run test:rust` 701 通过。
 
 ### 7.2 已发布记录
 

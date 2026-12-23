@@ -192,3 +192,91 @@ releaseDate: '2026-11-27T11:00:00.000Z'\n";
         assert!(inner.installer_path.is_none());
         assert!(inner.downloaded_version.is_none());
     }
+
+    fn release(version: &str) -> manifest::ReleaseManifest {
+        manifest::ReleaseManifest {
+            version: version.to_string(),
+            file: manifest::ReleaseFile {
+                url: format!("WishfulClaw-{version}-x64-setup.exe"),
+                sha512: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+                    .to_string(),
+                size: 1,
+            },
+            release_notes_file: None,
+        }
+    }
+
+    #[test]
+    fn available_announce_does_not_clobber_active_download() {
+        // 后台下载中重查/巡检发现同一版本，不得把 phase 拉回 available、
+        // 也不得清掉进度（否则界面退回「开始下载」，像进度被重置）。
+        let mut inner = Inner::default();
+        inner.begin_download();
+        inner.on_chunk(512, Some(4096));
+        let before_percent = inner.percent;
+        let before_transferred = inner.transferred;
+
+        let broadcast = inner.apply_available(
+            release("2.0.7"),
+            "notes".to_string(),
+            "https://example.com/downloads".to_string(),
+        );
+
+        assert!(!broadcast, "下载中不应广播 update:available");
+        assert_eq!(inner.phase, "downloading");
+        assert!(inner.downloading);
+        assert_eq!(inner.percent, before_percent);
+        assert_eq!(inner.transferred, before_transferred);
+    }
+
+    #[test]
+    fn available_announce_does_not_clobber_installing() {
+        let mut inner = Inner::default();
+        inner.phase = "installing";
+        let broadcast = inner.apply_available(
+            release("2.0.7"),
+            "notes".to_string(),
+            "https://example.com/downloads".to_string(),
+        );
+        assert!(!broadcast);
+        assert_eq!(inner.phase, "installing");
+    }
+
+    #[test]
+    fn available_announce_keeps_downloaded_same_version() {
+        // 已经下好了同一版本的包，巡检再发现一次不能把「立即重启安装」擦成「开始下载」。
+        let mut inner = Inner::default();
+        inner.phase = "downloaded";
+        inner.downloaded_version = Some("2.0.7".to_string());
+        inner.installer_path = Some(std::path::PathBuf::from(r"C:\Temp\pkg.exe"));
+
+        let broadcast = inner.apply_available(
+            release("2.0.7"),
+            "notes".to_string(),
+            "https://example.com/downloads".to_string(),
+        );
+
+        assert!(!broadcast);
+        assert_eq!(inner.phase, "downloaded");
+        assert_eq!(inner.downloaded_version.as_deref(), Some("2.0.7"));
+        assert!(inner.installer_path.is_some());
+    }
+
+    #[test]
+    fn available_announce_replaces_stale_download() {
+        let mut inner = Inner::default();
+        inner.phase = "downloaded";
+        inner.downloaded_version = Some("2.0.6".to_string());
+        inner.installer_path = Some(std::path::PathBuf::from(r"C:\Temp\old.exe"));
+
+        let broadcast = inner.apply_available(
+            release("2.0.7"),
+            "notes".to_string(),
+            "https://example.com/downloads".to_string(),
+        );
+
+        assert!(broadcast);
+        assert_eq!(inner.phase, "available");
+        assert!(inner.downloaded_version.is_none());
+        assert!(inner.installer_path.is_none());
+    }

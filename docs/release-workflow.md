@@ -148,44 +148,32 @@ foreach ($t in (git tag -l)) { $s = git rev-list -n1 $t; git merge-base --is-anc
 
 **推送：优先直连，失败再走代理**
 
+代理是 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，端口 `7897`），**平时关着**，直连完全不通时可以自行启用。
+
+**启停一条命令**（2026-12-22 起；脚本在仓内，跟着 git 走；细节与实测依据见 `AGENTS.md`「推送与远程」）：
+
+```powershell
+pwsh -NoProfile -File scripts/clash-proxy.ps1 on      # 起 GUI（没起才起）→ 等 7897 → 开系统代理
+pwsh -NoProfile -File scripts/clash-proxy.ps1 off     # 关系统代理 → 托盘「退出」→ 等 GUI/内核退出、7897 释放
+pwsh -NoProfile -File scripts/clash-proxy.ps1 status  # gui / core / 7897 / 系统代理 四个布尔值
+```
+
+- `on` 会把系统代理开关写进注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable=1` + `ProxyServer=127.0.0.1:7897`）；`off` 全程不碰 `clash_verge_service`
+- 要推时 git 仍需显式带代理参数：
+
 ```bash
 git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin main
 ```
 
-代理是 Clash Verge（`C:\Program Files\Clash Verge\clash-verge.exe`，端口 `7897`），**平时关着**，直连完全不通时可以自行启用。
-
-**启用就一条路：开 GUI，然后拨开关**（2026-12-10 定调）。
-
-1. **拉起 GUI**（最小化启动，避免抢焦点）
-2. **在首页「网络设置 → 系统代理」把开关拨到开**
+**验收**（不要用 `curl -x`，那是强制走代理，永远是假阳性）：
 
 ```powershell
-Start-Process "C:\Program Files\Clash Verge\clash-verge.exe" -ArgumentList "-m","minimize"
-Start-Sleep -Seconds 12
-# 然后在 GUI 里把「系统代理」开关拨到开
-```
-
-为什么不能绕过 GUI：**开关状态存在 GUI 自己的 `verge.yaml`，注册表只是它写出来的结果**。
-只有 GUI 这个进程会把 `enable_system_proxy` 落实到注册表；绕过它直接改注册表，只能得到
-「当前能用、GUI 显示关闭、下次启动就被改回去」的假开启（2026-12-10 实测踩到）。
-
-> ⚠️ **只改注册表 = 假开启**。GUI 的状态存在
-> `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\verge.yaml` 的 `enable_system_proxy`。
-> 直接写 `ProxyEnable=1` 后实测：能出网，但 yaml 仍为 `false`、GUI 开关仍显示关 —— 不可持续。
-
-**验收看两处**（不要用 `curl -x`，那是强制走代理，永远是假阳性）：
-
-```powershell
-# 1) GUI 的存盘状态才是真相
-Select-String -Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\verge.yaml" -Pattern "^enable_system_proxy"   # 要 true
-# 2) 不带 -x 也要能出网
+pwsh -NoProfile -File scripts/clash-proxy.ps1 status   # 期望 gui=True core=True 7897=True 系统代理=True
 curl.exe -s -o NUL -w "%{http_code}\n" -m 15 https://github.com/   # 要 200
 ```
 
-- ⚠️ **端口在监听 ≠ 代理生效**。开关没开时 7897 照样在听（内核挂着），必须看 `enable_system_proxy` 与**不带 `-x`** 的实际出网
-- ⚠️ **节点会抽风，单次成功不算数**：2026-12-10 开关确实为 `true` 时连测 5 次 `https://github.com/`，
-  仍有 2 次 `000`（节点侧不稳，不是开关问题）。推送前连测 3 次、失败就先去 GUI 换节点，
-  别把「时好时坏」当成没开成功
+- ⚠️ **端口在监听 ≠ 代理生效**。7897 在听只说明内核在，必须看 `status` 的系统代理位与**不带 `-x`** 的实际出网
+- ⚠️ **节点会抽风，单次成功不算数**：连测 3 次，失败就先去 GUI 换节点，别把「时好时坏」当成没开成功
 - ⚠️ **git 命令本身可用** `-c http.proxy=...` 显式指定；但**验证代理有没有生效必须不带 `-x`/`-c`**，否则永远是假阳性
 - ⚠️ **`fetch` / `ls-remote` 类命令也必须带代理**：`push` 直连失败会快速返回（`Recv failure: Connection was reset`），`fetch` 会**硬等 300s 超时**
 - ⚠️ PowerShell 里 git 写 stderr 的正常进度会渲染成红字 `NativeCommandError`，**判断成败只看 `$LASTEXITCODE`**，别信红字
@@ -603,46 +591,24 @@ git tag -a v2.0.{N} -m "v4-iter-{M}: {亮点1 + 亮点2 + 亮点3} - 验证通�
 ### 代理不是开了就行
 
 ```powershell
-# 1) 看进程：clash-verge-service 在跑不代表端口在听
-(Test-NetConnection -ComputerName 127.0.0.1 -Port 7897 -WarningAction SilentlyContinue).TcpTestSucceeded
-
-# 2) 不在听就拉 GUI（-m minimize 最小化启动）
-Start-Process "C:\Program Files\Clash Verge\clash-verge.exe" -ArgumentList "-m","minimize"
-Start-Sleep -Seconds 12
-
-# 3) 端口通了还不够，必须实测出网
-curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}" -m 20 https://github.com/   # 要 200
+pwsh -NoProfile -File scripts/clash-proxy.ps1 on
+pwsh -NoProfile -File scripts/clash-proxy.ps1 status   # 期望 gui=True core=True 7897=True 系统代理=True
 ```
 
-端口 False / True 只说明有没有人听，**000 说明能连上代理但代理出不去**，这两种失败看起来一样但处置不同。
+- 启停一律走脚本（2026-12-22 实测）：`on` 起 GUI + 等 7897 + 写注册表开系统代理；`off` 关系统代理 + 托盘「退出」带走内核 + 等 7897 释放；服务 `clash_verge_service` 全程不碰
+- 端口监听只说明内核在，不代表出网；不带 `-x` 连测 `https://github.com/`（节点会抽风，单次 000 不算数）
+- 手工兜底见 `AGENTS.md`「推送与远程」
 
-### 关代理：只关 GUI 里的「系统代理」开关，别动进程
-
-发版结束后要让代理失效，**不要去杀 `clash-verge.exe` 或 `clash_verge_service`**：
-
-- GUI 退了，`clash-verge-service` 仍在跑，7897 **仍在听**（2026-12-10 实测）
-- 它是 `Automatic` 系统服务，普通权限 `Stop-Process` 静默失败，`sc stop` 要提权弹 UAC
-- 网络已经不用它了，杀进程对「代理是否生效」零影响 —— 纯代价
-
-正确做法：关 GUI 首页「网络设置 → 系统代理」那个开关（**不是**退出 GUI，也不是关「代理模式」）。
-
-**判据（2026-12-10 踩过）：`curl -x` 是强制指定代理，压根不看系统开关，拿它验收是假验证。**
-真正要确认的是 GUI 的存盘状态已改、且**不带 `-x`** 时行为已变：
+### 关代理：跑脚本，别杀进程
 
 ```powershell
-# 1) GUI 的存盘状态才是真相：必须为 false
-Select-String -Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\verge.yaml" -Pattern "^enable_system_proxy"
-
-# 2) 注册表应已跟着摘掉（可能略有延迟）
-(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable   # 要 0
-
-# 3) 不带 -x 时的真实行为：能直连就是已绕开代理
-curl.exe -s -o NUL -w "%{http_code}\n" -m 8 https://github.com/
+pwsh -NoProfile -File scripts/clash-proxy.ps1 off
+pwsh -NoProfile -File scripts/clash-proxy.ps1 status   # 期望 gui=False core=False 7897=False 系统代理=False
 ```
 
-⚠️ **端口 True 不能当作代理仍生效的证据** —— 开关关掉后 7897 照样在听，内核还挂着。
-⚠️ **只改注册表不算关** —— GUI 下次启动会按 `verge.yaml` 把它写回来。
-判定一律以 `enable_system_proxy` + 不带 `-x` 的实际行为为准。
+- `off` 的顺序：先 `ProxyEnable=0` → 再托盘右键「退出」GUI（托盘退出才会带走内核，约 2.6s 释放 7897）
+- `Stop-Process -Name clash-verge` / `CloseMainWindow()` 只关窗口，内核 `verge-mihomo` 仍在听（2026-12-22 实测 40s+ 不释放），不算关掉代理
+- 若 `off` 退出码 2 ⇒ 看 `status` 卡在哪一步；`gui=True` 重跑一次 `off`（托盘 UIA 偶发点空，脚本带 3 次重试）
 
 ### 打 tag 的时位陷阱
 

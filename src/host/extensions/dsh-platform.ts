@@ -41,8 +41,11 @@ import { logError, logInfo } from '../lib/logger'
 import { resolveDataPath } from '../lib/data-dir'
 import { npmChildEnv, resolveNpmCommand } from './install-runner'
 import { scanExtensionIds } from './extension-directory-scan'
-import { missingVendorDeps } from './dsh-vendor-tree'
-import { compareVersions, floorOf, parseVersion, satisfies } from './dsh-semver'
+import { HOST_REQUIRED_VENDOR_PACKAGES, inspectVendorTree } from './dsh-vendor-tree'
+import { compareVersions, floorOf } from './dsh-semver'
+import { allowsPinnedDsh, chooseDshInstallSpec, PINNED_DSH_VERSION } from './dsh-install-spec'
+
+export { chooseDshInstallSpec, PINNED_DSH_VERSION } from './dsh-install-spec'
 
 /**
  * 参与「决定 dsh 代际」的包名。`@deepseek-ai/cordis` 刻意排除在外：它是容器本身，
@@ -348,27 +351,30 @@ export async function ensureDshPackages(
   if (!range) return { ok: true }
   const have = installedVersion(DSH_META)
   // T-545：版本满足以外还要验树 —— 「已装好」和「真的完整」是两件事。
-  const missing = have === null ? [] : missingVendorDeps(dshHostNodeModules())
+  // 2026-12-22：还要验宿主必用包 —— 老一代 dsh（0.1.x）自己的依赖清单里没有
+  // webserver 等新包，只看聚合包依赖会误判「完整」，于是旧树永不升级、市场报缺包。
+  const inspected =
+    have === null
+      ? { missing: [], undeclared: [] }
+      : inspectVendorTree(dshHostNodeModules(), HOST_REQUIRED_VENDOR_PACKAGES)
+  const missing = inspected.missing
   const complete = have !== null && missing.length === 0
-  if (have && satisfies(have, range) && complete) return { ok: true }
-  if (have !== null && !complete) {
-    logError(
-      'main',
-      `[dsh-host] vendor 树不完整（缺 ${missing.length} 个直接依赖，如 ${missing.slice(0, 3).join(', ')}），重新安装 ${have}`
-    )
+  const spec = chooseDshInstallSpec(have, range, complete, inspected.undeclared)
+  if (have !== null) {
+    const offPin = allowsPinnedDsh(range) && have !== PINNED_DSH_VERSION
+    const reason = offPin
+      ? `已装 ${have} 不是验证过的 ${PINNED_DSH_VERSION}，重装验证代`
+      : !complete
+        ? inspected.undeclared.length > 0
+          ? `已装 ${have} 这一代没有 ${inspected.undeclared.slice(0, 3).join(', ')}，需要升级`
+          : `缺 ${missing.length} 个必需包（如 ${missing.slice(0, 3).join(', ')}），重新安装 ${have}`
+        : null
+    if (reason !== null) logError('main', `[dsh-host] vendor 树不可用：${reason}`)
   }
-  // 已装的代际更新就不降级：老的 0.0.1 代插件（dsh-fs 那种）会要求 `^0.0.1-rc.x`，
-  // 跟着它退回去会把市场的包一起拖下水，而且下次市场再触发又要升回来 —— 来回拉锯。
-  // 老插件到时候缺导出，那是它该升级；如实报错比闷声降级好。
-  const haveFloor = have ? parseVersion(have) : null
-  const wantFloor = floorOf(range)
-  const downgradeGuard = haveFloor !== null && wantFloor !== null && compareVersions(haveFloor, wantFloor) > 0
-  // 半棵树是例外：不补齐的话这台机器上所有 dsh 插件都起不来，宁可原地重装同一代。
-  if (downgradeGuard && complete) {
+  if (spec === null) {
     logInfo('main', `[dsh-host] 保留已装的 ${have}，不降级到 ${range}`)
     return { ok: true }
   }
-  const spec = `${DSH_META}@${downgradeGuard && have ? have : range}`
 
   const running = installing.get(spec)
   if (running) return running

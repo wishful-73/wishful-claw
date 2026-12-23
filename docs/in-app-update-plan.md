@@ -553,3 +553,156 @@ else if (!result.available) toast.success('当前已是最新版本。')
 这条属于**本仓独有代码**，已登记在 [upstream-sync-inventory.md](upstream-sync-inventory.md) 的「本仓独有」清单里。
 
 同步上游时，上游改 `check.rs` / `mod.rs` 很可能把它覆盖掉 —— **每次同步后必须核这处**。
+
+---
+
+# 14. 【追加需求｜需求 #15】应用内更新下载进度不刷新 / 后台下载被重置（已实施）
+
+> **登记日期**：2026-12-22
+> **需求编号**：#15（与 [upstream-sync.md](upstream-sync.md) 待办表、[upstream-sync-inventory.md](upstream-sync-inventory.md) 本仓独有清单同一编号）
+> **归属**：**本仓独有**。上游不发布、不检查更新，这条更新链只有本仓需要维护。
+> **状态**：**已实施**，代码与回归已落地，待下个版本发包后真机验收
+
+## 14.1 现象
+
+1. 点击更新弹窗里的「开始下载」后，下载进度（百分比、速度、已传输字节）不刷新。
+2. 点击「后台下载」关闭弹窗，过一会儿重新打开更新窗口，界面又回到「开始下载」，看起来像重新开始下载。
+
+## 14.2 根因
+
+### 问题 1：事件名对不上，渲染层根本没收到更新事件
+
+- 壳侧 `updater/check.rs` 的 `emit()` 用 `app.emit("update:*", json)` 发裸 JSON。
+- 但 `update:available` / `update:download-progress` / `update:downloaded` / `update:error` 同时出现在三份 MessagePack 事件名单里（渲染层 `messagepack-channel-routing.ts` / `src/tauri/src/events.rs` / `src/tauri/shim/api-shim.js`）。
+- Tauri shim 的 `window.api.on` 会按名单把订阅名翻成 `update:*:msgpack`，而壳侧发的是裸名 ⇒ 订阅永远收不到事件。
+- `update:check` 的返回值只能让界面进到 `available`，所以能发现新版；但下载进度、下载完成、失败事件全部静默丢失。
+
+### 问题 2：重查 / 巡检会覆盖下载中的状态
+
+- 从托盘或顶栏图标打开更新窗口时，`showUpdateDetails()` 会先 `refreshStatus()` 再调用 `recheckLatest()`。
+- 壳侧 `announce()` 不区分当前相位，无条件写 `inner.phase = "available"`；渲染层 `checkForUpdates()` 与 `update:available` 监听也把相位直接改成 `available`。
+- 后台下载中打开窗口，状态就被拉回 `available`，按钮变回「开始下载」；而壳侧 `downloading` 标志还是真的，点下去只会复用同一个 operationId，界面进度又被清空 —— 看起来就是「重新开始下载」。
+- 同类问题：已下载好同一版本时，巡检广播也会把 `downloaded` 擦回 `available`。
+
+## 14.3 实施要点（已完成）
+
+- [x] 将四条 `update:*` 事件从三份 MessagePack 名单移除，统一走裸名 + 裸 JSON；`updater/check.rs` 的 `emit()` 改走 `events::emit_to_renderer()`，与 shim 的订阅名一致。
+- [x] 壳侧 `Inner` 增加 `is_busy()` / `apply_available()`：下载或安装中、或已下载同一版本时，`announce()` 只返回 `available` 结果，不改相位、不清进度、不广播 `update:available`。
+- [x] 壳侧无更新路径与检查失败路径也加保护：下载 / 安装进行中不清 `available_version`、不写 `phase = "error"`、不广播错误事件。
+- [x] 渲染层抽 `components/updater/update-state.ts`：`applyUpdateAvailable()` / `applyUpdateCheckResult()` 在 `downloading` / `installing` 时保持原状态，已下好同一版本时保持 `downloaded`；`use-app-updater.ts` 的预置 `checking` 与失败分支同样跳过进行中状态。
+- [x] 门禁 `scripts/check-event-direction.mjs` 增加断言：四条更新事件不允许回到 MessagePack 名单。
+- [x] 回归：Rust 侧单测 4 条（下载中 / 安装中 / 已下载同版本 / 旧包被新版本替换）；TS 侧 `tests/updater-download-state` 覆盖事件名单与状态合并。
+
+## 14.4 验收标准
+
+- 点击「开始下载」后，进度条、百分比、速度、已用时间持续刷新直到 100%。
+- 下载过程中点「后台下载」关闭弹窗，下载继续；再次打开更新窗口仍显示下载进度，不出现「开始下载」。
+- 下载完成后弹窗显示「立即重启安装」，巡检或重查不会把它擦回「开始下载」。
+- 下载 / 安装进行中，自动巡检或手动重查不会把界面切到错误或丢失进度。
+
+# 15. 【追加需求｜需求 #17】同族数据目录被继承时抢库（已实施）
+
+> **登记日期**：2026-12-23
+> **需求编号**：#17（与 [upstream-sync.md](upstream-sync.md) 待办表、[upstream-sync-inventory.md](upstream-sync-inventory.md) 本仓独有清单同一编号）
+> **归属**：**本仓独有**。上游没有「同族另一个产品线」要防。
+> **状态**：**已实施**（`385caa45`）
+
+## 15.1 现象
+
+装好 WishfulClaw 2.14.0 后启动，弹窗报错：
+
+> 数据目录 `C:\Users\…\.wishful-work` 已被另一个壳实例占用。
+
+日志也写进了 `.wishful-work/logs`。
+
+## 15.2 根因
+
+- 两个同族产品共用 `WISHFULCLAW_DATA_DIR` 这个环境变量名。
+- 进程链的根在 work 里时（work 的终端 / 由它派生的进程启动 claw），打包版会继承 `WISHFULCLAW_DATA_DIR=~\.wishful-work`。
+- `startup.rs` 的 prod 分支只把 `~\.wishful-claw` 当「正式库」拦，`~\.wishful-work` 落到「显式指定到别处是有意行为」被原样尊重 —— 于是 claw 去抢 work 的单实例锁与 `index.db`。
+- 实测：`User` / `Machine` 级该变量均为空，是进程继承，不是用户配置错了。
+
+## 15.3 实施要点（已完成）
+
+- [x] `src/tauri/src/data_dir.rs`：新增 `SIBLING_DATA_DIR_NAMES = [".wishful-work", ".wishful-work-dev"]`、`pub fn is_sibling_library(dir)`；prod 解析到同族目录时改写回 `~\.wishful-claw`，dev 解析到同族目录直接拒绝启动（退出码 2）；`WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1` 逃生舱保留；补 `#[cfg(test)] mod tests`（`sibling_library_is_recognised`）。
+- [x] `src/tauri/src/startup.rs`：prod 继承分支排除同族目录。
+- [x] 回归：`npm run check:rust` 通过、`npm run test:rust` 697 通过、`npm run ci:checks` 158/158。
+
+## 15.4 验收标准
+
+- 在 work 的终端里启动打包版 claw，数据目录仍是 `~\.wishful-claw`，不再抢 `.wishful-work`。
+- dev 实例若被指到同族目录，拒绝启动并给出可读提示。
+- `WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1` 仍能强制放行。
+
+# 16. 【追加需求｜需求 #18】装完新版旧 1.x 仍留在机器上（已实施，待真机复验）
+
+> **登记日期**：2026-12-23
+> **需求编号**：#18（与 [upstream-sync.md](upstream-sync.md) 待办表、[upstream-sync-inventory.md](upstream-sync-inventory.md) 本仓独有清单同一编号）
+> **归属**：**本仓独有**。旧版 Electron 1.x 的自动清理只有本仓需要。
+> **状态**：**已实施**，待真机复验
+
+## 16.1 现象
+
+用户在本机装上 2.14.0 运行后，`C:\Program Files\WishfulClaw\` 里的 1.0.6 旧版仍在（旧 exe、卸载器、`resources\app.asar` 都在），`~/.wishful-claw/migrated-from-1x.json` 记录 `outcome: {"result":"none"}` —— 说明迁移清理逻辑根本没认出它。
+
+## 16.2 根因
+
+`src/tauri/src/migrate_1x.rs` 的探测面全部没覆盖 1.0.6 的实际形态（从本机注册表与安装目录抄下来的真实数据）：
+
+- 注册表键是 **GUID**：`HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\cfc79f30-8748-54f5-ad78-ed9ba15bc986`，而 `LEGACY_UNINSTALL_KEYS` 只试了 `wx-wishful-claw` / `com.wishfulclaw.app` / `Wishful Claw`；
+- 该键的 `InstallLocation` **为空**，原逻辑只读 `InstallLocation`；
+- 安装目录名是 **`WishfulClaw`**（无空格），`LEGACY_DIR_NAMES` 只有 `Wishful Claw`；
+- 卸载器文件名是 **`Uninstall WishfulClaw.exe`**，`UNINSTALLER_NAMES` 里没有；
+- 机级安装的静默卸载命令是 `"C:\Program Files\WishfulClaw\Uninstall WishfulClaw.exe" /allusers /S`（`QuietUninstallString`），原逻辑硬编码只有 `/S`，缺 `/allusers` 时旧卸载器按用户级处理，删不掉 Program Files 与 HKLM 项。
+
+另一个风险：新版 Tauri 安装目录也叫 `%LOCALAPPDATA%\WishfulClaw`。如果只把目录名加入候选，会把 2.x 自己的 `uninstall.exe` 当成旧版自删。所以目录必须带 1.x 标记才算数。
+
+## 16.3 实施要点（已完成）
+
+- [x] 注册表改为扫三处 Uninstall 根键（HKLM、HKLM\WOW6432Node、HKCU），用 `parse_reg_blocks` 解析 `reg query /s` 输出，按 `DisplayName` 同时含 `wishful` 与 `claw` 筛选（自然排除同族 `WishfulWork`）。
+- [x] 优先用 `QuietUninstallString` 拆出的 exe + 参数（保留 `/allusers`，缺 `/S` 时补上）；没有则用 `UninstallString`。绝不追加删数据开关。
+- [x] 安装目录：`InstallLocation` 为空时从卸载器 exe 的父目录推导。
+- [x] 新增 `is_legacy_1x_dir()`：目录里必须有 `resources\app.asar` 或 `WishfulClaw.exe` 才认作 1.x；2.x 的 `wishful-claw.exe` 不命中，`self_runs_from` 防线也保留。
+- [x] `LEGACY_DIR_NAMES` 补 `WishfulClaw` / `wishful-claw`，`UNINSTALLER_NAMES` 补 `Uninstall WishfulClaw.exe` / `Uninstall wishful-claw.exe`。
+- [x] 回归：`migrate_1x::tests` 新增 GUID 键解析、DisplayName 过滤（排除 WishfulWork）、带引号命令行拆分、1.x 标记拒绝 2.x 形状、无 `InstallLocation` 从卸载器推导目录等；`npm run test:rust` 701 通过。
+- [x] **真机实测（2026-12-23，本机 1.0.6）**：手动执行 `"C:\Program Files\WishfulClaw\Uninstall WishfulClaw.exe" /allusers /S`，退出码 0（~20s），目录文件清空、HKLM 注册表项消失，`~\.wishful-claw` 数据目录完好 —— 证明 `/allusers /S` 这条路可用且不碰数据。
+
+## 16.4 验收标准
+
+- 装有 1.0.6 的机器装好新版启动后，`C:\Program Files\WishfulClaw` 被静默卸载干净，注册表项消失，`~\.wishful-claw` 数据目录不被触碰。
+- 2.14.x 自己的安装不会被误判成旧版自卸。
+- 未来另起版本升级时，`migrated-from-1x.json` 的失败态按老规矩再试。
+
+# 17. 【追加需求｜需求 #19】启动时闪多个黑框（已实施，待真机复验）
+
+> **登记日期**：2026-12-23
+> **需求编号**：#19（与 [upstream-sync.md](upstream-sync.md) 待办表、[upstream-sync-inventory.md](upstream-sync-inventory.md) 本仓独有清单同一编号）
+> **归属**：**本仓独有**（1.x 迁移清理是本仓独有的启动步骤）。
+> **状态**：**已实施**，待真机复验
+
+## 17.1 现象
+
+启动新版时连闪几个黑框（命令提示符窗口）。
+
+## 17.2 根因
+
+`src/tauri/src/migrate_1x.rs` 在后台线程里 spawn 了多个控制台程序：
+
+- `reg query`（注册表探测）
+- `tasklist`（旧版是否仍在运行）
+- `wmic`（旧版进程路径）
+- 旧卸载器（`AsInvoker` 的 NSIS 卸载器，`/S` 静默时也会起控制台子进程）
+
+它们全部直接 `Command::new(...)`，没带 `CREATE_NO_WINDOW`，于是 GUI 壳（无控制台）每 spawn 一个就弹一个窗口。仓内已有统一出口 `src/tauri/src/proc.rs`（T-284），但 `migrate_1x.rs` 漏了。
+
+## 17.3 实施要点（已完成）
+
+- [x] `migrate_1x.rs` 里所有子进程统一经 `proc::hide_console(&mut cmd)` 启动。
+- [x] `legacy_running` 的进程名改为从旧目录实际 exe 取名（1.x 是 `WishfulClaw.exe`，2.x 是 `wishful-claw.exe`，此前写死 `wishful-claw.exe` 对旧版根本不生效）。
+- [x] 回归：`npm run check:rust` 通过、`npm run test:rust` 701 通过。
+
+## 17.4 验收标准
+
+- 装过 1.x 的机器启动 2.14.x：无任何黑框弹出。
+- 没装过 1.x 的机器启动：同样不闪框。
+

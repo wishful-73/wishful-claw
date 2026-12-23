@@ -26,21 +26,66 @@ import { join } from 'node:path'
 const DSH_META = '@deepseek-ai/dsh'
 
 /**
- * vendor 树里缺哪些包（只查 `@deepseek-ai/dsh` 的直接依赖，按顶层位置查）。
+ * 宿主自己会直接 `loadVendorModule()` / 在 `wishful-host` 行里挂载的包（2026-12-22）。
  *
- * 读不到清单时返回空数组（视为完整）：那种情况包本身就不在，
- * `installedVersion()` 已经返回 null，轮不到这里下结论。
+ * 它们不能只靠已装那一代 `@deepseek-ai/dsh` 的 `dependencies` 来推：老一代（0.1.x）
+ * 清单里压根没有 `dsh-host-webserver` 等新包，`missingVendorDeps` 只看聚合包清单
+ * 会判「完整」，于是旧树永远不升级，插件市场起不来、报缺包。
  */
-export function missingVendorDeps(modulesDir: string): string[] {
+export const HOST_REQUIRED_VENDOR_PACKAGES = [
+  '@deepseek-ai/cordis',
+  '@deepseek-ai/cordis-plugin-loader',
+  '@deepseek-ai/dsh-app-boot',
+  '@deepseek-ai/dsh-config-editor',
+  '@deepseek-ai/dsh-credentials-local',
+  '@deepseek-ai/dsh-client-connection',
+  '@deepseek-ai/dsh-fs-local',
+  '@deepseek-ai/dsh-host-webserver',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-settings',
+  '@deepseek-ai/dsh-skill',
+  '@deepseek-ai/dsh-subprocess-local',
+  '@deepseek-ai/dsh-system-prompt',
+  '@deepseek-ai/dsh-tools'
+] as const
+
+export interface VendorTreeInspection {
+  /** 聚合包直接依赖或宿主必用包里，顶层 `node_modules` 缺哪些。 */
+  missing: string[]
+  /** `missing` 里不在已装聚合包依赖清单中的那些 —— 说明已装的那一代太旧，缺的是新包。 */
+  undeclared: string[]
+}
+
+/**
+ * 检查 vendor 树：读不到清单时视为完整（包本身就不在，由 `installedVersion()` 判没装）。
+ */
+export function inspectVendorTree(
+  modulesDir: string,
+  requiredPackages: readonly string[] = []
+): VendorTreeInspection {
   let deps: string[]
   try {
     const meta = JSON.parse(
       readFileSync(join(modulesDir, ...DSH_META.split('/'), 'package.json'), 'utf8').replace(/^\uFEFF/, '')
     ) as { dependencies?: unknown }
-    if (!meta.dependencies || typeof meta.dependencies !== 'object') return []
+    if (!meta.dependencies || typeof meta.dependencies !== 'object') return { missing: [], undeclared: [] }
     deps = Object.keys(meta.dependencies as Record<string, unknown>)
   } catch {
-    return []
+    return { missing: [], undeclared: [] }
   }
-  return deps.filter((name) => !existsSync(join(modulesDir, ...name.split('/'), 'package.json')))
+  const declared = new Set(deps)
+  const wanted = [...new Set([...deps, ...requiredPackages])]
+  const missing = wanted.filter((name) => !existsSync(join(modulesDir, ...name.split('/'), 'package.json')))
+  const undeclared = missing.filter((name) => !declared.has(name))
+  return { missing, undeclared }
+}
+
+/**
+ * vendor 树里缺哪些包（聚合包直接依赖 + 宿主必用包，按顶层位置查）。
+ */
+export function missingVendorDeps(
+  modulesDir: string,
+  requiredPackages: readonly string[] = []
+): string[] {
+  return inspectVendorTree(modulesDir, requiredPackages).missing
 }

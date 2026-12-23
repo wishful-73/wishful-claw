@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use crate::brand;
 use crate::crash_guard;
 use crate::data_dir::{
-    home_dir, is_prod_library, resolve_data_dir, resolve_is_dev, DATA_DIR_NAME,
+    home_dir, is_prod_library, is_sibling_library, resolve_data_dir, resolve_is_dev, DATA_DIR_NAME,
     DEV_DATA_DIR_NAME,
 };
 use crate::log;
@@ -100,7 +100,7 @@ if is_dev {
 
     let chosen = match inherited {
         // 显式指定到别处（临时目录、测试库）是有意行为，尊重。
-        Some(dir) if !is_prod_library(&dir) => dir,
+        Some(dir) if !is_prod_library(&dir) && !is_sibling_library(&dir) => dir,
         Some(dir) => {
             if std::env::var("WISHFULCLAW_ALLOW_SHARED_DATA_DIR").as_deref() == Ok("1") {
                 eprintln!(
@@ -110,7 +110,7 @@ if is_dev {
                 dir
             } else {
                 eprintln!(
-                    "[shell] 数据目录被继承到正式库 {}，改写为 {}。\
+                    "[shell] 数据目录被继承到别家的库 {}，改写为 {}。\
                      本仓的壳（含装出来的包）只用自己的库；真要共库请设 WISHFULCLAW_ALLOW_SHARED_DATA_DIR=1。",
                     dir.display(),
                     own_dir.display()

@@ -40,6 +40,16 @@ pub const DEV_DATA_DIR_NAME: &str = ".wishful-claw-dev";
 /// 启动失败难查。这个常量存在的唯一用途，就是让守卫能**认出**正式库。
 const PROD_DATA_DIR_NAME: &str = ".wishful-claw";
 
+/// 同族应用（`.wishful-work`）的数据目录名。
+///
+/// 两个同族产品共用一个环境变量名 `WISHFULCLAW_DATA_DIR`：在 work 的终端 / 子进程里
+/// 启动本壳时，这个变量会被继承成 `~/.wishful-work`（打包版同理，只要进程链的根是 work）。
+/// 那不是「用户显式指定别处」，放行就会去跟 work 抢同一个 `index.db` / `shell.lock`，
+/// 表现是启动弹窗「数据目录 ~/.wishful-work 已被另一个壳实例占用」。
+///
+/// 所以它和正式库同等待遇：prod 改写回自己的目录，dev 直接拒绝启动。
+const SIBLING_DATA_DIR_NAMES: [&str; 2] = [".wishful-work", ".wishful-work-dev"];
+
 /// 进程级单实例锁。持有到进程退出（`_guard` 由 `main` 持有）。
 ///
 /// 为什么必须有：两个壳实例同时开同一个 `index.db` 时，SQLite 的 WAL 写事务会串行化，
@@ -165,7 +175,7 @@ pub fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
     //
     // 比的是「目录是否等价」而不是 canonicalize 成功与否 —— 正式库可能压根不存在
     // （没装正式版），而守卫恰恰要在那种时候也生效。
-    if is_prod_library(&dir) {
+    if is_prod_library(&dir) || is_sibling_library(&dir) {
         let own_name = if is_dev { DEV_DATA_DIR_NAME } else { DATA_DIR_NAME };
         let own_dir = match home_dir() {
             Some(home) => home.join(own_name),
@@ -173,14 +183,14 @@ pub fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
         };
         if is_dev {
             eprintln!(
-                "[shell] 拒绝启动：dev 模式解析到正式数据目录 {}。\
+                "[shell] 拒绝启动：dev 模式解析到别家的数据目录 {}。\
                  这是隔离失效的信号，请检查 WISHFULCLAW_DATA_DIR / WISHFUL_CLAW_DEV_DATA_DIR。",
                 dir.display()
             );
             std::process::exit(2);
         }
         eprintln!(
-            "[shell] 解析到正式库 {}，改用 {}。",
+            "[shell] 解析到别家的数据目录 {}，改用 {}。",
             dir.display(),
             own_dir.display()
         );
@@ -194,6 +204,16 @@ pub fn resolve_data_dir(is_dev: bool) -> std::path::PathBuf {
 pub fn is_prod_library(dir: &std::path::Path) -> bool {
     match home_dir() {
         Some(home) => same_path(dir, &home.join(PROD_DATA_DIR_NAME)),
+        None => false,
+    }
+}
+
+/// 这个路径是不是同族应用的数据目录（`~/.wishful-work` / `~/.wishful-work-dev`）。
+pub fn is_sibling_library(dir: &std::path::Path) -> bool {
+    match home_dir() {
+        Some(home) => SIBLING_DATA_DIR_NAMES
+            .iter()
+            .any(|name| same_path(dir, &home.join(name))),
         None => false,
     }
 }
@@ -219,4 +239,19 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(std::path::PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 需求 #17：同族数据目录必须能被认出来，且不能被当成自己的正式库。
+    #[test]
+    fn sibling_library_is_recognised() {
+        let home = home_dir().expect("home dir");
+        assert!(is_sibling_library(&home.join(".wishful-work")));
+        assert!(is_sibling_library(&home.join(".wishful-work-dev")));
+        assert!(!is_sibling_library(&home.join(".wishful-claw")));
+        assert!(!is_prod_library(&home.join(".wishful-work")));
+    }
 }

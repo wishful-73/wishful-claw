@@ -15,15 +15,30 @@
 //! 走的也不是这条路。**
 //!
 //! 另外两条防线：
-//!   · 本模块拼的命令行只有 `/S`，多一个参数都不加；
+//!   · 命令行只带静默卸载参数：`/S`，以及注册表 `QuietUninstallString` 里自带的
+//!     定位参数（如 `/allusers`，旧版装在 Program Files 时 electron-builder 必须靠它
+//!     才能按机器级卸载）。**绝不追加任何删数据的开关**——数据是否删除由
+//!     交互页上的勾选框决定，`/S` 下那一页被跳过，根本没有开关可传；
 //!   · 执行前确认自己不是从旧目录运行的（万一用户把新版装进了旧目录，
-//!     跑旧卸载器会把正在用的新版文件删掉）。
+//!     跑旧卸载器会把正在用的新版文件删掉）；探测到的目录还必须带 1.x 标记
+//!     （`resources\app.asar` 或 `WishfulClaw.exe`），避免把 2.x 自己的注册表项
+//!     当成旧版卸载。
+//!
+//! ## 子进程的窗口
+//!
+//! `reg` / `tasklist` / `wmic` 都是控制台程序。GUI 壳 spawn 它们时若不带
+//! `CREATE_NO_WINDOW`，每次探测都会弹一个黑框（需求 #19）。统一走 [`crate::proc::hide_console`]。
 //!
 //! ## 一次性与失败处理
 //!
 //! 探测要在注册表里翻三四个键、还要探路径，没必要每启动一次就做一遍。
 //! 做完写标记 `migrated-from-1x.json`，以后直接跳过。失败也写标记 ——
 //! 失败态下次版本升级时再试，而不是每次启动都去撞一遍。
+
+// 超标待拆分（2026-12-23，行数以实际为准）：按边界拆 —— 注册表探测与解析
+// （RegEntry / parse_reg_blocks / registry_entries / legacy_from_registry_entry）拆到
+// migrate_1x/reg.rs，卸载执行与进程探测（run_cleanup 的 spawn 段 / legacy_running）拆到
+// migrate_1x/run.rs，清理入口与标记读写留在本文件，tests 随实现分文件。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,6 +47,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::log;
+use crate::proc;
 
 /// 标记文件名。与数据目录同级，不参与同步、不进安装包。
 const MARKER: &str = "migrated-from-1x.json";
@@ -43,19 +59,34 @@ const MARKER: &str = "migrated-from-1x.json";
 /// 一个卡死的卸载器把标记流程拖到用户以为「启动 hangs」。
 const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// 1.x 的卸载键候选。
+/// 扫注册表 Uninstall 根键。
 ///
-/// 为什么有四个：electron-builder 的键名随版本改过 ——
-/// 早期用 `appId`（`com.wishfulclaw.app`），后来用 `wx-<appId>`，
-/// 部分版本直接用 `productName`。三个都探，另加注册表里 `DisplayName`
-/// 兜底扫描（见 [`find_legacy_by_display_name`]）。
-const LEGACY_UNINSTALL_KEYS: [&str; 3] = ["wx-wishful-claw", "com.wishfulclaw.app", "Wishful Claw"];
+/// 为什么要扫全部子键：electron-builder 的键名随版本改过（`appId`、`wx-<appId>`、
+/// `productName`），而 1.x 最后一版（1.0.6）的键**是 GUID**
+/// （`HKLM\...\Uninstall\cfc79f30-8748-54f5-ad78-ed9ba15bc986`），固定的键名候选
+/// 一个都命不中（需求 #18）。改为按 `DisplayName` 找，不再猜键名。
+const UNINSTALL_PARENTS: [&str; 3] = [
+    r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+    r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+];
 
 /// 1.x 的可能安装目录名（用户在安装器里改过路径就得靠注册表，这里只是兜底）。
-const LEGACY_DIR_NAMES: [&str; 1] = ["Wishful Claw"];
+///
+/// 带空格的是 electron-builder productName `Wishful Claw`；不带空格的是 1.0.x
+/// 早期/NSIS 目录 `WishfulClaw`（本机 1.0.6 就在 `C:\Program Files\WishfulClaw`）。
+/// 2.x 的 Tauri 安装目录也叫 `WishfulClaw`（`%LOCALAPPDATA%\WishfulClaw`），
+/// 靠 [`is_legacy_1x_dir`] 的 1.x 标记区分，不会被误删。
+const LEGACY_DIR_NAMES: [&str; 3] = ["Wishful Claw", "WishfulClaw", "wishful-claw"];
 
 /// 1.x 卸载器的候选文件名。electron-builder 的命名随 `oneClick` 开关而异。
-const UNINSTALLER_NAMES: [&str; 3] = ["Uninstall Wishful Claw.exe", "uninstall.exe", "Uninstall.exe"];
+const UNINSTALLER_NAMES: [&str; 5] = [
+    "Uninstall Wishful Claw.exe",
+    "Uninstall WishfulClaw.exe",
+    "Uninstall wishful-claw.exe",
+    "uninstall.exe",
+    "Uninstall.exe",
+];
 
 /// 探测到的旧安装。
 struct LegacyInstall {
@@ -63,6 +94,8 @@ struct LegacyInstall {
     dir: PathBuf,
     /// 卸载器完整路径。
     uninstaller: PathBuf,
+    /// 传给卸载器的参数（`/S`；注册表静默命令里自带的 `/allusers` 等）。
+    args: Vec<String>,
     /// 来源（写日志用，报障时能一眼看出是哪个键命中的）。
     source: String,
 }
@@ -95,9 +128,10 @@ fn run_cleanup() -> serde_json::Value {
     };
 
     log::log_line(&format!(
-        "[migrate-1x] 检测到 1.x：{}（来源 {}）",
+        "[migrate-1x] 检测到 1.x：{}（来源 {}，参数 {:?}）",
         legacy.dir.display(),
-        legacy.source
+        legacy.source,
+        legacy.args
     ));
 
     // 防线二：确认当前进程不是从旧目录跑的。
@@ -113,13 +147,14 @@ fn run_cleanup() -> serde_json::Value {
         return json!({ "result": "deferred-legacy-running", "dir": legacy.dir.display().to_string() });
     }
 
-    // ── 执行：只有 /S，多一个参数都不加 ──
+    // ── 执行：静默卸载参数，绝不追加删数据的开关；子进程不弹黑框 ──
     let started = Instant::now();
-    let output = Command::new(&legacy.uninstaller)
-        .arg("/S")
+    let mut cmd = Command::new(&legacy.uninstaller);
+    cmd.args(&legacy.args)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    proc::hide_console(&mut cmd);
+    let output = cmd.spawn();
 
     let mut child = match output {
         Ok(child) => child,
@@ -185,16 +220,9 @@ fn run_cleanup() -> serde_json::Value {
 
 /// 探测旧安装。命中的第一条即返回。
 fn find_legacy() -> Option<LegacyInstall> {
-    // ① 注册表：三个键名候选 × HKCU/HKLM。
-    for key in LEGACY_UNINSTALL_KEYS {
-        for root in ["HKCU", "HKLM"] {
-            let path = format!(r"{root}\Software\Microsoft\Windows\CurrentVersion\Uninstall\{key}");
-            if let Some(dir) = read_install_location(&path) {
-                if let Some(found) = with_uninstaller(&dir, &format!("registry:{root}\\{key}")) {
-                    return Some(found);
-                }
-            }
-        }
+    // ① 注册表：扫 Uninstall 根键，按 DisplayName 找 Wishful Claw / WishfulClaw。
+    if let Some(found) = find_legacy_in_entries(&registry_entries()) {
+        return Some(found);
     }
 
     // ② 兜底：默认安装位置。
@@ -211,42 +239,179 @@ fn find_legacy() -> Option<LegacyInstall> {
     None
 }
 
-/// 读注册表项的 `InstallLocation`（未展开的 REG_EXPAND_SZ 也认）。
-#[cfg(windows)]
-fn read_install_location(key: &str) -> Option<PathBuf> {
-    // 用 reg.exe 而不是引 winreg crate：本仓 Rust 侧至今没有注册表依赖，
-    // 为一个一次性探测引 crate 不划算；reg.exe 在 Windows 上恒定存在。
-    let output = Command::new("reg")
-        .args(["query", key, "/v", "InstallLocation"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
+/// 注册表 Uninstall 项的字段（`reg query /s` 解析结果）。
+#[derive(Debug, Default, PartialEq)]
+struct RegEntry {
+    key: String,
+    display_name: String,
+    install_location: String,
+    uninstall_string: String,
+    quiet_uninstall_string: String,
+}
+
+/// 每一行 `    Name    REG_SZ    data` 拆成 `(Name, data)`；非值行返回 None。
+fn split_reg_value(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim_start();
+    if trimmed == line {
+        // 没有缩进 ⇒ 不是值行（HKEY 行由调用方提前处理）
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    // 形如：    InstallLocation    REG_SZ    C:\Program Files\Wishful Claw
-    for line in text.lines() {
-        let mut parts = line.split("REG_SZ").nth(1).into_iter();
-        if let Some(rest) = parts.next() {
-            let value = rest.trim();
-            if !value.is_empty() {
-                return Some(PathBuf::from(value));
+    let (name, rest) = trimmed.split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let (_ty, data) = rest.split_once(char::is_whitespace)?;
+    Some((name, data.trim()))
+}
+
+/// 解析 `reg query <Uninstall 根> /s` 的输出为条目列表。
+fn parse_reg_blocks(text: &str) -> Vec<RegEntry> {
+    let mut out = Vec::new();
+    let mut cur: Option<RegEntry> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.starts_with("HKEY_") {
+            if let Some(entry) = cur.take() {
+                out.push(entry);
             }
+            cur = Some(RegEntry {
+                key: line.trim().to_string(),
+                ..Default::default()
+            });
+            continue;
+        }
+        let Some(entry) = cur.as_mut() else { continue };
+        let Some((name, data)) = split_reg_value(line) else { continue };
+        match name {
+            "DisplayName" => entry.display_name = data.to_string(),
+            "InstallLocation" => entry.install_location = data.to_string(),
+            "UninstallString" => entry.uninstall_string = data.to_string(),
+            "QuietUninstallString" => entry.quiet_uninstall_string = data.to_string(),
+            _ => {}
         }
     }
-    None
+    if let Some(entry) = cur {
+        out.push(entry);
+    }
+    out
+}
+
+#[cfg(windows)]
+fn registry_entries() -> Vec<RegEntry> {
+    // 用 reg.exe 而不是引 winreg crate：本仓 Rust 侧至今没有注册表依赖，
+    // 为一次性探测引 crate 不划算；reg.exe 在 Windows 上恒定存在。
+    let mut all = Vec::new();
+    for parent in UNINSTALL_PARENTS {
+        let mut cmd = Command::new("reg");
+        cmd.args(["query", parent, "/s"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        proc::hide_console(&mut cmd);
+        let Ok(output) = cmd.output() else { continue };
+        if !output.status.success() {
+            continue;
+        }
+        all.extend(parse_reg_blocks(&String::from_utf8_lossy(&output.stdout)));
+    }
+    all
 }
 
 #[cfg(not(windows))]
-fn read_install_location(_key: &str) -> Option<PathBuf> {
-    None
+fn registry_entries() -> Vec<RegEntry> {
+    Vec::new()
 }
 
-/// 目录存在且能找到卸载器才算数。
+/// `DisplayName` 同时含 wishful 与 claw 才认（排除同族的 WishfulWork）。
+fn looks_like_wishful_claw(display_name: &str) -> bool {
+    let lower = display_name.to_ascii_lowercase();
+    lower.contains("wishful") && lower.contains("claw")
+}
+
+/// 拆一条命令行：可带引号的可执行文件 + 参数列表。
+fn split_command_line(cmd: &str) -> (PathBuf, Vec<String>) {
+    let cmd = cmd.trim();
+    let (exe, rest) = if let Some(after) = cmd.strip_prefix('"') {
+        match after.split_once('"') {
+            Some((exe, rest)) => (exe.to_string(), rest.trim()),
+            None => (after.to_string(), ""),
+        }
+    } else {
+        match cmd.split_once(char::is_whitespace) {
+            Some((exe, rest)) => (exe.to_string(), rest.trim()),
+            None => (cmd.to_string(), ""),
+        }
+    };
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in rest.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    (PathBuf::from(exe), args)
+}
+
+fn parse_reg_path(raw: &str) -> Option<PathBuf> {
+    let value = raw.trim().trim_matches('"').trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(value))
+    }
+}
+
+/// 一条注册表项能否当 1.x 旧安装来清。
+fn legacy_from_registry_entry(entry: &RegEntry) -> Option<LegacyInstall> {
+    if !looks_like_wishful_claw(&entry.display_name) {
+        return None;
+    }
+    // 优先静默卸载命令（含 /allusers）；没有就退回普通卸载命令再补 /S。
+    let (exe, mut args) = if !entry.quiet_uninstall_string.trim().is_empty() {
+        split_command_line(&entry.quiet_uninstall_string)
+    } else if !entry.uninstall_string.trim().is_empty() {
+        split_command_line(&entry.uninstall_string)
+    } else {
+        return None;
+    };
+    let dir = parse_reg_path(&entry.install_location)
+        .or_else(|| exe.parent().map(Path::to_path_buf))?;
+    if !is_legacy_1x_dir(&dir) || !exe.is_file() {
+        return None;
+    }
+    if !args.iter().any(|a| a.eq_ignore_ascii_case("/s")) {
+        args.push("/S".to_string());
+    }
+    Some(LegacyInstall {
+        dir,
+        uninstaller: exe,
+        args,
+        source: format!("registry:{}", entry.key),
+    })
+}
+
+fn find_legacy_in_entries(entries: &[RegEntry]) -> Option<LegacyInstall> {
+    entries.iter().find_map(legacy_from_registry_entry)
+}
+
+/// 目录是不是 1.x Electron 安装：有 `resources\app.asar` 或旧 exe `WishfulClaw.exe`。
+///
+/// 2.x 的 Tauri 安装目录（`%LOCALAPPDATA%\WishfulClaw`，exe 是 `wishful-claw.exe`）
+/// 两样都没有，所以不会被当成旧版自删。
+fn is_legacy_1x_dir(dir: &Path) -> bool {
+    dir.join("resources").join("app.asar").is_file() || dir.join("WishfulClaw.exe").is_file()
+}
+
+/// 目录存在、带 1.x 标记、且能找到卸载器才算数。
 fn with_uninstaller(dir: &Path, source: &str) -> Option<LegacyInstall> {
-    if !dir.is_dir() {
+    if !dir.is_dir() || !is_legacy_1x_dir(dir) {
         return None;
     }
     for name in UNINSTALLER_NAMES {
@@ -255,6 +420,7 @@ fn with_uninstaller(dir: &Path, source: &str) -> Option<LegacyInstall> {
             return Some(LegacyInstall {
                 dir: dir.to_path_buf(),
                 uninstaller: candidate,
+                args: vec!["/S".to_string()],
                 source: source.to_string(),
             });
         }
@@ -273,32 +439,52 @@ fn self_runs_from(legacy_dir: &Path) -> bool {
     exe.starts_with(&dir)
 }
 
-/// 旧版是否仍在运行（判据：同名前进程，且路径在旧目录内）。
+/// 旧版 exe 的文件名（取安装目录里实际那个，1.x 是 `WishfulClaw.exe`，
+/// 2.x 是 `wishful-claw.exe`，两者不重名）。
+fn legacy_exe_name(legacy_dir: &Path) -> String {
+    for name in ["WishfulClaw.exe", "wishful-claw.exe", "Wishful Claw.exe"] {
+        if legacy_dir.join(name).is_file() {
+            return name.to_string();
+        }
+    }
+    "WishfulClaw.exe".to_string()
+}
+
+/// 旧版是否仍在运行（判据：同名进程，且路径在旧目录内）。
 fn legacy_running(legacy_dir: &Path) -> bool {
-    let Ok(output) = Command::new("tasklist")
-        .args(["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq wishful-claw.exe"])
+    let exe_name = legacy_exe_name(legacy_dir);
+    let mut tasklist = Command::new("tasklist");
+    tasklist.args(["/FO", "CSV", "/NH", "/FI", &format!("IMAGENAME eq {exe_name}")])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    else {
+        .stderr(Stdio::null());
+    proc::hide_console(&mut tasklist);
+    let Ok(output) = tasklist.output() else {
         return false;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    if !text.to_lowercase().contains("wishful-claw.exe") {
+    let text = String::from_utf8_lossy(&output.stdout).to_lowercase();
+    if !text.contains(&exe_name.to_lowercase()) {
         return false;
     }
-    // 进程名命中了，再确认路径在旧目录 —— 否则可能是新版自己在跑。
-    let Ok(wmic) = Command::new("wmic")
-        .args(["process", "where", "name='wishful-claw.exe'", "get", "ExecutablePath", "/value"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        // wmic 在新系统上可能被移除。拿不到路径时按「在跑」保守处理：
+    // 进程名命中了，再确认路径在旧目录 —— 否则可能是别处同名进程。
+    let mut wmic = Command::new("wmic");
+    wmic.args([
+        "process",
+        "where",
+        &format!("name='{exe_name}'"),
+        "get",
+        "ExecutablePath",
+        "/value",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    proc::hide_console(&mut wmic);
+    let Ok(wmic_out) = wmic.output() else {
+        // wmic 在新系统（Win11 24H2 起）被移除。拿不到路径时按「在跑」保守处理：
         // 多等一次启动没有代价，删掉正在运行的目录才会留下烂摊子。
+        log::log_line("[migrate-1x] wmic 不可用，无法确认旧版进程路径，按仍在运行处理");
         return true;
     };
-    let paths = String::from_utf8_lossy(&wmic.stdout).to_lowercase();
+    let paths = String::from_utf8_lossy(&wmic_out.stdout).to_lowercase();
     let needle = legacy_dir.to_string_lossy().to_lowercase();
     paths.contains(&needle)
 }
@@ -334,16 +520,78 @@ mod tests {
 
     #[test]
     fn uninstaller_names_cover_electron_builder_shapes() {
-        // electron-builder 的两种命名都要认，否则一个都校验不过。
+        // electron-builder 的几种命名都要认，包括 1.0.6 本机实际的 `Uninstall WishfulClaw.exe`。
         assert!(UNINSTALLER_NAMES.contains(&"Uninstall Wishful Claw.exe"));
+        assert!(UNINSTALLER_NAMES.contains(&"Uninstall WishfulClaw.exe"));
         assert!(UNINSTALLER_NAMES.contains(&"uninstall.exe"));
     }
 
     #[test]
-    fn legacy_keys_cover_both_registry_naming_eras() {
-        // wx- 前缀与 appId 两种形态都在候选里。
-        assert!(LEGACY_UNINSTALL_KEYS.contains(&"wx-wishful-claw"));
-        assert!(LEGACY_UNINSTALL_KEYS.contains(&"com.wishfulclaw.app"));
+    fn parses_guid_key_entry_with_quiet_uninstall_string() {
+        // 1.0.6 的实际形态（2026-12-23 从本机注册表抄下来的）：GUID 键名、
+        // 无 InstallLocation、静默卸载命令带 /allusers /S。
+        let text = "\r\nHKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\cfc79f30-8748-54f5-ad78-ed9ba15bc986\r\n    DisplayName    REG_SZ    Wishful Claw\r\n    UninstallString    REG_SZ    \"C:\\Program Files\\WishfulClaw\\Uninstall WishfulClaw.exe\" /allusers\r\n    QuietUninstallString    REG_SZ    \"C:\\Program Files\\WishfulClaw\\Uninstall WishfulClaw.exe\" /allusers /S\r\n\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WishfulWork\r\n    DisplayName    REG_SZ    WishfulWork\r\n";
+        let entries = parse_reg_blocks(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].display_name, "Wishful Claw");
+        assert_eq!(entries[0].install_location, "");
+        assert_eq!(
+            entries[0].quiet_uninstall_string,
+            "\"C:\\Program Files\\WishfulClaw\\Uninstall WishfulClaw.exe\" /allusers /S"
+        );
+        assert_eq!(entries[1].display_name, "WishfulWork");
+    }
+
+    #[test]
+    fn display_name_filter_excludes_sibling_product() {
+        assert!(looks_like_wishful_claw("Wishful Claw"));
+        assert!(looks_like_wishful_claw("WishfulClaw"));
+        assert!(!looks_like_wishful_claw("WishfulWork"));
+    }
+
+    #[test]
+    fn splits_quoted_command_line() {
+        let (exe, args) = split_command_line(
+            "\"C:\\Program Files\\WishfulClaw\\Uninstall WishfulClaw.exe\" /allusers /S",
+        );
+        assert_eq!(exe, PathBuf::from("C:\\Program Files\\WishfulClaw\\Uninstall WishfulClaw.exe"));
+        assert_eq!(args, vec!["/allusers".to_string(), "/S".to_string()]);
+    }
+
+    #[test]
+    fn legacy_marker_rejects_new_tauri_install_shape() {
+        let base = std::env::temp_dir().join(format!("wc-migrate-test-{}", std::process::id()));
+        let old = base.join("old");
+        let new = base.join("new");
+        std::fs::create_dir_all(old.join("resources")).unwrap();
+        std::fs::write(old.join("resources").join("app.asar"), b"x").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("wishful-claw.exe"), b"x").unwrap();
+        std::fs::write(new.join("uninstall.exe"), b"x").unwrap();
+        assert!(is_legacy_1x_dir(&old));
+        assert!(!is_legacy_1x_dir(&new));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legacy_entry_resolves_dir_from_uninstaller_when_install_location_missing() {
+        let base = std::env::temp_dir().join(format!("wc-migrate-entry-{}", std::process::id()));
+        let dir = base.join("WishfulClaw");
+        std::fs::create_dir_all(dir.join("resources")).unwrap();
+        std::fs::write(dir.join("resources").join("app.asar"), b"x").unwrap();
+        let uninstaller = dir.join("Uninstall WishfulClaw.exe");
+        std::fs::write(&uninstaller, b"x").unwrap();
+        let entry = RegEntry {
+            key: "HKEY_LOCAL_MACHINE\\...\\cfc79f30".to_string(),
+            display_name: "Wishful Claw".to_string(),
+            install_location: String::new(),
+            uninstall_string: format!("\"{}\" /allusers", uninstaller.display()),
+            quiet_uninstall_string: format!("\"{}\" /allusers /S", uninstaller.display()),
+        };
+        let found = legacy_from_registry_entry(&entry).expect("应识别为 1.x 旧安装");
+        assert_eq!(found.dir, dir);
+        assert_eq!(found.args, vec!["/allusers".to_string(), "/S".to_string()]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
